@@ -559,3 +559,65 @@ fn a_live_plot_of_two_groups_draws_the_first_and_says_why() {
     let warn = h.ctx.global_style().visuals.error_fg_color;
     assert!(near(warn) > 50, "the reason is drawn in the plot");
 }
+
+// ---- A1 recency in frames, not passes ----
+
+#[test]
+fn a_discarded_pass_does_not_age_a_plot_out_of_its_frame() {
+    struct Discard {
+        frame: u64,
+        with_a: bool,
+        discard_at: u64,
+        stack: Stack,
+    }
+    let rs = small_render_state(3 << 20);
+    let mut h = harness(
+        &rs,
+        |ui, d: &mut Discard| {
+            // The frame that adds A discards its first pass, as a host's
+            // layout pass does, and shows the plots in the second.
+            if ui.ctx().current_pass_index() == 0 {
+                d.frame += 1;
+                if d.frame == d.discard_at {
+                    ui.ctx().request_discard("a layout pass");
+                    return;
+                }
+            }
+            let s = &mut d.stack;
+            if d.with_a {
+                let r = Plot::new("a").height(140.0).show(ui, |plot| {
+                    plot.line(Line::new("a", s.a.0.as_slice(), s.a.1.as_slice()));
+                });
+                s.a_error = r.error.as_ref().map(ToString::to_string);
+            }
+            let r = Plot::new("b").height(140.0).show(ui, |plot| {
+                plot.line(Line::new("b", s.b.0.as_slice(), s.b.1.as_slice()));
+            });
+            s.b_error = r.error.as_ref().map(ToString::to_string);
+        },
+        Discard {
+            frame: 0,
+            with_a: false,
+            discard_at: u64::MAX,
+            stack: Stack {
+                with_a: false,
+                a: column(78_000, 1.0),
+                b: column(78_000, 2.0),
+                a_error: None,
+                b_error: None,
+            },
+        },
+    );
+    h.run_steps(3);
+    assert_eq!(h.state().stack.b_error, None);
+    let next = h.state().frame + 1;
+    h.state_mut().discard_at = next;
+    h.state_mut().with_a = true;
+    h.run_steps(4);
+    assert_eq!(
+        h.state().stack.b_error,
+        None,
+        "b, shown in the frame before, is not evicted by a's second-pass upload"
+    );
+    assert_eq!(figgy(&h).evictions().expect("evictions"), 0);
+}

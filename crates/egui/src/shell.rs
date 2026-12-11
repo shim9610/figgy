@@ -539,9 +539,12 @@ pub(crate) fn show<R, K: PlotKind>(
     let mut wrote_bounds = false;
     let mut moved = [false; 2];
 
+    // The pass guards input against a frame run again; the viewport's
+    // frame number orders widgets for eviction (A1).
     let pass = ui.ctx().cumulative_pass_nr();
+    let shown_at = crate::context::ShownAt::now(ui.ctx());
     let mut body = |state: &mut crate::context::FiggyState| -> Shown {
-        state.pass = state.pass.max(pass);
+        state.note_shown(shown_at);
         let crate::context::FiggyState {
             renderer,
             widgets,
@@ -616,7 +619,7 @@ pub(crate) fn show<R, K: PlotKind>(
                 entry.insert(WidgetSlot::new(target))
             }
         };
-        slot.last_shown = pass;
+        slot.shown = shown_at;
         slot.keep_alive = options.keep_alive;
         slot.pixels_per_point = pixels_per_point;
         slot.panel_px = panel;
@@ -736,7 +739,7 @@ pub(crate) fn show<R, K: PlotKind>(
                 .get(&id)
                 .is_some_and(|slot| slot.input_pass == pass);
             if matches!(shown.error, Some(Error::UploadRefused { .. })) && !input_applied {
-                match state.evict_one(id, pass) {
+                match state.evict_one(id) {
                     Ok(true) => continue,
                     Ok(false) => {}
                     Err(error) => break failed(error),

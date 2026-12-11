@@ -54,12 +54,33 @@ pub(crate) struct FiggyState {
     pub(crate) evicted: HashMap<egui::Id, Kept>,
     /// The plots and pies evicted so far (test support).
     pub(crate) evictions: u64,
-    /// The latest egui pass a widget was shown in: "shown this frame".
-    pub(crate) pass: u64,
+    /// Each viewport's latest egui frame a widget was shown in. egui can
+    /// run two passes in a frame (a discarded one), and each viewport
+    /// counts its own frames: a widget's recency is its frame in its own
+    /// viewport (A1).
+    pub(crate) frames: HashMap<egui::ViewportId, u64>,
     /// The column uploads each plot asked of the renderer, refused ones
     /// included: test support (`test-internals`).
     #[cfg(feature = "test-internals")]
     pub(crate) upload_attempts: HashMap<egui::Id, u64>,
+}
+
+/// Where and when a widget was last shown: its viewport and that
+/// viewport's egui frame number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ShownAt {
+    pub(crate) viewport: egui::ViewportId,
+    pub(crate) frame: u64,
+}
+
+impl ShownAt {
+    /// The frame `ctx` is building, in its viewport.
+    pub(crate) fn now(ctx: &egui::Context) -> Self {
+        Self {
+            viewport: ctx.viewport_id(),
+            frame: ctx.cumulative_frame_nr(),
+        }
+    }
 }
 
 /// What an evicted widget keeps of its renderer-side state: its data
@@ -70,27 +91,44 @@ pub(crate) enum Kept {
 }
 
 impl FiggyState {
+    /// Notes that a widget is shown `at`: its viewport's latest frame.
+    pub(crate) fn note_shown(&mut self, at: ShownAt) {
+        let latest = self.frames.entry(at.viewport).or_insert(at.frame);
+        *latest = (*latest).max(at.frame);
+    }
+
+    /// How many frames of its viewport have begun since a widget was shown
+    /// `at`: 0 shown in the latest frame, 1 in the one before.
+    fn frames_since(&self, at: ShownAt) -> u64 {
+        self.frames
+            .get(&at.viewport)
+            .map_or(0, |latest| latest.saturating_sub(at.frame))
+    }
+
     /// Evicts the widget, other than `except`, shown least recently and
     /// not kept alive (A1), `false` when there is none. Only a widget shown
-    /// neither in the pass `pass` nor in the one before qualifies: one
-    /// shown last frame may yet be shown later in this one, after the plot
-    /// asking for room (N1).
-    pub(crate) fn evict_one(&mut self, except: egui::Id, pass: u64) -> Result<bool, Error> {
-        let unused = |last_shown: u64| last_shown.saturating_add(1) < pass;
+    /// neither in its viewport's latest frame nor in the one before
+    /// qualifies: one shown last frame may yet be shown later in this one,
+    /// after the plot asking for room (N1).
+    pub(crate) fn evict_one(&mut self, except: egui::Id) -> Result<bool, Error> {
         let plot = self
             .widgets
             .iter()
-            .filter(|(id, slot)| **id != except && unused(slot.last_shown) && !slot.keep_alive)
-            .min_by_key(|(_, slot)| slot.last_shown)
-            .map(|(id, slot)| (*id, slot.last_shown));
+            .filter(|(id, slot)| {
+                **id != except && self.frames_since(slot.shown) >= 2 && !slot.keep_alive
+            })
+            .max_by_key(|(_, slot)| self.frames_since(slot.shown))
+            .map(|(id, slot)| (*id, self.frames_since(slot.shown)));
         let pie = self
             .pies
             .iter()
-            .filter(|(id, pie)| **id != except && unused(pie.last_shown) && !pie.keep_alive)
-            .min_by_key(|(_, pie)| pie.last_shown)
-            .map(|(id, pie)| (*id, pie.last_shown));
+            .filter(|(id, pie)| {
+                **id != except && self.frames_since(pie.shown) >= 2 && !pie.keep_alive
+            })
+            .max_by_key(|(_, pie)| self.frames_since(pie.shown))
+            .map(|(id, pie)| (*id, self.frames_since(pie.shown)));
         let evict_pie = match (plot, pie) {
-            (Some((_, plot)), Some((_, pie))) => pie < plot,
+            (Some((_, plot)), Some((_, pie))) => pie > plot,
             (None, Some(_)) => true,
             (_, None) => false,
         };
@@ -264,7 +302,7 @@ impl FiggyContext {
                 freed: 0,
                 evicted: HashMap::new(),
                 evictions: 0,
-                pass: 0,
+                frames: HashMap::new(),
                 #[cfg(feature = "test-internals")]
                 upload_attempts: HashMap::new(),
             });
@@ -301,19 +339,18 @@ impl FiggyContext {
     /// shown, reporting [`PlotResponse::reloaded`](crate::PlotResponse::reloaded).
     pub fn clear_unused(&self) -> Result<usize, Error> {
         self.with_state(|state| {
-            let pass = state.pass;
             let mut freed = 0;
             loop {
                 let next = state
                     .widgets
                     .iter()
-                    .find(|(_, slot)| slot.last_shown < pass)
+                    .find(|(_, slot)| state.frames_since(slot.shown) >= 1)
                     .map(|(id, _)| *id)
                     .or_else(|| {
                         state
                             .pies
                             .iter()
-                            .find(|(_, pie)| pie.last_shown < pass)
+                            .find(|(_, pie)| state.frames_since(pie.shown) >= 1)
                             .map(|(id, _)| *id)
                     });
                 let Some(id) = next else {
