@@ -171,6 +171,9 @@ pub struct PieChart {
     show_tooltip: bool,
     edit_decorations: bool,
     input: crate::InputPolicy,
+    hover: bool,
+    select: bool,
+    show_errors: bool,
 }
 
 impl PieChart {
@@ -191,6 +194,9 @@ impl PieChart {
             show_tooltip: true,
             edit_decorations: false,
             input: crate::InputPolicy::default(),
+            hover: true,
+            select: true,
+            show_errors: true,
         }
     }
 
@@ -266,6 +272,30 @@ impl PieChart {
     /// A tooltip naming the hovered slice (default on).
     pub fn show_tooltip(mut self, on: bool) -> Self {
         self.show_tooltip = on;
+        self
+    }
+
+    /// Pick the slice under the pointer (default: on): the lift, the
+    /// tooltip and [`PlotResponse::hovered`]. Off, the pointer asks the
+    /// renderer for nothing; with [`Self::select`] off too the chart never
+    /// asks a pick.
+    pub fn hover(mut self, on: bool) -> Self {
+        self.hover = on;
+        self
+    }
+
+    /// Select a slice with a click, and step and clear the selection with
+    /// the arrow keys and Escape (default: on). Off, a click asks no pick.
+    pub fn select(mut self, on: bool) -> Self {
+        self.select = on;
+        self
+    }
+
+    /// Draw a frame's error in the chart's rectangle, in egui's error
+    /// colour (default: on). It is reported in
+    /// [`PlotResponse::error`] either way.
+    pub fn show_errors(mut self, on: bool) -> Self {
+        self.show_errors = on;
         self
     }
 
@@ -475,6 +505,8 @@ pub(crate) struct PieSlot {
     guides: SnapGuides,
     selected_annotation: Option<usize>,
     pixels_per_point: f32,
+    /// The picks the chart asked the renderer for (hover and click).
+    pub(crate) picks: u64,
 }
 
 impl PieSlot {
@@ -546,9 +578,10 @@ fn input(
     response: &egui::Response,
     rect: egui::Rect,
     policy: crate::InputPolicy,
+    pie: &PieChart,
 ) -> (Input, crate::Consumed) {
     let local = |pos: egui::Pos2| [pos.x - rect.min.x, pos.y - rect.min.y];
-    let hover = response.hover_pos().map(local);
+    let hover = response.hover_pos().filter(|_| pie.hover).map(local);
     // A drag starts where the button went down, not where the pointer is
     // once it moved far enough to be a drag.
     let press = response
@@ -566,7 +599,8 @@ fn input(
         .flatten()
         .filter(|_| policy.click.acts())
         .map(local);
-    let focused = response.has_focus() && policy.keys.acts();
+    // `.select(false)`: no key steps or clears the selection.
+    let focused = response.has_focus() && policy.keys.acts() && pie.select;
     let mut consumed = crate::Consumed::default();
     consumed.click = click.is_some();
     consumed.primary_drag = drag.is_some();
@@ -685,6 +719,9 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
         error: shown.error,
     };
     let Some(figgy) = FiggyContext::get(ui.ctx()) else {
+        if pie.show_errors {
+            crate::shell::paint_error(ui, rect, &Error::NotInstalled);
+        }
         let shown = Shown {
             error: Some(Error::NotInstalled),
             ..Shown::default()
@@ -695,7 +732,7 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
         .style
         .clone()
         .unwrap_or_else(|| FiggyStyle::from_visuals(ui.visuals()));
-    let (input, consumed) = input(ui, &response, rect, policy);
+    let (input, consumed) = input(ui, &response, rect, policy, pie);
     // The chart is drawn at its size in whole points; the radial chart
     // takes logical sizes and the display scale.
     let logical = (rect.width().floor() as u32, rect.height().floor() as u32);
@@ -729,6 +766,11 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
             rect,
             PiePaint { key: pie.id },
         ));
+    }
+    if pie.show_errors
+        && let Some(error) = &shown.error
+    {
+        crate::shell::paint_error(ui, rect, error);
     }
     if let Some(text) = &shown.tooltip
         && response.hovered()
@@ -772,6 +814,7 @@ fn update(
                 guides: SnapGuides::NONE,
                 selected_annotation: None,
                 pixels_per_point: ppp,
+                picks: 0,
             })
         }
     };
@@ -825,6 +868,7 @@ fn update(
             &frame,
             input,
             pie.edit_decorations,
+            pie.select,
             &mut hovered,
         )?;
     }
@@ -874,6 +918,7 @@ fn pointer(
     frame: &Arc<RadialFrame>,
     input: &Input,
     edit: bool,
+    select: bool,
     hovered: &mut Option<RadialTarget>,
 ) -> Result<(), Error> {
     let mut chart = renderer.radial_chart(slot.chart)?;
@@ -970,7 +1015,13 @@ fn pointer(
             chart.edit_chart(|chart| chart.decorations.selected = None)?;
         } else {
             slot.selected_annotation = None;
-            let target = pick(frame, at, current.interaction.hovered);
+            // `.select(false)`: a click asks no pick and selects no slice.
+            let target = if select {
+                slot.picks += 1;
+                pick(frame, at, current.interaction.hovered)
+            } else {
+                None
+            };
             let decoration = frame
                 .decoration_at(&current, at)
                 .filter(|_| edit)
@@ -979,7 +1030,7 @@ fn pointer(
             chart.edit_chart(|chart| {
                 if decoration.is_some() {
                     chart.decorations.selected = decoration;
-                } else {
+                } else if select {
                     chart.interaction.selected = target;
                     chart.decorations.selected = None;
                 }
@@ -1010,6 +1061,7 @@ fn pointer(
             if over {
                 None
             } else {
+                slot.picks += 1;
                 pick(frame, at, current.interaction.hovered)
             }
         }

@@ -26,6 +26,17 @@ pub enum Error {
         /// The chunk's.
         got: usize,
     },
+    /// The renderer refused an item's data: past the device's limits
+    /// (see [`FiggyContext::capacity`](crate::FiggyContext::capacity) and
+    /// [`raise_data_limits`](crate::raise_data_limits)), or out of memory.
+    /// The plot does not upload the same data again: it reports this error
+    /// each frame until an item's revision or length changes.
+    UploadRefused {
+        /// The item's name.
+        item: String,
+        /// The renderer's reason.
+        reason: String,
+    },
 }
 
 impl std::fmt::Display for Error {
@@ -42,6 +53,9 @@ impl std::fmt::Display for Error {
                 f,
                 "the chunk holds {got} channels; the buffer has {expected}"
             ),
+            Self::UploadRefused { item, reason } => {
+                write!(f, "the data of {item:?} could not be uploaded: {reason}")
+            }
         }
     }
 }

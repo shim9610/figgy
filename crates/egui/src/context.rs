@@ -45,6 +45,10 @@ pub(crate) struct FiggyState {
     pub(crate) widgets: HashMap<egui::Id, WidgetSlot>,
     /// The pie charts, by id: each its radial chart and last frame.
     pub(crate) pies: HashMap<egui::Id, crate::pie::PieSlot>,
+    /// The column uploads each plot asked of the renderer, refused ones
+    /// included: test support (`test-internals`).
+    #[cfg(feature = "test-internals")]
+    pub(crate) upload_attempts: HashMap<egui::Id, u64>,
 }
 
 /// What a plot has asked of the renderer since it was first shown: counts
@@ -71,6 +75,8 @@ pub struct PlotStats {
     /// A live plot's full calls, each a reduction of the source's visible
     /// range.
     pub full_reductions: u64,
+    /// The picks the plot asked the renderer for: hover and press.
+    pub picks: u64,
 }
 
 /// The figgy renderer installed in an egui-wgpu render state.
@@ -175,6 +181,8 @@ impl FiggyContext {
                 renderer,
                 widgets: HashMap::new(),
                 pies: HashMap::new(),
+                #[cfg(feature = "test-internals")]
+                upload_attempts: HashMap::new(),
             });
         }
         drop(egui_renderer);
@@ -194,6 +202,14 @@ impl FiggyContext {
         self.with_state(|state| state.renderer.renderer_device().pipeline_cache_data())
     }
 
+    /// How many values the context's columns can hold on this device, and
+    /// how many they hold now ([`Capacity`](crate::Capacity)). Raise the
+    /// device's limits with [`raise_data_limits`](crate::raise_data_limits).
+    pub fn capacity(&self) -> Result<crate::Capacity, Error> {
+        let limits = self.render_state.device.limits();
+        self.with_state(|state| crate::Capacity::of(&limits, state.renderer.pool().used_bytes()))
+    }
+
     /// The bytes of GPU memory the plots' charts, views and columns hold.
     pub fn gpu_memory_bytes(&self) -> Result<u64, Error> {
         self.with_state(|state| state.renderer.gpu_memory_usage().live_bytes())
@@ -201,10 +217,20 @@ impl FiggyContext {
 
     /// What the plot `id` has asked of the renderer so far; `None` for an
     /// id no plot was shown with, or before its first frame was prepared.
+    /// A pie chart reports its picks only.
     #[cfg(feature = "test-internals")]
     #[doc(hidden)]
     pub fn plot_stats(&self, id: egui::Id) -> Result<Option<PlotStats>, Error> {
         self.with_state(|state| {
+            if let Some(pie) = state.pies.get(&id) {
+                return Some(PlotStats {
+                    fits: 0,
+                    grid_rasters: 0,
+                    decoration_rasters: 0,
+                    full_reductions: 0,
+                    picks: pie.picks,
+                });
+            }
             let slot = state.widgets.get(&id)?;
             let stamps = slot.view.as_ref()?.layer_stamps();
             Some(PlotStats {
@@ -212,8 +238,17 @@ impl FiggyContext {
                 grid_rasters: stamps.grid,
                 decoration_rasters: stamps.decoration,
                 full_reductions: slot.full_reductions,
+                picks: slot.picks,
             })
         })
+    }
+
+    /// The column uploads the plot `id` asked of the renderer so far,
+    /// refused ones included. Test support, not part of the API.
+    #[cfg(feature = "test-internals")]
+    #[doc(hidden)]
+    pub fn upload_attempts(&self, id: egui::Id) -> Result<u64, Error> {
+        self.with_state(|state| state.upload_attempts.get(&id).copied().unwrap_or(0))
     }
 
     /// Removes the plot `id`'s chart, its columns and its registry entry.
