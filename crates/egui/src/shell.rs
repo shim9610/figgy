@@ -86,9 +86,11 @@ pub(crate) trait PlotKind {
         plot: Rect,
     ) -> Result<(), Error>;
 
-    /// The names of the legend's rows, in order: the items that have an
-    /// entry (an empty item has none).
-    fn item_names(&self) -> Vec<&str>;
+    /// The identities of the legend's rows, in order: the items that have
+    /// an entry (an empty item has none). The legend hides by identity, so
+    /// an item whose label changes stays hidden, and two items of one name
+    /// hide apart.
+    fn legend_identities(&self) -> Vec<u64>;
 
     /// A key of the data the plot uploads (each column's revision and
     /// length): a refused upload is not tried again while it holds. `None`
@@ -194,7 +196,8 @@ pub(crate) struct Frame<'a> {
     pub(crate) ink: &'a crate::style::VisualsStyle,
     pub(crate) panel: Rect,
     pub(crate) pixels_per_point: f32,
-    pub(crate) hidden: &'a [String],
+    /// The identities of the items the legend hid.
+    pub(crate) hidden: &'a [u64],
     /// The bounds the user chose (`None`: automatic).
     pub(crate) manual: Option<PlotBounds>,
     /// A live plot follows its newest samples: appends slide the window.
@@ -208,8 +211,8 @@ pub(crate) struct Frame<'a> {
 #[derive(Clone, Debug, Default)]
 struct PlotMemory {
     bounds: Option<PlotBounds>,
-    /// The names of the hidden items: the plot's hidden-item list.
-    hidden: Vec<String>,
+    /// The identities of the hidden items: the plot's hidden-item list.
+    hidden: Vec<u64>,
     box_start: Option<egui::Pos2>,
     /// The axis a primary drag on its tick labels is zooming, and where
     /// the drag started.
@@ -557,7 +560,7 @@ pub(crate) fn show<R, K: PlotKind>(
         .filter(|_| options.input.click.acts())
         .map(|pos| space.px(pos));
     let hidden = std::mem::take(&mut memory.hidden);
-    let mut toggled: Option<String> = None;
+    let mut toggled: Option<u64> = None;
     let mut wrote_bounds = false;
     let mut moved = [false; 2];
 
@@ -778,12 +781,12 @@ pub(crate) fn show<R, K: PlotKind>(
     if live.is_some() {
         memory.following = Some(following);
     }
-    if let Some(name) = toggled {
-        match memory.hidden.iter().position(|hidden| *hidden == name) {
+    if let Some(identity) = toggled {
+        match memory.hidden.iter().position(|hidden| *hidden == identity) {
             Some(index) => {
                 memory.hidden.remove(index);
             }
-            None => memory.hidden.push(name),
+            None => memory.hidden.push(identity),
         }
         ui.ctx().request_repaint();
     }
@@ -1008,7 +1011,7 @@ fn update<K: PlotKind>(
     nav: &Nav,
     events: &Events,
     clicked_at: Option<[f32; 2]>,
-    toggled: &mut Option<String>,
+    toggled: &mut Option<u64>,
     wrote_bounds: &mut bool,
     moved: &mut [bool; 2],
     follow: Follow<'_>,
@@ -1279,9 +1282,9 @@ fn update<K: PlotKind>(
     }
     // A click on a legend entry hides or shows its item.
     if let (Some(at), Some(_)) = (clicked_at, frame.options.legend) {
-        let names = kind.item_names();
-        *toggled = legend_entry_at(target.config(renderer)?, slot, at, names.len())
-            .and_then(|entry| names.get(entry).map(|name| (*name).to_owned()));
+        let rows = kind.legend_identities();
+        *toggled = legend_entry_at(target.config(renderer)?, slot, at, rows.len())
+            .and_then(|entry| rows.get(entry).copied());
     }
     Ok(outcome.repaint)
 }

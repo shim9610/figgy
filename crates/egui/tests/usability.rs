@@ -3,7 +3,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use egui_figure::{
-    DragAction, FiggyContext, FiggyOptions, Line, Line3D, MonotonicGroup, MonotonicLine,
+    Candles, DragAction, FiggyContext, FiggyOptions, Line, Line3D, MonotonicGroup, MonotonicLine,
     MonotonicPlot, MonotonicSlices, Plot, Plot3D, PlotBounds, Points3D,
 };
 use egui_kittest::Harness;
@@ -455,4 +455,260 @@ fn one_id_source_in_one_ui_is_one_id_and_push_id_separates_them() {
     );
     assert_ne!(ids[1], ids[3], "push_id gives each its own id");
     assert_ne!(ids[0], ids[1]);
+}
+
+// ---- 2.1. Ctrl + wheel on a following live plot keeps it following (high) ----
+
+fn arrive(h: &mut Harness<'_, Live>, n: usize) {
+    let start = h.state().samples.len();
+    let fresh: Vec<f32> = (start..start + n)
+        .map(|i| (i as f32 * 0.05).sin())
+        .collect();
+    h.state_mut().samples.extend_from_slice(&fresh);
+    h.state_mut().fresh = fresh;
+    h.state_mut().revision += 1;
+    h.step();
+}
+
+#[test]
+fn a_ctrl_wheel_zoom_keeps_a_live_plot_following() {
+    for (unit, delta, at) in [
+        (egui::MouseWheelUnit::Line, 6.0, 0.5),
+        (egui::MouseWheelUnit::Line, 6.0, 0.1),
+        (egui::MouseWheelUnit::Point, 40.0, 0.5),
+        (egui::MouseWheelUnit::Line, 1.0, 0.25),
+        (egui::MouseWheelUnit::Line, -1.0, 0.25),
+        (egui::MouseWheelUnit::Line, 1.0, 0.9),
+    ] {
+        ctrl_wheel_case(unit, delta, at);
+    }
+}
+
+fn ctrl_wheel_case(unit: egui::MouseWheelUnit, delta: f32, at: f32) {
+    let rs = render_state();
+    let mut h = harness(
+        &rs,
+        |ui, s: &mut Live| {
+            let channels = [s.samples.as_slice()];
+            let source = MonotonicSlices::new(0.0, 0.01, &channels);
+            let new = [s.fresh.as_slice()];
+            let first = (s.samples.len() - s.fresh.len()) as f64 * 0.01;
+            let appended = MonotonicSlices::new(first, 0.01, &new);
+            let r = MonotonicPlot::new("ctrl wheel").show(ui, |plot| {
+                plot.group(
+                    MonotonicGroup::new("g", &source)
+                        .revision(s.revision)
+                        .appended(&appended)
+                        .line(MonotonicLine::new("s")),
+                );
+            });
+            s.shown.record(&r);
+        },
+        Live {
+            samples: (0..2000).map(|i| (i as f32 * 0.05).sin()).collect(),
+            fresh: Vec::new(),
+            revision: 0,
+            shown: Shown::default(),
+        },
+    );
+    h.run_steps(3);
+    for _ in 0..5 {
+        arrive(&mut h, 20);
+    }
+    let plot = h.state().shown.plot_rect.expect("plot");
+    let center = egui::pos2(plot.left() + at * plot.width(), plot.center().y);
+    h.hover_at(center);
+    h.step();
+    // Ctrl + wheel over several frames, released mid-smoothing, while
+    // samples keep arriving.
+    for frame in 0..30 {
+        if frame < 20 {
+            h.event(egui::Event::ModifiersChanged(egui::Modifiers::COMMAND));
+            h.event(egui::Event::MouseWheel {
+                unit,
+                delta: egui::vec2(0.0, delta),
+                modifiers: egui::Modifiers::COMMAND,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            });
+        } else if frame == 20 {
+            h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        }
+        arrive(&mut h, 200);
+    }
+    for _ in 0..30 {
+        arrive(&mut h, 200);
+    }
+    let newest = (h.state().samples.len() - 1) as f64 * 0.01;
+    let shown = h.state().shown.bounds.expect("bounds");
+    assert_eq!(
+        h.state().shown.following,
+        Some(true),
+        "still following: {shown:?}"
+    );
+    assert!(
+        (shown.max[0] - newest).abs() < 0.05,
+        "the right edge is on the newest sample {newest}: {shown:?}"
+    );
+    assert!(
+        h.state().shown.errors.is_empty(),
+        "{:?}",
+        h.state().shown.errors
+    );
+}
+
+// ---- #2. The legend hides an item by its identity ----
+
+const RED: egui::Color32 = egui::Color32::from_rgb(230, 40, 40);
+const BLUE: egui::Color32 = egui::Color32::from_rgb(20, 90, 250);
+
+fn near(p: &image::Rgba<u8>, c: egui::Color32, tolerance: i32) -> bool {
+    let [r, g, b, _] = p.0.map(i32::from);
+    (r - i32::from(c.r())).abs() < tolerance
+        && (g - i32::from(c.g())).abs() < tolerance
+        && (b - i32::from(c.b())).abs() < tolerance
+}
+
+fn count(image: &image::RgbaImage, c: egui::Color32) -> usize {
+    image.pixels().filter(|p| near(p, c, 40)).count()
+}
+
+/// The first pixel of colour `c` in the image's top-right quarter: the
+/// legend swatch.
+fn swatch(image: &image::RgbaImage, c: egui::Color32) -> egui::Pos2 {
+    let (w, h) = image.dimensions();
+    (0..h / 2)
+        .flat_map(|y| (w / 2..w).map(move |x| (x, y)))
+        .find(|&(x, y)| near(image.get_pixel(x, y), c, 40))
+        .map(|(x, y)| egui::pos2(x as f32, y as f32))
+        .expect("legend swatch")
+}
+
+fn click_at<S>(h: &mut Harness<'_, S>, at: egui::Pos2) {
+    h.hover_at(at);
+    h.step();
+    h.event(button(at, true));
+    h.step();
+    h.event(button(at, false));
+    h.run_steps(3);
+}
+
+struct Labelled {
+    label: String,
+    same_names: bool,
+    shown: Shown,
+}
+
+fn show_labelled(ui: &mut egui::Ui, s: &mut Labelled) {
+    let xs: Vec<f64> = (0..60).map(f64::from).collect();
+    let a: Vec<f64> = xs.iter().map(|x| (x * 0.2).sin()).collect();
+    let b: Vec<f64> = xs.iter().map(|x| (x * 0.2).cos() + 3.0).collect();
+    let (first, second) = if s.same_names {
+        ("dup".to_owned(), "dup".to_owned())
+    } else {
+        (s.label.clone(), "other".to_owned())
+    };
+    let r = Plot::new("labelled")
+        .legend(egui_figure::Legend::default())
+        .show(ui, |plot| {
+            plot.line(
+                Line::new(first, xs.as_slice(), a.as_slice())
+                    .id(egui::Id::new("first"))
+                    .color(RED)
+                    .width(3.0),
+            );
+            plot.line(
+                Line::new(second, xs.as_slice(), b.as_slice())
+                    .id(egui::Id::new("second"))
+                    .color(BLUE)
+                    .width(3.0),
+            );
+        });
+    s.shown.record(&r);
+}
+
+#[test]
+fn a_hidden_item_stays_hidden_when_its_label_changes_and_hides_alone() {
+    for same_names in [false, true] {
+        let rs = render_state();
+        let mut h = harness(
+            &rs,
+            show_labelled,
+            Labelled {
+                label: "signal (60 fps)".to_owned(),
+                same_names,
+                shown: Shown::default(),
+            },
+        );
+        h.run_steps(3);
+        let image = h.render().expect("render");
+        let (red, blue) = (count(&image, RED), count(&image, BLUE));
+        assert!(red > 200 && blue > 200, "both draw: {red} {blue}");
+        let at = swatch(&image, RED);
+        click_at(&mut h, at);
+        let hidden = h.render().expect("render");
+        assert!(count(&hidden, RED) < red / 4, "the first is hidden");
+        assert!(
+            count(&hidden, BLUE) > blue * 3 / 4,
+            "the second stays (same names: {same_names})"
+        );
+        // The label carries a live value.
+        h.state_mut().label = "signal (59 fps)".to_owned();
+        h.run_steps(3);
+        let relabelled = h.render().expect("render");
+        assert!(
+            count(&relabelled, RED) < red / 4,
+            "still hidden after the label changed"
+        );
+        assert!(
+            h.state().shown.errors.is_empty(),
+            "{:?}",
+            h.state().shown.errors
+        );
+    }
+}
+
+// ---- #5. Candles are summarised before their first upload ----
+
+#[test]
+fn candles_too_many_for_the_device_draw_their_summary_from_the_first_frame() {
+    // 3 MiB holds 393,216 values; 200,000 candles are 1,000,000.
+    let mut setup = default_wgpu_setup();
+    if let egui_wgpu::WgpuSetup::CreateNew(create) = &mut setup {
+        let base = create.device_descriptor.clone();
+        create.device_descriptor = std::sync::Arc::new(move |adapter| {
+            let mut descriptor = base(adapter);
+            descriptor.required_limits.max_storage_buffer_binding_size = 3 << 20;
+            descriptor.required_limits.max_buffer_size = 3 << 20;
+            descriptor
+        });
+    }
+    let rs = create_render_state(setup, egui_wgpu::RendererOptions::PREDICTABLE);
+    let n = 200_000;
+    let x: Vec<f64> = (0..n).map(f64::from).collect();
+    let open: Vec<f64> = x.iter().map(|x| 100.0 + (x * 0.001).sin() * 10.0).collect();
+    let close: Vec<f64> = open.iter().map(|o| o + 0.5).collect();
+    let high: Vec<f64> = open.iter().map(|o| o + 2.0).collect();
+    let low: Vec<f64> = open.iter().map(|o| o - 2.0).collect();
+    let mut h = harness(
+        &rs,
+        move |ui, s: &mut Shown| {
+            let r = Plot::new("many candles").show(ui, |plot| {
+                plot.candles(Candles::new("price", &x, &open, &high, &low, &close));
+            });
+            s.record(&r);
+        },
+        Shown::default(),
+    );
+    h.run_steps(3);
+    assert!(
+        h.state().errors.is_empty(),
+        "the summary uploads: {:?}",
+        h.state().errors
+    );
+    assert!(
+        h.state().bounds.is_some_and(|b| b.max[0] > 190_000.0),
+        "{:?}",
+        h.state().bounds
+    );
 }
