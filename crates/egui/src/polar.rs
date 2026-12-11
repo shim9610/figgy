@@ -37,6 +37,28 @@ pub(crate) struct PolarSpec {
     ray: Option<f64>,
     /// How many of the innermost radius labels are left out.
     skipped: Option<u32>,
+    /// Which angle labels draw.
+    pub(crate) angle_labels: AngleLabels,
+}
+
+/// Which labels a polar plot's or radar chart's angle axis draws.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum AngleLabels {
+    /// Every label that fits around the ring: where the labels would
+    /// overlap, the renderer keeps every 2nd, 5th, 10th, ... of them, as on
+    /// a crowded straight axis. The default.
+    #[default]
+    Auto,
+    /// No angle labels. The spokes and the grid still draw.
+    Hidden,
+    /// Every `k`-th label, starting with the first (`0` and `1` keep all;
+    /// the thinning of [`AngleLabels::Auto`] still applies to the rest).
+    /// On a numeric angle axis the spokes are the labelled angles, so they
+    /// follow: `Every(2)` draws a spoke and a label every 60°. On a radar
+    /// chart or a rose every category keeps its spoke and the others'
+    /// labels are left blank; readouts and picks still name them.
+    Every(u32),
 }
 
 impl PolarSpec {
@@ -52,6 +74,7 @@ impl PolarSpec {
             radius: None,
             ray: None,
             skipped: None,
+            angle_labels: AngleLabels::Auto,
         }
     }
 
@@ -123,6 +146,7 @@ impl PolarSpec {
         self.radius.map(|r| r.map(f64::to_bits)).hash(hasher);
         self.ray.map(f64::to_bits).hash(hasher);
         self.skipped.hash(hasher);
+        self.angle_labels.hash(hasher);
     }
 }
 
@@ -221,6 +245,13 @@ impl PolarPlot {
     /// on the data near the centre (their rings still draw).
     pub fn skip_inner_radius_labels(mut self, count: u32) -> Self {
         self.polar.skipped = Some(count);
+        self
+    }
+
+    /// Which angle labels draw (default [`AngleLabels::Auto`]): all that
+    /// fit, none, or every k-th.
+    pub fn angle_labels(mut self, labels: AngleLabels) -> Self {
+        self.polar.angle_labels = labels;
         self
     }
 
@@ -381,6 +412,13 @@ impl RadarChart {
     /// on the data near the centre (their rings still draw).
     pub fn skip_inner_radius_labels(mut self, count: u32) -> Self {
         self.polar.skipped = Some(count);
+        self
+    }
+
+    /// Which angle labels draw (default [`AngleLabels::Auto`]): all that
+    /// fit, none, or every k-th.
+    pub fn angle_labels(mut self, labels: AngleLabels) -> Self {
+        self.polar.angle_labels = labels;
         self
     }
 

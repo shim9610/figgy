@@ -187,6 +187,8 @@ pub(crate) struct General<'a> {
     /// The names of the hidden items, from this frame's sync: their data
     /// takes no part in a fit.
     hidden: Vec<String>,
+    /// The column uploads asked of the renderer this frame.
+    attempts: std::cell::Cell<u64>,
 }
 
 impl<'a> General<'a> {
@@ -203,6 +205,7 @@ impl<'a> General<'a> {
             created: false,
             plot: None,
             hidden: Vec::new(),
+            attempts: std::cell::Cell::new(0),
         }
     }
 
@@ -402,6 +405,7 @@ impl General<'_> {
             }
             let current = config.polar().cloned();
             config.set_polar(Some(polar.options(current.as_ref())));
+            write_angle_labels(&mut config, polar.angle_labels);
         }
         shell::write_chrome(&mut config, frame.options, &legend);
         let series: Vec<SeriesConfig> = all
@@ -509,6 +513,7 @@ impl General<'_> {
         };
         let mut fresh = Vec::new();
         let mut error = None;
+        let mut attempts = 0_u64;
         for (index, item) in self.items.iter().enumerate() {
             if empty(item) {
                 continue;
@@ -535,6 +540,7 @@ impl General<'_> {
                     Upload::Column(source) => renderer.upsert_column(id.as_str(), source).map(drop),
                     Upload::Record(record) => renderer.upsert_record(id.as_str(), record).map(drop),
                 };
+                attempts += 1;
                 match result {
                     Ok(()) => {
                         uploaded = true;
@@ -554,12 +560,18 @@ impl General<'_> {
                             || (shaped && known.is_some_and(|known| known.len != generation.len));
                         fresh.push((id, generation));
                     }
-                    Err(e) => error = Some(e),
+                    Err(e) => {
+                        error = Some(Error::UploadRefused {
+                            item: item.name().to_owned(),
+                            reason: e.to_string(),
+                        });
+                    }
                 }
             });
         }
+        self.attempts.set(self.attempts.get() + attempts);
         if let Some(error) = error {
-            return Err(error.into());
+            return Err(error);
         }
         if let Some(columns) = columns {
             columns.extend(fresh);
@@ -882,6 +894,23 @@ impl PlotKind for General<'_> {
     fn item_names(&self) -> Vec<&str> {
         self.items.iter().map(Item::name).collect()
     }
+
+    fn upload_key(&self) -> Option<u64> {
+        Some(shell::fingerprint(|hasher| {
+            for (index, item) in self.items.iter().enumerate() {
+                let revision = item.revision();
+                item.for_each_upload(|role, upload| {
+                    (index, role.to_string(), revision, upload.len()).hash(hasher);
+                    matches!(upload, Upload::Record(_)).hash(hasher);
+                });
+            }
+        }))
+    }
+
+    fn upload_attempts(&self) -> u64 {
+        // Taken: each upload is counted once.
+        self.attempts.replace(0)
+    }
 }
 
 /// The plot `plot` (a [`PlotResponse::id`]) as a PNG at `scale`, as it was
@@ -936,12 +965,42 @@ fn fit_polar(
     // view's range sets back to automatic.
     if !categorical {
         let mut config = renderer.chart(id)?.config().clone();
-        config.bottom_x.major_spacing = polar.turn() / 12.0;
+        let every = match polar.angle_labels {
+            crate::AngleLabels::Every(k) => f64::from(k.max(1)),
+            _ => 1.0,
+        };
+        config.bottom_x.major_spacing = polar.turn() / 12.0 * every;
         renderer.chart_mut(id)?.set_config(config)?;
     }
     renderer.chart_mut(id)?.fit_radial_labels()?;
     keep_legend_off_the_circle(renderer, id)?;
     Ok(())
+}
+
+/// Writes a polar plot's angle label choice: hidden labels, or every k-th
+/// category's (a numeric axis takes its spacing in [`fit_polar`]).
+fn write_angle_labels(config: &mut renderer::Config, labels: crate::AngleLabels) {
+    let axis = &mut config.bottom_x;
+    axis.label_style.visible = labels != crate::AngleLabels::Hidden;
+    let crate::AngleLabels::Every(k) = labels else {
+        return;
+    };
+    let k = k.max(1) as usize;
+    let style = &axis.label_style;
+    // A blank rich label keeps the category's slot, its spoke and its
+    // name; the renderer draws nothing for it.
+    let blank =
+        renderer::text::RichText::plain("", style.color, style.font_size, &style.label_font);
+    let Some(categories) = axis.categories.as_mut() else {
+        return;
+    };
+    // The document's categories were made this frame: unshared, so this
+    // writes them in place.
+    for (i, category) in std::sync::Arc::make_mut(categories).iter_mut().enumerate() {
+        if i % k != 0 {
+            category.rich_label = Some(blank.clone());
+        }
+    }
 }
 
 /// The distance a legend box keeps from the data area's inner corner,

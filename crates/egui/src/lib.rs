@@ -62,6 +62,7 @@ mod export;
 mod input;
 mod interaction;
 mod items;
+mod limits;
 mod monotonic;
 mod options;
 mod paint;
@@ -87,12 +88,13 @@ pub use items::{
     Band, BarChart, BoxPlot, Candles, Heatmap, Histogram, Line, LineStyle, MarkerShape, Points,
     RadarPolygon,
 };
+pub use limits::{Capacity, raise_data_limits};
 pub use monotonic::{MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicPlotUi};
 pub use options::{AutoFit, Corner, Legend};
 pub use pie::{PieChart, PieLabelFormat, PieLabels, PieUi, Slice};
 pub use plot::{Plot, PlotUi, export_png};
 pub use plot3d::{Line3D, Plot3D, Plot3DUi, Points3D, Surface};
-pub use polar::{PolarPlot, PolarPlotUi, RadarChart, RadarUi};
+pub use polar::{AngleLabels, PolarPlot, PolarPlotUi, RadarChart, RadarUi};
 pub use response::{DataIndex, PlotBounds, PlotResponse};
 pub use style::{FiggyStyle, VisualsStyle};
 

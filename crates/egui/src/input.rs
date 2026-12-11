@@ -47,6 +47,10 @@ pub(crate) struct Events {
     /// A click selects data and the plot area (the click's propagation
     /// lets the widget act on it).
     pub(crate) select: bool,
+    /// A press asks a data pick (the plot's `select`).
+    pub(crate) press_pick: bool,
+    /// The pointer asks a hover pick (the plot's `hover`).
+    pub(crate) hover_pick: bool,
 }
 
 /// What the input asks of the widget after it was applied.
@@ -110,7 +114,7 @@ pub(crate) fn handle(
         clear_selection(renderer, &mut slot.pointer, target)?;
     }
     if drawn {
-        outcome.repaint = hover(renderer, &mut slot.pointer, target, events)?;
+        outcome.repaint = hover(renderer, slot, target, events)?;
     }
     Ok(outcome)
 }
@@ -291,7 +295,8 @@ fn press(
     // The plot: data first. One pick, read back now, decides whether the
     // press is on a value label (which drags it) or on the plot.
     let document = config.document_area();
-    let picked = if drawn {
+    let picked = if drawn && events.press_pick {
+        slot.picks += 1;
         target
             .pick_data(renderer, GpuPickRequest::new(at, document, 1.0, reach_px))?
             .resolve_blocking()
@@ -614,10 +619,18 @@ fn clear_selection(
 /// `true` while a pick is pending.
 fn hover(
     renderer: &mut Renderer,
-    pointer: &mut Pointer,
+    slot: &mut WidgetSlot,
     target: Target,
     events: &Events,
 ) -> Result<bool, Error> {
+    let pointer = &mut slot.pointer;
+    if !events.hover_pick {
+        // No hover pick: one still pending is dropped unread.
+        pointer.hover_ticket = None;
+        pointer.hovered = None;
+        pointer.hover_stale = false;
+        return Ok(false);
+    }
     if let Some(ticket) = pointer.hover_ticket.take() {
         match ticket
             .try_resolve()
@@ -650,6 +663,7 @@ fn hover(
         let request = GpuPickRequest::new(at, document, 1.0, events.reach_px);
         pointer.hover_ticket = Some(target.pick_data(renderer, request)?);
         pointer.hover_stale = false;
+        slot.picks += 1;
     }
     Ok(pointer.hover_ticket.is_some())
 }
