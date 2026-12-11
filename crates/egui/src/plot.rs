@@ -884,10 +884,16 @@ impl PlotKind for General<'_> {
                 .as_ref()
                 .is_none_or(|(applied, ppp)| applied != style || *ppp != frame.pixels_per_point)
         {
-            // An item's own series is `item{index}`; the band's lower edge
-            // (`item{index}.lower`) takes the theme's colour.
+            // An item's series are `item{index}` and, for its other
+            // series, `item{index}.{part}` (a band's lower edge): all take
+            // the item's explicit colour.
             let explicit = |series: &str| {
-                let index: usize = series.strip_prefix("item")?.parse().ok()?;
+                let index: usize = series
+                    .strip_prefix("item")?
+                    .split('.')
+                    .next()?
+                    .parse()
+                    .ok()?;
                 self.items.get(index)?.explicit_color()
             };
             shell::apply_style(

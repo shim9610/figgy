@@ -314,7 +314,10 @@ macro_rules! plot_builders {
             /// (default: on, as in egui_plot): right or down zooms in,
             /// about the point the drag started at. `bool` or `[x, y]`.
             /// The typesetting unlocked (`edit_decorations`), the drag
-            /// moves the labels instead.
+            /// moves the labels instead. While it can act, the widget
+            /// senses drags even with `primary_drag(DragAction::None)`
+            /// (egui senses per widget); turn it off for every drag over
+            /// the plot to reach the parent.
             pub fn allow_axis_zoom_drag(mut self, on: impl Into<egui::Vec2b>) -> Self {
                 self.options.allow_axis_zoom_drag = on.into();
                 self

@@ -663,8 +663,23 @@ fn input(
         };
         (step, pressed(egui::Key::Escape), input.stable_dt)
     });
-    // The keys the chart acted on are taken from egui's input.
-    if focused {
+    // The keys the chart acted on are taken from egui's input: under
+    // `ConsumeWhenUsed`, only while there is a selection to step or clear
+    // (last frame's slice, or a decoration while editing).
+    let selecting = ui
+        .ctx()
+        .data(|data| {
+            data.get_temp::<Option<DataIndex>>(response.id.with("egui_figure::pie_selected"))
+        })
+        .flatten()
+        .is_some()
+        || pie.edit_decorations;
+    let take = match policy.keys {
+        crate::Propagation::AlwaysConsume => true,
+        crate::Propagation::ConsumeWhenUsed => selecting,
+        crate::Propagation::PassThrough => false,
+    };
+    if focused && take {
         ui.input_mut(|input| {
             for key in [
                 egui::Key::ArrowLeft,

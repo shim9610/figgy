@@ -4,9 +4,11 @@
 
 use egui_figure::{
     Candles, DragAction, FiggyContext, FiggyOptions, Line, Line3D, MonotonicGroup, MonotonicLine,
-    MonotonicPlot, MonotonicSlices, Plot, Plot3D, PlotBounds, Points3D,
+    MonotonicPlot, MonotonicSlices, PieChart, Plot, Plot3D, PlotBounds, Points3D, PolarPlot,
+    Propagation, RadarChart, RadarPolygon, Slice,
 };
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable as _;
 use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
 
 fn render_state() -> egui_wgpu::RenderState {
@@ -613,13 +615,13 @@ fn show_labelled(ui: &mut egui::Ui, s: &mut Labelled) {
         .show(ui, |plot| {
             plot.line(
                 Line::new(first, xs.as_slice(), a.as_slice())
-                    .id(egui::Id::new("first"))
+                    .id("first")
                     .color(RED)
                     .width(3.0),
             );
             plot.line(
                 Line::new(second, xs.as_slice(), b.as_slice())
-                    .id(egui::Id::new("second"))
+                    .id("second")
                     .color(BLUE)
                     .width(3.0),
             );
@@ -711,4 +713,363 @@ fn candles_too_many_for_the_device_draw_their_summary_from_the_first_frame() {
         "{:?}",
         h.state().bounds
     );
+}
+
+// ---- #3. Polar, radar and 3D plots respect the scroll settings ----
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Scrolled {
+    Default,
+    PassThrough,
+    NoScroll,
+}
+
+struct Paged {
+    widget: usize,
+    mode: Scrolled,
+    plot: Option<egui::Rect>,
+}
+
+fn show_paged(ui: &mut egui::Ui, p: &mut Paged) {
+    let theta: Vec<f64> = (0..=36).map(|i| f64::from(i) * 10.0).collect();
+    let r: Vec<f64> = theta
+        .iter()
+        .map(|t| 1.0 + 0.3 * (t.to_radians() * 3.0).cos())
+        .collect();
+    let values = [3.0, 4.0, 2.0, 5.0, 3.5];
+    let xs: Vec<f64> = (0..20).map(|i| f64::from(i) / 19.0).collect();
+    let (widget, mode) = (p.widget, p.mode);
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        ui.add_space(20.0);
+        macro_rules! configured {
+            ($plot:expr) => {{
+                let plot = $plot.width(300.0).height(220.0);
+                match mode {
+                    Scrolled::Default => plot,
+                    Scrolled::PassThrough => plot.scroll_propagation(Propagation::PassThrough),
+                    Scrolled::NoScroll => plot.allow_scroll(false),
+                }
+            }};
+        }
+        let rect = match widget {
+            0 => {
+                configured!(PolarPlot::new("paged polar"))
+                    .show(ui, |plot| {
+                        plot.line(Line::new("r", theta.as_slice(), r.as_slice()))
+                    })
+                    .plot_rect
+            }
+            1 => {
+                configured!(RadarChart::new("paged radar"))
+                    .categories(["a", "b", "c", "d", "e"])
+                    .show(ui, |radar| {
+                        radar.polygon(RadarPolygon::new("p", &values[..]))
+                    })
+                    .plot_rect
+            }
+            _ => {
+                configured!(Plot3D::new("paged 3d"))
+                    .show(ui, |plot| plot.line(Line3D::new("l", &xs, &xs, &xs)))
+                    .plot_rect
+            }
+        };
+        p.plot = rect;
+        ui.add_space(1200.0);
+    });
+}
+
+#[test]
+fn polar_radar_and_3d_plots_respect_the_scroll_settings() {
+    for widget in 0..3 {
+        for mode in [Scrolled::Default, Scrolled::PassThrough, Scrolled::NoScroll] {
+            let rs = render_state();
+            let mut h = harness(
+                &rs,
+                show_paged,
+                Paged {
+                    widget,
+                    mode,
+                    plot: None,
+                },
+            );
+            h.run_steps(3);
+            let before = h.state().plot.expect("plot");
+            let at = before.center();
+            h.hover_at(at);
+            h.step();
+            for _ in 0..3 {
+                h.event(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -60.0),
+                    modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                });
+                h.step();
+            }
+            h.run_steps(30);
+            // The page's scroll moves the plot up.
+            let offset = before.top() - h.state().plot.expect("plot").top();
+            if mode == Scrolled::Default {
+                assert!(
+                    offset < 1.0,
+                    "widget {widget}: the plot takes the wheel ({offset})"
+                );
+            } else {
+                assert!(
+                    offset > 20.0,
+                    "widget {widget}, {mode:?}: the page scrolls ({offset})"
+                );
+            }
+        }
+    }
+}
+
+// ---- #4. The toolbox reports its tool on the click frame; Fit is no tool ----
+
+#[derive(Default)]
+struct Tooled {
+    frames: Vec<(DragAction, bool)>,
+    rect: Option<egui::Rect>,
+    plot: Option<egui::Rect>,
+}
+
+fn show_tooled(ui: &mut egui::Ui, t: &mut Tooled) {
+    let xs: Vec<f64> = (0..30).map(f64::from).collect();
+    let r = Plot::new("tooled")
+        .toolbox(true)
+        .legend(egui_figure::Legend::default())
+        .show(ui, |plot| {
+            plot.line(Line::new("a line", xs.as_slice(), xs.as_slice()))
+        });
+    t.frames.push((r.primary_drag, r.interaction.tool_changed));
+    t.rect = Some(r.response.rect);
+    t.plot = r.plot_rect;
+}
+
+#[test]
+fn the_toolbox_reports_its_tool_on_the_click_frame_and_fit_is_no_tool() {
+    let rs = render_state();
+    let mut h = harness(&rs, show_tooled, Tooled::default());
+    h.run_steps(3);
+    // The chart sits below the toolbox's band: a legend in a top corner
+    // never sits under a tool.
+    let (rect, plot) = (h.state().rect.expect("rect"), h.state().plot.expect("plot"));
+    assert!(plot.top() >= rect.top() + 20.0, "{rect:?} {plot:?}");
+    h.state_mut().frames.clear();
+    h.get_by_label("Box").click();
+    h.run_steps(3);
+    // The frame of the click reports the change and the new tool together.
+    let frames = &h.state().frames;
+    let click = frames
+        .iter()
+        .position(|(_, changed)| *changed)
+        .expect("a frame reports the change");
+    assert_eq!(
+        frames[click].0,
+        DragAction::BoxZoom,
+        "the click frame reports the new tool: {frames:?}"
+    );
+    assert_eq!(
+        frames.iter().filter(|(_, changed)| *changed).count(),
+        1,
+        "once: {frames:?}"
+    );
+    h.state_mut().frames.clear();
+    h.get_by_label("Fit").click();
+    h.run_steps(3);
+    assert!(
+        h.state()
+            .frames
+            .iter()
+            .all(|(tool, changed)| *tool == DragAction::BoxZoom && !changed),
+        "Fit is not a tool change: {:?}",
+        h.state().frames
+    );
+}
+
+// ---- #7. Escape and arrows are taken only when they act ----
+
+#[derive(Default)]
+struct Keyed {
+    pie: bool,
+    keys: Vec<bool>,
+    selected: bool,
+    rect: Option<egui::Rect>,
+    plot: Option<egui::Rect>,
+}
+
+fn show_keyed(ui: &mut egui::Ui, k: &mut Keyed) {
+    let xs: Vec<f64> = (0..30).map(f64::from).collect();
+    let r = if k.pie {
+        PieChart::new("keyed pie").show(ui, |pie| {
+            pie.slice(Slice::new("a", 3.0).color(RED));
+            pie.slice(Slice::new("b", 2.0).color(BLUE));
+        })
+    } else {
+        Plot::new("keyed").show(ui, |plot| {
+            plot.line(Line::new("l", xs.as_slice(), xs.as_slice()).width(4.0))
+        })
+    };
+    k.keys.push(r.interaction.consumed.keys);
+    k.selected = r.selected.is_some();
+    k.rect = Some(r.response.rect);
+    k.plot = r.plot_rect;
+}
+
+#[test]
+fn escape_and_arrows_are_taken_only_when_they_act() {
+    for pie in [false, true] {
+        let rs = render_state();
+        let mut h = harness(
+            &rs,
+            show_keyed,
+            Keyed {
+                pie,
+                ..Keyed::default()
+            },
+        );
+        h.run_steps(3);
+        // Focus without a selection: a click away from the data.
+        let rect = h.state().rect.expect("rect");
+        let empty = if pie {
+            rect.left_top() + egui::vec2(4.0, 4.0)
+        } else {
+            let plot = h.state().plot.expect("plot");
+            egui::pos2(
+                plot.left() + 0.8 * plot.width(),
+                plot.top() + 0.8 * plot.height(),
+            )
+        };
+        click_at(&mut h, empty);
+        assert!(!h.state().selected, "pie {pie}: nothing selected");
+        h.state_mut().keys.clear();
+        for key in [egui::Key::Escape, egui::Key::ArrowRight] {
+            h.key_press(key);
+            h.run_steps(2);
+        }
+        assert!(
+            h.state().keys.iter().all(|taken| !taken),
+            "pie {pie}: with nothing selected the keys are left to the parent"
+        );
+        // A selection: the arrows step it and are taken.
+        let on_data = if pie {
+            // The red slice's centroid.
+            let image = h.render().expect("render");
+            let (sum, n) = image
+                .enumerate_pixels()
+                .filter(|(_, _, p)| near(p, RED, 60))
+                .fold((egui::Vec2::ZERO, 0.0), |(sum, n), (x, y, _)| {
+                    (sum + egui::vec2(x as f32, y as f32), n + 1.0)
+                });
+            (sum / n).to_pos2()
+        } else {
+            let plot = h.state().plot.expect("plot");
+            // The line y = x from (0, 0) to (29, 29): its middle.
+            plot.center()
+        };
+        click_at(&mut h, on_data);
+        assert!(h.state().selected, "pie {pie}: a selection");
+        h.state_mut().keys.clear();
+        h.key_press(egui::Key::ArrowRight);
+        h.run_steps(2);
+        assert!(
+            h.state().keys.iter().any(|taken| *taken),
+            "pie {pie}: the arrow is taken"
+        );
+    }
+}
+
+// ---- #8. With both drag actions off, the tick-label drag still zooms ----
+
+#[test]
+fn a_tick_label_drag_zooms_with_both_drag_actions_off() {
+    let rs = render_state();
+    let xs: Vec<f64> = (0..50).map(f64::from).collect();
+    let ys: Vec<f64> = xs.iter().map(|x| (x * 0.2).sin()).collect();
+    let mut h = harness(
+        &rs,
+        move |ui, s: &mut Shown| {
+            let r = Plot::new("no drags")
+                .primary_drag(DragAction::None)
+                .secondary_drag(DragAction::None)
+                .allow_axis_zoom_drag(true)
+                .show(ui, |plot| {
+                    plot.line(Line::new("l", xs.as_slice(), ys.as_slice()))
+                });
+            s.record(&r);
+        },
+        Shown::default(),
+    );
+    h.run_steps(3);
+    let before = h.state().bounds.expect("bounds");
+    let plot = h.state().plot_rect.expect("plot");
+    drag(
+        &mut h,
+        egui::pos2(plot.center().x, plot.bottom() + 8.0),
+        egui::vec2(-20.0, 0.0),
+        3,
+    );
+    let after = h.state().bounds.expect("bounds");
+    assert!(
+        span(after.x()) > span(before.x()) * 1.2,
+        "{before:?} -> {after:?}"
+    );
+    assert_eq!(after.y(), before.y(), "only x");
+}
+
+// ---- #9. A band's explicit colour holds on both edges under a theme ----
+
+#[test]
+fn a_bands_explicit_colour_holds_on_both_edges_under_a_named_theme() {
+    let rs = render_state();
+    let xs: Vec<f64> = (0..40).map(f64::from).collect();
+    let lower: Vec<f64> = xs.iter().map(|x| (x * 0.2).sin()).collect();
+    let upper: Vec<f64> = lower.iter().map(|y| y + 4.0).collect();
+    let mut h = harness(
+        &rs,
+        move |ui, s: &mut Shown| {
+            let r = Plot::new("band colour")
+                .style(egui_figure::FiggyStyle::named(
+                    egui_figure::ThemeFamily::Gallery,
+                ))
+                .show(ui, |plot| {
+                    plot.band(
+                        egui_figure::Band::new(
+                            "b",
+                            xs.as_slice(),
+                            lower.as_slice(),
+                            upper.as_slice(),
+                        )
+                        .color(RED),
+                    );
+                });
+            s.record(&r);
+        },
+        Shown::default(),
+    );
+    h.run_steps(3);
+    let image = h.render().expect("render");
+    let plot = h.state().plot_rect.expect("plot");
+    // Each edge's ink, in the plot's lower and upper halves: the lower
+    // edge runs from y -1 to 1, the upper from 3 to 5, on -1..5.
+    let half = |top: bool| {
+        image
+            .enumerate_pixels()
+            .filter(|(x, y, p)| {
+                let (x, y) = (*x as f32, *y as f32);
+                plot.x_range().contains(x)
+                    && if top {
+                        y < plot.center().y && y > plot.top()
+                    } else {
+                        y > plot.center().y && y < plot.bottom()
+                    }
+                    && near(p, RED, 50)
+            })
+            .count()
+    };
+    let (upper_ink, lower_ink) = (half(true), half(false));
+    assert!(upper_ink > 100, "the upper edge is red: {upper_ink}");
+    assert!(lower_ink > 100, "the lower edge is red too: {lower_ink}");
+    assert!(h.state().errors.is_empty(), "{:?}", h.state().errors);
 }
