@@ -135,8 +135,10 @@ fn removing_an_item_draws_the_next_with_stale_columns() {
     h.run_steps(3);
     let only_b = h.state().seen.bounds.unwrap();
     eprintln!("only b: {only_b:?}");
+    // A constant line fits around its value: 1000 ± a tenth, 900..1100
+    // (the zero-span rule). The stale columns put a's y = 0 in the bounds.
     assert!(
-        only_b.min[1] > 900.0,
+        only_b.min[1] >= 900.0,
         "with only b (y = 1000) shown the y bounds should hold 1000: {only_b:?}"
     );
 }
@@ -447,7 +449,7 @@ fn a_double_click_reset_does_not_reach_linked_plots() {
         a: Seen::default(),
         b: Seen::default(),
     };
-    let group = egui::Id::new("review linked group");
+    let group = egui::Id::unique("review linked group");
     let mut h = harness(
         &rs,
         move |ui, s: &mut Linked| {

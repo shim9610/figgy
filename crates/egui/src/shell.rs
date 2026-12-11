@@ -86,7 +86,8 @@ pub(crate) trait PlotKind {
         plot: Rect,
     ) -> Result<(), Error>;
 
-    /// The item names in legend order.
+    /// The names of the legend's rows, in order: the items that have an
+    /// entry (an empty item has none).
     fn item_names(&self) -> Vec<&str>;
 
     /// A key of the data the plot uploads (each column's revision and
@@ -98,6 +99,7 @@ pub(crate) trait PlotKind {
 
     /// The column uploads asked of the renderer since the last call, taken
     /// (test support).
+    #[cfg(feature = "test-internals")]
     fn upload_attempts(&self) -> u64 {
         0
     }
@@ -320,6 +322,8 @@ struct Shown {
     plot_rect: Option<egui::Rect>,
     following: Option<bool>,
     selected_in_view: Option<bool>,
+    /// The automatic bounds were fitted this frame (a reset, new data).
+    fitted: bool,
 }
 
 /// Whether a widget takes drags and clicks at all: egui senses per widget,
@@ -556,6 +560,7 @@ pub(crate) fn show<R, K: PlotKind>(
         slot.panel_px = panel;
         slot.offset_px = offset;
         let error = slot.prepare_error.take().map(Error::Figgy);
+        let fits_before = slot.fits;
         let updated = update(
             renderer,
             slot,
@@ -650,6 +655,7 @@ pub(crate) fn show<R, K: PlotKind>(
             plot_rect,
             following: live.map(|_| following),
             selected_in_view,
+            fitted: slot.fits != fits_before || nav.reset,
         }
     });
     let shown = shown.unwrap_or_else(failed);
@@ -668,7 +674,16 @@ pub(crate) fn show<R, K: PlotKind>(
         }
         ui.ctx().request_repaint();
     }
-    if let (Some((group, _, shared)), true, Some(bounds)) = (link, wrote_bounds, memory.bounds) {
+    // The bounds the user set, and those a reset or a fit chose, reach the
+    // linked plots (B7).
+    let published = if wrote_bounds {
+        memory.bounds
+    } else if shown.fitted {
+        memory.bounds.or(shown.bounds)
+    } else {
+        None
+    };
+    if let (Some((group, _, shared)), Some(bounds)) = (link, published) {
         let generation = shared.map_or(0, |shared| shared.generation) + 1;
         memory.link_seen = generation;
         ui.ctx().data_mut(|data| {
@@ -846,6 +861,7 @@ fn failed(error: Error) -> Shown {
         plot_rect: None,
         following: None,
         selected_in_view: None,
+        fitted: false,
     }
 }
 
@@ -898,12 +914,14 @@ fn update<K: PlotKind>(
     }
     match memory.bounds {
         None => {
-            // A data revision or a document change: the plot asks the
-            // renderer for a fit on the first data, when the document
+            // A data revision or a change of the series set: the plot asks
+            // the renderer for a fit on the first data, when the series set
             // changed, and after that only when its policy says the data
             // calls for one. Bounds the host fixed on both axes are written
             // and never fitted.
-            let key = (slot.data_generation, slot.spec.unwrap_or(0));
+            // The shape, not the whole document: a title or a label that
+            // changes asks no fit (B3).
+            let key = (slot.data_generation, slot.shape.unwrap_or(0));
             if slot.fitted != Some(key) {
                 let fixed = frame.options.default_x.is_some() && frame.options.default_y.is_some();
                 let extents = kind.data_extents(renderer, frame)?;
@@ -1033,9 +1051,10 @@ fn update<K: PlotKind>(
                 next,
                 newest,
                 area,
-                // A drag or scroll mostly along x, or a box, moves the
-                // window in x; one mostly along y is a y pan.
-                (nav.boxed.is_some() && nav.boxed_axes[0]) || pan[0].abs() > pan[1].abs(),
+                // A drag or scroll mostly along x moves the window in x;
+                // one mostly along y is a y pan. A box in x is its own move.
+                pan[0].abs() > pan[1].abs(),
+                nav.boxed.is_some() && nav.boxed_axes[0],
                 follow.following,
             );
             // x navigation stays inside what the host lent: a zoom out
@@ -1102,12 +1121,16 @@ struct Follow<'a> {
 /// - **Paused.** The window is where the user puts it. Panning its right
 ///   edge forward to within a pixel column of the newest sample resumes
 ///   the follow at the newest sample.
+/// - **A box in x** (`x_box`) zooms to its span. Its right edge within a
+///   pixel column of the newest sample keeps (or resumes) the follow at
+///   the box's span; a box that ends before it pauses on the box.
 fn followed(
     current: PlotBounds,
     mut next: PlotBounds,
     newest: f64,
     area: Rect,
     x_pan: bool,
+    x_box: bool,
     following: &mut bool,
 ) -> PlotBounds {
     // No x movement: nothing to keep or drop. (Recomputing the edges from
@@ -1116,6 +1139,23 @@ fn followed(
         return next;
     }
     let span = next.max[0] - next.min[0];
+    let column = span / f64::from(area.width.max(1));
+    if x_box {
+        // A box zooms to its span (B5). One whose right edge reaches the
+        // newest sample keeps a following window following, at the box's
+        // span; one that ends before it pauses there.
+        if *following && next.max[0] >= current.max[0].min(newest) - column {
+            next.max[0] = current.max[0];
+            next.min[0] = current.max[0] - span;
+        } else if next.max[0] >= newest - column {
+            *following = true;
+            next.max[0] = newest;
+            next.min[0] = newest - span;
+        } else {
+            *following = false;
+        }
+        return next;
+    }
     if *following {
         if x_pan && next.max[0] < current.max[0] {
             *following = false;
@@ -1130,7 +1170,6 @@ fn followed(
             next.min[0] = current.max[0] - span;
         }
     } else if next.max[0] > current.max[0] {
-        let column = span / f64::from(area.width.max(1));
         if next.max[0] >= newest - column {
             *following = true;
             next.max[0] = newest;
@@ -1160,7 +1199,7 @@ fn within_x(mut bounds: PlotBounds, oldest: f64, newest: f64) -> PlotBounds {
 }
 
 /// The legend entry under `at`, by row: the legend box split into one row
-/// per item (`count`, hidden items included).
+/// per entry (`count`: the items with an entry, hidden ones included).
 fn legend_entry_at(
     config: &Config,
     slot: &WidgetSlot,
@@ -1434,15 +1473,22 @@ fn navigation(
                 continue;
             };
             if response.drag_started_by(button) {
-                memory.box_start = response.interact_pointer_pos();
+                // Where the button went down, not where the drag was
+                // recognised a few points later.
+                memory.box_start = ui
+                    .input(|input| input.pointer.press_origin())
+                    .or_else(|| response.interact_pointer_pos());
                 memory.box_axes = axes;
             }
             if response.drag_stopped_by(button)
                 && let (Some(start), Some(end)) =
                     (memory.box_start.take(), response.interact_pointer_pos())
             {
-                let a = start.clamp(rect.min, rect.max);
-                let b = end.clamp(rect.min, rect.max);
+                // The box is held to the plot area: one dragged past the
+                // plot's edge ends at that edge, not at the widget's (B5).
+                let area = memory.plot_rect.unwrap_or(rect);
+                let a = start.clamp(area.min, area.max);
+                let b = end.clamp(area.min, area.max);
                 let wide = !axes[0] || (a.x - b.x).abs() > 4.0;
                 let tall = !axes[1] || (a.y - b.y).abs() > 4.0;
                 if wide && tall {

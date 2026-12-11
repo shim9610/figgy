@@ -1,6 +1,7 @@
 //! [`MonotonicPlot`]: the live plot of monotonic-x lines (rules M1–M7),
 //! used as [`Plot`](crate::Plot) is.
 
+use std::collections::HashMap;
 use std::hash::Hash;
 
 use renderer::layout::Rect;
@@ -137,6 +138,9 @@ pub struct MonotonicGroup<'a> {
     /// revision alone names its data.
     buffer: Option<u64>,
     revision: u64,
+    /// A lent buffer's samples pushed so far (`MonotonicBuffer::pushed`);
+    /// 0 for a host's source.
+    pushed: u64,
     lines: Vec<MonotonicLine>,
 }
 
@@ -145,7 +149,7 @@ pub struct MonotonicGroup<'a> {
 enum Appended<'a> {
     /// A source of only the new samples.
     Source(&'a dyn ErasedSource),
-    /// The samples a buffer's last push added.
+    /// A buffer: the samples pushed since the plot last reduced it.
     Buffer(&'a dyn ErasedTail),
 }
 
@@ -160,9 +164,10 @@ impl<'a> MonotonicGroup<'a> {
     {
         let mut group = Self::new(name, buffer).revision(buffer.revision());
         group.buffer = buffer.issued();
-        if buffer.fresh() > 0 {
-            group.appended = Some(Appended::Buffer(buffer));
-        }
+        group.pushed = buffer.pushed();
+        // The plot merges every sample pushed since it last reduced the
+        // group, however many pushes that was.
+        group.appended = Some(Appended::Buffer(buffer));
         group
     }
 
@@ -175,6 +180,7 @@ impl<'a> MonotonicGroup<'a> {
             appended: None,
             buffer: None,
             revision: 0,
+            pushed: 0,
             lines: Vec::new(),
         }
     }
@@ -359,11 +365,34 @@ struct Live<'a> {
     hidden: Vec<String>,
 }
 
+/// Each line's identity, in legend order: its group's name, its own name
+/// and, for lines sharing both, their order. A removed group or line keeps
+/// the others' columns where they were (R2).
+fn line_keys(groups: &[MonotonicGroup<'_>]) -> Vec<u64> {
+    let mut seen: HashMap<(&str, &str), u64> = HashMap::new();
+    let mut keys = Vec::new();
+    for group in groups {
+        for line in &group.lines {
+            let nth = seen
+                .entry((group.name.as_str(), line.name.as_str()))
+                .or_insert(0);
+            keys.push(shell::fingerprint(|hasher| {
+                group.name.hash(hasher);
+                line.name.hash(hasher);
+                nth.hash(hasher);
+            }));
+            *nth += 1;
+        }
+    }
+    keys
+}
+
 impl Live<'_> {
     /// Every line with its series, in legend order. The envelope columns
     /// are named under the plot's id (`plot`): the column pool is the
     /// context's, so two live plots' `line0` must not share them.
     fn series(&self, plot: egui::Id, pixels_per_point: f32) -> Vec<(SeriesConfig, &str)> {
+        let keys = line_keys(&self.groups);
         let mut index = 0;
         let mut all = Vec::new();
         for group in &self.groups {
@@ -384,8 +413,9 @@ impl Live<'_> {
                     series = series.fill_to(f64::from(y));
                 }
                 let (x, y) = SeriesConfig::monotonic_column_ids(&format!(
-                    "egui_figure/{:016x}/line{index}",
-                    plot.value()
+                    "egui_figure/{:016x}/{:016x}",
+                    plot.value(),
+                    keys[index]
                 ));
                 series.x_column = x.into();
                 series.y_column = y.into();
@@ -475,6 +505,16 @@ impl PlotKind for Live<'_> {
                 }
             }
         });
+        slot.shape = Some(shell::fingerprint(|hasher| {
+            frame.hidden.hash(hasher);
+            for group in &self.groups {
+                group.name.hash(hasher);
+                for line in &group.lines {
+                    line.name.hash(hasher);
+                    line.channel.hash(hasher);
+                }
+            }
+        }));
         let respec = slot.spec != Some(spec);
         if respec {
             let current = renderer.monotonic_chart_ref(id)?.config().clone();
@@ -522,7 +562,7 @@ impl PlotKind for Live<'_> {
             if slot
                 .groups
                 .get(&group.name)
-                .is_some_and(|(buffer, _)| *buffer != group.buffer)
+                .is_some_and(|(buffer, _, _)| *buffer != group.buffer)
             {
                 replaced.extend(lines.map(|index| format!("line{index}")));
             }
@@ -538,11 +578,23 @@ impl PlotKind for Live<'_> {
                 .groups
                 .get(&group.name)
                 .copied()
-                .filter(|(buffer, _)| *buffer == group.buffer)
-                .map(|(_, revision)| revision);
-            if last == Some(group.revision) {
+                .filter(|(buffer, _, _)| *buffer == group.buffer)
+                .map(|(_, revision, pushed)| (revision, pushed));
+            if last.map(|(revision, _)| revision) == Some(group.revision) {
                 continue;
             }
+            // What the new samples since the last reduction are: one
+            // revision on for a host's source; for a buffer, every sample
+            // pushed since, however many pushes (B6).
+            let merge = match (last, group.appended) {
+                (Some((revision, _)), Some(Appended::Source(_))) => {
+                    revision.checked_add(1) == Some(group.revision)
+                }
+                (Some((_, pushed)), Some(Appended::Buffer(buffer))) => {
+                    buffer.since(pushed).is_some()
+                }
+                _ => false,
+            };
             let newest = group.source.newest_x();
             // The window at the newest sample, at the span shown.
             let at_newest = |[min, max]: [f64; 2]| MonotonicRange::X {
@@ -551,12 +603,12 @@ impl PlotKind for Live<'_> {
             };
             let mut chart = renderer.monotonic_chart(id)?;
             match (last, group.appended) {
-                (Some(last), Some(new)) if last.checked_add(1) == Some(group.revision) => {
+                (Some((_, pushed)), Some(new)) if merge => {
                     let options = MonotonicAppend::new(frame.following);
                     let slid = match new {
                         Appended::Source(new) => new.append(&mut chart, &group.name, options),
                         Appended::Buffer(buffer) => {
-                            buffer.append_fresh(&mut chart, &group.name, options)
+                            buffer.append_since(&mut chart, &group.name, pushed, options)
                         }
                     };
                     if slid.is_err() && frame.following {
@@ -606,12 +658,34 @@ impl PlotKind for Live<'_> {
                     None => reduced = true,
                 },
             }
-            slot.groups
-                .insert(group.name.clone(), (group.buffer, group.revision));
+            slot.groups.insert(
+                group.name.clone(),
+                (group.buffer, group.revision, group.pushed),
+            );
         }
         if reduced {
             slot.data_generation += 1;
         }
+        // A group the host stopped showing is forgotten: shown again, it is
+        // reduced from scratch (R2).
+        slot.groups
+            .retain(|name, _| self.groups.iter().any(|group| group.name == *name));
+        // A line index another line took (a group or line before it was
+        // removed or moved): a selection or hover on it ends (R2).
+        let keys = line_keys(&self.groups);
+        for (index, key) in slot.item_keys.iter().enumerate() {
+            if keys.get(index) != Some(key) {
+                replaced.push(format!("line{index}"));
+            }
+        }
+        if slot.pointer.hovered.as_ref().is_some_and(|hovered| {
+            replaced
+                .iter()
+                .any(|series| series == hovered.to_ref().series_id())
+        }) {
+            slot.pointer.hovered = None;
+        }
+        slot.item_keys = keys;
         if !replaced.is_empty() {
             let mut chart = renderer.monotonic_chart(id)?;
             let stale = chart

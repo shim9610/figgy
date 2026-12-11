@@ -189,6 +189,31 @@ pub(crate) struct General<'a> {
     hidden: Vec<String>,
     /// The column uploads asked of the renderer this frame.
     attempts: std::cell::Cell<u64>,
+    /// Each item's identity (`item_keys`), by index: its columns, summary
+    /// and selection follow it, not its place in the list.
+    keys: Vec<u64>,
+}
+
+/// Each item's identity: its kind, its name and, for items of one kind
+/// sharing a name, their order among them. An item removed or moved keeps
+/// its identity, so the next item never draws its columns (B1).
+fn item_keys(items: &[Item<'_>]) -> Vec<u64> {
+    let mut seen: std::collections::HashMap<(std::mem::Discriminant<Item<'_>>, &str), u64> =
+        std::collections::HashMap::new();
+    items
+        .iter()
+        .map(|item| {
+            let kind = std::mem::discriminant(item);
+            let nth = seen.entry((kind, item.name())).or_insert(0);
+            let key = shell::fingerprint(|hasher| {
+                kind.hash(hasher);
+                item.name().hash(hasher);
+                nth.hash(hasher);
+            });
+            *nth += 1;
+            key
+        })
+        .collect()
 }
 
 impl<'a> General<'a> {
@@ -197,7 +222,9 @@ impl<'a> General<'a> {
         marks: Vec<Mark<'a>>,
         polar: Option<PolarSpec>,
     ) -> Self {
+        let keys = item_keys(&items);
         Self {
+            keys,
             items,
             marks,
             polar,
@@ -216,9 +243,10 @@ impl<'a> General<'a> {
     }
 }
 
-/// The internal id of an item's column: never shown to the host.
-fn column_id(plot: egui::Id, index: usize, role: crate::items::Role) -> String {
-    format!("egui_figure/{:016x}/{index}/{role}", plot.value())
+/// The internal id of an item's column, by the item's identity
+/// (`item_keys`): never shown to the host.
+fn column_id(plot: egui::Id, key: u64, role: crate::items::Role) -> String {
+    format!("egui_figure/{:016x}/{key:016x}/{role}", plot.value())
 }
 
 impl General<'_> {
@@ -242,9 +270,10 @@ impl General<'_> {
                     known = false;
                     return;
                 }
-                let Ok(column) =
-                    renderer::Chart::slot_extent(renderer, &column_id(plot, index, role))
-                else {
+                let Ok(column) = renderer::Chart::slot_extent(
+                    renderer,
+                    &column_id(plot, self.keys[index], role),
+                ) else {
                     known = false;
                     return;
                 };
@@ -339,7 +368,7 @@ impl General<'_> {
             item.write_series(
                 index,
                 frame.pixels_per_point,
-                |role| column_id(frame.id, index, role),
+                |role| column_id(frame.id, self.keys[index], role),
                 &mut written,
             );
             let hidden = frame.hidden.iter().any(|name| name == item.name());
@@ -439,8 +468,17 @@ impl General<'_> {
             .ok()
             .map_or(0.0, |area| f64::from(area.0.width));
         // A data selection on a series whose summary changed names a row
-        // of the old summary: it ends.
-        let mut stale: Option<String> = None;
+        // of the old summary: it ends, whichever candle series it is on
+        // (R1: every changed series counts, not only the last).
+        let selected = |series: &str| {
+            config.picked_data.as_ref().is_some_and(|selection| {
+                selection
+                    .refs
+                    .iter()
+                    .any(|picked| picked.series_id() == series)
+            })
+        };
+        let mut drop_selection = false;
         for (index, item) in self.items.iter_mut().enumerate() {
             let Item::Candles(candles) = item else {
                 continue;
@@ -463,19 +501,17 @@ impl General<'_> {
             if level == 0 {
                 slot.summaries.remove(&series);
                 candles.summary = None;
-                if was.is_some() {
-                    stale = Some(series);
-                }
+                drop_selection |= was.is_some() && selected(&series);
                 continue;
             }
-            if was != Some(level) {
-                stale = Some(series.clone());
-            }
+            drop_selection |= was != Some(level) && selected(&series);
             let ohlc = candles.ohlc();
             let key = crate::summary::SummaryKey {
+                item: self.keys[index],
                 revision: candles.revision,
                 len: ohlc.len(),
                 level,
+                slot: candles.slot.to_bits(),
             };
             let summary = match slot.summaries.get(&series) {
                 Some((made, summary)) if *made == key => summary.clone(),
@@ -487,17 +523,10 @@ impl General<'_> {
             };
             candles.summary = Some(summary);
         }
-        if let Some(series) = stale {
+        if drop_selection {
             let mut config = renderer.chart(id)?.config().clone();
-            if config.picked_data.as_ref().is_some_and(|selection| {
-                selection
-                    .refs
-                    .iter()
-                    .any(|picked| picked.series_id() == series)
-            }) {
-                config.picked_data = None;
-                renderer.chart_mut(id)?.set_config(config)?;
-            }
+            config.picked_data = None;
+            renderer.chart_mut(id)?.set_config(config)?;
         }
         Ok(())
     }
@@ -526,7 +555,7 @@ impl General<'_> {
                 if error.is_some() {
                     return;
                 }
-                let id = column_id(plot, index, role);
+                let id = column_id(plot, self.keys[index], role);
                 let generation = ColumnGeneration {
                     revision,
                     len: upload.len(),
@@ -624,7 +653,7 @@ impl PlotKind for General<'_> {
                 let revision = item.revision();
                 item.for_each_upload(|role, upload| {
                     slot.columns.insert(
-                        column_id(frame.id, index, role),
+                        column_id(frame.id, self.keys[index], role),
                         ColumnGeneration {
                             revision,
                             len: upload.len(),
@@ -636,8 +665,12 @@ impl PlotKind for General<'_> {
             slot.data_generation += 1;
         } else if self.upload(renderer, Some(slot), frame.id)? {
             slot.data_generation += 1;
+            // Other data is under a still pointer: ask the hover again,
+            // and drop a pick asked of the old data (B4).
+            slot.pointer.hover_stale = true;
+            slot.pointer.hover_ticket = None;
         }
-        drop_stale_selection(&self.items, renderer, id)?;
+        drop_stale_picks(&self.items, &self.keys, renderer, slot, id)?;
         let spec = shell::fingerprint(|hasher| {
             shell::hash_frame(frame, hasher);
             self.items.len().hash(hasher);
@@ -653,6 +686,17 @@ impl PlotKind for General<'_> {
                 view.hash(hasher);
             }
         });
+        slot.shape = Some(shell::fingerprint(|hasher| {
+            self.keys.hash(hasher);
+            for item in &self.items {
+                empty(item).hash(hasher);
+            }
+            frame.hidden.hash(hasher);
+            if let Some(polar) = &self.polar {
+                polar.hash(hasher);
+            }
+            self.view_3d.is_some().hash(hasher);
+        }));
         let placed = renderer.chart(id)?.config().chart_area.0 == frame.panel;
         let rewritten = slot.spec != Some(spec) || !placed;
         if rewritten {
@@ -895,7 +939,12 @@ impl PlotKind for General<'_> {
     }
 
     fn item_names(&self) -> Vec<&str> {
-        self.items.iter().map(Item::name).collect()
+        // The legend's rows: an empty item has no series and no entry (B2).
+        self.items
+            .iter()
+            .filter(|item| !empty(item))
+            .map(Item::name)
+            .collect()
     }
 
     fn upload_key(&self) -> Option<u64> {
@@ -910,6 +959,7 @@ impl PlotKind for General<'_> {
         }))
     }
 
+    #[cfg(feature = "test-internals")]
     fn upload_attempts(&self) -> u64 {
         // Taken: each upload is counted once.
         self.attempts.replace(0)
@@ -1045,55 +1095,93 @@ fn empty(item: &Item<'_>) -> bool {
     empty
 }
 
-/// Ends a data selection the data no longer has: its item is gone or
-/// empty, its point index is past the rows, or its cell is past the grid.
-/// Left in place, it would report an index the host cannot look up and
-/// draw its highlight on nothing.
-fn drop_stale_selection(
+/// Whether a picked or selected datum names something the data no longer
+/// has: its item is gone, empty or another item now (`keys` against
+/// `before`, the identities of the frame it was picked on), its point
+/// index is past the rows, or its cell is past the grid.
+fn names_stale_data(
+    reference: &renderer::config::PickedDataRef,
     items: &[Item<'_>],
+    keys: &[u64],
+    before: &[u64],
+) -> bool {
+    use renderer::config::PickedDataRef;
+    // Series ids are `item{index}`, with a suffix for an item's other
+    // series (`item0.lower`).
+    let Some(index) = reference
+        .series_id()
+        .strip_prefix("item")
+        .and_then(|rest| rest.split('.').next())
+        .and_then(|digits| digits.parse::<usize>().ok())
+    else {
+        return false;
+    };
+    let Some(item) = items.get(index) else {
+        return true;
+    };
+    // The index changed owner: another item took the place (B1).
+    if before
+        .get(index)
+        .is_some_and(|key| Some(key) != keys.get(index))
+    {
+        return true;
+    }
+    if empty(item) {
+        return true;
+    }
+    match reference {
+        PickedDataRef::Point { point_index, .. } => {
+            let mut rows = 0;
+            item.for_each_upload(|_, upload| rows = rows.max(upload.len()));
+            *point_index >= rows
+        }
+        PickedDataRef::MatrixCell {
+            x_index, y_index, ..
+        } => item
+            .grid()
+            .is_some_and(|[columns, rows]| *x_index >= columns || *y_index >= rows),
+        _ => false,
+    }
+}
+
+/// Ends a data selection, and drops a hover pick, that names data the
+/// plot no longer has (`names_stale_data`). Left in place, either would
+/// report an index the host cannot look up, and the selection would draw
+/// its highlight on nothing (B1, B4).
+fn drop_stale_picks(
+    items: &[Item<'_>],
+    keys: &[u64],
     renderer: &mut Renderer,
+    slot: &mut WidgetSlot,
     id: renderer::ChartId,
 ) -> Result<(), Error> {
-    use renderer::config::PickedDataRef;
-    let Some(selection) = renderer.chart(id)?.config().picked_data.as_ref() else {
-        return Ok(());
-    };
-    let stale = selection.refs.iter().any(|reference| {
-        // Series ids are `item{index}`, with a suffix for an item's other
-        // series (`item0.lower`).
-        let Some(index) = reference
-            .series_id()
-            .strip_prefix("item")
-            .and_then(|rest| rest.split('.').next())
-            .and_then(|digits| digits.parse::<usize>().ok())
-        else {
-            return false;
-        };
-        let Some(item) = items.get(index) else {
-            return true;
-        };
-        if empty(item) {
-            return true;
-        }
-        match reference {
-            PickedDataRef::Point { point_index, .. } => {
-                let mut rows = 0;
-                item.for_each_upload(|_, upload| rows = rows.max(upload.len()));
-                *point_index >= rows
-            }
-            PickedDataRef::MatrixCell {
-                x_index, y_index, ..
-            } => item
-                .grid()
-                .is_some_and(|[columns, rows]| *x_index >= columns || *y_index >= rows),
-            _ => false,
-        }
-    });
+    let before = &slot.item_keys;
+    if slot
+        .pointer
+        .hovered
+        .as_ref()
+        .is_some_and(|hovered| names_stale_data(&hovered.to_ref(), items, keys, before))
+    {
+        slot.pointer.hovered = None;
+    }
+    let stale = renderer
+        .chart(id)?
+        .config()
+        .picked_data
+        .as_ref()
+        .is_some_and(|selection| {
+            selection
+                .refs
+                .iter()
+                .any(|reference| names_stale_data(reference, items, keys, before))
+        });
     if stale {
         let mut config = renderer.chart(id)?.config().clone();
         config.picked_data = None;
         renderer.chart_mut(id)?.set_config(config)?;
     }
+    slot.item_keys.clear();
+    slot.item_keys.extend_from_slice(keys);
     Ok(())
 }
 

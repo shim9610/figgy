@@ -40,9 +40,14 @@ pub(crate) struct Summary {
 /// The source rows and the level a cached summary was made from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SummaryKey {
+    /// The item's identity: another item at the same index is other data.
+    pub(crate) item: u64,
     pub(crate) revision: u64,
     pub(crate) len: usize,
     pub(crate) level: u32,
+    /// The candles' slot spacing, as bits: another spacing groups other
+    /// candles.
+    pub(crate) slot: u64,
 }
 
 /// The host's OHLC slices, in x order.
