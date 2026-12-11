@@ -239,6 +239,9 @@ struct PlotMemory {
     /// Which axes hold bounds the user set (here or in a linked plot), as
     /// egui_plot's `bounds_modified`; the others are automatic.
     user: [bool; 2],
+    /// The bounds the plot showed last frame: where an unlinked axis
+    /// starts when a link writes the other (G1).
+    shown: Option<PlotBounds>,
     /// The data the renderer refused last ([`PlotKind::upload_key`]) and
     /// why: the same data is not uploaded again.
     refused: Option<Refusal>,
@@ -482,7 +485,10 @@ pub(crate) fn show<R, K: PlotKind>(
                 memory.fit = true;
             }
         } else {
-            let mut bounds = memory.bounds.unwrap_or(shared.bounds);
+            // Only the linked axes are written. An unlinked axis starts
+            // from this plot's own bounds and stays automatic unless the
+            // user set it: `update` fits it per axis (G1).
+            let mut bounds = memory.bounds.or(memory.shown).unwrap_or(shared.bounds);
             for (axis, linked) in axes.into_iter().enumerate() {
                 if linked {
                     bounds.min[axis] = shared.bounds.min[axis];
@@ -775,10 +781,17 @@ pub(crate) fn show<R, K: PlotKind>(
         ui.ctx().request_repaint();
     }
     // The bounds the user set, and those a reset or a fit chose, reach the
-    // linked plots (B7).
-    let published = if wrote_bounds {
+    // linked plots (B7). A fit is shared as automatic only when every linked axis is
+    // automatic: a fit of an unlinked axis leaves the group alone (G1).
+    let linked_automatic = link.is_some_and(|(_, axes, _)| {
+        (0..2).all(|axis| !axes[axis] || memory.bounds.is_none() || !memory.user[axis])
+    });
+    // A move reaches the group when it moved a linked axis.
+    let moved_linked =
+        link.is_some_and(|(_, axes, _)| (0..2).any(|axis| axes[axis] && moved[axis]));
+    let published = if wrote_bounds && moved_linked {
         memory.bounds
-    } else if shown.fitted {
+    } else if shown.fitted && linked_automatic {
         memory.bounds.or(shown.bounds)
     } else {
         None
@@ -786,7 +799,7 @@ pub(crate) fn show<R, K: PlotKind>(
     if let (Some((group, _, shared)), Some(bounds)) = (link, published) {
         let generation = shared.map_or(0, |shared| shared.generation) + 1;
         memory.link_seen = generation;
-        let auto = !wrote_bounds;
+        let auto = !(wrote_bounds && moved_linked);
         ui.ctx().data_mut(|data| {
             data.insert_temp(
                 group,
@@ -817,6 +830,7 @@ pub(crate) fn show<R, K: PlotKind>(
             (shared, axes)
         });
     memory.plot_rect = shown.plot_rect;
+    memory.shown = shown.bounds;
     ui.ctx()
         .data_mut(|data| data.insert_temp(id, memory.clone()));
 
@@ -1023,58 +1037,72 @@ fn update<K: PlotKind>(
             chosen.max[0] = shown.max[0];
         }
     }
-    match memory.bounds {
-        None => {
-            // A data revision or a change of the series set: the plot asks
-            // the renderer for a fit on the first data, when the series set
-            // changed, and after that only when its policy says the data
-            // calls for one. Bounds the host fixed on both axes are written
-            // and never fitted.
-            // The shape, not the whole document: a title or a label that
-            // changes asks no fit (B3).
-            let key = (slot.data_generation, slot.shape.unwrap_or(0));
-            if slot.fitted != Some(key) {
-                let fixed = frame.options.default_x.is_some() && frame.options.default_y.is_some();
-                let extents = kind.data_extents(renderer, frame)?;
-                let first = slot.fitted.map(|(_, spec)| spec) != Some(key.1);
-                let shown = bounds_of(target.config(renderer)?);
-                let fit = first
-                    || match (extents, slot.fit_extents) {
-                        (Some(now), Some(last)) => {
-                            !fixed
-                                && (slot.reshaped
-                                    || asks_for_fit(frame.options.auto_fit, now, last, shown))
-                        }
-                        // The kind cannot read its data's extents: fit.
-                        _ => !fixed || slot.fit_extents.is_none(),
-                    };
-                if fit {
-                    kind.auto_fit(renderer, slot, !fixed)?;
-                    if !fixed {
-                        slot.fits += 1;
+    // Per axis, as egui_plot's `bounds_modified`: an axis the user set is
+    // held at `memory.bounds`, any other is fitted to the data (G1).
+    let automatic = match memory.bounds {
+        None => [true, true],
+        Some(_) => [!memory.user[0], !memory.user[1]],
+    };
+    if automatic != [false, false] {
+        // A data revision or a change of the series set: the plot asks
+        // the renderer for a fit on the first data, when the series set
+        // changed, and after that only when its policy says the data
+        // calls for one. Bounds the host fixed on both axes are written
+        // and never fitted.
+        // The shape, not the whole document: a title or a label that
+        // changes asks no fit (B3).
+        let key = (slot.data_generation, slot.shape.unwrap_or(0));
+        if slot.fitted != Some(key) {
+            let fixed = frame.options.default_x.is_some() && frame.options.default_y.is_some();
+            let extents = kind.data_extents(renderer, frame)?;
+            let first = slot.fitted.map(|(_, spec)| spec) != Some(key.1);
+            let shown = bounds_of(target.config(renderer)?);
+            let fit = first
+                || match (extents, slot.fit_extents) {
+                    (Some(now), Some(last)) => {
+                        !fixed
+                            && (slot.reshaped
+                                || asks_for_fit(frame.options.auto_fit, now, last, shown))
                     }
-                    let fitted = bounds_of(target.config(renderer)?);
-                    let adjusted = adjust(fitted, frame.options);
-                    if adjusted != fitted && adjusted.is_valid() {
-                        kind.set_bounds(renderer, slot, adjusted)?;
-                    }
-                    slot.fit_extents = extents.or(Some(DataExtents::EMPTY));
-                    slot.reshaped = false;
-                } else if let (Some(now), Some(mut last)) = (extents, slot.fit_extents)
-                    && let Some(color) =
-                        asks_for_colors(frame.options.auto_fit, now.color, last.color)
-                {
-                    kind.fit_colors(renderer, slot, color)?;
-                    last.color = color;
-                    slot.fit_extents = Some(last);
+                    // The kind cannot read its data's extents: fit.
+                    _ => !fixed || slot.fit_extents.is_none(),
+                };
+            if fit {
+                kind.auto_fit(renderer, slot, !fixed)?;
+                if !fixed {
+                    slot.fits += 1;
                 }
-                slot.fitted = Some(key);
+                let fitted = bounds_of(target.config(renderer)?);
+                let adjusted = adjust(fitted, frame.options);
+                if adjusted != fitted && adjusted.is_valid() {
+                    kind.set_bounds(renderer, slot, adjusted)?;
+                }
+                slot.fit_extents = extents.or(Some(DataExtents::EMPTY));
+                slot.reshaped = false;
+            } else if let (Some(now), Some(mut last)) = (extents, slot.fit_extents)
+                && let Some(color) = asks_for_colors(frame.options.auto_fit, now.color, last.color)
+            {
+                kind.fit_colors(renderer, slot, color)?;
+                last.color = color;
+                slot.fit_extents = Some(last);
+            }
+            slot.fitted = Some(key);
+        }
+    }
+    if let Some(chosen) = memory.bounds {
+        // The user's axes are applied when the chart drifted from them; an
+        // automatic axis keeps what the fit chose.
+        let shown = bounds_of(target.config(renderer)?);
+        let mut bounds = chosen;
+        for axis in 0..2 {
+            if automatic[axis] {
+                bounds.min[axis] = shown.min[axis];
+                bounds.max[axis] = shown.max[axis];
             }
         }
-        Some(bounds) => {
-            if bounds_of(target.config(renderer)?) != bounds && bounds.is_valid() {
-                kind.set_bounds(renderer, slot, bounds)?;
-            }
+        memory.bounds = Some(bounds);
+        if shown != bounds && bounds.is_valid() {
+            kind.set_bounds(renderer, slot, bounds)?;
         }
     }
 
@@ -1210,7 +1238,10 @@ fn update<K: PlotKind>(
         if next != current && next.is_valid() {
             *moved = [next.x() != current.x(), next.y() != current.y()];
             memory.bounds = Some(next);
-            memory.user = [true, true];
+            // Only the axes the move changed are the user's (as egui_plot).
+            for axis in 0..2 {
+                memory.user[axis] |= moved[axis];
+            }
             kind.set_bounds(renderer, slot, next)?;
             *wrote_bounds = true;
         }
