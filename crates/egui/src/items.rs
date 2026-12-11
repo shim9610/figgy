@@ -25,6 +25,10 @@ impl ColumnSource for Positions {
             dst.write_value(index, index as f64);
         }
     }
+
+    fn value_at(&self, index: usize) -> Option<f64> {
+        (index < self.0).then_some(index as f64)
+    }
 }
 
 /// A borrowed source, sized so it can be stored behind `dyn`.
@@ -49,6 +53,10 @@ impl<S: ColumnSource + ?Sized> ColumnSource for Borrowed<'_, S> {
         dst: &mut ColumnPairWriter<'_>,
     ) -> Result<(), renderer::ColumnRangeWriteError> {
         self.0.write_pair_range(start, dst)
+    }
+
+    fn value_at(&self, index: usize) -> Option<f64> {
+        self.0.value_at(index)
     }
 }
 
@@ -951,7 +959,102 @@ pub(crate) enum Item<'a> {
     Points3D(crate::plot3d::Points3D<'a>),
 }
 
+/// A value for a readout: whole numbers without a fraction, others to six
+/// decimals with trailing zeros trimmed.
+fn shown_value(value: f64) -> String {
+    if value.fract() == 0.0 && value.abs() < 1e15 {
+        format!("{value:.0}")
+    } else {
+        let text = format!("{value:.6}");
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    }
+}
+
 impl<'a> Item<'a> {
+    /// The values of the datum `index` names, read from the sources the
+    /// host lent this frame (`ColumnSource::value_at`, nothing kept): the
+    /// hover tooltip's lines. `None` where a source cannot read one value.
+    pub(crate) fn readout(&self, index: &crate::DataIndex) -> Option<String> {
+        use crate::DataIndex;
+        let at = |source: &Source<'_>, i: usize| source.value_at(i).map(shown_value);
+        match (self, index) {
+            (Self::Line(item), DataIndex::Point { index, .. }) => Some(format!(
+                "x = {}\ny = {}",
+                at(&item.x, *index)?,
+                at(&item.y, *index)?
+            )),
+            (Self::Points(item), DataIndex::Point { index, .. }) => Some(format!(
+                "x = {}\ny = {}",
+                at(&item.x, *index)?,
+                at(&item.y, *index)?
+            )),
+            (Self::Bars(item), DataIndex::Point { index, .. } | DataIndex::Bin { index, .. }) => {
+                let value = at(&item.values, *index)?;
+                Some(
+                    match item.categories.as_ref().and_then(|names| names.get(*index)) {
+                        Some(category) => format!("{category}\nvalue = {value}"),
+                        None => format!("value = {value}"),
+                    },
+                )
+            }
+            (
+                Self::Histogram(item),
+                DataIndex::Point { index, .. } | DataIndex::Bin { index, .. },
+            ) => Some(format!(
+                "[{}, {})\ncount = {}",
+                at(&item.edges, *index)?,
+                at(&item.edges, index + 1)?,
+                at(&item.counts, *index)?
+            )),
+            (Self::Heatmap(item), DataIndex::Cell { x, y, .. }) => {
+                let value = item.columns.get(*x)?.value_at(*y).map(shown_value)?;
+                Some(format!(
+                    "x = {}\ny = {}\nvalue = {value}",
+                    at(&item.x, *x)?,
+                    at(&item.y, *y)?
+                ))
+            }
+            (
+                Self::BoxPlot(item),
+                DataIndex::Point { index, .. } | DataIndex::Bin { index, .. },
+            ) => {
+                let mut text = String::new();
+                if let Some(category) = item.categories.as_ref().and_then(|names| names.get(*index))
+                {
+                    text.push_str(category);
+                    text.push('\n');
+                }
+                text.push_str(&format!(
+                    "upper whisker = {}\nq3 = {}\nmedian = {}\nq1 = {}\nlower whisker = {}",
+                    at(&item.upper_whisker, *index)?,
+                    at(&item.q3, *index)?,
+                    at(&item.median, *index)?,
+                    at(&item.q1, *index)?,
+                    at(&item.lower_whisker, *index)?
+                ));
+                Some(text)
+            }
+            (
+                Self::Candles(item),
+                DataIndex::Point { index, .. } | DataIndex::Bin { index, .. },
+            ) if item.summary.is_none() => Some(format!(
+                "x = {}\nopen = {}\nhigh = {}\nlow = {}\nclose = {}",
+                shown_value(*item.x.get(*index)?),
+                shown_value(*item.open.get(*index)?),
+                shown_value(*item.high.get(*index)?),
+                shown_value(*item.low.get(*index)?),
+                shown_value(*item.close.get(*index)?)
+            )),
+            (Self::Band(item), DataIndex::Point { index, .. }) => Some(format!(
+                "x = {}\nlower = {}\nupper = {}",
+                at(&item.x, *index)?,
+                at(&item.lower, *index)?,
+                at(&item.upper, *index)?
+            )),
+            _ => None,
+        }
+    }
+
     pub(crate) fn name(&self) -> &str {
         match self {
             Self::Line(item) => &item.name,

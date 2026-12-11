@@ -1112,6 +1112,19 @@ impl PlotKind for General<'_> {
         Ok(())
     }
 
+    fn readout(&self, hovered: &crate::DataIndex) -> Option<String> {
+        // Series ids are `item{index}`, with a suffix for an item's other
+        // series (`item0.lower`).
+        let index: usize = hovered
+            .series_id()
+            .strip_prefix("item")?
+            .split('.')
+            .next()?
+            .parse()
+            .ok()?;
+        self.items.get(index)?.readout(hovered)
+    }
+
     fn legend_identities(&self) -> Vec<u64> {
         // The legend's rows: an empty item has no series and no entry (B2).
         self.items

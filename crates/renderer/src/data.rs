@@ -408,6 +408,14 @@ pub trait ColumnSource {
     ) -> std::result::Result<(), ColumnRangeWriteError> {
         Err(ColumnRangeWriteError::Unsupported)
     }
+
+    /// The value at `index` as the host holds it, for a readout such as a
+    /// hover tooltip; `None` past the end, for a null, or where the source
+    /// cannot read one value (the default). It reads the lent source and
+    /// keeps nothing (rule 2).
+    fn value_at(&self, _index: usize) -> Option<f64> {
+        None
+    }
 }
 
 /// High-precision column upload path.
@@ -552,6 +560,9 @@ impl ColumnSource for [f64] {
     ) -> std::result::Result<(), ColumnRangeWriteError> {
         write_value_range(self, start, dst, |value| value)
     }
+    fn value_at(&self, index: usize) -> Option<f64> {
+        self.get(index).copied()
+    }
 }
 
 impl HiLoColumnSource for [f64] {
@@ -588,6 +599,9 @@ impl ColumnSource for [u32] {
     ) -> std::result::Result<(), ColumnRangeWriteError> {
         write_value_range(self, start, dst, f64::from)
     }
+    fn value_at(&self, index: usize) -> Option<f64> {
+        self.get(index).copied().map(f64::from)
+    }
 }
 
 // An f32 slice writes `(value, 0)`: single lane (#317).
@@ -607,6 +621,9 @@ impl ColumnSource for [f32] {
         dst: &mut ColumnPairWriter<'_>,
     ) -> std::result::Result<(), ColumnRangeWriteError> {
         write_range_with(self, start, dst, |value| (value, 0.0))
+    }
+    fn value_at(&self, index: usize) -> Option<f64> {
+        self.get(index).copied().map(f64::from)
     }
 }
 
@@ -640,6 +657,9 @@ impl ColumnSource for [Option<f64>] {
         dst: &mut ColumnPairWriter<'_>,
     ) -> std::result::Result<(), ColumnRangeWriteError> {
         write_value_range(self, start, dst, optional)
+    }
+    fn value_at(&self, index: usize) -> Option<f64> {
+        self.get(index).copied().flatten()
     }
 }
 
@@ -753,6 +773,20 @@ mod tests {
     use super::*;
 
     type Bounds = Option<crate::StreamBounds>;
+
+    #[test]
+    fn a_slice_reads_one_value_as_the_host_holds_it() {
+        let f64s = [1.25_f64, 1e300];
+        let f32s = [2.5_f32];
+        let u32s = [7_u32];
+        let optional = [Some(3.0), None];
+        assert_eq!(ColumnSource::value_at(&f64s[..], 1), Some(1e300));
+        assert_eq!(ColumnSource::value_at(&f64s[..], 2), None);
+        assert_eq!(ColumnSource::value_at(&f32s[..], 0), Some(2.5));
+        assert_eq!(ColumnSource::value_at(&u32s[..], 0), Some(7.0));
+        assert_eq!(ColumnSource::value_at(&optional[..], 0), Some(3.0));
+        assert_eq!(ColumnSource::value_at(&optional[..], 1), None);
+    }
 
     fn upload(
         len: usize,
