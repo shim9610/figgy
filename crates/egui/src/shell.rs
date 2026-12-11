@@ -195,6 +195,8 @@ pub(crate) struct Frame<'a> {
     pub(crate) manual: Option<PlotBounds>,
     /// A live plot follows its newest samples: appends slide the window.
     pub(crate) following: bool,
+    /// The egui pass being shown.
+    pub(crate) pass: u64,
 }
 
 /// Per-plot state in egui's memory, by the plot's id: the bounds the user
@@ -292,6 +294,10 @@ pub(crate) fn follow_request_id(id: egui::Id) -> egui::Id {
 struct LinkMemory {
     bounds: PlotBounds,
     generation: u64,
+    /// The bounds came from a fit or a reset, not from the user (as
+    /// egui_plot's `bounds_modified`): a linked plot keeps fitting its own
+    /// data instead of holding them as the user's (N4).
+    auto: bool,
 }
 
 /// The pointer a cursor group shares, by the group's id.
@@ -459,14 +465,22 @@ pub(crate) fn show<R, K: PlotKind>(
         && shared.generation > memory.link_seen
     {
         memory.link_seen = shared.generation;
-        let mut bounds = memory.bounds.unwrap_or(shared.bounds);
-        for (axis, linked) in axes.into_iter().enumerate() {
-            if linked {
-                bounds.min[axis] = shared.bounds.min[axis];
-                bounds.max[axis] = shared.bounds.max[axis];
+        if shared.auto && axes == [true, true] {
+            // Automatic bounds in the group: this plot returns to its own
+            // automatic bounds too (N4).
+            if memory.bounds.take().is_some() {
+                memory.fit = true;
             }
+        } else {
+            let mut bounds = memory.bounds.unwrap_or(shared.bounds);
+            for (axis, linked) in axes.into_iter().enumerate() {
+                if linked {
+                    bounds.min[axis] = shared.bounds.min[axis];
+                    bounds.max[axis] = shared.bounds.max[axis];
+                }
+            }
+            memory.bounds = Some(bounds);
         }
-        memory.bounds = Some(bounds);
     }
 
     // A live plot follows its newest samples until the user pans back, and
@@ -545,6 +559,7 @@ pub(crate) fn show<R, K: PlotKind>(
             hidden: &hidden,
             manual: memory.bounds,
             following,
+            pass,
         };
         // Data the renderer refused is not uploaded again: the plot reports
         // the refusal until an item's revision or length changes.
@@ -712,7 +727,15 @@ pub(crate) fn show<R, K: PlotKind>(
             // A refused upload: room is made from the plots not shown this
             // frame, least recently shown first, and the frame tried again;
             // the refusal stands only when none is left (A1).
-            if matches!(shown.error, Some(Error::UploadRefused { .. })) {
+            // Running the frame again is sound only because a refused upload
+            // fails in `sync`, before any input is applied: the refused frame
+            // took no click, drag or key. A frame that did apply input (it
+            // never should) is not run again, so no input is applied twice.
+            let input_applied = state
+                .widgets
+                .get(&id)
+                .is_some_and(|slot| slot.input_pass == pass);
+            if matches!(shown.error, Some(Error::UploadRefused { .. })) && !input_applied {
                 match state.evict_one(id, pass) {
                     Ok(true) => continue,
                     Ok(false) => {}
@@ -750,8 +773,16 @@ pub(crate) fn show<R, K: PlotKind>(
     if let (Some((group, _, shared)), Some(bounds)) = (link, published) {
         let generation = shared.map_or(0, |shared| shared.generation) + 1;
         memory.link_seen = generation;
+        let auto = !wrote_bounds;
         ui.ctx().data_mut(|data| {
-            data.insert_temp(group, LinkMemory { bounds, generation });
+            data.insert_temp(
+                group,
+                LinkMemory {
+                    bounds,
+                    generation,
+                    auto,
+                },
+            );
         });
     }
     let cursor = options
@@ -1034,7 +1065,10 @@ fn update<K: PlotKind>(
     }
 
     // figgy's interactions, then egui_plot's navigation on what they left.
+    // An upload is refused in `sync` above, before this: the shell's
+    // eviction retry (A1) relies on it.
     let outcome = input::handle(renderer, slot, events)?;
+    slot.input_pass = frame.pass;
     if let Some(plot) = outcome.plot_resize {
         kind.resize_plot(renderer, target, frame.panel, plot)?;
     }
@@ -1093,6 +1127,15 @@ fn update<K: PlotKind>(
             }
         }
         if let Some([x0, y0, x1, y1]) = nav.boxed {
+            // On a live plot the box's x is held to the plot area: one
+            // ending in the right margin keeps its span from where the user
+            // pressed to the plot's edge (B5).
+            let (x0, x1) = if follow.newest.is_some() {
+                let (left, right) = (area.x as f32, (area.x + area.width) as f32);
+                (x0.clamp(left, right), x1.clamp(left, right))
+            } else {
+                (x0, x1)
+            };
             let a = px_to_data([x0, y0], area, current);
             let b = px_to_data([x1, y1], area, current);
             // A box zooms the axes its tool names; the others keep theirs.

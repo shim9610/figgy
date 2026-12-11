@@ -130,6 +130,14 @@ impl MonotonicLine {
 /// samples (M4): the window slides while the plot follows the data, and
 /// stays where it is while the user has panned back (see
 /// [`MonotonicPlot`]'s "Following").
+///
+/// **One group per plot in this release.** A plot's groups share its x
+/// axis, which this release moves for one group at a time, so a plot given
+/// a second group draws the first and reports
+/// [`Error::SeveralLiveGroups`](crate::Error::SeveralLiveGroups). Show
+/// series sampled at other rates or starts in separate `MonotonicPlot`s;
+/// channels of one source are lines of one group and share a plot
+/// ([#618](https://github.com/shim9610/figgy/issues/618)).
 pub struct MonotonicGroup<'a> {
     name: String,
     source: &'a dyn ErasedSource,
@@ -212,6 +220,14 @@ impl<'a> MonotonicGroup<'a> {
 
 /// A live plot of monotonic-x lines: telemetry, oscilloscope and sensor
 /// views at display resolution, whatever the sample count.
+///
+/// **One group per plot in this release.** A plot's groups share its x
+/// axis, which this release moves for one group at a time, so a plot given
+/// a second group draws the first and reports
+/// [`Error::SeveralLiveGroups`](crate::Error::SeveralLiveGroups). Show
+/// series sampled at other rates or starts in separate `MonotonicPlot`s;
+/// channels of one source are lines of one group and share a plot
+/// ([#618](https://github.com/shim9610/figgy/issues/618)).
 ///
 /// Used as [`Plot`](crate::Plot) is, with groups in place of items:
 ///
@@ -315,11 +331,30 @@ impl MonotonicPlot {
     ) -> PlotResponse<R> {
         let mut plot_ui = MonotonicPlotUi { groups: Vec::new() };
         let inner = build(&mut plot_ui);
+        let mut groups = plot_ui.groups;
+        // Groups share the plot's x axis, which the renderer moves for one
+        // group at a time: a second group fails every frame (#618). The
+        // plot draws the first and says so.
+        let several = (groups.len() > 1).then(|| {
+            groups
+                .iter()
+                .map(|group| group.name.clone())
+                .collect::<Vec<_>>()
+        });
+        groups.truncate(1);
         let mut kind = Live {
-            groups: plot_ui.groups,
+            groups,
             hidden: Vec::new(),
         };
-        shell::show(ui, self.id.resolve(ui), &self.options, &mut kind, inner)
+        let mut response = shell::show(ui, self.id.resolve(ui), &self.options, &mut kind, inner);
+        if let Some(groups) = several {
+            let error = Error::SeveralLiveGroups { groups };
+            if self.options.show_errors {
+                shell::paint_error(ui, response.response.rect, &error);
+            }
+            response.error.get_or_insert(error);
+        }
+        response
     }
 
     /// The plot `plot` as a PNG at `scale`. `groups` lends the sources: an
