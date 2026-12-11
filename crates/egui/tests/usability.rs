@@ -5,7 +5,7 @@
 use egui_figure::{
     Candles, DragAction, FiggyContext, FiggyOptions, Line, Line3D, MonotonicGroup, MonotonicLine,
     MonotonicPlot, MonotonicSlices, PieChart, Plot, Plot3D, PlotBounds, Points3D, PolarPlot,
-    Propagation, RadarChart, RadarPolygon, Slice,
+    Propagation, RadarChart, RadarPolygon, Slice, Source,
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
@@ -1086,12 +1086,13 @@ fn a_bands_explicit_colour_holds_on_both_edges_under_a_named_theme() {
 
 struct Readout {
     bars: bool,
+    hosted: bool,
     shown: Shown,
 }
 
 #[test]
 fn the_tooltip_shows_the_hovered_datums_values() {
-    for bars in [false, true] {
+    for (bars, hosted) in [(false, false), (true, false), (false, true)] {
         let rs = render_state();
         let mut h = harness(
             &rs,
@@ -1105,14 +1106,22 @@ fn the_tooltip_shows_the_hovered_datums_values() {
                             egui_figure::BarChart::new("sales", &values[..])
                                 .categories(["mon", "tue", "wed"]),
                         );
+                    } else if s.hosted {
+                        // A host's own source: lent through `Source`.
+                        plot.line(
+                            Line::new("twice", Source(xs.as_slice()), Source(ys.as_slice()))
+                                .width(4.0),
+                        );
                     } else {
-                        plot.line(Line::new("twice", xs.as_slice(), ys.as_slice()).width(4.0));
+                        // `&Vec<f64>` as it is.
+                        plot.line(Line::new("twice", &xs, &ys).width(4.0));
                     }
                 });
                 s.shown.record(&r);
             },
             Readout {
                 bars,
+                hosted,
                 shown: Shown::default(),
             },
         );
@@ -1133,6 +1142,18 @@ fn the_tooltip_shows_the_hovered_datums_values() {
         };
         h.hover_at(at);
         h.run_steps(8);
+        if hosted {
+            // The datum is named, without values.
+            assert!(
+                h.query_by_label_contains("twice #10").is_some(),
+                "the datum is named"
+            );
+            assert!(
+                h.query_by_label_contains("y = 20").is_none(),
+                "without values"
+            );
+            continue;
+        }
         let expected = if bars { "value = 7.5" } else { "y = 20" };
         assert!(
             h.query_by_label_contains(expected).is_some(),
