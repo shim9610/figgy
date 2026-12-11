@@ -378,14 +378,6 @@ fn sense(options: &Options, primary: DragAction) -> egui::Sense {
         true
     };
     let secondary = rectangular && options.secondary_drag != DragAction::None;
-    // A drag on the tick labels zooms its axis whatever the drag actions
-    // are (as in egui_plot): the widget senses drags while it can act. A
-    // host that wants every drag to reach the parent turns it off
-    // (`allow_axis_zoom_drag(false)`).
-    let axis_drag = rectangular
-        && !options.edit_decorations
-        && (0..2).any(|axis| options.allow_axis_zoom_drag[axis] && options.allow_zoom[axis]);
-    let primary = primary || axis_drag;
     let drag = (primary && input.primary_drag.acts())
         || (secondary && input.secondary_drag.acts())
         || options.edit_decorations
@@ -538,7 +530,7 @@ pub(crate) fn show<R, K: PlotKind>(
     // unsigned chart area cannot name (`place_px`).
     // The toolbox has its own band above the chart, so a legend in a top
     // corner never sits under it.
-    let chart_rect = if options.toolbox && rectangular {
+    let chart_rect = if shows_toolbox(options, rect) {
         rect.with_min_y((rect.top() + TOOLBOX_BAND).min(rect.bottom()))
     } else {
         rect
@@ -548,7 +540,21 @@ pub(crate) fn show<R, K: PlotKind>(
         pixels_per_point,
         offset,
     };
-    let nav = navigation(ui, &response, rect, space, options, &mut memory, primary);
+    // A drag on the tick labels zooms its axis whatever the drag actions
+    // are (as in egui_plot). A widget that senses no drag of its own takes
+    // it over the tick-label bands only, so a drag in the data area still
+    // reaches the parent.
+    let axis_band = axis_band(ui, &response, id, options, memory.plot_rect, rect);
+    let nav = navigation(
+        ui,
+        &response,
+        axis_band.as_ref(),
+        rect,
+        space,
+        options,
+        &mut memory,
+        primary,
+    );
     // A drag on an axis's tick labels zooms that axis; it does not pan.
     let pan_primary = if memory.axis_drag.is_some() {
         DragAction::None
@@ -906,7 +912,7 @@ pub(crate) fn show<R, K: PlotKind>(
         [primary, options.secondary_drag],
     );
     // The toolbox's tools are rectangular: a polar or 3D plot has none.
-    let tools = options.toolbox && rectangular;
+    let tools = shows_toolbox(options, rect);
     let mut primary = primary;
     if tools && let Some(clicked) = toolbox(ui, rect, id, &mut memory, primary) {
         // A tool chosen this frame is reported this frame; Fit is no tool.
@@ -957,9 +963,13 @@ pub(crate) fn show<R, K: PlotKind>(
         });
     }
     let senses_drag = response.sense.senses_drag();
-    consumed.primary_drag = senses_drag
-        && input.primary_drag.acts()
-        && response.dragged_by(egui::PointerButton::Primary);
+    // A drag in the data area of a widget with no drag action is not taken;
+    // one on a tick-label band is.
+    consumed.primary_drag = input.primary_drag.acts()
+        && ((senses_drag && response.dragged_by(egui::PointerButton::Primary))
+            || axis_band
+                .as_ref()
+                .is_some_and(|band| band.dragged_by(egui::PointerButton::Primary)));
     consumed.secondary_drag = senses_drag
         && input.secondary_drag.acts()
         && response.dragged_by(egui::PointerButton::Secondary);
@@ -1451,9 +1461,60 @@ fn legend_entry_at(
 
 /// egui_plot's navigation: scroll pans, Ctrl + scroll or a pinch zooms, a
 /// secondary-button drag zooms to its box, a double click resets.
+/// The tick-label bands' drag, for a widget that senses no drag itself:
+/// one response under the x labels and one beside the y labels, sensing
+/// drags only there. `None` where the widget senses drags or no axis drag
+/// can act. The band being dragged is returned, else the first.
+fn axis_band(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    id: egui::Id,
+    options: &Options,
+    plot: Option<egui::Rect>,
+    rect: egui::Rect,
+) -> Option<egui::Response> {
+    let rectangular = !options.polar && !options.three_d;
+    if !rectangular
+        || options.edit_decorations
+        || response.sense.senses_drag()
+        || !options.input.primary_drag.acts()
+    {
+        return None;
+    }
+    let plot = plot?;
+    let bands = [
+        egui::Rect::from_min_max(
+            egui::pos2(plot.left(), plot.bottom()),
+            egui::pos2(plot.right(), rect.bottom()),
+        ),
+        egui::Rect::from_min_max(
+            egui::pos2(rect.left(), plot.top()),
+            egui::pos2(plot.left(), plot.bottom()),
+        ),
+    ];
+    let mut found: Option<egui::Response> = None;
+    for (axis, band) in bands.into_iter().enumerate() {
+        if !(options.allow_axis_zoom_drag[axis] && options.allow_zoom[axis]) || !band.is_positive()
+        {
+            continue;
+        }
+        let band = ui.interact(
+            band,
+            id.with(("egui_figure::axis_band", axis)),
+            egui::Sense::drag(),
+        );
+        let active = band.dragged() || band.drag_started() || band.drag_stopped();
+        if found.is_none() || active {
+            found = Some(band);
+        }
+    }
+    found
+}
+
 fn navigation(
     ui: &egui::Ui,
     response: &egui::Response,
+    axis_band: Option<&egui::Response>,
     rect: egui::Rect,
     space: Space,
     options: &Options,
@@ -1615,6 +1676,8 @@ fn navigation(
     let rectangular = !options.polar && !options.three_d;
     if rectangular && !options.edit_decorations && input.primary_drag.acts() {
         let primary_button = egui::PointerButton::Primary;
+        // The widget's own drag, or a tick-label band's where it has none.
+        let response = axis_band.unwrap_or(response);
         if response.drag_started_by(primary_button) {
             let origin = ui.input(|state| state.pointer.press_origin());
             memory.axis_drag = origin.zip(memory.plot_rect).and_then(|(at, plot)| {
@@ -1738,6 +1801,20 @@ fn navigation(
 /// frame. Returns whether a click changed `memory`.
 /// The height of the toolbox's band at the top of the widget, in points.
 const TOOLBOX_BAND: f32 = 22.0;
+
+/// The least height, in points, the chart keeps under the toolbox's band:
+/// a plot shorter than both shows no toolbox, so its data area does not
+/// vanish under the band.
+const TOOLBOX_MIN_CHART: f32 = 80.0;
+
+/// Whether the plot shows its toolbox: asked for, rectangular, and tall
+/// enough for the band and a chart under it.
+fn shows_toolbox(options: &Options, rect: egui::Rect) -> bool {
+    options.toolbox
+        && !options.polar
+        && !options.three_d
+        && rect.height() >= TOOLBOX_BAND + TOOLBOX_MIN_CHART
+}
 
 /// The toolbox: `Some(Some(tool))` when a tool was clicked, `Some(None)`
 /// when Fit was, `None` when nothing was.
@@ -2040,6 +2117,27 @@ pub(crate) fn place(config: &mut Config, panel: Rect) {
     if let Some(before) = before {
         config.follow_parent_areas(&before, None);
     }
+    leave_data_area(config);
+}
+
+/// Halves the axes' outer margins until the panel keeps a data area: a
+/// short or narrow plot (the default margins are up to 110 pt) is
+/// registered with room to draw, and the layout fit that follows sets its
+/// margins from its labels (#619 review, 7).
+pub(crate) fn leave_data_area(config: &mut Config) {
+    for _ in 0..8 {
+        if config.data_area().is_ok() {
+            return;
+        }
+        for axis in [
+            &mut config.top_x,
+            &mut config.bottom_x,
+            &mut config.left_y,
+            &mut config.right_y,
+        ] {
+            axis.out_margin *= 0.5;
+        }
+    }
 }
 
 /// The frame's figgy input over the plot, in physical pixels.
@@ -2149,6 +2247,27 @@ pub(crate) fn apply_style(
         }
     }
     Ok(())
+}
+
+/// Runs `export` with the chart's chrome in the default ink when the plot
+/// has no host style (its on-screen ink follows egui's theme; its export
+/// does not), and puts the screen's ink back after.
+pub(crate) fn export_unthemed<T>(
+    renderer: &mut Renderer,
+    slot: &WidgetSlot,
+    export: impl FnOnce(&mut Renderer) -> Result<T, Error>,
+) -> Result<T, Error> {
+    if slot.applied_style.is_some() {
+        return export(renderer);
+    }
+    let target = slot.target;
+    let screen = target.config(renderer)?.clone();
+    let mut unthemed = screen.clone();
+    crate::style::default_ink(&mut unthemed);
+    target.write_config(renderer, unthemed)?;
+    let exported = export(renderer);
+    target.write_config(renderer, screen)?;
+    exported
 }
 
 /// Writes the visuals' ink into the chrome of a plot without a host style

@@ -11,17 +11,61 @@ use renderer::data_config::{MatrixOrientation, MatrixRef, ScatterShape};
 use renderer::line::LineStylePreset;
 use renderer::{Color, ColorCycle, ColorMap, ColumnPairWriter, ColumnSource, SeriesConfig};
 
+/// An item's id ([`Line::id`] and the others): an [`egui::Id`] as given,
+/// or a string or integer, hashed once (`.id("sig1")`, `.id(3)`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct IdSource(pub(crate) egui::Id);
+
+impl From<egui::Id> for IdSource {
+    fn from(id: egui::Id) -> Self {
+        Self(id)
+    }
+}
+
+macro_rules! hashed_id {
+    ($($t:ty),*) => {$(
+        impl From<$t> for IdSource {
+            fn from(source: $t) -> Self {
+                Self(egui::Id::unique(source))
+            }
+        }
+    )*};
+}
+
+hashed_id!(
+    &str, String, &String, u8, u16, u32, u64, usize, i8, i16, i32, i64, isize
+);
+
+#[cfg(test)]
+mod id_source_tests {
+    use super::IdSource;
+
+    #[test]
+    fn an_egui_id_is_used_as_given_and_a_string_is_hashed_once() {
+        let id = egui::Id::unique("given");
+        assert_eq!(IdSource::from(id).0, id);
+        assert_eq!(IdSource::from("given").0, id);
+    }
+}
+
+/// `PlotData` is implemented here only: its upload methods are not part of
+/// the crate's API (a host lends its own source through [`HostColumn`]).
+mod sealed {
+    pub trait Sealed {}
+}
+
 /// The data a plot item draws: a column the renderer uploads, and the one
 /// value the hover tooltip reads back from it. An item takes it by
-/// reference (`&xs`); a host's own [`ColumnSource`] goes in a [`Source`].
+/// reference (`&xs`); a host's own [`ColumnSource`] goes in a [`HostColumn`].
 ///
 /// Implemented for the slices a host holds (`[f64]`, `[f32]`, `[u32]`,
-/// `[Option<f64>]`) and for `Vec`s and arrays of them. The data enters the renderer
+/// `[Option<f64>]`) and for `Vec`s, arrays, `Box<[T]>`, `Arc<[T]>` and
+/// `Rc<[T]>` of them. The data enters the renderer
 /// only as a `ColumnSource` (rule 5), borrowed for the frame: nothing is
 /// copied or kept. The upload methods forward to the data's
-/// `ColumnSource`; a host lends its own source through [`Source`] rather
+/// `ColumnSource`; a host lends its own source through [`HostColumn`] rather
 /// than implementing them.
-pub trait PlotData {
+pub trait PlotData: sealed::Sealed {
     #[doc(hidden)]
     fn column_len(&self) -> usize;
 
@@ -55,6 +99,8 @@ pub trait PlotData {
 /// the slice.
 macro_rules! slice_data {
     ($t:ty, $value:expr) => {
+        impl sealed::Sealed for [$t] {}
+
         impl PlotData for [$t] {
             fn column_len(&self) -> usize {
                 ColumnSource::len(self)
@@ -89,53 +135,79 @@ slice_data!(u32, |value: u32| Some(f64::from(value)));
 slice_data!(Option<f64>, |value: Option<f64>| value);
 
 /// `PlotData` for a container of a slice type: the slice's.
-macro_rules! forward_data {
-    () => {
-        fn column_len(&self) -> usize {
-            self.as_slice().column_len()
-        }
+macro_rules! container_data {
+    ($($container:ty),*) => {$(
+        impl<T> sealed::Sealed for $container where [T]: PlotData {}
 
-        fn write_column(&self, dst: &mut ColumnPairWriter<'_>) {
-            self.as_slice().write_column(dst);
-        }
+        impl<T> PlotData for $container
+        where
+            [T]: PlotData,
+        {
+            fn column_len(&self) -> usize {
+                AsRef::<[T]>::as_ref(self).column_len()
+            }
 
-        fn column_lanes(&self) -> renderer::ColumnLanes {
-            self.as_slice().column_lanes()
-        }
+            fn write_column(&self, dst: &mut ColumnPairWriter<'_>) {
+                AsRef::<[T]>::as_ref(self).write_column(dst);
+            }
 
-        fn write_column_range(
-            &self,
-            start: u64,
-            dst: &mut ColumnPairWriter<'_>,
-        ) -> Result<(), renderer::ColumnRangeWriteError> {
-            self.as_slice().write_column_range(start, dst)
-        }
+            fn column_lanes(&self) -> renderer::ColumnLanes {
+                AsRef::<[T]>::as_ref(self).column_lanes()
+            }
 
-        fn value_at(&self, index: usize) -> Option<f64> {
-            self.as_slice().value_at(index)
+            fn write_column_range(
+                &self,
+                start: u64,
+                dst: &mut ColumnPairWriter<'_>,
+            ) -> Result<(), renderer::ColumnRangeWriteError> {
+                AsRef::<[T]>::as_ref(self).write_column_range(start, dst)
+            }
+
+            fn value_at(&self, index: usize) -> Option<f64> {
+                AsRef::<[T]>::as_ref(self).value_at(index)
+            }
         }
-    };
+    )*};
 }
 
-impl<T> PlotData for Vec<T>
-where
-    [T]: PlotData,
-{
-    forward_data!();
-}
+container_data!(Vec<T>, Box<[T]>, std::sync::Arc<[T]>, std::rc::Rc<[T]>);
+
+impl<T, const N: usize> sealed::Sealed for [T; N] where [T]: PlotData {}
 
 impl<T, const N: usize> PlotData for [T; N]
 where
     [T]: PlotData,
 {
-    forward_data!();
+    fn column_len(&self) -> usize {
+        self.as_slice().column_len()
+    }
+
+    fn write_column(&self, dst: &mut ColumnPairWriter<'_>) {
+        self.as_slice().write_column(dst);
+    }
+
+    fn column_lanes(&self) -> renderer::ColumnLanes {
+        self.as_slice().column_lanes()
+    }
+
+    fn write_column_range(
+        &self,
+        start: u64,
+        dst: &mut ColumnPairWriter<'_>,
+    ) -> Result<(), renderer::ColumnRangeWriteError> {
+        self.as_slice().write_column_range(start, dst)
+    }
+
+    fn value_at(&self, index: usize) -> Option<f64> {
+        self.as_slice().value_at(index)
+    }
 }
 
 /// Lends a host's own [`ColumnSource`] to a plot item:
-/// `Line::new("a", Source(&my_x), Source(&my_y))`. The renderer uploads it
+/// `Line::new("a", HostColumn(&my_x), HostColumn(&my_y))`. The renderer uploads it
 /// as it is; the hover tooltip names the datum without its values, as a
 /// `ColumnSource` cannot read one value back.
-pub struct Source<'a, T: ?Sized>(pub &'a T);
+pub struct HostColumn<'a, T: ?Sized>(pub &'a T);
 
 /// A column an item holds for the frame: what the renderer uploads, and
 /// the value the tooltip reads.
@@ -200,7 +272,7 @@ impl<S: PlotData + ?Sized> Lent for Borrowed<'_, S> {
 pub(crate) type Column<'a> = Box<dyn Lent + 'a>;
 
 /// The column an item constructor takes: `&data` of any [`PlotData`]
-/// (`&xs`, `xs.as_slice()`, `&[1.0, 2.0]`), or [`Source`] for a host's
+/// (`&xs`, `xs.as_slice()`, `&[1.0, 2.0]`), or [`HostColumn`] for a host's
 /// own [`ColumnSource`]. Borrowed for the frame; nothing is copied.
 pub struct PlotColumn<'a>(Column<'a>);
 
@@ -210,8 +282,8 @@ impl<'a, T: PlotData + ?Sized> From<&'a T> for PlotColumn<'a> {
     }
 }
 
-impl<'a, T: ColumnSource + ?Sized> From<Source<'a, T>> for PlotColumn<'a> {
-    fn from(source: Source<'a, T>) -> Self {
+impl<'a, T: ColumnSource + ?Sized> From<HostColumn<'a, T>> for PlotColumn<'a> {
+    fn from(source: HostColumn<'a, T>) -> Self {
         Self(Box::new(Hosted(source.0)))
     }
 }
@@ -408,10 +480,10 @@ impl<'a> Line<'a> {
     /// again. Set an id for a label carrying a live value (`"signal (60
     /// fps)"`), and when the host reorders same-named items.
     ///
-    /// Any hashable value names it (`"sig1"`, an index, an `egui::Id`), as
-    /// `Plot::new` takes its id source.
-    pub fn id(mut self, id: impl std::hash::Hash + std::fmt::Debug) -> Self {
-        self.id = Some(egui::Id::unique(id));
+    /// An `egui::Id` is used as given; a string or an integer is hashed
+    /// once (`.id("sig1")`), as [`IdSource`] says.
+    pub fn id(mut self, id: impl Into<IdSource>) -> Self {
+        self.id = Some(id.into().0);
         self
     }
 }
@@ -504,10 +576,10 @@ impl<'a> Points<'a> {
     /// again. Set an id for a label carrying a live value (`"signal (60
     /// fps)"`), and when the host reorders same-named items.
     ///
-    /// Any hashable value names it (`"sig1"`, an index, an `egui::Id`), as
-    /// `Plot::new` takes its id source.
-    pub fn id(mut self, id: impl std::hash::Hash + std::fmt::Debug) -> Self {
-        self.id = Some(egui::Id::unique(id));
+    /// An `egui::Id` is used as given; a string or an integer is hashed
+    /// once (`.id("sig1")`), as [`IdSource`] says.
+    pub fn id(mut self, id: impl Into<IdSource>) -> Self {
+        self.id = Some(id.into().0);
         self
     }
 }
@@ -575,10 +647,10 @@ impl<'a> BarChart<'a> {
     /// again. Set an id for a label carrying a live value (`"signal (60
     /// fps)"`), and when the host reorders same-named items.
     ///
-    /// Any hashable value names it (`"sig1"`, an index, an `egui::Id`), as
-    /// `Plot::new` takes its id source.
-    pub fn id(mut self, id: impl std::hash::Hash + std::fmt::Debug) -> Self {
-        self.id = Some(egui::Id::unique(id));
+    /// An `egui::Id` is used as given; a string or an integer is hashed
+    /// once (`.id("sig1")`), as [`IdSource`] says.
+    pub fn id(mut self, id: impl Into<IdSource>) -> Self {
+        self.id = Some(id.into().0);
         self
     }
 }
@@ -633,10 +705,10 @@ impl<'a> Histogram<'a> {
     /// again. Set an id for a label carrying a live value (`"signal (60
     /// fps)"`), and when the host reorders same-named items.
     ///
-    /// Any hashable value names it (`"sig1"`, an index, an `egui::Id`), as
-    /// `Plot::new` takes its id source.
-    pub fn id(mut self, id: impl std::hash::Hash + std::fmt::Debug) -> Self {
-        self.id = Some(egui::Id::unique(id));
+    /// An `egui::Id` is used as given; a string or an integer is hashed
+    /// once (`.id("sig1")`), as [`IdSource`] says.
+    pub fn id(mut self, id: impl Into<IdSource>) -> Self {
+        self.id = Some(id.into().0);
         self
     }
 }
@@ -705,10 +777,10 @@ impl<'a> Heatmap<'a> {
     /// again. Set an id for a label carrying a live value (`"signal (60
     /// fps)"`), and when the host reorders same-named items.
     ///
-    /// Any hashable value names it (`"sig1"`, an index, an `egui::Id`), as
-    /// `Plot::new` takes its id source.
-    pub fn id(mut self, id: impl std::hash::Hash + std::fmt::Debug) -> Self {
-        self.id = Some(egui::Id::unique(id));
+    /// An `egui::Id` is used as given; a string or an integer is hashed
+    /// once (`.id("sig1")`), as [`IdSource`] says.
+    pub fn id(mut self, id: impl Into<IdSource>) -> Self {
+        self.id = Some(id.into().0);
         self
     }
 }
@@ -801,10 +873,10 @@ impl<'a> BoxPlot<'a> {
     /// again. Set an id for a label carrying a live value (`"signal (60
     /// fps)"`), and when the host reorders same-named items.
     ///
-    /// Any hashable value names it (`"sig1"`, an index, an `egui::Id`), as
-    /// `Plot::new` takes its id source.
-    pub fn id(mut self, id: impl std::hash::Hash + std::fmt::Debug) -> Self {
-        self.id = Some(egui::Id::unique(id));
+    /// An `egui::Id` is used as given; a string or an integer is hashed
+    /// once (`.id("sig1")`), as [`IdSource`] says.
+    pub fn id(mut self, id: impl Into<IdSource>) -> Self {
+        self.id = Some(id.into().0);
         self
     }
 
@@ -938,10 +1010,10 @@ impl<'a> Candles<'a> {
     /// again. Set an id for a label carrying a live value (`"signal (60
     /// fps)"`), and when the host reorders same-named items.
     ///
-    /// Any hashable value names it (`"sig1"`, an index, an `egui::Id`), as
-    /// `Plot::new` takes its id source.
-    pub fn id(mut self, id: impl std::hash::Hash + std::fmt::Debug) -> Self {
-        self.id = Some(egui::Id::unique(id));
+    /// An `egui::Id` is used as given; a string or an integer is hashed
+    /// once (`.id("sig1")`), as [`IdSource`] says.
+    pub fn id(mut self, id: impl Into<IdSource>) -> Self {
+        self.id = Some(id.into().0);
         self
     }
 }
@@ -1006,10 +1078,10 @@ impl<'a> Band<'a> {
     /// again. Set an id for a label carrying a live value (`"signal (60
     /// fps)"`), and when the host reorders same-named items.
     ///
-    /// Any hashable value names it (`"sig1"`, an index, an `egui::Id`), as
-    /// `Plot::new` takes its id source.
-    pub fn id(mut self, id: impl std::hash::Hash + std::fmt::Debug) -> Self {
-        self.id = Some(egui::Id::unique(id));
+    /// An `egui::Id` is used as given; a string or an integer is hashed
+    /// once (`.id("sig1")`), as [`IdSource`] says.
+    pub fn id(mut self, id: impl Into<IdSource>) -> Self {
+        self.id = Some(id.into().0);
         self
     }
 }
@@ -1103,10 +1175,10 @@ impl<'a> RadarPolygon<'a> {
     /// again. Set an id for a label carrying a live value (`"signal (60
     /// fps)"`), and when the host reorders same-named items.
     ///
-    /// Any hashable value names it (`"sig1"`, an index, an `egui::Id`), as
-    /// `Plot::new` takes its id source.
-    pub fn id(mut self, id: impl std::hash::Hash + std::fmt::Debug) -> Self {
-        self.id = Some(egui::Id::unique(id));
+    /// An `egui::Id` is used as given; a string or an integer is hashed
+    /// once (`.id("sig1")`), as [`IdSource`] says.
+    pub fn id(mut self, id: impl Into<IdSource>) -> Self {
+        self.id = Some(id.into().0);
         self
     }
 }
@@ -1144,14 +1216,57 @@ pub(crate) enum Item<'a> {
     Points3D(crate::plot3d::Points3D<'a>),
 }
 
-/// A value for a readout: whole numbers without a fraction, others to six
-/// decimals with trailing zeros trimmed.
-fn shown_value(value: f64) -> String {
-    if value.fract() == 0.0 && value.abs() < 1e15 {
-        format!("{value:.0}")
-    } else {
-        let text = format!("{value:.6}");
+/// A value for a readout, to six significant digits: whole numbers below
+/// 1e7 as they are, an exponent below 1e-4 or from 1e7, trailing zeros
+/// trimmed. `3e-8` reads `3e-8`, not `0` (#619 review, 3).
+pub(crate) fn shown_value(value: f64) -> String {
+    if !value.is_finite() {
+        return format!("{value}");
+    }
+    let magnitude = value.abs();
+    if value == 0.0 {
+        return "0".to_owned();
+    }
+    if !(1e-4..1e7).contains(&magnitude) {
+        let text = format!("{value:.5e}");
+        let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+        let mantissa = if mantissa.contains('.') {
+            mantissa.trim_end_matches('0').trim_end_matches('.')
+        } else {
+            mantissa
+        };
+        return format!("{mantissa}e{exponent}");
+    }
+    if value.fract() == 0.0 {
+        return format!("{value:.0}");
+    }
+    // Six significant digits: as many decimals as the magnitude leaves.
+    let digits = 5 - magnitude.log10().floor() as i32;
+    let decimals = digits.clamp(0, 20) as usize;
+    let text = format!("{value:.decimals$}");
+    if text.contains('.') {
         text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        text
+    }
+}
+
+#[cfg(test)]
+mod shown_value_tests {
+    use super::shown_value;
+
+    #[test]
+    fn a_readout_keeps_six_significant_digits() {
+        assert_eq!(shown_value(3e-8), "3e-8");
+        assert_eq!(shown_value(-3e-8), "-3e-8");
+        assert_eq!(shown_value(0.0), "0");
+        assert_eq!(shown_value(20.0), "20");
+        assert_eq!(shown_value(7.5), "7.5");
+        assert_eq!(shown_value(1.0 / 3.0), "0.333333");
+        assert_eq!(shown_value(1234.56789), "1234.57");
+        assert_eq!(shown_value(0.000123456), "0.000123456");
+        assert_eq!(shown_value(1.5e9), "1.5e9");
+        assert_eq!(shown_value(12345678.0), "1.23457e7");
     }
 }
 
@@ -1159,17 +1274,24 @@ impl<'a> Item<'a> {
     /// The values of the datum `index` names, read from the sources the
     /// host lent this frame (`ColumnSource::value_at`, nothing kept): the
     /// hover tooltip's lines. `None` where a source cannot read one value.
-    pub(crate) fn readout(&self, index: &crate::DataIndex) -> Option<String> {
+    /// On a polar plot (`polar`) a point's coordinates are its angle and
+    /// radius.
+    pub(crate) fn readout(&self, index: &crate::DataIndex, polar: bool) -> Option<String> {
         use crate::DataIndex;
+        let (first, second) = if polar {
+            ("angle", "radius")
+        } else {
+            ("x", "y")
+        };
         let at = |source: &Column<'_>, i: usize| source.value(i).map(shown_value);
         match (self, index) {
             (Self::Line(item), DataIndex::Point { index, .. }) => Some(format!(
-                "x = {}\ny = {}",
+                "{first} = {}\n{second} = {}",
                 at(&item.x, *index)?,
                 at(&item.y, *index)?
             )),
             (Self::Points(item), DataIndex::Point { index, .. }) => Some(format!(
-                "x = {}\ny = {}",
+                "{first} = {}\n{second} = {}",
                 at(&item.x, *index)?,
                 at(&item.y, *index)?
             )),

@@ -122,6 +122,16 @@ impl VisualsStyle {
         for legend in legends {
             legend.bg_color = color(self.legend_fill);
             legend.border_color = axis;
+            // A hidden row's text is the old ink faded: it takes the new
+            // ink at its fade.
+            let old = legend.content.color;
+            for segment in &mut legend.content.segments {
+                if let Some(ink) = &mut segment.color
+                    && (ink.r, ink.g, ink.b) == (old.r, old.g, old.b)
+                {
+                    *ink = renderer::Color { a: ink.a, ..text };
+                }
+            }
             legend.content.color = text;
         }
     }
@@ -226,6 +236,47 @@ fn write_visuals(chrome: &mut ChromeTheme, visuals: &VisualsStyle) {
     chrome.legend_size = size;
     chrome.axis_title_size = size * 1.1;
     chrome.title_size = size * 1.3;
+}
+
+/// Writes the default document's ink (the renderer's own, independent of
+/// egui's theme) over the chrome [`VisualsStyle::write_ink`] writes: what
+/// an unstyled plot exports with, so its PNG is the same in dark and light
+/// mode (#619 review, 4).
+pub(crate) fn default_ink(config: &mut Config) {
+    let default = renderer::default::default_config();
+    config.chart_title.text.color = default.chart_title.text.color;
+    let pairs = [
+        (&mut config.top_x, &default.top_x),
+        (&mut config.bottom_x, &default.bottom_x),
+        (&mut config.left_y, &default.left_y),
+        (&mut config.right_y, &default.right_y),
+    ];
+    for (axis, from) in pairs {
+        axis.line_color = from.line_color;
+        axis.label_style.color = from.label_style.color;
+        axis.title_option.text.color = from.title_option.text.color;
+    }
+    let from = &default.bottom_x;
+    let overlays = config
+        .overlays
+        .iter_mut()
+        .flat_map(|overlay| [&mut overlay.x_axis, &mut overlay.y_axis]);
+    for axis in overlays.chain(config.colorbar.as_mut().map(|bar| &mut bar.axis)) {
+        axis.line_color = from.line_color;
+        axis.label_style.color = from.label_style.color;
+        axis.title_option.text.color = from.title_option.text.color;
+    }
+    config.grid.major_x_color = default.grid.major_x_color;
+    config.grid.major_y_color = default.grid.major_y_color;
+    config.grid.minor_x_color = default.grid.minor_x_color;
+    config.grid.minor_y_color = default.grid.minor_y_color;
+    let legends = std::iter::once(&mut config.legend)
+        .chain(config.overlays.iter_mut().filter_map(|o| o.legend.as_mut()));
+    for legend in legends {
+        legend.bg_color = default.legend.bg_color;
+        legend.border_color = default.legend.border_color;
+        legend.content.color = default.legend.content.color;
+    }
 }
 
 /// Sizes in points to the document's physical pixels.
