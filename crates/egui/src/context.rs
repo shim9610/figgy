@@ -54,32 +54,144 @@ pub(crate) struct FiggyState {
     pub(crate) evicted: HashMap<egui::Id, Kept>,
     /// The plots and pies evicted so far (test support).
     pub(crate) evictions: u64,
-    /// Each viewport's latest egui frame a widget was shown in. egui can
-    /// run two passes in a frame (a discarded one), and each viewport
-    /// counts its own frames: a widget's recency is its frame in its own
-    /// viewport (A1).
-    pub(crate) frames: HashMap<egui::ViewportId, u64>,
+    /// When widgets were shown, by viewport frame (A1).
+    pub(crate) recency: Recency,
     /// The column uploads each plot asked of the renderer, refused ones
     /// included: test support (`test-internals`).
     #[cfg(feature = "test-internals")]
     pub(crate) upload_attempts: HashMap<egui::Id, u64>,
 }
 
-/// Where and when a widget was last shown: its viewport and that
-/// viewport's egui frame number.
+/// Where and when a widget was last shown: its viewport, that viewport's
+/// egui frame number, and the count of frames any viewport had begun
+/// ([`Recency`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ShownAt {
     pub(crate) viewport: egui::ViewportId,
     pub(crate) frame: u64,
+    pub(crate) tick: u64,
 }
 
 impl ShownAt {
-    /// The frame `ctx` is building, in its viewport.
+    /// The frame `ctx` is building, in its viewport. Its tick is set when
+    /// the state notes it ([`Recency::note`]).
     pub(crate) fn now(ctx: &egui::Context) -> Self {
         Self {
             viewport: ctx.viewport_id(),
             frame: ctx.cumulative_frame_nr(),
+            tick: 0,
         }
+    }
+}
+
+/// Which widgets were shown recently, for eviction and `clear_unused`.
+///
+/// egui can run two passes in a frame (a discarded one), and each viewport
+/// counts its own frames, so a widget's recency is its frame in its own
+/// viewport. A viewport egui no longer repaints (closed, or idle) keeps its
+/// last frame number: a widget there counts as old once another viewport
+/// has begun two frames since that viewport began its last.
+#[derive(Debug, Default)]
+pub(crate) struct Recency {
+    /// Frames begun by any viewport.
+    ticks: u64,
+    /// Per viewport: its latest frame and the ticks at which it began
+    /// that frame and the one before.
+    viewports: HashMap<egui::ViewportId, Begun>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Begun {
+    frame: u64,
+    ticks: [u64; 2],
+}
+
+impl Recency {
+    /// Notes that a widget is shown `at`, and returns it with its tick.
+    pub(crate) fn note(&mut self, at: ShownAt) -> ShownAt {
+        let begun = self.viewports.get(&at.viewport).copied();
+        if begun.is_none_or(|begun| at.frame > begun.frame) {
+            self.ticks += 1;
+            let previous = begun.map_or(0, |begun| begun.ticks[0]);
+            self.viewports.insert(
+                at.viewport,
+                Begun {
+                    frame: at.frame,
+                    ticks: [self.ticks, previous],
+                },
+            );
+        }
+        ShownAt {
+            tick: self.ticks,
+            ..at
+        }
+    }
+
+    /// Whether a widget shown `at` was shown in none of the latest
+    /// `frames` frames of its viewport, or its viewport is no longer
+    /// repainted: another viewport has begun two frames since it began
+    /// its last.
+    pub(crate) fn older_than(&self, at: ShownAt, frames: u64) -> bool {
+        let Some(own) = self.viewports.get(&at.viewport) else {
+            return true;
+        };
+        own.frame.saturating_sub(at.frame) >= frames
+            || self
+                .viewports
+                .iter()
+                .any(|(id, other)| *id != at.viewport && other.ticks[1] > own.ticks[0])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Recency, ShownAt};
+
+    fn at(viewport: egui::ViewportId, frame: u64) -> ShownAt {
+        ShownAt {
+            viewport,
+            frame,
+            tick: 0,
+        }
+    }
+
+    #[test]
+    fn a_widget_in_a_viewport_no_longer_repainted_ages() {
+        let root = egui::ViewportId::ROOT;
+        let child = egui::ViewportId::from_hash_of("child");
+        let mut recency = Recency::default();
+        // The two viewports take turns, each showing its widget every
+        // frame: neither widget ages.
+        let mut shown = recency.note(at(child, 10));
+        for frame in 1..=3 {
+            let in_root = recency.note(at(root, frame));
+            assert!(!recency.older_than(shown, 2), "after root frame {frame}");
+            assert!(!recency.older_than(shown, 1), "after root frame {frame}");
+            shown = recency.note(at(child, 10 + frame));
+            assert!(!recency.older_than(in_root, 2), "after child frame {frame}");
+        }
+        // The child stops (closed): its widget is current after one root
+        // frame, and old, for eviction and `clear_unused`, after two.
+        recency.note(at(root, 4));
+        assert!(!recency.older_than(shown, 2));
+        assert!(!recency.older_than(shown, 1));
+        recency.note(at(root, 5));
+        assert!(recency.older_than(shown, 2));
+        assert!(recency.older_than(shown, 1));
+    }
+
+    #[test]
+    fn a_widget_shown_last_frame_is_kept_and_one_before_is_old() {
+        let root = egui::ViewportId::ROOT;
+        let mut recency = Recency::default();
+        let shown = recency.note(at(root, 1));
+        // A second pass of frame 1 (a discard) begins nothing new.
+        assert_eq!(recency.note(at(root, 1)).tick, shown.tick);
+        recency.note(at(root, 2));
+        assert!(!recency.older_than(shown, 2));
+        assert!(recency.older_than(shown, 1));
+        recency.note(at(root, 3));
+        assert!(recency.older_than(shown, 2));
     }
 }
 
@@ -91,44 +203,37 @@ pub(crate) enum Kept {
 }
 
 impl FiggyState {
-    /// Notes that a widget is shown `at`: its viewport's latest frame.
-    pub(crate) fn note_shown(&mut self, at: ShownAt) {
-        let latest = self.frames.entry(at.viewport).or_insert(at.frame);
-        *latest = (*latest).max(at.frame);
-    }
-
-    /// How many frames of its viewport have begun since a widget was shown
-    /// `at`: 0 shown in the latest frame, 1 in the one before.
-    fn frames_since(&self, at: ShownAt) -> u64 {
-        self.frames
-            .get(&at.viewport)
-            .map_or(0, |latest| latest.saturating_sub(at.frame))
+    /// Notes that a widget is shown `at`, and returns it with its tick.
+    pub(crate) fn note_shown(&mut self, at: ShownAt) -> ShownAt {
+        self.recency.note(at)
     }
 
     /// Evicts the widget, other than `except`, shown least recently and
     /// not kept alive (A1), `false` when there is none. Only a widget shown
     /// neither in its viewport's latest frame nor in the one before
     /// qualifies: one shown last frame may yet be shown later in this one,
-    /// after the plot asking for room (N1).
+    /// after the plot asking for room (N1). A widget in a viewport egui no
+    /// longer repaints qualifies too ([`Recency`]).
     pub(crate) fn evict_one(&mut self, except: egui::Id) -> Result<bool, Error> {
+        let recency = &self.recency;
         let plot = self
             .widgets
             .iter()
             .filter(|(id, slot)| {
-                **id != except && self.frames_since(slot.shown) >= 2 && !slot.keep_alive
+                **id != except && !slot.keep_alive && recency.older_than(slot.shown, 2)
             })
-            .max_by_key(|(_, slot)| self.frames_since(slot.shown))
-            .map(|(id, slot)| (*id, self.frames_since(slot.shown)));
+            .min_by_key(|(_, slot)| slot.shown.tick)
+            .map(|(id, slot)| (*id, slot.shown.tick));
         let pie = self
             .pies
             .iter()
             .filter(|(id, pie)| {
-                **id != except && self.frames_since(pie.shown) >= 2 && !pie.keep_alive
+                **id != except && !pie.keep_alive && recency.older_than(pie.shown, 2)
             })
-            .max_by_key(|(_, pie)| self.frames_since(pie.shown))
-            .map(|(id, pie)| (*id, self.frames_since(pie.shown)));
+            .min_by_key(|(_, pie)| pie.shown.tick)
+            .map(|(id, pie)| (*id, pie.shown.tick));
         let evict_pie = match (plot, pie) {
-            (Some((_, plot)), Some((_, pie))) => pie > plot,
+            (Some((_, plot)), Some((_, pie))) => pie < plot,
             (None, Some(_)) => true,
             (_, None) => false,
         };
@@ -302,7 +407,7 @@ impl FiggyContext {
                 freed: 0,
                 evicted: HashMap::new(),
                 evictions: 0,
-                frames: HashMap::new(),
+                recency: Recency::default(),
                 #[cfg(feature = "test-internals")]
                 upload_attempts: HashMap::new(),
             });
@@ -333,7 +438,9 @@ impl FiggyContext {
     }
 
     /// Frees the charts and columns of every plot and pie not shown in the
-    /// latest frame (`keep_alive` ones included) and returns how many it
+    /// latest frame of its viewport, or in a viewport egui no longer
+    /// repaints (closed, or idle while another viewport ran two frames),
+    /// `keep_alive` ones included, and returns how many it
     /// freed (A1). Call it after the frame's plots were shown. Each keeps
     /// its egui-side state and uploads again from the host's data when
     /// shown, reporting [`PlotResponse::reloaded`](crate::PlotResponse::reloaded).
@@ -344,13 +451,13 @@ impl FiggyContext {
                 let next = state
                     .widgets
                     .iter()
-                    .find(|(_, slot)| state.frames_since(slot.shown) >= 1)
+                    .find(|(_, slot)| state.recency.older_than(slot.shown, 1))
                     .map(|(id, _)| *id)
                     .or_else(|| {
                         state
                             .pies
                             .iter()
-                            .find(|(_, pie)| state.frames_since(pie.shown) >= 1)
+                            .find(|(_, pie)| state.recency.older_than(pie.shown, 1))
                             .map(|(id, _)| *id)
                     });
                 let Some(id) = next else {

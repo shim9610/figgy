@@ -560,7 +560,7 @@ pub(crate) fn show<R, K: PlotKind>(
     let pass = ui.ctx().cumulative_pass_nr();
     let shown_at = crate::context::ShownAt::now(ui.ctx());
     let mut body = |state: &mut crate::context::FiggyState| -> Shown {
-        state.note_shown(shown_at);
+        let shown_at = state.note_shown(shown_at);
         let crate::context::FiggyState {
             renderer,
             widgets,

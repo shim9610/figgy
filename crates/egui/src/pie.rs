@@ -858,7 +858,7 @@ fn update(
     ppp: f32,
     shown: &mut Shown,
 ) -> Result<(), Error> {
-    state.note_shown(shown_at);
+    let shown_at = state.note_shown(shown_at);
     let renderer = &mut state.renderer;
     // The document: registered on the first show, rewritten when the
     // builders, slices or style changed.

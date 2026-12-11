@@ -275,6 +275,7 @@ impl WidgetSlot {
             shown: crate::context::ShownAt {
                 viewport: egui::ViewportId::ROOT,
                 frame: 0,
+                tick: 0,
             },
             keep_alive: false,
             input_pass: 0,
