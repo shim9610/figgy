@@ -358,8 +358,21 @@ fn a_pie_released_while_hidden_hovers_again() {
     );
     h.run_steps(3);
     let rect = h.state().seen.rect.expect("rect");
-    // The title, at the top middle: a decoration drag starts there.
-    let title = egui::pos2(rect.center().x, rect.top() + 14.0);
+    // The title: the topmost bright ink in the widget's top band, where a
+    // decoration drag starts.
+    let before = h.render().expect("render");
+    let ground = *before.get_pixel(rect.left() as u32 + 2, rect.top() as u32 + 2);
+    let ink = |p: &image::Rgba<u8>| {
+        (0..3)
+            .map(|c| u32::from(p.0[c].abs_diff(ground.0[c])))
+            .sum::<u32>()
+            > 150
+    };
+    let title = (rect.top() as u32 + 2..rect.top() as u32 + 60)
+        .flat_map(|y| (rect.left() as u32 + 2..rect.right() as u32 - 2).map(move |x| (x, y)))
+        .find(|&(x, y)| ink(before.get_pixel(x, y)))
+        .map(|(x, y)| egui::pos2(x as f32 + 1.0, y as f32 + 3.0))
+        .expect("the title's ink");
     h.hover_at(title);
     h.step();
     h.event(button(title, true));
@@ -368,6 +381,8 @@ fn a_pie_released_while_hidden_hovers_again() {
     h.step();
     h.event(egui::Event::PointerMoved(title + egui::vec2(20.0, 0.0)));
     h.step();
+    let dragged = h.render().expect("render");
+    assert_ne!(before.as_raw(), dragged.as_raw(), "the title drag started");
     h.state_mut().shown = false;
     h.run_steps(2);
     h.event(button(title + egui::vec2(20.0, 0.0), false));
@@ -619,7 +634,7 @@ fn a_selection_on_the_first_of_two_summarised_candle_series_ends() {
 
 // ---- R2. a live selection on a line whose index another took ----
 
-struct Groups {
+struct Lines {
     with_first: bool,
     a: Vec<f32>,
     b: Vec<f32>,
@@ -627,26 +642,25 @@ struct Groups {
 }
 
 #[test]
-fn removing_a_live_group_ends_a_selection_on_a_later_line() {
+fn a_live_selection_stays_on_its_line_when_an_earlier_line_goes() {
     let rs = render_state();
     let mut h = harness(
         &rs,
-        |ui, g: &mut Groups| {
-            let a = [g.a.as_slice()];
-            let b = [g.b.as_slice()];
-            let sa = MonotonicSlices::new(0.0, 1.0, &a);
-            let sb = MonotonicSlices::new(0.0, 1.0, &b);
-            let r = MonotonicPlot::new("groups")
+        |ui, g: &mut Lines| {
+            let channels = [g.a.as_slice(), g.b.as_slice()];
+            let source = MonotonicSlices::new(0.0, 1.0, &channels);
+            let r = MonotonicPlot::new("lines")
                 .legend(Legend::default())
                 .show(ui, |plot| {
+                    let mut group = MonotonicGroup::new("daq", &source);
                     if g.with_first {
-                        plot.group(MonotonicGroup::new("first", &sa).line(MonotonicLine::new("a")));
+                        group = group.line(MonotonicLine::new("a").channel(0));
                     }
-                    plot.group(MonotonicGroup::new("second", &sb).line(MonotonicLine::new("b")));
+                    plot.group(group.line(MonotonicLine::new("b").channel(1)));
                 });
             g.seen.record(&r);
         },
-        Groups {
+        Lines {
             with_first: true,
             a: vec![0.0; 200],
             b: vec![10.0; 200],
@@ -654,28 +668,29 @@ fn removing_a_live_group_ends_a_selection_on_a_later_line() {
         },
     );
     h.run_steps(3);
-    let at = screen(&h.state().seen, [100.0, 10.0]);
-    eprintln!(
-        "bounds {:?} plot {:?} at {at:?} errors {:?}",
-        h.state().seen.bounds,
-        h.state().seen.plot_rect,
+    assert!(
+        h.state().seen.errors.is_empty(),
+        "{:?}",
         h.state().seen.errors
     );
-    h.hover_at(at);
-    h.run_steps(4);
-    eprintln!("hovered {:?}", h.state().seen.hovered);
+    let at = screen(&h.state().seen, [100.0, 10.0]);
     click(&mut h, at);
     let selected = h.state().seen.selected.clone();
     assert!(
-        matches!(&selected, Some(DataIndex::Point { series_id, .. }) if series_id == "line1"),
-        "b is the second line: {selected:?}"
+        matches!(&selected, Some(DataIndex::Point { series_id, .. }) if series_id == "daq/b"),
+        "a sample of b: {selected:?}"
     );
     h.state_mut().with_first = false;
     h.run_steps(3);
     assert_eq!(
         h.state().seen.selected,
-        None,
-        "the selection on line1 ends when its index has no line"
+        selected,
+        "the selection stays on b, now the only line"
+    );
+    assert!(
+        h.state().seen.errors.is_empty(),
+        "{:?}",
+        h.state().seen.errors
     );
 }
 

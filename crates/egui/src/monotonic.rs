@@ -365,26 +365,26 @@ struct Live<'a> {
     hidden: Vec<String>,
 }
 
-/// Each line's identity, in legend order: its group's name, its own name
-/// and, for lines sharing both, their order. A removed group or line keeps
-/// the others' columns where they were (R2).
-fn line_keys(groups: &[MonotonicGroup<'_>]) -> Vec<u64> {
-    let mut seen: HashMap<(&str, &str), u64> = HashMap::new();
-    let mut keys = Vec::new();
+/// Each line's series id, in legend order: `group/line`, with `#n` after
+/// the second and later lines sharing both names. A selection, a hover and
+/// the envelope columns follow the line, wherever it moves in the list, and
+/// a removed group or line takes nothing of the others with it (R2).
+fn line_ids(groups: &[MonotonicGroup<'_>]) -> Vec<String> {
+    let mut seen: HashMap<(&str, &str), u32> = HashMap::new();
+    let mut ids = Vec::new();
     for group in groups {
         for line in &group.lines {
             let nth = seen
                 .entry((group.name.as_str(), line.name.as_str()))
                 .or_insert(0);
-            keys.push(shell::fingerprint(|hasher| {
-                group.name.hash(hasher);
-                line.name.hash(hasher);
-                nth.hash(hasher);
-            }));
+            ids.push(match *nth {
+                0 => format!("{}/{}", group.name, line.name),
+                n => format!("{}/{}#{}", group.name, line.name, n + 1),
+            });
             *nth += 1;
         }
     }
-    keys
+    ids
 }
 
 impl Live<'_> {
@@ -392,30 +392,27 @@ impl Live<'_> {
     /// are named under the plot's id (`plot`): the column pool is the
     /// context's, so two live plots' `line0` must not share them.
     fn series(&self, plot: egui::Id, pixels_per_point: f32) -> Vec<(SeriesConfig, &str)> {
-        let keys = line_keys(&self.groups);
+        let ids = line_ids(&self.groups);
         let mut index = 0;
         let mut all = Vec::new();
         for group in &self.groups {
             for (order, line) in group.lines.iter().enumerate() {
                 let channel = line.channel.unwrap_or(order);
-                let mut series = SeriesConfig::monotonic_line(
-                    format!("line{index}"),
-                    group.name.clone(),
-                    channel,
-                )
-                .label(&line.name)
-                .color(
-                    line.color
-                        .map_or_else(|| renderer::ColorCycle::DEFAULT.color(index), color),
-                )
-                .width(line.width * pixels_per_point);
+                let mut series =
+                    SeriesConfig::monotonic_line(ids[index].clone(), group.name.clone(), channel)
+                        .label(&line.name)
+                        .color(
+                            line.color
+                                .map_or_else(|| renderer::ColorCycle::DEFAULT.color(index), color),
+                        )
+                        .width(line.width * pixels_per_point);
                 if let Some(y) = line.fill {
                     series = series.fill_to(f64::from(y));
                 }
                 let (x, y) = SeriesConfig::monotonic_column_ids(&format!(
-                    "egui_figure/{:016x}/{:016x}",
+                    "egui_figure/{:016x}/{}",
                     plot.value(),
-                    keys[index]
+                    ids[index]
                 ));
                 series.x_column = x.into();
                 series.y_column = y.into();
@@ -554,7 +551,8 @@ impl PlotKind for Live<'_> {
         let mut reduced = false;
         // The series of a group whose buffer was replaced: a selection on
         // one names a sample of the old buffer, and ends.
-        let mut replaced: Vec<String> = Vec::new();
+        let ids = line_ids(&self.groups);
+        let mut replaced: Vec<&str> = Vec::new();
         let mut first_line = 0;
         for group in &self.groups {
             let lines = first_line..first_line + group.lines.len();
@@ -564,7 +562,7 @@ impl PlotKind for Live<'_> {
                 .get(&group.name)
                 .is_some_and(|(buffer, _, _)| *buffer != group.buffer)
             {
-                replaced.extend(lines.map(|index| format!("line{index}")));
+                replaced.extend(ids[lines].iter().map(String::as_str));
             }
             if !refs.iter().any(|shown| shown.group == group.name) {
                 // Hidden: reduced from scratch when a line is shown again.
@@ -670,37 +668,26 @@ impl PlotKind for Live<'_> {
         // reduced from scratch (R2).
         slot.groups
             .retain(|name, _| self.groups.iter().any(|group| group.name == *name));
-        // A line index another line took (a group or line before it was
-        // removed or moved): a selection or hover on it ends (R2).
-        let keys = line_keys(&self.groups);
-        for (index, key) in slot.item_keys.iter().enumerate() {
-            if keys.get(index) != Some(key) {
-                replaced.push(format!("line{index}"));
-            }
-        }
-        if slot.pointer.hovered.as_ref().is_some_and(|hovered| {
-            replaced
-                .iter()
-                .any(|series| series == hovered.to_ref().series_id())
-        }) {
+        // A pick on a line the plot no longer has (its group or the line
+        // removed), or on a buffer that was replaced, ends. The others keep
+        // theirs: series ids follow the lines (R2).
+        let gone = |series: &str| replaced.contains(&series) || !ids.iter().any(|id| id == series);
+        if slot
+            .pointer
+            .hovered
+            .as_ref()
+            .is_some_and(|hovered| gone(hovered.to_ref().series_id()))
+        {
             slot.pointer.hovered = None;
         }
-        slot.item_keys = keys;
-        if !replaced.is_empty() {
-            let mut chart = renderer.monotonic_chart(id)?;
-            let stale = chart
-                .config()?
-                .picked_data
-                .as_ref()
-                .is_some_and(|selection| {
-                    selection
-                        .refs
-                        .iter()
-                        .any(|picked| replaced.iter().any(|series| series == picked.series_id()))
-                });
-            if stale {
-                chart.edit_config(|editor| *editor.picked_data() = None)?;
-            }
+        let mut chart = renderer.monotonic_chart(id)?;
+        let stale = chart
+            .config()?
+            .picked_data
+            .as_ref()
+            .is_some_and(|selection| selection.refs.iter().any(|picked| gone(picked.series_id())));
+        if stale {
+            chart.edit_config(|editor| *editor.picked_data() = None)?;
         }
         // The placement: a moved or resized rect is a resize with every
         // group's source, then a layout fit (M4).

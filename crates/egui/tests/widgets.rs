@@ -1257,7 +1257,7 @@ fn a_live_plot_keeps_a_selection_that_slid_out_of_view() {
         assert_eq!(
             seen.selected,
             Some(DataIndex::Point {
-                series_id: "line0".into(),
+                series_id: "daq/ch0".into(),
                 index
             }),
             "the selection keeps its index"
