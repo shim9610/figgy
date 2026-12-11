@@ -2,7 +2,7 @@
 
 A preview branch for the maintainer. Nothing here is published: the crate's
 name is provisional, and it builds against the renderer in this checkout
-(`figgy-renderer` 0.19.3 with the host clip of #581, by path).
+(`figgy-renderer` 0.19.5, by path).
 
 `Plot3D::publication` is held back on this branch. It needs the lighting of
 #564, which is on `integration/0.20` only.
@@ -34,7 +34,7 @@ cargo run --release -p egui_figure --example gallery
 What to look at:
 
 - The typesetting is locked: click or drag a title, a legend, an axis, its
-  tick labels, a colour bar, a note or a pie's slice labels. Nothing is
+  tick labels, a colour bar or a pie's slice labels. Nothing is
   selected or moves; a drag that starts on one pans (or orbits a 3D plot)
   as a drag on the plot does. Pan, zoom, box zoom, double click, hover,
   clicking data, the arrow keys and legend clicks work as before.
@@ -42,8 +42,9 @@ What to look at:
 - Hold Ctrl and scroll over the x axis's tick labels: only x zooms; over
   the y axis's labels only y. Inside the plot, Ctrl + Shift + scroll zooms
   only x and Ctrl + Alt + scroll only y.
-- A host adds a tool row with `.toolbox(true)`: Pan, Box, X, Y and Fit in
-  the plot's top right corner decide what a left drag does.
+- A host adds a tool row with `.toolbox(true)`: Pan, Box, X, Y, Sx, Sy and
+  Fit, in a band above the plot, decide what a left drag does (Sx and Sy
+  scale one axis while the drag moves; Fit returns to the whole data).
 
 ## The gallery in a scroll area
 

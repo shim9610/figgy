@@ -380,8 +380,11 @@ impl<'a> Surface<'a> {
     /// its kind, and a renamed item is a new one that uploads its data
     /// again. Set an id for a label carrying a live value (`"signal (60
     /// fps)"`), and when the host reorders same-named items.
-    pub fn id(mut self, id: impl Into<egui::Id>) -> Self {
-        self.id = Some(id.into());
+    ///
+    /// Any hashable value names it (`"sig1"`, an index, an `egui::Id`), as
+    /// `Plot::new` takes its id source.
+    pub fn id(mut self, id: impl std::hash::Hash + std::fmt::Debug) -> Self {
+        self.id = Some(egui::Id::unique(id));
         self
     }
 
@@ -494,8 +497,11 @@ impl<'a> Line3D<'a> {
     /// its kind, and a renamed item is a new one that uploads its data
     /// again. Set an id for a label carrying a live value (`"signal (60
     /// fps)"`), and when the host reorders same-named items.
-    pub fn id(mut self, id: impl Into<egui::Id>) -> Self {
-        self.id = Some(id.into());
+    ///
+    /// Any hashable value names it (`"sig1"`, an index, an `egui::Id`), as
+    /// `Plot::new` takes its id source.
+    pub fn id(mut self, id: impl std::hash::Hash + std::fmt::Debug) -> Self {
+        self.id = Some(egui::Id::unique(id));
         self
     }
 
@@ -612,8 +618,11 @@ impl<'a> Points3D<'a> {
     /// its kind, and a renamed item is a new one that uploads its data
     /// again. Set an id for a label carrying a live value (`"signal (60
     /// fps)"`), and when the host reorders same-named items.
-    pub fn id(mut self, id: impl Into<egui::Id>) -> Self {
-        self.id = Some(id.into());
+    ///
+    /// Any hashable value names it (`"sig1"`, an index, an `egui::Id`), as
+    /// `Plot::new` takes its id source.
+    pub fn id(mut self, id: impl std::hash::Hash + std::fmt::Debug) -> Self {
+        self.id = Some(egui::Id::unique(id));
         self
     }
 

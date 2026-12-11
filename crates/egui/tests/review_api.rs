@@ -89,7 +89,7 @@ fn show_tab(ui: &mut egui::Ui, s: &mut Tabs) {
     s.errors[k] = r.error.as_ref().map(ToString::to_string);
     s.reloaded[k] = r.reloaded;
     if k == 0 {
-        s.selected = r.selected.clone();
+        s.selected = r.selected_data.clone();
         s.plot = r.plot_rect;
     }
 }

@@ -423,6 +423,13 @@ impl FiggyContext {
         &self.render_state
     }
 
+    /// The name to save `render_state`'s pipeline cache under: a key for
+    /// its adapter and driver, `None` where the adapter keeps no pipeline
+    /// cache. Data saved under another key is not reused.
+    pub fn pipeline_cache_key(render_state: &egui_wgpu::RenderState) -> Option<String> {
+        renderer::RendererDevice::pipeline_cache_key(&render_state.adapter.get_info())
+    }
+
     /// The pipeline cache's data to save for the next run's
     /// [`Self::install_with_pipeline_cache`], where the adapter keeps one.
     pub fn pipeline_cache_data(&self) -> Result<Option<Vec<u8>>, Error> {

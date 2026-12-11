@@ -144,7 +144,7 @@ impl Slice {
 ///     pie.slice(Slice::new("A", 42.0));
 ///     pie.slice(Slice::new("B", 30.0).children([Slice::new("B1", 18.0), Slice::new("B2", 12.0)]));
 /// });
-/// if let Some(hovered) = &response.hovered {
+/// if let Some(hovered) = &response.hovered_data {
 ///     ui.label(format!("{hovered:?}"));
 /// }
 /// # }
@@ -283,7 +283,7 @@ impl PieChart {
     }
 
     /// Pick the slice under the pointer (default: on): the lift, the
-    /// tooltip and [`PlotResponse::hovered`]. Off, the pointer asks the
+    /// tooltip and [`PlotResponse::hovered_data`]. Off, the pointer asks the
     /// renderer for nothing; with [`Self::select`] off too the chart never
     /// asks a pick.
     pub fn hover(mut self, on: bool) -> Self {
@@ -663,8 +663,23 @@ fn input(
         };
         (step, pressed(egui::Key::Escape), input.stable_dt)
     });
-    // The keys the chart acted on are taken from egui's input.
-    if focused {
+    // The keys the chart acted on are taken from egui's input: under
+    // `ConsumeWhenUsed`, only while there is a selection to step or clear
+    // (last frame's slice, or a decoration while editing).
+    let selecting = ui
+        .ctx()
+        .data(|data| {
+            data.get_temp::<Option<DataIndex>>(response.id.with("egui_figure::pie_selected"))
+        })
+        .flatten()
+        .is_some()
+        || pie.edit_decorations;
+    let take = match policy.keys {
+        crate::Propagation::AlwaysConsume => true,
+        crate::Propagation::ConsumeWhenUsed => selecting,
+        crate::Propagation::PassThrough => false,
+    };
+    if focused && take {
         ui.input_mut(|input| {
             for key in [
                 egui::Key::ArrowLeft,
@@ -769,8 +784,8 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
             .map(|area| area.translate(rect.min.to_vec2())),
         bounds: None,
         pointer: None,
-        hovered: shown.hovered,
-        selected: shown.selected,
+        hovered_data: shown.hovered,
+        selected_data: shown.selected,
         selected_annotation: shown.selected_annotation,
         following: None,
         selected_in_view: None,
