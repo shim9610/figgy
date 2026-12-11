@@ -294,6 +294,10 @@ pub(crate) fn follow_request_id(id: egui::Id) -> egui::Id {
 struct LinkMemory {
     bounds: PlotBounds,
     generation: u64,
+    /// The bounds came from a fit or a reset, not from the user (as
+    /// egui_plot's `bounds_modified`): a linked plot keeps fitting its own
+    /// data instead of holding them as the user's (N4).
+    auto: bool,
 }
 
 /// The pointer a cursor group shares, by the group's id.
@@ -461,14 +465,22 @@ pub(crate) fn show<R, K: PlotKind>(
         && shared.generation > memory.link_seen
     {
         memory.link_seen = shared.generation;
-        let mut bounds = memory.bounds.unwrap_or(shared.bounds);
-        for (axis, linked) in axes.into_iter().enumerate() {
-            if linked {
-                bounds.min[axis] = shared.bounds.min[axis];
-                bounds.max[axis] = shared.bounds.max[axis];
+        if shared.auto && axes == [true, true] {
+            // Automatic bounds in the group: this plot returns to its own
+            // automatic bounds too (N4).
+            if memory.bounds.take().is_some() {
+                memory.fit = true;
             }
+        } else {
+            let mut bounds = memory.bounds.unwrap_or(shared.bounds);
+            for (axis, linked) in axes.into_iter().enumerate() {
+                if linked {
+                    bounds.min[axis] = shared.bounds.min[axis];
+                    bounds.max[axis] = shared.bounds.max[axis];
+                }
+            }
+            memory.bounds = Some(bounds);
         }
-        memory.bounds = Some(bounds);
     }
 
     // A live plot follows its newest samples until the user pans back, and
@@ -763,8 +775,16 @@ pub(crate) fn show<R, K: PlotKind>(
     if let (Some((group, _, shared)), Some(bounds)) = (link, published) {
         let generation = shared.map_or(0, |shared| shared.generation) + 1;
         memory.link_seen = generation;
+        let auto = !wrote_bounds;
         ui.ctx().data_mut(|data| {
-            data.insert_temp(group, LinkMemory { bounds, generation });
+            data.insert_temp(
+                group,
+                LinkMemory {
+                    bounds,
+                    generation,
+                    auto,
+                },
+            );
         });
     }
     let cursor = options
@@ -1109,6 +1129,15 @@ fn update<K: PlotKind>(
             }
         }
         if let Some([x0, y0, x1, y1]) = nav.boxed {
+            // On a live plot the box's x is held to the plot area: one
+            // ending in the right margin keeps its span from where the user
+            // pressed to the plot's edge (B5).
+            let (x0, x1) = if follow.newest.is_some() {
+                let (left, right) = (area.x as f32, (area.x + area.width) as f32);
+                (x0.clamp(left, right), x1.clamp(left, right))
+            } else {
+                (x0, x1)
+            };
             let a = px_to_data([x0, y0], area, current);
             let b = px_to_data([x1, y1], area, current);
             // A box zooms the axes its tool names; the others keep theirs.

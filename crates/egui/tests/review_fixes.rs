@@ -734,3 +734,252 @@ fn select_off_takes_no_key() {
     h.run_steps(2);
     assert!(!h.state().seen.keys, "no key is taken with select off");
 }
+
+// ---- Re-review: N2, N3, N4 and the B5 box span ----
+
+struct Named {
+    frame: u64,
+    x: Vec<f64>,
+    y: Vec<f64>,
+    id: Option<egui::Id>,
+}
+
+#[test]
+fn a_name_carrying_a_live_value_uploads_and_fits_nothing_again() {
+    let rs = render_state();
+    let mut h = harness(
+        &rs,
+        |ui, s: &mut Named| {
+            s.frame += 1;
+            let r = Plot::new("named").show(ui, |plot| {
+                plot.line(Line::new(
+                    format!("signal ({} fps)", s.frame),
+                    s.x.as_slice(),
+                    s.y.as_slice(),
+                ));
+            });
+            s.id = Some(r.id);
+        },
+        Named {
+            frame: 0,
+            x: (0..100_000).map(|i| i as f64).collect(),
+            y: (0..100_000).map(|i| (i as f64 * 1e-3).sin()).collect(),
+            id: None,
+        },
+    );
+    h.run_steps(3);
+    let id = h.state().id.expect("id");
+    let figgy = FiggyContext::get(&h.ctx).expect("context");
+    let uploads = figgy.upload_attempts(id).expect("uploads");
+    let fits = figgy.plot_stats(id).expect("stats").expect("shown").fits;
+    h.run_steps(10);
+    assert_eq!(
+        figgy.upload_attempts(id).expect("uploads"),
+        uploads,
+        "a renamed item keeps its columns"
+    );
+    assert_eq!(
+        figgy.plot_stats(id).expect("stats").expect("shown").fits,
+        fits,
+        "a rename asks no fit"
+    );
+}
+
+struct Pair {
+    with_first: bool,
+    first: (Vec<f64>, Vec<f64>),
+    second: (Vec<f64>, Vec<f64>),
+    swap: bool,
+    seen: Seen,
+}
+
+fn pair() -> Pair {
+    let n = 100;
+    Pair {
+        with_first: true,
+        first: ((0..n).map(|i| i as f64).collect(), vec![0.0; n]),
+        second: ((0..n).map(|i| i as f64).collect(), vec![1000.0; n]),
+        swap: false,
+        seen: Seen::default(),
+    }
+}
+
+#[test]
+fn removing_the_first_of_two_unnamed_lines_draws_the_second_s_data() {
+    let rs = render_state();
+    let mut h = harness(
+        &rs,
+        |ui, s: &mut Pair| {
+            let r = Plot::new("unnamed").show(ui, |plot| {
+                if s.with_first {
+                    plot.line(Line::new("", s.first.0.as_slice(), s.first.1.as_slice()));
+                }
+                plot.line(Line::new("", s.second.0.as_slice(), s.second.1.as_slice()));
+            });
+            s.seen.record(&r);
+        },
+        pair(),
+    );
+    h.run_steps(3);
+    h.state_mut().with_first = false;
+    h.run_steps(3);
+    let bounds = h.state().seen.bounds.expect("bounds");
+    assert!(
+        bounds.min[1] >= 900.0,
+        "only the second line (y = 1000) is drawn: {bounds:?}"
+    );
+}
+
+#[test]
+fn items_with_ids_keep_their_columns_when_reordered() {
+    let rs = render_state();
+    let mut h = harness(
+        &rs,
+        |ui, s: &mut Pair| {
+            let r = Plot::new("ids").show(ui, |plot| {
+                let a = Line::new("same", s.first.0.as_slice(), s.first.1.as_slice())
+                    .id(egui::Id::unique("a"));
+                let b = Line::new("same", s.second.0.as_slice(), s.second.1.as_slice())
+                    .id(egui::Id::unique("b"));
+                if s.swap {
+                    plot.line(b);
+                    plot.line(a);
+                } else {
+                    plot.line(a);
+                    plot.line(b);
+                }
+            });
+            s.seen.record(&r);
+        },
+        pair(),
+    );
+    h.run_steps(3);
+    let id = h.state().seen.id.expect("id");
+    let figgy = FiggyContext::get(&h.ctx).expect("context");
+    let uploads = figgy.upload_attempts(id).expect("uploads");
+    h.state_mut().swap = true;
+    h.run_steps(3);
+    assert_eq!(
+        figgy.upload_attempts(id).expect("uploads"),
+        uploads,
+        "reordered items with ids upload nothing again"
+    );
+    assert!(
+        h.state().seen.errors.is_empty(),
+        "{:?}",
+        h.state().seen.errors
+    );
+}
+
+struct Grow {
+    n: usize,
+    revision: u64,
+    a: Seen,
+    b: Seen,
+}
+
+#[test]
+fn a_linked_plot_keeps_fitting_its_own_growing_data() {
+    let rs = render_state();
+    let group = egui::Id::unique("grow group");
+    let mut h = harness(
+        &rs,
+        move |ui, s: &mut Grow| {
+            let xs: Vec<f64> = (0..s.n).map(|i| i as f64).collect();
+            ui.horizontal(|ui| {
+                let r = Plot::new("ga")
+                    .width(230.0)
+                    .height(300.0)
+                    .link_axis(group, [true, true])
+                    .show(ui, |plot| {
+                        const X: [f64; 2] = [0.0, 9.0];
+                        plot.line(Line::new("a", &X[..], &X[..]));
+                    });
+                s.a.record(&r);
+                let r = Plot::new("gb")
+                    .width(230.0)
+                    .height(300.0)
+                    .link_axis(group, [true, true])
+                    .show(ui, |plot| {
+                        plot.line(
+                            Line::new("b", xs.as_slice(), xs.as_slice()).revision(s.revision),
+                        );
+                    });
+                s.b.record(&r);
+            });
+        },
+        Grow {
+            n: 10,
+            revision: 0,
+            a: Seen::default(),
+            b: Seen::default(),
+        },
+    );
+    h.run_steps(3);
+    for step in 1..=10 {
+        h.state_mut().n = 10 + step * 10;
+        h.state_mut().revision = step as u64;
+        h.run_steps(2);
+    }
+    let b = h.state().b.bounds.expect("bounds");
+    assert!(
+        b.max[0] >= 109.0,
+        "the linked plot follows its own data to 109: {b:?}"
+    );
+}
+
+#[test]
+fn a_live_box_into_the_right_margin_starts_where_it_was_pressed() {
+    let rs = render_state();
+    let mut h = harness(
+        &rs,
+        |ui, s: &mut Seen| {
+            let samples: Vec<f32> = (0..4000).map(|i| (i as f32 * 0.02).sin()).collect();
+            let channels = [samples.as_slice()];
+            let source = MonotonicSlices::new(0.0, 1e-3, &channels);
+            let r = MonotonicPlot::new("live").show(ui, |plot| {
+                plot.group(MonotonicGroup::new("g", &source).line(MonotonicLine::new("l")));
+            });
+            s.record(&r);
+        },
+        Seen::default(),
+    );
+    h.run_steps(3);
+    let seen = h.state().clone();
+    let plot = seen.plot_rect.expect("plot");
+    let rect = seen.rect.expect("rect");
+    let before = seen.bounds.expect("bounds");
+    let from = egui::pos2(plot.center().x, plot.top() + 10.0);
+    let pressed_x = before.min[0]
+        + (before.max[0] - before.min[0]) * f64::from((from.x - plot.left()) / plot.width());
+    let to = egui::pos2((plot.right() + rect.right()) / 2.0, plot.bottom() - 10.0);
+    h.hover_at(from);
+    h.step();
+    h.event(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Secondary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.step();
+    for k in 1..=6 {
+        h.event(egui::Event::PointerMoved(
+            from + (to - from) * (k as f32 / 6.0),
+        ));
+        h.step();
+    }
+    h.event(egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Secondary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(3);
+    let after = h.state().bounds.expect("bounds");
+    let column = (before.max[0] - before.min[0]) / f64::from(plot.width());
+    assert!(
+        (after.min[0] - pressed_x).abs() <= 3.0 * column,
+        "the window starts where the box was pressed: {} vs {pressed_x}",
+        after.min[0]
+    );
+}

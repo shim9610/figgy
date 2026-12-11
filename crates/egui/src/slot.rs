@@ -207,9 +207,18 @@ pub(crate) struct WidgetSlot {
     /// The egui pass whose input the plot last applied: a frame run again
     /// after an eviction must not have applied any (A1).
     pub(crate) input_pass: u64,
-    /// The items' identities on the last frame, by index: a selection or
+    /// The items' column keys on the last frame, by index: a selection or
     /// hover on an index another item took ends (B1).
     pub(crate) item_keys: Vec<u64>,
+    /// The items' identities on the last frame, by index (`item_keys` in
+    /// `plot.rs`), and each identity's column key: a renamed item keeps
+    /// its columns (N2).
+    pub(crate) identities: Vec<u64>,
+    pub(crate) aliases: HashMap<u64, u64>,
+    /// How many items without an id each kind-and-name group held last
+    /// frame: a group that changed was told apart by an order that
+    /// shifted (N3).
+    pub(crate) group_counts: HashMap<u64, u32>,
     /// What decided the width of a live plot's tick labels when its layout
     /// was last checked against them (`monotonic::label_key`): the check
     /// lays the document out on the CPU, so it runs only when this moves.
@@ -267,6 +276,9 @@ impl WidgetSlot {
             keep_alive: false,
             input_pass: 0,
             item_keys: Vec::new(),
+            identities: Vec::new(),
+            aliases: HashMap::new(),
+            group_counts: HashMap::new(),
             label_key: None,
             fit_extents: None,
             reshaped: false,
