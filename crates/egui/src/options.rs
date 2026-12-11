@@ -185,19 +185,19 @@ impl Options {
     }
 }
 
-/// A widget's id (A2): its salt, resolved at `show` in the parent `Ui`'s
+/// A widget's id (A2): its id source, resolved at `show` in the parent `Ui`'s
 /// id scope as egui's own widgets are (`Ui::make_persistent_id`), or the
 /// id the host set with `.id(..)`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WidgetId {
-    salt: egui::Id,
+    id_source: egui::Id,
     explicit: Option<egui::Id>,
 }
 
 impl WidgetId {
-    pub(crate) fn new(salt: impl std::hash::Hash + std::fmt::Debug) -> Self {
+    pub(crate) fn new(id_source: impl std::hash::Hash + std::fmt::Debug) -> Self {
         Self {
-            salt: egui::Id::unique(salt),
+            id_source: egui::Id::unique(id_source),
             explicit: None,
         }
     }
@@ -209,11 +209,11 @@ impl WidgetId {
         }
     }
 
-    /// The id in `ui`: two widgets with one salt in different windows,
+    /// The id in `ui`: two widgets with one id source in different windows,
     /// loops or scopes get different ids.
     pub(crate) fn resolve(&self, ui: &egui::Ui) -> egui::Id {
         self.explicit
-            .unwrap_or_else(|| ui.make_persistent_id(self.salt))
+            .unwrap_or_else(|| ui.make_persistent_id(self.id_source))
     }
 }
 

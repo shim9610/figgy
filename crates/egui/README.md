@@ -117,8 +117,8 @@ if let Some(hovered) = &response.hovered {
 - **State**: bounds, selection and hidden items live in egui's memory
   under the plot's id; the chart and its columns live in the figgy
   context. The host keeps no handle.
-- **Ids**: `Plot::new(salt)` takes its id in the parent `Ui`'s id scope,
-  as egui's widgets do (`ui.make_persistent_id`), so one salt in two
+- **Ids**: `Plot::new(id_source)` takes its id in the parent `Ui`'s id scope,
+  as egui's widgets do (`ui.make_persistent_id`), so one id source in two
   windows or loop iterations is two plots; `PlotResponse::id` reads it
   back. `.id(egui::Id)` sets it as given, for a host that needs it before
   `show` (`set_primary_drag`, `export_png`, `FiggyContext::forget`).
