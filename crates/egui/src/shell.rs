@@ -236,6 +236,9 @@ struct PlotMemory {
     box_axes: [bool; 2],
     /// The toolbox's Fit, applied on the next frame.
     fit: bool,
+    /// Which axes hold bounds the user set (here or in a linked plot), as
+    /// egui_plot's `bounds_modified`; the others are automatic.
+    user: [bool; 2],
     /// The data the renderer refused last ([`PlotKind::upload_key`]) and
     /// why: the same data is not uploaded again.
     refused: Option<Refusal>,
@@ -465,9 +468,16 @@ pub(crate) fn show<R, K: PlotKind>(
         && shared.generation > memory.link_seen
     {
         memory.link_seen = shared.generation;
-        if shared.auto && axes == [true, true] {
-            // Automatic bounds in the group: this plot returns to its own
-            // automatic bounds too (N4).
+        // Per axis, as egui_plot's `bounds_modified`: a linked axis takes
+        // the group's state (the user's bounds, or automatic ones); an
+        // unlinked axis keeps this plot's own (N4, F3).
+        for (axis, linked) in axes.into_iter().enumerate() {
+            if linked {
+                memory.user[axis] = !shared.auto;
+            }
+        }
+        if memory.user == [false, false] {
+            // Automatic on every axis: the plot fits its own data.
             if memory.bounds.take().is_some() {
                 memory.fit = true;
             }
@@ -539,9 +549,12 @@ pub(crate) fn show<R, K: PlotKind>(
     let mut wrote_bounds = false;
     let mut moved = [false; 2];
 
+    // The pass guards input against a frame run again; the viewport's
+    // frame number orders widgets for eviction (A1).
     let pass = ui.ctx().cumulative_pass_nr();
+    let shown_at = crate::context::ShownAt::now(ui.ctx());
     let mut body = |state: &mut crate::context::FiggyState| -> Shown {
-        state.pass = state.pass.max(pass);
+        state.note_shown(shown_at);
         let crate::context::FiggyState {
             renderer,
             widgets,
@@ -616,7 +629,7 @@ pub(crate) fn show<R, K: PlotKind>(
                 entry.insert(WidgetSlot::new(target))
             }
         };
-        slot.last_shown = pass;
+        slot.shown = shown_at;
         slot.keep_alive = options.keep_alive;
         slot.pixels_per_point = pixels_per_point;
         slot.panel_px = panel;
@@ -736,7 +749,7 @@ pub(crate) fn show<R, K: PlotKind>(
                 .get(&id)
                 .is_some_and(|slot| slot.input_pass == pass);
             if matches!(shown.error, Some(Error::UploadRefused { .. })) && !input_applied {
-                match state.evict_one(id, pass) {
+                match state.evict_one(id) {
                     Ok(true) => continue,
                     Ok(false) => {}
                     Err(error) => break failed(error),
@@ -986,6 +999,7 @@ fn update<K: PlotKind>(
     // the user's are applied when the chart drifted from them.
     if nav.reset {
         memory.bounds = None;
+        memory.user = [false, false];
         slot.fitted = None;
         // A double click on a live plot resumes the follow, autoscaled.
         *follow.following = follow.newest.is_some();
@@ -1196,6 +1210,7 @@ fn update<K: PlotKind>(
         if next != current && next.is_valid() {
             *moved = [next.x() != current.x(), next.y() != current.y()];
             memory.bounds = Some(next);
+            memory.user = [true, true];
             kind.set_bounds(renderer, slot, next)?;
             *wrote_bounds = true;
         }

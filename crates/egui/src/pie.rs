@@ -534,8 +534,8 @@ pub(crate) struct PieSlot {
     logical: (u32, u32),
     /// The picks the chart asked the renderer for (hover and click).
     pub(crate) picks: u64,
-    /// The egui pass the chart was last shown in (A1).
-    pub(crate) last_shown: u64,
+    /// The viewport and frame the chart was last shown in (A1).
+    pub(crate) shown: crate::context::ShownAt,
     /// `.keep_alive(true)`: never evicted to make room.
     pub(crate) keep_alive: bool,
     /// The last hover pick: where, on which document and size, and the
@@ -796,11 +796,11 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
     // The chart is drawn at its size in whole points; the radial chart
     // takes logical sizes and the display scale.
     let logical = (rect.width().floor() as u32, rect.height().floor() as u32);
-    let pass = ui.ctx().cumulative_pass_nr();
+    let shown_at = crate::context::ShownAt::now(ui.ctx());
     let shown = figgy.with_state(|state| {
         let mut shown = Shown::default();
         if let Err(error) = update(
-            state, id, pass, pie, items, &style, &input, logical, ppp, &mut shown,
+            state, id, shown_at, pie, items, &style, &input, logical, ppp, &mut shown,
         ) {
             shown.error = Some(error);
         }
@@ -849,7 +849,7 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
 fn update(
     state: &mut crate::context::FiggyState,
     id: egui::Id,
-    pass: u64,
+    shown_at: crate::context::ShownAt,
     pie: &PieChart,
     items: &PieUi<'_>,
     style: &FiggyStyle,
@@ -858,6 +858,7 @@ fn update(
     ppp: f32,
     shown: &mut Shown,
 ) -> Result<(), Error> {
+    state.note_shown(shown_at);
     let renderer = &mut state.renderer;
     // The document: registered on the first show, rewritten when the
     // builders, slices or style changed.
@@ -886,15 +887,14 @@ fn update(
                 selected_annotation: None,
                 pixels_per_point: ppp,
                 picks: 0,
-                last_shown: 0,
+                shown: shown_at,
                 keep_alive: false,
                 last_hover: None,
                 logical,
             })
         }
     };
-    state.pass = state.pass.max(pass);
-    slot.last_shown = pass;
+    slot.shown = shown_at;
     slot.keep_alive = pie.keep_alive;
     slot.pixels_per_point = ppp;
     let restyled = slot.spec != Some(spec);

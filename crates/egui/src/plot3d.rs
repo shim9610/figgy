@@ -376,7 +376,9 @@ impl<'a> Surface<'a> {
     /// columns, candle summary and selection follow it wherever the item
     /// is in the list and whatever its name. Without one, an item is told
     /// apart by its kind, its name and its order among same-named items of
-    /// its kind; give items an id when the host reorders same-named ones.
+    /// its kind, and a renamed item is a new one that uploads its data
+    /// again. Set an id for a label carrying a live value (`"signal (60
+    /// fps)"`), and when the host reorders same-named items.
     pub fn id(mut self, id: impl Into<egui::Id>) -> Self {
         self.id = Some(id.into());
         self
@@ -488,7 +490,9 @@ impl<'a> Line3D<'a> {
     /// columns, candle summary and selection follow it wherever the item
     /// is in the list and whatever its name. Without one, an item is told
     /// apart by its kind, its name and its order among same-named items of
-    /// its kind; give items an id when the host reorders same-named ones.
+    /// its kind, and a renamed item is a new one that uploads its data
+    /// again. Set an id for a label carrying a live value (`"signal (60
+    /// fps)"`), and when the host reorders same-named items.
     pub fn id(mut self, id: impl Into<egui::Id>) -> Self {
         self.id = Some(id.into());
         self
@@ -604,7 +608,9 @@ impl<'a> Points3D<'a> {
     /// columns, candle summary and selection follow it wherever the item
     /// is in the list and whatever its name. Without one, an item is told
     /// apart by its kind, its name and its order among same-named items of
-    /// its kind; give items an id when the host reorders same-named ones.
+    /// its kind, and a renamed item is a new one that uploads its data
+    /// again. Set an id for a label carrying a live value (`"signal (60
+    /// fps)"`), and when the host reorders same-named items.
     pub fn id(mut self, id: impl Into<egui::Id>) -> Self {
         self.id = Some(id.into());
         self

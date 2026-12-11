@@ -454,8 +454,9 @@ struct Stack {
 
 #[test]
 fn a_plot_shown_later_in_the_frame_is_not_evicted_by_an_earlier_one() {
-    // 3 MiB: 393,216 values. Each plot holds 40% of them; the pool grows by
-    // doubling, so the second plot's growth to 4 MiB is refused.
+    // 3 MiB: 393,216 values. Each plot holds 60% of them, so the two never
+    // fit together: a's upload is refused, and b, shown in the frame
+    // before, is not evicted for it.
     let rs = small_render_state(3 << 20);
     let mut h = harness(
         &rs,
@@ -473,8 +474,8 @@ fn a_plot_shown_later_in_the_frame_is_not_evicted_by_an_earlier_one() {
         },
         Stack {
             with_a: false,
-            a: column(78_000, 1.0),
-            b: column(78_000, 2.0),
+            a: column(118_000, 1.0),
+            b: column(118_000, 2.0),
             a_error: None,
             b_error: None,
         },
@@ -489,6 +490,7 @@ fn a_plot_shown_later_in_the_frame_is_not_evicted_by_an_earlier_one() {
         "b, shown after a in the frame, keeps its data (a's error: {:?})",
         h.state().a_error
     );
+    assert!(h.state().a_error.is_some(), "a's upload was refused");
     assert_eq!(figgy(&h).evictions().expect("evictions"), 0);
 }
 
@@ -558,4 +560,68 @@ fn a_live_plot_of_two_groups_draws_the_first_and_says_why() {
     assert!(near(BLUE) < 10, "the second does not");
     let warn = h.ctx.global_style().visuals.error_fg_color;
     assert!(near(warn) > 50, "the reason is drawn in the plot");
+}
+
+// ---- A1 recency in frames, not passes ----
+
+#[test]
+fn a_discarded_pass_does_not_age_a_plot_out_of_its_frame() {
+    struct Discard {
+        frame: u64,
+        with_a: bool,
+        discard_at: u64,
+        stack: Stack,
+    }
+    let rs = small_render_state(3 << 20);
+    let mut h = harness(
+        &rs,
+        |ui, d: &mut Discard| {
+            // The frame that adds a discards its first pass, as a host's
+            // layout pass does, and shows the plots in the second. Each
+            // plot holds 60% of the device, as in the test above.
+            if ui.ctx().current_pass_index() == 0 {
+                d.frame += 1;
+                if d.frame == d.discard_at {
+                    ui.ctx().request_discard("a layout pass");
+                    return;
+                }
+            }
+            let s = &mut d.stack;
+            if d.with_a {
+                let r = Plot::new("a").height(140.0).show(ui, |plot| {
+                    plot.line(Line::new("a", s.a.0.as_slice(), s.a.1.as_slice()));
+                });
+                s.a_error = r.error.as_ref().map(ToString::to_string);
+            }
+            let r = Plot::new("b").height(140.0).show(ui, |plot| {
+                plot.line(Line::new("b", s.b.0.as_slice(), s.b.1.as_slice()));
+            });
+            s.b_error = r.error.as_ref().map(ToString::to_string);
+        },
+        Discard {
+            frame: 0,
+            with_a: false,
+            discard_at: u64::MAX,
+            stack: Stack {
+                with_a: false,
+                a: column(118_000, 1.0),
+                b: column(118_000, 2.0),
+                a_error: None,
+                b_error: None,
+            },
+        },
+    );
+    h.run_steps(3);
+    assert_eq!(h.state().stack.b_error, None);
+    let next = h.state().frame + 1;
+    h.state_mut().discard_at = next;
+    h.state_mut().with_a = true;
+    h.run_steps(4);
+    assert_eq!(
+        h.state().stack.b_error,
+        None,
+        "b, shown in the frame before, is not evicted by a's second-pass upload"
+    );
+    assert!(h.state().stack.a_error.is_some(), "a's upload was refused");
+    assert_eq!(figgy(&h).evictions().expect("evictions"), 0);
 }

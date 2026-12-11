@@ -561,44 +561,20 @@ impl General<'_> {
     }
 
     /// The items' column keys, from their identities (`item_keys`, held in
-    /// `self.keys` until now). An identity seen before keeps its key. A
-    /// new identity at an index whose old identity is gone, with the old
-    /// columns at this item's revision and lengths, is a rename: it keeps
-    /// the old key, so a name carrying a live value uploads nothing again
-    /// and asks no fit (N2). Items without an id whose kind-and-name group
-    /// grew or shrank are told apart by their order only, which shifted:
-    /// they upload again (N3).
+    /// `self.keys` until now). An identity seen before keeps its key; an
+    /// item with an `.id` keeps its identity whatever its name (N2). Items
+    /// without an id whose kind-and-name group grew or shrank are told
+    /// apart by their order only, which shifted: they upload again (N3).
     fn resolve_keys(&mut self, slot: &mut WidgetSlot, plot: egui::Id) {
         use std::collections::{HashMap, HashSet};
         let identities = std::mem::take(&mut self.keys);
-        let current: HashSet<u64> = identities.iter().copied().collect();
         let mut used: HashSet<u64> = HashSet::new();
         let mut keys = Vec::with_capacity(identities.len());
-        for (index, (item, identity)) in self.items.iter().zip(&identities).enumerate() {
-            let renamed = || {
-                let previous = slot.identities.get(index).copied()?;
-                if current.contains(&previous) {
-                    return None;
-                }
-                let old = slot.aliases.get(&previous).copied()?;
-                let revision = item.revision();
-                let mut same = true;
-                item.for_each_upload(|role, upload| {
-                    let generation = ColumnGeneration {
-                        revision,
-                        len: upload.len(),
-                        record: matches!(upload, Upload::Record(_)),
-                    };
-                    same &= slot.columns.get(&column_id(plot, old, role)) == Some(&generation);
-                });
-                same.then_some(old)
-            };
-            let mut key = slot
-                .aliases
-                .get(identity)
-                .copied()
-                .or_else(renamed)
-                .unwrap_or(*identity);
+        for identity in &identities {
+            // An identity keeps its key. A new identity is a new item and
+            // uploads: without an `.id`, a name change is not told from
+            // another dataset of the same length and revision (F1).
+            let mut key = slot.aliases.get(identity).copied().unwrap_or(*identity);
             // Two items never share columns: a key taken (an old name
             // another item now carries) gives way to a fresh one.
             while !used.insert(key) {
