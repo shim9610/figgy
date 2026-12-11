@@ -14,7 +14,7 @@ use renderer::view3d::Projection3d;
 use renderer::{ColorMap, ColumnSource, Config, SeriesConfig, View3d};
 
 use crate::annotations::{Arrows, Mark, Note, Text};
-use crate::items::{Item, MarkerShape, Role, Source, borrow, color, hash_colormap};
+use crate::items::{Column, Item, MarkerShape, PlotColumn, Role, color, hash_colormap, lend};
 use crate::options::{Options, plot_builders};
 use crate::plot::General;
 use crate::response::PlotResponse;
@@ -306,9 +306,9 @@ impl<'a> Plot3DUi<'a> {
 pub struct Surface<'a> {
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
-    x: Source<'a>,
-    y: Source<'a>,
-    columns: Vec<Source<'a>>,
+    x: Column<'a>,
+    y: Column<'a>,
+    columns: Vec<Column<'a>>,
     pub(crate) colormap: Option<ColorMap>,
     levels: Option<Vec<f64>>,
     wireframe: bool,
@@ -327,21 +327,21 @@ impl<'a> Surface<'a> {
     /// column of heights per x position.
     pub fn new<X, Y, C>(
         name: impl Into<String>,
-        x: &'a X,
-        y: &'a Y,
-        columns: impl IntoIterator<Item = &'a C>,
+        x: X,
+        y: Y,
+        columns: impl IntoIterator<Item = C>,
     ) -> Self
     where
-        X: ColumnSource + ?Sized,
-        Y: ColumnSource + ?Sized,
-        C: ColumnSource + ?Sized + 'a,
+        X: Into<PlotColumn<'a>>,
+        Y: Into<PlotColumn<'a>>,
+        C: Into<PlotColumn<'a>>,
     {
         Self {
             name: name.into(),
             id: None,
-            x: borrow(x),
-            y: borrow(y),
-            columns: columns.into_iter().map(|column| borrow(column)).collect(),
+            x: lend(x),
+            y: lend(y),
+            columns: columns.into_iter().map(|column| lend(column)).collect(),
             colormap: None,
             levels: None,
             wireframe: false,
@@ -439,9 +439,9 @@ impl<'a> Surface<'a> {
 pub struct Line3D<'a> {
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
-    x: Source<'a>,
-    y: Source<'a>,
-    z: Source<'a>,
+    x: Column<'a>,
+    y: Column<'a>,
+    z: Column<'a>,
     color: Option<egui::Color32>,
     width: f32,
     pub(crate) revision: u64,
@@ -454,18 +454,18 @@ impl<'a> Line3D<'a> {
     }
 
     /// A line named `name` through the host's `x`, `y` and `z` columns.
-    pub fn new<X, Y, Z>(name: impl Into<String>, x: &'a X, y: &'a Y, z: &'a Z) -> Self
+    pub fn new<X, Y, Z>(name: impl Into<String>, x: X, y: Y, z: Z) -> Self
     where
-        X: ColumnSource + ?Sized,
-        Y: ColumnSource + ?Sized,
-        Z: ColumnSource + ?Sized,
+        X: Into<PlotColumn<'a>>,
+        Y: Into<PlotColumn<'a>>,
+        Z: Into<PlotColumn<'a>>,
     {
         Self {
             name: name.into(),
             id: None,
-            x: borrow(x),
-            y: borrow(y),
-            z: borrow(z),
+            x: lend(x),
+            y: lend(y),
+            z: lend(z),
             color: None,
             width: 1.5,
             revision: 0,
@@ -535,9 +535,9 @@ impl<'a> Line3D<'a> {
 pub struct Points3D<'a> {
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
-    x: Source<'a>,
-    y: Source<'a>,
-    z: Source<'a>,
+    x: Column<'a>,
+    y: Column<'a>,
+    z: Column<'a>,
     color: Option<egui::Color32>,
     radius: f32,
     shape: MarkerShape,
@@ -553,18 +553,18 @@ impl<'a> Points3D<'a> {
     }
 
     /// Markers named `name` at the host's `x`, `y` and `z` columns.
-    pub fn new<X, Y, Z>(name: impl Into<String>, x: &'a X, y: &'a Y, z: &'a Z) -> Self
+    pub fn new<X, Y, Z>(name: impl Into<String>, x: X, y: Y, z: Z) -> Self
     where
-        X: ColumnSource + ?Sized,
-        Y: ColumnSource + ?Sized,
-        Z: ColumnSource + ?Sized,
+        X: Into<PlotColumn<'a>>,
+        Y: Into<PlotColumn<'a>>,
+        Z: Into<PlotColumn<'a>>,
     {
         Self {
             name: name.into(),
             id: None,
-            x: borrow(x),
-            y: borrow(y),
-            z: borrow(z),
+            x: lend(x),
+            y: lend(y),
+            z: lend(z),
             color: None,
             radius: 3.0,
             shape: MarkerShape::default(),

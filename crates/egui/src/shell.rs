@@ -92,6 +92,12 @@ pub(crate) trait PlotKind {
     /// hide apart.
     fn legend_identities(&self) -> Vec<u64>;
 
+    /// The hovered datum's values for the tooltip, read from the sources
+    /// lent this frame; `None` where the kind has none to read.
+    fn readout(&self, _hovered: &DataIndex) -> Option<String> {
+        None
+    }
+
     /// A key of the data the plot uploads (each column's revision and
     /// length): a refused upload is not tried again while it holds. `None`
     /// for a kind that uploads no host columns.
@@ -729,7 +735,10 @@ pub(crate) fn show<R, K: PlotKind>(
             .map(|picked| DataIndex::from_picked(picked).summarized(&slot.summaries));
         let tooltip = options
             .show_tooltip
-            .then(|| tooltip_text(renderer, target, hovered.as_ref(), pointer))
+            .then(|| {
+                let values = hovered.as_ref().and_then(|hovered| kind.readout(hovered));
+                tooltip_text(renderer, target, hovered.as_ref(), pointer, values)
+            })
             .flatten();
         let (selected, selected_error) = match selected(renderer, target) {
             Ok(selected) => (
@@ -2195,6 +2204,7 @@ fn tooltip_text(
     target: Target,
     hovered: Option<&DataIndex>,
     pointer: Option<[f64; 2]>,
+    values: Option<String>,
 ) -> Option<String> {
     let datum = hovered.map(|hovered| {
         let series_id = hovered.series_id();
@@ -2222,6 +2232,18 @@ fn tooltip_text(
         match (hovered, kept) {
             (DataIndex::Point { index, .. }, Some((x, y))) => {
                 format!("{name} #{index}\nx = {x:.6}\ny = {y:.6}")
+            }
+            // A plot item's values, from the host's sources this frame.
+            (DataIndex::Point { index, .. } | DataIndex::Bin { index, .. }, None)
+                if values.is_some() =>
+            {
+                format!("{name} #{index}\n{}", values.as_deref().unwrap_or_default())
+            }
+            (DataIndex::Cell { x, y, .. }, _) if values.is_some() => {
+                format!(
+                    "{name} [{x}, {y}]\n{}",
+                    values.as_deref().unwrap_or_default()
+                )
             }
             (DataIndex::Point { index, .. } | DataIndex::Bin { index, .. }, None)
             | (DataIndex::ValueLabel { index, .. }, _) => format!("{name} #{index}"),

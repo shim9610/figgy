@@ -5,7 +5,7 @@
 use egui_figure::{
     Candles, DragAction, FiggyContext, FiggyOptions, Line, Line3D, MonotonicGroup, MonotonicLine,
     MonotonicPlot, MonotonicSlices, PieChart, Plot, Plot3D, PlotBounds, Points3D, PolarPlot,
-    Propagation, RadarChart, RadarPolygon, Slice,
+    Propagation, RadarChart, RadarPolygon, Slice, Source,
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
@@ -1080,4 +1080,92 @@ fn a_bands_explicit_colour_holds_on_both_edges_under_a_named_theme() {
     assert!(upper_ink > 0.8, "the upper edge is red: {upper_ink}");
     assert!(lower_ink > 0.8, "the lower edge is red too: {lower_ink}");
     assert!(h.state().errors.is_empty(), "{:?}", h.state().errors);
+}
+
+// ---- 2.4. The hover tooltip shows the datum's values ----
+
+struct Readout {
+    bars: bool,
+    hosted: bool,
+    shown: Shown,
+}
+
+#[test]
+fn the_tooltip_shows_the_hovered_datums_values() {
+    for (bars, hosted) in [(false, false), (true, false), (false, true)] {
+        let rs = render_state();
+        let mut h = harness(
+            &rs,
+            |ui, s: &mut Readout| {
+                let xs: Vec<f64> = (0..30).map(f64::from).collect();
+                let ys: Vec<f64> = xs.iter().map(|x| x * 2.0).collect();
+                let values = [3.0, 7.5, 4.0];
+                let r = Plot::new("readout").show(ui, |plot| {
+                    if s.bars {
+                        plot.bar_chart(
+                            egui_figure::BarChart::new("sales", &values[..])
+                                .categories(["mon", "tue", "wed"]),
+                        );
+                    } else if s.hosted {
+                        // A host's own source: lent through `Source`.
+                        plot.line(
+                            Line::new("twice", Source(xs.as_slice()), Source(ys.as_slice()))
+                                .width(4.0),
+                        );
+                    } else {
+                        // `&Vec<f64>` as it is.
+                        plot.line(Line::new("twice", &xs, &ys).width(4.0));
+                    }
+                });
+                s.shown.record(&r);
+            },
+            Readout {
+                bars,
+                hosted,
+                shown: Shown::default(),
+            },
+        );
+        h.run_steps(3);
+        let plot = h.state().shown.plot_rect.expect("plot");
+        let b = h.state().shown.bounds.expect("bounds");
+        let to_screen = |x: f64, y: f64| {
+            egui::pos2(
+                plot.left() + ((x - b.min[0]) / (b.max[0] - b.min[0])) as f32 * plot.width(),
+                plot.bottom() - ((y - b.min[1]) / (b.max[1] - b.min[1])) as f32 * plot.height(),
+            )
+        };
+        // The middle of bar 1 (7.5), or the line's point at x = 10.
+        let at = if bars {
+            to_screen(1.0, 3.5)
+        } else {
+            to_screen(10.0, 20.0)
+        };
+        h.hover_at(at);
+        h.run_steps(8);
+        if hosted {
+            // The datum is named, without values.
+            assert!(
+                h.query_by_label_contains("twice #10").is_some(),
+                "the datum is named"
+            );
+            assert!(
+                h.query_by_label_contains("y = 20").is_none(),
+                "without values"
+            );
+            continue;
+        }
+        let expected = if bars { "value = 7.5" } else { "y = 20" };
+        assert!(
+            h.query_by_label_contains(expected).is_some(),
+            "bars {bars}: the tooltip names the value ({expected})"
+        );
+        if bars {
+            assert!(
+                h.query_by_label_contains("tue").is_some(),
+                "and the category"
+            );
+        } else {
+            assert!(h.query_by_label_contains("x = 10").is_some(), "and x");
+        }
+    }
 }

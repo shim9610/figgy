@@ -136,10 +136,15 @@ if let Some(hovered) = &response.hovered_data {
   plot's full size on every pan or zoom, which stutters at large sizes; it
   is being reworked ([#603](https://github.com/shim9610/figgy/issues/603)),
   and annotations return with it.
-- **Data**: an item takes any `ColumnSource`: `&[f64]`, `&[f32]` or a type
-  of yours. The plot uploads it to the GPU on first use and again only
-  when the item's `revision` or length changes; the GPU pool holds the only
-  copy. A streamed source is not a `ColumnSource`, so it cannot be given.
+- **Data**: an item takes the host's columns by reference: `&xs` for a
+  `Vec<f64>`, `&xs[..]`, `xs.as_slice()` or an array, of `f64`, `f32`,
+  `u32` or `Option<f64>` (`PlotData`). A host's own `ColumnSource` goes in
+  `Source`: `Line::new("signal", Source(&my_x), Source(&my_y))`. The plot
+  uploads the column to the GPU pool on first use and again only when the
+  item's `revision` or length changes, and keeps no copy; the hover
+  tooltip reads the hovered datum's values from the slices lent that
+  frame (a `Source` shows the datum without values). A streamed source is
+  not a `ColumnSource`, so it cannot be given.
 - **State**: bounds, selection and hidden items live in egui's memory
   under the plot's id; the chart and its columns live in the figgy
   context. The host keeps no handle.
@@ -765,7 +770,7 @@ it. Nothing changes for a host that sets nothing.
 | Double click | Returns to the automatic bounds | `allow_double_click_reset(false)` |
 | Click a legend entry | Hides or shows its item | — |
 | Click on data | Selects it: `PlotResponse::selected_data` | `.select(false)` turns the data selection off (no click, key or press pick); `click_propagation(Propagation::PassThrough)` leaves clicks to the parent |
-| Hover | A GPU pick: `PlotResponse::hovered_data` and a tooltip. The tooltip names the item and the datum (`name #index`, `name [x, y]` for a heatmap cell, `name #first..=last` for a summary candle); a live plot's adds the sample's `x` and `y`, and with nothing under the pointer it shows the pointer's `x` and `y` | `.hover(false)` asks no pick; `show_tooltip(false)` keeps the pick and drops the tooltip |
+| Hover | A GPU pick: `PlotResponse::hovered_data` and a tooltip. The tooltip names the item and the datum (`name #index`, `name [x, y]` for a heatmap cell) and its values, read from the columns the host lent this frame: `x` and `y` of a line or point (a live plot's kept sample), a bar's category and value, a histogram bin's edges and count, a heatmap cell's `x`, `y` and value, a box's five values, a candle's `x` and OHLC, a band's `x`, lower and upper. A summary candle (`name #first..=last`) and a host's own source given as `Source(..)` show the name only. With nothing under the pointer it shows the pointer's `x` and `y` | `.hover(false)` asks no pick; `show_tooltip(false)` keeps the pick and drops the tooltip |
 | Arrow keys, Escape | Step the selection, clear it | `key_propagation(..)`; off with `.select(false)` |
 | Toolbox | Off | `.toolbox(true)`: Pan, Box, X, Y, Sx, Sy and Fit in the top right corner, sharing the run-time primary drag |
 | `link_axis`, `link_cursor` | Off | Plots of one group share their bounds, or draw each other's cursor |

@@ -105,7 +105,7 @@ use std::time::{Duration, Instant};
 use egui_figure::{
     BarChart, Candles, ColumnLanes, ColumnPairWriter, ColumnSource, FiggyContext, FiggyOptions,
     Heatmap, Legend, Line, MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicSlices, Plot,
-    Points, PolarPlot,
+    Points, PolarPlot, Source,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1104,7 +1104,11 @@ fn show_figure(ui: &mut egui::Ui, bench: &Bench) {
         Host::Scatter { x, y, .. } => {
             let (x, y) = (probe.timed(x.as_slice()), probe.timed(y.as_slice()));
             plot.show(ui, |plot_ui| {
-                plot_ui.points(Points::new("cloud", &x, &y).radius(2.0).revision(revision));
+                plot_ui.points(
+                    Points::new("cloud", Source(&x), Source(&y))
+                        .radius(2.0)
+                        .revision(revision),
+                );
                 probe.arm();
             })
         }
@@ -1119,14 +1123,14 @@ fn show_figure(ui: &mut egui::Ui, bench: &Bench) {
             let range = bench.line_range(*window, *step, *slide);
             let (x, y) = (probe.timed(&x[range.clone()]), probe.timed(&y[range]));
             plot.show(ui, |plot_ui| {
-                plot_ui.line(Line::new("signal", &x, &y).revision(revision));
+                plot_ui.line(Line::new("signal", Source(&x), Source(&y)).revision(revision));
                 probe.arm();
             })
         }
         Host::Bars { values } => {
             let values = probe.timed(values.as_slice());
             plot.show(ui, |plot_ui| {
-                plot_ui.bar_chart(BarChart::new("levels", &values).revision(revision));
+                plot_ui.bar_chart(BarChart::new("levels", Source(&values)).revision(revision));
                 probe.arm();
             })
         }
@@ -1139,7 +1143,10 @@ fn show_figure(ui: &mut egui::Ui, bench: &Bench) {
                 .map(|column| probe.timed(column))
                 .collect();
             plot.show(ui, |plot_ui| {
-                plot_ui.heatmap(Heatmap::new("field", &x, &y, columns.iter()).revision(revision));
+                plot_ui.heatmap(
+                    Heatmap::new("field", Source(&x), Source(&y), columns.iter().map(Source))
+                        .revision(revision),
+                );
                 probe.arm();
             })
         }
@@ -1190,14 +1197,14 @@ fn show_figure(ui: &mut egui::Ui, bench: &Bench) {
             let level = probe.timed(level.as_slice());
             if *rose {
                 polar.show(ui, |plot_ui| {
-                    plot_ui.bar_chart(BarChart::new("level", &level).revision(revision));
+                    plot_ui.bar_chart(BarChart::new("level", Source(&level)).revision(revision));
                     probe.arm();
                 })
             } else {
                 let bearing = probe.timed(bearing.as_slice());
                 polar.show(ui, |plot_ui| {
                     plot_ui.line(
-                        Line::new("level", &bearing, &level)
+                        Line::new("level", Source(&bearing), Source(&level))
                             .fill(0.0)
                             .revision(revision),
                     );

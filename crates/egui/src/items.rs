@@ -11,6 +11,138 @@ use renderer::data_config::{MatrixOrientation, MatrixRef, ScatterShape};
 use renderer::line::LineStylePreset;
 use renderer::{Color, ColorCycle, ColorMap, ColumnPairWriter, ColumnSource, SeriesConfig};
 
+/// The data a plot item draws: a column the renderer uploads, and the one
+/// value the hover tooltip reads back from it. An item takes it by
+/// reference (`&xs`); a host's own [`ColumnSource`] goes in a [`Source`].
+///
+/// Implemented for the slices a host holds (`[f64]`, `[f32]`, `[u32]`,
+/// `[Option<f64>]`) and for `Vec`s and arrays of them. The data enters the renderer
+/// only as a `ColumnSource` (rule 5), borrowed for the frame: nothing is
+/// copied or kept. The upload methods forward to the data's
+/// `ColumnSource`; a host lends its own source through [`Source`] rather
+/// than implementing them.
+pub trait PlotData {
+    #[doc(hidden)]
+    fn column_len(&self) -> usize;
+
+    #[doc(hidden)]
+    fn write_column(&self, dst: &mut ColumnPairWriter<'_>);
+
+    #[doc(hidden)]
+    fn column_lanes(&self) -> renderer::ColumnLanes {
+        renderer::ColumnLanes::Pair
+    }
+
+    #[doc(hidden)]
+    fn write_column_range(
+        &self,
+        start: u64,
+        dst: &mut ColumnPairWriter<'_>,
+    ) -> Result<(), renderer::ColumnRangeWriteError> {
+        let _ = (start, dst);
+        Err(renderer::ColumnRangeWriteError::Unsupported)
+    }
+
+    /// The value at `index` as the host holds it, for the hover tooltip;
+    /// `None` past the end or for a null.
+    fn value_at(&self, index: usize) -> Option<f64> {
+        let _ = index;
+        None
+    }
+}
+
+/// `PlotData` for a slice type: its `ColumnSource`, and `value_at` from
+/// the slice.
+macro_rules! slice_data {
+    ($t:ty, $value:expr) => {
+        impl PlotData for [$t] {
+            fn column_len(&self) -> usize {
+                ColumnSource::len(self)
+            }
+
+            fn write_column(&self, dst: &mut ColumnPairWriter<'_>) {
+                ColumnSource::write_pairs(self, dst);
+            }
+
+            fn column_lanes(&self) -> renderer::ColumnLanes {
+                ColumnSource::lanes(self)
+            }
+
+            fn write_column_range(
+                &self,
+                start: u64,
+                dst: &mut ColumnPairWriter<'_>,
+            ) -> Result<(), renderer::ColumnRangeWriteError> {
+                ColumnSource::write_pair_range(self, start, dst)
+            }
+
+            fn value_at(&self, index: usize) -> Option<f64> {
+                self.get(index).copied().and_then($value)
+            }
+        }
+    };
+}
+
+slice_data!(f64, Some);
+slice_data!(f32, |value: f32| Some(f64::from(value)));
+slice_data!(u32, |value: u32| Some(f64::from(value)));
+slice_data!(Option<f64>, |value: Option<f64>| value);
+
+/// `PlotData` for a container of a slice type: the slice's.
+macro_rules! forward_data {
+    () => {
+        fn column_len(&self) -> usize {
+            self.as_slice().column_len()
+        }
+
+        fn write_column(&self, dst: &mut ColumnPairWriter<'_>) {
+            self.as_slice().write_column(dst);
+        }
+
+        fn column_lanes(&self) -> renderer::ColumnLanes {
+            self.as_slice().column_lanes()
+        }
+
+        fn write_column_range(
+            &self,
+            start: u64,
+            dst: &mut ColumnPairWriter<'_>,
+        ) -> Result<(), renderer::ColumnRangeWriteError> {
+            self.as_slice().write_column_range(start, dst)
+        }
+
+        fn value_at(&self, index: usize) -> Option<f64> {
+            self.as_slice().value_at(index)
+        }
+    };
+}
+
+impl<T> PlotData for Vec<T>
+where
+    [T]: PlotData,
+{
+    forward_data!();
+}
+
+impl<T, const N: usize> PlotData for [T; N]
+where
+    [T]: PlotData,
+{
+    forward_data!();
+}
+
+/// Lends a host's own [`ColumnSource`] to a plot item:
+/// `Line::new("a", Source(&my_x), Source(&my_y))`. The renderer uploads it
+/// as it is; the hover tooltip names the datum without its values, as a
+/// `ColumnSource` cannot read one value back.
+pub struct Source<'a, T: ?Sized>(pub &'a T);
+
+/// A column an item holds for the frame: what the renderer uploads, and
+/// the value the tooltip reads.
+pub(crate) trait Lent: ColumnSource {
+    fn value(&self, index: usize) -> Option<f64>;
+}
+
 /// A column of `0, 1, …, n - 1`: a bar chart's category positions, written
 /// straight into the upload without a list.
 pub(crate) struct Positions(pub(crate) usize);
@@ -27,10 +159,67 @@ impl ColumnSource for Positions {
     }
 }
 
-/// A borrowed source, sized so it can be stored behind `dyn`.
-struct Borrowed<'a, S: ColumnSource + ?Sized>(&'a S);
+impl Lent for Positions {
+    fn value(&self, index: usize) -> Option<f64> {
+        (index < self.0).then_some(index as f64)
+    }
+}
 
-impl<S: ColumnSource + ?Sized> ColumnSource for Borrowed<'_, S> {
+/// The host's data, borrowed for the frame and sized so it can be stored
+/// behind `dyn`.
+struct Borrowed<'a, S: PlotData + ?Sized>(&'a S);
+
+impl<S: PlotData + ?Sized> ColumnSource for Borrowed<'_, S> {
+    fn len(&self) -> usize {
+        self.0.column_len()
+    }
+
+    fn write_pairs(&self, dst: &mut ColumnPairWriter<'_>) {
+        self.0.write_column(dst);
+    }
+
+    fn lanes(&self) -> renderer::ColumnLanes {
+        self.0.column_lanes()
+    }
+
+    fn write_pair_range(
+        &self,
+        start: u64,
+        dst: &mut ColumnPairWriter<'_>,
+    ) -> Result<(), renderer::ColumnRangeWriteError> {
+        self.0.write_column_range(start, dst)
+    }
+}
+
+impl<S: PlotData + ?Sized> Lent for Borrowed<'_, S> {
+    fn value(&self, index: usize) -> Option<f64> {
+        self.0.value_at(index)
+    }
+}
+
+pub(crate) type Column<'a> = Box<dyn Lent + 'a>;
+
+/// The column an item constructor takes: `&data` of any [`PlotData`]
+/// (`&xs`, `xs.as_slice()`, `&[1.0, 2.0]`), or [`Source`] for a host's
+/// own [`ColumnSource`]. Borrowed for the frame; nothing is copied.
+pub struct PlotColumn<'a>(Column<'a>);
+
+impl<'a, T: PlotData + ?Sized> From<&'a T> for PlotColumn<'a> {
+    fn from(data: &'a T) -> Self {
+        Self(Box::new(Borrowed(data)))
+    }
+}
+
+impl<'a, T: ColumnSource + ?Sized> From<Source<'a, T>> for PlotColumn<'a> {
+    fn from(source: Source<'a, T>) -> Self {
+        Self(Box::new(Hosted(source.0)))
+    }
+}
+
+/// A host's own source: uploaded as it is, with no value to read back.
+struct Hosted<'a, T: ?Sized>(&'a T);
+
+impl<T: ColumnSource + ?Sized> ColumnSource for Hosted<'_, T> {
     fn len(&self) -> usize {
         self.0.len()
     }
@@ -52,10 +241,14 @@ impl<S: ColumnSource + ?Sized> ColumnSource for Borrowed<'_, S> {
     }
 }
 
-pub(crate) type Source<'a> = Box<dyn ColumnSource + 'a>;
+impl<T: ColumnSource + ?Sized> Lent for Hosted<'_, T> {
+    fn value(&self, _index: usize) -> Option<f64> {
+        None
+    }
+}
 
-pub(crate) fn borrow<'a, S: ColumnSource + ?Sized>(source: &'a S) -> Source<'a> {
-    Box::new(Borrowed(source))
+pub(crate) fn lend<'a>(data: impl Into<PlotColumn<'a>>) -> Column<'a> {
+    data.into().0
 }
 
 /// How a [`Line`] is stroked.
@@ -144,8 +337,8 @@ fn palette(index: usize) -> Color {
 pub struct Line<'a> {
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
-    x: Source<'a>,
-    y: Source<'a>,
+    x: Column<'a>,
+    y: Column<'a>,
     color: Option<egui::Color32>,
     width: f32,
     style: LineStyle,
@@ -157,16 +350,16 @@ impl<'a> Line<'a> {
     /// A line named `name` (its legend entry) through the host's `x` and `y`
     /// columns: slices such as `&[f64]` or `&[f32]`, or any type that
     /// implements [`ColumnSource`].
-    pub fn new<X, Y>(name: impl Into<String>, x: &'a X, y: &'a Y) -> Self
+    pub fn new<X, Y>(name: impl Into<String>, x: X, y: Y) -> Self
     where
-        X: ColumnSource + ?Sized,
-        Y: ColumnSource + ?Sized,
+        X: Into<PlotColumn<'a>>,
+        Y: Into<PlotColumn<'a>>,
     {
         Self {
             name: name.into(),
             id: None,
-            x: borrow(x),
-            y: borrow(y),
+            x: lend(x),
+            y: lend(y),
             color: None,
             width: 1.5,
             style: LineStyle::Solid,
@@ -227,10 +420,10 @@ impl<'a> Line<'a> {
 pub struct Points<'a> {
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
-    x: Source<'a>,
-    y: Source<'a>,
-    x_errors: Option<Source<'a>>,
-    y_errors: Option<Source<'a>>,
+    x: Column<'a>,
+    y: Column<'a>,
+    x_errors: Option<Column<'a>>,
+    y_errors: Option<Column<'a>>,
     color: Option<egui::Color32>,
     radius: f32,
     shape: MarkerShape,
@@ -240,16 +433,16 @@ pub struct Points<'a> {
 
 impl<'a> Points<'a> {
     /// Markers named `name` at the host's `x` and `y` columns.
-    pub fn new<X, Y>(name: impl Into<String>, x: &'a X, y: &'a Y) -> Self
+    pub fn new<X, Y>(name: impl Into<String>, x: X, y: Y) -> Self
     where
-        X: ColumnSource + ?Sized,
-        Y: ColumnSource + ?Sized,
+        X: Into<PlotColumn<'a>>,
+        Y: Into<PlotColumn<'a>>,
     {
         Self {
             name: name.into(),
             id: None,
-            x: borrow(x),
-            y: borrow(y),
+            x: lend(x),
+            y: lend(y),
             x_errors: None,
             y_errors: None,
             color: None,
@@ -280,14 +473,14 @@ impl<'a> Points<'a> {
 
     /// Symmetric error bars along y: `±errors[i]` at each point, from the
     /// host's column.
-    pub fn y_errors<E: ColumnSource + ?Sized>(mut self, errors: &'a E) -> Self {
-        self.y_errors = Some(borrow(errors));
+    pub fn y_errors<E: Into<PlotColumn<'a>>>(mut self, errors: E) -> Self {
+        self.y_errors = Some(lend(errors));
         self
     }
 
     /// Symmetric error bars along x: `±errors[i]` at each point.
-    pub fn x_errors<E: ColumnSource + ?Sized>(mut self, errors: &'a E) -> Self {
-        self.x_errors = Some(borrow(errors));
+    pub fn x_errors<E: Into<PlotColumn<'a>>>(mut self, errors: E) -> Self {
+        self.x_errors = Some(lend(errors));
         self
     }
 
@@ -323,7 +516,7 @@ impl<'a> Points<'a> {
 pub struct BarChart<'a> {
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
-    pub(crate) values: Source<'a>,
+    pub(crate) values: Column<'a>,
     pub(crate) categories: Option<Vec<String>>,
     color: Option<egui::Color32>,
     pub(crate) width: Option<f32>,
@@ -332,11 +525,11 @@ pub struct BarChart<'a> {
 
 impl<'a> BarChart<'a> {
     /// Bars named `name` of the host's `values` column, one per category.
-    pub fn new<V: ColumnSource + ?Sized>(name: impl Into<String>, values: &'a V) -> Self {
+    pub fn new<V: Into<PlotColumn<'a>>>(name: impl Into<String>, values: V) -> Self {
         Self {
             name: name.into(),
             id: None,
-            values: borrow(values),
+            values: lend(values),
             categories: None,
             color: None,
             width: None,
@@ -396,8 +589,8 @@ impl<'a> BarChart<'a> {
 pub struct Histogram<'a> {
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
-    edges: Source<'a>,
-    counts: Source<'a>,
+    edges: Column<'a>,
+    counts: Column<'a>,
     color: Option<egui::Color32>,
     revision: u64,
 }
@@ -405,16 +598,16 @@ pub struct Histogram<'a> {
 impl<'a> Histogram<'a> {
     /// A histogram named `name` over the host's bin `edges` (one more than
     /// the bins) and `counts`.
-    pub fn new<E, C>(name: impl Into<String>, edges: &'a E, counts: &'a C) -> Self
+    pub fn new<E, C>(name: impl Into<String>, edges: E, counts: C) -> Self
     where
-        E: ColumnSource + ?Sized,
-        C: ColumnSource + ?Sized,
+        E: Into<PlotColumn<'a>>,
+        C: Into<PlotColumn<'a>>,
     {
         Self {
             name: name.into(),
             id: None,
-            edges: borrow(edges),
-            counts: borrow(counts),
+            edges: lend(edges),
+            counts: lend(counts),
             color: None,
             revision: 0,
         }
@@ -453,9 +646,9 @@ impl<'a> Histogram<'a> {
 pub struct Heatmap<'a> {
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
-    x: Source<'a>,
-    y: Source<'a>,
-    columns: Vec<Source<'a>>,
+    x: Column<'a>,
+    y: Column<'a>,
+    columns: Vec<Column<'a>>,
     pub(crate) colormap: Option<ColorMap>,
     revision: u64,
 }
@@ -472,21 +665,21 @@ impl<'a> Heatmap<'a> {
     /// host column per x position holding that column's values along y.
     pub fn new<X, Y, C>(
         name: impl Into<String>,
-        x: &'a X,
-        y: &'a Y,
-        columns: impl IntoIterator<Item = &'a C>,
+        x: X,
+        y: Y,
+        columns: impl IntoIterator<Item = C>,
     ) -> Self
     where
-        X: ColumnSource + ?Sized,
-        Y: ColumnSource + ?Sized,
-        C: ColumnSource + ?Sized + 'a,
+        X: Into<PlotColumn<'a>>,
+        Y: Into<PlotColumn<'a>>,
+        C: Into<PlotColumn<'a>>,
     {
         Self {
             name: name.into(),
             id: None,
-            x: borrow(x),
-            y: borrow(y),
-            columns: columns.into_iter().map(|column| borrow(column)).collect(),
+            x: lend(x),
+            y: lend(y),
+            columns: columns.into_iter().map(|column| lend(column)).collect(),
             colormap: None,
             revision: 0,
         }
@@ -526,12 +719,12 @@ impl<'a> Heatmap<'a> {
 pub struct BoxPlot<'a> {
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
-    lower_whisker: Source<'a>,
-    q1: Source<'a>,
-    median: Source<'a>,
-    q3: Source<'a>,
-    upper_whisker: Source<'a>,
-    mean: Option<Source<'a>>,
+    lower_whisker: Column<'a>,
+    q1: Column<'a>,
+    median: Column<'a>,
+    q3: Column<'a>,
+    upper_whisker: Column<'a>,
+    mean: Option<Column<'a>>,
     pub(crate) categories: Option<Vec<String>>,
     color: Option<egui::Color32>,
     revision: u64,
@@ -543,27 +736,27 @@ impl<'a> BoxPlot<'a> {
     /// `upper_whisker[i]`.
     pub fn new<L, Q1, M, Q3, U>(
         name: impl Into<String>,
-        lower_whisker: &'a L,
-        q1: &'a Q1,
-        median: &'a M,
-        q3: &'a Q3,
-        upper_whisker: &'a U,
+        lower_whisker: L,
+        q1: Q1,
+        median: M,
+        q3: Q3,
+        upper_whisker: U,
     ) -> Self
     where
-        L: ColumnSource + ?Sized,
-        Q1: ColumnSource + ?Sized,
-        M: ColumnSource + ?Sized,
-        Q3: ColumnSource + ?Sized,
-        U: ColumnSource + ?Sized,
+        L: Into<PlotColumn<'a>>,
+        Q1: Into<PlotColumn<'a>>,
+        M: Into<PlotColumn<'a>>,
+        Q3: Into<PlotColumn<'a>>,
+        U: Into<PlotColumn<'a>>,
     {
         Self {
             name: name.into(),
             id: None,
-            lower_whisker: borrow(lower_whisker),
-            q1: borrow(q1),
-            median: borrow(median),
-            q3: borrow(q3),
-            upper_whisker: borrow(upper_whisker),
+            lower_whisker: lend(lower_whisker),
+            q1: lend(q1),
+            median: lend(median),
+            q3: lend(q3),
+            upper_whisker: lend(upper_whisker),
             mean: None,
             categories: None,
             color: None,
@@ -572,8 +765,8 @@ impl<'a> BoxPlot<'a> {
     }
 
     /// The host's mean of each box, drawn as a marker.
-    pub fn means<V: ColumnSource + ?Sized>(mut self, means: &'a V) -> Self {
-        self.mean = Some(borrow(means));
+    pub fn means<V: Into<PlotColumn<'a>>>(mut self, means: V) -> Self {
+        self.mean = Some(lend(means));
         self
     }
 
@@ -758,9 +951,9 @@ impl<'a> Candles<'a> {
 pub struct Band<'a> {
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
-    x: Source<'a>,
-    lower: Source<'a>,
-    upper: Source<'a>,
+    x: Column<'a>,
+    lower: Column<'a>,
+    upper: Column<'a>,
     color: Option<egui::Color32>,
     edge: f32,
     revision: u64,
@@ -768,18 +961,18 @@ pub struct Band<'a> {
 
 impl<'a> Band<'a> {
     /// The band named `name` from `lower` to `upper` at each `x`.
-    pub fn new<X, L, U>(name: impl Into<String>, x: &'a X, lower: &'a L, upper: &'a U) -> Self
+    pub fn new<X, L, U>(name: impl Into<String>, x: X, lower: L, upper: U) -> Self
     where
-        X: ColumnSource + ?Sized,
-        L: ColumnSource + ?Sized,
-        U: ColumnSource + ?Sized,
+        X: Into<PlotColumn<'a>>,
+        L: Into<PlotColumn<'a>>,
+        U: Into<PlotColumn<'a>>,
     {
         Self {
             name: name.into(),
             id: None,
-            x: borrow(x),
-            lower: borrow(lower),
-            upper: borrow(upper),
+            x: lend(x),
+            lower: lend(lower),
+            upper: lend(upper),
             color: None,
             edge: 1.0,
             revision: 0,
@@ -826,7 +1019,7 @@ impl<'a> Band<'a> {
 pub struct RadarPolygon<'a> {
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
-    pub(crate) values: Source<'a>,
+    pub(crate) values: Column<'a>,
     color: Option<egui::Color32>,
     width: f32,
     fill: bool,
@@ -838,11 +1031,11 @@ pub struct RadarPolygon<'a> {
 
 impl<'a> RadarPolygon<'a> {
     /// A polygon named `name` over the host's `values`, one per category.
-    pub fn new<V: ColumnSource + ?Sized>(name: impl Into<String>, values: &'a V) -> Self {
+    pub fn new<V: Into<PlotColumn<'a>>>(name: impl Into<String>, values: V) -> Self {
         Self {
             name: name.into(),
             id: None,
-            values: borrow(values),
+            values: lend(values),
             color: None,
             width: 2.0,
             fill: true,
@@ -951,7 +1144,102 @@ pub(crate) enum Item<'a> {
     Points3D(crate::plot3d::Points3D<'a>),
 }
 
+/// A value for a readout: whole numbers without a fraction, others to six
+/// decimals with trailing zeros trimmed.
+fn shown_value(value: f64) -> String {
+    if value.fract() == 0.0 && value.abs() < 1e15 {
+        format!("{value:.0}")
+    } else {
+        let text = format!("{value:.6}");
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    }
+}
+
 impl<'a> Item<'a> {
+    /// The values of the datum `index` names, read from the sources the
+    /// host lent this frame (`ColumnSource::value_at`, nothing kept): the
+    /// hover tooltip's lines. `None` where a source cannot read one value.
+    pub(crate) fn readout(&self, index: &crate::DataIndex) -> Option<String> {
+        use crate::DataIndex;
+        let at = |source: &Column<'_>, i: usize| source.value(i).map(shown_value);
+        match (self, index) {
+            (Self::Line(item), DataIndex::Point { index, .. }) => Some(format!(
+                "x = {}\ny = {}",
+                at(&item.x, *index)?,
+                at(&item.y, *index)?
+            )),
+            (Self::Points(item), DataIndex::Point { index, .. }) => Some(format!(
+                "x = {}\ny = {}",
+                at(&item.x, *index)?,
+                at(&item.y, *index)?
+            )),
+            (Self::Bars(item), DataIndex::Point { index, .. } | DataIndex::Bin { index, .. }) => {
+                let value = at(&item.values, *index)?;
+                Some(
+                    match item.categories.as_ref().and_then(|names| names.get(*index)) {
+                        Some(category) => format!("{category}\nvalue = {value}"),
+                        None => format!("value = {value}"),
+                    },
+                )
+            }
+            (
+                Self::Histogram(item),
+                DataIndex::Point { index, .. } | DataIndex::Bin { index, .. },
+            ) => Some(format!(
+                "[{}, {})\ncount = {}",
+                at(&item.edges, *index)?,
+                at(&item.edges, index + 1)?,
+                at(&item.counts, *index)?
+            )),
+            (Self::Heatmap(item), DataIndex::Cell { x, y, .. }) => {
+                let value = item.columns.get(*x)?.value(*y).map(shown_value)?;
+                Some(format!(
+                    "x = {}\ny = {}\nvalue = {value}",
+                    at(&item.x, *x)?,
+                    at(&item.y, *y)?
+                ))
+            }
+            (
+                Self::BoxPlot(item),
+                DataIndex::Point { index, .. } | DataIndex::Bin { index, .. },
+            ) => {
+                let mut text = String::new();
+                if let Some(category) = item.categories.as_ref().and_then(|names| names.get(*index))
+                {
+                    text.push_str(category);
+                    text.push('\n');
+                }
+                text.push_str(&format!(
+                    "upper whisker = {}\nq3 = {}\nmedian = {}\nq1 = {}\nlower whisker = {}",
+                    at(&item.upper_whisker, *index)?,
+                    at(&item.q3, *index)?,
+                    at(&item.median, *index)?,
+                    at(&item.q1, *index)?,
+                    at(&item.lower_whisker, *index)?
+                ));
+                Some(text)
+            }
+            (
+                Self::Candles(item),
+                DataIndex::Point { index, .. } | DataIndex::Bin { index, .. },
+            ) if item.summary.is_none() => Some(format!(
+                "x = {}\nopen = {}\nhigh = {}\nlow = {}\nclose = {}",
+                shown_value(*item.x.get(*index)?),
+                shown_value(*item.open.get(*index)?),
+                shown_value(*item.high.get(*index)?),
+                shown_value(*item.low.get(*index)?),
+                shown_value(*item.close.get(*index)?)
+            )),
+            (Self::Band(item), DataIndex::Point { index, .. }) => Some(format!(
+                "x = {}\nlower = {}\nupper = {}",
+                at(&item.x, *index)?,
+                at(&item.lower, *index)?,
+                at(&item.upper, *index)?
+            )),
+            _ => None,
+        }
+    }
+
     pub(crate) fn name(&self) -> &str {
         match self {
             Self::Line(item) => &item.name,
