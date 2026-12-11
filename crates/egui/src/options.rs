@@ -110,6 +110,12 @@ pub(crate) struct Options {
     pub(crate) edit_decorations: bool,
     /// The tool row in the plot's corner.
     pub(crate) toolbox: bool,
+    /// The pointer over the plot asks a hover pick.
+    pub(crate) hover: bool,
+    /// A click selects data; the arrow keys and Escape step and clear it.
+    pub(crate) select: bool,
+    /// A frame's error is drawn in the plot's rectangle.
+    pub(crate) show_errors: bool,
 }
 
 impl Default for Options {
@@ -147,6 +153,9 @@ impl Default for Options {
             auto_fit: AutoFit::default(),
             edit_decorations: false,
             toolbox: false,
+            hover: true,
+            select: true,
+            show_errors: true,
         }
     }
 }
@@ -438,6 +447,39 @@ macro_rules! plot_builders {
             /// Shows the hover tooltip (default: on).
             pub fn show_tooltip(mut self, on: bool) -> Self {
                 self.options.show_tooltip = on;
+                self
+            }
+
+            /// Pick the datum under the pointer (default: on): the tooltip
+            /// and [`PlotResponse::hovered`](crate::PlotResponse::hovered).
+            /// Off, the pointer asks the renderer for nothing.
+            ///
+            /// With [`Self::select`] off too the plot never asks a pick.
+            /// Under the renderer's on-demand ink masks (#569) it then draws
+            /// none either; on figgy-renderer 0.19 the chart's prepare still
+            /// draws them.
+            pub fn hover(mut self, on: bool) -> Self {
+                self.options.hover = on;
+                self
+            }
+
+            /// Select data with a click, and step and clear the selection
+            /// with the arrow keys and Escape (default: on). Off, a press
+            /// asks no pick: a click selects nothing and, with the
+            /// typesetting unlocked, value labels are not dragged.
+            pub fn select(mut self, on: bool) -> Self {
+                self.options.select = on;
+                self
+            }
+
+            /// Draw a frame's error in the plot's rectangle, in egui's
+            /// error colour (default: on). While an upload is refused, or
+            /// the plot has no chart, the rectangle shows only the message.
+            /// The error is reported in
+            /// [`PlotResponse::error`](crate::PlotResponse::error) either
+            /// way.
+            pub fn show_errors(mut self, on: bool) -> Self {
+                self.options.show_errors = on;
                 self
             }
 

@@ -89,6 +89,19 @@ pub(crate) trait PlotKind {
     /// The item names in legend order.
     fn item_names(&self) -> Vec<&str>;
 
+    /// A key of the data the plot uploads (each column's revision and
+    /// length): a refused upload is not tried again while it holds. `None`
+    /// for a kind that uploads no host columns.
+    fn upload_key(&self) -> Option<u64> {
+        None
+    }
+
+    /// The column uploads asked of the renderer since the last call, taken
+    /// (test support).
+    fn upload_attempts(&self) -> u64 {
+        0
+    }
+
     /// A double click's reset of what the kind keeps beyond the bounds (a
     /// 3D plot's camera); the automatic bounds are fitted again after it.
     fn reset(&mut self, _renderer: &mut Renderer, _slot: &mut WidgetSlot) -> Result<(), Error> {
@@ -219,6 +232,26 @@ struct PlotMemory {
     box_axes: [bool; 2],
     /// The toolbox's Fit, applied on the next frame.
     fit: bool,
+    /// The data the renderer refused last ([`PlotKind::upload_key`]) and
+    /// why: the same data is not uploaded again.
+    refused: Option<Refusal>,
+}
+
+/// A refused upload: the key of the data refused, the item and the reason.
+#[derive(Clone, Debug)]
+struct Refusal {
+    key: u64,
+    item: String,
+    reason: String,
+}
+
+impl Refusal {
+    fn error(&self) -> Error {
+        Error::UploadRefused {
+            item: self.item.clone(),
+            reason: self.reason.clone(),
+        }
+    }
 }
 
 /// A host's choice of primary drag action, waiting for the plot's next
@@ -371,6 +404,9 @@ pub(crate) fn show<R, K: PlotKind>(
         });
     }
     let Some(figgy) = FiggyContext::get(ui.ctx()) else {
+        if options.show_errors {
+            paint_error(ui, rect, &Error::NotInstalled);
+        }
         return PlotResponse {
             inner,
             response,
@@ -464,7 +500,11 @@ pub(crate) fn show<R, K: PlotKind>(
 
     let shown = figgy.with_state(|state| {
         let crate::context::FiggyState {
-            renderer, widgets, ..
+            renderer,
+            widgets,
+            #[cfg(feature = "test-internals")]
+            upload_attempts,
+            ..
         } = state;
         let frame = Frame {
             id,
@@ -475,12 +515,39 @@ pub(crate) fn show<R, K: PlotKind>(
             manual: memory.bounds,
             following,
         };
+        // Data the renderer refused is not uploaded again: the plot reports
+        // the refusal until an item's revision or length changes.
+        let upload_key = kind.upload_key();
+        #[cfg(feature = "test-internals")]
+        let mut count = |kind: &K| {
+            *upload_attempts.entry(id).or_default() += kind.upload_attempts();
+        };
+        #[cfg(not(feature = "test-internals"))]
+        let count = |_: &K| {};
+        if let Some(refused) = &memory.refused {
+            if upload_key == Some(refused.key) {
+                return failed(refused.error());
+            }
+            memory.refused = None;
+        }
+        let refuse = |memory: &mut PlotMemory, error: Error| -> Error {
+            if let (Some(key), Error::UploadRefused { item, reason }) = (upload_key, &error) {
+                memory.refused = Some(Refusal {
+                    key,
+                    item: item.clone(),
+                    reason: reason.clone(),
+                });
+            }
+            error
+        };
         let slot = match widgets.entry(id) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
-                let target = match kind.create(renderer, &frame) {
+                let created = kind.create(renderer, &frame);
+                count(kind);
+                let target = match created {
                     Ok(target) => target,
-                    Err(error) => return failed(error),
+                    Err(error) => return failed(refuse(&mut memory, error)),
                 };
                 entry.insert(WidgetSlot::new(target))
             }
@@ -508,6 +575,17 @@ pub(crate) fn show<R, K: PlotKind>(
                 resume,
             },
         );
+        count(kind);
+        let updated = updated.map_err(|error| refuse(&mut memory, error));
+        if memory.refused.is_some() {
+            // The plot shows only the refusal (no chart, no input).
+            return failed(
+                memory
+                    .refused
+                    .as_ref()
+                    .map_or(Error::UnknownWidget, Refusal::error),
+            );
+        }
         let target = slot.target;
         let repaint = slot.prepared.is_none() || matches!(updated, Ok(true));
         let config = target.config(renderer).ok();
@@ -622,10 +700,21 @@ pub(crate) fn show<R, K: PlotKind>(
     if shown.repaint {
         ui.ctx().request_repaint();
     }
-    ui.painter().add(egui_wgpu::Callback::new_paint_callback(
-        rect,
-        FiggyPaint { key: id },
-    ));
+    // A plot with an error and no chart to show (a refused upload, a
+    // chart that could not be created) paints none: the rectangle holds
+    // only the message.
+    let blank = shown.error.is_some() && shown.plot_rect.is_none();
+    if !blank {
+        ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+            rect,
+            FiggyPaint { key: id },
+        ));
+    }
+    if options.show_errors
+        && let Some(error) = &shown.error
+    {
+        paint_error(ui, rect, error);
+    }
     overlays(
         ui,
         rect,
@@ -725,6 +814,23 @@ pub(crate) fn show<R, K: PlotKind>(
         interaction,
         error: shown.error,
     }
+}
+
+/// Draws `error` in `rect`: egui's error colour and body font, wrapped to
+/// the rectangle and centred in it, clipped to it.
+pub(crate) fn paint_error(ui: &egui::Ui, rect: egui::Rect, error: &Error) {
+    const MARGIN: f32 = 8.0;
+    let color = ui.visuals().error_fg_color;
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let wrap = (rect.width() - 2.0 * MARGIN).max(1.0);
+    let painter = ui.painter_at(rect);
+    let galley = painter.layout(error.to_string(), font, color, wrap);
+    let size = galley.size();
+    let at = egui::pos2(
+        (rect.center().x - size.x / 2.0).max(rect.min.x + MARGIN),
+        (rect.center().y - size.y / 2.0).max(rect.min.y + MARGIN),
+    );
+    painter.galley(at, galley, color);
 }
 
 fn failed(error: Error) -> Shown {
@@ -1676,8 +1782,10 @@ fn gather(
     let focused = response.has_focus();
     let hovered = response.hovered();
     let hover = response.hover_pos().map(px);
-    let keys = options.input.keys.acts();
-    let select = options.input.click.acts();
+    // `.select(false)` turns the data selection off: no click selects, no
+    // key steps or clears, and a press asks no pick.
+    let keys = options.input.keys.acts() && options.select;
+    let select = options.input.click.acts() && options.select;
     ui.input(|input| {
         let pointer = &input.pointer;
         let press = pointer
@@ -1714,6 +1822,8 @@ fn gather(
             edit,
             plot_area_edit,
             select,
+            press_pick: options.select,
+            hover_pick: options.hover,
         }
     })
 }
