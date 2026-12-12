@@ -789,10 +789,21 @@ bar and value label kernels still compiling. From setting the series to
 the answer of the first pick the bar chart takes 3.55 s instead of 6.03 s,
 and the radar chart 6.42 s instead of 13.67 s.
 
-On WARP (Windows, dx12) the first frame that draws value labels waited
-8.8 s in its submission for a radar chart and 4.3 s for bars, and the
-first label pick 8.5 s and 4.6 s, the same at figgy-renderer 0.19.0
-(diagnostic PRs #623, #624). See the PR for the run on this change.
+On WARP (Windows Server 2025, dx12, the pinned WARP and DXC; one run
+each, renderer only: prepare, paint into a pass of the test's own, submit
+and wait without a timeout), the wait for the first frame's paint
+submission and the first pick's resolve, before (diagnostic PR #624; the
+same at figgy-renderer 0.19.0) → after (#627):
+
+| Scene | First frame's paint wait | First pick's GPU wait | Pipeline creation in the first frame |
+|---|---:|---:|---:|
+| Radar with labels | 8,784 → 1,112 ms | 8,516 → 1,403 ms | 2,691 → 1,062 ms |
+| Bars with labels | 4,300 → 411 ms | 4,598 → 535 ms | 1,274 → 678 ms |
+| Radar without labels | 46 → 5 ms | 110 → 175 ms | 604 → 767 ms |
+
+The second frame and the second pick stay at a few milliseconds. The egui
+radar test that went past egui_kittest's 10 s frame wait on WARP (#622)
+passes there in 12.1 s.
 
 ## 한국어 요약
 
