@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use egui_figure::MonotonicSlices;
 use egui_figure::{
     AutoFit, BarChart, DataIndex, ExportScale, FiggyContext, FiggyOptions, FiggyStyle, Heatmap,
-    Legend, Line, MonotonicGroup, MonotonicLine, MonotonicPlot, Plot, PlotBounds, Points, Source,
+    HostColumn, Legend, Line, MonotonicGroup, MonotonicLine, MonotonicPlot, Plot, PlotBounds,
+    Points,
 };
 use egui_figure::{
     Band, BoxPlot, Candles, Line3D, PieChart, Plot3D, Points3D, PolarPlot, RadarChart,
@@ -326,7 +327,8 @@ fn columns_upload_only_when_the_revision_or_length_changes() {
         |ui, state: &mut State| {
             let response = Plot::new("counted").show(ui, |plot_ui| {
                 plot_ui.line(
-                    Line::new("c", Source(&state.xs), Source(&state.ys)).revision(state.revision),
+                    Line::new("c", HostColumn(&state.xs), HostColumn(&state.ys))
+                        .revision(state.revision),
                 );
             });
             if let Some(error) = response.error {

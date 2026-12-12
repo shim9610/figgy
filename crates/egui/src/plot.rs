@@ -3,7 +3,7 @@
 use std::hash::Hash;
 
 use renderer::layout::Rect;
-use renderer::{ExportOptions, ExportSource, LayoutState, Renderer, SeriesConfig};
+use renderer::{ExportSource, LayoutState, Renderer, SeriesConfig};
 
 use crate::annotations::{self, Arrows, HLine, Mark, Note, Span, Text, VLine};
 use crate::items::{
@@ -734,6 +734,7 @@ impl PlotKind for General<'_> {
         let mut base = renderer::default::default_config();
         base.layout_state = LayoutState::Fitted;
         base.chart_area = renderer::layout::ChartArea(frame.panel);
+        shell::leave_data_area(&mut base);
         let (config, series) = self.document(base, frame, None);
         let id = renderer.register_chart(config, series)?;
         self.created = true;
@@ -813,9 +814,20 @@ impl PlotKind for General<'_> {
             self.view_3d.is_some().hash(hasher);
         }));
         let placed = renderer.chart(id)?.config().chart_area.0 == frame.panel;
-        let rewritten = slot.spec != Some(spec) || !placed;
+        // A host style removed: the chrome it wrote goes with it. The
+        // document is rebuilt from the default one, as a new chart's is,
+        // and keeps its view (#619 review, 2).
+        let unstyled = frame.options.style.is_none() && slot.applied_style.is_some();
+        let rewritten = slot.spec != Some(spec) || !placed || unstyled;
         if rewritten {
-            let mut base = renderer.chart(id)?.config().clone();
+            let view = renderer.chart(id)?.view_state();
+            let mut base = if unstyled {
+                let mut base = renderer::default::default_config();
+                base.layout_state = LayoutState::Fitted;
+                base
+            } else {
+                renderer.chart(id)?.config().clone()
+            };
             shell::place(&mut base, frame.panel);
             let (config, series) = self.document(base, frame, slot.host_ray);
             if config.colorbar.is_none() {
@@ -826,6 +838,9 @@ impl PlotKind for General<'_> {
                 slot.box_camera = None;
             }
             renderer.chart_mut(id)?.set_state(config, series)?;
+            if unstyled {
+                renderer.chart_mut(id)?.set_view_state(view)?;
+            }
             slot.host_ray = self.polar.as_ref().map(PolarSpec::host_ray);
             // The items changed: the columns of an item that went (or
             // emptied) are freed now, not when the plot is forgotten (A9).
@@ -853,7 +868,7 @@ impl PlotKind for General<'_> {
                 false
             });
             freed?;
-            if slot.spec != Some(spec) {
+            if slot.spec != Some(spec) || unstyled {
                 slot.applied_style = None;
                 slot.applied_ink = None;
             }
@@ -1122,7 +1137,9 @@ impl PlotKind for General<'_> {
             .next()?
             .parse()
             .ok()?;
-        self.items.get(index)?.readout(hovered)
+        self.items
+            .get(index)?
+            .readout(hovered, self.polar.is_some())
     }
 
     fn legend_identities(&self) -> Vec<u64> {
@@ -1159,6 +1176,9 @@ impl PlotKind for General<'_> {
 /// with its sources through
 /// [`MonotonicPlot::export_png`](crate::MonotonicPlot::export_png); its id
 /// here is [`Error::ExportNeedsSources`].
+/// The PNG is what the screen shows: the same ink, and, where the chart's
+/// own background is transparent, the `Ui`'s panel fill the widget was
+/// last shown on, not transparency.
 pub fn export_png(
     ctx: &egui::Context,
     plot: egui::Id,
@@ -1174,7 +1194,8 @@ pub fn export_png(
             // A live plot exports with its sources (M1, A7).
             return Err(Error::ExportNeedsSources);
         };
-        let options = ExportOptions::document(scale.renderer_scale(slot.pixels_per_point));
+        let options =
+            shell::export_options(scale.renderer_scale(slot.pixels_per_point), slot.backdrop);
         Ok(state
             .renderer
             .export_png_blocking(ExportSource::Registered(id), options)?)

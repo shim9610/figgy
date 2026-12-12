@@ -378,14 +378,6 @@ fn sense(options: &Options, primary: DragAction) -> egui::Sense {
         true
     };
     let secondary = rectangular && options.secondary_drag != DragAction::None;
-    // A drag on the tick labels zooms its axis whatever the drag actions
-    // are (as in egui_plot): the widget senses drags while it can act. A
-    // host that wants every drag to reach the parent turns it off
-    // (`allow_axis_zoom_drag(false)`).
-    let axis_drag = rectangular
-        && !options.edit_decorations
-        && (0..2).any(|axis| options.allow_axis_zoom_drag[axis] && options.allow_zoom[axis]);
-    let primary = primary || axis_drag;
     let drag = (primary && input.primary_drag.acts())
         || (secondary && input.secondary_drag.acts())
         || options.edit_decorations
@@ -538,7 +530,7 @@ pub(crate) fn show<R, K: PlotKind>(
     // unsigned chart area cannot name (`place_px`).
     // The toolbox has its own band above the chart, so a legend in a top
     // corner never sits under it.
-    let chart_rect = if options.toolbox && rectangular {
+    let chart_rect = if shows_toolbox(options, rect) {
         rect.with_min_y((rect.top() + TOOLBOX_BAND).min(rect.bottom()))
     } else {
         rect
@@ -675,6 +667,7 @@ pub(crate) fn show<R, K: PlotKind>(
             }
         };
         slot.shown = shown_at;
+        slot.backdrop = visuals_ink.background;
         slot.keep_alive = options.keep_alive;
         slot.pixels_per_point = pixels_per_point;
         slot.panel_px = panel;
@@ -906,7 +899,7 @@ pub(crate) fn show<R, K: PlotKind>(
         [primary, options.secondary_drag],
     );
     // The toolbox's tools are rectangular: a polar or 3D plot has none.
-    let tools = options.toolbox && rectangular;
+    let tools = shows_toolbox(options, rect);
     let mut primary = primary;
     if tools && let Some(clicked) = toolbox(ui, rect, id, &mut memory, primary) {
         // A tool chosen this frame is reported this frame; Fit is no tool.
@@ -1739,6 +1732,20 @@ fn navigation(
 /// The height of the toolbox's band at the top of the widget, in points.
 const TOOLBOX_BAND: f32 = 22.0;
 
+/// The least height, in points, the chart keeps under the toolbox's band:
+/// a plot shorter than both shows no toolbox, so its data area does not
+/// vanish under the band.
+const TOOLBOX_MIN_CHART: f32 = 80.0;
+
+/// Whether the plot shows its toolbox: asked for, rectangular, and tall
+/// enough for the band and a chart under it.
+fn shows_toolbox(options: &Options, rect: egui::Rect) -> bool {
+    options.toolbox
+        && !options.polar
+        && !options.three_d
+        && rect.height() >= TOOLBOX_BAND + TOOLBOX_MIN_CHART
+}
+
 /// The toolbox: `Some(Some(tool))` when a tool was clicked, `Some(None)`
 /// when Fit was, `None` when nothing was.
 fn toolbox(
@@ -2040,6 +2047,27 @@ pub(crate) fn place(config: &mut Config, panel: Rect) {
     if let Some(before) = before {
         config.follow_parent_areas(&before, None);
     }
+    leave_data_area(config);
+}
+
+/// Halves the axes' outer margins until the panel keeps a data area: a
+/// short or narrow plot (the default margins are up to 110 pt) is
+/// registered with room to draw, and the layout fit that follows sets its
+/// margins from its labels (#619 review, 7).
+pub(crate) fn leave_data_area(config: &mut Config) {
+    for _ in 0..8 {
+        if config.data_area().is_ok() {
+            return;
+        }
+        for axis in [
+            &mut config.top_x,
+            &mut config.bottom_x,
+            &mut config.left_y,
+            &mut config.right_y,
+        ] {
+            axis.out_margin *= 0.5;
+        }
+    }
 }
 
 /// The frame's figgy input over the plot, in physical pixels.
@@ -2149,6 +2177,16 @@ pub(crate) fn apply_style(
         }
     }
     Ok(())
+}
+
+/// The export options of a widget drawn on `backdrop`: the document at
+/// `scale`, cleared to the fill the widget sits on, so the PNG is what the
+/// screen shows rather than a transparent cut-out.
+pub(crate) fn export_options(scale: f32, backdrop: egui::Color32) -> renderer::ExportOptions {
+    let mut options = renderer::ExportOptions::document(scale);
+    let [r, g, b, a] = backdrop.to_srgba_unmultiplied();
+    options.clear = renderer::Color::from_rgba8(r, g, b, a);
+    options
 }
 
 /// Writes the visuals' ink into the chrome of a plot without a host style

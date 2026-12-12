@@ -7,8 +7,7 @@ use std::hash::Hash;
 use renderer::layout::Rect;
 use renderer::monotonic::{MonotonicAppend, MonotonicSource, MonotonicUpdate};
 use renderer::{
-    ExportOptions, ExportSource, MonotonicChart, MonotonicGroupRef, MonotonicRange, Renderer,
-    SeriesConfig,
+    ExportSource, MonotonicChart, MonotonicGroupRef, MonotonicRange, Renderer, SeriesConfig,
 };
 
 use crate::buffer::{ErasedTail, MonotonicBuffer};
@@ -77,6 +76,7 @@ impl<S: MonotonicSource + Sync> ErasedSource for S {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MonotonicLine {
     name: String,
+    id: Option<egui::Id>,
     channel: Option<usize>,
     color: Option<egui::Color32>,
     width: f32,
@@ -89,11 +89,22 @@ impl MonotonicLine {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
+            id: None,
             channel: None,
             color: None,
             width: 1.5,
             fill: None,
         }
+    }
+
+    /// The line's identity in the legend: a line the legend hid stays
+    /// hidden while its name changes. Set one for a name carrying a live
+    /// value (`"sig (60 fps)"`). Without one, a line is told apart by its
+    /// group's and its own name. An `egui::Id` is used as given; a string
+    /// or an integer is hashed once ([`IdSource`](crate::IdSource)).
+    pub fn id(mut self, id: impl Into<crate::items::IdSource>) -> Self {
+        self.id = Some(id.into().0);
+        self
     }
 
     /// The channel it draws (default: its order in the group).
@@ -346,7 +357,12 @@ impl MonotonicPlot {
         groups.truncate(1);
         let identities = line_ids(&groups)
             .iter()
-            .map(|id| shell::fingerprint(|hasher| id.hash(hasher)))
+            .zip(groups.iter().flat_map(|group| &group.lines))
+            .map(|(series, line)| match line.id {
+                // The host's id: the line's identity whatever its name.
+                Some(id) => shell::fingerprint(|hasher| id.hash(hasher)),
+                None => shell::fingerprint(|hasher| series.hash(hasher)),
+            })
             .collect();
         let mut kind = Live {
             groups,
@@ -364,7 +380,9 @@ impl MonotonicPlot {
         response
     }
 
-    /// The plot `plot` as a PNG at `scale`. `groups` lends the sources: an
+    /// The plot `plot` as a PNG at `scale`, as the screen shows it: the same
+    /// ink, and the `Ui`'s panel fill where the chart's own background is
+    /// transparent. `groups` lends the sources: an
     /// export at another mapping than the screen's reduces from them for
     /// the export only.
     pub fn export_png(
@@ -381,7 +399,8 @@ impl MonotonicPlot {
             let Target::Monotonic(chart) = slot.target else {
                 return Err(Error::UnknownWidget);
             };
-            let options = ExportOptions::document(scale.renderer_scale(slot.pixels_per_point));
+            let options =
+                shell::export_options(scale.renderer_scale(slot.pixels_per_point), slot.backdrop);
             Ok(state.renderer.export_png_blocking(
                 ExportSource::Monotonic {
                     chart,
@@ -520,6 +539,7 @@ impl PlotKind for Live<'_> {
         frame.hidden.clone_into(&mut self.hidden);
         let mut base = renderer::default::default_config();
         base.chart_area = renderer::layout::ChartArea(frame.panel);
+        shell::leave_data_area(&mut base);
         let (config, series) = self.document(base, frame);
         Ok(Target::Monotonic(
             renderer.register_monotonic_chart(config, series)?,
@@ -532,10 +552,34 @@ impl PlotKind for Live<'_> {
         slot: &mut WidgetSlot,
         frame: &Frame<'_>,
     ) -> Result<(), Error> {
-        let Target::Monotonic(id) = slot.target else {
+        let Target::Monotonic(mut id) = slot.target else {
             return Err(Error::UnknownWidget);
         };
         frame.hidden.clone_into(&mut self.hidden);
+        // A host style removed: the chart is registered afresh from the
+        // default document, as a new plot's is, and reduced again from the
+        // sources; the selection is kept (#619 review, 2). Its mapping is
+        // the new chart's, so no edit moves it (M4).
+        if frame.options.style.is_none() && slot.applied_style.is_some() {
+            let picked = renderer
+                .monotonic_chart_ref(id)?
+                .config()
+                .picked_data
+                .clone();
+            renderer.monotonic_chart(id)?.remove()?;
+            let mut base = renderer::default::default_config();
+            base.chart_area = renderer::layout::ChartArea(frame.panel);
+            shell::leave_data_area(&mut base);
+            shell::leave_data_area(&mut base);
+            let (mut config, series) = self.document(base, frame);
+            config.picked_data = picked;
+            id = renderer.register_monotonic_chart(config, series)?;
+            slot.target = Target::Monotonic(id);
+            slot.groups.clear();
+            slot.spec = None;
+            slot.applied_style = None;
+            slot.applied_ink = None;
+        }
         let refs = self.refs();
         // The document: series and chrome, written when they changed. The
         // editor keeps the mapping; the layout fit below takes the sources.

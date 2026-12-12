@@ -161,6 +161,10 @@ pub(crate) struct WidgetSlot {
     pub(crate) applied_style: Option<(FiggyStyle, f32)>,
     /// The visuals' ink last written into a plot without a host style.
     pub(crate) applied_ink: Option<crate::style::VisualsStyle>,
+    /// The fill the plot is drawn on: the `Ui`'s panel fill when it was
+    /// last shown. An export starts from it, so the PNG is what the screen
+    /// shows (a transparent chart background shows this fill).
+    pub(crate) backdrop: egui::Color32,
     /// The error of the last prepare, reported by the next `show`.
     pub(crate) prepare_error: Option<renderer::FiggyError>,
     /// The display's physical pixels per egui point at the last `show`.
@@ -290,6 +294,7 @@ impl WidgetSlot {
             reshaped: false,
             applied_style: None,
             applied_ink: None,
+            backdrop: egui::Color32::TRANSPARENT,
             prepare_error: None,
             pixels_per_point: 1.0,
             columns: HashMap::new(),

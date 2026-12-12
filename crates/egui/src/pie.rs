@@ -17,8 +17,8 @@ use renderer::layout::{DragSnap, NudgeResult, SnapGuides};
 use renderer::resize::ResizeHandle;
 use renderer::theme::RadialTheme;
 use renderer::{
-    BoundedAnnotationFrame, Color, DecorationId, ExportOptions, RadialChart, RadialChartId,
-    RadialFrame, RadialKind, RadialLabels, RadialSlice, RadialTarget, Renderer,
+    BoundedAnnotationFrame, Color, DecorationId, RadialChart, RadialChartId, RadialFrame,
+    RadialKind, RadialLabels, RadialSlice, RadialTarget, Renderer,
 };
 
 use crate::annotations::{self, Arrows, Mark, Note, Text};
@@ -206,7 +206,7 @@ impl PieChart {
     /// Sets the widget's id, used as given (A2). Without it, the id is the
     /// id source given to `new` in the parent `Ui`'s id scope, read back from
     /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
-    /// before `show`: for `set_primary_drag`, [`export_png`](crate::export_png)
+    /// before `show`: for [`export_png`](crate::export_png)
     /// or [`FiggyContext::forget`](crate::FiggyContext::forget).
     pub fn id(mut self, id: egui::Id) -> Self {
         self.id = self.id.with(id);
@@ -521,6 +521,8 @@ enum Gesture {
 /// One pie's entry in the figgy context.
 pub(crate) struct PieSlot {
     chart: RadialChartId,
+    /// The fill the pie is drawn on, for its export (as for a plot).
+    backdrop: egui::Color32,
     spec: Option<u64>,
     marks: Option<u64>,
     frame: Option<Arc<RadialFrame>>,
@@ -816,7 +818,17 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
     let shown = figgy.with_state(|state| {
         let mut shown = Shown::default();
         if let Err(error) = update(
-            state, id, shown_at, pie, items, &style, &input, logical, ppp, &mut shown,
+            state,
+            id,
+            shown_at,
+            pie,
+            items,
+            &style,
+            &input,
+            logical,
+            ppp,
+            ui.visuals().panel_fill,
+            &mut shown,
         ) {
             shown.error = Some(error);
         }
@@ -872,6 +884,7 @@ fn update(
     input: &Input,
     logical: (u32, u32),
     ppp: f32,
+    backdrop: egui::Color32,
     shown: &mut Shown,
 ) -> Result<(), Error> {
     let shown_at = state.note_shown(shown_at);
@@ -904,6 +917,7 @@ fn update(
                 pixels_per_point: ppp,
                 picks: 0,
                 shown: shown_at,
+                backdrop,
                 keep_alive: false,
                 last_hover: None,
                 logical,
@@ -911,6 +925,7 @@ fn update(
         }
     };
     slot.shown = shown_at;
+    slot.backdrop = backdrop;
     slot.keep_alive = pie.keep_alive;
     slot.pixels_per_point = ppp;
     let restyled = slot.spec != Some(spec);
@@ -1233,7 +1248,8 @@ pub(crate) fn export_png(
         let mut export = || -> Result<Vec<u8>, Error> {
             let mut chart = state.renderer.radial_chart(slot.chart)?;
             let hovered = chart.edit_chart(|chart| chart.interaction.hovered.take())?;
-            let png = chart.export_png_blocking(size, ExportOptions::document(factor));
+            let png = chart
+                .export_png_blocking(size, crate::shell::export_options(factor, slot.backdrop));
             chart.edit_chart(|chart| chart.interaction.hovered = hovered)?;
             Ok(png?)
         };

@@ -9,7 +9,7 @@
 //!   not part of this release; they return once the renderer's annotation
 //!   path is reworked (#603). An
 //!   item takes the host's data by reference ([`PlotData`]: `&xs`,
-//!   `xs.as_slice()`), or a host's own [`ColumnSource`] in a [`Source`];
+//!   `xs.as_slice()`), or a host's own [`ColumnSource`] in a [`HostColumn`];
 //!   the plot uploads it to the GPU on first use and again only when the
 //!   item's `revision` or length changes.
 //! - [`PolarPlot`] and [`RadarChart`]: polar lines, points, roses and
@@ -86,8 +86,8 @@ pub use error::{Error, RendererError};
 pub use export::ExportScale;
 pub use interaction::{Consumed, DragAction, InputPolicy, Interaction, Propagation, ZoomModifiers};
 pub use items::{
-    Band, BarChart, BoxPlot, Candles, Heatmap, Histogram, Line, LineStyle, MarkerShape, PlotColumn,
-    PlotData, Points, RadarPolygon, Source,
+    Band, BarChart, BoxPlot, Candles, Heatmap, Histogram, HostColumn, IdSource, Line, LineStyle,
+    MarkerShape, PlotColumn, PlotData, Points, RadarPolygon,
 };
 pub use limits::{Capacity, raise_data_limits};
 pub use monotonic::{MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicPlotUi};

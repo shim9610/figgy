@@ -3,9 +3,9 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use egui_figure::{
-    Candles, DragAction, FiggyContext, FiggyOptions, Line, Line3D, MonotonicGroup, MonotonicLine,
-    MonotonicPlot, MonotonicSlices, PieChart, Plot, Plot3D, PlotBounds, Points3D, PolarPlot,
-    Propagation, RadarChart, RadarPolygon, Slice, Source,
+    Candles, DragAction, FiggyContext, FiggyOptions, HostColumn, Line, Line3D, MonotonicGroup,
+    MonotonicLine, MonotonicPlot, MonotonicSlices, PieChart, Plot, Plot3D, PlotBounds, Points3D,
+    PolarPlot, Propagation, RadarChart, RadarPolygon, Slice,
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
@@ -58,6 +58,7 @@ fn harness<'a, S: 'a>(
 #[derive(Default)]
 struct Shown {
     id: Option<egui::Id>,
+    rect: Option<egui::Rect>,
     plot_rect: Option<egui::Rect>,
     bounds: Option<PlotBounds>,
     following: Option<bool>,
@@ -67,6 +68,7 @@ struct Shown {
 impl Shown {
     fn record<R>(&mut self, r: &egui_figure::PlotResponse<R>) {
         self.id = Some(r.id);
+        self.rect = Some(r.response.rect);
         self.plot_rect = r.plot_rect;
         self.bounds = r.bounds;
         self.following = r.following;
@@ -980,10 +982,10 @@ fn escape_and_arrows_are_taken_only_when_they_act() {
     }
 }
 
-// ---- #8. With both drag actions off, the tick-label drag still zooms ----
+// ---- #8 (as decided on #621): with both drag actions off, no drag is the plot's ----
 
 #[test]
-fn a_tick_label_drag_zooms_with_both_drag_actions_off() {
+fn with_both_drag_actions_off_a_tick_label_drag_does_nothing() {
     let rs = render_state();
     let xs: Vec<f64> = (0..50).map(f64::from).collect();
     let ys: Vec<f64> = xs.iter().map(|x| (x * 0.2).sin()).collect();
@@ -1010,12 +1012,10 @@ fn a_tick_label_drag_zooms_with_both_drag_actions_off() {
         egui::vec2(-20.0, 0.0),
         3,
     );
+    // The user's decision on #621: both drags off, the plot senses no drag
+    // at all, the tick-label zoom included.
     let after = h.state().bounds.expect("bounds");
-    assert!(
-        span(after.x()) > span(before.x()) * 1.2,
-        "{before:?} -> {after:?}"
-    );
-    assert_eq!(after.y(), before.y(), "only x");
+    assert_eq!(after, before, "no zoom: {before:?} -> {after:?}");
 }
 
 // ---- #9. A band's explicit colour holds on both edges under a theme ----
@@ -1107,10 +1107,14 @@ fn the_tooltip_shows_the_hovered_datums_values() {
                                 .categories(["mon", "tue", "wed"]),
                         );
                     } else if s.hosted {
-                        // A host's own source: lent through `Source`.
+                        // A host's own source: lent through `HostColumn`.
                         plot.line(
-                            Line::new("twice", Source(xs.as_slice()), Source(ys.as_slice()))
-                                .width(4.0),
+                            Line::new(
+                                "twice",
+                                HostColumn(xs.as_slice()),
+                                HostColumn(ys.as_slice()),
+                            )
+                            .width(4.0),
                         );
                     } else {
                         // `&Vec<f64>` as it is.
@@ -1168,4 +1172,322 @@ fn the_tooltip_shows_the_hovered_datums_values() {
             assert!(h.query_by_label_contains("x = 10").is_some(), "and x");
         }
     }
+}
+
+// ---- Review of #619, 1: with no drag action, a data-area drag is the parent's ----
+
+struct Scrolled2 {
+    plot: Option<egui::Rect>,
+    consumed: Vec<bool>,
+    bounds: Option<PlotBounds>,
+}
+
+#[test]
+fn with_no_drag_action_a_drag_in_the_data_area_reaches_the_parent() {
+    let rs = render_state();
+    let xs: Vec<f64> = (0..50).map(f64::from).collect();
+    let mut h = harness(
+        &rs,
+        move |ui, s: &mut Scrolled2| {
+            // A mouse drag scrolls the page (egui's default is touch only).
+            egui::ScrollArea::vertical()
+                .scroll_source(egui::scroll_area::ScrollSource::ALL)
+                .show(ui, |ui| {
+                    ui.add_space(20.0);
+                    let r = Plot::new("no drag")
+                        .height(200.0)
+                        .primary_drag(DragAction::None)
+                        .secondary_drag(DragAction::None)
+                        .show(ui, |plot| plot.line(Line::new("l", &xs, &xs)));
+                    s.plot = r.plot_rect;
+                    s.bounds = r.bounds;
+                    s.consumed.push(r.interaction.consumed.primary_drag);
+                    ui.add_space(1200.0);
+                });
+        },
+        Scrolled2 {
+            plot: None,
+            consumed: Vec::new(),
+            bounds: None,
+        },
+    );
+    h.run_steps(3);
+    let before = h.state().plot.expect("plot");
+    let bounds = h.state().bounds.expect("bounds");
+    h.state_mut().consumed.clear();
+    drag(&mut h, before.center(), egui::vec2(0.0, -40.0), 4);
+    let after = h.state().plot.expect("plot");
+    assert!(
+        after.top() < before.top() - 20.0,
+        "the page scrolled: {before:?} -> {after:?}"
+    );
+    assert!(
+        h.state().consumed.iter().all(|c| !c),
+        "the plot took no drag"
+    );
+    assert_eq!(
+        h.state().bounds.expect("bounds"),
+        bounds,
+        "and moved nothing"
+    );
+}
+
+// ---- Review of #619, 2: removing a host style brings back the default chrome ----
+
+struct Restyled {
+    styled: bool,
+    live: bool,
+}
+
+fn show_restyled(ui: &mut egui::Ui, s: &mut Restyled) {
+    let xs: Vec<f64> = (0..50).map(f64::from).collect();
+    let ys: Vec<f64> = xs.iter().map(|x| (x * 0.2).sin()).collect();
+    let style = s
+        .styled
+        .then(|| egui_figure::FiggyStyle::named(egui_figure::ThemeFamily::Gallery));
+    if s.live {
+        let samples: Vec<f32> = ys.iter().map(|y| *y as f32).collect();
+        let channels = [samples.as_slice()];
+        let source = MonotonicSlices::new(0.0, 1.0, &channels);
+        let mut plot = MonotonicPlot::new("restyled live").x_axis_label("t");
+        if let Some(style) = style {
+            plot = plot.style(style);
+        }
+        plot.show(ui, |plot| {
+            plot.group(MonotonicGroup::new("g", &source).line(MonotonicLine::new("s")));
+        });
+    } else {
+        let mut plot = Plot::new("restyled").x_axis_label("t");
+        if let Some(style) = style {
+            plot = plot.style(style);
+        }
+        plot.show(ui, |plot| plot.line(Line::new("l", &xs, &ys)));
+    }
+}
+
+#[test]
+fn removing_a_host_style_brings_back_the_default_chrome() {
+    for live in [false, true] {
+        let rs = render_state();
+        let mut h = harness(&rs, show_restyled, Restyled { styled: true, live });
+        h.run_steps(3);
+        let styled = h.render().expect("render");
+        h.state_mut().styled = false;
+        h.run_steps(4);
+        let unstyled = h.render().expect("render");
+        drop(h);
+        let rs = render_state();
+        let mut fresh = harness(
+            &rs,
+            show_restyled,
+            Restyled {
+                styled: false,
+                live,
+            },
+        );
+        fresh.run_steps(7);
+        let expected = fresh.render().expect("render");
+        let differ = |a: &image::RgbaImage, b: &image::RgbaImage| {
+            a.pixels()
+                .zip(b.pixels())
+                .filter(|(p, q)| (0..3).any(|i| p.0[i].abs_diff(q.0[i]) > 24))
+                .count()
+        };
+        let total = (styled.width() * styled.height()) as usize;
+        assert!(
+            differ(&styled, &expected) > total / 20,
+            "live {live}: the theme shows"
+        );
+        assert!(
+            differ(&unstyled, &expected) < total / 200,
+            "live {live}: with the style removed the plot draws as an unstyled one ({} px differ)",
+            differ(&unstyled, &expected)
+        );
+    }
+}
+
+// ---- Review of #619, 4 (the user's decision): an export is what the screen shows ----
+
+#[test]
+fn an_export_is_what_the_screen_shows() {
+    let samples: Vec<f32> = (0..50).map(|i| (i as f32 * 0.2).sin()).collect();
+    for live in [false, true] {
+        for dark in [true, false] {
+            let rs = render_state();
+            let mut h = harness(
+                &rs,
+                show_moded,
+                Moded {
+                    dark,
+                    live,
+                    shown: Shown::default(),
+                },
+            );
+            // The pointer away from the plot: no hover on screen.
+            h.hover_at(egui::pos2(479.0, 319.0));
+            h.run_steps(3);
+            let screen = h.render().expect("render");
+            let id = h.state().shown.id.expect("id");
+            let rect = h.state().shown.rect.expect("rect");
+            let png = if live {
+                let channels = [samples.as_slice()];
+                let source = MonotonicSlices::new(0.0, 1.0, &channels);
+                let groups = [MonotonicGroup::new("g", &source).line(MonotonicLine::new("s"))];
+                MonotonicPlot::export_png(&h.ctx, id, egui_figure::ExportScale::X1, &groups)
+                    .expect("export")
+            } else {
+                egui_figure::export_png(&h.ctx, id, egui_figure::ExportScale::X1).expect("export")
+            };
+            let export = image::load_from_memory(&png).expect("png").to_rgba8();
+            assert_eq!(
+                (export.width(), export.height()),
+                (rect.width() as u32, rect.height() as u32),
+                "the export is the widget's size"
+            );
+            // Opaque: the panel fill, not transparency.
+            assert!(
+                export.pixels().all(|p| p.0[3] == 255),
+                "live {live}, dark {dark}: opaque"
+            );
+            let (x0, y0) = (rect.left() as u32, rect.top() as u32);
+            let differ = export
+                .enumerate_pixels()
+                .filter(|(x, y, p)| {
+                    let q = screen.get_pixel(x0 + x, y0 + y);
+                    (0..3).any(|i| p.0[i].abs_diff(q.0[i]) > 24)
+                })
+                .count();
+            let total = (export.width() * export.height()) as usize;
+            assert!(
+                differ * 200 < total,
+                "live {live}, dark {dark}: the export is the screen ({differ} of {total} px differ)"
+            );
+        }
+    }
+}
+
+// ---- Review of #619, 5: a live line with an id stays hidden as its name changes ----
+
+struct LiveLabel {
+    label: String,
+    shown: Shown,
+}
+
+#[test]
+fn a_hidden_live_line_with_an_id_stays_hidden_when_its_name_changes() {
+    let rs = render_state();
+    let mut h = harness(
+        &rs,
+        |ui, s: &mut LiveLabel| {
+            let a: Vec<f32> = (0..200).map(|i| (i as f32 * 0.05).sin()).collect();
+            let b: Vec<f32> = a.iter().map(|y| y + 3.0).collect();
+            let channels = [a.as_slice(), b.as_slice()];
+            let source = MonotonicSlices::new(0.0, 1.0, &channels);
+            let r = MonotonicPlot::new("live labels")
+                .legend(egui_figure::Legend::default())
+                .show(ui, |plot| {
+                    plot.group(
+                        MonotonicGroup::new("g", &source)
+                            .line(
+                                MonotonicLine::new(s.label.clone())
+                                    .id("signal")
+                                    .color(RED)
+                                    .width(3.0),
+                            )
+                            .line(MonotonicLine::new("other").color(BLUE).width(3.0)),
+                    );
+                });
+            s.shown.record(&r);
+        },
+        LiveLabel {
+            label: "sig (60 fps)".to_owned(),
+            shown: Shown::default(),
+        },
+    );
+    h.run_steps(3);
+    let image = h.render().expect("render");
+    let red = count(&image, RED);
+    assert!(red > 200, "the line draws: {red}");
+    click_at(&mut h, swatch(&image, RED));
+    assert!(count(&h.render().expect("render"), RED) < red / 4, "hidden");
+    h.state_mut().label = "sig (59 fps)".to_owned();
+    h.run_steps(3);
+    assert!(
+        count(&h.render().expect("render"), RED) < red / 4,
+        "still hidden after the name changed"
+    );
+    assert!(
+        h.state().shown.errors.is_empty(),
+        "{:?}",
+        h.state().shown.errors
+    );
+}
+
+// ---- Review of #619, 6 and 7: containers, a short toolbox plot, polar readout ----
+
+#[test]
+fn boxed_and_shared_slices_draw_and_a_short_toolbox_plot_keeps_its_data_area() {
+    let rs = render_state();
+    let xs: Box<[f64]> = (0..30).map(f64::from).collect();
+    let ys: std::sync::Arc<[f64]> = xs.iter().map(|x| x * 2.0).collect();
+    let mut h = harness(
+        &rs,
+        move |ui, s: &mut Shown| {
+            let r = Plot::new("short")
+                .toolbox(true)
+                .height(60.0)
+                .show(ui, |plot| plot.line(Line::new("l", &xs, &ys)));
+            s.record(&r);
+        },
+        Shown::default(),
+    );
+    h.run_steps(3);
+    assert!(h.state().errors.is_empty(), "{:?}", h.state().errors);
+    let plot = h.state().plot_rect.expect("a data area");
+    assert!(plot.height() > 10.0, "the toolbox gives way: {plot:?}");
+    assert!(
+        h.query_by_label("Fit").is_none(),
+        "no toolbox on a 60 pt plot"
+    );
+}
+
+#[test]
+fn a_polar_readout_names_angle_and_radius() {
+    let rs = render_state();
+    let mut h = harness(
+        &rs,
+        |ui, s: &mut Shown| {
+            let theta: Vec<f64> = (0..=36).map(|i| f64::from(i) * 10.0).collect();
+            let r: Vec<f64> = theta.iter().map(|_| 1.0).collect();
+            let resp = PolarPlot::new("polar readout")
+                .width(300.0)
+                .height(300.0)
+                .show(ui, |plot| {
+                    plot.points(
+                        egui_figure::Points::new("ring", &theta, &r)
+                            .radius(6.0)
+                            .color(RED),
+                    )
+                });
+            s.record(&resp);
+        },
+        Shown::default(),
+    );
+    h.run_steps(3);
+    let image = h.render().expect("render");
+    let at = image
+        .enumerate_pixels()
+        .find(|(_, _, p)| near(p, RED, 40))
+        .map(|(x, y, _)| egui::pos2(x as f32 + 3.0, y as f32 + 3.0))
+        .expect("a marker");
+    h.hover_at(at);
+    h.run_steps(8);
+    assert!(
+        h.query_by_label_contains("radius = 1").is_some(),
+        "the radius is named"
+    );
+    assert!(
+        h.query_by_label_contains("angle = ").is_some(),
+        "and the angle"
+    );
 }

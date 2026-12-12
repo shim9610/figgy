@@ -122,6 +122,16 @@ impl VisualsStyle {
         for legend in legends {
             legend.bg_color = color(self.legend_fill);
             legend.border_color = axis;
+            // A hidden row's text is the old ink faded: it takes the new
+            // ink at its fade.
+            let old = legend.content.color;
+            for segment in &mut legend.content.segments {
+                if let Some(ink) = &mut segment.color
+                    && (ink.r, ink.g, ink.b) == (old.r, old.g, old.b)
+                {
+                    *ink = renderer::Color { a: ink.a, ..text };
+                }
+            }
             legend.content.color = text;
         }
     }
