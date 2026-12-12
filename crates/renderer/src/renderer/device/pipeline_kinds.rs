@@ -371,8 +371,17 @@ pub(super) fn create_view3d_pipeline(
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: while set, the value label kinds are built from the single
+    /// entry each label kind replaced (#626), the oracle the per-kind
+    /// entries are compared with.
+    pub(in crate::renderer) static VALUE_LABEL_ORACLE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 /// The precise pipelines (`TargetPipelines::precise`, #341).
-pub(in crate::renderer) const PRECISE_PIPELINES: usize = 39;
+pub(in crate::renderer) const PRECISE_PIPELINES: usize = 45;
 
 /// One of a target's precise (unstyled) pipelines (`TargetPipelines::precise`,
 /// #341): the one table that frame preparation, the prewarm and the format
@@ -413,9 +422,10 @@ pub(in crate::renderer) enum PrecisePipeline {
     ViolinSelection = 23,
     BoxPoints = 24,
     BoxPointSelection = 25,
-    /// The value labels of category bar, box plot and radar series.
-    ValueLabel = 26,
-    ValueLabelSelection = 27,
+    /// The value labels of category bar series, through their own entry
+    /// (#626); [`Self::value_label`] picks a series' kinds.
+    ValueLabelBars = 26,
+    ValueLabelBarsSelection = 27,
     Field = 28,
     VectorPoints = 29,
     /// The streamline arrowheads, drawn indirect over the arc slots.
@@ -434,11 +444,20 @@ pub(in crate::renderer) enum PrecisePipeline {
     RangeLink = 37,
     /// The picked link's highlight.
     RangeLinkSelection = 38,
+    /// The value labels of box plot series (#626).
+    ValueLabelBoxes = 39,
+    ValueLabelBoxesSelection = 40,
+    /// The value labels of radar series (#626).
+    ValueLabelRadar = 41,
+    ValueLabelRadarSelection = 42,
+    /// The value labels of range bar series (#626).
+    ValueLabelRange = 43,
+    ValueLabelRangeSelection = 44,
 }
 
 // `TargetPipelines::precise` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(PrecisePipeline::RangeLinkSelection as usize + 1 == PRECISE_PIPELINES);
+const _: () = assert!(PrecisePipeline::ValueLabelRangeSelection as usize + 1 == PRECISE_PIPELINES);
 
 impl PrecisePipeline {
     /// Every kind, in the order the prewarm creates them.
@@ -469,8 +488,14 @@ impl PrecisePipeline {
         Self::ViolinSelection,
         Self::BoxPoints,
         Self::BoxPointSelection,
-        Self::ValueLabel,
-        Self::ValueLabelSelection,
+        Self::ValueLabelBars,
+        Self::ValueLabelBarsSelection,
+        Self::ValueLabelBoxes,
+        Self::ValueLabelBoxesSelection,
+        Self::ValueLabelRadar,
+        Self::ValueLabelRadarSelection,
+        Self::ValueLabelRange,
+        Self::ValueLabelRangeSelection,
         Self::Field,
         Self::VectorPoints,
         Self::VectorPath,
@@ -513,8 +538,14 @@ impl PrecisePipeline {
             Self::ViolinSelection => "selected violin",
             Self::BoxPoints => "box points",
             Self::BoxPointSelection => "selected box point",
-            Self::ValueLabel => "value labels",
-            Self::ValueLabelSelection => "selected value label",
+            Self::ValueLabelBars => "bar value labels",
+            Self::ValueLabelBarsSelection => "selected bar value label",
+            Self::ValueLabelBoxes => "box plot value labels",
+            Self::ValueLabelBoxesSelection => "selected box plot value label",
+            Self::ValueLabelRadar => "radar value labels",
+            Self::ValueLabelRadarSelection => "selected radar value label",
+            Self::ValueLabelRange => "range bar value labels",
+            Self::ValueLabelRangeSelection => "selected range bar value label",
             Self::Field => "heatmap field",
             Self::VectorPoints => "vector points",
             Self::VectorPath => "vector path",
@@ -560,8 +591,14 @@ impl PrecisePipeline {
             Self::ViolinSelection => "figgy selected violin columnar pipeline",
             Self::BoxPoints => "figgy box points columnar pipeline",
             Self::BoxPointSelection => "figgy selected box point columnar pipeline",
-            Self::ValueLabel => "figgy value label pipeline",
-            Self::ValueLabelSelection => "figgy value label selection pipeline",
+            Self::ValueLabelBars => "figgy bar value label pipeline",
+            Self::ValueLabelBarsSelection => "figgy bar value label selection pipeline",
+            Self::ValueLabelBoxes => "figgy box plot value label pipeline",
+            Self::ValueLabelBoxesSelection => "figgy box plot value label selection pipeline",
+            Self::ValueLabelRadar => "figgy radar value label pipeline",
+            Self::ValueLabelRadarSelection => "figgy radar value label selection pipeline",
+            Self::ValueLabelRange => "figgy range bar value label pipeline",
+            Self::ValueLabelRangeSelection => "figgy range bar value label selection pipeline",
             Self::Field => "figgy field columnar pipeline",
             Self::VectorPoints => "figgy vector points pipeline",
             Self::VectorPath => "figgy vector path pipeline",
@@ -600,7 +637,14 @@ impl PrecisePipeline {
             Self::RangeBar | Self::RangeBarSelection => "bar_range",
             Self::Violin | Self::ViolinSelection => "bar_violin",
             Self::BoxPoints | Self::BoxPointSelection => "bar_box_points",
-            Self::ValueLabel | Self::ValueLabelSelection => "bar_value_label",
+            Self::ValueLabelBars
+            | Self::ValueLabelBarsSelection
+            | Self::ValueLabelBoxes
+            | Self::ValueLabelBoxesSelection
+            | Self::ValueLabelRadar
+            | Self::ValueLabelRadarSelection
+            | Self::ValueLabelRange
+            | Self::ValueLabelRangeSelection => "bar_value_label",
             Self::Field => "field",
             Self::VectorPoints => "vector_points",
             Self::VectorPath => "vector_path",
@@ -612,6 +656,44 @@ impl PrecisePipeline {
             Self::ContourLabel => "contour_label",
             Self::RangeLink | Self::RangeLinkSelection => "bar_range_link",
         }
+    }
+
+    /// The draw and selection box kinds of the value labels of label kind
+    /// `kind` (`data_render::VALUE_LABEL_KIND_*`): each kind compiles only
+    /// its own placement (#626). `None` for no label kind.
+    pub(in crate::renderer) fn value_label(kind: u32) -> Option<(Self, Self)> {
+        match kind {
+            data_render::VALUE_LABEL_KIND_BARS => {
+                Some((Self::ValueLabelBars, Self::ValueLabelBarsSelection))
+            }
+            data_render::VALUE_LABEL_KIND_BOXES => {
+                Some((Self::ValueLabelBoxes, Self::ValueLabelBoxesSelection))
+            }
+            data_render::VALUE_LABEL_KIND_RADAR => {
+                Some((Self::ValueLabelRadar, Self::ValueLabelRadarSelection))
+            }
+            data_render::VALUE_LABEL_KIND_RANGE => {
+                Some((Self::ValueLabelRange, Self::ValueLabelRangeSelection))
+            }
+            _ => None,
+        }
+    }
+
+    /// The vertex and fragment entries of a value label kind (#626).
+    fn value_label_entries(self) -> Option<(&'static str, &'static str)> {
+        const DRAW: &str = "fs_value_label";
+        const BOX: &str = "fs_value_label_selection";
+        Some(match self {
+            Self::ValueLabelBars => ("vs_value_label_bars", DRAW),
+            Self::ValueLabelBoxes => ("vs_value_label_boxes", DRAW),
+            Self::ValueLabelRadar => ("vs_value_label_radar", DRAW),
+            Self::ValueLabelRange => ("vs_value_label_range", DRAW),
+            Self::ValueLabelBarsSelection => ("vs_value_label_selection_bars", BOX),
+            Self::ValueLabelBoxesSelection => ("vs_value_label_selection_boxes", BOX),
+            Self::ValueLabelRadarSelection => ("vs_value_label_selection_radar", BOX),
+            Self::ValueLabelRangeSelection => ("vs_value_label_selection_range", BOX),
+            _ => return None,
+        })
     }
 
     /// Whether this kind is built over the renderer's contour label engine,
@@ -927,20 +1009,51 @@ pub(super) fn create_precise_pipeline(
         K::ViolinSelection => category_axis(("vs_violin_selection", "fs_violin_selection")),
         K::BoxPoints => category_axis(("vs_box_points", "fs_box_points")),
         K::BoxPointSelection => category_axis(("vs_box_point_selection", "fs_box_point_selection")),
-        K::ValueLabel | K::ValueLabelSelection => {
+        K::ValueLabelBars
+        | K::ValueLabelBarsSelection
+        | K::ValueLabelBoxes
+        | K::ValueLabelBoxesSelection
+        | K::ValueLabelRadar
+        | K::ValueLabelRadarSelection
+        | K::ValueLabelRange
+        | K::ValueLabelRangeSelection => {
             // Group 1 is the series' value label group: an equal layout to
             // the renderer's own (wgpu compares layouts by their entries),
             // so its bind groups fit.
             let value_label_bgl = data_render::create_value_label_bind_group_layout(device);
-            let (vs, fs) = if kind == K::ValueLabel {
-                ("vs_value_label", "fs_value_label")
-            } else {
-                ("vs_value_label_selection", "fs_value_label_selection")
+            // Tests build the kinds from the entries they replaced (#626).
+            #[cfg(test)]
+            let oracle = VALUE_LABEL_ORACLE.with(std::cell::Cell::get).then(|| {
+                crate::gpu_compile::shader_module(
+                    device,
+                    wgpu::ShaderModuleDescriptor {
+                        label: Some("figgy value label oracle shader"),
+                        source: wgpu::ShaderSource::Wgsl(
+                            data_render::value_label_oracle::source(shaders.set).into(),
+                        ),
+                    },
+                )
+            });
+            #[cfg(test)]
+            let (module, (vs, fs)) = match &oracle {
+                Some(module) => (
+                    module,
+                    data_render::value_label_oracle::render_entries(matches!(
+                        kind,
+                        K::ValueLabelBarsSelection
+                            | K::ValueLabelBoxesSelection
+                            | K::ValueLabelRadarSelection
+                            | K::ValueLabelRangeSelection
+                    )),
+                ),
+                None => (&shaders.bar, kind.value_label_entries()?),
             };
+            #[cfg(not(test))]
+            let (module, (vs, fs)) = (&shaders.bar, kind.value_label_entries()?);
             data_render::create_category_axis_pipeline(
                 device,
                 cache,
-                &shaders.bar,
+                module,
                 [
                     transform_bgl,
                     &value_label_bgl,

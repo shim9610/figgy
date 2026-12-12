@@ -897,6 +897,84 @@ mod tests {
         }
     }
 
+    /// Each value label entry reaches only its own label kind's placement
+    /// (#626): the vertex, selection box and pick entry of one kind inline
+    /// the projection only as often as that kind places through it, and no
+    /// other kind's placement. Before #626 the single entries branched on
+    /// the kind at run time and inlined `data_to_ndc` 12 times
+    /// (`vs_value_label`) and 9 times (`vs_value_label_selection`,
+    /// `pick_value_labels`) in the full set,
+    /// with the range bar's under-label read in every vertex entry.
+    #[test]
+    fn each_value_label_entry_inlines_only_its_own_kind() {
+        let bar = crate::data_render::BAR_SHADER_BY_SET;
+        let kinds = [
+            ("bars", "value_label_bar"),
+            ("boxes", "value_label_box_plot"),
+            ("radar", "value_label_radar"),
+            ("range", "value_label_range_bar"),
+        ];
+        for (set, source) in [("basic", bar.basic.source), ("full", bar.full.source)] {
+            let module = parse(set, source);
+            for (kind, _) in kinds {
+                for entry in [
+                    format!("vs_value_label_{kind}"),
+                    format!("vs_value_label_selection_{kind}"),
+                    format!("pick_value_labels_{kind}"),
+                ] {
+                    for (other, placement) in kinds {
+                        assert_eq!(
+                            inlined_copies(&module, &entry, placement),
+                            usize::from(other == kind),
+                            "{set}: {entry} → {placement}"
+                        );
+                    }
+                    let under = usize::from(entry == "vs_value_label_range");
+                    assert_eq!(
+                        inlined_copies(&module, &entry, "value_label_under"),
+                        under,
+                        "{set}: {entry} → value_label_under"
+                    );
+                }
+            }
+        }
+        // The full set's projection, in inlined copies per entry, against
+        // the single entries they replaced (the oracle of the draw and pick
+        // equality tests).
+        let full = parse("bar (full)", bar.full.source);
+        for (kind, draw, selection, pick) in [
+            ("bars", 1, 1, 1),
+            ("boxes", 4, 4, 4),
+            ("radar", 2, 2, 2),
+            ("range", 5, 2, 2),
+        ] {
+            for (entry, copies) in [
+                (format!("vs_value_label_{kind}"), draw),
+                (format!("vs_value_label_selection_{kind}"), selection),
+                (format!("pick_value_labels_{kind}"), pick),
+            ] {
+                assert_eq!(
+                    inlined_copies(&full, &entry, "data_to_ndc"),
+                    copies,
+                    "{entry}"
+                );
+            }
+        }
+        let replaced = crate::data_render::value_label_oracle::source(super::ShaderSet::Full);
+        let replaced = parse("bar (full) with the replaced entries", &replaced);
+        for (entry, copies) in [
+            ("oracle_vs_value_label", 12),
+            ("oracle_vs_value_label_selection", 9),
+            ("oracle_pick_value_labels", 9),
+        ] {
+            assert_eq!(
+                inlined_copies(&replaced, entry, "data_to_ndc"),
+                copies,
+                "{entry}"
+            );
+        }
+    }
+
     /// A function's or entry point's body, by name.
     fn body_of<'m>(module: &'m wgpu::naga::Module, name: &str) -> &'m wgpu::naga::Block {
         module

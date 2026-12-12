@@ -30,9 +30,10 @@
 // (`value_label_cells`, a storage array sized by its labels; a radar
 // series' holds a block per member of its label group); nothing per
 // label is computed or stored on the CPU from the data. The same placement feeds the
-// draw, the selection box (`vs_value_label_selection`) and the pick
-// (`pick_value_labels`), so a label is picked and outlined where it is
-// drawn. Only radar labels move each other, by the values at their spoke,
+// draw, the selection box (`vs_value_label_selection_*`) and the pick
+// (`pick_value_labels_*`), so a label is picked and outlined where it is
+// drawn. Each label kind has its own entries (#626), so a pipeline
+// compiles only its own kind's placement. Only radar labels move each other, by the values at their spoke,
 // read from the pool on every draw: per-label appearance (rule 1), never
 // stored.
 
@@ -787,32 +788,68 @@ fn value_label_meets_ring_labels(centre: vec2<f32>, size: vec2<f32>) -> bool {
     return all(box_lo < hi) && all(box_hi > lo);
 }
 
-/// Label `row` of the series as the draw, the selection box and the pick
-/// see it: its content box, or hidden for an empty string, a label its
-/// placement hides, or a bar, box or vertex that is not drawn.
-fn value_label_place(row: u32) -> ValueLabelBox {
+/// The cell of label `row` and its content size, for the placements below:
+/// `ok` is false past the series' labels and for an empty string.
+struct ValueLabelCell {
+    ok: bool,
+    size: vec2<f32>,
+    /// The bar placement the cell carries (`VALUE_LABEL_OUTSIDE` ...).
+    placement: u32,
+};
+
+fn value_label_cell_of(row: u32) -> ValueLabelCell {
+    var out = ValueLabelCell(false, vec2<f32>(0.0), 0u);
     if (row >= value_label.shape.y) {
-        return value_label_hidden();
+        return out;
     }
     let cell = value_label_cell(value_label.shape.z, row);
     let size = vec2<f32>(cell.x, value_label_height());
     if (!(size.x > 0.0) || !(size.y > 0.0)) {
+        return out;
+    }
+    out.ok = true;
+    out.size = size;
+    out.placement = u32(cell.y);
+    return out;
+}
+
+// Label `row` of the series as the draw, the selection box and the pick
+// see it: its content box, or hidden for an empty string, a label its
+// placement hides, or a bar, box or vertex that is not drawn. One function
+// per label kind (`VALUE_LABEL_KIND_*`), each reached only from its own
+// entry points, so a pipeline compiles only its own kind's placement
+// (#626).
+
+fn value_label_place_bars(row: u32) -> ValueLabelBox {
+    let c = value_label_cell_of(row);
+    if (!c.ok) {
         return value_label_hidden();
     }
-    let kind = value_label.shape.x;
-    if (kind == VALUE_LABEL_KIND_BARS) {
-        return value_label_bar(row, size, u32(cell.y));
+    return value_label_bar(row, c.size, c.placement);
+}
+
+fn value_label_place_boxes(row: u32) -> ValueLabelBox {
+    let c = value_label_cell_of(row);
+    if (!c.ok) {
+        return value_label_hidden();
     }
-    if (kind == VALUE_LABEL_KIND_BOXES) {
-        return value_label_box_plot(row, size);
+    return value_label_box_plot(row, c.size);
+}
+
+fn value_label_place_radar(row: u32) -> ValueLabelBox {
+    let c = value_label_cell_of(row);
+    if (!c.ok) {
+        return value_label_hidden();
     }
-    if (kind == VALUE_LABEL_KIND_RADAR) {
-        return value_label_radar(row, size);
+    return value_label_radar(row, c.size);
+}
+
+fn value_label_place_range(row: u32) -> ValueLabelBox {
+    let c = value_label_cell_of(row);
+    if (!c.ok) {
+        return value_label_hidden();
     }
-    if (kind == VALUE_LABEL_KIND_RANGE) {
-        return value_label_range_bar(row, size, u32(cell.y));
-    }
-    return value_label_hidden();
+    return value_label_range_bar(row, c.size, c.placement);
 }
 
 /// Chart-area render pixels (y down) to NDC.
@@ -850,13 +887,11 @@ fn value_label_contrast() -> bool {
     return value_label.selection.z > 0.5;
 }
 
-/// What lies under label `row`: its range bar's rect, fill (the series'
-/// colour mode on every draw, `range_fill`) and progress split; around
-/// the bar, the plot background.
+/// What lies under label `row` of a range bar series: its range bar's
+/// rect, fill (the series' colour mode on every draw, `range_fill`) and
+/// progress split; around the bar, the plot background. Only the range
+/// bar entry reads it (#626); every other kind reads the background.
 fn value_label_under(row: u32, out: ptr<function, ValueLabelOut>) {
-    if (value_label.shape.x != VALUE_LABEL_KIND_RANGE) {
-        return;
-    }
     let bar = range_bar(row, category_geometry_style());
     if (!bar.valid) {
         return;
@@ -877,12 +912,11 @@ fn value_label_under(row: u32, out: ptr<function, ValueLabelOut>) {
     }
 }
 
-/// One corner of label `row`'s quad, upright, through the shared label
-/// quad; a hidden label collapses.
-@vertex
-fn vs_value_label(@builtin(vertex_index) vid: u32, @builtin(instance_index) row: u32) -> ValueLabelOut {
+/// One corner of the quad of label `row`, placed at `place`, upright,
+/// through the shared label quad; a hidden label collapses. What lies
+/// under it is the plot background; the range bar entry adds its bar.
+fn value_label_vertex(vid: u32, row: u32, place: ValueLabelBox) -> ValueLabelOut {
     var out: ValueLabelOut;
-    let place = value_label_place(row);
     var quad = label_quad_hidden();
     if (place.valid) {
         let size = place.rect.zw - place.rect.xy;
@@ -902,6 +936,30 @@ fn vs_value_label(@builtin(vertex_index) vid: u32, @builtin(instance_index) row:
     out.under = value_label.ink_back;
     out.split = vec4<f32>(0.0);
     out.bar = vec4<f32>(1.0, 1.0, 0.0, 0.0);
+    return out;
+}
+
+// One vertex entry per label kind (#626).
+
+@vertex
+fn vs_value_label_bars(@builtin(vertex_index) vid: u32, @builtin(instance_index) row: u32) -> ValueLabelOut {
+    return value_label_vertex(vid, row, value_label_place_bars(row));
+}
+
+@vertex
+fn vs_value_label_boxes(@builtin(vertex_index) vid: u32, @builtin(instance_index) row: u32) -> ValueLabelOut {
+    return value_label_vertex(vid, row, value_label_place_boxes(row));
+}
+
+@vertex
+fn vs_value_label_radar(@builtin(vertex_index) vid: u32, @builtin(instance_index) row: u32) -> ValueLabelOut {
+    return value_label_vertex(vid, row, value_label_place_radar(row));
+}
+
+@vertex
+fn vs_value_label_range(@builtin(vertex_index) vid: u32, @builtin(instance_index) row: u32) -> ValueLabelOut {
+    let place = value_label_place_range(row);
+    var out = value_label_vertex(vid, row, place);
     if (place.valid && value_label_contrast()) {
         value_label_under(row, &out);
     }
@@ -972,13 +1030,12 @@ fn value_label_selection_rect(place: ValueLabelBox) -> vec4<f32> {
     return place.rect + vec4<f32>(-pad, -pad, pad, pad);
 }
 
-@vertex
-fn vs_value_label_selection(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> ValueLabelSelectionOut {
+/// One corner of the selection box of a label placed at `place`.
+fn value_label_selection_vertex(vi: u32, place: ValueLabelBox) -> ValueLabelSelectionOut {
     var out: ValueLabelSelectionOut;
     out.pos = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     out.local = vec2<f32>(0.0);
     out.rect = vec4<f32>(0.0);
-    let place = value_label_place(row);
     if (!place.valid) {
         return out;
     }
@@ -993,6 +1050,28 @@ fn vs_value_label_selection(@builtin(vertex_index) vi: u32, @builtin(instance_in
     out.local = p;
     out.pos = vec4<f32>(value_label_ndc(p), 0.0, 1.0);
     return out;
+}
+
+// One selection box entry per label kind (#626).
+
+@vertex
+fn vs_value_label_selection_bars(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> ValueLabelSelectionOut {
+    return value_label_selection_vertex(vi, value_label_place_bars(row));
+}
+
+@vertex
+fn vs_value_label_selection_boxes(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> ValueLabelSelectionOut {
+    return value_label_selection_vertex(vi, value_label_place_boxes(row));
+}
+
+@vertex
+fn vs_value_label_selection_radar(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> ValueLabelSelectionOut {
+    return value_label_selection_vertex(vi, value_label_place_radar(row));
+}
+
+@vertex
+fn vs_value_label_selection_range(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> ValueLabelSelectionOut {
+    return value_label_selection_vertex(vi, value_label_place_range(row));
 }
 
 /// The signed distance from `p` to the edge of `rect`, negative inside.
@@ -1020,8 +1099,8 @@ fn fs_value_label_selection(in: ValueLabelSelectionOut) -> @location(0) vec4<f32
 // gives a series' labels a paint order after every series of the panel, so
 // a label wins every tie against the data it is drawn over.
 
-fn value_label_pick(row: u32) -> DataPickCandidate {
-    let place = value_label_place(row);
+/// The pick candidate of label `row`, placed at `place`.
+fn value_label_pick(row: u32, place: ValueLabelBox) -> DataPickCandidate {
     if (!place.valid) {
         return data_pick_invalid();
     }
@@ -1044,8 +1123,20 @@ fn value_label_pick(row: u32) -> DataPickCandidate {
     );
 }
 
+/// The best candidate of a lane's row, or none past the labels.
+fn value_label_pick_best(row: u32, candidate: DataPickCandidate) -> DataPickCandidate {
+    var best = data_pick_invalid();
+    if (row < value_label.shape.y && data_pick_better(candidate, best)) {
+        best = candidate;
+    }
+    return best;
+}
+
+// One pick entry per label kind (#626). A lane past the labels places
+// nothing: each placement returns hidden there.
+
 @compute @workgroup_size(DATA_PICK_WORKGROUP_SIZE)
-fn pick_value_labels(
+fn pick_value_labels_bars(
     @builtin(local_invocation_index) local_index: u32,
     @builtin(workgroup_id) workgroup_id: vec3<u32>,
     @builtin(num_workgroups) groups: vec3<u32>,
@@ -1053,12 +1144,45 @@ fn pick_value_labels(
     figgy_zero_workgroup(local_index);
     let group = data_pick_group(workgroup_id, groups);
     let row = data_pick_row(group, local_index);
-    var best = data_pick_invalid();
-    if (row < value_label.shape.y) {
-        let candidate = value_label_pick(row);
-        if (data_pick_better(candidate, best)) {
-            best = candidate;
-        }
-    }
+    let best = value_label_pick_best(row, value_label_pick(row, value_label_place_bars(row)));
+    data_pick_store(local_index, group, best);
+}
+
+@compute @workgroup_size(DATA_PICK_WORKGROUP_SIZE)
+fn pick_value_labels_boxes(
+    @builtin(local_invocation_index) local_index: u32,
+    @builtin(workgroup_id) workgroup_id: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+) {
+    figgy_zero_workgroup(local_index);
+    let group = data_pick_group(workgroup_id, groups);
+    let row = data_pick_row(group, local_index);
+    let best = value_label_pick_best(row, value_label_pick(row, value_label_place_boxes(row)));
+    data_pick_store(local_index, group, best);
+}
+
+@compute @workgroup_size(DATA_PICK_WORKGROUP_SIZE)
+fn pick_value_labels_radar(
+    @builtin(local_invocation_index) local_index: u32,
+    @builtin(workgroup_id) workgroup_id: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+) {
+    figgy_zero_workgroup(local_index);
+    let group = data_pick_group(workgroup_id, groups);
+    let row = data_pick_row(group, local_index);
+    let best = value_label_pick_best(row, value_label_pick(row, value_label_place_radar(row)));
+    data_pick_store(local_index, group, best);
+}
+
+@compute @workgroup_size(DATA_PICK_WORKGROUP_SIZE)
+fn pick_value_labels_range(
+    @builtin(local_invocation_index) local_index: u32,
+    @builtin(workgroup_id) workgroup_id: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+) {
+    figgy_zero_workgroup(local_index);
+    let group = data_pick_group(workgroup_id, groups);
+    let row = data_pick_row(group, local_index);
+    let best = value_label_pick_best(row, value_label_pick(row, value_label_place_range(row)));
     data_pick_store(local_index, group, best);
 }

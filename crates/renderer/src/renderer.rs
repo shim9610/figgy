@@ -73,6 +73,8 @@ mod surface_pick;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "shader_compile_tests.rs"]
 mod shader_compile_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod value_label_kind_tests;
 
 #[path = "streaming_runtime.rs"]
 mod streaming_runtime;
