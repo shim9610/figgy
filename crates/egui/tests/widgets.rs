@@ -716,6 +716,13 @@ fn the_title_drags() {
 }
 
 /// Rule 10: no count limit. Many items of many rows draw.
+///
+/// The widget has never capped items or rows, so the sizes only need to be
+/// many. Every segment is drawn in the first frame (rule 10 leaves that cost
+/// to the host), and egui_kittest waits at most 10 s for a frame's
+/// submissions: 80 lines of 50,000 rows (4 million segments) took 6.4 s on
+/// lavapipe and over 10 s on WARP, both CPU rasterisers. 80 lines of 2,000
+/// rows keep the same checks within that wait.
 #[test]
 fn many_items_and_rows_draw() {
     struct Many {
@@ -724,7 +731,7 @@ fn many_items_and_rows_draw() {
         errors: Vec<String>,
     }
     let render_state = render_state();
-    let rows = 50_000;
+    let rows = 2_000;
     let many = Many {
         xs: (0..rows).map(|i| i as f64).collect(),
         ys: (0..80)
