@@ -510,10 +510,11 @@ macro_rules! rectangular_builders {
             /// (default: on, as in egui_plot): right or down zooms in,
             /// about the point the drag started at. `bool` or `[x, y]`.
             /// The typesetting unlocked (`edit_decorations`), the drag
-            /// moves the labels instead. With no drag action of its own
-            /// (`primary_drag(DragAction::None)`), the plot senses this
-            /// drag over the tick labels only: a drag in the data area
-            /// still reaches the parent.
+            /// moves the labels instead. With both drags off
+            /// (`primary_drag(DragAction::None)` and
+            /// `secondary_drag(DragAction::None)`) the plot senses no drag
+            /// at all, so this one is off too and every drag reaches the
+            /// parent.
             pub fn allow_axis_zoom_drag(mut self, on: impl Into<egui::Vec2b>) -> Self {
                 self.options.allow_axis_zoom_drag = on.into();
                 self
@@ -533,6 +534,10 @@ macro_rules! rectangular_builders {
 
             /// What a drag with the primary button does on a rectangular
             /// plot (default [`DragAction::Pan`](crate::DragAction::Pan)).
+            /// With this and the secondary drag both
+            /// [`DragAction::None`](crate::DragAction::None), the plot
+            /// senses no drag: the tick-label drag zoom is off too, and
+            /// every drag reaches the parent.
             /// A tool chosen at run time (the toolbox or
             /// `set_primary_drag`) takes its place until reset.
             pub fn primary_drag(mut self, action: $crate::DragAction) -> Self {

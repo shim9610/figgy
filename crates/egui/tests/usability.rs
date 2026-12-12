@@ -982,10 +982,10 @@ fn escape_and_arrows_are_taken_only_when_they_act() {
     }
 }
 
-// ---- #8. With both drag actions off, the tick-label drag still zooms ----
+// ---- #8 (as decided on #621): with both drag actions off, no drag is the plot's ----
 
 #[test]
-fn a_tick_label_drag_zooms_with_both_drag_actions_off() {
+fn with_both_drag_actions_off_a_tick_label_drag_does_nothing() {
     let rs = render_state();
     let xs: Vec<f64> = (0..50).map(f64::from).collect();
     let ys: Vec<f64> = xs.iter().map(|x| (x * 0.2).sin()).collect();
@@ -1012,12 +1012,10 @@ fn a_tick_label_drag_zooms_with_both_drag_actions_off() {
         egui::vec2(-20.0, 0.0),
         3,
     );
+    // The user's decision on #621: both drags off, the plot senses no drag
+    // at all, the tick-label zoom included.
     let after = h.state().bounds.expect("bounds");
-    assert!(
-        span(after.x()) > span(before.x()) * 1.2,
-        "{before:?} -> {after:?}"
-    );
-    assert_eq!(after.y(), before.y(), "only x");
+    assert_eq!(after, before, "no zoom: {before:?} -> {after:?}");
 }
 
 // ---- #9. A band's explicit colour holds on both edges under a theme ----
