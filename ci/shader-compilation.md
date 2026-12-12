@@ -372,6 +372,110 @@ only, and lavapipe stores only a header in it, so it does not shorten the
 lavapipe times above. The calls and what is not cached are in
 [API.md](../crates/renderer/API.md#pipeline-cache-native).
 
+## Value labels per label kind (#626)
+
+The value label entries of the bar module branched on the series' label
+kind (`value_label.shape.x`: bars, boxes, radar, range bars) at run time,
+so every value label pipeline compiled all four placements: in the full
+set `vs_value_label` held 12 inlined copies of `data_to_ndc` (about 3.2 k
+SPIR-V instructions each) and `vs_value_label_selection` and
+`pick_value_labels` 9 each, and every vertex entry also held the range
+bar's under-label read (`value_label_under`). Each kind now has its own
+vertex, selection box and pick entry (`vs_value_label_<kind>`,
+`vs_value_label_selection_<kind>`, `pick_value_labels_<kind>`), one
+`PrecisePipeline` kind per label kind and selection box and one
+`DataPickKernel` per label kind, created lazily as before: a chart creates
+those of the kinds it draws. Copies of `data_to_ndc` per entry in the full
+set: bars 1, boxes 4, radar 2, range bars 5 (vertex) and 2 (selection box,
+pick), pinned by `each_value_label_entry_inlines_only_its_own_kind`. Draws
+and picks are byte-identical to the replaced entries, which the tests keep
+as an oracle (`value_label_kinds_draw_the_bytes_of_the_entry_they_replaced`,
+`value_label_kinds_pick_as_the_kernel_they_replaced`).
+
+Code size, full set, the radar kind: SPIR-V after inlining every call
+(naga 30) 62,739 → 13,073 instructions for the vertex entry and 51,062 →
+13,148 for the pick kernel; DXIL from the pinned DXC with wgpu's flags
+11,408 → 2,828 and 9,724 → 3,426, DXC time 1.61 s → 0.37 s and 1.44 s →
+0.44 s (#626).
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Bar (`BAR_SHADER_BY_SET`), WGSL bytes | 269,775 | 274,573 | 280,180 | 284,978 |
+
+Pipelines: the value label render pipelines go from 2 (draw, selection
+box) to 8 and the label pick kernels from 1 to 4; the shader coverage run
+creates 42 value label pipelines instead of 12 (528 → 558 pipelines in
+all). A chart with one label kind creates one draw pipeline, a selection
+box pipeline when a label is selected, and one pick kernel, as before.
+
+The scenes (`crates/renderer/tests/value_label_measure.rs`, and
+`crates/web/tests/value_label_timing.rs` in the browser): a radar chart of
+two series over four categories labelled with their values (the egui radar
+test's scene), two grouped category bar series with their values outside,
+and the radar chart without labels as the control. Median of three runs
+(min–max), each in a fresh process (lavapipe, Mesa 25.2.8, 4-core
+container, `MESA_SHADER_CACHE_DISABLE=true`, release, the first
+`export_rgba` at 1x, 480 × 360, the process's peak RSS after it) or a fresh
+browser (headed Chromium with SwiftShader under Xvfb, 800 × 500,
+`first_frame_ready` after the series is set; the GPU process's peak RSS
+over the run). The later frame is lavapipe's second export, which creates
+its target's pipelines again, or the browser's frame after the value
+axis' top moved. The first pick is the first typed pick at the plot's
+middle (`pick_data`); in the browser it follows `prewarmGpuPicking`, so
+it is the series' typed kernels. Measured on 2026-12-12.
+
+lavapipe (on this release's sources, master at figgy-renderer 0.19.5 before):
+
+| Scene | First frame | Later frame | First pick | Peak RSS |
+|---|---:|---:|---:|---:|
+| Radar with labels, before | 8.62 s (7.77–9.09) | 7.76 s | 5.32 s | 360 MiB |
+| Radar with labels, after | 2.93 s (2.71–3.87) | 2.76 s | 1.68 s | 215 MiB |
+| Bars with labels, before | 2.54 s (2.43–2.88) | 2.62 s | 2.35 s | 222 MiB |
+| Bars with labels, after | 1.14 s (1.11–1.27) | 1.05 s | 1.01 s | 179 MiB |
+| Radar without labels, before | 2.11 s (1.96–2.12) | 1.86 s | 0.80 s | 190 MiB |
+| Radar without labels, after | 1.92 s (1.72–2.48) | 1.59 s | 0.69 s | 191 MiB |
+
+These runs shared the container with other work and are slower than the
+integration branch's below in absolute terms; the before and after runs
+alternated scenes in the same session.
+
+Chromium + SwiftShader (measured on the integration branch for 0.20, whose value label code is the same):
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Radar with labels, before | 13.15 s (10.19–14.02) | 0.05 s | 0.52 s (0.39–2.82) | 665 MiB |
+| Radar with labels, after | 6.03 s (5.81–6.09) | 0.06 s | 0.39 s (0.39–0.42) | 455 MiB |
+| Bars with labels, before | 5.43 s (5.42–6.06) | 0.15 s | 0.60 s (0.59–0.63) | 475 MiB |
+| Bars with labels, after | 2.06 s (2.03–2.07) | 0.13 s | 1.49 s (1.43–1.63) | 395 MiB |
+| Radar without labels, before | 3.78 s (3.74–3.99) | 0.06 s | 0.09 s | 452 MiB |
+| Radar without labels, after | 3.83 s (3.58–3.90) | 0.05 s | 0.09 s | 455 MiB |
+
+The control moves within its spread. The bar chart's first pick in the
+browser is slower (0.60 → 1.49 s) because its first frame is: the
+browser compiles a drawn chart's pick kernels on its compile queue behind
+the frame's own compiles (`warm_first_pick`), and the old 5.4 s frame
+left them done before the pick, while the 2.1 s frame leaves the category
+bar and value label kernels still compiling. From setting the series to
+the answer of the first pick the bar chart takes 3.55 s instead of 6.03 s,
+and the radar chart 6.42 s instead of 13.67 s.
+
+On WARP (Windows Server 2025, dx12, the pinned WARP and DXC; one run
+each, renderer only: prepare, paint into a pass of the test's own, submit
+and wait without a timeout), the wait for the first frame's paint
+submission and the first pick's resolve, before (diagnostic PR #624; the
+same at figgy-renderer 0.19.0) → after (#627, the integration branch's
+change, whose value label code is the same):
+
+| Scene | First frame's paint wait | First pick's GPU wait | Pipeline creation in the first frame |
+|---|---:|---:|---:|
+| Radar with labels | 8,784 → 1,112 ms | 8,516 → 1,403 ms | 2,691 → 1,062 ms |
+| Bars with labels | 4,300 → 411 ms | 4,598 → 535 ms | 1,274 → 678 ms |
+| Radar without labels | 46 → 5 ms | 110 → 175 ms | 604 → 767 ms |
+
+The second frame and the second pick stay at a few milliseconds. The egui
+radar test that went past egui_kittest's 10 s frame wait on WARP (#622)
+passes there in 12.1 s.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
@@ -434,3 +538,12 @@ GPU 환경에서 얻은 결과다. 실제 GPU의 실행 속도나 macOS 정밀�
 네이티브 호스트는 컴파일한 파이프라인을 저장했다가 다음 실행에서 불러올 수도 있다(#478,
 `RendererDevice::with_pipeline_cache`). wgpu는 이 캐시를 Vulkan에서만 구현하고 lavapipe는 헤더만 저장하므로
 위 lavapipe 측정 시간을 줄이지 않는다. 호출과 캐시하지 않는 대상은 [API.md](../crates/renderer/API.md#pipeline-cache-native)에 있다.
+
+값 라벨(#626)은 막대 모듈의 진입점 하나가 라벨 종류(막대, 박스, 레이더, 범위 막대)를 실행 중에 분기해서 모든 라벨
+파이프라인이 네 종류의 배치를 다 컴파일했다. full 세트에서 `vs_value_label`은 `data_to_ndc`를 12번, 선택 상자와 픽
+커널은 9번 인라인했고, 정점 진입점마다 범위 막대 전용 코드도 들어 있었다. 이제 종류마다 정점, 선택 상자, 픽 진입점을
+따로 두고 차트가 그리는 종류의 파이프라인과 커널만 만든다. 그리기와 픽은 바꾸기 전 진입점과 바이트 단위로 같다.
+레이더 라벨 차트의 첫 프레임은 lavapipe에서 8.62초에서 2.93초, Chromium + SwiftShader에서 13.15초에서 6.03초가
+되었고 첫 픽은 lavapipe에서 5.32초에서 1.68초가 되었다. 대조군(라벨 없는 레이더)은 편차 안에 있다. 브라우저에서 막대 차트의 첫 픽은
+0.60초에서 1.49초로 늘었는데, 첫 프레임이 짧아져 픽 커널 워밍업이 아직 끝나지 않았기 때문이다. 시리즈를 넣은 때부터
+첫 픽 응답까지는 6.03초에서 3.55초로 줄었다.
