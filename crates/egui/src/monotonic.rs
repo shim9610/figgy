@@ -7,8 +7,7 @@ use std::hash::Hash;
 use renderer::layout::Rect;
 use renderer::monotonic::{MonotonicAppend, MonotonicSource, MonotonicUpdate};
 use renderer::{
-    ExportOptions, ExportSource, MonotonicChart, MonotonicGroupRef, MonotonicRange, Renderer,
-    SeriesConfig,
+    ExportSource, MonotonicChart, MonotonicGroupRef, MonotonicRange, Renderer, SeriesConfig,
 };
 
 use crate::buffer::{ErasedTail, MonotonicBuffer};
@@ -381,8 +380,9 @@ impl MonotonicPlot {
         response
     }
 
-    /// The plot `plot` as a PNG at `scale`, in the renderer's default ink
-    /// when it has no host style. `groups` lends the sources: an
+    /// The plot `plot` as a PNG at `scale`, as the screen shows it: the same
+    /// ink, and the `Ui`'s panel fill where the chart's own background is
+    /// transparent. `groups` lends the sources: an
     /// export at another mapping than the screen's reduces from them for
     /// the export only.
     pub fn export_png(
@@ -399,16 +399,15 @@ impl MonotonicPlot {
             let Target::Monotonic(chart) = slot.target else {
                 return Err(Error::UnknownWidget);
             };
-            let options = ExportOptions::document(scale.renderer_scale(slot.pixels_per_point));
-            shell::export_unthemed(&mut state.renderer, slot, |renderer| {
-                Ok(renderer.export_png_blocking(
-                    ExportSource::Monotonic {
-                        chart,
-                        monotonic: &refs,
-                    },
-                    options,
-                )?)
-            })
+            let options =
+                shell::export_options(scale.renderer_scale(slot.pixels_per_point), slot.backdrop);
+            Ok(state.renderer.export_png_blocking(
+                ExportSource::Monotonic {
+                    chart,
+                    monotonic: &refs,
+                },
+                options,
+            )?)
         })?
     }
 }

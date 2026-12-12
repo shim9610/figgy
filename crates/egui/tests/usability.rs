@@ -58,6 +58,7 @@ fn harness<'a, S: 'a>(
 #[derive(Default)]
 struct Shown {
     id: Option<egui::Id>,
+    rect: Option<egui::Rect>,
     plot_rect: Option<egui::Rect>,
     bounds: Option<PlotBounds>,
     following: Option<bool>,
@@ -67,6 +68,7 @@ struct Shown {
 impl Shown {
     fn record<R>(&mut self, r: &egui_figure::PlotResponse<R>) {
         self.id = Some(r.id);
+        self.rect = Some(r.response.rect);
         self.plot_rect = r.plot_rect;
         self.bounds = r.bounds;
         self.following = r.following;
@@ -1306,41 +1308,63 @@ fn removing_a_host_style_brings_back_the_default_chrome() {
     }
 }
 
-// ---- Review of #619, 4: an unstyled export is the same in dark and light mode ----
+// ---- Review of #619, 4 (the user's decision): an export is what the screen shows ----
 
 #[test]
-fn an_unstyled_export_does_not_depend_on_the_egui_theme() {
+fn an_export_is_what_the_screen_shows() {
     let samples: Vec<f32> = (0..50).map(|i| (i as f32 * 0.2).sin()).collect();
-    let export = |dark: bool, live: bool| {
-        let rs = render_state();
-        let mut h = harness(
-            &rs,
-            show_moded,
-            Moded {
-                dark,
-                live,
-                shown: Shown::default(),
-            },
-        );
-        h.run_steps(3);
-        let id = h.state().shown.id.expect("id");
-        if live {
-            let channels = [samples.as_slice()];
-            let source = MonotonicSlices::new(0.0, 1.0, &channels);
-            let groups = [MonotonicGroup::new("g", &source).line(MonotonicLine::new("s"))];
-            MonotonicPlot::export_png(&h.ctx, id, egui_figure::ExportScale::X1, &groups)
-                .expect("export")
-        } else {
-            egui_figure::export_png(&h.ctx, id, egui_figure::ExportScale::X1).expect("export")
-        }
-    };
     for live in [false, true] {
-        let (dark, light) = (export(true, live), export(false, live));
-        assert!(!dark.is_empty());
-        assert_eq!(
-            dark, light,
-            "live {live}: the same PNG in dark and light mode"
-        );
+        for dark in [true, false] {
+            let rs = render_state();
+            let mut h = harness(
+                &rs,
+                show_moded,
+                Moded {
+                    dark,
+                    live,
+                    shown: Shown::default(),
+                },
+            );
+            // The pointer away from the plot: no hover on screen.
+            h.hover_at(egui::pos2(479.0, 319.0));
+            h.run_steps(3);
+            let screen = h.render().expect("render");
+            let id = h.state().shown.id.expect("id");
+            let rect = h.state().shown.rect.expect("rect");
+            let png = if live {
+                let channels = [samples.as_slice()];
+                let source = MonotonicSlices::new(0.0, 1.0, &channels);
+                let groups = [MonotonicGroup::new("g", &source).line(MonotonicLine::new("s"))];
+                MonotonicPlot::export_png(&h.ctx, id, egui_figure::ExportScale::X1, &groups)
+                    .expect("export")
+            } else {
+                egui_figure::export_png(&h.ctx, id, egui_figure::ExportScale::X1).expect("export")
+            };
+            let export = image::load_from_memory(&png).expect("png").to_rgba8();
+            assert_eq!(
+                (export.width(), export.height()),
+                (rect.width() as u32, rect.height() as u32),
+                "the export is the widget's size"
+            );
+            // Opaque: the panel fill, not transparency.
+            assert!(
+                export.pixels().all(|p| p.0[3] == 255),
+                "live {live}, dark {dark}: opaque"
+            );
+            let (x0, y0) = (rect.left() as u32, rect.top() as u32);
+            let differ = export
+                .enumerate_pixels()
+                .filter(|(x, y, p)| {
+                    let q = screen.get_pixel(x0 + x, y0 + y);
+                    (0..3).any(|i| p.0[i].abs_diff(q.0[i]) > 24)
+                })
+                .count();
+            let total = (export.width() * export.height()) as usize;
+            assert!(
+                differ * 200 < total,
+                "live {live}, dark {dark}: the export is the screen ({differ} of {total} px differ)"
+            );
+        }
     }
 }
 
