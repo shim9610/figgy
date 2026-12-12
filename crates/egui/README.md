@@ -863,11 +863,13 @@ colour, strokes and text size into the chart; `FiggyStyle::named(..)` picks
 one of figgy's theme families. The chart is drawn in the display's
 physical pixels (`pixels_per_point`). `egui_figure::export_png(ctx,
 response.id, ExportScale::X1)` exports a plot at its size in points, `X2`
-at twice that; `MonotonicPlot::export_png` takes the groups' sources. A
-plot with no host style draws its text, axes, grid and legend in egui's
-dark or light ink on screen, but exports in the renderer's default ink,
-so its PNG is the same whatever egui's theme; a plot with a host style
-exports as styled.
+at twice that; `MonotonicPlot::export_png` takes the groups' sources. An
+export is what the screen shows: the same ink (a plot with no host style
+draws in egui's dark or light ink, and exports in it), and the same
+background. Where the chart's own background is transparent, the PNG is
+filled with the `Ui`'s panel fill the widget was last shown on, not left
+transparent; a host that wants a transparent PNG gives the plot a style
+with a transparent background and the panel's fill under it.
 
 ## Widgets
 

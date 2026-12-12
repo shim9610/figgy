@@ -3,7 +3,7 @@
 use std::hash::Hash;
 
 use renderer::layout::Rect;
-use renderer::{ExportOptions, ExportSource, LayoutState, Renderer, SeriesConfig};
+use renderer::{ExportSource, LayoutState, Renderer, SeriesConfig};
 
 use crate::annotations::{self, Arrows, HLine, Mark, Note, Span, Text, VLine};
 use crate::items::{
@@ -1176,8 +1176,9 @@ impl PlotKind for General<'_> {
 /// with its sources through
 /// [`MonotonicPlot::export_png`](crate::MonotonicPlot::export_png); its id
 /// here is [`Error::ExportNeedsSources`].
-/// A plot with no host style exports in the renderer's default ink, not
-/// in egui's theme: the same PNG in dark and light mode.
+/// The PNG is what the screen shows: the same ink, and, where the chart's
+/// own background is transparent, the `Ui`'s panel fill the widget was
+/// last shown on, not transparency.
 pub fn export_png(
     ctx: &egui::Context,
     plot: egui::Id,
@@ -1193,10 +1194,11 @@ pub fn export_png(
             // A live plot exports with its sources (M1, A7).
             return Err(Error::ExportNeedsSources);
         };
-        let options = ExportOptions::document(scale.renderer_scale(slot.pixels_per_point));
-        shell::export_unthemed(&mut state.renderer, slot, |renderer| {
-            Ok(renderer.export_png_blocking(ExportSource::Registered(id), options)?)
-        })
+        let options =
+            shell::export_options(scale.renderer_scale(slot.pixels_per_point), slot.backdrop);
+        Ok(state
+            .renderer
+            .export_png_blocking(ExportSource::Registered(id), options)?)
     })?
 }
 

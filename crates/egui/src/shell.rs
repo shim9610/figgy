@@ -681,6 +681,7 @@ pub(crate) fn show<R, K: PlotKind>(
             }
         };
         slot.shown = shown_at;
+        slot.backdrop = visuals_ink.background;
         slot.keep_alive = options.keep_alive;
         slot.pixels_per_point = pixels_per_point;
         slot.panel_px = panel;
@@ -2249,25 +2250,14 @@ pub(crate) fn apply_style(
     Ok(())
 }
 
-/// Runs `export` with the chart's chrome in the default ink when the plot
-/// has no host style (its on-screen ink follows egui's theme; its export
-/// does not), and puts the screen's ink back after.
-pub(crate) fn export_unthemed<T>(
-    renderer: &mut Renderer,
-    slot: &WidgetSlot,
-    export: impl FnOnce(&mut Renderer) -> Result<T, Error>,
-) -> Result<T, Error> {
-    if slot.applied_style.is_some() {
-        return export(renderer);
-    }
-    let target = slot.target;
-    let screen = target.config(renderer)?.clone();
-    let mut unthemed = screen.clone();
-    crate::style::default_ink(&mut unthemed);
-    target.write_config(renderer, unthemed)?;
-    let exported = export(renderer);
-    target.write_config(renderer, screen)?;
-    exported
+/// The export options of a widget drawn on `backdrop`: the document at
+/// `scale`, cleared to the fill the widget sits on, so the PNG is what the
+/// screen shows rather than a transparent cut-out.
+pub(crate) fn export_options(scale: f32, backdrop: egui::Color32) -> renderer::ExportOptions {
+    let mut options = renderer::ExportOptions::document(scale);
+    let [r, g, b, a] = backdrop.to_srgba_unmultiplied();
+    options.clear = renderer::Color::from_rgba8(r, g, b, a);
+    options
 }
 
 /// Writes the visuals' ink into the chrome of a plot without a host style
