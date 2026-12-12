@@ -194,7 +194,15 @@ pub(crate) fn compute_pipeline(
     #[cfg(all(test, not(target_arch = "wasm32")))]
     let started = std::time::Instant::now();
     #[cfg(not(target_arch = "wasm32"))]
+    let diag_started = std::time::Instant::now();
+    #[cfg(not(target_arch = "wasm32"))]
     let result = on_compile_stack(device, || device.create_compute_pipeline(desc));
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!(
+        "DIAG pipeline compute {:?}: {:.0} ms",
+        desc.label,
+        diag_started.elapsed().as_secs_f64() * 1e3
+    );
     #[cfg(target_arch = "wasm32")]
     let result = device.create_compute_pipeline(desc);
     #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -218,7 +226,15 @@ pub(crate) fn render_pipeline(
     #[cfg(all(test, not(target_arch = "wasm32")))]
     let started = std::time::Instant::now();
     #[cfg(not(target_arch = "wasm32"))]
+    let diag_started = std::time::Instant::now();
+    #[cfg(not(target_arch = "wasm32"))]
     let result = on_compile_stack(device, || device.create_render_pipeline(desc));
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!(
+        "DIAG pipeline render {:?}: {:.0} ms",
+        desc.label,
+        diag_started.elapsed().as_secs_f64() * 1e3
+    );
     #[cfg(target_arch = "wasm32")]
     let result = device.create_render_pipeline(desc);
     #[cfg(all(test, not(target_arch = "wasm32")))]

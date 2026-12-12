@@ -89,11 +89,30 @@ fn harness<'a, S: 'a>(
         .renderer(WgpuTestRenderer::from_render_state(render_state.clone()))
         .build_ui_state(
             move |ui, state| {
+                thread_local! { static LAST: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; static N: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+                let now = std::time::Instant::now();
+                LAST.with(|last| {
+                    if let Some(prev) = last.get() {
+                        let n = N.with(|n| { n.set(n.get() + 1); n.get() });
+                        let ms = now.duration_since(prev).as_secs_f64() * 1e3;
+                        eprintln!("DIAG step {n}: {ms:.0} ms from the end of the last egui pass (kittest render, its submission wait, egui overhead)");
+                    }
+                    last.set(Some(now));
+                });
                 if FiggyContext::get(ui.ctx()).is_none() {
                     FiggyContext::install(ui.ctx(), &installed, FiggyOptions::default())
                         .expect("figgy context");
                 }
+                let t = std::time::Instant::now();
                 app(ui, state);
+                let ms = t.elapsed().as_secs_f64() * 1e3;
+                LAST.with(|last| last.set(Some(std::time::Instant::now())));
+                { eprintln!("DIAG   egui pass (show): {ms:.0} ms"); }
+                let g = std::time::Instant::now();
+                if std::env::var_os("FIGGY_DIAG_DRAIN").is_some() { let _ = installed.device.poll(egui_wgpu::wgpu::PollType::wait_indefinitely()); }
+                let gms = g.elapsed().as_secs_f64() * 1e3;
+                { eprintln!("DIAG   GPU drain after the egui pass (picks dispatched in show): {gms:.0} ms"); }
+                LAST.with(|last| last.set(Some(std::time::Instant::now())));
             },
             state,
         )

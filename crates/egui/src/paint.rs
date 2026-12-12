@@ -28,7 +28,17 @@ impl egui_wgpu::CallbackTrait for FiggyPaint {
         let Some(slot) = widgets.get_mut(&self.key) else {
             return Vec::new();
         };
+        let diag_started = std::time::Instant::now();
         let result = prepare_slot(renderer, slot);
+        let diag_prepare = diag_started.elapsed().as_secs_f64() * 1e3;
+        let diag_drain = std::time::Instant::now();
+        if std::env::var_os("FIGGY_DIAG_DRAIN").is_some() {
+            let _ = _device.poll(wgpu::PollType::wait_indefinitely());
+        }
+        eprintln!(
+            "DIAG   figgy prepare (CPU, incl. pipeline creation): {diag_prepare:.0} ms; GPU drain of figgy's submissions: {:.0} ms",
+            diag_drain.elapsed().as_secs_f64() * 1e3
+        );
         slot.prepare_error = result.err();
         Vec::new()
     }
