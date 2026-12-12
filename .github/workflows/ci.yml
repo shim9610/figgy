@@ -8,9 +8,6 @@ name: Rust packages
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: rust-packages-pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: '0'
@@ -22,372 +19,57 @@ env:
   RUSTDOCFLAGS: '-D warnings'
   PYTHONUTF8: '1'
 jobs:
-  packages:
-    # Standard public runners only; draft PRs wait until ready for review.
-    if: github.event.repository.private == false && (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false)
-    name: ${{ matrix.os }} / ${{ matrix.backend }}${{ matrix.shard != 'main' && format(' / {0}', matrix.shard) || '' }}
-    runs-on: ${{ matrix.os }}
-    # The packaged suite on the software adapters (WARP, lavapipe) outgrew
-    # 90 minutes; the limit matches the repository job.
-    timeout-minutes: 300
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
-        # The checks in jobs per backend that run at once (`ci/verify.py`
-        # LAYOUTS): `static` the formatting, native and WASM checks and API
-        # docs; `lib` and `lib-rest` the library tests, split by module;
-        # `main` the other integration tests, the doctests and the GPU
-        # numeric and missing-GPU checks; `scenes`, `picks` and
-        # `decorations` the slowest binaries. A runner splits further only
-        # where a job was long there (#584), so the list below is every
-        # shard and `exclude` removes the ones a runner does not split
-        # into: `picks-rest` halves `pick_draw_agreement` by test name on
-        # Metal and WARP; on WARP `main-rest` takes half of `main`'s
-        # binaries, `vector-export` takes `vector_export` from
-        # `decorations` and `shader-scenes` takes `shader_set_scenes` from
-        # `scenes`. `ci/test_shards.py` checks that each runner's shards
-        # cover every test once and match `LAYOUTS`.
-        shard: [main, main-rest, lib, lib-rest, scenes, shader-scenes, picks, picks-rest, decorations, vector-export, static]
-        exclude:
-          - os: ubuntu-24.04
-            shard: main-rest
-          - os: ubuntu-24.04
-            shard: shader-scenes
-          - os: ubuntu-24.04
-            shard: picks-rest
-          - os: ubuntu-24.04
-            shard: vector-export
-          - os: macos-15
-            shard: main-rest
-          - os: macos-15
-            shard: shader-scenes
-          - os: macos-15
-            shard: vector-export
-        include:
-          - os: ubuntu-24.04
-            backend: vulkan
-          - os: windows-2025
-            backend: dx12
-          - os: macos-15
-            backend: metal
+  diag:
+    # TEMPORARY diagnostic PR for the WARP value label first-use cost; closed without merging.
+    name: diag / windows-2025 / dx12 / value labels
+    runs-on: windows-2025
+    timeout-minutes: 150
     env:
-      WGPU_BACKEND: ${{ matrix.backend }}
-      # A fixed extraction path, so the package build can be cached.
-      FIGGY_PACKAGE_DIR: ${{ github.workspace }}/../figgy-packages
+      WGPU_BACKEND: dx12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The merge commit and its base parent, for the change scope.
-          fetch-depth: 2
+          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      # The job always runs so its required check reports; a change to
-      # standalone Markdown alone skips the remaining steps.
-      - name: Decide whether the change needs the package checks
-        id: scope
-        run: python ci/change_scope.py
       - name: Install Rust
-        if: steps.scope.outputs.checks == 'true'
-        run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
-      - name: Install Linux build and Vulkan prerequisites
-        if: steps.scope.outputs.checks == 'true' && runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libwayland-dev libegl1-mesa-dev mesa-vulkan-drivers libvulkan1
-      - name: Configure headless Linux rendering
-        if: steps.scope.outputs.checks == 'true' && runner.os == 'Linux'
-        shell: bash
-        run: |
-          runtime_dir="$RUNNER_TEMP/figgy-runtime"
-          mkdir -p "$runtime_dir"
-          chmod 700 "$runtime_dir"
-          echo "XDG_RUNTIME_DIR=$runtime_dir" >> "$GITHUB_ENV"
-          if ! compgen -G '/dev/dri/renderD*' > /dev/null; then
-            icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
-            test -n "$icd"
-            echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
-            echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
-            echo "LP_NUM_THREADS=3" >> "$GITHUB_ENV"
-            echo "GPU-less runner: using Mesa lavapipe for Vulkan tests"
-          fi
+        run: rustup toolchain install 1.99.0 --profile minimal
       - name: Install pinned Windows DXC and WARP
-        if: steps.scope.outputs.checks == 'true' && runner.os == 'Windows'
         run: python ci/setup_windows.py
-      # Dependencies' build outputs, keyed by the lockfile and toolchain.
-      # Workspace crates are pruned before saving. One cache per backend for
-      # every shard; only `main` saves it, so the shards do not overwrite
-      # each other's.
-      - name: Restore the cargo build cache
-        if: steps.scope.outputs.checks == 'true'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: packages-${{ matrix.backend }}
-          save-if: ${{ matrix.shard == 'main' }}
-          workspaces: |
-            . -> target
-            ../figgy-packages -> target
-      - name: Formatting, native and WASM checks, strict API documentation
-        if: steps.scope.outputs.checks == 'true' && matrix.shard == 'static'
-        run: python ci/verify.py static
-      - name: Package, extract, run rendering and pixel regressions
-        if: steps.scope.outputs.checks == 'true' && matrix.shard != 'static'
-        env:
-          SHARD: ${{ matrix.shard }}
-          # The runner's set of shards: Linux, macOS or Windows.
-          LAYOUT: ${{ runner.os }}
-        # bash on every OS, so `$SHARD` is the environment variable on the
-        # Windows runner too (its default shell is PowerShell).
-        shell: bash
-        run: python ci/verify.py packages --shard "$SHARD" --layout "$LAYOUT"
-      - name: Upload verification logs and rendered images
-        if: always() && steps.scope.outputs.checks == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: verification-${{ matrix.os }}-${{ matrix.backend }}-${{ matrix.shard }}
-          path: target/ci-results/
-          retention-days: 7
-          if-no-files-found: warn
-  semver:
-    # The published packages' public API against their latest versions on
-    # crates.io (#584): a breaking change under a patch bump fails. A job of
-    # its own, so it lengthens no shard.
-    if: github.event.repository.private == false && (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false)
-    name: semver / ubuntu-24.04
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      SEMVER_CHECKS_VERSION: 0.52.0
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - name: Decide whether the change needs the semver check
-        id: scope
-        run: python ci/change_scope.py
-      - name: Install Rust
-        if: steps.scope.outputs.checks == 'true'
-        run: rustup toolchain install 1.99.0 --profile minimal
-      - name: Install Linux build prerequisites
-        if: steps.scope.outputs.checks == 'true'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libwayland-dev libegl1-mesa-dev
-      # The dependencies' build outputs and the installed tool (`~/.cargo/bin`).
-      - name: Restore the cargo build cache
-        if: steps.scope.outputs.checks == 'true'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: semver
-      - name: Install cargo-semver-checks at the pinned version
-        if: steps.scope.outputs.checks == 'true'
-        # No `-D warnings` for the tool's own build. Cargo skips the
-        # install when the cache restored this version.
-        env:
-          RUSTFLAGS: ''
-        run: cargo install --locked cargo-semver-checks --version "$SEMVER_CHECKS_VERSION"
-      - name: Public API against the latest crates.io versions
-        if: steps.scope.outputs.checks == 'true'
-        # The tool builds both versions' rustdoc JSON with its own flags.
-        env:
-          RUSTFLAGS: ''
-          RUSTDOCFLAGS: ''
-        run: python ci/verify.py semver
-  browser:
-    # The WASM browser tests (`*_browser` targets) in Chromium on SwiftShader
-    # WebGPU (#482). The runner has no GPU, and headless Chromium cannot create a
-    # WebGPU canvas there, so the browser runs headed under Xvfb. SwiftShader
-    # runs on the CPU, so the GPU watchdog is off: it would end the GPU process
-    # during a long software compile or draw, and the binaries get 15 minutes.
-    if: github.event.repository.private == false && (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false)
-    name: browser / ubuntu-24.04 / swiftshader${{ matrix.shard != 'main' && format(' / {0}', matrix.shard) || '' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        # `slow` runs the two slowest targets, `shader_prewarm_full_browser`
-        # and `device_release_browser`; `main` every other `*_browser` target.
-        shard: [main, slow]
-    env:
-      BROWSER_HEADLESS: '0'
-      BROWSER_ARGS: --use-webgpu-adapter=swiftshader --enable-features=Vulkan --use-vulkan=swiftshader --disable-gpu-watchdog
-      WASM_BROWSER_TEST_TIMEOUT: '900'
-      PLAYWRIGHT_VERSION: 1.63.0
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - name: Decide whether the change can affect the browser tests
-        id: scope
-        run: python ci/change_scope.py --browser
-      - name: Install Rust
-        if: steps.scope.outputs.checks == 'true'
-        run: rustup toolchain install 1.99.0 --profile minimal --target wasm32-unknown-unknown
-      - name: Restore the cargo build cache
-        if: steps.scope.outputs.checks == 'true'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: browser
-          save-if: ${{ matrix.shard == 'main' }}
-      - name: Install wasm-bindgen-cli at the Cargo.lock version
-        if: steps.scope.outputs.checks == 'true'
+      - name: Instrument master and figgy-renderer-v0.19.0
         shell: bash
         run: |
-          version=$(python -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock", "rb"))["package"] if p["name"] == "wasm-bindgen"))')
-          cargo install --locked wasm-bindgen-cli --version "$version"
-          wasm-bindgen-test-runner --version
-      - name: Install Playwright, its Chromium and Xvfb
-        if: steps.scope.outputs.checks == 'true'
-        shell: bash
-        run: |
-          tools="$RUNNER_TEMP/figgy-browser-tools"
-          npm install --prefix "$tools" --no-save --package-lock=false "playwright@$PLAYWRIGHT_VERSION"
-          "$tools/node_modules/.bin/playwright" install --with-deps chromium
-          sudo apt-get install -y xvfb
-          echo "NODE_PATH=$tools/node_modules" >> "$GITHUB_ENV"
-      - name: Run the element and TypeScript declaration tests
-        if: steps.scope.outputs.checks == 'true' && matrix.shard == 'main'
-        shell: bash
-        run: |
-          ts="$RUNNER_TEMP/figgy-typescript"
-          npm install --prefix "$ts" --no-save --package-lock=false typescript@5.6.3
-          TSC="$ts/node_modules/.bin/tsc" node --experimental-vm-modules --test \
-            crates/web/tests/figgy-chart.test.mjs crates/web/tests/typescript.test.mjs
-      - name: Build the browser tests
-        if: steps.scope.outputs.checks == 'true'
-        env:
-          SHARD: ${{ matrix.shard }}
-        shell: bash
-        run: |
-          mkdir -p target/ci-results
-          slow='"name":"(shader_prewarm_full_browser|device_release_browser)"'
-          # Cargo cannot exclude a test target, so both shards build them all
-          # and keep their own binaries' artifact lines, found by target name.
-          if [ "$SHARD" = slow ]; then keep=-E; else keep=-vE; fi
-          cargo test --locked --workspace --target wasm32-unknown-unknown \
-            --test '*_browser' --no-run --message-format=json \
-            | grep "$keep" "$slow" > target/ci-results/wasm-build.jsonl
-      - name: Run the browser tests
-        if: steps.scope.outputs.checks == 'true'
-        run: xvfb-run -a node ci/wasm_browser_test.cjs target/ci-results/wasm-build.jsonl target/ci-results/wasm-browser.json
-      - name: Upload the browser test report
-        if: always() && steps.scope.outputs.checks == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: browser-${{ matrix.shard }}
-          path: target/ci-results/wasm-browser.json
-          retention-days: 7
-          if-no-files-found: warn
-  repository:
-    # The repository half of the release gate (#58): the whole workspace,
-    # figgy-web included, which `verify.py packages` does not package, and the
-    # playground selftest, whose rendered scenes are uploaded for review.
-    if: github.event.repository.private == false && (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false)
-    name: repository / ubuntu-24.04 / vulkan${{ matrix.shard != 'main' && format(' / {0}', matrix.shard) || '' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 300
-    strategy:
-      fail-fast: false
-      matrix:
-        # The workspace tests in three jobs that run at once (`ci/verify.py`
-        # REPOSITORY_SHARDS, #584): `lib` the unit tests and every doctest;
-        # `heavy` the five slowest test binaries; `main` every other test
-        # binary and the examples, and the checks outside the workspace
-        # (cargo-deny, the playground selftest, the egui examples, loom).
-        shard: [main, lib, heavy]
-    env:
-      WGPU_BACKEND: vulkan
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - name: Decide whether the change needs the repository checks
-        id: scope
-        run: python ci/change_scope.py
-      - name: Dependency advisories, licenses, bans and sources (deny.toml)
-        # Runs on every change: a new RustSec advisory fails it without any
-        # change to the code. One shard runs it.
-        if: matrix.shard == 'main'
-        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
-        with:
-          command: check
-      - name: Install Rust
-        if: steps.scope.outputs.checks == 'true'
-        run: rustup toolchain install 1.99.0 --profile minimal
-      # One cache for the three shards; `main` builds every workspace
-      # below and saves it.
-      - name: Restore the cargo build cache
-        if: steps.scope.outputs.checks == 'true'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: repository
-          save-if: ${{ matrix.shard == 'main' }}
-          workspaces: |
-            . -> target
-            tools/playground -> target
-            examples/egui -> target
-            tools/loom-poller -> target
-      - name: Install Linux build and Vulkan prerequisites
-        if: steps.scope.outputs.checks == 'true'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libwayland-dev libegl1-mesa-dev mesa-vulkan-drivers libvulkan1
-      - name: Configure headless Linux rendering
-        if: steps.scope.outputs.checks == 'true'
-        shell: bash
-        run: |
-          runtime_dir="$RUNNER_TEMP/figgy-runtime"
-          mkdir -p "$runtime_dir"
-          chmod 700 "$runtime_dir"
-          echo "XDG_RUNTIME_DIR=$runtime_dir" >> "$GITHUB_ENV"
-          if ! compgen -G '/dev/dri/renderD*' > /dev/null; then
-            icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
-            test -n "$icd"
-            echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
-            echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
-            echo "LP_NUM_THREADS=3" >> "$GITHUB_ENV"
-            echo "GPU-less runner: using Mesa lavapipe for Vulkan tests"
-          fi
-      - name: Whole workspace tests and doctests
-        if: steps.scope.outputs.checks == 'true'
-        env:
-          SHARD: ${{ matrix.shard }}
-        run: python ci/verify.py repository --shard "$SHARD"
-      - name: Playground selftest
-        if: steps.scope.outputs.checks == 'true' && matrix.shard == 'main'
-        working-directory: tools/playground
-        run: cargo run --locked -- --selftest
-      - name: egui examples build
-        # Standalone crate, so figgy-renderer carries no egui dependency (#459).
-        if: steps.scope.outputs.checks == 'true' && matrix.shard == 'main'
-        working-directory: examples/egui
-        run: cargo check --locked --examples
-      - name: Poll thread protocol under loom
-        # Every interleaving of the native poll thread's model tests, up to
-        # the preemption bound in `crates/renderer/src/gpu_poller.rs` (#160).
-        if: steps.scope.outputs.checks == 'true' && matrix.shard == 'main'
-        working-directory: tools/loom-poller
-        run: cargo test --locked --release
-      - name: Upload the selftest scenes
-        if: always() && steps.scope.outputs.checks == 'true' && matrix.shard == 'main'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: playground-selftest
-          path: tools/playground/target/playground/selftest/
-          retention-days: 7
-          if-no-files-found: warn
+          git worktree add ../v0190 figgy-renderer-v0.19.0
+          python ci/diag/apply.py .
+          python ci/diag/apply.py ../v0190
+      - name: master - build
+        run: cargo test --locked -p figgy-renderer --test value_labels_render --no-run
+      - name: master - radar with value labels
+        continue-on-error: true
+        working-directory: .
+        run: cargo test --locked -p figgy-renderer --test value_labels_render -- --test-threads=1 --nocapture --exact diag_radar_with_value_labels
+      - name: master - radar without value labels (control)
+        continue-on-error: true
+        working-directory: .
+        run: cargo test --locked -p figgy-renderer --test value_labels_render -- --test-threads=1 --nocapture --exact diag_radar_without_value_labels
+      - name: master - bars with value labels
+        continue-on-error: true
+        working-directory: .
+        run: cargo test --locked -p figgy-renderer --test value_labels_render -- --test-threads=1 --nocapture --exact diag_bars_with_value_labels
+      - name: v0.19.0 - build
+        working-directory: ../v0190
+        run: cargo test --locked -p figgy-renderer --test value_labels_render --no-run
+      - name: v0.19.0 - radar with value labels
+        continue-on-error: true
+        working-directory: ../v0190
+        run: cargo test --locked -p figgy-renderer --test value_labels_render -- --test-threads=1 --nocapture --exact diag_radar_with_value_labels
+      - name: v0.19.0 - radar without value labels (control)
+        continue-on-error: true
+        working-directory: ../v0190
+        run: cargo test --locked -p figgy-renderer --test value_labels_render -- --test-threads=1 --nocapture --exact diag_radar_without_value_labels
+      - name: v0.19.0 - bars with value labels
+        continue-on-error: true
+        working-directory: ../v0190
+        run: cargo test --locked -p figgy-renderer --test value_labels_render -- --test-threads=1 --nocapture --exact diag_bars_with_value_labels
