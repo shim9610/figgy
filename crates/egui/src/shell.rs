@@ -540,21 +540,7 @@ pub(crate) fn show<R, K: PlotKind>(
         pixels_per_point,
         offset,
     };
-    // A drag on the tick labels zooms its axis whatever the drag actions
-    // are (as in egui_plot). A widget that senses no drag of its own takes
-    // it over the tick-label bands only, so a drag in the data area still
-    // reaches the parent.
-    let axis_band = axis_band(ui, &response, id, options, memory.plot_rect, rect);
-    let nav = navigation(
-        ui,
-        &response,
-        axis_band.as_ref(),
-        rect,
-        space,
-        options,
-        &mut memory,
-        primary,
-    );
+    let nav = navigation(ui, &response, rect, space, options, &mut memory, primary);
     // A drag on an axis's tick labels zooms that axis; it does not pan.
     let pan_primary = if memory.axis_drag.is_some() {
         DragAction::None
@@ -964,13 +950,9 @@ pub(crate) fn show<R, K: PlotKind>(
         });
     }
     let senses_drag = response.sense.senses_drag();
-    // A drag in the data area of a widget with no drag action is not taken;
-    // one on a tick-label band is.
-    consumed.primary_drag = input.primary_drag.acts()
-        && ((senses_drag && response.dragged_by(egui::PointerButton::Primary))
-            || axis_band
-                .as_ref()
-                .is_some_and(|band| band.dragged_by(egui::PointerButton::Primary)));
+    consumed.primary_drag = senses_drag
+        && input.primary_drag.acts()
+        && response.dragged_by(egui::PointerButton::Primary);
     consumed.secondary_drag = senses_drag
         && input.secondary_drag.acts()
         && response.dragged_by(egui::PointerButton::Secondary);
@@ -1462,60 +1444,9 @@ fn legend_entry_at(
 
 /// egui_plot's navigation: scroll pans, Ctrl + scroll or a pinch zooms, a
 /// secondary-button drag zooms to its box, a double click resets.
-/// The tick-label bands' drag, for a widget that senses no drag itself:
-/// one response under the x labels and one beside the y labels, sensing
-/// drags only there. `None` where the widget senses drags or no axis drag
-/// can act. The band being dragged is returned, else the first.
-fn axis_band(
-    ui: &egui::Ui,
-    response: &egui::Response,
-    id: egui::Id,
-    options: &Options,
-    plot: Option<egui::Rect>,
-    rect: egui::Rect,
-) -> Option<egui::Response> {
-    let rectangular = !options.polar && !options.three_d;
-    if !rectangular
-        || options.edit_decorations
-        || response.sense.senses_drag()
-        || !options.input.primary_drag.acts()
-    {
-        return None;
-    }
-    let plot = plot?;
-    let bands = [
-        egui::Rect::from_min_max(
-            egui::pos2(plot.left(), plot.bottom()),
-            egui::pos2(plot.right(), rect.bottom()),
-        ),
-        egui::Rect::from_min_max(
-            egui::pos2(rect.left(), plot.top()),
-            egui::pos2(plot.left(), plot.bottom()),
-        ),
-    ];
-    let mut found: Option<egui::Response> = None;
-    for (axis, band) in bands.into_iter().enumerate() {
-        if !(options.allow_axis_zoom_drag[axis] && options.allow_zoom[axis]) || !band.is_positive()
-        {
-            continue;
-        }
-        let band = ui.interact(
-            band,
-            id.with(("egui_figure::axis_band", axis)),
-            egui::Sense::drag(),
-        );
-        let active = band.dragged() || band.drag_started() || band.drag_stopped();
-        if found.is_none() || active {
-            found = Some(band);
-        }
-    }
-    found
-}
-
 fn navigation(
     ui: &egui::Ui,
     response: &egui::Response,
-    axis_band: Option<&egui::Response>,
     rect: egui::Rect,
     space: Space,
     options: &Options,
@@ -1677,8 +1608,6 @@ fn navigation(
     let rectangular = !options.polar && !options.three_d;
     if rectangular && !options.edit_decorations && input.primary_drag.acts() {
         let primary_button = egui::PointerButton::Primary;
-        // The widget's own drag, or a tick-label band's where it has none.
-        let response = axis_band.unwrap_or(response);
         if response.drag_started_by(primary_button) {
             let origin = ui.input(|state| state.pointer.press_origin());
             memory.axis_drag = origin.zip(memory.plot_rect).and_then(|(at, plot)| {
