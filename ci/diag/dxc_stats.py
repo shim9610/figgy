@@ -30,10 +30,10 @@ for f, entry, target in jobs:
         out = tools / "o.dxil"
         lst = tools / "o.ll"
         t = time.perf_counter()
-        r = subprocess.run([dxc, "-T", target, "-E", entry, "-HV", "2021", "-Fo", str(out), "-Fc", str(lst), str(f)], capture_output=True, text=True)
+        r = subprocess.run([dxc, "-T", target, "-E", entry, "-HV", "2021", "-Wno-parentheses-equality", "-Fo", str(out), "-Fc", str(lst), str(f)], capture_output=True, text=True)
         times.append((time.perf_counter() - t) * 1e3)
         if r.returncode:
-            print(f"| {f.stem} | {entry} | FAILED | {r.stderr[:300]!r} |")
+            print(f"| {f.stem} | {entry} | FAILED | {[l for l in r.stderr.splitlines() if 'error' in l][:3]!r} |")
             break
     else:
         text = lst.read_text(errors="replace")
