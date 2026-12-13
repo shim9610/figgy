@@ -11,6 +11,7 @@ pub(crate) const FIELD_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = c
     "data_render/common/projection.wgsl",
     "data_render/common/contour_label_box.wgsl",
     "data_render/common/grid_pair.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/common/field_grid.wgsl",
     field_polar,
     "data_render/common/ramp.wgsl",

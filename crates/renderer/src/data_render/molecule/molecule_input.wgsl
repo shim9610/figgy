@@ -80,8 +80,9 @@ fn molecule_flag(bit: u32) -> bool {
 }
 
 fn molecule_pair(base: u32, i: u32) -> vec2<f32> {
-    let j = base + i * 2u;
-    return vec2<f32>(molecule_pool[j], molecule_pool[j + 1u]);
+    let lanes = bitcast<u32>(molecule_pool[column_header_word(base)]);
+    let j = column_value_word(base, lanes, i);
+    return column_value(lanes, molecule_pool[j], molecule_pool[j + 1u]);
 }
 
 fn molecule_pair_finite(v: vec2<f32>) -> bool {

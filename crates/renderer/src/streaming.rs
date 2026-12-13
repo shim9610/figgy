@@ -356,9 +356,14 @@ impl StreamScheduler {
             input_bytes = input_bytes
                 .checked_add(column.byte_len()?)
                 .ok_or(StreamError::Overflow)?;
-            // Pair staging + pair work buffer; host-owned input is not retained.
+            // Staging + work buffer, each the column's header and pairs;
+            // host-owned input is not retained.
             charged_bytes = charged_bytes
-                .checked_add(column.len.checked_mul(16).ok_or(StreamError::Overflow)?)
+                .checked_add(
+                    crate::streaming_upload::checked_column_bytes(column.len)?
+                        .checked_mul(2)
+                        .ok_or(StreamError::Overflow)?,
+                )
                 .ok_or(StreamError::Overflow)?;
         }
         if input_bytes > self.limits.max_chunk_bytes
@@ -618,6 +623,8 @@ mod tests {
         assert_eq!(s.job_for_chart(1), Some(replacement));
         assert_eq!(s.occupied_slots(), 0);
     }
+    // A two-value column charges 64 bytes: staging and work buffer each
+    // hold its 16-byte header (#630) and two 8-byte pairs.
     fn column(id: u64, encoding: SourceEncoding) -> ColumnRange {
         ColumnRange {
             column: id,
@@ -649,17 +656,17 @@ mod tests {
 
     #[test]
     fn concurrent_charts_cancel_independently() {
-        let mut s = scheduler(2, 64);
+        let mut s = scheduler(2, 128);
         let col = column(1, SourceEncoding::ScalarF32);
         let a = s.start_job(10, SourceStamp(1), ViewEpoch(1)).unwrap();
         let ta = ticket(&mut s, a, &[col]);
         let b = s.start_job(20, SourceStamp(1), ViewEpoch(1)).unwrap();
         let tb = ticket(&mut s, b, &[col]);
         assert_eq!(s.active_jobs(), 2);
-        assert_eq!(s.charged_bytes(), 64);
+        assert_eq!(s.charged_bytes(), 128);
         s.cancel_chart(10);
         assert_eq!(s.active_jobs(), 1);
-        assert_eq!(s.charged_bytes(), 32);
+        assert_eq!(s.charged_bytes(), 64);
         assert_eq!(
             s.accept::<()>(ta, &[], |_| unreachable!()),
             Err(StreamError::Stale)
@@ -675,7 +682,7 @@ mod tests {
 
     #[test]
     fn replacement_preserves_other_chart_and_old_completion_identity() {
-        let mut s = scheduler(3, 96);
+        let mut s = scheduler(3, 192);
         let col = column(1, SourceEncoding::ScalarF32);
         let a = s.start_job(10, SourceStamp(1), ViewEpoch(1)).unwrap();
         let ta = ticket(&mut s, a, &[col]);
@@ -694,17 +701,17 @@ mod tests {
         record(&mut s, new_ta, col);
         let new_ra = s.submit(new_ta).unwrap();
         s.complete(ra).unwrap();
-        assert_eq!(s.charged_bytes(), 64);
+        assert_eq!(s.charged_bytes(), 128);
         assert_eq!(s.active_jobs(), 2);
         assert_eq!(s.complete(ra), Err(StreamError::Stale));
         s.complete(new_ra).unwrap();
-        assert_eq!(s.charged_bytes(), 32);
+        assert_eq!(s.charged_bytes(), 64);
         s.discard_recorded(tb).unwrap();
     }
 
     #[test]
     fn concurrent_charts_share_slot_and_byte_backpressure() {
-        for (slots, bytes) in [(1, 64), (2, 32)] {
+        for (slots, bytes) in [(1, 128), (2, 64)] {
             let mut s = scheduler(slots, bytes);
             let col = column(1, SourceEncoding::ScalarF32);
             let a = s.start_job(10, SourceStamp(1), ViewEpoch(1)).unwrap();
@@ -718,13 +725,13 @@ mod tests {
             s.complete(ra).unwrap();
             let tb = ticket(&mut s, b, &[col]);
             record(&mut s, tb, col);
-            assert_eq!(s.charged_bytes(), 32);
+            assert_eq!(s.charged_bytes(), 64);
         }
     }
 
     #[test]
     fn job_metadata_is_bounded_and_failed_start_preserves_jobs() {
-        let mut s = scheduler(2, 64);
+        let mut s = scheduler(2, 128);
         let col = column(1, SourceEncoding::ScalarF32);
         let a = s.start_job(10, SourceStamp(1), ViewEpoch(1)).unwrap();
         let b = s.start_job(20, SourceStamp(2), ViewEpoch(2)).unwrap();
@@ -738,7 +745,7 @@ mod tests {
         );
         assert_eq!(s.active, old_active);
         assert_eq!(s.next_job, old_next);
-        assert_eq!(s.charged_bytes(), 64);
+        assert_eq!(s.charged_bytes(), 128);
         s.next_job = u64::MAX;
         assert_eq!(
             s.start_job(10, SourceStamp(3), ViewEpoch(3)),
@@ -794,7 +801,7 @@ mod tests {
             })
             .collect();
         s.accept::<()>(t, &inputs, |_| Ok(())).unwrap();
-        assert_eq!(s.charged_bytes(), 9 * 32);
+        assert_eq!(s.charged_bytes(), 9 * 64);
         assert_eq!(
             s.accept::<()>(t, &inputs, |_| panic!("duplicate writer")),
             Err(StreamError::WrongState)
@@ -803,7 +810,7 @@ mod tests {
 
     #[test]
     fn failed_acceptance_and_writer_panic_preserve_request() {
-        let mut s = scheduler(1, 32);
+        let mut s = scheduler(1, 64);
         let job = s.start_job(1, SourceStamp(1), ViewEpoch(1)).unwrap();
         let col = column(1, SourceEncoding::ScalarF32);
         let t = ticket(&mut s, job, &[col]);
@@ -831,20 +838,20 @@ mod tests {
             let _ = s.accept::<()>(t, &inputs, |_| panic!("writer"));
         }));
         assert!(panic.is_err());
-        assert_eq!(s.charged_bytes(), 32);
+        assert_eq!(s.charged_bytes(), 64);
         record(&mut s, t, col);
     }
 
     #[test]
     fn cancellation_late_reply_and_exact_out_of_order_completion() {
-        let mut s = scheduler(2, 64);
+        let mut s = scheduler(2, 128);
         let col = column(1, SourceEncoding::ScalarF32);
         let a = s.start_job(1, SourceStamp(1), ViewEpoch(1)).unwrap();
         let ta = ticket(&mut s, a, &[col]);
         record(&mut s, ta, col);
         let ra = s.submit(ta).unwrap();
         s.cancel(a);
-        assert_eq!(s.charged_bytes(), 32);
+        assert_eq!(s.charged_bytes(), 64);
         let b = s.start_job(1, SourceStamp(2), ViewEpoch(2)).unwrap();
         let tb = ticket(&mut s, b, &[col]);
         assert_eq!(s.request(b, &[col]), Ok(RequestStatus::Backpressure));
@@ -855,7 +862,7 @@ mod tests {
         record(&mut s, tb, col);
         let rb = s.submit(tb).unwrap();
         s.complete(rb).unwrap();
-        assert_eq!(s.charged_bytes(), 32);
+        assert_eq!(s.charged_bytes(), 64);
         assert_eq!(s.complete(rb), Err(StreamError::Stale));
         s.complete(ra).unwrap();
         assert_eq!(s.charged_bytes(), 0);
@@ -863,7 +870,7 @@ mod tests {
 
     #[test]
     fn recorded_cancel_keeps_storage_until_submit_or_discard() {
-        let mut s = scheduler(2, 64);
+        let mut s = scheduler(2, 128);
         let col = column(1, SourceEncoding::HiLoF32);
         let a = s.start_job(1, SourceStamp(1), ViewEpoch(1)).unwrap();
         let ta = ticket(&mut s, a, &[col]);
@@ -871,10 +878,10 @@ mod tests {
         let b = s.start_job(1, SourceStamp(1), ViewEpoch(2)).unwrap();
         let tb = ticket(&mut s, b, &[col]);
         record(&mut s, tb, col);
-        assert_eq!(s.charged_bytes(), 64);
+        assert_eq!(s.charged_bytes(), 128);
         let ra = s.submit(ta).unwrap();
         s.cancel(b);
-        assert_eq!(s.charged_bytes(), 64);
+        assert_eq!(s.charged_bytes(), 128);
         s.discard_recorded(tb).unwrap();
         s.complete(ra).unwrap();
         assert_eq!(s.occupied_slots(), 0);
@@ -882,7 +889,7 @@ mod tests {
 
     #[test]
     fn requested_cancel_and_stamps_invalidate_old_identity() {
-        let mut s = scheduler(1, 32);
+        let mut s = scheduler(1, 64);
         let col = column(1, SourceEncoding::ScalarF32);
         let a = s.start_job(1, SourceStamp(1), ViewEpoch(1)).unwrap();
         let ta = ticket(&mut s, a, &[col]);

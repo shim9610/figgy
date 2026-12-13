@@ -2752,6 +2752,29 @@ the occlusion, alpha kept. It draws into the composite's colour target
 (multisampled or not) and resolves it; the composite pass then stores its
 colour unresolved and its depth.
 
+### 5.29 Column lanes (`common/column_lanes.wgsl`, #630)
+
+Every pool column, resident or streamed, starts with a four-word header in
+front of its values: `[lane words, 0, value count, 0]`. A lane base
+(`handle.offset / 4`) names the first value, so the header's first word is
+`pool[base - 4u]`. Lane words are 2 for a `(hi, lo)` pair and 1 for a single
+word: an f32 whose `lo` reads as 0, or a `u32` index lane (§5.14). A reader
+takes the lane words from the header and value `i` from
+`column_value_word(base, lanes, i)` and the word after it, joined by
+`column_value`, which picks the second lane with `select`: no branch, and
+no df64 path is duplicated per layout. WGSL cannot pass a storage array to a
+function, so each pool binding keeps its own two-line accessor over these
+helpers. Index lanes read `bitcast<u32>(pool[column_value_word(...)])`. A
+vertex-buffer family does not read the header: it knows a column's lanes on
+the CPU (`ColumnHandle::lanes`) and binds the values with that stride.
+
+Streamed buffers lay their columns out the same way: the chunk work
+buffer, the source cache, the view-resident buffer and the arc replay
+leaves each hold `[header][values]` per column, and a chunk overwrites only
+the values. A view that starts inside a column (the source cache's) passes
+the column's lane base and the view's first value index, so a reader still
+finds the header at `base - 4u` and reads value `first + i`.
+
 ## Checklist
 
 When shared shader code changes:

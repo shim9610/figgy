@@ -170,6 +170,7 @@ impl Renderer {
                     byte_size: u64::from(fit.count) * 8,
                     len_values: fit.count as usize,
                     lanes: crate::ColumnLanes::Pair,
+                    first: 0,
                 };
                 let ticket = engine
                     .begin_field(

@@ -4370,7 +4370,7 @@ impl Renderer {
                         )
                         .ok_or(StreamError::Overflow)?;
                     work_bytes = work_bytes
-                        .checked_add(rows.checked_mul(8).ok_or(StreamError::Overflow)?)
+                        .checked_add(crate::streaming_upload::checked_column_bytes(rows)?)
                         .ok_or(StreamError::Overflow)?;
                 }
                 let charge = work_bytes.checked_mul(2).ok_or(StreamError::Overflow)?;
@@ -5400,7 +5400,11 @@ impl Renderer {
                 .checked_add(resolved.byte_len()?)
                 .ok_or(StreamError::Overflow)?;
             charged_bytes = charged_bytes
-                .checked_add(range.len.checked_mul(16).ok_or(StreamError::Overflow)?)
+                .checked_add(
+                    crate::streaming_upload::checked_column_bytes(range.len)?
+                        .checked_mul(2)
+                        .ok_or(StreamError::Overflow)?,
+                )
                 .ok_or(StreamError::Overflow)?;
         }
         if input_bytes > limits.max_chunk_bytes

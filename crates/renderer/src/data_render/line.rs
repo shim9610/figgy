@@ -18,6 +18,7 @@ pub(crate) const LINE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cr
     "data_render/common/line_stroke.wgsl",
     "data_render/common/line_step.wgsl",
     "data_render/common/area_piece.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/common/arc_walk.wgsl",
     "data_render/common/data_pick.wgsl",
     "data_render/line_columnar.wgsl",

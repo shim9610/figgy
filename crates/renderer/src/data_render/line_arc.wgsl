@@ -86,10 +86,8 @@ fn arc_ternary() -> bool {
 }
 
 fn point_valid(i: u32) -> bool {
-    let xi = params.x_base + i * 2u;
-    let yi = params.y_base + i * 2u;
-    let xv = vec2<f32>(pool[xi], pool[xi + 1u]);
-    let yv = vec2<f32>(pool[yi], pool[yi + 1u]);
+    let xv = point_pair(params.x_base, i);
+    let yv = point_pair(params.y_base, i);
     if (arc_ternary()) {
         return ternary_sample_valid(xv, yv, point_pair(params.c_base, i));
     }
@@ -97,8 +95,9 @@ fn point_valid(i: u32) -> bool {
 }
 
 fn point_pair(base: u32, i: u32) -> vec2<f32> {
-    let j = base + i * 2u;
-    return vec2<f32>(pool[j], pool[j + 1u]);
+    let lanes = bitcast<u32>(pool[column_header_word(base)]);
+    let j = column_value_word(base, lanes, i);
+    return column_value(lanes, pool[j], pool[j + 1u]);
 }
 
 // Pixel length of the (possibly stepped) path from point i to point j: the

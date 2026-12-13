@@ -535,6 +535,11 @@ pub struct ColumnHandle {
     /// The words one value takes in the pool, as the column's slot records
     /// them (#630). Streamed columns are always `Pair`.
     pub(crate) lanes: crate::ColumnLanes,
+    /// The index, in its column, of the value at `offset`: 0 for a whole
+    /// column. A streamed view can start inside a column (the source cache
+    /// lends ranges of whole cached columns); its column's header stays at
+    /// the column's start, `first` values before `offset` (#630).
+    pub(crate) first: u64,
 }
 
 /// A pool reads its own column statistics: the fits of [`crate::Chart`]
@@ -556,6 +561,19 @@ impl ColumnHandle {
     /// The column's byte offset in the pool buffer.
     pub fn offset(&self) -> u64 {
         self.offset
+    }
+
+    /// The byte offset of the first value of the handle's whole column: the
+    /// header (#630) is the `COLUMN_HEADER_BYTES` before it. A storage
+    /// reader takes this lane base and reads value `first() + i`, so it
+    /// finds the header at `base - 4` for every handle.
+    pub(crate) fn column_offset(&self) -> u64 {
+        self.offset - self.first * u64::from(self.lane_words()) * 4
+    }
+
+    /// The handle's first value's index in its column (see `first`).
+    pub(crate) fn first(&self) -> u64 {
+        self.first
     }
 
     /// The column's size in bytes.
@@ -893,6 +911,7 @@ impl ColumnPool {
             byte_size: s.byte_size - COLUMN_HEADER_BYTES,
             len_values: s.len_values,
             lanes: s.lanes,
+            first: 0,
         })
     }
 

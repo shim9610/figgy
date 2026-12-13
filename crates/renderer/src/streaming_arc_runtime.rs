@@ -7,7 +7,12 @@ use crate::gpu_memory::{
 };
 
 const LEAF_POINTS: u64 = WG as u64 + 1;
-const Y_OFFSET: u64 = LEAF_POINTS * 8;
+/// One leaf column in the replay's pool buffer: the header every pool
+/// column carries (#630) and the leaf's pairs. X comes first, then Y.
+const LEAF_COLUMN_BYTES: u64 = data_render::column_pool::COLUMN_HEADER_BYTES + LEAF_POINTS * 8;
+/// Where the X and Y values start, past their headers.
+const X_VALUES: u64 = data_render::column_pool::COLUMN_HEADER_BYTES;
+const Y_VALUES: u64 = LEAF_COLUMN_BYTES + data_render::column_pool::COLUMN_HEADER_BYTES;
 
 #[path = "streaming_arc_supply.rs"]
 mod supply;
@@ -95,7 +100,7 @@ impl Renderer {
         let top_bytes = u64::from(chunk.block_count()) * pair;
         let upper_bytes = u64::from(chunk.block_count().div_ceil(WG)) * pair;
         let sizes = [
-            Y_OFFSET * 2,
+            LEAF_COLUMN_BYTES * 2,
             LEAF_POINTS * pair,
             pair,
             top_bytes,
@@ -149,6 +154,14 @@ impl Renderer {
             sizes[0],
             storage | copy | wgpu::BufferUsages::VERTEX,
         )?;
+        // The two leaf columns' headers, written once: pairs, a leaf each.
+        for values in [X_VALUES, Y_VALUES] {
+            self.queue.write_buffer(
+                &pool,
+                values - data_render::column_pool::COLUMN_HEADER_BYTES,
+                &crate::streaming_upload::stream_column_header(LEAF_POINTS),
+            );
+        }
         let arc = buffer(
             "stream canonical arc leaf output",
             sizes[1],
@@ -360,7 +373,7 @@ impl Renderer {
                     &chunk.work,
                     handle.offset,
                     &buffers.pool,
-                    index as u64 * Y_OFFSET + u64::from(filled) * 8,
+                    index as u64 * LEAF_COLUMN_BYTES + X_VALUES + u64::from(filled) * 8,
                     u64::from(supplied) * 8,
                 );
             }

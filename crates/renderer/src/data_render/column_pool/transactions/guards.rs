@@ -295,6 +295,7 @@ impl ColumnSourcesBatch<'_> {
                 byte_size: slot.byte_size - COLUMN_HEADER_BYTES,
                 len_values: slot.len_values,
                 lanes: slot.lanes,
+                first: 0,
             },
             None => {
                 missing = true;
@@ -304,6 +305,7 @@ impl ColumnSourcesBatch<'_> {
                     byte_size: 0,
                     len_values: 0,
                     lanes: crate::ColumnLanes::Pair,
+                    first: 0,
                 }
             }
         });

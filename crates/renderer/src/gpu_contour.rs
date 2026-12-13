@@ -41,6 +41,7 @@ pub(crate) const CONTOUR_ANCHOR_SHADER_BY_SET: crate::shader_assembly::Assembled
     "data_render/common/projection.wgsl",
     "data_render/common/sample_validity.wgsl",
     "data_render/common/grid_pair.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/common/field_grid.wgsl",
     field_polar,
     "contour_anchor.wgsl",
@@ -533,6 +534,7 @@ impl ContourLabelPipelines {
             "data_render/common/projection.wgsl",
             "data_render/common/sample_validity.wgsl",
             "data_render/common/grid_pair.wgsl",
+            "data_render/common/column_lanes.wgsl",
             "data_render/common/field_grid.wgsl",
             "data_render/common/field_polar.wgsl",
         );

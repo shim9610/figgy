@@ -77,9 +77,17 @@ fn field_flag(bit: u32) -> bool {
     return (field.flags & bit) != 0u;
 }
 
+/// Value `i` of the column at lane base `base`, in the layout its header
+/// names (`column_lanes.wgsl`, #630).
 fn pool_pair(base: u32, i: u32) -> vec2<f32> {
-    let j = base + i * 2u;
-    return vec2<f32>(field_pool[j], field_pool[j + 1u]);
+    let lanes = field_pool_lanes(base);
+    let j = column_value_word(base, lanes, i);
+    return column_value(lanes, field_pool[j], field_pool[j + 1u]);
+}
+
+/// The lane words of the column at lane base `base`, from its header.
+fn field_pool_lanes(base: u32) -> u32 {
+    return bitcast<u32>(field_pool[column_header_word(base)]);
 }
 
 /// `axis_pair_to_t` for whichever axis: 0 = x, 1 = y.
@@ -474,8 +482,7 @@ fn grid_value_in(c: u32, r: u32, offset: u32) -> GridValue {
     if (r >= column.len) {
         return out;
     }
-    let j = column.base + r * 2u;
-    out.pair = vec2<f32>(field_pool[j], field_pool[j + 1u]);
+    out.pair = pool_pair(column.base, r);
     out.valid = true;
     return out;
 }

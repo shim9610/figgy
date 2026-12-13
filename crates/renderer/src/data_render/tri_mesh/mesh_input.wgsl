@@ -36,7 +36,9 @@ fn mesh_triangle_count() -> u32 {
 
 /// Vertex index `corner` (0, 1 or 2) of triangle `tri`, from its `u32` lane.
 fn mesh_index(tri: u32, corner: u32) -> u32 {
-    return bitcast<u32>(field_pool[grid[MESH_INDICES].base + (tri * 3u + corner) * 2u]);
+    let base = grid[MESH_INDICES].base;
+    let j = column_value_word(base, field_pool_lanes(base), tri * 3u + corner);
+    return bitcast<u32>(field_pool[j]);
 }
 
 fn pair_finite(v: vec2<f32>) -> bool {

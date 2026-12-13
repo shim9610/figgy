@@ -55,6 +55,7 @@ pub(crate) const LINE_ARC_SHADER_BY_SET: crate::shader_assembly::AssembledBySet 
     "data_render/common/project_3d.wgsl",
     "data_render/common/line_step.wgsl",
     "data_render/common/arc_pair.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/line_arc.wgsl",
 );
 /// The full assembly of [`LINE_ARC_SHADER_BY_SET`]: the module a chart with an axis
@@ -1592,8 +1593,20 @@ mod replay_product_tests {
     ) {
         let start = leaf.supply_start as usize * 2;
         let end = start + leaf.supply_len as usize * 2;
-        queue.write_buffer(pool, 0, bytemuck::cast_slice(&x[start..end]));
-        queue.write_buffer(pool, 257 * 8, bytemuck::cast_slice(&y[start..end]));
+        queue.write_buffer(pool, 16, bytemuck::cast_slice(&x[start..end]));
+        queue.write_buffer(
+            pool,
+            LEAF_Y_BASE as u64 * 4,
+            bytemuck::cast_slice(&y[start..end]),
+        );
+    }
+
+    /// A leaf column's values: past its 16-byte header (#630).
+    const LEAF_Y_BASE: u32 = 4 + 257 * 2 + 4;
+
+    /// The pool header (#630) of a pair column of `len` values, as words.
+    fn header(len: u32) -> [f32; 4] {
+        [f32::from_bits(2), 0.0, f32::from_bits(len), 0.0]
     }
 
     #[test]
@@ -1651,7 +1664,9 @@ mod replay_product_tests {
                 };
                 y[j + 1] = (i % 5) as f32 * 0.00002;
             }
-            let mut resident_data = x.clone();
+            let mut resident_data = header(n).to_vec();
+            resident_data.extend_from_slice(&x);
+            resident_data.extend_from_slice(&header(n));
             resident_data.extend_from_slice(&y);
             let resident_pool = charged_buffer_init(
                 &ChargeTally::new(),
@@ -1670,8 +1685,8 @@ mod replay_product_tests {
                 &pipelines,
                 &resident_pool,
                 n,
-                0,
-                n * 2,
+                4,
+                4 + n * 2 + 4,
                 max_workgroups,
                 Some(cap),
                 None,
@@ -1695,9 +1710,16 @@ mod replay_product_tests {
 
             let leaf_pool = buffer(
                 &device,
-                257 * 16,
+                (16 + 257 * 8) * 2,
                 wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             );
+            for base in [4, LEAF_Y_BASE] {
+                queue.write_buffer(
+                    &leaf_pool,
+                    u64::from(base - 4) * 4,
+                    bytemuck::cast_slice(&header(257)),
+                );
+            }
             let leaf_arc = buffer(
                 &device,
                 257 * ARC_PAIR_BYTES,
@@ -1734,7 +1756,7 @@ mod replay_product_tests {
                 for block in 0..chunk.block_count() {
                     let leaf = chunk.leaf(block).expect("checked leaf");
                     upload_leaf(&queue, &leaf_pool, &x, &y, leaf);
-                    let arc_params = init(&device, &leaf.arc_params(0, 257 * 2));
+                    let arc_params = init(&device, &leaf.arc_params(4, LEAF_Y_BASE));
                     let replay_params = init(&device, &leaf.replay_params());
                     let storage = pipelines.replay_storage_bind_group(
                         &device,
@@ -1829,7 +1851,7 @@ mod replay_product_tests {
                 for block in 0..chunk.block_count() {
                     let leaf = chunk.leaf(block).expect("checked replay leaf");
                     upload_leaf(&queue, &leaf_pool, &x, &y, leaf);
-                    let arc_params = init(&device, &leaf.arc_params(0, 257 * 2));
+                    let arc_params = init(&device, &leaf.arc_params(4, LEAF_Y_BASE));
                     let replay_params = init(&device, &leaf.replay_params());
                     let storage = pipelines.replay_storage_bind_group(
                         &device,

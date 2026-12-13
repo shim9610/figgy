@@ -516,7 +516,8 @@ fn box_mean(s: BoxStats, place: BoxLayout, markers: ResolvedBarStyle) -> BoxMark
 /// Offset `index` of the ragged column whose offsets are at lane `base`: a
 /// `u32` index lane (SHADER_COMMON.md §5.14), exact up to `u32::MAX`.
 fn box_ragged_offset(base: u32, index: u32) -> u32 {
-    return bitcast<u32>(category_pool[base + index * 2u]);
+    let lanes = bitcast<u32>(category_pool[column_header_word(base)]);
+    return bitcast<u32>(category_pool[column_value_word(base, lanes, index)]);
 }
 
 /// The outliers of group `row` of the ragged column: `(first value, count)`.

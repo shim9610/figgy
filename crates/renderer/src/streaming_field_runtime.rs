@@ -43,11 +43,22 @@ pub(super) fn field_total(
     Ok(u64::from(extent.cols >= minimum && extent.rows >= minimum))
 }
 
+/// The staging and work bytes of one chunk of `pairs` values: each buffer
+/// holds the column's header (#630) and its pairs.
+pub(super) fn field_upload_bytes(pairs: u32) -> u64 {
+    (u64::from(pairs) * 8 + data_render::column_pool::COLUMN_HEADER_BYTES) * 2
+}
+
 fn pair_limit(device: &wgpu::Device, limits: StreamLimits, requested: u64) -> StreamResult<u32> {
     let pairs = requested
         .max(2)
         .min(limits.max_chunk_bytes / 8)
-        .min(limits.max_in_flight_bytes / 16)
+        // Staging and work buffer each hold the column's header (#630).
+        .min(
+            (limits.max_in_flight_bytes / 2)
+                .saturating_sub(data_render::column_pool::COLUMN_HEADER_BYTES)
+                / 8,
+        )
         .min(device.limits().max_buffer_size / 8)
         .min(u64::from(device.limits().max_storage_buffer_binding_size) / 8)
         .min(u64::from(u32::MAX));
@@ -187,7 +198,7 @@ impl Renderer {
             runtime.scheduler.limits(),
             draw.max_primitives,
         )?;
-        let upload = u64::from(max_pairs) * 16;
+        let upload = field_upload_bytes(max_pairs);
         let metadata = (std::mem::size_of::<data_render::ScatterTransform>()
             + std::mem::size_of::<PrimitiveStyle>()
             + std::mem::size_of::<data_render::FieldParamsGpu>()) as u64
@@ -334,7 +345,7 @@ impl Renderer {
                     &self.device,
                     Arc::clone(&field.resources),
                     field::Budget {
-                        headroom_bytes: u64::from(field.max_pairs) * 16,
+                        headroom_bytes: field_upload_bytes(field.max_pairs),
                         ..budget
                     },
                     field.shape,

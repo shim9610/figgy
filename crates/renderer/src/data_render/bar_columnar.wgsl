@@ -535,8 +535,9 @@ fn data_pick_finite(v: f32) -> bool {
 }
 
 fn data_pick_pair(base: u32, index: u32) -> vec2<f32> {
-    let lane = base + index * 2u;
-    return vec2<f32>(data_pick_pool[lane], data_pick_pool[lane + 1u]);
+    let lanes = bitcast<u32>(data_pick_pool[column_header_word(base)]);
+    let lane = column_value_word(base, lanes, index);
+    return column_value(lanes, data_pick_pool[lane], data_pick_pool[lane + 1u]);
 }
 
 fn data_pick_invalid() -> DataPickCandidate {

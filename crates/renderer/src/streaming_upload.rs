@@ -58,6 +58,10 @@ pub(crate) struct UploadedColumn {
     pub range: ColumnRange,
     pub offset_bytes: u64,
     pub pair_bytes: u64,
+    /// The index, in its column, of the value at `offset_bytes`: 0 when the
+    /// region holds the whole column behind its header, the range's offset
+    /// for a view into a cached column (#630, `ColumnHandle::first`).
+    pub first: u64,
     /// `None`: statistics were not requested (already covered or a raw upload
     /// caller). `Some(None)`: the newly measured uncovered ranges had no finite
     /// GPU-reconstructible value.
@@ -148,6 +152,10 @@ impl RecordedChunk {
             byte_size,
             len_values: usize::try_from(requested.len).map_err(|_| StreamError::Overflow)?,
             lanes: crate::ColumnLanes::Pair,
+            first: column
+                .first
+                .checked_add(local)
+                .ok_or(StreamError::Overflow)?,
         })
     }
 
@@ -164,6 +172,26 @@ impl RecordedChunk {
 fn checked_pair_bytes(len: u64) -> Result<u64, StreamError> {
     len.checked_mul(COLUMN_VALUE_BYTES as u64)
         .ok_or(StreamError::Overflow)
+}
+
+/// A streamed column's bytes in a chunk: its header (#630) and its pairs.
+/// The header is the one every pool column carries, so a shader reads a
+/// streamed column as it reads a resident one (CLAUDE.md rule 8: the one
+/// change #630 makes to streaming).
+pub(crate) fn checked_column_bytes(len: u64) -> Result<u64, StreamError> {
+    checked_pair_bytes(len)?
+        .checked_add(crate::data_render::column_pool::COLUMN_HEADER_BYTES)
+        .ok_or(StreamError::Overflow)
+}
+
+/// The header of a streamed column of `len` values: always pairs.
+pub(crate) fn stream_column_header(
+    len: u64,
+) -> [u8; crate::data_render::column_pool::COLUMN_HEADER_BYTES as usize] {
+    let mut header = [0u8; crate::data_render::column_pool::COLUMN_HEADER_BYTES as usize];
+    header[..4].copy_from_slice(&2u32.to_le_bytes());
+    header[8..12].copy_from_slice(&u32::try_from(len).unwrap_or(u32::MAX).to_le_bytes());
+    header
 }
 
 fn work_allocation_bytes(
@@ -210,7 +238,7 @@ fn validate_layout(
             .checked_add(bytes)
             .ok_or(StreamError::Overflow)?;
         work_bytes = work_bytes
-            .checked_add(checked_pair_bytes(column.range.len)?)
+            .checked_add(checked_column_bytes(column.range.len)?)
             .ok_or(StreamError::Overflow)?;
     }
     // Every value is eight bytes: mapping and buffer-copy padding are already
@@ -240,10 +268,13 @@ fn validate_layout(
     let mut offset_bytes = 0;
     for column in columns {
         let pair_bytes = checked_pair_bytes(column.range.len)?;
+        // The column's header (#630) precedes its values.
+        offset_bytes += crate::data_render::column_pool::COLUMN_HEADER_BYTES;
         layout.push(UploadedColumn {
             range: column.range,
             offset_bytes,
             pair_bytes,
+            first: 0,
             statistics: None,
         });
         offset_bytes += pair_bytes; // The complete checked sum above bounds this.
@@ -269,7 +300,7 @@ fn validate_source_layout(
             .checked_add(range.byte_len()?)
             .ok_or(StreamError::Overflow)?;
         work_bytes = work_bytes
-            .checked_add(checked_pair_bytes(range.len)?)
+            .checked_add(checked_column_bytes(range.len)?)
             .ok_or(StreamError::Overflow)?;
     }
     let upload_bytes = work_bytes.checked_mul(2).ok_or(StreamError::Overflow)?;
@@ -301,10 +332,13 @@ fn validate_source_layout(
     let mut offset_bytes = 0;
     for &range in columns {
         let pair_bytes = checked_pair_bytes(range.len)?;
+        // The column's header (#630) precedes its values.
+        offset_bytes += crate::data_render::column_pool::COLUMN_HEADER_BYTES;
         layout.push(UploadedColumn {
             range,
             offset_bytes,
             pair_bytes,
+            first: 0,
             statistics: None,
         });
         offset_bytes += pair_bytes;
@@ -539,6 +573,9 @@ pub(crate) fn record_source_chunk_collecting_statistics_reusing_observed<'a>(
             let start = usize::try_from(column.offset_bytes).map_err(|_| StreamError::Overflow)?;
             let end = usize::try_from(column.offset_bytes + column.pair_bytes)
                 .map_err(|_| StreamError::Overflow)?;
+            mapped
+                .slice(start - crate::data_render::column_pool::COLUMN_HEADER_BYTES as usize..start)
+                .copy_from_slice(&stream_column_header(column.range.len));
             let supplied = source_at(index);
             let out_of_range = std::cell::Cell::new(false);
             let bounds = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -855,6 +892,9 @@ fn record_chunk_with_factory_observed(
         for (column_index, (input, column)) in columns.iter().zip(&layout).enumerate() {
             let start = column.offset_bytes as usize;
             let end = (column.offset_bytes + column.pair_bytes) as usize;
+            mapped
+                .slice(start - crate::data_render::column_pool::COLUMN_HEADER_BYTES as usize..start)
+                .copy_from_slice(&stream_column_header(column.range.len));
             let out_of_range = std::cell::Cell::new(false);
             if let Some(observe) = observe.as_mut() {
                 let mut on_pair = |row, hi, lo| observe(column_index, row, hi, lo);
@@ -1279,8 +1319,9 @@ mod tests {
             ],
         )
         .unwrap();
-        assert_eq!(chunk.column_handle(first).unwrap().byte_range(), 0..16);
-        assert_eq!(chunk.column_handle(second).unwrap().byte_range(), 16..32);
+        // Each range is a region `[header][values]` (#630).
+        assert_eq!(chunk.column_handle(first).unwrap().byte_range(), 16..32);
+        assert_eq!(chunk.column_handle(second).unwrap().byte_range(), 48..64);
         assert_eq!(
             chunk
                 .column_handle(ColumnRange {
@@ -1290,7 +1331,7 @@ mod tests {
                 })
                 .unwrap()
                 .byte_range(),
-            24..32
+            56..64
         );
         for (offset, len) in [(4, 1), (8, 2), (3, 8), (12, 1)] {
             assert!(matches!(
@@ -1434,8 +1475,11 @@ mod tests {
             assert_eq!(layout.len(), columns.len());
             let mut offset = 0;
             for (uploaded, requested) in layout.iter().zip(&columns) {
+                // Each column's values follow its 16-byte header (#630).
+                offset += crate::data_render::column_pool::COLUMN_HEADER_BYTES;
                 assert_eq!(uploaded.range, *requested);
                 assert_eq!(uploaded.offset_bytes, offset);
+                assert_eq!(uploaded.first, 0);
                 assert_eq!(uploaded.statistics, None);
                 offset += uploaded.pair_bytes;
             }
@@ -1537,7 +1581,8 @@ mod tests {
         // The ledger holds 100 bytes of other resources plus the live pool
         // (64) and its uncompleted retired slabs (36).
         let ledger_bytes = 100 + 64 + 36;
-        caps.renderer_budget_bytes = 216;
+        // Staging and work: each a 16-byte header (#630) and one pair.
+        caps.renderer_budget_bytes = 200 + 24 + 24;
         assert!(validate_layout(std::slice::from_ref(&input), caps, 2048, ledger_bytes, 0).is_ok());
         caps.renderer_budget_bytes -= 1;
         assert!(matches!(
@@ -1549,7 +1594,7 @@ mod tests {
             validate_layout(std::slice::from_ref(&input), caps, 2048, u64::MAX, 0),
             Err(ChunkUploadError::Input(StreamError::Overflow))
         ));
-        caps.max_upload_bytes = 15;
+        caps.max_upload_bytes = 47;
         assert!(matches!(
             validate_layout(std::slice::from_ref(&input), caps, 2048, 0, 0),
             Err(ChunkUploadError::Input(StreamError::TooLarge))
@@ -1564,9 +1609,11 @@ mod tests {
             bytes: &bytes,
         };
         let mut caps = budget();
-        caps.renderer_budget_bytes = 16;
+        // A 16-byte header (#630) and one pair: 24 bytes of staging, and a
+        // reused 24-byte work buffer.
+        caps.renderer_budget_bytes = 32;
         assert_eq!(work_allocation_bytes(8, 32, caps, 2048, 0), 8);
-        assert!(validate_layout(std::slice::from_ref(&input), caps, 2048, 8, 8).is_ok());
+        assert!(validate_layout(std::slice::from_ref(&input), caps, 2048, 8, 24).is_ok());
         assert!(matches!(
             validate_layout(std::slice::from_ref(&input), caps, 2048, 8, 0),
             Err(ChunkUploadError::Input(StreamError::TooLarge))
@@ -1603,7 +1650,8 @@ mod tests {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        first_encoder.copy_buffer_to_buffer(&first.work, 0, &readback, 0, 8);
+        // The values follow the column's 16-byte header (#630).
+        first_encoder.copy_buffer_to_buffer(&first.work, 16, &readback, 0, 8);
         queue.submit([first_encoder.finish()]);
         // Do not wait for the first submission. The next submission must copy
         // new bytes only after the previous draw/readback consumed the buffer.
@@ -1619,7 +1667,7 @@ mod tests {
             0,
         )
         .unwrap();
-        second_encoder.copy_buffer_to_buffer(&second.work, 0, &readback, 8, 8);
+        second_encoder.copy_buffer_to_buffer(&second.work, 16, &readback, 8, 8);
         assert_eq!(
             ledger
                 .snapshot()
@@ -1682,10 +1730,11 @@ mod tests {
             supply,
             &plans,
             None,
-            16,
+            24,
         )
         .unwrap();
-        assert_eq!(first.work.size(), 16);
+        // A 16-byte header (#630) and one pair.
+        assert_eq!(first.work.size(), 24);
         let mut second_encoder = device.create_command_encoder(&Default::default());
         let second = record_source_chunk_collecting_statistics_reusing(
             &device,
@@ -1696,10 +1745,10 @@ mod tests {
             supply,
             &plans,
             Some(&first.work),
-            16,
+            24,
         )
         .unwrap();
-        assert_eq!(second.work.size(), 16);
+        assert_eq!(second.work.size(), 24);
         assert_eq!(
             ledger
                 .snapshot()
@@ -1739,8 +1788,11 @@ mod tests {
         requested.offset += 1;
         requested.len = 1;
         let span = chunk.column_handle(requested).unwrap();
-        assert_eq!(span.byte_range(), 8..16);
+        // The first column's header is bytes 0..16 (#630).
+        assert_eq!(span.byte_range(), 24..32);
         assert_eq!(span.len_values, 1);
+        assert_eq!(span.first(), 1);
+        assert_eq!(span.column_offset(), 16);
         requested.len = 3;
         assert!(matches!(
             chunk.column_handle(requested),
@@ -1764,7 +1816,8 @@ mod tests {
                 .iter()
                 .map(|v| v.offset_bytes)
                 .collect::<Vec<_>>(),
-            [0, 24, 40]
+            // `[header][values]` per column (#630).
+            [16, 56, 88]
         );
         assert_eq!(
             chunk
@@ -1774,8 +1827,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             [5, 8, 11]
         );
-        assert_eq!(chunk.charged_bytes(), 96);
-        assert_eq!(ledger.total_bytes(), 96);
+        assert_eq!(chunk.charged_bytes(), 192);
+        assert_eq!(ledger.total_bytes(), 192);
         assert_eq!(
             ledger
                 .snapshot()
@@ -1784,21 +1837,21 @@ mod tests {
         );
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("chunk readback test"),
-            size: 48,
+            size: 96,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        encoder.copy_buffer_to_buffer(&chunk.work, 0, &readback, 0, 48);
+        encoder.copy_buffer_to_buffer(&chunk.work, 0, &readback, 0, 96);
         let (sender, receiver) = std::sync::mpsc::channel();
-        encoder.map_buffer_on_submit(&readback, wgpu::MapMode::Read, 0..48, move |result| {
+        encoder.map_buffer_on_submit(&readback, wgpu::MapMode::Read, 0..96, move |result| {
             let _ = sender.send(result);
         });
         drop(chunk); // Recorded commands keep GPU handles, ledger keeps the charge.
-        assert_eq!(ledger.total_bytes(), 96);
-        assert_eq!(ledger.snapshot().retired_bytes(), 96);
+        assert_eq!(ledger.total_bytes(), 192);
+        assert_eq!(ledger.snapshot().retired_bytes(), 192);
         let retirement = ledger.take_retirement();
         let submitted = queue.submit([encoder.finish()]);
-        assert_eq!(ledger.total_bytes(), 96, "submission is not completion");
+        assert_eq!(ledger.total_bytes(), 192, "submission is not completion");
         device
             .poll(wgpu::PollType::Wait {
                 submission_index: Some(submitted),
@@ -1817,16 +1870,28 @@ mod tests {
         assert_eq!(
             words,
             [
+                2,
+                0,
+                3,
+                0,
                 scalar_words[0],
                 0,
                 scalar_words[1],
                 0,
                 scalar_words[2],
                 0,
+                2,
+                0,
+                2,
+                0,
                 pair_words[0],
                 pair_words[1],
                 pair_words[2],
                 pair_words[3],
+                2,
+                0,
+                1,
+                0,
                 42f32.to_bits(),
                 0
             ]
@@ -1874,7 +1939,8 @@ mod tests {
             assert!(matches!(result, Err(ChunkUploadError::WriterFailed)));
         }
         assert_eq!(ledger.snapshot().live_bytes(), 0);
-        assert_eq!(ledger.snapshot().retired_bytes(), 16);
+        // Two stagings of a 16-byte header (#630) and one pair.
+        assert_eq!(ledger.snapshot().retired_bytes(), 48);
         assert_eq!(
             ledger.snapshot().total_creations(),
             2,
@@ -1930,7 +1996,7 @@ mod tests {
             assert!(matches!(result, Err(ChunkUploadError::AllocationFailed)));
             assert_eq!(allocation_calls, rejected_call);
             assert_eq!(writer_calls, rejected_call - 1);
-            let actual_staging_bytes = (rejected_call - 1) as u64 * 8;
+            let actual_staging_bytes = (rejected_call - 1) as u64 * 24;
             let usage = ledger.snapshot();
             assert_eq!(usage.total_creations(), (rejected_call - 1) as u64);
             assert_eq!(usage.live_bytes(), 0);
@@ -1973,8 +2039,8 @@ mod tests {
                 max_jobs: 2,
                 max_slots: 2,
                 max_columns_per_request: 2,
-                max_chunk_bytes: 32,
-                max_in_flight_bytes: 32,
+                max_chunk_bytes: 96,
+                max_in_flight_bytes: 96,
             },
         )
         .unwrap();
@@ -1998,7 +2064,7 @@ mod tests {
             })
             .unwrap();
         scheduler.cancel(a);
-        assert_eq!(scheduler.charged_bytes(), 16);
+        assert_eq!(scheduler.charged_bytes(), 48);
         let b = scheduler
             .start_job(10, SourceStamp(2), ViewEpoch(2))
             .unwrap();
@@ -2012,8 +2078,8 @@ mod tests {
                     .map_err(|_| StreamError::WriterFailed)
             })
             .unwrap();
-        assert_eq!(ledger.total_bytes(), 32);
-        assert_eq!(scheduler.charged_bytes(), 32);
+        assert_eq!(ledger.total_bytes(), 96);
+        assert_eq!(scheduler.charged_bytes(), 96);
         assert_eq!(
             scheduler.request(b, &[col]).unwrap(),
             RequestStatus::Backpressure
@@ -2027,8 +2093,8 @@ mod tests {
         queue.on_submitted_work_done(move || {
             let _ = sender.send(receipt_a);
         });
-        assert_eq!(ledger.total_bytes(), 32);
-        assert_eq!(scheduler.charged_bytes(), 32);
+        assert_eq!(ledger.total_bytes(), 96);
+        assert_eq!(scheduler.charged_bytes(), 96);
         device
             .poll(wgpu::PollType::Wait {
                 submission_index: Some(submission),
@@ -2040,19 +2106,19 @@ mod tests {
             .unwrap();
         scheduler.complete(completed).unwrap();
         ledger.complete_retirement(retired_a);
-        assert_eq!(scheduler.charged_bytes(), 16);
-        assert_eq!(ledger.total_bytes(), 16);
+        assert_eq!(scheduler.charged_bytes(), 48);
+        assert_eq!(ledger.total_bytes(), 48);
         assert_eq!(scheduler.active_jobs(), 1);
         assert_eq!(scheduler.complete(completed), Err(StreamError::Stale));
         // B is still recorded and owned: A's callback cannot release it.
-        assert_eq!(chunk_b.charged_bytes(), 16);
+        assert_eq!(chunk_b.charged_bytes(), 48);
         drop(encoder_b);
         drop(chunk_b);
         scheduler.discard_recorded(tb).unwrap();
         assert_eq!(scheduler.charged_bytes(), 0);
         assert_eq!(
             ledger.total_bytes(),
-            16,
+            48,
             "discard alone is not a reported boundary"
         );
         let retired_b = ledger.take_retirement();

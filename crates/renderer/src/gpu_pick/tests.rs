@@ -700,6 +700,7 @@ fn streamed_exact_matches_resident_at_seams_with_global_styles_and_ties() {
                                 byte_size: (len * 8) as u64,
                                 len_values: len,
                                 lanes: crate::ColumnLanes::Pair,
+                                first: 0,
                             };
                             let mut encoder = device.create_command_encoder(&Default::default());
                             if let Some(charge) = stream
@@ -782,6 +783,7 @@ fn streamed_gates_keep_boundary_segment_and_exclude_unowned_halo() {
             byte_size: count as u64 * 8,
             len_values: count,
             lanes: crate::ColumnLanes::Pair,
+            first: 0,
         },
         y: ColumnHandle {
             generation: 0,
@@ -789,6 +791,7 @@ fn streamed_gates_keep_boundary_segment_and_exclude_unowned_halo() {
             byte_size: count as u64 * 8,
             len_values: count,
             lanes: crate::ColumnLanes::Pair,
+            first: 0,
         },
         style_index: None,
         size_value: None,

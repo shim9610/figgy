@@ -56,8 +56,7 @@ fn surface_color_value(ij: vec2<u32>) -> GridValue {
     if (cr.y >= column.len) {
         return out;
     }
-    let j = column.base + cr.y * 2u;
-    out.pair = vec2<f32>(field_pool[j], field_pool[j + 1u]);
+    out.pair = pool_pair(column.base, cr.y);
     out.valid = true;
     return out;
 }

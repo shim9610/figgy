@@ -50,6 +50,9 @@ impl SourceCache {
                 range: request.range,
                 offset_bytes: c.offset.checked_add(request.range.offset.checked_mul(8)?)?,
                 pair_bytes: request.range.len.checked_mul(8)?,
+                // The view starts inside the cached column, whose header
+                // stays at the column's start (#630).
+                first: request.range.offset,
                 statistics: None,
             });
         }
@@ -199,6 +202,13 @@ impl Renderer {
             Err(FiggyError::GpuResourceAllocationFailed { .. }) => return Ok(None),
             Err(error) => return Err(error),
         };
+        for column in &columns {
+            self.queue.write_buffer(
+                &buffer,
+                column.offset - crate::data_render::column_pool::COLUMN_HEADER_BYTES,
+                &crate::streaming_upload::stream_column_header(column.len),
+            );
+        }
         Ok(Some(SourceCache {
             work: TrackedBuffer::new(&self.gpu_ledger, GpuResourceKind::ViewResident, buffer),
             columns,
@@ -220,8 +230,10 @@ impl Renderer {
         // A failed host reservation is a failed optional cache allocation.
         columns.try_reserve_exact(snapshot.sources.len()).ok()?;
         for (id, source) in &snapshot.sources {
-            let offset = total;
-            total = total.checked_add(source.len.checked_mul(8)?)?;
+            // Each cached column is `[header][pairs]`, like a pool column
+            // (#630): chunks fill the pairs, the header stays.
+            let offset = total.checked_add(crate::data_render::column_pool::COLUMN_HEADER_BYTES)?;
+            total = offset.checked_add(source.len.checked_mul(8)?)?;
             if total > limit {
                 return None;
             }

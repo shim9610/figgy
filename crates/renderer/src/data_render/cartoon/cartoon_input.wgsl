@@ -79,8 +79,9 @@ fn cartoon_flag(bit: u32) -> bool {
 }
 
 fn cartoon_pair(base: u32, i: u32) -> vec2<f32> {
-    let j = base + i * 2u;
-    return vec2<f32>(cartoon_pool[j], cartoon_pool[j + 1u]);
+    let lanes = bitcast<u32>(cartoon_pool[column_header_word(base)]);
+    let j = column_value_word(base, lanes, i);
+    return column_value(lanes, cartoon_pool[j], cartoon_pool[j + 1u]);
 }
 
 fn cartoon_pair_finite(v: vec2<f32>) -> bool {

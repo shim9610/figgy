@@ -313,6 +313,7 @@ impl ColumnPool {
             byte_size: slot.byte_size - COLUMN_HEADER_BYTES,
             len_values: slot.len_values,
             lanes: slot.lanes,
+            first: 0,
         };
         // The entry's keys, cloned while failing is still free.
         let (slot_key, epoch_key) = (id.clone(), id.clone());
@@ -582,6 +583,7 @@ impl ColumnPool {
             byte_size: slot.byte_size - COLUMN_HEADER_BYTES,
             len_values: slot.len_values,
             lanes: slot.lanes,
+            first: 0,
         };
         let mut planned_slots = self.slots.clone();
         let mut planned_allocation_epochs = self.allocation_epochs.clone();

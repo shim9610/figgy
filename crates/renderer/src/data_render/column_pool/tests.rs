@@ -452,7 +452,10 @@ fn same_capacity_relayout_is_the_existing_defragment() {
 
     assert!(relayout, "a gap was packed, so it reports a change");
     assert_eq!(pool.capacity(), capacity, "capacity is untouched");
-    assert_eq!(pool.handle_for("b").map(|h| h.offset), Some(COLUMN_HEADER_BYTES));
+    assert_eq!(
+        pool.handle_for("b").map(|h| h.offset),
+        Some(COLUMN_HEADER_BYTES)
+    );
 }
 
 #[test]
@@ -962,7 +965,9 @@ fn demo_batch_capacity_failures_at_each_replacement_preserve_live_pool() {
             // With its header (#630), `aligned_regions` regions exactly.
             columns.push(col_f64(vec![
                 1.0;
-                (aligned_regions * ALIGN as usize - COLUMN_HEADER_BYTES as usize) / 8
+                (aligned_regions * ALIGN as usize
+                    - COLUMN_HEADER_BYTES as usize)
+                    / 8
             ]));
         }
         let sources: [&dyn ColumnSource; 4] = [&columns[0], &columns[1], &columns[2], &columns[3]];

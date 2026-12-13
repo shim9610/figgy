@@ -39,6 +39,7 @@ pub const CARTOON_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate:
     "data_render/common/view_depth.wgsl",
     "data_render/common/depth_cue.wgsl",
     "data_render/molecule/molecule_shared.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/cartoon/cartoon_input.wgsl",
     "data_render/cartoon/cartoon_entry.wgsl",
 );

@@ -242,7 +242,9 @@ fn heatmap_runtime_fit_and_pick_writer_failure_retire_before_tight_budget_retry(
         };
         let _ = f
             .renderer
-            .set_memory_budget(Some(before + range.len * 16 + headroom));
+            // Staging and work: the column's pairs and its 16-byte header
+            // (#630) each.
+            .set_memory_budget(Some(before + (range.len * 8 + 16) * 2 + headroom));
         let failed = if let Some(op) = operation {
             f.renderer
                 .submit_stream_operation_ranges(op, &bindings)
