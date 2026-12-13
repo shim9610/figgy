@@ -527,6 +527,7 @@ impl ColumnPool {
                     offset,
                     byte_size: member.byte_size,
                     len_values: member.len_values,
+                    lanes: crate::ColumnLanes::Pair,
                     min: staged.min,
                     max: staged.max,
                     min_positive: staged.min_positive,

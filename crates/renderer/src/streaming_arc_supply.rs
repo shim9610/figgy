@@ -210,6 +210,7 @@ impl Renderer {
             offset,
             byte_size: u64::from(leaf.supply_len) * 8,
             len_values: leaf.supply_len as usize,
+            lanes: crate::ColumnLanes::Pair,
         };
         let packet = preparation.build_stream_arc_series(
             view,

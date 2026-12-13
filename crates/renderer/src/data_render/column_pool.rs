@@ -181,6 +181,11 @@ pub struct ColumnSlot {
     pub offset: u64,
     pub byte_size: u64,
     pub len_values: usize,
+    /// The words one value takes in the pool (#630): `Pair` is the 8-byte
+    /// `(hi, lo)` pair, `Single` one 4-byte word (an f32 value whose `lo`
+    /// reads as 0, or a `u32` index lane). Every column is stored as
+    /// `Pair` until every reader of the pool is lane-aware.
+    pub(crate) lanes: crate::ColumnLanes,
     /// The finite range of the values written, recorded by the upload's
     /// `ColumnPairWriter` while they were written (`+inf` / `-inf` when none
     /// was finite), so auto-fit reads it without rescanning data that lives
@@ -517,6 +522,9 @@ pub struct ColumnHandle {
     pub(crate) offset: u64,
     pub(crate) byte_size: u64,
     pub(crate) len_values: usize,
+    /// The words one value takes in the pool, as the column's slot records
+    /// them (#630). Streamed columns are always `Pair`.
+    pub(crate) lanes: crate::ColumnLanes,
 }
 
 /// A pool reads its own column statistics: the fits of [`crate::Chart`]
@@ -548,6 +556,20 @@ impl ColumnHandle {
     /// The number of values the column holds.
     pub fn len_values(&self) -> usize {
         self.len_values
+    }
+
+    /// The words one value takes in the pool (#630).
+    pub(crate) fn lanes(&self) -> crate::ColumnLanes {
+        self.lanes
+    }
+
+    /// The f32 words one value takes in the pool: 2 for a pair, 1 for a
+    /// single lane (#630).
+    pub(crate) fn lane_words(&self) -> u32 {
+        match self.lanes {
+            crate::ColumnLanes::Pair => 2,
+            crate::ColumnLanes::Single => 1,
+        }
     }
 
     /// Pass directly into `pool.buffer().slice(byte_range)`.
@@ -860,6 +882,7 @@ impl ColumnPool {
             offset: s.offset,
             byte_size: s.byte_size,
             len_values: s.len_values,
+            lanes: s.lanes,
         })
     }
 

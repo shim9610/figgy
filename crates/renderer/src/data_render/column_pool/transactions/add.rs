@@ -220,6 +220,7 @@ impl ColumnPool {
                             offset: region_offset + chunk.region_offset + placement.region as u64,
                             byte_size,
                             len_values: source.len(),
+                            lanes: crate::ColumnLanes::Pair,
                             min,
                             max,
                             min_positive,

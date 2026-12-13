@@ -304,6 +304,7 @@ impl ColumnPool {
             offset: new_offset,
             byte_size,
             len_values: n,
+            lanes: crate::ColumnLanes::Pair,
             min,
             max,
             min_positive,
@@ -314,6 +315,7 @@ impl ColumnPool {
             offset: slot.offset,
             byte_size: slot.byte_size,
             len_values: slot.len_values,
+            lanes: slot.lanes,
         };
         // The entry's keys, cloned while failing is still free.
         let (slot_key, epoch_key) = (id.clone(), id.clone());
@@ -574,6 +576,7 @@ impl ColumnPool {
             offset: region_offset,
             byte_size,
             len_values: n,
+            lanes: crate::ColumnLanes::Pair,
             min,
             max,
             min_positive,
@@ -584,6 +587,7 @@ impl ColumnPool {
             offset: slot.offset,
             byte_size: slot.byte_size,
             len_values: slot.len_values,
+            lanes: slot.lanes,
         };
         let mut planned_slots = self.slots.clone();
         let mut planned_allocation_epochs = self.allocation_epochs.clone();

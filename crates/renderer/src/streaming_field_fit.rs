@@ -169,6 +169,7 @@ impl Renderer {
                     offset,
                     byte_size: u64::from(fit.count) * 8,
                     len_values: fit.count as usize,
+                    lanes: crate::ColumnLanes::Pair,
                 };
                 let ticket = engine
                     .begin_field(

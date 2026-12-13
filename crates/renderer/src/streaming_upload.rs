@@ -147,6 +147,7 @@ impl RecordedChunk {
             offset,
             byte_size,
             len_values: usize::try_from(requested.len).map_err(|_| StreamError::Overflow)?,
+            lanes: crate::ColumnLanes::Pair,
         })
     }
 
