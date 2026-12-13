@@ -10,6 +10,7 @@
 
 use super::*;
 use crate::{EnergyLevelSeries, energy_levels::PickedRow};
+#[cfg(feature = "energy_levels")]
 use model::internal::energy_levels::LevelPlacement;
 
 /// One energy-level series' raster in the scratch cache
@@ -106,17 +107,24 @@ pub(crate) fn emit_energy_levels(
     scale: f32,
     sink: &mut dyn crate::sink::Sink,
 ) {
-    let space = logical_space(config, valid_scale(scale));
-    let placement = LevelPlacement {
-        space: &space,
-        categories: config.bottom_x.categories.as_deref().unwrap_or(&[]),
-        view: levels.show,
-        colorbar: config.colorbar.as_ref(),
-        picked,
-    };
-    let policy = crate::text_render::FontPolicy::for_style(&config.draw_style);
-    let measure = crate::text_render::CpuTextMeasure::with_policy(policy);
-    placement.emit(records, &levels.style, &measure, sink);
+    // A build without the `energy_levels` feature refuses the series at
+    // validation, so there is nothing to draw (#620).
+    #[cfg(not(feature = "energy_levels"))]
+    let _ = (config, levels, records, picked, scale, sink);
+    #[cfg(feature = "energy_levels")]
+    {
+        let space = logical_space(config, valid_scale(scale));
+        let placement = LevelPlacement {
+            space: &space,
+            categories: config.bottom_x.categories.as_deref().unwrap_or(&[]),
+            view: levels.show,
+            colorbar: config.colorbar.as_ref(),
+            picked,
+        };
+        let policy = crate::text_render::FontPolicy::for_style(&config.draw_style);
+        let measure = crate::text_render::CpuTextMeasure::with_policy(policy);
+        placement.emit(records, &levels.style, &measure, sink);
+    }
 }
 
 /// The part of the Feynman series `cfg` the panel's typed selection picks.
@@ -169,7 +177,8 @@ pub(crate) fn emit_feynman(
     let space = logical_space(config, valid_scale(scale));
     let policy = crate::text_render::FontPolicy::for_style(&config.draw_style);
     let measure = crate::text_render::CpuTextMeasure::with_policy(policy);
-    crate::feynman_call!(
+    crate::kind_call!(
+        "feynman",
         (),
         diagram.emit(&space, feynman_picked(config, cfg), &measure, sink)
     )

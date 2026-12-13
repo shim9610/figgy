@@ -17,10 +17,12 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["feynman"]
+default = ["feynman", "energy_levels"]
 # Series kinds (#620), forwarded to the renderer; on by default.
 # Feynman diagrams.
 feynman = ["renderer/feynman"]
+# Energy levels.
+energy_levels = ["renderer/energy_levels"]
 # Diagnostics that are not part of the product API (#499):
 # `FiggyChart.load_demo` and `FiggyChart.wait_submitted_work`. The crate's
 # own browser tests enable it through the dev-dependency below.

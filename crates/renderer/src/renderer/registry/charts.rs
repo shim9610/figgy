@@ -618,7 +618,7 @@ impl Renderer {
         // Configuration only is copied (rule 2).
         let mut series = state.series.clone();
         let laid_out = match series[position].render_type.feynman_mut() {
-            Some(diagram) => crate::feynman_call!(bool, diagram.place_vertices())
+            Some(diagram) => crate::kind_call!("feynman", bool, diagram.place_vertices())
                 .map_err(|error| crate::renderer::feynman_error(series_id, error))?,
             None => false,
         };
@@ -704,13 +704,15 @@ impl Renderer {
         };
         let moved = match drag {
             FeynmanHit::Vertex(index) => {
-                crate::feynman_call!(
+                crate::kind_call!(
+                    "feynman",
                     crate::layout::NudgeResult,
                     diagram.drag_vertex(index, dx, dy, &space)
                 )
             }
             FeynmanHit::Propagator(index) => {
-                crate::feynman_call!(
+                crate::kind_call!(
+                    "feynman",
                     crate::layout::NudgeResult,
                     diagram.drag_bend(index, dx, dy, &space)
                 )
