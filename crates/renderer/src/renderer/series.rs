@@ -288,9 +288,10 @@ pub(super) fn extract_vector(
     &crate::data_config::VectorStyle,
 )> {
     match rt {
+        // Without the `vector` feature no vector is drawn (#620).
         DataRenderType::Vector(VectorSeries {
             components, style, ..
-        }) => Some((components, style)),
+        }) if cfg!(feature = "vector") => Some((components, style)),
         DataRenderType::Xy(_)
         | DataRenderType::Histogram(_)
         | DataRenderType::Field(_)

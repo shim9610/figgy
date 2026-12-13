@@ -815,4 +815,10 @@ impl DataRenderType {
     pub(crate) fn is_molecule_kind(&self) -> bool {
         matches!(self, Self::Molecule(_) | Self::Cartoon(_))
     }
+
+    /// Whether this kind is gated by the `vector` feature (#620): a vector
+    /// field or streamlines.
+    pub(crate) fn is_vector_kind(&self) -> bool {
+        matches!(self, Self::Vector(_) | Self::Streamlines(_))
+    }
 }
