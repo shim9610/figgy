@@ -672,15 +672,21 @@ fn streamed_exact_matches_resident_at_seams_with_global_styles_and_ties() {
                             let owned = chunk_size.min(xs.len() - start);
                             let end = (start + owned + 1).min(xs.len());
                             let len = end - start;
+                            // Each column is `[header][pairs]` (#630).
+                            let header =
+                                [[f32::from_bits(2), 0.0], [f32::from_bits(len as u32), 0.0]];
                             let mut pairs = Vec::new();
+                            pairs.extend_from_slice(&header);
                             for value in &xs[start..end] {
                                 let (hi, lo) = split_f64_to_f32_pair(*value);
                                 pairs.push([hi, lo]);
                             }
+                            pairs.extend_from_slice(&header);
                             for value in &ys[start..end] {
                                 let (hi, lo) = split_f64_to_f32_pair(*value);
                                 pairs.push([hi, lo]);
                             }
+                            pairs.extend_from_slice(&header);
                             for value in &style[start..end] {
                                 pairs.push([*value, 0.0]);
                             }
@@ -696,7 +702,7 @@ fn streamed_exact_matches_resident_at_seams_with_global_styles_and_ties() {
                             .unwrap();
                             let handle = |column| ColumnHandle {
                                 generation: 0,
-                                offset: (column * len * 8) as u64,
+                                offset: (column * (len * 8 + 16) + 16) as u64,
                                 byte_size: (len * 8) as u64,
                                 len_values: len,
                                 lanes: crate::ColumnLanes::Pair,
@@ -761,11 +767,19 @@ fn streamed_gates_keep_boundary_segment_and_exclude_unowned_halo() {
         return;
     };
     let count = GPU_PICK_DIRECT_SCAN_POINTS as usize + 2;
-    let mut pairs = vec![[f32::NAN, 0.0]; count * 2];
-    pairs[count - 2] = [1.0, 0.0];
-    pairs[count - 1] = [9.0, 0.0];
-    pairs[2 * count - 2] = [5.0, 0.0];
-    pairs[2 * count - 1] = [5.0, 0.0];
+    // Two columns, each `[header][pairs]` (#630): x values at pair 2, y
+    // values at pair `count + 4`.
+    let header = [
+        [f32::from_bits(2), 0.0],
+        [f32::from_bits(count as u32), 0.0],
+    ];
+    let mut pairs = vec![[f32::NAN, 0.0]; count * 2 + 4];
+    pairs[..2].copy_from_slice(&header);
+    pairs[count + 2..count + 4].copy_from_slice(&header);
+    pairs[count] = [1.0, 0.0];
+    pairs[count + 1] = [9.0, 0.0];
+    pairs[2 * count + 2] = [5.0, 0.0];
+    pairs[2 * count + 3] = [5.0, 0.0];
     let buffer = charged_buffer_init(
         &ChargeTally::new(),
         &device,
@@ -779,7 +793,7 @@ fn streamed_gates_keep_boundary_segment_and_exclude_unowned_halo() {
     let columns = GpuStreamPickColumns {
         x: ColumnHandle {
             generation: 0,
-            offset: 0,
+            offset: 16,
             byte_size: count as u64 * 8,
             len_values: count,
             lanes: crate::ColumnLanes::Pair,
@@ -787,7 +801,7 @@ fn streamed_gates_keep_boundary_segment_and_exclude_unowned_halo() {
         },
         y: ColumnHandle {
             generation: 0,
-            offset: count as u64 * 8,
+            offset: count as u64 * 8 + 32,
             byte_size: count as u64 * 8,
             len_values: count,
             lanes: crate::ColumnLanes::Pair,
@@ -3585,6 +3599,9 @@ fn pick_modules_splice_their_draw_modules_common_fragments() {
             assert!(draw("bar").contains("data_render/common/category_jitter.wgsl"));
             expected.insert("data_render/common/category_jitter.wgsl");
         }
+        // Every pick shader reads its columns from the pool through their
+        // headers (#630); a vertex-buffer draw module binds them instead.
+        expected.insert("data_render/common/column_lanes.wgsl");
         assert!(!expected.is_empty(), "{shader:?}");
         assert_eq!(
             common(shader.fragments()),

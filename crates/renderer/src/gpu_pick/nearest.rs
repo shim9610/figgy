@@ -33,6 +33,7 @@ pub(crate) const NEAREST_PICK_MODULE: (&str, AssembledBySet) = (
     "figgy GPU pick nearest-datum shader",
     assembled_by_set!(
         "gpu_pick/core.wgsl",
+        "data_render/common/column_lanes.wgsl",
         set,
         "data_render/common/projection.wgsl",
         "data_render/common/sample_validity.wgsl",
@@ -49,6 +50,7 @@ pub(crate) const NEAREST_PICK_3D_MODULE: (&str, AssembledBySet) = (
     "figgy GPU pick nearest-datum 3D shader",
     assembled_by_set!(
         "gpu_pick/core.wgsl",
+        "data_render/common/column_lanes.wgsl",
         set,
         "data_render/common/projection.wgsl",
         "data_render/common/sample_validity.wgsl",
@@ -65,6 +67,7 @@ pub(crate) const NEAREST_PICK_BOND_3D_MODULE: (&str, AssembledBySet) = (
     "figgy GPU pick nearest-datum bond 3D shader",
     assembled_by_set!(
         "gpu_pick/core.wgsl",
+        "data_render/common/column_lanes.wgsl",
         set,
         "data_render/common/projection.wgsl",
         "data_render/common/sample_validity.wgsl",

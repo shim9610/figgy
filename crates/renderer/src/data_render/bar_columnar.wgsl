@@ -404,15 +404,24 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 // Pixel-column envelope. The pool remains the sole source of bin values.
 // A winner is a bin index + 1 (zero means empty), never a rounded height.
 struct EnvelopeParams { edges: u32, values: u32, count: u32, pixels: u32 };
-@group(3) @binding(0) var<storage, read> envelope_pool: array<vec2<f32>>;
+@group(3) @binding(0) var<storage, read> envelope_pool: array<f32>;
 @group(3) @binding(1) var<uniform> envelope_params: EnvelopeParams;
 @group(3) @binding(2) var<storage, read> envelope_winners: array<u32>;
 @group(3) @binding(3) var<storage, read_write> envelope_atomic: array<atomic<u32>>;
 
+// Value `i` of the column whose values start at pair `pair_base`, its lane
+// words read from the column's header (#630, `column_lanes.wgsl`).
+fn envelope_value(pair_base: u32, i: u32) -> vec2<f32> {
+    let base = pair_base * 2u;
+    let lanes = bitcast<u32>(envelope_pool[column_header_word(base)]);
+    let j = column_value_word(base, lanes, i);
+    return column_value(lanes, envelope_pool[j], envelope_pool[j + 1u]);
+}
+
 fn envelope_better(candidate: u32, incumbent: u32) -> bool {
     if (incumbent == 0u) { return true; }
-    let a = envelope_pool[envelope_params.values + candidate - 1u];
-    let b = envelope_pool[envelope_params.values + incumbent - 1u];
+    let a = envelope_value(envelope_params.values, candidate - 1u);
+    let b = envelope_value(envelope_params.values, incumbent - 1u);
     // Uploaded hi/lo pairs are ordered by hi, then residual. Equal values
     // choose the earliest bin so colours do not depend on dispatch order.
     return a.x > b.x || (a.x == b.x && (a.y > b.y || (a.y == b.y && candidate < incumbent)));
@@ -422,9 +431,9 @@ fn envelope_better(candidate: u32, incumbent: u32) -> bool {
 fn reduce_bar_envelope(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x + gid.y * 65535u * 64u;
     if (i >= envelope_params.count) { return; }
-    let a = envelope_pool[envelope_params.edges + i];
-    let b = envelope_pool[envelope_params.edges + i + 1u];
-    let value = envelope_pool[envelope_params.values + i];
+    let a = envelope_value(envelope_params.edges, i);
+    let b = envelope_value(envelope_params.edges, i + 1u);
+    let value = envelope_value(envelope_params.values, i);
     let horizontal = style.shape_id == BAR_ORIENT_HORIZONTAL;
     let columns = bar_envelope_columns(
         a, b, value, horizontal,
@@ -479,7 +488,7 @@ fn vs_bar_envelope(@builtin(vertex_index) vi: u32, @builtin(instance_index) p: u
     let resolved = resolve_bar_style(base_bar_style(), winner - 1u);
     let horizontal = style.shape_id == BAR_ORIENT_HORIZONTAL;
     // Baseline to the winner's value, like the bar the bin would draw.
-    let magnitude_span = bar_envelope_magnitude(envelope_pool[envelope_params.values + winner - 1u], bar_baseline(), horizontal);
+    let magnitude_span = bar_envelope_magnitude(envelope_value(envelope_params.values, winner - 1u), bar_baseline(), horizontal);
     let pixel = select(transform.pixel_to_ndc.x, transform.pixel_to_ndc.y, horizontal);
     let low = magnitude_span.x;
     let high = magnitude_span.y;

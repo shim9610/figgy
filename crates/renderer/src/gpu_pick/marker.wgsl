@@ -60,8 +60,7 @@ fn pick_resolve_scatter_marker(point_index: u32) -> PickMarker {
     var hidden = false;
     if (flags & PICK_FLAG_STYLE_MAP) != 0u {
         if (flags & PICK_FLAG_STYLE_INDEX) != 0u && point_index < pick_query_params.style.w {
-            let index_word = pick_query_params.data.w + point_index * 2u;
-            let style_index = bitcast<f32>(pick_pool_words[index_word]);
+            let style_index = pick_read_pair(pick_query_params.data.w, point_index).x;
             if pick_valid_style_index(style_index) {
                 let slot_index = u32(round(style_index));
                 if slot_index < pick_query_params.style.y {

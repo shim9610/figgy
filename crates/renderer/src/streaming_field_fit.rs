@@ -48,6 +48,14 @@ pub(super) fn all_fit_inputs_ready(
     })
 }
 
+/// One axis of the compact endpoints buffer: a column header (#630) and up
+/// to four endpoint pairs, as every column an extent kernel reads.
+const FIT_AXIS_BYTES: u64 = data_render::column_pool::COLUMN_HEADER_BYTES + 4 * 8;
+/// Where an axis's endpoint pairs start, past its header.
+const FIT_VALUES: u64 = data_render::column_pool::COLUMN_HEADER_BYTES;
+/// Both axes.
+const FIT_BUFFER_BYTES: u64 = FIT_AXIS_BYTES * 2;
+
 fn compact_indices(mode: GpuFieldExtentMode, cells: u32) -> ([u32; 4], u32, u32) {
     match mode {
         GpuFieldExtentMode::EdgesCells => ([0, cells, 0, 0], 2, 1),
@@ -101,7 +109,7 @@ impl Renderer {
         if self
             .gpu_memory_usage()
             .total_bytes()
-            .checked_add(64 + 16 + GpuSeriesExtentTicket::FIELD_BYTES)
+            .checked_add(FIT_BUFFER_BYTES + 16 + GpuSeriesExtentTicket::FIELD_BYTES)
             .ok_or(StreamError::Overflow)?
             > self.gpu_ledger.budget_limit()
         {
@@ -110,10 +118,17 @@ impl Renderer {
         // gpu-alloc: ErrorbarScratch
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("stream field compact endpoints"),
-            size: 64,
+            size: FIT_BUFFER_BYTES,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        for axis in 0..2 {
+            self.queue.write_buffer(
+                &buffer,
+                axis * FIT_AXIS_BYTES,
+                &crate::streaming_upload::stream_column_header(u64::from(count)),
+            );
+        }
         Ok(StreamFieldFit {
             buffer: TrackedBuffer::new(&self.gpu_ledger, GpuResourceKind::ErrorbarScratch, buffer),
             indices: [x, y],
@@ -179,8 +194,8 @@ impl Renderer {
                         &fit.buffer,
                         fit.mode,
                         GpuFieldExtentColumns {
-                            x: handle(0),
-                            y: handle(32),
+                            x: handle(FIT_VALUES),
+                            y: handle(FIT_AXIS_BYTES + FIT_VALUES),
                             x_cells: fit.cells,
                             y_cells: fit.cells,
                         },
@@ -309,7 +324,8 @@ impl Renderer {
             .as_ref()
             .ok_or(FiggyError::internal("a field fit ticket keeps its fit"))?;
         let axis = fit.ordinal / fit.count;
-        let dest = u64::from(axis) * 32 + u64::from(fit.ordinal % fit.count) * 8;
+        let dest =
+            u64::from(axis) * FIT_AXIS_BYTES + FIT_VALUES + u64::from(fit.ordinal % fit.count) * 8;
         encoder.copy_buffer_to_buffer(&chunk.work, handle.offset, &fit.buffer, dest, 8);
         let result = self.queue_stream_recording(ticket, encoder.finish());
         drop(chunk);

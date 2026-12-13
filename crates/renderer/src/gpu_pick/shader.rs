@@ -68,6 +68,7 @@ const PICK_MODULES: [(&str, AssembledBySet); 5] = [
         "figgy GPU pick gate shader",
         assembled_by_set!(
             "gpu_pick/core.wgsl",
+            "data_render/common/column_lanes.wgsl",
             set,
             "data_render/common/projection.wgsl",
             "data_render/common/sample_validity.wgsl",
@@ -78,6 +79,7 @@ const PICK_MODULES: [(&str, AssembledBySet); 5] = [
         "figgy GPU pick exact marker shader",
         assembled_by_set!(
             "gpu_pick/core.wgsl",
+            "data_render/common/column_lanes.wgsl",
             set,
             "data_render/common/projection.wgsl",
             "data_render/common/sample_validity.wgsl",
@@ -100,6 +102,7 @@ const PICK_MODULES: [(&str, AssembledBySet); 5] = [
         "figgy GPU pick exact marker-line shader",
         assembled_by_set!(
             "gpu_pick/core.wgsl",
+            "data_render/common/column_lanes.wgsl",
             set,
             "data_render/common/projection.wgsl",
             "data_render/common/sample_validity.wgsl",
@@ -127,6 +130,7 @@ const PICK_MODULES: [(&str, AssembledBySet); 5] = [
         "figgy GPU pick exact line shader",
         assembled_by_set!(
             "gpu_pick/core.wgsl",
+            "data_render/common/column_lanes.wgsl",
             set,
             "data_render/common/projection.wgsl",
             "data_render/common/sample_validity.wgsl",
@@ -149,6 +153,7 @@ const PICK_MODULES: [(&str, AssembledBySet); 5] = [
         "figgy GPU pick exact vector shader",
         assembled_by_set!(
             "gpu_pick/core.wgsl",
+            "data_render/common/column_lanes.wgsl",
             set,
             "data_render/common/projection.wgsl",
             "data_render/common/sample_validity.wgsl",

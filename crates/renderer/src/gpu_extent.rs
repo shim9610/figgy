@@ -26,8 +26,11 @@ use crate::gpu_memory::{
 use crate::init::{InitEvent, finished, observe_value, started};
 
 /// The assembled fit-bounds reduction module.
-pub(crate) const ERRORBAR_FIT_SHADER: crate::shader_assembly::Assembled =
-    crate::shader_assembly::assembled!("data_render/common/grid_pair.wgsl", "gpu_errorbar.wgsl",);
+pub(crate) const ERRORBAR_FIT_SHADER: crate::shader_assembly::Assembled = crate::shader_assembly::assembled!(
+    "data_render/common/grid_pair.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "gpu_errorbar.wgsl",
+);
 
 const INIT_SCOPE: &str = "renderer.errorbar_extent";
 
@@ -2180,6 +2183,17 @@ fn checked_range(
         });
     }
     let lane_alignment = COLUMN_VALUE_BYTES as u32;
+    // The kernel reads the column's header at its values' start (#630), so
+    // it takes whole columns only.
+    if handle.first() != 0 {
+        return Err(GpuExtentError::InvalidColumnRange {
+            role,
+            offset: handle.offset,
+            required,
+            available: handle.byte_size,
+            pool_size,
+        });
+    }
     if !handle.offset.is_multiple_of(u64::from(lane_alignment)) {
         return Err(GpuExtentError::MisalignedColumnOffset {
             role,
