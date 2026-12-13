@@ -796,7 +796,7 @@ pub(crate) fn feynman_fit_extents(item: &SeriesConfig) -> Result<Option<(FitExte
     let Some(diagram) = item.render_type.feynman() else {
         return Ok(None);
     };
-    let Some(box_) = crate::feynman_call!(Option<[[f64; 2]; 2]>, diagram.extent())
+    let Some(box_) = crate::kind_call!("feynman", Option<[[f64; 2]; 2]>, diagram.extent())
         .map_err(|error| crate::renderer::feynman_error(&item.series_id, error))?
     else {
         return Ok(None);

@@ -19,6 +19,7 @@ at the time. The first crates.io publication is recorded below.
     - The model keeps the Feynman types and their serialization, so every document still parses.
     - Validation refuses a Feynman series with the new `RuleKind::FeatureDisabled { feature: "feynman" }` (code `feature_disabled` in the browser), so it is never dropped silently.
     - `figgy.wasm` is 136 KB smaller.
+  - **`energy_levels`** follows the same rules for energy-level diagrams. Without it the model's placement module (with `LevelHit` and `LevelLayout`) is not compiled, an energy-level series is refused by name, and `figgy.wasm` is 235 KB smaller.
   - The other series kinds follow one feature per change.
 
 - **Each WGSL fragment is stored once in the binary** ([#620](https://github.com/shim9610/figgy/issues/620)). `wgsl_module!` built every assembled shader module as its own `concat!` string, so the binary held a shared fragment once per module that spliced it: about 15.5 MB of WGSL text in `figgy.wasm` from 0.92 MB of sources (`projection.wgsl` about 200 times). A module now keeps its ordered fragment list, one `static` table holds each fragment's text once, and the module's source is joined with one newline when its shader module is created, which already happens once per module, lazily. The joined text is byte-identical to the `concat!` form, so shader modules, pipelines, the browser prewarm contract, draws and picks are unchanged.

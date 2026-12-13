@@ -38,8 +38,10 @@ use crate::data_config::{MAX_CATEGORY_BAR_LABEL_CHARS, MAX_VALUE_LABEL_OFFSET, S
 use crate::layout::{NudgeReject, NudgeResult};
 use crate::text::RichText;
 
+#[cfg(feature = "energy_levels")]
 pub(crate) mod placement;
 
+#[cfg(feature = "energy_levels")]
 pub use placement::{LevelHit, LevelLayout};
 
 /// The most characters of one text field of a level, limit or transition
@@ -1827,6 +1829,13 @@ impl crate::config::Config {
             let Some(levels) = item.render_type.energy_levels() else {
                 continue;
             };
+            // A build without the `energy_levels` feature places and draws
+            // no levels, so it refuses them by name (#620).
+            if cfg!(not(feature = "energy_levels")) {
+                return Err(crate::RuleKind::FeatureDisabled {
+                    feature: "energy_levels".into(),
+                });
+            }
             levels.validate_rule()?;
             if !item.x_column.is_empty() || !item.y_column.is_empty() || item.z_column.is_some() {
                 return Err(crate::RuleKind::EnergyLevelsColumns);
@@ -2381,7 +2390,7 @@ pub(crate) fn stepped_selection(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "energy_levels"))]
 mod tests {
     use super::*;
     use crate::config::{Category, Config, DataSelectionsConfig, PickedDataRef};
@@ -2898,7 +2907,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "energy_levels"))]
 mod wavelength_label_tests {
     use super::*;
     use crate::annotation::{AnnotationSpace, AxisMap, AxisSpace, PixelSpace};
@@ -3275,7 +3284,7 @@ mod wavelength_label_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "energy_levels"))]
 mod band_tests {
     use super::*;
 
@@ -3375,7 +3384,7 @@ mod band_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "energy_levels"))]
 mod category_group_tests {
     use crate::config::{Category, CategoryGroup, CategoryGroups, Config};
     use crate::layout::{Element, NudgeResult};
@@ -3563,7 +3572,7 @@ mod category_group_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "energy_levels"))]
 mod inset_marker_tests {
     use crate::config::{Category, Config};
     use crate::layer::Subplot;
@@ -3816,7 +3825,7 @@ mod inset_marker_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "energy_levels"))]
 mod spectral_tests {
     use super::*;
 
@@ -3859,4 +3868,25 @@ mod spectral_tests {
         );
         assert_eq!(colors(WavelengthUnit::Um).color(0.58756), nm.color(587.56));
     }
+}
+
+/// Without the `energy_levels` feature an energy-level series is refused
+/// by name (#620).
+#[cfg(all(test, not(feature = "energy_levels")))]
+#[test]
+fn an_energy_level_series_is_refused_without_the_feature() {
+    let config = crate::defaults::config();
+    let series = vec![SeriesConfig::new(
+        "e",
+        "",
+        "",
+        crate::data_config::DataRenderType::EnergyLevels(EnergyLevelSeries::new()),
+    )];
+    let error = config.validate_series(&series).unwrap_err();
+    assert_eq!(
+        error.kind,
+        crate::RuleKind::FeatureDisabled {
+            feature: "energy_levels".into()
+        }
+    );
 }

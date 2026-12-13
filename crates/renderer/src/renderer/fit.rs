@@ -364,7 +364,7 @@ pub(super) fn build_fit_token_from_state(
                 horizontal: stem.direction == crate::data_config::CategoryBarDirection::Horizontal,
             },
             DataRenderType::Feynman(diagram) => FitExtentParams::Diagram {
-                extent_bits: crate::feynman_call!(Option<[[f64; 2]; 2]>, diagram.extent())
+                extent_bits: crate::kind_call!("feynman", Option<[[f64; 2]; 2]>, diagram.extent())
                     .map_err(|error| crate::renderer::feynman_error(&item.series_id, error))?
                     .map(|[lo, hi]| [lo[0], lo[1], hi[0], hi[1]].map(f64::to_bits)),
             },
@@ -2258,6 +2258,12 @@ impl Renderer {
 /// the fit and written to the SSOT (`style.level.slot_fraction`). A second
 /// fit over the same document keeps the value. A series whose records or
 /// panel cannot be placed keeps its own.
+/// Without the `energy_levels` feature there are no levels to fit: the
+/// model refuses such a series (#620).
+#[cfg(not(feature = "energy_levels"))]
+fn fit_level_slots(_config: &crate::Config, _series: &mut [SeriesConfig]) {}
+
+#[cfg(feature = "energy_levels")]
 fn fit_level_slots(config: &crate::Config, series: &mut [SeriesConfig]) {
     if !series
         .iter()
