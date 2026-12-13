@@ -50,8 +50,12 @@ impl Coordinates {
         }
     }
 
-    /// The 3D view, on a 3D chart.
+    /// The 3D view, on a 3D chart. Without the `three_d` feature (#620) no
+    /// chart is drawn in 3D, so this is `None`.
     pub fn view_3d(&self) -> Option<&View3d> {
+        if !cfg!(feature = "three_d") {
+            return None;
+        }
         match self {
             Self::View3d(view) => Some(view),
             _ => None,
@@ -106,7 +110,8 @@ impl crate::config::Config {
         }
     }
 
-    /// The 3D view, on a 3D chart.
+    /// The 3D view, on a 3D chart. Without the `three_d` feature (#620)
+    /// this is `None`: such a chart is refused (`Config::validate_chart`).
     pub fn view_3d(&self) -> Option<&View3d> {
         self.coordinates.view_3d()
     }

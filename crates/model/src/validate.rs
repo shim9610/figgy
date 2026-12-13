@@ -149,6 +149,18 @@ impl Config {
     /// the annotations, the line offset layout, the overlay expansion, and
     /// each subplot held to the same rules with its links applied.
     pub fn validate_chart(&self) -> Result<(), ConfigError> {
+        // Without the `three_d` feature the renderer draws no 3D chart, so
+        // it refuses one by name (#620).
+        if cfg!(not(feature = "three_d"))
+            && matches!(self.coordinates, crate::coordinates::Coordinates::View3d(_))
+        {
+            return Err(ConfigError::chart(
+                "view_3d",
+                crate::RuleKind::FeatureDisabled {
+                    feature: "three_d".into(),
+                },
+            ));
+        }
         let area = &self.chart_area.0;
         if area.width == 0 || area.height == 0 {
             return Err(ConfigError::chart(
@@ -357,6 +369,17 @@ impl Config {
                     field: "render_type",
                     kind: crate::RuleKind::FeatureDisabled {
                         feature: "radial".into(),
+                    },
+                });
+            }
+            // Without the `molecule` feature the renderer draws no molecule
+            // or cartoon, so it refuses them by name (#620).
+            if cfg!(not(feature = "molecule")) && item.render_type.is_molecule_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "molecule".into(),
                     },
                 });
             }
