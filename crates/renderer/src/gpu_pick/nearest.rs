@@ -136,7 +136,7 @@ impl NearestPickPipelines {
             device,
             wgpu::ShaderModuleDescriptor {
                 label: Some(module.0),
-                source: wgpu::ShaderSource::Wgsl(module.1.of(set).source.into()),
+                source: wgpu::ShaderSource::Wgsl(module.1.of(set).source().into()),
             },
         );
         let base = crate::gpu_compile::workgroup_options(device);

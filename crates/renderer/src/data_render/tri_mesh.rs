@@ -98,7 +98,7 @@ pub(crate) fn shader_module(
         device,
         wgpu::ShaderModuleDescriptor {
             label: Some("figgy triangle mesh shader"),
-            source: wgpu::ShaderSource::Wgsl(TRI_MESH_SHADER_BY_SET.of(set).source.into()),
+            source: wgpu::ShaderSource::Wgsl(TRI_MESH_SHADER_BY_SET.of(set).source().into()),
         },
     )
 }

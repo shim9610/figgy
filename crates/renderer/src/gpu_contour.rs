@@ -373,8 +373,8 @@ impl ContourLabelPipelines {
             device,
             cache,
             field_bgl,
-            CONTOUR_ANCHOR_SHADER_BY_SET.of(set).source,
-            CONTOUR_LABEL_SHADER_BY_SET.of(set).source,
+            &CONTOUR_ANCHOR_SHADER_BY_SET.of(set).source(),
+            &CONTOUR_LABEL_SHADER_BY_SET.of(set).source(),
             true,
         )
     }
@@ -521,7 +521,7 @@ impl ContourLabelPipelines {
         // coordinate ABI/math as production. Otherwise the oracle itself loses
         // hi/lo residuals on Metal and cannot test dispatch equivalence there.
         let legacy = include_str!("../tests/fixtures/contour_anchor_v013.wgsl");
-        let current = CONTOUR_ANCHOR_SHADER.source;
+        let current = CONTOUR_ANCHOR_SHADER.source();
         // The shared fragments `CONTOUR_ANCHOR_SHADER` splices, in its order:
         // what the fixture's common block was copied from.
         let common = crate::shader_assembly::wgsl_module!(
@@ -563,7 +563,7 @@ impl ContourLabelPipelines {
             None,
             field_bgl,
             &source,
-            CONTOUR_LABEL_SHADER.source,
+            &CONTOUR_LABEL_SHADER.source(),
             false,
         )
     }
@@ -1320,7 +1320,7 @@ mod tests {
             assert_eq!(attribute.shader_location, location);
         }
 
-        let shader = CONTOUR_LABEL_SHADER.source;
+        let shader = CONTOUR_LABEL_SHADER.source();
         for input in [
             "@location(0) a_x: vec2<f32>",
             "@location(1) a_y: vec2<f32>",
@@ -1351,7 +1351,7 @@ mod tests {
 
     #[test]
     fn label_shader_maps_levels_to_grid_cells_and_clamps_texel_centres() {
-        let shader = CONTOUR_LABEL_SHADER.source;
+        let shader = CONTOUR_LABEL_SHADER.source();
         for contract in [
             "let column = a_level % lp.columns;",
             "let row = a_level / lp.columns;",

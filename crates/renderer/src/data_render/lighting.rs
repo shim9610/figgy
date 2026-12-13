@@ -1,7 +1,7 @@
 //! The lighting post pass of a 3D panel (#564): outlines and ambient
 //! occlusion, from the panel composite's depth, after its series drew.
 //!
-//! One small module, assembled with `wgsl_module!` from the shared
+//! One small module, assembled with `assembled!` from the shared
 //! `common/view_depth.wgsl` (also spliced by the depth cue) and
 //! `data_render/lighting/`. It is assembled twice, differing only in the
 //! depth input: `lighting_depth_single.wgsl` reads a single-sample target's
@@ -209,7 +209,7 @@ impl LightingPipeline {
             device,
             wgpu::ShaderModuleDescriptor {
                 label: Some("figgy lighting post"),
-                source: wgpu::ShaderSource::Wgsl(lighting_shader(sample_count).source.into()),
+                source: wgpu::ShaderSource::Wgsl(lighting_shader(sample_count).source().into()),
             },
         );
         let bgl = create_lighting_bind_group_layout(device, sample_count);

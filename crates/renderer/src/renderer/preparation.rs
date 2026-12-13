@@ -289,9 +289,9 @@ impl PipelinePreparation {
                 crate::init::prewarm_compute_entries_js(
                     &self.device,
                     "contour.label.async",
-                    crate::gpu_contour::CONTOUR_ANCHOR_SHADER_BY_SET
+                    &crate::gpu_contour::CONTOUR_ANCHOR_SHADER_BY_SET
                         .of(self.pipelines.shaders.set)
-                        .source,
+                        .source(),
                     &[
                         ("anchor_project", "anchor_seed"),
                         ("anchor_project", "anchor_step"),

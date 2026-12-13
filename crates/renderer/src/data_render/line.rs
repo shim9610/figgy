@@ -724,7 +724,7 @@ mod arc_walk_tests {
         let walk = include_str!("common/arc_walk.wgsl");
         let line = include_str!("line_columnar.wgsl");
         let module = super::LINE_SHADER;
-        assert_eq!(module.source.matches(walk).count(), 1);
+        assert_eq!(module.source().matches(walk).count(), 1);
         let at = |name: &str| module.fragments.iter().position(|f| f.ends_with(name));
         assert!(at("common/arc_walk.wgsl") < at("line_columnar.wgsl"));
         assert!(walk.contains("fn arc_walk_segment(n: u32, arc_here: vec2<u32>) -> u32"));

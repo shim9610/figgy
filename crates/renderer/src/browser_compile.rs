@@ -34,7 +34,7 @@ fn call(device: &JsValue, method: &str, desc: &JsValue) -> Result<JsValue, Strin
 /// Owned JS descriptors; never attach GPU handles to the process-wide metadata.
 fn descriptors(source: &str, kind: &str) -> Result<Vec<JsValue>, String> {
     // A full module compiles to the pipelines of its basic twin, which the contract stores (#299).
-    let key = crate::gpu_compile::source_key(crate::shader_assembly::contract_source(source));
+    let key = crate::gpu_compile::source_key(&crate::shader_assembly::contract_source(source));
     CONTRACT.with(|contract| {
         let contract = contract.as_ref().map_err(|e| error(e.clone()))?;
         let mut out = Vec::new();
@@ -182,7 +182,10 @@ pub(crate) async fn compute_with_constants(
 
 /// One WGSL source and the `(stage, pipeline label)` pairs its prewarm
 /// reports, in order.
-pub(crate) type RenderSource<'a> = (&'a str, &'a [(&'static str, &'static str)]);
+pub(crate) type RenderSource<'a> = (
+    std::borrow::Cow<'a, str>,
+    &'a [(&'static str, &'static str)],
+);
 
 /// Compile the render pipelines of `sources` that `feature` includes (all
 /// of them for `None`). Every `createRenderPipelineAsync` call of every

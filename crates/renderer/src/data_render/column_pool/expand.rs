@@ -193,7 +193,7 @@ impl ColumnExpand {
                 device,
                 wgpu::ShaderModuleDescriptor {
                     label: Some("figgy column expand shader"),
-                    source: wgpu::ShaderSource::Wgsl(COLUMN_EXPAND_SHADER.source.into()),
+                    source: wgpu::ShaderSource::Wgsl(COLUMN_EXPAND_SHADER.source().into()),
                 },
             );
             // No pipeline cache: a standalone pool is built from the public

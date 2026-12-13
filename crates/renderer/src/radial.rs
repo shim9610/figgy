@@ -322,7 +322,7 @@ mod shading_tolerance_tests {
         let device = r.gpu.device();
         let source = format!(
             "{}\n{}",
-            RADIAL_SHADER.source,
+            RADIAL_SHADER.source(),
             include_str!("../tests/support/radial_per_sample.wgsl")
         );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {

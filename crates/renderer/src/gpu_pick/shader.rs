@@ -201,8 +201,8 @@ impl PickShader {
 
     /// The assembled source: [`Self::fragments`] joined with one newline.
     #[cfg(test)]
-    pub(crate) const fn source(self) -> &'static str {
-        self.assembled().source
+    pub(crate) fn source(self) -> String {
+        self.assembled().source()
     }
 
     pub(super) fn label(self) -> &'static str {
@@ -295,7 +295,7 @@ impl PickExactPipelines {
                         wgpu::ShaderModuleDescriptor {
                             label: Some(shader.label()),
                             source: wgpu::ShaderSource::Wgsl(
-                                shader.assembled_for(bundle.set).source.into(),
+                                shader.assembled_for(bundle.set).source().into(),
                             ),
                         },
                     )
@@ -438,7 +438,7 @@ pub(super) fn create_pipeline_bundle_observed(
         &device,
         wgpu::ShaderModuleDescriptor {
             label: Some(PickShader::Gate.label()),
-            source: wgpu::ShaderSource::Wgsl(PickShader::Gate.assembled_for(set).source.into()),
+            source: wgpu::ShaderSource::Wgsl(PickShader::Gate.assembled_for(set).source().into()),
         },
     );
 
@@ -648,7 +648,7 @@ pub(super) async fn create_pipeline_bundle_observed_async(
     crate::init::prewarm_compute_entries_js(
         &device,
         "gpu.pick.async",
-        PickShader::Gate.assembled_for(set).source,
+        &PickShader::Gate.assembled_for(set).source(),
         &[
             ("pick_gate_x", "pick_gate_x"),
             ("pick_gate_y", "pick_gate_y"),
@@ -665,7 +665,7 @@ pub(super) async fn create_pipeline_bundle_observed_async(
         &device,
         wgpu::ShaderModuleDescriptor {
             label: Some(PickShader::Gate.label()),
-            source: wgpu::ShaderSource::Wgsl(PickShader::Gate.assembled_for(set).source.into()),
+            source: wgpu::ShaderSource::Wgsl(PickShader::Gate.assembled_for(set).source().into()),
         },
     );
 

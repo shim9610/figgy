@@ -97,8 +97,9 @@ pub mod raster;
 mod raster;
 mod render_warning;
 mod renderer;
-/// Compile-time WGSL module assembly (`wgsl_module!`) and the table of
-/// assembled modules, for the renderer's own tests (`test-internals`).
+/// WGSL module assembly from fragment files (`assembled!`, each fragment's
+/// text stored once) and the table of assembled modules, for the
+/// renderer's own tests (`test-internals`).
 #[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub mod shader_assembly;

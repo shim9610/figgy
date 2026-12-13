@@ -527,7 +527,7 @@ async fn warm_extent_pipelines_js(device: &wgpu::Device) -> Result<(), GpuExtent
     crate::init::prewarm_compute_entries_js(
         device,
         "gpu.extent.async",
-        ERRORBAR_FIT_SHADER.source,
+        &ERRORBAR_FIT_SHADER.source(),
         &[
             ("reduce_values", "reduce_values"),
             ("reduce_states", "reduce_states"),
@@ -610,7 +610,7 @@ impl GpuErrorbarExtentEngine {
             &device,
             wgpu::ShaderModuleDescriptor {
                 label: Some("figgy series fit-bound shader"),
-                source: wgpu::ShaderSource::Wgsl(ERRORBAR_FIT_SHADER.source.into()),
+                source: wgpu::ShaderSource::Wgsl(ERRORBAR_FIT_SHADER.source().into()),
             },
         );
 
@@ -738,7 +738,7 @@ impl GpuErrorbarExtentEngine {
             &device,
             wgpu::ShaderModuleDescriptor {
                 label: Some("figgy series fit-bound shader"),
-                source: wgpu::ShaderSource::Wgsl(ERRORBAR_FIT_SHADER.source.into()),
+                source: wgpu::ShaderSource::Wgsl(ERRORBAR_FIT_SHADER.source().into()),
             },
         );
 
@@ -2369,7 +2369,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<AxisStateGpu>(), 3 * 8);
         assert_eq!(std::mem::size_of::<SeriesStateGpu>(), 6 * 8);
 
-        let shader = ERRORBAR_FIT_SHADER.source;
+        let shader = ERRORBAR_FIT_SHADER.source();
         for forbidden in [
             "struct Endpoint",
             "source_index",

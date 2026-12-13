@@ -1,9 +1,10 @@
 # Shader common definitions
 
 > The shared WGSL code lives in [`data_render/common/`](common/), one
-> fragment per block. `wgsl_module!` (`shader_assembly.rs`) splices the
-> fragments a module needs into it at compile time, so each block exists
-> once. **This document is not compiled**: it describes the contracts the
+> fragment per block. `assembled!` (`shader_assembly.rs`) lists the
+> fragments a module splices, in order; the binary holds each fragment's
+> text once (`FRAGMENTS`, #620) and the module's source is joined when its
+> shader module is created, so each block exists once. **This document is not compiled**: it describes the contracts the
 > fragments implement (layouts, bindings, invariants) and names the file
 > that holds each block.
 
@@ -74,8 +75,8 @@ To change shared shader code:
 The module lists are the `assembled!` invocations next to each pipeline
 (`data_render/<kind>.rs`, `gpu_contour.rs`, `gpu_extent.rs`,
 `gpu_pick/shader.rs`, `vector.rs`, the radial chart): one literal list per
-module gives both its source (`wgsl_module!` over the list) and its fragment
-names, and `shader_assembly::MODULES` carries both for every module. A test
+module gives both its source (the listed fragments joined with one newline,
+`Assembled::source`) and its fragment names, and `shader_assembly::MODULES` carries both for every module. A test
 holds each source to its list, and another holds each exact pick module to
 the `common/` fragments of the draw module it measures (marker to scatter,
 line to line, marker-line to both, vector to the point vector), apart from
@@ -126,7 +127,7 @@ reuse the line stroke and its fragment stage.
 `Transform`은 데이터 좌표를 NDC로 바꾸는 값, 로그축 여부, 픽셀과 NDC의 비율, 스케치·별자리 등 현재 스타일의 옵션을 전달한다. 크기는 304바이트다. `vec2<f32>` 8개, `array<vec4<f32>, 3>` 하나(바이트 오프셋 64, 원소 간 간격 16바이트), 극좌표용 `vec4<f32>` 2개(오프셋 112·128), 삼각좌표용 `vec4<f32>` 2개(오프셋 144·160), 끊긴 축의 `array<vec4<f32>, 6>` 하나(오프셋 176, 간격 16바이트)와 `vec4<f32>` 하나(오프셋 272), 확률 축의 `vec4<f32>` 하나(오프셋 288)로 구성된다.
 점 반지름과 오차 막대 끝선 길이 같은 픽셀 크기는 `Style`에 저장한다. 셰이더는 `pixel_to_ndc`로 이를 NDC 크기로 환산한다.
 
-The code is the fragment [`data_render/common/transform.wgsl`](common/transform.wgsl), spliced into each module that needs it by `wgsl_module!` (`shader_assembly.rs`).
+The code is the fragment [`data_render/common/transform.wgsl`](common/transform.wgsl), spliced into each module that needs it by `assembled!` (`shader_assembly.rs`).
 
 | 필드 | 의미 |
 |------|------|
@@ -162,7 +163,7 @@ are separate and do not consume this field.
 
 `Style`은 알파를 미리 곱한 색과 도형별 옵션을 전달한다. 크기는 80바이트, 정렬 단위는 16바이트다. 이 구조체를 쓰는 셰이더는 각자 필요한 필드만 읽는다.
 
-The code is the fragment [`data_render/common/style.wgsl`](common/style.wgsl), spliced into each module that needs it by `wgsl_module!` (`shader_assembly.rs`).
+The code is the fragment [`data_render/common/style.wgsl`](common/style.wgsl), spliced into each module that needs it by `assembled!` (`shader_assembly.rs`).
 
 | 필드 | 의미 |
 |------|------|
@@ -366,7 +367,7 @@ category bar's.
 그대로 둔다. 플래그로 두 값 중 하나를 고르는 곳(4절, 컬러맵 정규화,
 `axis_px_per_unit_at`)은 모두 이 형태를 쓴다.
 
-The code is the fragment [`data_render/common/projection.wgsl`](common/projection.wgsl), spliced into each module that needs it by `wgsl_module!` (`shader_assembly.rs`).
+The code is the fragment [`data_render/common/projection.wgsl`](common/projection.wgsl), spliced into each module that needs it by `assembled!` (`shader_assembly.rs`).
 
 호출자는 `transform.scale_log.x` 또는 `transform.scale_log.y`를 `is_log`로
 넣어 X·Y축을 독립적으로 선택한다.
@@ -421,7 +422,7 @@ the arithmetic result. Round-trip bitcasts are not rounding barriers. Log axes u
 recombined display value (`hi + lo`) before comparing against the log-transformed
 axis bounds.
 
-The code is the fragments [`data_render/common/axis_scale.wgsl`](common/axis_scale.wgsl) (`axis_data_t`, `axis_pair_to_t`) and [`data_render/common/projection.wgsl`](common/projection.wgsl) (`maybe_log`, `data_to_ndc` and the rest), spliced into each module that needs them by `wgsl_module!` (`shader_assembly.rs`).
+The code is the fragments [`data_render/common/axis_scale.wgsl`](common/axis_scale.wgsl) (`axis_data_t`, `axis_pair_to_t`) and [`data_render/common/projection.wgsl`](common/projection.wgsl) (`maybe_log`, `data_to_ndc` and the rest), spliced into each module that needs them by `assembled!` (`shader_assembly.rs`).
 
 **Broken axes** ([#200](https://github.com/shim9610/figgy/issues/200)).
 `axis_pair_to_t` takes the axis' `AxisCuts` (`cuts_of(transform.breaks,
@@ -565,7 +566,7 @@ and their derivatives per pixel (`d_angle`, `d_ty`). The centre has no
 angle: its derivatives are zero. CPU twin: none; the polar heatmap tests compute
 expected pixels from `polar_geometry` and `polar_angle_map`.
 
-The code is the fragments [`data_render/common/sample_validity.wgsl`](common/sample_validity.wgsl) (`sample_valid`, the ternary test and the polar clip's varyings) and [`data_render/common/polar.wgsl`](common/polar.wgsl) (`polar_ndc`, `polar_unproject`, `polar_sample_valid`, `polar_fragment_visible`; basic twin `polar_basic.wgsl`, "Two assemblies of every module" above), spliced into each module that needs them by `wgsl_module!` (`shader_assembly.rs`).
+The code is the fragments [`data_render/common/sample_validity.wgsl`](common/sample_validity.wgsl) (`sample_valid`, the ternary test and the polar clip's varyings) and [`data_render/common/polar.wgsl`](common/polar.wgsl) (`polar_ndc`, `polar_unproject`, `polar_sample_valid`, `polar_fragment_visible`; basic twin `polar_basic.wgsl`, "Two assemblies of every module" above), spliced into each module that needs them by `assembled!` (`shader_assembly.rs`).
 
 ## 5. 격자 샘플링(group 2)과 공통 블록 밖의 정의
 
@@ -583,7 +584,7 @@ A compiler that inlines every call (Chromium's SwiftShader, lavapipe) compiles e
 
 The fit reduction (`gpu_errorbar.wgsl`) splices the pair arithmetic fragment rather than the whole grid block, so the GPU fit bounds and the drawn field use the same rounding.
 
-The block is two fragments: [`data_render/common/grid_pair.wgsl`](common/grid_pair.wgsl) (the pair arithmetic and `pair_value`, which the errorbar and fit reduction modules splice too) and [`data_render/common/field_grid.wgsl`](common/field_grid.wgsl) (`GridColumn`, the `FIELD_*` flags, `FieldParams`, the group 2 bindings and the sampling), spliced in that order by `wgsl_module!` (`shader_assembly.rs`).
+The block is two fragments: [`data_render/common/grid_pair.wgsl`](common/grid_pair.wgsl) (the pair arithmetic and `pair_value`, which the errorbar and fit reduction modules splice too) and [`data_render/common/field_grid.wgsl`](common/field_grid.wgsl) (`GridColumn`, the `FIELD_*` flags, `FieldParams`, the group 2 bindings and the sampling), spliced in that order by `assembled!` (`shader_assembly.rs`).
 
 **Polar lookup** (`field_lookup`, `field_grid.wgsl`, and its polar half `field_polar_lookup`, `field_polar.wgsl`, #208). Every field
 entry that locates a cell first turns the fragment's (or the cursor's)
@@ -842,7 +843,7 @@ cannot pass as an argument) stays the only per-shader line. CPU twins:
 `ColorBarOptions::normalized_z`, `ColorMap::sample` and
 `PointSizeMap::radius_px`.
 
-The colour ramp is the fragment [`data_render/common/ramp.wgsl`](common/ramp.wgsl) and the size-map radius is part of [`data_render/common/marker.wgsl`](common/marker.wgsl), spliced into each module that needs them by `wgsl_module!` (`shader_assembly.rs`), the pick marker modules included.
+The colour ramp is the fragment [`data_render/common/ramp.wgsl`](common/ramp.wgsl) and the size-map radius is part of [`data_render/common/marker.wgsl`](common/marker.wgsl), spliced into each module that needs them by `assembled!` (`shader_assembly.rs`), the pick marker modules included.
 
 ### 5.5 Marker shape
 
@@ -868,7 +869,7 @@ which is the reach the picker's axis gates allow around each centre.
 
 CPU twin: the `marker_*` functions of `tests/support/cpu_twin.rs` (`cpu_twin::styled_marker_distance`).
 
-The functions and constants are the fragment [`data_render/common/marker.wgsl`](common/marker.wgsl), spliced into the scatter and pick marker modules by `wgsl_module!` (`shader_assembly.rs`).
+The functions and constants are the fragment [`data_render/common/marker.wgsl`](common/marker.wgsl), spliced into the scatter and pick marker modules by `assembled!` (`shader_assembly.rs`).
 
 The picked ring (`vs_pick_ring`, `vs_pick_ring_mapped`) is drawn around the
 same marker: its centreline lies `radius_extra_px` (`Style.cap_half_px`)
@@ -1047,7 +1048,7 @@ on the drawn one after it, and a caller drops a slot whose segment has no
 arc length. The declarations and the search are the fragment
 [`data_render/common/arc_walk.wgsl`](common/arc_walk.wgsl).
 
-The stroke constants, `line_stroke_distance`, `dash_pattern_on` and `sketch_line_offset` are the fragment [`data_render/common/line_stroke.wgsl`](common/line_stroke.wgsl), spliced into the line and pick modules by `wgsl_module!` (`shader_assembly.rs`). The noise they use is [`data_render/common/sketch_noise.wgsl`](common/sketch_noise.wgsl).
+The stroke constants, `line_stroke_distance`, `dash_pattern_on` and `sketch_line_offset` are the fragment [`data_render/common/line_stroke.wgsl`](common/line_stroke.wgsl), spliced into the line and pick modules by `assembled!` (`shader_assembly.rs`). The noise they use is [`data_render/common/sketch_noise.wgsl`](common/sketch_noise.wgsl).
 
 ### 5.7 Styled markers
 
@@ -1117,7 +1118,7 @@ diagonal, since a head is centred on the path. The pick line modules
 splice `arrow.wgsl` and `path_arrow.wgsl` for it; the CPU twin does not
 model the heads, which `pick_draw_agreement` holds to the paint.
 
-The glyph (the `ARROW_*` constants, `ArrowStyle`, `ArrowPlacement` and the `arrow_*` functions) and `axis_px_per_unit_at` are the fragment [`data_render/common/arrow.wgsl`](common/arrow.wgsl), spliced into the vector modules and the pick vector module by `wgsl_module!` (`shader_assembly.rs`). Its pair step `pair_add` is in [`data_render/common/grid_pair.wgsl`](common/grid_pair.wgsl), which every module splicing `arrow.wgsl` splices too.
+The glyph (the `ARROW_*` constants, `ArrowStyle`, `ArrowPlacement` and the `arrow_*` functions) and `axis_px_per_unit_at` are the fragment [`data_render/common/arrow.wgsl`](common/arrow.wgsl), spliced into the vector modules and the pick vector module by `assembled!` (`shader_assembly.rs`). Its pair step `pair_add` is in [`data_render/common/grid_pair.wgsl`](common/grid_pair.wgsl), which every module splicing `arrow.wgsl` splices too.
 
 ### 5.9 Material surface
 
@@ -1237,7 +1238,7 @@ Neither constant has a Rust twin: the CPU bakes the atlas cell (`gutter`,
 The struct, the constants and the two functions are the fragment
 [`data_render/common/contour_label_box.wgsl`](common/contour_label_box.wgsl),
 spliced after `projection.wgsl` into the contour label and field modules by
-`wgsl_module!` (`shader_assembly.rs`).
+`assembled!` (`shader_assembly.rs`).
 
 ### 5.11 Error-bar quads
 
@@ -1335,7 +1336,7 @@ has no error bars.
 The struct, the constants and the functions are the fragment
 [`data_render/common/errorbar_segment.wgsl`](common/errorbar_segment.wgsl),
 spliced after `sketch_noise.wgsl` into the errorbar module and the pick
-marker modules by `wgsl_module!` (`shader_assembly.rs`).
+marker modules by `assembled!` (`shader_assembly.rs`).
 
 #### Stems (#206)
 
@@ -2211,7 +2212,7 @@ the surface and the triangle mesh splice it, so a surface is coloured
 exactly as the heatmap of its grid and a mesh's contours are searched and
 composited as the heatmap's.
 
-The surface modules (`surface_mesh/`, assembled by `wgsl_module!` with the
+The surface modules (`surface_mesh/`, assembled by `assembled!` with the
 field grid, the field paint, the ramp, the material and the projection)
 read `SurfaceParams` at group 3 binding 5 (`surface_params.wgsl`, CPU twin
 `surface_mesh.rs::SurfaceParamsGpu`, 80 B: the colour grid's column base,

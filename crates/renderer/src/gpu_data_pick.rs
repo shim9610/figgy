@@ -679,7 +679,7 @@ impl DataPickKernel {
 
     /// The WGSL source its pipeline compiles, for the shader set `set`.
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn source(self, set: crate::shader_assembly::ShaderSet) -> &'static str {
+    pub(crate) fn source(self, set: crate::shader_assembly::ShaderSet) -> String {
         match self {
             Self::Histogram
             | Self::CategoryBar
@@ -693,23 +693,23 @@ impl DataPickKernel {
             | Self::ValueLabelsRange
             | Self::ReduceHistogram
             | Self::ReduceCategory
-            | Self::ReduceValueLabels => crate::data_render::BAR_SHADER_BY_SET.of(set).source,
+            | Self::ReduceValueLabels => crate::data_render::BAR_SHADER_BY_SET.of(set).source(),
             Self::FieldContour | Self::FieldCell => {
-                crate::data_render::FIELD_SHADER_BY_SET.of(set).source
+                crate::data_render::FIELD_SHADER_BY_SET.of(set).source()
             }
             Self::VectorCell => crate::data_render::vector::assemble_by_set(
                 crate::data_render::vector::VectorInput::Grid,
                 set,
             ),
             Self::Parallel | Self::ReduceParallel => {
-                crate::data_render::LINE_SHADER_BY_SET.of(set).source
+                crate::data_render::LINE_SHADER_BY_SET.of(set).source()
             }
             Self::TriMesh | Self::ReduceTriMesh => {
                 crate::data_render::tri_mesh::TRI_MESH_SHADER_BY_SET
                     .of(set)
-                    .source
+                    .source()
             }
-            Self::StreamReduceData | Self::StreamReducePoint => STREAM_REDUCE_SHADER,
+            Self::StreamReduceData | Self::StreamReducePoint => STREAM_REDUCE_SHADER.to_owned(),
         }
     }
 }
@@ -754,13 +754,11 @@ fn oracle_{entry}(@builtin(local_invocation_index) local_index: u32) {{
             )
         };
         let base = match kernel {
-            DataPickKernel::Parallel => crate::data_render::LINE_SHADER_BY_SET.of(set).source,
-            DataPickKernel::TriMesh => {
-                crate::data_render::tri_mesh::TRI_MESH_SHADER_BY_SET
-                    .of(set)
-                    .source
-            }
-            _ => crate::data_render::BAR_SHADER_BY_SET.of(set).source,
+            DataPickKernel::Parallel => crate::data_render::LINE_SHADER_BY_SET.of(set).source(),
+            DataPickKernel::TriMesh => crate::data_render::tri_mesh::TRI_MESH_SHADER_BY_SET
+                .of(set)
+                .source(),
+            _ => crate::data_render::BAR_SHADER_BY_SET.of(set).source(),
         };
         let oracle = match kernel {
             DataPickKernel::Histogram => bar("data_pick_query.data.z", "data_pick_bar(row)"),
@@ -3057,14 +3055,14 @@ mod stream_tests {
             &device,
             wgpu::ShaderModuleDescriptor {
                 label: None,
-                source: wgpu::ShaderSource::Wgsl(crate::data_render::BAR_SHADER.source.into()),
+                source: wgpu::ShaderSource::Wgsl(crate::data_render::BAR_SHADER.source().into()),
             },
         );
         let field = crate::gpu_compile::shader_module(
             &device,
             wgpu::ShaderModuleDescriptor {
                 label: None,
-                source: wgpu::ShaderSource::Wgsl(crate::data_render::FIELD_SHADER.source.into()),
+                source: wgpu::ShaderSource::Wgsl(crate::data_render::FIELD_SHADER.source().into()),
             },
         );
         let vector_grid = data_render::vector::shader_module(
@@ -3082,7 +3080,7 @@ mod stream_tests {
             &device,
             wgpu::ShaderModuleDescriptor {
                 label: None,
-                source: wgpu::ShaderSource::Wgsl(crate::data_render::LINE_SHADER.source.into()),
+                source: wgpu::ShaderSource::Wgsl(crate::data_render::LINE_SHADER.source().into()),
             },
         );
         DataPickPipelineBundle::new_observed(

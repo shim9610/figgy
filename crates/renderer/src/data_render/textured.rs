@@ -314,7 +314,7 @@ impl ShaderModules {
             device,
             wgpu::ShaderModuleDescriptor {
                 label: Some("figgy line columnar shader"),
-                source: wgpu::ShaderSource::Wgsl(super::LINE_SHADER_BY_SET.of(set).source.into()),
+                source: wgpu::ShaderSource::Wgsl(super::LINE_SHADER_BY_SET.of(set).source().into()),
             },
         )
     }
@@ -324,7 +324,7 @@ impl ShaderModules {
             wgpu::ShaderModuleDescriptor {
                 label: Some("figgy scatter columnar shader"),
                 source: wgpu::ShaderSource::Wgsl(
-                    super::SCATTER_SHADER_BY_SET.of(set).source.into(),
+                    super::SCATTER_SHADER_BY_SET.of(set).source().into(),
                 ),
             },
         )
@@ -335,7 +335,7 @@ impl ShaderModules {
             wgpu::ShaderModuleDescriptor {
                 label: Some("figgy errorbar columnar shader"),
                 source: wgpu::ShaderSource::Wgsl(
-                    super::ERRORBAR_SHADER_BY_SET.of(set).source.into(),
+                    super::ERRORBAR_SHADER_BY_SET.of(set).source().into(),
                 ),
             },
         )
@@ -345,7 +345,7 @@ impl ShaderModules {
             device,
             wgpu::ShaderModuleDescriptor {
                 label: Some("figgy bar columnar shader"),
-                source: wgpu::ShaderSource::Wgsl(super::BAR_SHADER_BY_SET.of(set).source.into()),
+                source: wgpu::ShaderSource::Wgsl(super::BAR_SHADER_BY_SET.of(set).source().into()),
             },
         )
     }
@@ -354,7 +354,9 @@ impl ShaderModules {
             device,
             wgpu::ShaderModuleDescriptor {
                 label: Some("figgy field columnar shader"),
-                source: wgpu::ShaderSource::Wgsl(super::FIELD_SHADER_BY_SET.of(set).source.into()),
+                source: wgpu::ShaderSource::Wgsl(
+                    super::FIELD_SHADER_BY_SET.of(set).source().into(),
+                ),
             },
         )
     }
@@ -370,7 +372,7 @@ pub(crate) fn browser_render_sources(
 ) -> [crate::browser_compile::RenderSource<'static>; 7] {
     [
         (
-            super::LINE_SHADER_BY_SET.of(set).source,
+            super::LINE_SHADER_BY_SET.of(set).source().into(),
             &[
                 ("precise line", "figgy line columnar pipeline"),
                 ("colour-mapped line", "figgy line mapped pipeline"),
@@ -390,7 +392,7 @@ pub(crate) fn browser_render_sources(
             ],
         ),
         (
-            super::SCATTER_SHADER_BY_SET.of(set).source,
+            super::SCATTER_SHADER_BY_SET.of(set).source().into(),
             &[
                 ("precise scatter", "figgy scatter columnar pipeline"),
                 ("mapped scatter", "figgy scatter mapped pipeline"),
@@ -408,7 +410,7 @@ pub(crate) fn browser_render_sources(
             ],
         ),
         (
-            super::ERRORBAR_SHADER_BY_SET.of(set).source,
+            super::ERRORBAR_SHADER_BY_SET.of(set).source().into(),
             &[
                 ("precise errorbar", "figgy errorbar columnar pipeline"),
                 ("mapped errorbar", "figgy errorbar mapped pipeline"),
@@ -417,7 +419,7 @@ pub(crate) fn browser_render_sources(
             ],
         ),
         (
-            super::BAR_SHADER_BY_SET.of(set).source,
+            super::BAR_SHADER_BY_SET.of(set).source().into(),
             &[
                 ("histogram bars", "figgy bar columnar pipeline"),
                 (
@@ -432,7 +434,7 @@ pub(crate) fn browser_render_sources(
             ],
         ),
         (
-            super::FIELD_SHADER_BY_SET.of(set).source,
+            super::FIELD_SHADER_BY_SET.of(set).source().into(),
             &[
                 ("heatmap field", "figgy field columnar pipeline"),
                 ("contour field", "figgy field contour pipeline"),
@@ -444,7 +446,10 @@ pub(crate) fn browser_render_sources(
             ],
         ),
         (
-            super::tri_mesh::TRI_MESH_SHADER_BY_SET.of(set).source,
+            super::tri_mesh::TRI_MESH_SHADER_BY_SET
+                .of(set)
+                .source()
+                .into(),
             &[
                 ("triangle mesh", "figgy triangle mesh field pipeline"),
                 (
@@ -456,7 +461,8 @@ pub(crate) fn browser_render_sources(
         (
             crate::gpu_contour::CONTOUR_LABEL_SHADER_BY_SET
                 .of(set)
-                .source,
+                .source()
+                .into(),
             &[("contour labels", "figgy contour label pipeline")],
         ),
     ]
@@ -507,7 +513,10 @@ pub(crate) fn browser_on_demand_compute_source(
     ];
     let sources: [crate::browser_compile::RenderSource<'static>; 4] = [
         (
-            super::line_arc::LINE_ARC_SHADER_BY_SET.of(set).source,
+            super::line_arc::LINE_ARC_SHADER_BY_SET
+                .of(set)
+                .source()
+                .into(),
             &[
                 ("arc prefix scan", super::line_arc::ARC_SCAN_LABEL),
                 ("3D arc prefix scan", super::line_arc::ARC_SCAN_3D_LABEL),
@@ -516,7 +525,8 @@ pub(crate) fn browser_on_demand_compute_source(
         (
             super::ternary_region::TERNARY_REGION_SHADER_BY_SET
                 .of(set)
-                .source,
+                .source()
+                .into(),
             &[(
                 "ternary ring-start scan",
                 super::ternary_region::RING_SCAN_LABEL,
@@ -525,11 +535,12 @@ pub(crate) fn browser_on_demand_compute_source(
         (
             crate::gpu_contour::CONTOUR_ANCHOR_SHADER_BY_SET
                 .of(set)
-                .source,
+                .source()
+                .into(),
             &ANCHORS,
         ),
         (
-            super::BAR_SHADER_BY_SET.of(set).source,
+            super::BAR_SHADER_BY_SET.of(set).source().into(),
             &[(
                 "histogram pixel envelope",
                 super::bar_envelope::ENVELOPE_SCAN_LABEL,
@@ -592,39 +603,56 @@ fn browser_on_demand_sources(
     ];
     let sources: [crate::browser_compile::RenderSource<'static>; 6] = [
         (
-            super::vector::VECTOR_POINTS_SHADER_BY_SET.of(set).source,
+            super::vector::VECTOR_POINTS_SHADER_BY_SET
+                .of(set)
+                .source()
+                .into(),
             &[("vector points", "figgy vector points pipeline")],
         ),
         (
-            super::vector::VECTOR_GRID_SHADER_BY_SET.of(set).source,
+            super::vector::VECTOR_GRID_SHADER_BY_SET
+                .of(set)
+                .source()
+                .into(),
             &[("vector grid", "figgy vector grid pipeline")],
         ),
         (
-            super::vector::VECTOR_PATH_SHADER_BY_SET.of(set).source,
+            super::vector::VECTOR_PATH_SHADER_BY_SET
+                .of(set)
+                .source()
+                .into(),
             &[("vector path", "figgy vector path pipeline")],
         ),
         (
-            super::vector::VECTOR_POINTS_3D_SHADER_BY_SET.of(set).source,
+            super::vector::VECTOR_POINTS_3D_SHADER_BY_SET
+                .of(set)
+                .source()
+                .into(),
             &[
                 ("3D vector", "figgy vector 3D pipeline"),
                 ("3D vector pick", "figgy vector 3D pick pipeline"),
             ],
         ),
         (
-            super::surface_mesh::SURFACE_SHADER_BY_SET.of(set).source,
+            super::surface_mesh::SURFACE_SHADER_BY_SET
+                .of(set)
+                .source()
+                .into(),
             &SURFACE,
         ),
         (
             super::surface_mesh::TRI_SURFACE_SHADER_BY_SET
                 .of(set)
-                .source,
+                .source()
+                .into(),
             &TRI_SURFACE,
         ),
     ];
     let region: crate::browser_compile::RenderSource<'static> = (
         super::ternary_region::TERNARY_REGION_SHADER_BY_SET
             .of(set)
-            .source,
+            .source()
+            .into(),
         &[
             (
                 "ternary region stencil",
@@ -638,9 +666,9 @@ fn browser_on_demand_sources(
     );
     let [a, b, c, d, e, f] = sources;
     let molecule: crate::browser_compile::RenderSource<'static> =
-        (MoleculePass::Draw.source(set), &MOLECULE);
+        (MoleculePass::Draw.source(set).into(), &MOLECULE);
     let cartoon: crate::browser_compile::RenderSource<'static> =
-        (CartoonPass::Draw.source(set), &CARTOON);
+        (CartoonPass::Draw.source(set).into(), &CARTOON);
     use super::lighting::{
         LIGHTING_MSAA_PIPELINE_LABEL, LIGHTING_PIPELINE_LABEL, LIGHTING_SHADER_MULTI,
         LIGHTING_SHADER_SINGLE,
@@ -648,9 +676,9 @@ fn browser_on_demand_sources(
     const LIGHTING: [(&str, &str); 1] = [("3D lighting", LIGHTING_PIPELINE_LABEL)];
     const LIGHTING_MSAA: [(&str, &str); 1] = [("3D lighting", LIGHTING_MSAA_PIPELINE_LABEL)];
     let lighting: crate::browser_compile::RenderSource<'static> =
-        (LIGHTING_SHADER_SINGLE.source, &LIGHTING);
+        (LIGHTING_SHADER_SINGLE.source().into(), &LIGHTING);
     let lighting_msaa: crate::browser_compile::RenderSource<'static> =
-        (LIGHTING_SHADER_MULTI.source, &LIGHTING_MSAA);
+        (LIGHTING_SHADER_MULTI.source().into(), &LIGHTING_MSAA);
     [
         a,
         b,
@@ -692,12 +720,11 @@ pub(crate) async fn prewarm_browser_render_feature(
     }
     let data = browser_render_sources(set);
     let fullscreen: crate::browser_compile::RenderSource<'static> = (
-        include_str!("fullscreen_textured.wgsl"),
+        include_str!("fullscreen_textured.wgsl").into(),
         &[("fullscreen textured", "figgy fullscreen textured pipeline")],
     );
-    let groups: [crate::browser_compile::RenderSource<'_>; 8] = [
-        fullscreen, data[0], data[1], data[2], data[3], data[4], data[5], data[6],
-    ];
+    let [a, b, c, d, e, f, g] = data;
+    let groups: [crate::browser_compile::RenderSource<'_>; 8] = [fullscreen, a, b, c, d, e, f, g];
     crate::browser_compile::render(
         device,
         &groups,

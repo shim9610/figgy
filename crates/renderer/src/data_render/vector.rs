@@ -170,20 +170,17 @@ pub const VECTOR_POINTS_3D_SHADER: crate::shader_assembly::Assembled =
 /// `every_module_is_its_fragments_concatenated` holds it to its fragment
 /// list.
 #[cfg(any(test, feature = "test-internals"))]
-pub const fn assemble(input: VectorInput) -> &'static str {
+pub fn assemble(input: VectorInput) -> String {
     assemble_by_set(input, crate::shader_assembly::ShaderSet::Full)
 }
 
 /// [`assemble`] for either shader set (#299).
-pub const fn assemble_by_set(
-    input: VectorInput,
-    set: crate::shader_assembly::ShaderSet,
-) -> &'static str {
+pub fn assemble_by_set(input: VectorInput, set: crate::shader_assembly::ShaderSet) -> String {
     match input {
-        VectorInput::Points => VECTOR_POINTS_SHADER_BY_SET.of(set).source,
-        VectorInput::Grid => VECTOR_GRID_SHADER_BY_SET.of(set).source,
-        VectorInput::Path => VECTOR_PATH_SHADER_BY_SET.of(set).source,
-        VectorInput::Points3d => VECTOR_POINTS_3D_SHADER_BY_SET.of(set).source,
+        VectorInput::Points => VECTOR_POINTS_SHADER_BY_SET.of(set).source(),
+        VectorInput::Grid => VECTOR_GRID_SHADER_BY_SET.of(set).source(),
+        VectorInput::Path => VECTOR_PATH_SHADER_BY_SET.of(set).source(),
+        VectorInput::Points3d => VECTOR_POINTS_3D_SHADER_BY_SET.of(set).source(),
     }
 }
 
@@ -665,8 +662,8 @@ mod tests {
     fn assembled_vector_shaders_parse() {
         for input in VectorInput::ALL {
             let source = assemble(input);
-            if let Err(error) = wgpu::naga::front::wgsl::parse_str(source) {
-                panic!("{input:?}: {}", error.emit_to_string(source));
+            if let Err(error) = wgpu::naga::front::wgsl::parse_str(&source) {
+                panic!("{input:?}: {}", error.emit_to_string(&source));
             }
         }
     }
