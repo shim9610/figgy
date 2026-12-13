@@ -118,11 +118,12 @@ impl FiggyChart {
     /// monotonic chart with no sources lent (#271).
     fn export_source(&self) -> renderer::ExportSource<'static> {
         match self.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(chart) => renderer::ExportSource::Monotonic {
                 chart,
                 monotonic: &[],
             },
-            None => renderer::ExportSource::Registered(self.chart_id),
+            _ => renderer::ExportSource::Registered(self.chart_id),
         }
     }
 }

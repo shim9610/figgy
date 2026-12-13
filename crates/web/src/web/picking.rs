@@ -59,6 +59,7 @@ impl FiggyChart {
         let layer: renderer::LayerRef =
             serde_json::from_str(&value_text(&layer, "layer")?).map_err(js_err)?;
         let stored = match self.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => {
                 self.renderer
                     .monotonic_chart(id)
@@ -68,7 +69,7 @@ impl FiggyChart {
                     .map_err(js_err)?;
                 self.chart_config()?.active_layer()
             }
-            None => self
+            _ => self
                 .renderer
                 .chart_mut(self.chart_id)
                 .and_then(|mut chart| chart.set_active_layer(layer))
@@ -224,11 +225,12 @@ impl FiggyChart {
     #[wasm_bindgen(js_name = stepSelection)]
     pub fn step_selection(&mut self, dx: i32, dy: i32) -> Result<bool, JsValue> {
         let stepped = match self.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => self
                 .renderer
                 .monotonic_chart(id)
                 .and_then(|mut chart| chart.step_selection(dx, dy)),
-            None => self
+            _ => self
                 .renderer
                 .chart_mut(self.chart_id)
                 .and_then(|mut chart| chart.step_selection(dx, dy)),
@@ -259,13 +261,14 @@ impl FiggyChart {
             .await
             .map_err(js_err)?;
         match self.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => self
                 .renderer
                 .monotonic_chart(id)
                 .map_err(js_err)?
                 .prepare_picking()
                 .map_err(js_err),
-            None => self
+            _ => self
                 .renderer
                 .chart_mut(self.chart_id)
                 .and_then(|mut chart| chart.prepare_picking())
@@ -320,6 +323,7 @@ impl FiggyChart {
     /// The request of a pick at canvas pixel `at` on a monotonic chart, as
     /// the window builds it for a general one: the document fitted to the
     /// surface.
+    #[cfg(feature = "monotonic")]
     fn monotonic_pick_request(
         &self,
         id: renderer::MonotonicChartId,
@@ -349,6 +353,7 @@ impl FiggyChart {
         max_distance_px: f32,
     ) -> Result<renderer::GpuDataPickTicket, JsValue> {
         match self.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => {
                 let request = self.monotonic_pick_request(id, at, max_distance_px)?;
                 self.renderer
@@ -356,7 +361,7 @@ impl FiggyChart {
                     .and_then(|mut chart| chart.pick_data(request))
                     .map_err(js_err)
             }
-            None => self
+            _ => self
                 .renderer
                 .pick_window_data(self.chart_id, at, max_distance_px)
                 .map_err(js_err),
@@ -457,6 +462,7 @@ impl FiggyChart {
             }
         }
         let ticket = match self.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => {
                 let request = self.monotonic_pick_request(id, [x, y], max_distance_px)?;
                 self.renderer
@@ -465,7 +471,7 @@ impl FiggyChart {
                     .pick(request)
                     .map_err(js_err)?
             }
-            None => self
+            _ => self
                 .renderer
                 .pick_window_point(self.chart_id, [x, y], max_distance_px)
                 .map_err(js_err)?,
@@ -1010,11 +1016,12 @@ impl FiggyChart {
         // Borrow the renderer field alone, so the pointer state below stays
         // assignable while the placed config is in use.
         let (display_config, _, _) = match self.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => self
                 .renderer
                 .monotonic_chart_ref(id)
                 .map(|chart| chart.display_config()),
-            None => self
+            _ => self
                 .renderer
                 .chart(self.chart_id)
                 .map(|chart| chart.display_config()),
@@ -1244,11 +1251,12 @@ impl FiggyChart {
     /// Show `guides` with the chart element's selection box (#440).
     fn show_snap_guides(&mut self, guides: renderer::layout::SnapGuides) -> Result<(), JsValue> {
         match self.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => self
                 .renderer
                 .monotonic_chart(id)
                 .and_then(|mut chart| chart.set_snap_guides(guides)),
-            None => self
+            _ => self
                 .renderer
                 .chart_mut(self.chart_id)
                 .and_then(|mut chart| chart.set_snap_guides(guides)),
@@ -1308,6 +1316,9 @@ impl FiggyChart {
         let Some(id) = self.monotonic else {
             return self.replace_chart_config(config);
         };
+        #[cfg(not(feature = "monotonic"))]
+        match id {}
+        #[cfg(feature = "monotonic")]
         match self
             .renderer
             .monotonic_chart(id)

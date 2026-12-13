@@ -435,6 +435,8 @@ fn fitted_axis_range(
 
 /// Fit one axis that has no partner, such as an overlay's y axis, to
 /// `ext` with the auto-fit rules ([`fitted_axis_range`], [`apply_axis_range`]).
+/// Used by the monotonic chart's fits (#620).
+#[cfg(feature = "monotonic")]
 pub(crate) fn apply_axis_fit(
     axis: &mut crate::config::AxisOptions,
     ext: &FitExtent,

@@ -3778,6 +3778,7 @@ mod mutation;
 /// data, so it needs no source; a group without data draws nothing until
 /// its full call. The y range is not mapping. No frame ever fails for a
 /// missing source.
+#[cfg(feature = "monotonic")]
 #[test]
 fn monotonic_edits_refresh_first_frame_or_go_through_the_full_call() {
     use crate::monotonic::{MappingChange, MonotonicSlices};

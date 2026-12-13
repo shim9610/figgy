@@ -722,7 +722,9 @@ impl FiggyChart {
         // A monotonic chart the kernel shows (#271) takes its document
         // through its editor, before the cascade: the renderer removes its
         // series that read the column with the column.
+        #[cfg_attr(not(feature = "monotonic"), allow(unused_mut))]
         let mut shown = None;
+        #[cfg(feature = "monotonic")]
         if let Some(monotonic) = self.monotonic {
             let previous = self
                 .renderer

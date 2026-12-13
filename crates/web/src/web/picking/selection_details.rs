@@ -46,6 +46,7 @@ impl FiggyChart {
             }
             // A monotonic series' point is a kept point of its envelope
             // (#271): its x and y are read from the envelope, not the GPU.
+            #[cfg(feature = "monotonic")]
             PickedDataRef::Point { point_index, .. } if series.monotonic().is_some() => {
                 self.monotonic_point_details(&series, point_index, &mut result)?;
             }
@@ -203,6 +204,7 @@ impl FiggyChart {
         Ok(())
     }
 
+    #[cfg(feature = "monotonic")]
     fn monotonic_point_details(
         &self,
         series: &SeriesConfig,

@@ -30,7 +30,7 @@ serde = { version = "1", features = ["derive", "rc"], optional = true }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [features]
-default = ["helpers", "feynman", "energy_levels"]
+default = ["helpers", "feynman", "energy_levels", "monotonic"]
 # Series kinds (#620), on by default. Without one, the model keeps the
 # kind's types and their serialization, so every document parses, and
 # refuses a series of that kind by name (`RuleKind::FeatureDisabled`).
@@ -38,6 +38,9 @@ default = ["helpers", "feynman", "energy_levels"]
 feynman = []
 # Energy levels: their placement, drawing, picking and fits.
 energy_levels = []
+# Monotonic-x line charts (#271): the sources, the M4 reduction and the
+# envelope. The error types stay, as the renderer's errors name them.
+monotonic = []
 # Host conveniences: `Default` on the document types and the `default`
 # module's functions (#266). The model and renderer libraries build without
 # it, so their own code cannot fall back on a default.

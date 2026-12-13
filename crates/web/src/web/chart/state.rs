@@ -19,11 +19,12 @@ impl FiggyChart {
 
     pub(in crate::web) fn chart_config(&self) -> Result<&renderer::Config, JsValue> {
         match self.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => self
                 .renderer
                 .monotonic_chart_ref(id)
                 .map(|chart| chart.config()),
-            None => self
+            _ => self
                 .renderer
                 .chart(self.chart_id)
                 .map(|chart| chart.config()),
@@ -33,11 +34,12 @@ impl FiggyChart {
 
     pub(in crate::web) fn chart_series(&self) -> Result<&[SeriesConfig], JsValue> {
         match self.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => self
                 .renderer
                 .monotonic_chart_ref(id)
                 .map(|chart| chart.series()),
-            None => self
+            _ => self
                 .renderer
                 .chart(self.chart_id)
                 .map(|chart| chart.series()),
@@ -47,11 +49,12 @@ impl FiggyChart {
 
     pub(in crate::web) fn chart_selection(&self) -> Result<Option<HitId>, JsValue> {
         match self.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => self
                 .renderer
                 .monotonic_chart_ref(id)
                 .map(|chart| chart.selection()),
-            None => self
+            _ => self
                 .renderer
                 .chart(self.chart_id)
                 .map(|chart| chart.selection()),
@@ -65,11 +68,12 @@ impl FiggyChart {
         selected: Option<HitId>,
     ) -> Result<(), JsValue> {
         match self.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => self
                 .renderer
                 .monotonic_chart(id)
                 .and_then(|mut chart| chart.set_selection(selected)),
-            None => self
+            _ => self
                 .renderer
                 .chart_mut(self.chart_id)
                 .and_then(|mut chart| chart.set_selection(selected)),
@@ -86,6 +90,7 @@ impl FiggyChart {
     ) -> Result<(), JsValue> {
         crate::web::fill_annotation_ids(&mut config.annotations.items);
         match self.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => self
                 .renderer
                 .monotonic_chart(id)
@@ -97,7 +102,7 @@ impl FiggyChart {
                         kind,
                     })
                 }),
-            None => self
+            _ => self
                 .renderer
                 .chart_mut(self.chart_id)
                 .and_then(|mut chart| chart.set_config(config))
@@ -136,11 +141,12 @@ impl FiggyChart {
     ) -> Result<(), JsValue> {
         place_feynman_vertices(&mut series)?;
         match self.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => self
                 .renderer
                 .monotonic_chart(id)
                 .and_then(|mut chart| chart.set_series(series)),
-            None => self
+            _ => self
                 .renderer
                 .chart_mut(self.chart_id)
                 .and_then(|mut chart| chart.set_series(series)),
@@ -159,6 +165,7 @@ impl FiggyChart {
         place_feynman_vertices(&mut series)?;
         match self.monotonic {
             // The series first; a document the editor refuses puts them back.
+            #[cfg(feature = "monotonic")]
             Some(id) => {
                 let previous = self.chart_series()?.to_vec();
                 self.renderer
@@ -174,7 +181,7 @@ impl FiggyChart {
                     return Err(error);
                 }
             }
-            None => self
+            _ => self
                 .renderer
                 .chart_mut(self.chart_id)
                 .and_then(|mut chart| chart.set_state(config, series))
@@ -269,11 +276,12 @@ impl FiggyChart {
         &self,
     ) -> Result<(std::borrow::Cow<'_, renderer::config::Config>, Rect, f32), JsValue> {
         match self.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => self
                 .renderer
                 .monotonic_chart_ref(id)
                 .map(|chart| chart.display_config()),
-            None => self
+            _ => self
                 .renderer
                 .chart(self.chart_id)
                 .map(|chart| chart.display_config()),
@@ -283,11 +291,12 @@ impl FiggyChart {
 
     pub(super) fn render_stamp(&self) -> Result<renderer::ChartRenderStamp, JsValue> {
         match self.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => self
                 .renderer
                 .monotonic_chart_ref(id)
                 .map(|chart| chart.render_stamp()),
-            None => self
+            _ => self
                 .renderer
                 .chart(self.chart_id)
                 .map(|chart| chart.render_stamp()),
@@ -538,11 +547,12 @@ impl FiggyChart {
         #[wasm_bindgen(js_name = seriesId)] series_id: &str,
     ) -> Result<JsValue, JsValue> {
         let info = match self.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => self
                 .renderer
                 .monotonic_chart_ref(id)
                 .and_then(|chart| chart.series_draw_info(series_id)),
-            None => self
+            _ => self
                 .renderer
                 .chart(self.chart_id)
                 .and_then(|chart| chart.series_draw_info(series_id)),

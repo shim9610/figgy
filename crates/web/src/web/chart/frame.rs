@@ -281,6 +281,7 @@ impl FiggyChart {
         // `ChartMut::set_display`, skipping a series whose source is not
         // resident (#160).
         match self.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(chart) => self.renderer.draw_monotonic(
                 self.clear_color,
                 &mut [renderer::MonotonicChartDrawItem {
@@ -288,7 +289,7 @@ impl FiggyChart {
                     view: &mut self.view,
                 }],
             ),
-            None => self.renderer.draw_registered(
+            _ => self.renderer.draw_registered(
                 self.clear_color,
                 &mut [RegisteredChartDrawItem {
                     chart_id: self.chart_id,
@@ -369,6 +370,44 @@ impl FiggyChart {
         Ok(())
     }
 
+    /// Fits the chart's layout to its labels and titles and applies it
+    /// (`Renderer::fit_layout`, #271). It can move the plot's edges, so on
+    /// a chart with monotonic series it takes the sources of the chart's
+    /// monotonic groups as `resizeMonotonic` does. A chart without
+    /// monotonic series takes no argument: `chart.fitLayout()`; its range
+    /// links without an exit then get the ones the layout chooses (#357),
+    /// written by the frame that finds their GPU gather complete. Without
+    /// the `monotonic` feature (#620) `sources` is not read.
+    #[wasm_bindgen(js_name = fitLayout)]
+    pub fn fit_layout(
+        &mut self,
+        #[wasm_bindgen(unchecked_optional_param_type = "FiggyMonotonicSource[]")] sources: Option<
+            js_sys::Array,
+        >,
+    ) -> Result<(), JsValue> {
+        #[cfg(feature = "monotonic")]
+        if self.fit_monotonic_layout(sources)? {
+            return self.sync_hitmap();
+        }
+        #[cfg(not(feature = "monotonic"))]
+        let _ = sources;
+        let config = self.chart_config()?;
+        let measure = renderer::CpuTextMeasure::for_style(&config.draw_style);
+        let laid_out = renderer::layout::auto_layout(config, &measure);
+        self.renderer
+            .chart_mut(self.chart_id)
+            .and_then(|mut chart| chart.set_config(laid_out))
+            .map_err(js_err)?;
+        // The links' exits in the new layout (#357): written by the frame
+        // that finds their GPU gather complete.
+        self.renderer
+            .chart_mut(self.chart_id)
+            .and_then(|mut chart| chart.fit_link_exits())
+            .map_err(js_err)?;
+        self.request_host_redraw();
+        self.sync_hitmap()
+    }
+
     /// Resize the swap chain viewport. The chart Config keeps its
     /// document/export `chart_area`; live rendering scales that logical
     /// document into this surface.
@@ -377,6 +416,7 @@ impl FiggyChart {
         // A monotonic chart resizes through its resize call (#271): with no
         // sources it is refused when a group's mapping would move
         // (`resize_monotonic` takes them).
+        #[cfg(feature = "monotonic")]
         if self.monotonic.is_some() {
             return self.resize_monotonic(w, h, js_sys::Array::new(), JsValue::UNDEFINED);
         }

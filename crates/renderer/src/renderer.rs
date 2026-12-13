@@ -58,10 +58,13 @@ use std::sync::Arc;
 mod monotonic;
 pub(crate) use monotonic::MonotonicPickRows;
 use monotonic::{Lender, Placement, lend_none};
+#[cfg(feature = "monotonic")]
 pub use monotonic::{MonotonicGroupRef, MonotonicRange, MonotonicSourceNeed};
 mod chart_handle;
 pub use chart_handle::{ChartMut, ChartRef, DisplayHold};
+#[cfg(feature = "monotonic")]
 mod monotonic_chart;
+#[cfg(feature = "monotonic")]
 pub use monotonic_chart::{
     MonotonicChart, MonotonicChartDrawItem, MonotonicChartId, MonotonicChartRef,
 };

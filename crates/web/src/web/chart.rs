@@ -108,5 +108,34 @@ pub struct FiggyChart {
     pub(super) plot_resize_request: Option<renderer::layout::Rect>,
     /// The monotonic chart the kernel shows instead of its general one
     /// (`setMonotonicDocument`, #271), reached only through its handle.
-    pub(super) monotonic: Option<renderer::MonotonicChartId>,
+    /// Always `None` without the `monotonic` feature (#620).
+    pub(super) monotonic: Option<MonotonicChartId>,
+}
+
+/// The id of the monotonic chart a kernel shows (#271).
+#[cfg(feature = "monotonic")]
+pub(super) type MonotonicChartId = renderer::MonotonicChartId;
+/// Without the `monotonic` feature (#620) a kernel shows no monotonic
+/// chart: the id has no value, so `FiggyChart::monotonic` is always `None`.
+#[cfg(not(feature = "monotonic"))]
+#[derive(Clone, Copy)]
+pub(super) enum MonotonicChartId {}
+
+impl FiggyChart {
+    /// Whether the kernel shows a monotonic chart (#271).
+    pub(super) fn has_monotonic(&self) -> Result<bool, JsValue> {
+        Ok(self.monotonic.is_some())
+    }
+
+    /// Refuses a streamed call while the kernel shows a monotonic chart: a
+    /// monotonic series is fed by its own calls, never streamed (M5).
+    pub(super) fn refuse_streaming(&self) -> Result<(), JsValue> {
+        match self.monotonic {
+            Some(_) => Err(web_error(
+                "monotonic_chart",
+                "a monotonic chart is not streamed: its series are fed by set_monotonic",
+            )),
+            None => Ok(()),
+        }
+    }
 }

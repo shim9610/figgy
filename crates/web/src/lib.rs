@@ -3953,6 +3953,7 @@ mod web {
         claim_annotation_id, fill_annotation_ids,
     };
     mod export;
+    #[cfg(feature = "monotonic")]
     mod monotonic;
     mod picking;
     mod streaming;

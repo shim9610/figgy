@@ -20,6 +20,14 @@ at the time. The first crates.io publication is recorded below.
     - Validation refuses a Feynman series with the new `RuleKind::FeatureDisabled { feature: "feynman" }` (code `feature_disabled` in the browser), so it is never dropped silently.
     - `figgy.wasm` is 136 KB smaller.
   - **`energy_levels`** follows the same rules for energy-level diagrams. Without it the model's placement module (with `LevelHit` and `LevelLayout`) is not compiled, an energy-level series is refused by name, and `figgy.wasm` is 235 KB smaller.
+  - **`monotonic`** follows the same rules for monotonic-x line charts (#271). Without it:
+    - The model compiles only `MappingChange` and `MonotonicError` of its `monotonic` module (the renderer's errors name them). The sources, the M4 reduction and the envelope are not compiled.
+    - The renderer has no monotonic chart: `register_monotonic_chart`, `MonotonicChart`, `MonotonicChartRef`, `MonotonicChartId`, `MonotonicChartDrawItem`, `MonotonicGroupRef`, `MonotonicRange`, `MonotonicSourceNeed`, `WindowedRenderer::draw_monotonic` and `ExportSource::Monotonic` are absent.
+    - The browser wrapper has no `setMonotonicDocument` and none of the monotonic calls; `fitLayout` does not read its argument.
+    - A monotonic line series is refused by name at validation and at registration.
+    - The monotonic chart draws through the line pipeline, so no shader or pipeline follows this feature.
+    - `figgy.wasm` is 394 KB smaller.
+    - `egui_figure` keeps the feature: its plots are monotonic charts.
   - The other series kinds follow one feature per change.
 
 - **Each WGSL fragment is stored once in the binary** ([#620](https://github.com/shim9610/figgy/issues/620)). `wgsl_module!` built every assembled shader module as its own `concat!` string, so the binary held a shared fragment once per module that spliced it: about 15.5 MB of WGSL text in `figgy.wasm` from 0.92 MB of sources (`projection.wgsl` about 200 times). A module now keeps its ordered fragment list, one `static` table holds each fragment's text once, and the module's source is joined with one newline when its shader module is created, which already happens once per module, lazily. The joined text is byte-identical to the `concat!` form, so shader modules, pipelines, the browser prewarm contract, draws and picks are unchanged.
