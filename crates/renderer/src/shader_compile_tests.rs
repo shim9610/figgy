@@ -143,6 +143,7 @@ fn all_shader_compilation_times_and_entry_coverage() {
     }
     // The radial pipelines, created with a renderer's first radial chart
     // (#512), single-sample and for a 4x target (#572).
+    #[cfg(feature = "radial")]
     crate::radial::RadialPipelines::create(
         &device,
         gpu.pipeline_cache(),

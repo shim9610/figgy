@@ -30,7 +30,7 @@ serde = { version = "1", features = ["derive", "rc"], optional = true }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [features]
-default = ["helpers", "feynman", "energy_levels", "monotonic", "bar", "field"]
+default = ["helpers", "feynman", "energy_levels", "monotonic", "bar", "field", "radial"]
 # Series kinds (#620), on by default. Without one, the model keeps the
 # kind's types and their serialization, so every document parses, and
 # refuses a series of that kind by name (`RuleKind::FeatureDisabled`).
@@ -47,6 +47,8 @@ bar = []
 # Fields: heatmaps, contours (with their labels), RGB images, and a field
 # drawn as a 3D surface.
 field = []
+# The radial chart (pie, donut, sunburst) and radar series.
+radial = []
 # Host conveniences: `Default` on the document types and the `default`
 # module's functions (#266). The model and renderer libraries build without
 # it, so their own code cannot fall back on a default.

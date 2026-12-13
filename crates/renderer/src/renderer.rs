@@ -14,7 +14,7 @@
 //! device resource limits are reported before wgpu validation can abort.
 
 mod export;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "radial"))]
 pub(crate) use export::native_export_scoped;
 pub use export::*;
 pub(crate) use export::{EXPORT_FORMAT, EXPORT_TEXEL_BYTES, straight_rgba8};
@@ -68,7 +68,9 @@ mod monotonic_chart;
 pub use monotonic_chart::{
     MonotonicChart, MonotonicChartDrawItem, MonotonicChartId, MonotonicChartRef,
 };
+#[cfg(feature = "radial")]
 mod radial_chart;
+#[cfg(feature = "radial")]
 pub use radial_chart::{RadialChartId, RadialChartMut, RadialChartRef};
 mod selection_prepare;
 mod surface_pick;
@@ -575,6 +577,7 @@ pub struct Renderer {
     gpu_ledger: Arc<GpuLedger>,
     /// The registered radial charts' caches (#512), by issued id: one per
     /// chart, so several radial charts keep their own.
+    #[cfg(feature = "radial")]
     radial_charts: HashMap<ChartId, radial_chart::RadialEntry>,
 
     /// Host policy for renderer-selected streamed -> resident transitions.
@@ -603,6 +606,7 @@ impl Drop for Renderer {
         }
         // The radial charts' bundle handles go first, so the release below
         // sees whether this renderer is the device's last holder (#322).
+        #[cfg(feature = "radial")]
         self.radial_charts.clear();
         release_after_submitted_work(&self.health, &self.device, &self.queue);
     }

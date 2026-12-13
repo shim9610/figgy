@@ -349,6 +349,17 @@ impl Config {
                     },
                 });
             }
+            // Without the `radial` feature the renderer draws no radar
+            // polygon, so it refuses them by name (#620).
+            if cfg!(not(feature = "radial")) && item.render_type.is_radial_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "radial".into(),
+                    },
+                });
+            }
             // A composed kind draws only the combinations it has a form for.
             let composition = match &item.render_type {
                 DataRenderType::Xy(xy) => xy.validate_rule(),

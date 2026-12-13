@@ -153,6 +153,7 @@ impl TargetPipelines {
             ternary_region_scan: None,
             bar_envelope: None,
             category_stack_fit: None,
+            #[cfg(feature = "radial")]
             radial: None,
             sample_count,
             styled: HashMap::new(),

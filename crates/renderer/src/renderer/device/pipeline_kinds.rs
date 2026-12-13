@@ -618,7 +618,8 @@ impl PrecisePipeline {
     /// Whether this build can create the kind: without the `bar` feature
     /// (#620) no series draws a histogram, category bar, box plot, violin,
     /// range bar or range link, or their value labels, and without `field`
-    /// no field, contour or contour label, so their kinds are neither
+    /// no field, contour or contour label, and without `radial` no radar
+    /// value label, so their kinds are neither
     /// created, prewarmed nor waited for.
     pub(in crate::renderer) fn compiled(self) -> bool {
         (cfg!(feature = "bar")
@@ -657,6 +658,8 @@ impl PrecisePipeline {
                         | Self::FieldSelectionLabelled
                         | Self::ContourLabel
                 ))
+            && (cfg!(feature = "radial")
+                || !matches!(self, Self::ValueLabelRadar | Self::ValueLabelRadarSelection))
     }
 
     /// The key [`PreparationFeature::includes_field`] groups this kind by.

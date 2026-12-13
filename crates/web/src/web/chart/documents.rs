@@ -481,6 +481,12 @@ impl FiggyChart {
         let (json, options) = document_call_text(FAMILY, &document, options)?;
         let json = json.as_str();
         const FAMILY: &str = "radar";
+        // Its series are radar polygons, which this build leaves out (#620).
+        if cfg!(not(feature = "radial")) {
+            return Err(js_err(renderer::RuleKind::FeatureDisabled {
+                feature: "radial".into(),
+            }));
+        }
         let (document, policy) = read_document_call::<renderer::RadarChart>(FAMILY, json, options)?;
         let (converted, report) = self.convert_document_call(FAMILY, &document, &policy)?;
         let (config, series, uploads, _) = converted;

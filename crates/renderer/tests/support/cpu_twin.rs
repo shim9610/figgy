@@ -2038,6 +2038,7 @@ mod tests {
 use crate::radial::{RadialTarget, Sector};
 use std::f32::consts::{PI, TAU};
 
+#[cfg_attr(not(feature = "radial"), allow(dead_code))]
 /// The CPU twin of the radial pick module (`radial_pick.wgsl`): the sector
 /// nearest the camera under `position` (logical pixels) of a frame of
 /// physical `size` at `scale`, by the twin of `hit_pixel`, with every
@@ -2071,12 +2072,14 @@ pub(crate) fn radial_pick(
         .map(|(_, t)| t)
 }
 
+#[cfg_attr(not(feature = "radial"), allow(dead_code))]
 fn radial_round_intersection(a: f32, b: f32, radius: f32) -> f32 {
     if radius < 0.000001 {
         return a.max(b);
     }
     (-radius).min(a.max(b)) + (radius + a).max(0.0).hypot((radius + b).max(0.0))
 }
+#[cfg_attr(not(feature = "radial"), allow(dead_code))]
 fn radial_footprint(p: [f32; 2], s: &Sector) -> f32 {
     let r = p[0].hypot(p[1]);
     let outer = r - 1.0;
@@ -2105,6 +2108,7 @@ fn radial_footprint(p: [f32; 2], s: &Sector) -> f32 {
         s.rounding[0].min(cap),
     ))
 }
+#[cfg_attr(not(feature = "radial"), allow(dead_code))]
 fn radial_solid(p: [f32; 3], s: &Sector) -> f32 {
     let bevel = s.detail[2]
         .min(s.arc[3] * 0.48)
@@ -2113,6 +2117,7 @@ fn radial_solid(p: [f32; 3], s: &Sector) -> f32 {
     let b = (p[2] - s.arc[3] * 0.5).abs() - (s.arc[3] * 0.5 - bevel);
     a.max(0.0).hypot(b.max(0.0)) + a.max(b).min(0.0) - bevel
 }
+#[cfg_attr(not(feature = "radial"), allow(dead_code))]
 fn radial_hit(s: &Sector, pixel: [f32; 2]) -> Option<f32> {
     let cs = s.arc[2].cos();
     let sn = s.arc[2].sin();
