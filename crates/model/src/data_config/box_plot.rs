@@ -970,7 +970,13 @@ impl DataRenderType {
         }
     }
 
+    /// A ternary series' third component column, or `None` for every other
+    /// kind. Without the `ternary` feature (#620) this is `None`: such a
+    /// series is refused (`Config::validate_series`).
     pub fn ternary_c_column(&self) -> Option<&str> {
+        if !cfg!(feature = "ternary") {
+            return None;
+        }
         match self {
             DataRenderType::Ternary(TernarySeries { c_column, .. }) => Some(c_column),
             _ => None,
@@ -978,8 +984,12 @@ impl DataRenderType {
     }
 
     /// A parallel series' columns, line and colour column (#141), or
-    /// `None` for every other kind.
+    /// `None` for every other kind. Without the `parallel` feature (#620)
+    /// this is `None`: such a series is refused (`Config::validate_series`).
     pub fn parallel(&self) -> Option<&ParallelSeries> {
+        if !cfg!(feature = "parallel") {
+            return None;
+        }
         match self {
             DataRenderType::Parallel(parallel) => Some(parallel),
             _ => None,

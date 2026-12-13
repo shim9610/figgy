@@ -1777,3 +1777,19 @@ mod tests {
         }
     }
 }
+
+/// Without the `three_d` feature a 3D chart is refused by name (#620).
+#[cfg(all(test, feature = "helpers", not(feature = "three_d")))]
+#[test]
+fn a_3d_chart_is_refused_without_the_feature() {
+    let mut config = crate::defaults::config();
+    config.set_view_3d(Some(View3d::new()));
+    let error = config.validate_chart().unwrap_err();
+    assert_eq!(error.field, "view_3d");
+    assert_eq!(
+        error.kind,
+        crate::RuleKind::FeatureDisabled {
+            feature: "three_d".into()
+        }
+    );
+}

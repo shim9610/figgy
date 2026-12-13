@@ -1569,6 +1569,7 @@ fn annotation_preview_json(preview: &renderer::AnnotationPreview, scale: f32) ->
 /// placement at `scale`, so the canvas shape is the document shape times
 /// `scale`. `Err` is the raster's skip reason.
 #[cfg(any(target_arch = "wasm32", test))]
+#[cfg_attr(not(feature = "radial"), allow(dead_code))]
 fn radial_annotation_preview(
     item: &renderer::Annotation,
     space: renderer::PixelSpace,
@@ -3946,8 +3947,10 @@ mod web {
         to_js, value_text, web_error, with_stage_fields,
     };
     mod decorations;
+    #[cfg_attr(not(feature = "radial"), allow(unused_imports))]
     pub(crate) use decorations::vertex_handle_index;
     pub use decorations::{AxisPreset, inspect_config_layout};
+    #[cfg_attr(not(feature = "radial"), allow(unused_imports))]
     pub(crate) use decorations::{
         annotation_at, annotation_kind_name, annotation_preview_value, annotation_warnings_json,
         claim_annotation_id, fill_annotation_ids,
@@ -5170,10 +5173,10 @@ mod web {
 #[cfg(target_arch = "wasm32")]
 pub use web::*;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "radial"))]
 mod radial;
 /// The radial chart's browser host (`FiggyBoundedChart` in JavaScript), for
 /// Rust callers, its static calls such as `supportedFamilies` (#315) and the
 /// browser tests (#313).
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "radial"))]
 pub use radial::FiggyRadialChart;

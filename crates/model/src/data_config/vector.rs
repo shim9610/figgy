@@ -125,7 +125,13 @@ impl StreamlineSeries {
 
 impl DataRenderType {
     /// The fields of a streamline series, or `None` for every other kind.
+    ///
+    /// Without the `vector` feature (#620) this is `None`: such a series is
+    /// refused (`Config::validate_series`).
     pub fn streamlines(&self) -> Option<&StreamlineSeries> {
+        if !cfg!(feature = "vector") {
+            return None;
+        }
         match self {
             DataRenderType::Streamlines(streamlines) => Some(streamlines),
             _ => None,
@@ -607,5 +613,28 @@ impl VectorSeries {
     pub fn with_style(mut self, style: VectorStyle) -> Self {
         self.style = style;
         self
+    }
+}
+
+/// Without the `vector` feature a vector field or streamlines are refused
+/// by name (#620).
+#[cfg(all(test, feature = "helpers", not(feature = "vector")))]
+#[test]
+fn a_vector_series_is_refused_without_the_feature() {
+    let config = crate::defaults::config();
+    for item in [
+        SeriesConfig::vectors("v", "x", "y", "u", "w"),
+        SeriesConfig::streamlines("s", "x", "y"),
+    ] {
+        let error = config
+            .validate_series(std::slice::from_ref(&item))
+            .unwrap_err();
+        assert_eq!(error.series_id.as_deref(), Some(item.series_id.as_str()));
+        assert_eq!(
+            error.kind,
+            crate::RuleKind::FeatureDisabled {
+                feature: "vector".into()
+            }
+        );
     }
 }

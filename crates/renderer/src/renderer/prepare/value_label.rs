@@ -401,7 +401,12 @@ pub(in crate::renderer) fn radar_label_members<'s>(
     series
         .into_iter()
         .enumerate()
-        .filter(move |(_, s)| s.render_type.radar().is_some() && draws_value_labels(config, s))
+        // Without the `radial` feature no series is a radar (#620).
+        .filter(move |(_, s)| {
+            cfg!(feature = "radial")
+                && s.render_type.radar().is_some()
+                && draws_value_labels(config, s)
+        })
 }
 
 /// Series `cfg`'s label group among `series` in the panel `config`: for a
@@ -416,7 +421,10 @@ pub(in crate::renderer) fn radar_label_group<'s>(
     cfg: &SeriesConfig,
 ) -> data_render::RadarLabelGroup {
     let mut group = data_render::RadarLabelGroup::NONE;
-    let Some(polar) = config.polar().filter(|_| cfg.render_type.radar().is_some()) else {
+    let Some(polar) = config
+        .polar()
+        .filter(|_| cfg!(feature = "radial") && cfg.render_type.radar().is_some())
+    else {
         return group;
     };
     group.count = 0;

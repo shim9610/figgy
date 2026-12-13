@@ -847,7 +847,9 @@ fn stream_draw_phases(
         // Nor to ternary series: a sample reads its third component from
         // the resident pool. Rejected before a cursor exists; this is a
         // backstop.
-        DataRenderType::Ternary(_) if primitives.line || primitives.scatter => {
+        DataRenderType::Ternary(_)
+            if cfg!(feature = "ternary") && (primitives.line || primitives.scatter) =>
+        {
             Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: STREAMED_TERNARY_REASON.into(),
@@ -858,7 +860,7 @@ fn stream_draw_phases(
         // Nor to parallel series: a row reads every axis column from the
         // resident pool. Rejected before a cursor exists; this is a
         // backstop.
-        DataRenderType::Parallel(_) if primitives.parallel => {
+        DataRenderType::Parallel(_) if cfg!(feature = "parallel") && primitives.parallel => {
             Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: STREAMED_PARALLEL_REASON.into(),
@@ -4579,7 +4581,9 @@ impl Renderer {
                 draw.field = None;
                 continue;
             }
-            if *phase == StreamDrawPhase::Field {
+            // Without the `field` feature no streamed series is a field
+            // (#620), so this phase never comes up.
+            if cfg!(feature = "field") && *phase == StreamDrawPhase::Field {
                 if let Some(pick) = &draw.auxiliary_pick {
                     if !pick.field_enabled() {
                         draw.offset = total;
@@ -4691,30 +4695,34 @@ impl Renderer {
         self.sync_external_invalidations()?;
         self.service_stream_requests();
         self.validate_stream_job(ticket.job)?;
-        if live_runtime(&self.stream_runtime)?
-            .draws
-            .iter()
-            .any(|draw| {
-                draw.job == ticket.job
-                    && draw
-                        .field
-                        .as_ref()
-                        .is_some_and(|field| field.pick.is_some())
-            })
+        // Without the `field` feature no streamed draw holds a field (#620).
+        if cfg!(feature = "field")
+            && live_runtime(&self.stream_runtime)?
+                .draws
+                .iter()
+                .any(|draw| {
+                    draw.job == ticket.job
+                        && draw
+                            .field
+                            .as_ref()
+                            .is_some_and(|field| field.pick.is_some())
+                })
         {
             return self.submit_stream_field_pick(ticket, supply, explicit_view, target);
         }
-        if live_runtime(&self.stream_runtime)?
-            .draws
-            .iter()
-            .any(|draw| draw.job == ticket.job && draw.field_fit.is_some())
+        if cfg!(feature = "field")
+            && live_runtime(&self.stream_runtime)?
+                .draws
+                .iter()
+                .any(|draw| draw.job == ticket.job && draw.field_fit.is_some())
         {
             return self.submit_stream_field_fit(ticket, supply, explicit_view, target);
         }
-        if live_runtime(&self.stream_runtime)?
-            .draws
-            .iter()
-            .any(|draw| draw.job == ticket.job && draw.field.is_some())
+        if cfg!(feature = "field")
+            && live_runtime(&self.stream_runtime)?
+                .draws
+                .iter()
+                .any(|draw| draw.job == ticket.job && draw.field.is_some())
         {
             return self.submit_stream_field_supply(ticket, supply, explicit_view, target);
         }

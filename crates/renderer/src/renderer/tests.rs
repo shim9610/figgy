@@ -18062,6 +18062,7 @@ fn every_renderer_pipeline_goes_through_the_bundles_pipeline_cache() {
         renderer.picker.data_kernels.ensure(&data, kernel).unwrap();
     }
     // The radial pipelines, through the renderer's own path (#512).
+    #[cfg(feature = "radial")]
     renderer
         .register_radial_chart(crate::radial::RadialChart::new().with_slices(vec![
             crate::radial::RadialSlice::new("A", 1.0, crate::Color::BLACK),
@@ -18085,6 +18086,7 @@ fn every_renderer_pipeline_goes_through_the_bundles_pipeline_cache() {
 /// radial call creates them for the new target (never the prewarm), a
 /// frame prepared then draws with the multisampled pipeline, and the
 /// export still renders single-sample, byte for byte as before.
+#[cfg(feature = "radial")]
 #[test]
 fn radial_pipelines_follow_the_target_sample_count() {
     let mut renderer = Renderer::try_new(

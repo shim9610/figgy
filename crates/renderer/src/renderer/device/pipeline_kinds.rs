@@ -4,24 +4,26 @@ use super::*;
 
 /// Whether a series draws a surface on a 3D chart: a heatmap kind.
 pub(in crate::renderer) fn draws_surface(rt: &crate::data_config::DataRenderType) -> bool {
-    matches!(
-        rt,
-        crate::data_config::DataRenderType::Field(crate::data_config::FieldSeries {
-            fill: Some(_),
-            ..
-        })
-    )
+    cfg!(feature = "field")
+        && matches!(
+            rt,
+            crate::data_config::DataRenderType::Field(crate::data_config::FieldSeries {
+                fill: Some(_),
+                ..
+            })
+        )
 }
 
 /// Whether a series draws contours on a 3D chart's floor.
 pub(in crate::renderer) fn draws_floor(rt: &crate::data_config::DataRenderType) -> bool {
-    matches!(
-        rt,
-        crate::data_config::DataRenderType::Field(crate::data_config::FieldSeries {
-            contour: Some(_),
-            ..
-        })
-    )
+    cfg!(feature = "field")
+        && matches!(
+            rt,
+            crate::data_config::DataRenderType::Field(crate::data_config::FieldSeries {
+                contour: Some(_),
+                ..
+            })
+        )
 }
 
 /// Whether a series draws as a mesh surface on a 3D chart (#210): a
@@ -615,10 +617,14 @@ impl PrecisePipeline {
 
     /// Whether this build can create the kind: without the `bar` feature
     /// (#620) no series draws a histogram, category bar, box plot, violin,
-    /// range bar or range link, or their value labels, so their kinds are
-    /// neither created, prewarmed nor waited for.
+    /// range bar or range link, or their value labels, and without `field`
+    /// no field, contour or contour label, and without `radial` no radar
+    /// value label, without `vector` no vector arrow, without
+    /// `errorbar` no error bar, and without `parallel` no parallel row, so
+    /// their kinds are neither
+    /// created, prewarmed nor waited for.
     pub(in crate::renderer) fn compiled(self) -> bool {
-        cfg!(feature = "bar")
+        (cfg!(feature = "bar")
             || !matches!(
                 self,
                 Self::Bar
@@ -643,7 +649,28 @@ impl PrecisePipeline {
                     | Self::ValueLabelBoxesSelection
                     | Self::ValueLabelRange
                     | Self::ValueLabelRangeSelection
-            )
+            ))
+            && (cfg!(feature = "field")
+                || !matches!(
+                    self,
+                    Self::Field
+                        | Self::Contour
+                        | Self::ContourLabelled
+                        | Self::FieldSelection
+                        | Self::FieldSelectionLabelled
+                        | Self::ContourLabel
+                ))
+            && (cfg!(feature = "radial")
+                || !matches!(self, Self::ValueLabelRadar | Self::ValueLabelRadarSelection))
+            && (cfg!(feature = "vector")
+                || !matches!(
+                    self,
+                    Self::VectorPoints | Self::VectorGrid | Self::VectorPath
+                ))
+            && (cfg!(feature = "errorbar")
+                || !matches!(self, Self::Errorbar | Self::ErrorbarMapped))
+            && (cfg!(feature = "parallel")
+                || !matches!(self, Self::LineParallel | Self::LineParallelSelection))
     }
 
     /// The key [`PreparationFeature::includes_field`] groups this kind by.

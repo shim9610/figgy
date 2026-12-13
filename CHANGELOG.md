@@ -33,6 +33,29 @@ at the time. The first crates.io publication is recorded below.
     - A series of any of these kinds is refused by name at validation, and the browser's `setCategoricalDocument` and `setBoxplotDocument` refuse with `feature_disabled`.
     - No public item is removed. The bar WGSL module stays: radar value labels share it, and it is split with the radial feature.
     - `figgy.wasm` is 358 KB smaller.
+  - **`field`** follows the same rules for fields: heatmaps (hexbins included), contours with their labels, RGB images, and a field drawn as a 3D surface or floor contours. Without it:
+    - Their preparation, drawing, picking, selection, streamed field draws and pipelines are not compiled, and a browser renderer no longer compiles the field, contour and contour-label pipelines in the background.
+    - A field or RGB image series is refused by name at validation.
+    - No public item is removed. The field WGSL stays in the binary for now: shader fragments are stored once and shared (#633), and their split by feature is a later step.
+    - `figgy.wasm` is 174 KB smaller.
+  - **`radial`** follows the same rules for the radial chart (pie, donut and sunburst) and radar series. Without it:
+    - The renderer has no radial chart: `register_radial_chart`, `RadialChartId`, `RadialChartMut`, `RadialChartRef`, `RadialFrame`, `RadialPickTicket` and `RadialExportBackground` are absent. The model keeps `RadialChart` and its serialization, so every radial document parses, and `RadialError` stays as the renderer's errors name it.
+    - The browser wrapper has no `FiggyRadialChart`, and `setRadarDocument` refuses with `feature_disabled`.
+    - A radar series is refused by name at validation, and the radar value label pipelines are not created.
+    - Polar charts stay: polar coordinates are part of the Cartesian chart. The radial and radar WGSL stays in the binary until the shader fragments are split by feature.
+    - `figgy.wasm` is 610 KB smaller.
+    - `egui_figure` keeps the feature: its `PieChart` and `RadarChart` draw through it.
+  - **`three_d`** and **`molecule`** follow the same rules for 3D charts and, on them, molecule and cartoon series. `molecule` needs `three_d`.
+    - Without `three_d`, `Config::validate_chart` refuses a chart with `view_3d` (`RuleKind::FeatureDisabled { feature: "three_d" }`, field `view_3d`), and `Config::view_3d` is `None`. So the 3D panel, surfaces, 3D points and lines, the box, the camera, depth cue, outlines and ambient occlusion are not compiled. The model keeps `View3d` and its serialization, so every 3D document parses.
+    - Without `molecule`, a molecule or cartoon series is refused by name, and `DataRenderType::molecule` and `cartoon` are `None`.
+    - No public item is removed. The 3D, molecule and cartoon WGSL stays in the binary until the shader fragments are split by feature.
+    - `figgy.wasm` is 107 KB smaller without `molecule`, and 224 KB smaller without both.
+    - `egui_figure` keeps both: its `Plot3D` draws through them.
+  - **`vector`** follows the same rules for vector fields (point and grid quivers) and streamlines. Without it, these series are refused by name, `DataRenderType::streamlines` is `None`, and the vector preparation, arrows, arrowheads along streamlines and their pipelines are not compiled. No public item is removed, and the vector WGSL stays in the binary until the shader fragments are split by feature. `figgy.wasm` is 56 KB smaller.
+  - **`errorbar`** follows the same rules for error bars on xy series. Without it, a series with `errors` is refused by name, and the error bar preparation, picks and the precise and colour-mapped error bar pipelines are not compiled. Stems and the error bar extent engine, which range links and polar bars also use, stay. `figgy.wasm` is 25 KB smaller.
+  - **`parallel`** follows the same rules for parallel coordinates charts. Without it, a chart with parallel axes (`Coordinates::Parallel`) and a parallel series are refused by name, `Config::parallel` and `DataRenderType::parallel` answer `None`, and the parallel row and picked-row pipelines are not compiled. The parallel data pick kernel is never dispatched. `figgy.wasm` is 71 KB smaller.
+  - **`ternary`** follows the same rules for ternary charts. Without it, a ternary chart (`Coordinates::Ternary`) and a ternary series are refused by name, `Config::ternary` and `DataRenderType::ternary_c_column` answer `None`, and the ternary pipelines are neither prepared nor prewarmed. `figgy.wasm` is 40 KB smaller.
+  - Lines are not split out: a trial left the binary within a few KB of its size either way, because line drawing lives in the layer code every series kind shares.
   - The other series kinds follow one feature per change.
 
 - **Each WGSL fragment is stored once in the binary** ([#620](https://github.com/shim9610/figgy/issues/620)). `wgsl_module!` built every assembled shader module as its own `concat!` string, so the binary held a shared fragment once per module that spliced it: about 15.5 MB of WGSL text in `figgy.wasm` from 0.92 MB of sources (`projection.wgsl` about 200 times). A module now keeps its ordered fragment list, one `static` table holds each fragment's text once, and the module's source is joined with one newline when its shader module is created, which already happens once per module, lazily. The joined text is byte-identical to the `concat!` form, so shader modules, pipelines, the browser prewarm contract, draws and picks are unchanged.

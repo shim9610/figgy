@@ -560,6 +560,11 @@ impl crate::config::Config {
         &self,
         series: &[SeriesConfig],
     ) -> Result<(), crate::RuleKind> {
+        // Without the `field` feature `validate_series` has refused every
+        // RGB image already (#620).
+        if !cfg!(feature = "field") {
+            return Ok(());
+        }
         for item in series {
             let DataRenderType::RgbImage(RgbImageSeries {
                 red,
@@ -598,7 +603,9 @@ impl crate::config::Config {
     pub(crate) fn validate_radar(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
         use crate::layer::LayerRef;
         let radars = || series.iter().filter(|s| s.render_type.radar().is_some());
-        if radars().next().is_none() {
+        // Without the `radial` feature `validate_series` has refused every
+        // radar already (#620).
+        if !cfg!(feature = "radial") || radars().next().is_none() {
             return Ok(());
         }
         for layer in self.panel_layers() {
@@ -663,4 +670,20 @@ pub fn format_radar_labels(
         }
         k += 1;
     }
+}
+
+/// Without the `radial` feature a radar series is refused by name (#620).
+#[cfg(all(test, feature = "helpers", not(feature = "radial")))]
+#[test]
+fn a_radar_series_is_refused_without_the_feature() {
+    let config = crate::defaults::config();
+    let series = vec![SeriesConfig::radar("r", "categories", "values")];
+    let error = config.validate_series(&series).unwrap_err();
+    assert_eq!(error.series_id.as_deref(), Some("r"));
+    assert_eq!(
+        error.kind,
+        crate::RuleKind::FeatureDisabled {
+            feature: "radial".into()
+        }
+    );
 }

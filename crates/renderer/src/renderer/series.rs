@@ -204,11 +204,12 @@ pub(super) fn extract_field_fill(
     rt: &DataRenderType,
 ) -> Option<&crate::data_config::FieldFillConfig> {
     match rt {
+        // Without the `field` feature no field is drawn (#620).
         DataRenderType::Field(crate::data_config::FieldSeries {
             fill: Some(fill),
             surface: _,
             ..
-        }) => Some(fill),
+        }) if cfg!(feature = "field") => Some(fill),
         // An image paints cells but has no fill config: `has_field` names
         // it beside this match.
         DataRenderType::RgbImage(_)
@@ -235,7 +236,7 @@ pub(super) fn extract_field_fill(
 }
 
 pub(super) fn has_field(rt: &DataRenderType) -> bool {
-    extract_field_fill(rt).is_some() || rt.rgb_image().is_some()
+    extract_field_fill(rt).is_some() || (cfg!(feature = "field") && rt.rgb_image().is_some())
 }
 
 /// Whether this render type draws implicit contour lines. A `Heatmap` with no contour
@@ -248,10 +249,11 @@ pub(super) fn has_contour(rt: &DataRenderType) -> bool {
 /// also divide the bands of a quantized fill.
 pub(crate) fn extract_contour(rt: &DataRenderType) -> Option<&crate::data_config::ContourConfig> {
     match rt {
+        // Without the `field` feature no contour is drawn (#620).
         DataRenderType::Field(crate::data_config::FieldSeries {
             contour: Some(contour),
             ..
-        }) => Some(contour),
+        }) if cfg!(feature = "field") => Some(contour),
         DataRenderType::Field(crate::data_config::FieldSeries { contour: None, .. })
         | DataRenderType::RgbImage(_)
         | DataRenderType::Xy(_)
@@ -286,9 +288,10 @@ pub(super) fn extract_vector(
     &crate::data_config::VectorStyle,
 )> {
     match rt {
+        // Without the `vector` feature no vector is drawn (#620).
         DataRenderType::Vector(VectorSeries {
             components, style, ..
-        }) => Some((components, style)),
+        }) if cfg!(feature = "vector") => Some((components, style)),
         DataRenderType::Xy(_)
         | DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
@@ -741,7 +744,12 @@ pub(super) fn extract_matrix(rt: &DataRenderType) -> Option<&crate::data_config:
     match rt {
         DataRenderType::Field(crate::data_config::FieldSeries { matrix, .. })
         // An image's lattice is its red grid's; the others match it.
-        | DataRenderType::RgbImage(RgbImageSeries { red: matrix, .. }) => Some(matrix),
+        | DataRenderType::RgbImage(RgbImageSeries { red: matrix, .. })
+            // Without the `field` feature no field is drawn (#620).
+            if cfg!(feature = "field") =>
+        {
+            Some(matrix)
+        }
         DataRenderType::Xy(_)
         | DataRenderType::Histogram(_)
         // A vector's grids are not "the matrix": they are components, not z.
@@ -804,7 +812,9 @@ pub(super) fn extract_errorbar_style(rt: &DataRenderType) -> Option<&DataErrorBa
 
 pub(super) fn extract_err_y(rt: &DataRenderType) -> Option<&ErrorRef> {
     match rt {
-        DataRenderType::Xy(xy) => xy.errors.as_ref().and_then(|errors| errors.y.as_ref()),
+        DataRenderType::Xy(xy) if cfg!(feature = "errorbar") => {
+            xy.errors.as_ref().and_then(|errors| errors.y.as_ref())
+        }
         DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
@@ -829,7 +839,9 @@ pub(super) fn extract_err_y(rt: &DataRenderType) -> Option<&ErrorRef> {
 
 pub(super) fn extract_err_x(rt: &DataRenderType) -> Option<&ErrorRef> {
     match rt {
-        DataRenderType::Xy(xy) => xy.errors.as_ref().and_then(|errors| errors.x.as_ref()),
+        DataRenderType::Xy(xy) if cfg!(feature = "errorbar") => {
+            xy.errors.as_ref().and_then(|errors| errors.x.as_ref())
+        }
         DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)

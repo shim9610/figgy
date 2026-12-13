@@ -149,6 +149,48 @@ impl Config {
     /// the annotations, the line offset layout, the overlay expansion, and
     /// each subplot held to the same rules with its links applied.
     pub fn validate_chart(&self) -> Result<(), ConfigError> {
+        // Without the `three_d` feature the renderer draws no 3D chart, so
+        // it refuses one by name (#620).
+        if cfg!(not(feature = "three_d"))
+            && matches!(self.coordinates, crate::coordinates::Coordinates::View3d(_))
+        {
+            return Err(ConfigError::chart(
+                "view_3d",
+                crate::RuleKind::FeatureDisabled {
+                    feature: "three_d".into(),
+                },
+            ));
+        }
+        // Without the `parallel` feature the renderer draws no parallel
+        // coordinates chart, so it refuses one by name (#620).
+        if cfg!(not(feature = "parallel"))
+            && matches!(
+                self.coordinates,
+                crate::coordinates::Coordinates::Parallel(_)
+            )
+        {
+            return Err(ConfigError::chart(
+                "parallel",
+                crate::RuleKind::FeatureDisabled {
+                    feature: "parallel".into(),
+                },
+            ));
+        }
+        // Without the `ternary` feature the renderer draws no ternary
+        // chart, so it refuses one by name (#620).
+        if cfg!(not(feature = "ternary"))
+            && matches!(
+                self.coordinates,
+                crate::coordinates::Coordinates::Ternary(_)
+            )
+        {
+            return Err(ConfigError::chart(
+                "ternary",
+                crate::RuleKind::FeatureDisabled {
+                    feature: "ternary".into(),
+                },
+            ));
+        }
         let area = &self.chart_area.0;
         if area.width == 0 || area.height == 0 {
             return Err(ConfigError::chart(
@@ -338,10 +380,87 @@ impl Config {
                     },
                 });
             }
+            // Without the `field` feature the renderer draws no field or RGB
+            // image, so it refuses them by name (#620).
+            if cfg!(not(feature = "field")) && item.render_type.is_field_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "field".into(),
+                    },
+                });
+            }
+            // Without the `radial` feature the renderer draws no radar
+            // polygon, so it refuses them by name (#620).
+            if cfg!(not(feature = "radial")) && item.render_type.is_radial_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "radial".into(),
+                    },
+                });
+            }
+            // Without the `molecule` feature the renderer draws no molecule
+            // or cartoon, so it refuses them by name (#620).
+            if cfg!(not(feature = "molecule")) && item.render_type.is_molecule_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "molecule".into(),
+                    },
+                });
+            }
+            // Without the `vector` feature the renderer draws no vector
+            // field or streamlines, so it refuses them by name (#620).
+            if cfg!(not(feature = "vector")) && item.render_type.is_vector_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "vector".into(),
+                    },
+                });
+            }
+            // Without the `errorbar` feature the renderer draws no error bar,
+            // so it refuses a series with them by name (#620).
+            if cfg!(not(feature = "errorbar")) && item.render_type.draws_error_bars() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "errorbar".into(),
+                    },
+                });
+            }
+            // Without the `parallel` feature the renderer draws no parallel
+            // coordinates, so it refuses such a series by name (#620).
+            if cfg!(not(feature = "parallel")) && item.render_type.is_parallel_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "parallel".into(),
+                    },
+                });
+            }
+            // Without the `ternary` feature the renderer draws no ternary
+            // series, so it refuses one by name (#620).
+            if cfg!(not(feature = "ternary")) && item.render_type.is_ternary_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "ternary".into(),
+                    },
+                });
+            }
             // A composed kind draws only the combinations it has a form for.
             let composition = match &item.render_type {
                 DataRenderType::Xy(xy) => xy.validate_rule(),
-                DataRenderType::Field(field) => field.validate_rule(),
+                DataRenderType::Field(field) if cfg!(feature = "field") => field.validate_rule(),
                 _ => Ok(()),
             };
             composition.map_err(|reason| ConfigError {

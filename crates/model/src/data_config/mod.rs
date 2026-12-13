@@ -797,4 +797,46 @@ impl DataRenderType {
                 | Self::RangeLinks(_)
         )
     }
+
+    /// Whether this kind is gated by the `field` feature (#620): a field
+    /// (heatmap, contours, or a 3D surface of one) or an RGB image.
+    pub(crate) fn is_field_kind(&self) -> bool {
+        matches!(self, Self::Field(_) | Self::RgbImage(_))
+    }
+
+    /// Whether this kind is gated by the `radial` feature (#620): a radar
+    /// polygon.
+    pub(crate) fn is_radial_kind(&self) -> bool {
+        matches!(self, Self::Radar(_))
+    }
+
+    /// Whether this kind is gated by the `molecule` feature (#620): a
+    /// molecule or a cartoon.
+    pub(crate) fn is_molecule_kind(&self) -> bool {
+        matches!(self, Self::Molecule(_) | Self::Cartoon(_))
+    }
+
+    /// Whether this kind is gated by the `vector` feature (#620): a vector
+    /// field or streamlines.
+    pub(crate) fn is_vector_kind(&self) -> bool {
+        matches!(self, Self::Vector(_) | Self::Streamlines(_))
+    }
+
+    /// Whether this kind is gated by the `parallel` feature (#620): a
+    /// parallel coordinates series.
+    pub(crate) fn is_parallel_kind(&self) -> bool {
+        matches!(self, Self::Parallel(_))
+    }
+
+    /// Whether this kind is gated by the `ternary` feature (#620): a
+    /// ternary series.
+    pub(crate) fn is_ternary_kind(&self) -> bool {
+        matches!(self, Self::Ternary(_))
+    }
+
+    /// Whether this series draws error bars, which the `errorbar` feature
+    /// gates (#620).
+    pub(crate) fn draws_error_bars(&self) -> bool {
+        matches!(self, Self::Xy(xy) if xy.errors.is_some())
+    }
 }

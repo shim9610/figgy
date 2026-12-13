@@ -786,3 +786,29 @@ impl RgbImageSeries {
         self
     }
 }
+
+/// Without the `field` feature a heatmap, contours, a hexbin and an RGB
+/// image are refused by name (#620).
+#[cfg(all(test, feature = "helpers", not(feature = "field")))]
+#[test]
+fn a_field_series_is_refused_without_the_feature() {
+    let grid = |prefix: &str| MatrixRef::columns_are_x((0..3).map(|i| format!("{prefix}{i}")));
+    let config = crate::defaults::config();
+    for item in [
+        SeriesConfig::heatmap("h", "x", "y", grid("z")),
+        SeriesConfig::contours("c", "x", "y", grid("z"), vec![0.5]),
+        SeriesConfig::hexbin("b", "x", "y", grid("z")),
+        SeriesConfig::rgb_image("i", "x", "y", grid("r"), grid("g"), grid("b")),
+    ] {
+        let error = config
+            .validate_series(std::slice::from_ref(&item))
+            .unwrap_err();
+        assert_eq!(error.series_id.as_deref(), Some(item.series_id.as_str()));
+        assert_eq!(
+            error.kind,
+            crate::RuleKind::FeatureDisabled {
+                feature: "field".into()
+            }
+        );
+    }
+}
