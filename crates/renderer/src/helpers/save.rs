@@ -181,6 +181,7 @@ impl crate::RasterImage {
     }
 }
 
+#[cfg(feature = "radial")]
 impl crate::RadialChartMut<'_> {
     /// The chart at `size` exported as `format`, in memory: the radial
     /// counterpart of [`Renderer::export_bytes`].

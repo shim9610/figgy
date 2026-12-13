@@ -9,6 +9,7 @@ impl FiggyChart {
     /// device, queue, device-loss record, GPU ledger and budget) and the
     /// instance and adapter its own surface came from. Clones of handles:
     /// the device lives while either chart holds them.
+    #[cfg_attr(not(feature = "radial"), allow(dead_code))]
     pub(crate) fn shared_gpu(&self) -> (renderer::RendererDevice, wgpu::Instance, wgpu::Adapter) {
         (
             self.renderer.renderer_device(),

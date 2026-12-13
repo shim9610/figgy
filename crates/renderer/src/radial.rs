@@ -1,14 +1,20 @@
 //! Resident categorical charts with analytic sector surfaces and procedural
 //! materials. No Cartesian columns, auto-fit jobs, or stream replay are involved.
 //! `prepare` returns an immutable frame; repeated identical snapshots reuse it.
+#[cfg(feature = "radial")]
 use crate::gpu_memory::{GpuResourceKind, TrackedBuffer, TrackedTexture};
+#[cfg(feature = "radial")]
 use crate::gpu_readback::{GpuReadback, ReadbackError};
+#[cfg(feature = "radial")]
 use crate::{RasterImage, RendererDevice};
 pub use model::radial::*;
+#[cfg(feature = "radial")]
 use std::sync::Arc;
+#[cfg(feature = "radial")]
 use wgpu::util::DeviceExt;
 
 /// The assembled radial module.
+#[cfg(any(test, feature = "test-internals", feature = "radial"))]
 pub(crate) const RADIAL_SHADER: crate::shader_assembly::Assembled = crate::shader_assembly::assembled!(
     "data_render/common/material.wgsl",
     "data_render/common/radial_sector.wgsl",
@@ -16,30 +22,41 @@ pub(crate) const RADIAL_SHADER: crate::shader_assembly::Assembled = crate::shade
 );
 /// The radial pick module: the same sector fragment as the draw, with a
 /// compute entry that picks the sector the draw shows under one pixel.
+#[cfg(any(test, feature = "test-internals", feature = "radial"))]
 pub(crate) const RADIAL_PICK_SHADER: crate::shader_assembly::Assembled = crate::shader_assembly::assembled!(
     "data_render/common/material.wgsl",
     "data_render/common/radial_sector.wgsl",
     "radial_pick.wgsl",
 );
 
+#[cfg(feature = "radial")]
 #[path = "radial_layout.rs"]
 mod layout;
 
+#[cfg(feature = "radial")]
 mod bind;
+#[cfg(feature = "radial")]
 mod create;
+#[cfg(feature = "radial")]
 mod frame;
+#[cfg(feature = "radial")]
 mod prepare;
-#[cfg(test)]
+#[cfg(all(test, feature = "radial"))]
 mod region_tests;
+#[cfg(feature = "radial")]
 mod render;
-#[cfg(test)]
+#[cfg(all(test, feature = "radial"))]
 mod snap_tests;
+#[cfg(feature = "radial")]
 mod vector;
 
+#[cfg(feature = "radial")]
 pub(crate) use create::RadialPipelines;
+#[cfg(feature = "radial")]
 use frame::*;
+#[cfg(feature = "radial")]
 use prepare::*;
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", feature = "radial"))]
 pub use vector::*;
 
 #[derive(Debug)]
@@ -62,6 +79,7 @@ impl std::fmt::Display for RadialError {
 }
 impl std::error::Error for RadialError {}
 
+#[cfg(feature = "radial")]
 /// Run `create` inside the device's error scopes
 /// ([`crate::renderer::gpu_checked`]): an out-of-memory or validation
 /// failure is an error, not a panic (#152).
@@ -73,6 +91,7 @@ fn gpu_created<T>(
     crate::renderer::gpu_checked(device, resource, create)
 }
 
+#[cfg(feature = "radial")]
 /// A readback failure as the radial chart reports it: a device error as
 /// itself (a lost device is `FiggyError::DeviceLost`, #512), a failed map
 /// as [`RadialError::Gpu`].
@@ -105,6 +124,7 @@ pub(crate) struct Sector {
     pub(crate) effects: [f32; 4],
     pub(crate) light: [f32; 4],
 }
+#[cfg_attr(not(feature = "radial"), allow(dead_code))]
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Globals {
@@ -139,8 +159,10 @@ const _: () = assert!(
     std::mem::size_of::<RadialPickQueryGpu>() == 16
         && std::mem::size_of::<RadialPickResultGpu>() == 16
 );
+#[cfg(feature = "radial")]
 const RADIAL_PICK_RESULT_BYTES: u64 = std::mem::size_of::<RadialPickResultGpu>() as u64;
 
+#[cfg(feature = "radial")]
 /// What a radial raster export draws under the chart (#313): an option of
 /// the export alone. The chart, its selection and hover, and every frame
 /// already prepared (the one on screen included) are not changed by it.
@@ -159,6 +181,7 @@ pub enum RadialExportBackground {
     Color(crate::Color),
 }
 
+#[cfg(feature = "radial")]
 /// Immutable GPU snapshot. Its shader draws straight into a region of a
 /// target of the renderer's format and sample count; analytic subpixel
 /// samples provide edge AA. Labels are rasterized at the requested output
@@ -189,6 +212,7 @@ pub struct RadialFrame {
     scale: f32,
     space: model::annotation::PixelSpace,
 }
+#[cfg(feature = "radial")]
 /// An asynchronous radial pick, from [`RadialFrame::pick`] or
 /// [`RadialFrame::pick_at_rest`]: the request is submitted, and
 /// [`Self::resolve`] reads the GPU's answer back. The ticket keeps its frame
@@ -196,6 +220,7 @@ pub struct RadialFrame {
 pub struct RadialPickTicket {
     pending: Option<PendingRadialPick>,
 }
+#[cfg(feature = "radial")]
 struct PendingRadialPick {
     frame: Arc<RadialFrame>,
     /// The result, mapped once the pick completes.
@@ -205,6 +230,7 @@ struct PendingRadialPick {
     /// The query and result buffers, credited when the pick resolves.
     _scratch: [TrackedBuffer; 2],
 }
+#[cfg(feature = "radial")]
 /// A radial export's submitted render: the target copied into the
 /// readback buffer, its map requested.
 struct RadialRgbaJob {
@@ -217,6 +243,7 @@ struct RadialRgbaJob {
     scopes: Option<crate::renderer::BrowserErrorScopes>,
 }
 
+#[cfg(feature = "radial")]
 /// A radial vector export's frame, bound for its one image render.
 struct RadialVectorFrame {
     size: (u32, u32),
@@ -227,6 +254,7 @@ struct RadialVectorFrame {
     _sectors: TrackedBuffer,
 }
 
+#[cfg(feature = "radial")]
 /// One registered radial chart's caches (#512): its frame, its label
 /// raster and its annotation layer, with the bundle handles and the
 /// renderer's radial pipelines its calls use. A [`crate::Renderer`] keeps
@@ -304,7 +332,7 @@ mod pick_module_tests {
 /// Shading once per surface (#349) is an appearance change: it moves no
 /// coverage, no data and no pick, and the image stays within a pinned
 /// colour difference of the draw that shaded every sample.
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "radial", not(target_arch = "wasm32")))]
 mod shading_tolerance_tests {
     use super::*;
     use crate::Material;

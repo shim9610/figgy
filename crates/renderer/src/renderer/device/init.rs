@@ -266,6 +266,7 @@ impl Renderer {
             gpu_ledger,
             auto_resident_working_set_limit: None,
             frame: FrameState::default(),
+            #[cfg(feature = "radial")]
             radial_charts: HashMap::new(),
         })
     }
@@ -458,6 +459,7 @@ impl Renderer {
             gpu_ledger,
             auto_resident_working_set_limit: None,
             frame: FrameState::default(),
+            #[cfg(feature = "radial")]
             radial_charts: HashMap::new(),
         })
     }

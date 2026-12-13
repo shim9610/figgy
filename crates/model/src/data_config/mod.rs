@@ -803,4 +803,10 @@ impl DataRenderType {
     pub(crate) fn is_field_kind(&self) -> bool {
         matches!(self, Self::Field(_) | Self::RgbImage(_))
     }
+
+    /// Whether this kind is gated by the `radial` feature (#620): a radar
+    /// polygon.
+    pub(crate) fn is_radial_kind(&self) -> bool {
+        matches!(self, Self::Radar(_))
+    }
 }

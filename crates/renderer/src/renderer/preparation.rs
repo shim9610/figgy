@@ -565,10 +565,12 @@ impl TargetPipelines {
             // A compute pipeline: the target's format does not enter it.
             category_stack_fit: source.category_stack_fit.clone(),
             // Built for this same target; a prepare never creates it.
+            #[cfg(feature = "radial")]
             radial: source.radial.clone(),
         }
     }
     fn merge_preparation(&mut self, other: Self) {
+        #[cfg(feature = "radial")]
         if self.radial.is_none() {
             self.radial = other.radial;
         }

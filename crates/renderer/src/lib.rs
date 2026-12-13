@@ -265,13 +265,13 @@ pub use renderer::{
     FirstFrame, FitCommitToken, FrameGuard, GpuCompletions, GpuPickRequest, LinkExitFitTicket,
     LinkExitWrite, MIN_EXPORT_SCALE, PipelineCounts, PipelineFailure, PipelineFailureKind,
     PipelinePreparation, PipelineReadiness, PipelineStatus, PowerPreference, PreparationFeature,
-    PreparedFrame, PreparedPipelines, RadialChartId, RadialChartMut, RadialChartRef,
-    RadialLabelFitTicket, RasterImage, ReadinessError, ReadinessStatus, RegisteredChartDrawItem,
-    RenderRevision, Renderer, RendererColumnUpsert, RendererDevice, ResolvedAutoFitAll,
-    ResolvedLinkExitFit, ResolvedRadialLabelFit, Series, SeriesDrawInfo, StreamingOperation,
-    StreamingSelectionRequest, StreamingSelectionTicket, StyleOptions, ViewOptions, WindowOptions,
-    WindowedRenderer, clamp_export_scale, display_config_for_surface, dpi_to_scale,
-    draw_style_supports, encode_png, energy_level_records, fit_display_panel, place_document,
+    PreparedFrame, PreparedPipelines, RadialLabelFitTicket, RasterImage, ReadinessError,
+    ReadinessStatus, RegisteredChartDrawItem, RenderRevision, Renderer, RendererColumnUpsert,
+    RendererDevice, ResolvedAutoFitAll, ResolvedLinkExitFit, ResolvedRadialLabelFit, Series,
+    SeriesDrawInfo, StreamingOperation, StreamingSelectionRequest, StreamingSelectionTicket,
+    StyleOptions, ViewOptions, WindowOptions, WindowedRenderer, clamp_export_scale,
+    display_config_for_surface, dpi_to_scale, draw_style_supports, encode_png,
+    energy_level_records, fit_display_panel, place_document,
 };
 /// The monotonic chart (#271); with the `monotonic` feature (#620).
 #[cfg(feature = "monotonic")]
@@ -315,10 +315,15 @@ pub use model::{
 };
 pub use radial::{
     InnerLabelFallback, MAX_RADIAL_SLICES, MAX_SUNBURST_DEPTH, RadialChart, RadialError,
-    RadialExportBackground, RadialFrame, RadialInteraction, RadialKind, RadialLabelFormat,
-    RadialLabels, RadialOutline, RadialPickTicket, RadialSlice, RadialSplit, RadialStyle,
-    RadialTarget,
+    RadialInteraction, RadialKind, RadialLabelFormat, RadialLabels, RadialOutline, RadialSlice,
+    RadialSplit, RadialStyle, RadialTarget,
 };
+/// The radial chart's frame, pick and handles (#512): without the `radial`
+/// feature (#620) the renderer registers no radial chart.
+#[cfg(feature = "radial")]
+pub use radial::{RadialExportBackground, RadialFrame, RadialPickTicket};
+#[cfg(feature = "radial")]
+pub use renderer::{RadialChartId, RadialChartMut, RadialChartRef};
 
 pub use model::box_plot::BoxPlotChart;
 /// Polar coordinates for the Cartesian chart: `PolarOptions` for
