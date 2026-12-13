@@ -619,6 +619,9 @@ rule_kinds! {
         PackedSelectionLane { detail: String },
         /// A style index column is shorter than a streamed pass.
         StreamStyleIndexShort { column: String, len: u64, need: u64 },
+        /// A series of a kind this build compiled out (#620): `feature`
+        /// names the Cargo feature that draws it.
+        FeatureDisabled { feature: String },
         /// A box plot record id is not a resident record.
         BoxPlotRecordNotResident { id: String },
         /// A box plot ragged column id is not a resident ragged column.
@@ -804,6 +807,10 @@ impl RuleKind {
             Self::StreamStyleIndexShort { column, len, need } => write!(
                 f,
                 "style index column {column:?} has {len} values, but this pass uses {need}"
+            ),
+            Self::FeatureDisabled { feature } => write!(
+                f,
+                "this build does not draw this kind of series: enable the `{feature}` feature"
             ),
             Self::BoxPlotRecordNotResident { id } => write!(
                 f,
@@ -3052,6 +3059,12 @@ mod tests {
                     need: 3538,
                 },
                 "style index column \"column_v\" has 3537 values, but this pass uses 3538",
+            ),
+            (
+                RuleKind::FeatureDisabled {
+                    feature: "feature_v".into(),
+                },
+                "this build does not draw this kind of series: enable the `feature_v` feature",
             ),
             (
                 RuleKind::BoxPlotRecordNotResident { id: "id_v".into() },

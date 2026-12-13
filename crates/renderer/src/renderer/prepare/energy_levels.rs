@@ -120,6 +120,7 @@ pub(crate) fn emit_energy_levels(
 }
 
 /// The part of the Feynman series `cfg` the panel's typed selection picks.
+#[cfg(feature = "feynman")]
 pub(crate) fn feynman_picked(config: &Config, cfg: &SeriesConfig) -> Option<crate::FeynmanHit> {
     use crate::FeynmanHit;
     use crate::config::PickedDataRef;
@@ -157,6 +158,7 @@ fn logical_space(config: &Config, scale: f32) -> model::annotation::PixelSpace {
 /// parts to `sink`, as [`emit_energy_levels`] does an energy-level series
 /// (#234): the vertices at their positions or the layout's, computed in the
 /// model's transient buffers and dropped.
+#[cfg_attr(not(feature = "feynman"), allow(unused_variables))]
 pub(crate) fn emit_feynman(
     config: &Config,
     cfg: &SeriesConfig,
@@ -167,9 +169,11 @@ pub(crate) fn emit_feynman(
     let space = logical_space(config, valid_scale(scale));
     let policy = crate::text_render::FontPolicy::for_style(&config.draw_style);
     let measure = crate::text_render::CpuTextMeasure::with_policy(policy);
-    diagram
-        .emit(&space, feynman_picked(config, cfg), &measure, sink)
-        .map_err(|error| feynman_error(&cfg.series_id, error))
+    crate::feynman_call!(
+        (),
+        diagram.emit(&space, feynman_picked(config, cfg), &measure, sink)
+    )
+    .map_err(|error| feynman_error(&cfg.series_id, error))
 }
 
 /// The renderer error of a Feynman series' model error (its working memory

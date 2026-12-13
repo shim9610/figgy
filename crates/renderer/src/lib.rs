@@ -4,6 +4,24 @@
 #![doc = "\n```\n\nFor embedding, reuse your host's device/queue instead of the example's adapter setup. For editing, picking and exporting the current state, follow the workflow below.\n"]
 #![doc = include_str!("../API.md")]
 
+/// A Feynman diagram call compiled only with the `feynman` feature (#620).
+/// Without it the call reports the missing feature. The model refuses a
+/// Feynman series at validation in such a build, so this is reached only
+/// when the model was built with the feature and the renderer without it.
+macro_rules! feynman_call {
+    ($t:ty, $e:expr) => {{
+        #[cfg(feature = "feynman")]
+        let result: ::core::result::Result<$t, crate::RuleKind> = $e;
+        #[cfg(not(feature = "feynman"))]
+        let result: ::core::result::Result<$t, crate::RuleKind> =
+            Err(crate::RuleKind::FeatureDisabled {
+                feature: "feynman".into(),
+            });
+        result
+    }};
+}
+pub(crate) use feynman_call;
+
 mod annotation;
 pub mod axis_render;
 #[cfg(target_arch = "wasm32")]

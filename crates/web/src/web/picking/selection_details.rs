@@ -923,7 +923,15 @@ impl FiggyChart {
         // without it lays the diagram out once.
         let position = match vertex.at {
             Some(at) => at,
+            #[cfg(feature = "feynman")]
             None => diagram.positions().map_err(js_err)?[*vertex_index],
+            #[cfg(not(feature = "feynman"))]
+            None => {
+                return Err(web_error(
+                    "unsupported",
+                    "Feynman diagrams need the `feynman` feature",
+                ));
+            }
         };
         result["index"] = serde_json::json!(vertex_index);
         result["id"] = serde_json::json!(vertex.id);

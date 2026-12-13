@@ -149,7 +149,15 @@ impl FiggyChart {
 pub(in crate::web) fn place_feynman_vertices(series: &mut [SeriesConfig]) -> Result<(), JsValue> {
     for item in series {
         if let Some(diagram) = item.render_type.feynman_mut() {
+            #[cfg(feature = "feynman")]
             diagram.place_vertices().map_err(js_err)?;
+            #[cfg(not(feature = "feynman"))]
+            {
+                let _ = diagram;
+                return Err(js_err(renderer::RuleKind::FeatureDisabled {
+                    feature: "feynman".into(),
+                }));
+            }
         }
     }
     Ok(())

@@ -8,6 +8,7 @@ use super::*;
 /// placement the raster draws with. The
 /// geometry is placed in logical pixels, as the raster is, and the distance
 /// reported in display pixels. `document` resolves a view's source.
+#[cfg_attr(not(feature = "feynman"), allow(unused_variables))]
 pub(in crate::renderer) fn pick_energy_levels(
     display: &Config,
     series: &[SeriesConfig],
@@ -44,9 +45,11 @@ pub(in crate::renderer) fn pick_energy_levels(
             use crate::FeynmanHit;
             // A layout that fails or memory that cannot be allocated is the
             // pick's error, as it is the raster's.
-            let Some((hit, distance)) = diagram
-                .pick(&space, &measure, cursor, request.max_distance_px / scale)
-                .map_err(|error| super::feynman_error(&cfg.series_id, error))?
+            let Some((hit, distance)) = crate::feynman_call!(
+                Option<(FeynmanHit, f32)>,
+                diagram.pick(&space, &measure, cursor, request.max_distance_px / scale)
+            )
+            .map_err(|error| super::feynman_error(&cfg.series_id, error))?
             else {
                 continue;
             };

@@ -150,6 +150,7 @@ it returns the same encoded values for the same source revision; see the
 | `font-math` | New Computer Modern Math (GUST Font License): the math face of formulas. |
 | `font-handwritten` | Dewdrop Pen, four styles (MIT): the handwritten face of sketch charts. |
 | `font-dashboard` | Optional, off by default and not in `bundled-fonts`: Figgy Dashboard Sans, four weights (MIT, about 350 KB, tabular figures), the face of the `dashboard` and `dashboard-dark` theme families. `RichText.font` names it as `"Figgy Dashboard Sans"` (Regular, Bold for a bold segment), `"Figgy Dashboard Sans Medium"` and `"Figgy Dashboard Sans SemiBold"`; without the feature those names fall back like any unknown family. |
+| `feynman` (default) | Feynman diagrams: their layout, drawing, picking and drags. A series kind ([#620](https://github.com/shim9610/figgy/issues/620)): a build without it refuses a Feynman series by name (`RuleKind::FeatureDisabled`), and a document naming one still parses. |
 | `serde` | Serialization of re-exported model types; no application file format |
 | `test-internals` | Unstable test support, not for applications: makes the renderer's machinery public for its own tests (the GPU drawing internals, the shader assembly, the CPU raster, the CPU twins of the shader coverage in `renderer::pick::cpu_twin`, …). No semver promise covers it. |
 

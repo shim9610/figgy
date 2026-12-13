@@ -17,7 +17,10 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = []
+default = ["feynman"]
+# Series kinds (#620), forwarded to the renderer; on by default.
+# Feynman diagrams.
+feynman = ["renderer/feynman"]
 # Diagnostics that are not part of the product API (#499):
 # `FiggyChart.load_demo` and `FiggyChart.wait_submitted_work`. The crate's
 # own browser tests enable it through the dev-dependency below.
@@ -34,7 +37,7 @@ font-dashboard = ["renderer/font-dashboard"]
 wasm-opt = false
 
 [dependencies]
-renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.5", features = ["serde"] }
+renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.5", default-features = false, features = ["serde", "helpers", "bundled-fonts"] }
 serde = "1"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 wgpu = "30"

@@ -149,6 +149,9 @@ def run(args, *, cwd=ROOT, env=None, capture=False, collect=False):
 # the root `clippy.toml`; a derive's generated const
 # checks and `const _: () = assert!(..)` fail the build and never run, so
 # `panic_gate_findings` drops those.
+# The series-kind features of the renderer (#620), each also a feature of
+# the model and of the browser wrapper.
+SERIES_KIND_FEATURES = ("feynman",)
 PANIC_GATE_LINTS = ("unwrap_used", "expect_used", "panic", "unreachable", "todo",
                     "unimplemented", "disallowed_macros", "let_underscore_must_use",
                     "let_underscore_future", "unused_result_ok", "disallowed_types")
@@ -287,6 +290,17 @@ def static():
          "wasm32-unknown-unknown", "--features", "font-dashboard"])
     run(["cargo", "test", "--locked", "-p", PACKAGES[1], "--no-default-features",
          "--features", "helpers,test-internals", "--test", "no_bundled_fonts"])
+    # Series kinds are additive Cargo features (#620): the renderer library
+    # builds with none (checked above) and with each alone, the browser
+    # wrapper builds without them, and a build without a kind refuses its
+    # series by name.
+    for kind in SERIES_KIND_FEATURES:
+        run(["cargo", "check", "--locked", "-p", PACKAGES[1], "--lib", "--no-default-features",
+             "--features", kind])
+    run(["cargo", "check", "--locked", "-p", "figgy", "--lib", "--target",
+         "wasm32-unknown-unknown", "--no-default-features"])
+    run(["cargo", "test", "--locked", "-p", PACKAGES[0], "--lib", "--no-default-features",
+         "--features", "helpers", "--", "refused_without_the_feature"])
     # The model's tests also build without serde: a wire test is gated on it.
     run(["cargo", "check", "--locked", "-p", PACKAGES[0], "--lib", "--profile", "test",
          "--no-default-features"])
