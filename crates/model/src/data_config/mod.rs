@@ -797,4 +797,10 @@ impl DataRenderType {
                 | Self::RangeLinks(_)
         )
     }
+
+    /// Whether this kind is gated by the `field` feature (#620): a field
+    /// (heatmap, contours, or a 3D surface of one) or an RGB image.
+    pub(crate) fn is_field_kind(&self) -> bool {
+        matches!(self, Self::Field(_) | Self::RgbImage(_))
+    }
 }

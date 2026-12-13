@@ -151,7 +151,7 @@ def run(args, *, cwd=ROOT, env=None, capture=False, collect=False):
 # `panic_gate_findings` drops those.
 # The series-kind features of the renderer (#620), each also a feature of
 # the model and of the browser wrapper.
-SERIES_KIND_FEATURES = ("feynman", "energy_levels", "monotonic", "bar")
+SERIES_KIND_FEATURES = ("feynman", "energy_levels", "monotonic", "bar", "field")
 PANIC_GATE_LINTS = ("unwrap_used", "expect_used", "panic", "unreachable", "todo",
                     "unimplemented", "disallowed_macros", "let_underscore_must_use",
                     "let_underscore_future", "unused_result_ok", "disallowed_types")

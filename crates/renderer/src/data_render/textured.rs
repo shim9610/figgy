@@ -441,15 +441,20 @@ pub(crate) fn browser_render_sources(
         ),
         (
             super::FIELD_SHADER_BY_SET.of(set).source().into(),
-            &[
-                ("heatmap field", "figgy field columnar pipeline"),
-                ("contour field", "figgy field contour pipeline"),
-                (
-                    "label-gapped contour field",
-                    "figgy labelled field contour pipeline",
-                ),
-                ("selected field data", "figgy selected field data pipeline"),
-            ],
+            // Without the `field` feature no field pipeline exists (#620).
+            if cfg!(feature = "field") {
+                &[
+                    ("heatmap field", "figgy field columnar pipeline"),
+                    ("contour field", "figgy field contour pipeline"),
+                    (
+                        "label-gapped contour field",
+                        "figgy labelled field contour pipeline",
+                    ),
+                    ("selected field data", "figgy selected field data pipeline"),
+                ]
+            } else {
+                &[]
+            },
         ),
         (
             super::tri_mesh::TRI_MESH_SHADER_BY_SET
@@ -469,7 +474,11 @@ pub(crate) fn browser_render_sources(
                 .of(set)
                 .source()
                 .into(),
-            &[("contour labels", "figgy contour label pipeline")],
+            if cfg!(feature = "field") {
+                &[("contour labels", "figgy contour label pipeline")]
+            } else {
+                &[]
+            },
         ),
     ]
 }
@@ -543,7 +552,11 @@ pub(crate) fn browser_on_demand_compute_source(
                 .of(set)
                 .source()
                 .into(),
-            &ANCHORS,
+            if cfg!(feature = "field") {
+                &ANCHORS
+            } else {
+                &[]
+            },
         ),
         (
             super::BAR_SHADER_BY_SET.of(set).source().into(),
