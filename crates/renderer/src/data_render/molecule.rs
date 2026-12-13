@@ -239,8 +239,8 @@ impl MoleculePass {
     }
 
     /// The module source for `set`.
-    pub fn source(self, set: crate::shader_assembly::ShaderSet) -> &'static str {
-        MOLECULE_SHADER_BY_SET.of(set).source
+    pub fn source(self, set: crate::shader_assembly::ShaderSet) -> String {
+        MOLECULE_SHADER_BY_SET.of(set).source()
     }
 }
 
@@ -492,8 +492,8 @@ mod tests {
                     "{fragment}"
                 );
             }
-            assert!(!basic.source.contains("array<f32, "), "no private arrays");
-            assert!(!basic.source.contains("@compute"), "no compute work");
+            assert!(!basic.source().contains("array<f32, "), "no private arrays");
+            assert!(!basic.source().contains("@compute"), "no compute work");
         }
     }
 
@@ -508,7 +508,7 @@ mod tests {
 
     #[test]
     fn the_passes_name_their_entries() {
-        let source = MOLECULE_SHADER.source;
+        let source = MOLECULE_SHADER.source();
         for pass in MoleculePass::ALL {
             let (vs, fs) = pass.entries();
             assert!(source.contains(&format!("fn {vs}(")), "{vs}");

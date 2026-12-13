@@ -209,7 +209,7 @@ impl LightingPipeline {
             device,
             wgpu::ShaderModuleDescriptor {
                 label: Some("figgy lighting post"),
-                source: wgpu::ShaderSource::Wgsl(lighting_shader(sample_count).source.into()),
+                source: wgpu::ShaderSource::Wgsl(lighting_shader(sample_count).source().into()),
             },
         );
         let bgl = create_lighting_bind_group_layout(device, sample_count);

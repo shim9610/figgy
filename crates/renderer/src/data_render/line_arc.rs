@@ -305,7 +305,7 @@ pub(crate) fn create_arc_scan_pipelines_2d_by_set(
         &device,
         wgpu::ShaderModuleDescriptor {
             label: Some("figgy line arc scan shader"),
-            source: wgpu::ShaderSource::Wgsl(LINE_ARC_SHADER_BY_SET.of(set).source.into()),
+            source: wgpu::ShaderSource::Wgsl(LINE_ARC_SHADER_BY_SET.of(set).source().into()),
         },
     );
 
@@ -478,7 +478,7 @@ pub(crate) async fn create_arc_scan_pipelines_by_set_async(
     crate::init::prewarm_compute_entries_js(
         device,
         "line.arc.async",
-        LINE_ARC_SHADER_BY_SET.of(set).source,
+        &LINE_ARC_SHADER_BY_SET.of(set).source(),
         &[
             ("seg_init", "seg_init"),
             ("seg_init_3d", "seg_init_3d"),

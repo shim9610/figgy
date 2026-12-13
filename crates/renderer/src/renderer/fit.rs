@@ -916,9 +916,9 @@ impl Renderer {
                 crate::init::prewarm_compute_entries_js(
                     &self.device,
                     "renderer.category_stack",
-                    data_render::BAR_SHADER_BY_SET
+                    &data_render::BAR_SHADER_BY_SET
                         .of(self.pipelines.shaders.set)
-                        .source,
+                        .source(),
                     &[(
                         data_render::CATEGORY_STACK_FIT_LABEL,
                         data_render::CategoryStackFit::ENTRY,

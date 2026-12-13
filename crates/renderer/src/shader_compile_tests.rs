@@ -249,7 +249,7 @@ fn all_shader_compilation_times_and_entry_coverage() {
                 capture
                     .sources
                     .iter()
-                    .any(|s| s["code"].as_str().unwrap() == assembled.source),
+                    .any(|s| s["code"].as_str().unwrap() == assembled.source()),
                 "{name} ({which}) was not compiled"
             );
         }
@@ -263,8 +263,8 @@ fn all_shader_compilation_times_and_entry_coverage() {
     // under the basic source (#299): no entry is keyed by a full source,
     // and every basic source that has pipelines is there.
     for (name, by_set) in crate::shader_assembly::MODULES_BY_SET {
-        let full_key = crate::gpu_compile::source_key(by_set.full.source);
-        let basic_key = crate::gpu_compile::source_key(by_set.basic.source);
+        let full_key = crate::gpu_compile::source_key(&by_set.full.source());
+        let basic_key = crate::gpu_compile::source_key(&by_set.basic.source());
         let keyed = |key: &str| {
             contract["pipelines"]
                 .as_array()

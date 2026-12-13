@@ -287,7 +287,7 @@ impl Renderer {
             let compiled = crate::browser_compile::compute_with_constants(
                 self.device(),
                 label,
-                module.of(set).source,
+                &module.of(set).source(),
                 "pick_nearest_points",
                 &[],
             )
@@ -368,7 +368,7 @@ impl Renderer {
             let compiled = crate::browser_compile::compute_with_constants(
                 self.device(),
                 kernel.label(),
-                kernel.source(bundle.set),
+                &kernel.source(bundle.set),
                 kernel.entry(),
                 &[],
             )
@@ -434,7 +434,7 @@ impl Renderer {
                                 .schedule_pick_entry(
                                     set,
                                     kernel.label(),
-                                    kernel.source(set),
+                                    &kernel.source(set),
                                     kernel.entry(),
                                     &[],
                                 )
@@ -457,7 +457,7 @@ impl Renderer {
                             .schedule_pick_entry(
                                 set,
                                 tracked,
-                                module.of(set).source,
+                                &module.of(set).source(),
                                 "pick_nearest_points",
                                 &[],
                             )
@@ -471,7 +471,9 @@ impl Renderer {
                     scheduled &= queue
                         .schedule_pick_compute(
                             set,
-                            crate::gpu_pick::PickShader::Gate.assembled_for(set).source,
+                            &crate::gpu_pick::PickShader::Gate
+                                .assembled_for(set)
+                                .source(),
                             &crate::gpu_pick::GATE_PIPELINE_LABELS,
                         )
                         .is_ok();

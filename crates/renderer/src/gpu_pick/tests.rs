@@ -3599,7 +3599,7 @@ fn device_limit_check_covers_the_exact_pass_bindings() {
     assert_eq!(EXACT_LAYOUT.len(), 3);
     for shader in PickShader::EXACT {
         let source = shader.source();
-        let module = wgpu::naga::front::wgsl::parse_str(source).unwrap();
+        let module = wgpu::naga::front::wgsl::parse_str(&source).unwrap();
         let info = Validator::new(ValidationFlags::all(), Capabilities::all())
             .validate(&module)
             .unwrap();

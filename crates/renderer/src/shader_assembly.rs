@@ -1,13 +1,14 @@
-//! Compile-time assembly of WGSL modules from fragment files.
+//! Assembly of WGSL modules from fragment files.
 //!
 //! WGSL has no `import`. A block of WGSL that several shaders need lives in
 //! one fragment file under `src/data_render/common/` (or, for the layered
 //! vector and pick shaders, next to them), and every module that needs it is
-//! declared with `assembled!`: the fragments' text spliced in order, one
-//! newline between two fragments, as a `&'static str` built by `concat!` at
-//! compile time, next to the list of fragment names it was built from. There
-//! is no runtime templating and no allocation; the fragment list is the
-//! module's identity.
+//! declared with `assembled!`: the fragments' texts in order, each an
+//! `include_str!` of its file, next to the list of fragment names. The
+//! binary holds each fragment's text once, however many modules splice it
+//! (#620); [`Assembled::source`] joins the parts with one newline when a
+//! module is created, which happens once per shader module, lazily. There is
+//! no other templating; the fragment list is the module's identity.
 //!
 //! `MODULES` names every assembled module with its source and fragments, so
 //! a test can parse and validate each one without a GPU, compare the
@@ -18,10 +19,11 @@
 //! (#299): basic, without the code only some charts need, and full
 //! (`ShaderSet`). `MODULES_BY_SET` names those.
 
-/// One WGSL module assembled from fragment files at compile time.
-///
-/// Each argument is a path relative to the renderer's `src/` directory. The
-/// result is the files' contents joined with one newline, a `&'static str`.
+/// The files' contents joined with one newline, a `&'static str` built by
+/// `concat!`: the form every module took before #620, kept for the tests
+/// that compare with it. Each argument is a path relative to the renderer's
+/// `src/` directory.
+#[cfg(test)]
 macro_rules! wgsl_module {
     ($first:literal $(, $rest:literal)* $(,)?) => {
         concat!(
@@ -30,18 +32,179 @@ macro_rules! wgsl_module {
         )
     };
 }
+#[cfg(test)]
 pub(crate) use wgsl_module;
 
 /// One assembled module: the WGSL source a pipeline compiles and the fragment
 /// files it is spliced from, in order, relative to the renderer's `src/`.
 #[derive(Clone, Copy, Debug)]
 pub struct Assembled {
-    /// The fragments' contents joined with one newline.
-    pub source: &'static str,
     /// The fragment files, in assembly order. Read by the renderer's
     /// tests, which check each module's fragment list.
     #[cfg_attr(not(any(test, feature = "test-internals")), allow(dead_code))]
     pub fragments: &'static [&'static str],
+}
+
+impl Assembled {
+    /// The WGSL source a pipeline compiles: the fragments' texts
+    /// ([`FRAGMENTS`]) joined with one newline, as `concat!` joined them
+    /// before #620.
+    pub fn source(&self) -> String {
+        let mut source = String::new();
+        for (i, fragment) in self.fragments.iter().enumerate() {
+            if i > 0 {
+                source.push('\n');
+            }
+            source.push_str(fragment_text(fragment));
+        }
+        source
+    }
+
+    /// Whether `text` is this module's [`Self::source`], compared fragment
+    /// by fragment without joining.
+    pub fn is_source(&self, text: &str) -> bool {
+        let mut rest = text;
+        for (i, fragment) in self.fragments.iter().enumerate() {
+            if i > 0 {
+                match rest.strip_prefix('\n') {
+                    Some(after) => rest = after,
+                    None => return false,
+                }
+            }
+            match rest.strip_prefix(fragment_text(fragment)) {
+                Some(after) => rest = after,
+                None => return false,
+            }
+        }
+        rest.is_empty()
+    }
+}
+
+/// `FRAGMENTS` from a list of fragment files, each read once with
+/// `include_str!`.
+macro_rules! fragment_table {
+    ($($path:literal),+ $(,)?) => {
+        [$(($path, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/", $path)))),+]
+    };
+}
+
+/// Every fragment file a module can splice, with its text. A `static`, so
+/// the binary holds each fragment's text once, however many modules splice
+/// it and however many codegen units name them (#620). A test checks that
+/// every module's fragments are listed and every listed file is spliced.
+static FRAGMENTS: [(&str, &str); 97] = fragment_table!(
+    "contour_anchor.wgsl",
+    "contour_label.wgsl",
+    "data_render/bar_columnar.wgsl",
+    "data_render/cartoon/cartoon_entry.wgsl",
+    "data_render/cartoon/cartoon_input.wgsl",
+    "data_render/column_expand.wgsl",
+    "data_render/common/arc_pair.wgsl",
+    "data_render/common/arc_walk.wgsl",
+    "data_render/common/area_piece.wgsl",
+    "data_render/common/arrow.wgsl",
+    "data_render/common/axis_cuts.wgsl",
+    "data_render/common/axis_cuts_basic.wgsl",
+    "data_render/common/axis_scale.wgsl",
+    "data_render/common/axis_scale_basic.wgsl",
+    "data_render/common/bounded_shading.wgsl",
+    "data_render/common/box_plot.wgsl",
+    "data_render/common/category_bars.wgsl",
+    "data_render/common/category_jitter.wgsl",
+    "data_render/common/contour_label_box.wgsl",
+    "data_render/common/data_pick.wgsl",
+    "data_render/common/depth_cue.wgsl",
+    "data_render/common/errorbar_segment.wgsl",
+    "data_render/common/field_grid.wgsl",
+    "data_render/common/field_paint.wgsl",
+    "data_render/common/field_polar.wgsl",
+    "data_render/common/field_polar_basic.wgsl",
+    "data_render/common/grid_pair.wgsl",
+    "data_render/common/label_quad.wgsl",
+    "data_render/common/line_step.wgsl",
+    "data_render/common/line_stroke.wgsl",
+    "data_render/common/marker.wgsl",
+    "data_render/common/material.wgsl",
+    "data_render/common/path_arrow.wgsl",
+    "data_render/common/polar.wgsl",
+    "data_render/common/polar_basic.wgsl",
+    "data_render/common/probability.wgsl",
+    "data_render/common/probability_basic.wgsl",
+    "data_render/common/project_3d.wgsl",
+    "data_render/common/projection.wgsl",
+    "data_render/common/radial_sector.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/range_bars.wgsl",
+    "data_render/common/range_links.wgsl",
+    "data_render/common/sample_validity.wgsl",
+    "data_render/common/sketch_noise.wgsl",
+    "data_render/common/style.wgsl",
+    "data_render/common/transform.wgsl",
+    "data_render/common/value_label.wgsl",
+    "data_render/common/view_depth.wgsl",
+    "data_render/common/violin.wgsl",
+    "data_render/errorbar_columnar.wgsl",
+    "data_render/field_columnar.wgsl",
+    "data_render/lighting/lighting_depth_multi.wgsl",
+    "data_render/lighting/lighting_depth_single.wgsl",
+    "data_render/lighting/lighting_post.wgsl",
+    "data_render/line_arc.wgsl",
+    "data_render/line_columnar.wgsl",
+    "data_render/molecule/molecule_element.wgsl",
+    "data_render/molecule/molecule_entry.wgsl",
+    "data_render/molecule/molecule_input.wgsl",
+    "data_render/molecule/molecule_shared.wgsl",
+    "data_render/parallel_columnar.wgsl",
+    "data_render/scatter_columnar.wgsl",
+    "data_render/surface_mesh/surface_entry.wgsl",
+    "data_render/surface_mesh/surface_input_grid.wgsl",
+    "data_render/surface_mesh/surface_input_mesh.wgsl",
+    "data_render/surface_mesh/surface_params.wgsl",
+    "data_render/ternary_region.wgsl",
+    "data_render/tri_mesh/mesh_entry.wgsl",
+    "data_render/tri_mesh/mesh_floor.wgsl",
+    "data_render/tri_mesh/mesh_input.wgsl",
+    "data_render/vector/project_box3d.wgsl",
+    "data_render/vector/project_cartesian2d.wgsl",
+    "data_render/vector/vector_entry.wgsl",
+    "data_render/vector/vector_entry_3d.wgsl",
+    "data_render/vector/vector_input_common.wgsl",
+    "data_render/vector/vector_input_grid.wgsl",
+    "data_render/vector/vector_input_path.wgsl",
+    "data_render/vector/vector_input_points.wgsl",
+    "gpu_errorbar.wgsl",
+    "gpu_pick/area.wgsl",
+    "gpu_pick/category_place.wgsl",
+    "gpu_pick/core.wgsl",
+    "gpu_pick/errorbar.wgsl",
+    "gpu_pick/exact_entry.wgsl",
+    "gpu_pick/gate_entries.wgsl",
+    "gpu_pick/line.wgsl",
+    "gpu_pick/marker.wgsl",
+    "gpu_pick/nearest_entry.wgsl",
+    "gpu_pick/nearest_project_2d.wgsl",
+    "gpu_pick/nearest_project_3d.wgsl",
+    "gpu_pick/nearest_project_bond_3d.wgsl",
+    "gpu_pick/no_line.wgsl",
+    "gpu_pick/no_scatter.wgsl",
+    "gpu_pick/vector.wgsl",
+    "radial.wgsl",
+    "radial_pick.wgsl",
+);
+
+/// The text of the fragment file `path`.
+///
+/// # Panics
+///
+/// When `path` is not in [`FRAGMENTS`]. Every module's list is checked
+/// against the table by `every_fragment_is_in_the_table`, so no assembled
+/// module reaches this.
+fn fragment_text(path: &str) -> &'static str {
+    FRAGMENTS
+        .iter()
+        .find(|(listed, _)| *listed == path)
+        .map(|(_, text)| *text)
+        .unwrap_or_else(|| panic!("WGSL fragment {path} is not in FRAGMENTS"))
 }
 
 /// An [`Assembled`] module from one literal list of fragment files: the
@@ -50,7 +213,6 @@ pub struct Assembled {
 macro_rules! assembled {
     ($($fragment:literal),+ $(,)?) => {
         $crate::shader_assembly::Assembled {
-            source: $crate::shader_assembly::wgsl_module!($($fragment),+),
             fragments: &[$($fragment),+],
         }
     };
@@ -346,11 +508,11 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
 /// The source of the module called `name` in [`MODULES_BY_SET`] assembled
 /// for `set`, or `None` when no module there has that name.
 #[cfg(any(test, feature = "test-internals"))]
-pub fn module_by_set(name: &str, set: ShaderSet) -> Option<&'static str> {
+pub fn module_by_set(name: &str, set: ShaderSet) -> Option<String> {
     MODULES_BY_SET
         .iter()
         .find(|(n, _)| *n == name)
-        .map(|(_, by_set)| by_set.of(set).source)
+        .map(|(_, by_set)| by_set.of(set).source())
 }
 
 /// The basic assembly's source for a full assembly's `source`, and `source`
@@ -359,21 +521,23 @@ pub fn module_by_set(name: &str, set: ShaderSet) -> Option<&'static str> {
 /// (`shader_pipeline_contract.json`) stores each pipeline once, under the
 /// basic source.
 #[cfg(any(test, target_arch = "wasm32"))]
-pub(crate) fn contract_source(source: &str) -> &str {
+pub(crate) fn contract_source(source: &str) -> std::borrow::Cow<'_, str> {
     MODULES_BY_SET
         .iter()
-        .find(|(_, by_set)| by_set.full.source == source)
-        .map_or(source, |(_, by_set)| by_set.basic.source)
+        .find(|(_, by_set)| by_set.full.is_source(source))
+        .map_or(std::borrow::Cow::Borrowed(source), |(_, by_set)| {
+            std::borrow::Cow::Owned(by_set.basic.source())
+        })
 }
 
 /// The source of the assembled module called `name` in [`MODULES`], or
 /// `None` when no module has that name.
 #[cfg(any(test, feature = "test-internals"))]
-pub fn module(name: &str) -> Option<&'static str> {
+pub fn module(name: &str) -> Option<String> {
     MODULES
         .iter()
         .find(|(n, _)| *n == name)
-        .map(|(_, assembled)| assembled.source)
+        .map(|(_, assembled)| assembled.source())
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -433,26 +597,26 @@ mod tests {
             };
             assert_eq!(pairs, expected, "{name}");
             assert!(basic.contains(&PROJECTION), "{name}");
-            assert_eq!(by_set.of(ShaderSet::Basic).source, by_set.basic.source);
-            assert_eq!(by_set.of(ShaderSet::Full).source, by_set.full.source);
-            assert_ne!(by_set.basic.source, by_set.full.source, "{name}");
+            assert_eq!(by_set.of(ShaderSet::Basic).source(), by_set.basic.source());
+            assert_eq!(by_set.of(ShaderSet::Full).source(), by_set.full.source());
+            assert_ne!(by_set.basic.source(), by_set.full.source(), "{name}");
             assert_eq!(
-                super::contract_source(by_set.full.source),
-                by_set.basic.source,
+                super::contract_source(&by_set.full.source()),
+                by_set.basic.source(),
                 "{name}"
             );
             assert_eq!(
-                super::contract_source(by_set.basic.source),
-                by_set.basic.source,
+                super::contract_source(&by_set.basic.source()),
+                by_set.basic.source(),
                 "{name}"
             );
             assert_eq!(
                 super::module_by_set(name, ShaderSet::Basic),
-                Some(by_set.basic.source)
+                Some(by_set.basic.source())
             );
             // The plain name is the full assembly: the full contract.
             if let Some(plain) = super::module(name) {
-                assert_eq!(plain, by_set.full.source, "{name}");
+                assert_eq!(plain, by_set.full.source(), "{name}");
             }
         }
         // No module outside the table splices a variant fragment, the
@@ -501,8 +665,8 @@ mod tests {
         let read = |fragment: &str| std::fs::read_to_string(src.join(fragment)).unwrap();
         // The field module splices every pair.
         let field = crate::data_render::FIELD_SHADER_BY_SET;
-        let basic_module = parse("field (basic)", field.basic.source);
-        let full_module = parse("field (full)", field.full.source);
+        let basic_module = parse("field (basic)", &field.basic.source());
+        let full_module = parse("field (full)", &field.full.source());
         // A type as text: a struct by its name, anything else by its shape.
         fn type_text(module: &Module, handle: wgpu::naga::Handle<wgpu::naga::Type>) -> String {
             let ty = &module.types[handle];
@@ -663,12 +827,12 @@ mod tests {
     #[test]
     fn every_assembled_module_parses_and_validates() {
         for (name, assembled) in &every_assembly() {
-            let source = assembled.source;
-            let module = wgpu::naga::front::wgsl::parse_str(source)
-                .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(source)));
+            let source = assembled.source();
+            let module = wgpu::naga::front::wgsl::parse_str(&source)
+                .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(&source)));
             Validator::new(ValidationFlags::all(), Capabilities::all())
                 .validate(&module)
-                .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(source)));
+                .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(&source)));
         }
     }
 
@@ -739,7 +903,7 @@ mod tests {
     fn no_assembled_module_holds_a_constant_a_browser_refuses() {
         let mut found = Vec::new();
         for (name, assembled) in &every_assembly() {
-            for hit in browser_rejected_constants(assembled.source) {
+            for hit in browser_rejected_constants(&assembled.source()) {
                 found.push(format!("{name} {hit}"));
             }
         }
@@ -817,8 +981,8 @@ mod tests {
     #[test]
     fn the_basic_contour_entries_compile_no_polar_walk() {
         let field = crate::data_render::FIELD_SHADER_BY_SET;
-        let basic = parse("field (basic)", field.basic.source);
-        let full = parse("field (full)", field.full.source);
+        let basic = parse("field (basic)", &field.basic.source());
+        let full = parse("field (full)", &field.full.source());
         for entry in [
             "fs_contour",
             "fs_contour_labelled",
@@ -842,7 +1006,7 @@ mod tests {
         for searched in ["field_lookup", "locate_step", "contour_sample_cells"] {
             assert!(walk.iter().any(|f| f == searched), "{searched}");
         }
-        assert!(!field.basic.source.contains("CONTOUR_POLAR_FOOT_STEPS"));
+        assert!(!field.basic.source().contains("CONTOUR_POLAR_FOOT_STEPS"));
     }
 
     /// The field shaders place each boundary through one call site of the
@@ -854,8 +1018,11 @@ mod tests {
     #[test]
     fn the_field_entries_inline_one_axis_transform_per_boundary() {
         let field = crate::data_render::FIELD_SHADER_BY_SET;
-        for (set, source) in [("basic", field.basic.source), ("full", field.full.source)] {
-            let module = parse(set, source);
+        for (set, source) in [
+            ("basic", field.basic.source()),
+            ("full", field.full.source()),
+        ] {
+            let module = parse(set, &source);
             for (caller, callee) in [
                 ("axis_t", "axis_pair_to_t"),
                 ("boundary_t", "axis_t"),
@@ -882,7 +1049,7 @@ mod tests {
         }
         // The full set's contour entries, in inlined copies of the
         // transform. Before #465: 56, 60, 56 and 84.
-        let full = parse("field (full)", field.full.source);
+        let full = parse("field (full)", &field.full.source());
         for (entry, copies) in [
             ("fs_contour", 12),
             ("fs_contour_labelled", 16),
@@ -914,8 +1081,8 @@ mod tests {
             ("radar", "value_label_radar"),
             ("range", "value_label_range_bar"),
         ];
-        for (set, source) in [("basic", bar.basic.source), ("full", bar.full.source)] {
-            let module = parse(set, source);
+        for (set, source) in [("basic", bar.basic.source()), ("full", bar.full.source())] {
+            let module = parse(set, &source);
             for (kind, _) in kinds {
                 for entry in [
                     format!("vs_value_label_{kind}"),
@@ -941,7 +1108,7 @@ mod tests {
         // The full set's projection, in inlined copies per entry, against
         // the single entries they replaced (the oracle of the draw and pick
         // equality tests).
-        let full = parse("bar (full)", bar.full.source);
+        let full = parse("bar (full)", &bar.full.source());
         for (kind, draw, selection, pick) in [
             ("bars", 1, 1, 1),
             ("boxes", 4, 4, 4),
@@ -1274,7 +1441,7 @@ mod tests {
         let mut declared: Vec<(&str, String, u32)> = Vec::new();
         let mut declared_f32: Vec<(&str, String, f32)> = Vec::new();
         for (module_name, assembled) in &every_assembly() {
-            let module = parse(module_name, assembled.source);
+            let module = parse(module_name, &assembled.source());
             for (_, constant) in module.constants.iter() {
                 let Some(name) = &constant.name else {
                     continue;
@@ -1764,7 +1931,7 @@ mod tests {
         ];
         for mirror in mirrors {
             let source = super::module(mirror.module).unwrap();
-            let module = parse(mirror.module, source);
+            let module = parse(mirror.module, &source);
             let (members, span) = module
                 .types
                 .iter()
@@ -1819,7 +1986,29 @@ mod tests {
                 .iter()
                 .map(|fragment| std::fs::read_to_string(src.join(fragment)).unwrap())
                 .collect();
-            assert_eq!(assembled.source, parts.join("\n"), "{name}");
+            assert_eq!(assembled.source(), parts.join("\n"), "{name}");
+        }
+    }
+
+    /// Every fragment a module splices is in [`super::FRAGMENTS`], and every
+    /// file listed there is spliced by some module (#620).
+    #[test]
+    fn every_fragment_is_in_the_table() {
+        let all = every_assembly();
+        for (name, assembled) in &all {
+            for fragment in assembled.fragments {
+                assert!(
+                    super::FRAGMENTS.iter().any(|(path, _)| path == fragment),
+                    "{name}: {fragment} is not in FRAGMENTS"
+                );
+            }
+        }
+        for (path, _) in &super::FRAGMENTS {
+            assert!(
+                all.iter()
+                    .any(|(_, assembled)| assembled.fragments.contains(path)),
+                "{path} is listed but no module splices it"
+            );
         }
     }
 

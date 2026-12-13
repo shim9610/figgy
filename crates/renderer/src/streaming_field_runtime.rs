@@ -226,7 +226,7 @@ impl Renderer {
                 source: wgpu::ShaderSource::Wgsl(
                     crate::data_render::FIELD_SHADER_BY_SET
                         .of(self.pipelines.shaders.set)
-                        .source
+                        .source()
                         .into(),
                 ),
             },

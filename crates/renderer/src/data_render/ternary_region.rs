@@ -586,7 +586,7 @@ mod tests {
             });
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("ring scan test"),
-                source: wgpu::ShaderSource::Wgsl(TERNARY_REGION_SHADER.source.into()),
+                source: wgpu::ShaderSource::Wgsl(TERNARY_REGION_SHADER.source().into()),
             });
             let pipelines = create_ring_scan_pipelines(&device, None, &module);
             let ledger = std::sync::Arc::new(crate::gpu_memory::GpuLedger::new());

@@ -530,7 +530,7 @@ impl TargetPipelines {
                     source: wgpu::ShaderSource::Wgsl(
                         data_render::ternary_region::TERNARY_REGION_SHADER_BY_SET
                             .of(variant)
-                            .source
+                            .source()
                             .into(),
                     ),
                 },
@@ -648,7 +648,7 @@ impl TargetPipelines {
                     source: wgpu::ShaderSource::Wgsl(
                         data_render::surface_mesh::SURFACE_SHADER_BY_SET
                             .of(variant)
-                            .source
+                            .source()
                             .into(),
                     ),
                 },
@@ -700,7 +700,7 @@ impl TargetPipelines {
                         source: wgpu::ShaderSource::Wgsl(
                             data_render::surface_mesh::TRI_SURFACE_SHADER_BY_SET
                                 .of(variant)
-                                .source
+                                .source()
                                 .into(),
                         ),
                     },

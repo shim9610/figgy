@@ -289,8 +289,8 @@ impl CartoonPass {
     }
 
     /// The module source for `set`.
-    pub fn source(self, set: crate::shader_assembly::ShaderSet) -> &'static str {
-        CARTOON_SHADER_BY_SET.of(set).source
+    pub fn source(self, set: crate::shader_assembly::ShaderSet) -> String {
+        CARTOON_SHADER_BY_SET.of(set).source()
     }
 }
 
@@ -402,7 +402,7 @@ mod tests {
                 "{fragment}"
             );
         }
-        assert!(!basic.source.contains("array<f32, "), "no private arrays");
+        assert!(!basic.source().contains("array<f32, "), "no private arrays");
         // No sized array of any kind in the cartoon's own fragments (the
         // pool and the stops are runtime-sized storage).
         for own in [
@@ -416,13 +416,16 @@ mod tests {
                 assert!(!inner.contains(','), "{inner}");
             }
         }
-        assert!(!basic.source.contains("@compute"), "no compute work");
-        assert!(!basic.source.contains("frag_depth"), "early depth stays on");
+        assert!(!basic.source().contains("@compute"), "no compute work");
+        assert!(
+            !basic.source().contains("frag_depth"),
+            "early depth stays on"
+        );
     }
 
     #[test]
     fn the_passes_name_their_entries_and_labels() {
-        let source = CARTOON_SHADER.source;
+        let source = CARTOON_SHADER.source();
         for pass in CartoonPass::ALL {
             let (vs, fs) = pass.entries();
             assert!(source.contains(&format!("fn {vs}(")), "{vs}");
@@ -461,7 +464,7 @@ mod tests {
     /// The Rust twins of the shader's layout constants agree with it.
     #[test]
     fn the_layout_constants_match_the_shader() {
-        let source = CARTOON_SHADER.source;
+        let source = CARTOON_SHADER.source();
         for (name, value) in [
             ("CARTOON_RING", CARTOON_RING),
             ("CARTOON_SEGMENTS", CARTOON_SEGMENTS),
