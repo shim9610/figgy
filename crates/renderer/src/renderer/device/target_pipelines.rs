@@ -241,6 +241,7 @@ impl TargetPipelines {
     }
 
     /// Create the histogram envelope's pipelines when they are missing.
+    #[cfg(feature = "bar")]
     pub(in crate::renderer) fn ensure_bar_envelope(&mut self, layouts: &PreciseLayouts<'_>) {
         if self.bar_envelope.is_none() {
             self.bar_envelope = Some(data_render::bar_envelope::Pipelines::new(

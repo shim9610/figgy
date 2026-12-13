@@ -85,6 +85,7 @@ impl TargetPipelines {
             {
                 prewarm_step!(kind.stage(), || self.ensure_precise(kind, &layouts));
             }
+            #[cfg(feature = "bar")]
             if kind == PrecisePipeline::BarMapped
                 && self.bar_envelope.is_none()
                 && includes("bar_envelope")

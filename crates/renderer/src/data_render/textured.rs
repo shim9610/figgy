@@ -418,20 +418,26 @@ pub(crate) fn browser_render_sources(
                 ("milkyway jets", "figgy milkyway jets pipeline"),
             ],
         ),
+        // Without the `bar` feature no histogram pipeline exists, so the
+        // module lists no stage and nothing is compiled from it (#620).
         (
             super::BAR_SHADER_BY_SET.of(set).source().into(),
-            &[
-                ("histogram bars", "figgy bar columnar pipeline"),
-                (
-                    "mapped histogram bars",
-                    "figgy mapped bar columnar pipeline",
-                ),
-                ("histogram pixel envelope", "histogram envelope fill"),
-                (
-                    "selected histogram bin",
-                    "figgy selected histogram bin pipeline",
-                ),
-            ],
+            if cfg!(feature = "bar") {
+                &[
+                    ("histogram bars", "figgy bar columnar pipeline"),
+                    (
+                        "mapped histogram bars",
+                        "figgy mapped bar columnar pipeline",
+                    ),
+                    ("histogram pixel envelope", "histogram envelope fill"),
+                    (
+                        "selected histogram bin",
+                        "figgy selected histogram bin pipeline",
+                    ),
+                ]
+            } else {
+                &[]
+            },
         ),
         (
             super::FIELD_SHADER_BY_SET.of(set).source().into(),
@@ -541,10 +547,14 @@ pub(crate) fn browser_on_demand_compute_source(
         ),
         (
             super::BAR_SHADER_BY_SET.of(set).source().into(),
-            &[(
-                "histogram pixel envelope",
-                super::bar_envelope::ENVELOPE_SCAN_LABEL,
-            )],
+            if cfg!(feature = "bar") {
+                &[(
+                    "histogram pixel envelope",
+                    super::bar_envelope::ENVELOPE_SCAN_LABEL,
+                )]
+            } else {
+                &[]
+            },
         ),
     ];
     sources

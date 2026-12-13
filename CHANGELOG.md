@@ -28,6 +28,11 @@ at the time. The first crates.io publication is recorded below.
     - The monotonic chart draws through the line pipeline, so no shader or pipeline follows this feature.
     - `figgy.wasm` is 394 KB smaller.
     - `egui_figure` keeps the feature: its plots are monotonic charts.
+  - **`bar`** follows the same rules for the bar kinds: histograms, category bars, box plots (with their violins and points), range bars and range links. Without it:
+    - Their preparation, drawing, picking, selection, axis fits, range-link routing and pipelines are not compiled, and a browser renderer no longer compiles the histogram pipelines in the background.
+    - A series of any of these kinds is refused by name at validation, and the browser's `setCategoricalDocument` and `setBoxplotDocument` refuse with `feature_disabled`.
+    - No public item is removed. The bar WGSL module stays: radar value labels share it, and it is split with the radial feature.
+    - `figgy.wasm` is 358 KB smaller.
   - The other series kinds follow one feature per change.
 
 - **Each WGSL fragment is stored once in the binary** ([#620](https://github.com/shim9610/figgy/issues/620)). `wgsl_module!` built every assembled shader module as its own `concat!` string, so the binary held a shared fragment once per module that spliced it: about 15.5 MB of WGSL text in `figgy.wasm` from 0.92 MB of sources (`projection.wgsl` about 200 times). A module now keeps its ordered fragment list, one `static` table holds each fragment's text once, and the module's source is joined with one newline when its shader module is created, which already happens once per module, lazily. The joined text is byte-identical to the `concat!` form, so shader modules, pipelines, the browser prewarm contract, draws and picks are unchanged.

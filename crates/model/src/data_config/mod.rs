@@ -782,3 +782,19 @@ impl TernarySeries {
         self
     }
 }
+
+impl DataRenderType {
+    /// Whether this kind is one the `bar` feature draws (#620): a
+    /// histogram, category bars, a box plot or violin, range bars or range
+    /// links.
+    pub(crate) fn is_bar_kind(&self) -> bool {
+        matches!(
+            self,
+            Self::Histogram(_)
+                | Self::CategoryBars(_)
+                | Self::BoxPlot(_)
+                | Self::RangeBars(_)
+                | Self::RangeLinks(_)
+        )
+    }
+}

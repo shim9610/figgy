@@ -1,5 +1,6 @@
 //! Series layer building: build_series_layers and its per-kind arms.
 
+#[cfg(feature = "bar")]
 mod bars;
 mod cartoon;
 mod extras;
@@ -120,6 +121,7 @@ struct FieldLayers<'a> {
 }
 
 /// A box plot series' violins and raw points.
+#[cfg(feature = "bar")]
 type BoxExtraLayers<'a> = (
     Option<data_render::ColumnCategoryBarLayer<'a>>,
     Option<data_render::ColumnCategoryBarLayer<'a>>,
@@ -390,9 +392,15 @@ impl PrepareContext<'_> {
             let vector = self.vector_layer(&s)?;
             let (molecule, picked_molecule) = self.molecule_layers(&s)?;
             let (cartoon, picked_cartoon) = self.cartoon_layers(&s)?;
+            // Without the `bar` feature no series is a bar kind (#620).
+            #[cfg(feature = "bar")]
             let category_bars = self.category_bar_layer(&s, &mut lookup)?;
+            #[cfg(feature = "bar")]
             let (violin, box_points) = self.box_extra_layers(&s, &mut lookup)?;
+            #[cfg(feature = "bar")]
             let bar = self.bar_layer(&s)?;
+            #[cfg(not(feature = "bar"))]
+            let (category_bars, violin, box_points, bar) = (None, None, None, None);
             let line = self.line_layer(&s, &mut lookup)?;
             let area = self.area_layer(&s, line.is_some(), &mut lookup)?;
             let region = self.region_layer(&s, &mut lookup)?;

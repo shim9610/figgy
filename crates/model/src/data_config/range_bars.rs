@@ -890,7 +890,9 @@ impl crate::config::Config {
                 .iter()
                 .filter(|s| s.render_type.range_bars().is_some())
         };
-        if ranges().next().is_none() {
+        // Without the `bar` feature `validate_series` has refused every
+        // range bar already (#620).
+        if !cfg!(feature = "bar") || ranges().next().is_none() {
             return Ok(());
         }
         if self.polar().is_some() {
@@ -968,6 +970,11 @@ impl crate::config::Config {
         &self,
         series: &[SeriesConfig],
     ) -> Result<(), crate::RuleKind> {
+        // Without the `bar` feature `validate_series` has refused every
+        // range link already (#620).
+        if !cfg!(feature = "bar") {
+            return Ok(());
+        }
         for item in series {
             validate_range_link_series(self, series, item)?;
         }

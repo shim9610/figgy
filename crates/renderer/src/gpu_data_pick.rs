@@ -13,7 +13,9 @@ use std::fmt;
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
-use crate::data_render::{ColumnHandle, ColumnPool, ScatterTransform};
+#[cfg(feature = "bar")]
+use crate::data_render::ColumnHandle;
+use crate::data_render::{ColumnPool, ScatterTransform};
 use crate::gpu_compile::{storage_entry, uniform_entry};
 use crate::gpu_memory::{
     ChargeTally, GpuByteCharge, GpuLedger, GpuResourceKind, SharedCharge, charged_buffer,
@@ -88,6 +90,7 @@ struct DataPickIdentity {
 }
 
 pub(crate) enum GpuDataPickGeometry {
+    #[cfg(feature = "bar")]
     Histogram {
         edges: ColumnHandle,
         values: ColumnHandle,
@@ -122,6 +125,7 @@ pub(crate) enum GpuDataPickGeometry {
     /// entry (`pick_category_bar`) over the draw's group 3 and override
     /// table at the pick's display scale. A bar answers as a histogram bin
     /// whose index is its row.
+    #[cfg(feature = "bar")]
     CategoryBars {
         data: crate::data_render::CategoryBarData,
         /// The rows its kernel tests, which size its dispatch (#445).
@@ -132,6 +136,7 @@ pub(crate) enum GpuDataPickGeometry {
     /// pick's display scale: every part of a box (body, whiskers, caps,
     /// median, mean, outliers) answers its box as a histogram bin whose
     /// index is its row.
+    #[cfg(feature = "bar")]
     BoxPlot {
         data: crate::data_render::CategoryBarData,
         /// The rows its kernel tests, which size its dispatch (#445).
@@ -141,6 +146,7 @@ pub(crate) enum GpuDataPickGeometry {
     /// (`pick_range_bar`) over the draw's group 3 and style map at the
     /// pick's display scale: the body, the whisker and the connector of a
     /// bar answer it as a histogram bin whose index is its row.
+    #[cfg(feature = "bar")]
     RangeBars {
         data: crate::data_render::CategoryBarData,
         /// The rows its kernel tests, which size its dispatch (#445).
@@ -150,6 +156,7 @@ pub(crate) enum GpuDataPickGeometry {
     /// (`pick_range_links`) over the group 3 of the bars they join, at the
     /// pick's display scale: a link's segments and head answer it as a
     /// histogram bin whose index is its row.
+    #[cfg(feature = "bar")]
     RangeLinks {
         data: crate::data_render::CategoryBarData,
         /// The rows its kernel tests, which size its dispatch (#445).
@@ -159,6 +166,7 @@ pub(crate) enum GpuDataPickGeometry {
     /// (`pick_violin`) over the violin draw's group 3 and style map at the
     /// pick's display scale: one test per category and half, answering the
     /// category as a histogram bin.
+    #[cfg(feature = "bar")]
     Violin {
         data: crate::data_render::CategoryBarData,
         /// The rows its kernel tests, which size its dispatch (#445).
@@ -1128,6 +1136,7 @@ pub(crate) struct DataPickPipelineBundle {
     /// and its answer (8).
     value_label_query_bgl: wgpu::BindGroupLayout,
     value_label_layout: wgpu::PipelineLayout,
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     empty_bar_style_map: wgpu::BindGroup,
     /// Group 3 of the field pick for a contour without labels.
     empty_label_gap: wgpu::BindGroup,
@@ -1729,14 +1738,20 @@ impl DataPickPipelineBundle {
             // A value label pick binds the series' label uniform beside the
             // query in group 1.
             let mut label_params = None;
+            #[cfg(feature = "bar")]
             let violin = matches!(item.geometry, GpuDataPickGeometry::Violin { .. });
+            #[cfg(feature = "bar")]
             let extent = matches!(
                 item.geometry,
                 GpuDataPickGeometry::RangeBars { .. } | GpuDataPickGeometry::RangeLinks { .. }
             );
+            // Without the `bar` feature (#620) no geometry is a bar kind.
+            #[cfg(not(feature = "bar"))]
+            let (violin, extent) = (false, false);
             // The rows a body kernel spreads over its workgroups (#445).
             let mut rows = 0u32;
             let (params, kind) = match item.geometry {
+                #[cfg(feature = "bar")]
                 GpuDataPickGeometry::Histogram {
                     edges,
                     values,
@@ -1816,6 +1831,7 @@ impl DataPickPipelineBundle {
                         PreparedKind::VectorGrid(vector_bg),
                     )
                 }
+                #[cfg(feature = "bar")]
                 GpuDataPickGeometry::CategoryBars { data, rows: count } => {
                     rows = count;
                     field_charges.push(FieldPickHold {
@@ -1827,6 +1843,7 @@ impl DataPickPipelineBundle {
                         PreparedKind::CategoryBars(data),
                     )
                 }
+                #[cfg(feature = "bar")]
                 GpuDataPickGeometry::BoxPlot { data, rows: count } => {
                     rows = count;
                     field_charges.push(FieldPickHold {
@@ -1838,6 +1855,7 @@ impl DataPickPipelineBundle {
                         PreparedKind::BoxPlot(data),
                     )
                 }
+                #[cfg(feature = "bar")]
                 GpuDataPickGeometry::RangeBars { data, rows: count } => {
                     rows = count;
                     field_charges.push(FieldPickHold {
@@ -1849,6 +1867,7 @@ impl DataPickPipelineBundle {
                         PreparedKind::RangeBars(data),
                     )
                 }
+                #[cfg(feature = "bar")]
                 GpuDataPickGeometry::RangeLinks { data, rows: count } => {
                     rows = count;
                     field_charges.push(FieldPickHold {
@@ -1860,6 +1879,7 @@ impl DataPickPipelineBundle {
                         PreparedKind::RangeLinks(data),
                     )
                 }
+                #[cfg(feature = "bar")]
                 GpuDataPickGeometry::Violin { data, rows: count } => {
                     rows = count;
                     field_charges.push(FieldPickHold {
@@ -1943,13 +1963,19 @@ impl DataPickPipelineBundle {
                 extent,
             });
             let kernel = match &kind {
+                #[cfg(feature = "bar")]
                 PreparedKind::Histogram(_) => DataPickKernel::Histogram,
                 PreparedKind::Field(..) => DataPickKernel::FieldCell,
                 PreparedKind::VectorGrid(_) => DataPickKernel::VectorCell,
+                #[cfg(feature = "bar")]
                 PreparedKind::CategoryBars(_) => DataPickKernel::CategoryBar,
+                #[cfg(feature = "bar")]
                 PreparedKind::BoxPlot(_) => DataPickKernel::BoxPlot,
+                #[cfg(feature = "bar")]
                 PreparedKind::RangeBars(_) => DataPickKernel::RangeBar,
+                #[cfg(feature = "bar")]
                 PreparedKind::RangeLinks(_) => DataPickKernel::RangeLink,
+                #[cfg(feature = "bar")]
                 PreparedKind::Violin(_) => DataPickKernel::Violin,
                 PreparedKind::ValueLabels(_, kernel) => *kernel,
                 PreparedKind::Parallel(_) => DataPickKernel::Parallel,
@@ -1995,6 +2021,7 @@ impl DataPickPipelineBundle {
             pass.set_bind_group(0, &prepared.transform_bg, &[]);
             for item in &prepared.series {
                 match &item.kind {
+                    #[cfg(feature = "bar")]
                     PreparedKind::Histogram(style_map) => {
                         pass.set_bind_group(2, style_map, &[]);
                     }
@@ -2010,12 +2037,16 @@ impl DataPickPipelineBundle {
                     PreparedKind::VectorGrid(vector_bg) => {
                         pass.set_bind_group(2, vector_bg, &[]);
                     }
+                    #[cfg(feature = "bar")]
                     PreparedKind::CategoryBars(data)
                     | PreparedKind::BoxPlot(data)
                     | PreparedKind::RangeBars(data)
                     | PreparedKind::RangeLinks(data)
-                    | PreparedKind::Violin(data)
-                    | PreparedKind::ValueLabels(data, _) => {
+                    | PreparedKind::Violin(data) => {
+                        pass.set_bind_group(2, &data.style_map, &[]);
+                        pass.set_bind_group(3, &data.bind_group, &[]);
+                    }
+                    PreparedKind::ValueLabels(data, _) => {
                         pass.set_bind_group(2, &data.style_map, &[]);
                         pass.set_bind_group(3, &data.bind_group, &[]);
                     }
@@ -2311,15 +2342,21 @@ impl Drop for EncodedDataPick {
 }
 
 enum PreparedKind {
+    #[cfg(feature = "bar")]
     Histogram(wgpu::BindGroup),
     /// The field and label gap groups, and the contour kernel
     /// dispatched before the cell kernel.
     Field(wgpu::BindGroup, wgpu::BindGroup, wgpu::ComputePipeline),
     VectorGrid(wgpu::BindGroup),
+    #[cfg(feature = "bar")]
     CategoryBars(crate::data_render::CategoryBarData),
+    #[cfg(feature = "bar")]
     BoxPlot(crate::data_render::CategoryBarData),
+    #[cfg(feature = "bar")]
     RangeBars(crate::data_render::CategoryBarData),
+    #[cfg(feature = "bar")]
     RangeLinks(crate::data_render::CategoryBarData),
+    #[cfg(feature = "bar")]
     Violin(crate::data_render::CategoryBarData),
     ValueLabels(crate::data_render::CategoryBarData, DataPickKernel),
     Parallel(crate::data_render::ParallelData),
@@ -2337,6 +2374,7 @@ struct PreparedSeries {
     dispatch: BodyDispatch,
 }
 
+#[cfg(feature = "bar")]
 fn lane_base(handle: ColumnHandle) -> Result<u32, crate::gpu_pick::GpuPickError> {
     u32::try_from(handle.offset / 4).map_err(|_| crate::gpu_pick::GpuPickError::DeviceLimit {
         resource: "typed data pick column lane base",

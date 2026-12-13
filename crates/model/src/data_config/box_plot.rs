@@ -1142,7 +1142,9 @@ impl crate::config::Config {
     ) -> Result<(), crate::RuleKind> {
         use crate::layer::LayerRef;
         let boxes = || series.iter().filter(|s| s.render_type.box_plot().is_some());
-        if boxes().next().is_none() {
+        // Without the `bar` feature `validate_series` has refused every
+        // box plot already (#620).
+        if !cfg!(feature = "bar") || boxes().next().is_none() {
             return Ok(());
         }
         if self.polar().is_some() {

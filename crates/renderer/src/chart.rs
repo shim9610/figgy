@@ -1921,7 +1921,7 @@ impl Chart {
             // its category positions sit on a categorical axis no fit moves.
             // The group's extent is one for all its members, read at the
             // first one, so a measured stack is dispatched once per group.
-            if cfg.render_type.category_bars().is_some() {
+            if cfg!(feature = "bar") && cfg.render_type.category_bars().is_some() {
                 let own = self.config.layer_of_series(&cfg.series_id);
                 let leader = series.iter().find(|item| {
                     include(item)
@@ -1952,7 +1952,7 @@ impl Chart {
             }
             // A range bar series fits its value axis to its ends and
             // whiskers, and a numeric position axis to its slots.
-            if cfg.render_type.range_bars().is_some() {
+            if cfg!(feature = "bar") && cfg.render_type.range_bars().is_some() {
                 let (value, position, direction) = range_bar_extents(pool, &self.config, cfg)?;
                 let (along_x, along_y) = match direction {
                     crate::data_config::CategoryBarDirection::Vertical => (position, value),
@@ -1968,7 +1968,7 @@ impl Chart {
             }
             // A box plot series fits its value axis to its records' and
             // outliers' statistics; its positions sit on a categorical axis.
-            if cfg.render_type.box_plot().is_some() {
+            if cfg!(feature = "bar") && cfg.render_type.box_plot().is_some() {
                 let own = self.config.layer_of_series(&cfg.series_id);
                 let (extent, direction) =
                     box_plot_value_extent(pool, &self.config, own, std::slice::from_ref(cfg))?;
@@ -2017,7 +2017,9 @@ impl Chart {
                     y.union(&member_y);
                 }
             }
-            if let DataRenderType::Histogram(HistogramSeries { bar, .. }) = &cfg.render_type {
+            if let DataRenderType::Histogram(HistogramSeries { bar, .. }) = &cfg.render_type
+                && cfg!(feature = "bar")
+            {
                 let baseline = FitExtent {
                     min: bar.baseline,
                     max: bar.baseline,
