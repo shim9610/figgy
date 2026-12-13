@@ -338,10 +338,21 @@ impl Config {
                     },
                 });
             }
+            // Without the `field` feature the renderer draws no field or RGB
+            // image, so it refuses them by name (#620).
+            if cfg!(not(feature = "field")) && item.render_type.is_field_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "field".into(),
+                    },
+                });
+            }
             // A composed kind draws only the combinations it has a form for.
             let composition = match &item.render_type {
                 DataRenderType::Xy(xy) => xy.validate_rule(),
-                DataRenderType::Field(field) => field.validate_rule(),
+                DataRenderType::Field(field) if cfg!(feature = "field") => field.validate_rule(),
                 _ => Ok(()),
             };
             composition.map_err(|reason| ConfigError {

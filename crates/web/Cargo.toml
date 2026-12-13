@@ -17,7 +17,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["feynman", "energy_levels", "monotonic", "bar"]
+default = ["feynman", "energy_levels", "monotonic", "bar", "field"]
 # Series kinds (#620), forwarded to the renderer; on by default.
 # Feynman diagrams.
 feynman = ["renderer/feynman"]
@@ -28,6 +28,9 @@ energy_levels = ["renderer/energy_levels"]
 monotonic = ["renderer/monotonic"]
 # Histograms, category bars, box plots and violins, range bars and links.
 bar = ["renderer/bar"]
+# Fields: heatmaps, contours (with their labels), RGB images, and a field
+# drawn as a 3D surface.
+field = ["renderer/field"]
 # Diagnostics that are not part of the product API (#499):
 # `FiggyChart.load_demo` and `FiggyChart.wait_submitted_work`. The crate's
 # own browser tests enable it through the dev-dependency below.

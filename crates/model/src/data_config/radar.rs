@@ -560,6 +560,11 @@ impl crate::config::Config {
         &self,
         series: &[SeriesConfig],
     ) -> Result<(), crate::RuleKind> {
+        // Without the `field` feature `validate_series` has refused every
+        // RGB image already (#620).
+        if !cfg!(feature = "field") {
+            return Ok(());
+        }
         for item in series {
             let DataRenderType::RgbImage(RgbImageSeries {
                 red,

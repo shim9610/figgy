@@ -33,6 +33,11 @@ at the time. The first crates.io publication is recorded below.
     - A series of any of these kinds is refused by name at validation, and the browser's `setCategoricalDocument` and `setBoxplotDocument` refuse with `feature_disabled`.
     - No public item is removed. The bar WGSL module stays: radar value labels share it, and it is split with the radial feature.
     - `figgy.wasm` is 358 KB smaller.
+  - **`field`** follows the same rules for fields: heatmaps (hexbins included), contours with their labels, RGB images, and a field drawn as a 3D surface or floor contours. Without it:
+    - Their preparation, drawing, picking, selection, streamed field draws and pipelines are not compiled, and a browser renderer no longer compiles the field, contour and contour-label pipelines in the background.
+    - A field or RGB image series is refused by name at validation.
+    - No public item is removed. The field WGSL stays in the binary for now: shader fragments are stored once and shared (#633), and their split by feature is a later step.
+    - `figgy.wasm` is 174 KB smaller.
   - The other series kinds follow one feature per change.
 
 - **Each WGSL fragment is stored once in the binary** ([#620](https://github.com/shim9610/figgy/issues/620)). `wgsl_module!` built every assembled shader module as its own `concat!` string, so the binary held a shared fragment once per module that spliced it: about 15.5 MB of WGSL text in `figgy.wasm` from 0.92 MB of sources (`projection.wgsl` about 200 times). A module now keeps its ordered fragment list, one `static` table holds each fragment's text once, and the module's source is joined with one newline when its shader module is created, which already happens once per module, lazily. The joined text is byte-identical to the `concat!` form, so shader modules, pipelines, the browser prewarm contract, draws and picks are unchanged.
