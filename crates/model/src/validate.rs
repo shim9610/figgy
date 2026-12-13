@@ -176,6 +176,21 @@ impl Config {
                 },
             ));
         }
+        // Without the `ternary` feature the renderer draws no ternary
+        // chart, so it refuses one by name (#620).
+        if cfg!(not(feature = "ternary"))
+            && matches!(
+                self.coordinates,
+                crate::coordinates::Coordinates::Ternary(_)
+            )
+        {
+            return Err(ConfigError::chart(
+                "ternary",
+                crate::RuleKind::FeatureDisabled {
+                    feature: "ternary".into(),
+                },
+            ));
+        }
         let area = &self.chart_area.0;
         if area.width == 0 || area.height == 0 {
             return Err(ConfigError::chart(
@@ -428,6 +443,17 @@ impl Config {
                     field: "render_type",
                     kind: crate::RuleKind::FeatureDisabled {
                         feature: "parallel".into(),
+                    },
+                });
+            }
+            // Without the `ternary` feature the renderer draws no ternary
+            // series, so it refuses one by name (#620).
+            if cfg!(not(feature = "ternary")) && item.render_type.is_ternary_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "ternary".into(),
                     },
                 });
             }

@@ -828,6 +828,12 @@ impl DataRenderType {
         matches!(self, Self::Parallel(_))
     }
 
+    /// Whether this kind is gated by the `ternary` feature (#620): a
+    /// ternary series.
+    pub(crate) fn is_ternary_kind(&self) -> bool {
+        matches!(self, Self::Ternary(_))
+    }
+
     /// Whether this series draws error bars, which the `errorbar` feature
     /// gates (#620).
     pub(crate) fn draws_error_bars(&self) -> bool {
