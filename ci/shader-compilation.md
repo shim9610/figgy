@@ -805,6 +805,60 @@ The second frame and the second pick stay at a few milliseconds. The egui
 radar test that went past egui_kittest's 10 s frame wait on WARP (#622)
 passes there in 12.1 s.
 
+## WGSL fragments stored once (#620)
+
+`wgsl_module!` built every assembled module as one `concat!` string, so a
+fragment's text was in the binary once per module that spliced it. In
+`figgy.wasm` (release, `wasm32-unknown-unknown`, before wasm-bindgen and
+wasm-opt) about 15.5 MB of the 22.8 MB data section was WGSL text, from
+0.92 MB of `*.wgsl` sources: `projection.wgsl` and `axis_scale_basic.wgsl`
+about 200 copies, `material.wgsl` about 110. One `static` table
+(`FRAGMENTS`) now holds each fragment's text once; an `Assembled` module
+keeps its fragment list and `Assembled::source` joins the texts with one
+newline when the shader module is created. Per-site `include_str!` was not
+enough: the copies were merged only within a codegen unit, which left 2 to
+9 of each (21.7 MB).
+
+| `figgy.wasm` | Raw | gzip -9 | Data section | Code section |
+|---|---:|---:|---:|---:|
+| Before | 36,227,169 | 10,971,752 | 22.8 MB | 10.18 MB |
+| After | 18,735,694 | 6,047,083 | 4.5 MB | 10.18 MB |
+
+Module text, module count and pipeline count are unchanged: every joined
+module is byte-identical to its `concat!` form
+(`every_module_is_its_fragments_concatenated`), and the browser contract's
+keys are the same. Joining all 82 assemblies (6.8 MB of WGSL) takes
+0.53, 0.56 and 2.47 ms natively (release, three runs), the largest module
+(the full bar module, 287 KB) about 0.15 ms.
+
+The scenes of `value_label_measure.rs` and `value_label_timing.rs` (#626),
+median of three (min–max), each in a fresh process or browser, measured on
+2026-12-13. lavapipe (Mesa 25.2.8, 4-core container,
+`MESA_SHADER_CACHE_DISABLE=true`, release; the radar with labels was run
+six times on each side because its spread is wide, median of six):
+
+| Scene | First frame before → after (s) | Later frame (s) | First pick (s) | Peak RSS after the first frame (MiB) |
+|---|---|---|---|---|
+| Radar with labels | 1.67 (1.58–1.77) → 1.78 (1.61–2.40) | 1.53 (1.47–1.78) → 1.52 (1.47–2.12) | 1.10 (1.00–1.23) → 1.05 (0.97–1.33) | 214 → 213 |
+| Bars with labels | 0.77 (0.75–0.86) → 0.73 (0.72–0.75) | 0.99 (0.69–1.01) → 0.69 (0.69–0.70) | 0.87 (0.64–0.93) → 0.61 (0.61–0.62) | 178 → 177 |
+| Radar without labels | 1.24 (1.16–1.30) → 1.27 (1.20–1.29) | 1.02 (1.01–1.22) → 1.02 (0.96–1.25) | 0.50 (0.43–0.61) → 0.49 (0.46–0.55) | 191 → 189 |
+
+Chromium with SwiftShader (headed under Xvfb, 800 × 500, `first_frame_ready`
+after the series is set; the first pick after `prewarmGpuPicking`):
+
+| Scene | First frame before → after (ms) | Later frame (ms) | First pick (ms) |
+|---|---|---|---|
+| Radar with labels | 5,534 (5,525–5,929) → 4,965 (4,192–5,038) | 50.6 (48.2–59.5) → 43.1 (42.7–45.2) | 409 (398–431) → 301 (295–333) |
+| Bars with labels | 1,897 (1,700–2,552) → 2,036 (1,487–2,475) | 112 (104–114) → 120 (102–172) | 860 (539–1,407) → 1,136 (481–1,430) |
+| Radar without labels | 3,649 (3,443–3,936) → 3,066 (2,906–3,221) | 57.7 (47.4–59.0) → 52.3 (45.4–56.4) | 78.5 (74.0–102) → 65.5 (57.8–68.5) |
+
+No scene is slower beyond the run-to-run spread. Some are faster (the
+browser radar scenes, the lavapipe bars' later frame and first pick),
+which the join cannot explain either way; the join itself is below a
+millisecond per module, so the lavapipe radar first frame's higher median
+comes from one slow run (2.40 s) and not from the join. The GPU process's
+peak memory in the browser was not recorded in these runs.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
@@ -893,3 +947,9 @@ lavapipe 0.77초, 브라우저 3.72초로 분자(1.32초, 3.69초)와 같은 범
 되었고 첫 픽은 3.37초에서 1.46초가 되었다. 대조군(라벨 없는 레이더)은 편차 안에 있다. 브라우저에서 막대 차트의 첫 픽은
 0.60초에서 1.49초로 늘었는데, 첫 프레임이 짧아져 픽 커널 워밍업이 아직 끝나지 않았기 때문이다. 시리즈를 넣은 때부터
 첫 픽 응답까지는 6.03초에서 3.55초로 줄었다.
+
+#620에서는 셰이더 조각(fragment)을 바이너리에 한 번만 두었다. 예전에는 모듈마다 `concat!`으로 조각을 이어 붙인
+문자열을 따로 만들어서 공통 조각이 모듈 수만큼 들어갔다(`projection.wgsl` 약 200번). 이제 조각 텍스트는 `static` 표
+하나에만 있고, 모듈은 셰이더 모듈을 만들 때 조각을 한 번 이어 붙인다. 결과 셰이더는 바이트 단위로 같다.
+`figgy.wasm`은 36.2 MB에서 18.7 MB로, gzip 기준 11.0 MB에서 6.0 MB로 줄었다. 이어 붙이는 비용은 모듈 전체에
+0.5–2.5 ms이며, 첫 프레임과 첫 픽은 측정 편차 안에 있다.

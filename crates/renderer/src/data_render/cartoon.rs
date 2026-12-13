@@ -3,7 +3,7 @@
 //! arrows and a nucleic-acid tube, built in the vertex shader from the
 //! trace in the column pool on every draw.
 //!
-//! One small module, assembled from the shared fragments (`wgsl_module!`):
+//! One small module, assembled from the shared fragments (`assembled!`):
 //! the transform, style, the basic or full axis fragments, the projection
 //! the 3D placement calls, the colour ramp, the material and the 3D
 //! projection, then `molecule/molecule_shared.wgsl` (shared with the

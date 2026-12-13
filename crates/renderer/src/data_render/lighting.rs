@@ -1,7 +1,7 @@
 //! The lighting post pass of a 3D panel (#564): outlines and ambient
 //! occlusion, from the panel composite's depth, after its series drew.
 //!
-//! One small module, assembled with `wgsl_module!` from the shared
+//! One small module, assembled with `assembled!` from the shared
 //! `common/view_depth.wgsl` (also spliced by the depth cue) and
 //! `data_render/lighting/`. It is assembled twice, differing only in the
 //! depth input: `lighting_depth_single.wgsl` reads a single-sample target's

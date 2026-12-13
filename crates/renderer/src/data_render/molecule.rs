@@ -3,7 +3,7 @@
 //! the hit written so they cut through each other and every other 3D
 //! series exactly.
 //!
-//! One small module, assembled from the shared fragments (`wgsl_module!`):
+//! One small module, assembled from the shared fragments (`assembled!`):
 //! the transform, style, the basic or full axis fragments, the projection
 //! the 3D placement calls, the colour ramp, the material and the 3D
 //! projection, then `molecule/molecule_input.wgsl` and
