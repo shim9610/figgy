@@ -821,4 +821,10 @@ impl DataRenderType {
     pub(crate) fn is_vector_kind(&self) -> bool {
         matches!(self, Self::Vector(_) | Self::Streamlines(_))
     }
+
+    /// Whether this series draws error bars, which the `errorbar` feature
+    /// gates (#620).
+    pub(crate) fn draws_error_bars(&self) -> bool {
+        matches!(self, Self::Xy(xy) if xy.errors.is_some())
+    }
 }
