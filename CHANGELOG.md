@@ -13,6 +13,14 @@ at the time. The first crates.io publication is recorded below.
 
 ## Unreleased — renderer 0.20.0
 
+- **Series kinds as Cargo features, starting with Feynman diagrams** ([#620](https://github.com/shim9610/figgy/issues/620)). A host that never draws a series kind can leave it out of its build: none of the kind's layout, drawing, picking or shaders is compiled in.
+  - **`feynman`** is the first such feature of `figgy-model`, `figgy-renderer` and `figgy`, on by default.
+  - **Without the feature:**
+    - The model keeps the Feynman types and their serialization, so every document still parses.
+    - Validation refuses a Feynman series with the new `RuleKind::FeatureDisabled { feature: "feynman" }` (code `feature_disabled` in the browser), so it is never dropped silently.
+    - `figgy.wasm` is 136 KB smaller.
+  - The other series kinds follow one feature per change.
+
 - **Each WGSL fragment is stored once in the binary** ([#620](https://github.com/shim9610/figgy/issues/620)). `wgsl_module!` built every assembled shader module as its own `concat!` string, so the binary held a shared fragment once per module that spliced it: about 15.5 MB of WGSL text in `figgy.wasm` from 0.92 MB of sources (`projection.wgsl` about 200 times). A module now keeps its ordered fragment list, one `static` table holds each fragment's text once, and the module's source is joined with one newline when its shader module is created, which already happens once per module, lazily. The joined text is byte-identical to the `concat!` form, so shader modules, pipelines, the browser prewarm contract, draws and picks are unchanged.
   - **Size.** `figgy.wasm` (release, before wasm-bindgen and wasm-opt): 36.23 MB → 18.74 MB raw, 10.97 MB → 6.05 MB with gzip -9. The code section is unchanged.
   - **Cost.** Joining all 82 modules takes 0.5–2.5 ms in all (natively, release), the largest (287 KB) about 0.15 ms; first frames, later frames and first picks on lavapipe and Chromium with SwiftShader stay within run-to-run spread: [ci/shader-compilation.md](ci/shader-compilation.md#wgsl-fragments-stored-once-620).

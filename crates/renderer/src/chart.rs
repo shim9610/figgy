@@ -791,12 +791,12 @@ pub fn box_plot_value_extent(
 /// vertices' positions, committed or laid out (#234). A display parameter
 /// read from the SSOT. `None` for any other series and for a diagram
 /// without vertices.
+#[cfg_attr(not(feature = "feynman"), allow(unused_variables))]
 pub(crate) fn feynman_fit_extents(item: &SeriesConfig) -> Result<Option<(FitExtent, FitExtent)>> {
     let Some(diagram) = item.render_type.feynman() else {
         return Ok(None);
     };
-    let Some(box_) = diagram
-        .extent()
+    let Some(box_) = crate::feynman_call!(Option<[[f64; 2]; 2]>, diagram.extent())
         .map_err(|error| crate::renderer::feynman_error(&item.series_id, error))?
     else {
         return Ok(None);

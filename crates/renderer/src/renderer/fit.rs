@@ -229,6 +229,7 @@ pub(super) fn push_fit_error_stamps(
     }
 }
 
+#[cfg_attr(not(feature = "feynman"), allow(unused_variables))]
 pub(super) fn build_fit_token_from_state(
     pool: &ColumnPool,
     streaming_sources: &HashMap<ColumnId, RegisteredStreamColumn>,
@@ -363,8 +364,7 @@ pub(super) fn build_fit_token_from_state(
                 horizontal: stem.direction == crate::data_config::CategoryBarDirection::Horizontal,
             },
             DataRenderType::Feynman(diagram) => FitExtentParams::Diagram {
-                extent_bits: diagram
-                    .extent()
+                extent_bits: crate::feynman_call!(Option<[[f64; 2]; 2]>, diagram.extent())
                     .map_err(|error| crate::renderer::feynman_error(&item.series_id, error))?
                     .map(|[lo, hi]| [lo[0], lo[1], hi[0], hi[1]].map(f64::to_bits)),
             },

@@ -588,6 +588,7 @@ impl Renderer {
         self.reported(result)
     }
 
+    #[cfg_attr(not(feature = "feynman"), allow(unused_variables))]
     pub(super) fn place_feynman_vertices_unreported(
         &mut self,
         id: ChartId,
@@ -617,8 +618,7 @@ impl Renderer {
         // Configuration only is copied (rule 2).
         let mut series = state.series.clone();
         let laid_out = match series[position].render_type.feynman_mut() {
-            Some(diagram) => diagram
-                .place_vertices()
+            Some(diagram) => crate::feynman_call!(bool, diagram.place_vertices())
                 .map_err(|error| crate::renderer::feynman_error(series_id, error))?,
             None => false,
         };
@@ -666,6 +666,7 @@ impl Renderer {
         self.reported(result)
     }
 
+    #[cfg_attr(not(feature = "feynman"), allow(unused_variables))]
     pub(super) fn drag_feynman_unreported(
         &mut self,
         id: ChartId,
@@ -702,8 +703,18 @@ impl Renderer {
             return Err(FiggyError::internal("the found series is a Feynman series"));
         };
         let moved = match drag {
-            FeynmanHit::Vertex(index) => diagram.drag_vertex(index, dx, dy, &space),
-            FeynmanHit::Propagator(index) => diagram.drag_bend(index, dx, dy, &space),
+            FeynmanHit::Vertex(index) => {
+                crate::feynman_call!(
+                    crate::layout::NudgeResult,
+                    diagram.drag_vertex(index, dx, dy, &space)
+                )
+            }
+            FeynmanHit::Propagator(index) => {
+                crate::feynman_call!(
+                    crate::layout::NudgeResult,
+                    diagram.drag_bend(index, dx, dy, &space)
+                )
+            }
             FeynmanHit::Label(..) => Ok(crate::layout::NudgeResult::Rejected(
                 crate::layout::NudgeReject::OutOfBounds,
             )),

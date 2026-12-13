@@ -30,7 +30,12 @@ serde = { version = "1", features = ["derive", "rc"], optional = true }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [features]
-default = ["helpers"]
+default = ["helpers", "feynman"]
+# Series kinds (#620), on by default. Without one, the model keeps the
+# kind's types and their serialization, so every document parses, and
+# refuses a series of that kind by name (`RuleKind::FeatureDisabled`).
+# Feynman diagrams: their layout, drawing, picking and drags.
+feynman = []
 # Host conveniences: `Default` on the document types and the `default`
 # module's functions (#266). The model and renderer libraries build without
 # it, so their own code cannot fall back on a default.
