@@ -159,6 +159,7 @@ it returns the same encoded values for the same source revision; see the
 | `three_d` (default) | 3D charts (`Config.view_3d`): surfaces, 3D points and lines, the box, camera and lighting. A series kind ([#620](https://github.com/shim9610/figgy/issues/620)): without it a 3D chart is refused by name and `Config::view_3d` is `None`. |
 | `molecule` (default) | Molecule and cartoon series on a 3D chart; needs `three_d`. A series kind ([#620](https://github.com/shim9610/figgy/issues/620)): without it these series are refused by name. |
 | `vector` (default) | Vector fields (point and grid quivers) and streamlines. A series kind ([#620](https://github.com/shim9610/figgy/issues/620)): without it these series are refused by name. |
+| `errorbar` (default) | Error bars on xy series. A series kind ([#620](https://github.com/shim9610/figgy/issues/620)): without it a series with `errors` is refused by name. |
 | `serde` | Serialization of re-exported model types; no application file format |
 | `test-internals` | Unstable test support, not for applications: makes the renderer's machinery public for its own tests (the GPU drawing internals, the shader assembly, the CPU raster, the CPU twins of the shader coverage in `renderer::pick::cpu_twin`, …). No semver promise covers it. |
 

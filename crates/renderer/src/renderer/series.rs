@@ -812,7 +812,9 @@ pub(super) fn extract_errorbar_style(rt: &DataRenderType) -> Option<&DataErrorBa
 
 pub(super) fn extract_err_y(rt: &DataRenderType) -> Option<&ErrorRef> {
     match rt {
-        DataRenderType::Xy(xy) => xy.errors.as_ref().and_then(|errors| errors.y.as_ref()),
+        DataRenderType::Xy(xy) if cfg!(feature = "errorbar") => {
+            xy.errors.as_ref().and_then(|errors| errors.y.as_ref())
+        }
         DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
@@ -837,7 +839,9 @@ pub(super) fn extract_err_y(rt: &DataRenderType) -> Option<&ErrorRef> {
 
 pub(super) fn extract_err_x(rt: &DataRenderType) -> Option<&ErrorRef> {
     match rt {
-        DataRenderType::Xy(xy) => xy.errors.as_ref().and_then(|errors| errors.x.as_ref()),
+        DataRenderType::Xy(xy) if cfg!(feature = "errorbar") => {
+            xy.errors.as_ref().and_then(|errors| errors.x.as_ref())
+        }
         DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)

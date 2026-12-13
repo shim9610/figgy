@@ -619,8 +619,8 @@ impl PrecisePipeline {
     /// (#620) no series draws a histogram, category bar, box plot, violin,
     /// range bar or range link, or their value labels, and without `field`
     /// no field, contour or contour label, and without `radial` no radar
-    /// value label, and without `vector` no vector arrow, so their kinds
-    /// are neither
+    /// value label, without `vector` no vector arrow, and without
+    /// `errorbar` no error bar, so their kinds are neither
     /// created, prewarmed nor waited for.
     pub(in crate::renderer) fn compiled(self) -> bool {
         (cfg!(feature = "bar")
@@ -666,6 +666,8 @@ impl PrecisePipeline {
                     self,
                     Self::VectorPoints | Self::VectorGrid | Self::VectorPath
                 ))
+            && (cfg!(feature = "errorbar")
+                || !matches!(self, Self::Errorbar | Self::ErrorbarMapped))
     }
 
     /// The key [`PreparationFeature::includes_field`] groups this kind by.
