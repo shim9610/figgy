@@ -123,12 +123,42 @@ impl StagedLanes {
         Self { compact, single }
     }
 
-    /// Bytes the source writes into staging: 4 per value compact, 8 as pairs.
+    /// Bytes the column's staging holds before its padding: the header
+    /// (#630) and the values, 4 bytes per value compact (half the pair
+    /// header), 8 as pairs.
     pub(super) fn raw_bytes(self, len_values: usize) -> u64 {
         if self.compact {
-            (len_values as u64).saturating_mul(crate::data::COLUMN_SINGLE_LANE_BYTES as u64)
+            (len_values as u64)
+                .saturating_mul(crate::data::COLUMN_SINGLE_LANE_BYTES as u64)
+                .saturating_add(super::COLUMN_HEADER_BYTES / 2)
         } else {
             column_raw_bytes(len_values)
+        }
+    }
+
+    /// The words one value takes in the pool once uploaded (#630), the
+    /// header's first word. Every column is still stored as pairs: a
+    /// compact column is widened on the GPU.
+    pub(super) fn stored_words(self) -> u32 {
+        2
+    }
+
+    /// The value count of `raw_bytes` staged bytes ([`Self::raw_bytes`]).
+    pub(super) fn len_of(self, raw_bytes: u64) -> usize {
+        let value_bytes = if self.compact {
+            crate::data::COLUMN_SINGLE_LANE_BYTES as u64
+        } else {
+            COLUMN_VALUE_BYTES as u64
+        };
+        (raw_bytes.saturating_sub(self.header_bytes()) / value_bytes) as usize
+    }
+
+    /// Bytes of the header in this column's staging (#630).
+    pub(super) fn header_bytes(self) -> u64 {
+        if self.compact {
+            super::COLUMN_HEADER_BYTES / 2
+        } else {
+            super::COLUMN_HEADER_BYTES
         }
     }
 

@@ -291,8 +291,8 @@ impl ColumnSourcesBatch<'_> {
         let handles = std::array::from_fn(|k| match self.candidate.slots.get(ids[k]) {
             Some(slot) => ColumnHandle {
                 generation: self.candidate.generation,
-                offset: slot.offset,
-                byte_size: slot.byte_size,
+                offset: slot.offset + COLUMN_HEADER_BYTES,
+                byte_size: slot.byte_size - COLUMN_HEADER_BYTES,
                 len_values: slot.len_values,
                 lanes: slot.lanes,
             },

@@ -67,13 +67,11 @@ impl<'s> BatchMember<'s> {
         if len_values == 0 {
             return Err(AllocError::EmptySource);
         }
-        let raw_bytes = (len_values as u64)
-            .checked_mul(COLUMN_VALUE_BYTES as u64)
-            .ok_or(AllocError::ResourceLimit {
-                resource: "column staging buffer",
-                requested: u64::MAX,
-                limit: ceiling,
-            })?;
+        let raw_bytes = checked_column_raw_bytes(len_values).ok_or(AllocError::ResourceLimit {
+            resource: "column staging buffer",
+            requested: u64::MAX,
+            limit: ceiling,
+        })?;
         let byte_size = try_align_up(raw_bytes, ALIGN).ok_or(AllocError::ResourceLimit {
             resource: "column staging buffer",
             requested: raw_bytes,

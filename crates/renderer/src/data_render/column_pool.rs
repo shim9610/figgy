@@ -151,11 +151,13 @@ mod expand;
 mod monitor;
 mod transactions;
 
+pub(crate) use alloc::COLUMN_HEADER_BYTES;
 #[cfg(feature = "test-internals")]
 pub use alloc::ColumnDefragment;
 pub use alloc::{DefragPolicy, FreeRegion, GrowthPolicy};
 use alloc::{RegionUndo, align_up, alloc_region, alloc_region_from, batch_region_bytes};
-use alloc::{coalesce_regions, column_raw_bytes, column_region_bytes, out_of_space};
+use alloc::{checked_column_raw_bytes, coalesce_regions, column_header, column_raw_bytes};
+use alloc::{column_region_bytes, out_of_space};
 use alloc::{plan_batch_chunks, streamed_batch_region_bytes, try_align_up};
 #[cfg(any(test, feature = "test-internals"))]
 pub(crate) use expand::COLUMN_EXPAND_SHADER;
@@ -207,6 +209,14 @@ pub struct ColumnSlot {
     /// first within 1e-6 relative. A hexagonal grid's coordinate columns
     /// are registered against it. `None` for a promoted streamed column.
     pub uniform_step: Option<f64>,
+}
+
+impl ColumnSlot {
+    /// The byte offset of the column's first value in the pool: past the
+    /// header at the start of its region (#630). Handles carry this offset.
+    pub(crate) fn values_offset(&self) -> u64 {
+        self.offset + COLUMN_HEADER_BYTES
+    }
 }
 
 /// The most fields one record holds. The box plot's schema has nine;
@@ -879,8 +889,8 @@ impl ColumnPool {
     pub fn handle_for(&self, id: &str) -> Option<ColumnHandle> {
         self.slots.get(id).map(|s| ColumnHandle {
             generation: self.generation,
-            offset: s.offset,
-            byte_size: s.byte_size,
+            offset: s.offset + COLUMN_HEADER_BYTES,
+            byte_size: s.byte_size - COLUMN_HEADER_BYTES,
             len_values: s.len_values,
             lanes: s.lanes,
         })
@@ -933,7 +943,7 @@ impl ColumnPool {
             // budget, or a failed allocation — leaves the original OutOfSpace as
             // the answer, so what callers read does not change.
             let needed = try_align_up(
-                (source.len() as u64).saturating_mul(COLUMN_VALUE_BYTES as u64),
+                column_raw_bytes(source.len()),
                 ALIGN,
             )
             .unwrap_or(u64::MAX);
@@ -1008,7 +1018,7 @@ impl ColumnPool {
             // budget, or a failed allocation — leaves the original OutOfSpace as
             // the answer, so what callers read does not change.
             let needed = try_align_up(
-                (source.len() as u64).saturating_mul(COLUMN_VALUE_BYTES as u64),
+                column_raw_bytes(source.len()),
                 ALIGN,
             )
             .unwrap_or(u64::MAX);

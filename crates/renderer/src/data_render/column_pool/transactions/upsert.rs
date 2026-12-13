@@ -106,14 +106,11 @@ impl ColumnPool {
             return Err(AllocError::EmptySource);
         }
 
-        let raw_bytes =
-            (n as u64)
-                .checked_mul(COLUMN_VALUE_BYTES as u64)
-                .ok_or(AllocError::ResourceLimit {
-                    resource: "column staging buffer",
-                    requested: u64::MAX,
-                    limit: ceiling,
-                })?;
+        let raw_bytes = checked_column_raw_bytes(n).ok_or(AllocError::ResourceLimit {
+            resource: "column staging buffer",
+            requested: u64::MAX,
+            limit: ceiling,
+        })?;
         let byte_size = try_align_up(raw_bytes, ALIGN).ok_or(AllocError::ResourceLimit {
             resource: "column staging buffer",
             requested: raw_bytes,
@@ -312,8 +309,8 @@ impl ColumnPool {
         };
         let handle = ColumnHandle {
             generation: next_generation,
-            offset: slot.offset,
-            byte_size: slot.byte_size,
+            offset: slot.offset + COLUMN_HEADER_BYTES,
+            byte_size: slot.byte_size - COLUMN_HEADER_BYTES,
             len_values: slot.len_values,
             lanes: slot.lanes,
         };
@@ -530,14 +527,11 @@ impl ColumnPool {
             return Err(AllocError::EmptySource);
         }
 
-        let raw_bytes =
-            (n as u64)
-                .checked_mul(COLUMN_VALUE_BYTES as u64)
-                .ok_or(AllocError::ResourceLimit {
-                    resource: "column staging buffer",
-                    requested: u64::MAX,
-                    limit: ceiling,
-                })?;
+        let raw_bytes = checked_column_raw_bytes(n).ok_or(AllocError::ResourceLimit {
+            resource: "column staging buffer",
+            requested: u64::MAX,
+            limit: ceiling,
+        })?;
         let byte_size = try_align_up(raw_bytes, ALIGN).ok_or(AllocError::ResourceLimit {
             resource: "column staging buffer",
             requested: raw_bytes,
@@ -584,8 +578,8 @@ impl ColumnPool {
         };
         let handle = ColumnHandle {
             generation: self.generation,
-            offset: slot.offset,
-            byte_size: slot.byte_size,
+            offset: slot.offset + COLUMN_HEADER_BYTES,
+            byte_size: slot.byte_size - COLUMN_HEADER_BYTES,
             len_values: slot.len_values,
             lanes: slot.lanes,
         };

@@ -209,9 +209,43 @@ pub enum GrowthPolicy {
     OnAllocFailure,
 }
 
-/// One column's unpadded byte size.
+/// Bytes of the header in front of every resident column's values (#630):
+/// four words, `[lane words, 0, value count, 0]`. A column's region starts
+/// with it and its values start this many bytes in, so a shader finds the
+/// lane words at `base - 4` of the values' lane base.
+pub(crate) const COLUMN_HEADER_BYTES: u64 = 16;
+
+/// One column's unpadded byte size: the header and its `(hi, lo)` pairs.
 pub(super) fn column_raw_bytes(len_values: usize) -> u64 {
-    (len_values as u64).saturating_mul(COLUMN_VALUE_BYTES as u64)
+    (len_values as u64)
+        .saturating_mul(COLUMN_VALUE_BYTES as u64)
+        .saturating_add(COLUMN_HEADER_BYTES)
+}
+
+/// [`column_raw_bytes`], or `None` on overflow.
+pub(super) fn checked_column_raw_bytes(len_values: usize) -> Option<u64> {
+    (len_values as u64)
+        .checked_mul(COLUMN_VALUE_BYTES as u64)?
+        .checked_add(COLUMN_HEADER_BYTES)
+}
+
+/// The header of a column of `len_values` values stored with `lane_words`
+/// words per value (#630), as its staging holds it: the four pool words
+/// for pair staging, or for compact staging the two words that the
+/// expansion widens into the four (`[lane words, value count]` becomes
+/// `[lane words, 0, value count, 0]`). The value count saturates at
+/// `u32::MAX`; no reader takes the count from the header.
+pub(super) fn column_header(lane_words: u32, len_values: usize, compact: bool) -> [u8; 16] {
+    let count = u32::try_from(len_values).unwrap_or(u32::MAX).to_le_bytes();
+    let words = lane_words.to_le_bytes();
+    let mut header = [0u8; 16];
+    header[..4].copy_from_slice(&words);
+    if compact {
+        header[4..8].copy_from_slice(&count);
+    } else {
+        header[8..12].copy_from_slice(&count);
+    }
+    header
 }
 
 /// One column's padded footprint inside the pool, or `None` on overflow.

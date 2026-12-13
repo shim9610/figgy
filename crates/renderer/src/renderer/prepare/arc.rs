@@ -195,8 +195,8 @@ impl PrepareContext<'_> {
         let (Some(x), Some(y)) = (self.pool.slot(x_id), self.pool.slot(y_id)) else {
             return Ok(None);
         };
-        let (x_offset, x_len) = (x.offset, x.len_values);
-        let (y_offset, y_len) = (y.offset, y.len_values);
+        let (x_offset, x_len) = (x.values_offset(), x.len_values);
+        let (y_offset, y_len) = (y.values_offset(), y.len_values);
         let n = x_len.min(y_len);
         if n < 2 {
             return Ok(None);
@@ -278,7 +278,7 @@ impl PrepareContext<'_> {
                     return Ok(None);
                 }
                 Some((
-                    lane_u32(slot.offset / 4, "line arc third column lane")?,
+                    lane_u32(slot.values_offset() / 4, "line arc third column lane")?,
                     epoch,
                 ))
             }
