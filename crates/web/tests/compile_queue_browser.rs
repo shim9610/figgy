@@ -821,7 +821,7 @@ async fn contour_labels_wait_for_their_anchor_scan() {
 }
 
 /// Every typed data pick kernel's pipeline label (#327).
-const DATA_PICK_KERNELS: [&str; 13] = [
+const DATA_PICK_KERNELS: [&str; 16] = [
     "figgy histogram data pick pipeline",
     "figgy field contour data pick pipeline",
     "figgy field cell data pick pipeline",
@@ -832,7 +832,10 @@ const DATA_PICK_KERNELS: [&str; 13] = [
     "figgy violin data pick pipeline",
     "figgy parallel data pick pipeline",
     "figgy triangle mesh data pick pipeline",
-    "figgy value label data pick pipeline",
+    "figgy bar value label data pick pipeline",
+    "figgy box plot value label data pick pipeline",
+    "figgy radar value label data pick pipeline",
+    "figgy range bar value label data pick pipeline",
     "accumulate_data",
     "accumulate_point",
 ];

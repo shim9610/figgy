@@ -1616,7 +1616,7 @@ best to `data_pick_partials` at its linear workgroup index, two
 dimensions past the per-dimension limit; `pick_reduce_data` folds the
 partials into `data_pick_output`, group 1 binding 8; every bar module
 body pick, `pick_histogram_bin`, `pick_box_plot`, `pick_range_bar`,
-`pick_range_links`, `pick_violin` and `pick_value_labels`, works the same
+`pick_range_links`, `pick_violin` and the `pick_value_labels_*` entries, works the same
 way, and `data_pick_better` is a total order on valid candidates, each
 row naming its own `primitive_order`, so the answer does not depend on
 the split) answers the
@@ -1820,9 +1820,13 @@ the members.
 | `ink_dark`, `ink_light`, `ink_back`, `ink_base` | a range bar series' contrast ink (#357, `labels.contrast_ink`): the dark and the light ink, the plot background (`plot_background`, else `background`, else white) and the series colour, straight RGB with alpha 1; zero without contrast ink |
 | `value_label_cells[b * labels + i]` | label `i` of block `b`: `(width, placement, offset x, offset y)`: the content width of string `i`'s cell (0 for an empty string or a label its placement hides: a bar's or box's `None`, from the series or its override), the placement (`VALUE_LABEL_OUTSIDE` 0, `_INSIDE` 1, `_AUTO` 2, `_INSIDE_OR_BESIDE` 3; for a radar label the reach of its vertex's marker in render pixels, `radar_marker_reach`: half a circle's size, half a square's diagonal, at least half the outline width) and `labels.offsets[i]` (the drag offset) in render pixels, x right and y down. A radar block `b` is member `b`'s own cells, written from its own atlas and strings |
 
-`value_label_place(row)` is the content box of label `row` in chart-area
-render pixels (y down), shared by the draw, the selection box and the
-pick:
+`value_label_place_{bars,boxes,radar,range}(row)` is the content box of
+label `row` in chart-area render pixels (y down), shared by the draw, the
+selection box and the pick. Each label kind has its own placement
+function and its own entries (`vs_value_label_<kind>`,
+`vs_value_label_selection_<kind>`, `pick_value_labels_<kind>`, #626), and
+the renderer creates the pipeline or kernel of a series' label kind
+(`shape.x`), so a pipeline compiles only its own kind's placement:
 
 - a bar's label (`category_bar`, whose `end_px` is the value end and
   `exposed` whether no later stack segment covers it): `OUTSIDE` puts the
@@ -1910,13 +1914,15 @@ The box is then moved by the drag offset and its origin rounded to the
 pixel grid, so `label_quad` samples the atlas texel for texel
 (`texel_exact`). Only the labels of a radar label group displace each
 other, next to their own vertices; thinning the category axis is the only
-thinning. `vs_value_label` / `fs_value_label` draw the
+thinning. `vs_value_label_<kind>` / `fs_value_label` draw the
 labels (one instance per label, `VALUE_LABEL_VERTICES`), after every
 series' picked highlights, scissored to the data area like every data
-primitive; `vs_value_label_selection` / `fs_value_label_selection` stroke
+primitive; `vs_value_label_selection_<kind>` / `fs_value_label_selection` stroke
 the selected label's selection box (the content box grown by the padding,
-the stroke centred on its edge). The compute entry `pick_value_labels`
-answers the nearest label within the pick distance by the distance to its
+the stroke centred on its edge); only the range bar entry reads what lies
+under a label (`value_label_under`), every other kind the plot background.
+The compute entries `pick_value_labels_<kind>`
+answer the nearest label within the pick distance by the distance to its
 selection box (0 inside) as a `DATA_PICK_KIND_VALUE_LABEL` (4) candidate
 whose index is the category; the renderer submits it with a paint order
 after every series of the panel, so a label wins every tie against the

@@ -1,0 +1,205 @@
+//! First-frame, later-frame and first-pick measurements of value labels
+//! (#626), recorded in `ci/shader-compilation.md`. Run one scene per
+//! process, so every run compiles from nothing, with Mesa's shader cache
+//! off:
+//!
+//! ```sh
+//! for scene in radar-labels bars-labels radar-plain; do
+//!   for run in 1 2 3; do
+//!     MESA_SHADER_CACHE_DISABLE=true FIGGY_MEASURE_SCENE=$scene \
+//!       cargo test --release -p figgy-renderer --test value_label_measure -- --ignored --nocapture
+//!   done
+//! done
+//! ```
+//!
+//! `radar-labels` is a radar chart of two series over four categories, each
+//! labelled with its values (the egui radar test's scene); `bars-labels` two
+//! grouped category bar series over three categories with their values
+//! outside the bars; `radar-plain` the radar chart without labels, the
+//! control.
+
+use test_gpu::BlockOn as _;
+#[path = "support/gpu.rs"]
+mod test_gpu;
+use renderer::config::{Category, TickVisibility};
+use renderer::data_config::{
+    BarGroups, CategoryBarDirection, CategoryBarLabels, CategoryBarMode, CategoryBarSeriesLabels,
+};
+use renderer::layout::{ChartArea, Rect};
+use renderer::{
+    CategoryBarSeries, Chart, Color, Config, DataRenderType, GpuPickRequest, PolarOptions,
+    RadarLabels, RadarPolygonSeries, RadarSeriesLabels, Renderer, RendererDevice, SeriesConfig,
+};
+
+const WIDTH: u32 = 480;
+const HEIGHT: u32 = 360;
+
+fn categories(n: usize) -> std::sync::Arc<[Category]> {
+    (0..n)
+        .map(|i| Category::new(format!("c{i}"), format!("C{i}")))
+        .collect()
+}
+
+fn base_config() -> Config {
+    let mut config = renderer::default::default_config();
+    config.chart_area = ChartArea(Rect {
+        x: 0,
+        y: 0,
+        width: WIDTH,
+        height: HEIGHT,
+    });
+    config.bottom_x.tick = TickVisibility::None;
+    config
+}
+
+fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
+    let radar = |id: &str, column: &str, values: &[f64], labelled: bool| {
+        let mut series = RadarPolygonSeries::new(Color::from_rgb8(200, 40, 40));
+        if labelled {
+            series = series.with_labels(
+                RadarSeriesLabels::new()
+                    .with_placement(RadarLabels::Values)
+                    .with_text(values.iter().map(|v| format!("{v}")).collect()),
+            );
+        }
+        SeriesConfig::new(id, "cat", column, DataRenderType::Radar(series))
+    };
+    match name {
+        "radar-labels" | "radar-plain" => {
+            let labelled = name == "radar-labels";
+            let mut config = base_config();
+            config.bottom_x.categories = Some(categories(4));
+            config.set_polar(Some(
+                PolarOptions::new()
+                    .with_zero_angle_degrees(90.0)
+                    .with_clockwise(true),
+            ));
+            for axis in [&mut config.left_y, &mut config.right_y] {
+                axis.min = 0.0;
+                axis.max = 1.0;
+            }
+            let series = vec![
+                radar("a", "radar.a", &[0.6, 0.5, 0.7, 0.4], labelled),
+                radar("b", "radar.b", &[0.3, 0.53, 0.7, 0.405], labelled),
+            ];
+            (config, series)
+        }
+        "bars-labels" => {
+            let mut config = base_config();
+            config.bottom_x.categories = Some(categories(3));
+            config.set_bar_groups(Some(
+                BarGroups::new()
+                    .with_mode(CategoryBarMode::Grouped)
+                    .with_direction(CategoryBarDirection::Vertical)
+                    .with_group_width(0.8)
+                    .with_bar_gap(4.0),
+            ));
+            for axis in [&mut config.left_y, &mut config.right_y] {
+                axis.min = 0.0;
+                axis.max = 25.0;
+            }
+            let bars = |id: &str, column: &str, text: &[&str]| {
+                SeriesConfig::new(
+                    id,
+                    "pos",
+                    column,
+                    DataRenderType::CategoryBars(
+                        CategoryBarSeries::new(Color::from_rgb8(40, 80, 200))
+                            .with_labels(
+                                CategoryBarSeriesLabels::new()
+                                    .with_placement(CategoryBarLabels::Outside)
+                                    .with_text(text.iter().map(|t| t.to_string()).collect()),
+                            )
+                            .with_label_format(Default::default()),
+                    ),
+                )
+            };
+            let series = vec![
+                bars("one", "one", &["10", "20", "5"]),
+                bars("two", "two", &["20", "10", "15"]),
+            ];
+            (config, series)
+        }
+        other => panic!("scene {other}"),
+    }
+}
+
+/// The process's peak resident memory, in MiB (Linux).
+fn peak_mib() -> f64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find(|line| line.starts_with("VmHWM:"))
+                .and_then(|line| line.split_whitespace().nth(1)?.parse::<f64>().ok())
+        })
+        .map_or(f64::NAN, |kib| kib / 1024.0)
+}
+
+#[test]
+#[ignore = "a measurement, run one scene per process (module docs)"]
+fn first_frame_and_first_pick() {
+    let name = std::env::var("FIGGY_MEASURE_SCENE").unwrap_or_else(|_| "radar-labels".into());
+    let (device, queue) = test_gpu::device();
+    let mut r = Renderer::try_new(
+        RendererDevice::new(device, queue).expect("figgy poll thread"),
+        wgpu::TextureFormat::Rgba8Unorm,
+        4 * 1024 * 1024,
+    )
+    .expect("renderer init");
+    for (id, values) in [
+        ("cat", vec![0.0, 1.0, 2.0, 3.0]),
+        ("radar.a", vec![0.6, 0.5, 0.7, 0.4]),
+        ("radar.b", vec![0.3, 0.53, 0.7, 0.405]),
+        ("pos", vec![0.0, 1.0, 2.0]),
+        ("one", vec![10.0, 20.0, 5.0]),
+        ("two", vec![20.0, 10.0, 15.0]),
+    ] {
+        r.add_column(id, &values).unwrap();
+    }
+    let (config, series) = scene(&name);
+    let chart = Chart::new(config.clone());
+    let export = |r: &mut Renderer| {
+        r.export_rgba(
+            renderer::ExportSource::chart(&chart, &series),
+            renderer::ExportOptions::panel(1.0),
+        )
+        .block_on()
+        .unwrap()
+    };
+    let started = std::time::Instant::now();
+    let image = export(&mut r);
+    let first_frame = started.elapsed();
+    let peak_after_frame = peak_mib();
+    assert!(image.rgba.iter().any(|&b| b != 0));
+    let started = std::time::Instant::now();
+    let _ = export(&mut r);
+    let later_frame = started.elapsed();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let id = r.register_chart(config.clone(), series.clone()).unwrap();
+    let request = GpuPickRequest::new(
+        [WIDTH as f32 * 0.5, HEIGHT as f32 * 0.4],
+        config.chart_area.0,
+        1.0,
+        6.0,
+    );
+    let started = std::time::Instant::now();
+    let _ = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    );
+    let first_pick = started.elapsed();
+    eprintln!(
+        "MEASURE {name}: first frame {:.3} s, later frame {:.3} s, first pick {:.3} s, peak {:.0} MiB after the first frame, {:.0} MiB at the end",
+        first_frame.as_secs_f64(),
+        later_frame.as_secs_f64(),
+        first_pick.as_secs_f64(),
+        peak_after_frame,
+        peak_mib(),
+    );
+}
