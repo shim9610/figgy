@@ -45,6 +45,8 @@ pub mod ternary_region;
 pub mod tri_mesh;
 pub use contour::*;
 mod value_label;
+#[cfg(test)]
+pub(crate) mod value_label_oracle;
 pub use value_label::*;
 mod composite;
 pub use composite::*;

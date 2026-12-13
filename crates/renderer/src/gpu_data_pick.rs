@@ -34,7 +34,7 @@ pub(crate) const DATA_PICK_KIND_HISTOGRAM_BIN: u32 = 1;
 pub(crate) const DATA_PICK_KIND_MATRIX_CELL: u32 = 2;
 pub(crate) const DATA_PICK_KIND_CONTOUR_LEVEL: u32 = 3;
 /// A category bar, box plot or radar series' value label
-/// (`value_label.wgsl::pick_value_labels`): `index0` is its category.
+/// (`value_label.wgsl::pick_value_labels_*`): `index0` is its category.
 pub(crate) const DATA_PICK_KIND_VALUE_LABEL: u32 = 4;
 /// A triangle mesh series' triangle (`mesh_entry.wgsl::pick_tri_mesh`,
 /// #210): `index0` is the triangle, `index1` its vertex nearest the cursor.
@@ -164,13 +164,15 @@ pub(crate) enum GpuDataPickGeometry {
         /// The rows its kernel tests, which size its dispatch (#445).
         rows: u32,
     },
-    /// A series' value labels, picked by the bar module's label entry
-    /// (`pick_value_labels`) over the draw's label uniform, category bar
+    /// A series' value labels, picked by the bar module's entry of its label
+    /// kind (`pick_value_labels_*`, #626) over the draw's label uniform, category bar
     /// group 3 and style map at the pick's display scale. A label answers as
     /// [`DATA_PICK_KIND_VALUE_LABEL`] whose index is its category.
     ValueLabels {
         data: crate::data_render::CategoryBarData,
         labels: crate::data_render::ValueLabelData,
+        /// The kernel of the series' label kind (#626).
+        kernel: DataPickKernel,
     },
     /// A parallel coordinates series' rows (#141), picked by the line
     /// module's entry (`pick_parallel`) over the draw's group 3 at the
@@ -520,7 +522,15 @@ pub(crate) enum DataPickKernel {
     Violin,
     Parallel,
     TriMesh,
-    ValueLabels,
+    /// The value labels of a category bar series, through their own entry
+    /// (#626); [`Self::value_labels`] picks a series' kernel.
+    ValueLabelsBars,
+    /// The value labels of a box plot series (#626).
+    ValueLabelsBoxes,
+    /// The value labels of a radar series (#626).
+    ValueLabelsRadar,
+    /// The value labels of a range bar series (#626).
+    ValueLabelsRange,
     /// The streamed typed pick's running reduction of a data candidate.
     StreamReduceData,
     /// The streamed typed pick's running reduction of the point answer.
@@ -541,7 +551,7 @@ pub(crate) enum DataPickKernel {
 }
 
 impl DataPickKernel {
-    pub(crate) const ALL: [Self; 19] = [
+    pub(crate) const ALL: [Self; 22] = [
         Self::Histogram,
         Self::FieldContour,
         Self::FieldCell,
@@ -553,7 +563,10 @@ impl DataPickKernel {
         Self::Violin,
         Self::Parallel,
         Self::TriMesh,
-        Self::ValueLabels,
+        Self::ValueLabelsBars,
+        Self::ValueLabelsBoxes,
+        Self::ValueLabelsRadar,
+        Self::ValueLabelsRange,
         Self::StreamReduceData,
         Self::StreamReducePoint,
         Self::ReduceHistogram,
@@ -571,7 +584,10 @@ impl DataPickKernel {
             Self::CategoryBar | Self::BoxPlot | Self::RangeBar | Self::RangeLink | Self::Violin => {
                 Some(Self::ReduceCategory)
             }
-            Self::ValueLabels => Some(Self::ReduceValueLabels),
+            Self::ValueLabelsBars
+            | Self::ValueLabelsBoxes
+            | Self::ValueLabelsRadar
+            | Self::ValueLabelsRange => Some(Self::ReduceValueLabels),
             Self::Parallel => Some(Self::ReduceParallel),
             Self::TriMesh => Some(Self::ReduceTriMesh),
             _ => None,
@@ -584,6 +600,19 @@ impl DataPickKernel {
         match self {
             Self::TriMesh => 2,
             _ => 1,
+        }
+    }
+
+    /// The kernel that picks the value labels of label kind `kind`
+    /// (`data_render::VALUE_LABEL_KIND_*`): each kind compiles only its own
+    /// placement (#626). `None` for no label kind.
+    pub(crate) const fn value_labels(kind: u32) -> Option<Self> {
+        match kind {
+            crate::data_render::VALUE_LABEL_KIND_BARS => Some(Self::ValueLabelsBars),
+            crate::data_render::VALUE_LABEL_KIND_BOXES => Some(Self::ValueLabelsBoxes),
+            crate::data_render::VALUE_LABEL_KIND_RADAR => Some(Self::ValueLabelsRadar),
+            crate::data_render::VALUE_LABEL_KIND_RANGE => Some(Self::ValueLabelsRange),
+            _ => None,
         }
     }
 
@@ -606,7 +635,10 @@ impl DataPickKernel {
             Self::Violin => "pick_violin",
             Self::Parallel => "pick_parallel",
             Self::TriMesh => "pick_tri_mesh",
-            Self::ValueLabels => "pick_value_labels",
+            Self::ValueLabelsBars => "pick_value_labels_bars",
+            Self::ValueLabelsBoxes => "pick_value_labels_boxes",
+            Self::ValueLabelsRadar => "pick_value_labels_radar",
+            Self::ValueLabelsRange => "pick_value_labels_range",
             Self::StreamReduceData => "accumulate_data",
             Self::StreamReducePoint => "accumulate_point",
             Self::ReduceHistogram | Self::ReduceCategory | Self::ReduceValueLabels => {
@@ -631,7 +663,10 @@ impl DataPickKernel {
             Self::Violin => "figgy violin data pick pipeline",
             Self::Parallel => "figgy parallel data pick pipeline",
             Self::TriMesh => "figgy triangle mesh data pick pipeline",
-            Self::ValueLabels => "figgy value label data pick pipeline",
+            Self::ValueLabelsBars => "figgy bar value label data pick pipeline",
+            Self::ValueLabelsBoxes => "figgy box plot value label data pick pipeline",
+            Self::ValueLabelsRadar => "figgy radar value label data pick pipeline",
+            Self::ValueLabelsRange => "figgy range bar value label data pick pipeline",
             Self::StreamReduceData => "accumulate_data",
             Self::StreamReducePoint => "accumulate_point",
             Self::ReduceHistogram => "figgy histogram data pick reduction pipeline",
@@ -652,7 +687,10 @@ impl DataPickKernel {
             | Self::RangeBar
             | Self::RangeLink
             | Self::Violin
-            | Self::ValueLabels
+            | Self::ValueLabelsBars
+            | Self::ValueLabelsBoxes
+            | Self::ValueLabelsRadar
+            | Self::ValueLabelsRange
             | Self::ReduceHistogram
             | Self::ReduceCategory
             | Self::ReduceValueLabels => crate::data_render::BAR_SHADER_BY_SET.of(set).source,
@@ -731,7 +769,22 @@ fn oracle_{entry}(@builtin(local_invocation_index) local_index: u32) {{
             DataPickKernel::RangeBar => bar("category_params.count", "range_pick_row(row)"),
             DataPickKernel::RangeLink => bar("range_link_count()", "range_link_pick(row)"),
             DataPickKernel::Violin => bar("category_params.count", "violin_pick_row(row)"),
-            DataPickKernel::ValueLabels => bar("value_label.shape.y", "value_label_pick(row)"),
+            DataPickKernel::ValueLabelsBars => bar(
+                "value_label.shape.y",
+                "value_label_pick(row, value_label_place_bars(row))",
+            ),
+            DataPickKernel::ValueLabelsBoxes => bar(
+                "value_label.shape.y",
+                "value_label_pick(row, value_label_place_boxes(row))",
+            ),
+            DataPickKernel::ValueLabelsRadar => bar(
+                "value_label.shape.y",
+                "value_label_pick(row, value_label_place_radar(row))",
+            ),
+            DataPickKernel::ValueLabelsRange => bar(
+                "value_label.shape.y",
+                "value_label_pick(row, value_label_place_range(row))",
+            ),
             DataPickKernel::Parallel => r#"
 @compute @workgroup_size(64)
 fn oracle_pick_parallel(@builtin(local_invocation_index) local_index: u32) {
@@ -848,6 +901,11 @@ pub(crate) struct DataPickKernels {
     /// the parallel picks with. Set before any kernel is created.
     #[cfg(test)]
     pub(crate) single_workgroup: bool,
+    /// Tests: compile the value label kernels as the single entry they
+    /// replaced (#626), to compare the per-kind kernels with. Set before
+    /// any kernel is created.
+    #[cfg(test)]
+    pub(crate) value_label_oracle: bool,
     /// Tests: a smaller per-dimension workgroup limit, so a test reaches
     /// the two-dimensional dispatch with rows it can afford (#445).
     #[cfg(test)]
@@ -863,6 +921,15 @@ impl DataPickKernels {
     ) -> Result<&wgpu::ComputePipeline, crate::gpu_pick::GpuPickError> {
         #[cfg(test)]
         let single_workgroup = self.single_workgroup && kernel.reducer().is_some();
+        #[cfg(test)]
+        let value_label_oracle = self.value_label_oracle
+            && matches!(
+                kernel,
+                DataPickKernel::ValueLabelsBars
+                    | DataPickKernel::ValueLabelsBoxes
+                    | DataPickKernel::ValueLabelsRadar
+                    | DataPickKernel::ValueLabelsRange
+            );
         let Self {
             pipelines,
             tri_mesh_module,
@@ -906,7 +973,10 @@ impl DataPickKernels {
                         crate::data_render::tri_mesh::shader_module(device, bundle.set)
                     }),
                 ),
-                DataPickKernel::ValueLabels => (&bundle.value_label_layout, &bundle.bar),
+                DataPickKernel::ValueLabelsBars
+                | DataPickKernel::ValueLabelsBoxes
+                | DataPickKernel::ValueLabelsRadar
+                | DataPickKernel::ValueLabelsRange => (&bundle.value_label_layout, &bundle.bar),
                 DataPickKernel::StreamReduceData | DataPickKernel::StreamReducePoint => (
                     &bundle.stream_reduce_layout,
                     &*stream_module.get_or_insert_with(|| {
@@ -931,6 +1001,30 @@ impl DataPickKernels {
                 | DataPickKernel::StreamReducePoint => wgpu::PipelineCompilationOptions::default(),
                 _ => crate::gpu_compile::workgroup_options(device),
             };
+            #[cfg(test)]
+            if value_label_oracle && slot.is_none() {
+                let module = crate::gpu_compile::shader_module(
+                    device,
+                    wgpu::ShaderModuleDescriptor {
+                        label: Some("figgy value label oracle shader"),
+                        source: wgpu::ShaderSource::Wgsl(
+                            crate::data_render::value_label_oracle::source(bundle.set).into(),
+                        ),
+                    },
+                );
+                *slot = Some(crate::gpu_compile::compute_pipeline(
+                    device,
+                    cache,
+                    &wgpu::ComputePipelineDescriptor {
+                        label: Some(kernel.label()),
+                        layout: Some(layout),
+                        module: &module,
+                        entry_point: Some(crate::data_render::value_label_oracle::PICK_ENTRY),
+                        compilation_options: compilation_options.clone(),
+                        cache: None,
+                    },
+                ));
+            }
             #[cfg(test)]
             if single_workgroup {
                 let (source, entry) = single_workgroup_oracle::source(kernel, bundle.set);
@@ -1822,7 +1916,11 @@ impl DataPickPipelineBundle {
                         PreparedKind::TriMesh(field_bg),
                     )
                 }
-                GpuDataPickGeometry::ValueLabels { data, labels } => {
+                GpuDataPickGeometry::ValueLabels {
+                    data,
+                    labels,
+                    kernel,
+                } => {
                     rows = labels.count;
                     field_charges.push(FieldPickHold {
                         _charge: Arc::clone(&data.charge),
@@ -1835,7 +1933,7 @@ impl DataPickPipelineBundle {
                     label_params = Some((labels.params.clone(), labels.cells.clone()));
                     (
                         category_axis_pick_query(cursor, max_distance_px, item.paint_order),
-                        PreparedKind::ValueLabels(data),
+                        PreparedKind::ValueLabels(data, kernel),
                     )
                 }
             };
@@ -1855,7 +1953,7 @@ impl DataPickPipelineBundle {
                 PreparedKind::RangeBars(_) => DataPickKernel::RangeBar,
                 PreparedKind::RangeLinks(_) => DataPickKernel::RangeLink,
                 PreparedKind::Violin(_) => DataPickKernel::Violin,
-                PreparedKind::ValueLabels(_) => DataPickKernel::ValueLabels,
+                PreparedKind::ValueLabels(_, kernel) => *kernel,
                 PreparedKind::Parallel(_) => DataPickKernel::Parallel,
                 PreparedKind::TriMesh(_) => DataPickKernel::TriMesh,
             };
@@ -1919,7 +2017,7 @@ impl DataPickPipelineBundle {
                     | PreparedKind::RangeBars(data)
                     | PreparedKind::RangeLinks(data)
                     | PreparedKind::Violin(data)
-                    | PreparedKind::ValueLabels(data) => {
+                    | PreparedKind::ValueLabels(data, _) => {
                         pass.set_bind_group(2, &data.style_map, &[]);
                         pass.set_bind_group(3, &data.bind_group, &[]);
                     }
@@ -2225,7 +2323,7 @@ enum PreparedKind {
     RangeBars(crate::data_render::CategoryBarData),
     RangeLinks(crate::data_render::CategoryBarData),
     Violin(crate::data_render::CategoryBarData),
-    ValueLabels(crate::data_render::CategoryBarData),
+    ValueLabels(crate::data_render::CategoryBarData, DataPickKernel),
     Parallel(crate::data_render::ParallelData),
     TriMesh(wgpu::BindGroup),
 }

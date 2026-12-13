@@ -142,7 +142,11 @@ impl PrepareContext<'_> {
                         },
                     )?,
                 };
-                match (data, labels, pipelines.precise(PrecisePipeline::ValueLabel)) {
+                // The series' label kind picks its pipelines (#626).
+                let kinds = data_render::value_label_kind(&cfg.render_type, true)
+                    .and_then(|(kind, _)| PrecisePipeline::value_label(kind));
+                let pipeline = kinds.and_then(|(draw, _)| pipelines.precise(draw));
+                match (data, labels, pipeline) {
                     (Some(data), Some(labels), Some(pipeline)) => {
                         Some(data_render::ColumnValueLabelLayer {
                             pipeline,
@@ -150,7 +154,7 @@ impl PrepareContext<'_> {
                             labels,
                             data,
                             selected: selected_value_label(chart_config, cfg)
-                                .zip(pipelines.precise(PrecisePipeline::ValueLabelSelection)),
+                                .zip(kinds.and_then(|(_, selection)| pipelines.precise(selection))),
                         })
                     }
                     _ => None,

@@ -200,7 +200,7 @@ impl Renderer {
     /// The typed data pick kernels a pick of chart `id` at `request`
     /// dispatches (#327): the chart routed and its layer's series read as
     /// [`ChartMut::pick_data`] does, each by its [`DataPickRoute`], with
-    /// `pick_value_labels` for a series whose value labels are drawn over
+    /// the `pick_value_labels_*` kernel of its label kind (#626) for a series whose value labels are drawn over
     /// bars, boxes or a radar polygon. A 3D chart picks by its ID render
     /// and needs none.
     #[cfg(any(test, target_arch = "wasm32"))]
@@ -676,6 +676,9 @@ impl Renderer {
         // places them with, at the pick's display transform and scale.
         let slot = Some((labels, ValueLabelRole::Pick));
         for (index, cfg) in series.iter().enumerate() {
+            let Some(kernel) = value_label_kernel(cfg) else {
+                continue;
+            };
             let Some(atlas) =
                 self.preparation_parts()
                     .1
@@ -731,7 +734,11 @@ impl Renderer {
                 source_id: cfg.source_id.clone(),
                 series_id: cfg.series_id.clone(),
                 paint_order,
-                geometry: crate::gpu_data_pick::GpuDataPickGeometry::ValueLabels { data, labels },
+                geometry: crate::gpu_data_pick::GpuDataPickGeometry::ValueLabels {
+                    data,
+                    labels,
+                    kernel,
+                },
             });
         }
 
@@ -982,15 +989,25 @@ fn series_data_pick_kernels(
     cfg: &SeriesConfig,
     labelled: impl Fn(&SeriesConfig) -> bool,
 ) -> crate::gpu_data_pick::DataPickKernelSet {
-    use crate::gpu_data_pick::DataPickKernel;
     let primitives = effective_series_primitives(&panel.draw_style, &cfg.render_type);
     let mut needed = DataPickRoute::of(primitives).kernels(primitives);
     let placed = primitives.category_bars
         || primitives.box_plot
         || primitives.range_bars
         || (primitives.line && cfg.render_type.radar().is_some());
-    if placed && labelled(cfg) {
-        needed = needed.with(DataPickKernel::ValueLabels);
+    // Each label kind has its own kernel (#626).
+    if placed
+        && labelled(cfg)
+        && let Some(kernel) = value_label_kernel(cfg)
+    {
+        needed = needed.with(kernel);
     }
     needed
+}
+
+/// The typed pick kernel of `cfg`'s value labels, by its label kind
+/// (#626); `None` for a series that shows no labels of a placed kind.
+fn value_label_kernel(cfg: &SeriesConfig) -> Option<crate::gpu_data_pick::DataPickKernel> {
+    data_render::value_label_kind(&cfg.render_type, true)
+        .and_then(|(kind, _)| crate::gpu_data_pick::DataPickKernel::value_labels(kind))
 }
