@@ -6,7 +6,7 @@
 //! declared with `assembled!`: the fragments' texts in order, each an
 //! `include_str!` of its file, next to the list of fragment names. The
 //! binary holds each fragment's text once, however many modules splice it
-//! (#620); [`Assembled::source`] joins the parts with one newline when a
+//! (#620); `Assembled::source` joins the parts with one newline when a
 //! module is created, which happens once per shader module, lazily. There is
 //! no other templating; the fragment list is the module's identity.
 //!
@@ -43,14 +43,14 @@ pub struct Assembled {
     /// tests, which check each module's fragment list.
     #[cfg_attr(not(any(test, feature = "test-internals")), allow(dead_code))]
     pub fragments: &'static [&'static str],
-    /// Each fragment's index in [`FRAGMENTS`], in the same order, found at
+    /// Each fragment's index in `FRAGMENTS`, in the same order, found at
     /// compile time: a file missing from the table fails the build.
     pub indices: &'static [usize],
 }
 
 impl Assembled {
     /// The WGSL source a pipeline compiles: the fragments' texts
-    /// ([`FRAGMENTS`]) joined with one newline, as `concat!` joined them
+    /// (`FRAGMENTS`) joined with one newline, as `concat!` joined them
     /// before #620.
     pub fn source(&self) -> String {
         let mut source = String::new();
@@ -65,6 +65,7 @@ impl Assembled {
 
     /// Whether `text` is this module's [`Self::source`], compared fragment
     /// by fragment without joining.
+    #[cfg(any(test, target_arch = "wasm32"))]
     pub fn is_source(&self, text: &str) -> bool {
         let mut rest = text;
         for (i, &index) in self.indices.iter().enumerate() {
@@ -87,7 +88,7 @@ impl Assembled {
 /// `include_str!`.
 macro_rules! fragment_table {
     ($($path:literal),+ $(,)?) => {
-        /// The files of [`FRAGMENTS`], in its order, for [`fragment_index`].
+        /// The files of `FRAGMENTS`, in its order, for [`fragment_index`].
         const FRAGMENT_PATHS: [&str; FRAGMENT_COUNT] = [$($path),+];
 
         static FRAGMENTS: [(&str, &str); FRAGMENT_COUNT] =
@@ -95,7 +96,7 @@ macro_rules! fragment_table {
     };
 }
 
-/// How many fragment files [`FRAGMENTS`] lists.
+/// How many fragment files `FRAGMENTS` lists.
 pub const FRAGMENT_COUNT: usize = 97;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
@@ -202,14 +203,14 @@ fragment_table!(
     "radial_pick.wgsl",
 );
 
-/// The text of [`FRAGMENTS`] entry `index`. `assembled!` finds every index
+/// The text of `FRAGMENTS` entry `index`. `assembled!` finds every index
 /// at compile time ([`fragment_index`]) and checks it against the table, so
 /// an index past the table does not reach here; it would read as empty.
 fn fragment_text(index: usize) -> &'static str {
     FRAGMENTS.get(index).map_or("", |(_, text)| *text)
 }
 
-/// The index of the fragment file `path` in [`FRAGMENTS`], or the table's
+/// The index of the fragment file `path` in `FRAGMENTS`, or the table's
 /// length when it is not listed. Evaluated at compile time by `assembled!`,
 /// which fails the build for a path that is not listed.
 pub const fn fragment_index(path: &str) -> usize {
