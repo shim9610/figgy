@@ -192,9 +192,7 @@ impl Renderer {
         direction: crate::StepDirection,
     ) -> Option<usize> {
         let forward = matches!(direction, crate::StepDirection::Forward);
-        let draw = self
-            .stream_runtime
-            .as_ref()?
+        let draw = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)?
             .draws
             .iter()
             .find(|draw| draw.job.chart == chart && draw.auxiliary.is_none())?;
@@ -218,11 +216,15 @@ impl Renderer {
         distance: f32,
     ) -> Result<Option<crate::PickedPoint>> {
         self.service_stream_requests();
-        let Some(draw) = self.stream_runtime.as_ref().and_then(|runtime| {
-            runtime.draws.iter().find(|draw| {
-                draw.job.chart == chart && draw.auxiliary.is_none() && draw.auto_terminal(runtime)
+        let Some(draw) = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
+            .and_then(|runtime| {
+                runtime.draws.iter().find(|draw| {
+                    draw.job.chart == chart
+                        && draw.auxiliary.is_none()
+                        && draw.auto_terminal(runtime)
+                })
             })
-        }) else {
+        else {
             return Ok(None);
         };
         let job = draw.job;
@@ -481,9 +483,7 @@ impl Renderer {
     ) -> Result<StreamingOperation> {
         self.service_stream_requests();
         self.chart_config(chart)?;
-        let runtime = self
-            .stream_runtime
-            .as_ref()
+        let runtime = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
             .ok_or_else(|| StreamRequestError::from(StreamError::WrongState).into_figgy())?;
         let job = runtime
             .draws
@@ -932,9 +932,7 @@ impl Renderer {
     ) -> StreamResult<StreamingOperation> {
         self.service_stream_requests();
         crate::renderer::streaming_runtime::reject_layered_streaming(self.chart_config(chart)?)?;
-        let runtime = self
-            .stream_runtime
-            .as_ref()
+        let runtime = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
             .ok_or(StreamError::WrongState)?;
         let completed_job = runtime
             .draws
@@ -1348,7 +1346,9 @@ impl Renderer {
         if job.chart.renderer_identity != self.renderer_identity {
             return Err(StreamRequestError::from(StreamError::Stale).into_figgy());
         }
-        let Some(runtime) = self.stream_runtime.as_mut() else {
+        let Some(runtime) =
+            crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+        else {
             return Ok(());
         };
         runtime.scheduler.cancel(job.id);

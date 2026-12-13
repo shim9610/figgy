@@ -162,6 +162,7 @@ it returns the same encoded values for the same source revision; see the
 | `errorbar` (default) | Error bars on xy series. A series kind ([#620](https://github.com/shim9610/figgy/issues/620)): without it a series with `errors` is refused by name. |
 | `parallel` (default) | Parallel coordinates charts. A series kind ([#620](https://github.com/shim9610/figgy/issues/620)): without it a parallel chart and a parallel series are refused by name. |
 | `ternary` (default) | Ternary charts. A series kind ([#620](https://github.com/shim9610/figgy/issues/620)): without it a ternary chart and a ternary series are refused by name. |
+| `streaming` (default) | Streamed sources and streaming charts ([#620](https://github.com/shim9610/figgy/issues/620)). Without it the streaming calls are refused by name; the types stay. |
 | `serde` | Serialization of re-exported model types; no application file format |
 | `test-internals` | Unstable test support, not for applications: makes the renderer's machinery public for its own tests (the GPU drawing internals, the shader assembly, the CPU raster, the CPU twins of the shader coverage in `renderer::pick::cpu_twin`, …). No semver promise covers it. |
 
