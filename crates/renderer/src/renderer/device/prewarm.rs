@@ -72,7 +72,11 @@ impl TargetPipelines {
         // labelled contour kinds need the label engine: only the Fields
         // feature and the full prewarm include them, and both pass it.
         for kind in PrecisePipeline::ALL {
-            if kind == PrecisePipeline::ErrorbarMapped && includes("ternary") {
+            // Without the `ternary` feature no ternary entry is drawn (#620).
+            if cfg!(feature = "ternary")
+                && kind == PrecisePipeline::ErrorbarMapped
+                && includes("ternary")
+            {
                 for kind in TernaryPipeline::ALL {
                     if self.ternary[kind as usize].is_none() {
                         prewarm_step!(kind.stage(), || self.ensure_ternary(kind, &layouts));

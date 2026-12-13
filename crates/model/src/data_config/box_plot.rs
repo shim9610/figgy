@@ -970,7 +970,13 @@ impl DataRenderType {
         }
     }
 
+    /// A ternary series' third component column, or `None` for every other
+    /// kind. Without the `ternary` feature (#620) this is `None`: such a
+    /// series is refused (`Config::validate_series`).
     pub fn ternary_c_column(&self) -> Option<&str> {
+        if !cfg!(feature = "ternary") {
+            return None;
+        }
         match self {
             DataRenderType::Ternary(TernarySeries { c_column, .. }) => Some(c_column),
             _ => None,

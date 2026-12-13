@@ -42,8 +42,12 @@ impl Coordinates {
         }
     }
 
-    /// The ternary options, on a ternary chart.
+    /// The ternary options, on a ternary chart. Without the `ternary`
+    /// feature (#620) no chart is drawn on a triangle, so this is `None`.
     pub fn ternary(&self) -> Option<&TernaryOptions> {
+        if !cfg!(feature = "ternary") {
+            return None;
+        }
         match self {
             Self::Ternary(ternary) => Some(ternary),
             _ => None,

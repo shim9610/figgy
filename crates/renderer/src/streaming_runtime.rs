@@ -847,7 +847,9 @@ fn stream_draw_phases(
         // Nor to ternary series: a sample reads its third component from
         // the resident pool. Rejected before a cursor exists; this is a
         // backstop.
-        DataRenderType::Ternary(_) if primitives.line || primitives.scatter => {
+        DataRenderType::Ternary(_)
+            if cfg!(feature = "ternary") && (primitives.line || primitives.scatter) =>
+        {
             Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: STREAMED_TERNARY_REASON.into(),
