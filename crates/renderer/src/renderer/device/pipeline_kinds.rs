@@ -613,6 +613,39 @@ impl PrecisePipeline {
         }
     }
 
+    /// Whether this build can create the kind: without the `bar` feature
+    /// (#620) no series draws a histogram, category bar, box plot, violin,
+    /// range bar or range link, or their value labels, so their kinds are
+    /// neither created, prewarmed nor waited for.
+    pub(in crate::renderer) fn compiled(self) -> bool {
+        cfg!(feature = "bar")
+            || !matches!(
+                self,
+                Self::Bar
+                    | Self::BarMapped
+                    | Self::BarSelection
+                    | Self::BarSelectionMapped
+                    | Self::CategoryBar
+                    | Self::CategoryBarSelection
+                    | Self::BoxPlot
+                    | Self::BoxPlotSelection
+                    | Self::RangeBar
+                    | Self::RangeBarSelection
+                    | Self::RangeLink
+                    | Self::RangeLinkSelection
+                    | Self::Violin
+                    | Self::ViolinSelection
+                    | Self::BoxPoints
+                    | Self::BoxPointSelection
+                    | Self::ValueLabelBars
+                    | Self::ValueLabelBarsSelection
+                    | Self::ValueLabelBoxes
+                    | Self::ValueLabelBoxesSelection
+                    | Self::ValueLabelRange
+                    | Self::ValueLabelRangeSelection
+            )
+    }
+
     /// The key [`PreparationFeature::includes_field`] groups this kind by.
     pub(in crate::renderer) fn field(self) -> &'static str {
         match self {
@@ -756,7 +789,7 @@ impl PreciseLayouts<'_> {
     /// Whether [`create_precise_pipeline`] can build `kind` from these
     /// layouts: every kind but those that need a missing label engine.
     pub(super) fn can_create(&self, kind: PrecisePipeline) -> bool {
-        !kind.needs_label_engine() || self.label_pipelines.is_some()
+        kind.compiled() && (!kind.needs_label_engine() || self.label_pipelines.is_some())
     }
 
     /// The four layouts of a ternary entry ([`create_ternary_pipeline`]).
@@ -794,6 +827,9 @@ pub(super) fn create_precise_pipeline(
     sample_count: u32,
 ) -> Option<wgpu::RenderPipeline> {
     use PrecisePipeline as K;
+    if !kind.compiled() {
+        return None;
+    }
     let PreciseLayouts {
         device,
         cache,
@@ -812,6 +848,7 @@ pub(super) fn create_precise_pipeline(
     } = *layouts;
     let label = kind.label();
     let premultiplied = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
+    #[cfg(feature = "bar")]
     let category_axis = |entries: (&str, &str)| {
         data_render::create_category_axis_pipeline(
             device,
@@ -844,6 +881,7 @@ pub(super) fn create_precise_pipeline(
             label,
         )
     };
+    #[cfg(feature = "bar")]
     let bar = |group2: Option<&wgpu::BindGroupLayout>, vertex_entry: &str| {
         data_render::create_bar_pipeline(
             device,
@@ -989,26 +1027,60 @@ pub(super) fn create_precise_pipeline(
             surface_format,
             sample_count,
         ),
+        #[cfg(feature = "bar")]
         K::Bar => bar(None, "vs_envelope_bars"),
+        #[cfg(feature = "bar")]
         K::BarMapped => bar(Some(per_point_style_map_bgl), "vs_envelope_mapped_bars"),
+        #[cfg(feature = "bar")]
         K::BarSelection => bar(None, "vs_bar_selection"),
+        #[cfg(feature = "bar")]
         K::BarSelectionMapped => bar(Some(per_point_style_map_bgl), "vs_bar_selection_mapped"),
+        #[cfg(feature = "bar")]
         K::CategoryBar => category_axis(("vs_category_bars", "fs_category_bars")),
+        #[cfg(feature = "bar")]
         K::CategoryBarSelection => {
             category_axis(("vs_category_bar_selection", "fs_category_bar_selection"))
         }
+        #[cfg(feature = "bar")]
         K::BoxPlot => category_axis(("vs_box_plot", "fs_box_plot")),
+        #[cfg(feature = "bar")]
         K::BoxPlotSelection => category_axis(("vs_box_plot_selection", "fs_box_plot_selection")),
+        #[cfg(feature = "bar")]
         K::RangeBar => category_axis(("vs_range_bars", "fs_range_bars")),
+        #[cfg(feature = "bar")]
         K::RangeBarSelection => category_axis(("vs_range_bar_selection", "fs_range_bar_selection")),
+        #[cfg(feature = "bar")]
         K::RangeLink => category_axis(("vs_range_links", "fs_range_links")),
+        #[cfg(feature = "bar")]
         K::RangeLinkSelection => {
             category_axis(("vs_range_link_selection", "fs_range_link_selection"))
         }
+        #[cfg(feature = "bar")]
         K::Violin => category_axis(("vs_violin", "fs_violin")),
+        #[cfg(feature = "bar")]
         K::ViolinSelection => category_axis(("vs_violin_selection", "fs_violin_selection")),
+        #[cfg(feature = "bar")]
         K::BoxPoints => category_axis(("vs_box_points", "fs_box_points")),
+        #[cfg(feature = "bar")]
         K::BoxPointSelection => category_axis(("vs_box_point_selection", "fs_box_point_selection")),
+        // Without the `bar` feature no series draws these (#620).
+        #[cfg(not(feature = "bar"))]
+        K::Bar
+        | K::BarMapped
+        | K::BarSelection
+        | K::BarSelectionMapped
+        | K::CategoryBar
+        | K::CategoryBarSelection
+        | K::BoxPlot
+        | K::BoxPlotSelection
+        | K::RangeBar
+        | K::RangeBarSelection
+        | K::RangeLink
+        | K::RangeLinkSelection
+        | K::Violin
+        | K::ViolinSelection
+        | K::BoxPoints
+        | K::BoxPointSelection => return None,
         K::ValueLabelBars
         | K::ValueLabelBarsSelection
         | K::ValueLabelBoxes

@@ -4,6 +4,7 @@ use super::*;
 
 impl Renderer {
     /// A histogram series' bins for the typed data pick, at the pick's display transform.
+    #[cfg(feature = "bar")]
     pub(super) fn histogram_data_pick(
         &mut self,
         request: GpuPickRequest,
@@ -62,6 +63,7 @@ impl Renderer {
 
     /// A box plot series' boxes for the typed data pick, at the pick's display transform.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "bar")]
     pub(super) fn box_plot_data_pick(
         &mut self,
         config: &Config,
@@ -160,6 +162,7 @@ impl Renderer {
 
     /// A range bar series' bars for the typed data pick, at the pick's display transform.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "bar")]
     pub(super) fn range_bar_data_pick(
         &mut self,
         config: &Config,
@@ -208,6 +211,7 @@ impl Renderer {
     /// pick's display transform: the routes of the draw, from the same
     /// group 3 of the bars they join.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "bar")]
     pub(super) fn range_link_data_pick(
         &mut self,
         config: &Config,
@@ -252,6 +256,7 @@ impl Renderer {
 
     /// A category bar series' bars for the typed data pick, at the pick's display transform.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "bar")]
     pub(super) fn category_bar_data_pick(
         &mut self,
         config: &Config,

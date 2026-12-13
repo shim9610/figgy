@@ -824,6 +824,11 @@ impl crate::config::Config {
                 groups.validate_rule()?;
             }
         }
+        // Without the `bar` feature `validate_series` has refused every
+        // category bar already (#620).
+        if !cfg!(feature = "bar") {
+            return Ok(());
+        }
         let bars = || {
             series
                 .iter()
@@ -970,5 +975,31 @@ pub fn format_labels(
             });
         }
         k += 1;
+    }
+}
+
+/// Without the `bar` feature every bar kind (histogram, category bars, box
+/// plot, range bars and range links) is refused by name (#620).
+#[cfg(all(test, feature = "helpers", not(feature = "bar")))]
+#[test]
+fn a_bar_series_is_refused_without_the_feature() {
+    let config = crate::defaults::config();
+    for item in [
+        SeriesConfig::histogram("h", "edges", "counts"),
+        SeriesConfig::category_bars("c", "positions", "values"),
+        SeriesConfig::box_plot("b", "positions", "records"),
+        SeriesConfig::range_bars("r", "positions", "start", "end"),
+        SeriesConfig::range_links("l", "r", [(0, 1)]),
+    ] {
+        let error = config
+            .validate_series(std::slice::from_ref(&item))
+            .unwrap_err();
+        assert_eq!(error.series_id.as_deref(), Some(item.series_id.as_str()));
+        assert_eq!(
+            error.kind,
+            crate::RuleKind::FeatureDisabled {
+                feature: "bar".into()
+            }
+        );
     }
 }

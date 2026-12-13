@@ -239,6 +239,12 @@ impl FiggyChart {
         let (json, options) = document_call_text(FAMILY, &document, options)?;
         let json = json.as_str();
         const FAMILY: &str = "categorical";
+        // Its series are bars, which this build leaves out (#620).
+        if cfg!(not(feature = "bar")) {
+            return Err(js_err(renderer::RuleKind::FeatureDisabled {
+                feature: "bar".into(),
+            }));
+        }
         let (document, policy) =
             read_document_call::<renderer::CategoricalChart>(FAMILY, json, options)?;
         let (converted, report) = self.convert_document_call(FAMILY, &document, &policy)?;
@@ -328,6 +334,12 @@ impl FiggyChart {
         let (json, options) = document_call_text(FAMILY, &document, options)?;
         let json = json.as_str();
         const FAMILY: &str = "boxplot";
+        // Its series are bars, which this build leaves out (#620).
+        if cfg!(not(feature = "bar")) {
+            return Err(js_err(renderer::RuleKind::FeatureDisabled {
+                feature: "bar".into(),
+            }));
+        }
         let (document, policy) =
             read_document_call::<renderer::BoxPlotChart>(FAMILY, json, options)?;
         let (converted, report) = self.convert_document_call(FAMILY, &document, &policy)?;

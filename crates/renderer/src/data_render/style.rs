@@ -522,14 +522,20 @@ const _: () = assert!(std::mem::size_of::<BarStyleSlotGpu>() == 80);
 /// `BarStyleSlotGpu::params[3]` bit: the record sets the material and the
 /// finish of a category bar (`bar_columnar.wgsl`'s
 /// `BAR_STYLE_MASK_MATERIAL`).
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const BAR_STYLE_MASK_MATERIAL: u32 = 32;
 /// `BarStyleSlotGpu::params[3]` bits of `bar_columnar.wgsl`: the record sets
 /// the fill, the border colour, the border width, the gap or the width
 /// ratio.
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const BAR_STYLE_MASK_FILL: u32 = 1;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const BAR_STYLE_MASK_BORDER_COLOR: u32 = 2;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const BAR_STYLE_MASK_BORDER_WIDTH: u32 = 4;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const BAR_STYLE_MASK_GAP: u32 = 8;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const BAR_STYLE_MASK_WIDTH_RATIO: u32 = 16;
 
 #[repr(C)]

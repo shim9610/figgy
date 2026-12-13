@@ -63,6 +63,7 @@ pub const BAR_SELECTION_VERTICES: u32 = 24;
 /// outline (`vs_bar_selection_mapped`) the series' bar style map as group 2;
 /// the precise draw is `vs_envelope_bars`, the outline `vs_bar_selection`.
 #[allow(clippy::too_many_arguments)]
+#[cfg(any(test, feature = "bar"))]
 pub(crate) fn create_bar_pipeline(
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,
@@ -176,6 +177,7 @@ pub fn bar_instance_count(edge_values: usize, value_values: usize) -> u32 {
 
 /// Vertices per category bar instance: one quad as a TriangleList. Must match
 /// `category_bars.wgsl`'s `CATEGORY_BAR_VERTICES`.
+#[cfg(any(test, feature = "bar"))]
 pub const CATEGORY_BAR_VERTICES: u32 = 6;
 
 // ───── Box plots ─────
@@ -183,13 +185,17 @@ pub const CATEGORY_BAR_VERTICES: u32 = 6;
 /// Vertices of one box before its outliers: four whisker and cap quads, the
 /// body, the median and the mean. Must match `box_plot.wgsl`'s
 /// `BOX_PLOT_BASE_VERTICES`.
+#[cfg(any(test, feature = "bar"))]
 pub const BOX_PLOT_BASE_VERTICES: u32 = 42;
 /// Vertices per quad of a box: one outlier marker adds one quad.
+#[cfg(any(test, feature = "bar"))]
 pub const BOX_PLOT_QUAD_VERTICES: u32 = 6;
 /// Style slots and override rows per box (`box_plot.wgsl`'s
 /// `BOX_PLOT_PARTS`): the body, the strokes and the markers.
+#[cfg(any(test, feature = "bar"))]
 pub const BOX_PLOT_PARTS: u32 = 3;
 /// The body's part (`BOX_PART_BODY`).
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const BOX_PART_BODY: u32 = 0;
 /// Lane table entry of a box plot's outlier values
 /// (`BOX_LANE_OUTLIER_VALUES`); entries 0..9 are the record's fields in
@@ -219,6 +225,7 @@ pub(crate) const BOX_PLOT_LANES: usize = BOX_LANE_VIOLIN_CURVES as usize + 4;
 
 /// Vertices per violin segment and per raw point: one quad. Must match
 /// `violin.wgsl`'s `VIOLIN_VERTICES`.
+#[cfg(any(test, feature = "bar"))]
 pub const VIOLIN_VERTICES: u32 = 6;
 /// The violin draw's lane table (`VIOLIN_LANE_*`, `VIOLIN_HALF_*`): the
 /// half count, the first half's segment count, then seven lanes per half
@@ -231,6 +238,7 @@ pub(crate) const VIOLIN_HALF_BASE: usize = 2;
 pub(crate) const VIOLIN_HALF_LANES: usize = 7;
 pub(crate) const VIOLIN_LANES: usize = VIOLIN_HALF_BASE + 2 * VIOLIN_HALF_LANES;
 /// `VIOLIN_HALF_SIDE` values (`VIOLIN_SIDE_*`).
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const VIOLIN_SIDE_BOTH: u32 = 0;
 pub(crate) const VIOLIN_SIDE_LOW: u32 = 1;
 pub(crate) const VIOLIN_SIDE_HIGH: u32 = 2;
@@ -257,57 +265,86 @@ const _: () = assert!(VIOLIN_HALF_BASE + 2 * VIOLIN_HALF_LANES <= VIOLIN_LANES);
 
 /// A raw point's marker shape code (`finish.w` of its style slot): the
 /// `marker.wgsl` base shape id, plus this when filled.
+#[cfg(feature = "bar")]
 pub(crate) const BOX_POINTS_FILLED: u32 = 100;
 
 // ───── Range bars ─────
 
 /// Vertices per range bar instance: the whisker, the body and the connector,
 /// one quad each. Must match `range_bars.wgsl`'s `RANGE_BAR_VERTICES`.
+#[cfg(any(test, feature = "bar"))]
 pub const RANGE_BAR_VERTICES: u32 = 18;
 /// Lane table entries of a range bar series (`RANGE_LANE_*`): the end,
 /// start, low, high, colour and progress column lanes (`BOX_LANE_ABSENT`
 /// for an absent column), the colour mode and the state style (or row
 /// colour) count, a
 /// fixed schema rather than a count of data.
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_LANE_END: u32 = 0;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_LANE_START: u32 = 1;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_LANE_LOW: u32 = 2;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_LANE_HIGH: u32 = 3;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_LANE_COLOR: u32 = 4;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_LANE_PROGRESS: u32 = 5;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_LANE_COLOR_MODE: u32 = 6;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_LANE_STATES: u32 = 7;
+#[cfg(feature = "bar")]
 pub(crate) const RANGE_BAR_LANES: usize = RANGE_LANE_STATES as usize + 1;
 /// A range link series' lanes past its bars' (#357, `range_links.wgsl`):
 /// the link count and the stroke width, head length and exit inset in
 /// render pixels as f32 bits, then the links themselves.
+#[cfg(feature = "bar")]
 pub(crate) const RANGE_LANE_LINK_COUNT: u32 = 8;
+#[cfg(feature = "bar")]
 pub(crate) const RANGE_LANE_LINK_WIDTH: u32 = 9;
+#[cfg(feature = "bar")]
 pub(crate) const RANGE_LANE_LINK_HEAD: u32 = 10;
+#[cfg(feature = "bar")]
 pub(crate) const RANGE_LANE_LINK_INSET: u32 = 11;
 /// The fixed head of a link series' lane table; link `i` follows in
 /// `RANGE_LINK_STRIDE` entries from `RANGE_LINK_LANES + i * RANGE_LINK_STRIDE`:
 /// its `from` row, its `to` row and its stored exit, a fraction of the
 /// predecessor's drawn length, as f32 bits (NaN for none).
+#[cfg(feature = "bar")]
 pub(crate) const RANGE_LINK_LANES: usize = RANGE_LANE_LINK_INSET as usize + 1;
+#[cfg(feature = "bar")]
 pub(crate) const RANGE_LINK_STRIDE: usize = 3;
 /// Vertices per link: one quad over the whole route. Must match
 /// `range_links.wgsl`'s `RANGE_LINK_VERTICES`.
+#[cfg(any(test, feature = "bar"))]
 pub const RANGE_LINK_VERTICES: u32 = 6;
 /// `RANGE_LANE_COLOR_MODE` values (`RANGE_COLOR_*`).
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_COLOR_SINGLE: u32 = 0;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_COLOR_DIRECTION: u32 = 1;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_COLOR_STATE: u32 = 2;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_COLOR_ROW: u32 = 3;
 /// A range bar series' style slots (`RANGE_SLOT_*`): the whisker, the
 /// connector, the up, down and total fills, the progress, then one per
 /// state, or one per row colour, from `RANGE_SLOT_STATES`.
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_SLOT_WHISKER: u32 = 0;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_SLOT_CONNECTOR: u32 = 1;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_SLOT_UP: u32 = 2;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_SLOT_DOWN: u32 = 3;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_SLOT_TOTAL: u32 = 4;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_SLOT_PROGRESS: u32 = 5;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_SLOT_STATES: u32 = 6;
 
 /// `CategoryBarParamsGpu::mode`: bars stand side by side.
@@ -316,6 +353,7 @@ pub(crate) const CATEGORY_BAR_MODE_GROUPED: u32 = 0;
 pub(crate) const CATEGORY_BAR_MODE_STACKED: u32 = 1;
 /// `CategoryBarParamsGpu::mode`: bars stack to the share of the category
 /// total.
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const CATEGORY_BAR_MODE_PERCENT: u32 = 2;
 
 /// The group one category bar series belongs to and its layout: what the
@@ -367,6 +405,7 @@ pub struct CategoryBarParamsGpu {
 const _: () = assert!(std::mem::size_of::<CategoryBarParamsGpu>() == 64);
 
 /// [`CategoryBarParamsGpu::slot_half`] of a slot that is one category.
+#[cfg(feature = "bar")]
 pub(crate) const CATEGORY_SLOT_HALF: [f32; 2] = [0.5, 0.0];
 
 /// Bind group layout of a category bar series' own data (group 3): the column

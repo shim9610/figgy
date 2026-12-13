@@ -7,10 +7,15 @@ use super::*;
 /// typed pick reads the kernels from the same route (#327).
 #[derive(Clone, Copy)]
 pub(super) enum DataPickRoute {
+    #[cfg(feature = "bar")]
     Histogram,
+    #[cfg(feature = "bar")]
     BoxPlot,
+    #[cfg(feature = "bar")]
     RangeBars,
+    #[cfg(feature = "bar")]
     RangeLinks,
+    #[cfg(feature = "bar")]
     CategoryBars,
     Parallel,
     Vector,
@@ -22,17 +27,20 @@ pub(super) enum DataPickRoute {
 
 impl DataPickRoute {
     pub(super) fn of(primitives: EffectiveSeriesPrimitives) -> Self {
+        // Without the `bar` feature no series is a bar kind (#620).
+        #[cfg(feature = "bar")]
         if primitives.bar {
-            Self::Histogram
+            return Self::Histogram;
         } else if primitives.box_plot {
-            Self::BoxPlot
+            return Self::BoxPlot;
         } else if primitives.range_bars {
-            Self::RangeBars
+            return Self::RangeBars;
         } else if primitives.range_links {
-            Self::RangeLinks
+            return Self::RangeLinks;
         } else if primitives.category_bars {
-            Self::CategoryBars
-        } else if primitives.parallel {
+            return Self::CategoryBars;
+        }
+        if primitives.parallel {
             Self::Parallel
         } else if primitives.vector {
             Self::Vector
@@ -50,11 +58,17 @@ impl DataPickRoute {
     ) -> crate::gpu_data_pick::DataPickKernelSet {
         use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
         match self {
+            #[cfg(feature = "bar")]
             Self::Histogram => Set::EMPTY.with(K::Histogram),
+            #[cfg(feature = "bar")]
             Self::BoxPlot if primitives.violin => Set::EMPTY.with(K::BoxPlot).with(K::Violin),
+            #[cfg(feature = "bar")]
             Self::BoxPlot => Set::EMPTY.with(K::BoxPlot),
+            #[cfg(feature = "bar")]
             Self::RangeBars => Set::EMPTY.with(K::RangeBar),
+            #[cfg(feature = "bar")]
             Self::RangeLinks => Set::EMPTY.with(K::RangeLink),
+            #[cfg(feature = "bar")]
             Self::CategoryBars => Set::EMPTY.with(K::CategoryBar),
             Self::Parallel => Set::EMPTY.with(K::Parallel),
             Self::Vector => Set::EMPTY.with(K::VectorCell),
@@ -86,6 +100,7 @@ impl Renderer {
             pool.handle_for(id)
                 .ok_or_else(|| FiggyError::UnknownColumn { id: id.into() })
         };
+        #[cfg(feature = "bar")]
         if primitives.category_bars
             && let Some(bars) = cfg.render_type.category_bars()
         {
@@ -127,6 +142,7 @@ impl Renderer {
             )
             .map(Some);
         }
+        #[cfg(feature = "bar")]
         if primitives.box_plot
             && let Some(boxes) = cfg.render_type.box_plot()
         {
@@ -162,6 +178,7 @@ impl Renderer {
             )
             .map(Some);
         }
+        #[cfg(feature = "bar")]
         if primitives.range_bars {
             let (data, _) = range_bar_data(
                 &self.device,
@@ -604,9 +621,11 @@ impl Renderer {
 
             let primitives = effective_series_primitives(&config.draw_style, &cfg.render_type);
             match DataPickRoute::of(primitives) {
+                #[cfg(feature = "bar")]
                 DataPickRoute::Histogram => {
                     self.histogram_data_pick(request, cfg, paint_order, &mut data_series)?;
                 }
+                #[cfg(feature = "bar")]
                 DataPickRoute::BoxPlot => self.box_plot_data_pick(
                     &config,
                     &display_config,
@@ -617,6 +636,7 @@ impl Renderer {
                     primitives,
                     &mut data_series,
                 )?,
+                #[cfg(feature = "bar")]
                 DataPickRoute::RangeBars => self.range_bar_data_pick(
                     &config,
                     &display_config,
@@ -626,6 +646,7 @@ impl Renderer {
                     paint_order,
                     &mut data_series,
                 )?,
+                #[cfg(feature = "bar")]
                 DataPickRoute::RangeLinks => self.range_link_data_pick(
                     &config,
                     &display_config,
@@ -635,6 +656,7 @@ impl Renderer {
                     paint_order,
                     &mut data_series,
                 )?,
+                #[cfg(feature = "bar")]
                 DataPickRoute::CategoryBars => self.category_bar_data_pick(
                     &config,
                     &display_config,

@@ -432,6 +432,7 @@ impl Renderer {
                 // and the stem, which this check has never waited for.
                 let precise = PrecisePipeline::ALL.into_iter().all(|kind| {
                     !feature.includes_field(kind.field())
+                        || !kind.compiled()
                         || matches!(kind, PrecisePipeline::Area | PrecisePipeline::ErrorbarStem)
                         || p.precise(kind).is_some()
                 });
@@ -442,7 +443,9 @@ impl Renderer {
                                 && self.arc_pipelines.is_some()
                                 && self.errorbar_extent_engine.is_some()
                         }
-                        PreparationFeature::Bars => p.bar_envelope.is_some(),
+                        PreparationFeature::Bars => {
+                            p.bar_envelope.is_some() || cfg!(not(feature = "bar"))
+                        }
                         _ => self.contour_label_pipelines.is_some(),
                     }
             }

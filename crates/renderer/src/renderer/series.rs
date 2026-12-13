@@ -918,6 +918,7 @@ pub(super) fn category_bar_categories(config: &Config) -> Option<&[crate::config
 
 /// The categories of `series`' bar axis, or the error a category bar series
 /// without a categorical axis fails with.
+#[cfg(feature = "bar")]
 fn category_bar_count(config: &Config, series: &SeriesConfig) -> Result<usize> {
     category_bar_categories(config)
         .map(<[_]>::len)
@@ -929,6 +930,7 @@ fn category_bar_count(config: &Config, series: &SeriesConfig) -> Result<usize> {
 
 /// The pool lane of a category bar column of `series` over `n` categories:
 /// checked to hold one value per category.
+#[cfg(feature = "bar")]
 fn category_bar_lane(
     series: &SeriesConfig,
     handle: &ColumnHandle,
@@ -956,6 +958,7 @@ fn category_bar_lane(
 /// in order): `visit(index, member, value column id, value column lane)`
 /// for each, the lane checked by [`category_bar_lane`]. Any number of
 /// members (#107 R3). Returns the member count.
+#[cfg(feature = "bar")]
 fn visit_category_bar_members<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
@@ -1060,6 +1063,7 @@ pub(super) fn build_parallel_data(
     )
 }
 
+#[cfg(feature = "bar")]
 pub(super) fn category_bar_lanes<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
@@ -1088,6 +1092,7 @@ pub(super) fn category_bar_lanes<'c>(
 /// stack's value columns hold no negative value (`min_of`, the pool's
 /// minimum; the error names the member series that has one, whichever
 /// member is being prepared). `lookup` resolves a column to its handle.
+#[cfg(feature = "bar")]
 pub(super) fn category_bar_params<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
@@ -1186,6 +1191,7 @@ pub(super) fn category_bar_params<'c>(
 /// (#107 R3), each reading only its own record; the group layout of `config.bar_groups` is
 /// already in render pixels (the display config is scaled) and the corner
 /// radius is scaled to `display_scale`.
+#[cfg(feature = "bar")]
 pub(super) fn box_plot_params<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
@@ -1357,6 +1363,7 @@ pub(super) fn box_plot_params<'c>(
 
 /// The ragged curve `id` of a violin half of `series`: resident, with one
 /// group per category of the `n`.
+#[cfg(feature = "bar")]
 fn violin_curve<'p>(
     series: &SeriesConfig,
     pool: &'p ColumnPool,
@@ -1391,6 +1398,7 @@ fn violin_curve<'p>(
 /// The columns are data, so they are checked here against the pool: each
 /// curve is a ragged column with one group per category, and its density
 /// column holds one value per curve value.
+#[cfg(feature = "bar")]
 pub(super) fn violin_params<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
@@ -1474,6 +1482,7 @@ pub(super) fn violin_params<'c>(
 /// the box group's layout with `positions` the points' category position
 /// column and `count` its rows where both point columns have a value, and
 /// a lane table holding the values lane.
+#[cfg(feature = "bar")]
 pub(super) fn box_points_params<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
@@ -1519,6 +1528,7 @@ pub(super) fn box_points_params<'c>(
 /// tests one by one (#445). Every pass builds it here, so they all see the
 /// same bodies and points.
 #[allow(clippy::too_many_arguments)]
+#[cfg(feature = "bar")]
 pub(super) fn box_extras_data<'c>(
     device: &wgpu::Device,
     ledger: &std::sync::Arc<crate::gpu_memory::GpuLedger>,
@@ -1607,6 +1617,7 @@ pub(super) fn box_extras_data<'c>(
 /// the corner radius is scaled to `display_scale`; the slot is one category
 /// on a categorical position axis and the series' `slot_width` on a
 /// numeric one.
+#[cfg(feature = "bar")]
 pub(super) fn range_bar_params<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
@@ -1747,6 +1758,7 @@ pub(super) fn range_bar_params<'c>(
 /// bound into the category bar data layout), and its row count. Every pass
 /// builds it here, so they all see the same bars.
 #[allow(clippy::too_many_arguments)]
+#[cfg(feature = "bar")]
 pub(super) fn range_bar_data<'c>(
     device: &wgpu::Device,
     ledger: &std::sync::Arc<crate::gpu_memory::GpuLedger>,
@@ -1796,6 +1808,7 @@ pub(super) fn range_bar_data<'c>(
 /// offset), written straight into the mapped buffer. The table is rebuilt
 /// only when the series is prepared, on an SSOT change.
 #[allow(clippy::too_many_arguments)]
+#[cfg(feature = "bar")]
 pub(super) fn range_link_data<'c>(
     device: &wgpu::Device,
     ledger: &std::sync::Arc<crate::gpu_memory::GpuLedger>,

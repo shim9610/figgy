@@ -1417,6 +1417,9 @@ impl Renderer {
                     else {
                         continue;
                     };
+                    if !cfg!(feature = "bar") {
+                        continue;
+                    }
                     let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
                     if !(x || y) {
                         continue;
@@ -1488,7 +1491,7 @@ impl Renderer {
                 // its columns' statistics, as `Chart::auto_fit_layer_union`
                 // fits it.
                 for item in &state.series {
-                    if item.render_type.range_bars().is_none() {
+                    if !cfg!(feature = "bar") || item.render_type.range_bars().is_none() {
                         continue;
                     }
                     let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
@@ -1512,7 +1515,7 @@ impl Renderer {
                 // and points' statistics, as `Chart::auto_fit_layer_union`
                 // fits it (#570); its positions sit on a categorical axis.
                 for item in &state.series {
-                    if item.render_type.box_plot().is_none() {
+                    if !cfg!(feature = "bar") || item.render_type.box_plot().is_none() {
                         continue;
                     }
                     let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
@@ -2554,6 +2557,7 @@ fn unset_link_exits(series: &[SeriesConfig]) -> impl Iterator<Item = (usize, usi
     series.iter().enumerate().flat_map(|(k, item)| {
         item.render_type
             .range_links()
+            .filter(|_| cfg!(feature = "bar"))
             .into_iter()
             .flat_map(move |links| {
                 links
@@ -3145,6 +3149,9 @@ fn radial_label_unset(config: &Config, series: &[SeriesConfig], cell: usize) -> 
     let Some(polar) = polar else {
         return false;
     };
+    if !cfg!(feature = "bar") {
+        return false;
+    }
     if polar.radial_label_angle_degrees.is_some() && polar.radius_labels_skipped.is_some() {
         return false;
     }
@@ -3534,7 +3541,8 @@ pub(super) fn draws_stacked_bars(
     layer: crate::LayerRef,
     series: &[SeriesConfig],
 ) -> bool {
-    config.bar_groups_of(layer).mode == crate::data_config::CategoryBarMode::Stacked
+    cfg!(feature = "bar")
+        && config.bar_groups_of(layer).mode == crate::data_config::CategoryBarMode::Stacked
         && series.iter().any(|item| {
             item.render_type.category_bars().is_some()
                 && config.layer_of_series(&item.series_id) == layer
@@ -3727,6 +3735,9 @@ fn leads_category_bar_group(
     series: &[SeriesConfig],
     item: &SeriesConfig,
 ) -> Option<crate::LayerRef> {
+    if !cfg!(feature = "bar") {
+        return None;
+    }
     item.render_type.category_bars()?;
     let own = config.layer_of_series(&item.series_id);
     let leader = series.iter().find(|other| {

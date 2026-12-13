@@ -384,6 +384,8 @@ pub(crate) struct RecordSlot {
     pub schema: &'static RecordSchema,
     /// The pool column of schema field `k`, `None` when it was not supplied.
     pub fields: [Option<ColumnId>; MAX_RECORD_FIELDS],
+    /// Read by the box plot draws (`bar` feature, #620).
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     pub len: u32,
     /// The allocation epoch of this upload: a fit's stamp (#570).
     pub epoch: u64,
@@ -395,6 +397,8 @@ pub(crate) struct RecordSlot {
 pub(crate) struct RaggedSlot {
     pub values: ColumnId,
     pub offsets: ColumnId,
+    /// Read by the box plot draws (`bar` feature, #620).
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     pub groups: u32,
     /// Read by the pool's tests.
     #[cfg_attr(not(test), allow(dead_code))]

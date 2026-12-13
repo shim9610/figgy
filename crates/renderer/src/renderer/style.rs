@@ -399,6 +399,7 @@ pub(super) fn bar_style_slot_gpu(
 /// fill and its style the outline, the material, the corner radius and the
 /// emphasis. An override whose category is not on the axis is skipped (the
 /// gate rejects it). An empty list binds the empty table.
+#[cfg(feature = "bar")]
 pub(super) fn category_bar_style_map(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -462,6 +463,7 @@ pub(super) fn category_bar_style_map(
 /// straight into the mapped override buffer, sized by the series'
 /// overrides (at most `BOX_PLOT_PARTS` rows each), so any number of
 /// categories carries overrides (#107) and nothing is staged on the CPU.
+#[cfg(feature = "bar")]
 pub(super) fn box_plot_style_map(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -540,6 +542,7 @@ pub(super) fn box_plot_style_map(
 /// into the mapped slot buffer, sized by the series' states or row colours,
 /// so any number of them stages nothing on the CPU; range bars have no
 /// per-bar overrides.
+#[cfg(feature = "bar")]
 pub(super) fn range_bar_style_map(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -629,6 +632,7 @@ pub(super) fn range_bar_style_map(
 /// override's colour as the fill and its style's outline (D7). The rows
 /// are written straight into the mapped buffers, so nothing is staged on
 /// the CPU.
+#[cfg(feature = "bar")]
 pub(super) fn violin_style_map(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -702,6 +706,7 @@ pub(super) fn violin_style_map(
 /// the radius in render pixels, the jitter and offset shares and the shape
 /// code (`marker.wgsl` base shape id, plus `BOX_POINTS_FILLED` when filled)
 /// in its finish.
+#[cfg(feature = "bar")]
 pub(super) fn box_points_style_map(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -737,6 +742,7 @@ pub(super) fn box_points_style_map(
 /// strokes (median colour and width, whisker colour and width, cap length
 /// share) and the markers (mean colour, outlier colour; mean size px,
 /// outlier size px, square, filled). A hidden part has zero sizes.
+#[cfg(feature = "bar")]
 pub(super) fn box_plot_part_slots(
     style: &crate::data_config::BoxPlotStyle,
     scale: f32,
@@ -854,6 +860,7 @@ pub struct ChartStyle {
     /// A stem series' `Style` (stem colour, width, dash, direction and
     /// baseline, #206), only when the series declares stems.
     pub(super) stem_bg: Option<wgpu::BindGroup>,
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     pub(super) bar_bg: wgpu::BindGroup,
     pub(super) scatter_map: Option<data_render::ScatterStyleMap>,
     pub(super) errorbar_map: Option<data_render::ErrorBarStyleMap>,

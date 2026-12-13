@@ -1,10 +1,12 @@
 //! Selection preparation shared by resident columns and bounded selected rows.
 
+#[cfg(feature = "bar")]
 mod bars;
 mod fields;
 mod rings;
 
 use super::*;
+#[cfg(feature = "bar")]
 use crate::data_config::ViolinSide;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,14 +55,18 @@ pub(super) struct SelectionColumns<'a> {
     pub buffer: &'a wgpu::Buffer,
     pub x: ColumnHandle,
     pub y: ColumnHandle,
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     pub bar: Option<(ColumnHandle, ColumnHandle)>,
     /// A category bar, box plot or range bar series' data and style map, as
     /// its draw binds them; its picked bar's or box's highlight reads the
     /// same.
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     pub category: Option<data_render::CategoryBarData>,
     /// A box plot series' violin data and segment count, and its raw
     /// points' data, as their draws bind them.
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     pub violin: Option<(data_render::CategoryBarData, u32)>,
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     pub box_points: Option<data_render::CategoryBarData>,
     pub rows: SelectionRows,
     /// A precise streamed ring uses ScatterStyleMap::stream_bind_group with
@@ -232,6 +238,7 @@ impl PrepareContext<'_> {
             }
         }
 
+        #[cfg_attr(not(feature = "bar"), allow(unused_mut))]
         let mut selected_bars = Vec::new();
         let mut selected_fields = Vec::new();
         if let Some(selection_cfg) = typed_selections {
@@ -242,6 +249,7 @@ impl PrepareContext<'_> {
                     continue;
                 }
                 match picked_ref {
+                    #[cfg(feature = "bar")]
                     PickedDataRef::HistogramBin { bin_index, .. } if primitives.bar => {
                         self.histogram_bin_selection(
                             &s,
@@ -253,6 +261,7 @@ impl PrepareContext<'_> {
                     // A box is a bin whose index is its row: the highlight
                     // builds the same body from the same group 3 and style
                     // map as the draw.
+                    #[cfg(feature = "bar")]
                     PickedDataRef::HistogramBin {
                         bin_index, half, ..
                     } if primitives.box_plot => {
@@ -263,6 +272,7 @@ impl PrepareContext<'_> {
                     // and style map as the draw.
                     // A box plot's raw point: its ring, built from the same
                     // group 3 and slot as its draw places it with.
+                    #[cfg(feature = "bar")]
                     PickedDataRef::Point { point_index, .. } if primitives.box_points => {
                         self.box_point_selection(
                             &s,
@@ -271,12 +281,14 @@ impl PrepareContext<'_> {
                             &mut selected_bars,
                         )?;
                     }
+                    #[cfg(feature = "bar")]
                     PickedDataRef::HistogramBin { bin_index, .. } if primitives.range_bars => {
                         self.range_bar_selection(&s, selection_cfg, bin_index, &mut selected_bars)?;
                     }
                     // A range link is a bin whose index is its row (#357):
                     // the highlight routes the same link from the same
                     // group 3 as the draw.
+                    #[cfg(feature = "bar")]
                     PickedDataRef::HistogramBin { bin_index, .. } if primitives.range_links => {
                         self.range_link_selection(
                             &s,
@@ -288,6 +300,7 @@ impl PrepareContext<'_> {
                     // A category bar is a bin whose index is its row: the
                     // highlight builds the same bar from the same group 3
                     // and override table as the draw.
+                    #[cfg(feature = "bar")]
                     PickedDataRef::HistogramBin { bin_index, .. } if primitives.category_bars => {
                         self.category_bar_selection(
                             &s,

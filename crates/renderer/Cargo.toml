@@ -75,7 +75,7 @@ serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 
 [features]
-default = ["helpers", "bundled-fonts", "feynman", "energy_levels", "monotonic"]
+default = ["helpers", "bundled-fonts", "feynman", "energy_levels", "monotonic", "bar"]
 # Series kinds (#620), on by default. A build without one compiles none
 # of its drawing, picking or shaders and refuses its series by name
 # (`RuleKind::FeatureDisabled`); documents naming it still parse.
@@ -86,6 +86,9 @@ energy_levels = ["model/energy_levels"]
 # Monotonic-x line charts (#271): the monotonic chart handle, its sources
 # and the M4 envelope.
 monotonic = ["model/monotonic"]
+# Histograms, category bars, box plots and violins, range bars and links,
+# and their value labels.
+bar = ["model/bar"]
 # The bundled fonts (#525), on by default and additive: a host that registers
 # its own fonts (`register_font_bytes`) turns the defaults off with
 # `default-features = false` and enables the subset it wants. Text no face

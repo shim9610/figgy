@@ -323,6 +323,7 @@ impl TargetPipelines {
                 self.ensure_precise(kind, &layouts);
             }
         }
+        #[cfg(feature = "bar")]
         if needs.has(PrecisePipeline::Bar) || needs.has(PrecisePipeline::BarMapped) {
             self.ensure_bar_envelope(&layouts);
         }
@@ -406,6 +407,7 @@ impl PreciseNeeds {
                 each(kind.label());
             }
         }
+        #[cfg(feature = "bar")]
         if self.has(K::Bar) || self.has(K::BarMapped) {
             each("histogram envelope fill");
             // The envelope's compute pass, created with the fill.
