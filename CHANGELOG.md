@@ -53,6 +53,7 @@ at the time. The first crates.io publication is recorded below.
     - `egui_figure` keeps both: its `Plot3D` draws through them.
   - **`vector`** follows the same rules for vector fields (point and grid quivers) and streamlines. Without it, these series are refused by name, `DataRenderType::streamlines` is `None`, and the vector preparation, arrows, arrowheads along streamlines and their pipelines are not compiled. No public item is removed, and the vector WGSL stays in the binary until the shader fragments are split by feature. `figgy.wasm` is 56 KB smaller.
   - **`errorbar`** follows the same rules for error bars on xy series. Without it, a series with `errors` is refused by name, and the error bar preparation, picks and the precise and colour-mapped error bar pipelines are not compiled. Stems and the error bar extent engine, which range links and polar bars also use, stay. `figgy.wasm` is 25 KB smaller.
+  - **`parallel`** follows the same rules for parallel coordinates charts. Without it, a chart with parallel axes (`Coordinates::Parallel`) and a parallel series are refused by name, `Config::parallel` and `DataRenderType::parallel` answer `None`, and the parallel row and picked-row pipelines are not compiled. The parallel data pick kernel is never dispatched. `figgy.wasm` is 71 KB smaller.
   - Lines are not split out: a trial left the binary within a few KB of its size either way, because line drawing lives in the layer code every series kind shares.
   - The other series kinds follow one feature per change.
 

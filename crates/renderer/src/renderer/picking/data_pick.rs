@@ -40,7 +40,8 @@ impl DataPickRoute {
         } else if primitives.category_bars {
             return Self::CategoryBars;
         }
-        if primitives.parallel {
+        // Without the `parallel` feature no series is a parallel one (#620).
+        if cfg!(feature = "parallel") && primitives.parallel {
             Self::Parallel
         } else if primitives.vector {
             Self::Vector
