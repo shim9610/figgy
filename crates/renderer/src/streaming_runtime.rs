@@ -858,7 +858,7 @@ fn stream_draw_phases(
         // Nor to parallel series: a row reads every axis column from the
         // resident pool. Rejected before a cursor exists; this is a
         // backstop.
-        DataRenderType::Parallel(_) if primitives.parallel => {
+        DataRenderType::Parallel(_) if cfg!(feature = "parallel") && primitives.parallel => {
             Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: STREAMED_PARALLEL_REASON.into(),

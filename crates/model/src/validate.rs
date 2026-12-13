@@ -161,6 +161,21 @@ impl Config {
                 },
             ));
         }
+        // Without the `parallel` feature the renderer draws no parallel
+        // coordinates chart, so it refuses one by name (#620).
+        if cfg!(not(feature = "parallel"))
+            && matches!(
+                self.coordinates,
+                crate::coordinates::Coordinates::Parallel(_)
+            )
+        {
+            return Err(ConfigError::chart(
+                "parallel",
+                crate::RuleKind::FeatureDisabled {
+                    feature: "parallel".into(),
+                },
+            ));
+        }
         let area = &self.chart_area.0;
         if area.width == 0 || area.height == 0 {
             return Err(ConfigError::chart(
@@ -402,6 +417,17 @@ impl Config {
                     field: "render_type",
                     kind: crate::RuleKind::FeatureDisabled {
                         feature: "errorbar".into(),
+                    },
+                });
+            }
+            // Without the `parallel` feature the renderer draws no parallel
+            // coordinates, so it refuses such a series by name (#620).
+            if cfg!(not(feature = "parallel")) && item.render_type.is_parallel_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "parallel".into(),
                     },
                 });
             }

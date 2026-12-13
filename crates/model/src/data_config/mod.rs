@@ -822,6 +822,12 @@ impl DataRenderType {
         matches!(self, Self::Vector(_) | Self::Streamlines(_))
     }
 
+    /// Whether this kind is gated by the `parallel` feature (#620): a
+    /// parallel coordinates series.
+    pub(crate) fn is_parallel_kind(&self) -> bool {
+        matches!(self, Self::Parallel(_))
+    }
+
     /// Whether this series draws error bars, which the `errorbar` feature
     /// gates (#620).
     pub(crate) fn draws_error_bars(&self) -> bool {

@@ -62,8 +62,13 @@ impl Coordinates {
         }
     }
 
-    /// The parallel options, on a parallel chart.
+    /// The parallel options, on a parallel chart. Without the `parallel`
+    /// feature (#620) no chart is drawn with parallel axes, so this is
+    /// `None`.
     pub fn parallel(&self) -> Option<&ParallelOptions> {
+        if !cfg!(feature = "parallel") {
+            return None;
+        }
         match self {
             Self::Parallel(parallel) => Some(parallel),
             _ => None,
