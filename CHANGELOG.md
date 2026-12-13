@@ -45,6 +45,12 @@ at the time. The first crates.io publication is recorded below.
     - Polar charts stay: polar coordinates are part of the Cartesian chart. The radial and radar WGSL stays in the binary until the shader fragments are split by feature.
     - `figgy.wasm` is 610 KB smaller.
     - `egui_figure` keeps the feature: its `PieChart` and `RadarChart` draw through it.
+  - **`three_d`** and **`molecule`** follow the same rules for 3D charts and, on them, molecule and cartoon series. `molecule` needs `three_d`.
+    - Without `three_d`, `Config::validate_chart` refuses a chart with `view_3d` (`RuleKind::FeatureDisabled { feature: "three_d" }`, field `view_3d`), and `Config::view_3d` is `None`. So the 3D panel, surfaces, 3D points and lines, the box, the camera, depth cue, outlines and ambient occlusion are not compiled. The model keeps `View3d` and its serialization, so every 3D document parses.
+    - Without `molecule`, a molecule or cartoon series is refused by name, and `DataRenderType::molecule` and `cartoon` are `None`.
+    - No public item is removed. The 3D, molecule and cartoon WGSL stays in the binary until the shader fragments are split by feature.
+    - `figgy.wasm` is 107 KB smaller without `molecule`, and 224 KB smaller without both.
+    - `egui_figure` keeps both: its `Plot3D` draws through them.
   - The other series kinds follow one feature per change.
 
 - **Each WGSL fragment is stored once in the binary** ([#620](https://github.com/shim9610/figgy/issues/620)). `wgsl_module!` built every assembled shader module as its own `concat!` string, so the binary held a shared fragment once per module that spliced it: about 15.5 MB of WGSL text in `figgy.wasm` from 0.92 MB of sources (`projection.wgsl` about 200 times). A module now keeps its ordered fragment list, one `static` table holds each fragment's text once, and the module's source is joined with one newline when its shader module is created, which already happens once per module, lazily. The joined text is byte-identical to the `concat!` form, so shader modules, pipelines, the browser prewarm contract, draws and picks are unchanged.

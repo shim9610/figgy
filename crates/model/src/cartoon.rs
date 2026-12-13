@@ -419,7 +419,13 @@ impl CartoonStyle {
 
 impl DataRenderType {
     /// The cartoon this series draws, if it is one (#562).
+    ///
+    /// Without the `molecule` feature (#620) this is `None`: such a series
+    /// is refused (`Config::validate_series`).
     pub fn cartoon(&self) -> Option<&CartoonSeries> {
+        if !cfg!(feature = "molecule") {
+            return None;
+        }
         match self {
             DataRenderType::Cartoon(cartoon) => Some(cartoon),
             _ => None,
@@ -437,6 +443,11 @@ impl Config {
         &self,
         series: &[SeriesConfig],
     ) -> Result<(), crate::RuleKind> {
+        // Without the `molecule` feature `validate_series` has refused every
+        // cartoon already (#620).
+        if !cfg!(feature = "molecule") {
+            return Ok(());
+        }
         for item in series {
             let DataRenderType::Cartoon(cartoon) = &item.render_type else {
                 continue;

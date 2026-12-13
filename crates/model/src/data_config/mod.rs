@@ -809,4 +809,10 @@ impl DataRenderType {
     pub(crate) fn is_radial_kind(&self) -> bool {
         matches!(self, Self::Radar(_))
     }
+
+    /// Whether this kind is gated by the `molecule` feature (#620): a
+    /// molecule or a cartoon.
+    pub(crate) fn is_molecule_kind(&self) -> bool {
+        matches!(self, Self::Molecule(_) | Self::Cartoon(_))
+    }
 }

@@ -429,7 +429,13 @@ impl MoleculeStyle {
 
 impl DataRenderType {
     /// The molecule this series draws, if it is one (#560).
+    ///
+    /// Without the `molecule` feature (#620) this is `None`: such a series
+    /// is refused (`Config::validate_series`).
     pub fn molecule(&self) -> Option<&MoleculeSeries> {
+        if !cfg!(feature = "molecule") {
+            return None;
+        }
         match self {
             DataRenderType::Molecule(molecule) => Some(molecule),
             _ => None,
@@ -447,6 +453,11 @@ impl Config {
         &self,
         series: &[SeriesConfig],
     ) -> Result<(), crate::RuleKind> {
+        // Without the `molecule` feature `validate_series` has refused every
+        // molecule already (#620).
+        if !cfg!(feature = "molecule") {
+            return Ok(());
+        }
         for item in series {
             let DataRenderType::Molecule(molecule) = &item.render_type else {
                 continue;
@@ -728,5 +739,28 @@ mod tests {
             PickedDataRef::Point { point_index: 9, .. }
         ));
         assert_eq!(config.step_selection(&list, 1, 0, len), Ok(false));
+    }
+}
+
+/// Without the `molecule` feature a molecule or a cartoon is refused by
+/// name (#620).
+#[cfg(all(test, feature = "helpers", not(feature = "molecule")))]
+#[test]
+fn a_molecule_series_is_refused_without_the_feature() {
+    let config = crate::defaults::config();
+    for item in [
+        SeriesConfig::molecule("m", "x", "y", "z", "elements"),
+        SeriesConfig::cartoon("c", "x", "y", "z", "structure"),
+    ] {
+        let error = config
+            .validate_series(std::slice::from_ref(&item))
+            .unwrap_err();
+        assert_eq!(error.series_id.as_deref(), Some(item.series_id.as_str()));
+        assert_eq!(
+            error.kind,
+            crate::RuleKind::FeatureDisabled {
+                feature: "molecule".into()
+            }
+        );
     }
 }

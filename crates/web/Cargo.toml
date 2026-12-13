@@ -17,7 +17,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["feynman", "energy_levels", "monotonic", "bar", "field", "radial"]
+default = ["feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule"]
 # Series kinds (#620), forwarded to the renderer; on by default.
 # Feynman diagrams.
 feynman = ["renderer/feynman"]
@@ -33,6 +33,10 @@ bar = ["renderer/bar"]
 field = ["renderer/field"]
 # The radial chart (pie, donut, sunburst) and radar series.
 radial = ["renderer/radial"]
+# 3D charts: `Config.view_3d`, surfaces, 3D points and lines, lighting.
+three_d = ["renderer/three_d"]
+# Molecule and cartoon series on a 3D chart.
+molecule = ["three_d", "renderer/molecule"]
 # Diagnostics that are not part of the product API (#499):
 # `FiggyChart.load_demo` and `FiggyChart.wait_submitted_work`. The crate's
 # own browser tests enable it through the dev-dependency below.
