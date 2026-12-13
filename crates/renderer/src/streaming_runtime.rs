@@ -494,18 +494,47 @@ pub(super) struct StreamRuntime {
     reject_next_completion_reserve: bool,
 }
 
+/// The stream runtime, if one is configured. Without the `streaming`
+/// feature (#620) no runtime is ever configured, so this is `None` and
+/// every streaming path behind it is compiled out.
+#[inline(always)]
+pub(crate) fn stream_runtime(runtime: &Option<StreamRuntime>) -> Option<&StreamRuntime> {
+    if !cfg!(feature = "streaming") {
+        return None;
+    }
+    runtime.as_ref()
+}
+
+/// Mutable [`stream_runtime`].
+#[inline(always)]
+pub(crate) fn stream_runtime_mut(
+    runtime: &mut Option<StreamRuntime>,
+) -> Option<&mut StreamRuntime> {
+    if !cfg!(feature = "streaming") {
+        return None;
+    }
+    runtime.as_mut()
+}
+
+/// The refusal of a streaming call in a build without the `streaming`
+/// feature (#620).
+pub(crate) fn streaming_disabled() -> FiggyError {
+    FiggyError::InvalidConfig {
+        field: "streaming",
+        kind: crate::RuleKind::FeatureDisabled {
+            feature: "streaming".into(),
+        },
+    }
+}
+
 /// The stream runtime an earlier check in the same call found present.
 fn live_runtime(runtime: &Option<StreamRuntime>) -> Result<&StreamRuntime> {
-    runtime
-        .as_ref()
-        .ok_or(FiggyError::internal("a validated stream job has a runtime"))
+    stream_runtime(runtime).ok_or(FiggyError::internal("a validated stream job has a runtime"))
 }
 
 /// Mutable [`live_runtime`].
 fn live_runtime_mut(runtime: &mut Option<StreamRuntime>) -> Result<&mut StreamRuntime> {
-    runtime
-        .as_mut()
-        .ok_or(FiggyError::internal("a validated stream job has a runtime"))
+    stream_runtime_mut(runtime).ok_or(FiggyError::internal("a validated stream job has a runtime"))
 }
 
 /// The configuration, series and style a stream execution draws with: its
@@ -1231,7 +1260,9 @@ impl Renderer {
         padding: f64,
     ) -> Result<bool> {
         let config = {
-            let Some(runtime) = self.stream_runtime.as_ref() else {
+            let Some(runtime) =
+                crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
+            else {
                 return Ok(false);
             };
             let Some(draw) = runtime
@@ -1281,8 +1312,7 @@ impl Renderer {
         &self,
         job: StreamJob,
     ) -> Option<Arc<AutoStreamExecutionSnapshot>> {
-        self.stream_runtime
-            .as_ref()?
+        crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)?
             .draws
             .iter()
             .find(|draw| draw.job == job)?
@@ -1291,9 +1321,7 @@ impl Renderer {
     }
 
     fn pending_auto_fit_config(&self, job: StreamJob) -> StreamResult<Option<Config>> {
-        let draw = self
-            .stream_runtime
-            .as_ref()
+        let draw = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
             .and_then(|runtime| runtime.draws.iter().find(|draw| draw.job == job))
             .ok_or(StreamError::Stale)?;
         let StreamExecutionMode::Auto {
@@ -1326,11 +1354,10 @@ impl Renderer {
         // each later error path puts it back, so a failed update never leaves
         // an automatic execution without its snapshot.
         let (target, clear, fit_preview, snapshot) = {
-            let draw = self
-                .stream_runtime
-                .as_mut()
-                .and_then(|runtime| runtime.draws.iter_mut().find(|draw| draw.job == job))
-                .ok_or(StreamError::Stale)?;
+            let draw =
+                crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+                    .and_then(|runtime| runtime.draws.iter_mut().find(|draw| draw.job == job))
+                    .ok_or(StreamError::Stale)?;
             let clear = draw.surface_clear.ok_or(StreamError::WrongState)?;
             let target = draw.target.clone();
             let fit_preview = draw.fit_preview;
@@ -1636,9 +1663,7 @@ impl Renderer {
 
     fn publish_auto_stream_completion(&mut self, job: StreamJob) -> StreamResult<RenderRevision> {
         let (snapshot_desired, snapshot_config, auto_fit_padding, statistic_copies, handoff) = {
-            let draw = self
-                .stream_runtime
-                .as_ref()
+            let draw = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
                 .and_then(|runtime| runtime.draws.iter().find(|draw| draw.job == job))
                 .ok_or(StreamError::Stale)?;
             match &draw.mode {
@@ -1715,11 +1740,10 @@ impl Renderer {
                     return Err(error.into());
                 }
             };
-            let draw = self
-                .stream_runtime
-                .as_mut()
-                .and_then(|runtime| runtime.draws.iter_mut().find(|draw| draw.job == job))
-                .ok_or(StreamError::Stale)?;
+            let draw =
+                crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+                    .and_then(|runtime| runtime.draws.iter_mut().find(|draw| draw.job == job))
+                    .ok_or(StreamError::Stale)?;
             let StreamExecutionMode::Auto {
                 snapshot,
                 auto_fit_padding,
@@ -1858,10 +1882,9 @@ impl Renderer {
     }
 
     fn try_publish_view_cache(&mut self, job: StreamJob) -> Result<()> {
-        let Some(draw) = self
-            .stream_runtime
-            .as_mut()
-            .and_then(|runtime| runtime.draws.iter_mut().find(|draw| draw.job == job))
+        let Some(draw) =
+            crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+                .and_then(|runtime| runtime.draws.iter_mut().find(|draw| draw.job == job))
         else {
             return Ok(());
         };
@@ -1886,10 +1909,9 @@ impl Renderer {
             current,
         ) {
             Ok(cache) => {
-                if let Some(draw) = self
-                    .stream_runtime
-                    .as_mut()
-                    .and_then(|runtime| runtime.draws.iter_mut().find(|draw| draw.job == job))
+                if let Some(draw) =
+                    crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+                        .and_then(|runtime| runtime.draws.iter_mut().find(|draw| draw.job == job))
                 {
                     draw.view_cache = Some(Arc::new(cache));
                     draw.view_rejection = None;
@@ -1902,10 +1924,9 @@ impl Renderer {
                         (view_residency::PackReject::AllocationFailed, Some(error))
                     }
                 };
-                if let Some(draw) = self
-                    .stream_runtime
-                    .as_mut()
-                    .and_then(|runtime| runtime.draws.iter_mut().find(|draw| draw.job == job))
+                if let Some(draw) =
+                    crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+                        .and_then(|runtime| runtime.draws.iter_mut().find(|draw| draw.job == job))
                 {
                     draw.view_rejection = Some(reason);
                 }
@@ -1920,15 +1941,19 @@ impl Renderer {
     }
 
     pub(super) fn active_stream_job(&self, chart: ChartId) -> Option<StreamJob> {
-        self.stream_runtime.as_ref().and_then(|runtime| {
-            runtime
-                .draws
-                .iter()
-                .find(|draw| {
-                    draw.job.chart == chart && draw.auxiliary.is_none() && draw.surface.is_some()
-                })
-                .map(|draw| draw.job)
-        })
+        crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime).and_then(
+            |runtime| {
+                runtime
+                    .draws
+                    .iter()
+                    .find(|draw| {
+                        draw.job.chart == chart
+                            && draw.auxiliary.is_none()
+                            && draw.surface.is_some()
+                    })
+                    .map(|draw| draw.job)
+            },
+        )
     }
 
     fn stream_job_is_auto(&self, job: StreamJob) -> bool {
@@ -1943,9 +1968,7 @@ impl Renderer {
         cache: Arc<view_residency::GpuViewCache>,
     ) -> StreamResult<()> {
         let snapshot = self.auto_stream_snapshot(job).ok_or(StreamError::Stale)?;
-        let target = self
-            .stream_runtime
-            .as_ref()
+        let target = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
             .and_then(|runtime| runtime.draws.iter().find(|draw| draw.job == job))
             .ok_or(StreamError::Stale)?
             .target
@@ -2038,9 +2061,7 @@ impl Renderer {
             }
         }
         self.queue.submit([encoder.finish()]);
-        let draw = self
-            .stream_runtime
-            .as_mut()
+        let draw = crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
             .and_then(|runtime| runtime.draws.iter_mut().find(|draw| draw.job == job))
             .ok_or(StreamError::Stale)?;
         draw.view_cache = Some(cache);
@@ -2063,7 +2084,9 @@ impl Renderer {
     /// tickets were checked.
     #[cfg(test)]
     pub(crate) fn check_stream_tickets_for_test(&self) -> usize {
-        let Some(runtime) = self.stream_runtime.as_ref() else {
+        let Some(runtime) =
+            crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
+        else {
             return 0;
         };
         let max = runtime.scheduler.limits().max_columns_per_request;
@@ -2085,8 +2108,7 @@ impl Renderer {
     /// The series index the cursor of `job` stands on.
     #[cfg(test)]
     pub(crate) fn stream_cursor_series_for_test(&self, job: StreamJob) -> Option<usize> {
-        self.stream_runtime
-            .as_ref()?
+        crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)?
             .draws
             .iter()
             .find(|draw| draw.job == job)
@@ -2096,8 +2118,7 @@ impl Renderer {
     /// How many staging slots the screen stream of `chart` holds.
     #[cfg(test)]
     pub(crate) fn staging_slot_count_for_test(&self, chart: ChartId) -> Option<usize> {
-        self.stream_runtime
-            .as_ref()?
+        crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)?
             .draws
             .iter()
             .find(|draw| draw.job.chart == chart && draw.auxiliary.is_none())
@@ -2106,8 +2127,7 @@ impl Renderer {
 
     #[cfg(test)]
     pub(crate) fn view_cache_test_status(&self, chart: ChartId) -> Option<(usize, u64)> {
-        self.stream_runtime
-            .as_ref()?
+        crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)?
             .draws
             .iter()
             .find(|draw| draw.job.chart == chart && draw.auxiliary.is_none())?
@@ -2118,9 +2138,7 @@ impl Renderer {
 
     #[cfg(test)]
     pub(crate) fn view_selection_ring_count(&self, chart: ChartId) -> Option<usize> {
-        let draw = self
-            .stream_runtime
-            .as_ref()?
+        let draw = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)?
             .draws
             .iter()
             .find(|draw| draw.job.chart == chart && draw.auxiliary.is_none())?;
@@ -2135,8 +2153,7 @@ impl Renderer {
 
     #[cfg(test)]
     pub(crate) fn stream_target_test(&self, chart: ChartId) -> Option<wgpu::Texture> {
-        self.stream_runtime
-            .as_ref()?
+        crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)?
             .draws
             .iter()
             .find(|draw| draw.job.chart == chart && draw.auxiliary.is_none())
@@ -2303,60 +2320,58 @@ impl Renderer {
             options.max_primitives_per_chunk,
         );
 
-        let reusable_source = self
-            .stream_runtime
-            .as_ref()
-            .and_then(|runtime| {
-                runtime
-                    .draws
-                    .iter()
-                    .find(|draw| draw.job.chart == chart && draw.auxiliary.is_none())
-            })
-            .and_then(|draw| {
-                let StreamExecutionMode::Auto {
-                    snapshot: Some(previous),
-                    all_submitted: true,
-                    ..
-                } = &draw.mode
-                else {
-                    return None;
-                };
-                let cache = draw.source_cache.as_ref()?;
-                (previous.data_revision == revisions.data
-                    && self
-                        .auto_resident_working_set_limit
-                        .is_some_and(|limit| cache.bytes() <= limit))
-                .then(|| Arc::clone(cache))
-            });
+        let reusable_source =
+            crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
+                .and_then(|runtime| {
+                    runtime
+                        .draws
+                        .iter()
+                        .find(|draw| draw.job.chart == chart && draw.auxiliary.is_none())
+                })
+                .and_then(|draw| {
+                    let StreamExecutionMode::Auto {
+                        snapshot: Some(previous),
+                        all_submitted: true,
+                        ..
+                    } = &draw.mode
+                    else {
+                        return None;
+                    };
+                    let cache = draw.source_cache.as_ref()?;
+                    (previous.data_revision == revisions.data
+                        && self
+                            .auto_resident_working_set_limit
+                            .is_some_and(|limit| cache.bytes() <= limit))
+                    .then(|| Arc::clone(cache))
+                });
 
         // Only a completed chart-local cache from the same data and series
         // may answer a new view request. Other charts and the global column
         // pool are never consulted or changed by this fast path.
-        let reusable_view = self
-            .stream_runtime
-            .as_ref()
-            .and_then(|runtime| {
-                runtime
-                    .draws
-                    .iter()
-                    .find(|draw| draw.job.chart == chart && draw.auxiliary.is_none())
-            })
-            .and_then(|draw| {
-                let StreamExecutionMode::Auto {
-                    snapshot: Some(previous),
-                    all_submitted: true,
-                    ..
-                } = &draw.mode
-                else {
-                    return None;
-                };
-                let cache = draw.view_cache.as_ref()?;
-                (previous.data_revision == revisions.data
-                    && previous.series_revision == revisions.series
-                    && previous.config.draw_style == render_config.draw_style
-                    && cache.covers(&render_config, &previous.series, display_scale))
-                .then(|| Arc::clone(cache))
-            });
+        let reusable_view =
+            crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
+                .and_then(|runtime| {
+                    runtime
+                        .draws
+                        .iter()
+                        .find(|draw| draw.job.chart == chart && draw.auxiliary.is_none())
+                })
+                .and_then(|draw| {
+                    let StreamExecutionMode::Auto {
+                        snapshot: Some(previous),
+                        all_submitted: true,
+                        ..
+                    } = &draw.mode
+                    else {
+                        return None;
+                    };
+                    let cache = draw.view_cache.as_ref()?;
+                    (previous.data_revision == revisions.data
+                        && previous.series_revision == revisions.series
+                        && previous.config.draw_style == render_config.draw_style
+                        && cache.covers(&render_config, &previous.series, display_scale))
+                    .then(|| Arc::clone(cache))
+                });
 
         if let Some(job) = self.active_stream_job(chart) {
             let (automatic, terminal, active_revision, pending_latest, inputs_match) = {
@@ -2506,7 +2521,9 @@ impl Renderer {
             // rereading already cached ranges in the successor job.
             let prior = reusable_source
                 .as_ref()
-                .and_then(|_| self.stream_runtime.as_ref())
+                .and_then(|_| {
+                    crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
+                })
                 .and_then(|runtime| {
                     runtime
                         .draws
@@ -2723,11 +2740,10 @@ impl Renderer {
         self.sync_external_invalidations()?;
         self.service_stream_requests();
         if let Some(job) = self.active_stream_job(chart) {
-            let automatic = self
-                .stream_runtime
-                .as_ref()
-                .and_then(|runtime| runtime.draws.iter().find(|draw| draw.job == job))
-                .is_some_and(|draw| matches!(draw.mode, StreamExecutionMode::Auto { .. }));
+            let automatic =
+                crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
+                    .and_then(|runtime| runtime.draws.iter().find(|draw| draw.job == job))
+                    .is_some_and(|draw| matches!(draw.mode, StreamExecutionMode::Auto { .. }));
             if !automatic {
                 return Err(FiggyError::StaleStateToken {
                     reason:
@@ -2758,7 +2774,8 @@ impl Renderer {
 
         // Validate the candidate closure above even when the execution can be
         // reused. Invalid or stale metadata must never take a coalescing shortcut.
-        if let Some(runtime) = self.stream_runtime.as_ref()
+        if let Some(runtime) =
+            crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
             && let Some(draw) = runtime
                 .draws
                 .iter()
@@ -3283,9 +3300,7 @@ impl Renderer {
     ) -> Result<crate::StreamingProgress> {
         self.chart_config(chart)?;
         self.service_stream_requests();
-        let job = self
-            .stream_runtime
-            .as_ref()
+        let job = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
             .and_then(|runtime| {
                 runtime
                     .draws
@@ -3410,7 +3425,9 @@ impl Renderer {
             reserved_gpu_bytes: 0,
             auto_fit_pending: state.stream_auto_fit_padding.is_some(),
         };
-        let Some(runtime) = self.stream_runtime.as_ref() else {
+        let Some(runtime) =
+            crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
+        else {
             return Ok(status);
         };
         if let Some(draw) = runtime
@@ -3472,12 +3489,13 @@ impl Renderer {
         self.chart_states
             .get(&chart)
             .ok_or(FiggyError::UnknownChart { id: chart })?;
-        let draw = self.stream_runtime.as_ref().and_then(|runtime| {
-            runtime
-                .draws
-                .iter()
-                .find(|draw| draw.job.chart == chart && draw.auxiliary.is_none())
-        });
+        let draw = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
+            .and_then(|runtime| {
+                runtime
+                    .draws
+                    .iter()
+                    .find(|draw| draw.job.chart == chart && draw.auxiliary.is_none())
+            });
         let Some(draw) = draw else {
             return Ok(crate::ViewResidencyStatus {
                 state: if self.is_streaming_chart(chart) {
@@ -3526,10 +3544,9 @@ impl Renderer {
         if status.job_id.is_none() {
             return Ok(());
         }
-        let runtime = self
-            .stream_runtime
-            .as_mut()
-            .ok_or(FiggyError::internal("status belongs to runtime"))?;
+        let runtime =
+            crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+                .ok_or(FiggyError::internal("status belongs to runtime"))?;
         if let Some((_, retained)) = runtime
             .retired_status
             .iter_mut()
@@ -3561,9 +3578,7 @@ impl Renderer {
         primitives: u64,
     ) -> Result<()> {
         self.chart_config(chart)?;
-        let draw = self
-            .stream_runtime
-            .as_mut()
+        let draw = crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
             .and_then(|runtime| {
                 runtime
                     .draws
@@ -3709,11 +3724,13 @@ impl Renderer {
     }
 
     pub(super) fn chart_has_stream_surface(&self, chart: ChartId) -> bool {
-        self.stream_runtime.as_ref().is_some_and(|runtime| {
-            runtime.draws.iter().any(|draw| {
-                draw.job.chart == chart && draw.auxiliary.is_none() && draw.surface.is_some()
-            })
-        })
+        crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime).is_some_and(
+            |runtime| {
+                runtime.draws.iter().any(|draw| {
+                    draw.job.chart == chart && draw.auxiliary.is_none() && draw.surface.is_some()
+                })
+            },
+        )
     }
 
     pub(super) fn preflight_chart_stream_display(
@@ -3721,9 +3738,7 @@ impl Renderer {
         chart: ChartId,
         view: &ChartView,
     ) -> StreamResult<()> {
-        let draw = self
-            .stream_runtime
-            .as_ref()
+        let draw = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
             .and_then(|runtime| {
                 runtime.draws.iter().find(|draw| {
                     draw.job.chart == chart && draw.auxiliary.is_none() && draw.surface.is_some()
@@ -3781,10 +3796,9 @@ impl Renderer {
         self.sync_external_invalidations()?;
         self.service_stream_requests();
         self.chart_config(chart)?;
-        let runtime = self
-            .stream_runtime
-            .as_mut()
-            .ok_or(StreamError::InvalidLimits)?;
+        let runtime =
+            crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+                .ok_or(StreamError::InvalidLimits)?;
         let transfer = match runtime.transfer.take() {
             Some(transfer) if transfer.matches(self.surface_format, self.target_sample_count) => {
                 transfer
@@ -4150,21 +4164,23 @@ impl Renderer {
     ) -> StreamResult<Option<StreamDisplayPacket>> {
         self.sync_external_invalidations()?;
         self.service_stream_requests();
-        let Some(job) = self.stream_runtime.as_ref().and_then(|runtime| {
-            runtime
-                .draws
-                .iter()
-                .find(|draw| {
-                    draw.job.chart == chart && draw.auxiliary.is_none() && draw.surface.is_some()
-                })
-                .map(|draw| draw.job)
-        }) else {
+        let Some(job) = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
+            .and_then(|runtime| {
+                runtime
+                    .draws
+                    .iter()
+                    .find(|draw| {
+                        draw.job.chart == chart
+                            && draw.auxiliary.is_none()
+                            && draw.surface.is_some()
+                    })
+                    .map(|draw| draw.job)
+            })
+        else {
             return Ok(None);
         };
         self.refresh_chart_stream_display(job, view)?;
-        let draw = self
-            .stream_runtime
-            .as_ref()
+        let draw = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
             .and_then(|runtime| runtime.draws.iter().find(|draw| draw.job == job))
             .ok_or(StreamError::Stale)?;
         let surface = draw.surface.as_ref().ok_or(StreamError::WrongState)?;
@@ -4182,17 +4198,19 @@ impl Renderer {
     }
 
     pub(super) fn stream_display_packet_is_current(&self, packet: &StreamDisplayPacket) -> bool {
-        self.stream_runtime.as_ref().is_some_and(|runtime| {
-            runtime.scheduler.job_for_chart(packet.job.chart.sequence) == Some(packet.job.id)
-                && runtime.draws.iter().any(|draw| {
-                    draw.job == packet.job
-                        && draw.surface.is_some()
-                        && !draw.display_dirty
-                        && draw.display_view_revision.load(Ordering::Acquire)
-                            == draw.displayed_view_revision
-                        && draw.display_serial == packet.serial
-                })
-        })
+        crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime).is_some_and(
+            |runtime| {
+                runtime.scheduler.job_for_chart(packet.job.chart.sequence) == Some(packet.job.id)
+                    && runtime.draws.iter().any(|draw| {
+                        draw.job == packet.job
+                            && draw.surface.is_some()
+                            && !draw.display_dirty
+                            && draw.display_view_revision.load(Ordering::Acquire)
+                                == draw.displayed_view_revision
+                            && draw.display_serial == packet.serial
+                    })
+            },
+        )
     }
 
     /// Borrowed current output, not an immutable PreparedFrame snapshot. The
@@ -4219,13 +4237,15 @@ impl Renderer {
 
     #[cfg(test)]
     pub(super) fn progressive_replay_for_test(&self, chart: ChartId) -> bool {
-        self.stream_runtime.as_ref().is_some_and(|runtime| {
-            runtime.draws.iter().any(|draw| {
-                draw.job.chart == chart
-                    && draw.fit_replay
-                    && draw.surface.as_ref().is_some_and(StreamSurface::has_replay)
-            })
-        })
+        crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime).is_some_and(
+            |runtime| {
+                runtime.draws.iter().any(|draw| {
+                    draw.job.chart == chart
+                        && draw.fit_replay
+                        && draw.surface.as_ref().is_some_and(StreamSurface::has_replay)
+                })
+            },
+        )
     }
 
     #[cfg(test)]
@@ -4234,8 +4254,7 @@ impl Renderer {
         job: StreamJob,
     ) -> StreamResult<wgpu::Texture> {
         self.validate_stream_job(job)?;
-        self.stream_runtime
-            .as_ref()
+        crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
             .and_then(|runtime| runtime.draws.iter().find(|draw| draw.job == job))
             .and_then(|draw| draw.surface.as_ref())
             .map(|surface| wgpu::Texture::clone(surface.prefix()))
@@ -4274,9 +4293,7 @@ impl Renderer {
     ) -> StreamResult<StreamJob> {
         self.sync_external_invalidations()?;
         self.service_stream_requests();
-        let runtime = self
-            .stream_runtime
-            .as_ref()
+        let runtime = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
             .ok_or(StreamError::InvalidLimits)?;
         let limits = runtime.scheduler.limits();
         if runtime.scheduler.job_for_chart(chart.sequence).is_none()
@@ -5177,6 +5194,9 @@ impl Renderer {
     /// One-time limits installation: never reset ticket/job issuers and revive
     /// an old host reply. Does not enable a primitive or alter resident APIs.
     pub(crate) fn configure_streaming_runtime(&mut self, limits: StreamLimits) -> StreamResult<()> {
+        if !cfg!(feature = "streaming") {
+            return Err(StreamRequestError::State(streaming_disabled()));
+        }
         if self.stream_runtime.is_some() {
             return Err(StreamError::WrongState.into());
         }
@@ -5202,7 +5222,7 @@ impl Renderer {
     /// affect this lazy invalidation. Hosts report view-only changes by beginning
     /// a replacement job (or cancelling) before supplying more input.
     pub(crate) fn service_stream_requests(&mut self) {
-        let Some(runtime) = &mut self.stream_runtime else {
+        let Some(runtime) = stream_runtime_mut(&mut self.stream_runtime) else {
             return;
         };
         let mut index = 0;
@@ -5281,13 +5301,16 @@ impl Renderer {
     }
 
     pub(crate) fn stream_request_usage(&self) -> (usize, usize, u64) {
-        self.stream_runtime.as_ref().map_or((0, 0, 0), |runtime| {
-            (
-                runtime.scheduler.active_jobs(),
-                runtime.scheduler.occupied_slots(),
-                runtime.scheduler.charged_bytes(),
-            )
-        })
+        crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime).map_or(
+            (0, 0, 0),
+            |runtime| {
+                (
+                    runtime.scheduler.active_jobs(),
+                    runtime.scheduler.occupied_slots(),
+                    runtime.scheduler.charged_bytes(),
+                )
+            },
+        )
     }
 
     pub(crate) fn begin_chart_stream(&mut self, chart: ChartId) -> StreamResult<StreamJob> {
@@ -5299,10 +5322,9 @@ impl Renderer {
         let source = SourceStamp(state.revisions.data.sequence);
         let view = ViewEpoch(state.revisions.view.sequence);
         self.service_stream_requests();
-        let runtime = self
-            .stream_runtime
-            .as_mut()
-            .ok_or(StreamError::InvalidLimits)?;
+        let runtime =
+            crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+                .ok_or(StreamError::InvalidLimits)?;
         let id = runtime.scheduler.start_job(chart.sequence, source, view)?;
         runtime
             .draws
@@ -5318,10 +5340,9 @@ impl Renderer {
         self.chart_config(chart)?;
         self.retain_stream_status(chart)?;
         self.service_stream_requests();
-        let runtime = self
-            .stream_runtime
-            .as_mut()
-            .ok_or(StreamError::InvalidLimits)?;
+        let runtime =
+            crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+                .ok_or(StreamError::InvalidLimits)?;
         runtime.scheduler.cancel_chart(chart.sequence);
         runtime
             .draws
@@ -5339,9 +5360,7 @@ impl Renderer {
     fn validate_stream_job(&self, job: StreamJob) -> StreamResult<()> {
         if job.chart.renderer_identity != self.renderer_identity
             || !self.chart_states.contains_key(&job.chart)
-            || !self
-                .stream_runtime
-                .as_ref()
+            || !crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
                 .is_some_and(|runtime| runtime.scheduler.contains_job(job.chart.sequence, job.id))
         {
             return Err(StreamError::Stale.into());
@@ -5358,9 +5377,7 @@ impl Renderer {
         self.service_stream_requests();
         self.validate_stream_job(job)?;
         let auto_snapshot = self.auto_stream_snapshot(job);
-        let runtime = self
-            .stream_runtime
-            .as_ref()
+        let runtime = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
             .ok_or(StreamError::InvalidLimits)?;
         let limits = runtime.scheduler.limits();
         if ranges.is_empty() || ranges.len() > limits.max_columns_per_request {
@@ -5760,9 +5777,7 @@ impl Renderer {
     }
 
     fn stream_upload_budget(&self, headroom_bytes: u64) -> StreamResult<ChunkUploadBudget> {
-        let limits = self
-            .stream_runtime
-            .as_ref()
+        let limits = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
             .ok_or(StreamError::InvalidLimits)?
             .scheduler
             .limits();
@@ -5986,7 +6001,9 @@ impl Renderer {
             // An immutable cache must NEVER become the mutable upload workspace.
             return self.accept_cached_source(ticket, chunk);
         }
-        let runtime = self.stream_runtime.as_mut().ok_or(StreamError::Stale)?;
+        let runtime =
+            crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+                .ok_or(StreamError::Stale)?;
         let retained_selection = runtime
             .requests
             .iter()
@@ -6215,7 +6232,9 @@ impl Renderer {
     /// releases scheduler admission only; GPU charges still use the ledger's
     /// host submission/completion boundary.
     pub(crate) fn discard_stream_recording(&mut self, ticket: StreamTicket) -> StreamResult<()> {
-        let runtime = self.stream_runtime.as_mut().ok_or(StreamError::Stale)?;
+        let runtime =
+            crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+                .ok_or(StreamError::Stale)?;
         runtime.scheduler.discard_recorded(ticket.ticket)?;
         runtime.requests.retain(|r| r.ticket != ticket);
         for draw in &mut runtime.draws {
@@ -6228,10 +6247,9 @@ impl Renderer {
     }
 
     fn remap_stream_staging(&mut self, ticket: StreamTicket) {
-        if let Some(draw) = self
-            .stream_runtime
-            .as_mut()
-            .and_then(|runtime| runtime.draws.iter_mut().find(|draw| draw.job == ticket.job))
+        if let Some(draw) =
+            crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+                .and_then(|runtime| runtime.draws.iter_mut().find(|draw| draw.job == ticket.job))
         {
             for slot in &mut draw.staging_slots {
                 if slot.ticket == Some(ticket) {
@@ -6287,8 +6305,7 @@ impl Renderer {
 
     #[cfg(test)]
     pub(crate) fn reject_next_stream_completion_reserve_for_test(&mut self) {
-        self.stream_runtime
-            .as_mut()
+        crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
             .expect("test configured the stream runtime")
             .reject_next_completion_reserve = true;
     }
@@ -6298,12 +6315,12 @@ impl Renderer {
         &mut self,
         ticket: StreamTicket,
     ) -> StreamResult<SubmissionReceipt> {
-        Ok(self
-            .stream_runtime
-            .as_mut()
-            .ok_or(StreamError::Stale)?
-            .scheduler
-            .submit(ticket.ticket)?)
+        Ok(
+            crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+                .ok_or(StreamError::Stale)?
+                .scheduler
+                .submit(ticket.ticket)?,
+        )
     }
 
     /// Only the executor's exact queue completion proof may call this, never
@@ -6313,7 +6330,9 @@ impl Renderer {
         &mut self,
         receipt: SubmissionReceipt,
     ) -> StreamResult<()> {
-        let runtime = self.stream_runtime.as_mut().ok_or(StreamError::Stale)?;
+        let runtime =
+            crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+                .ok_or(StreamError::Stale)?;
         runtime.scheduler.complete(receipt)?;
         runtime
             .requests

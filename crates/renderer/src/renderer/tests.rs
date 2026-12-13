@@ -134,6 +134,53 @@ fn state_test_stream(id: &str, revision: u64) -> crate::StreamColumn {
     }
 }
 
+/// Without the `streaming` feature the streaming calls are refused by name
+/// and nothing is registered (#620).
+#[cfg(not(feature = "streaming"))]
+#[test]
+fn streaming_is_refused_without_the_feature() {
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    let refused = |error: crate::FiggyError| {
+        assert!(
+            matches!(
+                &error,
+                crate::FiggyError::InvalidConfig {
+                    field: "streaming",
+                    kind: crate::RuleKind::FeatureDisabled { feature },
+                } if feature == "streaming"
+            ),
+            "{error:?}"
+        );
+    };
+    let limits = crate::StreamingLimits {
+        max_active_charts: 1,
+        max_in_flight_chunks: 2,
+        max_columns_per_chunk: 2,
+        max_chunk_input_bytes: 4096,
+        max_in_flight_gpu_bytes: 8192,
+    };
+    refused(renderer.configure_streaming(limits).unwrap_err());
+    refused(
+        renderer
+            .register_streamed_columns(vec![state_test_stream("s", 1)])
+            .unwrap_err(),
+    );
+    refused(
+        renderer
+            .replace_streamed_columns(vec![state_test_stream("s", 2)])
+            .unwrap_err(),
+    );
+    add_state_test_xy(&mut renderer, "x", "y", vec![0.0, 1.0]);
+    refused(
+        renderer
+            .demote_resident_columns_to_streamed(&["x"], vec![state_test_stream("x", 1)], &[])
+            .unwrap_err(),
+    );
+    assert!(renderer.pool.handle_for("s").is_none());
+}
+
 struct FailingPromotionSource {
     len: usize,
 }
