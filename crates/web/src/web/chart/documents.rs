@@ -695,6 +695,7 @@ impl FiggyChart {
         // ---- validate: the chart, the styles, then the ids ----
         // A document opens on the general chart; a monotonic document shown
         // instead ends with the commit (#271), so it must still be there.
+        #[cfg(feature = "monotonic")]
         if let Some(id) = self.monotonic {
             self.renderer
                 .monotonic_chart_ref(id)
@@ -888,6 +889,7 @@ impl FiggyChart {
         };
         // A monotonic document shown instead of the general chart ends: the
         // document replaces what the chart shows (#271).
+        #[cfg(feature = "monotonic")]
         if let Some(id) = self.monotonic.take() {
             self.renderer
                 .monotonic_chart(id)

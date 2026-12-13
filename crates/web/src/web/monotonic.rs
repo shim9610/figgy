@@ -457,11 +457,6 @@ fn monotonic_range(range: &JsValue) -> Result<MonotonicRange, JsValue> {
 }
 
 impl FiggyChart {
-    /// Whether the kernel shows a monotonic chart (#271).
-    pub(super) fn has_monotonic(&self) -> Result<bool, JsValue> {
-        Ok(self.monotonic.is_some())
-    }
-
     /// The monotonic chart the kernel shows; refused when it shows a
     /// general one (`setMonotonicDocument` first).
     pub(super) fn monotonic_id(&self) -> Result<renderer::MonotonicChartId, JsValue> {
@@ -479,16 +474,22 @@ impl FiggyChart {
         self.renderer.monotonic_chart(id).map_err(js_err)
     }
 
-    /// Refuses a streamed call while the kernel shows a monotonic chart: a
-    /// monotonic series is fed by its own calls, never streamed (M5).
-    pub(super) fn refuse_streaming(&self) -> Result<(), JsValue> {
-        match self.monotonic {
-            Some(_) => Err(web_error(
-                "monotonic_chart",
-                "a monotonic chart is not streamed: its series are fed by set_monotonic",
-            )),
-            None => Ok(()),
+    /// `fitLayout` on a monotonic chart (#271): the layout fit that takes
+    /// the groups' sources. `sources` is parsed whatever the chart, as
+    /// `fitLayout` always has; returns whether the kernel shows a monotonic
+    /// chart, which this call then fitted.
+    pub(super) fn fit_monotonic_layout(
+        &mut self,
+        sources: Option<js_sys::Array>,
+    ) -> Result<bool, JsValue> {
+        let sources = sources.unwrap_or_default();
+        let groups = lent_groups(&sources)?;
+        let refs: Vec<MonotonicGroupRef<'_>> = groups.iter().map(group_ref).collect();
+        if self.monotonic.is_none() {
+            return Ok(false);
         }
+        self.monotonic_chart()?.fit_layout(&refs).map_err(js_err)?;
+        Ok(true)
     }
 }
 
@@ -725,45 +726,6 @@ impl FiggyChart {
                 }))
             })
             .transpose()
-    }
-
-    /// Fits the chart's layout to its labels and titles and applies it
-    /// (`Renderer::fit_layout`, #271). It can move the plot's edges, so it
-    /// takes the sources of the chart's monotonic groups as
-    /// `resizeMonotonic` does. A chart without monotonic series takes no
-    /// argument: `chart.fitLayout()`; its range links without an exit
-    /// then get the ones the layout chooses (#357), written by the frame
-    /// that finds their GPU gather complete.
-    #[wasm_bindgen(js_name = fitLayout)]
-    pub fn fit_layout(
-        &mut self,
-        #[wasm_bindgen(unchecked_optional_param_type = "FiggyMonotonicSource[]")] sources: Option<
-            js_sys::Array,
-        >,
-    ) -> Result<(), JsValue> {
-        let sources = sources.unwrap_or_default();
-        let groups = lent_groups(&sources)?;
-        let refs: Vec<MonotonicGroupRef<'_>> = groups.iter().map(group_ref).collect();
-        match self.monotonic {
-            Some(_) => self.monotonic_chart()?.fit_layout(&refs).map_err(js_err)?,
-            None => {
-                let config = self.chart_config()?;
-                let measure = renderer::CpuTextMeasure::for_style(&config.draw_style);
-                let laid_out = renderer::layout::auto_layout(config, &measure);
-                self.renderer
-                    .chart_mut(self.chart_id)
-                    .and_then(|mut chart| chart.set_config(laid_out))
-                    .map_err(js_err)?;
-                // The links' exits in the new layout (#357): written by
-                // the frame that finds their gather complete.
-                self.renderer
-                    .chart_mut(self.chart_id)
-                    .and_then(|mut chart| chart.fit_link_exits())
-                    .map_err(js_err)?;
-                self.request_host_redraw();
-            }
-        }
-        self.sync_hitmap()
     }
 
     /// The chart's monotonic groups, each once, as a JSON array of names

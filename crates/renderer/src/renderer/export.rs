@@ -250,6 +250,8 @@ pub enum ExportSource<'a> {
     /// whose envelope already matches is drawn from it (an export at the
     /// screen's mapping takes `&[]`). Without its group's source here, such
     /// a series fails the export with [`FiggyError::MonotonicSourceRequired`].
+    /// With the `monotonic` feature (#620).
+    #[cfg(feature = "monotonic")]
     Monotonic {
         chart: crate::renderer::MonotonicChartId,
         monotonic: &'a [crate::renderer::MonotonicGroupRef<'a>],
@@ -495,6 +497,7 @@ impl Renderer {
                 )
                 .await
             }
+            #[cfg(feature = "monotonic")]
             ExportSource::Monotonic { chart, monotonic } => {
                 let (chart, series, transient) =
                     self.registered_export_with(chart.0, monotonic, options.scale, options.scope)?;
@@ -570,6 +573,7 @@ impl Renderer {
         options: ExportOptions,
     ) -> Result<RasterImage> {
         let (chart, series);
+        #[cfg_attr(not(feature = "monotonic"), allow(unused_mut))]
         let mut transient = Vec::new();
         let (chart, series) = match source {
             ExportSource::Chart { chart, series } => (chart, series),
@@ -577,6 +581,7 @@ impl Renderer {
                 (chart, series) = self.registered_export_state(id)?;
                 (&chart, series.as_slice())
             }
+            #[cfg(feature = "monotonic")]
             ExportSource::Monotonic {
                 chart: id,
                 monotonic,
@@ -646,6 +651,7 @@ impl Renderer {
     ) -> Result<F::Output> {
         check_vector_scope(options)?;
         let (chart, series);
+        #[cfg_attr(not(feature = "monotonic"), allow(unused_mut))]
         let mut transient = Vec::new();
         let (chart, series) = match source {
             ExportSource::Chart { chart, series } => (chart, series),
@@ -653,6 +659,7 @@ impl Renderer {
                 (chart, series) = self.registered_export_state(id)?;
                 (&chart, series.as_slice())
             }
+            #[cfg(feature = "monotonic")]
             ExportSource::Monotonic {
                 chart: id,
                 monotonic,
@@ -726,6 +733,7 @@ impl Renderer {
                 self.export_vector_scoped::<F>(&chart, &series, options.scale, options.clear)
                     .await
             }
+            #[cfg(feature = "monotonic")]
             ExportSource::Monotonic { chart, monotonic } => {
                 let (chart, series, transient) = self.registered_export_with(
                     chart.0,
@@ -748,6 +756,7 @@ impl Renderer {
     /// [`Self::registered_export_state`] with the transient monotonic
     /// envelopes `monotonic` builds at the export's own mapping (#271), and
     /// the transient columns to remove once the export is done.
+    #[cfg(feature = "monotonic")]
     fn registered_export_with(
         &mut self,
         id: ChartId,

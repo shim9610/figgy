@@ -148,6 +148,13 @@ impl crate::config::Config {
             let Some(monotonic) = item.monotonic() else {
                 continue;
             };
+            // A build without the `monotonic` feature reduces and draws no
+            // monotonic series, so it refuses them by name (#620).
+            if cfg!(not(feature = "monotonic")) {
+                return Err(crate::RuleKind::FeatureDisabled {
+                    feature: "monotonic".into(),
+                });
+            }
             monotonic.validate_rule(item)?;
             let shared = series.iter().enumerate().any(|(other, s)| {
                 let mut reads = false;
@@ -191,7 +198,7 @@ impl crate::config::Config {
     }
 }
 
-#[cfg(all(test, feature = "helpers"))]
+#[cfg(all(test, feature = "helpers", feature = "monotonic"))]
 mod tests {
     use super::*;
     use crate::RuleKind;
@@ -298,4 +305,20 @@ mod tests {
         assert_eq!(back, filled);
         assert_eq!(serde_json::to_string(&back).expect("serialize"), json);
     }
+}
+
+/// Without the `monotonic` feature a monotonic line series is refused by
+/// name (#620).
+#[cfg(all(test, feature = "helpers", not(feature = "monotonic")))]
+#[test]
+fn a_monotonic_series_is_refused_without_the_feature() {
+    let config = crate::defaults::config();
+    let series = vec![SeriesConfig::monotonic_line("a", "daq", 1)];
+    let error = config.validate_series(&series).unwrap_err();
+    assert_eq!(
+        error.kind,
+        crate::RuleKind::FeatureDisabled {
+            feature: "monotonic".into()
+        }
+    );
 }

@@ -167,9 +167,13 @@ pub(crate) use ::model::internal::chrome;
 #[doc(hidden)]
 pub use ::model::internal::sink;
 pub use ::model::monotonic;
+pub use ::model::monotonic::{MappingChange, MonotonicError};
+/// The monotonic sources and calls' results; with the `monotonic` feature
+/// (#620).
+#[cfg(feature = "monotonic")]
 pub use ::model::monotonic::{
-    MappingChange, MonotonicAppend, MonotonicError, MonotonicInterleaved, MonotonicSlices,
-    MonotonicSource, MonotonicSourceRef, MonotonicUpdate,
+    MonotonicAppend, MonotonicInterleaved, MonotonicSlices, MonotonicSource, MonotonicSourceRef,
+    MonotonicUpdate,
 };
 /// Chart themes, behind the `helpers` feature (#265).
 #[cfg(feature = "helpers")]
@@ -259,17 +263,21 @@ pub use renderer::{
     ChartSourcesReplacement, ChartStyle, ChartView, ChartViewLayerStamps, ChartViewState,
     ColumnUpload, DisplayHold, ExportOptions, ExportScope, ExportSource, FIT_RANGES_PADDING,
     FirstFrame, FitCommitToken, FrameGuard, GpuCompletions, GpuPickRequest, LinkExitFitTicket,
-    LinkExitWrite, MIN_EXPORT_SCALE, MonotonicChart, MonotonicChartDrawItem, MonotonicChartId,
-    MonotonicChartRef, MonotonicGroupRef, MonotonicRange, MonotonicSourceNeed, PipelineCounts,
-    PipelineFailure, PipelineFailureKind, PipelinePreparation, PipelineReadiness, PipelineStatus,
-    PowerPreference, PreparationFeature, PreparedFrame, PreparedPipelines, RadialChartId,
-    RadialChartMut, RadialChartRef, RadialLabelFitTicket, RasterImage, ReadinessError,
-    ReadinessStatus, RegisteredChartDrawItem, RenderRevision, Renderer, RendererColumnUpsert,
-    RendererDevice, ResolvedAutoFitAll, ResolvedLinkExitFit, ResolvedRadialLabelFit, Series,
-    SeriesDrawInfo, StreamingOperation, StreamingSelectionRequest, StreamingSelectionTicket,
-    StyleOptions, ViewOptions, WindowOptions, WindowedRenderer, clamp_export_scale,
-    display_config_for_surface, dpi_to_scale, draw_style_supports, encode_png,
-    energy_level_records, fit_display_panel, place_document,
+    LinkExitWrite, MIN_EXPORT_SCALE, PipelineCounts, PipelineFailure, PipelineFailureKind,
+    PipelinePreparation, PipelineReadiness, PipelineStatus, PowerPreference, PreparationFeature,
+    PreparedFrame, PreparedPipelines, RadialChartId, RadialChartMut, RadialChartRef,
+    RadialLabelFitTicket, RasterImage, ReadinessError, ReadinessStatus, RegisteredChartDrawItem,
+    RenderRevision, Renderer, RendererColumnUpsert, RendererDevice, ResolvedAutoFitAll,
+    ResolvedLinkExitFit, ResolvedRadialLabelFit, Series, SeriesDrawInfo, StreamingOperation,
+    StreamingSelectionRequest, StreamingSelectionTicket, StyleOptions, ViewOptions, WindowOptions,
+    WindowedRenderer, clamp_export_scale, display_config_for_surface, dpi_to_scale,
+    draw_style_supports, encode_png, energy_level_records, fit_display_panel, place_document,
+};
+/// The monotonic chart (#271); with the `monotonic` feature (#620).
+#[cfg(feature = "monotonic")]
+pub use renderer::{
+    MonotonicChart, MonotonicChartDrawItem, MonotonicChartId, MonotonicChartRef, MonotonicGroupRef,
+    MonotonicRange, MonotonicSourceNeed,
 };
 pub use resize::{Resizable, ResizeHandle};
 pub use select::{
