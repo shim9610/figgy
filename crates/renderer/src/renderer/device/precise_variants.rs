@@ -179,19 +179,22 @@ impl PreciseNeeds {
                 needs.add(K::BoxPointSelection, primitives.box_points && typed_point);
                 // Value labels compile with any label the series can show;
                 // `Emphasized` radar labels with or without a selection.
-                let labels =
-                    data_render::value_label_kind(&series.config.render_type, true).is_some();
-                needs.add(K::ValueLabel, labels);
-                needs.add(
-                    K::ValueLabelSelection,
-                    labels
-                        && typed_picks.is_some_and(|config| {
+                // Each label kind has its own pipelines (#626).
+                if let Some((draw, selection)) =
+                    data_render::value_label_kind(&series.config.render_type, true)
+                        .and_then(|(kind, _)| K::value_label(kind))
+                {
+                    needs.add(draw, true);
+                    needs.add(
+                        selection,
+                        typed_picks.is_some_and(|config| {
                             config.refs.iter().any(|picked| {
                                 matches!(picked, PickedDataRef::ValueLabel { series_id, .. }
                                     if *series_id == series.config.series_id)
                             })
                         }),
-                );
+                    );
+                }
                 let vector_3d = item.chart_config.drawn_z_column(series.config).is_some()
                     && extract_vector(&series.config.render_type).is_some();
                 if primitives.vector
