@@ -133,12 +133,12 @@ impl MonotonicLine {
 }
 
 /// A group of channels on one x grid: the host's `MonotonicSource`, lent
-/// for the frame (M1).
+/// for the frame.
 ///
 /// The plot reduces the group from `source` when it first sees it, when the
 /// revision changes, and when the view or the plot's width changes. With
 /// [`Self::appended`], a revision one past the last merges only the new
-/// samples (M4): the window slides while the plot follows the data, and
+/// samples: the window slides while the plot follows the data, and
 /// stays where it is while the user has panned back (see
 /// [`MonotonicPlot`]'s "Following").
 ///
@@ -262,7 +262,7 @@ impl<'a> MonotonicGroup<'a> {
 /// # }
 /// ```
 ///
-/// The plot keeps no samples (M3): each frame lends the sources, and the
+/// The plot keeps no samples: each frame lends the sources, and the
 /// plot reduces from them only when they changed. Panning and zooming the x
 /// axis reduces the visible samples from the source at the new range.
 ///
@@ -310,7 +310,7 @@ impl MonotonicPlot {
         }
     }
 
-    /// Sets the widget's id, used as given (A2). Without it, the id is the
+    /// Sets the widget's id, used as given. Without it, the id is the
     /// id source given to `new` in the parent `Ui`'s id scope, read back from
     /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
     /// before `show`: for `set_primary_drag`, [`export_png`](crate::export_png)
@@ -437,7 +437,7 @@ struct Live<'a> {
 /// Each line's series id, in legend order: `group/line`, with `#n` after
 /// the second and later lines sharing both names. A selection, a hover and
 /// the envelope columns follow the line, wherever it moves in the list, and
-/// a removed group or line takes nothing of the others with it (R2).
+/// a removed group or line takes nothing of the others with it.
 fn line_ids(groups: &[MonotonicGroup<'_>]) -> Vec<String> {
     let mut seen: HashMap<(&str, &str), u32> = HashMap::new();
     let mut ids = Vec::new();

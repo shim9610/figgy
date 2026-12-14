@@ -1,7 +1,7 @@
 # egui_figure
 
-GPU plots for [egui](https://github.com/emilk/egui) with the egui_plot API,
-drawn by the
+GPU plots for [egui](https://github.com/emilk/egui) with an egui_plot-style
+builder API, drawn by the
 [figgy renderer](https://github.com/shim9610/figgy/blob/master/crates/renderer/README.md)
 inside egui-wgpu paint callbacks. The crate's name is provisional.
 
@@ -153,7 +153,16 @@ if let Some(hovered) = &response.hovered_data {
   `PlotResponse::error`. A shorter plot than the default margins allow is
   registered with smaller margins and laid out from its labels. The
   toolbox takes a 22 pt band above the chart and shows only on a plot at
-  least 102 pt tall.
+  least 102 pt tall. `PolarPlot`, `RadarChart`, `PieChart` and `Plot3D`
+  need more: their labels, title and legend take a fixed band first and
+  the circle or box gets what is left, so give them about 300 × 300 pt. A
+  `PieChart` smaller than 160 × 160 pt draws nothing and reports "radial
+  canvas must be at least 160x160".
+- **Scrolling**: a plot inside a `ScrollArea` is laid out and its grid and
+  labels rastered again on each frame the page scrolls, about 5 ms a plot
+  on a software rasteriser. A page of many plots scrolls slower than one of
+  egui widgets; preparing a chart once and moving it is planned
+  ([#586](https://github.com/shim9610/figgy/issues/586)).
 - **Ids**: `Plot::new(id_source)` takes its id in the parent `Ui`'s id scope,
   as egui's widgets do (`ui.make_persistent_id`): one id source in two
   windows or two `ui.push_id` scopes is two plots, but in one `Ui` the same
@@ -184,6 +193,24 @@ if let Some(hovered) = &response.hovered_data {
   summaries, always ask for a fit. A plot with a `Heatmap` is
   fitted tight: its axis ends are the outer edges of its first and last
   cells.
+
+### Coming from egui_plot
+
+The builders, `show(ui, |plot_ui| ..)` and most plot options carry over;
+the items take the host's columns by reference instead of point lists, so
+a port rewrites each item's constructor.
+
+| egui_plot | egui_figure |
+|---|---|
+| `Plot::new(..)`, `.legend`, `.view_aspect`, `.include_x`/`.include_y`, `.default_x_bounds`/`.default_y_bounds`, `.allow_drag`/`.allow_zoom`/`.allow_scroll`/`.allow_boxed_zoom`/`.allow_double_click_reset`, `.link_axis`, `.link_cursor`, `.x_axis_label`/`.y_axis_label` | the same |
+| `Line::new(name, PlotPoints)` from `[x, y]` pairs | `Line::new(name, &xs, &ys)`: two borrowed columns, `f64`, `f32`, `u32` or `Option<f64>` |
+| `Points::new(name, ..)` | `Points::new(name, &xs, &ys)` |
+| `BarChart::new(name, Vec<Bar>)`, `Bar::new(x, height)` | `BarChart::new(name, &values).categories([..])`: one bar per category; the bars make the x axis categorical |
+| `BoxPlot`, `BoxElem`, `BoxSpread` | `BoxPlot` of the host's five-number summaries, in `BoxSpread` order |
+| `LineStyle::Dashed { length }`, `Dotted { spacing }` | `LineStyle::Dashed`, `LineStyle::Dotted` (no length) |
+| `PlotUi::plot_bounds()`, `pointer_coordinate()`, `response()` inside the closure | `PlotResponse::bounds`, `PlotResponse::pointer` and `PlotResponse::response` after `show` |
+| `HLine`, `VLine`, `Text`, `Polygon`, `Arrows`, `PlotImage` | not in this release (annotations, [#603](https://github.com/shim9610/figgy/issues/603)) |
+| `.data_aspect`, `.x_axis_formatter`/`.y_axis_formatter`, `.label_formatter`, `.custom_x_axes` | not in this release |
 
 ### Live plots
 
@@ -362,7 +389,10 @@ Plot3D::new("terrain")
   their height through the colour bar with `.color_by_z(true)`.
 - The camera: `azimuth`, `elevation` (degrees), `distance`, `projection`
   (orthographic by default) and `box_aspect`. `.publication(true)` gives
-  figgy's publication look (depth cue, outlines, ambient occlusion).
+  figgy's publication look (depth cue, outlines, ambient occlusion). A drag
+  orbits; a scroll or pinch zooms out and back in. The box is fitted to the
+  plot at the default distance and never drawn larger, so its axes' labels
+  stay on the plot: a zoom in stops at that first fit.
 - The colour bar fits the values it colours and sits next to the box,
   following an orbit, until the user drags it (the widget places it until
   #578); x, y and z fit the data with a 5 % margin on each, so a
@@ -888,6 +918,11 @@ cargo run --release -p egui_figure --example monotonic_bench -- --demo
 cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario line --drive pan
 cargo run --locked --manifest-path examples/egui/Cargo.toml --example egui_embed
 ```
+
+The commands run inside a clone of this repository. To copy an example
+into an app of your own, add what it uses directly besides `egui_figure`
+and `eframe`: `egui = "0.38"`, and for some `egui-wgpu = "0.38"` and
+`wgpu = "30"`; the two benchmarks also draw with `egui_plot = "0.39"`.
 
 `custom_input` configures input from the app: a toolbar choosing what a
 left drag does, a help panel listing the plot's bindings as configured,

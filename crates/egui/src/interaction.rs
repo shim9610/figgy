@@ -1,5 +1,5 @@
 //! How a widget takes its input: what each drag does, which modifiers
-//! zoom, and which inputs it consumes or leaves to its parent (#596).
+//! zoom, and which inputs it consumes or leaves to its parent ([#596](https://github.com/shim9610/figgy/issues/596)).
 
 /// What a drag on the plot does. Set per button with `.primary_drag(..)`
 /// and `.secondary_drag(..)` on the rectangular widgets (`Plot`,

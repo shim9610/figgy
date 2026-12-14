@@ -15,7 +15,7 @@ use crate::style::FiggyStyle;
 
 /// The chart a registered widget draws: a general chart or a monotonic
 /// one. The two id types keep the general calls away from a monotonic
-/// chart (M4); this enum only dispatches to the right handle.
+/// chart; this enum only dispatches to the right handle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
     Chart(ChartId),
@@ -93,7 +93,7 @@ impl Target {
 
     /// Writes `config` as the chart's document: the general call, or a
     /// monotonic chart's editor, which refuses a document that would move
-    /// its x-to-pixel mapping (M4).
+    /// its x-to-pixel mapping.
     pub(crate) fn write_config(self, renderer: &mut Renderer, config: Config) -> Result<(), Error> {
         match self {
             Self::Chart(id) => renderer.chart_mut(id)?.set_config(config)?,
@@ -189,7 +189,7 @@ pub(crate) struct WidgetSlot {
     /// A fingerprint of what the automatic bounds depend on besides the
     /// data: the series set (items or lines, their emptiness and the
     /// hidden ones) and the axes' kind. A title or a label is not part of
-    /// it, so a change to one asks no fit (B3).
+    /// it, so a change to one asks no fit.
     pub(crate) shape: Option<u64>,
     /// A polar plot's radius label ray its builders asked for when the
     /// document was last written (`PolarSpec::host_ray`).
@@ -206,15 +206,15 @@ pub(crate) struct WidgetSlot {
     pub(crate) full_reductions: u64,
     /// The picks the plot asked the renderer for (hover and press).
     pub(crate) picks: u64,
-    /// The viewport and frame the plot was last shown in (A1).
+    /// The viewport and frame the plot was last shown in.
     pub(crate) shown: crate::context::ShownAt,
     /// `.keep_alive(true)`: never evicted to make room.
     pub(crate) keep_alive: bool,
     /// The egui pass whose input the plot last applied: a frame run again
-    /// after an eviction must not have applied any (A1).
+    /// after an eviction must not have applied any.
     pub(crate) input_pass: u64,
     /// The items' column keys on the last frame, by index: a selection or
-    /// hover on an index another item took ends (B1).
+    /// hover on an index another item took ends.
     pub(crate) item_keys: Vec<u64>,
     /// The items' identities on the last frame, by index (`item_keys` in
     /// `plot.rs`), and each identity's column key: a renamed item keeps
@@ -386,7 +386,7 @@ pub(crate) struct Pointer {
     pub(crate) selected_annotation: Option<usize>,
     pub(crate) annotation_guides: SnapGuides,
     /// A plot-area resize a monotonic plot's drag proposes; applied with
-    /// the groups' sources on release (M4).
+    /// the groups' sources on release.
     pub(crate) plot_resize: Option<Config>,
     /// The pending hover pick and where it was asked.
     pub(crate) hover_ticket: Option<GpuDataPickTicket>,

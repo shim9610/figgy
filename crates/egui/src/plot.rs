@@ -66,7 +66,7 @@ impl Plot {
         }
     }
 
-    /// Sets the widget's id, used as given (A2). Without it, the id is the
+    /// Sets the widget's id, used as given. Without it, the id is the
     /// id source given to `new` in the parent `Ui`'s id scope, read back from
     /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
     /// before `show`: for `set_primary_drag`, [`export_png`](crate::export_png)
@@ -209,7 +209,7 @@ pub(crate) struct General<'a> {
 
 /// Each item's identity: its kind, its name and, for items of one kind
 /// sharing a name, their order among them. An item removed or moved keeps
-/// its identity, so the next item never draws its columns (B1).
+/// its identity, so the next item never draws its columns.
 fn item_keys(items: &[Item<'_>]) -> Vec<u64> {
     let mut seen: std::collections::HashMap<(std::mem::Discriminant<Item<'_>>, &str), u64> =
         std::collections::HashMap::new();
@@ -1113,6 +1113,10 @@ impl PlotKind for General<'_> {
         view.left_y.min = bounds.min[1];
         view.left_y.max = bounds.max[1];
         renderer.chart_mut(id)?.set_view_state(view)?;
+        // A polar plot's zoom moves only the radius: its angle ticks stay.
+        if let Some(polar) = &self.polar {
+            write_angle_spacing(renderer, id, polar)?;
+        }
         Ok(())
     }
 
@@ -1227,19 +1231,36 @@ fn fit_polar(
         None => view.left_y.min = view.left_y.min.min(0.0),
     }
     renderer.chart_mut(id)?.set_view_state(view)?;
-    // A numeric angle axis ticks every twelfth of a turn (30°), which the
-    // view's range sets back to automatic.
-    if !categorical {
-        let mut config = renderer.chart(id)?.config().clone();
-        let every = match polar.angle_labels {
-            crate::AngleLabels::Every(k) => f64::from(k.max(1)),
-            _ => 1.0,
-        };
-        config.bottom_x.major_spacing = polar.turn() / 12.0 * every;
-        renderer.chart_mut(id)?.set_config(config)?;
-    }
+    write_angle_spacing(renderer, id, polar)?;
     renderer.chart_mut(id)?.fit_radial_labels()?;
     keep_legend_off_the_circle(renderer, id)?;
+    Ok(())
+}
+
+/// A numeric angle axis ticks every twelfth of a turn (30°, or every k-th
+/// of those with `AngleLabels::Every(k)`). Every view write sets the
+/// axis's spacing back to automatic, so each one that a polar plot makes
+/// (the fit and a zoom of the radius) writes it again after.
+fn write_angle_spacing(
+    renderer: &mut Renderer,
+    id: renderer::ChartId,
+    polar: &PolarSpec,
+) -> Result<(), Error> {
+    let config = renderer.chart(id)?.config();
+    if config.bottom_x.categories.is_some() {
+        return Ok(());
+    }
+    let every = match polar.angle_labels {
+        crate::AngleLabels::Every(k) => f64::from(k.max(1)),
+        _ => 1.0,
+    };
+    let spacing = polar.turn() / 12.0 * every;
+    if config.bottom_x.major_spacing == spacing {
+        return Ok(());
+    }
+    let mut config = config.clone();
+    config.bottom_x.major_spacing = spacing;
+    renderer.chart_mut(id)?.set_config(config)?;
     Ok(())
 }
 
@@ -1365,7 +1386,7 @@ fn names_stale_data(
 /// Ends a data selection, and drops a hover pick, that names data the
 /// plot no longer has (`names_stale_data`). Left in place, either would
 /// report an index the host cannot look up, and the selection would draw
-/// its highlight on nothing (B1, B4).
+/// its highlight on nothing.
 fn drop_stale_picks(
     items: &[Item<'_>],
     keys: &[u64],

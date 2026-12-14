@@ -1,4 +1,7 @@
-//! figgy charts as egui widgets (#566), used as egui_plot's plots are.
+//! figgy charts as egui widgets, built every frame in egui_plot's style.
+//! The builders follow egui_plot's; the items take the host's x and y
+//! columns by reference instead of point lists, so porting egui_plot code
+//! rewrites its item constructors (the README has a porting table).
 //!
 //! The crate's name is provisional. It embeds the figgy renderer in an egui
 //! app that draws with `egui-wgpu` (eframe's `wgpu` renderer):
@@ -7,7 +10,8 @@
 //!   candles and bands ([`Line`], [`Points`], [`BarChart`], [`Histogram`],
 //!   [`Heatmap`], [`BoxPlot`], [`Candles`], [`Band`]). Annotations are
 //!   not part of this release; they return once the renderer's annotation
-//!   path is reworked (#603). An
+//!   path is reworked
+//!   ([#603](https://github.com/shim9610/figgy/issues/603)). An
 //!   item takes the host's data by reference ([`PlotData`]: `&xs`,
 //!   `xs.as_slice()`), or a host's own [`ColumnSource`] in a [`HostColumn`];
 //!   the plot uploads it to the GPU on first use and again only when the

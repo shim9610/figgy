@@ -116,7 +116,7 @@ pub(crate) struct Options {
     pub(crate) select: bool,
     /// A frame's error is drawn in the plot's rectangle.
     pub(crate) show_errors: bool,
-    /// Never evicted to make room for another plot's data (A1).
+    /// Never evicted to make room for another plot's data.
     pub(crate) keep_alive: bool,
 }
 
@@ -185,7 +185,7 @@ impl Options {
     }
 }
 
-/// A widget's id (A2): its id source, resolved at `show` in the parent `Ui`'s
+/// A widget's id: its id source, resolved at `show` in the parent `Ui`'s
 /// id scope as egui's own widgets are (`Ui::make_persistent_id`), or the
 /// id the host set with `.id(..)`.
 #[derive(Clone, Copy, Debug)]
@@ -414,7 +414,7 @@ macro_rules! plot_builders {
             /// Off, the pointer asks the renderer for nothing.
             ///
             /// With [`Self::select`] off too the plot never asks a pick.
-            /// Under the renderer's on-demand ink masks (#569) it then draws
+            /// Under the renderer's on-demand ink masks ([#569](https://github.com/shim9610/figgy/issues/569)) it then draws
             /// none either; on figgy-renderer 0.19 the chart's prepare still
             /// draws them.
             pub fn hover(mut self, on: bool) -> Self {
@@ -435,7 +435,7 @@ macro_rules! plot_builders {
             /// off). A plot not shown stays resident either way, so a tab
             /// switch is fast; when another plot's upload would not fit,
             /// the context frees the plots not shown, least recently shown
-            /// first (A1). A plot kept alive is never freed that way;
+            /// first. A plot kept alive is never freed that way;
             /// [`FiggyContext::clear_unused`](crate::FiggyContext::clear_unused)
             /// frees it all the same.
             pub fn keep_alive(mut self, on: bool) -> Self {
@@ -556,6 +556,8 @@ macro_rules! rectangular_builders {
             /// app's own toolbar, or the built-in toolbox, which shares this
             /// state. It holds until set again or reset; read it back from
             /// [`PlotResponse::primary_drag`](crate::PlotResponse::primary_drag).
+            /// The state is the id's, whatever the widget: the example
+            /// calls `Plot`'s, and this widget's sets the same.
             ///
             /// ```no_run
             /// # fn ui(ui: &mut egui::Ui) {

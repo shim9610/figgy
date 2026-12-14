@@ -185,6 +185,11 @@ impl PolarSpec {
 /// decoration drags (the title, the legend, the radius label ray, the tick
 /// labels, a rose's category labels and, with `allow_plot_area_edit`, the
 /// plot area) work as on [`Plot`](crate::Plot).
+///
+/// The angle labels, the title and the legend take their room first and
+/// the circle gets what is left, so a short plot draws a small circle.
+/// Give it about 300 × 300 points.
+/// A zoom moves the radius only; the angle axis keeps its ticks.
 #[derive(Clone, Debug)]
 pub struct PolarPlot {
     id: crate::options::WidgetId,
@@ -205,7 +210,7 @@ impl PolarPlot {
         }
     }
 
-    /// Sets the widget's id, used as given (A2). Without it, the id is the
+    /// Sets the widget's id, used as given. Without it, the id is the
     /// id source given to `new` in the parent `Ui`'s id scope, read back from
     /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
     /// before `show`: for [`export_png`](crate::export_png)
@@ -359,6 +364,9 @@ impl<'a> PolarPlotUi<'a> {
 /// along the categories and across the polygons. The radius zooms as on a
 /// [`PolarPlot`], value labels drag, and the decorations (the title, the
 /// legend, the radius label ray and each category label) drag.
+///
+/// Like a [`PolarPlot`], the chart gives its category labels, title and
+/// legend their room first: give it about 300 × 300 points.
 #[derive(Clone, Debug)]
 pub struct RadarChart {
     id: crate::options::WidgetId,
@@ -379,7 +387,7 @@ impl RadarChart {
         }
     }
 
-    /// Sets the widget's id, used as given (A2). Without it, the id is the
+    /// Sets the widget's id, used as given. Without it, the id is the
     /// id source given to `new` in the parent `Ui`'s id scope, read back from
     /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
     /// before `show`: for [`export_png`](crate::export_png)
