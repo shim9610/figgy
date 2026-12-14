@@ -42,7 +42,7 @@ impl VisualsStyle {
 ///
 /// A plot applies its style once, and again whenever the style or the
 /// display's `pixels_per_point` changes, by writing the chart's document
-/// (configuration only; data is untouched, rule 2). Pass the current visuals
+/// (configuration only; data is untouched). Pass the current visuals
 /// every frame, and a theme switch restyles the plot:
 ///
 /// ```no_run

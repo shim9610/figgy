@@ -7,7 +7,7 @@
 //!
 //! The pie draws in egui's own pass, as the plots do: a paint callback
 //! places the radial frame and its annotation layer in the widget's
-//! rectangle with `RadialFrame::draw_to` (#572, #581), cut by egui's clip
+//! rectangle with `RadialFrame::draw_to` ([#572](https://github.com/shim9610/figgy/issues/572), [#581](https://github.com/shim9610/figgy/issues/581)), cut by egui's clip
 //! rectangle. No texture is kept.
 
 use std::hash::{Hash, Hasher};
@@ -155,6 +155,11 @@ impl Slice {
 /// the arrow keys step the selection ring by ring and Escape clears it. The
 /// title, the pie (moved, or resized by its handles) and each slice label
 /// drag, with snap guides.
+///
+/// The widget needs at least 160 × 160 points: a smaller one draws nothing
+/// and reports the renderer's "radial canvas must be at least 160x160" in
+/// `PlotResponse::error`. Labels outside the slices take room around the
+/// ring, so about 300 × 300 points reads well.
 #[derive(Clone, Debug)]
 pub struct PieChart {
     id: crate::options::WidgetId,
@@ -203,7 +208,7 @@ impl PieChart {
         }
     }
 
-    /// Sets the widget's id, used as given (A2). Without it, the id is the
+    /// Sets the widget's id, used as given. Without it, the id is the
     /// id source given to `new` in the parent `Ui`'s id scope, read back from
     /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
     /// before `show`: for [`export_png`](crate::export_png)
@@ -537,7 +542,7 @@ pub(crate) struct PieSlot {
     logical: (u32, u32),
     /// The picks the chart asked the renderer for (hover and click).
     pub(crate) picks: u64,
-    /// The viewport and frame the chart was last shown in (A1).
+    /// The viewport and frame the chart was last shown in.
     pub(crate) shown: crate::context::ShownAt,
     /// `.keep_alive(true)`: never evicted to make room.
     pub(crate) keep_alive: bool,
@@ -717,7 +722,7 @@ struct Shown {
     tooltip: Option<String>,
     /// Whether the slot holds a frame to draw.
     drawn: bool,
-    /// The pie was evicted and registered again this frame (A1).
+    /// The pie was evicted and registered again this frame.
     reloaded: bool,
     /// The pie's area, in chart-local points.
     plot_area: Option<egui::Rect>,
