@@ -2937,3 +2937,55 @@ fn a_stored_exit_keeps_its_fraction_through_zoom_and_resize() {
     // No layout ran: the stored fractions are unchanged.
     assert_eq!(exits(&series), exits(&stored));
 }
+
+/// A whisker without a colour of its own takes its bar's fill: under
+/// `Direction` a rising bar's wick is drawn in the up colour, a falling
+/// one's in the down colour and a total's in the total colour (#688; the
+/// series colour before).
+#[test]
+fn whiskers_without_a_colour_take_their_bars_fill() {
+    let mut r = renderer();
+    for direction in DIRECTIONS {
+        let chart = chart(direction);
+        let mut series = decorated(ranges("one", RED));
+        {
+            let (whiskers, _, _, connector, _) = fields(&mut series);
+            *whiskers = Some(RangeWhiskers::new("low", "high", 2.0));
+            *connector = None;
+        }
+        for scale in [1.0f32, 2.0] {
+            let case = format!("{direction:?} {scale}x");
+            let img = r
+                .export_rgba(
+                    renderer::ExportSource::chart(&chart, std::slice::from_ref(&series)),
+                    renderer::ExportOptions::panel(scale),
+                )
+                .block_on()
+                .unwrap();
+            // Rows 0 (rising), 1 (falling) and 2 (a total): the wick past
+            // the body, from the low value to the body's near end.
+            for (k, colour, is) in [
+                (0, "up", is_green as fn(&[u8]) -> bool),
+                (1, "down", is_blue),
+                (2, "total", is_cyan),
+            ] {
+                let region = slot(&chart, direction, k, scale);
+                let painted = bbox(&img, region, is).unwrap_or_else(|| panic!("{case} row {k}"));
+                let (a, b) = value_span(painted, direction);
+                let (ea, eb) = (
+                    value_px(&chart, direction, LOW[k], scale),
+                    value_px(&chart, direction, HIGH[k], scale),
+                );
+                assert!(
+                    (a - ea).abs() <= 1.0 && (b - eb).abs() <= 1.0,
+                    "{case} row {k}: its {colour} paint spans {a}..{b}, its wick {ea}..{eb}"
+                );
+                assert_eq!(
+                    bbox(&img, region, is_red),
+                    None,
+                    "{case} row {k}: no series colour"
+                );
+            }
+        }
+    }
+}

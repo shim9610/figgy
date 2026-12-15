@@ -1,5 +1,6 @@
 //! First-frame, later-frame and first-pick measurements of value labels
-//! (#626), recorded in `ci/shader-compilation.md`. Run one scene per
+//! (#626) and of candle wicks (#688, scenes `candles` and `candles-inked`),
+//! recorded in `ci/shader-compilation.md`. Run one scene per
 //! process, so every run compiles from nothing, with Mesa's shader cache
 //! off:
 //!
@@ -24,6 +25,7 @@ mod test_gpu;
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
     BarGroups, CategoryBarDirection, CategoryBarLabels, CategoryBarMode, CategoryBarSeriesLabels,
+    RangeColor, RangeWhiskers,
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::{
@@ -50,6 +52,62 @@ fn base_config() -> Config {
     });
     config.bottom_x.tick = TickVisibility::None;
     config
+}
+
+/// The candle scene's columns: 64 rows of rising and falling candles.
+fn candle_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let t: Vec<f64> = (0..64).map(f64::from).collect();
+    let open: Vec<f64> = t.iter().map(|t| 100.0 + 5.0 * (t * 0.3).sin()).collect();
+    let close: Vec<f64> = t
+        .iter()
+        .map(|t| 100.0 + 5.0 * (t * 0.3 + 0.7).sin())
+        .collect();
+    let low = open
+        .iter()
+        .zip(&close)
+        .map(|(o, c)| o.min(*c) - 1.5)
+        .collect();
+    let high = open
+        .iter()
+        .zip(&close)
+        .map(|(o, c)| o.max(*c) + 1.5)
+        .collect();
+    vec![
+        ("cd.t", t),
+        ("cd.open", open),
+        ("cd.close", close),
+        ("cd.low", low),
+        ("cd.high", high),
+    ]
+}
+
+/// `candles`: 64 candles coloured by direction over low–high wicks that
+/// take their bar's fill (#688); `candles-inked` the same with one wick
+/// colour, the control.
+fn candles(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    config.bottom_x.min = -1.0;
+    config.bottom_x.max = 64.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 90.0;
+        axis.max = 110.0;
+    }
+    config.set_bar_groups(Some(BarGroups::new().with_group_width(0.7)));
+    let mut series = SeriesConfig::range_bars("candles", "cd.t", "cd.open", "cd.close");
+    if let DataRenderType::RangeBars(bars) = &mut series.render_type {
+        let wick = RangeWhiskers::new("cd.low", "cd.high", 1.5);
+        bars.whiskers = Some(if name == "candles-inked" {
+            wick.with_color(Some(Color::from_rgb8(70, 70, 70)))
+        } else {
+            wick
+        });
+        bars.color_by = RangeColor::Direction {
+            up: Color::from_rgb8(38, 166, 154),
+            down: Color::from_rgb8(239, 83, 80),
+            total: None,
+        };
+        bars.slot_width = Some(1.0);
+    }
+    (config, vec![series])
 }
 
 fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
@@ -120,6 +178,7 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
             ];
             (config, series)
         }
+        "candles" | "candles-inked" => candles(name, base_config()),
         other => panic!("scene {other}"),
     }
 }
@@ -155,7 +214,10 @@ fn first_frame_and_first_pick() {
         ("pos", vec![0.0, 1.0, 2.0]),
         ("one", vec![10.0, 20.0, 5.0]),
         ("two", vec![20.0, 10.0, 15.0]),
-    ] {
+    ]
+    .into_iter()
+    .chain(candle_columns())
+    {
         r.add_column(id, &values).unwrap();
     }
     let (config, series) = scene(&name);
@@ -194,6 +256,13 @@ fn first_frame_and_first_pick() {
             .resolve(),
     );
     let first_pick = started.elapsed();
+    for set in [
+        renderer::shader_assembly::ShaderSet::Basic,
+        renderer::shader_assembly::ShaderSet::Full,
+    ] {
+        let bytes = renderer::shader_assembly::module_by_set("bar", set).map_or(0, str::len);
+        eprintln!("MEASURE bar module {set:?}: {bytes} WGSL bytes");
+    }
     eprintln!(
         "MEASURE {name}: first frame {:.3} s, later frame {:.3} s, first pick {:.3} s, peak {:.0} MiB after the first frame, {:.0} MiB at the end",
         first_frame.as_secs_f64(),
