@@ -537,7 +537,7 @@ impl Live<'_> {
 impl PlotKind for Live<'_> {
     fn create(&mut self, renderer: &mut Renderer, frame: &Frame<'_>) -> Result<Target, Error> {
         frame.hidden.clone_into(&mut self.hidden);
-        let mut base = renderer::default::default_config();
+        let mut base = shell::default_config(frame.pixels_per_point);
         base.chart_area = renderer::layout::ChartArea(frame.panel);
         shell::leave_data_area(&mut base);
         let (config, series) = self.document(base, frame);
@@ -560,25 +560,34 @@ impl PlotKind for Live<'_> {
         // default document, as a new plot's is, and reduced again from the
         // sources; the selection is kept (#619 review, 2). Its mapping is
         // the new chart's, so no edit moves it (M4).
-        if frame.options.style.is_none() && slot.applied_style.is_some() {
+        // Without a host style the default chrome is sized for the display
+        // (`shell::default_config`): a plot moved to a display of another
+        // scale is registered afresh the same way.
+        let created_at = *slot.default_scale.get_or_insert(frame.pixels_per_point);
+        if frame.options.style.is_none()
+            && (slot.applied_style.is_some() || created_at != frame.pixels_per_point)
+        {
             let picked = renderer
                 .monotonic_chart_ref(id)?
                 .config()
                 .picked_data
                 .clone();
-            renderer.monotonic_chart(id)?.remove()?;
-            let mut base = renderer::default::default_config();
+            let mut base = shell::default_config(frame.pixels_per_point);
             base.chart_area = renderer::layout::ChartArea(frame.panel);
             shell::leave_data_area(&mut base);
-            shell::leave_data_area(&mut base);
+            slot.default_scale = Some(frame.pixels_per_point);
             let (mut config, series) = self.document(base, frame);
             config.picked_data = picked;
-            id = renderer.register_monotonic_chart(config, series)?;
-            slot.target = Target::Monotonic(id);
+            // The new chart first: a refused one leaves the slot on the
+            // chart it has.
+            let fresh = renderer.register_monotonic_chart(config, series)?;
+            let old = std::mem::replace(&mut id, fresh);
+            slot.retarget(Target::Monotonic(id));
             slot.groups.clear();
             slot.spec = None;
             slot.applied_style = None;
             slot.applied_ink = None;
+            renderer.monotonic_chart(old)?.remove()?;
         }
         let refs = self.refs();
         // The document: series and chrome, written when they changed. The

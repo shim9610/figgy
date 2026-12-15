@@ -161,6 +161,13 @@ pub(crate) struct WidgetSlot {
     pub(crate) applied_style: Option<(FiggyStyle, f32)>,
     /// The visuals' ink last written into a plot without a host style.
     pub(crate) applied_ink: Option<crate::style::VisualsStyle>,
+    /// The pixels per point the default chrome of a plot without a host
+    /// style was sized for (`shell::default_config`); `None` before the
+    /// first sync, which takes the creating frame's.
+    pub(crate) default_scale: Option<f32>,
+    /// The outer margins of the plot's fitted layout at the last size that
+    /// held them unshrunk (`shell::place`).
+    pub(crate) natural_margins: Option<[f32; 4]>,
     /// The fill the plot is drawn on: the `Ui`'s panel fill when it was
     /// last shown. An export starts from it, so the PNG is what the screen
     /// shows (a transparent chart background shows this fill).
@@ -282,6 +289,7 @@ impl WidgetSlot {
                 viewport: egui::ViewportId::ROOT,
                 frame: 0,
                 tick: 0,
+                pass: u64::MAX,
             },
             keep_alive: false,
             input_pass: 0,
@@ -294,6 +302,8 @@ impl WidgetSlot {
             reshaped: false,
             applied_style: None,
             applied_ink: None,
+            default_scale: None,
+            natural_margins: None,
             backdrop: egui::Color32::TRANSPARENT,
             prepare_error: None,
             pixels_per_point: 1.0,
@@ -313,20 +323,44 @@ impl WidgetSlot {
         }
     }
 
+    /// Moves the slot to a chart registered in place of its own: the view,
+    /// the token and the pointer state (hit map, pick tickets, gesture)
+    /// were the old chart's and start afresh; the annotation selection is
+    /// kept. The caller removes the old chart.
+    pub(crate) fn retarget(&mut self, target: Target) {
+        let selected_annotation = self.pointer.selected_annotation;
+        self.target = target;
+        self.view = None;
+        self.prepared = None;
+        self.pointer = Pointer::new();
+        self.pointer.selected_annotation = selected_annotation;
+    }
+
     /// Removes the slot's chart and columns from the renderer.
     pub(crate) fn release(self, renderer: &mut Renderer) -> Result<(), Error> {
-        match self.target {
-            Target::Chart(id) => renderer.chart_mut(id)?.remove()?,
-            Target::Monotonic(id) => renderer.monotonic_chart(id)?.remove()?,
-        }
+        // Everything goes, even after a failure; the first error is
+        // reported.
+        let mut first: Result<(), Error> = match self.target {
+            Target::Chart(id) => renderer
+                .chart_mut(id)
+                .and_then(|chart| chart.remove())
+                .map_err(Error::from),
+            Target::Monotonic(id) => renderer
+                .monotonic_chart(id)
+                .and_then(|chart| chart.remove())
+                .map_err(Error::from),
+        };
         for (column, generation) in &self.columns {
-            if generation.record {
-                renderer.remove_record(column)?;
+            let removed = if generation.record {
+                renderer.remove_record(column)
             } else {
-                renderer.remove_column(column)?;
+                renderer.remove_column(column)
+            };
+            if first.is_ok() {
+                first = removed.map(drop).map_err(Error::from);
             }
         }
-        Ok(())
+        first
     }
 }
 

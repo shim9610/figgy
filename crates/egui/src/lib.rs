@@ -103,10 +103,15 @@ pub use polar::{AngleLabels, PolarPlot, PolarPlotUi, RadarChart, RadarUi};
 pub use response::{DataIndex, PlotBounds, PlotResponse};
 pub use style::{FiggyStyle, VisualsStyle};
 
+/// figgy's colour, the stops of a [`ColorMap::Custom`] map. From an
+/// [`egui::Color32`] `c`: `let [r, g, b, a] = c.to_srgba_unmultiplied();
+/// Color::from_rgba8(r, g, b, a)`.
+pub use renderer::Color;
 /// Colour maps for [`Heatmap::colormap`].
 pub use renderer::ColorMap;
-/// The live data a [`MonotonicGroup`] lends, and the slice-backed source.
-pub use renderer::monotonic::{MonotonicSlices, MonotonicSource};
+/// The live data a [`MonotonicGroup`] lends, and the slice-backed source,
+/// with the sample types and the runs [`MonotonicSource::lend`] visits.
+pub use renderer::monotonic::{MonotonicElement, MonotonicRun, MonotonicSlices, MonotonicSource};
 /// figgy's theme families, for [`FiggyStyle::named`].
 pub use renderer::theme::ThemeFamily;
 /// A 3D plot's projection.
@@ -115,4 +120,4 @@ pub use renderer::view3d::Projection3d;
 pub use renderer::{AngleUnit, GridShape, RadarMarker};
 /// The host data an item takes: implemented for `[f64]`, `[f32]` and
 /// other slices, and implementable for a host type.
-pub use renderer::{ColumnLanes, ColumnPairWriter, ColumnSource};
+pub use renderer::{ColumnLanes, ColumnPairWriter, ColumnRangeWriteError, ColumnSource};
