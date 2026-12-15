@@ -280,6 +280,28 @@ fn column_id(plot: egui::Id, key: u64, role: crate::items::Role) -> String {
     format!("egui_figure/{:016x}/{key:016x}/{role}", plot.value())
 }
 
+/// Removes `columns` from the pool, every one even when one fails: the
+/// clean-up of a creation that failed. The first failure is returned, and
+/// the caller reports it in place of its own error: memory left in the
+/// pool is the graver of the two.
+fn remove_columns(
+    renderer: &mut Renderer,
+    columns: &[(String, ColumnGeneration)],
+) -> Result<(), Error> {
+    let mut first = Ok(());
+    for (column, generation) in columns {
+        let removed = if generation.record {
+            renderer.remove_record(column)
+        } else {
+            renderer.remove_column(column)
+        };
+        if first.is_ok() {
+            first = removed.map(drop);
+        }
+    }
+    first.map_err(Error::from)
+}
+
 impl General<'_> {
     /// The extents of the visible items' data on each axis and on the
     /// colour scale, from the pool's statistics of their columns: scalars
@@ -481,6 +503,11 @@ impl General<'_> {
             .filter(|(_, hidden)| !hidden)
             .map(|(series, _)| series)
             .collect();
+        // Without a host style, strokes drawn over the plot take the
+        // visuals' ink, as the chrome does (`shell::write_ink`).
+        if frame.options.style.is_none() {
+            frame.ink.write_series_ink(&mut series);
+        }
         if self.view_3d.as_ref().is_some_and(|view| view.publication) {
             config.apply_publication_3d(&mut series);
         }
@@ -693,11 +720,17 @@ impl General<'_> {
             });
         }
         self.attempts.set(self.attempts.get() + attempts);
+        match columns {
+            // The columns uploaded before a refusal are the slot's: its
+            // release frees them.
+            Some(columns) => columns.extend(fresh),
+            // A plot being created has no slot to own them yet: a refusal
+            // takes back what this call uploaded.
+            None if error.is_some() => remove_columns(renderer, &fresh)?,
+            None => {}
+        }
         if let Some(error) = error {
             return Err(error);
-        }
-        if let Some(columns) = columns {
-            columns.extend(fresh);
         }
         if let Some(mark) = mark {
             *mark |= reshaped;
@@ -731,12 +764,36 @@ impl PlotKind for General<'_> {
         // columns unchanged only if their generations were kept: keep them
         // by uploading here and again in `sync` only when they differ.
         self.upload(renderer, None, frame.id)?;
-        let mut base = renderer::default::default_config();
+        let mut base = shell::default_config(frame.pixels_per_point);
         base.layout_state = LayoutState::Fitted;
         base.chart_area = renderer::layout::ChartArea(frame.panel);
         shell::leave_data_area(&mut base);
         let (config, series) = self.document(base, frame, None);
-        let id = renderer.register_chart(config, series)?;
+        let id = match renderer.register_chart(config, series) {
+            Ok(id) => id,
+            Err(error) => {
+                // No chart and no slot: the columns go with the refusal.
+                let mut uploaded = Vec::new();
+                for (index, item) in self.items.iter().enumerate() {
+                    if empty(item) {
+                        continue;
+                    }
+                    let revision = item.revision();
+                    item.for_each_upload(|role, upload| {
+                        uploaded.push((
+                            column_id(frame.id, self.keys[index], role),
+                            ColumnGeneration {
+                                revision,
+                                len: upload.len(),
+                                record: matches!(upload, Upload::Record(_)),
+                            },
+                        ));
+                    });
+                }
+                remove_columns(renderer, &uploaded)?;
+                return Err(error.into());
+            }
+        };
         self.created = true;
         Ok(Target::Chart(id))
     }
@@ -817,19 +874,40 @@ impl PlotKind for General<'_> {
         // A host style removed: the chrome it wrote goes with it. The
         // document is rebuilt from the default one, as a new chart's is,
         // and keeps its view (#619 review, 2).
-        let unstyled = frame.options.style.is_none() && slot.applied_style.is_some();
+        // Without a host style, the default chrome is sized for the
+        // display: a plot moved to a display of another scale is rebuilt
+        // the same way.
+        let created_at = *slot.default_scale.get_or_insert(frame.pixels_per_point);
+        let unstyled = frame.options.style.is_none()
+            && (slot.applied_style.is_some() || created_at != frame.pixels_per_point);
         let rewritten = slot.spec != Some(spec) || !placed || unstyled;
         if rewritten {
             let view = renderer.chart(id)?.view_state();
             let mut base = if unstyled {
-                let mut base = renderer::default::default_config();
+                let mut base = shell::default_config(frame.pixels_per_point);
                 base.layout_state = LayoutState::Fitted;
+                slot.default_scale = Some(frame.pixels_per_point);
                 base
             } else {
                 renderer.chart(id)?.config().clone()
             };
-            shell::place(&mut base, frame.panel);
-            let (config, series) = self.document(base, frame, slot.host_ray);
+            let natural = if unstyled { None } else { slot.natural_margins };
+            // Until a roomy size has fitted them, the margins start from
+            // the default document's: a plot made short does not keep the
+            // halved ones once it has room.
+            let start = natural.unwrap_or_else(|| {
+                shell::out_margins(&shell::default_config(frame.pixels_per_point))
+            });
+            let shrunk = shell::place(&mut base, frame.panel, Some(start));
+            let (mut config, series) = self.document(base, frame, slot.host_ray);
+            if !shrunk && natural.is_none() && config.layout_state.is_fitted() {
+                // No margins kept from a roomy size yet (the plot was made
+                // short, or rebuilt from the default document): fit them
+                // now, as registration fits a new chart's, since a state
+                // edit keeps the margins it is given.
+                let fitted = renderer::Chart::new(config.clone());
+                shell::set_out_margins(&mut config, shell::out_margins(fitted.config()));
+            }
             if config.colorbar.is_none() {
                 // A bar shown again is placed afresh, not where a drag of
                 // the old one left it.
@@ -838,6 +916,9 @@ impl PlotKind for General<'_> {
                 slot.box_camera = None;
             }
             renderer.chart_mut(id)?.set_state(config, series)?;
+            if !shrunk {
+                slot.natural_margins = Some(shell::out_margins(renderer.chart(id)?.config()));
+            }
             if unstyled {
                 renderer.chart_mut(id)?.set_view_state(view)?;
             }

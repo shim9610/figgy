@@ -166,7 +166,9 @@ if let Some(hovered) = &response.hovered_data {
 - **Ids**: `Plot::new(id_source)` takes its id in the parent `Ui`'s id scope,
   as egui's widgets do (`ui.make_persistent_id`): one id source in two
   windows or two `ui.push_id` scopes is two plots, but in one `Ui` the same
-  source is the same id, and egui reports the clash in debug builds. In a
+  source is the same id: the first plot shown draws, a second one in the
+  same frame draws nothing and reports `Error::DuplicateId` in
+  `PlotResponse::error`, and egui marks the clash in debug builds. In a
   loop, show each plot inside `ui.push_id(i, |ui| ..)` or give it
   `.id(..)`. `PlotResponse::id` reads the id back. `.id(egui::Id)` sets it
   as given, for a host that needs it before `show` (`set_primary_drag`,

@@ -43,6 +43,13 @@ pub enum Error {
     /// The widget is not in the context's registry: it was removed, or it
     /// belongs to a context that was shut down.
     UnknownWidget,
+    /// Another widget shown in this pass has the same id: the first one
+    /// shown draws, this one draws nothing. Give each its own id source
+    /// (`new`), `.id`, or a `ui.push_id` scope.
+    DuplicateId {
+        /// The id both widgets resolved to.
+        id: egui::Id,
+    },
     /// The automatic bounds could not be fitted.
     Fit(RendererError),
     /// The style could not be applied to the chart.
@@ -90,6 +97,10 @@ impl std::fmt::Display for Error {
             Self::UnknownWidget => {
                 f.write_str("the widget is not registered in this figgy context")
             }
+            Self::DuplicateId { id } => write!(
+                f,
+                "another widget shown in this frame has the id {id:?}: give each its own id"
+            ),
             Self::Fit(error) => write!(f, "the bounds could not be fitted: {error}"),
             Self::Style(error) => write!(f, "the style could not be applied: {error}"),
             Self::ChannelCount { expected, got } => write!(

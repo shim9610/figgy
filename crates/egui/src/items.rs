@@ -420,8 +420,9 @@ pub struct Line<'a> {
 
 impl<'a> Line<'a> {
     /// A line named `name` (its legend entry) through the host's `x` and `y`
-    /// columns: slices such as `&[f64]` or `&[f32]`, or any type that
-    /// implements [`ColumnSource`].
+    /// columns: `&data` of any [`PlotData`] (`&xs`, `xs.as_slice()`,
+    /// `&[1.0, 2.0]`), or a host's own [`ColumnSource`] wrapped in
+    /// [`HostColumn`] (see [`PlotColumn`]).
     pub fn new<X, Y>(name: impl Into<String>, x: X, y: Y) -> Self
     where
         X: Into<PlotColumn<'a>>,

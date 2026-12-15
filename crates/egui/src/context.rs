@@ -70,6 +70,9 @@ pub(crate) struct ShownAt {
     pub(crate) viewport: egui::ViewportId,
     pub(crate) frame: u64,
     pub(crate) tick: u64,
+    /// The context's pass: two widgets shown in one pass with one id are
+    /// the same widget shown twice.
+    pub(crate) pass: u64,
 }
 
 impl ShownAt {
@@ -80,7 +83,14 @@ impl ShownAt {
             viewport: ctx.viewport_id(),
             frame: ctx.cumulative_frame_nr(),
             tick: 0,
+            pass: ctx.cumulative_pass_nr(),
         }
+    }
+
+    /// Whether a widget last shown at `self` is shown again at `now`: in
+    /// the same pass of the same viewport.
+    pub(crate) fn same_pass(&self, now: &ShownAt) -> bool {
+        self.viewport == now.viewport && self.pass == now.pass
     }
 }
 
@@ -152,6 +162,7 @@ mod tests {
             viewport,
             frame,
             tick: 0,
+            pass: frame,
         }
     }
 

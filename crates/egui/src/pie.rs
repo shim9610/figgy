@@ -899,7 +899,12 @@ fn update(
     let spec = pie.spec(items, style);
     let kept = state.evicted.remove(&id);
     let slot = match state.pies.entry(id) {
-        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+        std::collections::hash_map::Entry::Occupied(entry) => {
+            if entry.get().shown.same_pass(&shown_at) {
+                return Err(Error::DuplicateId { id });
+            }
+            entry.into_mut()
+        }
         std::collections::hash_map::Entry::Vacant(entry) => {
             let mut chart = RadialChart::new();
             pie.write(&mut chart, items, style);
