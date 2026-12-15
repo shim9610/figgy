@@ -30,6 +30,29 @@ fn harness_at<'a, S: 'a>(
     rs: &egui_wgpu::RenderState,
     size: egui::Vec2,
     pixels_per_point: f32,
+    app: impl FnMut(&mut egui::Ui, &mut S) + 'a,
+    state: S,
+) -> Harness<'a, S> {
+    build(rs, size, pixels_per_point, true, app, state)
+}
+
+/// A harness that never draws: for the pool's accounting, which the
+/// uploads in `show` decide. Drawing millions of points each step can
+/// outlast the harness's GPU wait on a software adapter (WARP).
+fn unrendered<'a, S: 'a>(
+    rs: &egui_wgpu::RenderState,
+    size: egui::Vec2,
+    app: impl FnMut(&mut egui::Ui, &mut S) + 'a,
+    state: S,
+) -> Harness<'a, S> {
+    build(rs, size, 1.0, false, app, state)
+}
+
+fn build<'a, S: 'a>(
+    rs: &egui_wgpu::RenderState,
+    size: egui::Vec2,
+    pixels_per_point: f32,
+    render_every_step: bool,
     mut app: impl FnMut(&mut egui::Ui, &mut S) + 'a,
     state: S,
 ) -> Harness<'a, S> {
@@ -38,7 +61,7 @@ fn harness_at<'a, S: 'a>(
         .with_size(size)
         .with_pixels_per_point(pixels_per_point)
         .with_step_dt(1.0 / 60.0)
-        .with_render_every_step(true)
+        .with_render_every_step(render_every_step)
         .renderer(WgpuTestRenderer::from_render_state(rs.clone()))
         .build_ui_state(
             move |ui, state| {
@@ -254,7 +277,7 @@ fn a_plot_refused_at_creation_leaves_no_columns_behind() {
     let rs = render_state();
     // The device holds about 16.7M values: the first plot's x fits, its y
     // does not; the second plot's 16M fit an empty pool.
-    let mut h = harness(
+    let mut h = unrendered(
         &rs,
         egui::vec2(480.0, 360.0),
         |ui, s: &mut Two| {
@@ -314,7 +337,7 @@ struct Growing {
 #[test]
 fn columns_uploaded_before_a_refusal_are_freed_with_the_plot() {
     let rs = render_state();
-    let mut h = harness(
+    let mut h = unrendered(
         &rs,
         egui::vec2(480.0, 320.0),
         |ui, s: &mut Growing| {
