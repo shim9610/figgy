@@ -83,7 +83,7 @@ fn all_shader_compilation_times_and_entry_coverage() {
         }
         data_render::stream_field::Pipelines::new(
             &device,
-            &renderer.pipelines.shaders.field,
+            renderer.pipelines.shaders.field(),
             wgpu::TextureFormat::Rgba8Unorm,
             samples,
         )

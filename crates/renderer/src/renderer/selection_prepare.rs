@@ -764,7 +764,7 @@ mod tests {
                         Some(Arc::clone(&style._charge)),
                     )
                 };
-                frame.items[0].series = vec![packet];
+                frame.items[0].series = Arc::new(vec![packet]);
                 images.push(pixels(&renderer, &frame));
             }
             assert!(

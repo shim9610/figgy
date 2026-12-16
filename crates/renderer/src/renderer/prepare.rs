@@ -127,9 +127,9 @@ pub(super) struct PrepareContext<'a> {
     pub(super) resident_displays: &'a mut Vec<ResidentDisplay>,
     pub(super) resident_display_serial: &'a mut u64,
     pub(super) ink_masks: &'a mut Vec<InkMask>,
-    pub(super) ink_mask_pipeline: &'a mut Option<InkMaskPipeline>,
     /// The registered chart each item of an on-screen prepare draws, in
-    /// item order: its panels' ink masks are drawn (#381). Empty for every
+    /// item order: its panels' ink masks are kept (#381; drawn by the first
+    /// pick that reads them, #692). Empty for every
     /// other preparation (a pick's, a host-owned chart's, an export's).
     pub(super) ink_charts: &'a [ChartId],
     /// The registered chart each item of an on-screen prepare draws and
@@ -425,15 +425,16 @@ impl PrepareContext<'_> {
         }
     }
 
-    /// Draw the ink mask of every panel of each registered chart in
-    /// `source` ([`Self::ink_charts`]) whose data layer changed since its
-    /// mask was drawn (#381): each series of the panel on its own into a
-    /// transient transparent target, as the resident display draws it, and
-    /// after each the resolve pass that writes its slot where it inked, so
-    /// the topmost owner is left. `inputs` and `prepared` are
-    /// the expanded panels, `group_sizes` how many each source item drew as
-    /// (empty when none is layered). A panel that draws no data layer has
-    /// no mask. All masks drawn here go out in one submission.
+    /// Bring the ink mask of every panel of each registered chart in
+    /// `source` ([`Self::ink_charts`]) up to this frame (#381), without
+    /// drawing it (#692): a panel whose data layer changed since its mask
+    /// was drawn gets the mask's new key, owners and texture and a
+    /// [`PendingInk`] of this frame's series, which the first pick that
+    /// reads the mask records ([`Renderer::record_pending_ink`]). A panel
+    /// whose key matches keeps its mask; a pending draw it still has moves
+    /// to this frame's series. `inputs` and `prepared` are the expanded
+    /// panels, `group_sizes` how many each source item drew as (empty when
+    /// none is layered). A panel that draws no data layer has no mask.
     pub(super) fn attach_ink_masks(
         &mut self,
         source: &[PanelDraw<'_>],
@@ -445,9 +446,6 @@ impl PrepareContext<'_> {
             return;
         }
         let max = self.caps.max_texture_dimension_2d;
-        let mut encoder: Option<wgpu::CommandEncoder> = None;
-        // Series passes recorded into the current command buffer.
-        let mut batched = 0usize;
         let mut first = 0;
         for (index, chart) in self.ink_charts.iter().enumerate() {
             let count = group_sizes.get(index).copied().unwrap_or(1);
@@ -468,9 +466,19 @@ impl PrepareContext<'_> {
                     }
                     continue;
                 };
+                let pending = PendingInk {
+                    series: Arc::clone(&item.series),
+                    piece_transforms: Arc::clone(&item.piece_transforms),
+                    pieces,
+                    depth: probe.needs_depth_stencil(),
+                };
                 let panel_rect = item.view.panel_rect;
                 if let Some(slot) = slot.filter(|&slot| self.ink_masks[slot].key.matches(&probe)) {
-                    self.ink_masks[slot].panel_rect = panel_rect;
+                    let mask = &mut self.ink_masks[slot];
+                    mask.panel_rect = panel_rect;
+                    if mask.pending.is_some() {
+                        mask.pending = Some(pending);
+                    }
                     continue;
                 }
                 let (w, h) = probe.size;
@@ -494,13 +502,13 @@ impl PrepareContext<'_> {
                         series_id: series.config.series_id.clone(),
                     })
                     .collect();
-                let mask = match reusable {
+                match reusable {
                     Some(slot) => {
                         let mask = &mut self.ink_masks[slot];
                         mask.key = key;
                         mask.panel_rect = panel_rect;
                         mask.owners = owners;
-                        slot
+                        mask.pending = Some(pending);
                     }
                     None => {
                         let mask = InkMask {
@@ -517,162 +525,35 @@ impl PrepareContext<'_> {
                                 wgpu::TextureUsages::RENDER_ATTACHMENT
                                     | wgpu::TextureUsages::COPY_SRC,
                             ),
+                            pending: Some(pending),
                         };
                         match slot {
-                            Some(slot) => {
-                                self.ink_masks[slot] = mask;
-                                slot
-                            }
-                            None => {
-                                self.ink_masks.push(mask);
-                                self.ink_masks.len() - 1
-                            }
-                        }
-                    }
-                };
-                // The data layer, drawn as the resident display draws it,
-                // into targets that live until the submission completes.
-                let layer = self.panel_texture(
-                    "panel ink layer",
-                    (w, h),
-                    1,
-                    self.surface_format,
-                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-                );
-                let msaa = (self.target_sample_count > 1).then(|| {
-                    self.panel_texture(
-                        "panel ink layer",
-                        (w, h),
-                        self.target_sample_count,
-                        self.surface_format,
-                        wgpu::TextureUsages::RENDER_ATTACHMENT,
-                    )
-                });
-                let depth = probe.needs_depth_stencil().then(|| {
-                    create_composite_depth(
-                        self.device,
-                        self.gpu_ledger,
-                        (w, h),
-                        self.target_sample_count,
-                    )
-                });
-                let layer_view = layer.create_view(&Default::default());
-                let msaa_view = msaa
-                    .as_ref()
-                    .map(|texture| texture.create_view(&Default::default()));
-                let depth_view = depth
-                    .as_ref()
-                    .map(|texture| texture.create_view(&Default::default()));
-                let encoder = encoder.get_or_insert_with(|| {
-                    self.device
-                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("panel ink masks"),
-                        })
-                });
-                let series_list: Vec<_> = item.series.iter().map(PreparedSeries::layers).collect();
-                let own = item.own_piece_layers();
-                let all = super::composite::PieceSeries::of(&series_list, &own);
-                let pipeline = self.ink_mask_pipeline.get_or_insert_with(|| {
-                    InkMaskPipeline::new(self.device, self.pipeline_cache.as_ref())
-                });
-                let source = pipeline.source(self.device, &layer_view);
-                let mask_view = self.ink_masks[mask]
-                    .texture
-                    .create_view(&Default::default());
-                // A panel without series is cleared to no ink.
-                if series_list.is_empty() {
-                    pipeline.record(encoder, &source, &mask_view, 0, true);
-                }
-                // Each series alone, in the frame's order: every series'
-                // fills, then every series' bodies. Its slot overwrites what
-                // was recorded before wherever it inks, so a marker over a
-                // later series' fill stays the owner. A 3D panel keeps its
-                // depth from pass to pass. A series with no fill skips the
-                // fill step.
-                let mut first = true;
-                for steps in [CompositeSteps::Fills, CompositeSteps::Bodies] {
-                    for (index, slot) in (0..series_list.len()).zip(1u32..) {
-                        let layers = &series_list[index];
-                        if steps == CompositeSteps::Fills
-                            && layers.area.is_none()
-                            && layers.region.is_none()
-                        {
-                            continue;
-                        }
-                        draw_panel_composite(
-                            encoder,
-                            PanelCompositeTargets {
-                                color: msaa_view.as_ref().unwrap_or(&layer_view),
-                                resolve: msaa_view.as_ref().map(|_| &layer_view),
-                                depth: depth_view.as_ref(),
-                                depth_carried: Some(!first),
-                            },
-                            (w, h),
-                            &pieces,
-                            all.series(index),
-                            steps,
-                        );
-                        pipeline.record(encoder, &source, &mask_view, slot, first);
-                        first = false;
-                        // The passes go out in batches, so no command buffer
-                        // grows with the series count: a long one can trip
-                        // a driver's per-command-buffer time limit (Metal's
-                        // watchdog lost the device at 5,000 series in one).
-                        // The batch size is not a cap; every series is
-                        // recorded.
-                        batched += 1;
-                        if batched == INK_MASK_PASSES_PER_SUBMIT {
-                            let full = std::mem::replace(
-                                encoder,
-                                self.device.create_command_encoder(
-                                    &wgpu::CommandEncoderDescriptor {
-                                        label: Some("panel ink masks"),
-                                    },
-                                ),
-                            );
-                            self.queue.submit([full.finish()]);
-                            batched = 0;
+                            Some(slot) => self.ink_masks[slot] = mask,
+                            None => self.ink_masks.push(mask),
                         }
                     }
                 }
             }
         }
-        if let Some(encoder) = encoder {
-            self.queue.submit([encoder.finish()]);
-        }
     }
 
-    /// A panel-sized texture charged to the device ledger: a multisampled
-    /// target when `sample_count` is above 1, a panel texture otherwise.
+    /// [`panel_texture`] on this renderer's device and ledger.
     fn panel_texture(
         &self,
         label: &'static str,
-        (w, h): (u32, u32),
+        size: (u32, u32),
         sample_count: u32,
         format: wgpu::TextureFormat,
         usage: wgpu::TextureUsages,
     ) -> TrackedTexture {
-        TrackedTexture::new(
+        panel_texture(
+            self.device,
             self.gpu_ledger,
-            if sample_count > 1 {
-                GpuResourceKind::MsaaTarget
-            } else {
-                GpuResourceKind::PanelTexture
-            },
-            self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage,
-                view_formats: &[],
-            }),
+            label,
+            size,
+            sample_count,
+            format,
+            usage,
         )
     }
 
@@ -888,12 +769,12 @@ impl PrepareContext<'_> {
                     .map(|area| area.0)
                     .unwrap_or(item.view.panel_rect),
                 data_pieces,
-                piece_transforms,
+                piece_transforms: Arc::new(piece_transforms),
                 axis_pipeline: pipelines.axis.clone(),
                 // In drawing order (#357): a range link series listed
                 // after its bars draws under them. The ink mask's owners
                 // and the pick's paint order follow the same order.
-                series: {
+                series: Arc::new({
                     let mut layers = layers;
                     if layers.len() != item.series.len()
                         || prepared_arc.series.len() < item.series.len()
@@ -914,7 +795,7 @@ impl PrepareContext<'_> {
                         )
                     })
                     .collect()
-                },
+                }),
                 stream_display: None,
                 resident_display: None,
                 column_fingerprint,
@@ -1069,6 +950,41 @@ pub(super) fn panel_stencil(config: &Config, series: &[Series<'_>]) -> bool {
             .any(|series| series.config.render_type.ternary_region().is_some())
 }
 
+/// A panel-sized texture charged to the device ledger: a multisampled
+/// target when `sample_count` is above 1, a panel texture otherwise.
+pub(super) fn panel_texture(
+    device: &wgpu::Device,
+    ledger: &Arc<crate::gpu_memory::GpuLedger>,
+    label: &'static str,
+    (w, h): (u32, u32),
+    sample_count: u32,
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+) -> TrackedTexture {
+    TrackedTexture::new(
+        ledger,
+        if sample_count > 1 {
+            GpuResourceKind::MsaaTarget
+        } else {
+            GpuResourceKind::PanelTexture
+        },
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+        }),
+    )
+}
+
 /// The depth-stencil attachment of a 3D panel's composite, charged with
 /// the composite.
 pub(super) fn create_composite_depth(
@@ -1105,7 +1021,7 @@ pub(super) fn create_composite_depth(
 /// before it is submitted and the next one begins: a batching parameter of
 /// the recording, so a mask's work does not grow one command buffer with
 /// the series count. Every series is recorded whatever the count (rule 10).
-const INK_MASK_PASSES_PER_SUBMIT: usize = 64;
+pub(super) const INK_MASK_PASSES_PER_SUBMIT: usize = 64;
 
 /// Which steps of a panel's data a composite pass draws: every step, or
 /// one of the two the frame draws in order, the fills (with the ternary

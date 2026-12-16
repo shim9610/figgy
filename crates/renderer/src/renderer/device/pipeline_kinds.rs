@@ -101,7 +101,7 @@ pub(super) fn create_ternary_pipeline(
     kind: TernaryPipeline,
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,
-    shaders: &data_render::ShaderModules,
+    shaders: &mut data_render::ShaderModules,
     [transform_bgl, style_bgl, style_map_bgl, value_map_bgl]: [&wgpu::BindGroupLayout; 4],
     surface_format: wgpu::TextureFormat,
     sample_count: u32,
@@ -111,7 +111,7 @@ pub(super) fn create_ternary_pipeline(
         TernaryPipeline::Line => data_render::create_line_pipeline(
             device,
             cache,
-            &shaders.line,
+            shaders.line(),
             &[Some(transform_bgl), Some(style_bgl)],
             data_render::LINE_MAPPED_SLOTS,
             surface_format,
@@ -130,7 +130,7 @@ pub(super) fn create_ternary_pipeline(
             data_render::create_scatter_pipeline(
                 device,
                 cache,
-                &shaders.scatter,
+                shaders.scatter(),
                 [transform_bgl, style_bgl],
                 surface_format,
                 sample_count,
@@ -149,7 +149,7 @@ pub(super) fn create_ternary_pipeline(
             data_render::create_scatter_mapped_pipeline(
                 device,
                 cache,
-                &shaders.scatter,
+                shaders.scatter(),
                 [transform_bgl, style_bgl, style_map_bgl, value_map_bgl],
                 surface_format,
                 sample_count,
@@ -267,7 +267,7 @@ pub(super) fn create_view3d_pipeline(
     kind: View3dPipeline,
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,
-    shaders: &data_render::ShaderModules,
+    shaders: &mut data_render::ShaderModules,
     [
         transform_bgl,
         style_bgl,
@@ -290,7 +290,7 @@ pub(super) fn create_view3d_pipeline(
             data_render::vector::create_vector_view3d_pipeline(
                 device,
                 cache,
-                &shaders.vector_points_3d,
+                shaders.vector(crate::data_render::vector::VectorInput::Points3d),
                 transform_bgl,
                 style_bgl,
                 vector_bgl,
@@ -308,7 +308,7 @@ pub(super) fn create_view3d_pipeline(
             data_render::create_line_pipeline(
                 device,
                 cache,
-                &shaders.line,
+                shaders.line(),
                 &[
                     Some(transform_bgl),
                     Some(style_bgl),
@@ -333,7 +333,7 @@ pub(super) fn create_view3d_pipeline(
             data_render::create_scatter_pipeline(
                 device,
                 cache,
-                &shaders.scatter,
+                shaders.scatter(),
                 [transform_bgl, style_bgl],
                 surface_format,
                 sample_count,
@@ -352,7 +352,7 @@ pub(super) fn create_view3d_pipeline(
             data_render::create_scatter_mapped_pipeline(
                 device,
                 cache,
-                &shaders.scatter,
+                shaders.scatter(),
                 [
                     transform_bgl,
                     style_bgl,
@@ -788,7 +788,7 @@ impl PreciseLayouts<'_> {
 pub(super) fn create_precise_pipeline(
     kind: PrecisePipeline,
     layouts: &PreciseLayouts<'_>,
-    shaders: &data_render::ShaderModules,
+    shaders: &mut data_render::ShaderModules,
     sample_count: u32,
 ) -> Option<wgpu::RenderPipeline> {
     use PrecisePipeline as K;
@@ -810,11 +810,11 @@ pub(super) fn create_precise_pipeline(
     } = *layouts;
     let label = kind.label();
     let premultiplied = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
-    let category_axis = |entries: (&str, &str)| {
+    let category_axis = |module: &wgpu::ShaderModule, entries: (&str, &str)| {
         data_render::create_category_axis_pipeline(
             device,
             cache,
-            &shaders.bar,
+            module,
             [
                 transform_bgl,
                 style_bgl,
@@ -826,13 +826,14 @@ pub(super) fn create_precise_pipeline(
             (entries.0, entries.1, label),
         )
     };
-    let field = |group1: &wgpu::BindGroupLayout,
+    let field = |module: &wgpu::ShaderModule,
+                 group1: &wgpu::BindGroupLayout,
                  group3: Option<&wgpu::BindGroupLayout>,
                  fragment_entry: &str| {
         data_render::create_field_render_pipeline(
             device,
             cache,
-            &shaders.field,
+            module,
             [transform_bgl, group1, field_bgl],
             group3,
             surface_format,
@@ -842,11 +843,13 @@ pub(super) fn create_precise_pipeline(
             label,
         )
     };
-    let bar = |group2: Option<&wgpu::BindGroupLayout>, vertex_entry: &str| {
+    let bar = |module: &wgpu::ShaderModule,
+               group2: Option<&wgpu::BindGroupLayout>,
+               vertex_entry: &str| {
         data_render::create_bar_pipeline(
             device,
             cache,
-            &shaders.bar,
+            module,
             transform_bgl,
             style_bgl,
             group2,
@@ -855,11 +858,11 @@ pub(super) fn create_precise_pipeline(
             (vertex_entry, label),
         )
     };
-    let errorbar = |entries: (&str, &str)| {
+    let errorbar = |module: &wgpu::ShaderModule, entries: (&str, &str)| {
         data_render::create_errorbar_pipeline(
             device,
             cache,
-            &shaders.errorbar,
+            module,
             [transform_bgl, style_bgl],
             surface_format,
             sample_count,
@@ -871,7 +874,7 @@ pub(super) fn create_precise_pipeline(
         K::Line => data_render::create_line_pipeline(
             device,
             cache,
-            &shaders.line,
+            shaders.line(),
             &[Some(transform_bgl), Some(style_bgl)],
             data_render::LINE_SLOTS,
             surface_format,
@@ -884,7 +887,7 @@ pub(super) fn create_precise_pipeline(
         K::LineMapped => data_render::create_line_pipeline(
             device,
             cache,
-            &shaders.line,
+            shaders.line(),
             &[
                 Some(transform_bgl),
                 Some(style_bgl),
@@ -902,7 +905,7 @@ pub(super) fn create_precise_pipeline(
         K::Area => data_render::create_line_area_pipeline_with_sample_count(
             device,
             cache,
-            &shaders.line,
+            shaders.line(),
             transform_bgl,
             style_bgl,
             surface_format,
@@ -917,7 +920,7 @@ pub(super) fn create_precise_pipeline(
             data_render::create_line_pipeline(
                 device,
                 cache,
-                &shaders.line,
+                shaders.line(),
                 &[
                     Some(transform_bgl),
                     Some(style_bgl),
@@ -942,7 +945,7 @@ pub(super) fn create_precise_pipeline(
             data_render::create_scatter_pipeline(
                 device,
                 cache,
-                &shaders.scatter,
+                shaders.scatter(),
                 [transform_bgl, style_bgl],
                 surface_format,
                 sample_count,
@@ -961,7 +964,7 @@ pub(super) fn create_precise_pipeline(
             data_render::create_scatter_mapped_pipeline(
                 device,
                 cache,
-                &shaders.scatter,
+                shaders.scatter(),
                 [
                     transform_bgl,
                     style_bgl,
@@ -975,38 +978,60 @@ pub(super) fn create_precise_pipeline(
                 None,
             )
         }
-        K::Errorbar => errorbar(("vs_main", "fs_main")),
-        K::ErrorbarStem => errorbar(("vs_stem", "fs_stem")),
+        K::Errorbar => errorbar(shaders.errorbar(), ("vs_main", "fs_main")),
+        K::ErrorbarStem => errorbar(shaders.errorbar(), ("vs_stem", "fs_stem")),
         K::ErrorbarMapped => data_render::create_errorbar_mapped_pipeline(
             device,
             cache,
-            &shaders.errorbar,
+            shaders.errorbar(),
             transform_bgl,
             style_bgl,
             per_point_style_map_bgl,
             surface_format,
             sample_count,
         ),
-        K::Bar => bar(None, "vs_envelope_bars"),
-        K::BarMapped => bar(Some(per_point_style_map_bgl), "vs_envelope_mapped_bars"),
-        K::BarSelection => bar(None, "vs_bar_selection"),
-        K::BarSelectionMapped => bar(Some(per_point_style_map_bgl), "vs_bar_selection_mapped"),
-        K::CategoryBar => category_axis(("vs_category_bars", "fs_category_bars")),
-        K::CategoryBarSelection => {
-            category_axis(("vs_category_bar_selection", "fs_category_bar_selection"))
-        }
-        K::BoxPlot => category_axis(("vs_box_plot", "fs_box_plot")),
-        K::BoxPlotSelection => category_axis(("vs_box_plot_selection", "fs_box_plot_selection")),
-        K::RangeBar => category_axis(("vs_range_bars", "fs_range_bars")),
-        K::RangeBarSelection => category_axis(("vs_range_bar_selection", "fs_range_bar_selection")),
-        K::RangeLink => category_axis(("vs_range_links", "fs_range_links")),
-        K::RangeLinkSelection => {
-            category_axis(("vs_range_link_selection", "fs_range_link_selection"))
-        }
-        K::Violin => category_axis(("vs_violin", "fs_violin")),
-        K::ViolinSelection => category_axis(("vs_violin_selection", "fs_violin_selection")),
-        K::BoxPoints => category_axis(("vs_box_points", "fs_box_points")),
-        K::BoxPointSelection => category_axis(("vs_box_point_selection", "fs_box_point_selection")),
+        K::Bar => bar(shaders.bar(), None, "vs_envelope_bars"),
+        K::BarMapped => bar(
+            shaders.bar(),
+            Some(per_point_style_map_bgl),
+            "vs_envelope_mapped_bars",
+        ),
+        K::BarSelection => bar(shaders.bar(), None, "vs_bar_selection"),
+        K::BarSelectionMapped => bar(
+            shaders.bar(),
+            Some(per_point_style_map_bgl),
+            "vs_bar_selection_mapped",
+        ),
+        K::CategoryBar => category_axis(shaders.bar(), ("vs_category_bars", "fs_category_bars")),
+        K::CategoryBarSelection => category_axis(
+            shaders.bar(),
+            ("vs_category_bar_selection", "fs_category_bar_selection"),
+        ),
+        K::BoxPlot => category_axis(shaders.bar(), ("vs_box_plot", "fs_box_plot")),
+        K::BoxPlotSelection => category_axis(
+            shaders.bar(),
+            ("vs_box_plot_selection", "fs_box_plot_selection"),
+        ),
+        K::RangeBar => category_axis(shaders.bar(), ("vs_range_bars", "fs_range_bars")),
+        K::RangeBarSelection => category_axis(
+            shaders.bar(),
+            ("vs_range_bar_selection", "fs_range_bar_selection"),
+        ),
+        K::RangeLink => category_axis(shaders.bar(), ("vs_range_links", "fs_range_links")),
+        K::RangeLinkSelection => category_axis(
+            shaders.bar(),
+            ("vs_range_link_selection", "fs_range_link_selection"),
+        ),
+        K::Violin => category_axis(shaders.bar(), ("vs_violin", "fs_violin")),
+        K::ViolinSelection => category_axis(
+            shaders.bar(),
+            ("vs_violin_selection", "fs_violin_selection"),
+        ),
+        K::BoxPoints => category_axis(shaders.bar(), ("vs_box_points", "fs_box_points")),
+        K::BoxPointSelection => category_axis(
+            shaders.bar(),
+            ("vs_box_point_selection", "fs_box_point_selection"),
+        ),
         K::ValueLabelBars
         | K::ValueLabelBarsSelection
         | K::ValueLabelBoxes
@@ -1044,10 +1069,10 @@ pub(super) fn create_precise_pipeline(
                             | K::ValueLabelRangeSelection
                     )),
                 ),
-                None => (&shaders.bar, kind.value_label_entries()?),
+                None => (shaders.bar(), kind.value_label_entries()?),
             };
             #[cfg(not(test))]
-            let (module, (vs, fs)) = (&shaders.bar, kind.value_label_entries()?);
+            let (module, (vs, fs)) = (shaders.bar(), kind.value_label_entries()?);
             data_render::create_category_axis_pipeline(
                 device,
                 cache,
@@ -1063,15 +1088,22 @@ pub(super) fn create_precise_pipeline(
                 (vs, fs, label),
             )
         }
-        K::Field => field(style_bgl, None, "fs_main"),
-        K::Contour => field(style_bgl, None, "fs_contour"),
+        K::Field => field(shaders.field(), style_bgl, None, "fs_main"),
+        K::Contour => field(shaders.field(), style_bgl, None, "fs_contour"),
         K::ContourLabelled => field(
+            shaders.field(),
             style_bgl,
             Some(label_pipelines?.label_gap_bgl()),
             "fs_contour_labelled",
         ),
-        K::FieldSelection => field(data_selection_bgl, None, "fs_data_selection"),
+        K::FieldSelection => field(
+            shaders.field(),
+            data_selection_bgl,
+            None,
+            "fs_data_selection",
+        ),
         K::FieldSelectionLabelled => field(
+            shaders.field(),
             data_selection_bgl,
             Some(label_pipelines?.label_gap_bgl()),
             "fs_data_selection_labelled",

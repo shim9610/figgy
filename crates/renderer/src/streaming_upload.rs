@@ -954,7 +954,7 @@ mod tests {
         let yb = packed(&ys);
         let tbgl = create_scatter_transform_bind_group_layout(&device);
         let sbgl = create_style_bind_group_layout(&device);
-        let shaders = ShaderModules::new(&device, crate::shader_assembly::ShaderSet::Full);
+        let mut shaders = ShaderModules::new(&device, crate::shader_assembly::ShaderSet::Full);
         let quad = create_unit_centered_quad_vertex_buffer(&device);
         let style = PrimitiveStyle {
             color_premul: [0.15, 0.25, 0.4, 0.5],
@@ -968,7 +968,7 @@ mod tests {
             let line_pipeline = create_line_pipeline(
                 &device,
                 None,
-                &shaders.line,
+                shaders.line(),
                 &[Some(&tbgl), Some(&sbgl)],
                 LINE_SLOTS,
                 wgpu::TextureFormat::Rgba8Unorm,
@@ -981,7 +981,7 @@ mod tests {
             let scatter_pipeline = create_scatter_pipeline(
                 &device,
                 None,
-                &shaders.scatter,
+                shaders.scatter(),
                 [&tbgl, &sbgl],
                 wgpu::TextureFormat::Rgba8Unorm,
                 samples,

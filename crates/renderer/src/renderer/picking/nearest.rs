@@ -244,6 +244,9 @@ impl Renderer {
         request: GpuPickRequest,
     ) -> std::result::Result<crate::gpu_pick::GpuPickTicket, crate::gpu_pick::GpuPickError> {
         let (nearest, subplot, active_layer) = self.pick_chart_nearest_grouped(id, request)?;
+        // The masks this pick reads owe their draw since the chart's last
+        // display change (#692).
+        self.record_pending_ink(id);
         let reach = request.max_distance_px;
         let cursor = request.canvas_position_px;
         if !reach.is_finite() || reach < 0.0 || !cursor.iter().all(|c| c.is_finite()) {

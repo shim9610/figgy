@@ -254,52 +254,143 @@ impl RenderPipelineSpec<'_> {
 
 /// One compiled module per WGSL file. Precise, mapped, pick-ring, and styled
 /// pipelines reuse these instead of re-running naga on the same source.
+///
+/// Each data module is compiled when a pipeline first reads it (#692), so a
+/// renderer that only draws lines never parses the bar, field or vector
+/// sources: its accessors take `&mut self` and compile a missing module
+/// once; a prewarm, which creates every pipeline, compiles every one. The fullscreen module, which the axis
+/// pipeline every renderer creates reads, is compiled with the set.
 #[derive(Clone)]
 pub(crate) struct ShaderModules {
     /// Which shader set every data module here was assembled as
     /// (#299): the set of the whole pipeline set built from them.
     pub set: ShaderSet,
+    device: wgpu::Device,
     pub fullscreen: wgpu::ShaderModule,
-    pub line: wgpu::ShaderModule,
-    pub scatter: wgpu::ShaderModule,
-    pub errorbar: wgpu::ShaderModule,
-    pub bar: wgpu::ShaderModule,
-    pub field: wgpu::ShaderModule,
-    /// The two assembled vector modules (`vector.rs`): one per input form.
-    pub vector_points: wgpu::ShaderModule,
-    pub vector_grid: wgpu::ShaderModule,
-    /// The streamline arrowheads' vector module (`VectorInput::Path`).
-    pub vector_path: wgpu::ShaderModule,
-    /// A 3D chart's arrows (`VectorInput::Points3d`, #211).
-    pub vector_points_3d: wgpu::ShaderModule,
+    line: Option<wgpu::ShaderModule>,
+    scatter: Option<wgpu::ShaderModule>,
+    errorbar: Option<wgpu::ShaderModule>,
+    bar: Option<wgpu::ShaderModule>,
+    field: Option<wgpu::ShaderModule>,
+    /// The assembled vector modules (`vector.rs`), one per input form, in
+    /// [`vector::VectorInput`] order: points, grid, the streamline
+    /// arrowheads' path and a 3D chart's arrows (#211).
+    vectors: [Option<wgpu::ShaderModule>; 4],
 }
 
 impl ShaderModules {
     pub(crate) fn new(device: &wgpu::Device, set: ShaderSet) -> Self {
         Self {
             set,
+            device: device.clone(),
             fullscreen: Self::fullscreen(device),
-            line: Self::line(device, set),
-            scatter: Self::scatter(device, set),
-            errorbar: Self::errorbar(device, set),
-            bar: Self::bar(device, set),
-            field: Self::field(device, set),
-            vector_points: vector::shader_module(device, vector::VectorInput::Points, set),
-            vector_grid: vector::shader_module(device, vector::VectorInput::Grid, set),
-            vector_path: vector::shader_module(device, vector::VectorInput::Path, set),
-            vector_points_3d: vector::shader_module(device, vector::VectorInput::Points3d, set),
+            line: None,
+            scatter: None,
+            errorbar: None,
+            bar: None,
+            field: None,
+            vectors: [None, None, None, None],
         }
     }
 
-    /// The assembled vector module for one input form.
-    pub(crate) fn vector(&self, input: vector::VectorInput) -> &wgpu::ShaderModule {
-        match input {
-            vector::VectorInput::Points => &self.vector_points,
-            vector::VectorInput::Grid => &self.vector_grid,
-            vector::VectorInput::Path => &self.vector_path,
-            vector::VectorInput::Points3d => &self.vector_points_3d,
+    pub(crate) fn line(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.line
+            .get_or_insert_with(|| Self::compile_line(device, set))
+    }
+
+    pub(crate) fn scatter(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.scatter
+            .get_or_insert_with(|| Self::compile_scatter(device, set))
+    }
+
+    pub(crate) fn errorbar(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.errorbar
+            .get_or_insert_with(|| Self::compile_errorbar(device, set))
+    }
+
+    pub(crate) fn bar(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.bar
+            .get_or_insert_with(|| Self::compile_bar(device, set))
+    }
+
+    /// Which data modules are compiled, in the order line, scatter,
+    /// errorbar, bar, field and the four vector inputs.
+    #[cfg(test)]
+    pub(crate) fn compiled(&self) -> [bool; 9] {
+        let mut out = [false; 9];
+        for (slot, module) in out.iter_mut().zip(
+            [
+                &self.line,
+                &self.scatter,
+                &self.errorbar,
+                &self.bar,
+                &self.field,
+            ]
+            .into_iter()
+            .chain(&self.vectors),
+        ) {
+            *slot = module.is_some();
+        }
+        out
+    }
+
+    /// The bar module for a caller with shared access only, the stacked
+    /// category fit's one-off reduction: the compiled one, or one compiled
+    /// for that caller alone.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) fn bar_shared(&self) -> std::borrow::Cow<'_, wgpu::ShaderModule> {
+        match &self.bar {
+            Some(module) => std::borrow::Cow::Borrowed(module),
+            None => std::borrow::Cow::Owned(Self::compile_bar(&self.device, self.set)),
         }
     }
+
+    pub(crate) fn field(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.field
+            .get_or_insert_with(|| Self::compile_field(device, set))
+    }
+
+    /// The assembled vector module for one input form.
+    pub(crate) fn vector(&mut self, input: vector::VectorInput) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        let slot = match input {
+            vector::VectorInput::Points => 0,
+            vector::VectorInput::Grid => 1,
+            vector::VectorInput::Path => 2,
+            vector::VectorInput::Points3d => 3,
+        };
+        self.vectors[slot].get_or_insert_with(|| vector::shader_module(device, input, set))
+    }
+
+    /// The modules a data pick splices (`gpu_data_pick`), compiled if
+    /// missing.
+    pub(crate) fn data_pick(&mut self) -> crate::gpu_data_pick::DataPickShaders<'_> {
+        let (device, set) = (&self.device, self.set);
+        let bar = &*self
+            .bar
+            .get_or_insert_with(|| Self::compile_bar(device, set));
+        let field = &*self
+            .field
+            .get_or_insert_with(|| Self::compile_field(device, set));
+        let vector_grid = &*self.vectors[1]
+            .get_or_insert_with(|| vector::shader_module(device, vector::VectorInput::Grid, set));
+        let line = &*self
+            .line
+            .get_or_insert_with(|| Self::compile_line(device, set));
+        crate::gpu_data_pick::DataPickShaders {
+            bar,
+            field,
+            vector_grid,
+            line,
+            set,
+        }
+    }
+
     pub(crate) fn fullscreen(device: &wgpu::Device) -> wgpu::ShaderModule {
         crate::gpu_compile::shader_module(
             device,
@@ -309,7 +400,7 @@ impl ShaderModules {
             },
         )
     }
-    pub(super) fn line(device: &wgpu::Device, set: ShaderSet) -> wgpu::ShaderModule {
+    fn compile_line(device: &wgpu::Device, set: ShaderSet) -> wgpu::ShaderModule {
         crate::gpu_compile::shader_module(
             device,
             wgpu::ShaderModuleDescriptor {
@@ -318,7 +409,7 @@ impl ShaderModules {
             },
         )
     }
-    pub(super) fn scatter(device: &wgpu::Device, set: ShaderSet) -> wgpu::ShaderModule {
+    fn compile_scatter(device: &wgpu::Device, set: ShaderSet) -> wgpu::ShaderModule {
         crate::gpu_compile::shader_module(
             device,
             wgpu::ShaderModuleDescriptor {
@@ -329,7 +420,7 @@ impl ShaderModules {
             },
         )
     }
-    pub(super) fn errorbar(device: &wgpu::Device, set: ShaderSet) -> wgpu::ShaderModule {
+    fn compile_errorbar(device: &wgpu::Device, set: ShaderSet) -> wgpu::ShaderModule {
         crate::gpu_compile::shader_module(
             device,
             wgpu::ShaderModuleDescriptor {
@@ -340,7 +431,7 @@ impl ShaderModules {
             },
         )
     }
-    pub(super) fn bar(device: &wgpu::Device, set: ShaderSet) -> wgpu::ShaderModule {
+    fn compile_bar(device: &wgpu::Device, set: ShaderSet) -> wgpu::ShaderModule {
         crate::gpu_compile::shader_module(
             device,
             wgpu::ShaderModuleDescriptor {
@@ -349,7 +440,7 @@ impl ShaderModules {
             },
         )
     }
-    pub(super) fn field(device: &wgpu::Device, set: ShaderSet) -> wgpu::ShaderModule {
+    fn compile_field(device: &wgpu::Device, set: ShaderSet) -> wgpu::ShaderModule {
         crate::gpu_compile::shader_module(
             device,
             wgpu::ShaderModuleDescriptor {

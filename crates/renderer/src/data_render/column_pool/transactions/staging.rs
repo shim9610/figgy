@@ -12,14 +12,7 @@ pub(in crate::data_render::column_pool) fn write_staging_pairs(
     lanes: StagedLanes,
     write_pairs: impl FnOnce(&mut ColumnPairWriter<'_>),
 ) -> Result<(Option<crate::StreamBounds>, Option<f64>), AllocError> {
-    write_staging_pairs_observed(
-        staging,
-        raw_bytes,
-        lanes,
-        false,
-        &mut |_, _, _| {},
-        write_pairs,
-    )
+    write_staging_pairs_observed(staging, raw_bytes, lanes, false, None, write_pairs)
 }
 
 /// [`write_staging_pairs`] with an observer of every written pair,
@@ -32,7 +25,7 @@ pub(in crate::data_render::column_pool) fn write_staging_pairs_observed(
     raw_bytes: u64,
     lanes: StagedLanes,
     index_lanes: bool,
-    observe: &mut dyn FnMut(usize, f32, f32),
+    observe: Option<&mut dyn FnMut(usize, f32, f32)>,
     write_pairs: impl FnOnce(&mut ColumnPairWriter<'_>),
 ) -> Result<(Option<crate::StreamBounds>, Option<f64>), AllocError> {
     let mut view = staging
@@ -46,11 +39,15 @@ pub(in crate::data_render::column_pool) fn write_staging_pairs_observed(
     let out_of_range = std::cell::Cell::new(false);
     let second_lane = std::cell::Cell::new(false);
     let bounds = {
-        let mut both = |index: usize, hi: f32, lo: f32| {
-            step.record(index, hi, lo);
-            observe(index, hi, lo);
+        // The writer measures the uniform step itself; only the batch's
+        // per-row measure is an observer, so a single column's write makes
+        // no call per value (#692).
+        let writer = match observe {
+            Some(observe) => ColumnPairWriter::new_observed(view.slice(..), &out_of_range, observe),
+            None => ColumnPairWriter::new(view.slice(..), &out_of_range),
         };
-        let mut writer = ColumnPairWriter::new_observed(view.slice(..), &out_of_range, &mut both)
+        let mut writer = writer
+            .with_uniform_step(&mut step)
             .with_index_lanes(index_lanes)
             .with_single_lane(lanes.compact, lanes.single.then_some(&second_lane));
         write_pairs(&mut writer);

@@ -201,13 +201,7 @@ fn failure(reason: impl std::fmt::Display) -> FiggyError {
 /// The picker's shaders, borrowed from a preparation's pipelines.
 macro_rules! picker_shaders {
     ($job:expr) => {
-        crate::gpu_data_pick::DataPickShaders {
-            bar: &$job.pipelines.shaders.bar,
-            field: &$job.pipelines.shaders.field,
-            vector_grid: &$job.pipelines.shaders.vector_grid,
-            line: &$job.pipelines.shaders.line,
-            set: $job.pipelines.shaders.set,
-        }
+        $job.pipelines.shaders.data_pick()
     };
 }
 
