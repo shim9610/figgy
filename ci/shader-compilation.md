@@ -1027,8 +1027,8 @@ In the browser (headed Chromium with SwiftShader under Xvfb, 800 × 500,
 browser, before and after alternating; 2026-12-16), median of three
 (min–max). `line` is one line of 1,000,000 samples whose later frame
 moves the x range (new for #692); the other two are the scenes above.
-Before is figgy-renderer 0.19.7, after is this change (data modules on
-first use and the ink mask left to the pick).
+Before is figgy-renderer 0.19.7, after is its fix (#693, data modules on
+first use and the ink mask left to the pick), measured on the 0.19 branch.
 
 | Scene | First frame | Later frame | First pick |
 |---|---:|---:|---:|
