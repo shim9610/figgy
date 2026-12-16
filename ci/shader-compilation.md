@@ -859,6 +859,112 @@ millisecond per module, so the lavapipe radar first frame's higher median
 comes from one slow run (2.40 s) and not from the join. The GPU process's
 peak memory in the browser was not recorded in these runs.
 
+## Candle wicks take their bar's fill (#688)
+
+A range bar whisker without a colour of its own now takes its bar's fill
+(`range_fill`), so a falling candle's wick is drawn in the down colour.
+`vs_range_bars` reads the bar's fill once, before it branches on the quad,
+and hands it to the body (`range_body_vertex` now takes it) and to the
+whisker's slot fallback; the selection box entry passes the selection
+colour it wrote over the fill before. So the vertex entry still inlines
+`range_fill` once. No binding, bind group layout, uniform, lane, slot or
+pipeline is added: the pipeline count is unchanged, and the prewarm
+contract changes only the bar module's source keys.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Bar (`BAR_SHADER_BY_SET`), WGSL bytes | 274,573 | 274,796 | 284,978 | 285,201 |
+
+The scenes (`crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`, scenes `candles`,
+`candles-inked` and `radar-plain`): 64 candles coloured by direction over
+low–high wicks without a wick colour; the same with one wick colour; and
+the radar chart without labels (#626), which draws through the same bar
+module, as the control. Median of three runs (min–max), each in a fresh
+process or browser, with before and after alternating in one session, as
+for #626 (lavapipe, Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`,
+release, 480 × 360; headed Chromium with SwiftShader under Xvfb,
+800 × 500, the GPU process's peak RSS sampled every 0.1 s). Before is
+figgy-renderer 0.19.6; after is this change with its regenerated prewarm
+contract. Measured on 2026-12-15.
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS |
+|---|---:|---:|---:|---:|
+| Candles, wicks in the bar's fill, before | 0.61 s (0.60–0.62) | 0.57 s (0.54–0.59) | 0.34 s (0.32–0.44) | 157 MiB (156–157) |
+| Candles, wicks in the bar's fill, after | 0.60 s (0.59–0.61) | 0.55 s (0.48–0.67) | 0.34 s (0.34–0.41) | 156 MiB (156–157) |
+| Candles, one wick colour, before | 0.63 s (0.59–0.69) | 0.52 s (0.49–0.79) | 0.30 s (0.29–0.34) | 156 MiB (156–157) |
+| Candles, one wick colour, after | 0.61 s (0.55–0.62) | 0.59 s (0.49–0.59) | 0.31 s (0.28–0.31) | 156 MiB (156–156) |
+| Radar without labels (control), before | 1.28 s (1.26–1.43) | 1.11 s (1.02–1.12) | 0.51 s (0.50–0.52) | 178 MiB (178–178) |
+| Radar without labels (control), after | 1.26 s (1.24–1.33) | 1.18 s (1.12–1.27) | 0.50 s (0.48–0.51) | 177 MiB (177–178) |
+
+Chromium + SwiftShader:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Candles, wicks in the bar's fill, before | 2.96 s (1.68–3.05) | 0.24 s (0.18–0.27) | 0.47 s (0.35–1.08) | 390 MiB (384–406) |
+| Candles, wicks in the bar's fill, after | 2.50 s (2.24–2.82) | 0.25 s (0.17–0.28) | 0.34 s (0.29–0.40) | 387 MiB (382–393) |
+| Candles, one wick colour, before | 3.15 s (2.24–3.42) | 0.18 s (0.18–0.20) | 0.32 s (0.28–0.44) | 382 MiB (380–383) |
+| Candles, one wick colour, after | 2.40 s (2.09–2.83) | 0.26 s (0.21–0.27) | 0.33 s (0.32–0.42) | 385 MiB (379–393) |
+| Radar without labels (control), before | 4.90 s (4.90–5.21) | 0.08 s (0.08–0.10) | 0.04 s (0.03–0.04) | 450 MiB (447–467) |
+| Radar without labels (control), after | 4.54 s (3.82–4.59) | 0.09 s (0.09–0.10) | 0.04 s (0.03–0.04) | 465 MiB (451–476) |
+
+Every difference but one is inside the spread of the runs, the
+control's included. The exception was the browser's later frame of the
+one-colour candles: 0.18 s (0.18–0.20) before and 0.26 s (0.21–0.27)
+after. Five more runs of that scene each (2026-12-16, same builds,
+alternating) give:
+
+| Candles, one wick colour | First frame | Later frame | First pick |
+|---|---:|---:|---:|
+| before, 5 runs | 2.02 s (1.60–2.13) | 0.17 s (0.16–0.18) | 0.22 s (0.20–0.27) |
+| after, 5 runs | 1.93 s (1.64–2.23) | 0.17 s (0.17–0.19) | 0.27 s (0.19–0.32) |
+
+The later frames match. The first pick's medians differ by 0.05 s with
+overlapping ranges, and in the three-run set the order was the reverse
+(0.32 → 0.33 s). These numbers are run-to-run variation, not the shader.
+A first browser measurement against the old prewarm contract was
+misleading: the bar module's changed source key matched no contract entry,
+so the bar pipelines were not prewarmed and the first frame looked about
+twice as fast while the picker's warm-up moved into the first pick. The
+contract is part of the change.
+
+### On integration/0.20
+
+The same change on integration/0.20 (fragments stored once, series kinds
+behind features), measured the same way on 2026-12-16. Before is
+integration/0.20 at a736daca; after is this change with the contract
+regenerated on that branch. The bar module grows by the same 223 bytes:
+Basic 276,201 → 276,424, Full 286,606 → 286,829. The pipeline count is
+unchanged.
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS (end) |
+|---|---:|---:|---:|---:|
+| Candles, wicks in the bar's fill, before | 0.49 s (0.49–0.50) | 0.44 s (0.44–0.44) | 0.26 s (0.24–0.26) | 175 MiB (175–175) |
+| Candles, wicks in the bar's fill, after | 0.50 s (0.48–0.52) | 0.44 s (0.42–0.49) | 0.26 s (0.25–0.27) | 175 MiB (175–176) |
+| Candles, one wick colour, before | 0.52 s (0.49–0.54) | 0.46 s (0.44–0.48) | 0.27 s (0.26–0.28) | 176 MiB (175–176) |
+| Candles, one wick colour, after | 0.50 s (0.50–0.50) | 0.45 s (0.43–0.45) | 0.25 s (0.25–0.26) | 176 MiB (174–176) |
+| Radar without labels (control), before | 1.00 s (0.98–1.00) | 0.88 s (0.87–0.89) | 0.38 s (0.38–0.39) | 210 MiB (210–211) |
+| Radar without labels (control), after | 1.01 s (0.97–1.10) | 0.90 s (0.86–1.00) | 0.38 s (0.38–0.39) | 210 MiB (209–210) |
+
+Chromium + SwiftShader:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Candles, wicks in the bar's fill, before | 1.89 s (1.86–2.07) | 0.15 s (0.14–0.15) | 0.28 s (0.28–0.33) | 378 MiB (376–378) |
+| Candles, wicks in the bar's fill, after | 1.92 s (1.48–2.08) | 0.14 s (0.14–0.15) | 0.30 s (0.30–0.79) | 380 MiB (380–396) |
+| Candles, one wick colour, before | 1.81 s (1.46–1.98) | 0.14 s (0.13–0.15) | 0.24 s (0.21–0.31) | 383 MiB (378–383) |
+| Candles, one wick colour, after | 1.57 s (1.26–1.84) | 0.15 s (0.14–0.15) | 0.25 s (0.21–0.44) | 383 MiB (382–397) |
+| Radar without labels (control), before | 3.14 s (2.64–3.15) | 0.04 s (0.04–0.05) | 0.06 s (0.04–0.07) | 465 MiB (437–486) |
+| Radar without labels (control), after | 2.99 s (2.76–3.48) | 0.04 s (0.04–0.04) | 0.06 s (0.05–0.07) | 446 MiB (443–454) |
+
+Every median is inside the other's range. One browser first pick of the
+candles after the change took 0.79 s (the other two 0.30 s), a single
+slow run.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
