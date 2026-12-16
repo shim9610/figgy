@@ -15,7 +15,9 @@ pub struct RangeWhiskers {
     pub high: ColumnId,
     /// The stroke width in logical pixels, `0..=24`.
     pub width: f32,
-    /// The stroke colour, opaque; the series colour when `None`.
+    /// The stroke colour, opaque; when `None`, each whisker takes its own
+    /// bar's fill (under [`RangeColor::Direction`], a candle's wick takes
+    /// its direction's colour).
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -554,7 +556,7 @@ where
 #[non_exhaustive]
 pub struct RangeBarSeries {
     /// The fill colour of the series' bars under [`RangeColor::Single`],
-    /// opaque; the legend swatch and the whisker colour by default.
+    /// opaque, and the legend swatch.
     pub color: Color,
     /// The look of the bars: material, corner radius, outline, texture,
     /// gloss and the brightness of a picked bar.

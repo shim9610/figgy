@@ -55,7 +55,8 @@ impl SeriesConfig {
     }
 
     /// Range bar whiskers from the `low` to the `high` column, `width`
-    /// logical pixels wide, in the series colour.
+    /// logical pixels wide, each in its bar's fill (a candle's wick in its
+    /// direction's colour).
     pub fn whiskers(
         mut self,
         low: impl Into<ColumnId>,

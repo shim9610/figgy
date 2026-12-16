@@ -587,10 +587,20 @@ pub(super) fn range_bar_style_map(
     };
     let slot_count = RANGE_SLOT_STATES as usize + states.len() + rows.len();
     let mut parts = [none; RANGE_SLOT_STATES as usize];
-    parts[RANGE_SLOT_WHISKER as usize] = bars
-        .whiskers
-        .as_ref()
-        .map_or(none, |w| stroke(w.color.unwrap_or(bars.color), w.width));
+    // A whisker without a colour of its own sets only its width: the
+    // shader draws it in its bar's fill (#688).
+    parts[RANGE_SLOT_WHISKER as usize] = bars.whiskers.as_ref().map_or(none, |w| match w.color {
+        Some(color) => stroke(color, w.width),
+        None => BarStyleSlotGpu {
+            params: [
+                0.0,
+                w.width.max(0.0) * scale,
+                0.0,
+                BAR_STYLE_MASK_GAP as f32,
+            ],
+            ..bytemuck::Zeroable::zeroed()
+        },
+    });
     parts[RANGE_SLOT_CONNECTOR as usize] = bars
         .connector
         .as_ref()
