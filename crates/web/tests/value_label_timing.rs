@@ -1,6 +1,6 @@
 #![cfg(target_arch = "wasm32")]
 //! First-frame, later-frame and first-pick measurements of value labels
-//! (#626) in a browser, recorded in `ci/shader-compilation.md`. Not a
+//! (#626) and of candle wicks (#688) in a browser, recorded in `ci/shader-compilation.md`. Not a
 //! `*_browser` test, so CI does not run it: build it once per scene and run
 //! each build in a fresh browser.
 //!
@@ -18,6 +18,7 @@ use figgy::FiggyChart;
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
     BarGroups, CategoryBarDirection, CategoryBarLabels, CategoryBarMode, CategoryBarSeriesLabels,
+    RangeColor, RangeWhiskers,
 };
 use renderer::{
     CategoryBarSeries, Color, Config, DataRenderType, PolarOptions, RadarLabels,
@@ -34,6 +35,62 @@ fn categories(n: usize) -> std::sync::Arc<[Category]> {
     (0..n)
         .map(|i| Category::new(format!("c{i}"), format!("C{i}")))
         .collect()
+}
+
+/// The candle scene's columns: 64 rows of rising and falling candles.
+fn candle_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let t: Vec<f64> = (0..64).map(f64::from).collect();
+    let open: Vec<f64> = t.iter().map(|t| 100.0 + 5.0 * (t * 0.3).sin()).collect();
+    let close: Vec<f64> = t
+        .iter()
+        .map(|t| 100.0 + 5.0 * (t * 0.3 + 0.7).sin())
+        .collect();
+    let low = open
+        .iter()
+        .zip(&close)
+        .map(|(o, c)| o.min(*c) - 1.5)
+        .collect();
+    let high = open
+        .iter()
+        .zip(&close)
+        .map(|(o, c)| o.max(*c) + 1.5)
+        .collect();
+    vec![
+        ("cd.t", t),
+        ("cd.open", open),
+        ("cd.close", close),
+        ("cd.low", low),
+        ("cd.high", high),
+    ]
+}
+
+/// `candles`: 64 candles coloured by direction over low–high wicks that
+/// take their bar's fill (#688); `candles-inked` the same with one wick
+/// colour, the control.
+fn candles(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    config.bottom_x.min = -1.0;
+    config.bottom_x.max = 64.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 90.0;
+        axis.max = 110.0;
+    }
+    config.set_bar_groups(Some(BarGroups::new().with_group_width(0.7)));
+    let mut series = SeriesConfig::range_bars("candles", "cd.t", "cd.open", "cd.close");
+    if let DataRenderType::RangeBars(bars) = &mut series.render_type {
+        let wick = RangeWhiskers::new("cd.low", "cd.high", 1.5);
+        bars.whiskers = Some(if name == "candles-inked" {
+            wick.with_color(Some(Color::from_rgb8(70, 70, 70)))
+        } else {
+            wick
+        });
+        bars.color_by = RangeColor::Direction {
+            up: Color::from_rgb8(38, 166, 154),
+            down: Color::from_rgb8(239, 83, 80),
+            total: None,
+        };
+        bars.slot_width = Some(1.0);
+    }
+    (config, vec![series])
 }
 
 fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
@@ -103,6 +160,7 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
             ];
             (config, series)
         }
+        "candles" | "candles-inked" => candles(name, config),
         other => panic!("scene {other}"),
     }
 }
@@ -123,7 +181,10 @@ async fn first_frame_and_first_pick() {
         ("pos", vec![0.0, 1.0, 2.0]),
         ("one", vec![10.0, 20.0, 5.0]),
         ("two", vec![20.0, 10.0, 15.0]),
-    ] {
+    ]
+    .into_iter()
+    .chain(candle_columns())
+    {
         chart.register_column_f64(id, &values).unwrap();
     }
     let current: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
