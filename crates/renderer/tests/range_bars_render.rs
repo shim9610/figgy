@@ -2989,3 +2989,76 @@ fn whiskers_without_a_colour_take_their_bars_fill() {
         }
     }
 }
+
+/// Under `State` and `ByRow` a whisker without a colour takes its row's
+/// fill too, and under `Single` it draws the bytes of a whisker given the
+/// series colour, which is what 0.19.6 drew for it (#688).
+#[test]
+fn whiskers_without_a_colour_follow_every_colour_mode() {
+    let mut r = renderer();
+    let direction = CategoryBarDirection::Vertical;
+    let chart = chart(direction);
+    let with = |color_by: RangeColor, wick: Option<Color>| {
+        let mut series = ranges("one", RED);
+        let (whiskers, mode, _, _, _) = fields(&mut series);
+        *whiskers = Some(RangeWhiskers::new("low", "high", 2.0).with_color(wick));
+        *mode = color_by;
+        series
+    };
+    let state = RangeColor::State {
+        column: "state".into(),
+        styles: vec![RangeStateStyle::new(GREEN), RangeStateStyle::new(BLUE)],
+    };
+    let by_row = RangeColor::ByRow {
+        colors: vec![GREEN, BLUE],
+    };
+    // States 1, 0 and 7 (no style: the series colour); rows cycle.
+    let cases: [(&str, RangeColor, [fn(&[u8]) -> bool; 3]); 2] = [
+        ("State", state, [is_blue, is_green, is_red]),
+        ("ByRow", by_row, [is_green, is_blue, is_green]),
+    ];
+    for (name, color_by, colours) in cases {
+        for scale in [1.0f32, 2.0] {
+            let series = with(color_by.clone(), None);
+            let img = r
+                .export_rgba(
+                    renderer::ExportSource::chart(&chart, std::slice::from_ref(&series)),
+                    renderer::ExportOptions::panel(scale),
+                )
+                .block_on()
+                .unwrap();
+            for (k, is) in colours.into_iter().enumerate() {
+                let region = slot(&chart, direction, k, scale);
+                let painted =
+                    bbox(&img, region, is).unwrap_or_else(|| panic!("{name} {scale}x row {k}"));
+                let (a, b) = value_span(painted, direction);
+                let (ea, eb) = (
+                    value_px(&chart, direction, LOW[k], scale),
+                    value_px(&chart, direction, HIGH[k], scale),
+                );
+                assert!(
+                    (a - ea).abs() <= 1.0 && (b - eb).abs() <= 1.0,
+                    "{name} {scale}x row {k}: its fill spans {a}..{b}, its wick {ea}..{eb}"
+                );
+            }
+        }
+    }
+    for scale in [1.0f32, 2.0] {
+        let draw = |r: &mut Renderer, wick: Option<Color>| {
+            let series = with(RangeColor::Single, wick);
+            r.export_rgba(
+                renderer::ExportSource::chart(&chart, std::slice::from_ref(&series)),
+                renderer::ExportOptions::panel(scale),
+            )
+            .block_on()
+            .unwrap()
+            .rgba
+        };
+        let bare = draw(&mut r, None);
+        let inked = draw(&mut r, Some(RED));
+        assert!(
+            bare == inked,
+            "Single {scale}x: the series-colour whisker's bytes"
+        );
+    }
+}

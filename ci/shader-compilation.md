@@ -528,12 +528,19 @@ Chromium + SwiftShader:
 | Radar without labels (control), after | 4.54 s (3.82–4.59) | 0.09 s (0.09–0.10) | 0.04 s (0.03–0.04) | 465 MiB (451–476) |
 
 Every difference but one is inside the spread of the runs, the
-control's included. The exception is the browser's later frame of the
-one-colour candles, 0.18 s (0.18–0.20) before and 0.26 s (0.21–0.27)
-after. The same entry draws the direction-coloured candles in
-0.24 → 0.25 s, and the one-colour candles' later frame overlaps on
-lavapipe, so this reads as run-to-run variation of a 0.2 s frame rather
-than the shader. It is reported here for the maintainer's review.
+control's included. The exception was the browser's later frame of the
+one-colour candles: 0.18 s (0.18–0.20) before and 0.26 s (0.21–0.27)
+after. Five more runs of that scene each (2026-12-16, same builds,
+alternating) give:
+
+| Candles, one wick colour | First frame | Later frame | First pick |
+|---|---:|---:|---:|
+| before, 5 runs | 2.02 s (1.60–2.13) | 0.17 s (0.16–0.18) | 0.22 s (0.20–0.27) |
+| after, 5 runs | 1.93 s (1.64–2.23) | 0.17 s (0.17–0.19) | 0.27 s (0.19–0.32) |
+
+The later frames match. The first pick's medians differ by 0.05 s with
+overlapping ranges, and in the three-run set the order was the reverse
+(0.32 → 0.33 s). These numbers are run-to-run variation, not the shader.
 A first browser measurement against the old prewarm contract was
 misleading: the bar module's changed source key matched no contract entry,
 so the bar pipelines were not prewarmed and the first frame looked about
