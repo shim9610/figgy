@@ -209,6 +209,37 @@ fn main() {
             .wrapping_add(1_442_695_040_888_963_407);
         ((s >> 33) as f64 / (1u64 << 31) as f64 - 0.5) * 0.35
     };
+    // A host's own source, as a wrapper over a foreign array writes it:
+    // one `write_pair` per value (#692).
+    struct PerValue<'a>(&'a [f64]);
+    impl renderer::HiLoColumnSource for PerValue<'_> {
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+        fn write_pairs(&self, dst: &mut renderer::ColumnPairWriter<'_>) {
+            for (i, &v) in self.0.iter().enumerate() {
+                let hi = v as f32;
+                dst.write_pair(i, hi, (v - hi as f64) as f32);
+            }
+        }
+    }
+    let mut per_value = Vec::new();
+    for k in 0..3 {
+        let t = Instant::now();
+        r.add_hilo_column(format!("pv{k}").as_str(), &PerValue(&x))
+            .unwrap();
+        per_value.push(ms(t));
+        r.remove_column(format!("pv{k}").as_str()).unwrap();
+        r.process_pending_maintenance().unwrap();
+    }
+    println!(
+        "per-value hilo source ({points} f64): {}",
+        per_value
+            .iter()
+            .map(|v| format!("{v:.2}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
     let mut hilo = Vec::new();
     let t = Instant::now();
     r.add_hilo_column("x", &x).unwrap();
