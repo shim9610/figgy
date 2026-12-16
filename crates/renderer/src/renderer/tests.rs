@@ -18105,6 +18105,65 @@ fn ink_masks_are_drawn_by_the_first_pick_not_by_every_prepare() {
     assert_eq!(renderer.ink_mask_draws, 2, "a new display, one more draw");
 }
 
+/// #692: the host may drop the view between the prepare and the first pick.
+/// The pending mask keeps the view's transform uniform, which its series
+/// bind, alive until the pick records it; it was destroyed with the view, and
+/// the deferred draw failed GPU validation ("buffer has been destroyed").
+#[test]
+fn a_pending_ink_mask_outlives_the_view_it_was_prepared_with() {
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    renderer
+        .enable_gpu_picking_blocking(crate::PickingOptions::new())
+        .unwrap();
+    renderer.add_column("ink_x", &vec![0.0, 5.0, 10.0]).unwrap();
+    renderer
+        .add_column("ink_y", &vec![50.0, 50.0, 50.0])
+        .unwrap();
+    let id = renderer
+        .register_chart(
+            typed_pick_config((0.0, 10.0), (0.0, 100.0)),
+            vec![state_test_scatter("line", None, "ink_x", "ink_y")],
+        )
+        .unwrap();
+    // `ink_test_draw` drops its view once the prepare returns; the view's
+    // retired resources are destroyed once their submission completes.
+    ink_test_draw(&mut renderer, id);
+    // Another chart's prepare submits, which hands the view's retired
+    // resources to the queue; they are destroyed once it completes.
+    let other = renderer
+        .register_chart(
+            typed_pick_config((0.0, 10.0), (0.0, 100.0)),
+            vec![state_test_scatter("other", None, "ink_x", "ink_y")],
+        )
+        .unwrap();
+    ink_test_draw(&mut renderer, other);
+    for _ in 0..20 {
+        renderer.service_gpu_completions().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        renderer
+            .ink_masks
+            .iter()
+            .filter(|mask| mask.chart == id)
+            .all(|mask| mask.pending.is_some())
+    );
+    let config = renderer.chart(id).unwrap().config().clone();
+    let mut request = typed_pick_request(&config, typed_pick_position(&config, 5.0, 50.0));
+    request.max_distance_px = 4.0;
+    let result = renderer
+        .chart_mut(id)
+        .unwrap()
+        .pick(request)
+        .unwrap()
+        .resolve_full_blocking()
+        .unwrap();
+    assert_eq!(renderer.ink_mask_draws, 1);
+    assert_eq!(result.hit.map(|hit| hit.series_id), Some("line".into()));
+}
+
 /// #692: a pending mask whose target pipelines were rebuilt between the
 /// prepare and the pick is dropped, not drawn with retired resources: the
 /// pick reports no ink there, and the next on-screen prepare brings it back.

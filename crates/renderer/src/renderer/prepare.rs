@@ -471,6 +471,7 @@ impl PrepareContext<'_> {
                     piece_transforms: Arc::clone(&item.piece_transforms),
                     pieces,
                     depth: probe.needs_depth_stencil(),
+                    _transform_charge: Arc::clone(&item.view._transform_charge),
                 };
                 let panel_rect = item.view.panel_rect;
                 if let Some(slot) = slot.filter(|&slot| self.ink_masks[slot].key.matches(&probe)) {

@@ -71,6 +71,10 @@ pub(in crate::renderer) struct PendingInk {
     /// Whether the panel draws with depth and stencil (a 3D camera or a
     /// stencil clip).
     pub(in crate::renderer) depth: bool,
+    /// Keeps the view's transform uniform, which the series bind, alive
+    /// until the draw is recorded: the host may drop the view between the
+    /// prepare and the first pick (#692).
+    pub(in crate::renderer) _transform_charge: crate::gpu_memory::SharedCharge,
 }
 
 impl Renderer {
