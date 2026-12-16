@@ -3,8 +3,11 @@
 //! [`Plot`](crate::Plot).
 //!
 //! A drag on the plot orbits the camera (`Config::orbit_view`), a scroll, a
-//! pinch or Ctrl + scroll moves it nearer or farther (`Config::zoom_view`),
+//! pinch or Ctrl + scroll moves it farther and back (`Config::zoom_view`),
 //! and a double click restores the builder's camera and the fitted ranges.
+//! The box is fitted to the plot at the default distance and never drawn
+//! larger, so its axes' labels stay on the plot: a zoom in stops at that
+//! first fit.
 //! Annotations sit at fractions of the plot area, the anchors 3D draws.
 
 use std::hash::{Hash, Hasher};
@@ -129,11 +132,17 @@ impl View3dSpec {
 /// # }
 /// ```
 ///
-/// A drag orbits, a scroll or pinch zooms the camera, a double click
-/// resets it; hover, click selection, the arrow keys, the legend and the
+/// A drag orbits, a scroll or pinch zooms the camera out and back in (never
+/// larger than the first fit, which keeps the axes' labels on the plot), a
+/// double click resets it; hover, click selection, the arrow keys, the legend and the
 /// decoration drags (the title, the legend, the colour bar, the box axes,
 /// their tick labels and titles and, with `allow_plot_area_edit`, the plot
 /// area) work as on [`Plot`](crate::Plot).
+///
+/// The box's axis labels and the colour bar take their room first, so a
+/// short plot draws a small box. Give it about 300 × 300 points. Hovering
+/// empty space shows no x/y readout: a point on the screen is no single
+/// data coordinate in 3D.
 #[derive(Clone, Debug)]
 pub struct Plot3D {
     id: crate::options::WidgetId,
@@ -154,7 +163,7 @@ impl Plot3D {
         }
     }
 
-    /// Sets the widget's id, used as given (A2). Without it, the id is the
+    /// Sets the widget's id, used as given. Without it, the id is the
     /// id source given to `new` in the parent `Ui`'s id scope, read back from
     /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
     /// before `show`: for [`export_png`](crate::export_png)
@@ -174,7 +183,7 @@ impl Plot3D {
     }
 
     /// The camera's height above the floor, in degrees, held to
-    /// `-90..=90` as the orbit holds it (default 30; A10). A value that
+    /// `-90..=90` as the orbit holds it (default 30). A value that
     /// is not finite is ignored.
     pub fn elevation(mut self, degrees: f64) -> Self {
         if degrees.is_finite() {
@@ -184,8 +193,11 @@ impl Plot3D {
     }
 
     /// The camera's distance in half-diagonals of the box, held to
-    /// `1.2..=100` as a zoom holds it (default 3; A10). A value that is
-    /// not finite is ignored.
+    /// `1.2..=100` as a zoom holds it (default 3). A value that is
+    /// not finite is ignored. The box is fitted to the plot at 3 and not
+    /// drawn larger nearer than that: a nearer orthographic camera looks
+    /// the same, and a nearer perspective one only steepens the
+    /// perspective.
     pub fn distance(mut self, distance: f64) -> Self {
         if distance.is_finite() {
             self.view.distance = distance.clamp(DISTANCE.0, DISTANCE.1);
@@ -200,7 +212,7 @@ impl Plot3D {
     }
 
     /// The box's proportions along x, y and z (default `[1, 1, 0.75]`),
-    /// each held to `0.05..=20` (A10). A value that is not finite keeps
+    /// each held to `0.05..=20`. A value that is not finite keeps
     /// the default's.
     pub fn box_aspect(mut self, aspect: [f64; 3]) -> Self {
         const DEFAULT: [f64; 3] = [1.0, 1.0, 0.75];
@@ -222,7 +234,7 @@ impl Plot3D {
 
     /// The step between the x axis' ticks, in data units (default: the
     /// fit's). Labels that would crowd a short axis on screen are thinned
-    /// either way (#576).
+    /// either way ([#576](https://github.com/shim9610/figgy/issues/576)).
     pub fn x_tick_spacing(mut self, step: f64) -> Self {
         self.view.spacing[0] = (step.is_finite() && step > 0.0).then_some(step);
         self
@@ -671,8 +683,8 @@ impl<'a> Points3D<'a> {
 /// axes, tick labels and axis titles) at the camera shown, so it follows
 /// an orbit; it never moves right of its place in the layout. The bar's
 /// offset does not reflow the layout. Once the user drags the bar, it stays
-/// where they put it. Placement only (rule 1). A workaround until the
-/// renderer anchors a 3D chart's colour bar to the box (#578).
+/// where they put it. Placement only. A workaround until the
+/// renderer anchors a 3D chart's colour bar to the box ([#578](https://github.com/shim9610/figgy/issues/578)).
 pub(crate) fn fit_box_inset(
     renderer: &mut renderer::Renderer,
     id: renderer::ChartId,

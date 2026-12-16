@@ -66,7 +66,7 @@ impl Plot {
         }
     }
 
-    /// Sets the widget's id, used as given (A2). Without it, the id is the
+    /// Sets the widget's id, used as given. Without it, the id is the
     /// id source given to `new` in the parent `Ui`'s id scope, read back from
     /// [`PlotResponse::id`](crate::PlotResponse::id). Set it to know the id
     /// before `show`: for `set_primary_drag`, [`export_png`](crate::export_png)
@@ -209,7 +209,7 @@ pub(crate) struct General<'a> {
 
 /// Each item's identity: its kind, its name and, for items of one kind
 /// sharing a name, their order among them. An item removed or moved keeps
-/// its identity, so the next item never draws its columns (B1).
+/// its identity, so the next item never draws its columns.
 fn item_keys(items: &[Item<'_>]) -> Vec<u64> {
     let mut seen: std::collections::HashMap<(std::mem::Discriminant<Item<'_>>, &str), u64> =
         std::collections::HashMap::new();
@@ -278,6 +278,28 @@ impl<'a> General<'a> {
 /// (`item_keys`): never shown to the host.
 fn column_id(plot: egui::Id, key: u64, role: crate::items::Role) -> String {
     format!("egui_figure/{:016x}/{key:016x}/{role}", plot.value())
+}
+
+/// Removes `columns` from the pool, every one even when one fails: the
+/// clean-up of a creation that failed. The first failure is returned, and
+/// the caller reports it in place of its own error: memory left in the
+/// pool is the graver of the two.
+fn remove_columns(
+    renderer: &mut Renderer,
+    columns: &[(String, ColumnGeneration)],
+) -> Result<(), Error> {
+    let mut first = Ok(());
+    for (column, generation) in columns {
+        let removed = if generation.record {
+            renderer.remove_record(column)
+        } else {
+            renderer.remove_column(column)
+        };
+        if first.is_ok() {
+            first = removed.map(drop);
+        }
+    }
+    first.map_err(Error::from)
 }
 
 impl General<'_> {
@@ -476,11 +498,16 @@ impl General<'_> {
             write_angle_labels(&mut config, polar.angle_labels);
         }
         shell::write_chrome(&mut config, frame.options, &legend);
-        let series: Vec<SeriesConfig> = all
+        let mut series: Vec<SeriesConfig> = all
             .into_iter()
             .filter(|(_, hidden)| !hidden)
             .map(|(series, _)| series)
             .collect();
+        // Without a host style, strokes drawn over the plot take the
+        // visuals' ink, as the chrome does (`shell::write_ink`).
+        if frame.options.style.is_none() {
+            frame.ink.write_series_ink(&mut series);
+        }
         (config, series)
     }
 
@@ -690,11 +717,17 @@ impl General<'_> {
             });
         }
         self.attempts.set(self.attempts.get() + attempts);
+        match columns {
+            // The columns uploaded before a refusal are the slot's: its
+            // release frees them.
+            Some(columns) => columns.extend(fresh),
+            // A plot being created has no slot to own them yet: a refusal
+            // takes back what this call uploaded.
+            None if error.is_some() => remove_columns(renderer, &fresh)?,
+            None => {}
+        }
         if let Some(error) = error {
             return Err(error);
-        }
-        if let Some(columns) = columns {
-            columns.extend(fresh);
         }
         if let Some(mark) = mark {
             *mark |= reshaped;
@@ -728,12 +761,36 @@ impl PlotKind for General<'_> {
         // columns unchanged only if their generations were kept: keep them
         // by uploading here and again in `sync` only when they differ.
         self.upload(renderer, None, frame.id)?;
-        let mut base = renderer::default::default_config();
+        let mut base = shell::default_config(frame.pixels_per_point);
         base.layout_state = LayoutState::Fitted;
         base.chart_area = renderer::layout::ChartArea(frame.panel);
         shell::leave_data_area(&mut base);
         let (config, series) = self.document(base, frame, None);
-        let id = renderer.register_chart(config, series)?;
+        let id = match renderer.register_chart(config, series) {
+            Ok(id) => id,
+            Err(error) => {
+                // No chart and no slot: the columns go with the refusal.
+                let mut uploaded = Vec::new();
+                for (index, item) in self.items.iter().enumerate() {
+                    if empty(item) {
+                        continue;
+                    }
+                    let revision = item.revision();
+                    item.for_each_upload(|role, upload| {
+                        uploaded.push((
+                            column_id(frame.id, self.keys[index], role),
+                            ColumnGeneration {
+                                revision,
+                                len: upload.len(),
+                                record: matches!(upload, Upload::Record(_)),
+                            },
+                        ));
+                    });
+                }
+                remove_columns(renderer, &uploaded)?;
+                return Err(error.into());
+            }
+        };
         self.created = true;
         Ok(Target::Chart(id))
     }
@@ -814,19 +871,40 @@ impl PlotKind for General<'_> {
         // A host style removed: the chrome it wrote goes with it. The
         // document is rebuilt from the default one, as a new chart's is,
         // and keeps its view (#619 review, 2).
-        let unstyled = frame.options.style.is_none() && slot.applied_style.is_some();
+        // Without a host style, the default chrome is sized for the
+        // display: a plot moved to a display of another scale is rebuilt
+        // the same way.
+        let created_at = *slot.default_scale.get_or_insert(frame.pixels_per_point);
+        let unstyled = frame.options.style.is_none()
+            && (slot.applied_style.is_some() || created_at != frame.pixels_per_point);
         let rewritten = slot.spec != Some(spec) || !placed || unstyled;
         if rewritten {
             let view = renderer.chart(id)?.view_state();
             let mut base = if unstyled {
-                let mut base = renderer::default::default_config();
+                let mut base = shell::default_config(frame.pixels_per_point);
                 base.layout_state = LayoutState::Fitted;
+                slot.default_scale = Some(frame.pixels_per_point);
                 base
             } else {
                 renderer.chart(id)?.config().clone()
             };
-            shell::place(&mut base, frame.panel);
-            let (config, series) = self.document(base, frame, slot.host_ray);
+            let natural = if unstyled { None } else { slot.natural_margins };
+            // Until a roomy size has fitted them, the margins start from
+            // the default document's: a plot made short does not keep the
+            // halved ones once it has room.
+            let start = natural.unwrap_or_else(|| {
+                shell::out_margins(&shell::default_config(frame.pixels_per_point))
+            });
+            let shrunk = shell::place(&mut base, frame.panel, Some(start));
+            let (mut config, series) = self.document(base, frame, slot.host_ray);
+            if !shrunk && natural.is_none() && config.layout_state.is_fitted() {
+                // No margins kept from a roomy size yet (the plot was made
+                // short, or rebuilt from the default document): fit them
+                // now, as registration fits a new chart's, since a state
+                // edit keeps the margins it is given.
+                let fitted = renderer::Chart::new(config.clone());
+                shell::set_out_margins(&mut config, shell::out_margins(fitted.config()));
+            }
             if config.colorbar.is_none() {
                 // A bar shown again is placed afresh, not where a drag of
                 // the old one left it.
@@ -835,6 +913,9 @@ impl PlotKind for General<'_> {
                 slot.box_camera = None;
             }
             renderer.chart_mut(id)?.set_state(config, series)?;
+            if !shrunk {
+                slot.natural_margins = Some(shell::out_margins(renderer.chart(id)?.config()));
+            }
             if unstyled {
                 renderer.chart_mut(id)?.set_view_state(view)?;
             }
@@ -1110,6 +1191,10 @@ impl PlotKind for General<'_> {
         view.left_y.min = bounds.min[1];
         view.left_y.max = bounds.max[1];
         renderer.chart_mut(id)?.set_view_state(view)?;
+        // A polar plot's zoom moves only the radius: its angle ticks stay.
+        if let Some(polar) = &self.polar {
+            write_angle_spacing(renderer, id, polar)?;
+        }
         Ok(())
     }
 
@@ -1224,19 +1309,36 @@ fn fit_polar(
         None => view.left_y.min = view.left_y.min.min(0.0),
     }
     renderer.chart_mut(id)?.set_view_state(view)?;
-    // A numeric angle axis ticks every twelfth of a turn (30°), which the
-    // view's range sets back to automatic.
-    if !categorical {
-        let mut config = renderer.chart(id)?.config().clone();
-        let every = match polar.angle_labels {
-            crate::AngleLabels::Every(k) => f64::from(k.max(1)),
-            _ => 1.0,
-        };
-        config.bottom_x.major_spacing = polar.turn() / 12.0 * every;
-        renderer.chart_mut(id)?.set_config(config)?;
-    }
+    write_angle_spacing(renderer, id, polar)?;
     renderer.chart_mut(id)?.fit_radial_labels()?;
     keep_legend_off_the_circle(renderer, id)?;
+    Ok(())
+}
+
+/// A numeric angle axis ticks every twelfth of a turn (30°, or every k-th
+/// of those with `AngleLabels::Every(k)`). Every view write sets the
+/// axis's spacing back to automatic, so each one that a polar plot makes
+/// (the fit and a zoom of the radius) writes it again after.
+fn write_angle_spacing(
+    renderer: &mut Renderer,
+    id: renderer::ChartId,
+    polar: &PolarSpec,
+) -> Result<(), Error> {
+    let config = renderer.chart(id)?.config();
+    if config.bottom_x.categories.is_some() {
+        return Ok(());
+    }
+    let every = match polar.angle_labels {
+        crate::AngleLabels::Every(k) => f64::from(k.max(1)),
+        _ => 1.0,
+    };
+    let spacing = polar.turn() / 12.0 * every;
+    if config.bottom_x.major_spacing == spacing {
+        return Ok(());
+    }
+    let mut config = config.clone();
+    config.bottom_x.major_spacing = spacing;
+    renderer.chart_mut(id)?.set_config(config)?;
     Ok(())
 }
 
@@ -1362,7 +1464,7 @@ fn names_stale_data(
 /// Ends a data selection, and drops a hover pick, that names data the
 /// plot no longer has (`names_stale_data`). Left in place, either would
 /// report an index the host cannot look up, and the selection would draw
-/// its highlight on nothing (B1, B4).
+/// its highlight on nothing.
 fn drop_stale_picks(
     items: &[Item<'_>],
     keys: &[u64],

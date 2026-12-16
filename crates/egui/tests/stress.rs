@@ -1841,10 +1841,10 @@ fn a_plot_without_a_context_reports_it() {
     );
 }
 
-/// The same plot id shown twice in a frame (a host's id clash): the two
-/// would share one chart, drawn in one of the two places, silently. egui's
-/// own id-clash warning now marks both (in builds where egui warns, the
-/// default in debug builds); no panic and no renderer error.
+/// The same plot id shown twice in a frame (a host's id clash): the first
+/// draws, the second reports `Error::DuplicateId` (in every build, #686),
+/// and egui's own id-clash warning marks both where egui warns (the
+/// default in debug builds); no panic.
 #[test]
 fn the_same_plot_id_shown_twice_shows_egui_s_id_clash_warning() {
     let warning_pixels = |same: bool| {
@@ -1888,11 +1888,18 @@ fn the_same_plot_id_shown_twice_shows_egui_s_id_clash_warning() {
         if let Some(dir) = shots_dir() {
             let _ = image.save(format!("{dir}/same-id-twice-{same}.png"));
         }
-        assert!(
-            h.state().seen.errors.is_empty(),
-            "{:?}",
-            h.state().seen.errors
-        );
+        let errors = &h.state().seen.errors;
+        if same {
+            assert!(
+                !errors.is_empty()
+                    && errors
+                        .iter()
+                        .all(|e| e.contains("another widget shown in this frame")),
+                "{errors:?}"
+            );
+        } else {
+            assert!(errors.is_empty(), "{errors:?}");
+        }
         image
             .pixels()
             .filter(|p| {

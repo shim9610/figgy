@@ -2,7 +2,7 @@
 
 use renderer::FiggyError;
 
-/// An error the renderer reported (A3): its message, with the renderer's
+/// An error the renderer reported: its message, with the renderer's
 /// own error as [`std::error::Error::source`]. Opaque, so the crate's
 /// error type does not change with the renderer's.
 #[derive(Debug)]
@@ -43,6 +43,13 @@ pub enum Error {
     /// The widget is not in the context's registry: it was removed, or it
     /// belongs to a context that was shut down.
     UnknownWidget,
+    /// Another widget shown in this pass has the same id: the first one
+    /// shown draws, this one draws nothing. Give each its own id source
+    /// (`new`), `.id`, or a `ui.push_id` scope.
+    DuplicateId {
+        /// The id both widgets resolved to.
+        id: egui::Id,
+    },
     /// The automatic bounds could not be fitted.
     Fit(RendererError),
     /// The style could not be applied to the chart.
@@ -71,7 +78,7 @@ pub enum Error {
     /// plot's x axis, which this release moves for one group at a time:
     /// the plot draws the first group only. Show series sampled at other
     /// rates or starts in separate `MonotonicPlot`s; lines of one group
-    /// (channels of one source) share a plot as they are (#618).
+    /// (channels of one source) share a plot as they are ([#618](https://github.com/shim9610/figgy/issues/618)).
     SeveralLiveGroups {
         /// The groups given, in order; the first is drawn.
         groups: Vec<String>,
@@ -90,6 +97,10 @@ impl std::fmt::Display for Error {
             Self::UnknownWidget => {
                 f.write_str("the widget is not registered in this figgy context")
             }
+            Self::DuplicateId { id } => write!(
+                f,
+                "another widget shown in this frame has the id {id:?}: give each its own id"
+            ),
             Self::Fit(error) => write!(f, "the bounds could not be fitted: {error}"),
             Self::Style(error) => write!(f, "the style could not be applied: {error}"),
             Self::ChannelCount { expected, got } => write!(

@@ -61,7 +61,7 @@ mod sealed {
 /// Implemented for the slices a host holds (`[f64]`, `[f32]`, `[u32]`,
 /// `[Option<f64>]`) and for `Vec`s, arrays, `Box<[T]>`, `Arc<[T]>` and
 /// `Rc<[T]>` of them. The data enters the renderer
-/// only as a `ColumnSource` (rule 5), borrowed for the frame: nothing is
+/// only as a `ColumnSource`, borrowed for the frame: nothing is
 /// copied or kept. The upload methods forward to the data's
 /// `ColumnSource`; a host lends its own source through [`HostColumn`] rather
 /// than implementing them.
@@ -420,8 +420,9 @@ pub struct Line<'a> {
 
 impl<'a> Line<'a> {
     /// A line named `name` (its legend entry) through the host's `x` and `y`
-    /// columns: slices such as `&[f64]` or `&[f32]`, or any type that
-    /// implements [`ColumnSource`].
+    /// columns: `&data` of any [`PlotData`] (`&xs`, `xs.as_slice()`,
+    /// `&[1.0, 2.0]`), or a host's own [`ColumnSource`] wrapped in
+    /// [`HostColumn`] (see [`PlotColumn`]).
     pub fn new<X, Y>(name: impl Into<String>, x: X, y: Y) -> Self
     where
         X: Into<PlotColumn<'a>>,
@@ -656,7 +657,7 @@ impl<'a> BarChart<'a> {
 }
 
 /// A histogram of host-binned data: bin `i` spans `edges[i]..edges[i + 1]`
-/// and is `counts[i]` high. The host bins the data (rule 1); the plot draws
+/// and is `counts[i]` high. The host bins the data; the plot draws
 /// the bins.
 pub struct Histogram<'a> {
     pub(crate) name: String,
@@ -786,8 +787,8 @@ impl<'a> Heatmap<'a> {
 }
 
 /// Box plots of the host's five-number summaries, one box per category,
-/// in egui_plot's `BoxSpread` order. The host computes the summaries
-/// (rule 1); the plot draws them.
+/// in egui_plot's `BoxSpread` order. The host computes the summaries;
+/// the plot draws them.
 pub struct BoxPlot<'a> {
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
@@ -1218,7 +1219,7 @@ pub(crate) enum Item<'a> {
 
 /// A value for a readout, to six significant digits: whole numbers below
 /// 1e7 as they are, an exponent below 1e-4 or from 1e7, trailing zeros
-/// trimmed. `3e-8` reads `3e-8`, not `0` (#619 review, 3).
+/// trimmed. `3e-8` reads `3e-8`, not `0`.
 pub(crate) fn shown_value(value: f64) -> String {
     if !value.is_finite() {
         return format!("{value}");
@@ -1380,7 +1381,7 @@ impl<'a> Item<'a> {
     }
 
     /// The colour the host gave the item with `.color`, if any: a named
-    /// theme keeps it (A4).
+    /// theme keeps it.
     pub(crate) fn explicit_color(&self) -> Option<egui::Color32> {
         match self {
             Self::Line(item) => item.color,

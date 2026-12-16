@@ -3261,7 +3261,9 @@ fn a_3d_plot_draws_picks_orbits_zooms_resets_and_exports() {
     harness.state_mut().seen.view_changed = false;
     harness.hover_at(start);
     harness.step();
-    harness.event(egui::Event::Zoom(1.5));
+    // A pinch out: the box is at its first fit, which a zoom in never
+    // passes (#686).
+    harness.event(egui::Event::Zoom(1.0 / 1.5));
     harness.run_steps(3);
     let zoomed = harness.render().expect("render");
     assert_ne!(

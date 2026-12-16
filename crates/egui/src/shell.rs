@@ -361,7 +361,7 @@ struct Shown {
     selected_in_view: Option<bool>,
     /// The automatic bounds were fitted this frame (a reset, new data).
     fitted: bool,
-    /// The plot was evicted and uploaded again this frame (A1).
+    /// The plot was evicted and uploaded again this frame.
     reloaded: bool,
 }
 
@@ -642,7 +642,12 @@ pub(crate) fn show<R, K: PlotKind>(
         };
         let mut reloaded = false;
         let slot = match widgets.entry(id) {
-            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Occupied(entry) => {
+                if entry.get().shown.same_pass(&shown_at) {
+                    return failed(Error::DuplicateId { id });
+                }
+                entry.into_mut()
+            }
             std::collections::hash_map::Entry::Vacant(entry) => {
                 let created = kind.create(renderer, &frame);
                 count(kind);
@@ -730,6 +735,16 @@ pub(crate) fn show<R, K: PlotKind>(
             .show_tooltip
             .then(|| {
                 let values = hovered.as_ref().and_then(|hovered| kind.readout(hovered));
+                // The pointer's coordinates read as the plot's axes: angle
+                // and radius on a polar plot; a 3D plot's screen position
+                // is no data coordinate, so it shows none.
+                let pointer = match config {
+                    Some(config) if config.view_3d().is_some() => None,
+                    Some(config) if config.polar().is_some() => {
+                        pointer.map(|at| (["angle", "radius"], at))
+                    }
+                    _ => pointer.map(|at| (["x", "y"], at)),
+                };
                 tooltip_text(renderer, target, hovered.as_ref(), pointer, values)
             })
             .flatten();
@@ -1046,8 +1061,10 @@ fn update<K: PlotKind>(
     moved: &mut [bool; 2],
     follow: Follow<'_>,
 ) -> Result<bool, Error> {
-    let target = slot.target;
     kind.sync(renderer, slot, frame)?;
+    // Read after the sync: a monotonic plot restyled or moved to another
+    // display scale is registered afresh (`WidgetSlot::retarget`).
+    let target = slot.target;
 
     // The bounds: automatic ones are fitted once per data and document;
     // the user's are applied when the chart drifted from them.
@@ -1208,7 +1225,15 @@ fn update<K: PlotKind>(
                 } else {
                     factor[1]
                 };
-                camera_moved |= view.zoom_view(f64::from(factor));
+                // The box is fitted at the first camera distance and never
+                // drawn larger, so a zoom in from there moves no pixel: it
+                // is no move (the wheel stays the zoom's, as at any zoom
+                // limit).
+                let mut zoomed = view.clone();
+                if zoomed.zoom_view(f64::from(factor)) && box_moved(&view, &zoomed) {
+                    view = zoomed;
+                    camera_moved = true;
+                }
             }
             if camera_moved {
                 target.write_config(renderer, view)?;
@@ -1317,6 +1342,27 @@ fn update<K: PlotKind>(
             .and_then(|entry| rows.get(entry).copied());
     }
     Ok(outcome.repaint)
+}
+
+/// Whether the 3D box of `after` is drawn elsewhere than `before`'s: a
+/// corner moves by a hundredth of a pixel or more. A camera distance change
+/// that only moves depth (an orthographic camera inside its first fit) is
+/// not.
+fn box_moved(before: &Config, after: &Config) -> bool {
+    let (Some(a), Some(b)) = (before.view_matrix(), after.view_matrix()) else {
+        return true;
+    };
+    (0..8).any(|corner| {
+        let t = [
+            f64::from(corner & 1),
+            f64::from((corner >> 1) & 1),
+            f64::from((corner >> 2) & 1),
+        ];
+        match (a.project(t), b.project(t)) {
+            (Some(p), Some(q)) => (p[0] - q[0]).abs() >= 0.01 || (p[1] - q[1]).abs() >= 0.01,
+            _ => true,
+        }
+    })
 }
 
 /// A live plot's follow state for one frame.
@@ -2001,7 +2047,7 @@ fn px_to_points(rect: Rect, pixels_per_point: f32) -> egui::Rect {
 /// A chart area is unsigned, and a widget scrolled out through the top or
 /// left of the window has a negative corner. The chart is prepared at its
 /// true size with the negative coordinates of its corner replaced by 0, and
-/// the paint moves it back by the difference (`PaintTarget::place`, #581),
+/// the paint moves it back by the difference (`PaintTarget::place`, [#581](https://github.com/shim9610/figgy/issues/581)),
 /// so it keeps its place and size and the target cuts it.
 pub(crate) fn place_px(rect: egui::Rect, pixels_per_point: f32) -> (Rect, [i32; 2]) {
     let x0 = (rect.min.x * pixels_per_point).round();
@@ -2041,19 +2087,48 @@ impl Space {
 }
 
 /// The chart area moved to `panel`, with the parent's insets followed.
-pub(crate) fn place(config: &mut Config, panel: Rect) {
+/// A layout the widget keeps fitted starts from `natural`, the outer
+/// margins it last had at a size that needed no shrinking, so a plot that
+/// was once too short for them takes them back when it grows; one the user
+/// laid out keeps its own. `true` when the margins had to shrink.
+pub(crate) fn place(config: &mut Config, panel: Rect, natural: Option<[f32; 4]>) -> bool {
     let before = config.has_insets().then(|| config.clone());
     config.chart_area = ChartArea(panel);
     if let Some(before) = before {
         config.follow_parent_areas(&before, None);
     }
+    if let Some(natural) = natural
+        && config.layout_state.is_fitted()
+    {
+        set_out_margins(config, natural);
+    }
+    let margins = out_margins(config);
     leave_data_area(config);
+    out_margins(config) != margins
+}
+
+/// Writes the four axes' outer margins: top, bottom, left, right.
+pub(crate) fn set_out_margins(config: &mut Config, [top, bottom, left, right]: [f32; 4]) {
+    config.top_x.out_margin = top;
+    config.bottom_x.out_margin = bottom;
+    config.left_y.out_margin = left;
+    config.right_y.out_margin = right;
+}
+
+/// The four axes' outer margins: top, bottom, left, right.
+pub(crate) fn out_margins(config: &Config) -> [f32; 4] {
+    [
+        config.top_x.out_margin,
+        config.bottom_x.out_margin,
+        config.left_y.out_margin,
+        config.right_y.out_margin,
+    ]
 }
 
 /// Halves the axes' outer margins until the panel keeps a data area: a
 /// short or narrow plot (the default margins are up to 110 pt) is
 /// registered with room to draw, and the layout fit that follows sets its
-/// margins from its labels (#619 review, 7).
+/// margins from its labels.
 pub(crate) fn leave_data_area(config: &mut Config) {
     for _ in 0..8 {
         if config.data_area().is_ok() {
@@ -2147,7 +2222,7 @@ fn gather(
 
 /// Applies `style` to the document and series of `target`.
 /// `explicit` names the colour the host gave a series (by series id): a
-/// theme's palette does not replace it (A4).
+/// theme's palette does not replace it.
 pub(crate) fn apply_style(
     renderer: &mut Renderer,
     target: Target,
@@ -2198,7 +2273,16 @@ pub(crate) fn write_ink(
 ) -> Result<(), Error> {
     let mut config = target.config(renderer)?.clone();
     ink.write_ink(&mut config);
-    target.write_config(renderer, config)
+    target.write_config(renderer, config)?;
+    // The strokes series draw over the plot follow it (`document` writes
+    // them into a rebuilt document; a mode switch rewrites them here).
+    let current = target.series(renderer)?;
+    let mut series = current.to_vec();
+    ink.write_series_ink(&mut series);
+    if series.as_slice() != current {
+        target.write_series(renderer, series)?;
+    }
+    Ok(())
 }
 
 /// `styled` with the x-to-pixel mapping of `current`: its chart area, its
@@ -2236,12 +2320,12 @@ pub(crate) fn selected(renderer: &Renderer, target: Target) -> Result<Option<Dat
 }
 
 /// The hover readout: the picked datum (with a monotonic sample's kept
-/// `(x, y)`) and the pointer's data coordinates.
+/// `(x, y)`) and the pointer's data coordinates, with their axes' names.
 fn tooltip_text(
     renderer: &Renderer,
     target: Target,
     hovered: Option<&DataIndex>,
-    pointer: Option<[f64; 2]>,
+    pointer: Option<([&str; 2], [f64; 2])>,
     values: Option<String>,
 ) -> Option<String> {
     let datum = hovered.map(|hovered| {
@@ -2293,9 +2377,27 @@ fn tooltip_text(
     });
     match (datum, pointer) {
         (Some(datum), _) => Some(datum),
-        (None, Some([x, y])) => Some(format!("x = {x:.4}\ny = {y:.4}")),
+        (None, Some(([first, second], [a, b]))) => {
+            Some(format!("{first} = {a:.4}\n{second} = {b:.4}"))
+        }
         (None, None) => None,
     }
+}
+
+/// The renderer's default document with its chrome (text sizes, tick
+/// lengths, strokes, paddings) sized for a display of `pixels_per_point`:
+/// the widget draws in physical pixels, so a plot without a host style
+/// reads at the same size in points on every display.
+pub(crate) fn default_config(pixels_per_point: f32) -> Config {
+    let mut config = renderer::default::default_config();
+    if pixels_per_point.is_finite() && pixels_per_point > 0.0 && pixels_per_point != 1.0 {
+        let layout = config.layout_state.clone();
+        config.scale_in_place(pixels_per_point);
+        // Scaling marks a drawing at another scale as fixed; this is the
+        // document itself, laid out as before.
+        config.layout_state = layout;
+    }
+    config
 }
 
 /// The document's chrome from the builders, and the legend over the items

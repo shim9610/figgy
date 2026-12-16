@@ -36,7 +36,7 @@ impl Default for FiggyOptions {
 /// Everything figgy keeps in egui-wgpu's `CallbackResources`: the renderer
 /// and the plot registry. Stored as a plain value: a paint callback's
 /// `prepare` gets `&mut` access and its `paint` `&` access, and the split
-/// frame API needs no more, so the crate adds no lock (rule 4).
+/// frame API needs no more, so the crate adds no lock.
 pub(crate) struct FiggyState {
     pub(crate) renderer: Renderer,
     /// The plot registry, the one container the plan names: each plot's
@@ -48,13 +48,13 @@ pub(crate) struct FiggyState {
     /// Moves whenever plots' GPU memory is freed (a forget, an eviction):
     /// a refused upload is tried again after it moved.
     pub(crate) freed: u64,
-    /// The plots and pies evicted to make room (A1), by id, with the data
+    /// The plots and pies evicted to make room, by id, with the data
     /// selection they had: shown again, each uploads from the host's data,
     /// takes its selection back and reports `reloaded`.
     pub(crate) evicted: HashMap<egui::Id, Kept>,
     /// The plots and pies evicted so far (test support).
     pub(crate) evictions: u64,
-    /// When widgets were shown, by viewport frame (A1).
+    /// When widgets were shown, by viewport frame.
     pub(crate) recency: Recency,
     /// The column uploads each plot asked of the renderer, refused ones
     /// included: test support (`test-internals`).
@@ -70,6 +70,9 @@ pub(crate) struct ShownAt {
     pub(crate) viewport: egui::ViewportId,
     pub(crate) frame: u64,
     pub(crate) tick: u64,
+    /// The context's pass: two widgets shown in one pass with one id are
+    /// the same widget shown twice.
+    pub(crate) pass: u64,
 }
 
 impl ShownAt {
@@ -80,7 +83,14 @@ impl ShownAt {
             viewport: ctx.viewport_id(),
             frame: ctx.cumulative_frame_nr(),
             tick: 0,
+            pass: ctx.cumulative_pass_nr(),
         }
+    }
+
+    /// Whether a widget last shown at `self` is shown again at `now`: in
+    /// the same pass of the same viewport.
+    pub(crate) fn same_pass(&self, now: &ShownAt) -> bool {
+        self.viewport == now.viewport && self.pass == now.pass
     }
 }
 
@@ -152,6 +162,7 @@ mod tests {
             viewport,
             frame,
             tick: 0,
+            pass: frame,
         }
     }
 
@@ -209,7 +220,7 @@ impl FiggyState {
     }
 
     /// Evicts the widget, other than `except`, shown least recently and
-    /// not kept alive (A1), `false` when there is none. Only a widget shown
+    /// not kept alive, `false` when there is none. Only a widget shown
     /// neither in its viewport's latest frame nor in the one before
     /// qualifies: one shown last frame may yet be shown later in this one,
     /// after the plot asking for room (N1). A widget in a viewport egui no
@@ -448,7 +459,7 @@ impl FiggyContext {
     /// latest frame of its viewport, or in a viewport egui no longer
     /// repaints (closed, or idle while another viewport ran two frames),
     /// `keep_alive` ones included, and returns how many it
-    /// freed (A1). Call it after the frame's plots were shown. Each keeps
+    /// freed. Call it after the frame's plots were shown. Each keeps
     /// its egui-side state and uploads again from the host's data when
     /// shown, reporting [`PlotResponse::reloaded`](crate::PlotResponse::reloaded).
     pub fn clear_unused(&self) -> Result<usize, Error> {
@@ -529,7 +540,7 @@ impl FiggyContext {
     /// Removes the plot `id`'s chart, its columns and its registry entry,
     /// and what `ctx`'s memory keeps for it (its bounds, hidden items,
     /// tool, selection and refused upload). A plot shown again is created
-    /// afresh, and a plot whose upload was refused tries again (B13).
+    /// afresh, and a plot whose upload was refused tries again.
     pub fn forget(&self, ctx: &egui::Context, id: egui::Id) -> Result<(), Error> {
         crate::shell::forget_memory(ctx, id);
         self.with_state(|state| {
