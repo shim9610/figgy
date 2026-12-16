@@ -1969,7 +1969,7 @@ have no per-bar overrides. A slot with a zero mask sets nothing:
 
 | Slot | Lanes |
 |---|---|
-| `RANGE_SLOT_WHISKER` (0) | fill = the whisker colour (the series colour by default), gap = the whisker width px |
+| `RANGE_SLOT_WHISKER` (0) | fill = the whisker colour, set only for an explicit `RangeWhiskers::color` (without it the whisker takes its bar's fill, `range_fill`, #688), gap = the whisker width px |
 | `RANGE_SLOT_CONNECTOR` (1) | fill = the connector colour, gap = its width px |
 | `RANGE_SLOT_UP` (2), `_DOWN` (3), `_TOTAL` (4) | fill = the direction and total colours of `RangeColor::Direction` |
 | `RANGE_SLOT_PROGRESS` (5) | width ratio = the remaining opacity of `RangeProgress` |
