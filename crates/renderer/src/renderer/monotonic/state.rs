@@ -907,6 +907,7 @@ mod tests {
         let out = std::cell::Cell::new(false);
         let mut writer = ColumnPairWriter::from_bytes_for_test(&mut bytes, &out);
         source.write_pairs(&mut writer);
+        drop(writer);
         assert!(!out.get());
         bytes
             .chunks_exact(8)

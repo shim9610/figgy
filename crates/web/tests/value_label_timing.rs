@@ -12,7 +12,9 @@
 //! done
 //! ```
 //!
-//! The scenes are those of `crates/renderer/tests/value_label_measure.rs`.
+//! The scenes are those of `crates/renderer/tests/value_label_measure.rs`,
+//! and `line` (#692): one line of `LINE_POINTS` noisy samples, whose later
+//! frame moves the x range.
 
 use figgy::FiggyChart;
 use renderer::config::{Category, TickVisibility};
@@ -161,8 +163,39 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
             (config, series)
         }
         "candles" | "candles-inked" => candles(name, config),
+        "line" => {
+            config.bottom_x.min = 0.0;
+            config.bottom_x.max = 100.0;
+            for axis in [&mut config.left_y, &mut config.right_y] {
+                axis.min = -2.0;
+                axis.max = 2.0;
+            }
+            (config, vec![SeriesConfig::line("noise", "ln.x", "ln.y")])
+        }
         other => panic!("scene {other}"),
     }
+}
+
+/// The `line` scene's sample count (#692).
+const LINE_POINTS: usize = 1_000_000;
+
+/// The `line` scene's columns: a sine with a faster cosine and
+/// deterministic noise, over x 0..100.
+fn line_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let step = 100.0 / (LINE_POINTS - 1) as f64;
+    let x: Vec<f64> = (0..LINE_POINTS).map(|i| i as f64 * step).collect();
+    let mut state = 1u64;
+    let y = x
+        .iter()
+        .map(|x| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let noise = ((state >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 0.2;
+            x.sin() + 0.2 * (4.0 * x).cos() + noise
+        })
+        .collect();
+    vec![("ln.x", x), ("ln.y", y)]
 }
 
 fn now() -> f64 {
@@ -184,7 +217,11 @@ async fn first_frame_and_first_pick() {
     ]
     .into_iter()
     .chain(candle_columns())
-    {
+    .chain(if name == "line" {
+        line_columns()
+    } else {
+        Vec::new()
+    }) {
         chart.register_column_f64(id, &values).unwrap();
     }
     let current: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
@@ -204,8 +241,13 @@ async fn first_frame_and_first_pick() {
     // A later frame: the value axis' top moved, so the labels and the
     // series are placed again with every pipeline compiled.
     let mut moved: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
-    for axis in [&mut moved.left_y, &mut moved.right_y] {
-        axis.max *= 1.05;
+    if name == "line" {
+        moved.bottom_x.min += 0.2;
+        moved.bottom_x.max += 0.2;
+    } else {
+        for axis in [&mut moved.left_y, &mut moved.right_y] {
+            axis.max *= 1.05;
+        }
     }
     let started = now();
     chart

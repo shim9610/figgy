@@ -15,9 +15,10 @@ pub const COLUMN_VALUE_BYTES: usize = std::mem::size_of::<f32>() * COLUMN_VALUE_
 /// upload expands the compact values on the GPU.
 pub(crate) const COLUMN_SINGLE_LANE_BYTES: usize = std::mem::size_of::<f32>();
 
-/// Values a bulk write of the built-in slice sources encodes into its stack
-/// block before one copy into staging (#692): a batching parameter, not a
-/// limit; every value is written.
+/// Values the writer encodes into its stack block before one copy into
+/// staging (#692), for the per-value writes and the built-in slice sources'
+/// bulk write alike: a batching parameter, not a limit; every value is
+/// written.
 const WRITE_BLOCK_VALUES: usize = 512;
 
 /// Which lanes of the pool's `(hi, lo)` pair a [`ColumnSource`] writes
@@ -67,6 +68,25 @@ pub struct ColumnPairWriter<'a> {
     bounds: EncodedBounds,
     /// The column's uniform step, measured as the pairs are written (#134).
     step: Option<&'a mut UniformStep>,
+    /// `dst`'s length in values, counted once.
+    len: usize,
+    /// The per-value writes not yet in `dst` (#692): a run of consecutive
+    /// indices from `block_start`, each pair as written and the value its
+    /// statistics record (NaN for none). A write only stores here; a write
+    /// that does not continue the run, a full block and the end of the
+    /// write ([`Self::flush`]) encode the run into `dst`'s layout, copy it
+    /// once, and fold its statistics, uniform step and second-lane check
+    /// over the block, so no check or update is made per value.
+    block_pairs: [[f32; 2]; WRITE_BLOCK_VALUES],
+    block_recorded: [f64; WRITE_BLOCK_VALUES],
+    block_start: usize,
+    block_len: usize,
+}
+
+impl Drop for ColumnPairWriter<'_> {
+    fn drop(&mut self) {
+        self.flush();
+    }
 }
 
 impl<'a> ColumnPairWriter<'a> {
@@ -86,7 +106,13 @@ impl<'a> ColumnPairWriter<'a> {
             out_of_range,
             bounds: EncodedBounds::default(),
             step: None,
+            len: 0,
+            block_pairs: [[0.0; 2]; WRITE_BLOCK_VALUES],
+            block_recorded: [0.0; WRITE_BLOCK_VALUES],
+            block_start: 0,
+            block_len: 0,
         }
+        .counted()
     }
 
     /// Measure the uniform step of the pairs written into `step` (#134).
@@ -121,7 +147,7 @@ impl<'a> ColumnPairWriter<'a> {
             self.value_bytes = COLUMN_SINGLE_LANE_BYTES;
         }
         self.second_lane_written = second_lane_written;
-        self
+        self.counted()
     }
 
     pub(crate) fn new_observed(
@@ -144,7 +170,13 @@ impl<'a> ColumnPairWriter<'a> {
 
     /// Number of logical `(hi, lo)` pairs available for writing.
     pub fn len(&self) -> usize {
-        self.dst.len() / self.value_bytes
+        self.len
+    }
+
+    /// Count `dst`'s values for the layout chosen.
+    fn counted(mut self) -> Self {
+        self.len = self.dst.len() / self.value_bytes;
+        self
     }
 
     /// Returns `true` when no logical pairs are available for writing.
@@ -158,10 +190,9 @@ impl<'a> ColumnPairWriter<'a> {
     /// A write with `index` outside `0..self.len()` is not performed, and
     /// the upload this writer belongs to fails with an error once the source
     /// returns.
+    #[inline]
     pub fn write_pair(&mut self, index: usize, hi: f32, lo: f32) {
-        if self.store(index, hi, lo) {
-            self.bounds.record(hi, lo);
-        }
+        self.store(index, hi, lo, EncodedBounds::pair_value(hi, lo));
     }
 
     /// Write one f64 value as its `(hi, lo)` split (about 48 bits).
@@ -169,56 +200,37 @@ impl<'a> ColumnPairWriter<'a> {
     /// rather than the few-ulp-off sum of its split; a value the GPU reads
     /// as zero (below f32 range) or as infinite (past it) is recorded as
     /// the GPU reads it.
+    #[inline]
     pub fn write_value(&mut self, index: usize, value: f64) {
         let (hi, lo) = split_f64_to_f32_pair(value);
-        if self.store(index, hi, lo) {
-            if hi == 0.0 || !hi.is_finite() {
-                self.bounds.record(hi, lo);
-            } else {
-                self.bounds.record_value(value);
-            }
-        }
+        // The value itself, or what the GPU reads when it underflows or
+        // overflows f32.
+        let recorded = if hi == 0.0 || !hi.is_finite() {
+            EncodedBounds::pair_value(hi, lo)
+        } else {
+            value
+        };
+        self.store(index, hi, lo, recorded);
     }
 
     /// Store a pair; `false` when `index` is out of range and nothing was
     /// written.
-    fn store(&mut self, index: usize, hi: f32, lo: f32) -> bool {
-        if index >= self.len() {
+    ///
+    /// The pair goes into the writer's block, which reaches `dst` when the
+    /// run of consecutive indices ends, the block fills or the write ends.
+    #[inline]
+    fn store(&mut self, index: usize, hi: f32, lo: f32, recorded: f64) -> bool {
+        if index >= self.len {
             self.out_of_range.set(true);
             return false;
         }
-        let (hi_bytes, lo_bytes) = if self.index_lanes {
-            (index_lane(hi, lo).to_le_bytes(), [0; 4])
-        } else {
-            if lo.to_bits() != 0
-                && let Some(flag) = self.second_lane_written
-            {
-                flag.set(true);
-            }
-            (hi.to_le_bytes(), lo.to_le_bytes())
-        };
-        let start = index * self.value_bytes;
-        if self.value_bytes == COLUMN_SINGLE_LANE_BYTES {
-            self.dst
-                .slice(start..start + COLUMN_SINGLE_LANE_BYTES)
-                .copy_from_slice(&hi_bytes);
-        } else {
-            self.dst
-                .slice(start..start + COLUMN_VALUE_BYTES)
-                .copy_from_slice(&[
-                    hi_bytes[0],
-                    hi_bytes[1],
-                    hi_bytes[2],
-                    hi_bytes[3],
-                    lo_bytes[0],
-                    lo_bytes[1],
-                    lo_bytes[2],
-                    lo_bytes[3],
-                ]);
+        if self.block_len == WRITE_BLOCK_VALUES || index != self.block_start + self.block_len {
+            self.flush();
+            self.block_start = index;
         }
-        if let Some(step) = self.step.as_deref_mut() {
-            step.record(index, hi, lo);
-        }
+        self.block_pairs[self.block_len] = [hi, lo];
+        self.block_recorded[self.block_len] = recorded;
+        self.block_len += 1;
         if let Some(observer) = self.observer.as_mut() {
             observer(index, hi, lo);
         }
@@ -281,6 +293,9 @@ impl<'a> ColumnPairWriter<'a> {
         encode: impl Fn(T) -> (f32, f32, f64),
         each: impl Fn(&mut Self, usize, T),
     ) {
+        // Earlier per-value writes reach `dst` first, so a later write of
+        // the same index wins, as it did value by value.
+        self.flush();
         if self.observer.is_some() || self.index_lanes {
             for (index, &v) in values.iter().enumerate() {
                 each(self, index, v);
@@ -343,8 +358,79 @@ impl<'a> ColumnPairWriter<'a> {
         }
     }
 
+    /// Encode the block of per-value writes into `dst`'s layout, copy it
+    /// once, and fold its statistics, uniform step and second-lane check
+    /// over it (#692).
+    fn flush(&mut self) {
+        let count = self.block_len;
+        if count == 0 {
+            return;
+        }
+        self.block_len = 0;
+        let bytes = self.value_bytes;
+        let pair = bytes == COLUMN_VALUE_BYTES;
+        let mut block = [0u8; WRITE_BLOCK_VALUES * COLUMN_VALUE_BYTES];
+        let mut lo_bits = 0u32;
+        for (k, &[hi, lo]) in self.block_pairs[..count].iter().enumerate() {
+            let first = if self.index_lanes {
+                index_lane(hi, lo).to_le_bytes()
+            } else {
+                lo_bits |= lo.to_bits();
+                hi.to_le_bytes()
+            };
+            let second = if self.index_lanes {
+                [0; 4]
+            } else {
+                lo.to_le_bytes()
+            };
+            block[k * bytes..k * bytes + 4].copy_from_slice(&first);
+            if pair {
+                block[k * 8 + 4..k * 8 + 8].copy_from_slice(&second);
+            }
+        }
+        let start = self.block_start * bytes;
+        self.dst
+            .slice(start..start + count * bytes)
+            .copy_from_slice(&block[..count * bytes]);
+        // `recorded` is finite or NaN; NaN leaves every bound, and `+ 0.0`
+        // makes a negative zero positive, as `record_value`.
+        let (mut min, mut max, mut min_positive) =
+            (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY);
+        for &recorded in &self.block_recorded[..count] {
+            let recorded = recorded + 0.0;
+            min = min.min(recorded);
+            max = max.max(recorded);
+            min_positive = min_positive.min(if recorded > 0.0 {
+                recorded
+            } else {
+                f64::INFINITY
+            });
+        }
+        if min <= max {
+            self.bounds.record_value(min);
+            self.bounds.record_value(max);
+            if min_positive.is_finite() {
+                self.bounds.record_value(min_positive);
+            }
+        }
+        if let Some(step) = self.step.as_deref_mut() {
+            for (k, &[hi, lo]) in self.block_pairs[..count].iter().enumerate() {
+                if !step.uniform {
+                    break;
+                }
+                step.record(self.block_start + k, hi, lo);
+            }
+        }
+        if lo_bits != 0
+            && let Some(flag) = self.second_lane_written
+        {
+            flag.set(true);
+        }
+    }
+
     /// The statistics of the pairs written: `None` when none was finite.
-    pub(crate) fn bounds(&self) -> Option<crate::StreamBounds> {
+    pub(crate) fn bounds(&mut self) -> Option<crate::StreamBounds> {
+        self.flush();
         self.bounds.finish()
     }
 }
@@ -453,13 +539,6 @@ impl EncodedBounds {
         } else {
             f64::NAN
         }
-    }
-
-    fn record(&mut self, hi: f32, lo: f32) {
-        if !(hi + lo).is_finite() {
-            return;
-        }
-        self.record_value(hi as f64 + lo as f64);
     }
 
     fn record_value(&mut self, value: f64) {
@@ -1022,6 +1101,7 @@ mod tests {
         let mut writer = ColumnPairWriter::from_bytes_for_test(&mut bytes, &out_of_range);
         assert_eq!(writer.len(), 1);
         writer.write_pair(1, 0.0, 0.0);
+        drop(writer);
         assert!(out_of_range.get());
         assert_eq!(bytes, [7; COLUMN_VALUE_BYTES + 3]);
     }
@@ -1145,6 +1225,73 @@ mod tests {
     /// bytes, statistics, uniform step, second-lane and out-of-range flags
     /// as the per-value write, for f64 values and f32 pairs, in the pair and
     /// the compact single-lane layouts, across several blocks.
+    /// #692: the per-value writes go through the writer's block, which
+    /// reaches staging when a run of consecutive indices ends, the block
+    /// fills or the writer is dropped. Whatever the order (runs, gaps,
+    /// backward jumps, repeated indices, writes past the end), every index
+    /// holds the last pair written to it, in the pair and the compact
+    /// layouts and as index lanes, and the second-lane and out-of-range
+    /// flags are as each write sets them (a pair with a non-zero second
+    /// lane breaks the single-lane contract; index lanes are never held to
+    /// it).
+    #[test]
+    fn per_value_writes_land_in_any_order_through_the_block() {
+        let len = 3 * WRITE_BLOCK_VALUES + 17;
+        // Indices in runs of several lengths, backward jumps and repeats.
+        let mut order: Vec<usize> = (0..len).collect();
+        order.reverse();
+        order.extend(WRITE_BLOCK_VALUES - 3..2 * WRITE_BLOCK_VALUES + 5);
+        order.extend((0..len).step_by(7));
+        order.extend(0..len);
+        order.extend([5, 5, 4, len - 1, 0]);
+        let pair = |k: usize| (k as f32 * 0.5 - 7.0, (k % 3) as f32 * 1e-9);
+        for (compact, index_lanes) in [(false, false), (true, false), (false, true)] {
+            let per = if compact {
+                COLUMN_SINGLE_LANE_BYTES
+            } else {
+                COLUMN_VALUE_BYTES
+            };
+            let mut bytes = vec![0xAB; len * per];
+            let out_of_range = std::cell::Cell::new(false);
+            let second_lane = std::cell::Cell::new(false);
+            let mut expected = vec![0xABu8; len * per];
+            {
+                let mut writer = ColumnPairWriter::from_bytes_for_test(&mut bytes, &out_of_range)
+                    .with_index_lanes(index_lanes)
+                    .with_single_lane(compact, (!index_lanes).then_some(&second_lane));
+                for (k, &index) in order.iter().enumerate() {
+                    let (hi, lo) = pair(k);
+                    writer.write_pair(index, hi, lo);
+                    let at = index * per;
+                    if index_lanes {
+                        expected[at..at + 4].copy_from_slice(&index_lane(hi, lo).to_le_bytes());
+                        expected[at + 4..at + 8].copy_from_slice(&[0; 4]);
+                    } else {
+                        expected[at..at + 4].copy_from_slice(&hi.to_le_bytes());
+                        if !compact {
+                            expected[at + 4..at + 8].copy_from_slice(&lo.to_le_bytes());
+                        }
+                    }
+                }
+                assert!(!out_of_range.get());
+                writer.write_pair(len, 1.0, 0.0);
+                assert!(
+                    out_of_range.get(),
+                    "a write past the end is refused at once"
+                );
+            }
+            assert_eq!(
+                bytes, expected,
+                "compact {compact}, index lanes {index_lanes}"
+            );
+            assert_eq!(
+                second_lane.get(),
+                !index_lanes,
+                "compact {compact}, index lanes {index_lanes}: second lane"
+            );
+        }
+    }
+
     #[test]
     fn the_bulk_write_matches_the_per_value_write() {
         struct Outcome {

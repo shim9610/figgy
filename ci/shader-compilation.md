@@ -599,6 +599,29 @@ Apple M4, and from 99 ms to 80 ms on lavapipe. The first draw also drops
 because the prepare no longer draws the ink mask (the first entry of #692 in
 the CHANGELOG).
 
+In the browser (headed Chromium with SwiftShader under Xvfb, 800 × 500,
+`crates/web/tests/value_label_timing.rs`, release, each run in a fresh
+browser, before and after alternating; 2026-12-16), median of three
+(min–max). `line` is one line of 1,000,000 samples whose later frame
+moves the x range (new for #692); the other two are the scenes above.
+Before is figgy-renderer 0.19.7, after is this change (data modules on
+first use and the ink mask left to the pick).
+
+| Scene | First frame | Later frame | First pick |
+|---|---:|---:|---:|
+| Line, 1 M samples, before | 37.9 s (37.3–41.3) | 39.2 s (38.9–39.3) | 0.18 s (0.17–0.20) |
+| Line, 1 M samples, after | 20.0 s (18.2–21.8) | 19.5 s (18.2–21.7) | 25.5 s (24.3–26.1) |
+| Radar without labels, before | 3.41 s (3.22–3.45) | 0.07 s (0.07–0.07) | 0.02 s (0.02–0.03) |
+| Radar without labels, after | 3.33 s (3.24–3.33) | 0.09 s (0.07–0.10) | 0.08 s (0.08–0.08) |
+| Candles, before | 2.25 s (2.16–2.27) | 0.12 s (0.12–0.14) | 0.31 s (0.26–0.38) |
+| Candles, after | 1.66 s (1.60–1.98) | 0.10 s (0.09–0.11) | 1.22 s (0.90–1.47) |
+
+The line's frames halve because they no longer draw the ink mask; its
+first pick draws it, so on SwiftShader the first pick after a change
+takes about as long as a frame used to take extra. The candles' and the
+radar's first picks compile the data module their pick kernels splice,
+which the renderer's creation used to compile before the first frame.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
