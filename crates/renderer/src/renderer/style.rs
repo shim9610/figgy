@@ -171,7 +171,7 @@ pub(super) fn create_style_set(
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,
     queue: &wgpu::Queue,
-    shaders: &data_render::ShaderModules,
+    shaders: &mut data_render::ShaderModules,
     transform_bgl: &wgpu::BindGroupLayout,
     style_bgl: &wgpu::BindGroupLayout,
     star_data_bgl: &wgpu::BindGroupLayout,
@@ -183,7 +183,7 @@ pub(super) fn create_style_set(
             line: data_render::create_line_pipeline(
                 device,
                 cache,
-                &shaders.line,
+                shaders.line(),
                 &[Some(transform_bgl), Some(style_bgl)],
                 data_render::LINE_SLOTS,
                 surface_format,
@@ -196,7 +196,7 @@ pub(super) fn create_style_set(
             scatter: data_render::create_scatter_pipeline(
                 device,
                 cache,
-                &shaders.scatter,
+                shaders.scatter(),
                 [transform_bgl, style_bgl],
                 surface_format,
                 sample_count,
@@ -208,7 +208,7 @@ pub(super) fn create_style_set(
             errorbar: data_render::create_errorbar_pipeline(
                 device,
                 cache,
-                &shaders.errorbar,
+                shaders.errorbar(),
                 [transform_bgl, style_bgl],
                 surface_format,
                 sample_count,
@@ -218,7 +218,7 @@ pub(super) fn create_style_set(
             stem: data_render::create_errorbar_pipeline(
                 device,
                 cache,
-                &shaders.errorbar,
+                shaders.errorbar(),
                 [transform_bgl, style_bgl],
                 surface_format,
                 sample_count,

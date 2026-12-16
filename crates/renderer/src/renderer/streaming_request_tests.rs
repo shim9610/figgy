@@ -2133,7 +2133,7 @@ fn ordered_stream_draw_matches_resident_pixels_across_chunk_boundaries() {
                 pass.set_viewport(0.0, 0.0, 320.0, 240.0, 0.0, 1.0);
                 let data = chart.config().data_area().unwrap().0;
                 pass.set_scissor_rect(data.x, data.y, data.width, data.height);
-                for series in &frame.items[0].series {
+                for series in frame.items[0].series.iter() {
                     data_render::issue_series_data(&mut pass, &series.layers());
                 }
             }

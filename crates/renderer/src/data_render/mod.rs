@@ -553,13 +553,13 @@ mod tests {
         let style_bgl = create_style_bind_group_layout(&device);
         let style_map_bgl = create_per_point_style_map_bind_group_layout(&device);
         let value_map_bgl = create_point_value_map_bind_group_layout(&device);
-        let shaders = ShaderModules::new(&device, crate::shader_assembly::ShaderSet::Full);
+        let mut shaders = ShaderModules::new(&device, crate::shader_assembly::ShaderSet::Full);
 
         let mapped_bgls = [&transform_bgl, &style_bgl, &style_map_bgl, &value_map_bgl];
         let mapped = create_scatter_mapped_pipeline(
             &device,
             None,
-            &shaders.scatter,
+            shaders.scatter(),
             mapped_bgls,
             wgpu::TextureFormat::Bgra8Unorm,
             1,
@@ -574,7 +574,7 @@ mod tests {
         let picked = create_scatter_pipeline(
             &device,
             None,
-            &shaders.scatter,
+            shaders.scatter(),
             [&transform_bgl, &style_bgl],
             wgpu::TextureFormat::Bgra8Unorm,
             1,
@@ -590,7 +590,7 @@ mod tests {
         let picked_mapped = create_scatter_mapped_pipeline(
             &device,
             None,
-            &shaders.scatter,
+            shaders.scatter(),
             mapped_bgls,
             wgpu::TextureFormat::Bgra8Unorm,
             1,
@@ -605,7 +605,7 @@ mod tests {
         let errorbar_mapped = create_errorbar_mapped_pipeline(
             &device,
             None,
-            &shaders.errorbar,
+            shaders.errorbar(),
             &transform_bgl,
             &style_bgl,
             &style_map_bgl,
@@ -615,7 +615,7 @@ mod tests {
         let bar_mapped = create_bar_pipeline(
             &device,
             None,
-            &shaders.bar,
+            shaders.bar(),
             &transform_bgl,
             &style_bgl,
             Some(&style_map_bgl),
