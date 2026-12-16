@@ -315,7 +315,8 @@ impl<'a> ColumnPairWriter<'a> {
         let mut lo_bits = 0u32;
         for (number, chunk) in values[..count].chunks(WRITE_BLOCK_VALUES).enumerate() {
             let first = number * WRITE_BLOCK_VALUES;
-            let mut tracking = self.step.as_deref().is_some_and(|step| step.uniform);
+            let tracking = self.step.as_deref().is_some_and(|step| step.uniform);
+            let mut sums = [0.0f64; WRITE_BLOCK_VALUES];
             for (k, &v) in chunk.iter().enumerate() {
                 let (hi, lo, recorded) = encode(v);
                 if pair {
@@ -335,10 +336,10 @@ impl<'a> ColumnPairWriter<'a> {
                 } else {
                     f64::INFINITY
                 });
-                if tracking && let Some(step) = self.step.as_deref_mut() {
-                    step.record(first + k, hi, lo);
-                    tracking = step.uniform;
-                }
+                sums[k] = hi as f64 + lo as f64;
+            }
+            if tracking && let Some(step) = self.step.as_deref_mut() {
+                step.record_run(first, &sums[..chunk.len()]);
             }
             self.dst
                 .slice(first * bytes..(first + chunk.len()) * bytes)
@@ -413,13 +414,14 @@ impl<'a> ColumnPairWriter<'a> {
                 self.bounds.record_value(min_positive);
             }
         }
-        if let Some(step) = self.step.as_deref_mut() {
-            for (k, &[hi, lo]) in self.block_pairs[..count].iter().enumerate() {
-                if !step.uniform {
-                    break;
-                }
-                step.record(self.block_start + k, hi, lo);
+        if let Some(step) = self.step.as_deref_mut()
+            && step.uniform
+        {
+            let mut values = [0.0f64; WRITE_BLOCK_VALUES];
+            for (value, &[hi, lo]) in values.iter_mut().zip(&self.block_pairs[..count]) {
+                *value = hi as f64 + lo as f64;
             }
+            step.record_run(self.block_start, &values[..count]);
         }
         if lo_bits != 0
             && let Some(flag) = self.second_lane_written
@@ -490,10 +492,53 @@ impl UniformStep {
     }
 
     pub(crate) fn record(&mut self, index: usize, hi: f32, lo: f32) {
+        self.record_value(index, hi as f64 + lo as f64);
+    }
+
+    /// [`Self::record`] of a run of values from `start`, each `hi + lo`
+    /// summed in f64, with the same result: the first two values set the
+    /// step, and the rest are checked against it in one loop with no
+    /// branch per value (#692), so a uniform column of millions of values
+    /// costs a subtraction and a comparison each.
+    pub(crate) fn record_run(&mut self, start: usize, values: &[f64]) {
+        let mut rest = values;
+        let mut index = start;
+        while self.uniform && self.count < 2 {
+            let Some((&value, tail)) = rest.split_first() else {
+                return;
+            };
+            self.record_value(index, value);
+            rest = tail;
+            index += 1;
+        }
+        if !self.uniform || rest.is_empty() {
+            return;
+        }
+        if index != self.next {
+            self.uniform = false;
+            return;
+        }
+        let (step, tolerance) = (self.step, 1e-6 * self.step.abs());
+        let mut prev = self.prev;
+        let mut bad = false;
+        for &value in rest {
+            bad |= !value.is_finite() | ((value - prev - step).abs() > tolerance);
+            prev = value;
+        }
+        if bad {
+            self.uniform = false;
+            return;
+        }
+        self.prev = prev;
+        self.count += rest.len();
+        self.next += rest.len();
+    }
+
+    /// [`Self::record`] of a value already summed.
+    fn record_value(&mut self, index: usize, value: f64) {
         if !self.uniform {
             return;
         }
-        let value = hi as f64 + lo as f64;
         if index != self.next || !value.is_finite() {
             self.uniform = false;
             return;
@@ -1234,6 +1279,50 @@ mod tests {
     /// flags are as each write sets them (a pair with a non-zero second
     /// lane breaks the single-lane contract; index lanes are never held to
     /// it).
+    /// #692: a run of values measures the same uniform step as the values
+    /// recorded one by one, whatever the run boundaries: uniform columns,
+    /// a break at any position, a non-finite value, a zero step and a run
+    /// that does not start where the last one ended.
+    #[test]
+    fn a_uniform_step_run_matches_the_values_one_by_one() {
+        let uniform: Vec<f64> = (0..2000).map(|i| 0.5 + i as f64 * 0.25).collect();
+        let mut cases: Vec<Vec<f64>> = vec![uniform.clone(), vec![3.0; 50], vec![1.0], vec![]];
+        for at in [1, 2, 3, 700, 1999] {
+            let mut broken = uniform.clone();
+            broken[at] += 0.01;
+            cases.push(broken.clone());
+            broken[at] = f64::NAN;
+            cases.push(broken.clone());
+            broken[at] = f64::INFINITY;
+            cases.push(broken);
+        }
+        for values in &cases {
+            let mut one = UniformStep::new();
+            for (index, &v) in values.iter().enumerate() {
+                one.record_value(index, v);
+            }
+            for split in [1usize, 2, 3, 7, 512, 1000, 5000] {
+                let mut run = UniformStep::new();
+                let mut start = 0;
+                for chunk in values.chunks(split) {
+                    run.record_run(start, chunk);
+                    start += chunk.len();
+                }
+                assert_eq!(
+                    run.finish().map(f64::to_bits),
+                    one.finish().map(f64::to_bits),
+                    "{} values in runs of {split}",
+                    values.len()
+                );
+            }
+        }
+        // A run that skips an index is not uniform.
+        let mut gap = UniformStep::new();
+        gap.record_run(0, &uniform[..10]);
+        gap.record_run(11, &uniform[11..20]);
+        assert_eq!(gap.finish(), None);
+    }
+
     #[test]
     fn per_value_writes_land_in_any_order_through_the_block() {
         let len = 3 * WRITE_BLOCK_VALUES + 17;
