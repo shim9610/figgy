@@ -1,5 +1,5 @@
 //! Candle summaries: when candles would draw narrower than a few pixels,
-//! the widget (host side, rule 1) resamples the host's OHLC slices into
+//! the widget (host side) resamples the host's OHLC slices into
 //! coarser periods and uploads only those.
 
 use std::sync::Arc;

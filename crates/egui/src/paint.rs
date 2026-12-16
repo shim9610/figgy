@@ -64,7 +64,7 @@ impl egui_wgpu::CallbackTrait for FiggyPaint {
 /// Where a paint callback draws: egui's target with the callback's clip
 /// rectangle (a scroll area's, a window's), in physical pixels. The
 /// renderer sets the pass's scissor itself and intersects it with this
-/// clip (#581), so a widget egui clips is cut, not drawn over its
+/// clip ([#581](https://github.com/shim9610/figgy/issues/581)), so a widget egui clips is cut, not drawn over its
 /// surroundings.
 pub(crate) fn paint_target(info: &egui::PaintCallbackInfo) -> renderer::PaintTarget {
     let clip = info.clip_rect_in_pixels();

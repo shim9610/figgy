@@ -42,7 +42,7 @@ impl VisualsStyle {
 ///
 /// A plot applies its style once, and again whenever the style or the
 /// display's `pixels_per_point` changes, by writing the chart's document
-/// (configuration only; data is untouched, rule 2). Pass the current visuals
+/// (configuration only; data is untouched). Pass the current visuals
 /// every frame, and a theme switch restyles the plot:
 ///
 /// ```no_run
@@ -137,6 +137,36 @@ impl VisualsStyle {
     }
 }
 
+impl VisualsStyle {
+    /// Writes the text ink into the strokes the series draw over the plot's
+    /// background, as the axes are: a box's outline, median and whiskers,
+    /// a histogram's bar borders and single-coloured contour lines. The
+    /// renderer's defaults are dark, unreadable on a dark panel. Fills and
+    /// series colours stay.
+    pub(crate) fn write_series_ink(&self, series: &mut [SeriesConfig]) {
+        use renderer::data_config::DataRenderType;
+        let ink = color(self.text);
+        for item in series {
+            match &mut item.render_type {
+                DataRenderType::BoxPlot(boxes) => {
+                    boxes.style.outline_color = ink;
+                    boxes.style.median_color = ink;
+                    boxes.style.whisker_color = ink;
+                }
+                DataRenderType::Histogram(histogram) => histogram.bar.border_color = ink,
+                DataRenderType::Field(field) => {
+                    if let Some(contour) = &mut field.contour
+                        && contour.per_level_color.is_none()
+                    {
+                        contour.line.line_color = ink;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 impl FiggyStyle {
     /// The style of `visuals`: the panel fill as the background, egui's
     /// text colour for every text, its widget strokes for the axes and
@@ -181,18 +211,7 @@ impl FiggyStyle {
                 let mut theme = Theme::dashboard_on(color(visuals.background), kind);
                 write_visuals(&mut theme.chrome, visuals);
                 scale_chrome(&mut theme.chrome, scale);
-                // Box strokes (outline, median, whiskers) are ink on the
-                // plot's background, as the axes are.
-                let ink = color(visuals.text);
-                for item in series.iter_mut() {
-                    if let renderer::data_config::DataRenderType::BoxPlot(boxes) =
-                        &mut item.render_type
-                    {
-                        boxes.style.outline_color = ink;
-                        boxes.style.median_color = ink;
-                        boxes.style.whisker_color = ink;
-                    }
-                }
+                visuals.write_series_ink(series);
                 theme.apply_chrome(config, series, ThemeScope::All)
             }
             Self::Named(family) => {

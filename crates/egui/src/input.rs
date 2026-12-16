@@ -170,7 +170,7 @@ fn hitmap_key(config: &Config) -> HitmapKey {
 }
 
 /// The snap state of a new drag: on unless the document turns snapping off
-/// or the modifier is held (#440).
+/// or the modifier is held ([#440](https://github.com/shim9610/figgy/issues/440)).
 fn new_drag_snap(config: &Config, modifier: bool) -> renderer::layout::DragSnap {
     if modifier || !config.snaps_while_dragging() {
         renderer::layout::DragSnap::off()
@@ -473,7 +473,7 @@ fn drag(
 }
 
 /// Applies the config a drag moved. A monotonic plot's editor refuses a
-/// move that would move its x-to-pixel mapping (M4); the drag then keeps
+/// move that would move its x-to-pixel mapping; the drag then keeps
 /// the chart as it is.
 fn write_drag(renderer: &mut Renderer, target: Target, config: Config) -> Result<(), Error> {
     match (target.write_config(renderer, config), target) {
