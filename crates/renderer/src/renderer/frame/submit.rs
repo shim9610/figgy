@@ -79,7 +79,6 @@ impl Renderer {
                 resident_displays: &mut self.resident_displays,
                 resident_display_serial: &mut self.resident_display_serial,
                 ink_masks: &mut self.ink_masks,
-                ink_mask_pipeline: &mut self.ink_mask_pipeline,
                 ink_charts: &[],
                 label_sources: &[],
                 contour_label_pipelines: &mut self.contour_label_pipelines,
@@ -495,8 +494,8 @@ impl Renderer {
         preparation.label_sources = &label_sources;
         let mut frame = preparation.prepare(&draws)?;
         frame.registered_charts = stamps;
-        // The prepare drew each chart's ink masks: an inked pick may read
-        // them now (#498).
+        // The prepare kept each chart's ink masks, drawn or pending (#692):
+        // an inked pick may read them now (#498).
         for id in &charts {
             if let Some(state) = self.chart_states.get_mut(id) {
                 state.inked = true;
@@ -607,7 +606,7 @@ impl Renderer {
                         .map(|area| area.0)
                         .unwrap_or(item.view.panel_rect),
                     // A streamed chart has no breaks (rule 8).
-                    piece_transforms: no_piece_transforms(),
+                    piece_transforms: Arc::new(no_piece_transforms()),
                     data_pieces: super::composite::DataPieces::whole(
                         state
                             .config
@@ -616,7 +615,7 @@ impl Renderer {
                             .unwrap_or(item.view.panel_rect),
                     ),
                     axis_pipeline: self.pipelines.axis.clone(),
-                    series: Vec::new(),
+                    series: Arc::new(Vec::new()),
                     stream_display: Some(display),
                     resident_display: None,
                     column_fingerprint: 0,

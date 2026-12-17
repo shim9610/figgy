@@ -243,6 +243,14 @@ impl Renderer {
         id: ChartId,
         request: GpuPickRequest,
     ) -> std::result::Result<crate::gpu_pick::GpuPickTicket, crate::gpu_pick::GpuPickError> {
+        // The masks this pick reads owe their draw since the chart's last
+        // display change (#692). They are submitted before the nearest
+        // compute: on a tiling GPU a large pass that starts while earlier
+        // work still runs takes the driver's second parameter buffer, and
+        // its first overflow there costs one partial render per tile band
+        // (Apple M4: ~400 ms once per process); an idle host's first pick
+        // then starts the ink pass on an idle GPU.
+        self.record_pending_ink(id);
         let (nearest, subplot, active_layer) = self.pick_chart_nearest_grouped(id, request)?;
         let reach = request.max_distance_px;
         let cursor = request.canvas_position_px;

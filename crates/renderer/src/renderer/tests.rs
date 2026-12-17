@@ -10437,7 +10437,7 @@ fn stream_chunk_uses_shared_preparation_and_retains_work_charge() {
             )
             .unwrap()
     };
-    frame.items[0].series = vec![stream_packet];
+    frame.items[0].series = Arc::new(vec![stream_packet]);
     frame.column_sources.clear();
     let state = &r.chart_states[&streamed_id];
     frame.registered_charts = vec![PreparedChartStamp {
@@ -18005,4 +18005,211 @@ fn figgy_requested_bundle() -> RendererDevice {
         .block_on()
         .expect("required GPU test: device initialization failed");
     RendererDevice::new(device, queue).expect("figgy poll thread")
+}
+
+/// One on-screen prepare of registered chart `id` at its display config.
+fn ink_test_draw(renderer: &mut Renderer, id: ChartId) {
+    let (config, panel, scale) = renderer.chart(id).unwrap().display_config();
+    let chart = Chart::new(config.into_owned());
+    let mut view = renderer
+        .create_chart_view(
+            &chart,
+            panel,
+            crate::ViewOptions::new().with_display_scale(scale),
+        )
+        .unwrap();
+    renderer
+        .prepare_registered(&mut [RegisteredChartDrawItem {
+            chart_id: id,
+            view: &mut view,
+        }])
+        .unwrap();
+}
+
+/// A horizontal line at y 50 over x 0..10, on a chart of x `x` and y 0..100.
+fn ink_test_chart(renderer: &mut Renderer, x: (f64, f64)) -> (ChartId, Config) {
+    renderer.add_column("ink_x", &vec![0.0, 10.0]).unwrap();
+    renderer.add_column("ink_y", &vec![50.0, 50.0]).unwrap();
+    let config = typed_pick_config(x, (0.0, 100.0));
+    let id = renderer
+        .register_chart(
+            config.clone(),
+            vec![state_test_line("line", "ink_x", "ink_y")],
+        )
+        .unwrap();
+    (id, config)
+}
+
+/// Whether a pick of chart `id` on the line at x 5 hits it.
+fn ink_test_hits(renderer: &mut Renderer, id: ChartId) -> bool {
+    let config = renderer.chart(id).unwrap().config().clone();
+    let mut request = typed_pick_request(&config, typed_pick_position(&config, 5.0, 50.0));
+    request.max_distance_px = 2.0;
+    let result = renderer
+        .chart_mut(id)
+        .unwrap()
+        .pick(request)
+        .unwrap()
+        .resolve_full_blocking()
+        .unwrap();
+    result
+        .hit
+        .is_some_and(|hit| hit.series_id == "line" && result.nearest.len() == 1)
+}
+
+fn ink_test_set_x(renderer: &mut Renderer, id: ChartId, x: (f64, f64)) {
+    let mut config = renderer.chart(id).unwrap().config().clone();
+    for axis in [&mut config.bottom_x, &mut config.top_x] {
+        axis.min = x.0;
+        axis.max = x.1;
+    }
+    renderer.chart_mut(id).unwrap().set_config(config).unwrap();
+}
+
+/// #692: an on-screen prepare after a display change keeps the ink mask's
+/// draw pending instead of drawing every series again (0.19.0 to 0.19.7
+/// drew it in every such prepare, doubling the data draw of an edit); the
+/// first pick that reads the mask draws it once, with the owner it had.
+#[test]
+fn ink_masks_are_drawn_by_the_first_pick_not_by_every_prepare() {
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    renderer
+        .enable_gpu_picking_blocking(crate::PickingOptions::new())
+        .unwrap();
+    let (id, _) = ink_test_chart(&mut renderer, (0.0, 10.0));
+    ink_test_draw(&mut renderer, id);
+    for k in 1..=3 {
+        ink_test_set_x(&mut renderer, id, (-0.5 * k as f64, 10.0 + 0.5 * k as f64));
+        ink_test_draw(&mut renderer, id);
+    }
+    assert_eq!(renderer.ink_mask_draws, 0, "no prepare draws a mask");
+    assert!(
+        renderer
+            .ink_masks
+            .iter()
+            .all(|mask| mask.chart == id && mask.pending.is_some())
+    );
+    assert!(ink_test_hits(&mut renderer, id));
+    assert_eq!(renderer.ink_mask_draws, 1, "the first pick draws it");
+    assert!(ink_test_hits(&mut renderer, id));
+    assert_eq!(renderer.ink_mask_draws, 1, "a later pick reads it");
+    // A prepare with an unchanged display draws nothing and owes nothing.
+    ink_test_draw(&mut renderer, id);
+    assert!(renderer.ink_masks.iter().all(|mask| mask.pending.is_none()));
+    ink_test_set_x(&mut renderer, id, (-2.0, 12.0));
+    ink_test_draw(&mut renderer, id);
+    assert_eq!(renderer.ink_mask_draws, 1);
+    assert!(ink_test_hits(&mut renderer, id));
+    assert_eq!(renderer.ink_mask_draws, 2, "a new display, one more draw");
+}
+
+/// #692: the host may drop the view between the prepare and the first pick.
+/// The pending mask keeps the view's transform uniform, which its series
+/// bind, alive until the pick records it; it was destroyed with the view, and
+/// the deferred draw failed GPU validation ("buffer has been destroyed").
+#[test]
+fn a_pending_ink_mask_outlives_the_view_it_was_prepared_with() {
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    renderer
+        .enable_gpu_picking_blocking(crate::PickingOptions::new())
+        .unwrap();
+    renderer.add_column("ink_x", &vec![0.0, 5.0, 10.0]).unwrap();
+    renderer
+        .add_column("ink_y", &vec![50.0, 50.0, 50.0])
+        .unwrap();
+    let id = renderer
+        .register_chart(
+            typed_pick_config((0.0, 10.0), (0.0, 100.0)),
+            vec![state_test_scatter("line", None, "ink_x", "ink_y")],
+        )
+        .unwrap();
+    // `ink_test_draw` drops its view once the prepare returns; the view's
+    // retired resources are destroyed once their submission completes.
+    ink_test_draw(&mut renderer, id);
+    // Another chart's prepare submits, which hands the view's retired
+    // resources to the queue; they are destroyed once it completes.
+    let other = renderer
+        .register_chart(
+            typed_pick_config((0.0, 10.0), (0.0, 100.0)),
+            vec![state_test_scatter("other", None, "ink_x", "ink_y")],
+        )
+        .unwrap();
+    ink_test_draw(&mut renderer, other);
+    for _ in 0..20 {
+        renderer.service_gpu_completions().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        renderer
+            .ink_masks
+            .iter()
+            .filter(|mask| mask.chart == id)
+            .all(|mask| mask.pending.is_some())
+    );
+    let config = renderer.chart(id).unwrap().config().clone();
+    let mut request = typed_pick_request(&config, typed_pick_position(&config, 5.0, 50.0));
+    request.max_distance_px = 4.0;
+    let result = renderer
+        .chart_mut(id)
+        .unwrap()
+        .pick(request)
+        .unwrap()
+        .resolve_full_blocking()
+        .unwrap();
+    assert_eq!(renderer.ink_mask_draws, 1);
+    assert_eq!(result.hit.map(|hit| hit.series_id), Some("line".into()));
+}
+
+/// #692: a pending mask whose target pipelines were rebuilt between the
+/// prepare and the pick is dropped, not drawn with retired resources: the
+/// pick reports no ink there, and the next on-screen prepare brings it back.
+#[test]
+fn a_pending_ink_mask_is_dropped_when_its_target_pipelines_change() {
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    renderer
+        .enable_gpu_picking_blocking(crate::PickingOptions::new())
+        .unwrap();
+    let (id, _) = ink_test_chart(&mut renderer, (0.0, 10.0));
+    ink_test_draw(&mut renderer, id);
+    assert!(
+        renderer
+            .ensure_target_format(wgpu::TextureFormat::Bgra8Unorm)
+            .unwrap()
+    );
+    assert!(
+        !ink_test_hits(&mut renderer, id),
+        "no ink until the next frame"
+    );
+    assert_eq!(renderer.ink_mask_draws, 0);
+    assert!(renderer.ink_masks.iter().all(|mask| mask.chart != id));
+    ink_test_draw(&mut renderer, id);
+    assert!(ink_test_hits(&mut renderer, id));
+    assert_eq!(renderer.ink_mask_draws, 1);
+}
+
+/// #692: a renderer compiles a data module when a pipeline first needs it,
+/// not at creation (0.19.x compiled all nine there, about 20 ms on an Apple
+/// M4): a line chart compiles the line module and nothing else; a full
+/// prewarm compiles every one.
+#[test]
+fn data_shader_modules_compile_when_a_pipeline_first_needs_them() {
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    assert_eq!(renderer.pipelines.shaders.compiled(), [false; 9]);
+    let (id, _) = ink_test_chart(&mut renderer, (0.0, 10.0));
+    ink_test_draw(&mut renderer, id);
+    let mut line_only = [false; 9];
+    line_only[0] = true;
+    assert_eq!(renderer.pipelines.shaders.compiled(), line_only);
+    renderer
+        .prewarm_all_blocking(crate::PrewarmOptions::new())
+        .unwrap();
+    assert_eq!(renderer.pipelines.shaders.compiled(), [true; 9]);
 }

@@ -442,7 +442,7 @@ impl ColumnPool {
                 member.lanes.raw_bytes(member.len_values),
                 member.lanes,
                 index_lanes,
-                &mut |row, hi, lo| role.record(row, hi, lo),
+                Some(&mut |row, hi, lo| role.record(row, hi, lo)),
                 |dst| source.write_pairs(dst),
             )?;
             let (min, max, min_positive) = slot_statistics(bounds);

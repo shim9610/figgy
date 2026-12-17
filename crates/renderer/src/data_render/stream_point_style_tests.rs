@@ -351,7 +351,7 @@ fn probe_identity(@builtin(global_invocation_id) gid: vec3<u32>) {
         let transform_bgl = create_scatter_transform_bind_group_layout(&device);
         let style_bgl = create_style_bind_group_layout(&device);
         let star_bgl = create_star_data_bind_group_layout(&device);
-        let shaders = ShaderModules::new(&device, crate::shader_assembly::ShaderSet::Full);
+        let mut shaders = ShaderModules::new(&device, crate::shader_assembly::ShaderSet::Full);
         let mut style = PrimitiveStyle::from_color_with_width(
             Color {
                 r: 0.3,
@@ -380,7 +380,7 @@ fn probe_identity(@builtin(global_invocation_id) gid: vec3<u32>) {
             let scatter = create_scatter_pipeline(
                 &device,
                 None,
-                &shaders.scatter,
+                shaders.scatter(),
                 [&transform_bgl, &style_bgl],
                 wgpu::TextureFormat::Rgba8Unorm,
                 samples,
@@ -392,7 +392,7 @@ fn probe_identity(@builtin(global_invocation_id) gid: vec3<u32>) {
             let errorbar = create_errorbar_pipeline(
                 &device,
                 None,
-                &shaders.errorbar,
+                shaders.errorbar(),
                 [&transform_bgl, &style_bgl],
                 wgpu::TextureFormat::Rgba8Unorm,
                 samples,
@@ -403,7 +403,7 @@ fn probe_identity(@builtin(global_invocation_id) gid: vec3<u32>) {
                 &device,
                 None,
                 &queue,
-                &shaders,
+                &mut shaders,
                 &transform_bgl,
                 &style_bgl,
                 &star_bgl,
@@ -414,7 +414,7 @@ fn probe_identity(@builtin(global_invocation_id) gid: vec3<u32>) {
                 &device,
                 None,
                 &queue,
-                &shaders,
+                &mut shaders,
                 &transform_bgl,
                 &style_bgl,
                 wgpu::TextureFormat::Rgba8Unorm,

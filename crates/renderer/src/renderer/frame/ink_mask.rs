@@ -10,21 +10,24 @@ use super::*;
 /// [`Self::owners`] plus one, and 0 where no series inks it. Ownership only,
 /// no colour.
 ///
-/// It is recorded series by series in the frame's order, every series'
+/// It is drawn series by series in the frame's order, every series'
 /// fill and then every series' body, each drawn on its own with its own
 /// pipelines; the resolve pass then writes its slot where it inked, so a
 /// later pass overwrites an earlier one and a marker over a later series'
 /// fill keeps the marker's series. A 3D panel keeps its depth
 /// between the series, so a surface behind an earlier one leaves it the
-/// owner. It costs 4 bytes per panel pixel, and recording it one panel
+/// owner. It costs 4 bytes per panel pixel, and drawing it one panel
 /// pass and one resolve pass per series (one more of each for a series
-/// with a fill), on a display key change only.
+/// with a fill), once per display key, when a pick first reads it.
 ///
 /// Every panel of a registered chart has one, whatever its draw style:
 /// each layer of a layered document (overlays, subplots, line offset
-/// members) is its own panel. The on-screen prepare draws it again only when
-/// its [`ResidentDisplayKey`] changes, which is the resident display's
-/// invalidation; an export never touches it, and a pick only reads it.
+/// members) is its own panel. The on-screen prepare checks it against its
+/// [`ResidentDisplayKey`], which is the resident display's invalidation,
+/// and on a change keeps the frame's series as a [`PendingInk`] instead of
+/// drawing (#692): a host that never picks never pays for the draw, and a
+/// drag that changes the key every frame pays for it once, at the pick.
+/// An export never touches it.
 ///
 /// A mask is keyed by its chart and panel, not by the view the chart is
 /// drawn into: a chart shown in several views at once has the mask of its
@@ -47,6 +50,178 @@ pub(in crate::renderer) struct InkMask {
     /// `owners[k - 1]`. One entry per series the panel draws, shared with
     /// the picks that read the mask.
     pub(in crate::renderer) owners: Arc<[crate::gpu_pick::InkSeries]>,
+    /// The draw this mask still owes, from the last on-screen prepare that
+    /// changed its key: `None` once a pick recorded it (#692).
+    pub(in crate::renderer) pending: Option<PendingInk>,
+}
+
+/// A panel's ink mask draw, deferred from the on-screen prepare to the first
+/// pick that reads the mask (#692). It shares the frame's prepared series and
+/// piece transforms (refcounted GPU handles, no value copied, rule 2), so a
+/// later edit of the chart does not change what it draws; the next prepare
+/// that changes the key replaces it. Recorded only while the pool layout and
+/// the target pipelines it was prepared against are current (the mask's
+/// [`ResidentDisplayKey`] holds both generations): a relayout retires the
+/// pool buffer its layers bind.
+pub(in crate::renderer) struct PendingInk {
+    pub(in crate::renderer) series: Arc<Vec<PreparedSeries>>,
+    pub(in crate::renderer) piece_transforms: Arc<PieceTransforms>,
+    /// The panel's data pieces, relative to the panel.
+    pub(in crate::renderer) pieces: super::composite::DataPieces,
+    /// Whether the panel draws with depth and stencil (a 3D camera or a
+    /// stencil clip).
+    pub(in crate::renderer) depth: bool,
+    /// Keeps the view's transform uniform, which the series bind, alive
+    /// until the draw is recorded: the host may drop the view between the
+    /// prepare and the first pick (#692).
+    pub(in crate::renderer) _transform_charge: crate::gpu_memory::SharedCharge,
+}
+
+impl Renderer {
+    /// Record the pending ink masks of chart `id` (#692), all in one
+    /// submission batched by [`INK_MASK_PASSES_PER_SUBMIT`] passes: each
+    /// series of a panel on its own into a transient transparent target, as
+    /// the resident display draws it, and after each the resolve pass that
+    /// writes its slot where it inked, so the topmost owner is left. A mask
+    /// whose pending draw can no longer be recorded (the pool was laid out
+    /// again, or the target pipelines rebuilt, since its prepare) is dropped:
+    /// that panel has no ink until the chart's next on-screen prepare.
+    pub(in crate::renderer) fn record_pending_ink(&mut self, id: ChartId) {
+        if !self
+            .ink_masks
+            .iter()
+            .any(|mask| mask.chart == id && mask.pending.is_some())
+        {
+            return;
+        }
+        let (pool_layout, target_pipelines) = (
+            self.pool.layout_generation(),
+            self.target_pipeline_generation,
+        );
+        self.ink_masks.retain(|mask| {
+            mask.chart != id
+                || mask.pending.is_none()
+                || (mask.key.pool_layout_generation == pool_layout
+                    && mask.key.target_pipeline_generation == target_pipelines)
+        });
+        let pipeline = self.ink_mask_pipeline.get_or_insert_with(|| {
+            InkMaskPipeline::new(&self.device, self.pipeline_cache.as_ref())
+        });
+        let new_encoder = |device: &wgpu::Device| {
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("panel ink masks"),
+            })
+        };
+        let mut encoder: Option<wgpu::CommandEncoder> = None;
+        // Series passes recorded into the current command buffer.
+        let mut batched = 0usize;
+        for mask in self.ink_masks.iter_mut().filter(|mask| mask.chart == id) {
+            let Some(pending) = mask.pending.take() else {
+                continue;
+            };
+            #[cfg(test)]
+            {
+                self.ink_mask_draws += 1;
+            }
+            let (w, h) = mask.key.size;
+            // The data layer, drawn as the resident display draws it, into
+            // targets that live until the submission completes.
+            let layer = super::prepare::panel_texture(
+                &self.device,
+                &self.gpu_ledger,
+                "panel ink layer",
+                (w, h),
+                1,
+                self.surface_format,
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            );
+            let msaa = (self.target_sample_count > 1).then(|| {
+                super::prepare::panel_texture(
+                    &self.device,
+                    &self.gpu_ledger,
+                    "panel ink layer",
+                    (w, h),
+                    self.target_sample_count,
+                    self.surface_format,
+                    wgpu::TextureUsages::RENDER_ATTACHMENT,
+                )
+            });
+            let depth = pending.depth.then(|| {
+                super::prepare::create_composite_depth(
+                    &self.device,
+                    &self.gpu_ledger,
+                    (w, h),
+                    self.target_sample_count,
+                )
+            });
+            let layer_view = layer.create_view(&Default::default());
+            let msaa_view = msaa
+                .as_ref()
+                .map(|texture| texture.create_view(&Default::default()));
+            let depth_view = depth
+                .as_ref()
+                .map(|texture| texture.create_view(&Default::default()));
+            let encoder = encoder.get_or_insert_with(|| new_encoder(&self.device));
+            let series_list: Vec<_> = pending.series.iter().map(PreparedSeries::layers).collect();
+            let own = own_piece_layers(&pending.series, &pending.piece_transforms);
+            let all = super::composite::PieceSeries::of(&series_list, &own);
+            let source = pipeline.source(&self.device, &layer_view);
+            let mask_view = mask.texture.create_view(&Default::default());
+            // A panel without series is cleared to no ink.
+            if series_list.is_empty() {
+                pipeline.record(encoder, &source, &mask_view, 0, true);
+            }
+            // Each series alone, in the frame's order: every series' fills,
+            // then every series' bodies. Its slot overwrites what was
+            // recorded before wherever it inks, so a marker over a later
+            // series' fill stays the owner. A 3D panel keeps its depth from
+            // pass to pass. A series with no fill skips the fill step.
+            let mut first = true;
+            for steps in [
+                super::prepare::CompositeSteps::Fills,
+                super::prepare::CompositeSteps::Bodies,
+            ] {
+                for (index, slot) in (0..series_list.len()).zip(1u32..) {
+                    let layers = &series_list[index];
+                    if steps == super::prepare::CompositeSteps::Fills
+                        && layers.area.is_none()
+                        && layers.region.is_none()
+                    {
+                        continue;
+                    }
+                    super::prepare::draw_panel_composite(
+                        encoder,
+                        super::prepare::PanelCompositeTargets {
+                            color: msaa_view.as_ref().unwrap_or(&layer_view),
+                            resolve: msaa_view.as_ref().map(|_| &layer_view),
+                            depth: depth_view.as_ref(),
+                            depth_carried: Some(!first),
+                        },
+                        (w, h),
+                        &pending.pieces,
+                        all.series(index),
+                        steps,
+                    );
+                    pipeline.record(encoder, &source, &mask_view, slot, first);
+                    first = false;
+                    // The passes go out in batches, so no command buffer
+                    // grows with the series count: a long one can trip a
+                    // driver's per-command-buffer time limit (Metal's
+                    // watchdog lost the device at 5,000 series in one). The
+                    // batch size is not a cap; every series is recorded.
+                    batched += 1;
+                    if batched == super::prepare::INK_MASK_PASSES_PER_SUBMIT {
+                        let full = std::mem::replace(encoder, new_encoder(&self.device));
+                        self.queue.submit([full.finish()]);
+                        batched = 0;
+                    }
+                }
+            }
+        }
+        if let Some(encoder) = encoder {
+            self.queue.submit([encoder.finish()]);
+        }
+    }
 }
 
 /// The mask's texel format: a series slot per texel, so a panel's series

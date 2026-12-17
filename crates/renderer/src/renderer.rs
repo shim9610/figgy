@@ -476,9 +476,12 @@ pub struct Renderer {
     /// One ink mask per panel of each chart drawn on screen (#381); see
     /// [`InkMask`].
     ink_masks: Vec<InkMask>,
-    /// The pass that writes an [`InkMask`]: compiled on the first prepare
-    /// that draws one.
+    /// The pass that writes an [`InkMask`]: compiled on the first pick that
+    /// draws one, or by a prewarm.
     ink_mask_pipeline: Option<InkMaskPipeline>,
+    /// Panels whose ink mask a pick has drawn (#692): what a test counts.
+    #[cfg(test)]
+    ink_mask_draws: u64,
     /// Anchor compute pipelines plus the label draw's module and layouts.
     /// Compiled on the first frame that asks for a contour label; a chart with
     /// none never pays for the shader.

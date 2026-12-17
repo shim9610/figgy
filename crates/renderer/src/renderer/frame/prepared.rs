@@ -130,10 +130,12 @@ pub(in crate::renderer) struct PreparedItem {
     /// The transform each shifted piece of a `Panels` axis is drawn at
     /// (#200): the panel's own, offset by the piece's shift. `None` for a
     /// piece drawn at the panel's transform.
-    pub(in crate::renderer) piece_transforms:
-        [Option<PieceTransform>; super::composite::MAX_DATA_PIECES],
+    /// Shared, not copied, with a panel's pending ink mask (#692).
+    pub(in crate::renderer) piece_transforms: Arc<PieceTransforms>,
     pub(in crate::renderer) axis_pipeline: wgpu::RenderPipeline,
-    pub(in crate::renderer) series: Vec<PreparedSeries>,
+    /// Shared, not copied, with a panel's pending ink mask (#692): its
+    /// draw is recorded when a pick first reads the mask.
+    pub(in crate::renderer) series: Arc<Vec<PreparedSeries>>,
     pub(in crate::renderer) stream_display: Option<streaming_runtime::StreamDisplayPacket>,
     /// The panel's cached resident composite, when the panel qualifies; see
     /// [`ResidentDisplay`].
@@ -149,9 +151,12 @@ pub(in crate::renderer) struct PieceTransform {
     pub(in crate::renderer) bind_group: wgpu::BindGroup,
 }
 
+/// The transform of each piece drawn at its own (#200), `None` for the rest.
+pub(in crate::renderer) type PieceTransforms =
+    [Option<PieceTransform>; super::composite::MAX_DATA_PIECES];
+
 /// No piece drawn at its own transform.
-pub(in crate::renderer) fn no_piece_transforms()
--> [Option<PieceTransform>; super::composite::MAX_DATA_PIECES] {
+pub(in crate::renderer) fn no_piece_transforms() -> PieceTransforms {
     std::array::from_fn(|_| None)
 }
 
@@ -163,16 +168,25 @@ pub(in crate::renderer) type OwnPieceLayers<'a> =
 impl PreparedItem {
     /// The series layers of each piece drawn at its own transform.
     pub(in crate::renderer) fn own_piece_layers(&self) -> OwnPieceLayers<'_> {
-        std::array::from_fn(|k| {
-            let transform = self.piece_transforms.get(k)?.as_ref()?;
-            Some(
-                self.series
-                    .iter()
-                    .map(|series| series.layers_with(Some(&transform.bind_group)))
-                    .collect(),
-            )
-        })
+        own_piece_layers(&self.series, &self.piece_transforms)
     }
+}
+
+/// The layers of `series` for each piece drawn at its own transform in
+/// `transforms`.
+pub(in crate::renderer) fn own_piece_layers<'a>(
+    series: &'a [PreparedSeries],
+    transforms: &'a PieceTransforms,
+) -> OwnPieceLayers<'a> {
+    std::array::from_fn(|k| {
+        let transform = transforms.get(k)?.as_ref()?;
+        Some(
+            series
+                .iter()
+                .map(|series| series.layers_with(Some(&transform.bind_group)))
+                .collect(),
+        )
+    })
 }
 
 /// An order-independent fingerprint of `(column id, allocation epoch)` pairs:
