@@ -260,7 +260,7 @@ pub(crate) fn create_milkyway_set(
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,
     queue: &wgpu::Queue,
-    shaders: &ShaderModules,
+    shaders: &mut ShaderModules,
     transform_bgl: &wgpu::BindGroupLayout,
     style_bgl: &wgpu::BindGroupLayout,
     star_data_bgl: &wgpu::BindGroupLayout,
@@ -422,7 +422,7 @@ pub(crate) fn create_milkyway_set(
     let ribbon = create_line_pipeline(
         device,
         cache,
-        &shaders.line,
+        shaders.line(),
         &[Some(transform_bgl), Some(style_bgl), Some(&tex_bgl)],
         LINE_SLOTS,
         target_format,
@@ -448,7 +448,7 @@ pub(crate) fn create_milkyway_set(
     let stars = RenderPipelineSpec {
         label: "figgy milkyway stars pipeline",
         layout: &star_layout,
-        shader: &shaders.line,
+        shader: shaders.line(),
         entries: ("vs_stars", "fs_stars"),
         buffers: &[],
         topology: wgpu::PrimitiveTopology::TriangleList,
@@ -462,7 +462,7 @@ pub(crate) fn create_milkyway_set(
     let planets = create_scatter_pipeline(
         device,
         cache,
-        &shaders.scatter,
+        shaders.scatter(),
         [transform_bgl, style_bgl],
         target_format,
         sample_count,
@@ -474,7 +474,7 @@ pub(crate) fn create_milkyway_set(
     let jets = create_errorbar_pipeline(
         device,
         cache,
-        &shaders.errorbar,
+        shaders.errorbar(),
         [transform_bgl, style_bgl],
         target_format,
         sample_count,
@@ -498,7 +498,7 @@ pub(crate) fn create_point_constellation_set(
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,
     queue: &wgpu::Queue,
-    shaders: &ShaderModules,
+    shaders: &mut ShaderModules,
     transform_bgl: &wgpu::BindGroupLayout,
     style_bgl: &wgpu::BindGroupLayout,
     target_format: wgpu::TextureFormat,
@@ -635,7 +635,7 @@ pub(crate) fn create_point_constellation_set(
     let line = create_line_pipeline(
         device,
         cache,
-        &shaders.line,
+        shaders.line(),
         &[Some(transform_bgl), Some(style_bgl)],
         LINE_SLOTS,
         target_format,
@@ -652,7 +652,7 @@ pub(crate) fn create_point_constellation_set(
     let stars = create_scatter_pipeline(
         device,
         cache,
-        &shaders.scatter,
+        shaders.scatter(),
         [transform_bgl, style_bgl],
         target_format,
         sample_count,

@@ -3687,7 +3687,7 @@ impl Renderer {
                     made = data_render::CategoryStackFit::new(
                         &self.device,
                         self.pipeline_cache.as_ref(),
-                        &self.pipelines.shaders.bar,
+                        &self.pipelines.shaders.bar_shared(),
                     );
                     &made
                 }

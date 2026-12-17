@@ -237,7 +237,7 @@ impl TargetPipelines {
     ) {
         if self.precise[kind as usize].is_none() {
             self.precise[kind as usize] =
-                create_precise_pipeline(kind, layouts, &self.shaders, self.sample_count);
+                create_precise_pipeline(kind, layouts, &mut self.shaders, self.sample_count);
         }
     }
 
@@ -248,7 +248,7 @@ impl TargetPipelines {
             self.bar_envelope = Some(data_render::bar_envelope::Pipelines::new(
                 layouts.device,
                 layouts.cache,
-                &self.shaders.bar,
+                self.shaders.bar(),
                 layouts.transform_bgl,
                 layouts.style_bgl,
                 layouts.per_point_style_map_bgl,
@@ -269,7 +269,7 @@ impl TargetPipelines {
             self.category_stack_fit = Some(data_render::CategoryStackFit::new(
                 device,
                 cache,
-                &self.shaders.bar,
+                self.shaders.bar(),
             ));
         }
     }
@@ -285,7 +285,7 @@ impl TargetPipelines {
                 kind,
                 layouts.device,
                 layouts.cache,
-                &self.shaders,
+                &mut self.shaders,
                 layouts.ternary(),
                 layouts.surface_format,
                 self.sample_count,
@@ -318,7 +318,7 @@ impl TargetPipelines {
                     device,
                     cache,
                     queue,
-                    &self.shaders,
+                    &mut self.shaders,
                     transform_bgl,
                     style_bgl,
                     star_data_bgl,
@@ -604,7 +604,7 @@ impl TargetPipelines {
             kind,
             device,
             cache,
-            &self.shaders,
+            &mut self.shaders,
             bgls,
             surface_format,
             self.sample_count,
@@ -629,7 +629,7 @@ impl TargetPipelines {
             self.surface[pass as usize] = Some(data_render::surface_mesh::create_surface_pipeline(
                 device,
                 cache,
-                &self.shaders.field,
+                self.shaders.field(),
                 transform_bgl,
                 style_bgl,
                 field_bgl,

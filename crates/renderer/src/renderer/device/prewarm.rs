@@ -135,7 +135,7 @@ impl TargetPipelines {
                     layouts.device,
                     layouts.cache,
                     queue,
-                    &self.shaders,
+                    &mut self.shaders,
                     layouts.transform_bgl,
                     layouts.style_bgl,
                     layouts.star_data_bgl,

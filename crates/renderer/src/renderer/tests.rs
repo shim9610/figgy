@@ -18240,3 +18240,42 @@ fn figgy_requested_bundle() -> RendererDevice {
         .expect("required GPU test: device initialization failed");
     RendererDevice::new(device, queue).expect("figgy poll thread")
 }
+
+/// #692: a renderer compiles a data module when a pipeline first needs it,
+/// not at creation (0.19.x compiled all nine there, about 20 ms on an Apple
+/// M4): a line chart compiles the line module and nothing else; a full
+/// prewarm compiles every one.
+#[test]
+fn data_shader_modules_compile_when_a_pipeline_first_needs_them() {
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    assert_eq!(renderer.pipelines.shaders.compiled(), [false; 9]);
+    renderer.add_column("lazy_x", &vec![0.0, 10.0]).unwrap();
+    renderer.add_column("lazy_y", &vec![50.0, 50.0]).unwrap();
+    let config = typed_pick_config((0.0, 10.0), (0.0, 100.0));
+    let id = renderer
+        .register_chart(
+            config.clone(),
+            vec![state_test_line("line", "lazy_x", "lazy_y")],
+        )
+        .unwrap();
+    let panel = config.chart_area.0;
+    let chart = Chart::new(config);
+    let mut view = renderer
+        .create_chart_view(&chart, panel, crate::ViewOptions::new())
+        .unwrap();
+    renderer
+        .prepare_registered(&mut [RegisteredChartDrawItem {
+            chart_id: id,
+            view: &mut view,
+        }])
+        .unwrap();
+    let mut line_only = [false; 9];
+    line_only[0] = true;
+    assert_eq!(renderer.pipelines.shaders.compiled(), line_only);
+    renderer
+        .prewarm_all_blocking(crate::PrewarmOptions::new())
+        .unwrap();
+    assert_eq!(renderer.pipelines.shaders.compiled(), [true; 9]);
+}

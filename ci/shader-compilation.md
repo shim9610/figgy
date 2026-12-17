@@ -965,6 +965,86 @@ Every median is inside the other's range. One browser first pick of the
 candles after the change took 0.79 s (the other two 0.30 s), a single
 slow run.
 
+## Data modules compile on first use (#692)
+
+`Renderer` creation compiled all nine data modules (line, scatter,
+errorbar, bar, field and the four vector input forms): on an Apple M4 that
+was about 20 ms of a 25 ms `Renderer::try_new`, and on lavapipe 49 ms of
+50 ms (bar 17 ms, field 8 ms, line 6 ms, scatter 5 ms, errorbar 3 ms, each
+vector module 3 ms). `ShaderModules` now holds each data module as an
+`Option` and compiles it through a `&mut` accessor when a pipeline first
+reads it; the fullscreen module, which the axis pipeline every renderer
+creates reads, stays eager. Enabling picking compiles the four modules the
+data pick kernels splice (bar, field, the vector grid and line). A full
+prewarm creates every pipeline and so compiles every module
+(`data_shader_modules_compile_when_a_pipeline_first_needs_them`). No WGSL
+source, pipeline descriptor, bind group layout or pipeline count changes,
+and the prewarm contract is unchanged: a browser renderer compiles from the
+contract's sources as before.
+
+The scenes of `crates/renderer/tests/value_label_measure.rs` (export, so
+the renderer exists before the first frame is timed), median of three runs
+(min–max), before and after alternating, each in a fresh process (lavapipe,
+Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360). Before
+is figgy-renderer 0.19.7 (`master` ce208a4). Measured on 2026-12-16.
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Candles, before | 0.60 s (0.58–0.74) | 0.55 s (0.52–0.57) | 0.32 s (0.30–0.34) | 154 MiB (154–155) |
+| Candles, after | 0.55 s (0.54–0.62) | 0.51 s (0.48–0.56) | 0.32 s (0.30–0.33) | 137 MiB (136–137) |
+| Radar without labels, before | 1.26 s (1.20–1.32) | 1.13 s (1.05–1.22) | 0.51 s (0.46–0.54) | 175 MiB (175–176) |
+| Radar without labels, after | 1.25 s (1.06–1.49) | 1.12 s (1.06–1.24) | 0.55 s (0.44–0.58) | 151 MiB (151–151) |
+| Bars with labels, before | 1.00 s (0.82–1.03) | 0.77 s (0.67–0.77) | 0.73 s (0.68–0.74) | 162 MiB (162–163) |
+| Bars with labels, after | 0.78 s (0.73–0.88) | 0.81 s (0.65–0.83) | 0.71 s (0.71–0.86) | 144 MiB (144–146) |
+
+The times are inside the spread of the runs. The peak memory drops by
+17–24 MiB: the modules no chart reads are not compiled.
+
+`examples/registered_bench.rs` (a registered line through
+`prepare_registered`, as an offscreen host draws it): on lavapipe the
+median of three runs (min–max) with 1 M points; on an Apple M4 (Metal,
+macOS 27.2.1) runs 2 and 3 of three with 5 M points, the first run of each
+side being a cold start (89 ms and 46 ms creation).
+
+| | lavapipe, before | lavapipe, after | Apple M4, before | Apple M4, after |
+|---|---:|---:|---:|---:|
+| First `Renderer::try_new` of the process | 70.9 ms (63.1–76.3) | 4.8 ms (4.0–8.9) | 26.1, 25.9 ms | 0.52, 0.50 ms |
+| Enabling picking | 28.3 ms (24.2–28.3) | 75.7 ms (74.0–79.3) | 2.40, 2.46 ms | 20.1, 20.1 ms |
+| First draw | 866 ms (821–1,240) | 529 ms (504–662) | 50.1, 50.3 ms | 27.7, 28.7 ms |
+
+Creation and enabling picking together go from 28 ms to 21 ms on the
+Apple M4, and from 99 ms to 80 ms on lavapipe. The first draw also drops
+because the prepare no longer draws the ink mask (the first entry of #692 in
+the 0.19.8 CHANGELOG).
+
+These were measured on figgy-renderer 0.19.7 and its fix (#693). The 0.20
+integration branch takes the same module change; its prepare already left
+the ink mask to the pick (#569), so only creation and enabling picking
+move here.
+
+In the browser (headed Chromium with SwiftShader under Xvfb, 800 × 500,
+`crates/web/tests/value_label_timing.rs`, release, each run in a fresh
+browser, before and after alternating; 2026-12-16), median of three
+(min–max). `line` is one line of 1,000,000 samples whose later frame
+moves the x range (new for #692); the other two are the scenes above.
+Before is figgy-renderer 0.19.7, after is its fix (#693, data modules on
+first use and the ink mask left to the pick), measured on the 0.19 branch.
+
+| Scene | First frame | Later frame | First pick |
+|---|---:|---:|---:|
+| Line, 1 M samples, before | 37.9 s (37.3–41.3) | 39.2 s (38.9–39.3) | 0.18 s (0.17–0.20) |
+| Line, 1 M samples, after | 20.0 s (18.2–21.8) | 19.5 s (18.2–21.7) | 25.5 s (24.3–26.1) |
+| Radar without labels, before | 3.41 s (3.22–3.45) | 0.07 s (0.07–0.07) | 0.02 s (0.02–0.03) |
+| Radar without labels, after | 3.33 s (3.24–3.33) | 0.09 s (0.07–0.10) | 0.08 s (0.08–0.08) |
+| Candles, before | 2.25 s (2.16–2.27) | 0.12 s (0.12–0.14) | 0.31 s (0.26–0.38) |
+| Candles, after | 1.66 s (1.60–1.98) | 0.10 s (0.09–0.11) | 1.22 s (0.90–1.47) |
+
+The line's frames halve because they no longer draw the ink mask; its
+first pick draws it, so on SwiftShader the first pick after a change
+takes about as long as a frame used to take extra. The candles' and the
+radar's first picks compile the data module their pick kernels splice,
+which the renderer's creation used to compile before the first frame.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
@@ -1059,3 +1139,5 @@ lavapipe 0.77초, 브라우저 3.72초로 분자(1.32초, 3.69초)와 같은 범
 하나에만 있고, 모듈은 셰이더 모듈을 만들 때 조각을 한 번 이어 붙인다. 결과 셰이더는 바이트 단위로 같다.
 `figgy.wasm`은 36.2 MB에서 18.7 MB로, gzip 기준 11.0 MB에서 6.0 MB로 줄었다. 이어 붙이는 비용은 모듈 전체에
 0.5–2.5 ms이며, 첫 프레임과 첫 픽은 측정 편차 안에 있다.
+
+데이터 셰이더 모듈 9개(line, scatter, errorbar, bar, field, 벡터 4종)는 `Renderer`를 만들 때 한꺼번에 컴파일하지 않고, 파이프라인이 처음 그 모듈을 읽을 때 컴파일한다(#692). Apple M4에서 첫 `Renderer::try_new`가 25.9 ms에서 0.5 ms로 줄었다. 대신 픽을 켤 때 픽 커널이 쓰는 모듈 4개를 컴파일해서 2.4 ms에서 20.1 ms가 되었다. 둘을 합치면 28 ms에서 21 ms다. WGSL, 파이프라인 서술자, 바인드 그룹 레이아웃, 예열 계약은 그대로이고, lavapipe 장면 측정의 시간 차이는 편차 안이며 첫 프레임 뒤 최대 메모리는 17–24 MiB 줄었다.
