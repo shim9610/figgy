@@ -38,6 +38,9 @@ pub(crate) const FIELD_EDGES_SAMPLES_MODE: u32 = 7;
 pub(crate) const FIELD_CENTERS_CELLS_MODE: u32 = 8;
 pub(crate) const FIELD_CENTERS_SAMPLES_MODE: u32 = 9;
 const EMPTY_MINIMUM_BOUND: [f32; 2] = [f32::MAX, f32::MAX];
+/// The readback bytes a hexagonal lattice adds (#692): two `(hi, lo)`
+/// pairs of each coordinate column.
+const LATTICE_BYTES: u64 = 4 * COLUMN_VALUE_BYTES as u64;
 const EMPTY_MAXIMUM_BOUND: [f32; 2] = [-f32::MAX, -f32::MAX];
 
 #[repr(C)]
@@ -919,11 +922,8 @@ impl GpuErrorbarExtentEngine {
             lengths_0: [x.len, y.len, x_lower.len, x_upper.len],
             lengths_1: [y_lower.len, y_upper.len, input_len, 0],
         };
-        self.begin_raw(device, queue, pool_buffer, params)
-            .map(|core| GpuSeriesExtentTicket {
-                core,
-                overhang: None,
-            })
+        self.begin_raw(device, queue, pool_buffer, params, None)
+            .map(|core| GpuSeriesExtentTicket { core })
     }
 
     /// Reduce a `Data`-scaled point vector series: every finite anchor plus
@@ -960,11 +960,8 @@ impl GpuErrorbarExtentEngine {
             lengths_0: [x.len, y.len, 0, u.len],
             lengths_1: [0, v.len, input_len, 0],
         };
-        self.begin_raw(device, queue, pool_buffer, params)
-            .map(|core| GpuSeriesExtentTicket {
-                core,
-                overhang: None,
-            })
+        self.begin_raw(device, queue, pool_buffer, params, None)
+            .map(|core| GpuSeriesExtentTicket { core })
     }
 
     /// Resolve the exact outer bounds of a field's rendered coordinate lattice.
@@ -977,6 +974,7 @@ impl GpuErrorbarExtentEngine {
         pool_buffer: &wgpu::Buffer,
         mode: GpuFieldExtentMode,
         columns: GpuFieldExtentColumns,
+        hexagonal: bool,
     ) -> Result<GpuSeriesExtentTicket, GpuExtentError> {
         let x = checked_range(pool_buffer, &columns.x, columns.x.len_values, "field x")?;
         let y = checked_range(pool_buffer, &columns.y, columns.y.len_values, "field y")?;
@@ -993,11 +991,14 @@ impl GpuErrorbarExtentEngine {
             // group count is filled by `begin_raw`.
             lengths_1: [columns.x_cells, columns.y_cells, 1, 0],
         };
-        self.begin_raw(device, queue, pool_buffer, params)
-            .map(|core| GpuSeriesExtentTicket {
-                core,
-                overhang: None,
-            })
+        // A hexagonal grid's first two coordinates of each axis ride along
+        // in the readback (#692): its hexagons' overhang follows the steps.
+        let lattice = hexagonal.then_some([
+            (columns.x.offset, columns.x.len_values),
+            (columns.y.offset, columns.y.len_values),
+        ]);
+        self.begin_raw(device, queue, pool_buffer, params, lattice)
+            .map(|core| GpuSeriesExtentTicket { core })
     }
 
     /// Preserve the original three-column errorbar reducer contract.
@@ -1039,7 +1040,7 @@ impl GpuErrorbarExtentEngine {
             lengths_0: [value.len, 0, lower.len, upper.len],
             lengths_1: [0, 0, value.len, 0],
         };
-        self.begin_raw(device, queue, pool_buffer, params)
+        self.begin_raw(device, queue, pool_buffer, params, None)
             .map(|core| GpuErrorbarExtentTicket { core })
     }
 
@@ -1049,8 +1050,10 @@ impl GpuErrorbarExtentEngine {
         queue: &wgpu::Queue,
         pool_buffer: &wgpu::Buffer,
         mut params: ParamsGpu,
+        lattice: Option<[(u64, usize); 2]>,
     ) -> Result<GpuExtentTicketCore, GpuExtentError> {
         let limits = device.limits();
+        let readback_bytes = SERIES_STATE_BYTES + if lattice.is_some() { LATTICE_BYTES } else { 0 };
         let pool_binding = checked_pool_binding(pool_buffer, &limits)?;
         let input_len = params.lengths_1[2];
         let max_scratch_groups = limits.max_storage_buffer_binding_size / SERIES_STATE_BYTES;
@@ -1100,7 +1103,7 @@ impl GpuErrorbarExtentEngine {
             device,
             &wgpu::BufferDescriptor {
                 label: Some("figgy series fit detached readback"),
-                size: SERIES_STATE_BYTES,
+                size: readback_bytes,
                 usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                 mapped_at_creation: false,
             },
@@ -1201,20 +1204,31 @@ impl GpuErrorbarExtentEngine {
 
         let final_buffer = if current_is_a { &scratch_a } else { &scratch_b };
         encoder.copy_buffer_to_buffer(final_buffer, 0, &readback, 0, SERIES_STATE_BYTES);
+        // A lattice's first two `(hi, lo)` pairs of each column, after the
+        // state; a shorter column leaves zeros.
+        if let Some(columns) = lattice {
+            for (k, (offset, len)) in columns.into_iter().enumerate() {
+                let bytes = len.min(2) as u64 * COLUMN_VALUE_BYTES as u64;
+                if bytes > 0 {
+                    encoder.copy_buffer_to_buffer(
+                        pool_buffer,
+                        offset,
+                        &readback,
+                        SERIES_STATE_BYTES + k as u64 * LATTICE_BYTES / 2,
+                        bytes,
+                    );
+                }
+            }
+        }
         let (callback, map) = crate::gpu_readback::completion(&self.health);
-        encoder.map_buffer_on_submit(
-            &readback,
-            wgpu::MapMode::Read,
-            0..SERIES_STATE_BYTES,
-            callback,
-        );
+        encoder.map_buffer_on_submit(&readback, wgpu::MapMode::Read, 0..readback_bytes, callback);
         let submission = queue.submit(std::iter::once(encoder.finish()));
         Ok(GpuExtentTicketCore {
             readback: GpuReadback::from_completion(
                 device,
                 &self.health,
                 &readback,
-                Some(SERIES_STATE_BYTES),
+                Some(readback_bytes),
                 map,
                 Some(submission),
             ),
@@ -1981,25 +1995,46 @@ impl GpuExtentTicketCore {
     /// call, so the read checks the device health after it (#158).
     /// Dropping the ticket afterwards destroys the scratch and the readback.
     fn finish(&mut self) -> Result<SeriesStateGpu, GpuExtentError> {
-        Ok(self
-            .readback
-            .finish_checked(bytemuck::pod_read_unaligned::<SeriesStateGpu>)?)
+        Ok(self.finish_with_lattice()?.0)
+    }
+
+    /// [`Self::finish`], with a hexagonal lattice's steps `v[1] − v[0]` of
+    /// x and y when the readback carries its coordinates (#692).
+    fn finish_with_lattice(
+        &mut self,
+    ) -> Result<(SeriesStateGpu, Option<[f64; 2]>), GpuExtentError> {
+        Ok(self.readback.finish_checked(|bytes| {
+            let state = bytemuck::pod_read_unaligned::<SeriesStateGpu>(
+                &bytes[..SERIES_STATE_BYTES as usize],
+            );
+            let steps = (bytes.len() as u64 >= SERIES_STATE_BYTES + LATTICE_BYTES).then(|| {
+                let lattice = &bytes[SERIES_STATE_BYTES as usize..];
+                let value = |k: usize| {
+                    let lane = |j: usize| {
+                        f64::from(f32::from_le_bytes(
+                            lattice[j * 4..j * 4 + 4].try_into().unwrap_or([0; 4]),
+                        ))
+                    };
+                    lane(2 * k) + lane(2 * k + 1)
+                };
+                [value(1) - value(0), value(3) - value(2)]
+            });
+            (state, steps)
+        })?)
     }
 }
 
 /// Owned one-shot readback for a drawable-series extent.
 pub struct GpuSeriesExtentTicket {
     core: GpuExtentTicketCore,
-    /// A hexagonal grid's overhang past its centres-cells bounds (#134).
-    overhang: Option<HexOverhang>,
 }
 
 /// How far a flat-topped hexagonal grid reaches past the `CentersCells`
 /// bounds of its coordinates (#134): a hexagon's half width is two thirds
 /// of the column pitch, a sixth past the half pitch on each side, and the
 /// raised odd columns reach half a row pitch past the top (the bottom when
-/// the rows descend). From the coordinate columns' uniform steps, so the
-/// fit draws every hexagon whole.
+/// the rows descend). From the coordinate columns' first steps, read back
+/// with the extent (#692), so the fit draws every hexagon whole.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct HexOverhang {
     x: f64,
@@ -2033,13 +2068,6 @@ impl HexOverhang {
 }
 
 impl GpuSeriesExtentTicket {
-    /// The ticket of a hexagonal grid: its result reaches past the
-    /// centres-cells bounds by the hexagons' overhang (#134).
-    pub(crate) fn with_hexagonal_overhang(mut self, x_step: f64, y_step: f64) -> Self {
-        self.overhang = Some(HexOverhang::new(x_step, y_step));
-        self
-    }
-
     fn widened(
         overhang: Option<HexOverhang>,
         extent: Option<GpuSeriesExtent>,
@@ -2110,7 +2138,9 @@ impl GpuSeriesExtentTicket {
 
     /// After a wait: the decoded extent.
     pub(crate) fn finish(&mut self) -> Result<Option<GpuSeriesExtent>, GpuExtentError> {
-        decode_series_state(self.core.finish()?).map(|extent| Self::widened(self.overhang, extent))
+        let (state, steps) = self.core.finish_with_lattice()?;
+        let overhang = steps.map(|[x_step, y_step]| HexOverhang::new(x_step, y_step));
+        decode_series_state(state).map(|extent| Self::widened(overhang, extent))
     }
 }
 
@@ -2352,7 +2382,7 @@ mod tests {
     ) -> GpuSeriesExtent {
         crate::test_gpu::block_on(
             engine
-                .begin_field(device, queue, pool.buffer(), mode, columns)
+                .begin_field(device, queue, pool.buffer(), mode, columns, false)
                 .unwrap()
                 .resolve(),
         )

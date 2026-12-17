@@ -61,8 +61,11 @@ pub struct ChartView {
     /// chart's view, when it is redrawn from the chart. Always empty on a
     /// view of a held `Chart`.
     pub(in crate::renderer) legend_warnings: Vec<crate::RenderWarning>,
+    /// Hexagonal grids whose coordinates the GPU check found not uniform
+    /// (#692), refreshed by every prepare once the check has been read back.
+    pub(in crate::renderer) lattice_warnings: Vec<crate::RenderWarning>,
     /// `tick_warnings`, then the annotation layer's skipped items, then
-    /// `legend_warnings`.
+    /// `legend_warnings`, then `lattice_warnings`.
     pub(in crate::renderer) render_warnings: Vec<crate::RenderWarning>,
     /// One nested single-panel view per overlay layer, in `Config::overlays`
     /// order. Each holds its own grid and decoration textures and transform
@@ -250,6 +253,7 @@ impl ChartView {
             .iter()
             .chain(self.annotation_map.warnings())
             .chain(&self.legend_warnings)
+            .chain(&self.lattice_warnings)
             .cloned()
             .collect();
     }

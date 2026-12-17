@@ -238,6 +238,7 @@ impl Renderer {
             resident_display_serial: 0,
             ink_masks: Vec::new(),
             ink_mask_pipeline: None,
+            hex_lattice_pipeline: None,
             #[cfg(any(test, feature = "test-internals"))]
             ink_mask_draws: 0,
             monotonic: super::monotonic::MonotonicState::new(),
@@ -431,6 +432,7 @@ impl Renderer {
             resident_display_serial: 0,
             ink_masks: Vec::new(),
             ink_mask_pipeline: None,
+            hex_lattice_pipeline: None,
             #[cfg(any(test, feature = "test-internals"))]
             ink_mask_draws: 0,
             monotonic: super::monotonic::MonotonicState::new(),

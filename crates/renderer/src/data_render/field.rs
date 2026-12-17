@@ -109,9 +109,11 @@ pub struct FieldParamsGpu {
     pub level_color_count: u32,
     pub z_min: [f32; 2],
     pub z_max: [f32; 2],
-    /// `[channel stride, 0, 0, 0]`: for an image (`FIELD_FLAG_RGB`) the
-    /// green table starts `image[0]` entries after the red one and the blue
-    /// table `2 · image[0]`; zero otherwise.
+    /// `[channel stride, lattice verdict, 0, 0]`: for an image
+    /// (`FIELD_FLAG_RGB`) the green table starts `image[0]` entries after
+    /// the red one and the blue table `2 · image[0]`; zero otherwise. For a
+    /// hexagonal grid `image[1]` is written on the GPU by the lattice check
+    /// before the grid draws (#692): 0 for uniform coordinate columns.
     pub image: [u32; 4],
 }
 
@@ -470,7 +472,11 @@ pub fn create_field_data_bind_group(
     layout: &wgpu::BindGroupLayout,
     pool_buffer: &wgpu::Buffer,
     tables: FieldTables<'_>,
-) -> crate::Result<(wgpu::BindGroup, crate::gpu_memory::SharedCharge)> {
+) -> crate::Result<(
+    wgpu::BindGroup,
+    crate::gpu_memory::SharedCharge,
+    wgpu::Buffer,
+)> {
     use crate::gpu_memory::{ChargeTally, charged_buffer_init};
     let FieldTables {
         grid,
@@ -532,7 +538,8 @@ pub fn create_field_data_bind_group(
         &wgpu::util::BufferInitDescriptor {
             label: Some("figgy field params"),
             contents: bytemuck::bytes_of(params),
-            usage: wgpu::BufferUsages::UNIFORM,
+            // A hexagonal grid's lattice check copies its verdict in (#692).
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         },
     )?;
     let charge = crate::gpu_memory::shared_charge(
@@ -574,7 +581,7 @@ pub fn create_field_data_bind_group(
             },
         ],
     });
-    Ok((bind_group, charge))
+    Ok((bind_group, charge, param_buf))
 }
 
 /// A render pipeline over the field's groups (transform, style, the field's

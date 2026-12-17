@@ -1045,6 +1045,70 @@ takes about as long as a frame used to take extra. The candles' and the
 radar's first picks compile the data module their pick kernels splice,
 which the renderer's creation used to compile before the first frame.
 
+## Hexagonal lattice check (#692)
+
+The uniform-step check of a hexagonal grid's coordinates (#134) moved from
+every column upload to the GPU. One new WGSL module,
+`hex_lattice_check.wgsl` (entry `check_lattice`), and one compute pipeline
+(`figgy hex lattice check pipeline`, auto layout), created by the first
+hexagonal grid a renderer prepares and kept; a renderer that never draws a
+hexagonal grid creates neither. The field module's `hex_cell` reads the
+verdict from the params' `image[1]` and returns no cell when it is set. The
+prewarm contract gains the compute pipeline and the field module's new
+source keys (regenerated with `FIGGY_UPDATE_SHADER_CONTRACT=1`).
+
+| Module | Before | After |
+|---|---:|---:|
+| Field (`FIELD_SHADER_BY_SET`), basic, WGSL bytes | 135,406 | 135,794 |
+| Field, full, WGSL bytes | 151,272 | 151,660 |
+| `hex_lattice_check.wgsl`, WGSL bytes | – | 4,025 |
+| Pipelines a hexagonal grid adds | – | 1 compute |
+
+The scene `hexbin` (new in `crates/renderer/tests/value_label_measure.rs`
+and `crates/web/tests/value_label_timing.rs`): a hexagonal grid of 200 ×
+150 cells on uniform coordinates, whose first frame runs the check;
+`candles` is the control. Before is integration/0.20 with the #692 port
+(a8d637cf), after is this change; both builds carry the same measurement
+files. Measured on 2026-12-17, as for #688 (lavapipe, Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360; headed Chromium
+with SwiftShader under Xvfb, 800 × 500, the GPU process's peak RSS
+sampled every 0.1 s), median (min–max), before and after alternating, each
+run in a fresh process or browser.
+
+lavapipe, 20 runs of `hexbin` and 5 of `candles` per side (the first pick's
+spread is wide, so `hexbin` was run until the order of the medians stopped
+changing between batches: 0.742 → 0.845 s in the first ten, 0.861 → 0.850 s
+in the next ten):
+
+| Scene | First frame | Later frame | First pick | Peak RSS (end; first 3 runs) |
+|---|---:|---:|---:|---:|
+| Hexbin, before | 0.54 s (0.46–0.69) | 0.48 s (0.38–0.62) | 0.81 s (0.65–1.20) | 201 MiB (201–202) |
+| Hexbin, after | 0.56 s (0.44–0.71) | 0.45 s (0.41–0.63) | 0.85 s (0.65–1.03) | 201 MiB (201–202) |
+| Candles (control), before | 0.58 s (0.56–0.59) | 0.49 s (0.45–0.53) | 0.31 s (0.28–0.35) | 167 MiB (166–167) |
+| Candles (control), after | 0.56 s (0.53–0.60) | 0.50 s (0.49–0.59) | 0.33 s (0.30–0.37) | 166 MiB (166–166) |
+
+The check itself, timed inside the prepare on lavapipe, takes 3.8–4.9 ms
+once, at the first frame, pipeline creation included; later frames and the
+pick run no check (the field's signature is unchanged), and the pick's CPU
+side is unchanged. Removing the verdict branch from `hex_cell` left the
+times where they were.
+
+Chromium + SwiftShader, 3 runs:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Hexbin, before | 2.22 s (1.49–2.48) | 0.27 s (0.25–0.32) | 1.22 s (1.07–1.28) | 433 MiB (433–435) |
+| Hexbin, after | 1.99 s (1.59–2.16) | 0.30 s (0.29–0.33) | 1.20 s (0.97–1.94) | 438 MiB (437–444) |
+| Candles (control), before | 1.51 s (1.27–1.72) | 0.09 s (0.09–0.11) | 1.29 s (1.09–1.32) | 377 MiB (376–378) |
+| Candles (control), after | 1.66 s (1.44–1.73) | 0.10 s (0.09–0.11) | 1.30 s (1.12–1.33) | 377 MiB (377–377) |
+
+The times are inside the spread of the runs. The GPU process of a hexbin
+page peaks about 5 MiB higher: SwiftShader compiles the check's compute
+pipeline; the control does not move. A first browser run against the old
+prewarm contract moved about 0.6 s of compilation from the first frame to
+the picker's warm-up in both scenes: the field module's source keys
+matched no contract entry. The contract is part of the change.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도

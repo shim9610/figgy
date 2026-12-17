@@ -3882,7 +3882,7 @@
         "layout": 9
       },
       "kind": "compute",
-      "source": "104ec66ee35e7612"
+      "source": "821f6087c8f98b61"
     },
     {
       "descriptor": {
@@ -3894,7 +3894,7 @@
         "layout": 9
       },
       "kind": "compute",
-      "source": "104ec66ee35e7612"
+      "source": "821f6087c8f98b61"
     },
     {
       "descriptor": {
@@ -3906,7 +3906,7 @@
         "layout": 9
       },
       "kind": "compute",
-      "source": "104ec66ee35e7612"
+      "source": "821f6087c8f98b61"
     },
     {
       "descriptor": {
@@ -3918,7 +3918,7 @@
         "layout": 9
       },
       "kind": "compute",
-      "source": "104ec66ee35e7612"
+      "source": "821f6087c8f98b61"
     },
     {
       "descriptor": {
@@ -3931,6 +3931,18 @@
       },
       "kind": "compute",
       "source": "e6699122a99a012f"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
+          "entryPoint": "check_lattice"
+        },
+        "label": "figgy hex lattice check pipeline",
+        "layout": "auto"
+      },
+      "kind": "compute",
+      "source": "50d1ee592c44fb18"
     },
     {
       "descriptor": {
@@ -3954,7 +3966,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -3966,7 +3978,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -3978,7 +3990,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -3990,7 +4002,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -4002,7 +4014,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -4110,7 +4122,7 @@
         "layout": 36
       },
       "kind": "compute",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -4122,7 +4134,7 @@
         "layout": 36
       },
       "kind": "compute",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -4302,7 +4314,7 @@
         "layout": 32
       },
       "kind": "compute",
-      "source": "7e35d0b8cb2a604a"
+      "source": "bbfa2caeb69fd763"
     },
     {
       "descriptor": {
@@ -4314,7 +4326,7 @@
         "layout": 32
       },
       "kind": "compute",
-      "source": "7e35d0b8cb2a604a"
+      "source": "bbfa2caeb69fd763"
     },
     {
       "descriptor": {
@@ -4817,7 +4829,7 @@
         }
       },
       "kind": "render",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -4868,7 +4880,7 @@
         }
       },
       "kind": "render",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -4907,7 +4919,7 @@
         }
       },
       "kind": "render",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -4958,7 +4970,7 @@
         }
       },
       "kind": "render",
-      "source": "7e35d0b8cb2a604a"
+      "source": "bbfa2caeb69fd763"
     },
     {
       "descriptor": {
@@ -5009,7 +5021,7 @@
         }
       },
       "kind": "render",
-      "source": "7e35d0b8cb2a604a"
+      "source": "bbfa2caeb69fd763"
     },
     {
       "descriptor": {
@@ -5048,7 +5060,7 @@
         }
       },
       "kind": "render",
-      "source": "7e35d0b8cb2a604a"
+      "source": "bbfa2caeb69fd763"
     },
     {
       "descriptor": {
@@ -5099,7 +5111,7 @@
         }
       },
       "kind": "render",
-      "source": "0a11302ce1110cd3"
+      "source": "59960e79b69058f4"
     },
     {
       "descriptor": {
@@ -5150,7 +5162,7 @@
         }
       },
       "kind": "render",
-      "source": "0a11302ce1110cd3"
+      "source": "59960e79b69058f4"
     },
     {
       "descriptor": {
@@ -5201,7 +5213,7 @@
         }
       },
       "kind": "render",
-      "source": "ef421fcab8e5e94b"
+      "source": "d50c7d627de74638"
     },
     {
       "descriptor": {
@@ -5252,7 +5264,7 @@
         }
       },
       "kind": "render",
-      "source": "ef421fcab8e5e94b"
+      "source": "d50c7d627de74638"
     },
     {
       "descriptor": {
@@ -5291,7 +5303,7 @@
         }
       },
       "kind": "render",
-      "source": "0a11302ce1110cd3"
+      "source": "59960e79b69058f4"
     },
     {
       "descriptor": {
@@ -5330,7 +5342,7 @@
         }
       },
       "kind": "render",
-      "source": "ef421fcab8e5e94b"
+      "source": "d50c7d627de74638"
     },
     {
       "descriptor": {
@@ -8220,7 +8232,7 @@
         }
       },
       "kind": "render",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -8266,7 +8278,7 @@
         }
       },
       "kind": "render",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -8312,7 +8324,7 @@
         }
       },
       "kind": "render",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -8358,7 +8370,7 @@
         }
       },
       "kind": "render",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -8404,7 +8416,7 @@
         }
       },
       "kind": "render",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -8450,7 +8462,7 @@
         }
       },
       "kind": "render",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -8496,7 +8508,7 @@
         }
       },
       "kind": "render",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -8542,7 +8554,7 @@
         }
       },
       "kind": "render",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -9674,7 +9686,7 @@
         }
       },
       "kind": "render",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -9720,7 +9732,7 @@
         }
       },
       "kind": "render",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -14946,7 +14958,7 @@
         }
       },
       "kind": "render",
-      "source": "0a11302ce1110cd3"
+      "source": "59960e79b69058f4"
     },
     {
       "descriptor": {
@@ -14992,7 +15004,7 @@
         }
       },
       "kind": "render",
-      "source": "0a11302ce1110cd3"
+      "source": "59960e79b69058f4"
     },
     {
       "descriptor": {
@@ -15038,7 +15050,7 @@
         }
       },
       "kind": "render",
-      "source": "ef421fcab8e5e94b"
+      "source": "d50c7d627de74638"
     },
     {
       "descriptor": {
@@ -15084,7 +15096,7 @@
         }
       },
       "kind": "render",
-      "source": "ef421fcab8e5e94b"
+      "source": "d50c7d627de74638"
     },
     {
       "descriptor": {
@@ -15834,7 +15846,7 @@
         }
       },
       "kind": "render",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -15880,7 +15892,7 @@
         }
       },
       "kind": "render",
-      "source": "81455b4601e62248"
+      "source": "1364ae6ce6a6decf"
     },
     {
       "descriptor": {
@@ -15926,7 +15938,7 @@
         }
       },
       "kind": "render",
-      "source": "7e35d0b8cb2a604a"
+      "source": "bbfa2caeb69fd763"
     },
     {
       "descriptor": {
@@ -15972,7 +15984,7 @@
         }
       },
       "kind": "render",
-      "source": "7e35d0b8cb2a604a"
+      "source": "bbfa2caeb69fd763"
     },
     {
       "descriptor": {
@@ -16018,7 +16030,7 @@
         }
       },
       "kind": "render",
-      "source": "7e35d0b8cb2a604a"
+      "source": "bbfa2caeb69fd763"
     },
     {
       "descriptor": {
@@ -16064,7 +16076,7 @@
         }
       },
       "kind": "render",
-      "source": "7e35d0b8cb2a604a"
+      "source": "bbfa2caeb69fd763"
     },
     {
       "descriptor": {
@@ -16110,7 +16122,7 @@
         }
       },
       "kind": "render",
-      "source": "7e35d0b8cb2a604a"
+      "source": "bbfa2caeb69fd763"
     },
     {
       "descriptor": {
@@ -16156,7 +16168,7 @@
         }
       },
       "kind": "render",
-      "source": "7e35d0b8cb2a604a"
+      "source": "bbfa2caeb69fd763"
     },
     {
       "descriptor": {

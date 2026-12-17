@@ -14,7 +14,9 @@
 //!
 //! The scenes are those of `crates/renderer/tests/value_label_measure.rs`,
 //! and `line` (#692): one line of `LINE_POINTS` noisy samples, whose later
-//! frame moves the x range.
+//! frame moves the x range, and `hexbin` (#692): a hexagonal grid of
+//! `HEX_COLS` × `HEX_ROWS` cells, whose first frame runs the GPU lattice
+//! check.
 
 use figgy::FiggyChart;
 use renderer::config::{Category, TickVisibility};
@@ -163,6 +165,7 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
             (config, series)
         }
         "candles" | "candles-inked" => candles(name, config),
+        "hexbin" => hexbin(config),
         "line" => {
             config.bottom_x.min = 0.0;
             config.bottom_x.max = 100.0;
@@ -198,6 +201,68 @@ fn line_columns() -> Vec<(&'static str, Vec<f64>)> {
     vec![("ln.x", x), ("ln.y", y)]
 }
 
+/// The `hexbin` scene's lattice (#692): `HEX_COLS` columns by `HEX_ROWS`
+/// rows of flat-topped hexagons on uniform coordinates, the GPU lattice
+/// check's input.
+const HEX_COLS: usize = 200;
+const HEX_ROWS: usize = 150;
+
+/// The `hexbin` scene's columns: the coordinates `hx`, `hy` and one count
+/// column per lattice column.
+fn hex_columns() -> Vec<(String, Vec<f64>)> {
+    let py = 2.0 / 3f64.sqrt();
+    let mut columns = vec![
+        ("hx".to_string(), (0..HEX_COLS).map(|c| c as f64).collect()),
+        (
+            "hy".to_string(),
+            (0..HEX_ROWS).map(|r| r as f64 * py).collect(),
+        ),
+    ];
+    for c in 0..HEX_COLS {
+        columns.push((
+            format!("hz{c}"),
+            (0..HEX_ROWS)
+                .map(|r| ((c * 7 + r * 13) % 50) as f64)
+                .collect(),
+        ));
+    }
+    columns
+}
+
+/// The `hexbin` series and the config it needs: a colourbar and axes
+/// around the lattice.
+fn hexbin(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{
+        FieldFillConfig, FieldSeries, FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
+    };
+    config.colorbar = Some(renderer::default::default_colorbar_options());
+    config.bottom_x.min = -1.0;
+    config.bottom_x.max = HEX_COLS as f64;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = -1.0;
+        axis.max = HEX_ROWS as f64 * 2.0 / 3f64.sqrt();
+    }
+    let ids = (0..HEX_COLS).map(|c| format!("hz{c}")).collect();
+    let series = SeriesConfig::new(
+        "hex",
+        "hx",
+        "hy",
+        DataRenderType::Field(
+            FieldSeries::new(
+                MatrixRef::new(ids, MatrixOrientation::ColumnsAreX)
+                    .with_grid_layout(GridLayout::Hexagonal),
+            )
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Flat)
+                    .with_opacity(1.0),
+            )),
+        ),
+    );
+    (config, vec![series])
+}
+
 fn now() -> f64 {
     js_sys::eval("performance.now()").unwrap().as_f64().unwrap()
 }
@@ -223,6 +288,11 @@ async fn first_frame_and_first_pick() {
         Vec::new()
     }) {
         chart.register_column_f64(id, &values).unwrap();
+    }
+    if name == "hexbin" {
+        for (id, values) in hex_columns() {
+            chart.register_column_f64(&id, &values).unwrap();
+        }
     }
     let current: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     let mut base = renderer::default::default_config();

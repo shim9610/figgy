@@ -35,6 +35,7 @@ pub use errorbar::*;
 mod bar;
 pub use bar::*;
 mod field;
+pub(crate) mod hex_lattice;
 pub use field::*;
 pub mod cartoon;
 mod contour;
@@ -226,7 +227,7 @@ mod tests {
         });
         let lookup = build_field_lookup_tables(&[[0.0; 4]], &[]).unwrap();
         let params = <FieldParamsGpu as bytemuck::Zeroable>::zeroed();
-        let (_bind_group, charge) = create_field_data_bind_group(
+        let (_bind_group, charge, _) = create_field_data_bind_group(
             &device,
             &ledger,
             &layout,

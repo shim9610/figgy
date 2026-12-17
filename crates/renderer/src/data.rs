@@ -66,8 +66,6 @@ pub struct ColumnPairWriter<'a> {
     out_of_range: &'a std::cell::Cell<bool>,
     /// The statistics of the pairs written so far.
     bounds: EncodedBounds,
-    /// The column's uniform step, measured as the pairs are written (#134).
-    step: Option<&'a mut UniformStep>,
     /// `dst`'s length in values, counted once.
     len: usize,
     /// The per-value writes not yet in `dst` (#692): a run of consecutive
@@ -75,8 +73,8 @@ pub struct ColumnPairWriter<'a> {
     /// statistics record (NaN for none). A write only stores here; a write
     /// that does not continue the run, a full block and the end of the
     /// write ([`Self::flush`]) encode the run into `dst`'s layout, copy it
-    /// once, and fold its statistics, uniform step and second-lane check
-    /// over the block, so no check or update is made per value.
+    /// once, and fold its statistics and second-lane check over the
+    /// block, so no check or update is made per value.
     block_pairs: [[f32; 2]; WRITE_BLOCK_VALUES],
     block_recorded: [f64; WRITE_BLOCK_VALUES],
     block_start: usize,
@@ -105,7 +103,6 @@ impl<'a> ColumnPairWriter<'a> {
             second_lane_written: None,
             out_of_range,
             bounds: EncodedBounds::default(),
-            step: None,
             len: 0,
             block_pairs: [[0.0; 2]; WRITE_BLOCK_VALUES],
             block_recorded: [0.0; WRITE_BLOCK_VALUES],
@@ -115,11 +112,6 @@ impl<'a> ColumnPairWriter<'a> {
         .counted()
     }
 
-    /// Measure the uniform step of the pairs written into `step` (#134).
-    pub(crate) fn with_uniform_step(mut self, step: &'a mut UniformStep) -> Self {
-        self.step = Some(step);
-        self
-    }
     /// Store every pair as an index: the integer `hi + lo`, summed in f64,
     /// as `u32` bits in the first lane and 0 in the second, so a shader reads
     /// it as `bitcast<u32>` and every index up to `u32::MAX` is exact. The
@@ -315,8 +307,6 @@ impl<'a> ColumnPairWriter<'a> {
         let mut lo_bits = 0u32;
         for (number, chunk) in values[..count].chunks(WRITE_BLOCK_VALUES).enumerate() {
             let first = number * WRITE_BLOCK_VALUES;
-            let tracking = self.step.as_deref().is_some_and(|step| step.uniform);
-            let mut sums = [0.0f64; WRITE_BLOCK_VALUES];
             for (k, &v) in chunk.iter().enumerate() {
                 let (hi, lo, recorded) = encode(v);
                 if pair {
@@ -336,10 +326,6 @@ impl<'a> ColumnPairWriter<'a> {
                 } else {
                     f64::INFINITY
                 });
-                sums[k] = hi as f64 + lo as f64;
-            }
-            if tracking && let Some(step) = self.step.as_deref_mut() {
-                step.record_run(first, &sums[..chunk.len()]);
             }
             self.dst
                 .slice(first * bytes..(first + chunk.len()) * bytes)
@@ -360,7 +346,7 @@ impl<'a> ColumnPairWriter<'a> {
     }
 
     /// Encode the block of per-value writes into `dst`'s layout, copy it
-    /// once, and fold its statistics, uniform step and second-lane check
+    /// once, and fold its statistics and second-lane check
     /// over it (#692).
     fn flush(&mut self) {
         let count = self.block_len;
@@ -414,15 +400,6 @@ impl<'a> ColumnPairWriter<'a> {
                 self.bounds.record_value(min_positive);
             }
         }
-        if let Some(step) = self.step.as_deref_mut()
-            && step.uniform
-        {
-            let pairs = &self.block_pairs[..count];
-            step.record_run_with(self.block_start, count, |k| {
-                let [hi, lo] = pairs[k];
-                hi as f64 + lo as f64
-            });
-        }
         if lo_bits != 0
             && let Some(flag) = self.second_lane_written
         {
@@ -462,117 +439,6 @@ impl ColumnRangeWriteError {
             Self::InvalidRange => "requested source range is invalid",
             Self::SourceFailed => "source failed while writing the requested range",
         }
-    }
-}
-
-/// The uniform step of a column's values, measured while they are written
-/// (#134): `Some(step)` when at least two values were written in index
-/// order, every one finite, and every consecutive difference equals the
-/// first within 1e-6 relative; `None` otherwise, including a zero step. A
-/// hexagonal grid's coordinate columns are held to it at registration; the
-/// pool keeps the one scalar, never the values (rule 2).
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct UniformStep {
-    next: usize,
-    prev: f64,
-    step: f64,
-    count: usize,
-    uniform: bool,
-}
-
-impl UniformStep {
-    pub(crate) fn new() -> Self {
-        Self {
-            next: 0,
-            prev: 0.0,
-            step: 0.0,
-            count: 0,
-            uniform: true,
-        }
-    }
-
-    pub(crate) fn record(&mut self, index: usize, hi: f32, lo: f32) {
-        self.record_value(index, hi as f64 + lo as f64);
-    }
-
-    /// [`Self::record`] of a run of values from `start`, each `hi + lo`
-    /// summed in f64, with the same result: the first two values set the
-    /// step, and the rest are checked against it in one loop with no
-    /// branch per value (#692), so a uniform column of millions of values
-    /// costs a subtraction and a comparison each.
-    pub(crate) fn record_run(&mut self, start: usize, values: &[f64]) {
-        self.record_run_with(start, values.len(), |k| values[k]);
-    }
-
-    /// [`Self::record_run`] of `count` values from `start`, `value(k)` giving
-    /// the `k`th, so a caller needs no array of the sums.
-    #[inline]
-    pub(crate) fn record_run_with(
-        &mut self,
-        start: usize,
-        count: usize,
-        value: impl Fn(usize) -> f64,
-    ) {
-        let mut lead = 0;
-        while self.uniform && self.count < 2 && lead < count {
-            self.record_value(start + lead, value(lead));
-            lead += 1;
-        }
-        if !self.uniform || lead == count {
-            return;
-        }
-        if start + lead != self.next {
-            self.uniform = false;
-            return;
-        }
-        let (step, tolerance) = (self.step, 1e-6 * self.step.abs());
-        let mut prev = self.prev;
-        let mut bad = false;
-        for k in lead..count {
-            let value = value(k);
-            bad |= !value.is_finite() | ((value - prev - step).abs() > tolerance);
-            prev = value;
-        }
-        if bad {
-            self.uniform = false;
-            return;
-        }
-        self.prev = prev;
-        self.count += count - lead;
-        self.next += count - lead;
-    }
-
-    /// [`Self::record`] of a value already summed.
-    fn record_value(&mut self, index: usize, value: f64) {
-        if !self.uniform {
-            return;
-        }
-        if index != self.next || !value.is_finite() {
-            self.uniform = false;
-            return;
-        }
-        match self.count {
-            0 => {}
-            1 => {
-                self.step = value - self.prev;
-                if self.step == 0.0 || !self.step.is_finite() {
-                    self.uniform = false;
-                }
-            }
-            _ => {
-                let step = value - self.prev;
-                if (step - self.step).abs() > 1e-6 * self.step.abs() {
-                    self.uniform = false;
-                }
-            }
-        }
-        self.prev = value;
-        self.count += 1;
-        self.next += 1;
-    }
-
-    pub(crate) fn finish(self) -> Option<f64> {
-        (self.uniform && self.count >= 2).then_some(self.step)
     }
 }
 
@@ -1274,10 +1140,6 @@ mod tests {
         assert!((split_delta as f64 - 0.75).abs() < 1.0e-3);
     }
 
-    /// The bulk write of the built-in slice sources (#692) writes the same
-    /// bytes, statistics, uniform step, second-lane and out-of-range flags
-    /// as the per-value write, for f64 values and f32 pairs, in the pair and
-    /// the compact single-lane layouts, across several blocks.
     /// #692: the per-value writes go through the writer's block, which
     /// reaches staging when a run of consecutive indices ends, the block
     /// fills or the writer is dropped. Whatever the order (runs, gaps,
@@ -1287,50 +1149,6 @@ mod tests {
     /// flags are as each write sets them (a pair with a non-zero second
     /// lane breaks the single-lane contract; index lanes are never held to
     /// it).
-    /// #692: a run of values measures the same uniform step as the values
-    /// recorded one by one, whatever the run boundaries: uniform columns,
-    /// a break at any position, a non-finite value, a zero step and a run
-    /// that does not start where the last one ended.
-    #[test]
-    fn a_uniform_step_run_matches_the_values_one_by_one() {
-        let uniform: Vec<f64> = (0..2000).map(|i| 0.5 + i as f64 * 0.25).collect();
-        let mut cases: Vec<Vec<f64>> = vec![uniform.clone(), vec![3.0; 50], vec![1.0], vec![]];
-        for at in [1, 2, 3, 700, 1999] {
-            let mut broken = uniform.clone();
-            broken[at] += 0.01;
-            cases.push(broken.clone());
-            broken[at] = f64::NAN;
-            cases.push(broken.clone());
-            broken[at] = f64::INFINITY;
-            cases.push(broken);
-        }
-        for values in &cases {
-            let mut one = UniformStep::new();
-            for (index, &v) in values.iter().enumerate() {
-                one.record_value(index, v);
-            }
-            for split in [1usize, 2, 3, 7, 512, 1000, 5000] {
-                let mut run = UniformStep::new();
-                let mut start = 0;
-                for chunk in values.chunks(split) {
-                    run.record_run(start, chunk);
-                    start += chunk.len();
-                }
-                assert_eq!(
-                    run.finish().map(f64::to_bits),
-                    one.finish().map(f64::to_bits),
-                    "{} values in runs of {split}",
-                    values.len()
-                );
-            }
-        }
-        // A run that skips an index is not uniform.
-        let mut gap = UniformStep::new();
-        gap.record_run(0, &uniform[..10]);
-        gap.record_run(11, &uniform[11..20]);
-        assert_eq!(gap.finish(), None);
-    }
-
     #[test]
     fn per_value_writes_land_in_any_order_through_the_block() {
         let len = 3 * WRITE_BLOCK_VALUES + 17;
@@ -1389,12 +1207,15 @@ mod tests {
         }
     }
 
+    /// The bulk write of the built-in slice sources (#692) writes the same
+    /// bytes, statistics, second-lane and out-of-range flags as the
+    /// per-value write, for f64 values and f32 pairs, in the pair and the
+    /// compact single-lane layouts, across several blocks.
     #[test]
     fn the_bulk_write_matches_the_per_value_write() {
         struct Outcome {
             bytes: Vec<u8>,
             bounds: Bounds,
-            step: Option<f64>,
             second_lane: bool,
             out_of_range: bool,
         }
@@ -1411,10 +1232,8 @@ mod tests {
             let mut bytes = vec![0xAB; len * bytes_per];
             let out_of_range = std::cell::Cell::new(false);
             let second_lane = std::cell::Cell::new(false);
-            let mut step = UniformStep::new();
             let bounds = {
                 let mut writer = ColumnPairWriter::from_bytes_for_test(&mut bytes, &out_of_range)
-                    .with_uniform_step(&mut step)
                     .with_single_lane(compact, Some(&second_lane));
                 write(&mut writer);
                 writer.bounds()
@@ -1422,7 +1241,6 @@ mod tests {
             Outcome {
                 bytes,
                 bounds,
-                step: step.finish(),
                 second_lane: second_lane.get(),
                 out_of_range: out_of_range.get(),
             }
@@ -1441,11 +1259,6 @@ mod tests {
                     b.min_positive.map(f64::to_bits)
                 )),
                 "{what}: bounds"
-            );
-            assert_eq!(
-                a.step.map(f64::to_bits),
-                b.step.map(f64::to_bits),
-                "{what}: step"
             );
             assert_eq!(a.second_lane, b.second_lane, "{what}: second lane");
             assert_eq!(a.out_of_range, b.out_of_range, "{what}: out of range");

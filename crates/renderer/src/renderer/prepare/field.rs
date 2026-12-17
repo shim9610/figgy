@@ -51,6 +51,10 @@ pub(in crate::renderer) struct FieldSignature {
     /// one group serves its fill and its contours (#210). Empty for a
     /// heatmap fill, whose group carries the padding entry.
     pub(in crate::renderer) level_colors: Vec<[f32; 4]>,
+    /// A hexagonal grid's coordinate columns' allocation epochs (#692):
+    /// the group is rebuilt, and its lattice checked again, when either
+    /// column is replaced. `None` for every other grid.
+    pub(in crate::renderer) lattice_epochs: Option<[u64; 2]>,
 }
 
 /// One field series' resolved GPU state.
@@ -61,6 +65,9 @@ pub(in crate::renderer) struct FieldScratch {
     pub(in crate::renderer) charge: crate::gpu_memory::SharedCharge,
     pub(in crate::renderer) sources: Arc<GridSources>,
     pub(in crate::renderer) drawable: bool,
+    /// A hexagonal grid's lattice check (#692), submitted when the group
+    /// was built; `None` for every other grid.
+    pub(in crate::renderer) lattice: Option<data_render::hex_lattice::HexLatticeCheck>,
 }
 
 /// The contour levels a render type declares, as the f32s both the fill's band
@@ -445,6 +452,7 @@ impl PrepareContext<'_> {
             stops,
             nan_color,
             level_colors,
+            lattice_epochs: None,
         };
         let mut ids = Vec::new();
         ids.try_reserve_exact(entries)
@@ -759,6 +767,18 @@ impl PrepareContext<'_> {
 
         let levels = contour_levels(rt)?;
         let level_count = u32::try_from(declared_level_count(rt)).unwrap_or(u32::MAX);
+        // A hexagonal grid's lattice is checked again when a coordinate
+        // column is replaced (#692): the "allocation identity" pattern.
+        let lattice_epochs = if resolved.hexagonal {
+            let epoch = |id: &str| {
+                self.pool
+                    .allocation_epoch(id)
+                    .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_owned() })
+            };
+            Some([epoch(&cfg.x_column)?, epoch(&cfg.y_column)?])
+        } else {
+            None
+        };
 
         let params = data_render::FieldParamsGpu {
             x_base: lane_u32(resolved.x.offset / 4, "field x column lane")?,
@@ -794,6 +814,7 @@ impl PrepareContext<'_> {
                 nan.a.to_bits(),
             ],
             level_colors: Vec::new(),
+            lattice_epochs,
         };
 
         if let Some(scratch) = self.field_cache.get(cfg.series_id.as_str())
@@ -858,7 +879,7 @@ impl PrepareContext<'_> {
     /// read beyond one would be a change the compare cannot see. Keeping the
     /// build to the signature makes the compare complete by construction.
     fn build_field_scratch(
-        &self,
+        &mut self,
         signature: FieldSignature,
         sources: Arc<GridSources>,
     ) -> Result<FieldScratch> {
@@ -891,7 +912,7 @@ impl PrepareContext<'_> {
             &signature.stops,
             &signature.levels[..params.level_count as usize],
         )?;
-        let (field_bg, charge) = data_render::create_field_data_bind_group(
+        let (field_bg, charge, params_buffer) = data_render::create_field_data_bind_group(
             &self.device,
             &self.gpu_ledger,
             &self.field_bgl,
@@ -911,6 +932,34 @@ impl PrepareContext<'_> {
                 params,
             },
         )?;
+        // A hexagonal grid's lattice is checked before anything draws it
+        // (#692): the verdict is copied into the params the draw reads.
+        let lattice = if signature.lattice_epochs.is_some() {
+            if self.hex_lattice_pipeline.is_none() {
+                *self.hex_lattice_pipeline =
+                    Some(data_render::hex_lattice::HexLatticePipeline::new(
+                        self.device,
+                        self.pipeline_cache.as_ref(),
+                    )?);
+            }
+            let pipeline = self
+                .hex_lattice_pipeline
+                .as_ref()
+                .ok_or(FiggyError::internal(
+                    "the hex lattice pipeline was just created",
+                ))?;
+            Some(pipeline.check(
+                self.device,
+                self.queue,
+                self.health,
+                self.gpu_ledger,
+                self.pool.buffer(),
+                &params_buffer,
+                (params.x_len, params.y_len),
+            )?)
+        } else {
+            None
+        };
         Ok(FieldScratch {
             signature,
             style_bg,
@@ -918,6 +967,7 @@ impl PrepareContext<'_> {
             charge,
             sources,
             drawable,
+            lattice,
         })
     }
 }

@@ -135,6 +135,10 @@ pub(super) struct PrepareContext<'a> {
     pub(super) resident_display_serial: &'a mut u64,
     pub(super) ink_masks: &'a mut Vec<InkMask>,
     pub(super) ink_mask_pipeline: &'a mut Option<InkMaskPipeline>,
+    /// The hexagonal lattice check's pipeline (#692), created by the first
+    /// hexagonal grid prepared.
+    pub(super) hex_lattice_pipeline: &'a mut Option<data_render::hex_lattice::HexLatticePipeline>,
+    pub(super) health: &'a DeviceHealth,
     /// The registered chart each item of a pick's ink preparation draws,
     /// in item order (#381, #569): its panels' stale ink masks are drawn,
     /// and no resident display is. Empty for every other preparation (the
