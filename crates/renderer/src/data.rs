@@ -307,56 +307,12 @@ impl<'a> ColumnPairWriter<'a> {
             // The per-value write refuses every index past `len()`.
             self.out_of_range.set(true);
         }
-        let bytes = self.value_bytes;
-        let pair = bytes == COLUMN_VALUE_BYTES;
-        let mut block = [0u8; WRITE_BLOCK_VALUES * COLUMN_VALUE_BYTES];
-        let (mut min, mut max, mut min_positive) =
-            (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY);
-        let mut lo_bits = 0u32;
+        let mut folded = BlockFold::new();
         for (number, chunk) in values[..count].chunks(WRITE_BLOCK_VALUES).enumerate() {
             let first = number * WRITE_BLOCK_VALUES;
-            let tracking = self.step.as_deref().is_some_and(|step| step.uniform);
-            let mut sums = [0.0f64; WRITE_BLOCK_VALUES];
-            for (k, &v) in chunk.iter().enumerate() {
-                let (hi, lo, recorded) = encode(v);
-                if pair {
-                    block[k * 8..k * 8 + 4].copy_from_slice(&hi.to_le_bytes());
-                    block[k * 8 + 4..k * 8 + 8].copy_from_slice(&lo.to_le_bytes());
-                } else {
-                    block[k * 4..k * 4 + 4].copy_from_slice(&hi.to_le_bytes());
-                }
-                lo_bits |= lo.to_bits();
-                // `recorded` is finite or NaN; NaN leaves every bound, and
-                // `+ 0.0` makes a negative zero positive, as `record_value`.
-                let recorded = recorded + 0.0;
-                min = min.min(recorded);
-                max = max.max(recorded);
-                min_positive = min_positive.min(if recorded > 0.0 {
-                    recorded
-                } else {
-                    f64::INFINITY
-                });
-                sums[k] = hi as f64 + lo as f64;
-            }
-            if tracking && let Some(step) = self.step.as_deref_mut() {
-                step.record_run(first, &sums[..chunk.len()]);
-            }
-            self.dst
-                .slice(first * bytes..(first + chunk.len()) * bytes)
-                .copy_from_slice(&block[..chunk.len() * bytes]);
+            self.write_block(first, chunk.len(), &mut folded, |k| encode(chunk[k]));
         }
-        if min <= max {
-            self.bounds.record_value(min);
-            self.bounds.record_value(max);
-            if min_positive.is_finite() {
-                self.bounds.record_value(min_positive);
-            }
-        }
-        if lo_bits != 0
-            && let Some(flag) = self.second_lane_written
-        {
-            flag.set(true);
-        }
+        self.fold(folded);
     }
 
     /// Encode the block of per-value writes into `dst`'s layout, copy it
@@ -368,36 +324,86 @@ impl<'a> ColumnPairWriter<'a> {
             return;
         }
         self.block_len = 0;
+        let pairs = self.block_pairs;
+        let recorded = self.block_recorded;
+        let mut folded = BlockFold::new();
+        self.write_block(self.block_start, count, &mut folded, |k| {
+            let [hi, lo] = pairs[k];
+            (hi, lo, recorded[k])
+        });
+        self.fold(folded);
+    }
+
+    /// Write `count` values at `first` in one pass (#692): `value(k)` gives
+    /// the `k`th pair and the value its statistics record (NaN for none).
+    /// The same loop encodes the block in `dst`'s layout, folds the bounds
+    /// and the second-lane bits into `folded`, and checks the uniform step
+    /// with no branch per value; the block then takes one copy into `dst`.
+    #[inline(always)]
+    fn write_block(
+        &mut self,
+        first: usize,
+        count: usize,
+        folded: &mut BlockFold,
+        value: impl Fn(usize) -> (f32, f32, f64),
+    ) {
+        let run = self.step.as_deref_mut().and_then(|step| {
+            step.begin_run(first, count, |k| {
+                let (hi, lo, _) = value(k);
+                hi as f64 + lo as f64
+            })
+        });
+        let mut block = [0u8; WRITE_BLOCK_VALUES * COLUMN_VALUE_BYTES];
+        let bytes = self.value_bytes;
+        match run {
+            Some(mut run) => {
+                self.encode_block::<true>(&mut block, count, folded, &mut run, &value);
+                if let Some(step) = self.step.as_deref_mut() {
+                    step.end_run(run, count);
+                }
+            }
+            None => {
+                let mut idle = StepRun::IDLE;
+                self.encode_block::<false>(&mut block, count, folded, &mut idle, &value);
+            }
+        }
+        let start = first * bytes;
+        self.dst
+            .slice(start..start + count * bytes)
+            .copy_from_slice(&block[..count * bytes]);
+    }
+
+    /// The fused loop of [`Self::write_block`]; `STEP` checks the uniform
+    /// step from `run.lead` on.
+    #[inline(always)]
+    fn encode_block<const STEP: bool>(
+        &self,
+        block: &mut [u8; WRITE_BLOCK_VALUES * COLUMN_VALUE_BYTES],
+        count: usize,
+        folded: &mut BlockFold,
+        run: &mut StepRun,
+        value: &impl Fn(usize) -> (f32, f32, f64),
+    ) {
         let bytes = self.value_bytes;
         let pair = bytes == COLUMN_VALUE_BYTES;
-        let mut block = [0u8; WRITE_BLOCK_VALUES * COLUMN_VALUE_BYTES];
-        let mut lo_bits = 0u32;
-        for (k, &[hi, lo]) in self.block_pairs[..count].iter().enumerate() {
-            let first = if self.index_lanes {
-                index_lane(hi, lo).to_le_bytes()
+        let index_lanes = self.index_lanes;
+        let (mut min, mut max, mut min_positive) = (folded.min, folded.max, folded.min_positive);
+        let mut lo_bits = folded.lo_bits;
+        let (mut prev, mut bad) = (run.prev, run.bad);
+        for k in 0..count {
+            let (hi, lo, recorded) = value(k);
+            let (first, second) = if index_lanes {
+                (index_lane(hi, lo).to_le_bytes(), [0; 4])
             } else {
                 lo_bits |= lo.to_bits();
-                hi.to_le_bytes()
-            };
-            let second = if self.index_lanes {
-                [0; 4]
-            } else {
-                lo.to_le_bytes()
+                (hi.to_le_bytes(), lo.to_le_bytes())
             };
             block[k * bytes..k * bytes + 4].copy_from_slice(&first);
             if pair {
                 block[k * 8 + 4..k * 8 + 8].copy_from_slice(&second);
             }
-        }
-        let start = self.block_start * bytes;
-        self.dst
-            .slice(start..start + count * bytes)
-            .copy_from_slice(&block[..count * bytes]);
-        // `recorded` is finite or NaN; NaN leaves every bound, and `+ 0.0`
-        // makes a negative zero positive, as `record_value`.
-        let (mut min, mut max, mut min_positive) =
-            (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY);
-        for &recorded in &self.block_recorded[..count] {
+            // `recorded` is finite or NaN; NaN leaves every bound, and
+            // `+ 0.0` makes a negative zero positive, as `record_value`.
             let recorded = recorded + 0.0;
             min = min.min(recorded);
             max = max.max(recorded);
@@ -406,24 +412,29 @@ impl<'a> ColumnPairWriter<'a> {
             } else {
                 f64::INFINITY
             });
-        }
-        if min <= max {
-            self.bounds.record_value(min);
-            self.bounds.record_value(max);
-            if min_positive.is_finite() {
-                self.bounds.record_value(min_positive);
+            if STEP {
+                let sum = hi as f64 + lo as f64;
+                bad |= (k >= run.lead)
+                    & (!sum.is_finite() | (((sum - prev) - run.step).abs() > run.tolerance));
+                prev = sum;
             }
         }
-        if let Some(step) = self.step.as_deref_mut()
-            && step.uniform
-        {
-            let mut values = [0.0f64; WRITE_BLOCK_VALUES];
-            for (value, &[hi, lo]) in values.iter_mut().zip(&self.block_pairs[..count]) {
-                *value = hi as f64 + lo as f64;
+        (folded.min, folded.max, folded.min_positive) = (min, max, min_positive);
+        folded.lo_bits = lo_bits;
+        (run.prev, run.bad) = (prev, bad);
+    }
+
+    /// Record what [`Self::write_block`] folded: the bounds and the
+    /// single-lane contract's flag.
+    fn fold(&mut self, folded: BlockFold) {
+        if folded.min <= folded.max {
+            self.bounds.record_value(folded.min);
+            self.bounds.record_value(folded.max);
+            if folded.min_positive.is_finite() {
+                self.bounds.record_value(folded.min_positive);
             }
-            step.record_run(self.block_start, &values[..count]);
         }
-        if lo_bits != 0
+        if folded.lo_bits != 0
             && let Some(flag) = self.second_lane_written
         {
             flag.set(true);
@@ -435,6 +446,48 @@ impl<'a> ColumnPairWriter<'a> {
         self.flush();
         self.bounds.finish()
     }
+}
+
+/// What a block write folds over its values (#692): the bounds of the
+/// recorded values and the OR of the second-lane bits.
+struct BlockFold {
+    min: f64,
+    max: f64,
+    min_positive: f64,
+    lo_bits: u32,
+}
+
+impl BlockFold {
+    fn new() -> Self {
+        Self {
+            min: f64::INFINITY,
+            max: f64::NEG_INFINITY,
+            min_positive: f64::INFINITY,
+            lo_bits: 0,
+        }
+    }
+}
+
+/// A uniform step check over one block (#692): from value `lead` on, each
+/// value's difference from the one before is held to `step` within
+/// `tolerance`; `bad` collects any miss.
+struct StepRun {
+    lead: usize,
+    prev: f64,
+    step: f64,
+    tolerance: f64,
+    bad: bool,
+}
+
+impl StepRun {
+    /// No check: the loop that takes it does not read it.
+    const IDLE: Self = Self {
+        lead: 0,
+        prev: 0.0,
+        step: 0.0,
+        tolerance: 0.0,
+        bad: false,
+    };
 }
 
 /// The `u32` index lane of a `(hi, lo)` pair: `hi + lo` summed in f64,
@@ -495,43 +548,68 @@ impl UniformStep {
         self.record_value(index, hi as f64 + lo as f64);
     }
 
+    /// Start checking a run of `count` values from `start` (#692), `sum(k)`
+    /// giving the `k`th value as `hi + lo` summed in f64: the leading values
+    /// that set the step are recorded one by one, and the rest are left to
+    /// the caller's loop, which [`Self::end_run`] closes. `None` when the
+    /// column is already not uniform or nothing is left to check.
+    #[inline]
+    fn begin_run(
+        &mut self,
+        start: usize,
+        count: usize,
+        sum: impl Fn(usize) -> f64,
+    ) -> Option<StepRun> {
+        if !self.uniform {
+            return None;
+        }
+        let mut lead = 0;
+        while self.uniform && self.count < 2 && lead < count {
+            self.record_value(start + lead, sum(lead));
+            lead += 1;
+        }
+        if !self.uniform || lead == count {
+            return None;
+        }
+        if start + lead != self.next {
+            self.uniform = false;
+            return None;
+        }
+        Some(StepRun {
+            lead,
+            prev: self.prev,
+            step: self.step,
+            tolerance: 1e-6 * self.step.abs(),
+            bad: false,
+        })
+    }
+
+    /// Close a run of `count` values that [`Self::begin_run`] started.
+    #[inline]
+    fn end_run(&mut self, run: StepRun, count: usize) {
+        if run.bad {
+            self.uniform = false;
+            return;
+        }
+        let checked = count - run.lead;
+        self.prev = run.prev;
+        self.count += checked;
+        self.next += checked;
+    }
+
     /// [`Self::record`] of a run of values from `start`, each `hi + lo`
-    /// summed in f64, with the same result: the first two values set the
-    /// step, and the rest are checked against it in one loop with no
-    /// branch per value (#692), so a uniform column of millions of values
-    /// costs a subtraction and a comparison each.
+    /// summed in f64, with the same result.
+    #[cfg(test)]
     pub(crate) fn record_run(&mut self, start: usize, values: &[f64]) {
-        let mut rest = values;
-        let mut index = start;
-        while self.uniform && self.count < 2 {
-            let Some((&value, tail)) = rest.split_first() else {
-                return;
-            };
-            self.record_value(index, value);
-            rest = tail;
-            index += 1;
-        }
-        if !self.uniform || rest.is_empty() {
+        let Some(mut run) = self.begin_run(start, values.len(), |k| values[k]) else {
             return;
+        };
+        for (k, &value) in values.iter().enumerate() {
+            run.bad |= (k >= run.lead)
+                & (!value.is_finite() | (((value - run.prev) - run.step).abs() > run.tolerance));
+            run.prev = value;
         }
-        if index != self.next {
-            self.uniform = false;
-            return;
-        }
-        let (step, tolerance) = (self.step, 1e-6 * self.step.abs());
-        let mut prev = self.prev;
-        let mut bad = false;
-        for &value in rest {
-            bad |= !value.is_finite() | ((value - prev - step).abs() > tolerance);
-            prev = value;
-        }
-        if bad {
-            self.uniform = false;
-            return;
-        }
-        self.prev = prev;
-        self.count += rest.len();
-        self.next += rest.len();
+        self.end_run(run, values.len());
     }
 
     /// [`Self::record`] of a value already summed.
