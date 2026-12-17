@@ -358,7 +358,7 @@ impl Renderer {
         // render per tile band (Apple M4: ~400 ms once per process); an
         // idle host's first pick then starts the ink pass on an idle GPU.
         if reads_ink {
-            self.refresh_ink_masks(id)
+            self.refresh_ink_masks(id, Some(crate::gpu_pick::InkRead::bounds(cursor, reach)))
                 .map_err(crate::gpu_pick::GpuPickError::from_figgy)?;
         }
         let (nearest, subplot, active_layer) = self.pick_chart_nearest_grouped(id, request)?;

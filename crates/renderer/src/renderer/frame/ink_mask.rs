@@ -49,6 +49,78 @@ pub(in crate::renderer) struct InkMask {
     /// `owners[k - 1]`. One entry per series the panel draws, shared with
     /// the picks that read the mask.
     pub(in crate::renderer) owners: Arc<[crate::gpu_pick::InkSeries]>,
+    /// The box of the mask, in mask texels, that holds this key's ink
+    /// (#692): `None` while nothing of this key is drawn. A pick draws only
+    /// around its own read window, which is all it reads; outside the box
+    /// the mask is 0 and is never read.
+    pub(in crate::renderer) drawn: Option<Rect>,
+}
+
+/// The least width and height of an ink mask's drawn box, in mask texels
+/// (#692): a hover that moves a few pixels reads inside the box the pick
+/// before drew. Not a cap; a wider read window draws a wider box.
+const INK_BOX_MIN: u32 = 256;
+
+/// The texels of a `(w, h)` mask placed at `origin` that a pick's read
+/// window `bounds` (canvas texels, [`crate::gpu_pick::InkRead::bounds`])
+/// covers: the whole mask for `None` (a warm-up that reads no window yet),
+/// and `None` when they do not meet.
+pub(in crate::renderer) fn ink_window(
+    bounds: Option<[i64; 4]>,
+    origin: [i64; 2],
+    (w, h): (u32, u32),
+) -> Option<Rect> {
+    let [bx0, by0, bx1, by1] = bounds.unwrap_or([
+        origin[0],
+        origin[1],
+        origin[0] + i64::from(w),
+        origin[1] + i64::from(h),
+    ]);
+    let x0 = (bx0 - origin[0]).max(0);
+    let y0 = (by0 - origin[1]).max(0);
+    let x1 = (bx1 - origin[0]).min(i64::from(w));
+    let y1 = (by1 - origin[1]).min(i64::from(h));
+    if x0 >= x1 || y0 >= y1 {
+        return None;
+    }
+    let texel = |v: i64| u32::try_from(v).unwrap_or(u32::MAX);
+    Some(Rect {
+        x: texel(x0),
+        y: texel(y0),
+        width: texel(x1 - x0),
+        height: texel(y1 - y0),
+    })
+}
+
+/// Whether `outer` holds every texel of `inner`.
+pub(in crate::renderer) fn ink_box_holds(outer: &Rect, inner: &Rect) -> bool {
+    let end = |a: u32, b: u32| u64::from(a) + u64::from(b);
+    outer.x <= inner.x
+        && outer.y <= inner.y
+        && end(inner.x, inner.width) <= end(outer.x, outer.width)
+        && end(inner.y, inner.height) <= end(outer.y, outer.height)
+}
+
+/// The box drawn for read window `window` of a `(w, h)` mask: the window
+/// widened about its centre to [`INK_BOX_MIN`] on each axis, inside the
+/// mask.
+pub(in crate::renderer) fn ink_box(window: Rect, (w, h): (u32, u32)) -> Rect {
+    let axis = |start: u32, len: u32, size: u32| {
+        // The window lies inside the mask, so `len <= size`.
+        let want = len.max(INK_BOX_MIN).min(size);
+        let lo = start
+            .saturating_sub((want - len.min(want)) / 2)
+            .min(size - want);
+        (lo, want)
+    };
+    let (x, width) = axis(window.x, window.width, w);
+    let (y, height) = axis(window.y, window.height, h);
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
 }
 
 /// The mask's texel format: a series slot per texel, so a panel's series
@@ -132,7 +204,8 @@ impl InkMaskPipeline {
 
     /// Record the pass that writes `slot` into `mask` wherever the data
     /// layer `source` reads (the same size) has ink, after clearing the mask
-    /// to 0 (no ink) when `clear`. `slot` 0 only clears.
+    /// to 0 (no ink) when `clear`. `slot` 0 only clears. The write is
+    /// scissored to `clip`, the mask's box (#692); the clear is whole.
     pub(in crate::renderer) fn record(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -140,6 +213,7 @@ impl InkMaskPipeline {
         mask: &wgpu::TextureView,
         slot: u32,
         clear: bool,
+        clip: Rect,
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("figgy ink mask"),
@@ -161,6 +235,7 @@ impl InkMaskPipeline {
         if slot == 0 {
             return;
         }
+        pass.set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, source, &[]);
         // The slot is the instance index, so the pass needs no buffer.
@@ -175,8 +250,10 @@ pub(in crate::renderer) enum ResidentPrepare {
     /// and no ink mask.
     Screen,
     /// The ink masks a pick is about to read (#569): the stale masks, and
-    /// nothing a frame owns.
-    Ink,
+    /// nothing a frame owns. Each is drawn around the canvas texels the
+    /// pick reads (#692, [`crate::gpu_pick::InkRead::bounds`]); `None`
+    /// draws whole masks (the pick warm-up).
+    Ink(Option<[i64; 4]>),
 }
 
 /// The generations a chart's ink masks were last brought up to date at
@@ -249,7 +326,11 @@ impl Renderer {
     /// [`FiggyError::NotPrepared`], #498), and a chart drawn from a
     /// streamed display keeps its own pick (rule 8): both are left alone,
     /// as an unknown chart is, which the pick reports.
-    pub(in crate::renderer) fn refresh_ink_masks(&mut self, id: ChartId) -> Result<()> {
+    pub(in crate::renderer) fn refresh_ink_masks(
+        &mut self,
+        id: ChartId,
+        bounds: Option<[i64; 4]>,
+    ) -> Result<()> {
         self.health.check()?;
         // Fonts registered since the last frame move the chart's
         // revisions, as they do before an on-screen prepare.
@@ -260,7 +341,21 @@ impl Renderer {
         if !state.inked || self.chart_has_stream_surface(id) {
             return Ok(());
         }
-        if state.ink_stamp == Some(self.ink_stamp(state)) {
+        // Current masks whose boxes hold the window this pick reads
+        // (#692).
+        let held = self
+            .ink_masks
+            .iter()
+            .filter(|mask| mask.chart == id)
+            .all(|mask| {
+                let origin = [i64::from(mask.panel_rect.x), i64::from(mask.panel_rect.y)];
+                ink_window(bounds, origin, mask.key.size).is_none_or(|window| {
+                    mask.drawn
+                        .as_ref()
+                        .is_some_and(|drawn| ink_box_holds(drawn, &window))
+                })
+            });
+        if held && state.ink_stamp == Some(self.ink_stamp(state)) {
             return Ok(());
         }
         let kept = self
@@ -273,7 +368,7 @@ impl Renderer {
                 chart_id: id,
                 view: &view,
             }],
-            ResidentPrepare::Ink,
+            ResidentPrepare::Ink(bounds),
         );
         // The stamp is read after the preparation, which may itself have
         // created pipelines; a failed one leaves the masks stale.
@@ -487,7 +582,13 @@ mod tests {
         let mut encoder = device.create_command_encoder(&Default::default());
         for (texture, slot, clear) in [(&first, low, true), (&second, high, false)] {
             let source = pipeline.source(&device, &texture.create_view(&Default::default()));
-            pipeline.record(&mut encoder, &source, &mask_view, slot, clear);
+            let whole = Rect {
+                x: 0,
+                y: 0,
+                width: 4,
+                height: 1,
+            };
+            pipeline.record(&mut encoder, &source, &mask_view, slot, clear, whole);
         }
         encoder.copy_texture_to_buffer(
             mask.as_image_copy(),
