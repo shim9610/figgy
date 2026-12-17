@@ -17,7 +17,8 @@
 //! labelled with its values (the egui radar test's scene); `bars-labels` two
 //! grouped category bar series over three categories with their values
 //! outside the bars; `radar-plain` the radar chart without labels, the
-//! control.
+//! control. `hexbin` (#692) is a hexagonal grid of 200 × 150 cells, whose
+//! first frame runs the GPU lattice check.
 
 use test_gpu::BlockOn as _;
 #[path = "support/gpu.rs"]
@@ -110,6 +111,68 @@ fn candles(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, vec![series])
 }
 
+/// The `hexbin` scene's lattice (#692): `HEX_COLS` columns by `HEX_ROWS`
+/// rows of flat-topped hexagons on uniform coordinates, the GPU lattice
+/// check's input.
+const HEX_COLS: usize = 200;
+const HEX_ROWS: usize = 150;
+
+/// The `hexbin` scene's columns: the coordinates `hx`, `hy` and one count
+/// column per lattice column.
+fn hex_columns() -> Vec<(String, Vec<f64>)> {
+    let py = 2.0 / 3f64.sqrt();
+    let mut columns = vec![
+        ("hx".to_string(), (0..HEX_COLS).map(|c| c as f64).collect()),
+        (
+            "hy".to_string(),
+            (0..HEX_ROWS).map(|r| r as f64 * py).collect(),
+        ),
+    ];
+    for c in 0..HEX_COLS {
+        columns.push((
+            format!("hz{c}"),
+            (0..HEX_ROWS)
+                .map(|r| ((c * 7 + r * 13) % 50) as f64)
+                .collect(),
+        ));
+    }
+    columns
+}
+
+/// The `hexbin` series and the config it needs: a colourbar and axes
+/// around the lattice.
+fn hexbin(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{
+        FieldFillConfig, FieldSeries, FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
+    };
+    config.colorbar = Some(renderer::default::default_colorbar_options());
+    config.bottom_x.min = -1.0;
+    config.bottom_x.max = HEX_COLS as f64;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = -1.0;
+        axis.max = HEX_ROWS as f64 * 2.0 / 3f64.sqrt();
+    }
+    let ids = (0..HEX_COLS).map(|c| format!("hz{c}")).collect();
+    let series = SeriesConfig::new(
+        "hex",
+        "hx",
+        "hy",
+        DataRenderType::Field(
+            FieldSeries::new(
+                MatrixRef::new(ids, MatrixOrientation::ColumnsAreX)
+                    .with_grid_layout(GridLayout::Hexagonal),
+            )
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Flat)
+                    .with_opacity(1.0),
+            )),
+        ),
+    );
+    (config, vec![series])
+}
+
 fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
     let radar = |id: &str, column: &str, values: &[f64], labelled: bool| {
         let mut series = RadarPolygonSeries::new(Color::from_rgb8(200, 40, 40));
@@ -179,6 +242,7 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
             (config, series)
         }
         "candles" | "candles-inked" => candles(name, base_config()),
+        "hexbin" => hexbin(base_config()),
         other => panic!("scene {other}"),
     }
 }
@@ -220,6 +284,11 @@ fn first_frame_and_first_pick() {
     {
         r.add_column(id, &values).unwrap();
     }
+    if name == "hexbin" {
+        for (id, values) in hex_columns() {
+            r.add_column(id.as_str(), &values).unwrap();
+        }
+    }
     let (config, series) = scene(&name);
     let chart = Chart::new(config.clone());
     let export = |r: &mut Renderer| {
@@ -256,13 +325,23 @@ fn first_frame_and_first_pick() {
             .resolve(),
     );
     let first_pick = started.elapsed();
-    for set in [
-        renderer::shader_assembly::ShaderSet::Basic,
-        renderer::shader_assembly::ShaderSet::Full,
-    ] {
-        let bytes =
-            renderer::shader_assembly::module_by_set("bar", set).map_or(0, |source| source.len());
-        eprintln!("MEASURE bar module {set:?}: {bytes} WGSL bytes");
+    for module in ["bar", "field"] {
+        for set in [
+            renderer::shader_assembly::ShaderSet::Basic,
+            renderer::shader_assembly::ShaderSet::Full,
+        ] {
+            let bytes = renderer::shader_assembly::module_by_set(module, set)
+                .map_or(0, |source| source.len());
+            eprintln!("MEASURE {module} module {set:?}: {bytes} WGSL bytes");
+        }
+    }
+    for (module, assembled) in renderer::shader_assembly::MODULES {
+        if *module == "hex_lattice" {
+            eprintln!(
+                "MEASURE {module} module: {} WGSL bytes",
+                assembled.source().len()
+            );
+        }
     }
     eprintln!(
         "MEASURE {name}: first frame {:.3} s, later frame {:.3} s, first pick {:.3} s, peak {:.0} MiB after the first frame, {:.0} MiB at the end",

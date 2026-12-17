@@ -486,6 +486,8 @@ pub struct Renderer {
     /// The pass that writes an [`InkMask`]: compiled by the prewarm, or by
     /// the first pick that draws one.
     ink_mask_pipeline: Option<InkMaskPipeline>,
+    /// The hexagonal lattice check's pipeline (#692).
+    hex_lattice_pipeline: Option<data_render::hex_lattice::HexLatticePipeline>,
     /// How many panels' ink masks have been drawn. Test support.
     #[cfg(any(test, feature = "test-internals"))]
     ink_mask_draws: u64,

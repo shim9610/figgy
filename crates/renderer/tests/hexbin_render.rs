@@ -29,7 +29,7 @@ use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
 use renderer::{
     Chart, Color, ColorBarOptions, ColorMap, DataRenderType, DataSelectionsConfig, GpuPickRequest,
-    PickedDataRef, RasterImage, Renderer, SeriesConfig,
+    PickedDataRef, RasterImage, RenderWarning, Renderer, SeriesConfig,
 };
 
 const WIDTH: u32 = 480;
@@ -674,11 +674,47 @@ fn the_fit_reaches_the_hexagons_overhang() {
     );
 }
 
-/// Registration names what a hexagonal grid cannot read: coordinates that
-/// are not uniform or too few, a contour, an interpolated fill, a
-/// logarithmic axis and a 3D view.
+/// The export of the lattice series `series` at `scale`.
+fn export(r: &mut Renderer, chart: &Chart, series: &[SeriesConfig], scale: f32) -> RasterImage {
+    r.export_rgba(
+        renderer::ExportSource::chart(chart, series),
+        renderer::ExportOptions::panel(scale),
+    )
+    .block_on()
+    .unwrap()
+}
+
+/// The lattice warnings of registered chart `id` once its GPU check has
+/// been read back: a few host frames on `view`, which poll the readback.
+fn lattice_warnings(
+    r: &mut Renderer,
+    id: renderer::ChartId,
+    view: &mut renderer::ChartView,
+) -> Vec<RenderWarning> {
+    let mut found = Vec::new();
+    for _ in 0..200 {
+        r.prepare_registered(&mut [renderer::RegisteredChartDrawItem { chart_id: id, view }])
+            .unwrap();
+        found = view
+            .render_warnings()
+            .iter()
+            .filter(|w| matches!(w, RenderWarning::HexagonalCoordinatesNotUniform { .. }))
+            .cloned()
+            .collect();
+        if !found.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    found
+}
+
+/// Coordinates that are not uniform, or too few, register (#692): the GPU
+/// check when the grid is prepared keeps the lattice from drawing or
+/// picking, the frames report a render warning naming the column, and a
+/// uniform re-upload draws the lattice again with no warning.
 #[test]
-fn registration_rejects_what_a_hexagonal_grid_cannot_read() {
+fn a_non_uniform_lattice_draws_nothing_and_is_reported() {
     let mut r = renderer();
     let ids = upload(&mut r, &MatrixOrientation::ColumnsAreX);
     r.add_columns(&[
@@ -690,26 +726,130 @@ fn registration_rejects_what_a_hexagonal_grid_cannot_read() {
     ])
     .unwrap();
     let chart = chart();
+    let bar = colorbar();
+    let mut uneven = hexbin(&ids, MatrixOrientation::ColumnsAreX);
+    uneven.x_column = "uneven".into();
+    let mut lone = hexbin(&ids, MatrixOrientation::ColumnsAreX);
+    lone.y_column = "lone".into();
+    for scale in [1.0, 2.0] {
+        let empty = export(&mut r, &chart, &[], scale);
+        for (what, series) in [("uneven x", &uneven), ("a lone y", &lone)] {
+            let img = export(&mut r, &chart, std::slice::from_ref(series), scale);
+            for (c, row) in [(0, 0), (2, 1), (3, 2)] {
+                let (x, y) = center(c, row);
+                let at = data_to_px(&chart, x, y, scale as f64);
+                assert_eq!(
+                    pixel(&img, at),
+                    pixel(&empty, at),
+                    "{what}: the centre of ({c}, {row}) at {scale}x is not drawn"
+                );
+            }
+        }
+    }
+
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let id = r
+        .register_chart(chart.config().clone(), vec![uneven.clone()])
+        .expect("a non-uniform lattice registers");
+    let at = {
+        let (x, y) = center(2, 1);
+        data_to_px(&chart, x, y, 1.0)
+    };
+    let pick = |r: &mut Renderer| {
+        cell(
+            test_gpu::block_on(
+                r.chart_mut(id)
+                    .unwrap()
+                    .pick_data(request(at))
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap(),
+        )
+    };
+    assert_eq!(pick(&mut r), None, "a non-uniform lattice picks nothing");
+    let (config, panel, scale) = r.chart(id).unwrap().display_config();
+    let mut view = r
+        .create_chart_view(
+            &Chart::new(config.into_owned()),
+            panel,
+            renderer::ViewOptions::new().with_display_scale(scale),
+        )
+        .unwrap();
+    let warnings = lattice_warnings(&mut r, id, &mut view);
+    assert_eq!(
+        warnings,
+        vec![RenderWarning::HexagonalCoordinatesNotUniform {
+            series_id: "hex".into(),
+            role: "x".into(),
+            column: "uneven".into(),
+        }]
+    );
+    assert!(
+        warnings[0]
+            .to_string()
+            .contains("x coordinates (\"uneven\") are not uniform"),
+        "{}",
+        warnings[0]
+    );
+
+    // A uniform re-upload replaces the column: the lattice is checked
+    // again, draws, picks and reports nothing.
+    r.upsert_column("uneven", &xs()).unwrap();
+    for _ in 0..3 {
+        r.prepare_registered(&mut [renderer::RegisteredChartDrawItem {
+            chart_id: id,
+            view: &mut view,
+        }])
+        .unwrap();
+    }
+    assert_eq!(pick(&mut r), Some((2, 1)), "the re-uploaded lattice picks");
+    let img = r
+        .export_rgba(
+            renderer::ExportSource::Registered(id),
+            renderer::ExportOptions::panel(1.0),
+        )
+        .block_on()
+        .unwrap();
+    let (x, y) = center(2, 1);
+    assert_colour_at(
+        &img,
+        data_to_px(&chart, x, y, 1.0),
+        bar.color_for_z(z(2, 1)),
+        "the re-uploaded lattice draws",
+    );
+    r.wait_idle().unwrap();
+    for _ in 0..20 {
+        r.prepare_registered(&mut [renderer::RegisteredChartDrawItem {
+            chart_id: id,
+            view: &mut view,
+        }])
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        view.render_warnings()
+            .iter()
+            .all(|w| !matches!(w, RenderWarning::HexagonalCoordinatesNotUniform { .. })),
+        "{:?}",
+        view.render_warnings()
+    );
+}
+
+/// Registration names what a hexagonal grid cannot read: a contour, an
+/// interpolated fill, a logarithmic axis and a 3D view.
+#[test]
+fn registration_rejects_what_a_hexagonal_grid_cannot_read() {
+    let mut r = renderer();
+    let ids = upload(&mut r, &MatrixOrientation::ColumnsAreX);
+    let chart = chart();
     let reason = |r: &mut Renderer, config: &renderer::Config, series: SeriesConfig| match r
         .register_chart(config.clone(), vec![series])
     {
         Err(renderer::FiggyError::InvalidSeriesConfig { kind: reason, .. }) => reason,
         other => panic!("registered: {other:?}"),
     };
-    let mut uneven = hexbin(&ids, MatrixOrientation::ColumnsAreX);
-    uneven.x_column = "uneven".into();
-    assert!(
-        reason(&mut r, chart.config(), uneven)
-            .to_string()
-            .contains("x coordinates (\"uneven\") are uniform"),
-    );
-    let mut lone = hexbin(&ids, MatrixOrientation::ColumnsAreX);
-    lone.y_column = "lone".into();
-    assert!(
-        reason(&mut r, chart.config(), lone)
-            .to_string()
-            .contains("y coordinates (\"lone\") are uniform")
-    );
     let mut interpolated = hexbin(&ids, MatrixOrientation::ColumnsAreX);
     if let DataRenderType::Field(renderer::data_config::FieldSeries {
         matrix: _,

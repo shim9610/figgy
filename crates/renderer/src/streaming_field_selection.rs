@@ -110,7 +110,7 @@ pub(super) fn packet(
         z_max: [0.0; 2],
         image: [0; 4],
     };
-    let (field_bg, charge) = data_render::create_field_data_bind_group(
+    let (field_bg, charge, _) = data_render::create_field_data_bind_group(
         context.device,
         context.gpu_ledger,
         context.field_bgl,

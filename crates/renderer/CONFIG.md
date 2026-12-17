@@ -1326,10 +1326,14 @@ painted past the lattice. The auto-fit covers every hexagon whole: a sixth of
 the column pitch past the centres' half-pitch bounds on each side, and half a
 row pitch past the raised columns' end.
 
-The rules (`Config::validate_hexagonal_series`, at registration): both
-coordinate columns are uniform (at least two values, every step equal to the
-first within 1e-6 relative),
-the series is a `Heatmap` shaded `Flat` (a `Contour`, a `HeatmapContour`, an
+Both coordinate columns must be uniform (at least two finite values, every
+step equal to the first within 1e-6 relative). Since 0.20 the renderer checks
+this on the GPU when it prepares the grid, and again after either column is
+replaced, not in every column upload (#692): a lattice that is not uniform
+registers, draws and picks nothing, and the frames that prepare it report
+`RenderWarning::HexagonalCoordinatesNotUniform` (`series_id`, `role`,
+`column`) once the check has been read back. The other rules
+(`Config::validate_hexagonal_series`, at registration): the series is a `Heatmap` shaded `Flat` (a `Contour`, a `HeatmapContour`, an
 `Interpolated` fill and a grid vector read a rectangular lattice), the x and
 y axes are linear, the chart is flat (no `view_3d`), and the columns are
 resident (streamed sources are rejected). Hover, click, `step_selection`

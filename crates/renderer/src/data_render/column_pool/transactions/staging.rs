@@ -3,15 +3,14 @@
 use super::*;
 
 /// Invoke the fused source capability once while the write-only view is
-/// live, measuring the values' uniform step (`UniformStep`, #134) as they
-/// are written. `lanes` decides the staging layout (#317): `raw_bytes` is
+/// live. `lanes` decides the staging layout (#317): `raw_bytes` is
 /// the source's bytes in that layout.
 pub(in crate::data_render::column_pool) fn write_staging_pairs(
     staging: &Buffer,
     raw_bytes: u64,
     lanes: StagedLanes,
     write_pairs: impl FnOnce(&mut ColumnPairWriter<'_>),
-) -> Result<(Option<crate::StreamBounds>, Option<f64>), AllocError> {
+) -> Result<Option<crate::StreamBounds>, AllocError> {
     write_staging_pairs_observed(staging, raw_bytes, lanes, false, None, write_pairs)
 }
 
@@ -27,7 +26,7 @@ pub(in crate::data_render::column_pool) fn write_staging_pairs_observed(
     index_lanes: bool,
     observe: Option<&mut dyn FnMut(usize, f32, f32)>,
     write_pairs: impl FnOnce(&mut ColumnPairWriter<'_>),
-) -> Result<(Option<crate::StreamBounds>, Option<f64>), AllocError> {
+) -> Result<Option<crate::StreamBounds>, AllocError> {
     let mut view = staging
         .slice(0..raw_bytes)
         .get_mapped_range_mut()
@@ -35,19 +34,16 @@ pub(in crate::data_render::column_pool) fn write_staging_pairs_observed(
             resource: "column staging buffer",
             reason: error.to_string(),
         })?;
-    let mut step = crate::data::UniformStep::new();
     let out_of_range = std::cell::Cell::new(false);
     let second_lane = std::cell::Cell::new(false);
     let bounds = {
-        // The writer measures the uniform step itself; only the batch's
-        // per-row measure is an observer, so a single column's write makes
-        // no call per value (#692).
+        // Only the batch's per-row measure is an observer, so a single
+        // column's write makes no call per value (#692).
         let writer = match observe {
             Some(observe) => ColumnPairWriter::new_observed(view.slice(..), &out_of_range, observe),
             None => ColumnPairWriter::new(view.slice(..), &out_of_range),
         };
         let mut writer = writer
-            .with_uniform_step(&mut step)
             .with_index_lanes(index_lanes)
             .with_single_lane(lanes.compact, lanes.single.then_some(&second_lane));
         write_pairs(&mut writer);
@@ -61,7 +57,7 @@ pub(in crate::data_render::column_pool) fn write_staging_pairs_observed(
     if second_lane.get() {
         return Err(source_wrote_second_lane());
     }
-    Ok((bounds, step.finish()))
+    Ok(bounds)
 }
 
 /// A column's statistics as its slot stores them, from the bounds its writer
@@ -164,7 +160,6 @@ pub(crate) struct ColumnStaging {
     pub(super) byte_size: u64,
     written: usize,
     pub(super) bounds: Option<crate::StreamBounds>,
-    pub(super) step: crate::data::UniformStep,
     encoding: crate::StreamEncoding,
     /// Whether the buffer is still mapped: an install unmaps it before it
     /// copies the values, and a rolled-back batch install leaves it so
@@ -278,7 +273,6 @@ impl ColumnStaging {
             byte_size,
             written: 0,
             bounds: None,
-            step: crate::data::UniformStep::new(),
             encoding,
             mapped: std::sync::atomic::AtomicBool::new(true),
         })
@@ -370,13 +364,9 @@ impl ColumnStaging {
             .slice(from..to)
             .get_mapped_range_mut()
             .map_err(|_| ColumnStagingError::Unmapped)?;
-        // The step is measured on a copy, kept only when the range is.
-        let mut step = self.step;
         let out_of_range = std::cell::Cell::new(false);
         let bounds = {
-            let mut observe = |index: usize, hi: f32, lo: f32| step.record(start + index, hi, lo);
-            let mut writer =
-                ColumnPairWriter::new_observed(view.slice(..), &out_of_range, &mut observe);
+            let mut writer = ColumnPairWriter::new(view.slice(..), &out_of_range);
             match source {
                 StreamColumnSource::Scalar(source) => source.write_pairs(&mut writer),
                 StreamColumnSource::HiLo(source) => source.write_pairs(&mut writer),
@@ -387,7 +377,6 @@ impl ColumnStaging {
         if out_of_range.get() {
             return Err(ColumnStagingError::SourceOutOfRange);
         }
-        self.step = step;
         self.bounds = merge_bounds(self.bounds, bounds);
         self.written = end;
         Ok(())

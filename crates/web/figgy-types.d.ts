@@ -214,6 +214,7 @@ export interface FiggyRenderWarning {
         | "LogDecadeStepAdjusted"
         | "AnnotationSkipped"
         | "LegendSymbolMismatch"
+        | "HexagonalCoordinatesNotUniform"
         | "Other";
     message: string;
     axis?: string;
@@ -225,6 +226,8 @@ export interface FiggyRenderWarning {
     legend?: string;
     entry?: number;
     series_id?: string;
+    role?: string;
+    column?: string;
 }
 
 /** An annotation the current frame skipped. */

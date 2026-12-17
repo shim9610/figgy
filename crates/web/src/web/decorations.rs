@@ -1931,7 +1931,10 @@ impl FiggyChart {
     /// (#483: `legend`, the legend's `Config` path such as `"legend"` or
     /// `"overlays[0].legend"`; `entry`; `series_id`; `reason`, one of
     /// `UnknownSeries`, `ColorDiffers` and `MarkDiffers`), a legend
-    /// symbol that names a series but does not draw its mark. `axis` is the `Config`
+    /// symbol that names a series but does not draw its mark, and
+    /// `HexagonalCoordinatesNotUniform` (#692: `series_id`, `role` `"x"` or
+    /// `"y"`, `column`), a hexagonal grid the GPU check found not uniform,
+    /// which draws nothing. `axis` is the `Config`
     /// field path (`"bottom_x"`, `"overlays[0].y_axis"`,
     /// `"subplots[1].config.left_y"`), a non-finite number is `null`, and
     /// `message` is one line naming the setting and both values. A later

@@ -647,7 +647,7 @@ impl PrepareContext<'_> {
             &[[0.0; 4]],
             &signature.levels[..level_count as usize],
         )?;
-        let (field_bg, charge) = data_render::create_field_data_bind_group(
+        let (field_bg, charge, _) = data_render::create_field_data_bind_group(
             &self.device,
             &self.gpu_ledger,
             &self.field_bgl,

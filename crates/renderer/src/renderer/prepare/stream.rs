@@ -236,8 +236,8 @@ impl PrepareContext<'_> {
                 kind: crate::RuleKind::Streamed3d,
             });
         }
-        // Nor to hexagonal grids (#134): the lattice is read from resident
-        // coordinate columns whose uniform steps the pool measured.
+        // Nor to hexagonal grids (#134): the lattice is read, and checked
+        // on the GPU (#692), from resident coordinate columns.
         if extract_matrix(&series.render_type)
             .is_some_and(|m| m.grid_layout == crate::data_config::GridLayout::Hexagonal)
         {

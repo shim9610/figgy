@@ -16,26 +16,9 @@ pub(in crate::renderer) fn validate_renderer_series(
     // Every rule on the series list that needs no column pool is the
     // model's (#160): ids, the chart-wide kinds' rules and polar axes.
     config.validate_series(series).map_err(config_error)?;
-    // A hexagonal grid (#134) is a flat heatmap on linear axes of a flat
-    // chart, and its coordinate columns are uniform: the lattice the shader
-    // walks is the one the data describes.
-    let hexagonal = |item: &SeriesConfig| {
-        extract_matrix(&item.render_type)
-            .is_some_and(|m| m.grid_layout == crate::data_config::GridLayout::Hexagonal)
-    };
-    for item in series.iter().filter(|item| hexagonal(item)) {
-        for (role, id) in [("x", &item.x_column), ("y", &item.y_column)] {
-            if pool.uniform_step(id).is_none() {
-                return Err(FiggyError::InvalidSeriesConfig {
-                    series_id: item.series_id.clone(),
-                    kind: crate::RuleKind::HexagonalCoordinatesNotUniform {
-                        role: role.to_string(),
-                        column: id.to_string(),
-                    },
-                });
-            }
-        }
-    }
+    // A hexagonal grid's coordinate columns (#134) are checked on the GPU
+    // when the grid is prepared (#692): a non-uniform lattice draws and
+    // picks nothing and is reported as a render warning.
     for item in series {
         if let Some(Err(e)) = item.label.as_ref().map(|label| label.validate_math()) {
             return Err(FiggyError::InvalidSeriesConfig {
