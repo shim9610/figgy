@@ -1293,6 +1293,7 @@ impl Renderer {
                     depth: Some(&depth_view),
                     depth_carried: None,
                     post: lighting.is_some(),
+                    clip: None,
                 },
                 (w, h),
                 &item

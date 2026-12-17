@@ -389,3 +389,61 @@ fn an_overlay_layer_hits_with_its_own_datum() {
         }
     }
 }
+
+/// A pick draws its panels' ink masks only inside a box around the window
+/// it reads (#692), and reads the same hits as a whole mask: a sweep across
+/// the panel draws more than one box, a pick next to the last one draws
+/// none, and every hit and miss matches the renderer whose first pick read
+/// (and drew) the whole panel. At 1x and 2x.
+#[test]
+fn a_pick_draws_its_ink_mask_only_around_its_window() {
+    for scale in [1.0f32, 2.0] {
+        let mut hits = Vec::new();
+        for whole_first in [true, false] {
+            let mut r = renderer();
+            upload(&mut r, "lx", vec![0.0, 10.0]);
+            upload(&mut r, "ly", vec![50.0, 50.0]);
+            let id = register(&mut r, &bare(), &[thin_line("line", "lx", "ly")], scale);
+            draw(&mut r, id);
+            let centre = placed(&r, id, base_axes, 5.0, 50.0);
+            if whole_first {
+                pick(&mut r, id, centre, 1.0e5);
+                assert_eq!(r.ink_mask_draw_count(), 1, "{scale}x: one whole mask");
+            }
+            let before = r.ink_mask_draw_count();
+            let mut found = Vec::new();
+            for i in 0..=20 {
+                for y in [44.0, 48.5, 50.0, 51.5, 56.0] {
+                    let at = placed(&r, id, base_axes, i as f64 * 0.5, y);
+                    found.push(
+                        hit_series(&pick(&mut r, id, at, 3.0 * scale)).map(|h| h.0.to_owned()),
+                    );
+                }
+            }
+            if whole_first {
+                assert_eq!(
+                    r.ink_mask_draw_count(),
+                    before,
+                    "{scale}x: the whole mask serves"
+                );
+            } else {
+                assert!(
+                    r.ink_mask_draw_count() > 1,
+                    "{scale}x: boxes across the panel"
+                );
+                let drawn = r.ink_mask_draw_count();
+                let last = placed(&r, id, base_axes, 10.0, 56.0);
+                pick(&mut r, id, (last.0 - 2.0, last.1), 3.0 * scale);
+                assert_eq!(
+                    r.ink_mask_draw_count(),
+                    drawn,
+                    "{scale}x: the last box serves its neighbour"
+                );
+            }
+            hits.push(found);
+        }
+        assert_eq!(hits[0], hits[1], "{scale}x");
+        assert!(hits[0].iter().any(|hit| hit.as_deref() == Some("line")));
+        assert!(hits[0].iter().any(Option::is_none));
+    }
+}

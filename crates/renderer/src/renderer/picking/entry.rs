@@ -212,7 +212,7 @@ impl Renderer {
             .prepare_chart(&self.pool, id, &state.config, &series)?;
         // The ink masks of a chart that has been shown (#569), so the
         // first pick does not pay for them.
-        self.refresh_ink_masks(id)
+        self.refresh_ink_masks(id, None)
             .map_err(crate::gpu_pick::GpuPickError::from_figgy)
     }
 
