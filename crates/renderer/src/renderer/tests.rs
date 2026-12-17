@@ -18095,14 +18095,103 @@ fn ink_masks_are_drawn_by_the_first_pick_not_by_every_prepare() {
     assert_eq!(renderer.ink_mask_draws, 1, "the first pick draws it");
     assert!(ink_test_hits(&mut renderer, id));
     assert_eq!(renderer.ink_mask_draws, 1, "a later pick reads it");
-    // A prepare with an unchanged display draws nothing and owes nothing.
+    // A prepare with an unchanged display draws nothing and keeps the box
+    // the pick drew.
     ink_test_draw(&mut renderer, id);
-    assert!(renderer.ink_masks.iter().all(|mask| mask.pending.is_none()));
+    assert!(renderer.ink_masks.iter().all(|mask| mask.drawn.is_some()));
     ink_test_set_x(&mut renderer, id, (-2.0, 12.0));
     ink_test_draw(&mut renderer, id);
     assert_eq!(renderer.ink_mask_draws, 1);
     assert!(ink_test_hits(&mut renderer, id));
     assert_eq!(renderer.ink_mask_draws, 2, "a new display, one more draw");
+}
+
+/// The hits of picks of chart `id` at the data points `at` with `reach`, at
+/// the chart's display placement, after a pick at the panel's centre with
+/// `first_reach` (#692).
+fn ink_box_picks(
+    renderer: &mut Renderer,
+    id: ChartId,
+    first_reach: f32,
+    at: &[(f64, f64)],
+    reach: f32,
+) -> Vec<String> {
+    let config = renderer.chart(id).unwrap().config().clone();
+    let (_, panel, scale) = renderer.chart(id).unwrap().display_config();
+    let mut pick = |x: f64, y: f64, reach: f32| {
+        let [px, py] = typed_pick_position(&config, x, y);
+        let request = GpuPickRequest {
+            canvas_position_px: [px * scale, py * scale],
+            display_panel_px: panel,
+            display_scale: scale,
+            max_distance_px: reach * scale,
+        };
+        let result = renderer
+            .chart_mut(id)
+            .unwrap()
+            .pick(request)
+            .unwrap()
+            .resolve_full_blocking()
+            .unwrap();
+        format!("{:?}", result.hit)
+    };
+    pick(5.0, 50.0, first_reach);
+    at.iter().map(|&(x, y)| pick(x, y, reach)).collect()
+}
+
+/// #692: a pick draws its panels' ink masks only inside a box around the
+/// window it reads, and reads the same hits as a whole mask. A pick inside
+/// the box the last one drew draws nothing; a pick outside it draws its own
+/// box. At the document's scale and at a 2x display.
+#[test]
+fn a_pick_draws_its_ink_mask_only_around_its_window() {
+    let at: Vec<(f64, f64)> = (0..=20)
+        .flat_map(|i| [44.0, 48.5, 50.0, 51.5, 56.0].map(move |y| (i as f64 * 0.5, y)))
+        .collect();
+    for display in [None, Some((960, 720))] {
+        let mut hits = Vec::new();
+        for first_reach in [1.0e5, 2.0] {
+            let Some(mut renderer) = state_test_renderer() else {
+                return;
+            };
+            renderer
+                .enable_gpu_picking_blocking(crate::PickingOptions::new())
+                .unwrap();
+            let (id, _) = ink_test_chart(&mut renderer, (0.0, 10.0));
+            renderer
+                .chart_mut(id)
+                .unwrap()
+                .set_display(display)
+                .unwrap();
+            ink_test_draw(&mut renderer, id);
+            hits.push(ink_box_picks(&mut renderer, id, first_reach, &at, 3.0));
+            if first_reach > 1.0e4 {
+                // The whole panel was drawn at once.
+                assert_eq!(renderer.ink_mask_draws, 1, "{display:?}");
+                continue;
+            }
+            // Boxes around the cursor: more than one draw across the
+            // panel, and the box held the panel's centre's neighbours.
+            assert!(renderer.ink_mask_draws > 1, "{display:?}");
+            let draws = renderer.ink_mask_draws;
+            ink_box_picks(&mut renderer, id, 2.0, &[(5.1, 50.0), (4.9, 51.0)], 3.0);
+            assert!(
+                renderer.ink_mask_draws <= draws + 1,
+                "the centre's box serves its neighbours: {display:?}"
+            );
+            let mask = renderer
+                .ink_masks
+                .iter()
+                .find(|mask| mask.chart == id)
+                .unwrap();
+            let drawn = mask.drawn.unwrap();
+            let (w, h) = mask.key.size;
+            assert!(drawn.width < w && drawn.height <= h, "{drawn:?} of {w}x{h}");
+        }
+        assert_eq!(hits[0], hits[1], "{display:?}");
+        assert!(hits[0].iter().any(|hit| hit.contains("line")));
+        assert!(hits[0].iter().any(|hit| hit == "None"));
+    }
 }
 
 /// #692: the host may drop the view between the prepare and the first pick.

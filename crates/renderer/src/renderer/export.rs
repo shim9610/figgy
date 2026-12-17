@@ -1236,6 +1236,7 @@ impl Renderer {
                     resolve: msaa_view.as_ref().map(|_| &view),
                     depth: Some(&depth_view),
                     depth_carried: None,
+                    clip: None,
                 },
                 (w, h),
                 &item

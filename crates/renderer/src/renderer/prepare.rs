@@ -403,6 +403,7 @@ impl PrepareContext<'_> {
                             resolve: msaa.as_ref().map(|_| &target),
                             depth: depth.as_ref(),
                             depth_carried: None,
+                            clip: None,
                         },
                         (w, h),
                         &pieces,
@@ -477,9 +478,9 @@ impl PrepareContext<'_> {
                 if let Some(slot) = slot.filter(|&slot| self.ink_masks[slot].key.matches(&probe)) {
                     let mask = &mut self.ink_masks[slot];
                     mask.panel_rect = panel_rect;
-                    if mask.pending.is_some() {
-                        mask.pending = Some(pending);
-                    }
+                    // The same key draws the same mask: this frame's series
+                    // draw the parts a later pick reads outside its box.
+                    mask.pending = Some(pending);
                     continue;
                 }
                 let (w, h) = probe.size;
@@ -510,6 +511,7 @@ impl PrepareContext<'_> {
                         mask.panel_rect = panel_rect;
                         mask.owners = owners;
                         mask.pending = Some(pending);
+                        mask.drawn = None;
                     }
                     None => {
                         let mask = InkMask {
@@ -527,6 +529,7 @@ impl PrepareContext<'_> {
                                     | wgpu::TextureUsages::COPY_SRC,
                             ),
                             pending: Some(pending),
+                            drawn: None,
                         };
                         match slot {
                             Some(slot) => self.ink_masks[slot] = mask,
@@ -1048,6 +1051,10 @@ pub(super) struct PanelCompositeTargets<'t> {
     /// and the export) clears it and discards it after the pass. A flat
     /// panel's stencil is always cleared and discarded.
     pub(super) depth_carried: Option<bool>,
+    /// The ink mask's box (#692): the pass draws only inside it, in panel
+    /// pixels, so the fragments the pick never reads are not shaded. `None`
+    /// (the resident display and the export) draws the whole data area.
+    pub(super) clip: Option<Rect>,
 }
 
 /// Draw one panel's bodies into its composite: cleared, scissored to the
@@ -1082,22 +1089,44 @@ pub(super) fn draw_panel_composite(
     let two_passes = targets.depth.is_some() && !three_d;
     // Each piece of the data area in turn (#200): the whole area on an
     // unbroken chart.
+    // An ink mask's box cuts every piece (#692); a piece outside it is
+    // not drawn.
+    let clip = targets.clip.unwrap_or(Rect {
+        x: 0,
+        y: 0,
+        width: w,
+        height: h,
+    });
+    let cut = |piece: &Rect| {
+        let x0 = piece.x.max(clip.x);
+        let y0 = piece.y.max(clip.y);
+        let x1 = piece
+            .x
+            .saturating_add(piece.width)
+            .min(clip.x.saturating_add(clip.width))
+            .min(w);
+        let y1 = piece
+            .y
+            .saturating_add(piece.height)
+            .min(clip.y.saturating_add(clip.height))
+            .min(h);
+        (x0 < x1 && y0 < y1).then(|| Rect {
+            x: x0,
+            y: y0,
+            width: x1 - x0,
+            height: y1 - y0,
+        })
+    };
     let scissor = |pass: &mut wgpu::RenderPass<'_>, piece: &Rect| {
         pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
-        pass.set_scissor_rect(
-            piece.x,
-            piece.y,
-            piece.width.min(w.saturating_sub(piece.x)),
-            piece.height.min(h.saturating_sub(piece.y)),
-        );
+        pass.set_scissor_rect(piece.x, piece.y, piece.width, piece.height);
     };
     // Each piece with the series layers it is drawn with.
     let pieces = || {
         data.rects()
             .iter()
             .enumerate()
-            .filter(|(_, piece)| piece.x < w && piece.y < h)
-            .map(|(k, piece)| (piece, series.piece(k)))
+            .filter_map(|(k, piece)| Some((cut(piece)?, series.piece(k))))
     };
     let final_store = if targets.resolve.is_some() {
         wgpu::StoreOp::Discard
@@ -1150,7 +1179,7 @@ pub(super) fn draw_panel_composite(
         // fill and body; a 3D panel then draws its surfaces, a flat one
         // its bodies (in the second pass when the stencil is attached).
         for (piece, series_list) in pieces() {
-            scissor(&mut pass, piece);
+            scissor(&mut pass, &piece);
             if targets.depth.is_some() && fills {
                 data_render::issue_series_regions(&mut pass, series_list);
             }
@@ -1178,7 +1207,7 @@ pub(super) fn draw_panel_composite(
             ..Default::default()
         });
         for (piece, series_list) in pieces() {
-            scissor(&mut pass, piece);
+            scissor(&mut pass, &piece);
             issue_bodies(&mut pass, series_list);
         }
     }
