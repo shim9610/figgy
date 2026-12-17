@@ -417,11 +417,11 @@ impl<'a> ColumnPairWriter<'a> {
         if let Some(step) = self.step.as_deref_mut()
             && step.uniform
         {
-            let mut values = [0.0f64; WRITE_BLOCK_VALUES];
-            for (value, &[hi, lo]) in values.iter_mut().zip(&self.block_pairs[..count]) {
-                *value = hi as f64 + lo as f64;
-            }
-            step.record_run(self.block_start, &values[..count]);
+            let pairs = &self.block_pairs[..count];
+            step.record_run_with(self.block_start, count, |k| {
+                let [hi, lo] = pairs[k];
+                hi as f64 + lo as f64
+            });
         }
         if lo_bits != 0
             && let Some(flag) = self.second_lane_written
@@ -501,27 +501,35 @@ impl UniformStep {
     /// branch per value (#692), so a uniform column of millions of values
     /// costs a subtraction and a comparison each.
     pub(crate) fn record_run(&mut self, start: usize, values: &[f64]) {
-        let mut rest = values;
-        let mut index = start;
-        while self.uniform && self.count < 2 {
-            let Some((&value, tail)) = rest.split_first() else {
-                return;
-            };
-            self.record_value(index, value);
-            rest = tail;
-            index += 1;
+        self.record_run_with(start, values.len(), |k| values[k]);
+    }
+
+    /// [`Self::record_run`] of `count` values from `start`, `value(k)` giving
+    /// the `k`th, so a caller needs no array of the sums.
+    #[inline]
+    pub(crate) fn record_run_with(
+        &mut self,
+        start: usize,
+        count: usize,
+        value: impl Fn(usize) -> f64,
+    ) {
+        let mut lead = 0;
+        while self.uniform && self.count < 2 && lead < count {
+            self.record_value(start + lead, value(lead));
+            lead += 1;
         }
-        if !self.uniform || rest.is_empty() {
+        if !self.uniform || lead == count {
             return;
         }
-        if index != self.next {
+        if start + lead != self.next {
             self.uniform = false;
             return;
         }
         let (step, tolerance) = (self.step, 1e-6 * self.step.abs());
         let mut prev = self.prev;
         let mut bad = false;
-        for &value in rest {
+        for k in lead..count {
+            let value = value(k);
             bad |= !value.is_finite() | ((value - prev - step).abs() > tolerance);
             prev = value;
         }
@@ -530,8 +538,8 @@ impl UniformStep {
             return;
         }
         self.prev = prev;
-        self.count += rest.len();
-        self.next += rest.len();
+        self.count += count - lead;
+        self.next += count - lead;
     }
 
     /// [`Self::record`] of a value already summed.
