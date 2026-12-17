@@ -250,11 +250,16 @@ impl Renderer {
         // its first overflow there costs one partial render per tile band
         // (Apple M4: ~400 ms once per process); an idle host's first pick
         // then starts the ink pass on an idle GPU.
-        self.record_pending_ink(id);
-        let (nearest, subplot, active_layer) = self.pick_chart_nearest_grouped(id, request)?;
+        // Each mask is drawn only around the window this pick reads; a
+        // pick whose reach or cursor is not finite reads none.
         let reach = request.max_distance_px;
         let cursor = request.canvas_position_px;
-        if !reach.is_finite() || reach < 0.0 || !cursor.iter().all(|c| c.is_finite()) {
+        let reads_ink = reach.is_finite() && reach >= 0.0 && cursor.iter().all(|c| c.is_finite());
+        if reads_ink {
+            self.record_pending_ink(id, crate::gpu_pick::InkRead::bounds(cursor, reach));
+        }
+        let (nearest, subplot, active_layer) = self.pick_chart_nearest_grouped(id, request)?;
+        if !reads_ink {
             return Ok(crate::gpu_pick::GpuPickTicket::from_nearest(nearest, None));
         }
         let state = self
