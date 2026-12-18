@@ -39,6 +39,8 @@ pub(crate) use internal::{chrome, sink};
 pub mod layout;
 pub mod legend;
 pub mod line;
+#[cfg(feature = "map")]
+pub mod map;
 pub mod monotonic;
 pub mod preset;
 pub mod probability;

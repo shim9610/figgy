@@ -1,0 +1,433 @@
+//! End-to-end imports: each reader into a PMTiles archive of FGM tiles,
+//! read back through the PMTiles reader and the FGM parser.
+
+use std::io::Cursor;
+use std::path::PathBuf;
+
+use figgy_geo::{ImportOptions, Importer};
+use model::map::fgm::{self, SectionKind, TileView};
+use model::map::{TileId, mercator};
+
+const GEOJSON: &str = r#"{
+  "type": "FeatureCollection",
+  "features": [
+    { "type": "Feature", "properties": { "name": "park", "pop": 12.5 },
+      "geometry": { "type": "Polygon", "coordinates": [
+        [[126.90, 37.50], [127.10, 37.50], [127.10, 37.60], [126.90, 37.60], [126.90, 37.50]],
+        [[126.95, 37.52], [126.95, 37.55], [127.00, 37.55], [127.00, 37.52], [126.95, 37.52]] ] } },
+    { "type": "Feature", "properties": { "name": "river", "pop": 3 },
+      "geometry": { "type": "LineString", "coordinates": [[126.80, 37.55], [126.95, 37.56], [127.20, 37.54]] } },
+    { "type": "Feature", "properties": { "name": "station" },
+      "geometry": { "type": "Point", "coordinates": [126.9707, 37.5547] } }
+  ]
+}"#;
+
+fn temp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("figgy-geo-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(name)
+}
+
+/// Every tile of the archive, validated.
+fn read_archive(path: &PathBuf) -> (String, Vec<(TileId, Vec<u8>)>) {
+    let reader = pmtiles::PmTilesReader::new_with_path(path).unwrap();
+    assert_eq!(reader.get_header().tile_type, pmtiles::TileType::Unknown);
+    assert_eq!(
+        reader.get_header().tile_compression,
+        pmtiles::Compression::None
+    );
+    let meta = reader.get_metadata().unwrap();
+    let (min, max) = (reader.get_header().min_zoom, reader.get_header().max_zoom);
+    let mut tiles = Vec::new();
+    for z in min..=max {
+        let n = 1u32 << z;
+        for x in 0..n {
+            for y in 0..n {
+                let coord = pmtiles::TileCoord::new(z, x, y).unwrap();
+                if let Some(bytes) = reader.get_tile(coord).unwrap() {
+                    TileView::parse(&bytes).unwrap().validate().unwrap();
+                    tiles.push((TileId::new(z, x, y).unwrap(), bytes.to_vec()));
+                }
+            }
+        }
+    }
+    (meta, tiles)
+}
+
+/// Longitude and latitude of vertex `v` of section `s` in `tile`.
+fn lon_lat(view: &TileView<'_>, s: &model::map::SectionView, v: u32, tile: TileId) -> [f64; 2] {
+    let (qx, qy) = view.vertex(s, v);
+    let n = (1u64 << tile.z) as f64;
+    let wx = (f64::from(tile.x) + fgm::dequantize(qx, view.buffer())) / n;
+    let wy = (f64::from(tile.y) + fgm::dequantize(qy, view.buffer())) / n;
+    mercator::world_to_lon_lat(wx, wy)
+}
+
+#[test]
+fn geojson_round_trip() {
+    let mut importer = Importer::new(ImportOptions {
+        max_zoom: Some(10),
+        ..ImportOptions::default()
+    });
+    importer.add_geojson("city", GEOJSON.as_bytes()).unwrap();
+    let path = temp("geojson.pmtiles");
+    let stats = importer
+        .write_pmtiles(std::fs::File::create(&path).unwrap())
+        .unwrap();
+    assert_eq!((stats.min_zoom, stats.max_zoom), (0, 10));
+    let (meta, tiles) = read_archive(&path);
+    let meta: serde_json::Value = serde_json::from_str(&meta).unwrap();
+    let layer = &meta["figgy_map"]["layers"][0];
+    assert_eq!(layer["name"], "city");
+    assert_eq!(layer["features"], 3);
+    assert_eq!(layer["attributes"][0]["name"], "name");
+    assert_eq!(layer["attributes"][0]["categories"][2], "station");
+    assert_eq!(
+        layer["attributes"][0]["values"],
+        serde_json::json!([0, 1, 2])
+    );
+    assert_eq!(layer["attributes"][1]["type"], "number");
+    assert_eq!(
+        layer["attributes"][1]["values"],
+        serde_json::json!([12.5, 3.0, null])
+    );
+
+    // Every level from 4 has the three kinds somewhere. Below, the park
+    // (0.2° by 0.1°) is under a quarter of a square pixel and is dropped,
+    // and the river is shorter than the tolerance.
+    for z in 0..=10u8 {
+        let kinds: Vec<SectionKind> = tiles
+            .iter()
+            .filter(|(t, _)| t.z == z)
+            .flat_map(|(_, b)| {
+                let v = TileView::parse(b).unwrap();
+                (0..v.section_count())
+                    .map(move |i| v.section(i).unwrap().kind)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert!(
+            kinds.contains(&SectionKind::Point),
+            "level {z} lacks points"
+        );
+        if z >= 4 {
+            assert!(kinds.contains(&SectionKind::Fill), "level {z} lacks fills");
+            assert!(kinds.contains(&SectionKind::Line), "level {z} lacks lines");
+        }
+        if z == 0 {
+            assert!(
+                !kinds.contains(&SectionKind::Fill),
+                "a sub-pixel polygon is dropped at level 0"
+            );
+        }
+    }
+
+    // The deepest level keeps the station within the quantization grid,
+    // with its attributes.
+    let (tile, bytes) = tiles
+        .iter()
+        .find(|(t, b)| {
+            t.z == 10 && {
+                let v = TileView::parse(b).unwrap();
+                (0..v.section_count()).any(|i| v.section(i).unwrap().kind == SectionKind::Point)
+            }
+        })
+        .unwrap();
+    let view = TileView::parse(bytes).unwrap();
+    let s = (0..view.section_count())
+        .map(|i| view.section(i).unwrap())
+        .find(|s| s.kind == SectionKind::Point)
+        .unwrap();
+    let [lon, lat] = lon_lat(&view, &s, 0, *tile);
+    // A level-10 tile is about 39 km wide: the grid step is about 0.6 m.
+    assert!(
+        (lon - 126.9707).abs() < 1e-5 && (lat - 37.5547).abs() < 1e-5,
+        "{lon} {lat}"
+    );
+    assert_eq!(view.item_feature(&s, 0), 2, "the station's feature id");
+}
+
+#[test]
+fn identical_tiles_share_storage() {
+    // A polygon much larger than its deepest tiles: most of them are the
+    // same solid square of one feature, so the archive stores them once.
+    let json = r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+      "geometry":{"type":"Polygon","coordinates":[[[0,0],[40,0],[40,40],[0,40],[0,0]]]}}]}"#;
+    let mut importer = Importer::new(ImportOptions {
+        max_zoom: Some(7),
+        ..ImportOptions::default()
+    });
+    importer.add_geojson("solid", json.as_bytes()).unwrap();
+    let path = temp("solid.pmtiles");
+    let stats = importer
+        .write_pmtiles(std::fs::File::create(&path).unwrap())
+        .unwrap();
+    let file = std::fs::metadata(&path).unwrap().len();
+    assert!(stats.tiles > 300, "{stats:?}");
+    assert!(
+        file * 2 < stats.bytes,
+        "archive {file} B vs payloads {} B",
+        stats.bytes
+    );
+}
+
+#[test]
+fn flatgeobuf_reads_like_geojson() {
+    // FlatGeobuf holds one geometry type per file: the park alone.
+    let park = GEOJSON
+        .split("\n    { \"type\": \"Feature\", \"properties\": { \"name\": \"river\"")
+        .next()
+        .unwrap()
+        .trim_end()
+        .trim_end_matches(',')
+        .to_owned()
+        + "]}";
+    let mut writer = flatgeobuf::FgbWriter::create("t", flatgeobuf::GeometryType::Polygon).unwrap();
+    geozero::geojson::read_geojson(park.as_bytes(), &mut writer).unwrap();
+    let mut fgb = Vec::new();
+    writer.write(&mut fgb).unwrap();
+
+    let opts = ImportOptions {
+        max_zoom: Some(8),
+        ..ImportOptions::default()
+    };
+    let mut from_json = Importer::new(opts.clone());
+    from_json.add_geojson("city", park.as_bytes()).unwrap();
+    let mut from_fgb = Importer::new(opts);
+    from_fgb.add_flatgeobuf("city", Cursor::new(fgb)).unwrap();
+    let collect = |imp: &Importer| {
+        let mut out = Vec::new();
+        imp.tiles(|t, b| {
+            out.push((t, b.to_vec()));
+            Ok(())
+        })
+        .unwrap();
+        out
+    };
+    let (a, b) = (collect(&from_json), collect(&from_fgb));
+    assert!(!a.is_empty());
+    assert_eq!(a.len(), b.len());
+    for ((ta, ba), (tb, bb)) in a.iter().zip(&b) {
+        assert_eq!(ta, tb);
+        assert_eq!(ba, bb, "tile {ta:?} differs");
+    }
+}
+
+#[test]
+fn shapefile_polygons_and_attributes() {
+    let path = temp("parcel.shp");
+    write_shapefile(&path);
+    let mut importer = Importer::new(ImportOptions {
+        max_zoom: Some(6),
+        ..ImportOptions::default()
+    });
+    importer.add_shapefile("parcel", &path).unwrap();
+    let mut fills = 0;
+    importer
+        .tiles(|_, b| {
+            let v = TileView::parse(b).unwrap();
+            let s = v.section(0).unwrap();
+            assert_eq!((s.kind, v.item_feature(&s, 0)), (SectionKind::Fill, 0));
+            fills += 1;
+            Ok(())
+        })
+        .unwrap();
+    assert!(fills >= 7);
+    let meta: serde_json::Value = serde_json::from_str(&importer.metadata()).unwrap();
+    assert_eq!(
+        meta["figgy_map"]["layers"][0]["attributes"][0]["name"],
+        "AREA"
+    );
+    assert_eq!(
+        meta["figgy_map"]["layers"][0]["attributes"][0]["values"],
+        serde_json::json!([42.0])
+    );
+
+    // A projected system other than Web Mercator is refused by name.
+    std::fs::write(
+        path.with_extension("prj"),
+        "PROJCS[\"Korea 2000 / Central Belt\",GEOGCS[\"Korea 2000\"]]",
+    )
+    .unwrap();
+    let err = Importer::new(ImportOptions::default())
+        .add_shapefile("x", &path)
+        .unwrap_err();
+    assert!(err.to_string().contains("Korea 2000"), "{err}");
+}
+
+#[test]
+fn mvt_tile_is_reprojected() {
+    // One MVT tile at 10/873/396 (around Seoul) with a two-segment line.
+    let tile = TileId::new(10, 873, 396).unwrap();
+    let mvt = mvt_line_tile(&[(100, 200), (2000, 2100), (4000, 300)]);
+    let mut importer = Importer::new(ImportOptions {
+        max_zoom: Some(10),
+        ..ImportOptions::default()
+    });
+    importer.add_mvt(tile, &mvt).unwrap();
+    let mut found = false;
+    importer
+        .tiles(|t, b| {
+            if t != tile {
+                return Ok(());
+            }
+            let v = TileView::parse(b).unwrap();
+            let s = v.section(0).unwrap();
+            assert_eq!((s.kind, s.vertex_count), (SectionKind::Line, 3));
+            // MVT pixel 100 of 4096 is tile-local 100/4096.
+            let (qx, _) = v.vertex(&s, 0);
+            assert!((fgm::dequantize(qx, v.buffer()) - 100.0 / 4096.0).abs() < 2e-5);
+            found = true;
+            Ok(())
+        })
+        .unwrap();
+    assert!(found);
+    let meta: serde_json::Value = serde_json::from_str(&importer.metadata()).unwrap();
+    let roads = &meta["figgy_map"]["layers"][0];
+    assert_eq!(
+        (
+            roads["name"].as_str(),
+            roads["attributes"][0]["categories"][0].as_str()
+        ),
+        (Some("roads"), Some("road"))
+    );
+}
+
+#[test]
+fn many_features_have_no_limit() {
+    // 70 000 points in one deepest tile: the section takes 4-byte item
+    // widths for its fills, and points keep one item each (rule G8).
+    let mut json = String::from(r#"{"type":"FeatureCollection","features":["#);
+    for i in 0..70_000 {
+        if i > 0 {
+            json.push(',');
+        }
+        let (x, y) = (
+            126.9 + (i % 300) as f64 * 1e-5,
+            37.5 + (i / 300) as f64 * 1e-5,
+        );
+        json.push_str(&format!(r#"{{"type":"Feature","properties":{{}},"geometry":{{"type":"Point","coordinates":[{x},{y}]}}}}"#));
+    }
+    json.push_str("]}");
+    let mut importer = Importer::new(ImportOptions {
+        min_zoom: 4,
+        max_zoom: Some(4),
+        ..ImportOptions::default()
+    });
+    importer.add_geojson("dots", json.as_bytes()).unwrap();
+    let mut points = 0;
+    importer
+        .tiles(|_, b| {
+            let v = TileView::parse(b).unwrap();
+            v.validate().unwrap();
+            points += v.section(0).unwrap().item_count;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(points, 70_000);
+}
+
+/// A minimal MVT tile: one layer "roads", one line feature tagged
+/// `kind = road`.
+fn mvt_line_tile(points: &[(i32, i32)]) -> Vec<u8> {
+    use geozero::mvt::{Message, Tile, tile};
+    let zigzag = |v: i32| ((v << 1) ^ (v >> 31)) as u32;
+    let mut geometry = vec![1 | (1 << 3), zigzag(points[0].0), zigzag(points[0].1)];
+    geometry.push(2 | (((points.len() - 1) as u32) << 3));
+    for w in points.windows(2) {
+        geometry.push(zigzag(w[1].0 - w[0].0));
+        geometry.push(zigzag(w[1].1 - w[0].1));
+    }
+    let layer = tile::Layer {
+        version: 2,
+        name: "roads".into(),
+        features: vec![tile::Feature {
+            id: Some(1),
+            tags: vec![0, 0],
+            r#type: Some(tile::GeomType::Linestring as i32),
+            geometry,
+        }],
+        keys: vec!["kind".into()],
+        values: vec![tile::Value {
+            string_value: Some("road".into()),
+            ..Default::default()
+        }],
+        extent: Some(4096),
+    };
+    Tile {
+        layers: vec![layer],
+    }
+    .encode_to_vec()
+}
+
+/// Writes `parcel.shp/.shx/.dbf`: one polygon (a 20° square with a hole)
+/// with a numeric field `AREA = 42`, in longitude and latitude.
+fn write_shapefile(path: &PathBuf) {
+    let outer = [
+        (100.0, 10.0),
+        (100.0, 30.0),
+        (120.0, 30.0),
+        (120.0, 10.0),
+        (100.0, 10.0),
+    ]; // clockwise
+    let hole = [
+        (105.0, 15.0),
+        (110.0, 15.0),
+        (110.0, 20.0),
+        (105.0, 20.0),
+        (105.0, 15.0),
+    ]; // counter-clockwise
+    let points: Vec<(f64, f64)> = outer.iter().chain(hole.iter()).copied().collect();
+    let mut content = Vec::new();
+    content.extend_from_slice(&5i32.to_le_bytes());
+    for v in [100.0f64, 10.0, 120.0, 30.0] {
+        content.extend_from_slice(&v.to_le_bytes());
+    }
+    content.extend_from_slice(&2i32.to_le_bytes());
+    content.extend_from_slice(&(points.len() as i32).to_le_bytes());
+    content.extend_from_slice(&0i32.to_le_bytes());
+    content.extend_from_slice(&5i32.to_le_bytes());
+    for (x, y) in &points {
+        content.extend_from_slice(&x.to_le_bytes());
+        content.extend_from_slice(&y.to_le_bytes());
+    }
+    let header = |file_words: i32| {
+        let mut h = Vec::new();
+        h.extend_from_slice(&9994i32.to_be_bytes());
+        h.extend_from_slice(&[0u8; 20]);
+        h.extend_from_slice(&file_words.to_be_bytes());
+        h.extend_from_slice(&1000i32.to_le_bytes());
+        h.extend_from_slice(&5i32.to_le_bytes());
+        for v in [100.0f64, 10.0, 120.0, 30.0, 0.0, 0.0, 0.0, 0.0] {
+            h.extend_from_slice(&v.to_le_bytes());
+        }
+        h
+    };
+    let mut shp = header(((100 + 8 + content.len()) / 2) as i32);
+    shp.extend_from_slice(&1i32.to_be_bytes());
+    shp.extend_from_slice(&((content.len() / 2) as i32).to_be_bytes());
+    shp.extend_from_slice(&content);
+    std::fs::write(path, shp).unwrap();
+    let mut shx = header(((100 + 8) / 2) as i32);
+    shx.extend_from_slice(&50i32.to_be_bytes());
+    shx.extend_from_slice(&((content.len() / 2) as i32).to_be_bytes());
+    std::fs::write(path.with_extension("shx"), shx).unwrap();
+    // dBASE III: one numeric field AREA (N, 10.2), one record.
+    let mut dbf = vec![0x03, 126, 12, 18];
+    dbf.extend_from_slice(&1u32.to_le_bytes());
+    dbf.extend_from_slice(&(32u16 + 32 + 1).to_le_bytes());
+    dbf.extend_from_slice(&(1u16 + 10).to_le_bytes());
+    dbf.extend_from_slice(&[0u8; 20]);
+    let mut field = [0u8; 32];
+    field[..4].copy_from_slice(b"AREA");
+    field[11] = b'N';
+    field[16] = 10;
+    field[17] = 2;
+    dbf.extend_from_slice(&field);
+    dbf.push(0x0D);
+    dbf.push(b' ');
+    dbf.extend_from_slice(b"     42.00");
+    dbf.push(0x1A);
+    std::fs::write(path.with_extension("dbf"), dbf).unwrap();
+    let _ = std::fs::remove_file(path.with_extension("prj"));
+}
