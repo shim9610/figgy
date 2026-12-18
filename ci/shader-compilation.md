@@ -1109,6 +1109,94 @@ prewarm contract moved about 0.6 s of compilation from the first frame to
 the picker's warm-up in both scenes: the field module's source keys
 matched no contract entry. The contract is part of the change.
 
+## Column headers (#630)
+
+Every pool column, and every column a streaming buffer holds, now starts
+with a 16-byte header `[lane words, 0, value count, 0]` in front of its
+values, and every storage-buffer reader reads a value through the new
+fragment `common/column_lanes.wgsl` (SHADER_COMMON.md §5.29): the header
+word at the column's lane base minus 4, then the value's word or words,
+the second lane chosen with `select`. This change writes only 2-word
+`(hi, lo)` columns (`StagedLanes::stored_words()` is still 2), so every
+pixel and pick is the same; the 4-byte single-lane columns come in a later
+change, measured there. No pipeline, bind group layout or entry point is
+added or removed, so the pipeline count is unchanged in every family; the
+prewarm contract changes only its source keys (regenerated with
+`FIGGY_UPDATE_SHADER_CONTRACT=1`).
+
+A reader reads each column's header once, not once per value, where it
+reads many values of one column in a loop: the field's axis search carries
+the searched column's lane words in `CellSearch` (read in `locate_begin`),
+and the bar envelope kernel reads its edge and value lanes before its
+compare-and-swap loop. Before that, the heatmap's first pick on lavapipe
+was 0.28 s slower (median of five) and its peak 4–8 MiB higher.
+
+WGSL bytes per assembled module (`MODULES`, `MODULES_BY_SET`), before
+(integration/0.20 at 7a238b74) and after. 69 of 83 assemblies change; the
+others splice no pool reader. About 1.4 KB of each increase is the new
+fragment, most of it its comment.
+
+| Module | Before | After |
+|---|---:|---:|
+| Field, basic / full | 135,794 / 151,660 | 138,598 / 154,532 |
+| Bar, basic / full | 276,424 / 286,829 | 279,157 / 289,562 |
+| Line, basic / full | 111,276 / 121,681 | 113,090 / 123,495 |
+| Surface, basic / full | 95,673 / 111,539 | 98,352 / 114,286 |
+| Tri mesh, basic / full | 104,716 / 120,582 | 107,455 / 123,389 |
+| Contour anchor, basic / full | 64,824 / 80,690 | 67,492 / 83,426 |
+| Molecule, basic / full | 58,001 / 68,406 | 59,718 / 70,123 |
+| Pick marker line, basic / full | 155,753 / 166,158 | 157,545 / 167,950 |
+| Pick nearest, basic / full | 50,210 / 60,615 | 52,081 / 62,486 |
+| Vector points, basic / full | 42,975 / 53,380 | 44,690 / 55,095 |
+| Errorbar fit | 25,808 | 27,686 |
+| Hex lattice check | 4,025 | 5,879 |
+
+lavapipe (Mesa, `MESA_SHADER_CACHE_DISABLE=true`, release), the scenes of
+`crates/renderer/tests/column_lanes_measure.rs` (f64 columns), before and
+after alternating, each run in a fresh process, each side built in its own
+target directory; median (min–max) of 10 runs for `heatmap`, 5 for the
+others. `scatter` and `line-dashed` ran before the once-per-column change,
+which touches neither module.
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame | Peak RSS at the end |
+|---|---:|---:|---:|---:|---:|
+| Scatter, before | 0.34 s (0.34–0.41) | 0.32 s (0.23–0.35) | 0.47 s (0.37–0.61) | 125 MiB (123–125) | 173 MiB (171–174) |
+| Scatter, after | 0.34 s (0.32–0.40) | 0.30 s (0.24–0.35) | 0.42 s (0.35–0.58) | 125 MiB (125–126) | 175 MiB (175–175) |
+| Dashed line, before | 0.57 s (0.52–0.70) | 0.30 s (0.29–0.34) | 0.41 s (0.30–0.56) | 144 MiB (143–144) | 176 MiB (174–176) |
+| Dashed line, after | 0.54 s (0.48–0.56) | 0.28 s (0.26–0.33) | 0.35 s (0.30–0.69) | 144 MiB (142–144) | 178 MiB (177–178) |
+| Bars, before | 0.71 s (0.59–0.88) | 0.60 s (0.54–0.62) | 0.83 s (0.43–0.87) | 149 MiB (149–149) | 186 MiB (180–186) |
+| Bars, after | 0.61 s (0.60–0.85) | 0.58 s (0.54–0.63) | 0.44 s (0.42–0.86) | 149 MiB (148–150) | 180 MiB (179–186) |
+| Heatmap, before | 0.60 s (0.54–0.72) | 0.52 s (0.48–0.57) | 1.10 s (0.84–1.38) | 160 MiB (160–161) | 214 MiB (213–214) |
+| Heatmap, after | 0.61 s (0.55–0.85) | 0.54 s (0.49–0.60) | 1.25 s (0.86–1.73) | 162 MiB (161–162) | 218 MiB (216–218) |
+
+Headed Chromium with SwiftShader under Xvfb (`BROWSER_ARGS` as in
+[ci/README.md](README.md)), the scenes of
+`crates/web/tests/value_label_timing.rs`, the GPU process's peak RSS
+sampled every 0.1 s, before and after alternating, each run in a fresh
+browser, median (min–max) of 3:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Hexbin, before | 1.60 s (1.57–1.61) | 0.39 s (0.39–0.40) | 0.35 s (0.34–0.42) | 433 MiB (433–435) |
+| Hexbin, after | 1.58 s (1.58–1.64) | 0.39 s (0.39–0.45) | 0.43 s (0.35–0.43) | 436 MiB (436–444) |
+| Bar labels, before | 1.37 s (1.35–1.40) | 0.12 s (0.11–0.12) | 0.92 s (0.86–0.96) | 389 MiB (388–393) |
+| Bar labels, after | 1.43 s (1.41–1.97) | 0.13 s (0.12–0.14) | 1.04 s (0.57–1.09) | 389 MiB (378–391) |
+| Candles, before | 1.36 s (1.35–1.44) | 0.19 s (0.17–0.19) | 0.72 s (0.67–0.81) | 378 MiB (378–381) |
+| Candles, after | 1.37 s (1.25–1.44) | 0.18 s (0.16–0.19) | 0.75 s (0.73–0.98) | 381 MiB (380–384) |
+| Line, before | 18.16 s (17.93–18.48) | 18.24 s (18.01–18.33) | 22.00 s (21.27–22.09) | 385 MiB (379–386) |
+| Line, after | 18.44 s (17.89–18.65) | 18.22 s (17.97–18.67) | 21.71 s (21.59–22.77) | 368 MiB (361–379) |
+
+Every time is inside the spread of its runs except the heatmap's first pick
+on lavapipe, whose median is 0.15 s higher with ranges that overlap almost
+entirely (0.84–1.38 s against 0.86–1.73 s over ten runs each). The field
+module is 2.8 KB larger, and each value read adds the header load and a
+`select`; the browser's hexbin field scene does not show it (0.35 s
+against 0.43 s, ranges 0.34–0.42 and 0.35–0.43). Peak memory is 2–4 MiB
+higher on lavapipe for the heatmap and about 3 MiB higher in the browser's
+GPU process for the field and candle scenes: the larger modules compile to
+more code. Each column costs 16 more bytes of VRAM until the single-lane
+columns arrive.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
@@ -1205,3 +1293,5 @@ lavapipe 0.77초, 브라우저 3.72초로 분자(1.32초, 3.69초)와 같은 범
 0.5–2.5 ms이며, 첫 프레임과 첫 픽은 측정 편차 안에 있다.
 
 데이터 셰이더 모듈 9개(line, scatter, errorbar, bar, field, 벡터 4종)는 `Renderer`를 만들 때 한꺼번에 컴파일하지 않고, 파이프라인이 처음 그 모듈을 읽을 때 컴파일한다(#692). Apple M4에서 첫 `Renderer::try_new`가 25.9 ms에서 0.5 ms로 줄었다. 대신 픽을 켤 때 픽 커널이 쓰는 모듈 4개를 컴파일해서 2.4 ms에서 20.1 ms가 되었다. 둘을 합치면 28 ms에서 21 ms다. WGSL, 파이프라인 서술자, 바인드 그룹 레이아웃, 예열 계약은 그대로이고, lavapipe 장면 측정의 시간 차이는 편차 안이며 첫 프레임 뒤 최대 메모리는 17–24 MiB 줄었다.
+
+#630에서는 모든 풀 컬럼과 스트리밍 버퍼의 컬럼 앞에 16바이트 헤더 `[레인 워드 수, 0, 값 개수, 0]`를 두고, 저장 버퍼를 읽는 셰이더가 새 조각 `column_lanes.wgsl`로 헤더를 읽어 값을 읽는다. 이번 변경은 아직 모든 컬럼을 2워드 `(hi, lo)`로 쓰므로 픽셀과 픽은 같고, 파이프라인 수도 변하지 않는다. 같은 컬럼의 값을 반복해서 읽는 필드 축 검색과 막대 엔벌로프 루프는 헤더를 컬럼당 한 번만 읽는다. 모듈은 1.6–2.9 KB 커졌고, lavapipe와 Chromium + SwiftShader의 시간은 히트맵의 lavapipe 첫 픽(중앙값 +0.15초, 범위가 거의 겹침)을 빼면 편차 안에 있다. 최대 메모리는 2–4 MiB 늘었다.
