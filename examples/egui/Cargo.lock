@@ -702,7 +702,7 @@ version = "0.13.4"
 
 [[package]]
 name = "figgy-renderer"
-version = "0.19.7"
+version = "0.19.8"
 dependencies = [
  "arc-swap",
  "bytemuck",
