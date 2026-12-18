@@ -6,7 +6,7 @@ use renderer::config::PickedDataRef;
 use crate::Error;
 
 /// A datum a widget reports: its series and its logical index in the
-/// series' source. Values stay in the renderer's columns (rule 2); read
+/// series' source. Values stay in the renderer's columns; read
 /// them from your own data by this index.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -238,7 +238,7 @@ pub struct PlotResponse<R> {
     /// The selected datum, set by a click or by the arrow keys.
     pub selected_data: Option<DataIndex>,
     /// The name of the selected annotation (an arrow of an `Arrows` item
-    /// is `"name#index"`). Not public while annotations are not (#603).
+    /// is `"name#index"`). Not public while annotations are not ([#603](https://github.com/shim9610/figgy/issues/603)).
     #[allow(dead_code)]
     pub(crate) selected_annotation: Option<String>,
     /// Whether a live plot ([`MonotonicPlot`](crate::MonotonicPlot)) is
@@ -258,7 +258,7 @@ pub struct PlotResponse<R> {
     pub interaction: crate::Interaction,
     /// The plot's GPU data was freed to make room for another plot's
     /// (or by [`FiggyContext::clear_unused`](crate::FiggyContext::clear_unused))
-    /// and was uploaded again from the host's data this frame (A1). Its
+    /// and was uploaded again from the host's data this frame. Its
     /// bounds, hidden items, tool and selection were kept.
     pub reloaded: bool,
     /// The error of a call this frame refused. A refused upload or a plot

@@ -675,6 +675,10 @@ rule_kinds! {
         /// An errorbar style index column is shorter than the errorbars.
         ErrorBarStyleIndexShort { column: String, len: u64, need: u64 },
         /// A hexagonal grid's coordinates (`role`: x or y) are not uniform.
+        /// The renderer no longer returns it at registration (#692): since
+        /// 0.20 it checks the lattice on the GPU and reports
+        /// `RenderWarning::HexagonalCoordinatesNotUniform`. Kept so that
+        /// code matching on it still compiles.
         HexagonalCoordinatesNotUniform { role: String, column: String },
         /// A label could not be laid out.
         InvalidLabel { detail: String },

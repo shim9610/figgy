@@ -215,6 +215,21 @@ pub enum RenderWarning {
         /// How the symbol differs.
         reason: crate::config::LegendMismatch,
     },
+    /// Series `series_id` is a hexagonal grid whose `role` coordinate
+    /// column `column` is not uniform: it holds fewer than two values, a
+    /// value that is not finite, a zero first step, or a step that differs
+    /// from the first by more than 1e-6 relative (#134). The lattice is
+    /// checked on the GPU when the grid is prepared (#692), and the grid
+    /// draws and picks nothing; the warning is reported by the prepares
+    /// after the check has been read back.
+    HexagonalCoordinatesNotUniform {
+        /// The hexagonal series.
+        series_id: String,
+        /// `"x"` or `"y"`.
+        role: String,
+        /// The coordinate column.
+        column: String,
+    },
 }
 
 impl RenderWarning {
@@ -224,7 +239,9 @@ impl RenderWarning {
             Self::MajorSpacingReplaced { axis, .. }
             | Self::MinorCountClamped { axis, .. }
             | Self::LogDecadeStepAdjusted { axis, .. } => Some(*axis),
-            Self::AnnotationSkipped { .. } | Self::LegendSymbolMismatch { .. } => None,
+            Self::AnnotationSkipped { .. }
+            | Self::LegendSymbolMismatch { .. }
+            | Self::HexagonalCoordinatesNotUniform { .. } => None,
         }
     }
 
@@ -238,7 +255,9 @@ impl RenderWarning {
             | Self::MinorCountClamped { axis: slot, .. }
             | Self::LogDecadeStepAdjusted { axis: slot, .. } => *slot = axis,
             // Not about an axis; nothing to re-tag.
-            Self::AnnotationSkipped { .. } | Self::LegendSymbolMismatch { .. } => {}
+            Self::AnnotationSkipped { .. }
+            | Self::LegendSymbolMismatch { .. }
+            | Self::HexagonalCoordinatesNotUniform { .. } => {}
         }
         self
     }
@@ -310,6 +329,14 @@ impl fmt::Display for RenderWarning {
                 crate::config::LegendSymbolMismatch::new(*entry, series_id.clone(), *reason),
             )
             .fmt(f),
+            Self::HexagonalCoordinatesNotUniform {
+                series_id,
+                role,
+                column,
+            } => write!(
+                f,
+                "series {series_id:?} is not drawn: its hexagonal grid's {role} coordinates ({column:?}) are not uniform (a column of at least two finite values, every step equal to the first within 1e-6)"
+            ),
         }
     }
 }

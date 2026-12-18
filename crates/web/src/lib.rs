@@ -1648,6 +1648,16 @@ fn render_warning_json(warning: &renderer::RenderWarning) -> serde_json::Value {
             "series_id": series_id,
             "reason": format!("{reason:?}"),
         }),
+        W::HexagonalCoordinatesNotUniform {
+            series_id,
+            role,
+            column,
+        } => serde_json::json!({
+            "kind": "HexagonalCoordinatesNotUniform",
+            "series_id": series_id,
+            "role": role,
+            "column": column,
+        }),
         // `RenderWarning` is non-exhaustive: a later kind still reports
         // its message.
         other => serde_json::json!({ "kind": "Other", "debug": format!("{other:?}") }),

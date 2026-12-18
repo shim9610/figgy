@@ -84,7 +84,10 @@ impl Renderer {
                 resident_display_serial: &mut self.resident_display_serial,
                 ink_masks: &mut self.ink_masks,
                 ink_mask_pipeline: &mut self.ink_mask_pipeline,
+                hex_lattice_pipeline: &mut self.hex_lattice_pipeline,
+                health: &self.health,
                 ink_charts: &[],
+                ink_window: None,
                 #[cfg(any(test, feature = "test-internals"))]
                 ink_mask_draws: &mut self.ink_mask_draws,
                 label_sources: &[],
@@ -156,6 +159,8 @@ impl Renderer {
         self.health.check()?;
         for item in items.iter_mut() {
             self.refresh_stale_view(item.view, item.chart)?;
+            let series = item.series.iter().map(|series| series.config);
+            refresh_lattice_warnings(&mut self.field_cache, item.view, series);
         }
         let mut panels = Vec::new();
         panels.try_reserve_exact(items.len()).map_err(|error| {
@@ -316,6 +321,9 @@ impl Renderer {
         }
         for item in items.iter_mut() {
             self.refresh_stale_registered_view(item.view, item.chart_id)?;
+            if let Some(state) = self.chart_states.get(&item.chart_id) {
+                refresh_lattice_warnings(&mut self.field_cache, item.view, state.series.iter());
+            }
         }
         let mut panels = Vec::new();
         panels.try_reserve_exact(items.len()).map_err(|error| {
@@ -524,6 +532,9 @@ impl Renderer {
             charts.extend(items.iter().map(|item| item.chart_id));
         }
         preparation.ink_charts = &charts;
+        if let ResidentPrepare::Ink(bounds) = purpose {
+            preparation.ink_window = bounds;
+        }
         // Each chart's value labels keep their atlas and cells across
         // frames, keyed by the chart and its revisions (#443).
         let mut label_sources = Vec::new();
@@ -1129,6 +1140,42 @@ fn pipeline_failure(
         label: label.to_owned(),
         kind,
         message,
+    }
+}
+
+/// Report the chart's hexagonal grids whose lattice check has been read back
+/// as not uniform (#692). A check still in flight reports nothing yet; the
+/// view's warnings are rebuilt only when the list changes.
+fn refresh_lattice_warnings<'a>(
+    field_cache: &mut HashMap<String, super::prepare::FieldScratch>,
+    view: &mut ChartView,
+    series: impl Iterator<Item = &'a crate::SeriesConfig>,
+) {
+    let mut warnings = Vec::new();
+    for series in series {
+        let Some(verdict) = field_cache
+            .get_mut(series.series_id.as_str())
+            .and_then(|scratch| scratch.lattice.as_mut())
+            .and_then(|check| check.verdict())
+        else {
+            continue;
+        };
+        for (uniform, role, column) in [
+            (verdict.x_uniform, "x", &series.x_column),
+            (verdict.y_uniform, "y", &series.y_column),
+        ] {
+            if !uniform {
+                warnings.push(crate::RenderWarning::HexagonalCoordinatesNotUniform {
+                    series_id: series.series_id.clone(),
+                    role: role.to_owned(),
+                    column: column.to_string(),
+                });
+            }
+        }
+    }
+    if view.lattice_warnings != warnings {
+        view.lattice_warnings = warnings;
+        view.rebuild_render_warnings();
     }
 }
 

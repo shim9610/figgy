@@ -21,13 +21,13 @@ impl ColumnPool {
         let n = input.len_values;
         self.begin_upsert_column_staged_with(input, ctx, |byte_size, staged_lanes| {
             let staging = create_staging(staged_lanes.staged_bytes(byte_size))?;
-            let (bounds, uniform_step) = write_staging_pairs(
+            let bounds = write_staging_pairs(
                 &staging,
                 staged_lanes.raw_bytes(n),
                 staged_lanes,
                 write_pairs,
             )?;
-            Ok((staging, bounds, uniform_step))
+            Ok((staging, bounds))
         })
     }
 
@@ -52,7 +52,6 @@ impl ColumnPool {
             len_values,
             byte_size: staged_size,
             bounds,
-            step,
             ..
         } = staging;
         self.begin_upsert_column_staged_with(
@@ -70,7 +69,7 @@ impl ColumnPool {
                         invariant: "a staged column's buffer has the size of its region",
                     });
                 }
-                Ok((buffer, bounds, step.finish()))
+                Ok((buffer, bounds))
             },
         )
     }
@@ -78,7 +77,7 @@ impl ColumnPool {
     /// The upsert with the staging step supplied: `stage(byte_size,
     /// staged_lanes)` returns the unmapped staging buffer that holds the
     /// column as `staged_lanes` lays it out (compact or as pairs, #317), with
-    /// the statistics and uniform step its writer recorded.
+    /// the statistics its writer recorded.
     #[allow(clippy::type_complexity)]
     fn begin_upsert_column_staged_with<'a>(
         &'a mut self,
@@ -87,10 +86,7 @@ impl ColumnPool {
         stage: impl FnOnce(
             u64,
             StagedLanes,
-        ) -> Result<
-            (TrackedBuffer, Option<crate::StreamBounds>, Option<f64>),
-            AllocError,
-        >,
+        ) -> Result<(TrackedBuffer, Option<crate::StreamBounds>), AllocError>,
     ) -> Result<ColumnUpsert<'a>, AllocError> {
         let (device, queue) = (ctx.device, ctx.queue);
         let ceiling = buffer_ceiling(device);
@@ -136,7 +132,7 @@ impl ColumnPool {
         // single-lane column stages half the region (#317).
         let limits = ExpandLimits::of(device);
         let staged_lanes = StagedLanes::of(limits, lanes, false, n);
-        let (staging, bounds, uniform_step) = stage(byte_size, staged_lanes)?;
+        let (staging, bounds) = stage(byte_size, staged_lanes)?;
         let (min, max, min_positive) = slot_statistics(bounds);
         let expansion = self.prepare_expansion(ctx, limits, staged_lanes, byte_size)?;
 
@@ -305,7 +301,6 @@ impl ColumnPool {
             min,
             max,
             min_positive,
-            uniform_step,
         };
         let handle = ColumnHandle {
             generation: next_generation,
@@ -558,7 +553,7 @@ impl ColumnPool {
 
         // The source writes and collects stats while the write-only view lives.
         let staging = create_staging(staged_lanes.staged_bytes(byte_size))?;
-        let (bounds, uniform_step) = write_staging_pairs(
+        let bounds = write_staging_pairs(
             &staging,
             staged_lanes.raw_bytes(n),
             staged_lanes,
@@ -575,7 +570,6 @@ impl ColumnPool {
             min,
             max,
             min_positive,
-            uniform_step,
         };
         let handle = ColumnHandle {
             generation: self.generation,

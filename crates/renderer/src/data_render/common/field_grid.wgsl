@@ -55,6 +55,10 @@ struct FieldParams {
     z_max: vec2<f32>,
     /// `(channel stride, 0, 0, 0)`: an image's (`FIELD_RGB`) green and blue
     /// tables follow the red one `image.x` and `2 · image.x` entries later.
+    /// `image.y` of a hexagonal grid (#692): the lattice check's verdict,
+    /// written on the GPU before the grid is drawn (`hex_lattice_check.wgsl`):
+    /// 0 for uniform coordinate columns, non-zero for a lattice that draws
+    /// and picks nothing.
     image: vec4<u32>,
 };
 
@@ -331,9 +335,10 @@ fn locate_end(search: CellSearch) -> CellHit {
 //
 // `GridLayout::Hexagonal`: `n` columns by `m` rows of flat-topped hexagons,
 // the cell of column `c`, row `r` centred at `(x[c], y[r] + (c & 1) · py / 2)`
-// with the uniform pitches `px = x[1] − x[0]`, `py = y[1] − y[0]` (registration
-// checked them). A hexagon is the Voronoi cell of its centre in the
-// lattice's own metric: the regular hexagon scaled to the two pitches, the
+// with the uniform pitches `px = x[1] − x[0]`, `py = y[1] − y[0]` (checked
+// on the GPU when the grid is prepared, `field.image.y` holding the verdict:
+// a non-uniform lattice paints and picks nothing). A hexagon is the Voronoi
+// cell of its centre in the lattice's own metric: the regular hexagon scaled to the two pitches, the
 // metric hexbin binning uses (#259). On a lattice regular in data units
 // (`px = √3 / 2 · py`) it is the data metric up to a uniform scale, so the
 // cell is the host's bin whatever the axes' pixel scales; on any other
@@ -404,8 +409,8 @@ fn hex_cell(t: vec2<f32>) -> HexHit {
     out.row = 0;
     out.hit = false;
     let l = hex_lattice();
-    if (!vec2_f32_is_finite(l.xy) || !vec2_f32_is_finite(l.zw) || l.z == 0.0 || l.w == 0.0
-        || !vec2_f32_is_finite(t)) {
+    if (field.image.y != 0u || !vec2_f32_is_finite(l.xy) || !vec2_f32_is_finite(l.zw)
+        || l.z == 0.0 || l.w == 0.0 || !vec2_f32_is_finite(t)) {
         return out;
     }
     let c0 = i32(round((t.x - l.x) / l.z));

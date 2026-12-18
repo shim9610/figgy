@@ -519,6 +519,10 @@ impl Renderer {
         columns: Vec<crate::StreamColumn>,
         replace: bool,
     ) -> Result<()> {
+        // Without the `streaming` feature no source is streamed (#620).
+        if !cfg!(feature = "streaming") {
+            return Err(crate::renderer::streaming_runtime::streaming_disabled());
+        }
         for (index, source) in columns.iter().enumerate() {
             source.validate()?;
             if let Some(kind) = self.pool.composite_kind(&source.id) {
@@ -966,6 +970,10 @@ impl Renderer {
         columns: Vec<crate::StreamColumn>,
         sources: &[crate::StreamSourceBinding<'_>],
     ) -> Result<()> {
+        // Without the `streaming` feature no column is streamed (#620).
+        if !cfg!(feature = "streaming") {
+            return Err(crate::renderer::streaming_runtime::streaming_disabled());
+        }
         if changed_ids.is_empty() && columns.is_empty() && sources.is_empty() {
             return Ok(());
         }

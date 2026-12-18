@@ -14,10 +14,6 @@ pub(in crate::renderer) trait ColumnRegistration {
         self.column_len(id).is_some()
     }
 
-    /// The uniform step of resident column `id`'s values
-    /// (`ColumnSlot::uniform_step`, #134); `None` for a streamed column.
-    fn uniform_step(&self, id: &str) -> Option<f64>;
-
     /// The statistics of resident triangle index column `id` (#210); `None`
     /// when `id` is not one. Triangle columns are resident only.
     fn triangle_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TriangleStats>;
@@ -41,12 +37,6 @@ impl ColumnRegistration for ColumnPool {
         self.record(id).is_some() || self.ragged(id).is_some()
     }
 
-    fn uniform_step(&self, id: &str) -> Option<f64> {
-        self.slot(id)
-            .filter(|_| !self.is_member_column(id))
-            .and_then(|slot| slot.uniform_step)
-    }
-
     fn triangle_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TriangleStats> {
         ColumnPool::triangle_stats(self, id)
     }
@@ -68,13 +58,6 @@ impl ColumnRegistration for (&ColumnPool, &HashMap<ColumnId, RegisteredStreamCol
 
     fn contains_composite(&self, id: &str) -> bool {
         self.0.contains_composite(id)
-    }
-
-    fn uniform_step(&self, id: &str) -> Option<f64> {
-        if self.1.contains_key(id) {
-            return None;
-        }
-        self.0.uniform_step(id)
     }
 
     fn triangle_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TriangleStats> {

@@ -127,7 +127,7 @@ impl<T: MonotonicElement> MonotonicBuffer<T> {
 
     /// Keeps at most `max_samples` samples per channel: a push past it
     /// drops the oldest. Called after pushes, it keeps the newest
-    /// `max_samples` of the samples pushed so far (A8). The ring grows with
+    /// `max_samples` of the samples pushed so far. The ring grows with
     /// the pushes up to the cap; nothing is reserved up front.
     pub fn retain(mut self, max_samples: usize) -> Self {
         let cap = max_samples.max(1);

@@ -15,7 +15,7 @@ use crate::style::FiggyStyle;
 
 /// The chart a registered widget draws: a general chart or a monotonic
 /// one. The two id types keep the general calls away from a monotonic
-/// chart (M4); this enum only dispatches to the right handle.
+/// chart; this enum only dispatches to the right handle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
     Chart(ChartId),
@@ -93,7 +93,7 @@ impl Target {
 
     /// Writes `config` as the chart's document: the general call, or a
     /// monotonic chart's editor, which refuses a document that would move
-    /// its x-to-pixel mapping (M4).
+    /// its x-to-pixel mapping.
     pub(crate) fn write_config(self, renderer: &mut Renderer, config: Config) -> Result<(), Error> {
         match self {
             Self::Chart(id) => renderer.chart_mut(id)?.set_config(config)?,
@@ -161,6 +161,13 @@ pub(crate) struct WidgetSlot {
     pub(crate) applied_style: Option<(FiggyStyle, f32)>,
     /// The visuals' ink last written into a plot without a host style.
     pub(crate) applied_ink: Option<crate::style::VisualsStyle>,
+    /// The pixels per point the default chrome of a plot without a host
+    /// style was sized for (`shell::default_config`); `None` before the
+    /// first sync, which takes the creating frame's.
+    pub(crate) default_scale: Option<f32>,
+    /// The outer margins of the plot's fitted layout at the last size that
+    /// held them unshrunk (`shell::place`).
+    pub(crate) natural_margins: Option<[f32; 4]>,
     /// The fill the plot is drawn on: the `Ui`'s panel fill when it was
     /// last shown. An export starts from it, so the PNG is what the screen
     /// shows (a transparent chart background shows this fill).
@@ -189,7 +196,7 @@ pub(crate) struct WidgetSlot {
     /// A fingerprint of what the automatic bounds depend on besides the
     /// data: the series set (items or lines, their emptiness and the
     /// hidden ones) and the axes' kind. A title or a label is not part of
-    /// it, so a change to one asks no fit (B3).
+    /// it, so a change to one asks no fit.
     pub(crate) shape: Option<u64>,
     /// A polar plot's radius label ray its builders asked for when the
     /// document was last written (`PolarSpec::host_ray`).
@@ -206,15 +213,15 @@ pub(crate) struct WidgetSlot {
     pub(crate) full_reductions: u64,
     /// The picks the plot asked the renderer for (hover and press).
     pub(crate) picks: u64,
-    /// The viewport and frame the plot was last shown in (A1).
+    /// The viewport and frame the plot was last shown in.
     pub(crate) shown: crate::context::ShownAt,
     /// `.keep_alive(true)`: never evicted to make room.
     pub(crate) keep_alive: bool,
     /// The egui pass whose input the plot last applied: a frame run again
-    /// after an eviction must not have applied any (A1).
+    /// after an eviction must not have applied any.
     pub(crate) input_pass: u64,
     /// The items' column keys on the last frame, by index: a selection or
-    /// hover on an index another item took ends (B1).
+    /// hover on an index another item took ends.
     pub(crate) item_keys: Vec<u64>,
     /// The items' identities on the last frame, by index (`item_keys` in
     /// `plot.rs`), and each identity's column key: a renamed item keeps
@@ -282,6 +289,7 @@ impl WidgetSlot {
                 viewport: egui::ViewportId::ROOT,
                 frame: 0,
                 tick: 0,
+                pass: u64::MAX,
             },
             keep_alive: false,
             input_pass: 0,
@@ -294,6 +302,8 @@ impl WidgetSlot {
             reshaped: false,
             applied_style: None,
             applied_ink: None,
+            default_scale: None,
+            natural_margins: None,
             backdrop: egui::Color32::TRANSPARENT,
             prepare_error: None,
             pixels_per_point: 1.0,
@@ -313,20 +323,44 @@ impl WidgetSlot {
         }
     }
 
+    /// Moves the slot to a chart registered in place of its own: the view,
+    /// the token and the pointer state (hit map, pick tickets, gesture)
+    /// were the old chart's and start afresh; the annotation selection is
+    /// kept. The caller removes the old chart.
+    pub(crate) fn retarget(&mut self, target: Target) {
+        let selected_annotation = self.pointer.selected_annotation;
+        self.target = target;
+        self.view = None;
+        self.prepared = None;
+        self.pointer = Pointer::new();
+        self.pointer.selected_annotation = selected_annotation;
+    }
+
     /// Removes the slot's chart and columns from the renderer.
     pub(crate) fn release(self, renderer: &mut Renderer) -> Result<(), Error> {
-        match self.target {
-            Target::Chart(id) => renderer.chart_mut(id)?.remove()?,
-            Target::Monotonic(id) => renderer.monotonic_chart(id)?.remove()?,
-        }
+        // Everything goes, even after a failure; the first error is
+        // reported.
+        let mut first: Result<(), Error> = match self.target {
+            Target::Chart(id) => renderer
+                .chart_mut(id)
+                .and_then(|chart| chart.remove())
+                .map_err(Error::from),
+            Target::Monotonic(id) => renderer
+                .monotonic_chart(id)
+                .and_then(|chart| chart.remove())
+                .map_err(Error::from),
+        };
         for (column, generation) in &self.columns {
-            if generation.record {
-                renderer.remove_record(column)?;
+            let removed = if generation.record {
+                renderer.remove_record(column)
             } else {
-                renderer.remove_column(column)?;
+                renderer.remove_column(column)
+            };
+            if first.is_ok() {
+                first = removed.map(drop).map_err(Error::from);
             }
         }
-        Ok(())
+        first
     }
 }
 
@@ -386,7 +420,7 @@ pub(crate) struct Pointer {
     pub(crate) selected_annotation: Option<usize>,
     pub(crate) annotation_guides: SnapGuides,
     /// A plot-area resize a monotonic plot's drag proposes; applied with
-    /// the groups' sources on release (M4).
+    /// the groups' sources on release.
     pub(crate) plot_resize: Option<Config>,
     /// The pending hover pick and where it was asked.
     pub(crate) hover_ticket: Option<GpuDataPickTicket>,

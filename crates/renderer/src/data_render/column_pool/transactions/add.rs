@@ -181,15 +181,12 @@ impl ColumnPool {
                     write_header(view.slice(local..values), lanes, source.len());
                     let dst = view.slice(values..local + raw_bytes as usize);
                     let index_lanes = index_column == Some(index);
-                    let mut step = crate::data::UniformStep::new();
                     let out_of_range = std::cell::Cell::new(false);
                     let second_lane = std::cell::Cell::new(false);
                     let second_lane_check = lanes.single.then_some(&second_lane);
                     let bounds = if let Some(observe) = observe.as_mut() {
-                        let mut per_column = |row: usize, hi: f32, lo: f32| {
-                            step.record(row, hi, lo);
-                            (*observe)(index, row, hi, lo);
-                        };
+                        let mut per_column =
+                            |row: usize, hi: f32, lo: f32| (*observe)(index, row, hi, lo);
                         let mut writer =
                             ColumnPairWriter::new_observed(dst, &out_of_range, &mut per_column)
                                 .with_index_lanes(index_lanes)
@@ -197,12 +194,9 @@ impl ColumnPool {
                         source.write_pairs(&mut writer);
                         writer.bounds()
                     } else {
-                        let mut per_column =
-                            |row: usize, hi: f32, lo: f32| step.record(row, hi, lo);
-                        let mut writer =
-                            ColumnPairWriter::new_observed(dst, &out_of_range, &mut per_column)
-                                .with_index_lanes(index_lanes)
-                                .with_single_lane(lanes.compact, second_lane_check);
+                        let mut writer = ColumnPairWriter::new(dst, &out_of_range)
+                            .with_index_lanes(index_lanes)
+                            .with_single_lane(lanes.compact, second_lane_check);
                         source.write_pairs(&mut writer);
                         writer.bounds()
                     };
@@ -226,7 +220,6 @@ impl ColumnPool {
                             min,
                             max,
                             min_positive,
-                            uniform_step: step.finish(),
                         },
                     );
                 }

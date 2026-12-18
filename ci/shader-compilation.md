@@ -859,6 +859,256 @@ millisecond per module, so the lavapipe radar first frame's higher median
 comes from one slow run (2.40 s) and not from the join. The GPU process's
 peak memory in the browser was not recorded in these runs.
 
+## Candle wicks take their bar's fill (#688)
+
+A range bar whisker without a colour of its own now takes its bar's fill
+(`range_fill`), so a falling candle's wick is drawn in the down colour.
+`vs_range_bars` reads the bar's fill once, before it branches on the quad,
+and hands it to the body (`range_body_vertex` now takes it) and to the
+whisker's slot fallback; the selection box entry passes the selection
+colour it wrote over the fill before. So the vertex entry still inlines
+`range_fill` once. No binding, bind group layout, uniform, lane, slot or
+pipeline is added: the pipeline count is unchanged, and the prewarm
+contract changes only the bar module's source keys.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Bar (`BAR_SHADER_BY_SET`), WGSL bytes | 274,573 | 274,796 | 284,978 | 285,201 |
+
+The scenes (`crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`, scenes `candles`,
+`candles-inked` and `radar-plain`): 64 candles coloured by direction over
+low–high wicks without a wick colour; the same with one wick colour; and
+the radar chart without labels (#626), which draws through the same bar
+module, as the control. Median of three runs (min–max), each in a fresh
+process or browser, with before and after alternating in one session, as
+for #626 (lavapipe, Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`,
+release, 480 × 360; headed Chromium with SwiftShader under Xvfb,
+800 × 500, the GPU process's peak RSS sampled every 0.1 s). Before is
+figgy-renderer 0.19.6; after is this change with its regenerated prewarm
+contract. Measured on 2026-12-15.
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS |
+|---|---:|---:|---:|---:|
+| Candles, wicks in the bar's fill, before | 0.61 s (0.60–0.62) | 0.57 s (0.54–0.59) | 0.34 s (0.32–0.44) | 157 MiB (156–157) |
+| Candles, wicks in the bar's fill, after | 0.60 s (0.59–0.61) | 0.55 s (0.48–0.67) | 0.34 s (0.34–0.41) | 156 MiB (156–157) |
+| Candles, one wick colour, before | 0.63 s (0.59–0.69) | 0.52 s (0.49–0.79) | 0.30 s (0.29–0.34) | 156 MiB (156–157) |
+| Candles, one wick colour, after | 0.61 s (0.55–0.62) | 0.59 s (0.49–0.59) | 0.31 s (0.28–0.31) | 156 MiB (156–156) |
+| Radar without labels (control), before | 1.28 s (1.26–1.43) | 1.11 s (1.02–1.12) | 0.51 s (0.50–0.52) | 178 MiB (178–178) |
+| Radar without labels (control), after | 1.26 s (1.24–1.33) | 1.18 s (1.12–1.27) | 0.50 s (0.48–0.51) | 177 MiB (177–178) |
+
+Chromium + SwiftShader:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Candles, wicks in the bar's fill, before | 2.96 s (1.68–3.05) | 0.24 s (0.18–0.27) | 0.47 s (0.35–1.08) | 390 MiB (384–406) |
+| Candles, wicks in the bar's fill, after | 2.50 s (2.24–2.82) | 0.25 s (0.17–0.28) | 0.34 s (0.29–0.40) | 387 MiB (382–393) |
+| Candles, one wick colour, before | 3.15 s (2.24–3.42) | 0.18 s (0.18–0.20) | 0.32 s (0.28–0.44) | 382 MiB (380–383) |
+| Candles, one wick colour, after | 2.40 s (2.09–2.83) | 0.26 s (0.21–0.27) | 0.33 s (0.32–0.42) | 385 MiB (379–393) |
+| Radar without labels (control), before | 4.90 s (4.90–5.21) | 0.08 s (0.08–0.10) | 0.04 s (0.03–0.04) | 450 MiB (447–467) |
+| Radar without labels (control), after | 4.54 s (3.82–4.59) | 0.09 s (0.09–0.10) | 0.04 s (0.03–0.04) | 465 MiB (451–476) |
+
+Every difference but one is inside the spread of the runs, the
+control's included. The exception was the browser's later frame of the
+one-colour candles: 0.18 s (0.18–0.20) before and 0.26 s (0.21–0.27)
+after. Five more runs of that scene each (2026-12-16, same builds,
+alternating) give:
+
+| Candles, one wick colour | First frame | Later frame | First pick |
+|---|---:|---:|---:|
+| before, 5 runs | 2.02 s (1.60–2.13) | 0.17 s (0.16–0.18) | 0.22 s (0.20–0.27) |
+| after, 5 runs | 1.93 s (1.64–2.23) | 0.17 s (0.17–0.19) | 0.27 s (0.19–0.32) |
+
+The later frames match. The first pick's medians differ by 0.05 s with
+overlapping ranges, and in the three-run set the order was the reverse
+(0.32 → 0.33 s). These numbers are run-to-run variation, not the shader.
+A first browser measurement against the old prewarm contract was
+misleading: the bar module's changed source key matched no contract entry,
+so the bar pipelines were not prewarmed and the first frame looked about
+twice as fast while the picker's warm-up moved into the first pick. The
+contract is part of the change.
+
+### On integration/0.20
+
+The same change on integration/0.20 (fragments stored once, series kinds
+behind features), measured the same way on 2026-12-16. Before is
+integration/0.20 at a736daca; after is this change with the contract
+regenerated on that branch. The bar module grows by the same 223 bytes:
+Basic 276,201 → 276,424, Full 286,606 → 286,829. The pipeline count is
+unchanged.
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS (end) |
+|---|---:|---:|---:|---:|
+| Candles, wicks in the bar's fill, before | 0.49 s (0.49–0.50) | 0.44 s (0.44–0.44) | 0.26 s (0.24–0.26) | 175 MiB (175–175) |
+| Candles, wicks in the bar's fill, after | 0.50 s (0.48–0.52) | 0.44 s (0.42–0.49) | 0.26 s (0.25–0.27) | 175 MiB (175–176) |
+| Candles, one wick colour, before | 0.52 s (0.49–0.54) | 0.46 s (0.44–0.48) | 0.27 s (0.26–0.28) | 176 MiB (175–176) |
+| Candles, one wick colour, after | 0.50 s (0.50–0.50) | 0.45 s (0.43–0.45) | 0.25 s (0.25–0.26) | 176 MiB (174–176) |
+| Radar without labels (control), before | 1.00 s (0.98–1.00) | 0.88 s (0.87–0.89) | 0.38 s (0.38–0.39) | 210 MiB (210–211) |
+| Radar without labels (control), after | 1.01 s (0.97–1.10) | 0.90 s (0.86–1.00) | 0.38 s (0.38–0.39) | 210 MiB (209–210) |
+
+Chromium + SwiftShader:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Candles, wicks in the bar's fill, before | 1.89 s (1.86–2.07) | 0.15 s (0.14–0.15) | 0.28 s (0.28–0.33) | 378 MiB (376–378) |
+| Candles, wicks in the bar's fill, after | 1.92 s (1.48–2.08) | 0.14 s (0.14–0.15) | 0.30 s (0.30–0.79) | 380 MiB (380–396) |
+| Candles, one wick colour, before | 1.81 s (1.46–1.98) | 0.14 s (0.13–0.15) | 0.24 s (0.21–0.31) | 383 MiB (378–383) |
+| Candles, one wick colour, after | 1.57 s (1.26–1.84) | 0.15 s (0.14–0.15) | 0.25 s (0.21–0.44) | 383 MiB (382–397) |
+| Radar without labels (control), before | 3.14 s (2.64–3.15) | 0.04 s (0.04–0.05) | 0.06 s (0.04–0.07) | 465 MiB (437–486) |
+| Radar without labels (control), after | 2.99 s (2.76–3.48) | 0.04 s (0.04–0.04) | 0.06 s (0.05–0.07) | 446 MiB (443–454) |
+
+Every median is inside the other's range. One browser first pick of the
+candles after the change took 0.79 s (the other two 0.30 s), a single
+slow run.
+
+## Data modules compile on first use (#692)
+
+`Renderer` creation compiled all nine data modules (line, scatter,
+errorbar, bar, field and the four vector input forms): on an Apple M4 that
+was about 20 ms of a 25 ms `Renderer::try_new`, and on lavapipe 49 ms of
+50 ms (bar 17 ms, field 8 ms, line 6 ms, scatter 5 ms, errorbar 3 ms, each
+vector module 3 ms). `ShaderModules` now holds each data module as an
+`Option` and compiles it through a `&mut` accessor when a pipeline first
+reads it; the fullscreen module, which the axis pipeline every renderer
+creates reads, stays eager. Enabling picking compiles the four modules the
+data pick kernels splice (bar, field, the vector grid and line). A full
+prewarm creates every pipeline and so compiles every module
+(`data_shader_modules_compile_when_a_pipeline_first_needs_them`). No WGSL
+source, pipeline descriptor, bind group layout or pipeline count changes,
+and the prewarm contract is unchanged: a browser renderer compiles from the
+contract's sources as before.
+
+The scenes of `crates/renderer/tests/value_label_measure.rs` (export, so
+the renderer exists before the first frame is timed), median of three runs
+(min–max), before and after alternating, each in a fresh process (lavapipe,
+Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360). Before
+is figgy-renderer 0.19.7 (`master` ce208a4). Measured on 2026-12-16.
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Candles, before | 0.60 s (0.58–0.74) | 0.55 s (0.52–0.57) | 0.32 s (0.30–0.34) | 154 MiB (154–155) |
+| Candles, after | 0.55 s (0.54–0.62) | 0.51 s (0.48–0.56) | 0.32 s (0.30–0.33) | 137 MiB (136–137) |
+| Radar without labels, before | 1.26 s (1.20–1.32) | 1.13 s (1.05–1.22) | 0.51 s (0.46–0.54) | 175 MiB (175–176) |
+| Radar without labels, after | 1.25 s (1.06–1.49) | 1.12 s (1.06–1.24) | 0.55 s (0.44–0.58) | 151 MiB (151–151) |
+| Bars with labels, before | 1.00 s (0.82–1.03) | 0.77 s (0.67–0.77) | 0.73 s (0.68–0.74) | 162 MiB (162–163) |
+| Bars with labels, after | 0.78 s (0.73–0.88) | 0.81 s (0.65–0.83) | 0.71 s (0.71–0.86) | 144 MiB (144–146) |
+
+The times are inside the spread of the runs. The peak memory drops by
+17–24 MiB: the modules no chart reads are not compiled.
+
+`examples/registered_bench.rs` (a registered line through
+`prepare_registered`, as an offscreen host draws it): on lavapipe the
+median of three runs (min–max) with 1 M points; on an Apple M4 (Metal,
+macOS 27.2.1) runs 2 and 3 of three with 5 M points, the first run of each
+side being a cold start (89 ms and 46 ms creation).
+
+| | lavapipe, before | lavapipe, after | Apple M4, before | Apple M4, after |
+|---|---:|---:|---:|---:|
+| First `Renderer::try_new` of the process | 70.9 ms (63.1–76.3) | 4.8 ms (4.0–8.9) | 26.1, 25.9 ms | 0.52, 0.50 ms |
+| Enabling picking | 28.3 ms (24.2–28.3) | 75.7 ms (74.0–79.3) | 2.40, 2.46 ms | 20.1, 20.1 ms |
+| First draw | 866 ms (821–1,240) | 529 ms (504–662) | 50.1, 50.3 ms | 27.7, 28.7 ms |
+
+Creation and enabling picking together go from 28 ms to 21 ms on the
+Apple M4, and from 99 ms to 80 ms on lavapipe. The first draw also drops
+because the prepare no longer draws the ink mask (the first entry of #692 in
+the 0.19.8 CHANGELOG).
+
+These were measured on figgy-renderer 0.19.7 and its fix (#693). The 0.20
+integration branch takes the same module change; its prepare already left
+the ink mask to the pick (#569), so only creation and enabling picking
+move here.
+
+In the browser (headed Chromium with SwiftShader under Xvfb, 800 × 500,
+`crates/web/tests/value_label_timing.rs`, release, each run in a fresh
+browser, before and after alternating; 2026-12-16), median of three
+(min–max). `line` is one line of 1,000,000 samples whose later frame
+moves the x range (new for #692); the other two are the scenes above.
+Before is figgy-renderer 0.19.7, after is its fix (#693, data modules on
+first use and the ink mask left to the pick), measured on the 0.19 branch.
+
+| Scene | First frame | Later frame | First pick |
+|---|---:|---:|---:|
+| Line, 1 M samples, before | 37.9 s (37.3–41.3) | 39.2 s (38.9–39.3) | 0.18 s (0.17–0.20) |
+| Line, 1 M samples, after | 20.0 s (18.2–21.8) | 19.5 s (18.2–21.7) | 25.5 s (24.3–26.1) |
+| Radar without labels, before | 3.41 s (3.22–3.45) | 0.07 s (0.07–0.07) | 0.02 s (0.02–0.03) |
+| Radar without labels, after | 3.33 s (3.24–3.33) | 0.09 s (0.07–0.10) | 0.08 s (0.08–0.08) |
+| Candles, before | 2.25 s (2.16–2.27) | 0.12 s (0.12–0.14) | 0.31 s (0.26–0.38) |
+| Candles, after | 1.66 s (1.60–1.98) | 0.10 s (0.09–0.11) | 1.22 s (0.90–1.47) |
+
+The line's frames halve because they no longer draw the ink mask; its
+first pick draws it, so on SwiftShader the first pick after a change
+takes about as long as a frame used to take extra. The candles' and the
+radar's first picks compile the data module their pick kernels splice,
+which the renderer's creation used to compile before the first frame.
+
+## Hexagonal lattice check (#692)
+
+The uniform-step check of a hexagonal grid's coordinates (#134) moved from
+every column upload to the GPU. One new WGSL module,
+`hex_lattice_check.wgsl` (entry `check_lattice`), and one compute pipeline
+(`figgy hex lattice check pipeline`, auto layout), created by the first
+hexagonal grid a renderer prepares and kept; a renderer that never draws a
+hexagonal grid creates neither. The field module's `hex_cell` reads the
+verdict from the params' `image[1]` and returns no cell when it is set. The
+prewarm contract gains the compute pipeline and the field module's new
+source keys (regenerated with `FIGGY_UPDATE_SHADER_CONTRACT=1`).
+
+| Module | Before | After |
+|---|---:|---:|
+| Field (`FIELD_SHADER_BY_SET`), basic, WGSL bytes | 135,406 | 135,794 |
+| Field, full, WGSL bytes | 151,272 | 151,660 |
+| `hex_lattice_check.wgsl`, WGSL bytes | – | 4,025 |
+| Pipelines a hexagonal grid adds | – | 1 compute |
+
+The scene `hexbin` (new in `crates/renderer/tests/value_label_measure.rs`
+and `crates/web/tests/value_label_timing.rs`): a hexagonal grid of 200 ×
+150 cells on uniform coordinates, whose first frame runs the check;
+`candles` is the control. Before is integration/0.20 with the #692 port
+(a8d637cf), after is this change; both builds carry the same measurement
+files. Measured on 2026-12-17, as for #688 (lavapipe, Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360; headed Chromium
+with SwiftShader under Xvfb, 800 × 500, the GPU process's peak RSS
+sampled every 0.1 s), median (min–max), before and after alternating, each
+run in a fresh process or browser.
+
+lavapipe, 20 runs of `hexbin` and 5 of `candles` per side (the first pick's
+spread is wide, so `hexbin` was run until the order of the medians stopped
+changing between batches: 0.742 → 0.845 s in the first ten, 0.861 → 0.850 s
+in the next ten):
+
+| Scene | First frame | Later frame | First pick | Peak RSS (end; first 3 runs) |
+|---|---:|---:|---:|---:|
+| Hexbin, before | 0.54 s (0.46–0.69) | 0.48 s (0.38–0.62) | 0.81 s (0.65–1.20) | 201 MiB (201–202) |
+| Hexbin, after | 0.56 s (0.44–0.71) | 0.45 s (0.41–0.63) | 0.85 s (0.65–1.03) | 201 MiB (201–202) |
+| Candles (control), before | 0.58 s (0.56–0.59) | 0.49 s (0.45–0.53) | 0.31 s (0.28–0.35) | 167 MiB (166–167) |
+| Candles (control), after | 0.56 s (0.53–0.60) | 0.50 s (0.49–0.59) | 0.33 s (0.30–0.37) | 166 MiB (166–166) |
+
+The check itself, timed inside the prepare on lavapipe, takes 3.8–4.9 ms
+once, at the first frame, pipeline creation included; later frames and the
+pick run no check (the field's signature is unchanged), and the pick's CPU
+side is unchanged. Removing the verdict branch from `hex_cell` left the
+times where they were.
+
+Chromium + SwiftShader, 3 runs:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Hexbin, before | 2.22 s (1.49–2.48) | 0.27 s (0.25–0.32) | 1.22 s (1.07–1.28) | 433 MiB (433–435) |
+| Hexbin, after | 1.99 s (1.59–2.16) | 0.30 s (0.29–0.33) | 1.20 s (0.97–1.94) | 438 MiB (437–444) |
+| Candles (control), before | 1.51 s (1.27–1.72) | 0.09 s (0.09–0.11) | 1.29 s (1.09–1.32) | 377 MiB (376–378) |
+| Candles (control), after | 1.66 s (1.44–1.73) | 0.10 s (0.09–0.11) | 1.30 s (1.12–1.33) | 377 MiB (377–377) |
+
+The times are inside the spread of the runs. The GPU process of a hexbin
+page peaks about 5 MiB higher: SwiftShader compiles the check's compute
+pipeline; the control does not move. A first browser run against the old
+prewarm contract moved about 0.6 s of compilation from the first frame to
+the picker's warm-up in both scenes: the field module's source keys
+matched no contract entry. The contract is part of the change.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
@@ -953,3 +1203,5 @@ lavapipe 0.77초, 브라우저 3.72초로 분자(1.32초, 3.69초)와 같은 범
 하나에만 있고, 모듈은 셰이더 모듈을 만들 때 조각을 한 번 이어 붙인다. 결과 셰이더는 바이트 단위로 같다.
 `figgy.wasm`은 36.2 MB에서 18.7 MB로, gzip 기준 11.0 MB에서 6.0 MB로 줄었다. 이어 붙이는 비용은 모듈 전체에
 0.5–2.5 ms이며, 첫 프레임과 첫 픽은 측정 편차 안에 있다.
+
+데이터 셰이더 모듈 9개(line, scatter, errorbar, bar, field, 벡터 4종)는 `Renderer`를 만들 때 한꺼번에 컴파일하지 않고, 파이프라인이 처음 그 모듈을 읽을 때 컴파일한다(#692). Apple M4에서 첫 `Renderer::try_new`가 25.9 ms에서 0.5 ms로 줄었다. 대신 픽을 켤 때 픽 커널이 쓰는 모듈 4개를 컴파일해서 2.4 ms에서 20.1 ms가 되었다. 둘을 합치면 28 ms에서 21 ms다. WGSL, 파이프라인 서술자, 바인드 그룹 레이아웃, 예열 계약은 그대로이고, lavapipe 장면 측정의 시간 차이는 편차 안이며 첫 프레임 뒤 최대 메모리는 17–24 MiB 줄었다.

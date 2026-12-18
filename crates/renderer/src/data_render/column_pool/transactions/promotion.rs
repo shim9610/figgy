@@ -200,7 +200,6 @@ impl ColumnPool {
                         min: staged.min,
                         max: staged.max,
                         min_positive: staged.min_positive,
-                        uniform_step: None,
                     },
                 );
             }
@@ -299,7 +298,6 @@ impl ColumnPool {
                     min: staged.min,
                     max: staged.max,
                     min_positive: staged.min_positive,
-                    uniform_step: None,
                 },
             );
         }

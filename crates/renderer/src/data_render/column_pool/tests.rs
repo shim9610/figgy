@@ -717,6 +717,7 @@ fn scalar_source_expands_to_pairs_without_changing_bits() {
     let mut writer = ColumnPairWriter::from_bytes_for_test(dst.as_mut_slice(), &out_of_range);
     source.write_pairs(&mut writer);
     let stats = writer.bounds();
+    drop(writer);
 
     // The writer records the stored values: the finite ones span
     // -0.0..=1.0000001, and the NaN and infinities are left out.
@@ -739,6 +740,7 @@ fn scalar_source_expansion_accepts_empty_input() {
     let mut writer = ColumnPairWriter::from_bytes_for_test(dst.as_mut_slice(), &out_of_range);
     source.write_pairs(&mut writer);
     let stats = writer.bounds();
+    drop(writer);
 
     assert!(dst.is_empty());
     assert_eq!(stats, None);

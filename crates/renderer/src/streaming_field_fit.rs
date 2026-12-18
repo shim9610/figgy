@@ -199,6 +199,8 @@ impl Renderer {
                             x_cells: fit.cells,
                             y_cells: fit.cells,
                         },
+                        // A streamed hexagonal grid is refused (rule 8).
+                        false,
                     )
                     .map_err(extent_error)?;
                 live_runtime_mut(&mut self.stream_runtime)?

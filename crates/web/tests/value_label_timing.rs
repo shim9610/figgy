@@ -1,6 +1,6 @@
 #![cfg(target_arch = "wasm32")]
 //! First-frame, later-frame and first-pick measurements of value labels
-//! (#626) in a browser, recorded in `ci/shader-compilation.md`. Not a
+//! (#626) and of candle wicks (#688) in a browser, recorded in `ci/shader-compilation.md`. Not a
 //! `*_browser` test, so CI does not run it: build it once per scene and run
 //! each build in a fresh browser.
 //!
@@ -12,12 +12,17 @@
 //! done
 //! ```
 //!
-//! The scenes are those of `crates/renderer/tests/value_label_measure.rs`.
+//! The scenes are those of `crates/renderer/tests/value_label_measure.rs`,
+//! and `line` (#692): one line of `LINE_POINTS` noisy samples, whose later
+//! frame moves the x range, and `hexbin` (#692): a hexagonal grid of
+//! `HEX_COLS` × `HEX_ROWS` cells, whose first frame runs the GPU lattice
+//! check.
 
 use figgy::FiggyChart;
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
     BarGroups, CategoryBarDirection, CategoryBarLabels, CategoryBarMode, CategoryBarSeriesLabels,
+    RangeColor, RangeWhiskers,
 };
 use renderer::{
     CategoryBarSeries, Color, Config, DataRenderType, PolarOptions, RadarLabels,
@@ -34,6 +39,62 @@ fn categories(n: usize) -> std::sync::Arc<[Category]> {
     (0..n)
         .map(|i| Category::new(format!("c{i}"), format!("C{i}")))
         .collect()
+}
+
+/// The candle scene's columns: 64 rows of rising and falling candles.
+fn candle_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let t: Vec<f64> = (0..64).map(f64::from).collect();
+    let open: Vec<f64> = t.iter().map(|t| 100.0 + 5.0 * (t * 0.3).sin()).collect();
+    let close: Vec<f64> = t
+        .iter()
+        .map(|t| 100.0 + 5.0 * (t * 0.3 + 0.7).sin())
+        .collect();
+    let low = open
+        .iter()
+        .zip(&close)
+        .map(|(o, c)| o.min(*c) - 1.5)
+        .collect();
+    let high = open
+        .iter()
+        .zip(&close)
+        .map(|(o, c)| o.max(*c) + 1.5)
+        .collect();
+    vec![
+        ("cd.t", t),
+        ("cd.open", open),
+        ("cd.close", close),
+        ("cd.low", low),
+        ("cd.high", high),
+    ]
+}
+
+/// `candles`: 64 candles coloured by direction over low–high wicks that
+/// take their bar's fill (#688); `candles-inked` the same with one wick
+/// colour, the control.
+fn candles(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    config.bottom_x.min = -1.0;
+    config.bottom_x.max = 64.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 90.0;
+        axis.max = 110.0;
+    }
+    config.set_bar_groups(Some(BarGroups::new().with_group_width(0.7)));
+    let mut series = SeriesConfig::range_bars("candles", "cd.t", "cd.open", "cd.close");
+    if let DataRenderType::RangeBars(bars) = &mut series.render_type {
+        let wick = RangeWhiskers::new("cd.low", "cd.high", 1.5);
+        bars.whiskers = Some(if name == "candles-inked" {
+            wick.with_color(Some(Color::from_rgb8(70, 70, 70)))
+        } else {
+            wick
+        });
+        bars.color_by = RangeColor::Direction {
+            up: Color::from_rgb8(38, 166, 154),
+            down: Color::from_rgb8(239, 83, 80),
+            total: None,
+        };
+        bars.slot_width = Some(1.0);
+    }
+    (config, vec![series])
 }
 
 fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
@@ -103,8 +164,103 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
             ];
             (config, series)
         }
+        "candles" | "candles-inked" => candles(name, config),
+        "hexbin" => hexbin(config),
+        "line" => {
+            config.bottom_x.min = 0.0;
+            config.bottom_x.max = 100.0;
+            for axis in [&mut config.left_y, &mut config.right_y] {
+                axis.min = -2.0;
+                axis.max = 2.0;
+            }
+            (config, vec![SeriesConfig::line("noise", "ln.x", "ln.y")])
+        }
         other => panic!("scene {other}"),
     }
+}
+
+/// The `line` scene's sample count (#692).
+const LINE_POINTS: usize = 1_000_000;
+
+/// The `line` scene's columns: a sine with a faster cosine and
+/// deterministic noise, over x 0..100.
+fn line_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let step = 100.0 / (LINE_POINTS - 1) as f64;
+    let x: Vec<f64> = (0..LINE_POINTS).map(|i| i as f64 * step).collect();
+    let mut state = 1u64;
+    let y = x
+        .iter()
+        .map(|x| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let noise = ((state >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 0.2;
+            x.sin() + 0.2 * (4.0 * x).cos() + noise
+        })
+        .collect();
+    vec![("ln.x", x), ("ln.y", y)]
+}
+
+/// The `hexbin` scene's lattice (#692): `HEX_COLS` columns by `HEX_ROWS`
+/// rows of flat-topped hexagons on uniform coordinates, the GPU lattice
+/// check's input.
+const HEX_COLS: usize = 200;
+const HEX_ROWS: usize = 150;
+
+/// The `hexbin` scene's columns: the coordinates `hx`, `hy` and one count
+/// column per lattice column.
+fn hex_columns() -> Vec<(String, Vec<f64>)> {
+    let py = 2.0 / 3f64.sqrt();
+    let mut columns = vec![
+        ("hx".to_string(), (0..HEX_COLS).map(|c| c as f64).collect()),
+        (
+            "hy".to_string(),
+            (0..HEX_ROWS).map(|r| r as f64 * py).collect(),
+        ),
+    ];
+    for c in 0..HEX_COLS {
+        columns.push((
+            format!("hz{c}"),
+            (0..HEX_ROWS)
+                .map(|r| ((c * 7 + r * 13) % 50) as f64)
+                .collect(),
+        ));
+    }
+    columns
+}
+
+/// The `hexbin` series and the config it needs: a colourbar and axes
+/// around the lattice.
+fn hexbin(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{
+        FieldFillConfig, FieldSeries, FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
+    };
+    config.colorbar = Some(renderer::default::default_colorbar_options());
+    config.bottom_x.min = -1.0;
+    config.bottom_x.max = HEX_COLS as f64;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = -1.0;
+        axis.max = HEX_ROWS as f64 * 2.0 / 3f64.sqrt();
+    }
+    let ids = (0..HEX_COLS).map(|c| format!("hz{c}")).collect();
+    let series = SeriesConfig::new(
+        "hex",
+        "hx",
+        "hy",
+        DataRenderType::Field(
+            FieldSeries::new(
+                MatrixRef::new(ids, MatrixOrientation::ColumnsAreX)
+                    .with_grid_layout(GridLayout::Hexagonal),
+            )
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Flat)
+                    .with_opacity(1.0),
+            )),
+        ),
+    );
+    (config, vec![series])
 }
 
 fn now() -> f64 {
@@ -123,8 +279,20 @@ async fn first_frame_and_first_pick() {
         ("pos", vec![0.0, 1.0, 2.0]),
         ("one", vec![10.0, 20.0, 5.0]),
         ("two", vec![20.0, 10.0, 15.0]),
-    ] {
+    ]
+    .into_iter()
+    .chain(candle_columns())
+    .chain(if name == "line" {
+        line_columns()
+    } else {
+        Vec::new()
+    }) {
         chart.register_column_f64(id, &values).unwrap();
+    }
+    if name == "hexbin" {
+        for (id, values) in hex_columns() {
+            chart.register_column_f64(&id, &values).unwrap();
+        }
     }
     let current: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     let mut base = renderer::default::default_config();
@@ -143,8 +311,13 @@ async fn first_frame_and_first_pick() {
     // A later frame: the value axis' top moved, so the labels and the
     // series are placed again with every pipeline compiled.
     let mut moved: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
-    for axis in [&mut moved.left_y, &mut moved.right_y] {
-        axis.max *= 1.05;
+    if name == "line" {
+        moved.bottom_x.min += 0.2;
+        moved.bottom_x.max += 0.2;
+    } else {
+        for axis in [&mut moved.left_y, &mut moved.right_y] {
+            axis.max *= 1.05;
+        }
     }
     let started = now();
     chart

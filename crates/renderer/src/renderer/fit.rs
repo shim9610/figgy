@@ -617,19 +617,12 @@ pub(super) fn begin_series_fit_extent_from_pool(
                     crate::gpu_extent::GpuExtentError::ValueCountTooLarge { role, len: cells }
                 })
             };
-            // A hexagonal grid's coordinates were registered with uniform
-            // steps; its hexagons reach past the centres-cells bounds (#134).
+            // A hexagonal grid's hexagons reach past the centres-cells
+            // bounds (#134); the ticket reads its steps with the extent.
             let hexagonal = matches!(
                 matrix.grid_layout,
                 crate::data_config::GridLayout::Hexagonal
-            )
-            .then(|| {
-                Some((
-                    pool.slot(&series.x_column)?.uniform_step?,
-                    pool.slot(&series.y_column)?.uniform_step?,
-                ))
-            })
-            .flatten();
+            );
             engine
                 .begin_field(
                     device,
@@ -642,11 +635,8 @@ pub(super) fn begin_series_fit_extent_from_pool(
                         x_cells: checked_cells("field x cells", x_cells)?,
                         y_cells: checked_cells("field y cells", y_cells)?,
                     },
+                    hexagonal,
                 )
-                .map(|ticket| match hexagonal {
-                    Some((x_step, y_step)) => ticket.with_hexagonal_overhang(x_step, y_step),
-                    None => ticket,
-                })
                 .map(Some)
         }
     }
@@ -3687,7 +3677,7 @@ impl Renderer {
                     made = data_render::CategoryStackFit::new(
                         &self.device,
                         self.pipeline_cache.as_ref(),
-                        &self.pipelines.shaders.bar,
+                        &self.pipelines.shaders.bar_shared(),
                     );
                     &made
                 }

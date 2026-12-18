@@ -75,7 +75,7 @@ serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 
 [features]
-default = ["helpers", "bundled-fonts", "feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary"]
+default = ["helpers", "bundled-fonts", "feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming"]
 # Series kinds (#620), on by default. A build without one compiles none
 # of its drawing, picking or shaders and refuses its series by name
 # (`RuleKind::FeatureDisabled`); documents naming it still parse.
@@ -106,6 +106,8 @@ errorbar = ["model/errorbar"]
 parallel = ["model/parallel"]
 # Ternary charts (#620).
 ternary = ["model/ternary"]
+# Streamed sources and streaming charts (#620).
+streaming = []
 # The bundled fonts (#525), on by default and additive: a host that registers
 # its own fonts (`register_font_bytes`) turns the defaults off with
 # `default-features = false` and enables the subset it wants. Text no face

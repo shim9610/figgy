@@ -129,13 +129,7 @@ impl Renderer {
             Arc::clone(&self.gpu_ledger),
             self.health.clone(),
             self.pipeline_cache.clone(),
-            crate::gpu_data_pick::DataPickShaders {
-                bar: &self.pipelines.shaders.bar,
-                field: &self.pipelines.shaders.field,
-                vector_grid: &self.pipelines.shaders.vector_grid,
-                line: &self.pipelines.shaders.line,
-                set: self.pipelines.shaders.set,
-            },
+            self.pipelines.shaders.data_pick(),
             &self.transform_bgl,
             &self.field_bgl,
             &self.per_point_style_map_bgl,
@@ -178,13 +172,7 @@ impl Renderer {
                 Arc::clone(&self.gpu_ledger),
                 self.health.clone(),
                 self.pipeline_cache.clone(),
-                crate::gpu_data_pick::DataPickShaders {
-                    bar: &self.pipelines.shaders.bar,
-                    field: &self.pipelines.shaders.field,
-                    vector_grid: &self.pipelines.shaders.vector_grid,
-                    line: &self.pipelines.shaders.line,
-                    set: self.pipelines.shaders.set,
-                },
+                self.pipelines.shaders.data_pick(),
                 &self.transform_bgl,
                 &self.field_bgl,
                 &self.per_point_style_map_bgl,
@@ -224,7 +212,7 @@ impl Renderer {
             .prepare_chart(&self.pool, id, &state.config, &series)?;
         // The ink masks of a chart that has been shown (#569), so the
         // first pick does not pay for them.
-        self.refresh_ink_masks(id)
+        self.refresh_ink_masks(id, None)
             .map_err(crate::gpu_pick::GpuPickError::from_figgy)
     }
 

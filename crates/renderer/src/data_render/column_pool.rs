@@ -203,12 +203,6 @@ pub struct ColumnSlot {
     /// geometry (dashed-line arc length) is computed on the GPU
     /// (`line_arc.wgsl`).
     pub min_positive: Option<f64>,
-    /// The values' uniform step, measured while they were written
-    /// (`data::UniformStep`, #134): `Some` when the column holds at least
-    /// two finite values written in order with every step equal to the
-    /// first within 1e-6 relative. A hexagonal grid's coordinate columns
-    /// are registered against it. `None` for a promoted streamed column.
-    pub uniform_step: Option<f64>,
 }
 
 impl ColumnSlot {
@@ -584,11 +578,6 @@ impl ColumnHandle {
     /// The number of values the column holds.
     pub fn len_values(&self) -> usize {
         self.len_values
-    }
-
-    /// The words one value takes in the pool (#630).
-    pub(crate) fn lanes(&self) -> crate::ColumnLanes {
-        self.lanes
     }
 
     /// The f32 words one value takes in the pool: 2 for a pair, 1 for a

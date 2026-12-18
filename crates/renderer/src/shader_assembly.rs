@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 98;
+pub const FRAGMENT_COUNT: usize = 99;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -131,6 +131,7 @@ fragment_table!(
     "data_render/common/field_paint.wgsl",
     "data_render/common/field_polar.wgsl",
     "data_render/common/field_polar_basic.wgsl",
+    "data_render/common/hex_lattice_check.wgsl",
     "data_render/common/grid_pair.wgsl",
     "data_render/common/label_quad.wgsl",
     "data_render/common/line_step.wgsl",
@@ -426,6 +427,10 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ("contour_anchor", crate::gpu_contour::CONTOUR_ANCHOR_SHADER),
     ("contour_label", crate::gpu_contour::CONTOUR_LABEL_SHADER),
     ("errorbar_fit", crate::gpu_extent::ERRORBAR_FIT_SHADER),
+    (
+        "hex_lattice",
+        crate::data_render::hex_lattice::HEX_LATTICE_SHADER,
+    ),
     (
         "column_expand",
         crate::data_render::column_pool::COLUMN_EXPAND_SHADER,

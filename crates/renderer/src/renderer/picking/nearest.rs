@@ -346,17 +346,25 @@ impl Renderer {
         id: ChartId,
         request: GpuPickRequest,
     ) -> std::result::Result<crate::gpu_pick::GpuPickTicket, crate::gpu_pick::GpuPickError> {
-        let (nearest, subplot, active_layer) = self.pick_chart_nearest_grouped(id, request)?;
         let reach = request.max_distance_px;
         let cursor = request.canvas_position_px;
-        if !reach.is_finite() || reach < 0.0 || !cursor.iter().all(|c| c.is_finite()) {
-            return Ok(crate::gpu_pick::GpuPickTicket::from_nearest(nearest, None));
-        }
+        let reads_ink = reach.is_finite() && reach >= 0.0 && cursor.iter().all(|c| c.is_finite());
         // The masks are drawn on demand (#569): each panel whose data
         // layer changed since its mask was drawn is drawn again here, and
-        // the passes are submitted before the read below.
-        self.refresh_ink_masks(id)
-            .map_err(crate::gpu_pick::GpuPickError::from_figgy)?;
+        // the passes are submitted before the read below. They go before
+        // the nearest compute (#692): on a tiling GPU a large pass that
+        // starts while earlier work still runs takes the driver's second
+        // parameter buffer, and its first overflow there costs one partial
+        // render per tile band (Apple M4: ~400 ms once per process); an
+        // idle host's first pick then starts the ink pass on an idle GPU.
+        if reads_ink {
+            self.refresh_ink_masks(id, Some(crate::gpu_pick::InkRead::bounds(cursor, reach)))
+                .map_err(crate::gpu_pick::GpuPickError::from_figgy)?;
+        }
+        let (nearest, subplot, active_layer) = self.pick_chart_nearest_grouped(id, request)?;
+        if !reads_ink {
+            return Ok(crate::gpu_pick::GpuPickTicket::from_nearest(nearest, None));
+        }
         let state = self
             .chart_states
             .get(&id)

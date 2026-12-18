@@ -76,9 +76,9 @@ pub(in crate::gpu_pick) fn lane_base(
             reason: "column byte offset is not f32-aligned",
         });
     }
-    u32::try_from(handle.offset / 4).map_err(|_| GpuPickError::DeviceLimit {
+    u32::try_from(handle.column_offset() / 4).map_err(|_| GpuPickError::DeviceLimit {
         resource: "column word offset",
-        requested: handle.offset / 4,
+        requested: handle.column_offset() / 4,
         limit: u64::from(u32::MAX),
     })
 }

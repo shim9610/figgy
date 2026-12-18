@@ -19,6 +19,9 @@
 //! arrive, then takes `--rate` live samples a second (default 1M); its
 //! title shows the samples kept, host memory and the GPU pool.
 //!
+//! The window asks for 1320 x 1760 points; on a shorter screen each cell
+//! keeps at least 300 x 300 points and the page scrolls.
+//!
 //! `-- --scroll` draws the same plots at a fixed size inside a scroll area
 //! that fills a smaller window, so scrolling cuts them at the window's
 //! edges: `cargo run -p egui_figure --example gallery -- --scroll`.
@@ -301,15 +304,20 @@ impl Gallery {
             });
         });
         egui::CentralPanel::default().show(ui, |ui| {
-            // Five rows fill the window. With `--scroll` the plots keep a
-            // fixed size, larger than the window holds, inside a scroll
-            // area that fills it: scrolling cuts them at its edges.
+            // Five rows fill the window, each cell no smaller than
+            // `MIN_CELL`: a polar, radar, pie or 3D plot gives its labels a
+            // fixed band first and needs the rest for its circle or box. A
+            // window too small for that (a screen shorter than 1760 points
+            // shrinks it) scrolls. With `--scroll` the plots keep a fixed
+            // size, larger than the window holds, inside a scroll area that
+            // fills it: scrolling cuts them at its edges.
+            const MIN_CELL: f32 = 300.0;
             let (width, height) = if scroll {
                 (560.0, 420.0)
             } else {
                 (
-                    (ui.available_width() - 16.0) / 3.0,
-                    (ui.available_height() - 48.0) / 5.0,
+                    ((ui.available_width() - 16.0) / 3.0).max(MIN_CELL),
+                    ((ui.available_height() - 48.0) / 5.0).max(MIN_CELL),
                 )
             };
             let rows = |ui: &mut egui::Ui| {
@@ -609,7 +617,10 @@ impl Gallery {
                 }
                 area.show(ui, rows);
             } else {
-                rows(ui);
+                // The rows fit, or keep their floor and scroll.
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, rows);
             }
         });
         ui.ctx().request_repaint();

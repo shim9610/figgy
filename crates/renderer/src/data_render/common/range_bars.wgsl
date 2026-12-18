@@ -302,14 +302,15 @@ fn range_flat_vertex(vi: u32, rect: RangeRect, color: vec4<f32>) -> RangeVsOut {
     return out;
 }
 
-/// A body vertex: the bar's quad, one pixel past its rect, with its fill,
+/// A body vertex: the bar's quad, one pixel past its rect, with `fill`
+/// (`range_fill`, which the caller reads once for every quad of the bar),
 /// outline, material and progress.
-fn range_body_vertex(vi: u32, row: u32, bar: RangeBar, resolved: ResolvedBarStyle) -> RangeVsOut {
+fn range_body_vertex(vi: u32, row: u32, bar: RangeBar, resolved: ResolvedBarStyle, fill: vec4<f32>) -> RangeVsOut {
     var out = range_vs_empty();
     out.draws = RANGE_DRAW_BODY;
     out.rect = bar.rect;
     out.radii = bar.radii;
-    out.fill = range_fill(row, bar, resolved.fill_color_premul);
+    out.fill = fill;
     out.outline_color = resolved.border_color_premul;
     out.material = resolved.material;
     let seed = (category_params.seed ^ (row * 2654435761u)) % 4096u;
@@ -337,11 +338,14 @@ fn vs_range_bars(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u
     if (!bar.valid) {
         return range_vs_empty();
     }
+    // The bar's fill, read once: the body's, and a whisker's without a
+    // colour of its own (a candle's wick takes its direction's, #688).
+    let fill = range_fill(row, bar, resolved.fill_color_premul);
     if (quad == RANGE_QUAD_BODY) {
-        return range_body_vertex(vi, row, bar, resolved);
+        return range_body_vertex(vi, row, bar, resolved, fill);
     }
     if (quad == RANGE_QUAD_WHISKER) {
-        return range_flat_vertex(vi, range_whisker(row, bar), range_slot_fill(RANGE_SLOT_WHISKER, resolved.fill_color_premul));
+        return range_flat_vertex(vi, range_whisker(row, bar), range_slot_fill(RANGE_SLOT_WHISKER, fill));
     }
     return range_flat_vertex(vi, range_connector(row, bar, resolved), range_slot_fill(RANGE_SLOT_CONNECTOR, resolved.fill_color_premul));
 }
@@ -413,8 +417,7 @@ fn vs_range_bar_selection(@builtin(vertex_index) vi: u32, @builtin(instance_inde
     if (!bar.valid) {
         return range_vs_empty();
     }
-    var out = range_body_vertex(vi, row, bar, resolved);
-    out.fill = style.color_premul;
+    var out = range_body_vertex(vi, row, bar, resolved, style.color_premul);
     out.metrics.x = max(style.line_width_px, 0.0);
     return out;
 }

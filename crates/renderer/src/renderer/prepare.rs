@@ -135,11 +135,19 @@ pub(super) struct PrepareContext<'a> {
     pub(super) resident_display_serial: &'a mut u64,
     pub(super) ink_masks: &'a mut Vec<InkMask>,
     pub(super) ink_mask_pipeline: &'a mut Option<InkMaskPipeline>,
+    /// The hexagonal lattice check's pipeline (#692), created by the first
+    /// hexagonal grid prepared.
+    pub(super) hex_lattice_pipeline: &'a mut Option<data_render::hex_lattice::HexLatticePipeline>,
+    pub(super) health: &'a DeviceHealth,
     /// The registered chart each item of a pick's ink preparation draws,
     /// in item order (#381, #569): its panels' stale ink masks are drawn,
     /// and no resident display is. Empty for every other preparation (the
     /// screen's, a host-owned chart's, an export's).
     pub(super) ink_charts: &'a [ChartId],
+    /// The canvas texels the pick of an ink preparation reads (#692,
+    /// [`crate::gpu_pick::InkRead::bounds`]): each mask is drawn only in a
+    /// box around them. `None` draws whole masks.
+    pub(super) ink_window: Option<[i64; 4]>,
     /// Counts the panels whose ink mask a preparation drew. Test support.
     #[cfg(any(test, feature = "test-internals"))]
     pub(super) ink_mask_draws: &'a mut u64,
@@ -469,6 +477,7 @@ impl PrepareContext<'_> {
                             depth: depth.as_ref(),
                             depth_carried: None,
                             post: lighting.is_some(),
+                            clip: None,
                         },
                         (w, h),
                         &pieces,
@@ -548,12 +557,30 @@ impl PrepareContext<'_> {
                     continue;
                 };
                 let panel_rect = item.view.panel_rect;
-                if let Some(slot) = slot.filter(|&slot| self.ink_masks[slot].key.matches(&probe)) {
-                    self.ink_masks[slot].panel_rect = panel_rect;
-                    continue;
+                // The texels of this panel the pick reads (#692).
+                let window = ink_window(
+                    self.ink_window,
+                    [i64::from(panel_rect.x), i64::from(panel_rect.y)],
+                    probe.size,
+                );
+                let current = slot.filter(|&slot| self.ink_masks[slot].key.matches(&probe));
+                if let Some(slot) = current {
+                    let mask = &mut self.ink_masks[slot];
+                    mask.panel_rect = panel_rect;
+                    let held = window.as_ref().is_none_or(|window| {
+                        mask.drawn
+                            .as_ref()
+                            .is_some_and(|drawn| ink_box_holds(drawn, window))
+                    });
+                    if held {
+                        continue;
+                    }
                 }
+                // The box this preparation draws; a panel the pick does not
+                // read takes the new key and draws nothing.
+                let clip = window.map(|window| ink_box(window, probe.size));
                 #[cfg(any(test, feature = "test-internals"))]
-                {
+                if clip.is_some() {
                     *self.ink_mask_draws = self.ink_mask_draws.saturating_add(1);
                 }
                 let (w, h) = probe.size;
@@ -583,6 +610,7 @@ impl PrepareContext<'_> {
                         mask.key = key;
                         mask.panel_rect = panel_rect;
                         mask.owners = owners;
+                        mask.drawn = clip;
                         slot
                     }
                     None => {
@@ -600,6 +628,7 @@ impl PrepareContext<'_> {
                                 wgpu::TextureUsages::RENDER_ATTACHMENT
                                     | wgpu::TextureUsages::COPY_SRC,
                             ),
+                            drawn: clip,
                         };
                         match slot {
                             Some(slot) => {
@@ -612,6 +641,9 @@ impl PrepareContext<'_> {
                             }
                         }
                     }
+                };
+                let Some(clip) = clip else {
+                    continue;
                 };
                 // The data layer, drawn as the resident display draws it,
                 // into targets that live until the submission completes.
@@ -665,7 +697,7 @@ impl PrepareContext<'_> {
                     .create_view(&Default::default());
                 // A panel without series is cleared to no ink.
                 if series_list.is_empty() {
-                    pipeline.record(encoder, &source, &mask_view, 0, true);
+                    pipeline.record(encoder, &source, &mask_view, 0, true, clip);
                 }
                 // Each series alone, in the frame's order: every series'
                 // fills, then every series' bodies. Its slot overwrites what
@@ -691,13 +723,14 @@ impl PrepareContext<'_> {
                                 depth: depth_view.as_ref(),
                                 depth_carried: Some(!first),
                                 post: false,
+                                clip: Some(clip),
                             },
                             (w, h),
                             &pieces,
                             all.series(index),
                             steps,
                         );
-                        pipeline.record(encoder, &source, &mask_view, slot, first);
+                        pipeline.record(encoder, &source, &mask_view, slot, first, clip);
                         first = false;
                         // The passes go out in batches, so no command buffer
                         // grows with the series count: a long one can trip
@@ -1240,6 +1273,10 @@ pub(super) struct PanelCompositeTargets<'t> {
     /// stored unresolved and the depth stored, both for that pass, which
     /// resolves. False draws exactly as before.
     pub(super) post: bool,
+    /// The ink mask's box (#692): the pass draws only inside it, in panel
+    /// pixels, so the fragments the pick never reads are not shaded. `None`
+    /// (the resident display and the export) draws the whole data area.
+    pub(super) clip: Option<Rect>,
 }
 
 /// The lighting pass's scissor (#564): the panel's data area, relative to
@@ -1282,22 +1319,44 @@ pub(super) fn draw_panel_composite(
     let two_passes = targets.depth.is_some() && !three_d;
     // Each piece of the data area in turn (#200): the whole area on an
     // unbroken chart.
+    // An ink mask's box cuts every piece (#692); a piece outside it is
+    // not drawn.
+    let clip = targets.clip.unwrap_or(Rect {
+        x: 0,
+        y: 0,
+        width: w,
+        height: h,
+    });
+    let cut = |piece: &Rect| {
+        let x0 = piece.x.max(clip.x);
+        let y0 = piece.y.max(clip.y);
+        let x1 = piece
+            .x
+            .saturating_add(piece.width)
+            .min(clip.x.saturating_add(clip.width))
+            .min(w);
+        let y1 = piece
+            .y
+            .saturating_add(piece.height)
+            .min(clip.y.saturating_add(clip.height))
+            .min(h);
+        (x0 < x1 && y0 < y1).then(|| Rect {
+            x: x0,
+            y: y0,
+            width: x1 - x0,
+            height: y1 - y0,
+        })
+    };
     let scissor = |pass: &mut wgpu::RenderPass<'_>, piece: &Rect| {
         pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
-        pass.set_scissor_rect(
-            piece.x,
-            piece.y,
-            piece.width.min(w.saturating_sub(piece.x)),
-            piece.height.min(h.saturating_sub(piece.y)),
-        );
+        pass.set_scissor_rect(piece.x, piece.y, piece.width, piece.height);
     };
     // Each piece with the series layers it is drawn with.
     let pieces = || {
         data.rects()
             .iter()
             .enumerate()
-            .filter(|(_, piece)| piece.x < w && piece.y < h)
-            .map(|(k, piece)| (piece, series.piece(k)))
+            .filter_map(|(k, piece)| Some((cut(piece)?, series.piece(k))))
     };
     // A lighting pass that follows resolves the target itself (#564).
     let resolve = targets.resolve.filter(|_| !targets.post);
@@ -1352,7 +1411,7 @@ pub(super) fn draw_panel_composite(
         // fill and body; a 3D panel then draws its surfaces, a flat one
         // its bodies (in the second pass when the stencil is attached).
         for (piece, series_list) in pieces() {
-            scissor(&mut pass, piece);
+            scissor(&mut pass, &piece);
             if targets.depth.is_some() && fills {
                 data_render::issue_series_regions(&mut pass, series_list);
             }
@@ -1380,7 +1439,7 @@ pub(super) fn draw_panel_composite(
             ..Default::default()
         });
         for (piece, series_list) in pieces() {
-            scissor(&mut pass, piece);
+            scissor(&mut pass, &piece);
             issue_bodies(&mut pass, series_list);
         }
     }

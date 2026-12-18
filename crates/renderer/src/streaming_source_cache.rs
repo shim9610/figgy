@@ -72,7 +72,9 @@ impl SourceCache {
 
 impl Renderer {
     pub(in crate::renderer) fn enforce_source_cache_policy(&mut self) {
-        if let Some(runtime) = &mut self.stream_runtime {
+        if let Some(runtime) =
+            crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+        {
             for draw in &mut runtime.draws {
                 if draw.source_cache.as_ref().is_some_and(|cache| {
                     !self
@@ -98,7 +100,8 @@ impl Renderer {
             return Ok(status);
         };
         let cached = {
-            let runtime = self.stream_runtime.as_ref().ok_or(StreamError::Stale)?;
+            let runtime = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
+                .ok_or(StreamError::Stale)?;
             let draw = runtime
                 .draws
                 .iter()
@@ -156,7 +159,9 @@ impl Renderer {
         {
             return Err(StreamError::WrongState.into());
         }
-        let runtime = self.stream_runtime.as_mut().ok_or(StreamError::Stale)?;
+        let runtime =
+            crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+                .ok_or(StreamError::Stale)?;
         Ok(runtime.scheduler.accept_expected(ticket.ticket, |ranges| {
             if ranges.len() != chunk.columns.len()
                 || ranges
@@ -255,8 +260,7 @@ impl Renderer {
                 .checked_add(total)?
                 .checked_add(headroom)?
                 .checked_add(
-                    self.stream_runtime
-                        .as_ref()?
+                    crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)?
                         .scheduler
                         .limits()
                         .max_in_flight_bytes,
@@ -275,7 +279,9 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         headroom: u64,
     ) -> Result<()> {
-        let Some(runtime) = self.stream_runtime.as_ref() else {
+        let Some(runtime) =
+            crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
+        else {
             return Ok(());
         };
         let Some(draw) = runtime.draws.iter().find(|d| d.job == ticket.job) else {

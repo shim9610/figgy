@@ -31,7 +31,6 @@ struct StagedMember {
     min: f64,
     max: f64,
     min_positive: Option<f64>,
-    uniform_step: Option<f64>,
 }
 
 /// Where a batch member's values come from: a source the batch writes into
@@ -417,7 +416,6 @@ impl ColumnPool {
                         min,
                         max,
                         min_positive,
-                        uniform_step: written.step.finish(),
                     });
                     continue;
                 }
@@ -435,12 +433,12 @@ impl ColumnPool {
             )?;
             let index_lanes = matches!(member.role, MemberRole::Offsets(_));
             let role = &mut member.role;
-            let (bounds, uniform_step) = write_staging_pairs_observed(
+            let bounds = write_staging_pairs_observed(
                 &staging,
                 member.lanes.raw_bytes(member.len_values),
                 member.lanes,
                 index_lanes,
-                &mut |row, hi, lo| role.record(row, hi, lo),
+                Some(&mut |row, hi, lo| role.record(row, hi, lo)),
                 |dst| source.write_pairs(dst),
             )?;
             let (min, max, min_positive) = slot_statistics(bounds);
@@ -449,7 +447,6 @@ impl ColumnPool {
                 min,
                 max,
                 min_positive,
-                uniform_step,
             });
         }
         // The offsets rules, measured while the offsets were written.
@@ -529,7 +526,6 @@ impl ColumnPool {
                     min: staged.min,
                     max: staged.max,
                     min_positive: staged.min_positive,
-                    uniform_step: staged.uniform_step,
                 },
             );
         }

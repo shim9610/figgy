@@ -1,5 +1,6 @@
 //! First-frame, later-frame and first-pick measurements of value labels
-//! (#626), recorded in `ci/shader-compilation.md`. Run one scene per
+//! (#626) and of candle wicks (#688, scenes `candles` and `candles-inked`),
+//! recorded in `ci/shader-compilation.md`. Run one scene per
 //! process, so every run compiles from nothing, with Mesa's shader cache
 //! off:
 //!
@@ -16,7 +17,8 @@
 //! labelled with its values (the egui radar test's scene); `bars-labels` two
 //! grouped category bar series over three categories with their values
 //! outside the bars; `radar-plain` the radar chart without labels, the
-//! control.
+//! control. `hexbin` (#692) is a hexagonal grid of 200 × 150 cells, whose
+//! first frame runs the GPU lattice check.
 
 use test_gpu::BlockOn as _;
 #[path = "support/gpu.rs"]
@@ -24,6 +26,7 @@ mod test_gpu;
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
     BarGroups, CategoryBarDirection, CategoryBarLabels, CategoryBarMode, CategoryBarSeriesLabels,
+    RangeColor, RangeWhiskers,
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::{
@@ -50,6 +53,124 @@ fn base_config() -> Config {
     });
     config.bottom_x.tick = TickVisibility::None;
     config
+}
+
+/// The candle scene's columns: 64 rows of rising and falling candles.
+fn candle_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let t: Vec<f64> = (0..64).map(f64::from).collect();
+    let open: Vec<f64> = t.iter().map(|t| 100.0 + 5.0 * (t * 0.3).sin()).collect();
+    let close: Vec<f64> = t
+        .iter()
+        .map(|t| 100.0 + 5.0 * (t * 0.3 + 0.7).sin())
+        .collect();
+    let low = open
+        .iter()
+        .zip(&close)
+        .map(|(o, c)| o.min(*c) - 1.5)
+        .collect();
+    let high = open
+        .iter()
+        .zip(&close)
+        .map(|(o, c)| o.max(*c) + 1.5)
+        .collect();
+    vec![
+        ("cd.t", t),
+        ("cd.open", open),
+        ("cd.close", close),
+        ("cd.low", low),
+        ("cd.high", high),
+    ]
+}
+
+/// `candles`: 64 candles coloured by direction over low–high wicks that
+/// take their bar's fill (#688); `candles-inked` the same with one wick
+/// colour, the control.
+fn candles(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    config.bottom_x.min = -1.0;
+    config.bottom_x.max = 64.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 90.0;
+        axis.max = 110.0;
+    }
+    config.set_bar_groups(Some(BarGroups::new().with_group_width(0.7)));
+    let mut series = SeriesConfig::range_bars("candles", "cd.t", "cd.open", "cd.close");
+    if let DataRenderType::RangeBars(bars) = &mut series.render_type {
+        let wick = RangeWhiskers::new("cd.low", "cd.high", 1.5);
+        bars.whiskers = Some(if name == "candles-inked" {
+            wick.with_color(Some(Color::from_rgb8(70, 70, 70)))
+        } else {
+            wick
+        });
+        bars.color_by = RangeColor::Direction {
+            up: Color::from_rgb8(38, 166, 154),
+            down: Color::from_rgb8(239, 83, 80),
+            total: None,
+        };
+        bars.slot_width = Some(1.0);
+    }
+    (config, vec![series])
+}
+
+/// The `hexbin` scene's lattice (#692): `HEX_COLS` columns by `HEX_ROWS`
+/// rows of flat-topped hexagons on uniform coordinates, the GPU lattice
+/// check's input.
+const HEX_COLS: usize = 200;
+const HEX_ROWS: usize = 150;
+
+/// The `hexbin` scene's columns: the coordinates `hx`, `hy` and one count
+/// column per lattice column.
+fn hex_columns() -> Vec<(String, Vec<f64>)> {
+    let py = 2.0 / 3f64.sqrt();
+    let mut columns = vec![
+        ("hx".to_string(), (0..HEX_COLS).map(|c| c as f64).collect()),
+        (
+            "hy".to_string(),
+            (0..HEX_ROWS).map(|r| r as f64 * py).collect(),
+        ),
+    ];
+    for c in 0..HEX_COLS {
+        columns.push((
+            format!("hz{c}"),
+            (0..HEX_ROWS)
+                .map(|r| ((c * 7 + r * 13) % 50) as f64)
+                .collect(),
+        ));
+    }
+    columns
+}
+
+/// The `hexbin` series and the config it needs: a colourbar and axes
+/// around the lattice.
+fn hexbin(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{
+        FieldFillConfig, FieldSeries, FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
+    };
+    config.colorbar = Some(renderer::default::default_colorbar_options());
+    config.bottom_x.min = -1.0;
+    config.bottom_x.max = HEX_COLS as f64;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = -1.0;
+        axis.max = HEX_ROWS as f64 * 2.0 / 3f64.sqrt();
+    }
+    let ids = (0..HEX_COLS).map(|c| format!("hz{c}")).collect();
+    let series = SeriesConfig::new(
+        "hex",
+        "hx",
+        "hy",
+        DataRenderType::Field(
+            FieldSeries::new(
+                MatrixRef::new(ids, MatrixOrientation::ColumnsAreX)
+                    .with_grid_layout(GridLayout::Hexagonal),
+            )
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Flat)
+                    .with_opacity(1.0),
+            )),
+        ),
+    );
+    (config, vec![series])
 }
 
 fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
@@ -120,6 +241,8 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
             ];
             (config, series)
         }
+        "candles" | "candles-inked" => candles(name, base_config()),
+        "hexbin" => hexbin(base_config()),
         other => panic!("scene {other}"),
     }
 }
@@ -155,8 +278,16 @@ fn first_frame_and_first_pick() {
         ("pos", vec![0.0, 1.0, 2.0]),
         ("one", vec![10.0, 20.0, 5.0]),
         ("two", vec![20.0, 10.0, 15.0]),
-    ] {
+    ]
+    .into_iter()
+    .chain(candle_columns())
+    {
         r.add_column(id, &values).unwrap();
+    }
+    if name == "hexbin" {
+        for (id, values) in hex_columns() {
+            r.add_column(id.as_str(), &values).unwrap();
+        }
     }
     let (config, series) = scene(&name);
     let chart = Chart::new(config.clone());
@@ -194,6 +325,24 @@ fn first_frame_and_first_pick() {
             .resolve(),
     );
     let first_pick = started.elapsed();
+    for module in ["bar", "field"] {
+        for set in [
+            renderer::shader_assembly::ShaderSet::Basic,
+            renderer::shader_assembly::ShaderSet::Full,
+        ] {
+            let bytes = renderer::shader_assembly::module_by_set(module, set)
+                .map_or(0, |source| source.len());
+            eprintln!("MEASURE {module} module {set:?}: {bytes} WGSL bytes");
+        }
+    }
+    for (module, assembled) in renderer::shader_assembly::MODULES {
+        if *module == "hex_lattice" {
+            eprintln!(
+                "MEASURE {module} module: {} WGSL bytes",
+                assembled.source().len()
+            );
+        }
+    }
     eprintln!(
         "MEASURE {name}: first frame {:.3} s, later frame {:.3} s, first pick {:.3} s, peak {:.0} MiB after the first frame, {:.0} MiB at the end",
         first_frame.as_secs_f64(),
