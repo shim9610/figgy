@@ -490,17 +490,47 @@ fn grid_value(c: u32, r: u32) -> GridValue {
 /// or blue channel (#139). The cell bounds are the lattice's, the table
 /// entry the channel's.
 fn grid_value_in(c: u32, r: u32, offset: u32) -> GridValue {
-    var out: GridValue;
-    out.pair = vec2<f32>(0.0, 0.0);
+    return grid_column_value(grid_column_in(c, offset), r);
+}
+
+/// One constituent column of the grid, its header read once (#630): a
+/// caller reading several values of the column, such as the two corners of
+/// a bilinear cell, reads them through `grid_column_value`.
+struct GridColumnRef {
+    base: u32,
+    len: u32,
+    lanes: u32,
+    valid: bool,
+};
+
+/// Constituent column `c` of the table `offset` entries on, as
+/// `grid_value_in` addresses it.
+fn grid_column_in(c: u32, offset: u32) -> GridColumnRef {
+    var out: GridColumnRef;
+    out.base = 0u;
+    out.len = 0u;
+    out.lanes = 0u;
     out.valid = false;
     if (c >= field.cols) {
         return out;
     }
     let column = grid[c + offset];
-    if (r >= column.len) {
+    out.base = column.base;
+    out.len = column.len;
+    out.lanes = field_pool_lanes(column.base);
+    out.valid = true;
+    return out;
+}
+
+/// Value `r` of `column`, as `grid_value_in` reads it.
+fn grid_column_value(column: GridColumnRef, r: u32) -> GridValue {
+    var out: GridValue;
+    out.pair = vec2<f32>(0.0, 0.0);
+    out.valid = false;
+    if (!column.valid || r >= column.len) {
         return out;
     }
-    out.pair = pool_pair(column.base, r);
+    out.pair = pool_pair_in(column.base, column.lanes, r);
     out.valid = true;
     return out;
 }
@@ -618,10 +648,12 @@ fn contour_sample_cells(x: CellHit, y: CellHit) -> ContourSample {
     }
     let c = select(x.index, y.index, columns_are_y);
     let r = select(y.index, x.index, columns_are_y);
-    let p00 = grid_value(c, r);
-    let p10 = grid_value(c + 1u, r);
-    let p01 = grid_value(c, r + 1u);
-    let p11 = grid_value(c + 1u, r + 1u);
+    let column0 = grid_column_in(c, 0u);
+    let column1 = grid_column_in(c + 1u, 0u);
+    let p00 = grid_column_value(column0, r);
+    let p10 = grid_column_value(column1, r);
+    let p01 = grid_column_value(column0, r + 1u);
+    let p11 = grid_column_value(column1, r + 1u);
     // One missing corner makes the whole cell unplaceable — a contour through
     // invented data is worse than a gap.
     if (!p00.valid || !p10.valid || !p01.valid || !p11.valid) {

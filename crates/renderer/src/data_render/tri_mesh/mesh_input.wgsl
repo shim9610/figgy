@@ -41,6 +41,19 @@ fn mesh_index(tri: u32, corner: u32) -> u32 {
     return bitcast<u32>(field_pool[j]);
 }
 
+/// The three vertex indices of triangle `tri`, the index column's header
+/// read once (#630).
+fn mesh_corners(tri: u32) -> vec3<u32> {
+    let base = grid[MESH_INDICES].base;
+    let lanes = field_pool_lanes(base);
+    let j = column_value_word(base, lanes, tri * 3u);
+    return vec3<u32>(
+        bitcast<u32>(field_pool[j]),
+        bitcast<u32>(field_pool[j + lanes]),
+        bitcast<u32>(field_pool[j + 2u * lanes]),
+    );
+}
+
 fn pair_finite(v: vec2<f32>) -> bool {
     return f32_is_finite(v.x) && f32_is_finite(v.y) && f32_is_finite(v.x + v.y);
 }
@@ -62,9 +75,11 @@ fn mesh_values_at(tri: u32, bary: vec3<f32>) -> FieldFillValue {
         }
         return field_placed_value(v.pair);
     }
-    let v0 = grid_value(MESH_VALUES, mesh_index(tri, 0u));
-    let v1 = grid_value(MESH_VALUES, mesh_index(tri, 1u));
-    let v2 = grid_value(MESH_VALUES, mesh_index(tri, 2u));
+    let corners = mesh_corners(tri);
+    let values = grid_column_in(MESH_VALUES, 0u);
+    let v0 = grid_column_value(values, corners.x);
+    let v1 = grid_column_value(values, corners.y);
+    let v2 = grid_column_value(values, corners.z);
     if (!(v0.valid && v1.valid && v2.valid)
         || !pair_finite(v0.pair) || !pair_finite(v1.pair) || !pair_finite(v2.pair)) {
         return none;
@@ -103,18 +118,21 @@ fn mesh_triangle(tri: u32) -> MeshTriangle {
         return out;
     }
     let vertices = mesh_vertex_count();
-    let i0 = mesh_index(tri, 0u);
-    let i1 = mesh_index(tri, 1u);
-    let i2 = mesh_index(tri, 2u);
+    let corners = mesh_corners(tri);
+    let i0 = corners.x;
+    let i1 = corners.y;
+    let i2 = corners.z;
     if (i0 >= vertices || i1 >= vertices || i2 >= vertices) {
         return out;
     }
-    let x0 = pool_pair(field.x_base, i0);
-    let y0 = pool_pair(field.y_base, i0);
-    let x1 = pool_pair(field.x_base, i1);
-    let y1 = pool_pair(field.y_base, i1);
-    let x2 = pool_pair(field.x_base, i2);
-    let y2 = pool_pair(field.y_base, i2);
+    let x_lanes = field_pool_lanes(field.x_base);
+    let y_lanes = field_pool_lanes(field.y_base);
+    let x0 = pool_pair_in(field.x_base, x_lanes, i0);
+    let y0 = pool_pair_in(field.y_base, y_lanes, i0);
+    let x1 = pool_pair_in(field.x_base, x_lanes, i1);
+    let y1 = pool_pair_in(field.y_base, y_lanes, i1);
+    let x2 = pool_pair_in(field.x_base, x_lanes, i2);
+    let y2 = pool_pair_in(field.y_base, y_lanes, i2);
     if (!sample_valid(tf, x0, y0) || !sample_valid(tf, x1, y1)
         || !sample_valid(tf, x2, y2)) {
         return out;
@@ -125,9 +143,10 @@ fn mesh_triangle(tri: u32) -> MeshTriangle {
     if (field_flag(FIELD_FACE_VALUES)) {
         out.value0 = grid_value(MESH_VALUES, tri).pair;
     } else {
-        out.value0 = grid_value(MESH_VALUES, i0).pair;
-        out.value1 = grid_value(MESH_VALUES, i1).pair;
-        out.value2 = grid_value(MESH_VALUES, i2).pair;
+        let values = grid_column_in(MESH_VALUES, 0u);
+        out.value0 = grid_column_value(values, i0).pair;
+        out.value1 = grid_column_value(values, i1).pair;
+        out.value2 = grid_column_value(values, i2).pair;
     }
     out.valid = true;
     return out;

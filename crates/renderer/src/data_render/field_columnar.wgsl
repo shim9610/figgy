@@ -183,11 +183,13 @@ fn field_cell_sample(t: vec2<f32>) -> FieldCellSample {
     out.r = r;
     out.fc = select(x.frac, y.frac, columns_are_y);
     out.fr = select(y.frac, x.frac, columns_are_y);
-    out.z00 = grid_value(c, r);
+    let column0 = grid_column_in(c, 0u);
+    out.z00 = grid_column_value(column0, r);
     if (field_flag(FIELD_INTERPOLATED)) {
-        out.z10 = grid_value(c + 1u, r);
-        out.z01 = grid_value(c, r + 1u);
-        out.z11 = grid_value(c + 1u, r + 1u);
+        let column1 = grid_column_in(c + 1u, 0u);
+        out.z10 = grid_column_value(column1, r);
+        out.z01 = grid_column_value(column0, r + 1u);
+        out.z11 = grid_column_value(column1, r + 1u);
     }
     out.hit = true;
     return out;
