@@ -2761,12 +2761,15 @@ front of its values: `[lane words, 0, value count, 0]`. A lane base
 word: an f32 whose `lo` reads as 0, or a `u32` index lane (§5.14). A reader
 takes the lane words from the header and value `i` from
 `column_value_word(base, lanes, i)` and the word after it, joined by
-`column_value`, which picks the second lane with `select`: no branch, and
-no df64 path is duplicated per layout. WGSL cannot pass a storage array to a
+`column_value`, which keeps the second lane by masking its bits with all
+ones for a pair and zero for a single lane: no branch and no `select`, so
+no df64 path is duplicated per layout, and a software compiler that cannot
+fold the lane count pays one `and` per read (a `select` cost the heatmap's
+first pick about 0.15 s on lavapipe, #630). WGSL cannot pass a storage array to a
 function, so each pool binding keeps its own two-line accessor over these
 helpers. Index lanes read `bitcast<u32>(pool[column_value_word(...)])`. A
 vertex-buffer family does not read the header: it knows a column's lanes on
-the CPU (`ColumnHandle::lanes`) and binds the values with that stride.
+the CPU (`ColumnHandle::lane_words`) and binds the values with that stride.
 
 Streamed buffers lay their columns out the same way: the chunk work
 buffer, the source cache, the view-resident buffer and the arc replay

@@ -12,8 +12,8 @@
 //
 // WGSL cannot pass a storage array to a function, so each binding keeps its
 // own two-line accessor and these helpers hold the arithmetic. The second
-// lane is chosen with `select`, never a branch: a single-lane value's
-// neighbour word is read and discarded.
+// lane is kept by a bit mask, never a branch or a `select`: a single-lane
+// value's neighbour word is read and masked to 0.
 
 /// The pool word holding the lane words of the column whose values start at
 /// lane base `base`.
@@ -29,6 +29,7 @@ fn column_value_word(base: u32, lanes: u32, i: u32) -> u32 {
 
 /// Value `i` as the `(hi, lo)` pair every reader takes, from the words at
 /// `column_value_word` and the one after it: `lo` is 0 for a single lane.
+/// `0u - (lanes >> 1u)` is all ones for 2 lanes and 0 for 1.
 fn column_value(lanes: u32, first: f32, second: f32) -> vec2<f32> {
-    return vec2<f32>(first, select(0.0, second, lanes == 2u));
+    return vec2<f32>(first, bitcast<f32>(bitcast<u32>(second) & (0u - (lanes >> 1u))));
 }
