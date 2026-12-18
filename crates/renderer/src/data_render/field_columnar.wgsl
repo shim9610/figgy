@@ -884,10 +884,12 @@ fn selected_cell_coverage(chart_t: vec2<f32>) -> f32 {
         }
         return width_px - hex_edge_distance_px(t, cell.column, cell.row) + 0.5;
     }
-    let x0 = boundary_t(field.x_base, field.x_len, x_index, 0u, LATTICE_QUADS);
-    let x1 = boundary_t(field.x_base, field.x_len, x_index + 1u, 0u, LATTICE_QUADS);
-    let y0 = boundary_t(field.y_base, field.y_len, y_index, 1u, LATTICE_QUADS);
-    let y1 = boundary_t(field.y_base, field.y_len, y_index + 1u, 1u, LATTICE_QUADS);
+    let x_lanes = field_pool_lanes(field.x_base);
+    let y_lanes = field_pool_lanes(field.y_base);
+    let x0 = boundary_t(field.x_base, x_lanes, field.x_len, x_index, 0u, LATTICE_QUADS);
+    let x1 = boundary_t(field.x_base, x_lanes, field.x_len, x_index + 1u, 0u, LATTICE_QUADS);
+    let y0 = boundary_t(field.y_base, y_lanes, field.y_len, y_index, 1u, LATTICE_QUADS);
+    let y1 = boundary_t(field.y_base, y_lanes, field.y_len, y_index + 1u, 1u, LATTICE_QUADS);
     if (!f32_is_finite(x0) || !f32_is_finite(x1)
         || !f32_is_finite(y0) || !f32_is_finite(y1)
         || t.x < min(x0, x1) || t.x > max(x0, x1)
