@@ -1202,7 +1202,9 @@ Every time is inside the spread of its runs. The widest gap between
 medians is the candle scene's first frame in the browser, 1.71 s against
 1.52 s over nine runs each, with ranges that overlap (1.50–2.08 s against
 1.28–2.05 s); an earlier batch of three runs each, with the `select`
-reader, measured 1.37 s against 1.36 s. The heatmap's later frame on
+reader, measured 1.37 s against 1.36 s. The browser's line scene picks
+first in 23.20 s against 21.65 s, inside ranges of 21.29–27.06 s and
+21.56–27.52 s; its frames are unchanged. The heatmap's later frame on
 lavapipe is 0.03 s higher, inside the ranges. Peak memory is up to 5 MiB
 higher (lavapipe heatmap at the end, the browser's GPU process for the
 field and candle scenes): the larger modules compile to more code. Each
