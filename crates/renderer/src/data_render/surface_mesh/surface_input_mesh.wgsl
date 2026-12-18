@@ -82,9 +82,10 @@ fn surface_vertex(tri: u32, vertex: u32) -> SurfaceVertex {
         return out;
     }
     let vertices = mesh_surface_vertex_count();
-    let i0 = mesh_index(tri, 0u);
-    let i1 = mesh_index(tri, 1u);
-    let i2 = mesh_index(tri, 2u);
+    let corners = mesh_corners(tri);
+    let i0 = corners.x;
+    let i1 = corners.y;
+    let i2 = corners.z;
     if (i0 >= vertices || i1 >= vertices || i2 >= vertices) {
         return out;
     }

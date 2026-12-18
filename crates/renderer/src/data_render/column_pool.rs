@@ -151,11 +151,13 @@ mod expand;
 mod monitor;
 mod transactions;
 
+pub(crate) use alloc::COLUMN_HEADER_BYTES;
 #[cfg(feature = "test-internals")]
 pub use alloc::ColumnDefragment;
 pub use alloc::{DefragPolicy, FreeRegion, GrowthPolicy};
 use alloc::{RegionUndo, align_up, alloc_region, alloc_region_from, batch_region_bytes};
-use alloc::{coalesce_regions, column_raw_bytes, column_region_bytes, out_of_space};
+use alloc::{checked_column_raw_bytes, coalesce_regions, column_header, column_raw_bytes};
+use alloc::{column_region_bytes, out_of_space};
 use alloc::{plan_batch_chunks, streamed_batch_region_bytes, try_align_up};
 #[cfg(any(test, feature = "test-internals"))]
 pub(crate) use expand::COLUMN_EXPAND_SHADER;
@@ -181,6 +183,11 @@ pub struct ColumnSlot {
     pub offset: u64,
     pub byte_size: u64,
     pub len_values: usize,
+    /// The words one value takes in the pool (#630): `Pair` is the 8-byte
+    /// `(hi, lo)` pair, `Single` one 4-byte word (an f32 value whose `lo`
+    /// reads as 0, or a `u32` index lane). Every column is stored as
+    /// `Pair` until every reader of the pool is lane-aware.
+    pub(crate) lanes: crate::ColumnLanes,
     /// The finite range of the values written, recorded by the upload's
     /// `ColumnPairWriter` while they were written (`+inf` / `-inf` when none
     /// was finite), so auto-fit reads it without rescanning data that lives
@@ -196,6 +203,14 @@ pub struct ColumnSlot {
     /// geometry (dashed-line arc length) is computed on the GPU
     /// (`line_arc.wgsl`).
     pub min_positive: Option<f64>,
+}
+
+impl ColumnSlot {
+    /// The byte offset of the column's first value in the pool: past the
+    /// header at the start of its region (#630). Handles carry this offset.
+    pub(crate) fn values_offset(&self) -> u64 {
+        self.offset + COLUMN_HEADER_BYTES
+    }
 }
 
 /// The most fields one record holds. The box plot's schema has nine;
@@ -511,6 +526,14 @@ pub struct ColumnHandle {
     pub(crate) offset: u64,
     pub(crate) byte_size: u64,
     pub(crate) len_values: usize,
+    /// The words one value takes in the pool, as the column's slot records
+    /// them (#630). Streamed columns are always `Pair`.
+    pub(crate) lanes: crate::ColumnLanes,
+    /// The index, in its column, of the value at `offset`: 0 for a whole
+    /// column. A streamed view can start inside a column (the source cache
+    /// lends ranges of whole cached columns); its column's header stays at
+    /// the column's start, `first` values before `offset` (#630).
+    pub(crate) first: u64,
 }
 
 /// A pool reads its own column statistics: the fits of [`crate::Chart`]
@@ -534,6 +557,19 @@ impl ColumnHandle {
         self.offset
     }
 
+    /// The byte offset of the first value of the handle's whole column: the
+    /// header (#630) is the `COLUMN_HEADER_BYTES` before it. A storage
+    /// reader takes this lane base and reads value `first() + i`, so it
+    /// finds the header at `base - 4` for every handle.
+    pub(crate) fn column_offset(&self) -> u64 {
+        self.offset - self.first * u64::from(self.lane_words()) * 4
+    }
+
+    /// The handle's first value's index in its column (see `first`).
+    pub(crate) fn first(&self) -> u64 {
+        self.first
+    }
+
     /// The column's size in bytes.
     pub fn byte_size(&self) -> u64 {
         self.byte_size
@@ -542,6 +578,15 @@ impl ColumnHandle {
     /// The number of values the column holds.
     pub fn len_values(&self) -> usize {
         self.len_values
+    }
+
+    /// The f32 words one value takes in the pool: 2 for a pair, 1 for a
+    /// single lane (#630).
+    pub(crate) fn lane_words(&self) -> u32 {
+        match self.lanes {
+            crate::ColumnLanes::Pair => 2,
+            crate::ColumnLanes::Single => 1,
+        }
     }
 
     /// Pass directly into `pool.buffer().slice(byte_range)`.
@@ -851,9 +896,11 @@ impl ColumnPool {
     pub fn handle_for(&self, id: &str) -> Option<ColumnHandle> {
         self.slots.get(id).map(|s| ColumnHandle {
             generation: self.generation,
-            offset: s.offset,
-            byte_size: s.byte_size,
+            offset: s.offset + COLUMN_HEADER_BYTES,
+            byte_size: s.byte_size - COLUMN_HEADER_BYTES,
             len_values: s.len_values,
+            lanes: s.lanes,
+            first: 0,
         })
     }
 
@@ -904,7 +951,7 @@ impl ColumnPool {
             // budget, or a failed allocation — leaves the original OutOfSpace as
             // the answer, so what callers read does not change.
             let needed = try_align_up(
-                (source.len() as u64).saturating_mul(COLUMN_VALUE_BYTES as u64),
+                column_raw_bytes(source.len()),
                 ALIGN,
             )
             .unwrap_or(u64::MAX);
@@ -979,7 +1026,7 @@ impl ColumnPool {
             // budget, or a failed allocation — leaves the original OutOfSpace as
             // the answer, so what callers read does not change.
             let needed = try_align_up(
-                (source.len() as u64).saturating_mul(COLUMN_VALUE_BYTES as u64),
+                column_raw_bytes(source.len()),
                 ALIGN,
             )
             .unwrap_or(u64::MAX);

@@ -452,7 +452,10 @@ fn same_capacity_relayout_is_the_existing_defragment() {
 
     assert!(relayout, "a gap was packed, so it reports a change");
     assert_eq!(pool.capacity(), capacity, "capacity is untouched");
-    assert_eq!(pool.handle_for("b").map(|h| h.offset), Some(0));
+    assert_eq!(
+        pool.handle_for("b").map(|h| h.offset),
+        Some(COLUMN_HEADER_BYTES)
+    );
 }
 
 #[test]
@@ -961,7 +964,13 @@ fn demo_batch_capacity_failures_at_each_replacement_preserve_live_pool() {
             } else {
                 1
             };
-            columns.push(col_f64(vec![1.0; aligned_regions * ALIGN as usize / 8]));
+            // With its header (#630), `aligned_regions` regions exactly.
+            columns.push(col_f64(vec![
+                1.0;
+                (aligned_regions * ALIGN as usize
+                    - COLUMN_HEADER_BYTES as usize)
+                    / 8
+            ]));
         }
         let sources: [&dyn ColumnSource; 4] = [&columns[0], &columns[1], &columns[2], &columns[3]];
         assert!(matches!(
@@ -985,7 +994,7 @@ fn demo_batch_capacity_failures_at_each_replacement_preserve_live_pool() {
         assert_eq!(pool.capacity(), 8 * ALIGN, "replacement {failed_index}");
         assert_eq!(
             handles[failed_index].byte_size,
-            (5 - failed_index) as u64 * ALIGN
+            (5 - failed_index) as u64 * ALIGN - COLUMN_HEADER_BYTES
         );
         assert!(pool.backup.is_none(), "a slab of another size is released");
     }
@@ -1219,7 +1228,8 @@ fn mixed_streamed_promotion_candidate_rolls_back_then_commits_as_one_pool() {
     let Some((device, queue, ledger, mut pool)) = mk_pool(4 * ALIGN) else {
         return;
     };
-    let per_region = (ALIGN / COLUMN_VALUE_BYTES as u64) as usize;
+    // With its header (#630), exactly one region.
+    let per_region = ((ALIGN - COLUMN_HEADER_BYTES) / COLUMN_VALUE_BYTES as u64) as usize;
     let resident = col_f64(vec![1.0; per_region]);
     for id in ["keep-a", "hole", "keep-c"] {
         pool.add_column(
@@ -1609,7 +1619,7 @@ fn legacy_staging_failure_restores_allocator_and_allows_retry() {
             GpuAllocCtx::new(&device, &queue, &ledger),
         )
         .unwrap();
-    assert_eq!(handle.offset, 0);
+    assert_eq!(handle.offset, COLUMN_HEADER_BYTES);
     assert_eq!(pool.slot("x").unwrap().len_values, column.len());
 }
 
@@ -1637,7 +1647,7 @@ fn legacy_writer_panics_restore_scalar_and_hilo_allocator_state() {
             GpuAllocCtx::new(&device, &queue, &ledger),
         )
         .unwrap();
-    assert_eq!(scalar_handle.offset, 0);
+    assert_eq!(scalar_handle.offset, COLUMN_HEADER_BYTES);
 
     let mut hilo_pool =
         ColumnPool::new(GpuAllocCtx::new(&device, &queue, &ledger), 2 * ALIGN).unwrap();
@@ -1659,7 +1669,7 @@ fn legacy_writer_panics_restore_scalar_and_hilo_allocator_state() {
             GpuAllocCtx::new(&device, &queue, &ledger),
         )
         .unwrap();
-    assert_eq!(hilo_handle.offset, 0);
+    assert_eq!(hilo_handle.offset, COLUMN_HEADER_BYTES);
 }
 
 // ── Batch upload (W6) ───────────────────────────────────────────────────
@@ -1846,7 +1856,8 @@ fn an_empty_batch_does_nothing() {
 /// device's ceiling is far too large to reach from a unit test.
 #[test]
 fn the_staging_plan_splits_only_at_the_device_ceiling() {
-    let one = col_f64(vec![1.0; 32]); // 256 B raw = exactly one ALIGN
+    // The header (#630) and 30 pairs: 16 + 240 B = exactly one ALIGN.
+    let one = col_f64(vec![1.0; 30]);
     let sources: Vec<Vec<f64>> = (0..5).map(|_| one.clone()).collect();
     let columns: Vec<(&str, &dyn ColumnSource)> = vec![
         ("c0", &sources[0] as &dyn ColumnSource),
@@ -1999,7 +2010,7 @@ fn a_batch_compacts_when_fragmentation_is_the_only_obstacle() {
     };
     let ctx = || GpuAllocCtx::new(&device, &queue, &ledger);
     pool.defrag_policy = DefragPolicy::OnAllocFailure;
-    let one = col_f64(vec![1.0; 32]); // exactly one ALIGN
+    let one = col_f64(vec![1.0; 30]); // with its header, exactly one ALIGN
     for id in ["a", "b", "c", "d", "e", "f"] {
         pool.add_column(id.to_string(), &one, ctx())
             .expect("fill the pool");
@@ -2010,8 +2021,8 @@ fn a_batch_compacts_when_fragmentation_is_the_only_obstacle() {
     assert_eq!(pool.free_bytes(), 2 * ALIGN);
     assert_eq!(pool.largest_free_region(), ALIGN, "fragmented");
 
-    let x = col_f64(vec![7.0; 32]);
-    let y = col_f64(vec![8.0; 32]);
+    let x = col_f64(vec![7.0; 30]);
+    let y = col_f64(vec![8.0; 30]);
     pool.add_columns(
         &[
             ("x", &x as &dyn ColumnSource),
@@ -2040,7 +2051,7 @@ fn a_batch_too_big_for_a_fixed_pool_is_refused_without_compacting() {
     pool.growth_policy = GrowthPolicy::Fixed;
     let ctx = || GpuAllocCtx::new(&device, &queue, &ledger);
     pool.defrag_policy = DefragPolicy::OnAllocFailure;
-    let one = col_f64(vec![1.0; 32]);
+    let one = col_f64(vec![1.0; 30]);
     for id in ["a", "b", "c"] {
         pool.add_column(id.to_string(), &one, ctx()).expect("fill");
     }
@@ -2066,7 +2077,7 @@ fn a_batch_grows_the_pool_when_compaction_is_not_enough() {
     };
     let ctx = || GpuAllocCtx::new(&device, &queue, &ledger);
     pool.growth_policy = GrowthPolicy::OnAllocFailure;
-    let one = col_f64(vec![1.0; 32]);
+    let one = col_f64(vec![1.0; 30]);
     pool.add_column("seed".into(), &one, ctx()).expect("seed");
     let capacity_before = pool.capacity();
 
@@ -2321,7 +2332,7 @@ fn upsert_inserts_and_replaces_larger_and_smaller_columns() {
             GpuAllocCtx::new(&device, &queue, &ledger),
         )
         .unwrap();
-    assert_eq!(inserted.byte_size, ALIGN);
+    assert_eq!(inserted.byte_size, ALIGN - COLUMN_HEADER_BYTES);
 
     let larger = col_f64((0..50).map(|value| value as f64).collect());
     let larger_handle = pool
@@ -2331,7 +2342,7 @@ fn upsert_inserts_and_replaces_larger_and_smaller_columns() {
             GpuAllocCtx::new(&device, &queue, &ledger),
         )
         .unwrap();
-    assert_eq!(larger_handle.byte_size, 2 * ALIGN);
+    assert_eq!(larger_handle.byte_size, 2 * ALIGN - COLUMN_HEADER_BYTES);
     assert_eq!(pool.used_bytes(), 2 * ALIGN);
     assert_eq!(pool.slot("x").unwrap().len_values, 50);
 
@@ -2343,7 +2354,7 @@ fn upsert_inserts_and_replaces_larger_and_smaller_columns() {
             GpuAllocCtx::new(&device, &queue, &ledger),
         )
         .unwrap();
-    assert_eq!(smaller_handle.byte_size, ALIGN);
+    assert_eq!(smaller_handle.byte_size, ALIGN - COLUMN_HEADER_BYTES);
     assert_eq!(pool.used_bytes(), ALIGN);
     assert_eq!(pool.free_bytes(), 3 * ALIGN);
     assert_eq!(
@@ -2372,9 +2383,10 @@ fn pool_basic_add_lookup_remove() {
         )
         .unwrap();
 
-    // 100 logical f32-pair values = 800 bytes, rounded up to ALIGN(256) -> 1024.
-    assert_eq!(h.byte_size, 1024);
-    assert_eq!(h.offset, 0);
+    // The header (#630) and 100 logical f32-pair values = 816 bytes,
+    // rounded up to ALIGN(256) -> 1024; the handle names the values.
+    assert_eq!(h.byte_size, 1024 - COLUMN_HEADER_BYTES);
+    assert_eq!(h.offset, COLUMN_HEADER_BYTES);
     assert_eq!(h.len_values, 100);
 
     assert!(pool.handle_for("x").is_some());
@@ -2406,9 +2418,9 @@ fn pool_sequential_alloc_offsets() {
         .add_column("c".into(), &c, GpuAllocCtx::new(&device, &queue, &ledger))
         .unwrap();
 
-    assert_eq!(ha.offset, 0);
-    assert_eq!(hb.offset, 256);
-    assert_eq!(hc.offset, 256 + 1024);
+    assert_eq!(ha.offset, COLUMN_HEADER_BYTES);
+    assert_eq!(hb.offset, 256 + COLUMN_HEADER_BYTES);
+    assert_eq!(hc.offset, 256 + 1024 + COLUMN_HEADER_BYTES);
     assert_eq!(pool.used_bytes(), 256 + 1024 + 256);
 }
 
@@ -2467,7 +2479,7 @@ fn pool_handle_byte_range() {
         .add_column("x".into(), &c, GpuAllocCtx::new(&device, &queue, &ledger))
         .unwrap();
     let r = h.byte_range();
-    assert_eq!(r.start, 0);
+    assert_eq!(r.start, COLUMN_HEADER_BYTES);
     assert_eq!(r.end, 512);
 }
 
@@ -2516,7 +2528,7 @@ fn pool_defragment_compacts_after_remove() {
     // A re-fetched handle is valid.
     let hc_new = pool.handle_for("c").unwrap();
     assert!(pool.is_valid_handle(&hc_new));
-    assert_eq!(hc_new.offset, 256);
+    assert_eq!(hc_new.offset, 256 + COLUMN_HEADER_BYTES);
 }
 
 #[test]
@@ -4803,16 +4815,22 @@ impl ColumnSource for LyingSingle {
 /// Every byte of a column's pool region, its padding included.
 fn read_region_bytes(ctx: GpuAllocCtx<'_>, pool: &ColumnPool, handle: ColumnHandle) -> Vec<u8> {
     let (device, queue) = (ctx.device, ctx.queue);
+    // The whole region: the header (#630) in front of the values, and the
+    // padding behind them.
+    let (start, size) = (
+        handle.offset - COLUMN_HEADER_BYTES,
+        handle.byte_size + COLUMN_HEADER_BYTES,
+    );
     let readback = device.create_buffer(&BufferDescriptor {
         label: Some("figgy compact upload test readback"),
-        size: handle.byte_size,
+        size,
         usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("figgy compact upload test readback"),
     });
-    encoder.copy_buffer_to_buffer(pool.buffer(), handle.offset, &readback, 0, handle.byte_size);
+    encoder.copy_buffer_to_buffer(pool.buffer(), start, &readback, 0, size);
     let (sender, receiver) = std::sync::mpsc::channel();
     encoder.map_buffer_on_submit(&readback, wgpu::MapMode::Read, .., move |result| {
         let _ = sender.send(result);
@@ -4841,8 +4859,13 @@ fn read_region_bytes(ctx: GpuAllocCtx<'_>, pool: &ColumnPool, handle: ColumnHand
 /// old upload's staging, zero padding included.
 fn pair_bytes(values: &[f32], region: u64) -> Vec<u8> {
     let mut bytes = vec![0u8; region as usize];
+    // The header (#630): two lane words per value, and the value count.
+    bytes[..4].copy_from_slice(&2u32.to_le_bytes());
+    bytes[8..12].copy_from_slice(&(values.len() as u32).to_le_bytes());
+    let header = COLUMN_HEADER_BYTES as usize;
     for (index, value) in values.iter().enumerate() {
-        bytes[index * 8..index * 8 + 4].copy_from_slice(&value.to_bits().to_le_bytes());
+        let at = header + index * 8;
+        bytes[at..at + 4].copy_from_slice(&value.to_bits().to_le_bytes());
     }
     bytes
 }
@@ -4885,10 +4908,11 @@ fn staged_lanes_halve_single_lane_staging_only() {
             single: true
         }
     );
-    // 1000 values: an 8000-byte pair region padded to 8192.
+    // 1000 values: the 16-byte header (#630) and 8000 bytes of pairs,
+    // padded to 8192; compact, half the header and 4000 bytes.
     let region = column_region_bytes(1000).unwrap();
     assert_eq!(region, 8192);
-    assert_eq!(single.raw_bytes(1000), 4000);
+    assert_eq!(single.raw_bytes(1000), 4008);
     assert_eq!(single.staged_bytes(region), 4096);
     assert_eq!(single.transient_bytes(region), 4096);
     // One value: a 256-byte region, 128 staged, 128 in the transient run.
@@ -4903,7 +4927,7 @@ fn staged_lanes_halve_single_lane_staging_only() {
             single: false
         }
     );
-    assert_eq!(pair.raw_bytes(1000), 8000);
+    assert_eq!(pair.raw_bytes(1000), 8016);
     assert_eq!(pair.staged_bytes(region), region);
     assert_eq!(pair.transient_bytes(region), 0);
 
@@ -4930,8 +4954,10 @@ fn staged_lanes_halve_single_lane_staging_only() {
     let narrow = Some(ExpandLimits::for_test(65_535, 4096));
     assert!(!StagedLanes::of(narrow, crate::ColumnLanes::Single, false, 1000).compact);
     let tiny_grid = Some(ExpandLimits::for_test(2, 1 << 30));
-    assert!(StagedLanes::of(tiny_grid, crate::ColumnLanes::Single, false, 256).compact);
-    assert!(!StagedLanes::of(tiny_grid, crate::ColumnLanes::Single, false, 257).compact);
+    // Four workgroups of 64 cover a 2048-byte region: the header (#630)
+    // and 254 values.
+    assert!(StagedLanes::of(tiny_grid, crate::ColumnLanes::Single, false, 254).compact);
+    assert!(!StagedLanes::of(tiny_grid, crate::ColumnLanes::Single, false, 255).compact);
 }
 
 /// A compact chunk stages its single-lane columns at half their region, in
@@ -5040,10 +5066,13 @@ fn compact_single_lane_uploads_match_the_pair_bytes_on_every_path() {
         // The f64 column keeps its (hi, lo) split.
         let split: Vec<u8> = {
             let mut bytes = vec![0u8; region as usize];
+            bytes[..4].copy_from_slice(&2u32.to_le_bytes());
+            bytes[8..12].copy_from_slice(&(len as u32).to_le_bytes());
             for (index, &value) in f64s.iter().enumerate() {
+                let at = COLUMN_HEADER_BYTES as usize + index * 8;
                 let (hi, lo) = crate::data::split_f64_to_f32_pair(value);
-                bytes[index * 8..index * 8 + 4].copy_from_slice(&hi.to_bits().to_le_bytes());
-                bytes[index * 8 + 4..index * 8 + 8].copy_from_slice(&lo.to_bits().to_le_bytes());
+                bytes[at..at + 4].copy_from_slice(&hi.to_bits().to_le_bytes());
+                bytes[at + 4..at + 8].copy_from_slice(&lo.to_bits().to_le_bytes());
             }
             bytes
         };
@@ -5102,8 +5131,11 @@ fn compact_index_lanes_store_the_same_ragged_and_triangle_words() {
     };
     let expected = |lanes: &[u32], region: u64| -> Vec<u32> {
         let mut out = vec![0u32; (region / 4) as usize];
+        // The header (#630): two lane words per value, and the count.
+        out[0] = 2;
+        out[2] = lanes.len() as u32;
         for (index, &lane) in lanes.iter().enumerate() {
-            out[index * 2] = lane;
+            out[4 + index * 2] = lane;
         }
         out
     };

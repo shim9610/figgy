@@ -125,9 +125,14 @@ fn pair_is_finite(v: vec2<f32>) -> bool {
     return lane_is_finite(v.x) && lane_is_finite(v.y);
 }
 
+// Value `index` of the column whose values start at pair `offset`, its
+// lane words read from the column's header (#630, `column_lanes.wgsl`).
 fn load_pair(offset: u32, index: u32) -> vec2<f32> {
-    let word = (offset + index) * 2u;
-    return vec2<f32>(
+    let base = offset * 2u;
+    let lanes = input_words[column_header_word(base)];
+    let word = column_value_word(base, lanes, index);
+    return column_value(
+        lanes,
         bitcast<f32>(input_words[word]),
         bitcast<f32>(input_words[word + 1u]),
     );

@@ -21,6 +21,7 @@ pub(crate) const TRI_MESH_SHADER_BY_SET: crate::shader_assembly::AssembledBySet 
     "data_render/common/projection.wgsl",
     "data_render/common/sample_validity.wgsl",
     "data_render/common/grid_pair.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/common/field_grid.wgsl",
     field_polar,
     "data_render/common/ramp.wgsl",

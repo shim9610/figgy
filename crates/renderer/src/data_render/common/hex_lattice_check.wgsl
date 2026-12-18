@@ -33,9 +33,12 @@ struct Lattice {
 @group(0) @binding(1) var<uniform> lattice: Lattice;
 @group(0) @binding(2) var<storage, read_write> lattice_result: array<atomic<u32>>;
 
+// Value `i`'s lane bits, its lane words read from the column's header
+// (#630, `column_lanes.wgsl`): a single lane's second word is 0.
 fn lattice_lanes(base: u32, i: u32) -> vec2<u32> {
-    let j = base + i * 2u;
-    return vec2<u32>(lattice_pool[j], lattice_pool[j + 1u]);
+    let lanes = lattice_pool[column_header_word(base)];
+    let j = column_value_word(base, lanes, i);
+    return vec2<u32>(lattice_pool[j], select(0u, lattice_pool[j + 1u], lanes == 2u));
 }
 
 fn lattice_finite(v: f32) -> bool {

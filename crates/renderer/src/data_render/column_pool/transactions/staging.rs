@@ -34,14 +34,18 @@ pub(in crate::data_render::column_pool) fn write_staging_pairs_observed(
             resource: "column staging buffer",
             reason: error.to_string(),
         })?;
+    let header = lanes.header_bytes() as usize;
+    write_header(view.slice(..header), lanes, lanes.len_of(raw_bytes));
     let out_of_range = std::cell::Cell::new(false);
     let second_lane = std::cell::Cell::new(false);
     let bounds = {
         // Only the batch's per-row measure is an observer, so a single
         // column's write makes no call per value (#692).
         let writer = match observe {
-            Some(observe) => ColumnPairWriter::new_observed(view.slice(..), &out_of_range, observe),
-            None => ColumnPairWriter::new(view.slice(..), &out_of_range),
+            Some(observe) => {
+                ColumnPairWriter::new_observed(view.slice(header..), &out_of_range, observe)
+            }
+            None => ColumnPairWriter::new(view.slice(header..), &out_of_range),
         };
         let mut writer = writer
             .with_index_lanes(index_lanes)
@@ -58,6 +62,18 @@ pub(in crate::data_render::column_pool) fn write_staging_pairs_observed(
         return Err(source_wrote_second_lane());
     }
     Ok(bounds)
+}
+
+/// Write the header of a column of `len_values` values staged as `lanes`
+/// into `dst`, the [`StagedLanes::header_bytes`] in front of the column's
+/// staged values (#630).
+pub(in crate::data_render::column_pool) fn write_header(
+    mut dst: wgpu::WriteOnly<'_, [u8]>,
+    lanes: StagedLanes,
+    len_values: usize,
+) {
+    let header = column_header(lanes.stored_words(), len_values, lanes.compact);
+    dst.copy_from_slice(&header[..lanes.header_bytes() as usize]);
 }
 
 /// A column's statistics as its slot stores them, from the bounds its writer
@@ -219,13 +235,11 @@ impl ColumnStaging {
             return Err(AllocError::EmptySource);
         }
         let ceiling = buffer_ceiling(ctx.device);
-        let raw_bytes = (len_values as u64)
-            .checked_mul(COLUMN_VALUE_BYTES as u64)
-            .ok_or(AllocError::ResourceLimit {
-                resource: RESOURCE,
-                requested: u64::MAX,
-                limit: ceiling,
-            })?;
+        let raw_bytes = checked_column_raw_bytes(len_values).ok_or(AllocError::ResourceLimit {
+            resource: RESOURCE,
+            requested: u64::MAX,
+            limit: ceiling,
+        })?;
         let byte_size = try_align_up(raw_bytes, ALIGN).ok_or(AllocError::ResourceLimit {
             resource: RESOURCE,
             requested: raw_bytes,
@@ -267,6 +281,24 @@ impl ColumnStaging {
             },
             RESOURCE,
         )?;
+        // The header (#630) is written once, here; the ranges write the
+        // values behind it. A chunked upload stages pairs.
+        let pairs = StagedLanes {
+            compact: false,
+            single: false,
+        };
+        write_header(
+            staging
+                .slice(..COLUMN_HEADER_BYTES)
+                .get_mapped_range_mut()
+                .map_err(|error| AllocError::Gpu {
+                    resource: RESOURCE,
+                    reason: error.to_string(),
+                })?
+                .slice(..),
+            pairs,
+            len_values,
+        );
         Ok(Self {
             staging,
             len_values,
@@ -357,8 +389,8 @@ impl ColumnStaging {
             .checked_add(len)
             .filter(|end| *end <= self.len_values)
             .ok_or(ColumnStagingError::PastEnd)?;
-        let from = start as u64 * COLUMN_VALUE_BYTES as u64;
-        let to = end as u64 * COLUMN_VALUE_BYTES as u64;
+        let from = COLUMN_HEADER_BYTES + start as u64 * COLUMN_VALUE_BYTES as u64;
+        let to = COLUMN_HEADER_BYTES + end as u64 * COLUMN_VALUE_BYTES as u64;
         let mut view = self
             .staging
             .slice(from..to)
@@ -454,8 +486,14 @@ pub(in crate::data_render::column_pool) fn stage_streamed_columns(
             let byte_size = column_region_bytes(len_values).ok_or(AllocError::Internal {
                 invariant: "a staged promotion column has a region size",
             })?;
-            let start = offset as usize;
-            let end = start + raw_bytes as usize;
+            let pairs = StagedLanes {
+                compact: false,
+                single: false,
+            };
+            let header = offset as usize;
+            let start = header + COLUMN_HEADER_BYTES as usize;
+            let end = header + raw_bytes as usize;
+            write_header(view.slice(header..start), pairs, len_values);
             let out_of_range = std::cell::Cell::new(false);
             // `write_range` is the host's code. A panic there is the host's,
             // not figgy's, and is returned as this promotion's failure, as

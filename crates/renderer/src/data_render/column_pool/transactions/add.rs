@@ -177,7 +177,9 @@ impl ColumnPool {
                     let lanes = placement.lanes;
                     let raw_bytes = lanes.raw_bytes(source.len());
                     let local = placement.staging;
-                    let dst = view.slice(local..local + raw_bytes as usize);
+                    let values = local + lanes.header_bytes() as usize;
+                    write_header(view.slice(local..values), lanes, source.len());
+                    let dst = view.slice(values..local + raw_bytes as usize);
                     let index_lanes = index_column == Some(index);
                     let out_of_range = std::cell::Cell::new(false);
                     let second_lane = std::cell::Cell::new(false);
@@ -214,6 +216,7 @@ impl ColumnPool {
                             offset: region_offset + chunk.region_offset + placement.region as u64,
                             byte_size,
                             len_values: source.len(),
+                            lanes: crate::ColumnLanes::Pair,
                             min,
                             max,
                             min_positive,

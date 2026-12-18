@@ -58,7 +58,7 @@ impl Renderer {
                         )
                         .ok_or(StreamError::Overflow)?;
                     work = work
-                        .checked_add(rows.checked_mul(8).ok_or(StreamError::Overflow)?)
+                        .checked_add(crate::streaming_upload::checked_column_bytes(rows)?)
                         .ok_or(StreamError::Overflow)?;
                 }
                 if columns.count > limits.max_columns_per_request

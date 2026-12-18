@@ -26,6 +26,7 @@ pub(crate) const BAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cra
     "data_render/common/material.wgsl",
     "data_render/common/bounded_shading.wgsl",
     "data_render/common/radial_sector.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/common/category_bars.wgsl",
     "data_render/common/ramp.wgsl",
     "data_render/common/sketch_noise.wgsl",

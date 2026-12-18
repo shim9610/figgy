@@ -241,11 +241,13 @@ fn field_fill_sample(z00: GridValue, z10: GridValue, z01: GridValue,
 /// (flat or bilinear), mapped linearly from `z_min..z_max` to 0..1 and
 /// clamped. `placeable` is false where any read is unplaceable.
 fn field_image_channel(c: u32, r: u32, fc: f32, fr: f32, offset: u32) -> FieldFillValue {
+    let column0 = grid_column_in(c, offset);
+    let column1 = grid_column_in(c + 1u, offset);
     var v = field_fill_sample(
-        grid_value_in(c, r, offset),
-        grid_value_in(c + 1u, r, offset),
-        grid_value_in(c, r + 1u, offset),
-        grid_value_in(c + 1u, r + 1u, offset),
+        grid_column_value(column0, r),
+        grid_column_value(column1, r),
+        grid_column_value(column0, r + 1u),
+        grid_column_value(column1, r + 1u),
         fc,
         fr,
     );

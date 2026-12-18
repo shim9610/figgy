@@ -24,8 +24,9 @@ fn field_polar_lookup(t: vec2<f32>, lattice: u32, cartesian: FieldLookup) -> Fie
     let columns_are_y = field_flag(FIELD_COLUMNS_ARE_Y);
     let along_cells = select(field.cols, field.rows, columns_are_y);
     let count = quad_count(along_cells, lattice);
-    let b0 = boundary_t(field.x_base, field.x_len, 0u, 0u, lattice);
-    let b1 = boundary_t(field.x_base, field.x_len, count, 0u, lattice);
+    let x_lanes = field_pool_lanes(field.x_base);
+    let b0 = boundary_t(field.x_base, x_lanes, field.x_len, 0u, 0u, lattice);
+    let b1 = boundary_t(field.x_base, x_lanes, field.x_len, count, 0u, lattice);
     var tx = axis_t(vec2<f32>(u.angle, 0.0), 0u);
     if (!f32_is_finite(tx) || !f32_is_finite(turn_t) || turn_t <= 0.0
         || !f32_is_finite(b0) || !f32_is_finite(b1)) {

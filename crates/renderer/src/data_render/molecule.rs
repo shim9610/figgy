@@ -35,6 +35,7 @@ pub const MOLECULE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate
     "data_render/common/depth_cue.wgsl",
     "data_render/molecule/molecule_element.wgsl",
     "data_render/molecule/molecule_shared.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/molecule/molecule_input.wgsl",
     "data_render/molecule/molecule_entry.wgsl",
 );

@@ -339,7 +339,7 @@ impl Renderer {
                 {
                     return Err(StreamError::InvalidRange.into());
                 }
-                work += columns.rows[index] * 8;
+                work += crate::streaming_upload::checked_column_bytes(columns.rows[index])?;
                 input += columns.rows[index] * source.encoding.bytes_per_value();
             }
             if columns.count > limits.max_columns_per_request

@@ -25,8 +25,10 @@ const WG: u64 = 64;
 pub(crate) const HEX_LATTICE_LABEL: &str = "figgy hex lattice check pipeline";
 
 /// The check's module (`hex_lattice_check.wgsl`).
-pub(crate) const HEX_LATTICE_SHADER: crate::shader_assembly::Assembled =
-    crate::shader_assembly::assembled!("data_render/common/hex_lattice_check.wgsl");
+pub(crate) const HEX_LATTICE_SHADER: crate::shader_assembly::Assembled = crate::shader_assembly::assembled!(
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/hex_lattice_check.wgsl",
+);
 
 /// The result's words: the verdict and the `(hi, lo)` lanes of x[0], x[1],
 /// y[0] and y[1].

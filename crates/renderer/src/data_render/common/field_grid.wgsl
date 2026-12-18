@@ -81,9 +81,22 @@ fn field_flag(bit: u32) -> bool {
     return (field.flags & bit) != 0u;
 }
 
+/// Value `i` of the column at lane base `base`, in the layout its header
+/// names (`column_lanes.wgsl`, #630).
 fn pool_pair(base: u32, i: u32) -> vec2<f32> {
-    let j = base + i * 2u;
-    return vec2<f32>(field_pool[j], field_pool[j + 1u]);
+    return pool_pair_in(base, field_pool_lanes(base), i);
+}
+
+/// `pool_pair` with the column's lane words already read, so a caller that
+/// reads many values of one column reads its header once.
+fn pool_pair_in(base: u32, lanes: u32, i: u32) -> vec2<f32> {
+    let j = column_value_word(base, lanes, i);
+    return column_value(lanes, field_pool[j], field_pool[j + 1u]);
+}
+
+/// The lane words of the column at lane base `base`, from its header.
+fn field_pool_lanes(base: u32) -> u32 {
+    return bitcast<u32>(field_pool[column_header_word(base)]);
 }
 
 /// `axis_pair_to_t` for whichever axis: 0 = x, 1 = y.
@@ -119,31 +132,31 @@ fn axis_t(pair: vec2<f32>, axis: u32) -> f32 {
 /// `Edges`: boundary k *is* coordinate k. `Centers`: boundary k is the midpoint
 /// of coordinates k-1 and k, with the two outer boundaries mirrored out by the
 /// adjacent half-cell. With one coordinate every boundary collapses onto it.
-fn cell_edge_pair(base: u32, n: u32, k: u32) -> vec2<f32> {
+fn cell_edge_pair(base: u32, lanes: u32, n: u32, k: u32) -> vec2<f32> {
     if (!field_flag(FIELD_CENTERS)) {
-        return pool_pair(base, k);
+        return pool_pair_in(base, lanes, k);
     }
     if (k == 0u) {
-        let c0 = pool_pair(base, 0u);
-        let c1 = pool_pair(base, min(1u, n - 1u));
+        let c0 = pool_pair_in(base, lanes, 0u);
+        let c1 = pool_pair_in(base, lanes, min(1u, n - 1u));
         return add_grid_pairs(c0, scale_grid_pair(subtract_grid_pairs(c0, c1), 0.5));
     }
     if (k >= n) {
-        let last = pool_pair(base, n - 1u);
-        let prev = pool_pair(base, max(n, 2u) - 2u);
+        let last = pool_pair_in(base, lanes, n - 1u);
+        let prev = pool_pair_in(base, lanes, max(n, 2u) - 2u);
         return add_grid_pairs(last, scale_grid_pair(subtract_grid_pairs(last, prev), 0.5));
     }
-    return midpoint_grid_pair(pool_pair(base, k - 1u), pool_pair(base, k));
+    return midpoint_grid_pair(pool_pair_in(base, lanes, k - 1u), pool_pair_in(base, lanes, k));
 }
 
 /// Sample point `i` along one axis — where a z value sits, as opposed to where
 /// its cell ends. `Centers` samples are the coordinates themselves; `Edges`
 /// samples sit at the middle of each cell.
-fn sample_point_pair(base: u32, n: u32, i: u32) -> vec2<f32> {
+fn sample_point_pair(base: u32, lanes: u32, n: u32, i: u32) -> vec2<f32> {
     if (field_flag(FIELD_CENTERS)) {
-        return pool_pair(base, i);
+        return pool_pair_in(base, lanes, i);
     }
-    return midpoint_grid_pair(pool_pair(base, i), pool_pair(base, min(i + 1u, n - 1u)));
+    return midpoint_grid_pair(pool_pair_in(base, lanes, i), pool_pair_in(base, lanes, min(i + 1u, n - 1u)));
 }
 
 /// Which lattice a lookup walks.
@@ -162,12 +175,12 @@ fn lattice_is_samples(lattice: u32) -> bool {
 
 /// Boundary `k` of one lattice along one axis. The lattice picks the pair
 /// and one `axis_t` places it, for the reason `axis_t` gives (#465).
-fn boundary_t(base: u32, n: u32, k: u32, axis: u32, lattice: u32) -> f32 {
+fn boundary_t(base: u32, lanes: u32, n: u32, k: u32, axis: u32, lattice: u32) -> f32 {
     var pair: vec2<f32>;
     if (lattice_is_samples(lattice)) {
-        pair = sample_point_pair(base, n, k);
+        pair = sample_point_pair(base, lanes, n, k);
     } else {
-        pair = cell_edge_pair(base, n, k);
+        pair = cell_edge_pair(base, lanes, n, k);
     }
     return axis_t(pair, axis);
 }
@@ -229,6 +242,9 @@ struct CellSearch {
     a: f32,
     b: f32,
     t: f32,
+    /// The searched column's lane words, read from its header once in
+    /// `locate_begin` (#630).
+    lanes: u32,
     ascending: bool,
     /// False once the search has missed: `t` outside the axis, or a
     /// boundary that is not finite. `locate_end` then reports no hit.
@@ -243,13 +259,16 @@ fn locate_begin(base: u32, n: u32, count: u32, axis: u32, t: f32, lattice: u32) 
     out.a = 0.0;
     out.b = 0.0;
     out.t = t;
+    out.lanes = 0u;
     out.ascending = true;
     out.valid = false;
     if (count == 0u || n == 0u || !f32_is_finite(t)) {
         return out;
     }
-    let first = boundary_t(base, n, 0u, axis, lattice);
-    let last = boundary_t(base, n, count, axis, lattice);
+    let lanes = field_pool_lanes(base);
+    out.lanes = lanes;
+    let first = boundary_t(base, lanes, n, 0u, axis, lattice);
+    let last = boundary_t(base, lanes, n, count, axis, lattice);
     if (!f32_is_finite(first) || !f32_is_finite(last)) {
         return out;
     }
@@ -273,7 +292,7 @@ fn locate_searching(search: CellSearch) -> bool {
 fn locate_step(base: u32, n: u32, axis: u32, lattice: u32, search: CellSearch) -> CellSearch {
     var out = search;
     let mid = search.lo + (search.hi - search.lo) / 2u;
-    let tm = boundary_t(base, n, mid, axis, lattice);
+    let tm = boundary_t(base, search.lanes, n, mid, axis, lattice);
     if (!f32_is_finite(tm)) {
         out.valid = false;
         return out;
@@ -353,10 +372,12 @@ struct HexHit {
 
 /// The lattice's origin and pitches in axis fractions: `(x[0], y[0], px, py)`.
 fn hex_lattice() -> vec4<f32> {
-    let x0 = axis_t(pool_pair(field.x_base, 0u), 0u);
-    let x1 = axis_t(pool_pair(field.x_base, min(1u, max(field.x_len, 1u) - 1u)), 0u);
-    let y0 = axis_t(pool_pair(field.y_base, 0u), 1u);
-    let y1 = axis_t(pool_pair(field.y_base, min(1u, max(field.y_len, 1u) - 1u)), 1u);
+    let x_lanes = field_pool_lanes(field.x_base);
+    let y_lanes = field_pool_lanes(field.y_base);
+    let x0 = axis_t(pool_pair_in(field.x_base, x_lanes, 0u), 0u);
+    let x1 = axis_t(pool_pair_in(field.x_base, x_lanes, min(1u, max(field.x_len, 1u) - 1u)), 0u);
+    let y0 = axis_t(pool_pair_in(field.y_base, y_lanes, 0u), 1u);
+    let y1 = axis_t(pool_pair_in(field.y_base, y_lanes, min(1u, max(field.y_len, 1u) - 1u)), 1u);
     return vec4<f32>(x0, y0, x1 - x0, y1 - y0);
 }
 
@@ -469,18 +490,47 @@ fn grid_value(c: u32, r: u32) -> GridValue {
 /// or blue channel (#139). The cell bounds are the lattice's, the table
 /// entry the channel's.
 fn grid_value_in(c: u32, r: u32, offset: u32) -> GridValue {
-    var out: GridValue;
-    out.pair = vec2<f32>(0.0, 0.0);
+    return grid_column_value(grid_column_in(c, offset), r);
+}
+
+/// One constituent column of the grid, its header read once (#630): a
+/// caller reading several values of the column, such as the two corners of
+/// a bilinear cell, reads them through `grid_column_value`.
+struct GridColumnRef {
+    base: u32,
+    len: u32,
+    lanes: u32,
+    valid: bool,
+};
+
+/// Constituent column `c` of the table `offset` entries on, as
+/// `grid_value_in` addresses it.
+fn grid_column_in(c: u32, offset: u32) -> GridColumnRef {
+    var out: GridColumnRef;
+    out.base = 0u;
+    out.len = 0u;
+    out.lanes = 0u;
     out.valid = false;
     if (c >= field.cols) {
         return out;
     }
     let column = grid[c + offset];
-    if (r >= column.len) {
+    out.base = column.base;
+    out.len = column.len;
+    out.lanes = field_pool_lanes(column.base);
+    out.valid = true;
+    return out;
+}
+
+/// Value `r` of `column`, as `grid_value_in` reads it.
+fn grid_column_value(column: GridColumnRef, r: u32) -> GridValue {
+    var out: GridValue;
+    out.pair = vec2<f32>(0.0, 0.0);
+    out.valid = false;
+    if (!column.valid || r >= column.len) {
         return out;
     }
-    let j = column.base + r * 2u;
-    out.pair = vec2<f32>(field_pool[j], field_pool[j + 1u]);
+    out.pair = pool_pair_in(column.base, column.lanes, r);
     out.valid = true;
     return out;
 }
@@ -598,10 +648,12 @@ fn contour_sample_cells(x: CellHit, y: CellHit) -> ContourSample {
     }
     let c = select(x.index, y.index, columns_are_y);
     let r = select(y.index, x.index, columns_are_y);
-    let p00 = grid_value(c, r);
-    let p10 = grid_value(c + 1u, r);
-    let p01 = grid_value(c, r + 1u);
-    let p11 = grid_value(c + 1u, r + 1u);
+    let column0 = grid_column_in(c, 0u);
+    let column1 = grid_column_in(c + 1u, 0u);
+    let p00 = grid_column_value(column0, r);
+    let p10 = grid_column_value(column1, r);
+    let p01 = grid_column_value(column0, r + 1u);
+    let p11 = grid_column_value(column1, r + 1u);
     // One missing corner makes the whole cell unplaceable — a contour through
     // invented data is worse than a gap.
     if (!p00.valid || !p10.valid || !p01.valid || !p11.valid) {
