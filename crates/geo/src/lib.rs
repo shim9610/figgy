@@ -36,8 +36,13 @@
 )]
 
 mod clip;
+#[cfg(feature = "source")]
+mod source;
 mod store;
 mod tiler;
+
+#[cfg(feature = "source")]
+pub use source::PmTilesSource;
 
 use std::io::{Seek, Write};
 

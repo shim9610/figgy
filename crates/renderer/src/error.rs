@@ -52,6 +52,10 @@ pub enum FiggyError {
     /// A radial chart call failed.
     Radial(crate::radial::RadialError),
 
+    /// A map chart call failed (#699).
+    #[cfg(feature = "map")]
+    Map(crate::map::MapError),
+
     /// A background pipeline compile that a readiness wait covers
     /// (`Renderer::series_ready`, `Renderer::pipelines_ready`) ended other
     /// than compiled.
@@ -306,6 +310,8 @@ impl std::fmt::Display for FiggyError {
             Self::GpuPick(e) => write!(f, "GPU pick: {e}"),
             Self::GpuExtent(e) => write!(f, "GPU extent: {e}"),
             Self::Radial(e) => write!(f, "radial chart: {e}"),
+            #[cfg(feature = "map")]
+            Self::Map(e) => write!(f, "map chart: {e}"),
             Self::PipelineFailed(failure) => write!(f, "pipeline compile failed: {failure}"),
             Self::UnknownExportFormat { path } => write!(
                 f,
@@ -436,6 +442,8 @@ impl std::error::Error for FiggyError {
             Self::GpuPick(e) => Some(e),
             Self::GpuExtent(e) => Some(e),
             Self::Radial(e) => Some(e),
+            #[cfg(feature = "map")]
+            Self::Map(e) => Some(e),
             Self::PipelineFailed(failure) => Some(failure),
             Self::WriteFailed { source, .. } => Some(source),
             Self::Monotonic { error, .. } => Some(error),
@@ -459,6 +467,13 @@ impl From<crate::gpu_extent::GpuExtentError> for FiggyError {
 impl From<crate::radial::RadialError> for FiggyError {
     fn from(error: crate::radial::RadialError) -> Self {
         Self::Radial(error)
+    }
+}
+
+#[cfg(feature = "map")]
+impl From<crate::map::MapError> for FiggyError {
+    fn from(error: crate::map::MapError) -> Self {
+        Self::Map(error)
     }
 }
 

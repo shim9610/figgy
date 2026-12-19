@@ -152,7 +152,8 @@ def run(args, *, cwd=ROOT, env=None, capture=False, collect=False):
 # The series-kind features of the renderer (#620), each also a feature of
 # the model and of the browser wrapper.
 SERIES_KIND_FEATURES = ("feynman", "energy_levels", "monotonic", "bar", "field", "radial",
-                        "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming")
+                        "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming",
+                        "map")
 PANIC_GATE_LINTS = ("unwrap_used", "expect_used", "panic", "unreachable", "todo",
                     "unimplemented", "disallowed_macros", "let_underscore_must_use",
                     "let_underscore_future", "unused_result_ok", "disallowed_types")
@@ -647,7 +648,10 @@ def packages(allow_dirty, shard="all", layout=None):
         # dev-dependency on itself, which `cargo package` strips, so the
         # extracted tests name the feature; otherwise the CPU-twin tests
         # silently drop out of the packaged run (#47).
-        features = "figgy-model/serde,figgy-renderer/serde,figgy-renderer/test-internals"
+        # `map` (#699) is off by default; the self dev-dependency turns it
+        # on for the renderer's tests and is stripped the same way.
+        features = ("figgy-model/serde,figgy-renderer/serde,figgy-renderer/test-internals,"
+                    "figgy-renderer/map")
         base = ["cargo", "test", "--offline", "--locked", "--workspace", "--features", features]
         # Record the actual backend and adapter even when all tests pass.
         run(["cargo", "test", "--offline", "--locked", "-p", "figgy-renderer",

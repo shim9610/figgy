@@ -1,0 +1,395 @@
+//! The map chart end to end (#699): FGM tiles lent through a `MapSource`,
+//! prepared, exported at 1x and 2x, with pending tiles, overzoom, tile seams
+//! and archives past any size the code could cap.
+#![cfg(all(not(target_arch = "wasm32"), feature = "map"))]
+
+use std::collections::{HashMap, HashSet};
+
+use model::map::fgm::{self, SectionData, SectionKind};
+use renderer::{
+    Color, ExportOptions, MapCamera, MapConfig, MapLayerStyle, MapSource, RasterImage, Renderer,
+    TileId, TileReply,
+};
+
+const RED: Color = Color::new(1.0, 0.0, 0.0, 1.0);
+const BLUE: Color = Color::new(0.0, 0.0, 1.0, 1.0);
+const GREEN: Color = Color::new(0.0, 1.0, 0.0, 1.0);
+
+/// An in-memory archive; the ids in `pending` answer `Pending`.
+#[derive(Default)]
+struct Archive {
+    tiles: HashMap<TileId, Vec<u8>>,
+    pending: HashSet<TileId>,
+    max_level: u8,
+}
+
+impl MapSource for Archive {
+    fn max_level(&self) -> u8 {
+        self.max_level
+    }
+    fn tile(&self, id: TileId) -> TileReply<'_> {
+        if self.pending.contains(&id) {
+            return TileReply::Pending;
+        }
+        self.tiles
+            .get(&id)
+            .map_or(TileReply::Empty, |bytes| TileReply::Ready(bytes))
+    }
+}
+
+fn id(z: u8, x: u32, y: u32) -> TileId {
+    TileId { z, x, y }
+}
+
+/// A vertex at tile-local `(x, y)` (0..1 across the tile).
+fn v(x: f64, y: f64) -> u32 {
+    fgm::pack_vertex(
+        fgm::quantize(x, fgm::DEFAULT_BUFFER),
+        fgm::quantize(y, fgm::DEFAULT_BUFFER),
+    )
+}
+
+/// One section's streams, owned.
+struct Section {
+    layer: u32,
+    kind: SectionKind,
+    vertices: Vec<u32>,
+    indices: Vec<u32>,
+    starts: Vec<u32>,
+}
+
+impl Section {
+    /// A rectangle `[x0, x1] x [y0, y1]` as two triangles.
+    fn rect(layer: u32, [x0, y0, x1, y1]: [f64; 4]) -> Self {
+        Self {
+            layer,
+            kind: SectionKind::Fill,
+            vertices: vec![v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            starts: vec![0, 4],
+        }
+    }
+    /// One polyline.
+    fn line(layer: u32, points: &[[f64; 2]]) -> Self {
+        Self {
+            layer,
+            kind: SectionKind::Line,
+            vertices: points.iter().map(|p| v(p[0], p[1])).collect(),
+            indices: Vec::new(),
+            starts: vec![0, points.len() as u32],
+        }
+    }
+    /// Points.
+    fn points(layer: u32, points: &[[f64; 2]]) -> Self {
+        Self {
+            layer,
+            kind: SectionKind::Point,
+            vertices: points.iter().map(|p| v(p[0], p[1])).collect(),
+            indices: Vec::new(),
+            starts: (0..=points.len() as u32).collect(),
+        }
+    }
+}
+
+fn tile(sections: &[Section]) -> Vec<u8> {
+    let features: Vec<Vec<u32>> = sections
+        .iter()
+        .map(|s| (0..s.starts.len() as u32 - 1).collect())
+        .collect();
+    let data: Vec<SectionData<'_>> = sections
+        .iter()
+        .zip(&features)
+        .map(|(s, f)| SectionData {
+            layer: s.layer,
+            kind: s.kind,
+            vertices: &s.vertices,
+            indices: &s.indices,
+            item_starts: &s.starts,
+            item_features: f,
+        })
+        .collect();
+    let mut out = Vec::new();
+    fgm::write_tile(&data, fgm::DEFAULT_BUFFER, &mut out).unwrap();
+    fgm::TileView::parse(&out).unwrap().validate().unwrap();
+    out
+}
+
+/// The world at zoom 0 fills a 512 x 512 frame centred on (0, 0).
+fn config(zoom: f64) -> MapConfig {
+    MapConfig::new(MapCamera::new(0.0, 0.0, zoom), Color::WHITE)
+        .with_layer(MapLayerStyle::new(0).with_fill(RED))
+        .with_layer(MapLayerStyle::new(1).with_line(BLUE, 8.0))
+        .with_layer(MapLayerStyle::new(2).with_point(GREEN, 10.0))
+}
+
+/// A fill square, a horizontal line and one point in tile 0/0/0.
+fn world() -> Archive {
+    let mut archive = Archive::default();
+    archive.tiles.insert(
+        id(0, 0, 0),
+        tile(&[
+            Section::rect(0, [0.25, 0.25, 0.75, 0.75]),
+            Section::line(1, &[[0.1, 0.1], [0.5, 0.1], [0.9, 0.1]]),
+            Section::points(2, &[[0.5, 0.9]]),
+        ]),
+    );
+    archive
+}
+
+fn pixel(image: &RasterImage, x: u32, y: u32) -> [u8; 4] {
+    let i = ((y * image.width + x) * 4) as usize;
+    image.rgba[i..i + 4].try_into().unwrap()
+}
+
+fn save(image: &RasterImage, name: &str) {
+    if let Some(dir) = std::env::var_os("FIGGY_MAP_PNG_DIR") {
+        let png = renderer::encode_png(image).unwrap();
+        std::fs::write(std::path::Path::new(&dir).join(name), png).unwrap();
+    }
+}
+
+fn headless() -> Renderer {
+    Renderer::headless_blocking(renderer::HeadlessOptions::new()).expect("headless renderer")
+}
+
+#[test]
+fn fills_lines_and_points_export_at_1x_and_2x() {
+    let mut renderer = headless();
+    let archive = world();
+    let map = renderer.register_map_chart(config(0.0)).unwrap();
+    for scale in [1.0f32, 2.0] {
+        let image = renderer
+            .map_chart(map)
+            .unwrap()
+            .export_rgba_blocking(&archive, (512, 512), ExportOptions::panel(scale))
+            .unwrap();
+        save(&image, &format!("map_{scale}x.png"));
+        let s = scale as u32;
+        assert_eq!((image.width, image.height), (512 * s, 512 * s));
+        let at = |x: u32, y: u32| pixel(&image, x * s, y * s);
+        assert_eq!(at(256, 256), [255, 0, 0, 255], "the square's fill");
+        assert_eq!(at(20, 300), [255, 255, 255, 255], "the background");
+        assert_eq!(
+            at(150, 51),
+            [0, 0, 255, 255],
+            "the line, 8 px wide at y = 51.2"
+        );
+        assert_eq!(
+            at(150, 60),
+            [255, 255, 255, 255],
+            "beyond the line's half-width"
+        );
+        assert_eq!(at(256, 461), [0, 255, 0, 255], "the point at y = 460.8");
+        assert_eq!(
+            at(256, 475),
+            [255, 255, 255, 255],
+            "beyond the point's radius"
+        );
+        // The line's round cap reaches its half-width past the last vertex.
+        assert_eq!(at(463, 51), [0, 0, 255, 255]);
+        assert_eq!(at(470, 51), [255, 255, 255, 255]);
+    }
+}
+
+#[test]
+fn prepare_reuses_its_frame_until_something_changes() {
+    let mut renderer = headless();
+    let archive = world();
+    let map = renderer.register_map_chart(config(0.0)).unwrap();
+    let mut chart = renderer.map_chart(map).unwrap();
+    let a = chart.prepare(&archive, (400, 300), 1.0).unwrap();
+    let b = chart.prepare(&archive, (400, 300), 1.0).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&a, &b));
+    assert_eq!(a.size(), (400, 300));
+    assert_eq!(a.pending_tiles(), 0);
+    chart.edit_config(|c| c.camera.zoom = 0.5).unwrap();
+    let c = chart.prepare(&archive, (400, 300), 1.0).unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&a, &c));
+    let d = chart.prepare(&archive, (400, 300), 2.0).unwrap();
+    assert_eq!(d.size(), (800, 600));
+    assert!(chart.edit_config(|c| c.camera.zoom = -1.0).is_err());
+    assert_eq!(chart.config().unwrap().camera.zoom, 0.5, "a refused edit");
+}
+
+#[test]
+fn a_pending_tile_shows_its_parent() {
+    let mut renderer = headless();
+    let mut archive = world();
+    archive.max_level = 1;
+    // Level 1: each quadrant filled blue, except 1/0/0, which is pending.
+    for (x, y) in [(1, 0), (0, 1), (1, 1)] {
+        archive.tiles.insert(
+            id(1, x, y),
+            tile(&[Section::rect(0, [-0.1, -0.1, 1.1, 1.1])]),
+        );
+    }
+    archive.pending.insert(id(1, 0, 0));
+    let config = MapConfig::new(MapCamera::new(0.0, 0.0, 1.0), Color::WHITE)
+        .with_layer(MapLayerStyle::new(0).with_fill(RED));
+    let map = renderer.register_map_chart(config).unwrap();
+    let mut chart = renderer.map_chart(map).unwrap();
+    let frame = chart.prepare(&archive, (1024, 1024), 1.0).unwrap();
+    assert_eq!(frame.pending_tiles(), 1);
+    let image = chart
+        .export_rgba_blocking(&archive, (1024, 1024), ExportOptions::panel(1.0))
+        .unwrap();
+    save(&image, "map_pending.png");
+    // The pending quadrant (top left) shows level 0: the square's corner at
+    // its lower right, white elsewhere.
+    assert_eq!(pixel(&image, 100, 100), [255, 255, 255, 255]);
+    assert_eq!(pixel(&image, 400, 400), [255, 0, 0, 255]);
+    // The ready quadrants are filled to their edges.
+    assert_eq!(pixel(&image, 1000, 20), [255, 0, 0, 255]);
+    assert_eq!(pixel(&image, 20, 1000), [255, 0, 0, 255]);
+    // The parent is cut at the pending tile's edge: below it, tile 1/0/1
+    // is ready and red, and the parent's white corner does not show.
+    assert_eq!(pixel(&image, 100, 600), [255, 0, 0, 255]);
+}
+
+#[test]
+fn deeper_views_overzoom_the_deepest_level() {
+    let mut renderer = headless();
+    let archive = world();
+    // Zoom 3 at the square's top-left corner (tile-local 0.25, 0.25 is
+    // world (0.25, 0.25), lon -90, lat 66.51...).
+    let [lon, lat] = model::map::mercator::world_to_lon_lat(0.25, 0.25);
+    let config = MapConfig::new(MapCamera::new(lon, lat, 3.0), Color::WHITE)
+        .with_layer(MapLayerStyle::new(0).with_fill(RED));
+    let map = renderer.register_map_chart(config).unwrap();
+    let image = renderer
+        .map_chart(map)
+        .unwrap()
+        .export_rgba_blocking(&archive, (200, 200), ExportOptions::panel(1.0))
+        .unwrap();
+    save(&image, "map_overzoom.png");
+    // The corner is at the frame's centre: red below and right of it.
+    assert_eq!(pixel(&image, 150, 150), [255, 0, 0, 255]);
+    assert_eq!(pixel(&image, 50, 50), [255, 255, 255, 255]);
+    assert_eq!(pixel(&image, 150, 50), [255, 255, 255, 255]);
+    assert_eq!(pixel(&image, 50, 150), [255, 255, 255, 255]);
+}
+
+#[test]
+fn buffered_geometry_draws_once_at_tile_seams() {
+    let mut renderer = headless();
+    let mut archive = Archive {
+        max_level: 1,
+        ..Default::default()
+    };
+    // Every level-1 tile is covered to the edge of its buffer, so the
+    // buffers of neighbours overlap; a half-transparent fill drawn twice
+    // there would be darker.
+    for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        archive.tiles.insert(
+            id(1, x, y),
+            tile(&[Section::rect(0, [-0.03, -0.03, 1.03, 1.03])]),
+        );
+    }
+    let half = Color::new(0.0, 0.0, 0.0, 0.5);
+    let config = MapConfig::new(MapCamera::new(0.0, 0.0, 1.0), Color::WHITE)
+        .with_layer(MapLayerStyle::new(0).with_fill(half));
+    let map = renderer.register_map_chart(config).unwrap();
+    // A fractional scale puts the seam between pixels.
+    let image = renderer
+        .map_chart(map)
+        .unwrap()
+        .export_rgba_blocking(&archive, (300, 300), ExportOptions::panel(1.37))
+        .unwrap();
+    save(&image, "map_seams.png");
+    let first = pixel(&image, 0, 0);
+    for y in 0..image.height {
+        for x in 0..image.width {
+            assert_eq!(pixel(&image, x, y), first, "pixel {x}, {y}");
+        }
+    }
+}
+
+#[test]
+fn worlds_repeat_east_and_west() {
+    let mut renderer = headless();
+    let archive = world();
+    let map = renderer.register_map_chart(config(0.0)).unwrap();
+    // A frame three worlds wide shows the square three times.
+    let image = renderer
+        .map_chart(map)
+        .unwrap()
+        .export_rgba_blocking(&archive, (1536, 512), ExportOptions::panel(1.0))
+        .unwrap();
+    for world in 0..3 {
+        assert_eq!(pixel(&image, 256 + 512 * world, 256), [255, 0, 0, 255]);
+        assert_eq!(pixel(&image, 20 + 512 * world, 300), [255, 255, 255, 255]);
+    }
+}
+
+/// G8 / rule 10: nothing in the map path caps a count. One tile carries
+/// 200,000 points and 1,000 sections; 1,000 layer styles draw them.
+#[test]
+fn archives_past_any_count_draw() {
+    let mut renderer = headless();
+    let points: Vec<[f64; 2]> = (0..200_000)
+        .map(|i| {
+            let t = f64::from(i) / 200_000.0;
+            [0.05 + 0.9 * t, 0.5 + 0.3 * (t * 40.0).sin()]
+        })
+        .collect();
+    let mut sections = vec![Section::points(0, &points)];
+    // Layer `l` is a 4 px square in a 40-column grid below the points.
+    let corner = |layer: u32| {
+        [
+            0.05 + 0.0225 * f64::from(layer % 40),
+            0.82 + 0.0064 * f64::from(layer / 40),
+        ]
+    };
+    for layer in 1..1000u32 {
+        let [x, y] = corner(layer);
+        sections.push(Section::rect(layer, [x, y, x + 0.008, y + 0.008]));
+    }
+    let mut archive = Archive::default();
+    archive.tiles.insert(id(0, 0, 0), tile(&sections));
+    let mut config = MapConfig::new(MapCamera::new(0.0, 0.0, 0.0), Color::WHITE)
+        .with_layer(MapLayerStyle::new(0).with_point(BLUE, 1.0));
+    for layer in 1..1000u32 {
+        config = config.with_layer(MapLayerStyle::new(layer).with_fill(RED));
+    }
+    let map = renderer.register_map_chart(config).unwrap();
+    let mut chart = renderer.map_chart(map).unwrap();
+    let frame = chart.prepare(&archive, (512, 512), 1.0).unwrap();
+    assert_eq!(frame.pending_tiles(), 0);
+    let image = chart
+        .export_rgba_blocking(&archive, (512, 512), ExportOptions::panel(1.0))
+        .unwrap();
+    save(&image, "map_many.png");
+    let blue = (0..image.height)
+        .flat_map(|y| (0..image.width).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let p = pixel(&image, x, y);
+            p[2] > 200 && p[0] < 100
+        })
+        .count();
+    assert!(blue > 5_000, "the points draw: {blue} blue pixels");
+    for layer in [1, 500, 999] {
+        let [x, y] = corner(layer);
+        let p = pixel(&image, (x * 512.0) as u32 + 2, (y * 512.0) as u32 + 2);
+        assert_eq!(p, [255, 0, 0, 255], "layer {layer}'s square");
+    }
+}
+
+#[test]
+fn a_bad_payload_is_refused_with_its_tile() {
+    let mut renderer = headless();
+    let mut archive = Archive::default();
+    archive.tiles.insert(id(0, 0, 0), b"not a tile".to_vec());
+    let map = renderer.register_map_chart(config(0.0)).unwrap();
+    let error = renderer
+        .map_chart(map)
+        .unwrap()
+        .prepare(&archive, (256, 256), 1.0)
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            renderer::FiggyError::Map(renderer::MapError::Tile { id, .. }) if id == self::id(0, 0, 0)
+        ),
+        "{error:?}"
+    );
+}

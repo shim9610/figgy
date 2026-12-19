@@ -152,10 +152,15 @@ mod monitor;
 mod transactions;
 
 pub(crate) use alloc::COLUMN_HEADER_BYTES;
+// The map tile arena (#699) allocates with the pool's first-fit allocator.
 #[cfg(feature = "test-internals")]
 pub use alloc::ColumnDefragment;
 pub use alloc::{DefragPolicy, FreeRegion, GrowthPolicy};
 use alloc::{RegionUndo, align_up, alloc_region, alloc_region_from, batch_region_bytes};
+#[cfg(feature = "map")]
+pub(crate) use alloc::{
+    alloc_region_from as map_alloc_region, coalesce_regions as map_coalesce_regions,
+};
 use alloc::{checked_column_raw_bytes, coalesce_regions, column_header, column_raw_bytes};
 use alloc::{column_region_bytes, out_of_space};
 use alloc::{plan_batch_chunks, streamed_batch_region_bytes, try_align_up};
