@@ -51,11 +51,15 @@ const MAP_BACKGROUND: u32 = 0xffffffffu;
 
 // A section's streams as word offsets into the arena, and their widths.
 struct MapSection {
+    // 1 fill, 2 line, 3 point (FGM section kind).
+    kind: u32,
+    vertex_count: u32,
     vertices: u32,
     indices: u32,
     index_width: u32,
     items: u32,
     item_width: u32,
+    starts: u32,
 }
 
 // The section table entry of draw `d`: the header is 8 words, an entry 16.
@@ -63,11 +67,14 @@ fn map_section(d: MapDraw) -> MapSection {
     let e = d.base + 8u + 16u * d.section;
     let widths = map_arena[e + 1u];
     var s: MapSection;
+    s.kind = widths & 0xffu;
+    s.vertex_count = map_arena[e + 2u];
     s.index_width = (widths >> 8u) & 0xffu;
     s.item_width = (widths >> 16u) & 0xffu;
     s.vertices = d.base + map_arena[e + 6u] / 4u;
     s.indices = d.base + map_arena[e + 7u] / 4u;
     s.items = d.base + map_arena[e + 8u] / 4u;
+    s.starts = d.base + map_arena[e + 9u] / 4u;
     return s;
 }
 

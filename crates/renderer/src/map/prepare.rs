@@ -385,19 +385,17 @@ fn draws(
             continue;
         }
         let kinds = [
-            (DrawKind::Fill, SectionKind::Fill, style.fill.is_some()),
+            (DrawKind::Fill, style.fill.is_some()),
             (
                 DrawKind::Line,
-                SectionKind::Line,
                 style.line.is_some() && style.line_width > 0.0,
             ),
             (
                 DrawKind::Point,
-                SectionKind::Point,
                 style.point.is_some() && style.point_radius > 0.0,
             ),
         ];
-        for (kind, section_kind, drawn) in kinds {
+        for (kind, drawn) in kinds {
             if !drawn {
                 continue;
             }
@@ -406,13 +404,22 @@ fn draws(
                     let Some(section) = tile.view.section(index) else {
                         continue;
                     };
-                    if section.layer != style.layer || section.kind != section_kind {
+                    if section.layer != style.layer {
                         continue;
                     }
-                    let vertices = match kind {
-                        DrawKind::Fill => Some(section.index_count),
-                        DrawKind::Line => section.vertex_count.saturating_sub(1).checked_mul(6),
-                        DrawKind::Point => section.vertex_count.checked_mul(6),
+                    // The line style also strokes the outlines of the
+                    // layer's fills: a fill item is one ring, and every
+                    // vertex of a ring starts a segment.
+                    let vertices = match (kind, section.kind) {
+                        (DrawKind::Fill, SectionKind::Fill) => Some(section.index_count),
+                        (DrawKind::Line, SectionKind::Fill) => section.vertex_count.checked_mul(6),
+                        (DrawKind::Line, SectionKind::Line) => {
+                            section.vertex_count.saturating_sub(1).checked_mul(6)
+                        }
+                        (DrawKind::Point, SectionKind::Point) => {
+                            section.vertex_count.checked_mul(6)
+                        }
+                        _ => continue,
                     }
                     .ok_or(MapError::Gpu(
                         "a tile section has more vertices than one draw can address".into(),

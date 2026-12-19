@@ -112,8 +112,8 @@ Offsets are from the start of the payload. An empty stream has offset 0.
   the tile's west (north) edge and 1 at its east (south) edge. With the
   default buffer of 2048 (1/32 of the tile), the grid step on the ground is
   about 611 m at level 0, 0.6 m at level 10 and 3.7 cm at level 14.
-- **Items.** An item is one drawable piece of a feature: all triangles of a
-  fill feature in the tile, one polyline run, or one point. Item starts
+- **Items.** An item is one drawable piece of a feature: one ring of a
+  fill, one polyline run, or one point. Item starts
   give each item's first vertex and end with the vertex count; an item's
   vertices are contiguous. Item features give each item's layer-wide
   feature id. Vertex items give each vertex's item, so a shader finds a
@@ -129,7 +129,7 @@ when it has at most 65 536 items, else 4. Points have item width 0: vertex
 
 | Kind | Indices | Item | Other rules |
 | --- | --- | --- | --- |
-| Fill | triangles, a multiple of 3 | one feature's triangles | |
+| Fill | triangles, a multiple of 3 | one ring | every item has at least three vertices, in ring order, closing from the last to the first; a polygon's rings are consecutive items of its feature and its triangles index across them |
 | Line | none | one polyline run | every item has at least two vertices; consecutive vertices of an item form segments |
 | Point | none | one point | item width 0, item count = vertex count |
 
@@ -210,7 +210,15 @@ through its `MapChartId`; no general chart call takes it.
   has a 48-byte record (tile origin and size in pixels relative to the
   view, buffer, word base, section, style, clip rectangle); a frame's draw
   list is sized by the tiles and sections in view. Fills are triangles,
-  lines are one capsule quad per segment, points are circles. Positions go
+  lines are one capsule quad per segment, points are circles.
+- **Outlines.** A layer's line style also strokes its fills' outlines,
+  drawn from the fill's own vertices: a fill item is one ring, and its last
+  vertex closes to its first. Edges a tile clip created lie on the
+  buffered boundary, outside the tile's pixels, so they never draw.
+- **Joins.** Two consecutive segments of a translucent line (or ring) share
+  the pixels around their join: the fragment stage gives each one to the
+  nearer segment (a tie to the earlier one), so a join blends once. An
+  opaque line skips the test; its join fringe blends twice. Positions go
   from `f64` to `f32` relative to the view centre.
 - **Clip.** A tile draws inside its own rectangle only: a scissor per draw
   and a per-pixel test in the fragment stage, so buffered geometry draws
@@ -218,9 +226,11 @@ through its `MapChartId`; no general chart call takes it.
   edges.
 - **Exports.** PNG and RGBA exports draw at 4x MSAA and resolve.
 
-Known limits of this phase: translucent lines double their alpha at joins;
-fills are antialiased only by MSAA; a marker or line wider than the tile
-buffer (16 px at the tile's level) is cut at seams.
+Known limits of this phase: segments that are not consecutive in one item
+still blend twice where they overlap (a hairpin, two runs meeting end to
+end, the shared border of two polygons); fills are antialiased only by
+MSAA; a marker or line wider than the tile buffer (16 px at the tile's
+level) is cut at seams.
 
 ## Limits
 

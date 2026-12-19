@@ -145,6 +145,28 @@ fn geojson_round_trip() {
         "{lon} {lat}"
     );
     assert_eq!(view.item_feature(&s, 0), 2, "the station's feature id");
+
+    // A fill item is one ring, in ring order: the park's outer ring and its
+    // hole are two items of feature 0, the hole's vertices on its corners.
+    let fill = (0..view.section_count())
+        .map(|i| view.section(i).unwrap())
+        .find(|s| s.kind == SectionKind::Fill)
+        .unwrap();
+    assert_eq!(fill.item_count, 2, "the outer ring and the hole");
+    assert_eq!(
+        (view.item_feature(&fill, 0), view.item_feature(&fill, 1)),
+        (0, 0)
+    );
+    let (first, end) = (view.item_start(&fill, 1), view.item_start(&fill, 2));
+    assert_eq!(end - first, 4, "the hole's four corners, unclosed");
+    for v in first..end {
+        let [lon, lat] = lon_lat(&view, &fill, v, *tile);
+        let on = |x: f64, a: f64, b: f64| (x - a).abs() < 1e-5 || (x - b).abs() < 1e-5;
+        assert!(
+            on(lon, 126.95, 127.00) && on(lat, 37.52, 37.55),
+            "hole vertex {lon} {lat}"
+        );
+    }
 }
 
 #[test]
