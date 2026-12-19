@@ -150,7 +150,6 @@ use alloc::{RegionUndo, align_up, alloc_region, alloc_region_from, batch_region_
 use alloc::{checked_column_raw_bytes, coalesce_regions, column_header, column_raw_bytes};
 use alloc::{column_region_bytes, out_of_space};
 use alloc::{plan_batch_chunks, streamed_batch_region_bytes, try_align_up};
-#[cfg(any(test, feature = "test-internals"))]
 use expand::StagedLanes;
 pub use monitor::GpuAllocCtx;
 pub(crate) use monitor::PoolIdentity;
