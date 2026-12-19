@@ -18,7 +18,7 @@ name = "figgy_geo"
 # clipping, triangulation and quantization happen here, never in the
 # renderer (rule G2).
 [dependencies]
-model = { package = "figgy-model", path = "../model", version = "=0.13.3", default-features = false, features = ["map"] }
+model = { package = "figgy-model", path = "../model", version = "=0.13.4", default-features = false, features = ["map"] }
 # Polygon triangulation, once per tile at import.
 earcut = "0.4"
 # One reader interface for every input format.

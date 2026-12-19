@@ -34,6 +34,8 @@ confidence-threshold = 0.9
 # LPPL-1.3c). Only that crate may carry them.
 exceptions = [
     { crate = "figgy-renderer", allow = ["OFL-1.1", "LPPL-1.3c"] },
+    # egui's bundled default fonts (egui_figure, through epaint).
+    { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
 ]
 
 [bans]
