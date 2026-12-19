@@ -361,37 +361,31 @@ fn snapshot(pool: &ColumnPool, id: &str) -> PoolSnapshot {
     }
 }
 
+/// The `(hi, lo)` pairs a shader reads for each value of `handle`'s column:
+/// the column's 16-byte header (#630) says whether it stores two lane words
+/// per value or one, whose `lo` reads as 0.
 fn read_pairs(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     pool: &ColumnPool,
     handle: ColumnHandle,
 ) -> Vec<(f32, f32)> {
+    const HEADER: u64 = 16;
+    let size = handle.byte_size() + HEADER;
     let readback = device.create_buffer(&BufferDescriptor {
         label: Some("column upload stats test readback"),
-        size: handle.byte_size(),
+        size,
         usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("column upload stats test encoder"),
     });
-    encoder.copy_buffer_to_buffer(
-        pool.buffer(),
-        handle.offset(),
-        &readback,
-        0,
-        handle.byte_size(),
-    );
+    encoder.copy_buffer_to_buffer(pool.buffer(), handle.offset() - HEADER, &readback, 0, size);
     let (sender, receiver) = std::sync::mpsc::channel();
-    encoder.map_buffer_on_submit(
-        &readback,
-        wgpu::MapMode::Read,
-        0..handle.byte_size(),
-        move |result| {
-            let _ = sender.send(result);
-        },
-    );
+    encoder.map_buffer_on_submit(&readback, wgpu::MapMode::Read, 0..size, move |result| {
+        let _ = sender.send(result);
+    });
     let submission = queue.submit(std::iter::once(encoder.finish()));
     device
         .poll(wgpu::PollType::Wait {
@@ -404,10 +398,19 @@ fn read_pairs(
         .expect("readback callback")
         .expect("readback map");
     let mapped = readback
-        .slice(..handle.byte_size())
+        .slice(..size)
         .get_mapped_range()
         .expect("readback is mapped");
-    let pairs = decode_pairs(&mapped[..handle.len_values() * COLUMN_VALUE_BYTES]);
+    let lane_words = u32::from_le_bytes(mapped[..4].try_into().unwrap());
+    let values = &mapped[HEADER as usize..];
+    let pairs = match lane_words {
+        1 => values[..handle.len_values() * 4]
+            .chunks_exact(4)
+            .map(|word| (f32::from_le_bytes(word.try_into().unwrap()), 0.0))
+            .collect(),
+        2 => decode_pairs(&values[..handle.len_values() * COLUMN_VALUE_BYTES]),
+        other => panic!("a column header with {other} lane words"),
+    };
     drop(mapped);
     readback.unmap();
     pairs

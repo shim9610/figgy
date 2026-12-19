@@ -34,7 +34,7 @@ pub(in crate::data_render::column_pool) fn write_staging_pairs_observed(
             resource: "column staging buffer",
             reason: error.to_string(),
         })?;
-    let header = lanes.header_bytes() as usize;
+    let header = COLUMN_HEADER_BYTES as usize;
     write_header(view.slice(..header), lanes, lanes.len_of(raw_bytes));
     let out_of_range = std::cell::Cell::new(false);
     let second_lane = std::cell::Cell::new(false);
@@ -64,16 +64,15 @@ pub(in crate::data_render::column_pool) fn write_staging_pairs_observed(
     Ok(bounds)
 }
 
-/// Write the header of a column of `len_values` values staged as `lanes`
-/// into `dst`, the [`StagedLanes::header_bytes`] in front of the column's
-/// staged values (#630).
+/// Write the header of a column of `len_values` values stored as `lanes`
+/// into `dst`, the [`COLUMN_HEADER_BYTES`] in front of the column's staged
+/// values (#630).
 pub(in crate::data_render::column_pool) fn write_header(
     mut dst: wgpu::WriteOnly<'_, [u8]>,
     lanes: StagedLanes,
     len_values: usize,
 ) {
-    let header = column_header(lanes.stored_words(), len_values, lanes.compact);
-    dst.copy_from_slice(&header[..lanes.header_bytes() as usize]);
+    dst.copy_from_slice(&column_header(lanes.stored_words(), len_values));
 }
 
 /// A column's statistics as its slot stores them, from the bounds its writer
@@ -106,45 +105,17 @@ pub(in crate::data_render::column_pool) fn source_wrote_second_lane() -> AllocEr
     }
 }
 
-/// A compact column's expansion (#317), prepared while the upload can still
-/// fail: the cached pipeline and the upload's transient storage buffer.
-pub(in crate::data_render::column_pool) struct PreparedExpansion {
-    pub(in crate::data_render::column_pool) expand: ColumnExpand,
-    pub(in crate::data_render::column_pool) limits: ExpandLimits,
-    pub(in crate::data_render::column_pool) transient: TrackedBuffer,
-}
-
 /// Encode one column's upload into `target[offset..offset + region_bytes]`:
-/// the staging copy for a pair column, or for a compact one the copy of its
-/// half-region staging into the transient buffer and the expansion.
+/// its staging holds the region's bytes, header and values, pair or
+/// single-lane alike (#630).
 pub(in crate::data_render::column_pool) fn encode_column_upload(
-    device: &Device,
     encoder: &mut wgpu::CommandEncoder,
     staging: &Buffer,
-    expansion: Option<&PreparedExpansion>,
     target: &Buffer,
     offset: u64,
     region_bytes: u64,
 ) {
-    let Some(prepared) = expansion else {
-        encoder.copy_buffer_to_buffer(staging, 0, target, offset, region_bytes);
-        return;
-    };
-    encoder.copy_buffer_to_buffer(staging, 0, &prepared.transient, 0, region_bytes / 2);
-    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-        label: Some("figgy column expand"),
-        timestamp_writes: None,
-    });
-    // One column is a run of one.
-    prepared.expand.dispatch_run(
-        device,
-        &mut pass,
-        prepared.limits,
-        &prepared.transient,
-        target,
-        offset,
-        region_bytes,
-    );
+    encoder.copy_buffer_to_buffer(staging, 0, target, offset, region_bytes);
 }
 
 /// Source metadata captured before an upload is prepared.
@@ -283,10 +254,7 @@ impl ColumnStaging {
         )?;
         // The header (#630) is written once, here; the ranges write the
         // values behind it. A chunked upload stages pairs.
-        let pairs = StagedLanes {
-            compact: false,
-            single: false,
-        };
+        let pairs = StagedLanes::PAIRS;
         write_header(
             staging
                 .slice(..COLUMN_HEADER_BYTES)

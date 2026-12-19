@@ -7,14 +7,15 @@
 //!
 //! | source | one input value | stored | expected slope |
 //! |---|---|---|---|
-//! | f32 scalar | 4 B | 8 B `(v, 0)` | **2.0** |
+//! | f32 scalar | 4 B | 4 B `v` (one lane) | **1.0** |
 //! | f64 scalar | 8 B | 8 B `(v as f32, 0)` | 1.0 |
 //! | f64 hi/lo  | 8 B | 8 B `(hi, lo)`     | 1.0 |
 //!
-//! f32 costing double is the direct consequence of storing every value as a
-//! `(hi, lo)` pair (`COLUMN_VALUE_BYTES = 8`), not a copy. The test's job is to
-//! prove the ratio *stays* at 2.0: a 3.0 or 4.0 means a copy appeared
-//! somewhere, and that is what this gate exists to catch.
+//! Until #630 every value was stored as a `(hi, lo)` pair
+//! (`COLUMN_VALUE_BYTES = 8`) and f32 cost two stored bytes per input byte;
+//! an f32 column now stores one 4-byte lane per value. The test's job is to
+//! prove the ratio *stays* at 1.0: a 2.0 or more means a copy, or a pair
+//! layout, appeared somewhere, and that is what this gate exists to catch.
 //!
 //! The host side is measured in `cpu_allocation_scaling.rs` instead of here: a
 //! counting global allocator is process-global, and the tests in one binary run
@@ -135,12 +136,18 @@ const POOL_ALIGN: u64 = 256;
 fn column_region_bytes(values: usize) -> u64 {
     ((values as u64) * COLUMN_VALUE_BYTES + COLUMN_HEADER_BYTES).next_multiple_of(POOL_ALIGN)
 }
+
+/// The pool bytes one single-lane (f32) column of `values` occupies (#630):
+/// its header and one 4-byte lane per value, padded.
+fn single_region_bytes(values: usize) -> u64 {
+    ((values as u64) * 4 + COLUMN_HEADER_BYTES).next_multiple_of(POOL_ALIGN)
+}
 /// Smallest scale that still separates signal from the fixed cost.
 const SMALL_INPUT_BYTES: u64 = 1 << 20;
 const SMALL_STEPS: &[u64] = &[1, 2, 4, 8];
-/// Large scale, sized to fit a 128 MiB storage-binding ceiling: f32 input costs
-/// two bytes per byte, so 12·24·36·48 MiB of input stores 24·48·72·96 MiB — the
-/// largest still under the cap with room for the fixed cost. The previous
+/// Large scale, sized to fit a 128 MiB storage-binding ceiling: 12·24·36·48 MiB
+/// of f32 input stores as much (24·48·72·96 MiB before #630, when f32 cost two
+/// bytes per byte), under the cap with room for the fixed cost. The previous
 /// 8 MiB × [1,2,4,8] asked for 128 MiB of stored bytes, exactly the cap, which
 /// the pool refused; with the skip-on-failure bug above that looked like a pass.
 const LARGE_INPUT_BYTES: u64 = 12 << 20;
@@ -163,7 +170,7 @@ struct Sample {
 /// thing being measured — whether the renderer copies it.
 fn sample_f32(values: usize, grow_from_small_pool: bool) -> Option<Sample> {
     let input_bytes = (values as u64) * 4;
-    let stored_bytes = column_region_bytes(values);
+    let stored_bytes = single_region_bytes(values);
     let data: Vec<f32> = (0..values).map(|i| i as f32).collect();
     let column = data;
 
@@ -205,7 +212,7 @@ fn sample_f32(values: usize, grow_from_small_pool: bool) -> Option<Sample> {
     };
     assert_eq!(
         sample.pool_stored, stored_bytes,
-        "the pool must hold exactly one (hi, lo) pair per value behind the column header"
+        "the pool must hold exactly one 4-byte lane per f32 value behind the column header"
     );
     Some(sample)
 }
@@ -281,7 +288,7 @@ fn assert_curve(label: &str, samples: &[Sample], f: Fit, expected_slope: f64) {
 }
 
 #[test]
-fn gpu_occupancy_is_linear_in_input_bytes_at_two_bytes_per_f32_byte() {
+fn gpu_occupancy_is_linear_in_input_bytes_at_one_byte_per_f32_byte() {
     let Some((samples, f)) = run_curve(
         "f32 input, pool sized up front (0.9 behavior)",
         SMALL_INPUT_BYTES,
@@ -291,7 +298,7 @@ fn gpu_occupancy_is_linear_in_input_bytes_at_two_bytes_per_f32_byte() {
         eprintln!("no GPU adapter; skipping memory scaling measurement");
         return;
     };
-    assert_curve("sized-up-front", &samples, f, 2.0);
+    assert_curve("sized-up-front", &samples, f, 1.0);
 }
 
 #[test]
@@ -307,12 +314,11 @@ fn growth_from_a_small_pool_lands_on_the_same_slope() {
     };
     // Same slope as sizing up front: growing to fit must not cost bytes per
     // value, only a one-off relayout.
-    assert_curve("grown-on-demand", &samples, f, 2.0);
+    assert_curve("grown-on-demand", &samples, f, 1.0);
 }
 
 /// f64 costs one stored byte per input byte: the value narrows to f32 in the
-/// hi lane and the lo lane carries the residual, so the pair is the same 8 B
-/// the f32 path uses for half the input.
+/// hi lane and the lo lane carries the residual, 8 B per value.
 #[test]
 fn f64_input_costs_one_stored_byte_per_input_byte() {
     let mut samples = Vec::new();
@@ -376,7 +382,7 @@ fn releasing_the_data_returns_the_pool_to_empty() {
     let values = (SMALL_INPUT_BYTES / 4) as usize;
     let data: Vec<f32> = (0..values).map(|i| i as f32).collect();
     let column = data;
-    let stored = column_region_bytes(values);
+    let stored = single_region_bytes(values);
     let Some(mut renderer) = renderer_with_pool(stored + 64 * 1024) else {
         eprintln!("no GPU adapter; skipping release measurement");
         return;
@@ -433,5 +439,5 @@ fn large_scale_curve() {
         eprintln!("no GPU adapter; skipping large-scale measurement");
         return;
     };
-    assert_curve("large-scale", &samples, f, 2.0);
+    assert_curve("large-scale", &samples, f, 1.0);
 }

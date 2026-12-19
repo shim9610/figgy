@@ -375,7 +375,6 @@ impl ColumnPool {
             defrag_policy: self.defrag_policy,
             growth_policy: self.growth_policy,
             // The live pool keeps its pipeline; commit moves the layout only.
-            expand: None,
         };
         // Dropping an uncommitted candidate drops its tracked slab, which
         // retires the bytes in the device ledger.

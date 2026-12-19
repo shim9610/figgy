@@ -1866,23 +1866,23 @@ fn the_staging_plan_splits_only_at_the_device_ceiling() {
         ("c3", &sources[3] as &dyn ColumnSource),
         ("c4", &sources[4] as &dyn ColumnSource),
     ];
-    assert_eq!(batch_region_bytes(&columns, u64::MAX).unwrap(), 5 * ALIGN);
+    assert_eq!(
+        batch_region_bytes(&columns, u64::MAX, None).unwrap(),
+        5 * ALIGN
+    );
 
     // Ceiling above the batch: one chunk, one copy.
-    let whole = plan_batch_chunks(&columns, 64 * ALIGN, None, None).unwrap();
+    let whole = plan_batch_chunks(&columns, 64 * ALIGN, None).unwrap();
     assert_eq!(whole.len(), 1);
     assert_eq!(whole[0].byte_size, 5 * ALIGN);
     assert_eq!(whole[0].region_offset, 0);
     let regions: Vec<usize> = whole[0].placements.iter().map(|p| p.region).collect();
     assert_eq!(regions, vec![0, 256, 512, 768, 1024]);
-    // Pair columns are staged in the region's layout.
-    let staged: Vec<usize> = whole[0].placements.iter().map(|p| p.staging).collect();
-    assert_eq!(staged, regions);
-    assert_eq!(whole[0].staging_bytes, whole[0].byte_size);
-    assert_eq!(whole[0].transient_bytes, 0);
+    let stored: Vec<u64> = whole[0].placements.iter().map(|p| p.bytes).collect();
+    assert_eq!(stored, vec![256; 5]);
 
     // Ceiling of two columns: three chunks, contiguous in the region.
-    let split = plan_batch_chunks(&columns, 2 * ALIGN, None, None).unwrap();
+    let split = plan_batch_chunks(&columns, 2 * ALIGN, None).unwrap();
     assert_eq!(split.len(), 3);
     assert_eq!(split[0].columns, 0..2);
     assert_eq!(split[1].columns, 2..4);
@@ -1900,6 +1900,43 @@ fn the_staging_plan_splits_only_at_the_device_ceiling() {
     assert_eq!(expected_offset, 5 * ALIGN, "chunks tile the region exactly");
 }
 
+/// A single-lane column takes 4 bytes per value in the batch plan (#630):
+/// 60 f32 values and the header fill one `ALIGN` block, as 30 pairs do, and
+/// the placements follow each column's own size.
+#[test]
+fn the_staging_plan_sizes_single_lane_columns_at_four_bytes() {
+    let pairs = col_f64(vec![1.0; 30]);
+    let single: Vec<f32> = vec![1.0; 60];
+    let wide: Vec<f32> = vec![1.0; 61];
+    let columns: Vec<(&str, &dyn ColumnSource)> = vec![
+        ("pairs", &pairs as &dyn ColumnSource),
+        ("single", &single as &dyn ColumnSource),
+        ("wide", &wide as &dyn ColumnSource),
+    ];
+    assert_eq!(
+        batch_region_bytes(&columns, u64::MAX, None).unwrap(),
+        4 * ALIGN
+    );
+    let plan = plan_batch_chunks(&columns, 64 * ALIGN, None).unwrap();
+    assert_eq!(plan.len(), 1);
+    let regions: Vec<usize> = plan[0].placements.iter().map(|p| p.region).collect();
+    assert_eq!(regions, vec![0, 256, 512]);
+    let bytes: Vec<u64> = plan[0].placements.iter().map(|p| p.bytes).collect();
+    assert_eq!(bytes, vec![256, 256, 512]);
+    // The same 60 values as an index lane of a pair source are stored
+    // single too.
+    let index = col_f64(vec![1.0; 60]);
+    let indexed: Vec<(&str, &dyn ColumnSource)> = vec![("index", &index as &dyn ColumnSource)];
+    assert_eq!(
+        batch_region_bytes(&indexed, u64::MAX, Some(0)).unwrap(),
+        ALIGN
+    );
+    assert_eq!(
+        batch_region_bytes(&indexed, u64::MAX, None).unwrap(),
+        2 * ALIGN
+    );
+}
+
 /// A single column larger than the device can stage is refused whether it
 /// arrives alone or in a batch — the batch does not make it possible.
 #[test]
@@ -1907,7 +1944,7 @@ fn a_column_over_the_device_ceiling_is_refused_in_a_batch_too() {
     let huge = col_f64(vec![1.0; 64]);
     let columns: Vec<(&str, &dyn ColumnSource)> = vec![("huge", &huge as &dyn ColumnSource)];
     assert!(matches!(
-        batch_region_bytes(&columns, ALIGN),
+        batch_region_bytes(&columns, ALIGN, None),
         Err(AllocError::ResourceLimit { .. })
     ));
 }
@@ -2101,14 +2138,21 @@ fn a_batch_grows_the_pool_when_compaction_is_not_enough() {
 }
 
 fn read_column_values(ctx: GpuAllocCtx<'_>, pool: &ColumnPool, handle: ColumnHandle) -> Vec<f64> {
+    let lanes = handle.lane_words() as usize;
     read_column_words(ctx, pool, handle)
-        .chunks_exact(2)
-        .map(|pair| f32::from_bits(pair[0]) as f64 + f32::from_bits(pair[1]) as f64)
+        .chunks_exact(lanes)
+        .map(|value| {
+            value
+                .iter()
+                .map(|&word| f64::from(f32::from_bits(word)))
+                .sum()
+        })
         .collect()
 }
 
-/// The two lanes of every value of a column, as `u32` bits: a ragged
-/// column's offsets are `u32` index lanes (`SHADER_COMMON.md` §5.14).
+/// The lanes of every value of a column, as `u32` bits: two per pair value,
+/// one per single-lane value (#630); a ragged column's offsets are single
+/// `u32` index lanes (`SHADER_COMMON.md` §5.14).
 fn read_column_words(ctx: GpuAllocCtx<'_>, pool: &ColumnPool, handle: ColumnHandle) -> Vec<u32> {
     let (device, queue) = (ctx.device, ctx.queue);
     let readback = device.create_buffer(&BufferDescriptor {
@@ -2145,7 +2189,7 @@ fn read_column_words(ctx: GpuAllocCtx<'_>, pool: &ColumnPool, handle: ColumnHand
         .slice(..handle.byte_size)
         .get_mapped_range()
         .expect("column readback is mapped after map_async");
-    let words = mapped[..handle.len_values * COLUMN_VALUE_BYTES]
+    let words = mapped[..handle.len_values * handle.value_bytes() as usize]
         .chunks_exact(4)
         .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
         .collect();
@@ -3568,13 +3612,12 @@ fn a_ragged_column_uploads_with_offset_statistics() {
         )
         .unwrap();
     assert_eq!(id, "outliers");
-    // The offsets are index lanes, staged compact through one transient
-    // buffer where the device runs the expansion (#317).
-    let transient = u64::from(ExpandLimits::of(&device).is_some());
+    // The offsets are index lanes, stored single (#630) and copied
+    // straight from the one staging buffer.
     assert_eq!(
         ledger.snapshot().creations_of(GpuResourceKind::ColumnPool) - creations,
-        1 + transient,
-        "one staging buffer, and the transient buffer of the compact offsets"
+        1,
+        "one staging buffer"
     );
 
     let ragged = pool.ragged("outliers").unwrap();
@@ -3593,10 +3636,10 @@ fn a_ragged_column_uploads_with_offset_statistics() {
         }
     );
     assert_eq!(pool.ragged_stats("outliers"), Some(ragged.stats()));
-    // The offsets are `u32` index lanes: the index, then 0.
+    // The offsets are single `u32` index lanes (#630).
     assert_eq!(
         read_column_words(ctx(), &pool, ragged.offsets().unwrap()),
-        [0, 0, 2, 0, 2, 0, 5, 0]
+        [0, 2, 2, 5]
     );
     let read = read_column_values(ctx(), &pool, ragged.values().unwrap());
     assert_eq!((read[0], read[1], read[3], read[4]), (4.0, -2.0, 9.0, 1.0));
@@ -3839,12 +3882,11 @@ fn the_monitor_accounts_records_and_ragged_columns() {
     .unwrap();
     let ragged_bytes = 2 * ALIGN + ALIGN;
     assert_eq!(pool.used_bytes(), record_bytes + ragged_bytes);
-    // The ragged offsets are index lanes: their compact staging adds one
-    // transient buffer where the device runs the expansion (#317).
-    let transient = u64::from(ExpandLimits::of(&device).is_some());
+    // The ragged offsets are index lanes, stored single (#630) without a
+    // transient buffer.
     assert_eq!(
         ledger.snapshot().creations_of(GpuResourceKind::ColumnPool) - creations,
-        2 + transient
+        2
     );
     assert_eq!(
         pool.gpu_bytes(),
@@ -3859,7 +3901,7 @@ fn the_monitor_accounts_records_and_ragged_columns() {
     assert_eq!(pool.free_bytes(), 32 * ALIGN);
     assert_eq!(
         ledger.snapshot().creations_of(GpuResourceKind::ColumnPool) - creations,
-        2 + transient,
+        2,
         "removal creates no buffer"
     );
 }
@@ -3918,13 +3960,12 @@ fn a_triangle_column_uploads_its_indices_as_index_lanes_with_statistics() {
         .upsert_triangles("mesh", &TriangleSource { indices: &indices }, ctx())
         .unwrap();
     assert_eq!(id, "mesh");
-    // Indices are index lanes, staged compact through one transient buffer
-    // where the device runs the expansion (#317).
-    let transient = u64::from(ExpandLimits::of(&device).is_some());
+    // Indices are index lanes, stored single (#630) and copied straight
+    // from the one staging buffer.
     assert_eq!(
         ledger.snapshot().creations_of(GpuResourceKind::ColumnPool) - creations,
-        1 + transient,
-        "one staging buffer, and the transient buffer of the compact indices"
+        1,
+        "one staging buffer"
     );
     let triangles = pool.triangles("mesh").unwrap();
     assert_eq!(triangles.slot().triangles, 2);
@@ -3938,9 +3979,7 @@ fn a_triangle_column_uploads_its_indices_as_index_lanes_with_statistics() {
     );
     assert_eq!(pool.triangle_stats("mesh"), Some(triangles.stats()));
     let words = read_column_words(ctx(), &pool, triangles.indices().unwrap());
-    for (k, &probe) in INDEX_LANE_PROBES.iter().enumerate() {
-        assert_eq!((words[2 * k], words[2 * k + 1]), (probe, 0), "index {k}");
-    }
+    assert_eq!(words, INDEX_LANE_PROBES, "one u32 lane per index (#630)");
     assert_eq!(
         triangles.slot().epoch,
         pool.allocation_epoch(&triangles.slot().indices).unwrap()
@@ -3969,7 +4008,7 @@ fn a_triangle_column_uploads_its_indices_as_index_lanes_with_statistics() {
         pool.triangles("split").unwrap().indices().unwrap(),
     );
     for (k, &probe) in INDEX_LANE_PROBES.iter().enumerate() {
-        assert_eq!(words[2 * k], probe, "split index {k}");
+        assert_eq!(words[k], probe, "split index {k}");
     }
 }
 
@@ -4047,7 +4086,7 @@ fn invalid_triangle_indices_are_rejected_and_roll_the_batch_back() {
             &pool,
             pool.triangles("mesh").unwrap().indices().unwrap()
         ),
-        [0, 0, 1, 0, 2, 0, 2, 0, 1, 0, 3, 0]
+        [0, 1, 2, 2, 1, 3]
     );
 }
 
@@ -4066,7 +4105,8 @@ fn a_triangle_replacement_takes_new_triangles_and_ids_are_shared() {
         .unwrap();
     let old = pool.triangles("mesh").unwrap().slot().clone();
 
-    // 33 triangles: 99 pairs = 792 bytes, four blocks.
+    // 33 triangles: the header and 99 single lanes = 412 bytes, two blocks
+    // (#630).
     let large = col_u32((0..99).map(|i| i % 7 + 5).collect());
     pool.upsert_triangles("mesh", &TriangleSource { indices: &large }, ctx())
         .unwrap();
@@ -4081,7 +4121,7 @@ fn a_triangle_replacement_takes_new_triangles_and_ids_are_shared() {
         }
     );
     assert!(pool.slot(&old.indices).is_none(), "the old member is freed");
-    assert_eq!(pool.used_bytes(), 4 * ALIGN);
+    assert_eq!(pool.used_bytes(), 2 * ALIGN);
 
     let member = new.slot().indices.clone();
     assert_eq!(
@@ -4162,7 +4202,7 @@ fn triangle_columns_survive_defragmentation_and_clear() {
     assert!(after.offset < before, "the member moved");
     assert_eq!(
         read_column_words(ctx(), &pool, after),
-        [3, 0, 1, 0, 2, 0, (1 << 24) + 1, 0, 0, 0, 7, 0]
+        [3, 1, 2, (1 << 24) + 1, 0, 7]
     );
     assert_eq!(
         pool.triangle_stats("mesh"),
@@ -4179,8 +4219,9 @@ fn triangle_columns_survive_defragmentation_and_clear() {
 }
 
 /// A shader reads triangle `t`'s three vertex indices by the member's pool
-/// lane base (`offset / 4`), lane `2 (3t + k)`, with `bitcast<u32>`: the
-/// read the mesh vertex stage makes, exact past 2^24.
+/// lane base (`offset / 4`), lane `3t + k` of the single-lane index column
+/// (#630), with `bitcast<u32>`: the read the mesh vertex stage makes, exact
+/// past 2^24.
 #[test]
 fn a_shader_reads_a_triangle_by_pool_offset() {
     let Some((device, queue, ledger, mut pool)) = mk_pool(16 * ALIGN) else {
@@ -4205,7 +4246,7 @@ struct Params { base: u32, triangle: u32 }
 @compute @workgroup_size(1)
 fn main() {
     for (var k = 0u; k < 3u; k++) {
-        out[k] = bitcast<u32>(pool[params.base + 2u * (3u * params.triangle + k)]);
+        out[k] = bitcast<u32>(pool[params.base + 3u * params.triangle + k]);
     }
 }
 "#;
@@ -4265,12 +4306,17 @@ struct Params { field_base: u32, row: u32, values_base: u32, offsets_base: u32, 
 @group(0) @binding(1) var<storage, read> params: Params;
 @group(0) @binding(2) var<storage, read_write> out: array<f32>;
 
+// The lane words from the column's header (#630).
 fn pair_at(base: u32, index: u32) -> f32 {
+    let lanes = bitcast<u32>(pool[base - 4u]);
+    if (lanes == 1u) {
+        return pool[base + index];
+    }
     return pool[base + 2u * index] + pool[base + 2u * index + 1u];
 }
 
 fn offset_at(base: u32, index: u32) -> u32 {
-    return bitcast<u32>(pool[base + 2u * index]);
+    return bitcast<u32>(pool[base + index]);
 }
 
 @compute @workgroup_size(1)
@@ -4559,9 +4605,7 @@ fn a_shader_reads_index_lanes_exactly_past_2_pow_24() {
     let lanes = pool.handle_for("lanes").unwrap();
     let pairs = pool.handle_for("pairs").unwrap();
     let words = read_column_words(ctx(), &pool, lanes);
-    for (k, &probe) in INDEX_LANE_PROBES.iter().enumerate() {
-        assert_eq!((words[2 * k], words[2 * k + 1]), (probe, 0));
-    }
+    assert_eq!(words, INDEX_LANE_PROBES);
     let count = INDEX_LANE_PROBES.len() as u32;
     let params = [
         (lanes.offset / 4) as u32,
@@ -4579,7 +4623,7 @@ struct Params { lanes: u32, pairs: u32, count: u32 }
 @compute @workgroup_size(1)
 fn main() {
     for (var i = 0u; i < params.count; i++) {
-        out[i] = bitcast<u32>(pool[params.lanes + 2u * i]);
+        out[i] = bitcast<u32>(pool[params.lanes + i]);
         out[params.count + i] = u32(pool[params.pairs + 2u * i] + pool[params.pairs + 2u * i + 1u]);
     }
 }
@@ -4624,7 +4668,7 @@ fn the_staging_plan_partitions_any_batch_under_any_ceiling() {
         let total: u64 = (0..count).map(region).sum();
         let one = column_region_bytes(1).unwrap();
         for ceiling in [one - 1, one, 3 * one, total.max(1), u64::MAX] {
-            let chunks = plan_batch_chunks(&columns, ceiling, None, None).unwrap();
+            let chunks = plan_batch_chunks(&columns, ceiling, None).unwrap();
             assert!(!chunks.is_empty());
             let (mut next, mut region_offset) = (0usize, 0u64);
             for chunk in &chunks {
@@ -4889,18 +4933,30 @@ fn awkward_f32(len: usize) -> Vec<f32> {
         .collect()
 }
 
-fn compact_device_or_skip(device: &wgpu::Device) -> bool {
-    let compacts = ExpandLimits::of(device).is_some();
-    if !compacts {
-        eprintln!("device cannot run the expansion; the compact path is not exercised");
+/// A region of `len` single-lane values: the header and 4 bytes each,
+/// padded to `ALIGN` (#630).
+fn single_region_bytes(len: usize) -> u64 {
+    (COLUMN_HEADER_BYTES + len as u64 * 4).next_multiple_of(ALIGN)
+}
+
+/// The bytes of `values` stored single-lane in a region of `region` bytes:
+/// the header (one lane word, the count) and each value's bits, zero
+/// padding included.
+fn single_bytes(values: &[f32], region: u64) -> Vec<u8> {
+    let mut bytes = vec![0u8; region as usize];
+    bytes[..4].copy_from_slice(&1u32.to_le_bytes());
+    bytes[8..12].copy_from_slice(&(values.len() as u32).to_le_bytes());
+    let header = COLUMN_HEADER_BYTES as usize;
+    for (index, value) in values.iter().enumerate() {
+        let at = header + index * 4;
+        bytes[at..at + 4].copy_from_slice(&value.to_bits().to_le_bytes());
     }
-    compacts
+    bytes
 }
 
 #[test]
-fn staged_lanes_halve_single_lane_staging_only() {
-    let limits = Some(ExpandLimits::for_test(65_535, 1 << 30));
-    let single = StagedLanes::of(limits, crate::ColumnLanes::Single, false, 1000);
+fn staged_lanes_store_single_lane_and_index_columns_at_four_bytes() {
+    let single = StagedLanes::of(crate::ColumnLanes::Single, false);
     assert_eq!(
         single,
         StagedLanes {
@@ -4908,31 +4964,25 @@ fn staged_lanes_halve_single_lane_staging_only() {
             single: true
         }
     );
-    // 1000 values: the 16-byte header (#630) and 8000 bytes of pairs,
-    // padded to 8192; compact, half the header and 4000 bytes.
-    let region = column_region_bytes(1000).unwrap();
-    assert_eq!(region, 8192);
-    assert_eq!(single.raw_bytes(1000), 4008);
-    assert_eq!(single.staged_bytes(region), 4096);
-    assert_eq!(single.transient_bytes(region), 4096);
-    // One value: a 256-byte region, 128 staged, 128 in the transient run.
-    assert_eq!(single.staged_bytes(ALIGN), 128);
-    assert_eq!(single.transient_bytes(ALIGN), 128);
+    assert_eq!(single.stored(), crate::ColumnLanes::Single);
+    assert_eq!(single.stored_words(), 1);
+    // 1000 values: the 16-byte header (#630) and 4000 bytes, padded to
+    // 4096; as pairs, 8016 bytes padded to 8192.
+    assert_eq!(single.raw_bytes(1000), 4016);
+    assert_eq!(single.region_bytes(1000), Some(4096));
+    assert_eq!(single.len_of(4016), 1000);
+    // 60 values and the header fill one block exactly; 61 take two.
+    assert_eq!(single.region_bytes(60), Some(ALIGN));
+    assert_eq!(single.region_bytes(61), Some(2 * ALIGN));
 
-    let pair = StagedLanes::of(limits, crate::ColumnLanes::Pair, false, 1000);
-    assert_eq!(
-        pair,
-        StagedLanes {
-            compact: false,
-            single: false
-        }
-    );
+    let pair = StagedLanes::of(crate::ColumnLanes::Pair, false);
+    assert_eq!(pair, StagedLanes::PAIRS);
+    assert_eq!(pair.stored(), crate::ColumnLanes::Pair);
     assert_eq!(pair.raw_bytes(1000), 8016);
-    assert_eq!(pair.staged_bytes(region), region);
-    assert_eq!(pair.transient_bytes(region), 0);
+    assert_eq!(pair.region_bytes(1000), column_region_bytes(1000));
 
-    // Index lanes are compact without the second-lane contract.
-    let index = StagedLanes::of(limits, crate::ColumnLanes::Pair, true, 1000);
+    // Index lanes are single without the second-lane contract.
+    let index = StagedLanes::of(crate::ColumnLanes::Pair, true);
     assert_eq!(
         index,
         StagedLanes {
@@ -4940,76 +4990,66 @@ fn staged_lanes_halve_single_lane_staging_only() {
             single: false
         }
     );
-    // A device that cannot expand stages pairs, still holding the contract.
-    let none = StagedLanes::of(None, crate::ColumnLanes::Single, false, 1000);
-    assert_eq!(
-        none,
-        StagedLanes {
-            compact: false,
-            single: true
-        }
-    );
-    // A region past one binding window, or past one 2D grid, stages pairs:
-    // a fallback, never a cap.
-    let narrow = Some(ExpandLimits::for_test(65_535, 4096));
-    assert!(!StagedLanes::of(narrow, crate::ColumnLanes::Single, false, 1000).compact);
-    let tiny_grid = Some(ExpandLimits::for_test(2, 1 << 30));
-    // Four workgroups of 64 cover a 2048-byte region: the header (#630)
-    // and 254 values.
-    assert!(StagedLanes::of(tiny_grid, crate::ColumnLanes::Single, false, 254).compact);
-    assert!(!StagedLanes::of(tiny_grid, crate::ColumnLanes::Single, false, 255).compact);
+    assert_eq!(index.stored(), crate::ColumnLanes::Single);
+    assert_eq!(single.checked_raw_bytes(usize::MAX), None);
 }
 
-/// A compact chunk stages its single-lane columns at half their region, in
-/// the batch's order, and gives each an aligned transient slot.
+/// #630: f32 columns take half the pool bytes of the same values as f64,
+/// and a mixed batch takes the sum of both: the VRAM the flip saves.
 #[test]
-fn the_staging_plan_places_compact_columns_at_half_their_region() {
-    let a = vec![1.0f32; 100]; // region 1024
-    let b = col_f64(vec![1.0; 100]); // region 1024, pairs
-    let c = vec![2.0f32; 1]; // region 256
-    let columns: Vec<(&str, &dyn ColumnSource)> = vec![
-        ("a", &a as &dyn ColumnSource),
-        ("b", &b as &dyn ColumnSource),
-        ("c", &c as &dyn ColumnSource),
-    ];
-    let limits = Some(ExpandLimits::for_test(65_535, 1 << 30));
-    let chunks = plan_batch_chunks(&columns, u64::MAX, limits, None).unwrap();
-    assert_eq!(chunks.len(), 1);
-    let chunk = &chunks[0];
-    let at: Vec<(usize, usize, u64, bool)> = chunk
-        .placements
-        .iter()
-        .map(|p| (p.region, p.staging, p.transient, p.lanes.compact))
-        .collect();
-    // Pairs first, then the compact columns as one run; each compact
-    // column's staging and transient offset is half its offset in the run.
+fn single_lane_columns_halve_the_pool_bytes() {
+    let Some((device, queue, ledger, mut pool)) = mk_pool(1024 * ALIGN) else {
+        return;
+    };
+    let ctx = || GpuAllocCtx::new(&device, &queue, &ledger);
+    const LEN: usize = 10_000;
+    let f64s = col_f64((0..LEN).map(|i| i as f64 * 0.25).collect());
+    let f32s: Vec<f32> = (0..LEN).map(|i| i as f32 * 0.25).collect();
+    pool.add_column("f64".into(), &f64s, ctx()).unwrap();
+    let pairs = pool.used_bytes();
+    assert_eq!(pairs, column_region_bytes(LEN).unwrap());
+    assert_eq!(pairs, 80_128);
+    pool.add_column("f32".into(), &f32s, ctx()).unwrap();
+    let single = pool.used_bytes() - pairs;
+    assert_eq!(single, single_region_bytes(LEN));
+    assert_eq!(single, 40_192);
+    // An f64 column whose values happen to be f32-exact stays pairs.
+    assert_eq!(pool.slot("f64").unwrap().lanes, crate::ColumnLanes::Pair);
+    assert_eq!(pool.slot("f32").unwrap().lanes, crate::ColumnLanes::Single);
     assert_eq!(
-        at,
-        vec![
-            (1024, 1024, 0, true),
-            (0, 0, 0, false),
-            (2048, 1024 + 512, 512, true)
-        ]
+        read_column_values(ctx(), &pool, pool.handle_for("f32").unwrap()),
+        read_column_values(ctx(), &pool, pool.handle_for("f64").unwrap()),
     );
-    assert_eq!(chunk.byte_size, 2304);
-    assert_eq!(chunk.pair_bytes, 1024);
-    assert_eq!(chunk.compact_bytes(), 1280);
-    assert_eq!(chunk.staging_bytes, 1024 + 640);
-    assert_eq!(chunk.transient_bytes, 640);
+    // A mixed batch: one region of each size.
+    pool.add_columns(
+        &[
+            ("bx", &f32s as &dyn ColumnSource),
+            ("by", &f64s as &dyn ColumnSource),
+        ],
+        ctx(),
+    )
+    .unwrap();
+    assert_eq!(pool.used_bytes(), 2 * (pairs + single));
+    // Defragmentation copies regions as they are.
+    pool.remove_column("f64").unwrap();
+    pool.defragment(ctx()).unwrap();
+    assert_eq!(pool.used_bytes(), 2 * single + pairs);
+    assert_eq!(
+        read_column_values(ctx(), &pool, pool.handle_for("bx").unwrap()),
+        f32s.iter().map(|&v| f64::from(v)).collect::<Vec<_>>()
+    );
 }
 
-/// #317: f32 columns staged compact land in the pool as exactly the bytes a
-/// pair upload writes, padding included, on every resident upload path:
-/// `add_column`, `upsert_column`, the batch insert and the fixed batch
-/// upsert, each with f32 and f64 columns mixed.
+/// #630: f32 columns land in the pool as `[header: 1 lane word, count]`
+/// and one 4-byte value each, padding zeroed, on every resident upload
+/// path: `add_column`, `upsert_column`, the batch insert and the fixed batch
+/// upsert, each with f32 and f64 columns mixed. The same values declared as
+/// pairs keep the 8-byte layout, and both read back as the same values.
 #[test]
-fn compact_single_lane_uploads_match_the_pair_bytes_on_every_path() {
+fn single_lane_uploads_store_four_bytes_per_value_on_every_path() {
     let Some((device, queue, ledger, mut pool)) = mk_pool(256 * ALIGN) else {
         return;
     };
-    if !compact_device_or_skip(&device) {
-        return;
-    }
     let ctx = || GpuAllocCtx::new(&device, &queue, &ledger);
     let region_of = |pool: &ColumnPool, id: &str| {
         read_region_bytes(ctx(), pool, pool.handle_for(id).expect("column present"))
@@ -5017,7 +5057,9 @@ fn compact_single_lane_uploads_match_the_pair_bytes_on_every_path() {
     for len in [1usize, 31, 32, 33, 64, 65, 1000] {
         let values = awkward_f32(len);
         let region = column_region_bytes(len).unwrap();
-        let expected = pair_bytes(&values, region);
+        let single_region = single_region_bytes(len);
+        let expected = single_bytes(&values, single_region);
+        let reference_bytes = pair_bytes(&values, region);
         let compact = values.clone();
         let reference = PairF32(values.clone());
         let f64s = col_f64((0..len).map(|i| i as f64 * 0.1 + 1e9).collect());
@@ -5027,10 +5069,33 @@ fn compact_single_lane_uploads_match_the_pair_bytes_on_every_path() {
             .unwrap();
         pool.add_column(format!("ref{len}"), &reference, ctx())
             .unwrap();
-        assert!(pool.expand.is_some(), "the compact path ran");
-        assert_eq!(region_of(&pool, &format!("ref{len}")), expected, "{len}");
+        assert_eq!(
+            region_of(&pool, &format!("ref{len}")),
+            reference_bytes,
+            "{len}"
+        );
         assert_eq!(region_of(&pool, &format!("add{len}")), expected, "{len}");
+        // The `(first, second)` lanes a shader decodes: a single lane reads
+        // as `(value, 0)`, exactly the pair reference's words.
+        let read = |pool: &ColumnPool, id: &str| -> Vec<[u32; 2]> {
+            let handle = pool.handle_for(id).unwrap();
+            let words = read_column_words(ctx(), pool, handle);
+            match handle.lane_words() {
+                1 => words.iter().map(|&w| [w, 0]).collect(),
+                _ => words.chunks_exact(2).map(|p| [p[0], p[1]]).collect(),
+            }
+        };
+        assert_eq!(
+            read(&pool, &format!("add{len}")),
+            read(&pool, &format!("ref{len}")),
+            "{len}: the same values"
+        );
+        assert_eq!(
+            pool.slot(&format!("add{len}")).unwrap().byte_size,
+            single_region
+        );
         let slot = pool.slot(&format!("add{len}")).unwrap();
+        assert_eq!(slot.lanes, crate::ColumnLanes::Single);
         let reference_slot = pool.slot(&format!("ref{len}")).unwrap();
         assert_eq!(slot.len_values, len);
         assert_eq!(
@@ -5111,17 +5176,14 @@ fn compact_single_lane_uploads_match_the_pair_bytes_on_every_path() {
 }
 
 /// A ragged column's offsets and a triangle column's indices are index
-/// lanes, staged compact: the pool holds `(index bits, 0)` exactly as before,
-/// for indices past 2^24 too, and the ragged values (an f32 column) are
-/// compact as well.
+/// lanes, stored single (#630): the pool holds one `u32` word per index,
+/// exact past 2^24 too, and the ragged values (an f32 column) are single as
+/// well.
 #[test]
-fn compact_index_lanes_store_the_same_ragged_and_triangle_words() {
+fn index_lanes_store_one_word_per_ragged_offset_and_triangle_index() {
     let Some((device, queue, ledger, mut pool)) = mk_pool(64 * ALIGN) else {
         return;
     };
-    if !compact_device_or_skip(&device) {
-        return;
-    }
     let ctx = || GpuAllocCtx::new(&device, &queue, &ledger);
     let words = |pool: &ColumnPool, handle: ColumnHandle| -> Vec<u32> {
         read_region_bytes(ctx(), pool, handle)
@@ -5131,11 +5193,11 @@ fn compact_index_lanes_store_the_same_ragged_and_triangle_words() {
     };
     let expected = |lanes: &[u32], region: u64| -> Vec<u32> {
         let mut out = vec![0u32; (region / 4) as usize];
-        // The header (#630): two lane words per value, and the count.
-        out[0] = 2;
+        // The header (#630): one lane word per value, and the count.
+        out[0] = 1;
         out[2] = lanes.len() as u32;
         for (index, &lane) in lanes.iter().enumerate() {
-            out[4 + index * 2] = lane;
+            out[4 + index] = lane;
         }
         out
     };
@@ -5155,7 +5217,7 @@ fn compact_index_lanes_store_the_same_ragged_and_triangle_words() {
     let value_bits: Vec<u32> = values.iter().map(|v| v.to_bits()).collect();
     assert_eq!(
         words(&pool, ragged.values().unwrap()),
-        expected(&value_bits, column_region_bytes(70).unwrap())
+        expected(&value_bits, single_region_bytes(70))
     );
     assert_eq!(
         words(&pool, ragged.offsets().unwrap()),
@@ -5239,164 +5301,6 @@ fn a_single_lane_source_writing_a_second_lane_is_refused() {
     assert_eq!(
         read_column_values(ctx(), &pool, pool.handle_for("keep").unwrap()),
         keep
-    );
-}
-
-/// A column needing more workgroups than one grid row holds expands over
-/// several rows: the test hook narrows the row to three workgroups, so a
-/// column of eleven workgroups runs on a 3 x 4 grid and every value lands.
-#[test]
-fn a_compact_column_wider_than_one_grid_row_expands_fully() {
-    let Some((device, queue, ledger, mut pool)) = mk_pool(64 * ALIGN) else {
-        return;
-    };
-    if !compact_device_or_skip(&device) {
-        return;
-    }
-    let ctx = || GpuAllocCtx::new(&device, &queue, &ledger);
-    struct ResetGrid;
-    impl Drop for ResetGrid {
-        fn drop(&mut self) {
-            super::expand::FORCED_GRID_X.with(|forced| forced.set(None));
-        }
-    }
-    let _reset = ResetGrid;
-    super::expand::FORCED_GRID_X.with(|forced| forced.set(Some(3)));
-    let len = 64 * 10 + 5;
-    let values = awkward_f32(len);
-    let region = column_region_bytes(len).unwrap();
-    // 672 values in the padded region: eleven 64-wide workgroups.
-    assert_eq!((region / 8).div_ceil(64), 11);
-    let column = values.clone();
-    pool.add_column("wide".into(), &column, ctx()).unwrap();
-    pool.add_columns(&[("wide batch", &column as &dyn ColumnSource)], ctx())
-        .unwrap();
-    for id in ["wide", "wide batch"] {
-        assert_eq!(
-            read_region_bytes(ctx(), &pool, pool.handle_for(id).unwrap()),
-            pair_bytes(&values, region),
-            "{id}"
-        );
-    }
-}
-
-/// A compact run larger than one window is split into the fewest windows,
-/// not one per column: the test hook narrows the window to 1024 pool bytes,
-/// so a batch of compact columns of mixed sizes expands over windows whose
-/// boundaries fall inside columns, and every byte lands.
-#[test]
-fn a_compact_run_split_into_windows_expands_every_column() {
-    let Some((device, queue, ledger, mut pool)) = mk_pool(256 * ALIGN) else {
-        return;
-    };
-    if !compact_device_or_skip(&device) {
-        return;
-    }
-    let ctx = || GpuAllocCtx::new(&device, &queue, &ledger);
-    struct ResetWindow;
-    impl Drop for ResetWindow {
-        fn drop(&mut self) {
-            super::expand::FORCED_WINDOW.with(|forced| forced.set(None));
-        }
-    }
-    let _reset = ResetWindow;
-    super::expand::FORCED_WINDOW.with(|forced| forced.set(Some(1024)));
-    let lens = [1usize, 100, 33, 300, 64, 7];
-    let sources: Vec<Vec<f32>> = lens
-        .iter()
-        .enumerate()
-        .map(|(k, &len)| awkward_f32(len).iter().map(|v| v + k as f32).collect())
-        .collect();
-    let between = col_f64(vec![0.5; 40]);
-    let ids: Vec<String> = (0..lens.len()).map(|k| format!("w{k}")).collect();
-    let mut batch: Vec<(&str, &dyn ColumnSource)> = ids
-        .iter()
-        .zip(&sources)
-        .map(|(id, source)| (id.as_str(), source as &dyn ColumnSource))
-        .collect();
-    batch.insert(2, ("pairs", &between as &dyn ColumnSource));
-    pool.add_columns(&batch, ctx()).unwrap();
-    for (id, source) in ids.iter().zip(&sources) {
-        let region = column_region_bytes(source.len()).unwrap();
-        assert_eq!(
-            read_region_bytes(ctx(), &pool, pool.handle_for(id).unwrap()),
-            pair_bytes(&source, region),
-            "{id}"
-        );
-    }
-    assert_eq!(
-        read_column_values(ctx(), &pool, pool.handle_for("pairs").unwrap()),
-        between
-    );
-}
-
-/// The compact upload's cost at 10M f32 values: staging bytes and upload
-/// time against the pair upload of the same values (`PairF32`, the old
-/// path). Run with `--ignored --nocapture`.
-#[test]
-#[ignore = "timing benchmark: 10M values"]
-fn compact_upload_timing_for_ten_million_f32_values() {
-    const VALUES: usize = 10_000_000;
-    let region = column_region_bytes(VALUES).unwrap();
-    let Some((device, queue, ledger, mut pool)) = mk_pool(region + ALIGN) else {
-        return;
-    };
-    if !compact_device_or_skip(&device) {
-        return;
-    }
-    let ctx = || GpuAllocCtx::new(&device, &queue, &ledger);
-    let data: Vec<f32> = (0..VALUES).map(|i| i as f32 * 0.5).collect();
-    let compact = data;
-    let pair = PairF32(compact.clone());
-    let wait = || {
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: Some(std::time::Duration::from_secs(120)),
-            })
-            .expect("poll");
-    };
-    // Warm the expansion pipeline so the timing is the upload's.
-    pool.add_column("warm".into(), &vec![1.0f32; 64], ctx())
-        .unwrap();
-    pool.remove_column("warm").unwrap();
-    wait();
-
-    let lanes = StagedLanes::of(
-        ExpandLimits::of(&device),
-        crate::ColumnLanes::Single,
-        false,
-        VALUES,
-    );
-    // One column at a time: the pool holds one 80 MB region.
-    let measure = |pool: &mut ColumnPool, source: &dyn ColumnSource| {
-        ledger.reset_peak();
-        let before = ledger.snapshot().total_bytes();
-        let started = std::time::Instant::now();
-        pool.add_column("timed".into(), source, ctx()).unwrap();
-        wait();
-        let ms = started.elapsed().as_secs_f64() * 1000.0;
-        let peak = ledger.peak_bytes().saturating_sub(before);
-        let bytes = read_region_bytes(ctx(), pool, pool.handle_for("timed").unwrap());
-        pool.remove_column("timed").unwrap();
-        wait();
-        (ms, peak, bytes)
-    };
-    let (pair_ms, pair_peak, pair_bytes) = measure(&mut pool, &pair);
-    let (compact_ms, compact_peak, compact_bytes) = measure(&mut pool, &compact);
-    println!(
-        "COMPACT_UPLOAD values={VALUES} region={region} \
-         pair_staging={region} compact_staging={} compact_transient={} \
-         pair_ms={pair_ms:.2} compact_ms={compact_ms:.2} \
-         pair_upload_peak={pair_peak} compact_upload_peak={compact_peak}",
-        lanes.staged_bytes(region),
-        lanes.transient_bytes(region),
-    );
-    assert!(lanes.compact);
-    assert_eq!(lanes.staged_bytes(region), region / 2);
-    assert!(
-        compact_bytes == pair_bytes,
-        "the compact upload wrote other bytes"
     );
 }
 
