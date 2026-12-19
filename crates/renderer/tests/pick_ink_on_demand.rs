@@ -8,6 +8,12 @@
 //! sliding monotonic append, after a resize, on overlays and subplots and
 //! on a 3D panel. A frame prepared before a pick still paints after it.
 //!
+//! A pick draws a mask only in a box around the window it reads (#692): at
+//! least 256 x 256 mask texels, inside the panel. A later pick whose window
+//! lies in the box draws nothing; one outside it draws its own box, and a
+//! panel whose window the pick does not meet is not drawn. The counts below
+//! place each pick against those boxes.
+//!
 //! Grid, legend, title and axis lines are off, so the only ink is the data.
 
 #[path = "support/harness.rs"]
@@ -175,8 +181,8 @@ fn move_dot(r: &mut Renderer, x: f64, y: f64) {
 }
 
 /// Changed frames with no pick draw and allocate no mask. The first pick after a change
-/// draws the panel once, and a later pick of the unchanged chart draws
-/// nothing.
+/// draws the panel once, and a later pick of the unchanged chart inside the
+/// box it drew draws nothing; a hover outside the box draws its own (#692).
 #[test]
 fn a_frame_nothing_picks_draws_no_mask() {
     let mut r = renderer();
@@ -201,18 +207,27 @@ fn a_frame_nothing_picks_draws_no_mask() {
         "the mask is allocated by the first pick: {unpicked} -> {picked}, mask {mask}"
     );
     assert_eq!(hit_series(&pick(&mut r, id, at, 1.0)), Some(("dot", 0)));
-    // A hover that moves over an unchanged chart, and a frame that redraws
-    // it unchanged, draw nothing.
-    let away = placed(&r, id, 8.0, 80.0);
-    assert_eq!(pick(&mut r, id, away, 1.0).hit, None);
+    // A hover that moves inside the box over an unchanged chart, and a
+    // frame that redraws it unchanged, draw nothing. The box is centred on
+    // `at` (295, 229): x 167..423, y 102..358.
+    let near = placed(&r, id, 4.5, 40.0);
+    assert_eq!(pick(&mut r, id, near, 1.0).hit, None);
     draw(&mut r, id);
     assert_eq!(hit_series(&pick(&mut r, id, at, 1.0)), Some(("dot", 0)));
     assert_eq!(r.ink_mask_draw_count(), 1, "an unchanged chart draws none");
+    // A hover above the box, at (377, 91), draws a box of its own (#692):
+    // x 224..480, y 0..256, which holds `at` again.
+    let away = placed(&r, id, 8.0, 80.0);
+    assert_eq!(pick(&mut r, id, away, 1.0).hit, None);
+    assert_eq!(r.ink_mask_draw_count(), 2, "a hover outside the box");
+    assert_eq!(hit_series(&pick(&mut r, id, at, 1.0)), Some(("dot", 0)));
+    assert_eq!(r.ink_mask_draw_count(), 2);
 
-    // One more change, shown and then picked: one more mask.
+    // One more change, shown and then picked: one more mask, whose box
+    // around (345, 114), x 216..472 and y 0..256, holds `at`.
     move_dot(&mut r, 7.0, 70.0);
     draw(&mut r, id);
-    assert_eq!(r.ink_mask_draw_count(), 1);
+    assert_eq!(r.ink_mask_draw_count(), 2);
     let new = placed(&r, id, 7.0, 70.0);
     assert_eq!(hit_series(&pick(&mut r, id, new, 1.0)), Some(("dot", 0)));
     assert_eq!(
@@ -220,7 +235,7 @@ fn a_frame_nothing_picks_draws_no_mask() {
         None,
         "the old place is empty"
     );
-    assert_eq!(r.ink_mask_draw_count(), 2);
+    assert_eq!(r.ink_mask_draw_count(), 3);
 }
 
 /// An upload of a column the chart does not read moves the stamp and no
@@ -240,15 +255,17 @@ fn an_unrelated_upload_draws_no_mask() {
 /// A pick right after a data change, before any frame shows it, reads the
 /// ink of the chart as it now stands: the nearest datum and the ink come
 /// from the same data. The frame that follows draws no mask, and the pick
-/// after it answers the same.
+/// after it answers the same. Both places lie in one box (#692): the box
+/// around `old` (181, 229) is x 53..309, y 102..358 and holds `new`
+/// (246, 183).
 #[test]
 fn a_pick_right_after_a_data_change_reads_the_new_ink() {
     let mut r = renderer();
     let id = one_dot(&mut r);
     let old = placed(&r, id, 2.0, 20.0);
-    let new = placed(&r, id, 7.0, 70.0);
+    let new = placed(&r, id, 4.0, 40.0);
     assert_eq!(hit_series(&pick(&mut r, id, old, 1.0)), Some(("dot", 0)));
-    move_dot(&mut r, 7.0, 70.0);
+    move_dot(&mut r, 4.0, 40.0);
     let before = (pick(&mut r, id, old, 1.0), pick(&mut r, id, new, 1.0));
     assert_eq!(before.0.hit, None, "the old place is empty");
     assert_eq!(hit_series(&before.1), Some(("dot", 0)));
@@ -315,7 +332,9 @@ fn a_pick_after_a_resize_reads_the_new_placement() {
             Some(("dot", 0)),
             "shown {shown}"
         );
-        let empty = placed(&r, id, 8.0, 80.0);
+        // An empty place inside the box drawn around `resized` (361, 458),
+        // x 233..489 and y 330..586 (#692).
+        let empty = placed(&r, id, 3.0, 30.0);
         assert_eq!(pick(&mut r, id, empty, 1.0).hit, None, "shown {shown}");
         assert_eq!(r.ink_mask_draw_count(), 2, "shown {shown}");
     }
@@ -376,9 +395,12 @@ fn a_frame_prepared_before_a_pick_paints_after_it() {
     assert!(harness::is_blue_rgba(dot), "the dot is painted: {dot:?}");
 }
 
-/// Each panel of a layered document has a mask of its own: the first pick
-/// draws them all, an edit of one layer's data draws that layer's again,
-/// and each layer hits with its own datum.
+/// Each panel of a layered document has a mask of its own: a pick draws
+/// the panels its window meets, an edit of one layer's data draws that
+/// layer's again, and each layer hits with its own datum. The base and the
+/// overlay share the left panel, the subplot has the right one; each pick
+/// below lies in its panel's box (#692): the left box, drawn around `base`
+/// (165, 237), is x 37..293 and y 104..360.
 #[test]
 fn overlays_and_subplots_draw_their_own_masks() {
     let mut r = renderer();
@@ -417,18 +439,28 @@ fn overlays_and_subplots_draw_their_own_masks() {
     let sub = placed_on(&shown.subplots[0].config, base_axes, 3.0, 30.0);
 
     assert_eq!(hit_series(&pick(&mut r, id, base, 1.0)), Some(("base", 0)));
-    assert_eq!(r.ink_mask_draw_count(), 3, "base, overlay and subplot");
+    assert_eq!(
+        r.ink_mask_draw_count(),
+        2,
+        "base and overlay; the pick does not read the subplot"
+    );
     let hit = pick(&mut r, id, over, 1.0);
     assert_eq!(hit_series(&hit), Some(("over", 0)));
     assert_eq!(layer_of(&hit, "over"), LayerRef::Overlay(0));
+    assert_eq!(r.ink_mask_draw_count(), 2);
     let hit = pick(&mut r, id, sub, 1.0);
     assert_eq!(hit_series(&hit), Some(("sub", 0)));
     assert_eq!(layer_of(&hit, "sub"), LayerRef::Subplot(0));
-    assert_eq!(r.ink_mask_draw_count(), 3);
+    assert_eq!(
+        r.ink_mask_draw_count(),
+        3,
+        "the subplot's, at its first pick"
+    );
 
-    // The overlay's point moves; no frame shows it before the pick.
-    r.upsert_column("ox", &harness::col(vec![180.0])).unwrap();
-    let moved = placed_on(&shown, overlay_axes, 180.0, 25.0);
+    // The overlay's point moves inside the left box; no frame shows it
+    // before the pick.
+    r.upsert_column("ox", &harness::col(vec![160.0])).unwrap();
+    let moved = placed_on(&shown, overlay_axes, 160.0, 25.0);
     assert_eq!(hit_series(&pick(&mut r, id, moved, 1.0)), Some(("over", 0)));
     assert_eq!(pick(&mut r, id, over, 1.0).hit, None);
     assert_eq!(r.ink_mask_draw_count(), 4, "only the overlay's mask");
