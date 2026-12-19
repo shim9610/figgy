@@ -1,16 +1,18 @@
-//! The map pipelines: one module, three entries (fill with the background,
-//! line, point), for the host's target and for exports.
+//! The map pipelines: one module, four pipelines (fill with the background,
+//! opaque line, translucent line, point), for the host's target and for
+//! exports.
 
 use super::MAP_SHADER;
 
 /// The sample count of a map export: fills have no other antialiasing.
 pub(crate) const EXPORT_SAMPLES: u32 = 4;
 
-/// The three map pipelines for one sample count, in draw-kind order.
+/// The four map pipelines for one sample count, in draw-kind order.
 #[derive(Clone, Debug)]
 pub(crate) struct MapPipelineSet {
     pub(crate) fill: wgpu::RenderPipeline,
     pub(crate) line: wgpu::RenderPipeline,
+    pub(crate) line_joined: wgpu::RenderPipeline,
     pub(crate) point: wgpu::RenderPipeline,
 }
 
@@ -19,6 +21,7 @@ impl MapPipelineSet {
         match kind {
             super::frame::DrawKind::Fill => &self.fill,
             super::frame::DrawKind::Line => &self.line,
+            super::frame::DrawKind::LineJoined => &self.line_joined,
             super::frame::DrawKind::Point => &self.point,
         }
     }
@@ -117,7 +120,14 @@ impl MapPipelines {
                 source: wgpu::ShaderSource::Wgsl(MAP_SHADER.source().into()),
             },
         );
-        let pipeline = |label: &'static str, vs: &'static str, fs: &'static str, count: u32| {
+        let pipeline = |label: &'static str,
+                        vs: &'static str,
+                        fs: (&'static str, &'static str),
+                        count: u32| {
+            // A multisampled target tests each pixel against its draw's
+            // clip (the `_clipped` fragment entries); a single-sampled one
+            // relies on the scissor.
+            let fs = if count > 1 { fs.1 } else { fs.0 };
             crate::gpu_compile::render_pipeline(
                 device,
                 cache,
@@ -152,9 +162,20 @@ impl MapPipelines {
             )
         };
         let set = |count: u32| MapPipelineSet {
-            fill: pipeline("map fill", "vs_fill", "fs_fill", count),
-            line: pipeline("map line", "vs_line", "fs_line", count),
-            point: pipeline("map point", "vs_point", "fs_point", count),
+            fill: pipeline("map fill", "vs_fill", ("fs_fill", "fs_fill_clipped"), count),
+            line: pipeline("map line", "vs_line", ("fs_line", "fs_line_clipped"), count),
+            line_joined: pipeline(
+                "map line joined",
+                "vs_line_joined",
+                ("fs_line_joined", "fs_line_joined_clipped"),
+                count,
+            ),
+            point: pipeline(
+                "map point",
+                "vs_point",
+                ("fs_point", "fs_point_clipped"),
+                count,
+            ),
         };
         let target = set(sample_count);
         let export = (sample_count != EXPORT_SAMPLES).then(|| set(EXPORT_SAMPLES));

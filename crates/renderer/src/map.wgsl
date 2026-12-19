@@ -8,24 +8,43 @@ struct MapOut {
     @builtin(position) position: vec4<f32>,
     // Frame-local physical pixels.
     @location(0) local: vec2<f32>,
+    // The premultiplied colour in the target's encoding (`MapStyle`).
     @location(1) @interpolate(flat) color: vec4<f32>,
-    // Lines: the segment's ends. Points: the centre (xy).
+    // Lines: the segment's length (x). Points: the centre (xy).
     @location(2) @interpolate(flat) shape: vec4<f32>,
     // Lines: the half-width. Points: the radius.
     @location(3) @interpolate(flat) extent: f32,
     // The draw's pixels (`MapDraw::clip`).
     @location(4) @interpolate(flat) clip: vec4<f32>,
     // Lines: the far end of the segment before and of the one after, in
-    // the same item (`map_segment`).
+    // the same item (`map_segment`), in the segment's own frame.
     @location(5) @interpolate(flat) neighbours: vec4<f32>,
     // Lines: bit 0 when the segment before exists, bit 1 the one after.
     @location(6) @interpolate(flat) joins: u32,
 }
 
+// A fill's vertex: no shape.
+struct MapFillOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) @interpolate(flat) color: vec4<f32>,
+    @location(4) @interpolate(flat) clip: vec4<f32>,
+}
+
+// An opaque line's or a point's vertex: `MapOut` without the joins.
+struct MapLineOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) @interpolate(flat) color: vec4<f32>,
+    @location(2) @interpolate(flat) shape: vec4<f32>,
+    @location(3) @interpolate(flat) extent: f32,
+    @location(4) @interpolate(flat) clip: vec4<f32>,
+}
+
 // Fill triangles, and the background (a triangle over the whole frame).
 @vertex
-fn vs_fill(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MapOut {
-    var out: MapOut;
+fn vs_fill(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MapFillOut {
+    var out: MapFillOut;
     let d = map_draws[ii];
     out.clip = d.clip;
     if d.style == MAP_BACKGROUND {
@@ -44,12 +63,22 @@ fn vs_fill(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     return out;
 }
 
+// Every fragment entry has a `_clipped` twin for multisampled targets,
+// which also discards a pixel outside the draw's clip (`map_inside`): some
+// implementations apply the scissor per sample, so a tile's buffered
+// geometry would reach a neighbour's pixel at a seam. A single-sampled
+// target relies on the per-draw scissor and skips the test.
 @fragment
-fn fs_fill(in: MapOut) -> @location(0) vec4<f32> {
+fn fs_fill(in: MapFillOut) -> @location(0) vec4<f32> {
+    return in.color;
+}
+
+@fragment
+fn fs_fill_clipped(in: MapFillOut) -> @location(0) vec4<f32> {
     if !map_inside(in.local, in.clip) {
         discard;
     }
-    return map_output(in.color, 1.0);
+    return in.color;
 }
 
 // The corner `c` (0..6) of a quad as two triangles: x along, y across.
@@ -104,11 +133,12 @@ fn map_segment(s: MapSection, k: u32) -> MapSegment {
 
 // Six vertices per segment (`map_segment`). The quad covers the segment's
 // capsule (round caps, so consecutive segments join round) and its
-// antialiasing fringe; the fragment stage gives the pixels two consecutive
-// capsules share to one of them, so a translucent line is not darker at
-// its joins.
-@vertex
-fn vs_line(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MapOut {
+// antialiasing fringe. With `joins` (a translucent line) the vertex also
+// carries the neighbouring segments' far ends, and the fragment stage gives
+// the pixels two consecutive capsules share to one of them, so the line is
+// not darker at its joins; an opaque line looks the same blended once or
+// twice and skips that work (`vs_line`, `vs_line_joined`).
+fn map_line_vertex(vi: u32, ii: u32, joins: bool) -> MapOut {
     var out: MapOut;
     let d = map_draws[ii];
     out.clip = d.clip;
@@ -136,9 +166,7 @@ fn vs_line(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     out.color = style.line;
     out.shape = vec4<f32>(a, b);
     out.extent = half;
-    // An opaque line looks the same blended once or twice: only a
-    // translucent one pays for the joins.
-    if style.line.a < 1.0 {
+    if joins {
         if g.has.x {
             out.neighbours = vec4<f32>(map_vertex(d, s, g.prev), out.neighbours.zw);
             out.joins = 1u;
@@ -149,6 +177,17 @@ fn vs_line(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
         }
     }
     return out;
+}
+
+@vertex
+fn vs_line(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MapLineOut {
+    let v = map_line_vertex(vi, ii, false);
+    return MapLineOut(v.position, v.local, v.color, v.shape, v.extent, v.clip);
+}
+
+@vertex
+fn vs_line_joined(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MapOut {
+    return map_line_vertex(vi, ii, true);
 }
 
 // The distance from `p` to the segment `a`-`b`.
@@ -162,27 +201,56 @@ fn map_segment_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
 // How much nearer a later segment must be to take a pixel of a join.
 const MAP_JOIN_MARGIN_PX: f32 = 0.01;
 
+fn map_line_fragment(in: MapLineOut) -> vec4<f32> {
+    let dist = map_segment_distance(in.local, in.shape.xy, in.shape.zw);
+    return map_output(in.color, in.extent + 0.5 - dist);
+}
+
 @fragment
-fn fs_line(in: MapOut) -> @location(0) vec4<f32> {
+fn fs_line(in: MapLineOut) -> @location(0) vec4<f32> {
+    return map_line_fragment(in);
+}
+
+@fragment
+fn fs_line_clipped(in: MapLineOut) -> @location(0) vec4<f32> {
     if !map_inside(in.local, in.clip) {
         discard;
     }
+    return map_line_fragment(in);
+}
+
+// A translucent line: a pixel nearer the segment before (or as near) or
+// nearer the segment after belongs to that segment, so each pixel of a join
+// is drawn once. Near a tie the earlier segment keeps the pixel, by a
+// margin wider than the difference between two draws' interpolated
+// positions.
+fn map_line_joined_fragment(in: MapOut) -> vec4<f32> {
+    var keep = 1.0;
     let a = in.shape.xy;
     let b = in.shape.zw;
     let dist = map_segment_distance(in.local, a, b);
-    // A pixel nearer the segment before (or as near) or nearer the segment
-    // after belongs to that segment: each pixel of a join is drawn once.
-    // Near a tie the earlier segment keeps the pixel, by a margin wider
-    // than the difference between two draws' interpolated positions.
     if (in.joins & 1u) != 0u
         && map_segment_distance(in.local, in.neighbours.xy, a) <= dist + MAP_JOIN_MARGIN_PX {
-        discard;
+        keep = 0.0;
     }
     if (in.joins & 2u) != 0u
         && map_segment_distance(in.local, b, in.neighbours.zw) < dist - MAP_JOIN_MARGIN_PX {
+        keep = 0.0;
+    }
+    return map_output(in.color, in.extent + 0.5 - dist) * keep;
+}
+
+@fragment
+fn fs_line_joined(in: MapOut) -> @location(0) vec4<f32> {
+    return map_line_joined_fragment(in);
+}
+
+@fragment
+fn fs_line_joined_clipped(in: MapOut) -> @location(0) vec4<f32> {
+    if !map_inside(in.local, in.clip) {
         discard;
     }
-    return map_output(in.color, in.extent + 0.5 - dist);
+    return map_line_joined_fragment(in);
 }
 
 // The quad's margin past a point's radius, for its antialiasing.
@@ -190,8 +258,8 @@ const MAP_POINT_MARGIN_PX: f32 = 2.0;
 
 // Six vertices per point: a round marker.
 @vertex
-fn vs_point(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MapOut {
-    var out: MapOut;
+fn vs_point(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MapLineOut {
+    var out: MapLineOut;
     let d = map_draws[ii];
     out.clip = d.clip;
     let s = map_section(d);
@@ -209,11 +277,20 @@ fn vs_point(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     return out;
 }
 
+fn map_point_fragment(in: MapLineOut) -> vec4<f32> {
+    let dist = length(in.local - in.shape.xy) - in.extent;
+    return map_output(in.color, 0.5 - dist);
+}
+
 @fragment
-fn fs_point(in: MapOut) -> @location(0) vec4<f32> {
+fn fs_point(in: MapLineOut) -> @location(0) vec4<f32> {
+    return map_point_fragment(in);
+}
+
+@fragment
+fn fs_point_clipped(in: MapLineOut) -> @location(0) vec4<f32> {
     if !map_inside(in.local, in.clip) {
         discard;
     }
-    let dist = length(in.local - in.shape.xy) - in.extent;
-    return map_output(in.color, 0.5 - dist);
+    return map_point_fragment(in);
 }

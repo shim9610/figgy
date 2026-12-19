@@ -240,12 +240,11 @@ impl MapCache {
             }
         }
         let (records, calls) = draws(config, &tiles, physical)?;
-        let styles = styles(config, scale);
+        let styles = styles(config, scale, self.pipelines.format.is_srgb());
         let globals = GlobalsGpu {
             size: [physical.0 as f32, physical.1 as f32],
-            srgb: u32::from(self.pipelines.format.is_srgb()),
-            pad: 0,
-            background: color(config.background),
+            pad: [0; 2],
+            background: color(config.background, self.pipelines.format.is_srgb()),
         };
         let globals = self.upload(
             "map globals",
@@ -327,21 +326,38 @@ impl MapCache {
 }
 
 /// A colour as the shader reads it: straight alpha, sRGB-encoded.
-fn color(c: crate::Color) -> [f32; 4] {
-    [c.r, c.g, c.b, c.a]
+/// `c` (straight alpha, sRGB-encoded) premultiplied, in the encoding of a
+/// target that stores sRGB (`srgb`, converted to linear) or not. Done once
+/// per frame here, so no vertex or fragment converts a colour.
+fn color(c: crate::Color, srgb: bool) -> [f32; 4] {
+    let channel = |v: f32| {
+        if !srgb {
+            v
+        } else if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    [
+        channel(c.r) * c.a,
+        channel(c.g) * c.a,
+        channel(c.b) * c.a,
+        c.a,
+    ]
 }
 
 /// The layer styles in document order, sizes in physical pixels. Never
 /// empty: a storage binding holds at least one element.
-fn styles(config: &MapConfig, scale: f32) -> Vec<StyleGpu> {
+fn styles(config: &MapConfig, scale: f32, srgb: bool) -> Vec<StyleGpu> {
     let none = [0.0; 4];
     let mut styles: Vec<StyleGpu> = config
         .layers
         .iter()
         .map(|s| StyleGpu {
-            fill: s.fill.map_or(none, color),
-            line: s.line.map_or(none, color),
-            point: s.point.map_or(none, color),
+            fill: s.fill.map_or(none, |c| color(c, srgb)),
+            line: s.line.map_or(none, |c| color(c, srgb)),
+            point: s.point.map_or(none, |c| color(c, srgb)),
             sizes: [s.line_width * 0.5 * scale, s.point_radius * scale, 0.0, 0.0],
         })
         .collect();
@@ -363,8 +379,12 @@ fn draws(
         origin: [0.0; 2],
         size: 0.0,
         buffer: 0.0,
-        base: 0,
-        section: 0,
+        vertices: 0,
+        indices: 0,
+        items: 0,
+        starts: 0,
+        widths: 0,
+        vertex_count: 0,
         style: u32::MAX,
         pad: 0,
         clip: [0.0, 0.0, w as f32, h as f32],
@@ -387,7 +407,13 @@ fn draws(
         let kinds = [
             (DrawKind::Fill, style.fill.is_some()),
             (
-                DrawKind::Line,
+                // An opaque line looks the same blended once or twice at a
+                // join; only a translucent one pays for the join test.
+                if style.line.is_some_and(|c| c.a < 1.0) {
+                    DrawKind::LineJoined
+                } else {
+                    DrawKind::Line
+                },
                 style.line.is_some() && style.line_width > 0.0,
             ),
             (
@@ -412,8 +438,10 @@ fn draws(
                     // vertex of a ring starts a segment.
                     let vertices = match (kind, section.kind) {
                         (DrawKind::Fill, SectionKind::Fill) => Some(section.index_count),
-                        (DrawKind::Line, SectionKind::Fill) => section.vertex_count.checked_mul(6),
-                        (DrawKind::Line, SectionKind::Line) => {
+                        (DrawKind::Line | DrawKind::LineJoined, SectionKind::Fill) => {
+                            section.vertex_count.checked_mul(6)
+                        }
+                        (DrawKind::Line | DrawKind::LineJoined, SectionKind::Line) => {
                             section.vertex_count.saturating_sub(1).checked_mul(6)
                         }
                         (DrawKind::Point, SectionKind::Point) => {
@@ -429,12 +457,19 @@ fn draws(
                     }
                     let record = u32::try_from(records.len())
                         .map_err(|_| crate::FiggyError::internal("map draw record index"))?;
+                    let word = |offset: u32| tile.base + offset / 4;
                     records.push(DrawGpu {
                         origin: tile.origin,
                         size: tile.size,
                         buffer: tile.buffer,
-                        base: tile.base,
-                        section: index,
+                        vertices: word(section.vertices),
+                        indices: word(section.indices),
+                        items: word(section.vertex_items),
+                        starts: word(section.item_starts),
+                        widths: u32::from(section.kind as u8)
+                            | u32::from(section.index_width) << 8
+                            | u32::from(section.item_width) << 16,
+                        vertex_count: section.vertex_count,
                         style: style_index as u32,
                         pad: 0,
                         clip: [

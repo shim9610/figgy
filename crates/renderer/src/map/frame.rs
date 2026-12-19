@@ -12,8 +12,8 @@ use super::create::MapPipelineSet;
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct GlobalsGpu {
     pub(crate) size: [f32; 2],
-    pub(crate) srgb: u32,
-    pub(crate) pad: u32,
+    pub(crate) pad: [u32; 2],
+    /// Premultiplied, in the target's encoding.
     pub(crate) background: [f32; 4],
 }
 
@@ -24,14 +24,22 @@ pub(crate) struct DrawGpu {
     pub(crate) origin: [f32; 2],
     pub(crate) size: f32,
     pub(crate) buffer: f32,
-    pub(crate) base: u32,
-    pub(crate) section: u32,
+    /// The section's streams as arena words (`MapDraw` in `map_tile.wgsl`),
+    /// read from its table entry on the CPU so no vertex reads it.
+    pub(crate) vertices: u32,
+    pub(crate) indices: u32,
+    pub(crate) items: u32,
+    pub(crate) starts: u32,
+    /// Kind, index width and item width in bytes 0, 1 and 2.
+    pub(crate) widths: u32,
+    pub(crate) vertex_count: u32,
     pub(crate) style: u32,
     pub(crate) pad: u32,
     pub(crate) clip: [f32; 4],
 }
 
-/// One layer style (`MapStyle` in `map_tile.wgsl`).
+/// One layer style (`MapStyle` in `map_tile.wgsl`): colours premultiplied,
+/// in the target's encoding.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct StyleGpu {
@@ -43,7 +51,7 @@ pub(crate) struct StyleGpu {
 
 const _: () = assert!(
     std::mem::size_of::<GlobalsGpu>() == 32
-        && std::mem::size_of::<DrawGpu>() == 48
+        && std::mem::size_of::<DrawGpu>() == 64
         && std::mem::size_of::<StyleGpu>() == 64
 );
 
@@ -51,7 +59,10 @@ const _: () = assert!(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DrawKind {
     Fill,
+    /// An opaque line (or outline).
     Line,
+    /// A translucent line, whose joins blend once (`fs_line_joined`).
+    LineJoined,
     Point,
 }
 

@@ -311,6 +311,135 @@ fn buffered_geometry_draws_once_at_tile_seams() {
     }
 }
 
+/// `frame` drawn into a single-sampled target of the renderer's format
+/// over white, read back as RGBA8.
+fn draw_single_sampled(renderer: &Renderer, frame: &renderer::MapFrame) -> RasterImage {
+    let (w, h) = frame.size();
+    let device = renderer.device().clone();
+    let queue = renderer.queue().clone();
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("map single-sampled target"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    let row = (w * 4).div_ceil(256) * 256;
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("map single-sampled readback"),
+        size: u64::from(row) * u64::from(h),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("map single-sampled paint"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        frame.draw(&mut pass);
+    }
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: Some(h),
+            },
+        },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit([encoder.finish()]);
+    let slice = buffer.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        })
+        .unwrap();
+    let data = slice.get_mapped_range().unwrap();
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        let start = (y * row) as usize;
+        rgba.extend_from_slice(&data[start..start + (w * 4) as usize]);
+    }
+    drop(data);
+    buffer.unmap();
+    RasterImage {
+        width: w,
+        height: h,
+        rgba,
+    }
+}
+
+#[test]
+fn single_sampled_targets_draw_buffered_geometry_once() {
+    // A single-sampled target has no per-pixel clip test: the scissor,
+    // whose edges are whole pixels, is the tile's clip (the `_clipped`
+    // fragment entries serve multisampled targets only).
+    let mut renderer = headless();
+    let mut archive = Archive {
+        max_level: 1,
+        ..Default::default()
+    };
+    for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        archive.tiles.insert(
+            id(1, x, y),
+            tile(&[Section::rect(0, [-0.03, -0.03, 1.03, 1.03])]),
+        );
+    }
+    let half = Color::new(0.0, 0.0, 0.0, 0.5);
+    let config = MapConfig::new(MapCamera::new(0.0, 0.0, 1.0), Color::WHITE)
+        .with_layer(MapLayerStyle::new(0).with_fill(half));
+    let map = renderer.register_map_chart(config).unwrap();
+    let frame = renderer
+        .map_chart(map)
+        .unwrap()
+        .prepare(&archive, (300, 300), 1.37)
+        .unwrap();
+    let image = draw_single_sampled(&renderer, &frame);
+    save(&image, "map_seams_single_sampled.png");
+    let first = pixel(&image, 0, 0);
+    assert!(
+        first[0] > 100 && first[0] < 155,
+        "half black over white: {first:?}"
+    );
+    for y in 0..image.height {
+        for x in 0..image.width {
+            assert_eq!(pixel(&image, x, y), first, "pixel {x}, {y}");
+        }
+    }
+}
+
 #[test]
 fn fill_outlines_draw_from_the_rings() {
     let mut renderer = headless();

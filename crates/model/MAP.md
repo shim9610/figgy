@@ -207,10 +207,16 @@ through its `MapChartId`; no general chart call takes it.
   the arena doubles with a GPU copy, up to the device's storage binding
   and buffer limits. Its bytes are reported as `map tiles` GPU memory.
 - **Draws.** Vertices are pulled from the arena in the shader. Each draw
-  has a 48-byte record (tile origin and size in pixels relative to the
-  view, buffer, word base, section, style, clip rectangle); a frame's draw
-  list is sized by the tiles and sections in view. Fills are triangles,
-  lines are one capsule quad per segment, points are circles.
+  has a 64-byte record (tile origin and size in pixels relative to the
+  view, buffer, the section's stream words and widths read from its table
+  entry, its vertex count, style, clip rectangle), so the shader reads no
+  section table; a frame's draw list is sized by the tiles and sections in
+  view. Fills are triangles, lines are one capsule quad per segment,
+  points are circles. Style colours are premultiplied, in the target's
+  encoding, once per frame on the CPU.
+- **Pipelines.** Four per sample count: fill (with the background),
+  opaque line, translucent line (with the join test below) and point.
+  Each entry's outputs carry only what its fragment stage reads.
 - **Outlines.** A layer's line style also strokes its fills' outlines,
   drawn from the fill's own vertices: a fill item is one ring, and its last
   vertex closes to its first. Edges a tile clip created lie on the
@@ -218,12 +224,15 @@ through its `MapChartId`; no general chart call takes it.
 - **Joins.** Two consecutive segments of a translucent line (or ring) share
   the pixels around their join: the fragment stage gives each one to the
   nearer segment (a tie to the earlier one), so a join blends once. An
-  opaque line skips the test; its join fringe blends twice. Positions go
+  opaque line draws on its own pipeline without the test; its join
+  fringe blends twice. Positions go
   from `f64` to `f32` relative to the view centre.
-- **Clip.** A tile draws inside its own rectangle only: a scissor per draw
-  and a per-pixel test in the fragment stage, so buffered geometry draws
-  once at a seam at every sample count. Neighbouring tiles share rounded
-  edges.
+- **Clip.** A tile draws inside its own rectangle only, so buffered
+  geometry draws once at a seam at every sample count. Its rectangle has
+  whole-pixel edges, shared with its neighbours, and is the draw's
+  scissor. A multisampled target also tests each pixel in the fragment
+  stage (the `_clipped` entries), since some implementations apply the
+  scissor per sample; a single-sampled target needs only the scissor.
 - **Exports.** PNG and RGBA exports draw at 4x MSAA and resolve.
 
 Known limits of this phase: segments that are not consecutive in one item
