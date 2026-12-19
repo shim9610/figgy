@@ -1210,6 +1210,90 @@ higher (lavapipe heatmap at the end, the browser's GPU process for the
 field and candle scenes): the larger modules compile to more code. Each
 column costs 16 more bytes of VRAM until the single-lane columns arrive.
 
+## Lane variants of the vertex-buffer pipelines (#630)
+
+The pipelines that read pool columns as vertex buffers (line, area,
+scatter, mapped scatter, error bar, stem, histogram bar and bin highlight,
+their ternary, 3D and pick ring forms, and the members of the sketch,
+milkyway and constellation styles) now take a per-slot lane mask
+(`SlotLanes`): a slot whose column holds one 4-byte lane binds a
+`Float32` or `Uint32` attribute at stride 4 into the same two-component
+input, which WebGPU fills with zero, so no WGSL changes. Each kind keeps
+its pair pipeline and a lazy table of variants: a layer asks for the mask
+its columns need, a missing variant is recorded, created after the build,
+and the frame's layers are built once more. This change still writes
+only pair columns, so every mask is the pair mask, no variant is created
+(a test checks the count stays 0) and every pixel and pick is the same.
+No WGSL module, bind group layout or entry point changes.
+
+Variants a family can reach once single-lane columns arrive, worst case
+over every column mix; a chart whose columns share one precision reaches
+one per family:
+
+| Family | Slots read | Variants (worst) |
+|---|---|---:|
+| Line (solid, dashed) | x, y, arc filler | 4 |
+| Line with a third or value column (ternary, 3D, colour-mapped) | x, y, filler, third | 8 |
+| Area fill | x, y, base | 8 |
+| Scatter, pick ring (plain) | x, y | 4 |
+| Scatter, pick ring (ternary, 3D) | x, y, third | 8 |
+| Mapped scatter, pick ring | x, y, style index, colour, size | 32 |
+| Mapped scatter, pick ring (ternary, 3D) | as above and third | 64 |
+| Error bars, stems | x, y, four error columns | 64 |
+| Mapped error bars | as above and style index | 128 |
+| Histogram bars, bin highlight | edges, values | 4 |
+
+lavapipe (Mesa, `MESA_SHADER_CACHE_DISABLE=true`, release), the scenes of
+`crates/renderer/tests/column_lanes_measure.rs` (f64 columns, three new:
+`line-fill`, `errorbars`, `histogram`), before (integration/0.20 at
+7fd617d0) and after alternating, each run in a fresh process, each side
+built in its own target directory; median (min–max) of 5 runs, 10 for the
+rows marked:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame | Peak RSS at the end |
+|---|---:|---:|---:|---:|---:|
+| Scatter, before | 0.24 s (0.23–0.27) | 0.18 s (0.17–0.20) | 0.28 s (0.25–0.37) | 124 MiB (123–124) | 173 MiB (172–174) |
+| Scatter, after | 0.23 s (0.22–0.24) | 0.18 s (0.17–0.18) | 0.27 s (0.27–0.28) | 124 MiB (123–125) | 174 MiB (172–174) |
+| Dashed line, before | 0.37 s (0.36–0.46) | 0.25 s (0.19–0.28) | 0.27 s (0.26–0.40) | 144 MiB (142–144) | 177 MiB (176–177) |
+| Dashed line, after | 0.38 s (0.36–0.41) | 0.20 s (0.20–0.22) | 0.28 s (0.26–0.40) | 143 MiB (141–144) | 175 MiB (173–177) |
+| Filled line (10), before | 0.32 s (0.31–0.46) | 0.27 s (0.26–0.35) | 0.25 s (0.24–0.43) | 128 MiB (128–128) | 175 MiB (174–176) |
+| Filled line (10), after | 0.32 s (0.31–0.37) | 0.27 s (0.27–0.28) | 0.25 s (0.24–0.27) | 128 MiB (126–128) | 174 MiB (174–176) |
+| Error bars, before | 0.32 s (0.30–0.36) | 0.25 s (0.25–0.32) | 0.26 s (0.26–0.28) | 129 MiB (129–129) | 177 MiB (177–177) |
+| Error bars, after | 0.31 s (0.30–0.32) | 0.26 s (0.25–0.32) | 0.28 s (0.26–0.45) | 129 MiB (128–129) | 177 MiB (175–177) |
+| Histogram, before | 0.33 s (0.31–0.40) | 0.27 s (0.25–0.34) | 0.24 s (0.23–0.26) | 140 MiB (140–140) | 169 MiB (167–169) |
+| Histogram, after | 0.31 s (0.30–0.33) | 0.27 s (0.25–0.31) | 0.25 s (0.23–0.28) | 140 MiB (140–140) | 169 MiB (168–169) |
+| Bars, before | 0.47 s (0.42–0.47) | 0.40 s (0.37–0.41) | 0.29 s (0.29–0.59) | 148 MiB (148–148) | 179 MiB (179–186) |
+| Bars, after | 0.45 s (0.43–0.59) | 0.42 s (0.37–0.46) | 0.31 s (0.29–0.68) | 148 MiB (148–149) | 178 MiB (178–186) |
+| Heatmap (10), before | 0.44 s (0.41–0.48) | 0.37 s (0.35–0.41) | 0.80 s (0.66–0.93) | 161 MiB (161–162) | 218 MiB (218–219) |
+| Heatmap (10), after | 0.43 s (0.41–0.65) | 0.38 s (0.35–0.52) | 0.80 s (0.64–1.49) | 161 MiB (161–162) | 218 MiB (217–219) |
+
+Headed Chromium with SwiftShader under Xvfb (`BROWSER_ARGS` as in
+[ci/README.md](README.md)), the scenes of
+`crates/web/tests/value_label_timing.rs` (one new: `xy`, 4,096 samples as
+a filled line, markers and y error bars), the GPU process's peak RSS
+sampled every 0.1 s, each run in a fresh browser, median (min–max):
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| XY (21 runs), before | 1.49 s (1.20–1.80) | 0.64 s (0.48–0.73) | 0.72 s (0.60–0.84) | 352 MiB (326–359) |
+| XY (21 runs), after | 1.55 s (1.36–1.94) | 0.63 s (0.55–0.72) | 0.75 s (0.63–0.82) | 350 MiB (342–359) |
+| Hexbin (3 runs), before | 1.85 s (1.71–1.98) | 0.36 s (0.35–0.40) | 0.42 s (0.37–0.51) | 441 MiB (439–441) |
+| Hexbin (3 runs), after | 1.70 s (1.59–2.17) | 0.39 s (0.38–0.40) | 0.51 s (0.32–0.54) | 440 MiB (436–440) |
+| Bar labels (3 runs), before | 1.54 s (1.44–1.68) | 0.10 s (0.09–0.12) | 1.14 s (0.94–1.25) | 389 MiB (378–398) |
+| Bar labels (3 runs), after | 1.71 s (1.53–2.35) | 0.10 s (0.10–0.11) | 0.97 s (0.66–1.01) | 391 MiB (380–392) |
+| Line (3 runs), before | 24.89 s (23.63–26.64) | 24.24 s (23.25–24.86) | 25.63 s (25.31–28.28) | 378 MiB (365–383) |
+| Line (3 runs), after | 24.46 s (23.46–25.03) | 23.54 s (22.72–24.55) | 27.55 s (26.30–28.08) | 379 MiB (367–384) |
+
+Every time is inside the spread of its runs. The XY scene's first frame
+measured 1.44 s against 1.62 s over the first 11 runs, each pair started
+with the before build; 10 more runs started with the after build measured
+1.48 s against 1.51 s, so the first gap followed the run order (all 21
+runs: 1.49 s against 1.55 s, ranges overlapping). The browser's line scene
+picks first in 27.55 s against 25.63 s, inside ranges of 26.30–28.08 s and
+25.31–28.28 s; its frames are unchanged. The release `figgy.wasm` grows
+by 40 KB (code section 10,299,148 to 10,333,778 bytes): the per-member
+creation functions the variants reuse.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
@@ -1308,3 +1392,10 @@ lavapipe 0.77초, 브라우저 3.72초로 분자(1.32초, 3.69초)와 같은 범
 데이터 셰이더 모듈 9개(line, scatter, errorbar, bar, field, 벡터 4종)는 `Renderer`를 만들 때 한꺼번에 컴파일하지 않고, 파이프라인이 처음 그 모듈을 읽을 때 컴파일한다(#692). Apple M4에서 첫 `Renderer::try_new`가 25.9 ms에서 0.5 ms로 줄었다. 대신 픽을 켤 때 픽 커널이 쓰는 모듈 4개를 컴파일해서 2.4 ms에서 20.1 ms가 되었다. 둘을 합치면 28 ms에서 21 ms다. WGSL, 파이프라인 서술자, 바인드 그룹 레이아웃, 예열 계약은 그대로이고, lavapipe 장면 측정의 시간 차이는 편차 안이며 첫 프레임 뒤 최대 메모리는 17–24 MiB 줄었다.
 
 #630에서는 모든 풀 컬럼과 스트리밍 버퍼의 컬럼 앞에 16바이트 헤더 `[레인 워드 수, 0, 값 개수, 0]`를 두고, 저장 버퍼를 읽는 셰이더가 새 조각 `column_lanes.wgsl`로 헤더를 읽어 값을 읽는다. 이번 변경은 아직 모든 컬럼을 2워드 `(hi, lo)`로 쓰므로 픽셀과 픽은 같고, 파이프라인 수도 변하지 않는다. 같은 컬럼의 값을 여러 번 읽는 자리(필드 축 검색, 쌍선형 셀, 삼각형 꼭짓점, 막대 엔벌로프 루프)는 헤더를 컬럼당 한 번만 읽고, 두 번째 레인은 `select` 대신 비트 마스크로 남긴다. 그 결과 lavapipe 히트맵 첫 픽의 차이(+0.28초, 이어서 +0.15초)가 사라졌다. 모듈은 1.7–4.8 KB 커졌고, lavapipe와 Chromium + SwiftShader의 시간은 모두 편차 안에 있다. 최대 메모리는 최대 5 MiB 늘었다.
+
+#630의 두 번째 단계에서는 풀 열을 정점 버퍼로 읽는 파이프라인(선, 면적, 산점도, 오차 막대, 줄기, 히스토그램과 그
+삼원·3D·선택 고리 형태, 스케치·은하수·별자리 스타일)이 슬롯별 레인 마스크를 받는다. 4바이트 한 레인 열은 같은
+두 성분 입력에 `Float32`나 `Uint32`로 묶이고 WebGPU가 빈 성분을 0으로 채우므로 WGSL은 바뀌지 않는다. 종류마다 쌍
+파이프라인과 지연 생성 변형 표를 두고, 없는 변형은 빌드 뒤에 만들어 그 프레임의 레이어를 한 번 더 만든다. 이
+변경은 아직 쌍 열만 쓰므로 변형은 하나도 만들어지지 않고 픽셀과 픽은 같다. lavapipe와 브라우저의 시간은 모두
+측정 범위 안이고, 릴리스 wasm은 40 KB 늘었다.

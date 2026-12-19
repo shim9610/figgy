@@ -16,7 +16,9 @@
 //! and `line` (#692): one line of `LINE_POINTS` noisy samples, whose later
 //! frame moves the x range, and `hexbin` (#692): a hexagonal grid of
 //! `HEX_COLS` × `HEX_ROWS` cells, whose first frame runs the GPU lattice
-//! check.
+//! check. `xy` (#630): `XY_POINTS` samples drawn as a filled solid line,
+//! filled-circle markers and symmetric y error bars, the vertex-buffer
+//! families whose pipelines take per-slot lanes.
 
 use figgy::FiggyChart;
 use renderer::config::{Category, TickVisibility};
@@ -166,6 +168,7 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         }
         "candles" | "candles-inked" => candles(name, config),
         "hexbin" => hexbin(config),
+        "xy" => xy(config),
         "line" => {
             config.bottom_x.min = 0.0;
             config.bottom_x.max = 100.0;
@@ -177,6 +180,73 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         }
         other => panic!("scene {other}"),
     }
+}
+
+/// The `xy` scene's sample count (#630).
+const XY_POINTS: usize = 4096;
+
+/// The `xy` scene's columns: a sine over x 0..`XY_POINTS` and its error.
+fn xy_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let x: Vec<f64> = (0..XY_POINTS).map(|i| i as f64).collect();
+    let y = x
+        .iter()
+        .map(|x| (x / XY_POINTS as f64 * 12.0).sin())
+        .collect();
+    let err = (0..XY_POINTS)
+        .map(|i| 0.05 + (i % 7) as f64 * 0.02)
+        .collect();
+    vec![("xy.x", x), ("xy.y", y), ("xy.err", err)]
+}
+
+/// The `xy` series (#630): one series with a line filled to its baseline,
+/// markers and y error bars.
+fn xy(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{
+        DataErrorBarStyleConfig, DataLineStyleConfig, DataScatterStyleConfig, ErrorBars, ErrorRef,
+        LineFill, LineInterpolation, ScatterShape, XySeries,
+    };
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = XY_POINTS as f64;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = -1.5;
+        axis.max = 1.5;
+    }
+    let kind = XySeries::new(
+        Some(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::from_rgb8(31, 119, 180))
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(4.0),
+        ),
+        Some(
+            DataLineStyleConfig::new()
+                .with_line_style(renderer::line::LineStylePreset::Solid)
+                .with_line_color(Color::from_rgb8(200, 40, 40))
+                .with_line_width(2.0)
+                .with_fill(Some(LineFill::ToBaseline(0.0)))
+                .with_fill_color(None)
+                .with_interpolation(LineInterpolation::Linear),
+        ),
+    )
+    .with_errors(Some(ErrorBars::new(
+        None,
+        Some(ErrorRef::Symmetric {
+            column: "xy.err".into(),
+        }),
+        DataErrorBarStyleConfig::new()
+            .with_error_bar_color(Color::from_rgb8(40, 40, 40))
+            .with_error_bar_width(1.0)
+            .with_error_bar_cap_size(3.0),
+    )));
+    (
+        config,
+        vec![SeriesConfig::new(
+            "xy",
+            "xy.x",
+            "xy.y",
+            DataRenderType::Xy(kind),
+        )],
+    )
 }
 
 /// The `line` scene's sample count (#692).
@@ -282,10 +352,10 @@ async fn first_frame_and_first_pick() {
     ]
     .into_iter()
     .chain(candle_columns())
-    .chain(if name == "line" {
-        line_columns()
-    } else {
-        Vec::new()
+    .chain(match name {
+        "line" => line_columns(),
+        "xy" => xy_columns(),
+        _ => Vec::new(),
     }) {
         chart.register_column_f64(id, &values).unwrap();
     }
