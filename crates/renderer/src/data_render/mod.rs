@@ -570,7 +570,7 @@ mod tests {
                 "figgy scatter mapped pipeline test",
             ),
             false,
-            None,
+            None, SlotLanes::PAIRS,
         );
         let picked = create_scatter_pipeline(
             &device,
@@ -586,7 +586,7 @@ mod tests {
             ),
             None,
             false,
-            None,
+            None, SlotLanes::PAIRS,
         );
         let picked_mapped = create_scatter_mapped_pipeline(
             &device,
@@ -601,7 +601,7 @@ mod tests {
                 "figgy picked point mapped ring pipeline test",
             ),
             false,
-            None,
+            None, SlotLanes::PAIRS,
         );
         let errorbar_mapped = create_errorbar_mapped_pipeline(
             &device,
@@ -611,7 +611,7 @@ mod tests {
             &style_bgl,
             &style_map_bgl,
             wgpu::TextureFormat::Bgra8Unorm,
-            1,
+            1, SlotLanes::PAIRS,
         );
         let bar_mapped = create_bar_pipeline(
             &device,
@@ -625,7 +625,7 @@ mod tests {
             (
                 "vs_envelope_mapped_bars",
                 "figgy mapped bar columnar pipeline",
-            ),
+            ), SlotLanes::PAIRS,
         );
 
         let _ = (mapped, picked, picked_mapped, errorbar_mapped, bar_mapped);
