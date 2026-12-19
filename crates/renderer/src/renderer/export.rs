@@ -1161,7 +1161,31 @@ impl Renderer {
         let _ = self.ensure_mesh_scratches(items, scale)?;
         self.prepare_arc_items(items, &mut panels)?;
         let (mut prepared_items, _) =
-            self.resolve_prepared_items(items, &panels, &export_target_pipelines)?;
+            match self.resolve_prepared_items(items, &panels, &export_target_pipelines)? {
+                // As in `prepare`: a missed lane variant (#630) is created
+                // and the layers built once more.
+                _ if export_target_pipelines.has_missed_lanes() => {
+                    export_target_pipelines.ensure_missed_lanes_for_items(
+                        &self.device,
+                        self.pipeline_cache.as_ref(),
+                        &self.transform_bgl,
+                        &self.style_bgl,
+                        &self.per_point_style_map_bgl,
+                        &self.point_value_map_bgl,
+                        [&self.surface_bgl, &self.view3d_value_map_bgl],
+                        &self.data_selection_bgl,
+                        &self.field_bgl,
+                        &self.vector_bgl,
+                        &self.star_data_bgl,
+                        &self.category_bar_data_bgl,
+                        &self.parallel_bgl,
+                        self.contour_label_pipelines.as_ref(),
+                        export_format,
+                    );
+                    self.resolve_prepared_items(items, &panels, &export_target_pipelines)?
+                }
+                built => built,
+            };
         self.attach_export_composites(
             items,
             &mut prepared_items,

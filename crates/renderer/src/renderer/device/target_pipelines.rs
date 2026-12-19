@@ -123,6 +123,21 @@ impl<'p> LaneRef<'p> {
     }
 }
 
+/// `layer`, built over the pair pipeline of `pipeline`, with the variant
+/// its slots' lanes need (#630); `None` when that variant is not created
+/// yet: the miss is recorded and the caller builds the layers again after
+/// `TargetPipelines::ensure_missed_lanes`.
+pub(in crate::renderer) fn with_lanes<'p, L>(
+    mut layer: L,
+    pipeline: LaneRef<'p>,
+    lanes: impl FnOnce(&L) -> data_render::SlotLanes,
+    set: impl FnOnce(&mut L, &'p wgpu::RenderPipeline),
+) -> Option<L> {
+    let variant = pipeline.get(lanes(&layer))?;
+    set(&mut layer, variant);
+    Some(layer)
+}
+
 /// Whether `item` is a 3D panel that draws a molecule series (#560).
 pub(in crate::renderer) fn draws_molecule(item: &PanelDraw<'_>) -> bool {
     item.chart_config.view_3d().is_some()
@@ -303,6 +318,7 @@ impl TargetPipelines {
     }
 
     /// The lane variants created, every kind and style set together.
+    #[cfg(test)]
     pub(in crate::renderer) fn lane_variant_count(&self) -> usize {
         self.precise_lanes
             .iter()

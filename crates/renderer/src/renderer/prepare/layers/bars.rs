@@ -291,6 +291,20 @@ impl PrepareContext<'_> {
                 crate::data_config::BarOrientation::Horizontal => (y_h, x_h),
             };
             let style_map = series.style.bar_map.as_ref();
+            // The variant the slots' lanes need (#630), resolved before the
+            // envelope's GPU work: a miss drops the layer, and the frame
+            // builds it again once the variant is created.
+            let Some(pipeline) = match style_map {
+                None => pipelines
+                    .precise_lanes(PrecisePipeline::Bar)
+                    .ok_or(FiggyError::internal("prepare ensured bar pipeline"))?,
+                Some(_) => pipelines
+                    .precise_lanes(PrecisePipeline::BarMapped)
+                    .ok_or(FiggyError::internal("prepare ensured mapped bar pipeline"))?,
+            }
+            .get(data_render::bar_lanes(&edges, &values)) else {
+                return Ok(None);
+            };
             Some(data_render::ColumnBarLayer {
                 envelope: Some(
                     pipelines
@@ -319,14 +333,7 @@ impl PrepareContext<'_> {
                             style_map.map(|map| &map.bind_group),
                         )?,
                 ),
-                pipeline: match style_map {
-                    None => pipelines
-                        .precise(PrecisePipeline::Bar)
-                        .ok_or(FiggyError::internal("prepare ensured bar pipeline"))?,
-                    Some(_) => pipelines
-                        .precise(PrecisePipeline::BarMapped)
-                        .ok_or(FiggyError::internal("prepare ensured mapped bar pipeline"))?,
-                },
+                pipeline,
                 transform_bg: &view.transform_bg,
                 style_bg: &series.style.bar_bg,
                 style_map_bg: style_map.map(|map| &map.bind_group),

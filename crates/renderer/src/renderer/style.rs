@@ -310,7 +310,7 @@ fn sketch_member(
 }
 
 impl StyleSet {
-    fn lanes(&self) -> &[data_render::LaneVariants] {
+    pub(super) fn lanes(&self) -> &[data_render::LaneVariants] {
         match self {
             Self::Sketch { lanes, .. } => lanes,
             Self::Milkyway(set) => &set.lanes,
@@ -327,6 +327,7 @@ impl StyleSet {
     }
 
     /// The lane variants created for this set (#630).
+    #[cfg(test)]
     pub(super) fn lane_variant_count(&self) -> usize {
         self.lanes()
             .iter()

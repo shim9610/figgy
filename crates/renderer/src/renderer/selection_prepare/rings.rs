@@ -126,20 +126,16 @@ impl PrepareContext<'_> {
         // component.
         let ternary_c = rt.ternary_c_column().map(&mut lookup).transpose()?;
         let ternary = |kind: TernaryPipeline| {
-            pipelines.ternary[kind as usize]
-                .as_ref()
-                .ok_or(FiggyError::internal(
-                    "prepare ensured the ternary pick ring pipeline",
-                ))
+            pipelines.ternary_lanes(kind).ok_or(FiggyError::internal(
+                "prepare ensured the ternary pick ring pipeline",
+            ))
         };
         // A 3D point's ring: the 3D ring entries with its height and
         // camera (#132).
         let view3d_ring = |kind: View3dPipeline| {
-            pipelines.view3d[kind as usize]
-                .as_ref()
-                .ok_or(FiggyError::internal(
-                    "prepare ensured the 3D pick ring pipeline",
-                ))
+            pipelines.view3d_lanes(kind).ok_or(FiggyError::internal(
+                "prepare ensured the 3D pick ring pipeline",
+            ))
         };
         let (third, view3d, pipeline) = match &columns.view3d {
             Some((z, binding)) => (
@@ -157,17 +153,19 @@ impl PrepareContext<'_> {
                 match (uses_mapped_pick, ternary_c.is_some()) {
                     (true, true) => ternary(TernaryPipeline::RingMapped)?,
                     (false, true) => ternary(TernaryPipeline::Ring)?,
-                    (true, false) => pipelines.precise(PrecisePipeline::PickRingMapped).ok_or(
-                        FiggyError::internal("prepare ensured mapped pick ring pipeline"),
-                    )?,
+                    (true, false) => pipelines
+                        .precise_lanes(PrecisePipeline::PickRingMapped)
+                        .ok_or(FiggyError::internal(
+                            "prepare ensured mapped pick ring pipeline",
+                        ))?,
                     (false, false) => pipelines
-                        .precise(PrecisePipeline::PickRing)
+                        .precise_lanes(PrecisePipeline::PickRing)
                         .ok_or(FiggyError::internal("prepare ensured pick ring pipeline"))?,
                 },
             ),
         };
-        picked.push(ColumnPickRingLayer {
-            pipeline,
+        let layer = ColumnPickRingLayer {
+            pipeline: pipeline.pairs,
             third,
             view3d,
             transform_bg: &view.transform_bg,
@@ -183,7 +181,14 @@ impl PrepareContext<'_> {
             color_value,
             size_value,
             instance,
-        });
+        };
+        // The variant the ring's slots need (#630); a miss leaves the ring
+        // out until the frame builds it again.
+        if let Some(layer) = with_lanes(layer, pipeline, ColumnPickRingLayer::lanes, |l, p| {
+            l.pipeline = p;
+        }) {
+            picked.push(layer);
+        }
         Ok(())
     }
 }

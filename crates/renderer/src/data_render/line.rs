@@ -265,6 +265,42 @@ pub struct ColumnLineLayer<'a> {
     pub view3d: Option<super::surface_mesh::View3dBinding>,
 }
 
+/// The lanes of a stroke's slots (#630); see [`ColumnLineLayer::lanes`].
+pub(crate) fn line_lanes(
+    x: &ColumnHandle,
+    y: &ColumnHandle,
+    arc: bool,
+    third: Option<&ColumnHandle>,
+) -> super::SlotLanes {
+    let mut lanes = super::SlotLanes::PAIRS
+        .with_column(0, x)
+        .with_column(2, x)
+        .with_column(1, y)
+        .with_column(3, y);
+    if !arc {
+        lanes = lanes.with_column(4, x).with_column(5, x);
+    }
+    if let Some(column) = third {
+        lanes = lanes.with_column(6, column).with_column(7, column);
+    }
+    lanes
+}
+
+impl ColumnLineLayer<'_> {
+    /// The lanes of each vertex slot `draw_line_layer` binds (#630): x at
+    /// 0 and 2, y at 1 and 3, the inert filler at 4 and 5 (the x column,
+    /// read at stride 0 when single, for a solid line; the arc pairs
+    /// otherwise), the third or value column at 6 and 7.
+    pub(crate) fn lanes(&self) -> super::SlotLanes {
+        line_lanes(
+            &self.x,
+            &self.y,
+            self.arc.is_some(),
+            self.value_map.map(|map| map.column).or(self.third).as_ref(),
+        )
+    }
+}
+
 /// The colour value of a colour-mapped stroke (`vs_main_mapped`): the value
 /// column, index-aligned with x and y, and the bind groups of the mapped
 /// line pipeline's groups 2 (the renderer's neutral value map, which the
@@ -297,6 +333,20 @@ pub struct ColumnAreaLayer<'a> {
     /// circle): one more trapezoid under the segment from the last point
     /// back to the first.
     pub closed: bool,
+}
+
+impl ColumnAreaLayer<'_> {
+    /// The lanes of each vertex slot the fill binds (#630): x at 0 and 2,
+    /// y at 1 and 3, the base at 4 and 5.
+    pub(crate) fn lanes(&self) -> super::SlotLanes {
+        super::SlotLanes::PAIRS
+            .with_column(0, &self.x)
+            .with_column(2, &self.x)
+            .with_column(1, &self.y)
+            .with_column(3, &self.y)
+            .with_column(4, &self.base)
+            .with_column(5, &self.base)
+    }
 }
 
 /// Issue one line-slot draw (the shared 6-slot binding scheme). Used for the

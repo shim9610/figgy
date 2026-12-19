@@ -48,21 +48,25 @@ impl PrepareContext<'_> {
         let style_bg =
             data_render::create_style_bind_group(&self.device, &self.style_bgl, &outline_buffer);
         let style_map = series.style.bar_map.as_ref();
+        let pipeline = match style_map {
+            Some(_) => pipelines
+                .precise_lanes(PrecisePipeline::BarSelectionMapped)
+                .ok_or(FiggyError::internal(
+                    "prepare ensured mapped histogram selection pipeline",
+                ))?,
+            None => pipelines
+                .precise_lanes(PrecisePipeline::BarSelection)
+                .ok_or(FiggyError::internal(
+                    "prepare ensured histogram selection pipeline",
+                ))?,
+        };
+        // The variant the bin's slots need (#630); a miss leaves the
+        // highlight out until the frame builds it again.
+        let Some(pipeline) = pipeline.get(data_render::bar_lanes(&edges, &values)) else {
+            return Ok(());
+        };
         selected_bars.push(ColumnBarSelectionLayer {
-            pipeline: match style_map {
-                Some(_) => pipelines
-                    .precise(PrecisePipeline::BarSelectionMapped)
-                    .ok_or(FiggyError::internal(
-                        "prepare ensured mapped histogram selection pipeline",
-                    ))?,
-                None => {
-                    pipelines
-                        .precise(PrecisePipeline::BarSelection)
-                        .ok_or(FiggyError::internal(
-                            "prepare ensured histogram selection pipeline",
-                        ))?
-                }
-            },
+            pipeline,
             transform_bg: &view.transform_bg,
             style_bg,
             style_map_bg: style_map.map(|map| &map.bind_group),

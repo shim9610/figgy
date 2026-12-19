@@ -18279,3 +18279,89 @@ fn data_shader_modules_compile_when_a_pipeline_first_needs_them() {
         .unwrap();
     assert_eq!(renderer.pipelines.shaders.compiled(), [true; 9]);
 }
+
+/// The lane variants (#630): a frame of pair columns creates none and
+/// misses none; a mask a layer asked for and missed is created by the next
+/// prepare, which builds its layers once more, and is created only once.
+#[test]
+fn lane_variants_are_created_once_for_the_masks_a_frame_missed() {
+    let Some(mut r) = state_test_renderer() else {
+        return;
+    };
+    add_state_test_xy(&mut r, "x", "y", vec![0.0, 1.0, 2.0, 3.0]);
+    let single = data_render::SlotLanes(u8::MAX);
+    let mut total = 0;
+    for style in [
+        DrawStyle::Precise,
+        DrawStyle::Sketch(Default::default()),
+        DrawStyle::Milkyway(Default::default()),
+        DrawStyle::Constellation(Default::default()),
+    ] {
+        let mut config = crate::default::default_config();
+        config.draw_style = style.clone();
+        let rect = config.chart_area.0;
+        let id = r
+            .register_chart(
+                config.clone(),
+                vec![state_test_scatter_line("s", None, "x", "y")],
+            )
+            .unwrap();
+        let mut view = r
+            .create_chart_view(&Chart::new(config.clone()), rect, crate::ViewOptions::new())
+            .unwrap();
+        let prepare = |r: &mut Renderer, view: &mut ChartView| {
+            drop(
+                r.prepare_registered(&mut [RegisteredChartDrawItem { chart_id: id, view }])
+                    .unwrap(),
+            );
+        };
+        prepare(&mut r, &mut view);
+        // The variants an earlier style created stay.
+        let before = r.pipelines.lane_variant_count();
+        assert_eq!(before, total, "{style:?}: pair columns need no variant");
+        assert!(!r.pipelines.has_missed_lanes(), "{style:?}");
+
+        // Ask every table this style's layers read for the all-single mask.
+        let asked = match r.pipelines.style_set(&style) {
+            None => {
+                for kind in [PrecisePipeline::Line, PrecisePipeline::Scatter] {
+                    let table = r.pipelines.precise_lanes(kind).unwrap();
+                    assert!(table.get(single).is_none());
+                }
+                2
+            }
+            Some(set) => {
+                for table in set.lanes() {
+                    assert!(table.get(single).is_none());
+                }
+                set.lanes().len()
+            }
+        };
+        assert!(r.pipelines.has_missed_lanes(), "{style:?}");
+        prepare(&mut r, &mut view);
+        assert!(!r.pipelines.has_missed_lanes(), "{style:?}");
+        assert_eq!(
+            r.pipelines.lane_variant_count(),
+            before + asked,
+            "{style:?}"
+        );
+        prepare(&mut r, &mut view);
+        assert_eq!(
+            r.pipelines.lane_variant_count(),
+            before + asked,
+            "{style:?}: a variant is created once"
+        );
+        total += asked;
+        if style == DrawStyle::Precise {
+            for kind in [PrecisePipeline::Line, PrecisePipeline::Scatter] {
+                assert!(
+                    r.pipelines
+                        .precise_lanes(kind)
+                        .unwrap()
+                        .get(single)
+                        .is_some()
+                );
+            }
+        }
+    }
+}

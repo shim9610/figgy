@@ -140,6 +140,15 @@ pub struct ColumnBarLayer<'a> {
     pub values: ColumnHandle,
 }
 
+/// The lanes of a histogram bar or bin highlight's slots (#630).
+#[cfg(any(test, feature = "bar"))]
+pub(crate) fn bar_lanes(edges: &ColumnHandle, values: &ColumnHandle) -> super::SlotLanes {
+    super::SlotLanes::PAIRS
+        .with_column(0, edges)
+        .with_column(1, edges)
+        .with_column(2, values)
+}
+
 /// One selected histogram bin. The instance index is the only geometric
 /// selection state: the vertex entry reads the exact edge/value pairs from the
 /// same pool columns as the normal bar draw. `style_bg` is the selection's

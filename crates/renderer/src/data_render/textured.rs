@@ -227,25 +227,6 @@ impl SlotLanes {
     }
 }
 
-/// The [`SlotLanes`] of each family a drawing style's set binds (#630): a
-/// style set is created whole for one of these, as the precise kinds are
-/// per mask.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) struct StyleLanes {
-    pub(crate) line: SlotLanes,
-    pub(crate) scatter: SlotLanes,
-    pub(crate) errorbar: SlotLanes,
-}
-
-impl StyleLanes {
-    /// Every family binds pairs.
-    pub(crate) const PAIRS: Self = Self {
-        line: SlotLanes::PAIRS,
-        scatter: SlotLanes::PAIRS,
-        errorbar: SlotLanes::PAIRS,
-    };
-}
-
 /// The variants of one vertex-buffer pipeline kind for single-lane columns
 /// (#630), by [`SlotLanes`]: each created by the first frame
 /// that draws its mask, as the kinds themselves are (#341). The table is a
@@ -289,13 +270,6 @@ impl LaneVariants {
         found
     }
 
-    /// Whether `lanes` has its variant.
-    pub(crate) fn has(&self, lanes: SlotLanes) -> bool {
-        self.table
-            .as_ref()
-            .is_some_and(|table| table[lanes.index()].is_some())
-    }
-
     /// Take the missed masks, clearing them.
     pub(crate) fn take_missed(&mut self) -> impl Iterator<Item = SlotLanes> + use<> {
         let words: [u64; SlotLanes::COUNT / 64] =
@@ -321,6 +295,7 @@ impl LaneVariants {
     }
 
     /// The variants created, for the pipeline counts a measurement reports.
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.table
             .as_ref()

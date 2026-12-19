@@ -359,6 +359,39 @@ pub struct ColumnScatterLayer<'a> {
     /// `issue_series_surfaces`. `None` for every other series.
     pub view3d: Option<super::surface_mesh::View3dBinding>,
 }
+impl ColumnScatterLayer<'_> {
+    /// The lanes of each vertex slot the scatter draw binds (#630): slot 0 is the
+    /// quad, x at 1, y at 2; the third column at 3, or, mapped, the style
+    /// index, colour and size values at 3, 4 and 5 (x as filler) and the
+    /// third at 6.
+    pub(crate) fn lanes(&self) -> super::SlotLanes {
+        scatter_lanes(
+            [&self.x, &self.y],
+            self.style_map_bg.is_some(),
+            [self.style_index, self.color_value, self.size_value],
+            self.third,
+        )
+    }
+}
+
+/// The lanes of a scatter or pick ring draw's slots (#630).
+pub(crate) fn scatter_lanes(
+    [x, y]: [&ColumnHandle; 2],
+    mapped: bool,
+    maps: [Option<ColumnHandle>; 3],
+    third: Option<ColumnHandle>,
+) -> super::SlotLanes {
+    let mut lanes = super::SlotLanes::PAIRS.with_column(1, x).with_column(2, y);
+    if mapped {
+        for (slot, column) in (3..).zip(maps) {
+            lanes = lanes.with_column(slot, column.as_ref().unwrap_or(x));
+        }
+    }
+    if let Some(third) = third {
+        lanes = lanes.with_column(if mapped { 6 } else { 3 }, &third);
+    }
+    lanes
+}
 
 pub struct ColumnPickRingLayer<'a> {
     pub pipeline: &'a wgpu::RenderPipeline,
@@ -380,4 +413,18 @@ pub struct ColumnPickRingLayer<'a> {
     /// See [`ColumnScatterLayer::view3d`]: the ring of a 3D series, in the
     /// live slot through `vs_pick_ring_3d`.
     pub view3d: Option<super::surface_mesh::View3dBinding>,
+}
+impl ColumnPickRingLayer<'_> {
+    /// The lanes of each vertex slot the pick ring binds (#630): slot 0 is the
+    /// quad, x at 1, y at 2; the third column at 3, or, mapped, the style
+    /// index, colour and size values at 3, 4 and 5 (x as filler) and the
+    /// third at 6.
+    pub(crate) fn lanes(&self) -> super::SlotLanes {
+        scatter_lanes(
+            [&self.x, &self.y],
+            self.style_map_bg.is_some(),
+            [self.style_index, self.color_value, self.size_value],
+            self.third,
+        )
+    }
 }

@@ -152,3 +152,29 @@ pub struct ColumnErrorBarDraw<'a> {
     pub err_x_hi: ColumnHandle,
     pub style_index: Option<ColumnHandle>,
 }
+
+impl ColumnErrorBarDraw<'_> {
+    /// The lanes of each vertex slot the draw binds (#630): x, y and the
+    /// four error columns at 0 to 5, the style index at 6 when mapped (x as
+    /// filler).
+    pub(crate) fn lanes(&self) -> super::SlotLanes {
+        let mut lanes = super::SlotLanes::PAIRS;
+        for (slot, column) in [
+            &self.x,
+            &self.y,
+            &self.err_y_lo,
+            &self.err_y_hi,
+            &self.err_x_lo,
+            &self.err_x_hi,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            lanes = lanes.with_column(slot, column);
+        }
+        if self.style_map_bg.is_some() {
+            lanes = lanes.with_column(6, self.style_index.as_ref().unwrap_or(&self.x));
+        }
+        lanes
+    }
+}
