@@ -91,6 +91,38 @@ fn a_triangle_index_column_reads_its_indices() {
     assert!(r.triangle_indices_handle("no_such_mesh").is_none());
 }
 
+/// A single-lane (f32) column stores 4 bytes per value (#630); its words
+/// read as the `(value, 0)` pair a shader decodes, and the last value of a
+/// column ending at its region's last byte is read too.
+#[test]
+fn a_single_lane_column_reads_its_values_as_pairs() {
+    let mut r = renderer();
+    // 60 values and the 16-byte header fill one 256-byte region exactly.
+    let values: Vec<f32> = (0..60).map(|i| i as f32 * 0.5 - 3.25).collect();
+    let pairs: Vec<f64> = values.iter().map(|&v| f64::from(v) + 1e9).collect();
+    r.upsert_column("f32", &values).unwrap();
+    r.upsert_column("f64", &pairs).unwrap();
+    let single = r.pool().handle_for("f32").unwrap();
+    let pair = r.pool().handle_for("f64").unwrap();
+    let reads = [(single, 0), (pair, 59), (single, 59), (single, 7)];
+    let words = r.read_column_words_blocking(&reads).unwrap();
+    assert_eq!(value(words[0]), f64::from(values[0]));
+    assert_eq!(value(words[1]), pairs[59]);
+    assert_eq!(value(words[2]), f64::from(values[59]));
+    assert_eq!(value(words[3]), f64::from(values[7]));
+    for k in [0, 2, 3] {
+        assert_eq!(words[k][4..], [0; 4], "the second lane reads 0");
+    }
+    let past = r.read_column_words_blocking(&[(single, 60)]);
+    assert!(
+        matches!(
+            past,
+            Err(FiggyError::ColumnIndexOutOfRange { index: 60, len: 60 })
+        ),
+        "{past:?}"
+    );
+}
+
 #[test]
 fn a_stale_handle_and_an_index_past_the_end_are_refused() {
     let mut r = renderer();

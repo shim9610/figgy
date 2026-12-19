@@ -534,8 +534,9 @@ mod tests {
 
     fn narrow(mut handle: ColumnHandle, start: usize, count: usize) -> ColumnHandle {
         assert!(start + count <= handle.len_values);
-        handle.offset += (start * crate::data::COLUMN_VALUE_BYTES) as u64;
-        handle.byte_size = (count * crate::data::COLUMN_VALUE_BYTES) as u64;
+        handle.offset += start as u64 * handle.value_bytes();
+        handle.byte_size = count as u64 * handle.value_bytes();
+        handle.first += start as u64;
         handle.len_values = count;
         handle
     }

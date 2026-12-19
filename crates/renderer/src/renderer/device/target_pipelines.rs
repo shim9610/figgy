@@ -342,12 +342,14 @@ impl TargetPipelines {
     }
 
     /// Create every lane variant a frame missed (#630), as
-    /// [`Self::ensure_precise`] creates a kind.
+    /// [`Self::ensure_precise`] creates a kind. Returns whether it created
+    /// any.
     pub(in crate::renderer) fn ensure_missed_lanes(
         &mut self,
         layouts: &PreciseLayouts<'_>,
         view3d_bgls: [&wgpu::BindGroupLayout; 6],
-    ) {
+    ) -> bool {
+        let mut created = false;
         for kind in PrecisePipeline::ALL {
             let missed = self.precise_lanes[kind as usize].take_missed();
             for lanes in missed {
@@ -359,6 +361,7 @@ impl TargetPipelines {
                     lanes,
                 ) {
                     self.precise_lanes[kind as usize].insert(lanes, pipeline);
+                    created = true;
                 }
             }
         }
@@ -376,6 +379,7 @@ impl TargetPipelines {
                     lanes,
                 );
                 self.ternary_lanes[kind as usize].insert(lanes, pipeline);
+                created = true;
             }
         }
         for kind in View3dPipeline::ALL {
@@ -392,11 +396,33 @@ impl TargetPipelines {
                     lanes,
                 );
                 self.view3d_lanes[kind as usize].insert(lanes, pipeline);
+                created = true;
             }
         }
         let sample_count = self.sample_count;
         for set in self.styled.values_mut() {
+            // A style set creates every variant it missed.
+            created |= set.has_missed_lanes();
             set.ensure_missed_lanes(&mut self.shaders, layouts, sample_count);
+        }
+        created
+    }
+
+    /// Create the lane variant `lanes` of the precise pipeline `kind` when
+    /// it is missing (#630), as [`Self::ensure_missed_lanes`] creates one.
+    pub(in crate::renderer) fn ensure_precise_lanes(
+        &mut self,
+        kind: PrecisePipeline,
+        lanes: data_render::SlotLanes,
+        layouts: &PreciseLayouts<'_>,
+    ) {
+        if self.precise_lanes[kind as usize].contains(lanes) {
+            return;
+        }
+        if let Some(pipeline) =
+            create_precise_pipeline(kind, layouts, &mut self.shaders, self.sample_count, lanes)
+        {
+            self.precise_lanes[kind as usize].insert(lanes, pipeline);
         }
     }
 

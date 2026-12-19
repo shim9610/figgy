@@ -1,13 +1,14 @@
 //! First-frame, later-frame and first-pick measurements for column lanes
 //! (#630), recorded in `ci/shader-compilation.md`. Each family whose pool
 //! reads become lane-aware is measured here before and after, with its
-//! columns registered as f64 (pairs) and as f32 (a single lane). Run one
-//! scene per process, so every run compiles from nothing, with Mesa's
-//! shader cache off:
+//! columns registered as f64 (pairs), as f32 (a single lane) and mixed
+//! (every other column f32). Each run also prints the pool bytes its columns
+//! take. Run one scene per process, so every run compiles from nothing,
+//! with Mesa's shader cache off:
 //!
 //! ```sh
 //! for scene in scatter line-dashed line-fill errorbars histogram bars heatmap; do
-//!   for lanes in f64 f32; do
+//!   for lanes in f64 f32 mixed; do
 //!     for run in 1 2 3; do
 //!       MESA_SHADER_CACHE_DISABLE=true FIGGY_MEASURE_SCENE=$scene FIGGY_MEASURE_LANES=$lanes \
 //!         cargo test --release -p figgy-renderer --test column_lanes_measure -- --ignored --nocapture
@@ -22,6 +23,10 @@
 //! slots and the area fill); `errorbars` the circles with symmetric y
 //! error bars; `histogram` 4,095 histogram bins over the same columns;
 //! `bars` eight category bars; `heatmap` a 64 × 64 matrix field.
+//!
+//! `f64_f32_and_mixed_columns_draw_and_pick_the_same` (not ignored) checks
+//! every scene at 1x and 2x: the same f32-exact values registered as f64,
+//! f32 or mixed draw the same pixels and pick the same data.
 
 use test_gpu::BlockOn as _;
 #[path = "support/harness.rs"]
@@ -61,7 +66,7 @@ fn base_config() -> Config {
 fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
     let mut config = base_config();
     let series = match name {
-        "scatter" | "line-dashed" | "line-fill" | "errorbars" | "histogram" => {
+        "scatter" | "line" | "line-dashed" | "line-fill" | "errorbars" | "histogram" => {
             config.bottom_x.min = 0.0;
             config.bottom_x.max = POINTS as f64;
             config.left_y.min = -1.5;
@@ -83,6 +88,7 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
             };
             let kind = match name {
                 "scatter" => DataRenderType::Xy(XySeries::scatter(markers)),
+                "line" => DataRenderType::Xy(line(LineStylePreset::Solid, None)),
                 "line-dashed" => DataRenderType::Xy(line(LineStylePreset::Dash, None)),
                 "line-fill" => DataRenderType::Xy(line(
                     LineStylePreset::Solid,
@@ -172,13 +178,183 @@ fn peak_mib() -> f64 {
         .map_or(f64::NAN, |kib| kib / 1024.0)
 }
 
-/// Registers `values` as f64 (pairs) or f32 (a single lane).
-fn add(r: &mut Renderer, id: &str, values: Vec<f64>, f32_lanes: bool) {
-    if f32_lanes {
-        let values: Vec<f32> = values.into_iter().map(|v| v as f32).collect();
+/// How a run registers its columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lanes {
+    /// Every column f64: `(hi, lo)` pairs.
+    F64,
+    /// Every column f32: a single lane.
+    F32,
+    /// Every other column f32, starting with the second (x stays f64).
+    Mixed,
+}
+
+impl Lanes {
+    fn from_env() -> Self {
+        match std::env::var("FIGGY_MEASURE_LANES").as_deref() {
+            Ok("f32") => Self::F32,
+            Ok("mixed") => Self::Mixed,
+            _ => Self::F64,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::F64 => "f64",
+            Self::F32 => "f32",
+            Self::Mixed => "mixed",
+        }
+    }
+}
+
+/// Registers `values`, rounded to f32 so every mode holds the same values,
+/// as f64 (pairs) or f32 (a single lane): the `ordinal`th column of the
+/// scene, which `Lanes::Mixed` registers as f32 when odd.
+fn add(r: &mut Renderer, id: &str, values: Vec<f64>, lanes: Lanes, ordinal: usize) {
+    let values: Vec<f32> = values.into_iter().map(|v| v as f32).collect();
+    let single = match lanes {
+        Lanes::F64 => false,
+        Lanes::F32 => true,
+        Lanes::Mixed => ordinal % 2 == 1,
+    };
+    if single {
         r.add_column(id, &values).unwrap();
     } else {
+        let values: Vec<f64> = values.into_iter().map(f64::from).collect();
         r.add_column(id, &values).unwrap();
+    }
+}
+
+/// Every column the scenes read, registered in `lanes`.
+fn add_columns(r: &mut Renderer, lanes: Lanes) {
+    let points = POINTS as f64;
+    let mut ordinal = 0;
+    let mut add = |r: &mut Renderer, id: &str, values: Vec<f64>| {
+        add(r, id, values, lanes, ordinal);
+        ordinal += 1;
+    };
+    add(r, "x", (0..POINTS).map(|i| i as f64).collect());
+    add(
+        r,
+        "y",
+        (0..POINTS)
+            .map(|i| (i as f64 / points * 12.0).sin())
+            .collect(),
+    );
+    add(
+        r,
+        "err",
+        (0..POINTS).map(|i| 0.05 + (i % 7) as f64 * 0.02).collect(),
+    );
+    add(r, "pos", (0..8).map(f64::from).collect());
+    add(r, "heights", (0..8).map(|i| 1.0 + f64::from(i)).collect());
+    add(r, "gx", (0..GRID).map(|i| i as f64).collect());
+    add(r, "gy", (0..GRID).map(|i| i as f64).collect());
+    for c in 0..GRID {
+        add(
+            r,
+            &format!("z{c}"),
+            (0..GRID)
+                .map(|row| ((c * row) as f64 / (GRID * GRID) as f64 * 9.0).cos())
+                .collect(),
+        );
+    }
+}
+
+const SCENES: [&str; 8] = [
+    "line",
+    "scatter",
+    "line-dashed",
+    "line-fill",
+    "errorbars",
+    "histogram",
+    "bars",
+    "heatmap",
+];
+
+/// The same f32-exact values registered as f64, f32 or mixed draw the same
+/// pixels at 1x and 2x and pick the same data on a grid of cursor
+/// positions over the panel (#630): a single-lane column reads as the
+/// `(value, 0)` pair its f64 twin stores.
+#[test]
+fn f64_f32_and_mixed_columns_draw_and_pick_the_same() {
+    for name in SCENES {
+        let (config, series) = scene(name);
+        let chart = Chart::new(config.clone());
+        let mut reference: Option<(Vec<Vec<u8>>, Vec<String>)> = None;
+        for lanes in [Lanes::F64, Lanes::F32, Lanes::Mixed] {
+            let (device, queue) = test_gpu::shared_device();
+            let mut r = Renderer::try_new(
+                RendererDevice::new(device, queue).expect("figgy poll thread"),
+                wgpu::TextureFormat::Rgba8Unorm,
+                16 * 1024 * 1024,
+            )
+            .expect("renderer init");
+            add_columns(&mut r, lanes);
+            let mut images = Vec::new();
+            for scale in [1.0, 2.0] {
+                let image = r
+                    .export_rgba(
+                        renderer::ExportSource::chart(&chart, &series),
+                        renderer::ExportOptions::panel(scale),
+                    )
+                    .block_on()
+                    .unwrap();
+                assert!(image.rgba.iter().any(|&b| b != 0), "{name} {lanes:?}");
+                images.push(image.rgba);
+            }
+            r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+                .unwrap();
+            let id = r.register_chart(config.clone(), series.clone()).unwrap();
+            let mut picks = Vec::new();
+            for scale in [1u32, 2] {
+                let (w, h) = (WIDTH * scale, HEIGHT * scale);
+                for gy in 1..6 {
+                    for gx in 1..8 {
+                        let request = GpuPickRequest::new(
+                            [(w * gx / 8) as f32 + 0.5, (h * gy / 6) as f32 + 0.5],
+                            Rect {
+                                x: 0,
+                                y: 0,
+                                width: w,
+                                height: h,
+                            },
+                            scale as f32,
+                            6.0 * scale as f32,
+                        );
+                        harness::show_for_pick(&mut r, id, &request);
+                        let picked = test_gpu::block_on(
+                            r.chart_mut(id)
+                                .unwrap()
+                                .pick_data(request)
+                                .unwrap()
+                                .resolve(),
+                        )
+                        .unwrap();
+                        picks.push(format!("{scale}x ({gx}, {gy}): {picked:?}"));
+                    }
+                }
+            }
+            match &reference {
+                None => {
+                    assert!(
+                        picks.iter().any(|pick| !pick.ends_with("None")),
+                        "{name}: some cursor position picks data"
+                    );
+                    reference = Some((images, picks));
+                }
+                Some((ref_images, ref_picks)) => {
+                    for (k, (image, expected)) in images.iter().zip(ref_images).enumerate() {
+                        assert!(
+                            image == expected,
+                            "{name} {lanes:?} at {}x draws other pixels",
+                            k + 1
+                        );
+                    }
+                    assert_eq!(&picks, ref_picks, "{name} {lanes:?}");
+                }
+            }
+        }
     }
 }
 
@@ -186,7 +362,7 @@ fn add(r: &mut Renderer, id: &str, values: Vec<f64>, f32_lanes: bool) {
 #[ignore = "a measurement, run one scene per process (module docs)"]
 fn first_frame_and_first_pick() {
     let name = std::env::var("FIGGY_MEASURE_SCENE").unwrap_or_else(|_| "scatter".into());
-    let f32_lanes = std::env::var("FIGGY_MEASURE_LANES").is_ok_and(|lanes| lanes == "f32");
+    let lanes = Lanes::from_env();
     let (device, queue) = test_gpu::device();
     let mut r = Renderer::try_new(
         RendererDevice::new(device, queue).expect("figgy poll thread"),
@@ -194,56 +370,8 @@ fn first_frame_and_first_pick() {
         16 * 1024 * 1024,
     )
     .expect("renderer init");
-    let points = POINTS as f64;
-    add(
-        &mut r,
-        "x",
-        (0..POINTS).map(|i| i as f64).collect(),
-        f32_lanes,
-    );
-    add(
-        &mut r,
-        "y",
-        (0..POINTS)
-            .map(|i| (i as f64 / points * 12.0).sin())
-            .collect(),
-        f32_lanes,
-    );
-    add(
-        &mut r,
-        "err",
-        (0..POINTS).map(|i| 0.05 + (i % 7) as f64 * 0.02).collect(),
-        f32_lanes,
-    );
-    add(&mut r, "pos", (0..8).map(f64::from).collect(), f32_lanes);
-    add(
-        &mut r,
-        "heights",
-        (0..8).map(|i| 1.0 + f64::from(i)).collect(),
-        f32_lanes,
-    );
-    add(
-        &mut r,
-        "gx",
-        (0..GRID).map(|i| i as f64).collect(),
-        f32_lanes,
-    );
-    add(
-        &mut r,
-        "gy",
-        (0..GRID).map(|i| i as f64).collect(),
-        f32_lanes,
-    );
-    for c in 0..GRID {
-        add(
-            &mut r,
-            &format!("z{c}"),
-            (0..GRID)
-                .map(|row| ((c * row) as f64 / (GRID * GRID) as f64 * 9.0).cos())
-                .collect(),
-            f32_lanes,
-        );
-    }
+    add_columns(&mut r, lanes);
+    let pool_bytes = r.pool().used_bytes();
     let (config, series) = scene(&name);
     let chart = Chart::new(config.clone());
     let export = |r: &mut Renderer| {
@@ -283,9 +411,9 @@ fn first_frame_and_first_pick() {
             .resolve(),
     );
     let first_pick = started.elapsed();
-    let lanes = if f32_lanes { "f32" } else { "f64" };
+    let lanes = lanes.name();
     eprintln!(
-        "MEASURE {name} {lanes}: first frame {:.3} s, later frame {:.3} s, first pick {:.3} s, peak {:.0} MiB after the first frame, {:.0} MiB at the end",
+        "MEASURE {name} {lanes}: first frame {:.3} s, later frame {:.3} s, first pick {:.3} s, peak {:.0} MiB after the first frame, {:.0} MiB at the end, pool {pool_bytes} B",
         first_frame.as_secs_f64(),
         later_frame.as_secs_f64(),
         first_pick.as_secs_f64(),

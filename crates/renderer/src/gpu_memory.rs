@@ -38,8 +38,10 @@ pub const GPU_RESOURCE_KIND_COUNT: usize = 14;
 ///
 /// `column_value_counts` names only columns that still have to enter the pool.
 /// A viewport subset is valid only when the caller has already proved that all
-/// required halo and global context is included. The renderer stores every
-/// resident scalar as one `(hi, lo)` pair regardless of source encoding.
+/// required halo and global context is included. The check counts every value
+/// as one `(hi, lo)` pair after its column's 16-byte header: the widest
+/// storage, which streamed promotion always uses. A single-lane column takes
+/// at most that much.
 #[derive(Clone, Copy, Debug)]
 pub struct ResidentAdmissionRequest<'a> {
     pub column_value_counts: &'a [u64],

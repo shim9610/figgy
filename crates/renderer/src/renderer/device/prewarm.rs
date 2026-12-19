@@ -89,6 +89,16 @@ impl TargetPipelines {
             {
                 prewarm_step!(kind.stage(), || self.ensure_precise(kind, &layouts));
             }
+            // The all-single variant beside it (#630), so an f32 chart's
+            // first frame finds its pipeline as an f64 chart's does.
+            if let Some(single) = kind.all_single_lanes()
+                && !self.precise_lanes[kind as usize].contains(single)
+                && kind.compiled()
+                && includes(kind.field())
+            {
+                prewarm_step!(kind.stage(), || self
+                    .ensure_precise_lanes(kind, single, &layouts));
+            }
             #[cfg(feature = "bar")]
             if kind == PrecisePipeline::BarMapped
                 && self.bar_envelope.is_none()

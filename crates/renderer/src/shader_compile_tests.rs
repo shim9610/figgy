@@ -151,9 +151,6 @@ fn all_shader_compilation_times_and_entry_coverage() {
         4,
     )
     .unwrap();
-    // The pool's compact upload expansion (#317), created on the first
-    // single-lane upload.
-    crate::data_render::column_pool::ColumnExpand::new(&device).unwrap();
     // The hexagonal lattice check (#692), created by the first hexagonal
     // grid a renderer prepares.
     crate::data_render::hex_lattice::HexLatticePipeline::new(&device, gpu.pipeline_cache())

@@ -367,6 +367,7 @@ impl TargetPipelines {
 impl TargetPipelines {
     /// Create the lane variants (#630) the last layer build missed, over
     /// the layouts [`Self::ensure_precise_variants_for_items`] takes.
+    /// Returns whether it created any.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::renderer) fn ensure_missed_lanes_for_items(
         &mut self,
@@ -385,7 +386,7 @@ impl TargetPipelines {
         parallel_bgl: &wgpu::BindGroupLayout,
         label_pipelines: Option<&crate::gpu_contour::ContourLabelPipelines>,
         surface_format: wgpu::TextureFormat,
-    ) {
+    ) -> bool {
         let layouts = PreciseLayouts {
             device,
             cache,
@@ -412,7 +413,7 @@ impl TargetPipelines {
                 view3d_value_map_bgl,
                 vector_bgl,
             ],
-        );
+        )
     }
 }
 

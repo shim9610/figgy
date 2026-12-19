@@ -345,32 +345,34 @@ impl PrepareContext<'_> {
         grid_sources.append(&mut contour_sources);
         grid_sources.append(&mut self.ensure_mesh_scratches(items, 1.0)?);
         self.prepare_arc_items(items, &mut panels)?;
-        let (mut prepared, column_sources) =
-            match self.resolve_prepared_items(items, &panels, &self.pipelines)? {
-                // A layer asked for a lane variant (#630) not created yet:
-                // create it and build the layers once more.
-                _ if self.pipelines.has_missed_lanes() => {
-                    self.pipelines.ensure_missed_lanes_for_items(
-                        &self.device,
-                        self.pipeline_cache.as_ref(),
-                        &self.transform_bgl,
-                        &self.style_bgl,
-                        &self.per_point_style_map_bgl,
-                        self.point_value_map_bgl,
-                        [self.surface_bgl, self.view3d_value_map_bgl],
-                        &self.data_selection_bgl,
-                        &self.field_bgl,
-                        self.vector_bgl,
-                        self.star_data_bgl,
-                        self.category_bar_data_bgl,
-                        self.parallel_bgl,
-                        self.contour_label_pipelines.as_ref(),
-                        self.surface_format,
-                    );
-                    self.resolve_prepared_items(items, &panels, &self.pipelines)?
-                }
-                built => built,
-            };
+        // A layer asked for a lane variant (#630) not created yet: create
+        // it and build the layers once more. A layer built only beside
+        // another (an area fill beside its line) asks on the next build, so
+        // build until no layer misses; each round creates a variant, so the
+        // rounds end.
+        let mut built = self.resolve_prepared_items(items, &panels, &self.pipelines)?;
+        while self.pipelines.has_missed_lanes()
+            && self.pipelines.ensure_missed_lanes_for_items(
+                &self.device,
+                self.pipeline_cache.as_ref(),
+                &self.transform_bgl,
+                &self.style_bgl,
+                &self.per_point_style_map_bgl,
+                self.point_value_map_bgl,
+                [self.surface_bgl, self.view3d_value_map_bgl],
+                &self.data_selection_bgl,
+                &self.field_bgl,
+                self.vector_bgl,
+                self.star_data_bgl,
+                self.category_bar_data_bgl,
+                self.parallel_bgl,
+                self.contour_label_pipelines.as_ref(),
+                self.surface_format,
+            )
+        {
+            built = self.resolve_prepared_items(items, &panels, &self.pipelines)?;
+        }
+        let (mut prepared, column_sources) = built;
         if self.ink_charts.is_empty() {
             self.attach_resident_displays(items, &mut prepared);
         } else {
