@@ -269,6 +269,10 @@ impl Renderer {
             frame: FrameState::default(),
             #[cfg(feature = "radial")]
             radial_charts: HashMap::new(),
+            #[cfg(feature = "map")]
+            map_charts: HashMap::new(),
+            #[cfg(feature = "map")]
+            map_arena: None,
         })
     }
 
@@ -463,6 +467,10 @@ impl Renderer {
             frame: FrameState::default(),
             #[cfg(feature = "radial")]
             radial_charts: HashMap::new(),
+            #[cfg(feature = "map")]
+            map_charts: HashMap::new(),
+            #[cfg(feature = "map")]
+            map_arena: None,
         })
     }
 }

@@ -12,7 +12,7 @@ pub(super) fn try_align_up(x: u64, a: u64) -> Option<u64> {
     x.checked_add(a - 1).map(|v| v & !(a - 1))
 }
 
-pub(super) fn out_of_space(requested: u64, free: &[FreeRegion]) -> AllocError {
+pub(crate) fn out_of_space(requested: u64, free: &[FreeRegion]) -> AllocError {
     AllocError::OutOfSpace {
         requested,
         largest_free: free.iter().map(|region| region.size).max().unwrap_or(0),
@@ -20,7 +20,7 @@ pub(super) fn out_of_space(requested: u64, free: &[FreeRegion]) -> AllocError {
     }
 }
 
-pub(super) fn alloc_region_from(free: &mut Vec<FreeRegion>, size: u64) -> Result<u64, AllocError> {
+pub(crate) fn alloc_region_from(free: &mut Vec<FreeRegion>, size: u64) -> Result<u64, AllocError> {
     let Some(index) = free.iter().position(|region| region.size >= size) else {
         return Err(out_of_space(size, free));
     };
@@ -37,7 +37,7 @@ pub(super) fn alloc_region_from(free: &mut Vec<FreeRegion>, size: u64) -> Result
     Ok(offset)
 }
 
-pub(super) fn coalesce_regions(free: &mut Vec<FreeRegion>) {
+pub(crate) fn coalesce_regions(free: &mut Vec<FreeRegion>) {
     if free.len() < 2 {
         return;
     }

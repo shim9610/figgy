@@ -32,7 +32,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// Number of rows in a [`GpuMemoryUsage`] report.
-pub const GPU_RESOURCE_KIND_COUNT: usize = 14;
+pub const GPU_RESOURCE_KIND_COUNT: usize = 15;
 
 /// Complete byte inputs for a side-effect-free resident admission check.
 ///
@@ -231,6 +231,9 @@ pub enum GpuResourceKind {
     StreamingUpload,
     /// Chart-local packed source rows for an exact current-view resident cache.
     ViewResident,
+    /// The map tile arena (#699): resident tile payloads, as the importer
+    /// wrote them.
+    MapTiles,
 }
 
 impl GpuResourceKind {
@@ -250,6 +253,7 @@ impl GpuResourceKind {
         GpuResourceKind::ContourScratch,
         GpuResourceKind::StreamingUpload,
         GpuResourceKind::ViewResident,
+        GpuResourceKind::MapTiles,
     ];
 
     /// Row index in a [`GpuMemoryUsage`] report.
@@ -269,6 +273,7 @@ impl GpuResourceKind {
             GpuResourceKind::ContourScratch => 11,
             GpuResourceKind::StreamingUpload => 12,
             GpuResourceKind::ViewResident => 13,
+            GpuResourceKind::MapTiles => 14,
         }
     }
 
@@ -289,6 +294,7 @@ impl GpuResourceKind {
             GpuResourceKind::ContourScratch => "contour scratch",
             GpuResourceKind::StreamingUpload => "streaming upload",
             GpuResourceKind::ViewResident => "view resident",
+            GpuResourceKind::MapTiles => "map tiles",
         }
     }
 }

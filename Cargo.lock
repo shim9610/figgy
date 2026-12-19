@@ -901,12 +901,15 @@ dependencies = [
 name = "figgy-geo"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "earcut",
  "figgy-model",
+ "figgy-renderer",
  "flatgeobuf",
  "geozero",
  "pmtiles",
  "serde_json",
+ "wgpu",
 ]
 
 [[package]]

@@ -1,0 +1,204 @@
+//! The prepared map frame: its GPU records and its draws.
+
+use std::sync::Arc;
+
+use crate::gpu_memory::TrackedBuffer;
+use crate::layout::Rect;
+
+use super::create::MapPipelineSet;
+
+/// The frame's globals (`MapGlobals` in `map_tile.wgsl`).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct GlobalsGpu {
+    pub(crate) size: [f32; 2],
+    pub(crate) srgb: u32,
+    pub(crate) pad: u32,
+    pub(crate) background: [f32; 4],
+}
+
+/// One draw record (`MapDraw` in `map_tile.wgsl`).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct DrawGpu {
+    pub(crate) origin: [f32; 2],
+    pub(crate) size: f32,
+    pub(crate) buffer: f32,
+    pub(crate) base: u32,
+    pub(crate) section: u32,
+    pub(crate) style: u32,
+    pub(crate) pad: u32,
+    pub(crate) clip: [f32; 4],
+}
+
+/// One layer style (`MapStyle` in `map_tile.wgsl`).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct StyleGpu {
+    pub(crate) fill: [f32; 4],
+    pub(crate) line: [f32; 4],
+    pub(crate) point: [f32; 4],
+    pub(crate) sizes: [f32; 4],
+}
+
+const _: () = assert!(
+    std::mem::size_of::<GlobalsGpu>() == 32
+        && std::mem::size_of::<DrawGpu>() == 48
+        && std::mem::size_of::<StyleGpu>() == 64
+);
+
+/// The pipeline a draw uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DrawKind {
+    Fill,
+    Line,
+    Point,
+}
+
+/// One draw call: `vertices` vertices of record `record`, scissored to
+/// `clip` (frame-local physical pixels).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DrawCall {
+    pub(crate) kind: DrawKind,
+    pub(crate) vertices: u32,
+    pub(crate) record: u32,
+    pub(crate) clip: Rect,
+}
+
+/// A prepared map chart (#699): an immutable snapshot of the visible tiles
+/// at one camera, size and scale. Draw it with [`Self::draw`],
+/// [`Self::draw_in`] or [`Self::draw_to`]. The tiles it draws stay in the
+/// tile arena while the frame lives.
+pub struct MapFrame {
+    pub(crate) size: (u32, u32),
+    pub(crate) target: MapPipelineSet,
+    pub(crate) export: MapPipelineSet,
+    pub(crate) bind_group: wgpu::BindGroup,
+    pub(crate) calls: Vec<DrawCall>,
+    pub(crate) pending: usize,
+    pub(crate) _globals: TrackedBuffer,
+    pub(crate) _draws: TrackedBuffer,
+    pub(crate) _styles: TrackedBuffer,
+    pub(crate) _arena: Arc<TrackedBuffer>,
+    /// The tile arena keeps a `Weak` of this: while the frame lives, the
+    /// tiles it draws are not evicted.
+    pub(crate) _live: Arc<()>,
+}
+
+impl std::fmt::Debug for MapFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MapFrame")
+            .field("size", &self.size)
+            .field("draws", &self.calls.len())
+            .field("pending", &self.pending)
+            .finish_non_exhaustive()
+    }
+}
+
+impl MapFrame {
+    /// The frame's size in physical pixels.
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    /// How many visible tiles the source answered
+    /// [`super::TileReply::Pending`] for. Their places show the nearest
+    /// ancestor the source had; prepare again once the tiles arrive.
+    pub fn pending_tiles(&self) -> usize {
+        self.pending
+    }
+
+    /// Draw the frame at the top-left corner of the pass's attachment, a
+    /// target of the renderer's format and target sample count that is at
+    /// least the frame's size.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let area = self.area_at([0, 0]);
+        self.record(pass, &self.target, crate::PaintTarget::new(self.size), area);
+    }
+
+    /// Draw the frame into `area` of the pass's attachment, a target of
+    /// `target_size` physical pixels, as [`crate::RadialFrame::draw_in`]
+    /// does: the viewport is `area`, which may reach past the target, and
+    /// nothing outside it is touched. `area` has the frame's
+    /// [`Self::size`]; another size records nothing and returns
+    /// [`crate::FiggyError::StalePreparedFrame`].
+    pub fn draw_in(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        target_size: (u32, u32),
+        area: Rect,
+    ) -> crate::Result<()> {
+        self.draw_to(pass, crate::PaintTarget::new(target_size), area)
+    }
+
+    /// [`Self::draw_in`] into a [`crate::PaintTarget`]: the target's size
+    /// with the host's clip and a signed offset. The map keeps its place and
+    /// size and is cut by the target and the clip (rule 11).
+    pub fn draw_to(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        target: crate::PaintTarget,
+        area: Rect,
+    ) -> crate::Result<()> {
+        if (area.width, area.height) != self.size {
+            return Err(crate::FiggyError::StalePreparedFrame {
+                reason: format!(
+                    "map frame of {}x{} px drawn into an area of {}x{} px",
+                    self.size.0, self.size.1, area.width, area.height
+                ),
+            });
+        }
+        self.record(pass, &self.target, target, area);
+        Ok(())
+    }
+
+    /// The export's draw into its own multisampled target of the frame's
+    /// size.
+    pub(crate) fn draw_export(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let area = self.area_at([0, 0]);
+        self.record(pass, &self.export, crate::PaintTarget::new(self.size), area);
+    }
+
+    fn area_at(&self, [x, y]: [u32; 2]) -> Rect {
+        Rect {
+            x,
+            y,
+            width: self.size.0,
+            height: self.size.1,
+        }
+    }
+
+    /// Record every draw into `area` of `target`, each scissored to its
+    /// tile's rectangle cut by the area, the target and its clip.
+    fn record(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipelines: &MapPipelineSet,
+        target: crate::PaintTarget,
+        area: Rect,
+    ) {
+        if target.clamp(area).is_none() {
+            return;
+        }
+        target.set_viewport(pass, area);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        let mut bound = None;
+        for call in &self.calls {
+            let tile = Rect {
+                x: area.x.saturating_add(call.clip.x),
+                y: area.y.saturating_add(call.clip.y),
+                width: call.clip.width,
+                height: call.clip.height,
+            };
+            let Some(scissor) = target.clamp(tile) else {
+                continue;
+            };
+            if bound != Some(call.kind) {
+                pass.set_pipeline(pipelines.get(call.kind));
+                bound = Some(call.kind);
+            }
+            pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
+            pass.draw(0..call.vertices, call.record..call.record + 1);
+        }
+    }
+}

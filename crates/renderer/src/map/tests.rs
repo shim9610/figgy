@@ -1,0 +1,384 @@
+//! Map chart internals (#699): the host's draw path into a region of a
+//! larger target, tile seams on a single-sample target, the camera's tile
+//! placement, and eviction from a small tile arena.
+
+use std::collections::{HashMap, HashSet};
+
+use model::map::fgm::{self, SectionData, SectionKind};
+
+use super::prepare::{View, physical_size};
+use super::*;
+use crate::RendererDevice;
+use crate::layout::Rect;
+use crate::renderer::ChartId;
+
+struct Archive {
+    tiles: HashMap<TileId, Vec<u8>>,
+    pending: HashSet<TileId>,
+    max_level: u8,
+}
+
+impl MapSource for Archive {
+    fn max_level(&self) -> u8 {
+        self.max_level
+    }
+    fn tile(&self, id: TileId) -> TileReply<'_> {
+        if self.pending.contains(&id) {
+            return TileReply::Pending;
+        }
+        self.tiles
+            .get(&id)
+            .map_or(TileReply::Empty, |b| TileReply::Ready(b))
+    }
+}
+
+fn v(x: f64, y: f64) -> u32 {
+    fgm::pack_vertex(
+        fgm::quantize(x, fgm::DEFAULT_BUFFER),
+        fgm::quantize(y, fgm::DEFAULT_BUFFER),
+    )
+}
+
+/// A tile filled over `[x0, y0, x1, y1]` (tile-local) in layer 0.
+fn rect_tile([x0, y0, x1, y1]: [f64; 4]) -> Vec<u8> {
+    let vertices = [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)];
+    let mut out = Vec::new();
+    fgm::write_tile(
+        &[SectionData {
+            layer: 0,
+            kind: SectionKind::Fill,
+            vertices: &vertices,
+            indices: &[0, 1, 2, 0, 2, 3],
+            item_starts: &[0, 4],
+            item_features: &[0],
+        }],
+        fgm::DEFAULT_BUFFER,
+        &mut out,
+    )
+    .unwrap();
+    out
+}
+
+fn chart_id(sequence: u64) -> ChartId {
+    ChartId::for_test(sequence)
+}
+
+fn setup(samples: u32) -> (MapCache, MapArena) {
+    let (device, queue) = crate::test_gpu::device();
+    let pipelines =
+        MapPipelines::create(&device, None, wgpu::TextureFormat::Rgba8Unorm, samples).unwrap();
+    let gpu = RendererDevice::new(device, queue).expect("figgy poll thread");
+    let arena = MapArena::new(gpu.clone()).unwrap();
+    (MapCache::new(gpu, &pipelines), arena)
+}
+
+/// `draw` into a `size` target of `samples` samples cleared to green, read
+/// back as RGBA8 rows.
+fn pixels(
+    gpu: &RendererDevice,
+    size: (u32, u32),
+    samples: u32,
+    draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
+) -> Vec<[u8; 4]> {
+    let device = gpu.device();
+    let texture = |samples: u32, usage| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: samples,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage,
+            view_formats: &[],
+        })
+    };
+    let resolved = texture(
+        1,
+        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+    );
+    let msaa = (samples > 1).then(|| texture(samples, wgpu::TextureUsages::RENDER_ATTACHMENT));
+    let stride = (size.0 * 4).div_ceil(256) * 256;
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(stride * size.1),
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let resolved_view = resolved.create_view(&Default::default());
+        let msaa_view = msaa.as_ref().map(|t| t.create_view(&Default::default()));
+        let (view, resolve) = match &msaa_view {
+            Some(m) => (m, Some(&resolved_view)),
+            None => (&resolved_view, None),
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: resolve,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::GREEN),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        draw(&mut pass);
+    }
+    encoder.copy_texture_to_buffer(
+        resolved.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(stride),
+                rows_per_image: Some(size.1),
+            },
+        },
+        wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+    );
+    gpu.queue().submit([encoder.finish()]);
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let data = buffer.slice(..).get_mapped_range().unwrap();
+    data.chunks_exact(stride as usize)
+        .flat_map(|row| row[..size.0 as usize * 4].chunks_exact(4))
+        .map(|p| p.try_into().unwrap())
+        .collect()
+}
+
+/// Four level-1 tiles, each filled to the edge of its buffer with
+/// half-transparent black.
+fn seam_archive() -> (Archive, MapConfig) {
+    let mut tiles = HashMap::new();
+    for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        tiles.insert(TileId { z: 1, x, y }, rect_tile([-0.03, -0.03, 1.03, 1.03]));
+    }
+    let archive = Archive {
+        tiles,
+        pending: HashSet::new(),
+        max_level: 1,
+    };
+    let config = MapConfig::new(MapCamera::new(0.0, 0.0, 1.0), crate::Color::WHITE)
+        .with_layer(MapLayerStyle::new(0).with_fill(crate::Color::new(0.0, 0.0, 0.0, 0.5)));
+    (archive, config)
+}
+
+#[test]
+fn buffered_geometry_draws_once_on_a_single_sample_target() {
+    let (mut cache, mut arena) = setup(1);
+    let (archive, config) = seam_archive();
+    for scale in [1.0f32, 1.37] {
+        let frame = cache
+            .prepare(
+                &mut arena,
+                chart_id(1),
+                &config,
+                &archive,
+                (300, 300),
+                scale,
+            )
+            .unwrap();
+        let size = frame.size();
+        let image = pixels(cache.gpu(), size, 1, |pass| frame.draw(pass));
+        let first = image[0];
+        assert!(first[0] > 120 && first[0] < 135, "{first:?}");
+        for (i, p) in image.iter().enumerate() {
+            assert_eq!(
+                *p,
+                first,
+                "pixel {}, {} at {scale}x",
+                i as u32 % size.0,
+                i as u32 / size.0
+            );
+        }
+    }
+}
+
+#[test]
+fn a_region_draw_matches_the_whole_draw_and_touches_nothing_else() {
+    let (mut cache, mut arena) = setup(1);
+    let (archive, config) = seam_archive();
+    let frame = cache
+        .prepare(&mut arena, chart_id(1), &config, &archive, (200, 150), 1.0)
+        .unwrap();
+    let whole = pixels(cache.gpu(), (200, 150), 1, |pass| frame.draw(pass));
+    let area = Rect {
+        x: 37,
+        y: 21,
+        width: 200,
+        height: 150,
+    };
+    let target = (300, 220);
+    let region = pixels(cache.gpu(), target, 1, |pass| {
+        frame.draw_in(pass, target, area).unwrap()
+    });
+    for y in 0..target.1 {
+        for x in 0..target.0 {
+            let p = region[(y * target.0 + x) as usize];
+            let inside = (37..237).contains(&x) && (21..171).contains(&y);
+            if inside {
+                assert_eq!(p, whole[((y - 21) * 200 + (x - 37)) as usize], "{x}, {y}");
+            } else {
+                assert_eq!(p, [0, 255, 0, 255], "outside the area: {x}, {y}");
+            }
+        }
+    }
+    // A clipped target: the map keeps its place and is cut (rule 11).
+    let clipped = pixels(cache.gpu(), target, 1, |pass| {
+        frame
+            .draw_to(
+                pass,
+                crate::PaintTarget::new(target).with_clip(Rect {
+                    x: 0,
+                    y: 0,
+                    width: 100,
+                    height: 220,
+                }),
+                area,
+            )
+            .unwrap()
+    });
+    for y in 21..171 {
+        for x in 0..target.0 {
+            let p = clipped[(y * target.0 + x) as usize];
+            if (37..100).contains(&x) {
+                assert_eq!(p, whole[((y - 21) * 200 + (x - 37)) as usize]);
+            } else {
+                assert_eq!(p, [0, 255, 0, 255]);
+            }
+        }
+    }
+    let wrong = Rect { width: 199, ..area };
+    let _ = pixels(cache.gpu(), target, 1, |pass| {
+        assert!(matches!(
+            frame.draw_in(pass, target, wrong),
+            Err(crate::FiggyError::StalePreparedFrame { .. })
+        ));
+    });
+}
+
+#[test]
+fn neighbouring_tiles_share_their_scissor_edges() {
+    let config = MapConfig::new(MapCamera::new(12.3, -45.6, 7.37), crate::Color::WHITE);
+    for scale in [1.0f32, 1.25, 2.0] {
+        let size = physical_size((333, 251), scale).unwrap();
+        let view = View::new(&config, 20, size, scale);
+        assert_eq!(view.level, 7);
+        let ([i0, i1], [j0, j1]) = view.range();
+        let mut covered = vec![0u8; (size.0 * size.1) as usize];
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                if let Some(r) = view.clip(i, j, size) {
+                    for y in r.y..r.y + r.height {
+                        for x in r.x..r.x + r.width {
+                            covered[(y * size.0 + x) as usize] += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(covered.iter().all(|&c| c == 1), "every pixel once");
+    }
+    // The level follows the whole zoom and stops at the archive's depth.
+    let deep = MapConfig::new(MapCamera::new(0.0, 0.0, 12.9), crate::Color::WHITE);
+    assert_eq!(View::new(&deep, 20, (100, 100), 1.0).level, 12);
+    assert_eq!(View::new(&deep, 9, (100, 100), 1.0).level, 9);
+}
+
+#[test]
+fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
+    let (device, queue) = crate::test_gpu::device();
+    let pipelines =
+        MapPipelines::create(&device, None, wgpu::TextureFormat::Rgba8Unorm, 1).unwrap();
+    let gpu = RendererDevice::new(device, queue).expect("figgy poll thread");
+    let tile_bytes = rect_tile([0.0, 0.0, 1.0, 1.0]).len() as u64;
+    // Room for four tiles.
+    let mut arena = MapArena::with_capacity(gpu.clone(), tile_bytes.div_ceil(16) * 16 * 4).unwrap();
+    let mut cache = MapCache::new(gpu, &pipelines);
+    let mut tiles = HashMap::new();
+    for y in 0..8u32 {
+        for x in 0..8u32 {
+            tiles.insert(TileId { z: 3, x, y }, rect_tile([0.0, 0.0, 1.0, 1.0]));
+        }
+    }
+    let archive = Archive {
+        tiles,
+        pending: HashSet::new(),
+        max_level: 3,
+    };
+    let style = |lon: f64| {
+        MapConfig::new(MapCamera::new(lon, 0.0, 3.0), crate::Color::WHITE)
+            .with_layer(MapLayerStyle::new(0).with_fill(crate::Color::BLACK))
+    };
+    // A 512 x 512 view at zoom 3 shows 2 x 2 tiles (aligned) or 3 x 3.
+    let (capacity, _) = arena.stats();
+    let a = cache
+        .prepare(
+            &mut arena,
+            chart_id(1),
+            &style(-157.5),
+            &archive,
+            (512, 512),
+            1.0,
+        )
+        .unwrap();
+    assert!(arena.stats().1 >= 2);
+    drop(a);
+    // Panning far away, with the earlier frame gone, reuses the space.
+    for step in 0..6 {
+        let lon = -157.5 + 45.0 * f64::from(step);
+        cache
+            .prepare(
+                &mut arena,
+                chart_id(1),
+                &style(lon),
+                &archive,
+                (256, 256),
+                1.0,
+            )
+            .unwrap();
+    }
+    let (after, resident) = arena.stats();
+    assert_eq!(after, capacity, "eviction made room: no growth");
+    assert!(resident <= 4, "{resident} resident");
+    // A frame the host keeps holds its tiles: the next view grows instead.
+    let kept = cache
+        .prepare(
+            &mut arena,
+            chart_id(1),
+            &style(0.0),
+            &archive,
+            (512, 512),
+            1.0,
+        )
+        .unwrap();
+    let image = pixels(cache.gpu(), kept.size(), 1, |pass| kept.draw(pass));
+    let _other = cache
+        .prepare(
+            &mut arena,
+            chart_id(1),
+            &style(135.0),
+            &archive,
+            (512, 512),
+            1.0,
+        )
+        .unwrap();
+    assert!(arena.stats().0 > capacity, "grew while a frame was alive");
+    let again = pixels(cache.gpu(), kept.size(), 1, |pass| kept.draw(pass));
+    assert_eq!(image, again, "the kept frame draws as it did");
+    assert!(image.iter().all(|p| *p == [0, 0, 0, 255]), "black tiles");
+}

@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 98;
+pub const FRAGMENT_COUNT: usize = 100;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -135,6 +135,7 @@ fragment_table!(
     "data_render/common/label_quad.wgsl",
     "data_render/common/line_step.wgsl",
     "data_render/common/line_stroke.wgsl",
+    "data_render/common/map_tile.wgsl",
     "data_render/common/marker.wgsl",
     "data_render/common/material.wgsl",
     "data_render/common/path_arrow.wgsl",
@@ -200,6 +201,7 @@ fragment_table!(
     "gpu_pick/no_line.wgsl",
     "gpu_pick/no_scatter.wgsl",
     "gpu_pick/vector.wgsl",
+    "map.wgsl",
     "radial.wgsl",
     "radial_pick.wgsl",
 );
@@ -430,6 +432,7 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "hex_lattice",
         crate::data_render::hex_lattice::HEX_LATTICE_SHADER,
     ),
+    ("map", crate::map::MAP_SHADER),
     ("radial", crate::radial::RADIAL_SHADER),
     ("radial_pick", crate::radial::RADIAL_PICK_SHADER),
     (

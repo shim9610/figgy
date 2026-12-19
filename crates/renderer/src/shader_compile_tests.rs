@@ -151,6 +151,16 @@ fn all_shader_compilation_times_and_entry_coverage() {
         4,
     )
     .unwrap();
+    // The map pipelines (#699), created with a renderer's first map chart:
+    // a single-sample target's and the 4x export's.
+    #[cfg(feature = "map")]
+    crate::map::MapPipelines::create(
+        &device,
+        gpu.pipeline_cache(),
+        wgpu::TextureFormat::Rgba8Unorm,
+        1,
+    )
+    .unwrap();
     // The hexagonal lattice check (#692), created by the first hexagonal
     // grid a renderer prepares.
     crate::data_render::hex_lattice::HexLatticePipeline::new(&device, gpu.pipeline_cache())

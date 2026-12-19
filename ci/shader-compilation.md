@@ -1428,6 +1428,47 @@ target directory showed the f64 xy first frame 0.2 s slower after; built
 from the same directory, six runs each measured 1.92 s before and 1.79 s
 after.
 
+## Map pipelines (#699)
+
+The renderer's `map` feature (off by default) adds one WGSL module, `map`
+(9,051 bytes: `data_render/common/map_tile.wgsl` and `map.wgsl`), and
+three render pipelines (fill, line, point) per target format and sample
+count. They are created only when a map chart is registered: one set at the
+target's sample count and one at 4x for exports, so 6 pipelines in all. No
+existing WGSL module, pipeline or bind group layout changes, so the tables
+above are unchanged.
+
+Median of three runs, shader cache disabled. Lavapipe: Mesa 25.2.8, Linux,
+`MESA_SHADER_CACHE_DISABLE=true`. Chromium: headless with
+`--use-webgpu-adapter=swiftshader`, through `ci/shader_compile.cjs` with
+the map module and its six pipelines.
+
+| Item | lavapipe | Chromium SwiftShader |
+|---|---:|---:|
+| Module `map` | 12.3 ms | 4.6 ms |
+| Fill pipeline, 1x | 5.5 ms | 19.9 ms |
+| Line pipeline, 1x | 5.3 ms | 16.9 ms |
+| Point pipeline, 1x | 5.0 ms | 11.8 ms |
+| Fill pipeline, 4x | 4.4 ms | 10.8 ms |
+| Line pipeline, 4x | 7.2 ms | 13.4 ms |
+| Point pipeline, 4x | 3.4 ms | 8.3 ms |
+
+A repeated SwiftShader pipeline takes about 0.6 ms.
+
+Frames, from `cargo run --release -p figgy-geo --example map_bench` on
+lavapipe: a 240-step fly-through from zoom 1 to 7 at 1920 × 1080, median
+of three runs, on Natural Earth 1:10m archives imported by `figgy-geo`.
+
+| Archive | First frame | Frame median | Frame p99 | `prepare` median | Peak RSS |
+|---|---:|---:|---:|---:|---:|
+| Countries (11,370 tiles) | 0.192 s | 20.3 ms | 38.3 ms | 0.208 ms | 141 MiB |
+| Roads (3,710 tiles) | 0.560 s | 64.7 ms | 232 ms | 0.220 ms | 194 MiB |
+| Places (551 tiles) | 0.252 s | 9.9 ms | 36.1 ms | 0.159 ms | 121 MiB |
+
+The tile arena stayed at its first 4 MiB in every run. A browser first
+frame needs the web wrapper, which comes with the next phase of #699; it
+will be measured there.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
@@ -1546,3 +1587,8 @@ f64·f32·혼합으로 등록한 같은 값은 9개 장면에서 1x·2x 픽셀�
 첫 f32 컬럼 등록 때)도 재 봤지만 모두 다음 프레임이나 첫 프레임이 더 느려서 채택하지 않았다. 매 호출마다 파이프라인
 세트를 새로 만드는 내보내기의 나중 프레임은 lavapipe에서 약 0.05초 늘었다.
 
+지도(#699)의 `map` 기능은 기본으로 꺼져 있다. 이 기능은 WGSL 모듈 `map` 하나(9,051바이트)와 채우기·선·점 파이프라인을
+추가한다. 파이프라인은 지도 차트를 등록할 때만 만들며, 대상 표본 수용과 내보내기용 4x를 합쳐 6개다. 기존 모듈과 파이프라인은
+바뀌지 않는다. 모듈 컴파일은 lavapipe에서 12.3 ms, SwiftShader에서 4.6 ms 걸린다. 파이프라인 하나는 lavapipe에서 3.4~7.2 ms,
+SwiftShader에서 8.3~19.9 ms 걸린다. lavapipe의 1920 × 1080 비행 벤치마크에서 국가 경계 프레임 중앙값은 20.3 ms이고,
+`prepare` 중앙값은 0.2 ms다.
