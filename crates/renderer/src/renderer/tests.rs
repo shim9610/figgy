@@ -15133,7 +15133,9 @@ fn resident_admission_mirrors_fixed_and_growing_pool_policies_without_mutation()
     else {
         return;
     };
-    let lengths = [64]; // 512 resident bytes, twice the initial pool.
+    // The 16-byte header (#630) and 62 pairs: 512 resident bytes, twice
+    // the initial pool.
+    let lengths = [62];
     let request = ResidentAdmissionRequest {
         column_value_counts: &lengths,
         already_resident_working_set_bytes: 0,
