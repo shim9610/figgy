@@ -63,7 +63,7 @@ font-dashboard = ["renderer/font-dashboard"]
 wasm-opt = false
 
 [dependencies]
-renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.5", default-features = false, features = ["serde", "helpers", "bundled-fonts"] }
+renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.8", default-features = false, features = ["serde", "helpers", "bundled-fonts"] }
 serde = "1"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 wgpu = "30"
@@ -86,7 +86,7 @@ console_error_panic_hook = "0.1"
 [dev-dependencies]
 # The wrapper's unit tests build a standalone column pool and ledger, which
 # the renderer exposes only to tests (`test-internals`, #497).
-renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.5", features = ["serde", "test-internals"] }
+renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.8", features = ["serde", "test-internals"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
