@@ -89,6 +89,20 @@ impl TargetPipelines {
             {
                 prewarm_step!(kind.stage(), || self.ensure_precise(kind, &layouts));
             }
+            // The all-single variant beside it (#630), so after a full
+            // prewarm an f32 chart's first frame finds its pipeline as an
+            // f64 chart's does. A feature's preparation (the browser's
+            // queue before a chart's first frame) leaves it out: there it
+            // would delay every f64 chart's first frame, and an f32 chart
+            // creates it on its first frame.
+            if feature.is_none()
+                && let Some(single) = kind.all_single_lanes()
+                && !self.precise_lanes[kind as usize].contains(single)
+                && kind.compiled()
+            {
+                prewarm_step!(kind.stage(), || self
+                    .ensure_precise_lanes(kind, single, &layouts));
+            }
             #[cfg(feature = "bar")]
             if kind == PrecisePipeline::BarMapped
                 && self.bar_envelope.is_none()

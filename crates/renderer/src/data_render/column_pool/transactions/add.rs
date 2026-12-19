@@ -64,7 +64,7 @@ impl ColumnPool {
 
         // 2) Total region size. Each column is `ALIGN`-padded, so the region's
         //    per-column offsets are aligned by construction.
-        let total = batch_region_bytes(columns, ceiling)?;
+        let total = batch_region_bytes(columns, ceiling, index_column)?;
 
         // 3) Room, decided before the guard exists. The guard borrows the pool
         //    for its whole lifetime, so — exactly as in
@@ -104,18 +104,10 @@ impl ColumnPool {
         let region_offset = reservation.offset();
 
         // 7) Staging. One buffer for the batch, split into chunks only when the
-        //    device cannot hold it in one. Pair columns are staged in the
-        //    region's layout and compact single-lane columns at half their
-        //    region (#317); each chunk with a compact column has one transient
-        //    storage buffer, and the expansion pipeline is ready before the
-        //    sources run.
-        let limits = ExpandLimits::of(device);
-        let chunks = plan_batch_chunks(columns, ceiling, limits, index_column)?;
-        let expand = if chunks.iter().any(|chunk| chunk.transient_bytes > 0) {
-            Some(ColumnExpand::ensure(&mut self.expand, device)?.clone())
-        } else {
-            None
-        };
+        //    device cannot hold it in one. Every column is staged exactly as
+        //    the region holds it: its header and its 4- or 8-byte values
+        //    (#630).
+        let chunks = plan_batch_chunks(columns, ceiling, index_column)?;
         let mut staging = Vec::new();
         staging
             .try_reserve_exact(chunks.len())
@@ -124,44 +116,26 @@ impl ColumnPool {
                 reason: error.to_string(),
             })?;
         for chunk in &chunks {
-            // Compact staging is half a region at most: never above the
-            // chunk's share of the region, which the ceiling bounds.
-            if chunk.staging_bytes > chunk.byte_size {
-                return Err(AllocError::AllocationFailed {
-                    resource: "batch staging",
-                    reason: "internal: staging larger than its region".into(),
-                });
-            }
-            let buffer = create_buffer_checked(
+            staging.push(create_buffer_checked(
                 device,
                 ctx.ledger,
                 &BufferDescriptor {
                     label: Some("figgy batch column staging"),
-                    size: chunk.staging_bytes,
+                    size: chunk.byte_size,
                     usage: BufferUsages::COPY_SRC,
                     mapped_at_creation: true,
                 },
                 "batch column staging buffer",
-            )?;
-            let transient = if chunk.transient_bytes > 0 {
-                Some(super::expand::create_transient(
-                    device,
-                    ctx.ledger,
-                    chunk.transient_bytes,
-                )?)
-            } else {
-                None
-            };
-            staging.push((buffer, transient));
+            )?);
         }
 
         // ── Staging writes. A failure here un-inserts every id of the batch
         //    (each was new to the pool, step 1) and the reservation un-reserves.
         let mut epoch = first_epoch;
         let written = (|| {
-            for (chunk, (buffer, _)) in chunks.iter().zip(&staging) {
+            for (chunk, buffer) in chunks.iter().zip(&staging) {
                 let mut view = buffer
-                    .slice(0..chunk.staging_bytes)
+                    .slice(0..chunk.byte_size)
                     .get_mapped_range_mut()
                     .map_err(|error| AllocError::Gpu {
                         resource: "batch column staging buffer",
@@ -169,15 +143,12 @@ impl ColumnPool {
                     })?;
                 for index in chunk.columns.clone() {
                     let (id, source) = columns[index];
-                    let byte_size =
-                        column_region_bytes(source.len()).ok_or(AllocError::Internal {
-                            invariant: "every batch column was sized in step 2",
-                        })?;
                     let placement = chunk.placements[index - chunk.columns.start];
+                    let byte_size = placement.bytes;
                     let lanes = placement.lanes;
                     let raw_bytes = lanes.raw_bytes(source.len());
-                    let local = placement.staging;
-                    let values = local + lanes.header_bytes() as usize;
+                    let local = placement.region;
+                    let values = local + COLUMN_HEADER_BYTES as usize;
                     write_header(view.slice(local..values), lanes, source.len());
                     let dst = view.slice(values..local + raw_bytes as usize);
                     let index_lanes = index_column == Some(index);
@@ -216,7 +187,7 @@ impl ColumnPool {
                             offset: region_offset + chunk.region_offset + placement.region as u64,
                             byte_size,
                             len_values: source.len(),
-                            lanes: crate::ColumnLanes::Pair,
+                            lanes: lanes.stored(),
                             min,
                             max,
                             min_positive,
@@ -241,53 +212,16 @@ impl ColumnPool {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("figgy batch column upload"),
         });
-        // Per chunk: its pair columns are one contiguous run in the staging
-        // and the region, so one copy, as before for an all-pair chunk; its
-        // compact columns' halves are one contiguous run in the staging, laid
-        // out as the transient buffer wants them, so one more copy (#317).
-        for (chunk, (buffer, transient)) in chunks.iter().zip(&staging) {
-            let chunk_base = region_offset + chunk.region_offset;
-            if chunk.pair_bytes > 0 {
-                encoder.copy_buffer_to_buffer(
-                    buffer,
-                    0,
-                    &self.primary,
-                    chunk_base,
-                    chunk.pair_bytes,
-                );
-            }
-            if let Some(transient) = transient {
-                encoder.copy_buffer_to_buffer(
-                    buffer,
-                    chunk.pair_bytes,
-                    transient,
-                    0,
-                    chunk.transient_bytes,
-                );
-            }
-        }
-        // One expansion per chunk's compact run, whatever its column count.
-        // The run lies after the chunk's pair columns, so the pair copy and
-        // the expansion write disjoint bytes.
-        if let (Some(expand), Some(limits)) = (expand.as_ref(), limits) {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("figgy batch column expand"),
-                timestamp_writes: None,
-            });
-            for (chunk, (_, transient)) in chunks.iter().zip(&staging) {
-                let Some(transient) = transient else {
-                    continue;
-                };
-                expand.dispatch_run(
-                    device,
-                    &mut pass,
-                    limits,
-                    transient,
-                    &self.primary,
-                    region_offset + chunk.region_offset + chunk.pair_bytes,
-                    chunk.compact_bytes(),
-                );
-            }
+        // Per chunk: its columns are one contiguous run in the staging and
+        // the region, so one copy.
+        for (chunk, buffer) in chunks.iter().zip(&staging) {
+            encoder.copy_buffer_to_buffer(
+                buffer,
+                0,
+                &self.primary,
+                region_offset + chunk.region_offset,
+                chunk.byte_size,
+            );
         }
         queue.submit(std::iter::once(encoder.finish()));
 

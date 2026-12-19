@@ -997,8 +997,16 @@ impl GpuErrorbarExtentEngine {
         // A hexagonal grid's first two coordinates of each axis ride along
         // in the readback (#692): its hexagons' overhang follows the steps.
         let lattice = hexagonal.then_some([
-            (columns.x.offset, columns.x.len_values),
-            (columns.y.offset, columns.y.len_values),
+            (
+                columns.x.offset,
+                columns.x.len_values,
+                columns.x.value_bytes(),
+            ),
+            (
+                columns.y.offset,
+                columns.y.len_values,
+                columns.y.value_bytes(),
+            ),
         ]);
         self.begin_raw(device, queue, pool_buffer, params, lattice)
             .map(|core| GpuSeriesExtentTicket { core })
@@ -1053,7 +1061,7 @@ impl GpuErrorbarExtentEngine {
         queue: &wgpu::Queue,
         pool_buffer: &wgpu::Buffer,
         mut params: ParamsGpu,
-        lattice: Option<[(u64, usize); 2]>,
+        lattice: Option<[(u64, usize, u64); 2]>,
     ) -> Result<GpuExtentTicketCore, GpuExtentError> {
         let limits = device.limits();
         let readback_bytes = SERIES_STATE_BYTES + if lattice.is_some() { LATTICE_BYTES } else { 0 };
@@ -1207,19 +1215,35 @@ impl GpuErrorbarExtentEngine {
 
         let final_buffer = if current_is_a { &scratch_a } else { &scratch_b };
         encoder.copy_buffer_to_buffer(final_buffer, 0, &readback, 0, SERIES_STATE_BYTES);
-        // A lattice's first two `(hi, lo)` pairs of each column, after the
-        // state; a shorter column leaves zeros.
+        // A lattice's first two values of each column, after the state,
+        // each in a `(hi, lo)` pair slot: a single-lane value (#630) fills
+        // the first lane and leaves the zeroed second. A shorter column
+        // leaves zeros.
         if let Some(columns) = lattice {
-            for (k, (offset, len)) in columns.into_iter().enumerate() {
-                let bytes = len.min(2) as u64 * COLUMN_VALUE_BYTES as u64;
-                if bytes > 0 {
-                    encoder.copy_buffer_to_buffer(
-                        pool_buffer,
-                        offset,
-                        &readback,
-                        SERIES_STATE_BYTES + k as u64 * LATTICE_BYTES / 2,
-                        bytes,
-                    );
+            for (k, (offset, len, value_bytes)) in columns.into_iter().enumerate() {
+                if value_bytes == COLUMN_VALUE_BYTES as u64 {
+                    let bytes = len.min(2) as u64 * value_bytes;
+                    if bytes > 0 {
+                        encoder.copy_buffer_to_buffer(
+                            pool_buffer,
+                            offset,
+                            &readback,
+                            SERIES_STATE_BYTES + k as u64 * LATTICE_BYTES / 2,
+                            bytes,
+                        );
+                    }
+                } else {
+                    for i in 0..len.min(2) as u64 {
+                        encoder.copy_buffer_to_buffer(
+                            pool_buffer,
+                            offset + i * value_bytes,
+                            &readback,
+                            SERIES_STATE_BYTES
+                                + k as u64 * LATTICE_BYTES / 2
+                                + i * COLUMN_VALUE_BYTES as u64,
+                            value_bytes,
+                        );
+                    }
                 }
             }
         }
@@ -2196,7 +2220,7 @@ fn checked_range(
 ) -> Result<ColumnRangeGpu, GpuExtentError> {
     let len = checked_u32_len(role, bound_values)?;
     let required = (bound_values as u64)
-        .checked_mul(COLUMN_VALUE_BYTES as u64)
+        .checked_mul(handle.value_bytes())
         .ok_or(GpuExtentError::ValueCountTooLarge {
             role,
             len: bound_values,
@@ -2212,6 +2236,9 @@ fn checked_range(
             pool_size,
         });
     }
+    // The kernel takes the offset in pair units and reads the lane width
+    // from the header (#630); a region starts on `ALIGN` and its values 16
+    // bytes in, so every column's offset is a whole pair.
     let lane_alignment = COLUMN_VALUE_BYTES as u32;
     // The kernel reads the column's header at its values' start (#630), so
     // it takes whole columns only.

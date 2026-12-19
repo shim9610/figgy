@@ -10,9 +10,9 @@ pub use ::model::data::*;
 
 pub const COLUMN_VALUE_F32S: usize = 2;
 pub const COLUMN_VALUE_BYTES: usize = std::mem::size_of::<f32>() * COLUMN_VALUE_F32S;
-/// Bytes one value takes in compact single-lane staging (#317): the first
-/// lane only. The pool still stores [`COLUMN_VALUE_BYTES`] per value; the
-/// upload expands the compact values on the GPU.
+/// Bytes one value of a single-lane column takes in staging and in the pool
+/// (#317, #630): the first lane only. A pair column takes
+/// [`COLUMN_VALUE_BYTES`].
 pub(crate) const COLUMN_SINGLE_LANE_BYTES: usize = std::mem::size_of::<f32>();
 
 /// Values the writer encodes into its stack block before one copy into
@@ -22,17 +22,17 @@ pub(crate) const COLUMN_SINGLE_LANE_BYTES: usize = std::mem::size_of::<f32>();
 const WRITE_BLOCK_VALUES: usize = 512;
 
 /// Which lanes of the pool's `(hi, lo)` pair a [`ColumnSource`] writes
-/// (#317). The pool stores every value as the pair either way; the lanes
-/// only decide how much the resident upload stages and transfers.
+/// (#317), and so how wide the pool stores each value (#630).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColumnLanes {
-    /// Every value is written as `(value, 0)`: an f32 source. The resident
-    /// upload stages and transfers the first lane only, 4 bytes per value,
-    /// and the GPU writes the zero second lane. A single-lane source that
-    /// writes a non-zero second lane fails its upload with an error.
+    /// Every value is written as `(value, 0)`: an f32 source. A resident
+    /// column stores the first lane only, 4 bytes per value, and shaders
+    /// read its second lane as 0. A single-lane source that writes a
+    /// non-zero second lane fails its upload with an error.
     Single,
     /// Values are written as `(hi, lo)` splits: an f64 source, or any source
-    /// that does not declare otherwise. Staged at 8 bytes per value.
+    /// that does not declare otherwise. Stored at 8 bytes per value, even
+    /// when every value happens to be exact in f32.
     Pair,
 }
 /// Safe write-only access to a column's logical `(hi, lo)` f32 pairs.
@@ -530,12 +530,12 @@ pub trait ColumnSource {
     fn write_pairs(&self, dst: &mut ColumnPairWriter<'_>);
 
     /// Which lanes [`Self::write_pairs`] writes (#317). The default,
-    /// [`ColumnLanes::Pair`], stages 8 bytes per value. A source that writes
-    /// every value as `(value, 0)` returns [`ColumnLanes::Single`] so the
-    /// resident upload stages and transfers 4 bytes per value; the pool's
-    /// layout and the values the GPU reads are the same. A single-lane
+    /// [`ColumnLanes::Pair`], stores 8 bytes per value. A source that writes
+    /// every value as `(value, 0)` returns [`ColumnLanes::Single`] so a
+    /// resident column stages, transfers and keeps in the pool 4 bytes per
+    /// value (#630); the values the GPU reads are the same. A single-lane
     /// source that writes a non-zero second lane fails its upload. Streamed
-    /// uploads ignore it.
+    /// and ranged uploads ignore it and store pairs.
     fn lanes(&self) -> ColumnLanes {
         ColumnLanes::Pair
     }

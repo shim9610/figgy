@@ -13362,6 +13362,13 @@ fn resident_admission_counts_staging_derived_headroom_and_requires_a_budget() {
     assert_eq!(unbounded.resident_working_set_bytes, 1344);
     assert_eq!(unbounded.pool_transition_bytes, 0);
     assert_eq!(unbounded.transition_peak_bytes, current + 768 + 320 + 128);
+    // 32 pairs fill 256 bytes; the 16-byte header (#630) takes the column
+    // to a second 256-byte block.
+    let header = renderer.resident_admission(ResidentAdmissionRequest {
+        column_value_counts: &[32],
+        ..request
+    });
+    assert_eq!(header.resident_column_bytes, 512);
 
     assert_eq!(
         renderer.set_memory_budget(Some(unbounded.transition_peak_bytes)),
@@ -15126,7 +15133,9 @@ fn resident_admission_mirrors_fixed_and_growing_pool_policies_without_mutation()
     else {
         return;
     };
-    let lengths = [64]; // 512 resident bytes, twice the initial pool.
+    // The 16-byte header (#630) and 62 pairs: 512 resident bytes, twice
+    // the initial pool.
+    let lengths = [62];
     let request = ResidentAdmissionRequest {
         column_value_counts: &lengths,
         already_resident_working_set_bytes: 0,
@@ -18374,4 +18383,83 @@ fn lane_variants_are_created_once_for_the_masks_a_frame_missed() {
             }
         }
     }
+}
+
+/// The prewarm compiles each vertex-buffer kind's all-single variant
+/// (#630): a chart whose columns are all f32 (a line, a scatter with
+/// symmetric y error bars and a histogram) draws its first frame with no
+/// lane variant missed or created, as a chart of f64 columns does.
+#[test]
+fn prewarm_compiles_the_variants_an_all_f32_chart_draws() {
+    let Some(mut r) = state_test_renderer() else {
+        return;
+    };
+    r.prewarm_all_blocking(crate::PrewarmOptions::new())
+        .unwrap();
+    let prewarmed = r.pipelines.lane_variant_count();
+    assert!(prewarmed > 0, "the prewarm creates all-single variants");
+    assert!(!r.pipelines.has_missed_lanes());
+
+    let values: Vec<f32> = vec![0.5, 1.5, 2.0, 3.25];
+    let edges: Vec<f32> = vec![0.0, 1.0, 2.0, 3.0, 4.0];
+    let errors: Vec<f32> = vec![0.25; 4];
+    for (id, column) in [
+        ("x", &values),
+        ("y", &values),
+        ("ee", &errors),
+        ("edges", &edges),
+    ] {
+        r.add_column(id, column).unwrap();
+        assert_eq!(r.pool().handle_for(id).unwrap().lane_words(), 1, "{id}");
+    }
+    let mut config = basic_errorbar_chart().config().clone();
+    config.draw_style = DrawStyle::Precise;
+    let rect = config.chart_area.0;
+    let errors = SeriesConfig::new(
+        "errors".to_string(),
+        "x".to_string(),
+        "y".to_string(),
+        DataRenderType::Xy(
+            crate::data_config::XySeries::scatter(test_scatter_style()).with_errors(Some(
+                crate::data_config::ErrorBars::new(
+                    None,
+                    Some(ErrorRef::Symmetric {
+                        column: "ee".into(),
+                    }),
+                    test_errorbar_style(),
+                ),
+            )),
+        ),
+    );
+    let id = r
+        .register_chart(
+            config.clone(),
+            vec![
+                state_test_scatter_line("line", None, "x", "y"),
+                errors,
+                state_test_histogram(
+                    "bars",
+                    "edges",
+                    "y",
+                    crate::data_config::BarOrientation::Vertical,
+                ),
+            ],
+        )
+        .unwrap();
+    let mut view = r
+        .create_chart_view(&Chart::new(config), rect, crate::ViewOptions::new())
+        .unwrap();
+    drop(
+        r.prepare_registered(&mut [RegisteredChartDrawItem {
+            chart_id: id,
+            view: &mut view,
+        }])
+        .unwrap(),
+    );
+    assert!(!r.pipelines.has_missed_lanes());
+    assert_eq!(
+        r.pipelines.lane_variant_count(),
+        prewarmed,
+        "the first frame of an all-f32 chart creates no variant"
+    );
 }

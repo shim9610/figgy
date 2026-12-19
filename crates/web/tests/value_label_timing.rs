@@ -18,7 +18,10 @@
 //! `HEX_COLS` × `HEX_ROWS` cells, whose first frame runs the GPU lattice
 //! check. `xy` (#630): `XY_POINTS` samples drawn as a filled solid line,
 //! filled-circle markers and symmetric y error bars, the vertex-buffer
-//! families whose pipelines take per-slot lanes.
+//! families whose pipelines take per-slot lanes. `FIGGY_MEASURE_LANES`
+//! (`f64`, the default, `f32` or `mixed`, every other column f32) sets how
+//! the `xy`, `line` and `hexbin` scenes register their columns, and the line printed
+//! ends with the column pool's used bytes.
 
 use figgy::FiggyChart;
 use renderer::config::{Category, TickVisibility};
@@ -342,6 +345,25 @@ async fn first_frame_and_first_pick() {
     let name = option_env!("FIGGY_MEASURE_SCENE").unwrap_or("radar-labels");
     let mut chart = FiggyChart::create(canvas()).await.unwrap();
     chart.first_frame_ready().await.unwrap();
+    let lanes = option_env!("FIGGY_MEASURE_LANES").unwrap_or("f64");
+    let scene_columns = match name {
+        "line" => line_columns(),
+        "xy" => xy_columns(),
+        _ => Vec::new(),
+    };
+    for (k, (id, values)) in scene_columns.into_iter().enumerate() {
+        let single = match lanes {
+            "f32" => true,
+            "mixed" => k % 2 == 1,
+            _ => false,
+        };
+        if single {
+            let values: Vec<f32> = values.iter().map(|&v| v as f32).collect();
+            chart.register_column_f32(id, &values).unwrap();
+        } else {
+            chart.register_column_f64(id, &values).unwrap();
+        }
+    }
     for (id, values) in [
         ("cat", vec![0.0, 1.0, 2.0, 3.0]),
         ("radar.a", vec![0.6, 0.5, 0.7, 0.4]),
@@ -352,16 +374,17 @@ async fn first_frame_and_first_pick() {
     ]
     .into_iter()
     .chain(candle_columns())
-    .chain(match name {
-        "line" => line_columns(),
-        "xy" => xy_columns(),
-        _ => Vec::new(),
-    }) {
+    {
         chart.register_column_f64(id, &values).unwrap();
     }
     if name == "hexbin" {
-        for (id, values) in hex_columns() {
-            chart.register_column_f64(&id, &values).unwrap();
+        for (k, (id, values)) in hex_columns().into_iter().enumerate() {
+            if lanes == "f32" || (lanes == "mixed" && k % 2 == 1) {
+                let values: Vec<f32> = values.iter().map(|&v| v as f32).collect();
+                chart.register_column_f32(&id, &values).unwrap();
+            } else {
+                chart.register_column_f64(&id, &values).unwrap();
+            }
         }
     }
     let current: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
@@ -415,8 +438,14 @@ async fn first_frame_and_first_pick() {
         .await
         .unwrap();
     let first_pick = now() - started;
+    let status = chart.gpu_memory_status().unwrap();
+    let pool = js_sys::Reflect::get(&status, &"pool".into()).unwrap();
+    let pool_bytes = js_sys::Reflect::get(&pool, &"used_bytes".into())
+        .unwrap()
+        .as_f64()
+        .unwrap_or(f64::NAN);
     let line = format!(
-        "MEASURE scene={name} first_frame_ms={first_frame:.1} later_frame_ms={later_frame:.1} picker_ms={picker:.1} first_pick_ms={first_pick:.1} picked={}",
+        "MEASURE scene={name} lanes={lanes} first_frame_ms={first_frame:.1} later_frame_ms={later_frame:.1} picker_ms={picker:.1} first_pick_ms={first_pick:.1} picked={} pool_bytes={pool_bytes}",
         !picked.is_undefined()
     );
     console_log!("{line}");

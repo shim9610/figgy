@@ -20,7 +20,9 @@ impl Renderer {
     /// remain failure-atomic.
     pub fn resident_admission(&self, request: ResidentAdmissionRequest<'_>) -> ResidentAdmission {
         use crate::data::COLUMN_VALUE_BYTES;
-        use crate::data_render::column_pool::{ALIGN, ResidentBatchCapacityError};
+        use crate::data_render::column_pool::{
+            ALIGN, COLUMN_HEADER_BYTES, ResidentBatchCapacityError,
+        };
 
         let usage = self.gpu_memory_usage();
         let Some(current_gpu_bytes) = usage.checked_total_bytes() else {
@@ -76,7 +78,13 @@ impl Renderer {
             if length == 0 {
                 continue;
             }
-            let Some(raw_bytes) = length.checked_mul(COLUMN_VALUE_BYTES as u64) else {
+            // Each value as a `(hi, lo)` pair, the widest storage (streamed
+            // promotion always stores pairs), after the column's 16-byte
+            // header (#630).
+            let Some(raw_bytes) = length
+                .checked_mul(COLUMN_VALUE_BYTES as u64)
+                .and_then(|bytes| bytes.checked_add(COLUMN_HEADER_BYTES))
+            else {
                 return report;
             };
             let Some(region_bytes) = raw_bytes
@@ -447,9 +455,11 @@ impl Renderer {
 
     /// Read back the value words at `reads` (#497): for each
     /// `(handle, index)`, value `index` of the column `handle` names, as the
-    /// pool stores it, 8 bytes (a scalar column's `(hi, lo)` f32 pair, whose
+    /// pool stores it, as 8 bytes (a scalar column's `(hi, lo)` f32 pair, whose
     /// sum is the value; a triangle index column's `u32` index in its first
-    /// four bytes). The result holds one word per read, in order.
+    /// four bytes). A single-lane column (#630) stores 4 bytes per value:
+    /// its word holds them first and zeros after, the `(value, 0)` pair a
+    /// shader reads. The result holds one word per read, in order.
     ///
     /// Only the requested words are copied out of the GPU pool, into a
     /// readback buffer sized by the request; the values stay GPU-resident
@@ -535,12 +545,13 @@ impl Renderer {
             });
         }
         let pool_size = self.pool.buffer().size();
+        let value_bytes = handle.value_bytes();
         (index as u64)
-            .checked_mul(COLUMN_WORD_BYTES)
+            .checked_mul(value_bytes)
             .and_then(|word| handle.offset().checked_add(word))
             .filter(|offset| {
                 offset
-                    .checked_add(COLUMN_WORD_BYTES)
+                    .checked_add(value_bytes)
                     .is_some_and(|end| end <= pool_size)
             })
             // A current handle names a region of this pool; one that does
@@ -571,13 +582,15 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("figgy column word copy"),
             });
+        // A single-lane value fills the first half of its word; the
+        // readback starts zeroed, so the second lane reads 0.
         for (slot, &read) in reads.iter().enumerate() {
             encoder.copy_buffer_to_buffer(
                 self.pool.buffer(),
                 self.column_word_offset(read)?,
                 &buffer,
                 slot as u64 * COLUMN_WORD_BYTES,
-                COLUMN_WORD_BYTES,
+                read.0.value_bytes(),
             );
         }
         self.queue.submit([encoder.finish()]);
