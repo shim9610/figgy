@@ -1,0 +1,194 @@
+# Map tiles: the FGM format
+
+figgy draws maps from a tile pyramid whose tiles are GPU-ready byte
+payloads called FGM ([#699](https://github.com/shim9610/figgy/issues/699)).
+The same bytes are what a tile holds on disk, in memory and in the
+renderer's GPU tile arena: loading a tile is one copy, with no parsing,
+triangulation or decoding.
+
+- `figgy-model` (feature `map`) defines the format: tile addresses, the Web
+  Mercator projection, the FGM writer and the reader
+  (`model::map`). It is the single source of truth for the layout below.
+- `figgy-geo` imports standard files (GeoJSON, Shapefile, FlatGeobuf,
+  Mapbox Vector Tiles) and writes the pyramid as a PMTiles v3 archive.
+- The renderer's map pipeline (next phase of #699) reads FGM payloads that
+  the host lends it.
+
+## Pyramid and projection
+
+Tiles follow the usual web map pyramid: level `z` has `2^z × 2^z` tiles,
+`x` grows east and `y` grows south. Positions are in Web Mercator
+(EPSG:3857) world units, `[0, 1] × [0, 1]` for the whole square, which ends
+at latitude ±85.0511°. Tile `(z, x, y)` covers `[x, x + 1] / 2^z` by
+`[y, y + 1] / 2^z`. Levels run from 0 to 31, the range of PMTiles v3 tile
+ids.
+
+## Container
+
+The archive is a standard [PMTiles v3](https://github.com/protomaps/PMTiles/blob/main/spec/v3/spec.md)
+file: tile type `0x00` (unknown), tile compression `0x01` (none), so a tile
+read from it is an FGM payload as is. PMTiles only supplies the directory
+(which tile is at which byte range); a host reads it from a local file or by
+HTTP range requests, where `Content-Encoding` (gzip, brotli) is decoded by
+the browser. Identical tiles are stored once.
+
+The archive's JSON metadata holds the layer table:
+
+```json
+{
+  "figgy_map": {
+    "format": "FGM",
+    "version": 1,
+    "buffer": 2048,
+    "tile_px": 512,
+    "layers": [
+      {
+        "id": 0,
+        "name": "countries",
+        "features": 258,
+        "attributes": [
+          { "name": "POP_EST", "type": "number", "values": [ 38041754, 2854191, null ] },
+          { "name": "CONTINENT", "type": "category", "categories": [ "Asia", "Europe" ], "values": [ 0, 1, null ] }
+        ]
+      }
+    ]
+  }
+}
+```
+
+A section's `layer` field indexes `layers`. Features are numbered from 0 in
+input order per layer; that id is what tiles carry. Attributes are stored
+once per feature here, never in tiles: a feature crossing many tiles and
+levels does not repeat them. `values` has one entry per feature, `null`
+when the feature lacks the attribute; a category's value indexes its
+`categories`. The type of an attribute is fixed by the first value read:
+numbers and booleans make a `number` column (stored as `f32` by consumers),
+strings a `category` column.
+
+## Tile payload
+
+Little endian. Every stream starts on a 16-byte boundary and the payload's
+length is a multiple of 16.
+
+### Header (32 bytes)
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | `[u8; 4]` | Magic `FGMT` |
+| 4 | `u16` | Version, `1` |
+| 6 | `u16` | Flags, `0` |
+| 8 | `u32` | Section count |
+| 12 | `u32` | Payload length in bytes |
+| 16 | `u32` | Buffer, in 1/65536 of the tile width |
+| 20 | 12 bytes | Reserved, zero |
+
+### Section table (64 bytes per section, from offset 32)
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | `u32` | Layer (index into the layer table) |
+| 4 | `u8` | Kind: 1 fill, 2 line, 3 point |
+| 5 | `u8` | Index width: 0 (none), 2 or 4 bytes |
+| 6 | `u8` | Item width: 0 (implicit), 2 or 4 bytes |
+| 7 | `u8` | Reserved, zero |
+| 8 | `u32` | Vertex count `n` |
+| 12 | `u32` | Index count `i` |
+| 16 | `u32` | Item count `p` |
+| 20 | `u32` | Reserved, zero |
+| 24 | `u32` | Offset of vertices: `n × u32` |
+| 28 | `u32` | Offset of indices: `i ×` index width |
+| 32 | `u32` | Offset of vertex items: `n ×` item width |
+| 36 | `u32` | Offset of item starts: `(p + 1) × u32` |
+| 40 | `u32` | Offset of item features: `p × u32` |
+| 44 | 20 bytes | Reserved, zero |
+
+Offsets are from the start of the payload. An empty stream has offset 0.
+
+### Streams
+
+- **Vertices.** One `u32` per vertex: `x` in bits 0–15, `y` in bits 16–31.
+  Both are quantized over the tile widened by its buffer on every side:
+  `t = q / 65535 × (1 + 2b) − b` with `b = buffer / 65536`, where `t` is 0 at
+  the tile's west (north) edge and 1 at its east (south) edge. With the
+  default buffer of 2048 (1/32 of the tile), the grid step on the ground is
+  about 611 m at level 0, 0.6 m at level 10 and 3.7 cm at level 14.
+- **Items.** An item is one drawable piece of a feature: all triangles of a
+  fill feature in the tile, one polyline run, or one point. Item starts
+  give each item's first vertex and end with the vertex count; an item's
+  vertices are contiguous. Item features give each item's layer-wide
+  feature id. Vertex items give each vertex's item, so a shader finds a
+  vertex's feature in two reads.
+- **Indices** (fills only). Triangles over the section's vertices, three
+  per triangle, counter-clockwise or clockwise as the triangulation gave
+  them.
+
+Widths follow the counts, so no count is capped: indices are 2 bytes when
+the section has at most 65 536 vertices, else 4; vertex items are 2 bytes
+when it has at most 65 536 items, else 4. Points have item width 0: vertex
+`k` is item `k`.
+
+| Kind | Indices | Item | Other rules |
+| --- | --- | --- | --- |
+| Fill | triangles, a multiple of 3 | one feature's triangles | |
+| Line | none | one polyline run | every item has at least two vertices; consecutive vertices of an item form segments |
+| Point | none | one point | item width 0, item count = vertex count |
+
+A tile holds at most one section of each kind per layer, in layer order,
+fill before line before point.
+
+### Reading
+
+`TileView::parse` checks the header, the section table and that every
+stream lies inside the payload and is aligned: its cost grows with the
+section count only, so loading a tile stays a copy. `TileView::validate`
+also scans the streams (indices below the vertex count, items covering the
+vertices in order, line items at least two vertices long); the importer and
+the tests run it. The GPU bounds-checks its reads, so a malformed payload
+that passes `parse` can only draw wrongly inside the tile arena.
+
+## Import
+
+`figgy-geo` builds the pyramid depth first from level 0:
+
+1. **Read and project.** Every coordinate goes to world units in `f64`.
+   GeoJSON is longitude and latitude (RFC 7946); a Shapefile's `.prj` and a
+   FlatGeobuf header choose between WGS 84 and Web Mercator, and any other
+   system is refused by name; MVT tiles are placed by their tile address.
+2. **Importance.** Each path vertex gets the squared distance at which
+   Douglas–Peucker would drop it (ends and clip points are always kept).
+3. **Clip.** Each tile's geometry is clipped from its parent's, widened by
+   the buffer (Sutherland–Hodgman for rings, Liang–Barsky for lines).
+4. **Simplify.** Below the deepest level, a tile keeps the vertices whose
+   importance exceeds half a pixel squared (of a 512-pixel tile), drops
+   rings under a quarter of a square pixel and lines shorter than half a
+   pixel, and keeps one point per pixel. The deepest level keeps every
+   vertex.
+5. **Quantize and triangulate.** Vertices are quantized; repeated ones are
+   merged; polygons with their holes are triangulated with earcut.
+6. **Write.** Each layer's fills, lines and points become sections; an empty
+   tile is not written and its subtree is skipped.
+
+The deepest level is chosen from the data unless given: about four pixels
+per median path segment (at most level 20), and for points the first level
+at which no two distinct points share a pixel (at most level 16).
+
+Measured on Natural Earth 1:10m (release build, one thread):
+
+| Input | GeoJSON | Levels | Tiles | Vertices written | Archive | Archive, gzip | Time |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| admin 0 countries | 13.3 MB | 0–7 | 11 370 | 1.60 M (1.51 M triangles) | 19.5 MB | 11.2 MB | 0.67 s |
+| roads | 50.5 MB | 0–7 | 3 710 | 2.34 M | 18.7 MB | 11.4 MB | 1.2 s |
+| populated places | 4.9 MB | 0–5 | 551 | 47 k | 1.06 MB | 0.67 MB | 0.15 s |
+
+The archive holds every level and the triangles ready to draw, so it is
+larger than a decoded-at-load format such as MVT; what it saves is the work
+and the memory at load. A fill vertex costs about 12 bytes (4 for the
+vertex, 2 for its item, about 6 for triangle indices), a line or point
+vertex 6.
+
+## Limits
+
+No count is limited: features, vertices, items, sections, layers and tiles
+grow until a 32-bit offset inside one payload or memory runs out. The format
+names two limits: levels 0 to 31 (PMTiles v3 ids) and a payload under 4 GiB
+(32-bit offsets).

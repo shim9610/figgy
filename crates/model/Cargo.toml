@@ -61,6 +61,9 @@ errorbar = []
 parallel = []
 # Ternary charts (#620).
 ternary = []
+# Map tiles (#699): tile addressing, Web Mercator and the FGM tile
+# payload. Off by default until the map pipeline is stable.
+map = []
 # Host conveniences: `Default` on the document types and the `default`
 # module's functions (#266). The model and renderer libraries build without
 # it, so their own code cannot fall back on a default.
