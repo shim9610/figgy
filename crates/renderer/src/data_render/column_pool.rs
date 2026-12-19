@@ -174,8 +174,9 @@ pub struct ColumnSlot {
     pub len_values: usize,
     /// The words one value takes in the pool (#630): `Pair` is the 8-byte
     /// `(hi, lo)` pair, `Single` one 4-byte word (an f32 value whose `lo`
-    /// reads as 0, or a `u32` index lane). Every column is stored as
-    /// `Pair` until every reader of the pool is lane-aware.
+    /// reads as 0, or a `u32` index lane): `Single` for a source that
+    /// declares [`ColumnLanes::Single`](crate::ColumnLanes) and for index
+    /// lanes, `Pair` for every other column.
     pub(crate) lanes: crate::ColumnLanes,
     /// The finite range of the values written, recorded by the upload's
     /// `ColumnPairWriter` while they were written (`+inf` / `-inf` when none
