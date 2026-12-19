@@ -589,6 +589,13 @@ impl ColumnHandle {
         }
     }
 
+    /// The bytes one value takes in the pool: 8 for a pair, 4 for a single
+    /// lane (#630). A vertex binding steps by this, and a draw that starts a
+    /// binding some values into the column shifts by multiples of it.
+    pub(crate) fn value_bytes(&self) -> u64 {
+        u64::from(self.lane_words()) * 4
+    }
+
     /// Pass directly into `pool.buffer().slice(byte_range)`.
     pub fn byte_range(&self) -> std::ops::Range<u64> {
         self.offset..(self.offset + self.byte_size)

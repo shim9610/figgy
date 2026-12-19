@@ -84,6 +84,7 @@ pub(crate) fn create_scatter_mapped_pipeline(
     (vs_entry, fs_entry, label): (&str, &str, &str),
     third: bool,
     three_d: Option<View3dPass>,
+    lanes: SlotLanes,
 ) -> wgpu::RenderPipeline {
     let layout = RenderPipelineSpec::layout(
         device,
@@ -102,14 +103,18 @@ pub(crate) fn create_scatter_mapped_pipeline(
             array_stride: if slot == 0 {
                 QUAD_VERTEX_STRIDE
             } else {
-                crate::data::COLUMN_VALUE_BYTES as wgpu::BufferAddress
+                lanes.stride(slot)
             },
             step_mode: if slot == 0 {
                 wgpu::VertexStepMode::Vertex
             } else {
                 wgpu::VertexStepMode::Instance
             },
-            attributes: &MAPPED_SCATTER_ATTRIBUTES[slot],
+            attributes: if slot != 0 && lanes.single(slot) {
+                &MAPPED_SCATTER_SINGLE_ATTRIBUTES[slot]
+            } else {
+                &MAPPED_SCATTER_ATTRIBUTES[slot]
+            },
         })
     });
     point_spec(
@@ -137,6 +142,13 @@ const SCATTER_ATTRIBUTES: [[wgpu::VertexAttribute; 1]; 4] = slot_attributes(None
 /// The mapped entries' slots: the precise three, the f32 style index at 3,
 /// the two value columns and the third component at 6.
 const MAPPED_SCATTER_ATTRIBUTES: [[wgpu::VertexAttribute; 1]; 7] = slot_attributes(Some(3));
+
+/// [`SCATTER_ATTRIBUTES`] and [`MAPPED_SCATTER_ATTRIBUTES`] as single
+/// lanes (#630).
+const SCATTER_SINGLE_ATTRIBUTES: [[wgpu::VertexAttribute; 1]; 4] =
+    single_lane_attributes(SCATTER_ATTRIBUTES);
+const MAPPED_SCATTER_SINGLE_ATTRIBUTES: [[wgpu::VertexAttribute; 1]; 7] =
+    single_lane_attributes(MAPPED_SCATTER_ATTRIBUTES);
 
 /// One `Float32x2` attribute per slot at its own location, but `f32_slot`
 /// a `Float32`.
@@ -219,6 +231,7 @@ pub(crate) fn create_scatter_pipeline(
     texture_bgl: Option<&wgpu::BindGroupLayout>,
     third: bool,
     three_d: Option<(&wgpu::BindGroupLayout, View3dPass)>,
+    lanes: SlotLanes,
 ) -> wgpu::RenderPipeline {
     // The camera is group 3 whether or not the textures fill group 2.
     let bgls = [
@@ -239,14 +252,18 @@ pub(crate) fn create_scatter_pipeline(
             array_stride: if slot == 0 {
                 QUAD_VERTEX_STRIDE
             } else {
-                crate::data::COLUMN_VALUE_BYTES as wgpu::BufferAddress
+                lanes.stride(slot)
             },
             step_mode: if slot == 0 {
                 wgpu::VertexStepMode::Vertex
             } else {
                 wgpu::VertexStepMode::Instance
             },
-            attributes: &SCATTER_ATTRIBUTES[slot],
+            attributes: if slot != 0 && lanes.single(slot) {
+                &SCATTER_SINGLE_ATTRIBUTES[slot]
+            } else {
+                &SCATTER_ATTRIBUTES[slot]
+            },
         })
     });
     point_spec(

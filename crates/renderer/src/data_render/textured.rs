@@ -175,6 +175,96 @@ pub(crate) fn blended_target(
     }
 }
 
+/// Which instance slots of a vertex-buffer pipeline bind a single-lane pool
+/// column (#630): bit `s` set when slot `s` reads 4 bytes per value, a
+/// `Float32` (or `Uint32`) attribute into the same `vec2` input, whose
+/// missing second component WebGPU fills with 0. Clear bits bind `(hi, lo)`
+/// pairs at 8 bytes, the layout every pipeline had before. The variant of a
+/// pipeline kind for a set of bits is created by the first frame that draws
+/// it; [`Self::PAIRS`] is the kind's existing pipeline.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct SlotLanes(pub(crate) u8);
+
+impl SlotLanes {
+    /// Every slot binds pairs.
+    pub(crate) const PAIRS: Self = Self(0);
+    /// The distinct values of the mask: the size of a kind's variant table.
+    pub(crate) const COUNT: usize = 1 << u8::BITS;
+
+    /// Whether slot `slot` binds a single-lane column.
+    pub(crate) const fn single(self, slot: usize) -> bool {
+        slot < u8::BITS as usize && (self.0 >> slot) & 1 == 1
+    }
+
+    /// The mask with slot `slot` set to single-lane when `single`.
+    pub(crate) const fn with(self, slot: usize, single: bool) -> Self {
+        if single && slot < u8::BITS as usize {
+            Self(self.0 | (1 << slot))
+        } else {
+            self
+        }
+    }
+
+    /// The mask with slot `slot` set to the lanes of `column` (a column
+    /// stored at one word per value).
+    pub(crate) fn with_column(self, slot: usize, column: &super::ColumnHandle) -> Self {
+        self.with(slot, column.lane_words() == 1)
+    }
+
+    /// The bytes per value of a pool slot: 4 for a single lane, 8 for a
+    /// pair.
+    pub(crate) const fn stride(self, slot: usize) -> wgpu::BufferAddress {
+        if self.single(slot) {
+            crate::data::COLUMN_SINGLE_LANE_BYTES as wgpu::BufferAddress
+        } else {
+            crate::data::COLUMN_VALUE_BYTES as wgpu::BufferAddress
+        }
+    }
+
+    /// The table index of this mask.
+    pub(crate) const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// The [`SlotLanes`] of each family a drawing style's set binds (#630): a
+/// style set is created whole for one of these, as the precise kinds are
+/// per mask.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct StyleLanes {
+    pub(crate) line: SlotLanes,
+    pub(crate) scatter: SlotLanes,
+    pub(crate) errorbar: SlotLanes,
+}
+
+impl StyleLanes {
+    /// Every family binds pairs.
+    pub(crate) const PAIRS: Self = Self {
+        line: SlotLanes::PAIRS,
+        scatter: SlotLanes::PAIRS,
+        errorbar: SlotLanes::PAIRS,
+    };
+}
+
+/// `attrs` with each two-component format narrowed to its single-lane form
+/// (`Float32x2` to `Float32`, `Uint32x2` to `Uint32`), the attributes a
+/// [`SlotLanes`] single slot reads. One-component formats are unchanged.
+pub(crate) const fn single_lane_attributes<const N: usize>(
+    attrs: [[wgpu::VertexAttribute; 1]; N],
+) -> [[wgpu::VertexAttribute; 1]; N] {
+    let mut out = attrs;
+    let mut i = 0;
+    while i < N {
+        out[i][0].format = match attrs[i][0].format {
+            wgpu::VertexFormat::Float32x2 => wgpu::VertexFormat::Float32,
+            wgpu::VertexFormat::Uint32x2 => wgpu::VertexFormat::Uint32,
+            other => other,
+        };
+        i += 1;
+    }
+    out
+}
+
 /// The parts of a render pipeline's descriptor that differ between the data
 /// pipelines (#341). Every other part is shared: one module for both stages
 /// with the default compilation options, triangles of `topology` without a

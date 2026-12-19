@@ -237,7 +237,7 @@ impl TargetPipelines {
     ) {
         if self.precise[kind as usize].is_none() {
             self.precise[kind as usize] =
-                create_precise_pipeline(kind, layouts, &mut self.shaders, self.sample_count);
+                create_precise_pipeline(kind, layouts, &mut self.shaders, self.sample_count, data_render::SlotLanes::PAIRS);
         }
     }
 
@@ -288,7 +288,7 @@ impl TargetPipelines {
                 &mut self.shaders,
                 layouts.ternary(),
                 layouts.surface_format,
-                self.sample_count,
+                self.sample_count, data_render::SlotLanes::PAIRS,
             ));
         }
     }
@@ -607,7 +607,7 @@ impl TargetPipelines {
             &mut self.shaders,
             bgls,
             surface_format,
-            self.sample_count,
+            self.sample_count, data_render::SlotLanes::PAIRS,
         ));
     }
 

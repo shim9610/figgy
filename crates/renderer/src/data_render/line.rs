@@ -51,13 +51,13 @@ pub(crate) fn create_line_area_pipeline_with_sample_count(
     style_bgl: &wgpu::BindGroupLayout,
     target_format: wgpu::TextureFormat,
     sample_count: u32,
+    lanes: SlotLanes,
 ) -> wgpu::RenderPipeline {
     let layout = RenderPipelineSpec::layout(
         device,
         "figgy line area layout",
         &[Some(transform_bgl), Some(style_bgl)],
     );
-    let column_stride = crate::data::COLUMN_VALUE_BYTES as wgpu::BufferAddress;
     const ATTRS: [[wgpu::VertexAttribute; 1]; 6] = {
         let mut attrs = [[wgpu::VertexAttribute {
             format: wgpu::VertexFormat::Float32x2,
@@ -71,11 +71,12 @@ pub(crate) fn create_line_area_pipeline_with_sample_count(
         }
         attrs
     };
+    const SINGLE: [[wgpu::VertexAttribute; 1]; 6] = single_lane_attributes(ATTRS);
     let buffers: [Option<wgpu::VertexBufferLayout<'_>>; 6] = std::array::from_fn(|slot| {
         Some(wgpu::VertexBufferLayout {
-            array_stride: column_stride,
+            array_stride: lanes.stride(slot),
             step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &ATTRS[slot],
+            attributes: if lanes.single(slot) { &SINGLE[slot] } else { &ATTRS[slot] },
         })
     });
     RenderPipelineSpec {
@@ -130,6 +131,13 @@ const LINE_SLOT_ATTRIBUTES: [[wgpu::VertexAttribute; 1]; LINE_MAPPED_SLOTS] = {
     attrs
 };
 
+/// [`LINE_SLOT_ATTRIBUTES`] as single lanes (#630).
+const LINE_SLOT_SINGLE_ATTRIBUTES: [[wgpu::VertexAttribute; 1]; LINE_MAPPED_SLOTS] =
+    single_lane_attributes(LINE_SLOT_ATTRIBUTES);
+
+/// The arc prefix slots of the line entries, at A and B.
+pub(crate) const LINE_ARC_SLOTS: (usize, usize) = (4, 5);
+
 /// A line pipeline over the first `slots` vertex slots of
 /// [`LINE_SLOT_ATTRIBUTES`] and the bind group `layouts`, with `(vertex
 /// entry, fragment entry, label)`.
@@ -160,20 +168,31 @@ pub(crate) fn create_line_pipeline(
     blend: wgpu::BlendState,
     topology: wgpu::PrimitiveTopology,
     three_d: Option<super::View3dPass>,
+    lanes: SlotLanes,
 ) -> wgpu::RenderPipeline {
     let layout = RenderPipelineSpec::layout(device, "figgy line columnar layout", layouts);
     const _: () = assert!(
         crate::data_render::line_arc::ARC_PAIR_BYTES == crate::data::COLUMN_VALUE_BYTES as u64
     );
-    let column_stride = crate::data::COLUMN_VALUE_BYTES as wgpu::BufferAddress;
     let buffers: [Option<wgpu::VertexBufferLayout<'_>>; LINE_MAPPED_SLOTS] =
         std::array::from_fn(|slot| {
+            let arc = slot == LINE_ARC_SLOTS.0 || slot == LINE_ARC_SLOTS.1;
             Some(wgpu::VertexBufferLayout {
-                // Every slot is 8 bytes per value: (hi, lo) column pairs, and
-                // the arc prefix's 4/5 are arc pairs.
-                array_stride: column_stride,
+                // A column slot is 8 bytes per value as `(hi, lo)` pairs, 4
+                // as a single lane (#630). The arc prefix's 4/5 are arc
+                // pairs; their bits set mean the solid line's filler, read
+                // at stride 0 so that one value of any column fills them.
+                array_stride: match (arc, lanes.single(slot)) {
+                    (true, true) => 0,
+                    (true, false) => crate::data_render::line_arc::ARC_PAIR_BYTES,
+                    (false, _) => lanes.stride(slot),
+                },
                 step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &LINE_SLOT_ATTRIBUTES[slot],
+                attributes: if !arc && lanes.single(slot) {
+                    &LINE_SLOT_SINGLE_ATTRIBUTES[slot]
+                } else {
+                    &LINE_SLOT_ATTRIBUTES[slot]
+                },
             })
         });
     RenderPipelineSpec {
@@ -300,13 +319,13 @@ pub(crate) fn draw_line_layer(pass: &mut wgpu::RenderPass<'_>, l: &ColumnLineLay
         pass.set_bind_group(2, map.neutral_bg, &[]);
         pass.set_bind_group(3, map.value_map_bg, &[]);
         let value = map.column.byte_range();
-        let value_next = (value.start + crate::data::COLUMN_VALUE_BYTES as u64)..value.end;
+        let value_next = (value.start + map.column.value_bytes())..value.end;
         pass.set_vertex_buffer(6, l.pool_buffer.slice(value));
         pass.set_vertex_buffer(7, l.pool_buffer.slice(value_next));
     }
-    if let Some(c) = l.third {
-        let c = c.byte_range();
-        let c_next = (c.start + crate::data::COLUMN_VALUE_BYTES as u64)..c.end;
+    if let Some(third) = l.third {
+        let c = third.byte_range();
+        let c_next = (c.start + third.value_bytes())..c.end;
         pass.set_vertex_buffer(6, l.pool_buffer.slice(c));
         pass.set_vertex_buffer(7, l.pool_buffer.slice(c_next));
     }
@@ -315,8 +334,8 @@ pub(crate) fn draw_line_layer(pass: &mut wgpu::RenderPass<'_>, l: &ColumnLineLay
     }
     let x_full = l.x.byte_range();
     let y_full = l.y.byte_range();
-    let x_next = (x_full.start + crate::data::COLUMN_VALUE_BYTES as u64)..x_full.end;
-    let y_next = (y_full.start + crate::data::COLUMN_VALUE_BYTES as u64)..y_full.end;
+    let x_next = (x_full.start + l.x.value_bytes())..x_full.end;
+    let y_next = (y_full.start + l.y.value_bytes())..y_full.end;
     pass.set_vertex_buffer(0, l.pool_buffer.slice(x_full.clone()));
     pass.set_vertex_buffer(1, l.pool_buffer.slice(y_full.clone()));
     pass.set_vertex_buffer(2, l.pool_buffer.slice(x_next.clone()));
@@ -329,6 +348,9 @@ pub(crate) fn draw_line_layer(pass: &mut wgpu::RenderPass<'_>, l: &ColumnLineLay
             pass.set_vertex_buffer(4, buf.slice(0..*len_bytes));
             pass.set_vertex_buffer(5, buf.slice(pair..*len_bytes));
         }
+        // A single-lane X is too short for the arc slots' 8-byte stride:
+        // its pipeline reads them at stride 0 (`SlotLanes`, #630), so its
+        // first value fills them.
         None => {
             pass.set_vertex_buffer(4, l.pool_buffer.slice(x_full.clone()));
             pass.set_vertex_buffer(5, l.pool_buffer.slice(x_next));
@@ -344,16 +366,15 @@ pub(crate) fn draw_line_layer(pass: &mut wgpu::RenderPass<'_>, l: &ColumnLineLay
         // its arc slots hold the inert filler; a bound prefix gives the
         // segment the last point's arc at both ends.
         let last = u64::from(count - 1);
-        let value = crate::data::COLUMN_VALUE_BYTES as u64;
         pass.set_vertex_buffer(
             0,
             l.pool_buffer
-                .slice((x_full.start + last * value)..x_full.end),
+                .slice((x_full.start + last * l.x.value_bytes())..x_full.end),
         );
         pass.set_vertex_buffer(
             1,
             l.pool_buffer
-                .slice((y_full.start + last * value)..y_full.end),
+                .slice((y_full.start + last * l.y.value_bytes())..y_full.end),
         );
         pass.set_vertex_buffer(2, l.pool_buffer.slice(x_full.clone()));
         pass.set_vertex_buffer(3, l.pool_buffer.slice(y_full.clone()));
@@ -375,14 +396,16 @@ pub(super) fn draw_area_closing(
     count: u32,
 ) {
     let last = u64::from(count.saturating_sub(1));
-    let value = crate::data::COLUMN_VALUE_BYTES as u64;
-    let at_last = |range: std::ops::Range<u64>| (range.start + last * value)..range.end;
+    let at_last = |column: &ColumnHandle| {
+        let range = column.byte_range();
+        (range.start + last * column.value_bytes())..range.end
+    };
     let (x, y, base) = (a.x.byte_range(), a.y.byte_range(), a.base.byte_range());
-    pass.set_vertex_buffer(0, a.pool_buffer.slice(at_last(x.clone())));
-    pass.set_vertex_buffer(1, a.pool_buffer.slice(at_last(y.clone())));
+    pass.set_vertex_buffer(0, a.pool_buffer.slice(at_last(&a.x)));
+    pass.set_vertex_buffer(1, a.pool_buffer.slice(at_last(&a.y)));
     pass.set_vertex_buffer(2, a.pool_buffer.slice(x));
     pass.set_vertex_buffer(3, a.pool_buffer.slice(y));
-    pass.set_vertex_buffer(4, a.pool_buffer.slice(at_last(base.clone())));
+    pass.set_vertex_buffer(4, a.pool_buffer.slice(at_last(&a.base)));
     pass.set_vertex_buffer(5, a.pool_buffer.slice(base));
     pass.draw(0..a.verts_per_instance, 0..1);
 }

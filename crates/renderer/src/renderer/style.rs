@@ -191,7 +191,7 @@ pub(super) fn create_style_set(
                 ("vs_sketch", "fs_main", "figgy line styled pipeline"),
                 wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
                 wgpu::PrimitiveTopology::TriangleStrip,
-                None,
+                None, data_render::SlotLanes::PAIRS,
             ),
             scatter: data_render::create_scatter_pipeline(
                 device,
@@ -203,7 +203,7 @@ pub(super) fn create_style_set(
                 ("vs_sketch", "fs_sketch", "figgy scatter styled pipeline"),
                 None,
                 false,
-                None,
+                None, data_render::SlotLanes::PAIRS,
             ),
             errorbar: data_render::create_errorbar_pipeline(
                 device,
@@ -213,7 +213,7 @@ pub(super) fn create_style_set(
                 surface_format,
                 sample_count,
                 ("vs_sketch", "fs_main", "figgy errorbar styled pipeline"),
-                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING, data_render::SlotLanes::PAIRS,
             ),
             stem: data_render::create_errorbar_pipeline(
                 device,
@@ -223,7 +223,7 @@ pub(super) fn create_style_set(
                 surface_format,
                 sample_count,
                 ("vs_stem_sketch", "fs_stem", "figgy stem pipeline"),
-                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING, data_render::SlotLanes::PAIRS,
             ),
             line_verts: data_render::LINE_SKETCH_VERTICES_PER_INSTANCE,
         },

@@ -414,18 +414,26 @@ pub(crate) fn issue_series_fill(pass: &mut wgpu::RenderPass<'_>, series: &Series
     let x_full = a.x.byte_range();
     let y_full = a.y.byte_range();
     let base_full = a.base.byte_range();
-    let shift = crate::data::COLUMN_VALUE_BYTES as u64;
+    // One value along, in each column's own lanes (#630).
     pass.set_vertex_buffer(0, a.pool_buffer.slice(x_full.clone()));
     pass.set_vertex_buffer(1, a.pool_buffer.slice(y_full.clone()));
-    pass.set_vertex_buffer(2, a.pool_buffer.slice((x_full.start + shift)..x_full.end));
-    pass.set_vertex_buffer(3, a.pool_buffer.slice((y_full.start + shift)..y_full.end));
+    pass.set_vertex_buffer(
+        2,
+        a.pool_buffer
+            .slice((x_full.start + a.x.value_bytes())..x_full.end),
+    );
+    pass.set_vertex_buffer(
+        3,
+        a.pool_buffer
+            .slice((y_full.start + a.y.value_bytes())..y_full.end),
+    );
     // The second y column, one logical value apart like x/y, so instance i
     // sees base[i] and base[i + 1].
     pass.set_vertex_buffer(4, a.pool_buffer.slice(base_full.clone()));
     pass.set_vertex_buffer(
         5,
         a.pool_buffer
-            .slice((base_full.start + shift)..base_full.end),
+            .slice((base_full.start + a.base.value_bytes())..base_full.end),
     );
     pass.draw(0..a.verts_per_instance, 0..(count - 1));
     if a.closed {
@@ -464,7 +472,7 @@ pub(crate) fn issue_series_data(pass: &mut wgpu::RenderPass<'_>, series: &Series
             let edges = b.edges.byte_range();
             // The same column one logical value along — instance i then sees
             // `edges[i]` and `edges[i + 1]`.
-            let edges_next = (edges.start + crate::data::COLUMN_VALUE_BYTES as u64)..edges.end;
+            let edges_next = (edges.start + b.edges.value_bytes())..edges.end;
             pass.set_vertex_buffer(0, b.pool_buffer.slice(edges.clone()));
             pass.set_vertex_buffer(1, b.pool_buffer.slice(edges_next));
             pass.set_vertex_buffer(2, b.pool_buffer.slice(b.values.byte_range()));
@@ -649,7 +657,7 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
             continue;
         }
         let edges = selection.edges.byte_range();
-        let edges_next = (edges.start + crate::data::COLUMN_VALUE_BYTES as u64)..edges.end;
+        let edges_next = (edges.start + selection.edges.value_bytes())..edges.end;
         pass.set_vertex_buffer(0, selection.pool_buffer.slice(edges.clone()));
         pass.set_vertex_buffer(1, selection.pool_buffer.slice(edges_next));
         pass.set_vertex_buffer(

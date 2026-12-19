@@ -430,7 +430,7 @@ pub(crate) fn create_milkyway_set(
         ("vs_ribbon", "fs_ribbon", "figgy milkyway ribbon pipeline"),
         max_blend,
         wgpu::PrimitiveTopology::TriangleStrip,
-        None,
+        None, SlotLanes::PAIRS,
     );
     // Arc-driven star pass: NO vertex buffers — the VS reads the arc-length
     // prefix and the column pool as storage (group 3) and is drawn via
@@ -469,7 +469,7 @@ pub(crate) fn create_milkyway_set(
         ("vs_planet", "fs_planet", "figgy milkyway planets pipeline"),
         Some(&tex_bgl),
         false,
-        None,
+        None, SlotLanes::PAIRS,
     );
     let jets = create_errorbar_pipeline(
         device,
@@ -479,7 +479,7 @@ pub(crate) fn create_milkyway_set(
         target_format,
         sample_count,
         ("vs_jet", "fs_jet", "figgy milkyway jets pipeline"),
-        additive,
+        additive, SlotLanes::PAIRS,
     );
 
     MilkywaySet {
@@ -647,7 +647,7 @@ pub(crate) fn create_point_constellation_set(
         ),
         wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
         wgpu::PrimitiveTopology::TriangleStrip,
-        None,
+        None, SlotLanes::PAIRS,
     );
     let stars = create_scatter_pipeline(
         device,
@@ -663,7 +663,7 @@ pub(crate) fn create_point_constellation_set(
         ),
         Some(&tex_bgl),
         false,
-        None,
+        None, SlotLanes::PAIRS,
     );
 
     PointConstellationSet {
