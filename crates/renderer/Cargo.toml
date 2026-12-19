@@ -20,7 +20,7 @@ include = [
 name = "renderer"
 
 [package.metadata.docs.rs]
-features = ["serde"]
+features = ["serde", "map"]
 default-target = "x86_64-unknown-linux-gnu"
 targets = ["wasm32-unknown-unknown"]
 
@@ -66,8 +66,8 @@ web-sys = { version = "0.3", features = ["Window"] }
 # bundled fonts off (#525); a plain `cargo test` still enables the defaults.
 # `helpers` stays on: the model's and the renderer's unit tests build the
 # documents they test with it, as they did when this dev-dependency enabled
-# every default feature.
-figgy-renderer = { path = ".", default-features = false, features = ["test-internals", "helpers"] }
+# every default feature. `map` (#699) is off by default; its tests run.
+figgy-renderer = { path = ".", default-features = false, features = ["test-internals", "helpers", "map"] }
 winit = "0.30.13"
 serde_json = "1"
 # The cache-key mutation tests walk serialized documents through a recording
@@ -108,6 +108,10 @@ parallel = ["model/parallel"]
 ternary = ["model/ternary"]
 # Streamed sources and streaming charts (#620).
 streaming = []
+# The map chart (#699): vector tiles in the FGM format, drawn from a GPU
+# tile arena. Off by default until it is stable; the renderer's own tests
+# turn it on.
+map = ["model/map"]
 # The bundled fonts (#525), on by default and additive: a host that registers
 # its own fonts (`register_font_bytes`) turns the defaults off with
 # `default-features = false` and enables the subset it wants. Text no face
