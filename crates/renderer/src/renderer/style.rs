@@ -160,6 +160,9 @@ pub(super) enum StyleSet {
         /// The sketch stem (#206): `vs_stem_sketch` into `fs_stem`.
         stem: wgpu::RenderPipeline,
         line_verts: u32,
+        /// The single-lane variants (#630) of the members, in
+        /// [`SketchMember`] order.
+        lanes: [data_render::LaneVariants; 4],
     },
     Milkyway(data_render::MilkywaySet),
     Constellation(data_render::PointConstellationSet),
@@ -179,54 +182,29 @@ pub(super) fn create_style_set(
     sample_count: u32,
 ) -> StyleSet {
     match key {
-        StyleKey::Sketch => StyleSet::Sketch {
-            line: data_render::create_line_pipeline(
-                device,
-                cache,
-                shaders.line(),
-                &[Some(transform_bgl), Some(style_bgl)],
-                data_render::LINE_SLOTS,
-                surface_format,
-                sample_count,
-                ("vs_sketch", "fs_main", "figgy line styled pipeline"),
-                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-                wgpu::PrimitiveTopology::TriangleStrip,
-                None,
-            ),
-            scatter: data_render::create_scatter_pipeline(
-                device,
-                cache,
-                shaders.scatter(),
-                [transform_bgl, style_bgl],
-                surface_format,
-                sample_count,
-                ("vs_sketch", "fs_sketch", "figgy scatter styled pipeline"),
-                None,
-                false,
-                None,
-            ),
-            errorbar: data_render::create_errorbar_pipeline(
-                device,
-                cache,
-                shaders.errorbar(),
-                [transform_bgl, style_bgl],
-                surface_format,
-                sample_count,
-                ("vs_sketch", "fs_main", "figgy errorbar styled pipeline"),
-                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-            ),
-            stem: data_render::create_errorbar_pipeline(
-                device,
-                cache,
-                shaders.errorbar(),
-                [transform_bgl, style_bgl],
-                surface_format,
-                sample_count,
-                ("vs_stem_sketch", "fs_stem", "figgy stem pipeline"),
-                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-            ),
-            line_verts: data_render::LINE_SKETCH_VERTICES_PER_INSTANCE,
-        },
+        StyleKey::Sketch => {
+            let bgls = [transform_bgl, style_bgl];
+            let member = |shaders: &mut data_render::ShaderModules, m| {
+                sketch_member(
+                    m,
+                    device,
+                    cache,
+                    shaders,
+                    bgls,
+                    surface_format,
+                    sample_count,
+                    data_render::SlotLanes::PAIRS,
+                )
+            };
+            StyleSet::Sketch {
+                line: member(shaders, SketchMember::Line),
+                scatter: member(shaders, SketchMember::Scatter),
+                errorbar: member(shaders, SketchMember::Errorbar),
+                stem: member(shaders, SketchMember::Stem),
+                line_verts: data_render::LINE_SKETCH_VERTICES_PER_INSTANCE,
+                lanes: std::array::from_fn(|_| data_render::LaneVariants::default()),
+            }
+        }
         StyleKey::Milkyway => StyleSet::Milkyway(data_render::create_milkyway_set(
             device,
             cache,
@@ -249,6 +227,157 @@ pub(super) fn create_style_set(
                 surface_format,
                 sample_count,
             ))
+        }
+    }
+}
+
+/// A sketch style member, the index of its lane variants (#630).
+#[derive(Clone, Copy)]
+pub(super) enum SketchMember {
+    Line,
+    Scatter,
+    Errorbar,
+    Stem,
+}
+
+impl SketchMember {
+    const ALL: [Self; 4] = [Self::Line, Self::Scatter, Self::Errorbar, Self::Stem];
+}
+
+/// The sketch member `member` over `lanes` (#630).
+#[allow(clippy::too_many_arguments)]
+fn sketch_member(
+    member: SketchMember,
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shaders: &mut data_render::ShaderModules,
+    [transform_bgl, style_bgl]: [&wgpu::BindGroupLayout; 2],
+    surface_format: wgpu::TextureFormat,
+    sample_count: u32,
+    lanes: data_render::SlotLanes,
+) -> wgpu::RenderPipeline {
+    match member {
+        SketchMember::Line => data_render::create_line_pipeline(
+            device,
+            cache,
+            shaders.line(),
+            &[Some(transform_bgl), Some(style_bgl)],
+            data_render::LINE_SLOTS,
+            surface_format,
+            sample_count,
+            ("vs_sketch", "fs_main", "figgy line styled pipeline"),
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+            wgpu::PrimitiveTopology::TriangleStrip,
+            None,
+            lanes,
+        ),
+        SketchMember::Scatter => data_render::create_scatter_pipeline(
+            device,
+            cache,
+            shaders.scatter(),
+            [transform_bgl, style_bgl],
+            surface_format,
+            sample_count,
+            ("vs_sketch", "fs_sketch", "figgy scatter styled pipeline"),
+            None,
+            false,
+            None,
+            lanes,
+        ),
+        SketchMember::Errorbar => data_render::create_errorbar_pipeline(
+            device,
+            cache,
+            shaders.errorbar(),
+            [transform_bgl, style_bgl],
+            surface_format,
+            sample_count,
+            ("vs_sketch", "fs_main", "figgy errorbar styled pipeline"),
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+            lanes,
+        ),
+        SketchMember::Stem => data_render::create_errorbar_pipeline(
+            device,
+            cache,
+            shaders.errorbar(),
+            [transform_bgl, style_bgl],
+            surface_format,
+            sample_count,
+            ("vs_stem_sketch", "fs_stem", "figgy stem pipeline"),
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+            lanes,
+        ),
+    }
+}
+
+impl StyleSet {
+    pub(super) fn lanes(&self) -> &[data_render::LaneVariants] {
+        match self {
+            Self::Sketch { lanes, .. } => lanes,
+            Self::Milkyway(set) => &set.lanes,
+            Self::Constellation(set) => &set.lanes,
+        }
+    }
+
+    /// Whether a frame asked for a lane variant of this set that is not
+    /// created yet (#630).
+    pub(super) fn has_missed_lanes(&self) -> bool {
+        self.lanes()
+            .iter()
+            .any(data_render::LaneVariants::has_missed)
+    }
+
+    /// The lane variants created for this set (#630).
+    #[cfg(test)]
+    pub(super) fn lane_variant_count(&self) -> usize {
+        self.lanes()
+            .iter()
+            .map(data_render::LaneVariants::len)
+            .sum()
+    }
+
+    /// Create the lane variants a frame missed (#630).
+    pub(super) fn ensure_missed_lanes(
+        &mut self,
+        shaders: &mut data_render::ShaderModules,
+        layouts: &device::PreciseLayouts<'_>,
+        sample_count: u32,
+    ) {
+        let bgls = [layouts.transform_bgl, layouts.style_bgl];
+        match self {
+            Self::Sketch { lanes, .. } => {
+                for member in SketchMember::ALL {
+                    let variants = &mut lanes[member as usize];
+                    for l in variants.take_missed() {
+                        let p = sketch_member(
+                            member,
+                            layouts.device,
+                            layouts.cache,
+                            shaders,
+                            bgls,
+                            layouts.surface_format,
+                            sample_count,
+                            l,
+                        );
+                        variants.insert(l, p);
+                    }
+                }
+            }
+            Self::Milkyway(set) => set.ensure_missed_lanes(
+                layouts.device,
+                layouts.cache,
+                shaders,
+                bgls,
+                layouts.surface_format,
+                sample_count,
+            ),
+            Self::Constellation(set) => set.ensure_missed_lanes(
+                layouts.device,
+                layouts.cache,
+                shaders,
+                bgls,
+                layouts.surface_format,
+                sample_count,
+            ),
         }
     }
 }

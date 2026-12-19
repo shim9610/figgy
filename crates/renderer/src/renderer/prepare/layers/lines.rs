@@ -80,26 +80,27 @@ impl PrepareContext<'_> {
                 (None, true) => (PRECISE_LINE_VERTICES, None),
                 (None, false) => return Err(FiggyError::internal("prepare ensured line pipeline")),
             };
-            Some(ColumnLineLayer {
-                pipeline: if line_3d.is_some() {
-                    pipelines.view3d[View3dPipeline::Line as usize]
-                        .as_ref()
-                        .ok_or(FiggyError::internal("prepare ensured the 3D line pipeline"))?
-                } else if value_map.is_some() {
-                    pipelines
-                        .precise(PrecisePipeline::LineMapped)
-                        .ok_or(FiggyError::internal("prepare ensured mapped line pipeline"))?
-                } else if ternary_c.is_some() {
-                    pipelines.ternary[TernaryPipeline::Line as usize]
-                        .as_ref()
-                        .ok_or(FiggyError::internal(
-                            "prepare ensured the ternary line pipeline",
-                        ))?
-                } else {
-                    line_pick
-                        .ok_or(FiggyError::internal("prepare ensured line pipeline"))?
-                        .pipeline
-                },
+            let pipeline = if line_3d.is_some() {
+                pipelines
+                    .view3d_lanes(View3dPipeline::Line)
+                    .ok_or(FiggyError::internal("prepare ensured the 3D line pipeline"))?
+            } else if value_map.is_some() {
+                pipelines
+                    .precise_lanes(PrecisePipeline::LineMapped)
+                    .ok_or(FiggyError::internal("prepare ensured mapped line pipeline"))?
+            } else if ternary_c.is_some() {
+                pipelines
+                    .ternary_lanes(TernaryPipeline::Line)
+                    .ok_or(FiggyError::internal(
+                        "prepare ensured the ternary line pipeline",
+                    ))?
+            } else {
+                line_pick
+                    .ok_or(FiggyError::internal("prepare ensured line pipeline"))?
+                    .pipeline
+            };
+            let layer = ColumnLineLayer {
+                pipeline: pipeline.pairs,
                 third: line_3d.as_ref().map(|(z, _)| *z).or(ternary_c),
                 view3d: line_3d.map(|(_, binding)| binding),
                 transform_bg: &view.transform_bg,
@@ -120,6 +121,9 @@ impl PrepareContext<'_> {
                 texture_bg,
                 closed,
                 value_map,
+            };
+            with_lanes(layer, pipeline, ColumnLineLayer::lanes, |l, p| {
+                l.pipeline = p
             })
         } else {
             None
@@ -196,10 +200,11 @@ impl PrepareContext<'_> {
                     ));
                 }
             };
-            Some(data_render::ColumnAreaLayer {
-                pipeline: pipelines
-                    .precise(PrecisePipeline::Area)
-                    .ok_or(FiggyError::internal("prepare ensured line area pipeline"))?,
+            let pipeline = pipelines
+                .precise_lanes(PrecisePipeline::Area)
+                .ok_or(FiggyError::internal("prepare ensured line area pipeline"))?;
+            let layer = data_render::ColumnAreaLayer {
+                pipeline: pipeline.pairs,
                 transform_bg: &view.transform_bg,
                 style_bg: series.style.area_bg.as_ref().ok_or_else(|| {
                     FiggyError::InvalidSeriesConfig {
@@ -219,7 +224,13 @@ impl PrepareContext<'_> {
                     ),
                 ),
                 closed: closed_fill,
-            })
+            };
+            with_lanes(
+                layer,
+                pipeline,
+                data_render::ColumnAreaLayer::lanes,
+                |l, p| l.pipeline = p,
+            )
         } else {
             None
         };

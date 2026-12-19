@@ -21,10 +21,6 @@ pub(crate) const ERRORBAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet 
 #[cfg(any(test, feature = "test-internals"))]
 pub(crate) const ERRORBAR_SHADER: crate::shader_assembly::Assembled = ERRORBAR_SHADER_BY_SET.full;
 
-/// Bytes per value of every error-bar slot.
-const ERRORBAR_SLOT_STRIDE: wgpu::BufferAddress =
-    crate::data::COLUMN_VALUE_BYTES as wgpu::BufferAddress;
-
 /// The attribute of each per-instance vertex slot the error-bar entries
 /// read, in slot order: x, y, err_y_lo, err_y_hi, err_x_lo, err_x_hi, then
 /// the mapped draw's f32 style index at 6.
@@ -43,13 +39,24 @@ const ERRORBAR_SLOT_ATTRIBUTES: [[wgpu::VertexAttribute; 1]; 7] = {
     attrs
 };
 
-/// The first `slots` error-bar vertex slots.
-fn errorbar_buffers<const SLOTS: usize>() -> [Option<wgpu::VertexBufferLayout<'static>>; SLOTS] {
+/// [`ERRORBAR_SLOT_ATTRIBUTES`] as single lanes (#630).
+const ERRORBAR_SLOT_SINGLE_ATTRIBUTES: [[wgpu::VertexAttribute; 1]; 7] =
+    single_lane_attributes(ERRORBAR_SLOT_ATTRIBUTES);
+
+/// The first `slots` error-bar vertex slots, each a pair or, where `lanes`
+/// says, a single lane (#630).
+fn errorbar_buffers<const SLOTS: usize>(
+    lanes: SlotLanes,
+) -> [Option<wgpu::VertexBufferLayout<'static>>; SLOTS] {
     std::array::from_fn(|slot| {
         Some(wgpu::VertexBufferLayout {
-            array_stride: ERRORBAR_SLOT_STRIDE,
+            array_stride: lanes.stride(slot),
             step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &ERRORBAR_SLOT_ATTRIBUTES[slot],
+            attributes: if lanes.single(slot) {
+                &ERRORBAR_SLOT_SINGLE_ATTRIBUTES[slot]
+            } else {
+                &ERRORBAR_SLOT_ATTRIBUTES[slot]
+            },
         })
     })
 }
@@ -65,6 +72,7 @@ pub(crate) fn create_errorbar_mapped_pipeline(
     style_map_bgl: &wgpu::BindGroupLayout,
     target_format: wgpu::TextureFormat,
     sample_count: u32,
+    lanes: SlotLanes,
 ) -> wgpu::RenderPipeline {
     let layout = RenderPipelineSpec::layout(
         device,
@@ -76,7 +84,7 @@ pub(crate) fn create_errorbar_mapped_pipeline(
         layout: &layout,
         shader,
         entries: ("vs_mapped", "fs_mapped"),
-        buffers: &errorbar_buffers::<7>(),
+        buffers: &errorbar_buffers::<7>(lanes),
         topology: wgpu::PrimitiveTopology::TriangleList,
         depth_stencil: None,
         multisample: multisample_state(sample_count),
@@ -109,6 +117,7 @@ pub(crate) fn create_errorbar_pipeline(
     sample_count: u32,
     (vs_entry, fs_entry, label): (&str, &str, &str),
     blend: wgpu::BlendState,
+    lanes: SlotLanes,
 ) -> wgpu::RenderPipeline {
     let layout = RenderPipelineSpec::layout(
         device,
@@ -120,7 +129,7 @@ pub(crate) fn create_errorbar_pipeline(
         layout: &layout,
         shader,
         entries: (vs_entry, fs_entry),
-        buffers: &errorbar_buffers::<6>(),
+        buffers: &errorbar_buffers::<6>(lanes),
         topology: wgpu::PrimitiveTopology::TriangleList,
         depth_stencil: None,
         multisample: multisample_state(sample_count),
@@ -142,4 +151,30 @@ pub struct ColumnErrorBarDraw<'a> {
     pub err_x_lo: ColumnHandle,
     pub err_x_hi: ColumnHandle,
     pub style_index: Option<ColumnHandle>,
+}
+
+impl ColumnErrorBarDraw<'_> {
+    /// The lanes of each vertex slot the draw binds (#630): x, y and the
+    /// four error columns at 0 to 5, the style index at 6 when mapped (x as
+    /// filler).
+    pub(crate) fn lanes(&self) -> super::SlotLanes {
+        let mut lanes = super::SlotLanes::PAIRS;
+        for (slot, column) in [
+            &self.x,
+            &self.y,
+            &self.err_y_lo,
+            &self.err_y_hi,
+            &self.err_x_lo,
+            &self.err_x_hi,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            lanes = lanes.with_column(slot, column);
+        }
+        if self.style_map_bg.is_some() {
+            lanes = lanes.with_column(6, self.style_index.as_ref().unwrap_or(&self.x));
+        }
+        lanes
+    }
 }

@@ -58,7 +58,7 @@ const PRECISE_LINE_VERTICES: u32 = 4;
 /// constellation's arc-driven indirect star pass over the same polyline.
 #[derive(Clone, Copy)]
 struct LinePick<'p> {
-    pipeline: &'p wgpu::RenderPipeline,
+    pipeline: LaneRef<'p>,
     verts: u32,
     texture_bg: Option<&'p wgpu::BindGroup>,
 }
@@ -69,7 +69,7 @@ struct StarsPick<'p> {
 }
 #[derive(Clone, Copy)]
 struct ScatterPick<'p> {
-    pipeline: &'p wgpu::RenderPipeline,
+    pipeline: LaneRef<'p>,
     texture_bg: Option<&'p wgpu::BindGroup>,
 }
 
@@ -80,8 +80,8 @@ struct StylePicks<'p> {
     line: Option<LinePick<'p>>,
     stars: Option<StarsPick<'p>>,
     scatter: Option<ScatterPick<'p>>,
-    errorbar: Option<&'p wgpu::RenderPipeline>,
-    stem: Option<&'p wgpu::RenderPipeline>,
+    errorbar: Option<LaneRef<'p>>,
+    stem: Option<LaneRef<'p>>,
 }
 
 /// One series' inputs to the family builders: the panel's view, config,
@@ -182,16 +182,19 @@ impl PrepareContext<'_> {
         // The stem pipeline (#206) per draw style: the precise and sketch
         // stem entries, a Milkyway jet (its `vs_jet` stem branch), none
         // under Constellation, which drops a stem series.
+        let lane = |pairs, variants| LaneRef { pairs, variants };
         let stem_pipe = match styled {
-            None => pipelines.precise(PrecisePipeline::ErrorbarStem),
-            Some(StyleSet::Sketch { stem, .. }) => Some(stem),
-            Some(StyleSet::Milkyway(c)) => Some(&c.jets),
+            None => pipelines.precise_lanes(PrecisePipeline::ErrorbarStem),
+            Some(StyleSet::Sketch { stem, lanes, .. }) => {
+                Some(lane(stem, &lanes[SketchMember::Stem as usize]))
+            }
+            Some(StyleSet::Milkyway(c)) => Some(lane(&c.jets, &c.lanes[2])),
             Some(StyleSet::Constellation(_)) => None,
         };
         let (line_pick, stars_pick, scatter_pick, errorbar_pipe) = match styled {
             None => (
                 pipelines
-                    .precise(PrecisePipeline::Line)
+                    .precise_lanes(PrecisePipeline::Line)
                     .map(|pipeline| LinePick {
                         pipeline,
                         verts: PRECISE_LINE_VERTICES,
@@ -199,38 +202,39 @@ impl PrepareContext<'_> {
                     }),
                 None,
                 pipelines
-                    .precise(PrecisePipeline::Scatter)
+                    .precise_lanes(PrecisePipeline::Scatter)
                     .map(|pipeline| ScatterPick {
                         pipeline,
                         texture_bg: None,
                     }),
-                pipelines.precise(PrecisePipeline::Errorbar),
+                pipelines.precise_lanes(PrecisePipeline::Errorbar),
             ),
             Some(StyleSet::Sketch {
                 line,
                 scatter,
                 errorbar,
                 line_verts,
+                lanes,
                 ..
             }) => (
                 Some(LinePick {
-                    pipeline: line,
+                    pipeline: lane(line, &lanes[SketchMember::Line as usize]),
                     verts: *line_verts,
                     texture_bg: None,
                 }),
                 None,
                 Some(ScatterPick {
-                    pipeline: scatter,
+                    pipeline: lane(scatter, &lanes[SketchMember::Scatter as usize]),
                     texture_bg: None,
                 }),
-                Some(errorbar),
+                Some(lane(errorbar, &lanes[SketchMember::Errorbar as usize])),
             ),
             // Milkyway: line = ribbon + star pass, scatter = ringed
             // planets (premultiplied — they occlude the star field),
             // errorbar = bipolar jets with terminal shock knots.
             Some(StyleSet::Milkyway(c)) => (
                 Some(LinePick {
-                    pipeline: &c.ribbon,
+                    pipeline: lane(&c.ribbon, &c.lanes[0]),
                     verts: data_render::MILKYWAY_RIBBON_VERTICES,
                     texture_bg: Some(&c.star_tex_bg),
                 }),
@@ -239,23 +243,23 @@ impl PrepareContext<'_> {
                     texture_bg: &c.star_tex_bg,
                 }),
                 Some(ScatterPick {
-                    pipeline: &c.planets,
+                    pipeline: lane(&c.planets, &c.lanes[1]),
                     texture_bg: Some(&c.star_tex_bg),
                 }),
-                Some(&c.jets),
+                Some(lane(&c.jets, &c.lanes[2])),
             ),
             // Constellation: only ScatterLine is supported. The line is the
             // regular columnar stroke with style-level alpha; the scatter
             // layer renders PSF stars at the data points.
             Some(StyleSet::Constellation(c)) => (
                 Some(LinePick {
-                    pipeline: &c.line,
+                    pipeline: lane(&c.line, &c.lanes[0]),
                     verts: 4,
                     texture_bg: None,
                 }),
                 None,
                 Some(ScatterPick {
-                    pipeline: &c.stars,
+                    pipeline: lane(&c.stars, &c.lanes[1]),
                     texture_bg: Some(&c.star_tex_bg),
                 }),
                 None,

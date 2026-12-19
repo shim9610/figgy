@@ -10569,11 +10569,13 @@ fn stream_chunk_uses_shared_preparation_and_retains_work_charge() {
         &r.device,
         &mut encoder,
         &r.gpu_ledger,
+        // Two columns of three pairs, each behind its 16-byte header
+        // (#630): 2 x (16 + 24) work bytes, uploaded twice over.
         ChunkUploadBudget {
             max_columns: 2,
             max_input_bytes: 24,
-            max_work_buffer_bytes: 48,
-            max_upload_bytes: 96,
+            max_work_buffer_bytes: 80,
+            max_upload_bytes: 160,
             renderer_budget_bytes: u64::MAX,
         },
         &[
@@ -10704,7 +10706,8 @@ fn stream_chunk_uses_shared_preparation_and_retains_work_charge() {
     assert_eq!(
         r.gpu_memory_usage()
             .bytes_of(crate::GpuResourceKind::StreamingUpload),
-        48
+        // The work buffer: two headed columns of three pairs (#630).
+        80
     );
     assert_eq!(paint_prepared_rgba(&r, &frame, 320, 240), expected);
     assert!(r.pool.slot("sx").is_none());
@@ -12380,7 +12383,11 @@ fn upload_peak_and_current_usage_include_submitted_staging() {
     renderer.gpu_ledger.reset_peak();
     renderer.add_column("x", &column).unwrap();
 
-    let staged = (values as u64) * crate::data::COLUMN_VALUE_BYTES as u64;
+    // The staging holds the column's region: its header (#630) and values,
+    // padded to the pool's alignment.
+    let staged = ((values as u64) * crate::data::COLUMN_VALUE_BYTES as u64
+        + crate::data_render::column_pool::COLUMN_HEADER_BYTES)
+        .next_multiple_of(crate::data_render::column_pool::ALIGN);
     let usage = renderer.gpu_memory_usage();
     // The staging was live next to everything else the device held, and
     // stays charged as retired, so the peak is the current total.
@@ -13218,8 +13225,11 @@ fn the_report_tracks_the_pool_across_a_growth() {
     );
     assert_eq!(
         during.retired_bytes_of(GpuResourceKind::ColumnPool),
-        capacity_before + 2048 * crate::data::COLUMN_VALUE_BYTES as u64,
-        "the old slab and submitted staging stay retired until completion\n{}",
+        capacity_before
+            + (2048 * crate::data::COLUMN_VALUE_BYTES as u64
+                + crate::data_render::column_pool::COLUMN_HEADER_BYTES)
+                .next_multiple_of(crate::data_render::column_pool::ALIGN),
+        "the old slab and submitted staging (the column's padded region, its header included, #630) stay retired until completion\n{}",
         during.report()
     );
     assert!(
@@ -18278,4 +18288,90 @@ fn data_shader_modules_compile_when_a_pipeline_first_needs_them() {
         .prewarm_all_blocking(crate::PrewarmOptions::new())
         .unwrap();
     assert_eq!(renderer.pipelines.shaders.compiled(), [true; 9]);
+}
+
+/// The lane variants (#630): a frame of pair columns creates none and
+/// misses none; a mask a layer asked for and missed is created by the next
+/// prepare, which builds its layers once more, and is created only once.
+#[test]
+fn lane_variants_are_created_once_for_the_masks_a_frame_missed() {
+    let Some(mut r) = state_test_renderer() else {
+        return;
+    };
+    add_state_test_xy(&mut r, "x", "y", vec![0.0, 1.0, 2.0, 3.0]);
+    let single = data_render::SlotLanes(u8::MAX);
+    let mut total = 0;
+    for style in [
+        DrawStyle::Precise,
+        DrawStyle::Sketch(Default::default()),
+        DrawStyle::Milkyway(Default::default()),
+        DrawStyle::Constellation(Default::default()),
+    ] {
+        let mut config = crate::default::default_config();
+        config.draw_style = style.clone();
+        let rect = config.chart_area.0;
+        let id = r
+            .register_chart(
+                config.clone(),
+                vec![state_test_scatter_line("s", None, "x", "y")],
+            )
+            .unwrap();
+        let mut view = r
+            .create_chart_view(&Chart::new(config.clone()), rect, crate::ViewOptions::new())
+            .unwrap();
+        let prepare = |r: &mut Renderer, view: &mut ChartView| {
+            drop(
+                r.prepare_registered(&mut [RegisteredChartDrawItem { chart_id: id, view }])
+                    .unwrap(),
+            );
+        };
+        prepare(&mut r, &mut view);
+        // The variants an earlier style created stay.
+        let before = r.pipelines.lane_variant_count();
+        assert_eq!(before, total, "{style:?}: pair columns need no variant");
+        assert!(!r.pipelines.has_missed_lanes(), "{style:?}");
+
+        // Ask every table this style's layers read for the all-single mask.
+        let asked = match r.pipelines.style_set(&style) {
+            None => {
+                for kind in [PrecisePipeline::Line, PrecisePipeline::Scatter] {
+                    let table = r.pipelines.precise_lanes(kind).unwrap();
+                    assert!(table.get(single).is_none());
+                }
+                2
+            }
+            Some(set) => {
+                for table in set.lanes() {
+                    assert!(table.get(single).is_none());
+                }
+                set.lanes().len()
+            }
+        };
+        assert!(r.pipelines.has_missed_lanes(), "{style:?}");
+        prepare(&mut r, &mut view);
+        assert!(!r.pipelines.has_missed_lanes(), "{style:?}");
+        assert_eq!(
+            r.pipelines.lane_variant_count(),
+            before + asked,
+            "{style:?}"
+        );
+        prepare(&mut r, &mut view);
+        assert_eq!(
+            r.pipelines.lane_variant_count(),
+            before + asked,
+            "{style:?}: a variant is created once"
+        );
+        total += asked;
+        if style == DrawStyle::Precise {
+            for kind in [PrecisePipeline::Line, PrecisePipeline::Scatter] {
+                assert!(
+                    r.pipelines
+                        .precise_lanes(kind)
+                        .unwrap()
+                        .get(single)
+                        .is_some()
+                );
+            }
+        }
+    }
 }

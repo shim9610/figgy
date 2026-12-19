@@ -12,17 +12,24 @@ pub(in crate::renderer) struct TargetPipelines {
     /// (#341): each created by the first frame that needs it
     /// ([`create_precise_pipeline`]), or by the prewarm.
     pub(in crate::renderer) precise: [Option<wgpu::RenderPipeline>; PRECISE_PIPELINES],
+    /// Each precise kind's variants for single-lane columns (#630), by
+    /// [`data_render::SlotLanes`]: `precise` holds the pair layout.
+    pub(in crate::renderer) precise_lanes: [data_render::LaneVariants; PRECISE_PIPELINES],
     /// A ternary chart's entries (`Config.ternary`), indexed by
     /// [`TernaryPipeline`]: the stroke (`vs_ternary`), the markers
     /// (`vs_ternary`, `vs_ternary_mapped`) and the picked ring
     /// (`vs_pick_ring_ternary`, `vs_pick_ring_ternary_mapped`), each the
     /// plain pipeline with the third component's vertex slot.
     pub(in crate::renderer) ternary: [Option<wgpu::RenderPipeline>; TERNARY_PIPELINES],
+    /// The ternary kinds' single-lane variants, as `precise_lanes`.
+    pub(in crate::renderer) ternary_lanes: [data_render::LaneVariants; TERNARY_PIPELINES],
     /// A 3D chart's scatter and line entries (#132), indexed by
     /// [`View3dPipeline`]: the depth-tested draws, their ID picks and the
     /// picked rings, each the plain pipeline with the height's vertex slot
     /// and the camera group.
     pub(in crate::renderer) view3d: [Option<wgpu::RenderPipeline>; VIEW3D_PIPELINES],
+    /// The 3D kinds' single-lane variants, as `precise_lanes`.
+    pub(in crate::renderer) view3d_lanes: [data_render::LaneVariants; VIEW3D_PIPELINES],
     /// A 3D chart's surface module and pipelines, indexed by
     /// [`data_render::surface_mesh::SurfacePass`]: the depth-tested draw in
     /// the panel composite, the picked patch in the live slot and the ID
@@ -91,6 +98,44 @@ pub(in crate::renderer) struct TargetPipelines {
     pub(in crate::renderer) radial: Option<crate::radial::RadialPipelines>,
     pub(in crate::renderer) sample_count: u32,
     pub(in crate::renderer) styled: HashMap<StyleKey, StyleSet>,
+}
+
+/// A pipeline kind with its lane variants (#630): what a layer builder
+/// resolves once it knows the columns its slots bind.
+#[derive(Clone, Copy)]
+pub(in crate::renderer) struct LaneRef<'p> {
+    pub(in crate::renderer) pairs: &'p wgpu::RenderPipeline,
+    pub(in crate::renderer) variants: &'p data_render::LaneVariants,
+}
+
+impl<'p> LaneRef<'p> {
+    /// The pipeline for `lanes`: the pair pipeline, or its variant once
+    /// created (`None`, and recorded as missed, before).
+    pub(in crate::renderer) fn get(
+        self,
+        lanes: data_render::SlotLanes,
+    ) -> Option<&'p wgpu::RenderPipeline> {
+        if lanes == data_render::SlotLanes::PAIRS {
+            Some(self.pairs)
+        } else {
+            self.variants.get(lanes)
+        }
+    }
+}
+
+/// `layer`, built over the pair pipeline of `pipeline`, with the variant
+/// its slots' lanes need (#630); `None` when that variant is not created
+/// yet: the miss is recorded and the caller builds the layers again after
+/// `TargetPipelines::ensure_missed_lanes`.
+pub(in crate::renderer) fn with_lanes<'p, L>(
+    mut layer: L,
+    pipeline: LaneRef<'p>,
+    lanes: impl FnOnce(&L) -> data_render::SlotLanes,
+    set: impl FnOnce(&mut L, &'p wgpu::RenderPipeline),
+) -> Option<L> {
+    let variant = pipeline.get(lanes(&layer))?;
+    set(&mut layer, variant);
+    Some(layer)
 }
 
 /// Whether `item` is a 3D panel that draws a molecule series (#560).
@@ -228,6 +273,133 @@ impl TargetPipelines {
         self.precise[kind as usize].as_ref()
     }
 
+    /// The precise pipeline `kind` for the slot lanes `lanes` (#630): the
+    /// kind's own pipeline for pairs, its variant otherwise (`None`, and
+    /// recorded as missed, until a frame has created it).
+    pub(in crate::renderer) fn precise_lanes(&self, kind: PrecisePipeline) -> Option<LaneRef<'_>> {
+        self.precise(kind).map(|pairs| LaneRef {
+            pairs,
+            variants: &self.precise_lanes[kind as usize],
+        })
+    }
+
+    /// The ternary pipeline `kind` with its lane variants (#630).
+    pub(in crate::renderer) fn ternary_lanes(&self, kind: TernaryPipeline) -> Option<LaneRef<'_>> {
+        self.ternary[kind as usize].as_ref().map(|pairs| LaneRef {
+            pairs,
+            variants: &self.ternary_lanes[kind as usize],
+        })
+    }
+
+    /// The 3D pipeline `kind` with its lane variants (#630).
+    pub(in crate::renderer) fn view3d_lanes(&self, kind: View3dPipeline) -> Option<LaneRef<'_>> {
+        self.view3d[kind as usize].as_ref().map(|pairs| LaneRef {
+            pairs,
+            variants: &self.view3d_lanes[kind as usize],
+        })
+    }
+
+    /// Whether a frame asked for a lane variant that is not created yet
+    /// (#630): its layers are built again after
+    /// [`Self::ensure_missed_lanes`].
+    pub(in crate::renderer) fn has_missed_lanes(&self) -> bool {
+        self.precise_lanes
+            .iter()
+            .any(data_render::LaneVariants::has_missed)
+            || self
+                .ternary_lanes
+                .iter()
+                .any(data_render::LaneVariants::has_missed)
+            || self
+                .view3d_lanes
+                .iter()
+                .any(data_render::LaneVariants::has_missed)
+            || self.styled.values().any(StyleSet::has_missed_lanes)
+    }
+
+    /// The lane variants created, every kind and style set together.
+    #[cfg(test)]
+    pub(in crate::renderer) fn lane_variant_count(&self) -> usize {
+        self.precise_lanes
+            .iter()
+            .map(data_render::LaneVariants::len)
+            .sum::<usize>()
+            + self
+                .ternary_lanes
+                .iter()
+                .map(data_render::LaneVariants::len)
+                .sum::<usize>()
+            + self
+                .view3d_lanes
+                .iter()
+                .map(data_render::LaneVariants::len)
+                .sum::<usize>()
+            + self
+                .styled
+                .values()
+                .map(StyleSet::lane_variant_count)
+                .sum::<usize>()
+    }
+
+    /// Create every lane variant a frame missed (#630), as
+    /// [`Self::ensure_precise`] creates a kind.
+    pub(in crate::renderer) fn ensure_missed_lanes(
+        &mut self,
+        layouts: &PreciseLayouts<'_>,
+        view3d_bgls: [&wgpu::BindGroupLayout; 6],
+    ) {
+        for kind in PrecisePipeline::ALL {
+            let missed = self.precise_lanes[kind as usize].take_missed();
+            for lanes in missed {
+                if let Some(pipeline) = create_precise_pipeline(
+                    kind,
+                    layouts,
+                    &mut self.shaders,
+                    self.sample_count,
+                    lanes,
+                ) {
+                    self.precise_lanes[kind as usize].insert(lanes, pipeline);
+                }
+            }
+        }
+        for kind in TernaryPipeline::ALL {
+            let missed = self.ternary_lanes[kind as usize].take_missed();
+            for lanes in missed {
+                let pipeline = create_ternary_pipeline(
+                    kind,
+                    layouts.device,
+                    layouts.cache,
+                    &mut self.shaders,
+                    layouts.ternary(),
+                    layouts.surface_format,
+                    self.sample_count,
+                    lanes,
+                );
+                self.ternary_lanes[kind as usize].insert(lanes, pipeline);
+            }
+        }
+        for kind in View3dPipeline::ALL {
+            let missed = self.view3d_lanes[kind as usize].take_missed();
+            for lanes in missed {
+                let pipeline = create_view3d_pipeline(
+                    kind,
+                    layouts.device,
+                    layouts.cache,
+                    &mut self.shaders,
+                    view3d_bgls,
+                    layouts.surface_format,
+                    self.sample_count,
+                    lanes,
+                );
+                self.view3d_lanes[kind as usize].insert(lanes, pipeline);
+            }
+        }
+        let sample_count = self.sample_count;
+        for set in self.styled.values_mut() {
+            set.ensure_missed_lanes(&mut self.shaders, layouts, sample_count);
+        }
+    }
+
     /// Create the precise pipeline `kind` when it is missing and `layouts`
     /// can build it (#341).
     pub(in crate::renderer) fn ensure_precise(
@@ -236,8 +408,13 @@ impl TargetPipelines {
         layouts: &PreciseLayouts<'_>,
     ) {
         if self.precise[kind as usize].is_none() {
-            self.precise[kind as usize] =
-                create_precise_pipeline(kind, layouts, &mut self.shaders, self.sample_count);
+            self.precise[kind as usize] = create_precise_pipeline(
+                kind,
+                layouts,
+                &mut self.shaders,
+                self.sample_count,
+                data_render::SlotLanes::PAIRS,
+            );
         }
     }
 
@@ -289,6 +466,7 @@ impl TargetPipelines {
                 layouts.ternary(),
                 layouts.surface_format,
                 self.sample_count,
+                data_render::SlotLanes::PAIRS,
             ));
         }
     }
@@ -608,6 +786,7 @@ impl TargetPipelines {
             bgls,
             surface_format,
             self.sample_count,
+            data_render::SlotLanes::PAIRS,
         ));
     }
 

@@ -6,7 +6,7 @@
 //! shader cache off:
 //!
 //! ```sh
-//! for scene in scatter line-dashed bars heatmap; do
+//! for scene in scatter line-dashed line-fill errorbars histogram bars heatmap; do
 //!   for lanes in f64 f32; do
 //!     for run in 1 2 3; do
 //!       MESA_SHADER_CACHE_DISABLE=true FIGGY_MEASURE_SCENE=$scene FIGGY_MEASURE_LANES=$lanes \
@@ -18,6 +18,9 @@
 //!
 //! `scatter` is 4,096 filled circles; `line-dashed` the same points as a
 //! dashed line (the vertex path and the arc-length storage reads);
+//! `line-fill` a solid line filled to its baseline (the stroke's filler
+//! slots and the area fill); `errorbars` the circles with symmetric y
+//! error bars; `histogram` 4,095 histogram bins over the same columns;
 //! `bars` eight category bars; `heatmap` a 64 × 64 matrix field.
 
 use test_gpu::BlockOn as _;
@@ -27,8 +30,10 @@ mod harness;
 mod test_gpu;
 use renderer::config::Category;
 use renderer::data_config::{
-    CategoryBarSeries, DataLineStyleConfig, DataScatterStyleConfig, FieldFillConfig, FieldSeries,
-    FillMode, LineInterpolation, MatrixOrientation, MatrixRef, ScatterShape, Shading, XySeries,
+    CategoryBarSeries, DataBarStyleConfig, DataErrorBarStyleConfig, DataLineStyleConfig,
+    DataScatterStyleConfig, ErrorBars, ErrorRef, FieldFillConfig, FieldSeries, FillMode,
+    HistogramSeries, LineFill, LineInterpolation, MatrixOrientation, MatrixRef, ScatterShape,
+    Shading, XySeries,
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
@@ -56,30 +61,54 @@ fn base_config() -> Config {
 fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
     let mut config = base_config();
     let series = match name {
-        "scatter" | "line-dashed" => {
+        "scatter" | "line-dashed" | "line-fill" | "errorbars" | "histogram" => {
             config.bottom_x.min = 0.0;
             config.bottom_x.max = POINTS as f64;
             config.left_y.min = -1.5;
             config.left_y.max = 1.5;
-            let kind = if name == "scatter" {
-                XySeries::scatter(
-                    DataScatterStyleConfig::new()
-                        .with_point_color(Color::from_rgb8(31, 119, 180))
-                        .with_point_shape(ScatterShape::CircleFilled)
-                        .with_point_size(4.0),
-                )
-            } else {
+            let markers = DataScatterStyleConfig::new()
+                .with_point_color(Color::from_rgb8(31, 119, 180))
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(4.0);
+            let line = |style, fill| {
                 XySeries::line(
                     DataLineStyleConfig::new()
-                        .with_line_style(LineStylePreset::Dash)
+                        .with_line_style(style)
                         .with_line_color(Color::from_rgb8(200, 40, 40))
                         .with_line_width(2.0)
-                        .with_fill(None)
+                        .with_fill(fill)
                         .with_fill_color(None)
                         .with_interpolation(LineInterpolation::Linear),
                 )
             };
-            vec![SeriesConfig::new("s", "x", "y", DataRenderType::Xy(kind))]
+            let kind = match name {
+                "scatter" => DataRenderType::Xy(XySeries::scatter(markers)),
+                "line-dashed" => DataRenderType::Xy(line(LineStylePreset::Dash, None)),
+                "line-fill" => DataRenderType::Xy(line(
+                    LineStylePreset::Solid,
+                    Some(LineFill::ToBaseline(0.0)),
+                )),
+                "errorbars" => DataRenderType::Xy(
+                    XySeries::scatter(markers).with_errors(Some(ErrorBars::new(
+                        None,
+                        Some(ErrorRef::Symmetric {
+                            column: "err".into(),
+                        }),
+                        DataErrorBarStyleConfig::new()
+                            .with_error_bar_color(Color::from_rgb8(40, 40, 40))
+                            .with_error_bar_width(1.0)
+                            .with_error_bar_cap_size(3.0),
+                    ))),
+                ),
+                _ => DataRenderType::Histogram(
+                    HistogramSeries::new().with_bar(
+                        DataBarStyleConfig::new()
+                            .with_fill_color(Color::from_rgb8(40, 120, 60))
+                            .with_baseline(-1.5),
+                    ),
+                ),
+            };
+            vec![SeriesConfig::new("s", "x", "y", kind)]
         }
         "bars" => {
             config.bottom_x.categories = Some(
@@ -178,6 +207,12 @@ fn first_frame_and_first_pick() {
         (0..POINTS)
             .map(|i| (i as f64 / points * 12.0).sin())
             .collect(),
+        f32_lanes,
+    );
+    add(
+        &mut r,
+        "err",
+        (0..POINTS).map(|i| 0.05 + (i % 7) as f64 * 0.02).collect(),
         f32_lanes,
     );
     add(&mut r, "pos", (0..8).map(f64::from).collect(), f32_lanes);

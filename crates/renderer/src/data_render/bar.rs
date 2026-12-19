@@ -75,6 +75,7 @@ pub(crate) fn create_bar_pipeline(
     target_format: wgpu::TextureFormat,
     sample_count: u32,
     (vertex_entry, label): (&str, &str),
+    lanes: SlotLanes,
 ) -> wgpu::RenderPipeline {
     let layouts = [Some(transform_bgl), Some(group_one_bgl), group_two_bgl];
     let groups = if group_two_bgl.is_some() { 3 } else { 2 };
@@ -93,11 +94,16 @@ pub(crate) fn create_bar_pipeline(
         }
         attrs
     };
+    const SINGLE: [[wgpu::VertexAttribute; 1]; 3] = single_lane_attributes(ATTRS);
     let buffers: [Option<wgpu::VertexBufferLayout<'_>>; 3] = std::array::from_fn(|slot| {
         Some(wgpu::VertexBufferLayout {
-            array_stride: crate::data::COLUMN_VALUE_BYTES as wgpu::BufferAddress,
+            array_stride: lanes.stride(slot),
             step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &ATTRS[slot],
+            attributes: if lanes.single(slot) {
+                &SINGLE[slot]
+            } else {
+                &ATTRS[slot]
+            },
         })
     });
     RenderPipelineSpec {
@@ -132,6 +138,15 @@ pub struct ColumnBarLayer<'a> {
     pub pool_buffer: &'a wgpu::Buffer,
     pub edges: ColumnHandle,
     pub values: ColumnHandle,
+}
+
+/// The lanes of a histogram bar or bin highlight's slots (#630).
+#[cfg(any(test, feature = "bar"))]
+pub(crate) fn bar_lanes(edges: &ColumnHandle, values: &ColumnHandle) -> super::SlotLanes {
+    super::SlotLanes::PAIRS
+        .with_column(0, edges)
+        .with_column(1, edges)
+        .with_column(2, values)
 }
 
 /// One selected histogram bin. The instance index is the only geometric

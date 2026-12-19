@@ -124,6 +124,17 @@ fn settle(renderer: &Renderer) {
 }
 
 const COLUMN_VALUE_BYTES: u64 = 8;
+/// The header in front of every pool column (#630): `[lane words, 0, value
+/// count, 0]`.
+const COLUMN_HEADER_BYTES: u64 = 16;
+/// Each column's region is padded to this in the pool.
+const POOL_ALIGN: u64 = 256;
+
+/// The pool bytes one column of `values` pairs occupies: its header and
+/// values, padded to the pool's alignment.
+fn column_region_bytes(values: usize) -> u64 {
+    ((values as u64) * COLUMN_VALUE_BYTES + COLUMN_HEADER_BYTES).next_multiple_of(POOL_ALIGN)
+}
 /// Smallest scale that still separates signal from the fixed cost.
 const SMALL_INPUT_BYTES: u64 = 1 << 20;
 const SMALL_STEPS: &[u64] = &[1, 2, 4, 8];
@@ -152,7 +163,7 @@ struct Sample {
 /// thing being measured — whether the renderer copies it.
 fn sample_f32(values: usize, grow_from_small_pool: bool) -> Option<Sample> {
     let input_bytes = (values as u64) * 4;
-    let stored_bytes = (values as u64) * COLUMN_VALUE_BYTES;
+    let stored_bytes = column_region_bytes(values);
     let data: Vec<f32> = (0..values).map(|i| i as f32).collect();
     let column = data;
 
@@ -194,7 +205,7 @@ fn sample_f32(values: usize, grow_from_small_pool: bool) -> Option<Sample> {
     };
     assert_eq!(
         sample.pool_stored, stored_bytes,
-        "the pool must hold exactly one (hi, lo) pair per value"
+        "the pool must hold exactly one (hi, lo) pair per value behind the column header"
     );
     Some(sample)
 }
@@ -307,7 +318,7 @@ fn f64_input_costs_one_stored_byte_per_input_byte() {
     let mut samples = Vec::new();
     for step in SMALL_STEPS {
         let values = ((step * SMALL_INPUT_BYTES) / 8) as usize;
-        let stored = (values as u64) * COLUMN_VALUE_BYTES;
+        let stored = column_region_bytes(values);
         let Some(mut renderer) = renderer_with_pool(stored + 64 * 1024) else {
             eprintln!("no GPU adapter; skipping f64 scaling measurement");
             return;
@@ -365,7 +376,7 @@ fn releasing_the_data_returns_the_pool_to_empty() {
     let values = (SMALL_INPUT_BYTES / 4) as usize;
     let data: Vec<f32> = (0..values).map(|i| i as f32).collect();
     let column = data;
-    let stored = (values as u64) * COLUMN_VALUE_BYTES;
+    let stored = column_region_bytes(values);
     let Some(mut renderer) = renderer_with_pool(stored + 64 * 1024) else {
         eprintln!("no GPU adapter; skipping release measurement");
         return;

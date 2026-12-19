@@ -1018,6 +1018,7 @@ mod tests {
                 wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
                 wgpu::PrimitiveTopology::TriangleStrip,
                 None,
+                SlotLanes::PAIRS,
             );
             let scatter_pipeline = create_scatter_pipeline(
                 &device,
@@ -1030,6 +1031,7 @@ mod tests {
                 None,
                 false,
                 None,
+                SlotLanes::PAIRS,
             );
             for reversed in [false, true] {
                 let transform = ScatterTransform {

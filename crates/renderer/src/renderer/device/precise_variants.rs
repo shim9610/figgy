@@ -364,6 +364,58 @@ impl TargetPipelines {
     }
 }
 
+impl TargetPipelines {
+    /// Create the lane variants (#630) the last layer build missed, over
+    /// the layouts [`Self::ensure_precise_variants_for_items`] takes.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::renderer) fn ensure_missed_lanes_for_items(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        transform_bgl: &wgpu::BindGroupLayout,
+        style_bgl: &wgpu::BindGroupLayout,
+        per_point_style_map_bgl: &wgpu::BindGroupLayout,
+        point_value_map_bgl: &wgpu::BindGroupLayout,
+        [surface_bgl, view3d_value_map_bgl]: [&wgpu::BindGroupLayout; 2],
+        data_selection_bgl: &wgpu::BindGroupLayout,
+        field_bgl: &wgpu::BindGroupLayout,
+        vector_bgl: &wgpu::BindGroupLayout,
+        star_data_bgl: &wgpu::BindGroupLayout,
+        category_bar_data_bgl: &wgpu::BindGroupLayout,
+        parallel_bgl: &wgpu::BindGroupLayout,
+        label_pipelines: Option<&crate::gpu_contour::ContourLabelPipelines>,
+        surface_format: wgpu::TextureFormat,
+    ) {
+        let layouts = PreciseLayouts {
+            device,
+            cache,
+            transform_bgl,
+            style_bgl,
+            per_point_style_map_bgl,
+            point_value_map_bgl,
+            data_selection_bgl,
+            field_bgl,
+            vector_bgl,
+            category_bar_data_bgl,
+            parallel_bgl,
+            star_data_bgl,
+            label_pipelines,
+            surface_format,
+        };
+        self.ensure_missed_lanes(
+            &layouts,
+            [
+                transform_bgl,
+                style_bgl,
+                per_point_style_map_bgl,
+                surface_bgl,
+                view3d_value_map_bgl,
+                vector_bgl,
+            ],
+        );
+    }
+}
+
 /// The render pipelines a style draws every series of a chart through, by
 /// label (#299): a style's set is compiled whole (`create_style_set`).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]

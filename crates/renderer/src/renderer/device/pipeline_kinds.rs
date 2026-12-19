@@ -107,6 +107,7 @@ pub(super) fn create_ternary_pipeline(
     [transform_bgl, style_bgl, style_map_bgl, value_map_bgl]: [&wgpu::BindGroupLayout; 4],
     surface_format: wgpu::TextureFormat,
     sample_count: u32,
+    lanes: data_render::SlotLanes,
 ) -> wgpu::RenderPipeline {
     let label = kind.label();
     match kind {
@@ -122,6 +123,7 @@ pub(super) fn create_ternary_pipeline(
             wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
             wgpu::PrimitiveTopology::TriangleStrip,
             None,
+            lanes,
         ),
         TernaryPipeline::Scatter | TernaryPipeline::Ring => {
             let (vs, fs) = if kind == TernaryPipeline::Scatter {
@@ -140,6 +142,7 @@ pub(super) fn create_ternary_pipeline(
                 None,
                 true,
                 None,
+                lanes,
             )
         }
         TernaryPipeline::ScatterMapped | TernaryPipeline::RingMapped => {
@@ -158,6 +161,7 @@ pub(super) fn create_ternary_pipeline(
                 (vs, fs, label),
                 true,
                 None,
+                lanes,
             )
         }
     }
@@ -280,6 +284,7 @@ pub(super) fn create_view3d_pipeline(
     ]: [&wgpu::BindGroupLayout; 6],
     surface_format: wgpu::TextureFormat,
     sample_count: u32,
+    lanes: data_render::SlotLanes,
 ) -> wgpu::RenderPipeline {
     let pass = kind.pass();
     let sample_count = if pass == data_render::View3dPass::Pick {
@@ -325,6 +330,7 @@ pub(super) fn create_view3d_pipeline(
                 wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
                 wgpu::PrimitiveTopology::TriangleStrip,
                 Some(pass),
+                lanes,
             )
         }
         _ if !kind.mapped() => {
@@ -345,6 +351,7 @@ pub(super) fn create_view3d_pipeline(
                 None,
                 true,
                 Some((surface_bgl, pass)),
+                lanes,
             )
         }
         _ => {
@@ -368,6 +375,7 @@ pub(super) fn create_view3d_pipeline(
                 (vs, fs, kind.label()),
                 true,
                 Some(pass),
+                lanes,
             )
         }
     }
@@ -852,6 +860,7 @@ pub(super) fn create_precise_pipeline(
     layouts: &PreciseLayouts<'_>,
     shaders: &mut data_render::ShaderModules,
     sample_count: u32,
+    lanes: data_render::SlotLanes,
 ) -> Option<wgpu::RenderPipeline> {
     use PrecisePipeline as K;
     if !kind.compiled() {
@@ -923,6 +932,7 @@ pub(super) fn create_precise_pipeline(
             surface_format,
             sample_count,
             (vertex_entry, label),
+            lanes,
         )
     };
     let errorbar = |module: &wgpu::ShaderModule, entries: (&str, &str)| {
@@ -935,6 +945,7 @@ pub(super) fn create_precise_pipeline(
             sample_count,
             (entries.0, entries.1, label),
             premultiplied,
+            lanes,
         )
     };
     Some(match kind {
@@ -950,6 +961,7 @@ pub(super) fn create_precise_pipeline(
             premultiplied,
             wgpu::PrimitiveTopology::TriangleStrip,
             None,
+            lanes,
         ),
         K::LineMapped => data_render::create_line_pipeline(
             device,
@@ -968,6 +980,7 @@ pub(super) fn create_precise_pipeline(
             premultiplied,
             wgpu::PrimitiveTopology::TriangleStrip,
             None,
+            lanes,
         ),
         K::Area => data_render::create_line_area_pipeline_with_sample_count(
             device,
@@ -977,6 +990,7 @@ pub(super) fn create_precise_pipeline(
             style_bgl,
             surface_format,
             sample_count,
+            lanes,
         ),
         K::LineParallel | K::LineParallelSelection => {
             let vs = if kind == K::LineParallel {
@@ -1001,6 +1015,7 @@ pub(super) fn create_precise_pipeline(
                 premultiplied,
                 wgpu::PrimitiveTopology::TriangleStrip,
                 None,
+                lanes,
             )
         }
         K::Scatter | K::PickRing => {
@@ -1020,6 +1035,7 @@ pub(super) fn create_precise_pipeline(
                 None,
                 false,
                 None,
+                lanes,
             )
         }
         K::ScatterMapped | K::PickRingMapped => {
@@ -1043,6 +1059,7 @@ pub(super) fn create_precise_pipeline(
                 (vs, fs, label),
                 false,
                 None,
+                lanes,
             )
         }
         K::Errorbar => errorbar(shaders.errorbar(), ("vs_main", "fs_main")),
@@ -1056,6 +1073,7 @@ pub(super) fn create_precise_pipeline(
             per_point_style_map_bgl,
             surface_format,
             sample_count,
+            lanes,
         ),
         #[cfg(feature = "bar")]
         K::Bar => bar(shaders.bar(), None, "vs_envelope_bars"),

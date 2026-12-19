@@ -388,6 +388,7 @@ fn probe_identity(@builtin(global_invocation_id) gid: vec3<u32>) {
                 None,
                 false,
                 None,
+                SlotLanes::PAIRS,
             );
             let errorbar = create_errorbar_pipeline(
                 &device,
@@ -398,6 +399,7 @@ fn probe_identity(@builtin(global_invocation_id) gid: vec3<u32>) {
                 samples,
                 ("vs_sketch", "fs_main", "stream sketch errorbar"),
                 wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+                SlotLanes::PAIRS,
             );
             let milky = create_milkyway_set(
                 &device,
