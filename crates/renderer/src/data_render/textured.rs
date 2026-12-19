@@ -270,6 +270,13 @@ impl LaneVariants {
         found
     }
 
+    /// Whether the variant for `lanes` exists, without recording a miss.
+    pub(crate) fn contains(&self, lanes: SlotLanes) -> bool {
+        self.table
+            .as_ref()
+            .is_some_and(|table| table[lanes.index()].is_some())
+    }
+
     /// Take the missed masks, clearing them.
     pub(crate) fn take_missed(&mut self) -> impl Iterator<Item = SlotLanes> + use<> {
         let words: [u64; SlotLanes::COUNT / 64] =

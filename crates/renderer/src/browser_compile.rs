@@ -31,7 +31,28 @@ fn call(device: &JsValue, method: &str, desc: &JsValue) -> Result<JsValue, Strin
         .map_err(error)
 }
 
-/// Owned JS descriptors; never attach GPU handles to the process-wide metadata.
+/// Whether the render descriptor `desc` is a lane variant of a pair
+/// pipeline (#630): one of its vertex buffers holds a single 4-byte lane
+/// (`arrayStride` 4), which no pair pipeline binds. The browser's compiler
+/// leaves these out: they share their pair pipeline's label, so a queued
+/// variant would hold back every chart whose frame waits on that label,
+/// f64 charts included. The full prewarm creates them on the page's thread,
+/// and a frame that draws a single-lane column creates its variant.
+fn lane_variant(desc: &JsValue) -> Result<bool, String> {
+    let buffers = get(&get(desc, "vertex")?, "buffers")?;
+    if !Array::is_array(&buffers) {
+        return Ok(false);
+    }
+    for buffer in Array::from(&buffers).iter() {
+        if buffer.is_object() && get(&buffer, "arrayStride")?.as_f64() == Some(4.0) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Owned JS descriptors; never attach GPU handles to the process-wide
+/// metadata. Lane variants are left out ([`lane_variant`]).
 fn descriptors(source: &str, kind: &str) -> Result<Vec<JsValue>, String> {
     // A full module compiles to the pipelines of its basic twin, which the contract stores (#299).
     let key = crate::gpu_compile::source_key(&crate::shader_assembly::contract_source(source));
@@ -45,6 +66,9 @@ fn descriptors(source: &str, kind: &str) -> Result<Vec<JsValue>, String> {
                 continue;
             }
             let original = get(&p, "descriptor")?;
+            if kind == "render" && lane_variant(&original)? {
+                continue;
+            }
             let desc = js_sys::JSON::parse(
                 &js_sys::JSON::stringify(&original)
                     .map_err(error)?

@@ -11,44 +11,35 @@
 //! - `defragment` packs survivors into a backup buffer with GPU-internal
 //!   copies (no PCIe traffic) then swaps `primary <-> backup`.
 //!
-//! # Resident upload: pair and compact staging
+//! # Resident upload: pair and single-lane storage
 //!
-//! The pool stores every value as an 8-byte `(hi, lo)` f32 pair, and every
-//! shader reads that layout. How a column reaches it depends on its lanes
-//! (#317):
+//! Every column region starts with a 16-byte header `[lane_words, 0,
+//! count, 0]` and holds its values after it, padded to [`ALIGN`]. How wide
+//! a value is depends on the column's lanes (#317, #630):
 //!
 //! - **Pair** columns (f64 sources, `HiLoColumnSource`, any source that
-//!   keeps the default [`ColumnLanes::Pair`](crate::ColumnLanes)) are staged
-//!   in the region's layout, 8 bytes per value, and copied staging → pool.
+//!   keeps the default [`ColumnLanes::Pair`](crate::ColumnLanes)) hold an
+//!   8-byte `(hi, lo)` f32 pair per value; the header says 2 lane words.
 //! - **Single-lane** columns (a source whose [`ColumnSource::lanes`] is
 //!   `Single`, such as an f32 slice, and the index lanes of ragged offsets
-//!   and triangle indices) are staged compact, 4 bytes per value: the
-//!   writer stores the first lane only, at `index * 4`. The upload copies
-//!   those bytes into one transient `STORAGE | COPY_DST` buffer per upload
-//!   (per staging chunk in a batch). An upload's compact columns are placed
-//!   as one contiguous run after its pair columns and the transient buffer
-//!   holds the run's compact half, so one dispatch of `column_expand.wgsl`
-//!   (split into windows only past one storage binding or one 2D grid, never
-//!   per column) writes `(value, 0)` over the whole run, every column's zero
-//!   padding included. The pool bytes are exactly those of a pair
-//!   upload. A single-lane source that writes a non-zero second lane fails
-//!   its upload ([`AllocError::AllocationFailed`], resource
-//!   `"column source"`).
+//!   and triangle indices) hold 4 bytes per value; the header says 1. The
+//!   writer stores the first lane only. A single-lane source that writes a
+//!   non-zero second lane fails its upload ([`AllocError::AllocationFailed`],
+//!   resource `"column source"`).
 //!
-//! A compact column stages half its padded region instead of all of it; the
-//! transient buffer takes the same half again, and
-//! both are charged to the ledger like any staging. Copies, dispatches and
-//! the submission are one encoder per upload, as before. The expansion
-//! pipeline is created on the first compact upload and cached on the pool.
-//! A device without the compute the expansion needs, or a column whose
-//! region does not fit one storage binding or one 2D dispatch grid, is
-//! staged as pairs: a fallback, never a limit. Every resident upload site
-//! takes this path: `add_column`, the upserts, `add_columns` and the batch
-//! upserts, records, ragged and triangle columns. Relayout, growth and
-//! defragmentation copy pool bytes on the GPU and stage nothing. Streamed
-//! sources and streamed promotion stage pairs as before (streaming is not
-//! extended).
-//!
+//! Either kind is staged exactly as the pool holds it and copied staging →
+//! pool in one plain copy per upload (per staging chunk in a batch); the
+//! staging is charged to the ledger. An f64 column whose values happen to
+//! be f32-exact stays a pair column: only the declared lanes decide. Every
+//! resident upload site takes this path: `add_column`, the upserts,
+//! `add_columns` and the batch upserts, records, ragged and triangle
+//! columns. Relayout, growth and defragmentation copy pool bytes on the GPU
+//! and stage nothing. Ranged (chunked) uploads, streamed sources and
+//! streamed promotion stage pairs as before (streaming is not extended).
+//! Shaders read the lane count from the header once per column
+//! (`common/column_lanes.wgsl`), and the vertex-buffer pipelines bind a
+//! single-lane slot at 4-byte stride through a lane variant.
+
 //! # Source kinds
 //!
 //! Per-point data enters the pool in one of four kinds, all through
@@ -79,10 +70,10 @@
 //!   other than an integer in `0..=u32::MAX` is rejected.
 //!
 //! A ragged column's offsets and a triangle column's indices are indices, so
-//! the pool stores them as `u32`
+//! the pool stores them as single `u32`
 //! lanes: the source writes `(hi, lo)` pairs like every column, and the pool
-//! writes each offset's integer `hi + lo` (summed in f64) as `u32` bits in
-//! the pair's first lane, read with `bitcast<u32>`. Every offset up to
+//! writes each offset's integer `hi + lo` (summed in f64) as one 4-byte
+//! `u32` value, read with `bitcast<u32>`. Every offset up to
 //! `u32::MAX` is exact, so neither has a value cap below the `u32` index
 //! space. A shader reads a record field, a ragged or a triangle column by its pool
 //! lane base (`handle.offset / 4`), as every column (`SHADER_COMMON.md`
@@ -164,13 +155,10 @@ pub(crate) use alloc::{
 use alloc::{checked_column_raw_bytes, coalesce_regions, column_header, column_raw_bytes};
 use alloc::{column_region_bytes, out_of_space};
 use alloc::{plan_batch_chunks, streamed_batch_region_bytes, try_align_up};
-#[cfg(any(test, feature = "test-internals"))]
-pub(crate) use expand::COLUMN_EXPAND_SHADER;
-pub(crate) use expand::ColumnExpand;
-use expand::{ExpandLimits, StagedLanes};
+use expand::StagedLanes;
 pub use monitor::GpuAllocCtx;
 pub(crate) use monitor::PoolIdentity;
-use monitor::{buffer_ceiling, create_buffer_checked, pool_gpu_error};
+use monitor::{buffer_ceiling, create_buffer_checked};
 #[cfg(feature = "test-internals")]
 pub use transactions::ColumnBatchInsert;
 pub(crate) use transactions::StreamedColumnUpload;
@@ -190,8 +178,9 @@ pub struct ColumnSlot {
     pub len_values: usize,
     /// The words one value takes in the pool (#630): `Pair` is the 8-byte
     /// `(hi, lo)` pair, `Single` one 4-byte word (an f32 value whose `lo`
-    /// reads as 0, or a `u32` index lane). Every column is stored as
-    /// `Pair` until every reader of the pool is lane-aware.
+    /// reads as 0, or a `u32` index lane): `Single` for a source that
+    /// declares [`ColumnLanes::Single`](crate::ColumnLanes) and for index
+    /// lanes, `Pair` for every other column.
     pub(crate) lanes: crate::ColumnLanes,
     /// The finite range of the values written, recorded by the upload's
     /// `ColumnPairWriter` while they were written (`+inf` / `-inf` when none
@@ -743,9 +732,6 @@ pub struct ColumnPool {
     /// Whether an upload that does not fit may enlarge the pool.
     /// Default `OnAllocFailure`: the pool grows to the device's limit.
     pub growth_policy: GrowthPolicy,
-    /// The compact upload's expansion pipeline (#317), created on the first
-    /// upload that stages a single-lane column and kept for the pool's life.
-    expand: Option<ColumnExpand>,
 }
 
 impl ColumnPool {
@@ -812,7 +798,6 @@ impl ColumnPool {
             backup: None,
             defrag_policy: DefragPolicy::Manual,
             growth_policy: GrowthPolicy::OnAllocFailure,
-            expand: None,
         })
     }
 
@@ -962,11 +947,9 @@ impl ColumnPool {
             // Rung 2: enlarge and retry. A growth that cannot happen — ceiling,
             // budget, or a failed allocation — leaves the original OutOfSpace as
             // the answer, so what callers read does not change.
-            let needed = try_align_up(
-                column_raw_bytes(source.len()),
-                ALIGN,
-            )
-            .unwrap_or(u64::MAX);
+            let needed = StagedLanes::of(source.lanes(), false)
+                .region_bytes(source.len())
+                .unwrap_or(u64::MAX);
             if self.grow_for_pending_upload(ctx, needed).is_err() {
                 return Err(e);
             }

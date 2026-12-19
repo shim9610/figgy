@@ -199,6 +199,72 @@ jobs:
           RUSTFLAGS: ''
           RUSTDOCFLAGS: ''
         run: python ci/verify.py semver
+  egui:
+    # egui_figure's tests on each runner's GPU backend. The package shards
+    # test figgy-model and figgy-renderer only, and the repository job runs
+    # on Linux alone, so this is the crate's only Windows and macOS run.
+    if: github.event.repository.private == false && (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false)
+    name: egui / ${{ matrix.os }} / ${{ matrix.backend }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            backend: vulkan
+          - os: windows-2025
+            backend: dx12
+          - os: macos-15
+            backend: metal
+    env:
+      WGPU_BACKEND: ${{ matrix.backend }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Decide whether the change needs the egui checks
+        id: scope
+        run: python ci/change_scope.py
+      - name: Install Rust
+        if: steps.scope.outputs.checks == 'true'
+        run: rustup toolchain install 1.99.0 --profile minimal
+      - name: Install Linux build and Vulkan prerequisites
+        if: steps.scope.outputs.checks == 'true' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libwayland-dev libegl1-mesa-dev mesa-vulkan-drivers libvulkan1
+      - name: Configure headless Linux rendering
+        if: steps.scope.outputs.checks == 'true' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          runtime_dir="$RUNNER_TEMP/figgy-runtime"
+          mkdir -p "$runtime_dir"
+          chmod 700 "$runtime_dir"
+          echo "XDG_RUNTIME_DIR=$runtime_dir" >> "$GITHUB_ENV"
+          if ! compgen -G '/dev/dri/renderD*' > /dev/null; then
+            icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+            test -n "$icd"
+            echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+            echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+            echo "LP_NUM_THREADS=3" >> "$GITHUB_ENV"
+          fi
+      - name: Install pinned Windows DXC and WARP
+        if: steps.scope.outputs.checks == 'true' && runner.os == 'Windows'
+        run: python ci/setup_windows.py
+      - name: Restore the cargo build cache
+        if: steps.scope.outputs.checks == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: egui-${{ matrix.backend }}
+      - name: egui_figure tests
+        if: steps.scope.outputs.checks == 'true'
+        run: cargo test --locked -p egui_figure -- --test-threads=1
+
   browser:
     # The WASM browser tests (`*_browser` targets) in Chromium on SwiftShader
     # WebGPU (#482). The runner has no GPU, and headless Chromium cannot create a

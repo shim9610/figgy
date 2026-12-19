@@ -59,18 +59,22 @@ impl<'s> BatchMember<'s> {
         id: ColumnId,
         source: &'s dyn ColumnSource,
         role: MemberRole,
-        limits: Option<ExpandLimits>,
         ceiling: u64,
     ) -> Result<Self, AllocError> {
         let len_values = source.len();
         if len_values == 0 {
             return Err(AllocError::EmptySource);
         }
-        let raw_bytes = checked_column_raw_bytes(len_values).ok_or(AllocError::ResourceLimit {
-            resource: "column staging buffer",
-            requested: u64::MAX,
-            limit: ceiling,
-        })?;
+        let index = matches!(role, MemberRole::Offsets(_));
+        // A single-lane or index column is stored at 4 bytes per value (#630).
+        let lanes = StagedLanes::of(source.lanes(), index);
+        let raw_bytes = lanes
+            .checked_raw_bytes(len_values)
+            .ok_or(AllocError::ResourceLimit {
+                resource: "column staging buffer",
+                requested: u64::MAX,
+                limit: ceiling,
+            })?;
         let byte_size = try_align_up(raw_bytes, ALIGN).ok_or(AllocError::ResourceLimit {
             resource: "column staging buffer",
             requested: raw_bytes,
@@ -83,14 +87,13 @@ impl<'s> BatchMember<'s> {
                 limit: ceiling,
             });
         }
-        let index = matches!(role, MemberRole::Offsets(_));
         Ok(Self {
             id,
             source: MemberInput::Source(source),
             role,
             len_values,
             byte_size,
-            lanes: StagedLanes::of(limits, source.lanes(), index, len_values),
+            lanes,
             staged: None,
         })
     }
@@ -111,10 +114,7 @@ impl<'s> BatchMember<'s> {
             role: MemberRole::Plain,
             len_values: staging.len_values,
             byte_size: staging.byte_size,
-            lanes: StagedLanes {
-                compact: false,
-                single: false,
-            },
+            lanes: StagedLanes::PAIRS,
             staged: None,
         })
     }
@@ -123,7 +123,7 @@ impl<'s> BatchMember<'s> {
     /// chunked upload, whose staging the ledger already holds.
     fn new_staging_bytes(&self) -> u64 {
         match self.source {
-            MemberInput::Source(_) => self.lanes.staged_bytes(self.byte_size),
+            MemberInput::Source(_) => self.byte_size,
             MemberInput::Staged(_) => 0,
         }
     }
@@ -143,12 +143,11 @@ impl ColumnPool {
     /// dropping the guard drops the candidate. The records and ragged
     /// columns go through the rules [`Self::upsert_record`] and
     /// [`Self::upsert_ragged`] apply, measured while their members are
-    /// written; single-lane columns stage compact and expand on the GPU, as
-    /// every upload does (#317).
+    /// written; single-lane and index columns are stored at 4 bytes per
+    /// value, as every upload does (#630).
     ///
     /// Peak memory: the live slab and whatever the device ledger already
-    /// holds, plus every upload's staging, the compact columns' transient
-    /// buffer and the candidate slab. The candidate is the live capacity
+    /// holds, plus every upload's staging and the candidate slab. The candidate is the live capacity
     /// when the survivors and the uploads fit it, and otherwise, under
     /// [`GrowthPolicy::OnAllocFailure`], twice it or what they need; a
     /// budget that cannot hold that peak refuses the transaction with
@@ -222,7 +221,6 @@ impl ColumnPool {
         //    anything is made. A replacement's members take ids distinct from
         //    the members they replace: the token is the next allocation epoch.
         let token = if composites { self.member_token()? } else { 0 };
-        let limits = ExpandLimits::of(device);
         let member_count = uploads.iter().fold(0usize, |count, (_, source)| {
             count.saturating_add(match source {
                 BatchSource::Column(_) | BatchSource::Staged(_) => 1,
@@ -241,7 +239,6 @@ impl ColumnPool {
                         (*id).to_owned(),
                         column,
                         MemberRole::Plain,
-                        limits,
                         ceiling,
                     )?);
                 }
@@ -260,7 +257,6 @@ impl ColumnPool {
                                     slot,
                                     tally: ValueTally::EMPTY,
                                 },
-                                limits,
                                 ceiling,
                             )?);
                         }
@@ -272,7 +268,6 @@ impl ColumnPool {
                         member_id(id, token, "values"),
                         ragged.values,
                         MemberRole::Values(ValueTally::EMPTY),
-                        limits,
                         ceiling,
                     )?);
                     // The offsets are indices: stored as `u32` lanes, exact
@@ -281,7 +276,6 @@ impl ColumnPool {
                         member_id(id, token, "offsets"),
                         ragged.offsets,
                         MemberRole::Offsets(OffsetTally::new()),
-                        limits,
                         ceiling,
                     )?);
                 }
@@ -376,21 +370,17 @@ impl ColumnPool {
             return Err(out_of_space(new_bytes, &self.free).into());
         };
 
-        // 6) The budget: the staging, the transient buffer and the candidate
-        //    slab come on top of everything the ledger holds.
+        // 6) The budget: the staging and the candidate slab come on top of
+        //    everything the ledger holds.
         // A chunked upload's staging is in the ledger already (#334).
         let staging_bytes = members.iter().fold(0u64, |sum, member| {
             sum.saturating_add(member.new_staging_bytes())
-        });
-        let transient_bytes = members.iter().fold(0u64, |sum, member| {
-            sum.saturating_add(member.lanes.transient_bytes(member.byte_size))
         });
         if let Some(limit) = ctx.ledger.budget() {
             let peak = ctx
                 .ledger
                 .total_bytes()
                 .saturating_add(staging_bytes)
-                .saturating_add(transient_bytes)
                 .saturating_add(capacity);
             if peak > limit {
                 return Err(AllocError::BudgetExceeded {
@@ -425,7 +415,7 @@ impl ColumnPool {
                 ctx.ledger,
                 &BufferDescriptor {
                     label: Some("figgy batch column staging"),
-                    size: member.lanes.staged_bytes(member.byte_size),
+                    size: member.byte_size,
                     usage: BufferUsages::COPY_SRC,
                     mapped_at_creation: true,
                 },
@@ -492,28 +482,15 @@ impl ColumnPool {
             planned_slots.insert(id.clone(), slot);
             next_offset += old.byte_size;
         }
-        // The pair members first, then the compact single-lane members as
-        // one contiguous run (#317), so one expansion covers every compact
-        // member. Epochs follow the members' order either way.
-        let pair_bytes = members
-            .iter()
-            .filter(|member| !member.lanes.compact)
-            .fold(0u64, |sum, member| sum + member.byte_size);
-        let compact_run = next_offset + pair_bytes;
-        let mut compact_offset = compact_run;
+        // The members follow in order, each at its own stored size (#630).
         let mut epoch = first_epoch;
         for member in &members {
             let staged = member.staged.as_ref().ok_or(AllocError::Internal {
                 invariant: "every batch member was staged",
             })?;
             epoch += 1;
-            let offset = if member.lanes.compact {
-                compact_offset += member.byte_size;
-                compact_offset - member.byte_size
-            } else {
-                next_offset += member.byte_size;
-                next_offset - member.byte_size
-            };
+            let offset = next_offset;
+            next_offset += member.byte_size;
             planned_allocation_epochs.insert(member.id.clone(), epoch);
             planned_slots.insert(
                 member.id.clone(),
@@ -522,14 +499,13 @@ impl ColumnPool {
                     offset,
                     byte_size: member.byte_size,
                     len_values: member.len_values,
-                    lanes: crate::ColumnLanes::Pair,
+                    lanes: member.lanes.stored(),
                     min: staged.min,
                     max: staged.max,
                     min_positive: staged.min_positive,
                 },
             );
         }
-        let next_offset = compact_offset;
         let mut planned_free = Vec::new();
         if next_offset < capacity {
             planned_free
@@ -632,20 +608,7 @@ impl ColumnPool {
             }
         }
 
-        // 10) The compact columns' pipeline and transient buffer (#317), and
-        //     the candidate slab, while the batch can still fail.
-        let expansion = if transient_bytes > 0 {
-            let limits = limits.ok_or(AllocError::Internal {
-                invariant: "a compact column was staged on a device that expands",
-            })?;
-            Some(PreparedExpansion {
-                expand: ColumnExpand::ensure(&mut self.expand, device)?.clone(),
-                limits,
-                transient: super::expand::create_transient(device, ctx.ledger, transient_bytes)?,
-            })
-        } else {
-            None
-        };
+        // 10) The candidate slab, while the batch can still fail.
         let primary = create_buffer_checked(
             device,
             ctx.ledger,
@@ -683,48 +646,18 @@ impl ColumnPool {
                 old.byte_size,
             );
         }
-        // Pair members copy into the candidate. A compact member's half
-        // copies into the transient buffer at half its offset in the compact
-        // run, so the transient buffer is the run's compact half and one
-        // expansion writes the whole run, after the pair copies and into
-        // bytes no copy touches.
+        // Every member's staging is its region as stored: one plain copy.
         for (member, staged) in members
             .iter()
             .filter_map(|member| member.staged.as_ref().map(|staged| (member, staged)))
         {
             let slot = &planned_slots[&member.id];
-            match expansion.as_ref() {
-                Some(prepared) if member.lanes.compact => {
-                    encoder.copy_buffer_to_buffer(
-                        &staged.staging,
-                        0,
-                        &prepared.transient,
-                        (slot.offset - compact_run) / 2,
-                        member.lanes.staged_bytes(slot.byte_size),
-                    );
-                }
-                _ => encoder.copy_buffer_to_buffer(
-                    &staged.staging,
-                    0,
-                    &primary,
-                    slot.offset,
-                    slot.byte_size,
-                ),
-            }
-        }
-        if let Some(prepared) = expansion.as_ref() {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("figgy batch column expand"),
-                timestamp_writes: None,
-            });
-            prepared.expand.dispatch_run(
-                device,
-                &mut pass,
-                prepared.limits,
-                &prepared.transient,
+            encoder.copy_buffer_to_buffer(
+                &staged.staging,
+                0,
                 &primary,
-                compact_run,
-                next_offset - compact_run,
+                slot.offset,
+                slot.byte_size,
             );
         }
         queue.submit(std::iter::once(encoder.finish()));
@@ -746,7 +679,6 @@ impl ColumnPool {
             defrag_policy: self.defrag_policy,
             growth_policy: self.growth_policy,
             // The live pool keeps its pipeline; commit moves the layout only.
-            expand: None,
         };
         // The candidate carries the new tracked slab and layout across to
         // `commit`; dropping it uncommitted retires the slab in the ledger.

@@ -681,6 +681,35 @@ impl PrecisePipeline {
                 || !matches!(self, Self::LineParallel | Self::LineParallelSelection))
     }
 
+    /// The lane mask of this kind's draw when every column it binds is
+    /// single-lane (#630): the variant an all-f32 chart draws, which the
+    /// prewarm compiles beside the pair pipeline so an f32 chart's first
+    /// frame compiles no more than an f64 chart's. The masks are the
+    /// layers' own (`line_lanes`, `scatter_lanes`, `bar_lanes`,
+    /// `ColumnErrorBarDraw::lanes`) for all-single columns: a solid line
+    /// sets its filler slots 4 and 5 with x. `None` for a kind that binds no
+    /// pool column as a vertex buffer, and for the colour-mapped stroke,
+    /// whose all-single mask depends on the stroke's arc. Mixed masks
+    /// compile at first use.
+    pub(in crate::renderer) fn all_single_lanes(self) -> Option<data_render::SlotLanes> {
+        let slots = |count: usize, from: usize| {
+            (from..from + count).fold(data_render::SlotLanes::PAIRS, |lanes, slot| {
+                lanes.with(slot, true)
+            })
+        };
+        match self {
+            Self::Line | Self::Area => Some(slots(6, 0)),
+            Self::Scatter | Self::PickRing => Some(slots(2, 1)),
+            Self::ScatterMapped | Self::PickRingMapped => Some(slots(5, 1)),
+            Self::Errorbar | Self::ErrorbarStem => Some(slots(6, 0)),
+            Self::ErrorbarMapped => Some(slots(7, 0)),
+            Self::Bar | Self::BarMapped | Self::BarSelection | Self::BarSelectionMapped => {
+                Some(slots(3, 0))
+            }
+            _ => None,
+        }
+    }
+
     /// The key [`PreparationFeature::includes_field`] groups this kind by.
     pub(in crate::renderer) fn field(self) -> &'static str {
         match self {

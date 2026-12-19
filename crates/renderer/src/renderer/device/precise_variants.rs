@@ -367,6 +367,7 @@ impl TargetPipelines {
 impl TargetPipelines {
     /// Create the lane variants (#630) the last layer build missed, over
     /// the layouts [`Self::ensure_precise_variants_for_items`] takes.
+    /// Returns whether it created any.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::renderer) fn ensure_missed_lanes_for_items(
         &mut self,
@@ -385,7 +386,7 @@ impl TargetPipelines {
         parallel_bgl: &wgpu::BindGroupLayout,
         label_pipelines: Option<&crate::gpu_contour::ContourLabelPipelines>,
         surface_format: wgpu::TextureFormat,
-    ) {
+    ) -> bool {
         let layouts = PreciseLayouts {
             device,
             cache,
@@ -412,7 +413,7 @@ impl TargetPipelines {
                 view3d_value_map_bgl,
                 vector_bgl,
             ],
-        );
+        )
     }
 }
 
@@ -644,5 +645,51 @@ mod label_tests {
         for label in waited {
             assert!(labels.iter().any(|l| l == label), "{label}");
         }
+    }
+
+    /// The browser's compiler tells a lane variant (#630) by a vertex
+    /// buffer of stride 4 and leaves it out, so a frame that waits on a
+    /// label waits on its pair pipeline only. Each such descriptor is a
+    /// variant: it has a pair twin of the same source, label and sample
+    /// count, whose buffers are all wider.
+    #[test]
+    fn lane_variants_are_the_contract_descriptors_with_four_byte_buffers() {
+        let contract: serde_json::Value =
+            serde_json::from_str(include_str!("../../shader_pipeline_contract.json")).unwrap();
+        let render: Vec<&serde_json::Value> = contract["pipelines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["kind"] == "render")
+            .collect();
+        let variant = |p: &serde_json::Value| {
+            p["descriptor"]["vertex"]["buffers"]
+                .as_array()
+                .is_some_and(|buffers| buffers.iter().any(|b| b["arrayStride"] == 4))
+        };
+        let key = |p: &serde_json::Value| {
+            (
+                p["source"].clone(),
+                p["descriptor"]["label"].clone(),
+                p["descriptor"]["multisample"]["count"].clone(),
+            )
+        };
+        let mut variants = 0;
+        for p in render.iter().copied().filter(|p| variant(p)) {
+            variants += 1;
+            assert!(
+                render
+                    .iter()
+                    .any(|twin| !variant(twin) && key(twin) == key(p)),
+                "{:?}",
+                key(p)
+            );
+        }
+        // The all-single variants of the full prewarm, at sample counts 1 and 4.
+        let all_single = super::PrecisePipeline::ALL
+            .iter()
+            .filter(|kind| kind.all_single_lanes().is_some())
+            .count();
+        assert_eq!(variants, 2 * all_single);
     }
 }

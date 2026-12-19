@@ -1294,6 +1294,140 @@ picks first in 27.55 s against 25.63 s, inside ranges of 26.30–28.08 s and
 by 40 KB (code section 10,299,148 to 10,333,778 bytes): the per-member
 creation functions the variants reuse.
 
+## 4-byte single-lane columns (#630)
+
+A resident column whose source declares `ColumnLanes::Single` (f32), and
+the index lanes of ragged offsets and triangle indices, now keep 4 bytes
+per value in the column pool; f64 columns keep their 8-byte `(hi, lo)`
+pair even when every value is exact in f32. A single-lane column is staged
+as the pool keeps it (`[16-byte header][values]`) and copied in once: the
+compute expansion of #317 and its module `column_expand.wgsl` (1,386
+bytes, one compute pipeline) are removed. No other WGSL module, bind group
+layout or entry point changes; the vertex-buffer pipelines bind a
+single-lane column through the lane variants of the previous section.
+
+Pipelines. The prewarm contract goes from 253 to 278 pipelines: +26 render
+pipelines (the all-single variant of each of the 13 vertex-buffer kinds,
+at sample counts 1 and 4) and -1 compute pipeline (the expansion). Only a
+full prewarm (`prewarm_all`) creates the all-single variants. A chart
+whose columns are all f32 creates one variant per family it draws, beside
+the pair pipeline the frame's needs scan still prepares; a mixed chart
+creates the variant of its own mask. The worst case per family is the
+table of the previous section. Export builds its own pipeline set for each
+call, so an f32 export creates its variants on every export.
+
+The browser's background compile queue schedules every contract
+descriptor of a source, and a frame waits on a label until all of that
+label's compiles have ended. The variants share their pair pipeline's
+label, so a queued variant would hold back the first frame of every chart
+drawing that label, f64 charts included. The queue and the per-feature
+preparations leave out descriptors with a 4-byte vertex buffer (a test
+checks that these are exactly the 26 variants, each with a pair twin);
+the full prewarm still creates them on the page's thread, and a frame
+that draws a single-lane column creates its variant.
+
+lavapipe (Mesa, `MESA_SHADER_CACHE_DISABLE=true`, release), the nine
+scenes of `crates/renderer/tests/column_lanes_measure.rs` with every
+column registered as f64, as f32 (values rounded to f32) or mixed (odd
+columns f32), before (integration/0.20 at 3a1abd51) and after
+alternating, each run in a fresh process, each side built in its own
+target directory; median (min–max) of 5 runs. Pixels at 1x and 2x and
+picks over a 7×5 grid are byte-equal across the three registrations
+(`f64_f32_and_mixed_columns_draw_and_pick_the_same`). Pool bytes are the
+pool's used bytes after registration; the scenes' columns are small, so
+the 256-byte region alignment keeps the saving under half (a 10,000-value
+column goes from 80,128 to 40,192 bytes, `single_lane_columns_halve_the_pool_bytes`):
+
+| Scene | Columns | First frame before → after (s) | Later frame before → after (s) | First pick before → after (s) | Peak RSS before → after (MiB) | Pool bytes before → after |
+|---|---|---:|---:|---:|---:|---:|
+| Scatter | f64 | 0.31 (0.30–0.36) → 0.32 (0.30–0.33) | 0.25 (0.22–0.29) → 0.25 (0.22–0.29) | 0.39 (0.31–0.56) → 0.45 (0.38–0.56) | 174 → 174 | 147 → 147 KiB |
+| Scatter | f32 | 0.38 (0.32–0.41) → 0.37 (0.34–0.41) | 0.24 (0.23–0.32) → 0.29 (0.26–0.31) | 0.42 (0.34–0.45) → 0.45 (0.37–0.56) | 174 → 178 | 147 → 82 KiB |
+| Scatter | mixed | 0.31 (0.28–0.42) → 0.36 (0.33–0.41) | 0.28 (0.23–0.31) → 0.34 (0.27–0.37) | 0.45 (0.33–0.50) → 0.41 (0.30–0.51) | 174 → 178 | 147 → 122 KiB |
+| Solid line | f64 | 0.39 (0.32–0.43) → 0.36 (0.33–0.42) | 0.28 (0.27–0.34) → 0.29 (0.26–0.33) | 0.37 (0.33–0.44) → 0.48 (0.29–0.61) | 173 → 173 | 147 → 147 KiB |
+| Solid line | f32 | 0.34 (0.34–0.42) → 0.35 (0.35–0.43) | 0.29 (0.24–0.33) → 0.29 (0.27–0.32) | 0.46 (0.39–0.62) → 0.35 (0.33–0.44) | 172 → 176 | 147 → 82 KiB |
+| Solid line | mixed | 0.33 (0.32–0.34) → 0.36 (0.34–0.47) | 0.27 (0.25–0.36) → 0.29 (0.28–0.35) | 0.38 (0.33–0.43) → 0.50 (0.33–0.65) | 173 → 176 | 147 → 122 KiB |
+| Dashed line | f64 | 0.52 (0.49–0.71) → 0.49 (0.47–0.60) | 0.28 (0.27–0.35) → 0.25 (0.24–0.32) | 0.46 (0.36–0.60) → 0.38 (0.30–0.53) | 176 → 177 | 147 → 147 KiB |
+| Dashed line | f32 | 0.47 (0.46–0.59) → 0.53 (0.47–0.61) | 0.28 (0.24–0.33) → 0.28 (0.28–0.39) | 0.47 (0.32–0.57) → 0.33 (0.29–0.53) | 176 → 180 | 147 → 82 KiB |
+| Dashed line | mixed | 0.51 (0.47–0.53) → 0.51 (0.48–0.57) | 0.26 (0.26–0.33) → 0.30 (0.27–0.37) | 0.34 (0.31–0.53) → 0.44 (0.31–0.71) | 176 → 180 | 147 → 122 KiB |
+| Filled line | f64 | 0.47 (0.44–0.56) → 0.44 (0.43–0.46) | 0.41 (0.35–0.43) → 0.37 (0.36–0.42) | 0.40 (0.35–0.67) → 0.57 (0.31–0.67) | 175 → 175 | 147 → 147 KiB |
+| Filled line | f32 | 0.45 (0.40–0.48) → 0.48 (0.43–0.57) | 0.39 (0.35–0.40) → 0.44 (0.39–0.47) | 0.55 (0.42–0.65) → 0.57 (0.33–0.76) | 175 → 180 | 147 → 82 KiB |
+| Filled line | mixed | 0.48 (0.41–0.60) → 0.53 (0.48–0.60) | 0.41 (0.35–0.43) → 0.46 (0.40–0.47) | 0.44 (0.36–0.63) → 0.45 (0.33–0.77) | 175 → 179 | 147 → 122 KiB |
+| Error bars | f64 | 0.40 (0.38–0.52) → 0.45 (0.41–0.55) | 0.37 (0.32–0.45) → 0.35 (0.32–0.42) | 0.42 (0.33–0.52) → 0.37 (0.32–0.49) | 177 → 177 | 147 → 147 KiB |
+| Error bars | f32 | 0.43 (0.36–0.51) → 0.43 (0.42–0.55) | 0.36 (0.31–0.45) → 0.37 (0.35–0.51) | 0.41 (0.33–0.61) → 0.35 (0.32–0.49) | 176 → 182 | 147 → 82 KiB |
+| Error bars | mixed | 0.43 (0.39–0.51) → 0.44 (0.42–0.60) | 0.35 (0.33–0.41) → 0.39 (0.34–0.48) | 0.41 (0.32–0.59) → 0.35 (0.32–0.54) | 177 → 182 | 147 → 122 KiB |
+| Histogram | f64 | 0.45 (0.42–0.52) → 0.44 (0.41–0.50) | 0.38 (0.36–0.46) → 0.36 (0.33–0.44) | 0.33 (0.33–0.37) → 0.34 (0.32–0.38) | 169 → 169 | 147 → 147 KiB |
+| Histogram | f32 | 0.45 (0.38–0.47) → 0.44 (0.42–0.46) | 0.34 (0.33–0.47) → 0.38 (0.33–0.44) | 0.34 (0.33–0.35) → 0.35 (0.33–0.46) | 169 → 170 | 147 → 82 KiB |
+| Histogram | mixed | 0.43 (0.39–0.48) → 0.47 (0.43–0.55) | 0.36 (0.36–0.40) → 0.40 (0.34–0.43) | 0.39 (0.33–0.43) → 0.37 (0.33–0.42) | 167 → 170 | 147 → 122 KiB |
+| Category bars | f64 | 0.57 (0.56–0.77) → 0.59 (0.58–0.66) | 0.54 (0.48–0.63) → 0.53 (0.52–0.66) | 0.45 (0.40–1.01) → 0.72 (0.42–1.02) | 179 → 184 | 147 → 147 KiB |
+| Category bars | f32 | 0.67 (0.58–0.79) → 0.62 (0.58–0.73) | 0.54 (0.50–0.63) → 0.56 (0.47–0.65) | 0.78 (0.59–0.96) → 0.45 (0.41–1.02) | 186 → 180 | 147 → 82 KiB |
+| Category bars | mixed | 0.61 (0.56–0.79) → 0.60 (0.59–0.80) | 0.55 (0.47–0.58) → 0.56 (0.50–0.69) | 0.43 (0.41–1.09) → 0.72 (0.43–0.75) | 180 → 185 | 147 → 122 KiB |
+| Heatmap | f64 | 0.60 (0.54–0.69) → 0.59 (0.57–0.74) | 0.53 (0.49–0.65) → 0.50 (0.47–0.61) | 1.00 (0.88–1.46) → 1.20 (1.15–1.29) | 218 → 218 | 147 → 147 KiB |
+| Heatmap | f32 | 0.57 (0.56–0.65) → 0.58 (0.56–0.73) | 0.50 (0.49–0.55) → 0.54 (0.50–0.69) | 1.20 (0.94–1.38) → 1.11 (0.90–1.35) | 218 → 218 | 147 → 82 KiB |
+| Heatmap | mixed | 0.58 (0.56–0.66) → 0.60 (0.57–0.72) | 0.54 (0.48–0.55) → 0.51 (0.48–0.59) | 1.05 (0.95–1.43) → 1.18 (0.86–1.39) | 218 → 218 | 147 → 122 KiB |
+| Hexagonal grid | f64 | 0.59 (0.56–0.71) → 0.58 (0.54–0.64) | 0.54 (0.48–0.58) → 0.55 (0.49–0.68) | 1.25 (0.98–1.42) → 1.24 (1.17–1.37) | 219 → 219 | 147 → 147 KiB |
+| Hexagonal grid | f32 | 0.62 (0.55–0.72) → 0.61 (0.55–0.75) | 0.53 (0.50–0.76) → 0.51 (0.50–0.60) | 1.24 (1.15–1.39) → 1.24 (1.09–1.75) | 218 → 219 | 147 → 82 KiB |
+| Hexagonal grid | mixed | 0.64 (0.55–0.79) → 0.63 (0.59–0.75) | 0.51 (0.51–0.58) → 0.52 (0.51–0.64) | 1.16 (1.03–1.19) → 1.19 (0.94–1.37) | 219 → 218 | 147 → 122 KiB |
+
+Times are inside the spread of their runs, apart from the later export
+frame of some f32 scenes (scatter 0.24 to 0.29 s, filled line 0.39 to
+0.44 s): export builds its pipeline set on every call, so it creates the
+variant there beside the pair pipeline. Peak RSS rises 4–6 MiB in the f32
+and mixed runs, the variant pipelines themselves.
+
+Headed Chromium with SwiftShader under Xvfb (`BROWSER_ARGS` as in
+[ci/README.md](README.md)), the `xy`, `hexbin` and `line` scenes of
+`crates/web/tests/value_label_timing.rs` with their data columns
+registered as f64, f32 or mixed (`FIGGY_MEASURE_LANES`), each run in a
+fresh browser, before and after alternating, both sides built from the
+same checkout and target directory; the GPU process's peak RSS sampled
+every 0.1 s; pool bytes from `gpuMemoryStatus().pool.used_bytes`. Median
+(min–max):
+
+| Scene, columns, side | First frame | Later frame | First pick | GPU process peak | Pool bytes |
+|---|---:|---:|---:|---:|---:|
+| XY, f64, before (5 runs) | 1.79 s (1.62–1.87) | 0.68 s (0.66–0.81) | 0.82 s (0.79–0.83) | 348 MiB (342–357) | 102.0 KiB |
+| XY, f64, after (5 runs) | 1.80 s (1.55–1.90) | 0.69 s (0.65–0.71) | 0.82 s (0.72–0.87) | 346 MiB (345–354) | 102.0 KiB |
+| XY, f32, before (5 runs) | 1.75 s (1.52–1.87) | 0.69 s (0.65–0.78) | 0.82 s (0.79–0.91) | 350 MiB (344–359) | 102.0 KiB |
+| XY, f32, after (5 runs) | 2.02 s (1.64–2.15) | 0.70 s (0.64–0.74) | 0.79 s (0.76–0.82) | 346 MiB (342–353) | 54.0 KiB |
+| XY, mixed, before (5 runs) | 1.74 s (1.50–1.91) | 0.69 s (0.66–0.77) | 0.80 s (0.72–0.84) | 351 MiB (348–355) | 102.0 KiB |
+| XY, mixed, after (5 runs) | 1.93 s (1.68–2.06) | 0.68 s (0.67–0.77) | 0.83 s (0.76–0.90) | 347 MiB (340–356) | 86.0 KiB |
+| Hexbin, f64, before (3 runs) | 2.20 s (2.15–2.33) | 0.45 s (0.45–0.51) | 0.81 s (0.66–0.82) | 439 MiB (434–439) | 258.2 KiB |
+| Hexbin, f64, after (3 runs) | 2.11 s (2.11–2.59) | 0.47 s (0.47–0.50) | 0.84 s (0.77–0.93) | 435 MiB (434–435) | 258.2 KiB |
+| Hexbin, f32, before (3 runs) | 2.55 s (2.06–2.59) | 0.49 s (0.45–0.53) | 0.84 s (0.72–0.86) | 436 MiB (434–442) | 258.2 KiB |
+| Hexbin, f32, after (3 runs) | 2.03 s (2.01–2.62) | 0.45 s (0.43–0.49) | 0.81 s (0.66–1.07) | 435 MiB (433–435) | 157.0 KiB |
+| Hexbin, mixed, before (3 runs) | 2.66 s (2.21–2.76) | 0.51 s (0.47–0.56) | 0.86 s (0.65–0.88) | 435 MiB (434–437) | 258.2 KiB |
+| Hexbin, mixed, after (3 runs) | 2.61 s (2.08–2.61) | 0.49 s (0.40–0.49) | 0.87 s (0.79–0.89) | 435 MiB (432–439) | 207.8 KiB |
+| Line (1M points), f64, before (2 runs) | 26.18 s (25.80–26.56) | 25.70 s (24.86–26.54) | 31.58 s (31.04–32.13) | 375 MiB (375–376) | 15630.8 KiB |
+| Line (1M points), f64, after (2 runs) | 25.87 s (25.71–26.03) | 26.07 s (26.01–26.13) | 32.05 s (32.03–32.06) | 377 MiB (377–377) | 15630.8 KiB |
+| Line (1M points), f32, before (2 runs) | 25.90 s (25.59–26.21) | 25.39 s (24.92–25.87) | 32.26 s (32.05–32.47) | 372 MiB (370–374) | 15630.8 KiB |
+| Line (1M points), f32, after (2 runs) | 26.91 s (26.54–27.28) | 26.23 s (25.93–26.54) | 33.44 s (33.12–33.77) | 360 MiB (358–362) | 7818.2 KiB |
+| Line (1M points), mixed, before (2 runs) | 26.90 s (26.75–27.05) | 25.66 s (25.50–25.83) | 31.46 s (29.66–33.25) | 371 MiB (371–371) | 15630.8 KiB |
+| Line (1M points), mixed, after (2 runs) | 25.25 s (24.52–25.97) | 25.02 s (24.32–25.71) | 31.08 s (29.95–32.20) | 366 MiB (365–368) | 11724.5 KiB |
+
+f64 charts are unchanged. An f32 or mixed chart's first frame creates its
+lane variants on the page's thread after the background queue compiled
+the pair pipelines its needs scan names. Over 5 runs the xy first frame
+looked 0.19–0.27 s slower with f32 or mixed columns (ranges overlapping),
+and the 1M-point line's f32 frames about 1 s of 26 s slower over 2 runs.
+Measured again over 15 runs each, alternating, the f32 xy first frame is
+1.85 s before (1.55–2.09) and 1.88 s after (1.60–2.06): the 5-run gap was
+noise, which on this machine reaches 0.2 s for the f64 runs too. Three
+ways of compiling the variants on the background queue instead were
+measured and not kept: all variants scheduled at the queue's end when the
+renderer is created (f32 first frame 1.64 to 1.49 s, but later frame
+0.79 to 1.00 s, and f64-only pages compile variants they never draw);
+scheduled when a frame first asks (first frame 2.15 s); scheduled when the
+first f32 column is registered (first frame 2.21 s over 15 runs). A frame
+that waits for a background compile pays at least one more frame round
+trip, which costs more than the variant's compile on the page's thread.
+The later frame does not change. The 1M-point line's pool goes from
+15.3 MiB to 7.6 MiB (f32) and 11.4 MiB (mixed), and its GPU process peak
+from 372 to 360 MiB. A
+first browser run whose before side was built in a separate worktree and
+target directory showed the f64 xy first frame 0.2 s slower after; built
+from the same directory, six runs each measured 1.92 s before and 1.79 s
+after.
+
 ## Map pipelines (#699)
 
 The renderer's `map` feature (off by default) adds one WGSL module, `map`
@@ -1538,6 +1672,18 @@ lavapipe 0.77초, 브라우저 3.72초로 분자(1.32초, 3.69초)와 같은 범
 파이프라인과 지연 생성 변형 표를 두고, 없는 변형은 빌드 뒤에 만들어 그 프레임의 레이어를 한 번 더 만든다. 이
 변경은 아직 쌍 열만 쓰므로 변형은 하나도 만들어지지 않고 픽셀과 픽은 같다. lavapipe와 브라우저의 시간은 모두
 측정 범위 안이고, 릴리스 wasm은 40 KB 늘었다.
+
+#630의 세 번째 단계에서는 f32 컬럼(`ColumnLanes::Single`)과 가변 길이 오프셋·삼각형 인덱스 레인을 풀에 값당 4바이트로
+저장한다. f64 컬럼은 값이 f32로 정확해도 8바이트 `(hi, lo)` 쌍을 유지한다. 단일 레인 컬럼은 풀에 놓일 모양 그대로
+스테이징해 한 번 복사하므로 #317의 확장 컴퓨트 패스와 `column_expand.wgsl`(1,386바이트, 컴퓨트 파이프라인 1개)을 없앴다.
+예열 계약은 253개에서 278개가 되었다(정점 버퍼 종류 13개의 전부-f32 변형 × 샘플 수 1과 4, 확장 파이프라인 −1). 이
+변형은 전체 예열만 만들고, 브라우저의 백그라운드 컴파일 큐와 기능별 준비는 4바이트 정점 버퍼가 있는 서술자를 건너뛴다.
+f64·f32·혼합으로 등록한 같은 값은 9개 장면에서 1x·2x 픽셀과 픽이 바이트 단위로 같다. 풀 크기는 lavapipe 장면에서 147 KiB가
+82 KiB(f32), 122 KiB(혼합)가 되었고, 브라우저 100만 점 선은 15.3 MiB가 7.6 MiB가 되었다. f64 차트의 시간은 편차 안에
+있다. f32 차트는 첫 프레임에서 변형을 만든다. 브라우저 xy 첫 프레임은 5회 측정에서 0.19–0.27초 늘어 보였지만 15회씩 다시
+재니 1.85초와 1.88초로 차이가 없었다. 변형을 백그라운드 큐에서 컴파일하는 세 방법(렌더러 생성 때, 프레임이 요청할 때,
+첫 f32 컬럼 등록 때)도 재 봤지만 모두 다음 프레임이나 첫 프레임이 더 느려서 채택하지 않았다. 매 호출마다 파이프라인
+세트를 새로 만드는 내보내기의 나중 프레임은 lavapipe에서 약 0.05초 늘었다.
 
 지도(#699)의 `map` 기능은 기본으로 꺼져 있다. 이 기능은 WGSL 모듈 `map` 하나(9,051바이트)와 채우기·선·점 파이프라인을
 추가한다. 파이프라인은 지도 차트를 등록할 때만 만들며, 대상 표본 수용과 내보내기용 4x를 합쳐 6개다. 기존 모듈과 파이프라인은

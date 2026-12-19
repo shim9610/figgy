@@ -146,7 +146,6 @@ impl ColumnBatchCandidate<'_> {
             backup: _,
             defrag_policy: _,
             growth_policy: _,
-            expand: _,
         } = candidate;
         let old_primary = std::mem::replace(&mut pool.primary, primary);
         let old_capacity = pool.capacity;
@@ -337,7 +336,6 @@ impl ColumnSourcesBatch<'_> {
             backup: _,
             defrag_policy: _,
             growth_policy: _,
-            expand: _,
         } = candidate;
         let old_primary = std::mem::replace(&mut pool.primary, primary);
         let old_capacity = std::mem::replace(&mut pool.capacity, capacity);
