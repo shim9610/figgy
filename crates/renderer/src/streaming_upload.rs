@@ -1017,7 +1017,8 @@ mod tests {
                 ("vs_main", "fs_main", "figgy line columnar pipeline"),
                 wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
                 wgpu::PrimitiveTopology::TriangleStrip,
-                None, SlotLanes::PAIRS,
+                None,
+                SlotLanes::PAIRS,
             );
             let scatter_pipeline = create_scatter_pipeline(
                 &device,
@@ -1029,7 +1030,8 @@ mod tests {
                 ("vs_main", "fs_main", "figgy scatter columnar pipeline"),
                 None,
                 false,
-                None, SlotLanes::PAIRS,
+                None,
+                SlotLanes::PAIRS,
             );
             for reversed in [false, true] {
                 let transform = ScatterTransform {

@@ -76,7 +76,11 @@ pub(crate) fn create_line_area_pipeline_with_sample_count(
         Some(wgpu::VertexBufferLayout {
             array_stride: lanes.stride(slot),
             step_mode: wgpu::VertexStepMode::Instance,
-            attributes: if lanes.single(slot) { &SINGLE[slot] } else { &ATTRS[slot] },
+            attributes: if lanes.single(slot) {
+                &SINGLE[slot]
+            } else {
+                &ATTRS[slot]
+            },
         })
     });
     RenderPipelineSpec {

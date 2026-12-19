@@ -246,6 +246,88 @@ impl StyleLanes {
     };
 }
 
+/// The variants of one vertex-buffer pipeline kind for single-lane columns
+/// (#630), by [`SlotLanes`]: each created by the first frame
+/// that draws its mask, as the kinds themselves are (#341). The table is a
+/// fixed array of every mask, allocated with the kind's first variant; a
+/// kind no single-lane column reaches allocates nothing.
+///
+/// A frame's layers ask for their masks through [`Self::get`]; a mask that
+/// is not there yet is recorded in `missed` and the frame's layers are built
+/// again once `TargetPipelines::ensure_missed_lanes` has created it. The
+/// layer builders are the one place that reads which column binds which
+/// slot, so no second reading of a series can disagree with them.
+pub(crate) struct LaneVariants {
+    table: Option<Box<[Option<wgpu::RenderPipeline>; SlotLanes::COUNT]>>,
+    /// The masks asked for and not found, one bit each.
+    missed: [std::sync::atomic::AtomicU64; SlotLanes::COUNT / 64],
+}
+
+impl Default for LaneVariants {
+    fn default() -> Self {
+        Self {
+            table: None,
+            missed: std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)),
+        }
+    }
+}
+
+impl LaneVariants {
+    /// The variant for `lanes`, or `None` with the mask recorded as missed.
+    /// `lanes` is never [`SlotLanes::PAIRS`]: the kind's own
+    /// slot holds that.
+    pub(crate) fn get(&self, lanes: SlotLanes) -> Option<&wgpu::RenderPipeline> {
+        let found = self
+            .table
+            .as_ref()
+            .and_then(|table| table[lanes.index()].as_ref());
+        if found.is_none() {
+            let index = lanes.index();
+            self.missed[index / 64]
+                .fetch_or(1 << (index % 64), std::sync::atomic::Ordering::Relaxed);
+        }
+        found
+    }
+
+    /// Whether `lanes` has its variant.
+    pub(crate) fn has(&self, lanes: SlotLanes) -> bool {
+        self.table
+            .as_ref()
+            .is_some_and(|table| table[lanes.index()].is_some())
+    }
+
+    /// Take the missed masks, clearing them.
+    pub(crate) fn take_missed(&mut self) -> impl Iterator<Item = SlotLanes> + use<> {
+        let words: [u64; SlotLanes::COUNT / 64] =
+            std::array::from_fn(|i| std::mem::take(self.missed[i].get_mut()));
+        (0..SlotLanes::COUNT)
+            .filter(move |&index| (words[index / 64] >> (index % 64)) & 1 == 1)
+            .map(|index| SlotLanes(index as u8))
+    }
+
+    /// Whether any mask was asked for and not found since the last take.
+    pub(crate) fn has_missed(&self) -> bool {
+        self.missed
+            .iter()
+            .any(|word| word.load(std::sync::atomic::Ordering::Relaxed) != 0)
+    }
+
+    /// Store the variant for `lanes`.
+    pub(crate) fn insert(&mut self, lanes: SlotLanes, pipeline: wgpu::RenderPipeline) {
+        let table = self
+            .table
+            .get_or_insert_with(|| Box::new([const { None }; SlotLanes::COUNT]));
+        table[lanes.index()] = Some(pipeline);
+    }
+
+    /// The variants created, for the pipeline counts a measurement reports.
+    pub(crate) fn len(&self) -> usize {
+        self.table
+            .as_ref()
+            .map_or(0, |table| table.iter().flatten().count())
+    }
+}
+
 /// `attrs` with each two-component format narrowed to its single-lane form
 /// (`Float32x2` to `Float32`, `Uint32x2` to `Uint32`), the attributes a
 /// [`SlotLanes`] single slot reads. One-component formats are unchanged.

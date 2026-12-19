@@ -33,6 +33,11 @@ pub(crate) struct MilkywaySet {
     /// the precise errorbar geometry.
     pub(crate) jets: wgpu::RenderPipeline,
     pub(crate) star_tex_bg: wgpu::BindGroup,
+    /// The textures' layout, group 2 of the ribbon and planet variants.
+    tex_bgl: wgpu::BindGroupLayout,
+    /// The single-lane variants (#630) of the ribbon, planets and jets, in
+    /// that order.
+    pub(crate) lanes: [LaneVariants; 3],
 }
 
 /// Point-constellation pipelines + baked star textures for one target format.
@@ -42,6 +47,10 @@ pub(crate) struct PointConstellationSet {
     pub(crate) line: wgpu::RenderPipeline,
     pub(crate) stars: wgpu::RenderPipeline,
     pub(crate) star_tex_bg: wgpu::BindGroup,
+    /// The textures' layout, group 2 of the star variants.
+    tex_bgl: wgpu::BindGroupLayout,
+    /// The single-lane variants (#630) of the line and the stars.
+    pub(crate) lanes: [LaneVariants; 2],
 }
 
 pub(super) fn bake_hash2(ix: i64, iy: i64, seed: u32) -> f64 {
@@ -392,45 +401,15 @@ pub(crate) fn create_milkyway_set(
         ],
     });
 
-    let additive = wgpu::BlendState {
-        color: wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
-            dst_factor: wgpu::BlendFactor::One,
-            operation: wgpu::BlendOperation::Add,
-        },
-        alpha: wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
-            dst_factor: wgpu::BlendFactor::One,
-            operation: wgpu::BlendOperation::Add,
-        },
-    };
-    // MAX, not ADD: the ribbon seals curve joints by overlapping square-cap
-    // extensions (vs_ribbon), and max() keeps that overlap from
-    // double-brightening — the haze is a field, not an accumulation.
-    let max_blend = wgpu::BlendState {
-        color: wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
-            dst_factor: wgpu::BlendFactor::One,
-            operation: wgpu::BlendOperation::Max,
-        },
-        alpha: wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
-            dst_factor: wgpu::BlendFactor::One,
-            operation: wgpu::BlendOperation::Max,
-        },
-    };
-    let ribbon = create_line_pipeline(
+    let additive = additive_blend();
+    let ribbon = milkyway_ribbon(
         device,
         cache,
-        shaders.line(),
-        &[Some(transform_bgl), Some(style_bgl), Some(&tex_bgl)],
-        LINE_SLOTS,
+        shaders,
+        [transform_bgl, style_bgl, &tex_bgl],
         target_format,
         sample_count,
-        ("vs_ribbon", "fs_ribbon", "figgy milkyway ribbon pipeline"),
-        max_blend,
-        wgpu::PrimitiveTopology::TriangleStrip,
-        None, SlotLanes::PAIRS,
+        SlotLanes::PAIRS,
     );
     // Arc-driven star pass: NO vertex buffers — the VS reads the arc-length
     // prefix and the column pool as storage (group 3) and is drawn via
@@ -457,29 +436,23 @@ pub(crate) fn create_milkyway_set(
         target: blended_target(target_format, additive),
     }
     .create(device, cache);
-    // Planets keep the scatter builder's premultiplied blend — bodies
-    // occlude the additive star field behind them.
-    let planets = create_scatter_pipeline(
+    let planets = milkyway_planets(
         device,
         cache,
-        shaders.scatter(),
-        [transform_bgl, style_bgl],
+        shaders,
+        [transform_bgl, style_bgl, &tex_bgl],
         target_format,
         sample_count,
-        ("vs_planet", "fs_planet", "figgy milkyway planets pipeline"),
-        Some(&tex_bgl),
-        false,
-        None, SlotLanes::PAIRS,
+        SlotLanes::PAIRS,
     );
-    let jets = create_errorbar_pipeline(
+    let jets = milkyway_jets(
         device,
         cache,
-        shaders.errorbar(),
+        shaders,
         [transform_bgl, style_bgl],
         target_format,
         sample_count,
-        ("vs_jet", "fs_jet", "figgy milkyway jets pipeline"),
-        additive, SlotLanes::PAIRS,
+        SlotLanes::PAIRS,
     );
 
     MilkywaySet {
@@ -488,6 +461,8 @@ pub(crate) fn create_milkyway_set(
         planets,
         jets,
         star_tex_bg,
+        tex_bgl,
+        lanes: std::array::from_fn(|_| LaneVariants::default()),
     }
 }
 
@@ -632,44 +607,31 @@ pub(crate) fn create_point_constellation_set(
         ],
     });
 
-    let line = create_line_pipeline(
+    let line = constellation_line(
         device,
         cache,
-        shaders.line(),
-        &[Some(transform_bgl), Some(style_bgl)],
-        LINE_SLOTS,
-        target_format,
-        sample_count,
-        (
-            "vs_main",
-            "fs_constellation_line",
-            "figgy point constellation line pipeline",
-        ),
-        wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-        wgpu::PrimitiveTopology::TriangleStrip,
-        None, SlotLanes::PAIRS,
-    );
-    let stars = create_scatter_pipeline(
-        device,
-        cache,
-        shaders.scatter(),
+        shaders,
         [transform_bgl, style_bgl],
         target_format,
         sample_count,
-        (
-            "vs_constellation_star",
-            "fs_constellation_star",
-            "figgy point constellation stars pipeline",
-        ),
-        Some(&tex_bgl),
-        false,
-        None, SlotLanes::PAIRS,
+        SlotLanes::PAIRS,
+    );
+    let stars = constellation_stars(
+        device,
+        cache,
+        shaders,
+        [transform_bgl, style_bgl, &tex_bgl],
+        target_format,
+        sample_count,
+        SlotLanes::PAIRS,
     );
 
     PointConstellationSet {
         line,
         stars,
         star_tex_bg,
+        tex_bgl,
+        lanes: std::array::from_fn(|_| LaneVariants::default()),
     }
 }
 
@@ -723,4 +685,262 @@ pub struct ColumnStarLayer<'a> {
     pub texture_bg: &'a wgpu::BindGroup,
     pub star_bg: &'a wgpu::BindGroup,
     pub indirect: &'a wgpu::Buffer,
+}
+
+/// Additive blending: the milkyway stars and jets.
+fn additive_blend() -> wgpu::BlendState {
+    wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        },
+    }
+}
+
+/// The milkyway ribbon over `lanes` (#630). MAX, not ADD: the ribbon seals
+/// curve joints by overlapping square-cap extensions (vs_ribbon), and max()
+/// keeps that overlap from double-brightening — the haze is a field, not
+/// an accumulation.
+fn milkyway_ribbon(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shaders: &mut ShaderModules,
+    [transform_bgl, style_bgl, tex_bgl]: [&wgpu::BindGroupLayout; 3],
+    target_format: wgpu::TextureFormat,
+    sample_count: u32,
+    lanes: SlotLanes,
+) -> wgpu::RenderPipeline {
+    let max_blend = wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Max,
+        },
+        alpha: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Max,
+        },
+    };
+    create_line_pipeline(
+        device,
+        cache,
+        shaders.line(),
+        &[Some(transform_bgl), Some(style_bgl), Some(tex_bgl)],
+        LINE_SLOTS,
+        target_format,
+        sample_count,
+        ("vs_ribbon", "fs_ribbon", "figgy milkyway ribbon pipeline"),
+        max_blend,
+        wgpu::PrimitiveTopology::TriangleStrip,
+        None,
+        lanes,
+    )
+}
+
+/// The milkyway planets over `lanes` (#630): the scatter builder's
+/// premultiplied blend, so bodies occlude the additive star field behind
+/// them.
+fn milkyway_planets(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shaders: &mut ShaderModules,
+    [transform_bgl, style_bgl, tex_bgl]: [&wgpu::BindGroupLayout; 3],
+    target_format: wgpu::TextureFormat,
+    sample_count: u32,
+    lanes: SlotLanes,
+) -> wgpu::RenderPipeline {
+    create_scatter_pipeline(
+        device,
+        cache,
+        shaders.scatter(),
+        [transform_bgl, style_bgl],
+        target_format,
+        sample_count,
+        ("vs_planet", "fs_planet", "figgy milkyway planets pipeline"),
+        Some(tex_bgl),
+        false,
+        None,
+        lanes,
+    )
+}
+
+/// The milkyway jets over `lanes` (#630).
+fn milkyway_jets(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shaders: &mut ShaderModules,
+    [transform_bgl, style_bgl]: [&wgpu::BindGroupLayout; 2],
+    target_format: wgpu::TextureFormat,
+    sample_count: u32,
+    lanes: SlotLanes,
+) -> wgpu::RenderPipeline {
+    create_errorbar_pipeline(
+        device,
+        cache,
+        shaders.errorbar(),
+        [transform_bgl, style_bgl],
+        target_format,
+        sample_count,
+        ("vs_jet", "fs_jet", "figgy milkyway jets pipeline"),
+        additive_blend(),
+        lanes,
+    )
+}
+
+/// The constellation line over `lanes` (#630).
+fn constellation_line(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shaders: &mut ShaderModules,
+    [transform_bgl, style_bgl]: [&wgpu::BindGroupLayout; 2],
+    target_format: wgpu::TextureFormat,
+    sample_count: u32,
+    lanes: SlotLanes,
+) -> wgpu::RenderPipeline {
+    create_line_pipeline(
+        device,
+        cache,
+        shaders.line(),
+        &[Some(transform_bgl), Some(style_bgl)],
+        LINE_SLOTS,
+        target_format,
+        sample_count,
+        (
+            "vs_main",
+            "fs_constellation_line",
+            "figgy point constellation line pipeline",
+        ),
+        wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+        wgpu::PrimitiveTopology::TriangleStrip,
+        None,
+        lanes,
+    )
+}
+
+/// The constellation stars over `lanes` (#630).
+fn constellation_stars(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shaders: &mut ShaderModules,
+    [transform_bgl, style_bgl, tex_bgl]: [&wgpu::BindGroupLayout; 3],
+    target_format: wgpu::TextureFormat,
+    sample_count: u32,
+    lanes: SlotLanes,
+) -> wgpu::RenderPipeline {
+    create_scatter_pipeline(
+        device,
+        cache,
+        shaders.scatter(),
+        [transform_bgl, style_bgl],
+        target_format,
+        sample_count,
+        (
+            "vs_constellation_star",
+            "fs_constellation_star",
+            "figgy point constellation stars pipeline",
+        ),
+        Some(tex_bgl),
+        false,
+        None,
+        lanes,
+    )
+}
+
+impl MilkywaySet {
+    /// Create the lane variants a frame missed (#630).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn ensure_missed_lanes(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        shaders: &mut ShaderModules,
+        [transform_bgl, style_bgl]: [&wgpu::BindGroupLayout; 2],
+        target_format: wgpu::TextureFormat,
+        sample_count: u32,
+    ) {
+        let bgls = [transform_bgl, style_bgl, &self.tex_bgl];
+        for lanes in self.lanes[0].take_missed() {
+            let p = milkyway_ribbon(
+                device,
+                cache,
+                shaders,
+                bgls,
+                target_format,
+                sample_count,
+                lanes,
+            );
+            self.lanes[0].insert(lanes, p);
+        }
+        for lanes in self.lanes[1].take_missed() {
+            let p = milkyway_planets(
+                device,
+                cache,
+                shaders,
+                bgls,
+                target_format,
+                sample_count,
+                lanes,
+            );
+            self.lanes[1].insert(lanes, p);
+        }
+        for lanes in self.lanes[2].take_missed() {
+            let p = milkyway_jets(
+                device,
+                cache,
+                shaders,
+                [transform_bgl, style_bgl],
+                target_format,
+                sample_count,
+                lanes,
+            );
+            self.lanes[2].insert(lanes, p);
+        }
+    }
+}
+
+impl PointConstellationSet {
+    /// Create the lane variants a frame missed (#630).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn ensure_missed_lanes(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        shaders: &mut ShaderModules,
+        [transform_bgl, style_bgl]: [&wgpu::BindGroupLayout; 2],
+        target_format: wgpu::TextureFormat,
+        sample_count: u32,
+    ) {
+        for lanes in self.lanes[0].take_missed() {
+            let p = constellation_line(
+                device,
+                cache,
+                shaders,
+                [transform_bgl, style_bgl],
+                target_format,
+                sample_count,
+                lanes,
+            );
+            self.lanes[0].insert(lanes, p);
+        }
+        let bgls = [transform_bgl, style_bgl, &self.tex_bgl];
+        for lanes in self.lanes[1].take_missed() {
+            let p = constellation_stars(
+                device,
+                cache,
+                shaders,
+                bgls,
+                target_format,
+                sample_count,
+                lanes,
+            );
+            self.lanes[1].insert(lanes, p);
+        }
+    }
 }
