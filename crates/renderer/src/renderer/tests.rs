@@ -10569,11 +10569,13 @@ fn stream_chunk_uses_shared_preparation_and_retains_work_charge() {
         &r.device,
         &mut encoder,
         &r.gpu_ledger,
+        // Two columns of three pairs, each behind its 16-byte header
+        // (#630): 2 x (16 + 24) work bytes, uploaded twice over.
         ChunkUploadBudget {
             max_columns: 2,
             max_input_bytes: 24,
-            max_work_buffer_bytes: 48,
-            max_upload_bytes: 96,
+            max_work_buffer_bytes: 80,
+            max_upload_bytes: 160,
             renderer_budget_bytes: u64::MAX,
         },
         &[
@@ -10704,7 +10706,8 @@ fn stream_chunk_uses_shared_preparation_and_retains_work_charge() {
     assert_eq!(
         r.gpu_memory_usage()
             .bytes_of(crate::GpuResourceKind::StreamingUpload),
-        48
+        // The work buffer: two headed columns of three pairs (#630).
+        80
     );
     assert_eq!(paint_prepared_rgba(&r, &frame, 320, 240), expected);
     assert!(r.pool.slot("sx").is_none());
@@ -12380,7 +12383,11 @@ fn upload_peak_and_current_usage_include_submitted_staging() {
     renderer.gpu_ledger.reset_peak();
     renderer.add_column("x", &column).unwrap();
 
-    let staged = (values as u64) * crate::data::COLUMN_VALUE_BYTES as u64;
+    // The staging holds the column's region: its header (#630) and values,
+    // padded to the pool's alignment.
+    let staged = ((values as u64) * crate::data::COLUMN_VALUE_BYTES as u64
+        + crate::data_render::column_pool::COLUMN_HEADER_BYTES)
+        .next_multiple_of(crate::data_render::column_pool::ALIGN);
     let usage = renderer.gpu_memory_usage();
     // The staging was live next to everything else the device held, and
     // stays charged as retired, so the peak is the current total.
@@ -13218,8 +13225,11 @@ fn the_report_tracks_the_pool_across_a_growth() {
     );
     assert_eq!(
         during.retired_bytes_of(GpuResourceKind::ColumnPool),
-        capacity_before + 2048 * crate::data::COLUMN_VALUE_BYTES as u64,
-        "the old slab and submitted staging stay retired until completion\n{}",
+        capacity_before
+            + (2048 * crate::data::COLUMN_VALUE_BYTES as u64
+                + crate::data_render::column_pool::COLUMN_HEADER_BYTES)
+                .next_multiple_of(crate::data_render::column_pool::ALIGN),
+        "the old slab and submitted staging (the column's padded region, its header included, #630) stay retired until completion\n{}",
         during.report()
     );
     assert!(
