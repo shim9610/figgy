@@ -1406,11 +1406,23 @@ every 0.1 s; pool bytes from `gpuMemoryStatus().pool.used_bytes`. Median
 
 f64 charts are unchanged. An f32 or mixed chart's first frame creates its
 lane variants on the page's thread after the background queue compiled
-the pair pipelines its needs scan names, so the xy first frame grows by
-0.19–0.27 s (ranges overlapping) and the 1M-point line's f32 frames by
-about 1 s of 26 s; its first pick by 1.2 s of 32 s. The later frame does
-not change. The 1M-point line's pool goes from 15.3 MiB to 7.6 MiB (f32)
-and 11.4 MiB (mixed), and its GPU process peak from 372 to 360 MiB. A
+the pair pipelines its needs scan names. Over 5 runs the xy first frame
+looked 0.19–0.27 s slower with f32 or mixed columns (ranges overlapping),
+and the 1M-point line's f32 frames about 1 s of 26 s slower over 2 runs.
+Measured again over 15 runs each, alternating, the f32 xy first frame is
+1.85 s before (1.55–2.09) and 1.88 s after (1.60–2.06): the 5-run gap was
+noise, which on this machine reaches 0.2 s for the f64 runs too. Three
+ways of compiling the variants on the background queue instead were
+measured and not kept: all variants scheduled at the queue's end when the
+renderer is created (f32 first frame 1.64 to 1.49 s, but later frame
+0.79 to 1.00 s, and f64-only pages compile variants they never draw);
+scheduled when a frame first asks (first frame 2.15 s); scheduled when the
+first f32 column is registered (first frame 2.21 s over 15 runs). A frame
+that waits for a background compile pays at least one more frame round
+trip, which costs more than the variant's compile on the page's thread.
+The later frame does not change. The 1M-point line's pool goes from
+15.3 MiB to 7.6 MiB (f32) and 11.4 MiB (mixed), and its GPU process peak
+from 372 to 360 MiB. A
 first browser run whose before side was built in a separate worktree and
 target directory showed the f64 xy first frame 0.2 s slower after; built
 from the same directory, six runs each measured 1.92 s before and 1.79 s
@@ -1529,6 +1541,8 @@ lavapipe 0.77초, 브라우저 3.72초로 분자(1.32초, 3.69초)와 같은 범
 변형은 전체 예열만 만들고, 브라우저의 백그라운드 컴파일 큐와 기능별 준비는 4바이트 정점 버퍼가 있는 서술자를 건너뛴다.
 f64·f32·혼합으로 등록한 같은 값은 9개 장면에서 1x·2x 픽셀과 픽이 바이트 단위로 같다. 풀 크기는 lavapipe 장면에서 147 KiB가
 82 KiB(f32), 122 KiB(혼합)가 되었고, 브라우저 100만 점 선은 15.3 MiB가 7.6 MiB가 되었다. f64 차트의 시간은 편차 안에
-있다. f32 차트는 첫 프레임에서 변형을 만들기 때문에 브라우저 xy 첫 프레임이 0.19–0.27초 늘었고(범위 겹침), 매 호출마다
-파이프라인 세트를 새로 만드는 내보내기의 나중 프레임이 lavapipe에서 약 0.05초 늘었다.
+있다. f32 차트는 첫 프레임에서 변형을 만든다. 브라우저 xy 첫 프레임은 5회 측정에서 0.19–0.27초 늘어 보였지만 15회씩 다시
+재니 1.85초와 1.88초로 차이가 없었다. 변형을 백그라운드 큐에서 컴파일하는 세 방법(렌더러 생성 때, 프레임이 요청할 때,
+첫 f32 컬럼 등록 때)도 재 봤지만 모두 다음 프레임이나 첫 프레임이 더 느려서 채택하지 않았다. 매 호출마다 파이프라인
+세트를 새로 만드는 내보내기의 나중 프레임은 lavapipe에서 약 0.05초 늘었다.
 
