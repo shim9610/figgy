@@ -15,6 +15,11 @@ struct MapOut {
     @location(3) @interpolate(flat) extent: f32,
     // The draw's pixels (`MapDraw::clip`).
     @location(4) @interpolate(flat) clip: vec4<f32>,
+    // Lines: the far end of the segment before and of the one after, in
+    // the same item (`map_segment`).
+    @location(5) @interpolate(flat) neighbours: vec4<f32>,
+    // Lines: bit 0 when the segment before exists, bit 1 the one after.
+    @location(6) @interpolate(flat) joins: u32,
 }
 
 // Fill triangles, and the background (a triangle over the whole frame).
@@ -54,23 +59,68 @@ fn map_quad_corner(c: u32) -> vec2<f32> {
     return vec2<f32>(xs[c], ys[c]);
 }
 
-// Six vertices per segment: vertices k and k + 1 of the section, when both
-// belong to one item. The quad covers the segment's capsule (round caps,
-// so consecutive segments join round) and its antialiasing fringe.
+// The vertices of segment `k` of a line draw and of its neighbours in the
+// same item: `a`-`b` is the segment, `prev`-`a` the one before it and
+// `b`-`next` the one after, where they exist (`has`: x for the one before,
+// y for the one after). A line section's item is an open run: vertex `k`
+// starts a segment when vertex `k + 1` is in its item. A fill section's item is
+// one ring (`crates/model/MAP.md`), drawn as its outline: every vertex
+// starts a segment and the last closes the ring.
+struct MapSegment {
+    valid: bool,
+    a: u32,
+    b: u32,
+    prev: u32,
+    next: u32,
+    has: vec2<bool>,
+}
+
+fn map_segment(s: MapSection, k: u32) -> MapSegment {
+    var g: MapSegment;
+    let item = map_narrow(s.items, s.item_width, k);
+    g.a = k;
+    if s.kind == 1u {
+        // A ring: indices wrap from its last vertex to its first.
+        let first = map_arena[s.starts + item];
+        let end = map_arena[s.starts + item + 1u];
+        g.valid = true;
+        g.b = select(k + 1u, first, k + 1u == end);
+        g.prev = select(k - 1u, end - 1u, k == first);
+        g.next = select(g.b + 1u, first, g.b + 1u == end);
+        g.has = vec2<bool>(true, true);
+        return g;
+    }
+    // A run: the draw covers vertices 0 to n - 2, so k + 1 exists.
+    g.valid = map_narrow(s.items, s.item_width, k + 1u) == item;
+    g.b = k + 1u;
+    g.prev = k - 1u;
+    g.next = k + 2u;
+    g.has = vec2<bool>(
+        k > 0u && map_narrow(s.items, s.item_width, k - 1u) == item,
+        k + 2u < s.vertex_count && map_narrow(s.items, s.item_width, k + 2u) == item,
+    );
+    return g;
+}
+
+// Six vertices per segment (`map_segment`). The quad covers the segment's
+// capsule (round caps, so consecutive segments join round) and its
+// antialiasing fringe; the fragment stage gives the pixels two consecutive
+// capsules share to one of them, so a translucent line is not darker at
+// its joins.
 @vertex
 fn vs_line(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MapOut {
     var out: MapOut;
     let d = map_draws[ii];
     out.clip = d.clip;
     let s = map_section(d);
-    let k = vi / 6u;
-    if map_narrow(s.items, s.item_width, k) != map_narrow(s.items, s.item_width, k + 1u) {
+    let g = map_segment(s, vi / 6u);
+    if !g.valid {
         out.position = MAP_SKIPPED;
         return out;
     }
     let style = map_styles[d.style];
-    let a = map_vertex(d, s, k);
-    let b = map_vertex(d, s, k + 1u);
+    let a = map_vertex(d, s, g.a);
+    let b = map_vertex(d, s, g.b);
     let half = style.sizes.x;
     let reach = half + 1.0;
     let delta = b - a;
@@ -86,6 +136,18 @@ fn vs_line(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     out.color = style.line;
     out.shape = vec4<f32>(a, b);
     out.extent = half;
+    // An opaque line looks the same blended once or twice: only a
+    // translucent one pays for the joins.
+    if style.line.a < 1.0 {
+        if g.has.x {
+            out.neighbours = vec4<f32>(map_vertex(d, s, g.prev), out.neighbours.zw);
+            out.joins = 1u;
+        }
+        if g.has.y {
+            out.neighbours = vec4<f32>(out.neighbours.xy, map_vertex(d, s, g.next));
+            out.joins = out.joins | 2u;
+        }
+    }
     return out;
 }
 
@@ -97,12 +159,29 @@ fn map_segment_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
     return length(pa - ba * h);
 }
 
+// How much nearer a later segment must be to take a pixel of a join.
+const MAP_JOIN_MARGIN_PX: f32 = 0.01;
+
 @fragment
 fn fs_line(in: MapOut) -> @location(0) vec4<f32> {
     if !map_inside(in.local, in.clip) {
         discard;
     }
-    let dist = map_segment_distance(in.local, in.shape.xy, in.shape.zw);
+    let a = in.shape.xy;
+    let b = in.shape.zw;
+    let dist = map_segment_distance(in.local, a, b);
+    // A pixel nearer the segment before (or as near) or nearer the segment
+    // after belongs to that segment: each pixel of a join is drawn once.
+    // Near a tie the earlier segment keeps the pixel, by a margin wider
+    // than the difference between two draws' interpolated positions.
+    if (in.joins & 1u) != 0u
+        && map_segment_distance(in.local, in.neighbours.xy, a) <= dist + MAP_JOIN_MARGIN_PX {
+        discard;
+    }
+    if (in.joins & 2u) != 0u
+        && map_segment_distance(in.local, b, in.neighbours.zw) < dist - MAP_JOIN_MARGIN_PX {
+        discard;
+    }
     return map_output(in.color, in.extent + 0.5 - dist);
 }
 

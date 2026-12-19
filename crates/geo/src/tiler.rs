@@ -222,11 +222,12 @@ fn encode(
     for (li, geo) in geos.iter().enumerate() {
         let b = &mut s.sections[li];
         b.clear();
-        // Fills: one item per feature, its polygons' triangles together.
+        // Fills: one item per ring, in ring order, so the ring's outline
+        // can be drawn from the fill's own vertices; the triangles of a
+        // polygon index across its rings.
         let mut k = 0;
         while k < geo.polys.len() {
             let feature = geo.polys[k].feature;
-            let item_first = b.fill_v.len() as u32;
             while k < geo.polys.len() && geo.polys[k].feature == feature {
                 let poly = geo.polys[k];
                 k += 1;
@@ -280,8 +281,10 @@ fn encode(
                         .map(|&[x, y]| fgm::pack_vertex(x as u16, y as u16)),
                 );
                 b.fill_i.extend(s.tris.iter().map(|&i| base + i));
-            }
-            if b.fill_v.len() as u32 > item_first {
+                for &hole in &s.holes {
+                    b.fill_starts.push(base + hole);
+                    b.fill_feat.push(feature);
+                }
                 b.fill_starts.push(b.fill_v.len() as u32);
                 b.fill_feat.push(feature);
             }

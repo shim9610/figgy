@@ -1335,6 +1335,49 @@ The tile arena stayed at its first 4 MiB in every run. A browser first
 frame needs the web wrapper, which comes with the next phase of #699; it
 will be measured there.
 
+### Outlines and joins (#699)
+
+The line entry points now also stroke fill rings, and they keep the join
+pixels that two consecutive segments of a translucent line share for one of
+them. The vertex stage reads the neighbouring segments' ends, and the
+fragment stage measures two more distances. Both run only for a
+translucent line. The `map` module grows from 9,051 to 12,357 bytes. The
+pipeline count, the bind group layout and the fill and point entries do
+not change.
+
+Median of three runs, with the shader cache off. SwiftShader measured
+before and after in the same session, alternating.
+
+| Pipeline | lavapipe, before | lavapipe, after | SwiftShader, before | SwiftShader, after |
+|---|---:|---:|---:|---:|
+| Module `map` | 12.3 ms | 9.7 ms | 3.2 ms | 4.0 ms |
+| Line, 1x | 5.3 ms | 9.0 ms | 17.1 ms | 29.6 ms |
+| Line, 4x | 7.2 ms | 8.3 ms | 16.7 ms | 25.6 ms |
+| Fill, 1x / 4x | 5.5 / 4.4 ms | 3.9 / 4.7 ms | 19.6 / 13.9 ms | 17.0 / 15.8 ms |
+| Point, 1x / 4x | 5.0 / 3.4 ms | 3.7 / 4.8 ms | 12.4 / 8.0 ms | 13.9 / 8.8 ms |
+
+The line pipelines are a real regression: about 12 ms (1x) and 9 ms (4x)
+more on SwiftShader, and 1 to 4 ms more on lavapipe. They are paid once per
+renderer, when the first map chart is registered. The cause is the ring
+walk and the join test in `vs_line` and `fs_line`. The fill and point rows
+are within noise (spreads of 4 to 5 ms on SwiftShader).
+
+Frames, from `map_bench` on lavapipe with archives imported again by this
+change (median of three runs):
+
+| Archive | Frame median | Frame p99 | `prepare` median | Peak RSS |
+|---|---:|---:|---:|---:|
+| Countries, fills only | 17.4 ms | 32.1 ms | 0.115 ms | 141 MiB |
+| Countries, fills and outlines | 39.9 ms | 88.3 ms | 0.158 ms | 183 MiB |
+| Roads (opaque) | 69.4 ms | 250.8 ms | 0.156 ms | 201 MiB |
+
+- Roads, all opaque, cost what they did before the change: 69.4 ms now,
+  against 68.2 and 69.6 ms for the code before the change in the same
+  session.
+- The outlines of 1.6 M ring vertices cost about 22 ms a frame on lavapipe,
+  which is bound by vertex work.
+- Peak RSS grows with lavapipe's vertex buffers for the extra line draws.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
@@ -1446,3 +1489,8 @@ lavapipe 0.77초, 브라우저 3.72초로 분자(1.32초, 3.69초)와 같은 범
 바뀌지 않는다. 모듈 컴파일은 lavapipe에서 12.3 ms, SwiftShader에서 4.6 ms 걸린다. 파이프라인 하나는 lavapipe에서 3.4~7.2 ms,
 SwiftShader에서 8.3~19.9 ms 걸린다. lavapipe의 1920 × 1080 비행 벤치마크에서 국가 경계 프레임 중앙값은 20.3 ms이고,
 `prepare` 중앙값은 0.2 ms다.
+
+지도 외곽선과 반투명 선 이음매(#699): 같은 레이어의 선 스타일로 채우기의 외곽선을 그리며, 외곽선은 채우기 정점을 그대로 쓴다.
+반투명 선은 연속한 두 선분이 겹치는 이음매 픽셀을 한 선분에만 그린다. 선 파이프라인 컴파일은 SwiftShader에서 약 12 ms(1x)와
+9 ms(4x) 늘었고, lavapipe에서 1~4 ms 늘었다. 지도 차트를 처음 등록할 때 한 번만 든다. 불투명 도로 프레임은 변경 전과 같고, 국가
+외곽선은 lavapipe에서 프레임당 약 22 ms가 든다.

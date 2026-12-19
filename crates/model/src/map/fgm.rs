@@ -34,8 +34,8 @@
 //!
 //! A vertex is one `u32`: `x` in the low 16 bits, `y` in the high 16 bits,
 //! both quantized over the tile widened by its buffer on every side
-//! ([`dequantize`]). An item is one drawable piece of a feature: a fill
-//! feature's triangles, one polyline run, or one point. `item starts` gives
+//! ([`dequantize`]). An item is one drawable piece of a feature: one ring
+//! of a fill, one polyline run, or one point. `item starts` gives
 //! the first vertex of each item (and the vertex count at the end), `vertex
 //! items` the item of each vertex, `item features` the layer-global feature
 //! id of each item. Tiles carry no attributes: a feature's attributes are
@@ -44,7 +44,10 @@
 //!
 //! Section kinds:
 //! - **fill**: `indices` are triangles (a multiple of 3) over the section's
-//!   vertices; an item's vertices are contiguous.
+//!   vertices. An item is one ring, its vertices in ring order and the ring
+//!   closing from its last vertex to its first (an outline is drawn from
+//!   them); it has at least three vertices. A polygon's rings are
+//!   consecutive items of its feature, and its triangles index across them.
 //! - **line**: no indices; consecutive vertices of one item form segments.
 //!   Every item has at least two vertices.
 //! - **point**: no indices, item width 0: vertex `i` is item `i`.
@@ -418,7 +421,8 @@ impl<'a> TileView<'a> {
 
     /// Scans every stream: indices below the vertex count, item starts
     /// increasing and covering every vertex, vertex items matching the item
-    /// starts, every line item at least two vertices long.
+    /// starts, every line item at least two vertices long and every fill
+    /// item (ring) at least three.
     pub fn validate(&self) -> Result<(), FgmError> {
         let b = self.bytes;
         for i in 0..self.sections {
@@ -434,6 +438,9 @@ impl<'a> TileView<'a> {
                 }
                 if s.kind == SectionKind::Line && z - a < 2 {
                     return Err(FgmError::Content("line item shorter than two vertices"));
+                }
+                if s.kind == SectionKind::Fill && z - a < 3 {
+                    return Err(FgmError::Content("fill ring shorter than three vertices"));
                 }
                 if s.item_width != 0 {
                     for v in a..z {

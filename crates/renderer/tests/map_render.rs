@@ -279,6 +279,8 @@ fn buffered_geometry_draws_once_at_tile_seams() {
     // Every level-1 tile is covered to the edge of its buffer, so the
     // buffers of neighbours overlap; a half-transparent fill drawn twice
     // there would be darker.
+    // The rings' edges along the buffer are where the tile clip cut them:
+    // they lie outside the tile's pixels, so an outline never draws a seam.
     for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
         archive.tiles.insert(
             id(1, x, y),
@@ -286,21 +288,161 @@ fn buffered_geometry_draws_once_at_tile_seams() {
         );
     }
     let half = Color::new(0.0, 0.0, 0.0, 0.5);
-    let config = MapConfig::new(MapCamera::new(0.0, 0.0, 1.0), Color::WHITE)
-        .with_layer(MapLayerStyle::new(0).with_fill(half));
-    let map = renderer.register_map_chart(config).unwrap();
-    // A fractional scale puts the seam between pixels.
-    let image = renderer
-        .map_chart(map)
-        .unwrap()
-        .export_rgba_blocking(&archive, (300, 300), ExportOptions::panel(1.37))
-        .unwrap();
-    save(&image, "map_seams.png");
-    let first = pixel(&image, 0, 0);
-    for y in 0..image.height {
-        for x in 0..image.width {
-            assert_eq!(pixel(&image, x, y), first, "pixel {x}, {y}");
+    for outline in [false, true] {
+        let mut style = MapLayerStyle::new(0).with_fill(half);
+        if outline {
+            style = style.with_line(BLUE, 4.0);
         }
+        let config = MapConfig::new(MapCamera::new(0.0, 0.0, 1.0), Color::WHITE).with_layer(style);
+        let map = renderer.register_map_chart(config).unwrap();
+        // A fractional scale puts the seam between pixels.
+        let image = renderer
+            .map_chart(map)
+            .unwrap()
+            .export_rgba_blocking(&archive, (300, 300), ExportOptions::panel(1.37))
+            .unwrap();
+        save(&image, &format!("map_seams_{outline}.png"));
+        let first = pixel(&image, 0, 0);
+        for y in 0..image.height {
+            for x in 0..image.width {
+                assert_eq!(pixel(&image, x, y), first, "pixel {x}, {y} ({outline})");
+            }
+        }
+    }
+}
+
+#[test]
+fn fill_outlines_draw_from_the_rings() {
+    let mut renderer = headless();
+    let mut archive = Archive::default();
+    // A square with a square hole: two rings, two items of one feature,
+    // the triangles indexing across them (as the importer writes them).
+    let ring = |a: f64, b: f64| [v(a, a), v(b, a), v(b, b), v(a, b)];
+    let mut vertices = ring(0.2, 0.8).to_vec();
+    vertices.extend(ring(0.4, 0.6));
+    #[rustfmt::skip]
+    let indices = vec![
+        0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5,
+        2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7,
+    ];
+    let section = Section {
+        layer: 0,
+        kind: SectionKind::Fill,
+        vertices,
+        indices,
+        starts: vec![0, 4, 8],
+    };
+    archive.tiles.insert(id(0, 0, 0), tile(&[section]));
+    let config = MapConfig::new(MapCamera::new(0.0, 0.0, 0.0), Color::WHITE)
+        .with_layer(MapLayerStyle::new(0).with_fill(RED).with_line(BLUE, 4.0));
+    let map = renderer.register_map_chart(config).unwrap();
+    for scale in [1.0f32, 2.0] {
+        let image = renderer
+            .map_chart(map)
+            .unwrap()
+            .export_rgba_blocking(&archive, (512, 512), ExportOptions::panel(scale))
+            .unwrap();
+        save(&image, &format!("map_outline_{scale}x.png"));
+        let s = scale as u32;
+        let at = |x: u32, y: u32| pixel(&image, x * s, y * s);
+        // Outer ring at 102.4 and 409.6, hole at 204.8 and 307.2.
+        assert_eq!(at(256, 102), [0, 0, 255, 255], "the outer ring's top edge");
+        assert_eq!(
+            at(409, 256),
+            [0, 0, 255, 255],
+            "the outer ring's right edge"
+        );
+        assert_eq!(
+            at(102, 256),
+            [0, 0, 255, 255],
+            "the closing edge, last vertex to first"
+        );
+        assert_eq!(at(204, 256), [0, 0, 255, 255], "the hole's closing edge");
+        assert_eq!(at(256, 307), [0, 0, 255, 255], "the hole's bottom edge");
+        assert_eq!(at(150, 150), [255, 0, 0, 255], "the fill");
+        assert_eq!(at(256, 256), [255, 255, 255, 255], "inside the hole");
+        assert_eq!(at(60, 60), [255, 255, 255, 255], "outside");
+    }
+}
+
+#[test]
+fn translucent_lines_are_not_darker_at_joins() {
+    let mut renderer = headless();
+    let mut archive = Archive::default();
+    // A zigzag with sharp and shallow joins, and a ring whose closing join
+    // is sharp; before #699's join fix every join blended twice.
+    let zigzag = [
+        [0.1, 0.2],
+        [0.3, 0.45],
+        [0.35, 0.15],
+        [0.6, 0.4],
+        [0.9, 0.35],
+    ];
+    let ring = [v(0.2, 0.6), v(0.8, 0.7), v(0.5, 0.75), v(0.25, 0.9)];
+    archive.tiles.insert(
+        id(0, 0, 0),
+        tile(&[
+            Section::line(0, &zigzag),
+            Section {
+                layer: 1,
+                kind: SectionKind::Fill,
+                vertices: ring.to_vec(),
+                indices: vec![0, 1, 2, 0, 2, 3],
+                starts: vec![0, 4],
+            },
+        ]),
+    );
+    let half = Color::new(0.0, 0.0, 0.0, 0.5);
+    let config = MapConfig::new(MapCamera::new(0.0, 0.0, 0.0), Color::WHITE)
+        .with_layer(MapLayerStyle::new(0).with_line(half, 12.0))
+        .with_layer(MapLayerStyle::new(1).with_line(half, 12.0));
+    let map = renderer.register_map_chart(config).unwrap();
+    for scale in [1.0f32, 2.0] {
+        let image = renderer
+            .map_chart(map)
+            .unwrap()
+            .export_rgba_blocking(&archive, (512, 512), ExportOptions::panel(scale))
+            .unwrap();
+        save(&image, &format!("map_joins_{scale}x.png"));
+        let s = scale as u32;
+        // Inside a straight stretch the line blends once.
+        let once = pixel(&image, 256 * s, 333 * s)[0];
+        let mut darkest = 255u8;
+        for y in 0..image.height {
+            for x in 0..image.width {
+                darkest = darkest.min(pixel(&image, x, y)[0]);
+            }
+        }
+        assert!(
+            once < 200,
+            "the probe lies on the ring's first edge: {once}"
+        );
+        // Every pixel around a join is drawn, once: no gap where the two
+        // segments hand a pixel over.
+        let joins = zigzag
+            .iter()
+            .chain(&[[0.2, 0.6], [0.8, 0.7], [0.5, 0.75], [0.25, 0.9]]);
+        let reach = (5.0 * scale) as i32;
+        for &[jx, jy] in joins {
+            let (cx, cy) = ((jx * 512.0) as f32 * scale, (jy * 512.0) as f32 * scale);
+            for dy in -reach..=reach {
+                for dx in -reach..=reach {
+                    if dx * dx + dy * dy > reach * reach {
+                        continue;
+                    }
+                    let (x, y) = ((cx as i32 + dx) as u32, (cy as i32 + dy) as u32);
+                    let r = pixel(&image, x, y)[0];
+                    assert!(
+                        r.abs_diff(once) <= 1,
+                        "pixel {x}, {y} near the join at {jx}, {jy}: {r} against {once} at {scale}x"
+                    );
+                }
+            }
+        }
+        assert!(
+            darkest >= once.saturating_sub(1),
+            "a join is darker than the line: {darkest} < {once} at {scale}x"
+        );
     }
 }
 
