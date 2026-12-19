@@ -163,6 +163,7 @@ it returns the same encoded values for the same source revision; see the
 | `parallel` (default) | Parallel coordinates charts. A series kind ([#620](https://github.com/shim9610/figgy/issues/620)): without it a parallel chart and a parallel series are refused by name. |
 | `ternary` (default) | Ternary charts. A series kind ([#620](https://github.com/shim9610/figgy/issues/620)): without it a ternary chart and a ternary series are refused by name. |
 | `streaming` (default) | Streamed sources and streaming charts ([#620](https://github.com/shim9610/figgy/issues/620)). Without it the streaming calls are refused by name; the types stay. |
+| `map` | Optional, off by default: map charts ([#699](https://github.com/shim9610/figgy/issues/699)). `register_map_chart` and its `MapChartId`, `MapChartMut` and `MapFrame` draw a pyramid of FGM tiles lent through a `MapSource` (for example `figgy-geo`'s `PmTilesSource`) on their own pipelines; [format and renderer side](https://github.com/shim9610/figgy/blob/master/crates/model/MAP.md). |
 | `serde` | Serialization of re-exported model types; no application file format |
 | `test-internals` | Unstable test support, not for applications: makes the renderer's machinery public for its own tests (the GPU drawing internals, the shader assembly, the CPU raster, the CPU twins of the shader coverage in `renderer::pick::cpu_twin`, …). No semver promise covers it. |
 

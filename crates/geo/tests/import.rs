@@ -431,3 +431,32 @@ fn write_shapefile(path: &PathBuf) {
     std::fs::write(path.with_extension("dbf"), dbf).unwrap();
     let _ = std::fs::remove_file(path.with_extension("prj"));
 }
+
+#[test]
+fn the_archive_serves_every_tile_it_holds() {
+    use model::map::{MapSource, TileReply};
+    let mut importer = Importer::new(ImportOptions {
+        max_zoom: Some(8),
+        ..ImportOptions::default()
+    });
+    importer.add_geojson("city", GEOJSON.as_bytes()).unwrap();
+    let mut written = Vec::new();
+    importer
+        .tiles(|t, b| {
+            written.push((t, b.to_vec()));
+            Ok(())
+        })
+        .unwrap();
+    let mut archive = Cursor::new(Vec::new());
+    importer.write_pmtiles(&mut archive).unwrap();
+    let source = figgy_geo::PmTilesSource::from_bytes(archive.into_inner()).unwrap();
+    assert_eq!(source.levels(), 0..=8);
+    assert_eq!(source.max_level(), 8);
+    assert_eq!(source.tile_count(), written.len());
+    for (id, bytes) in &written {
+        assert_eq!(source.tile(*id), TileReply::Ready(bytes), "{id:?}");
+    }
+    // Far from the data: nothing.
+    assert_eq!(source.tile(TileId::new(8, 0, 0).unwrap()), TileReply::Empty);
+    assert!(figgy_geo::PmTilesSource::from_bytes(b"not an archive".to_vec()).is_err());
+}

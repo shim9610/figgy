@@ -564,12 +564,18 @@ impl TargetPipelines {
             // Built for this same target; a prepare never creates it.
             #[cfg(feature = "radial")]
             radial: source.radial.clone(),
+            #[cfg(feature = "map")]
+            map: source.map.clone(),
         }
     }
     fn merge_preparation(&mut self, other: Self) {
         #[cfg(feature = "radial")]
         if self.radial.is_none() {
             self.radial = other.radial;
+        }
+        #[cfg(feature = "map")]
+        if self.map.is_none() {
+            self.map = other.map;
         }
         if self.ternary_region_scan.is_none() {
             self.ternary_region_scan = other.ternary_region_scan;

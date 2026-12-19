@@ -14,7 +14,7 @@
 //! device resource limits are reported before wgpu validation can abort.
 
 mod export;
-#[cfg(all(not(target_arch = "wasm32"), feature = "radial"))]
+#[cfg(all(not(target_arch = "wasm32"), any(feature = "radial", feature = "map")))]
 pub(crate) use export::native_export_scoped;
 pub use export::*;
 pub(crate) use export::{EXPORT_FORMAT, EXPORT_TEXEL_BYTES, straight_rgba8};
@@ -72,6 +72,10 @@ pub use monotonic_chart::{
 mod radial_chart;
 #[cfg(feature = "radial")]
 pub use radial_chart::{RadialChartId, RadialChartMut, RadialChartRef};
+#[cfg(feature = "map")]
+mod map_chart;
+#[cfg(feature = "map")]
+pub use map_chart::{MapChartId, MapChartMut};
 mod selection_prepare;
 mod surface_pick;
 
@@ -131,6 +135,17 @@ use crate::shader_assembly::ShaderSet;
 pub struct ChartId {
     renderer_identity: u64,
     sequence: u64,
+}
+
+#[cfg(all(test, feature = "map"))]
+impl ChartId {
+    /// An id for a test that drives a chart's cache without a renderer.
+    pub(crate) fn for_test(sequence: u64) -> Self {
+        Self {
+            renderer_identity: 0,
+            sequence,
+        }
+    }
 }
 
 /// Opaque checked identity for renderer-owned visual state.
@@ -581,6 +596,13 @@ pub struct Renderer {
     /// chart, so several radial charts keep their own.
     #[cfg(feature = "radial")]
     radial_charts: HashMap<ChartId, radial_chart::RadialEntry>,
+    /// The registered map charts (#699), by issued id.
+    #[cfg(feature = "map")]
+    map_charts: HashMap<ChartId, map_chart::MapEntry>,
+    /// The map tile arena (#699), created by the first map prepare and
+    /// shared by every map chart of the renderer.
+    #[cfg(feature = "map")]
+    map_arena: Option<crate::map::MapArena>,
 
     /// Host policy for renderer-selected streamed -> resident transitions.
     /// `None` keeps native callers in explicit-control mode. This is separate
@@ -610,6 +632,10 @@ impl Drop for Renderer {
         // sees whether this renderer is the device's last holder (#322).
         #[cfg(feature = "radial")]
         self.radial_charts.clear();
+        #[cfg(feature = "map")]
+        self.map_charts.clear();
+        #[cfg(feature = "map")]
+        self.map_arena.take();
         release_after_submitted_work(&self.health, &self.device, &self.queue);
     }
 }

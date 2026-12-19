@@ -96,6 +96,10 @@ pub(in crate::renderer) struct TargetPipelines {
     /// ([`Renderer::ensure_radial_pipelines`]), never by the prewarm.
     #[cfg(feature = "radial")]
     pub(in crate::renderer) radial: Option<crate::radial::RadialPipelines>,
+    /// The map chart's pipelines (#699), created by the first map chart
+    /// ([`Renderer::ensure_map_pipelines`]), never by the prewarm.
+    #[cfg(feature = "map")]
+    pub(in crate::renderer) map: Option<crate::map::MapPipelines>,
     pub(in crate::renderer) sample_count: u32,
     pub(in crate::renderer) styled: HashMap<StyleKey, StyleSet>,
 }

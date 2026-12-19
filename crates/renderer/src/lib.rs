@@ -93,6 +93,8 @@ mod gpu_poller;
 mod gpu_readback;
 mod init;
 pub(crate) mod line_step;
+/// The map chart's module (#699).
+mod map;
 /// The CPU twins of the shader coverage (`pick::cpu_twin`), for the
 /// renderer's own tests (`test-internals` only).
 #[cfg(feature = "test-internals")]
@@ -307,6 +309,13 @@ pub use model::categorical::CategoricalChart;
 /// kept as readers for documents written before 0.13.
 pub use model::legacy;
 // The current types the legacy document modules also re-export.
+/// The map chart (#699): without the `map` feature the renderer registers
+/// no map chart.
+#[cfg(feature = "map")]
+pub use map::{
+    MapCamera, MapConfig, MapConfigError, MapError, MapFrame, MapLayerStyle, MapSource, TileId,
+    TileReply,
+};
 pub use model::{
     BoxOutlierShape, BoxPlotLabels, BoxPlotOverride, BoxPlotStyle, BoxPlotTarget, Category,
     CategoryBarDirection, CategoryBarLabelFormat, CategoryBarLabels, CategoryBarMode,
@@ -322,6 +331,8 @@ pub use radial::{
 /// feature (#620) the renderer registers no radial chart.
 #[cfg(feature = "radial")]
 pub use radial::{RadialExportBackground, RadialFrame, RadialPickTicket};
+#[cfg(feature = "map")]
+pub use renderer::{MapChartId, MapChartMut};
 #[cfg(feature = "radial")]
 pub use renderer::{RadialChartId, RadialChartMut, RadialChartRef};
 

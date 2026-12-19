@@ -11,8 +11,8 @@ triangulation or decoding.
   (`model::map`). It is the single source of truth for the layout below.
 - `figgy-geo` imports standard files (GeoJSON, Shapefile, FlatGeobuf,
   Mapbox Vector Tiles) and writes the pyramid as a PMTiles v3 archive.
-- The renderer's map pipeline (next phase of #699) reads FGM payloads that
-  the host lends it.
+- The renderer's map pipeline (feature `map`) reads FGM payloads that the
+  host lends it through `MapSource`; see "Renderer" below.
 
 ## Pyramid and projection
 
@@ -185,6 +185,42 @@ larger than a decoded-at-load format such as MVT; what it saves is the work
 and the memory at load. A fill vertex costs about 12 bytes (4 for the
 vertex, 2 for its item, about 6 for triangle indices), a line or point
 vertex 6.
+
+## Renderer
+
+The renderer's `map` feature draws a pyramid on its own pipelines. A map
+chart is registered with `Renderer::register_map_chart` and reached only
+through its `MapChartId`; no general chart call takes it.
+
+- **Source.** The host implements `MapSource` (`max_level` and `tile`),
+  which answers each tile with `Ready(bytes)`, `Pending` or `Empty`. It is
+  lent to `prepare` and to the exports and never retained. `figgy-geo`'s
+  `PmTilesSource` serves an uncompressed PMTiles archive.
+- **Levels.** A view draws level `min(floor(zoom), max_level, 30)`; deeper
+  views overzoom the deepest level. A `Pending` tile draws its nearest
+  ready ancestor, clipped to the tile's rectangle; `Empty` draws nothing.
+  Worlds repeat east and west.
+- **Arena.** A Ready payload is copied once, unchanged, into one storage
+  buffer shared by every map chart of the renderer (first-fit regions,
+  16-byte aligned). The CPU keeps the resident-tile table only. When full,
+  the least recently used tiles that no live frame holds are evicted; then
+  the arena doubles with a GPU copy, up to the device's storage binding
+  and buffer limits. Its bytes are reported as `map tiles` GPU memory.
+- **Draws.** Vertices are pulled from the arena in the shader. Each draw
+  has a 48-byte record (tile origin and size in pixels relative to the
+  view, buffer, word base, section, style, clip rectangle); a frame's draw
+  list is sized by the tiles and sections in view. Fills are triangles,
+  lines are one capsule quad per segment, points are circles. Positions go
+  from `f64` to `f32` relative to the view centre.
+- **Clip.** A tile draws inside its own rectangle only: a scissor per draw
+  and a per-pixel test in the fragment stage, so buffered geometry draws
+  once at a seam at every sample count. Neighbouring tiles share rounded
+  edges.
+- **Exports.** PNG and RGBA exports draw at 4x MSAA and resolve.
+
+Known limits of this phase: translucent lines double their alpha at joins;
+fills are antialiased only by MSAA; a marker or line wider than the tile
+buffer (16 px at the tile's level) is cut at seams.
 
 ## Limits
 
