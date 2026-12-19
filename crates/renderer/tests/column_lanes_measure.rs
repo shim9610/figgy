@@ -7,7 +7,7 @@
 //! with Mesa's shader cache off:
 //!
 //! ```sh
-//! for scene in scatter line-dashed line-fill errorbars histogram bars heatmap; do
+//! for scene in scatter line line-dashed line-fill errorbars histogram bars heatmap hexbin; do
 //!   for lanes in f64 f32 mixed; do
 //!     for run in 1 2 3; do
 //!       MESA_SHADER_CACHE_DISABLE=true FIGGY_MEASURE_SCENE=$scene FIGGY_MEASURE_LANES=$lanes \
@@ -22,7 +22,8 @@
 //! `line-fill` a solid line filled to its baseline (the stroke's filler
 //! slots and the area fill); `errorbars` the circles with symmetric y
 //! error bars; `histogram` 4,095 histogram bins over the same columns;
-//! `bars` eight category bars; `heatmap` a 64 × 64 matrix field.
+//! `bars` eight category bars; `heatmap` a 64 × 64 matrix field;
+//! `hexbin` the same matrix on a hexagonal grid (the lattice readback).
 //!
 //! `f64_f32_and_mixed_columns_draw_and_pick_the_same` (not ignored) checks
 //! every scene at 1x and 2x: the same f32-exact values registered as f64,
@@ -37,8 +38,8 @@ use renderer::config::Category;
 use renderer::data_config::{
     CategoryBarSeries, DataBarStyleConfig, DataErrorBarStyleConfig, DataLineStyleConfig,
     DataScatterStyleConfig, ErrorBars, ErrorRef, FieldFillConfig, FieldSeries, FillMode,
-    HistogramSeries, LineFill, LineInterpolation, MatrixOrientation, MatrixRef, ScatterShape,
-    Shading, XySeries,
+    GridLayout, HistogramSeries, LineFill, LineInterpolation, MatrixOrientation, MatrixRef,
+    ScatterShape, Shading, XySeries,
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
@@ -135,7 +136,7 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
                 ),
             )]
         }
-        "heatmap" => {
+        "heatmap" | "hexbin" => {
             config.bottom_x.min = 0.0;
             config.bottom_x.max = (GRID - 1) as f64;
             config.left_y.min = 0.0;
@@ -145,10 +146,13 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
             bar.axis.max = 1.0;
             bar.axis.major_spacing = 0.5;
             config.colorbar = Some(bar);
-            let matrix = MatrixRef::new(
+            let mut matrix = MatrixRef::new(
                 (0..GRID).map(|c| format!("z{c}")).collect(),
                 MatrixOrientation::ColumnsAreX,
             );
+            if name == "hexbin" {
+                matrix = matrix.with_grid_layout(GridLayout::Hexagonal);
+            }
             let fill = FieldFillConfig::new()
                 .with_mode(FillMode::Continuous)
                 .with_shading(Shading::Flat)
@@ -261,7 +265,7 @@ fn add_columns(r: &mut Renderer, lanes: Lanes) {
     }
 }
 
-const SCENES: [&str; 8] = [
+const SCENES: [&str; 9] = [
     "line",
     "scatter",
     "line-dashed",
@@ -270,6 +274,7 @@ const SCENES: [&str; 8] = [
     "histogram",
     "bars",
     "heatmap",
+    "hexbin",
 ];
 
 /// The same f32-exact values registered as f64, f32 or mixed draw the same
