@@ -963,13 +963,25 @@ const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
         &["vector_sample"],
     ),
     // The vector projection layer's interface (#211): the flat and the box
-    // projection each define the placement and the corner's clip position.
+    // projection each define the placement and the corner's clip position,
+    // and the arrow's depth fade (#564: the depth cue in a box, none flat).
     (
         &[
             "data_render/vector/project_box3d.wgsl",
             "data_render/vector/project_cartesian2d.wgsl",
         ],
-        &["arrow_clip", "project_arrow"],
+        &["arrow_clip", "arrow_fade", "project_arrow"],
+    ),
+    // The lighting pass's depth input (#564): `lighting.rs` assembles the
+    // module once per sample count, splicing one of the two. WGSL types a
+    // single-sample and a multisampled depth texture differently, so each
+    // reads its own `lighting_depth`.
+    (
+        &[
+            "data_render/lighting/lighting_depth_multi.wgsl",
+            "data_render/lighting/lighting_depth_single.wgsl",
+        ],
+        &["lighting_load", "lighting_samples", "lighting_size"],
     ),
     // The surface input layer's interface (#49, #210): the heatmap grid and
     // the triangle mesh each define the vertex, its fill colour and the
