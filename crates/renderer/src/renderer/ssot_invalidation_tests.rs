@@ -3118,11 +3118,15 @@ fn vector_3d_edits_refresh_first_frame_without_reupload() {
         ("orbit_view", |c| {
             c.orbit_view(40.0, 15.0);
         }),
-        ("zoom_view", |c| {
-            c.zoom_view(1.4);
-        }),
+        // A zoom below the reference distance keeps an orthographic box at
+        // its fitted size, so it moves nothing; only rounding could change
+        // a pixel, and Metal and DX12 draw the same image: perspective
+        // first, as for the cartoon.
         ("projection", |c| {
             c.view_3d_mut().unwrap().projection = crate::view3d::Projection3d::Perspective;
+        }),
+        ("zoom_view", |c| {
+            c.zoom_view(1.4);
         }),
         ("box_aspect", |c| {
             c.view_3d_mut().unwrap().box_aspect = Some([1.0, 0.7, 0.5]);
@@ -3296,11 +3300,15 @@ fn molecule_edits_refresh_first_frame_without_reupload() {
         ("orbit_view", |c| {
             c.orbit_view(40.0, 15.0);
         }),
-        ("zoom_view", |c| {
-            c.zoom_view(1.4);
-        }),
+        // A zoom below the reference distance keeps an orthographic box at
+        // its fitted size, so it moves nothing; only rounding could change
+        // a pixel, and Metal and DX12 draw the same image: perspective
+        // first, as for the cartoon.
         ("projection", |c| {
             c.view_3d_mut().unwrap().projection = crate::view3d::Projection3d::Perspective;
+        }),
+        ("zoom_view", |c| {
+            c.zoom_view(1.4);
         }),
         // The lighting of the panel (#564): each effect on, a parameter
         // edit, and off again, redraw the cached composite.
