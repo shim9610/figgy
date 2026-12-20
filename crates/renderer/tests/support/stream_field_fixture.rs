@@ -104,7 +104,7 @@ pub(super) fn fixture_data(case: Fixture) -> SourceFixture {
     assert_eq!((cols, rows), (along, across));
     // Each column is `[header][pairs]` (#630); a base names its values.
     let mut oracle_pool = Vec::new();
-    let mut push_column = |pool: &mut Vec<[f32; 2]>, values: &[[f32; 2]]| {
+    let push_column = |pool: &mut Vec<[f32; 2]>, values: &[[f32; 2]]| {
         pool.push([f32::from_bits(2), 0.0]);
         pool.push([f32::from_bits(values.len() as u32), 0.0]);
         let base = pool.len() as u32 * 2;

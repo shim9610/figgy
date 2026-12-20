@@ -333,7 +333,7 @@ mod tests {
     use renderer::COLUMN_VALUE_BYTES;
     use renderer::data_render::column_pool::ALIGN;
     use renderer::gpu::{create_instance, request_adapter_blocking, request_device_blocking};
-    use renderer::{AllocError, ColumnHandle, ColumnPool};
+    use renderer::{AllocError, ColumnHandle, ColumnLanes, ColumnPool};
     use wgpu::{BufferDescriptor, BufferUsages};
 
     fn shared_device() -> Option<(wgpu::Device, wgpu::Queue)> {
@@ -354,6 +354,7 @@ mod tests {
         queue: &wgpu::Queue,
         pool: &ColumnPool,
         handle: ColumnHandle,
+        value_bytes: usize,
     ) -> Vec<u8> {
         let readback = device.create_buffer(&BufferDescriptor {
             label: Some("web borrowed column test readback"),
@@ -395,7 +396,7 @@ mod tests {
             .slice(..handle.byte_size())
             .get_mapped_range()
             .expect("borrowed column readback is mapped");
-        let bytes = mapped[..handle.len_values() * COLUMN_VALUE_BYTES].to_vec();
+        let bytes = mapped[..handle.len_values() * value_bytes].to_vec();
         drop(mapped);
         readback.unmap();
         bytes
@@ -410,9 +411,18 @@ mod tests {
         min_positive: Option<f64>,
     }
 
+    /// The bytes one value takes in the pool for `lanes` (#630).
+    fn value_bytes(lanes: ColumnLanes) -> usize {
+        match lanes {
+            ColumnLanes::Pair => COLUMN_VALUE_BYTES,
+            ColumnLanes::Single => COLUMN_VALUE_BYTES / 2,
+        }
+    }
+
     fn uploaded(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        lanes: ColumnLanes,
         add: impl FnOnce(&mut ColumnPool, renderer::data_render::GpuAllocCtx<'_>) -> ColumnHandle,
     ) -> Uploaded {
         let ledger = std::sync::Arc::new(renderer::GpuLedger::new());
@@ -428,7 +438,7 @@ mod tests {
         let slot = pool.slot("column").unwrap();
         let (min, max, min_positive) = (slot.min, slot.max, slot.min_positive);
         Uploaded {
-            bytes: read_uploaded_bytes(device, queue, &pool, handle),
+            bytes: read_uploaded_bytes(device, queue, &pool, handle, value_bytes(lanes)),
             min,
             max,
             min_positive,
@@ -440,7 +450,7 @@ mod tests {
         queue: &wgpu::Queue,
         source: &T,
     ) -> Uploaded {
-        uploaded(device, queue, |pool, ctx| {
+        uploaded(device, queue, source.lanes(), |pool, ctx| {
             pool.add_column("column".into(), source, ctx).unwrap()
         })
     }
@@ -450,9 +460,14 @@ mod tests {
         queue: &wgpu::Queue,
         source: &T,
     ) -> Uploaded {
-        uploaded(device, queue, |pool, ctx| {
+        uploaded(device, queue, ColumnLanes::Pair, |pool, ctx| {
             pool.add_hilo_column("column".into(), source, ctx).unwrap()
         })
+    }
+
+    /// A single-lane column's bytes: one f32 per value (#630).
+    fn singles(values: impl Iterator<Item = f32>) -> Vec<u8> {
+        values.flat_map(f32::to_le_bytes).collect()
     }
 
     fn pairs(values: impl Iterator<Item = (f32, f32)>) -> Vec<u8> {
@@ -476,10 +491,17 @@ mod tests {
             eprintln!("no GPU adapter; skipping borrowed upload assertions");
             return;
         };
-        let expected = pairs(values.iter().map(|&value| (value, 0.0)));
-        for upload in [
-            scalar_upload(&device, &queue, &source),
-            hilo_upload(&device, &queue, &source),
+        // The scalar path stores one lane per value (#630); the hi/lo path
+        // keeps pairs.
+        for (upload, expected) in [
+            (
+                scalar_upload(&device, &queue, &source),
+                singles(values.iter().copied()),
+            ),
+            (
+                hilo_upload(&device, &queue, &source),
+                pairs(values.iter().map(|&value| (value, 0.0))),
+            ),
         ] {
             assert_eq!(upload.bytes, expected);
             assert_eq!((upload.min, upload.max), (-2.25, 4.5));
@@ -540,7 +562,7 @@ mod tests {
         let upload = scalar_upload(&device, &queue, &source);
         assert_eq!(
             upload.bytes,
-            pairs(values.iter().map(|&value| (value as f32, 0.0)))
+            singles(values.iter().map(|&value| value as f32))
         );
         let cast = (1_700_000_000_000.125_f64 as f32) as f64;
         assert_eq!(upload.min_positive, Some(cast));
@@ -604,10 +626,7 @@ mod tests {
             return;
         };
         let upload = scalar_upload(&device, &queue, &BorrowedF32Column::new(&f32_values));
-        assert_eq!(
-            upload.bytes,
-            pairs(f32_values.iter().map(|&value| (value, 0.0)))
-        );
+        assert_eq!(upload.bytes, singles(f32_values.iter().copied()));
         assert_eq!(upload.min_positive, Some(min_subnormal as f64));
         assert_eq!(
             (upload.min, upload.max),
@@ -629,7 +648,7 @@ mod tests {
         let cast = scalar_upload(&device, &queue, &BorrowedCastF32Column::new(&f64_values));
         assert_eq!(
             cast.bytes,
-            pairs(f64_values.iter().map(|&value| (value as f32, 0.0)))
+            singles(f64_values.iter().map(|&value| value as f32))
         );
         assert_eq!(cast.min_positive, Some(min_subnormal as f64));
         assert_eq!((cast.min, cast.max), (0.0, min_subnormal as f64));
@@ -686,16 +705,18 @@ mod tests {
             }
         );
         let handle = triangles.indices().unwrap();
-        let bytes = read_uploaded_bytes(&device, &queue, &pool, handle);
+        // Index lanes take 4 bytes per index (#630).
+        let bytes = read_uploaded_bytes(&device, &queue, &pool, handle, 4);
         let expected: Vec<u8> = indices
             .iter()
-            .flat_map(|index| [index.to_le_bytes(), [0; 4]].concat())
+            .flat_map(|index| index.to_le_bytes())
             .collect();
         assert_eq!(bytes, expected);
     }
 
     /// PAIR_CHUNK_8 (#152): every adapter writes one `(hi, lo)` pair per value
-    /// for 1 and 1000 values.
+    /// for 1 and 1000 values; a single-lane source keeps its first lane
+    /// only (#630).
     #[test]
     fn every_adapter_writes_one_pair_per_value() {
         let Some((device, queue)) = shared_device() else {
@@ -708,12 +729,13 @@ mod tests {
                 .collect();
             let f32s: Vec<f32> = f64s.iter().map(|&v| v as f32).collect();
             let split = pairs(f64s.iter().map(|&v| split_f64_to_f32_pair(v)));
-            let cast = pairs(f64s.iter().map(|&v| (v as f32, 0.0)));
-            let narrow = pairs(f32s.iter().map(|&v| (v, 0.0)));
+            let cast = singles(f64s.iter().map(|&v| v as f32));
+            let narrow = singles(f32s.iter().copied());
+            let narrow_pairs = pairs(f32s.iter().map(|&v| (v, 0.0)));
 
             let column = BorrowedF32Column::new(&f32s);
             assert_eq!(scalar_upload(&device, &queue, &column).bytes, narrow);
-            assert_eq!(hilo_upload(&device, &queue, &column).bytes, narrow);
+            assert_eq!(hilo_upload(&device, &queue, &column).bytes, narrow_pairs);
             let column = BorrowedCastF32Column::new(&f64s);
             assert_eq!(scalar_upload(&device, &queue, &column).bytes, cast);
             let column = BorrowedF64Column::new(&f64s);

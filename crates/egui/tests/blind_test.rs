@@ -318,9 +318,13 @@ fn a_plot_refused_at_creation_leaves_no_columns_behind() {
     figgy.clear_unused().expect("clear");
     h.run_steps(2);
     assert_eq!(h.state().errors[1], None, "the second plot fits");
+    // Each resident column region holds a 16-byte header before its
+    // values and is padded to the pool's 256-byte alignment (#630), so
+    // the two 8M-value columns occupy one aligned block more each.
+    let column_values = (8_000_000u64 * 8 + 16).div_ceil(256) * 256 / 8;
     assert_eq!(
         h.state().in_use,
-        16_000_000,
+        2 * column_values,
         "only the second plot's columns"
     );
 }
