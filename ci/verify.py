@@ -414,7 +414,7 @@ def gpu_failure_checks(cwd, *, missing_driver=None):
     cases = [
         (["--test", "gpu_required"], "required_gpu_initialization"),
         (["--test", "memory_scaling"],
-         "gpu_occupancy_is_linear_in_input_bytes_at_two_bytes_per_f32_byte"),
+         "gpu_occupancy_is_linear_in_input_bytes_at_one_byte_per_f32_byte"),
         (["--lib"], "data_render::tests::rgba_texture_upload_roundtrips_api"),
     ]
     for target, name in cases:
