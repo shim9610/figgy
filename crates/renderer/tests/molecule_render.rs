@@ -775,38 +775,68 @@ fn the_impostor_look_stays_within_tolerance_of_the_full_material() {
         assert_eq!((info.width, info.height), (img.width, img.height));
         let ink =
             |rgba: &[u8], i: usize| rgba[4 * i..4 * i + 4] != background.rgba[4 * i..4 * i + 4];
-        let mut diffs = Vec::new();
+        let (w, h) = (img.width as usize, img.height as usize);
+        let inked: [Vec<bool>; 2] =
+            [&img.rgba, &reference].map(|rgba| (0..w * h).map(|i| ink(rgba, i)).collect());
+        // The 3x3 neighbourhood of pixel `i`.
+        let around = |i: usize| {
+            let (x, y) = (i % w, i / w);
+            (y.saturating_sub(1)..=(y + 1).min(h - 1)).flat_map(move |v| {
+                (x.saturating_sub(1)..=(x + 1).min(w - 1)).map(move |u| v * w + u)
+            })
+        };
+        // A pixel of an ink edge: one of its neighbours is inked otherwise,
+        // in either image. Antialiasing settles these pixels, and adapters
+        // round their coverage differently (WARP: about 1% of the ink).
+        let on_edge = |i: usize| {
+            inked
+                .iter()
+                .any(|mask| around(i).any(|j| mask[j] != mask[i]))
+        };
+        let mut all = Vec::new();
+        let mut interior = Vec::new();
+        let mut stray = 0usize;
         let (mut only_new, mut only_reference) = (0usize, 0usize);
-        for i in 0..(img.width * img.height) as usize {
-            let (a, b) = (ink(&img.rgba, i), ink(&reference, i));
+        for i in 0..w * h {
+            let (a, b) = (inked[0][i], inked[1][i]);
             if !(a || b) {
                 continue;
             }
             only_new += usize::from(a && !b);
             only_reference += usize::from(b && !a);
+            // Coverage moves by at most a pixel: a pixel inked in one image
+            // only touches the other image's ink.
+            if a != b && !around(i).any(|j| inked[usize::from(a)][j]) {
+                stray += 1;
+            }
             let worst = (0..4)
                 .map(|c| img.rgba[4 * i + c].abs_diff(reference[4 * i + c]))
                 .max()
                 .unwrap();
-            diffs.push(worst);
+            all.push(worst);
+            if !on_edge(i) {
+                interior.push(worst);
+            }
         }
-        diffs.sort_unstable();
-        let mean = diffs.iter().map(|&d| f64::from(d)).sum::<f64>() / diffs.len() as f64;
-        let p99 = diffs[diffs.len() * 99 / 100];
+        all.sort_unstable();
+        interior.sort_unstable();
+        let mean = all.iter().map(|&d| f64::from(d)).sum::<f64>() / all.len() as f64;
+        let p99 = interior[interior.len() * 99 / 100];
         println!(
-            "{scale}x: {} ink pixels, mean {mean:.2}, p99 {p99}, inked only now {only_new}, only before {only_reference}",
-            diffs.len()
+            "{scale}x: {} ink pixels ({} off an edge), mean {mean:.2}, interior p99 {p99}, \
+             inked only now {only_new}, only before {only_reference}, beyond a pixel {stray}",
+            all.len(),
+            interior.len()
         );
         // Measured on lavapipe: mean 0.00 and p99 0 at both scales, no
         // channel off by more than 1 but at ten 2x pixels where a Toon
         // light band steps a pixel over, and the ink covers the same
-        // pixels; the bounds leave room for another adapter's rounding.
+        // pixels. WARP (DX12) rounds edge coverage differently: mean 0.76,
+        // and its edge pixels alone, over 1% of the ink, would set the
+        // p99. The shading off the edges keeps the bound; the ink covers
+        // the same pixels to within one.
         assert!(mean < 2.0, "{scale}x mean {mean}");
-        assert!(p99 <= 8, "{scale}x p99 {p99}");
-        let edge = diffs.len() / 1000;
-        assert!(
-            only_new <= edge && only_reference <= edge,
-            "{scale}x coverage {only_new} {only_reference}"
-        );
+        assert!(p99 <= 8, "{scale}x interior p99 {p99}");
+        assert_eq!(stray, 0, "{scale}x: ink moved beyond a pixel");
     }
 }
