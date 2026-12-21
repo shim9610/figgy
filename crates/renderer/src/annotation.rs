@@ -18,19 +18,19 @@
 
 use std::sync::Arc;
 
-#[cfg(feature = "radial")]
+#[cfg(any(feature = "radial", feature = "map"))]
 use crate::RendererDevice;
 use crate::config::{AxisOptions, AxisScale, Config};
 use crate::decoration::scaled_rich_text;
 use crate::gpu_memory::TrackedTexture;
-#[cfg(feature = "radial")]
+#[cfg(any(feature = "radial", feature = "map"))]
 use crate::gpu_memory::{GpuLedger, GpuResourceKind};
 use crate::layout::RectF;
 use crate::raster::Canvas;
 use crate::render_warning::{AnnotationSkip, RenderWarning};
 use crate::text_render::{FontPolicy, measure_rich_text};
 use crate::{CpuTextMeasure, HitId, HitMap};
-#[cfg(feature = "radial")]
+#[cfg(any(feature = "radial", feature = "map"))]
 use model::DecorationId;
 pub use model::annotation::AnnotationGeometry;
 use model::annotation::geometry;
@@ -793,7 +793,7 @@ pub fn preview_annotation(
     Ok(AnnotationPreview { geometry, bounds })
 }
 
-#[cfg(feature = "radial")]
+#[cfg(any(feature = "radial", feature = "map"))]
 /// The selected annotation index named by the radial chart's decoration
 /// selection.
 pub(crate) fn selected_index(selected: Option<&DecorationId>) -> Option<usize> {
@@ -808,7 +808,7 @@ pub(crate) struct LayerTexture {
     pub bind_group: wgpu::BindGroup,
 }
 
-#[cfg(feature = "radial")]
+#[cfg(any(feature = "radial", feature = "map"))]
 /// The fullscreen textured pipeline of the radial chart's annotation
 /// layer, created on the first frame that has an annotation to draw.
 pub(crate) struct AnnotationPipeline {
@@ -821,9 +821,9 @@ pub(crate) struct AnnotationPipeline {
     pub target: Option<wgpu::RenderPipeline>,
 }
 
-#[cfg(feature = "radial")]
+#[cfg(any(feature = "radial", feature = "map"))]
 impl AnnotationPipeline {
-    #[cfg(feature = "radial")]
+    #[cfg(any(feature = "radial", feature = "map"))]
     pub fn new(
         device: &wgpu::Device,
         cache: Option<&wgpu::PipelineCache>,
@@ -853,7 +853,7 @@ impl AnnotationPipeline {
         }
     }
 
-    fn upload(
+    pub(crate) fn upload(
         &self,
         gpu: &RendererDevice,
         ledger: &Arc<GpuLedger>,
@@ -1050,7 +1050,7 @@ impl BoundedAnnotationFrame {
         Ok(())
     }
 
-    #[cfg(feature = "radial")]
+    #[cfg(any(feature = "radial", feature = "map"))]
     /// The export's draw into its own single-sample target.
     pub(crate) fn draw_overlay_export(&self, pass: &mut wgpu::RenderPass<'_>) {
         let area = self.area_at_origin();
@@ -1091,7 +1091,7 @@ impl BoundedAnnotationFrame {
     }
 }
 
-#[cfg(feature = "radial")]
+#[cfg(any(feature = "radial", feature = "map"))]
 /// Everything the raster depends on besides the layer's `visible` flag.
 ///
 /// The key owns every field of the [`RasterRequest`] the raster is drawn
@@ -1114,9 +1114,9 @@ struct RasterKey {
     fonts: u64,
 }
 
-#[cfg(feature = "radial")]
+#[cfg(any(feature = "radial", feature = "map"))]
 impl RasterKey {
-    #[cfg(feature = "radial")]
+    #[cfg(any(feature = "radial", feature = "map"))]
     fn request(&self) -> RasterRequest<'_> {
         let RasterKey {
             layer,
@@ -1144,7 +1144,7 @@ impl RasterKey {
     }
 }
 
-#[cfg(feature = "radial")]
+#[cfg(any(feature = "radial", feature = "map"))]
 /// Per-renderer cache of the radial chart's annotation layer: one GPU
 /// raster per distinct input, one frame per raster and visibility.
 pub(crate) struct RadialAnnotationCache {
@@ -1155,9 +1155,9 @@ pub(crate) struct RadialAnnotationCache {
     frame: Option<(RasterKey, bool, Arc<BoundedAnnotationFrame>)>,
 }
 
-#[cfg(feature = "radial")]
+#[cfg(any(feature = "radial", feature = "map"))]
 impl RadialAnnotationCache {
-    #[cfg(feature = "radial")]
+    #[cfg(any(feature = "radial", feature = "map"))]
     pub fn new(format: wgpu::TextureFormat, sample_count: u32) -> Self {
         Self {
             format,
@@ -1168,6 +1168,7 @@ impl RadialAnnotationCache {
         }
     }
 
+    #[cfg(feature = "radial")]
     pub fn clear(&mut self) {
         self.rasters = None;
         self.frame = None;

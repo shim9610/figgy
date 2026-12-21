@@ -7,8 +7,8 @@
 
 #[cfg(feature = "map")]
 pub use model::map::{
-    MapCamera, MapConfig, MapConfigError, MapFeature, MapHighlight, MapLayerStyle, MapSource,
-    TileId, TileReply,
+    MapCamera, MapConfig, MapConfigError, MapFeature, MapHighlight, MapLayerStyle, MapLegend,
+    MapScaleBar, MapSource, TileId, TileReply,
 };
 
 /// The assembled map module: fills, lines and points over the tile arena.
@@ -20,6 +20,8 @@ pub(crate) const MAP_SHADER: crate::shader_assembly::Assembled =
 mod arena;
 #[cfg(feature = "map")]
 mod create;
+#[cfg(feature = "map")]
+mod decorate;
 #[cfg(feature = "map")]
 mod frame;
 #[cfg(feature = "map")]

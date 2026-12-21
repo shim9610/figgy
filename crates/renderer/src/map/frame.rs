@@ -86,6 +86,17 @@ pub(crate) struct DrawCall {
     pub(crate) clip: Rect,
 }
 
+/// The decoration raster of a frame (title, legend, scale bar and the
+/// selected decoration's selection box) with the fullscreen textured
+/// pipelines that draw it over the tiles.
+pub(crate) struct Overlay {
+    pub(crate) layer: crate::annotation::LayerTexture,
+    /// The single-sample pipeline: exports, and a single-sample host target.
+    pub(crate) pipeline: wgpu::RenderPipeline,
+    /// The host target's pipeline when it is multisampled.
+    pub(crate) target: Option<wgpu::RenderPipeline>,
+}
+
 /// A prepared map chart (#699): an immutable snapshot of the visible tiles
 /// at one camera, size and scale. Draw it with [`Self::draw`],
 /// [`Self::draw_in`] or [`Self::draw_to`]. The tiles it draws stay in the
@@ -93,8 +104,17 @@ pub(crate) struct DrawCall {
 pub struct MapFrame {
     pub(crate) gpu: crate::RendererDevice,
     pub(crate) size: (u32, u32),
+    /// The frame's size in logical pixels.
+    pub(crate) logical: (u32, u32),
     /// Physical pixels per logical pixel.
     pub(crate) scale: f32,
+    /// The decorations: the data area, the title, the legend and the scale
+    /// bar.
+    pub(crate) decorations: crate::HitMap<super::MapConfig>,
+    /// The canvas and the data area, logical pixels: the annotation layer's
+    /// anchor space (ratio anchors only).
+    pub(crate) space: model::annotation::PixelSpace,
+    pub(crate) overlay: Option<Overlay>,
     pub(crate) target: MapPipelineSet,
     pub(crate) export: MapPipelineSet,
     pub(crate) pick: MapPickSet,
@@ -138,7 +158,9 @@ impl MapFrame {
     /// least the frame's size.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         let area = self.area_at([0, 0]);
-        self.record(pass, &self.target, crate::PaintTarget::new(self.size), area);
+        let target = crate::PaintTarget::new(self.size);
+        self.record(pass, &self.target, target, area);
+        self.record_overlay(pass, false, target, area);
     }
 
     /// Draw the frame into `area` of the pass's attachment, a target of
@@ -174,14 +196,53 @@ impl MapFrame {
             });
         }
         self.record(pass, &self.target, target, area);
+        self.record_overlay(pass, false, target, area);
         Ok(())
     }
 
     /// The export's draw into its own multisampled target of the frame's
-    /// size.
+    /// size: the tiles, without the decorations.
     pub(crate) fn draw_export(&self, pass: &mut wgpu::RenderPass<'_>) {
         let area = self.area_at([0, 0]);
         self.record(pass, &self.export, crate::PaintTarget::new(self.size), area);
+    }
+
+    /// The export's decorations, into its resolved single-sample target.
+    pub(crate) fn draw_export_overlay(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let area = self.area_at([0, 0]);
+        self.record_overlay(pass, true, crate::PaintTarget::new(self.size), area);
+    }
+
+    /// `true` when the frame draws decorations over its tiles.
+    pub(crate) fn has_overlay(&self) -> bool {
+        self.overlay.is_some()
+    }
+
+    /// Record the decoration raster into `area` of `target`, cut by the
+    /// target and its clip, with the single-sample pipeline (`single`) or
+    /// the host target's.
+    fn record_overlay(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        single: bool,
+        target: crate::PaintTarget,
+        area: Rect,
+    ) {
+        let Some(overlay) = &self.overlay else {
+            return;
+        };
+        let Some(clip) = target.clamp(area) else {
+            return;
+        };
+        let pipeline = match (&overlay.target, single) {
+            (Some(target), false) => target,
+            _ => &overlay.pipeline,
+        };
+        target.set_viewport(pass, area);
+        pass.set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &overlay.layer.bind_group, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     fn area_at(&self, [x, y]: [u32; 2]) -> Rect {

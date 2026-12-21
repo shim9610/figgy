@@ -194,6 +194,91 @@ fn highlight() -> MapHighlight {
     MapHighlight::new()
 }
 
+/// The map's legend: one swatch and name per visible layer style, in
+/// document order, in a box at the top right of the map. Drag it through
+/// the frame's decorations (`DecorationId::Legend`).
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct MapLegend {
+    pub font_family: String,
+    /// Logical pixels.
+    pub font_size: f32,
+    pub text_color: Color,
+    /// The box behind the entries.
+    pub background: Color,
+}
+
+impl MapLegend {
+    /// The documented legend: 12 px sans-serif, dark text on a translucent
+    /// white box.
+    pub fn new() -> Self {
+        Self {
+            font_family: "sans-serif".into(),
+            font_size: 12.0,
+            text_color: Color::new(0.15, 0.15, 0.15, 1.0),
+            background: Color::new(1.0, 1.0, 1.0, 0.85),
+        }
+    }
+}
+
+/// The map's scale bar: a bar of a round length (1, 2 or 5 times a power of
+/// ten metres, at most 100 logical pixels) at the camera's latitude, with its
+/// length, at the bottom left of the map. Drag it through the frame's
+/// decorations (`DecorationId::ScaleBar`).
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct MapScaleBar {
+    pub font_family: String,
+    /// Logical pixels.
+    pub font_size: f32,
+    pub color: Color,
+}
+
+impl MapScaleBar {
+    /// The documented scale bar: 11 px sans-serif, dark grey.
+    pub fn new() -> Self {
+        Self {
+            font_family: "sans-serif".into(),
+            font_size: 11.0,
+            color: Color::new(0.2, 0.2, 0.2, 1.0),
+        }
+    }
+
+    /// The bar at `camera` for a canvas of logical pixels: its length in
+    /// logical pixels and in metres, the largest round length not longer
+    /// than `max_px`. Web Mercator stretches by `1 / cos(latitude)`, so the
+    /// bar is right at the camera's latitude.
+    pub fn length(camera: &MapCamera, max_px: f32) -> (f32, f64) {
+        let metres_per_px =
+            2.0 * std::f64::consts::PI * mercator::EARTH_RADIUS_M * camera.lat.to_radians().cos()
+                / (512.0 * camera.zoom.exp2());
+        let most = metres_per_px * f64::from(max_px);
+        let power = 10f64.powf(most.log10().floor());
+        let step = [5.0, 2.0, 1.0]
+            .into_iter()
+            .map(|m| m * power)
+            .find(|&m| m <= most)
+            .unwrap_or(power);
+        ((step / metres_per_px) as f32, step)
+    }
+
+    /// `metres` as the bar's label: metres below 1 km, else kilometres.
+    pub fn label(metres: f64) -> String {
+        if metres >= 1000.0 {
+            format!("{} km", metres / 1000.0)
+        } else if metres >= 1.0 {
+            format!("{metres} m")
+        } else {
+            format!("{} cm", metres * 100.0)
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+fn is_default_layout(layout: &crate::DecorationLayout) -> bool {
+    *layout == crate::DecorationLayout::new()
+}
+
 /// A map chart's document: the single source of truth the renderer stores
 /// for a registered map chart.
 #[derive(Clone, Debug, PartialEq)]
@@ -220,6 +305,67 @@ pub struct MapConfig {
         )
     )]
     pub highlight: MapHighlight,
+    /// The map's place (`data_area`), the decorations' offsets and the
+    /// selected decoration, in logical pixels. Without a data area the map
+    /// fills the canvas below the title.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "crate::DecorationLayout::new",
+            skip_serializing_if = "crate::map::config::is_default_layout"
+        )
+    )]
+    pub decorations: crate::DecorationLayout,
+    /// The chart's title, above the map; `None` draws none. Its position
+    /// is in `decorations`: the offsets and `top_margin` must be 0, and the
+    /// wire form is the `{"visible", "text"}` object of a
+    /// [`BoundedTitleOptions`](crate::BoundedTitleOptions).
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "crate::bounded_title::bounded_title_wire"
+        )
+    )]
+    pub chart_title: Option<crate::config::ChartTitleOptions>,
+    /// The legend; `None` draws none.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub legend: Option<MapLegend>,
+    /// The scale bar; `None` draws none.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub scale_bar: Option<MapScaleBar>,
+    /// The dedicated annotation layer, shared with every chart family; its
+    /// items are placed in pixels of the canvas or ratios of the map.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "crate::AnnotationLayer::new",
+            skip_serializing_if = "crate::AnnotationLayer::is_default"
+        )
+    )]
+    pub annotations: crate::AnnotationLayer,
+    /// The layer that receives pointer interaction: `Base` or
+    /// `Annotations`.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "crate::map::config::base_layer",
+            skip_serializing_if = "crate::LayerRef::is_base"
+        )
+    )]
+    pub active_layer: crate::LayerRef,
+}
+
+#[cfg(feature = "serde")]
+fn base_layer() -> crate::LayerRef {
+    crate::LayerRef::Base
 }
 
 impl MapConfig {
@@ -231,7 +377,43 @@ impl MapConfig {
             layers: Vec::new(),
             selected: None,
             highlight: MapHighlight::new(),
+            decorations: crate::DecorationLayout::new(),
+            chart_title: None,
+            legend: None,
+            scale_bar: None,
+            annotations: crate::AnnotationLayer::new(),
+            active_layer: crate::LayerRef::Base,
         }
+    }
+
+    /// With a plain title: 18 px sans-serif in dark grey, centred above the
+    /// map.
+    pub fn with_title(mut self, text: &str) -> Self {
+        self.chart_title = Some(crate::config::ChartTitleOptions::from_legacy_plain(
+            text,
+            "sans-serif",
+            12.0,
+            Color::new(0.1, 0.1, 0.1, 1.0),
+        ));
+        self
+    }
+
+    /// With `legend`.
+    pub fn with_legend(mut self, legend: Option<MapLegend>) -> Self {
+        self.legend = legend;
+        self
+    }
+
+    /// With `scale_bar`.
+    pub fn with_scale_bar(mut self, scale_bar: Option<MapScaleBar>) -> Self {
+        self.scale_bar = scale_bar;
+        self
+    }
+
+    /// With `annotations`.
+    pub fn with_annotations(mut self, annotations: crate::AnnotationLayer) -> Self {
+        self.annotations = annotations;
+        self
     }
 
     /// With `feature` selected.
@@ -269,6 +451,39 @@ impl MapConfig {
         if !(self.highlight.width.is_finite() && self.highlight.width >= 0.0) {
             return Err(MapConfigError::Width);
         }
+        let text_ok = |family: &str, size: f32, colors: &[Color]| {
+            !family.is_empty()
+                && size.is_finite()
+                && (4.0..=128.0).contains(&size)
+                && colors.iter().all(color_ok)
+        };
+        if let Some(l) = &self.legend
+            && !text_ok(&l.font_family, l.font_size, &[l.text_color, l.background])
+        {
+            return Err(MapConfigError::Text);
+        }
+        if let Some(b) = &self.scale_bar
+            && !text_ok(&b.font_family, b.font_size, &[b.color])
+        {
+            return Err(MapConfigError::Text);
+        }
+        self.decorations
+            .validate_rule()
+            .map_err(MapConfigError::Decoration)?;
+        self.annotations
+            .validate_rule()
+            .map_err(MapConfigError::Decoration)?;
+        if let Some(title) = &self.chart_title {
+            title.text.validate_math().map_err(|error| {
+                MapConfigError::Decoration(crate::RuleKind::InvalidMath { error })
+            })?;
+            if !title.text.within_limits() {
+                return Err(MapConfigError::Decoration(crate::RuleKind::BoundedTitle));
+            }
+            if [title.offset_x, title.offset_y, title.top_margin] != [0.0; 3] {
+                return Err(MapConfigError::TitleOffsets);
+            }
+        }
         for style in &self.layers {
             if !(style.line_width.is_finite() && style.line_width >= 0.0) {
                 return Err(MapConfigError::Width);
@@ -289,7 +504,7 @@ impl MapConfig {
 }
 
 /// Why a [`MapConfig`] was refused.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MapConfigError {
     /// The camera is invalid; the text says how.
@@ -298,6 +513,14 @@ pub enum MapConfigError {
     Width,
     /// A colour component is outside `0..=1`.
     Color,
+    /// A legend or scale bar font is empty, or its size is outside
+    /// `4..=128` px.
+    Text,
+    /// The title carries offsets or a top margin: its position is in
+    /// `decorations`.
+    TitleOffsets,
+    /// The decorations, the annotation layer or the title broke a rule.
+    Decoration(crate::RuleKind),
 }
 
 impl core::fmt::Display for MapConfigError {
@@ -306,6 +529,11 @@ impl core::fmt::Display for MapConfigError {
             Self::Camera(why) => write!(f, "map camera: {why}"),
             Self::Width => f.write_str("map line width or point radius is negative or not finite"),
             Self::Color => f.write_str("map colour component outside 0..=1"),
+            Self::Text => f.write_str("map legend or scale bar font empty or outside 4..=128 px"),
+            Self::TitleOffsets => f.write_str(
+                "map title offsets and top margin must be 0: its position is in decorations",
+            ),
+            Self::Decoration(kind) => write!(f, "map decorations: {kind}"),
         }
     }
 }
@@ -353,5 +581,23 @@ mod tests {
         let back: MapConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(back, config);
         assert_eq!(serde_json::to_string(&back).unwrap(), json);
+    }
+}
+
+/// A map chart is the state its decorations' hit map edits
+/// (`HitMap<MapConfig>`): a decoration moves in [`MapConfig::decorations`]
+/// by the containment rule of [`DecorationLayout`](crate::DecorationLayout).
+/// The element the renderer hands in carries the decoration's drawn bounds
+/// before its offset, so `measure` is not read.
+impl crate::drag::DragConfig for MapConfig {
+    type Element = crate::DecorationElement;
+    fn nudge(
+        &mut self,
+        element: crate::DecorationElement,
+        measure: &dyn crate::text::MeasureText,
+        dx: f32,
+        dy: f32,
+    ) -> crate::layout::NudgeResult {
+        self.decorations.nudge(element, measure, dx, dy)
     }
 }
