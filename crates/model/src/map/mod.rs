@@ -19,7 +19,7 @@ pub mod mercator;
 pub mod source;
 pub mod tile;
 
-pub use config::{MapCamera, MapConfig, MapConfigError, MapLayerStyle};
+pub use config::{MapCamera, MapConfig, MapConfigError, MapFeature, MapHighlight, MapLayerStyle};
 pub use fgm::{FgmError, SectionKind, SectionView, TileView};
 pub use source::{MapSource, TileReply};
 pub use tile::TileId;

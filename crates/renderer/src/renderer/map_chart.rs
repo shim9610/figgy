@@ -5,7 +5,9 @@
 //! host's, lent as a [`MapSource`] to each call that reads them (G1).
 
 use super::*;
-use crate::map::{MapArena, MapCache, MapConfig, MapError, MapFrame, MapPipelines, MapSource};
+use crate::map::{
+    MapArena, MapCache, MapConfig, MapError, MapFeature, MapFrame, MapPipelines, MapSource,
+};
 
 /// A registered map chart (#699). Issued by [`Renderer::register_map_chart`];
 /// no other chart call takes it.
@@ -149,6 +151,27 @@ impl MapChartMut<'_> {
         self.renderer.reported(result)
     }
 
+    /// Steps the selection ([`MapConfig::selected`]) by `dx` features and
+    /// `dy` layers. Feature ids are dense per layer, so the next feature is
+    /// the next id, wrapping at the layer's [`MapSource::feature_count`];
+    /// a source that does not know the count stops at id 0 and steps
+    /// forward without wrapping. A layer step moves to the layer of the
+    /// next (or previous) visible layer style, wrapping, at feature 0.
+    /// Without a selection any step selects feature 0 of the first visible
+    /// style's layer. `true` when the selection moved; nothing else is
+    /// read, so no tile is touched.
+    pub fn step_selection(&mut self, source: &dyn MapSource, dx: i32, dy: i32) -> Result<bool> {
+        let result = self
+            .config()
+            .map(|config| (config.selected, step(config, source, dx, dy)));
+        let (selected, next) = self.renderer.reported(result)?;
+        let moved = next != selected;
+        if moved {
+            self.edit_config(|c| c.selected = next)?;
+        }
+        Ok(moved)
+    }
+
     fn entry(&mut self) -> Result<&mut MapEntry> {
         self.renderer
             .map_charts
@@ -272,4 +295,49 @@ impl MapChartMut<'_> {
         let image = self.export_rgba_blocking(source, size, options)?;
         crate::encode_png(&image)
     }
+}
+
+/// The archive layers of `config`'s visible styles, each once, in style
+/// order.
+fn style_layers(config: &MapConfig) -> impl Iterator<Item = u32> + '_ {
+    let visible = || config.layers.iter().filter(|s| s.visible);
+    visible()
+        .enumerate()
+        .filter(move |&(i, s)| !visible().take(i).any(|t| t.layer == s.layer))
+        .map(|(_, s)| s.layer)
+}
+
+/// `config`'s selection after a step of `dx` features and `dy` layers
+/// (`MapChartMut::step_selection`).
+fn step(config: &MapConfig, source: &dyn MapSource, dx: i32, dy: i32) -> Option<MapFeature> {
+    let selected = config.selected;
+    let Some(first) = style_layers(config).next() else {
+        return selected;
+    };
+    if dx == 0 && dy == 0 {
+        return selected;
+    }
+    let Some(current) = selected else {
+        return Some(MapFeature::new(first, 0));
+    };
+    if dy != 0 {
+        let at = style_layers(config)
+            .position(|l| l == current.layer)
+            .unwrap_or(0) as i64;
+        let n = style_layers(config).count() as i64;
+        let to = (at + i64::from(dy)).rem_euclid(n) as usize;
+        return style_layers(config)
+            .nth(to)
+            .map(|layer| MapFeature::new(layer, 0));
+    }
+    let id = i64::from(current.feature) + i64::from(dx);
+    let feature = match source.feature_count(current.layer) {
+        Some(0) => return selected,
+        Some(n) => id.rem_euclid(n as i64),
+        None => id.max(0),
+    };
+    Some(MapFeature::new(
+        current.layer,
+        u32::try_from(feature).unwrap_or(u32::MAX),
+    ))
 }

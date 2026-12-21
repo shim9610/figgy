@@ -5,16 +5,21 @@ use std::sync::Arc;
 use crate::gpu_memory::TrackedBuffer;
 use crate::layout::Rect;
 
-use super::create::MapPipelineSet;
+use super::create::{MapPickSet, MapPipelineSet};
 
 /// The frame's globals (`MapGlobals` in `map_tile.wgsl`).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct GlobalsGpu {
     pub(crate) size: [f32; 2],
-    pub(crate) pad: [u32; 2],
+    /// The selected feature's layer plus one (0: none) and id.
+    pub(crate) selected: [u32; 2],
     /// Premultiplied, in the target's encoding.
     pub(crate) background: [f32; 4],
+    /// The highlight, premultiplied, in the target's encoding.
+    pub(crate) highlight: [f32; 4],
+    /// x: the highlight's widening, y: the pick's, in physical pixels.
+    pub(crate) widen: [f32; 4],
 }
 
 /// One draw record (`MapDraw` in `map_tile.wgsl`).
@@ -34,7 +39,8 @@ pub(crate) struct DrawGpu {
     pub(crate) widths: u32,
     pub(crate) vertex_count: u32,
     pub(crate) style: u32,
-    pub(crate) pad: u32,
+    /// The section's item features as an arena word.
+    pub(crate) features: u32,
     pub(crate) clip: [f32; 4],
 }
 
@@ -50,7 +56,7 @@ pub(crate) struct StyleGpu {
 }
 
 const _: () = assert!(
-    std::mem::size_of::<GlobalsGpu>() == 32
+    std::mem::size_of::<GlobalsGpu>() == 64
         && std::mem::size_of::<DrawGpu>() == 64
         && std::mem::size_of::<StyleGpu>() == 64
 );
@@ -64,6 +70,10 @@ pub(crate) enum DrawKind {
     /// A translucent line, whose joins blend once (`fs_line_joined`).
     LineJoined,
     Point,
+    /// The selected feature's lines and fill outlines, over every layer.
+    LineHighlight,
+    /// The selected feature's points.
+    PointHighlight,
 }
 
 /// One draw call: `vertices` vertices of record `record`, scissored to
@@ -81,9 +91,13 @@ pub(crate) struct DrawCall {
 /// [`Self::draw_in`] or [`Self::draw_to`]. The tiles it draws stay in the
 /// tile arena while the frame lives.
 pub struct MapFrame {
+    pub(crate) gpu: crate::RendererDevice,
     pub(crate) size: (u32, u32),
+    /// Physical pixels per logical pixel.
+    pub(crate) scale: f32,
     pub(crate) target: MapPipelineSet,
     pub(crate) export: MapPipelineSet,
+    pub(crate) pick: MapPickSet,
     pub(crate) bind_group: wgpu::BindGroup,
     pub(crate) calls: Vec<DrawCall>,
     pub(crate) pending: usize,
@@ -176,6 +190,43 @@ impl MapFrame {
             y,
             width: self.size.0,
             height: self.size.1,
+        }
+    }
+
+    /// Record every pickable draw into `area` of `target` with the pick
+    /// pipelines: the layers without the background or the highlight.
+    pub(crate) fn record_pick(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        target: crate::PaintTarget,
+        area: Rect,
+    ) {
+        if target.clamp(area).is_none() {
+            return;
+        }
+        target.set_viewport(pass, area);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        let mut bound = None;
+        // Record 0 is the background.
+        for call in self.calls.iter().filter(|c| c.record != 0) {
+            let Some(pipeline) = self.pick.get(call.kind) else {
+                continue;
+            };
+            let tile = Rect {
+                x: area.x.saturating_add(call.clip.x),
+                y: area.y.saturating_add(call.clip.y),
+                width: call.clip.width,
+                height: call.clip.height,
+            };
+            let Some(scissor) = target.clamp(tile) else {
+                continue;
+            };
+            if bound != Some(call.kind) {
+                pass.set_pipeline(pipeline);
+                bound = Some(call.kind);
+            }
+            pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
+            pass.draw(0..call.vertices, call.record..call.record + 1);
         }
     }
 

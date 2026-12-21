@@ -138,7 +138,8 @@ fn map_segment(s: MapSection, k: u32) -> MapSegment {
 // the pixels two consecutive capsules share to one of them, so the line is
 // not darker at its joins; an opaque line looks the same blended once or
 // twice and skips that work (`vs_line`, `vs_line_joined`).
-fn map_line_vertex(vi: u32, ii: u32, joins: bool) -> MapOut {
+// `widen` adds to the style's half-width (a highlight's or a pick's).
+fn map_line_vertex(vi: u32, ii: u32, joins: bool, widen: f32) -> MapOut {
     var out: MapOut;
     let d = map_draws[ii];
     out.clip = d.clip;
@@ -151,7 +152,7 @@ fn map_line_vertex(vi: u32, ii: u32, joins: bool) -> MapOut {
     let style = map_styles[d.style];
     let a = map_vertex(d, s, g.a);
     let b = map_vertex(d, s, g.b);
-    let half = style.sizes.x;
+    let half = style.sizes.x + widen;
     let reach = half + 1.0;
     let delta = b - a;
     let len = length(delta);
@@ -181,13 +182,13 @@ fn map_line_vertex(vi: u32, ii: u32, joins: bool) -> MapOut {
 
 @vertex
 fn vs_line(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MapLineOut {
-    let v = map_line_vertex(vi, ii, false);
+    let v = map_line_vertex(vi, ii, false, 0.0);
     return MapLineOut(v.position, v.local, v.color, v.shape, v.extent, v.clip);
 }
 
 @vertex
 fn vs_line_joined(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MapOut {
-    return map_line_vertex(vi, ii, true);
+    return map_line_vertex(vi, ii, true, 0.0);
 }
 
 // The distance from `p` to the segment `a`-`b`.
@@ -256,16 +257,16 @@ fn fs_line_joined_clipped(in: MapOut) -> @location(0) vec4<f32> {
 // The quad's margin past a point's radius, for its antialiasing.
 const MAP_POINT_MARGIN_PX: f32 = 2.0;
 
-// Six vertices per point: a round marker.
-@vertex
-fn vs_point(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MapLineOut {
+// Six vertices per point: a round marker, `widen` pixels past its style's
+// radius (a highlight's or a pick's).
+fn map_point_vertex(vi: u32, ii: u32, widen: f32) -> MapLineOut {
     var out: MapLineOut;
     let d = map_draws[ii];
     out.clip = d.clip;
     let s = map_section(d);
     let style = map_styles[d.style];
     let center = map_vertex(d, s, vi / 6u);
-    let radius = style.sizes.y;
+    let radius = style.sizes.y + widen;
     let reach = radius + MAP_POINT_MARGIN_PX;
     let c = map_quad_corner(vi % 6u) * 2.0 - vec2<f32>(1.0, 1.0);
     let p = center + c * reach;
@@ -275,6 +276,11 @@ fn vs_point(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     out.shape = vec4<f32>(center, 0.0, 0.0);
     out.extent = radius;
     return out;
+}
+
+@vertex
+fn vs_point(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MapLineOut {
+    return map_point_vertex(vi, ii, 0.0);
 }
 
 fn map_point_fragment(in: MapLineOut) -> vec4<f32> {
@@ -293,4 +299,112 @@ fn fs_point_clipped(in: MapLineOut) -> @location(0) vec4<f32> {
         discard;
     }
     return map_point_fragment(in);
+}
+
+// The selected feature's highlight (`MapConfig::highlight`), drawn after
+// every layer: its lines, its fills' outlines and its points again, wider
+// by `MapGlobals::widen.x`, in the highlight colour. Every other feature's
+// primitives are skipped in the vertex stage, so the highlight shows in
+// every tile and level that holds the feature. The fragment stages are the
+// opaque line's and the point's.
+@vertex
+fn vs_line_highlight(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MapLineOut {
+    let d = map_draws[ii];
+    if !map_is_selected(d, map_section(d), vi / 6u) {
+        var skipped: MapLineOut;
+        skipped.position = MAP_SKIPPED;
+        return skipped;
+    }
+    let v = map_line_vertex(vi, ii, false, map_globals.widen.x);
+    return MapLineOut(v.position, v.local, map_globals.highlight, v.shape, v.extent, v.clip);
+}
+
+@vertex
+fn vs_point_highlight(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MapLineOut {
+    let d = map_draws[ii];
+    if !map_is_selected(d, map_section(d), vi / 6u) {
+        var skipped: MapLineOut;
+        skipped.position = MAP_SKIPPED;
+        return skipped;
+    }
+    var out = map_point_vertex(vi, ii, map_globals.widen.x);
+    out.color = map_globals.highlight;
+    return out;
+}
+
+// Picking: the draws again into a single-sampled `Rg32Uint` target, which
+// takes the feature on top at a pixel (the layer plus one, and the
+// feature's id; 0 where nothing is drawn). Lines and points are widened by
+// `MapGlobals::widen.y`, so a pointer near a thin line takes it.
+struct MapPickOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) @interpolate(flat) id: vec2<u32>,
+    @location(2) @interpolate(flat) shape: vec4<f32>,
+    @location(3) @interpolate(flat) extent: f32,
+}
+
+// The pick id of vertex `i` of draw `d`'s section.
+fn map_pick_id(d: MapDraw, s: MapSection, i: u32) -> vec2<u32> {
+    return vec2<u32>(map_layer(d) + 1u, map_feature(d, s, i));
+}
+
+@vertex
+fn vs_fill_pick(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MapPickOut {
+    var out: MapPickOut;
+    let d = map_draws[ii];
+    let s = map_section(d);
+    let i = map_narrow(s.indices, s.index_width, vi);
+    let p = map_vertex(d, s, i);
+    out.position = map_clip(p);
+    out.local = p;
+    out.id = map_pick_id(d, s, i);
+    return out;
+}
+
+@fragment
+fn fs_fill_pick(in: MapPickOut) -> @location(0) vec2<u32> {
+    return in.id;
+}
+
+@vertex
+fn vs_line_pick(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MapPickOut {
+    var out: MapPickOut;
+    let v = map_line_vertex(vi, ii, false, map_globals.widen.y);
+    let d = map_draws[ii];
+    out.position = v.position;
+    out.local = v.local;
+    out.id = map_pick_id(d, map_section(d), vi / 6u);
+    out.shape = v.shape;
+    out.extent = v.extent;
+    return out;
+}
+
+@fragment
+fn fs_line_pick(in: MapPickOut) -> @location(0) vec2<u32> {
+    if map_segment_distance(in.local, in.shape.xy, in.shape.zw) > in.extent + 0.5 {
+        discard;
+    }
+    return in.id;
+}
+
+@vertex
+fn vs_point_pick(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MapPickOut {
+    var out: MapPickOut;
+    let v = map_point_vertex(vi, ii, map_globals.widen.y);
+    let d = map_draws[ii];
+    out.position = v.position;
+    out.local = v.local;
+    out.id = map_pick_id(d, map_section(d), vi / 6u);
+    out.shape = v.shape;
+    out.extent = v.extent;
+    return out;
+}
+
+@fragment
+fn fs_point_pick(in: MapPickOut) -> @location(0) vec2<u32> {
+    if length(in.local - in.shape.xy) > in.extent + 0.5 {
+        discard;
+    }
+    return in.id;
 }

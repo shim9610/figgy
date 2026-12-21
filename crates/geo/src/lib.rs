@@ -42,7 +42,7 @@ mod store;
 mod tiler;
 
 #[cfg(feature = "source")]
-pub use source::PmTilesSource;
+pub use source::{AttributeValue, PmTilesSource};
 
 use std::io::{Seek, Write};
 

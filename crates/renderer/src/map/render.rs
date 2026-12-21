@@ -21,7 +21,7 @@ struct MapRgbaJob {
 }
 
 /// A readback failure as the map chart reports it.
-fn readback_error(error: ReadbackError) -> crate::FiggyError {
+pub(super) fn readback_error(error: ReadbackError) -> crate::FiggyError {
     match error {
         ReadbackError::Poll(error) | ReadbackError::Health(error) => error,
         ReadbackError::Canceled(error) => MapError::Gpu(error.to_string()).into(),

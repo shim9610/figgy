@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 
 use model::map::fgm::{self, SectionData, SectionKind};
 use renderer::{
-    Color, ExportOptions, MapCamera, MapConfig, MapLayerStyle, MapSource, RasterImage, Renderer,
-    TileId, TileReply,
+    Color, ExportOptions, MapCamera, MapConfig, MapFeature, MapLayerStyle, MapSource, RasterImage,
+    Renderer, TileId, TileReply,
 };
 
 const RED: Color = Color::new(1.0, 0.0, 0.0, 1.0);
@@ -21,6 +21,8 @@ struct Archive {
     tiles: HashMap<TileId, Vec<u8>>,
     pending: HashSet<TileId>,
     max_level: u8,
+    /// Every layer's feature count, when the archive knows it.
+    features: Option<u64>,
 }
 
 impl MapSource for Archive {
@@ -34,6 +36,9 @@ impl MapSource for Archive {
         self.tiles
             .get(&id)
             .map_or(TileReply::Empty, |bytes| TileReply::Ready(bytes))
+    }
+    fn feature_count(&self, _layer: u32) -> Option<u64> {
+        self.features
     }
 }
 
@@ -663,4 +668,156 @@ fn a_bad_payload_is_refused_with_its_tile() {
         ),
         "{error:?}"
     );
+}
+
+#[test]
+fn picks_take_the_feature_on_top_at_1x_and_2x() {
+    let mut renderer = headless();
+    let mut archive = world();
+    // A second point, inside the square: the point layer draws over the
+    // fill, so it takes the pick there.
+    archive.tiles.insert(
+        id(0, 0, 0),
+        tile(&[
+            Section::rect(0, [0.25, 0.25, 0.75, 0.75]),
+            Section::line(1, &[[0.1, 0.1], [0.5, 0.1], [0.9, 0.1]]),
+            Section::points(2, &[[0.5, 0.9], [0.6, 0.6]]),
+        ]),
+    );
+    let map = renderer.register_map_chart(config(0.0)).unwrap();
+    for scale in [1.0f32, 2.0] {
+        let frame = renderer
+            .map_chart(map)
+            .unwrap()
+            .prepare(&archive, (512, 512), scale)
+            .unwrap();
+        let at = |x: f32, y: f32| frame.pick([x, y]).unwrap().resolve_blocking().unwrap();
+        assert_eq!(at(256.0, 256.0), Some(MapFeature::new(0, 0)), "the fill");
+        assert_eq!(
+            at(307.2, 307.2),
+            Some(MapFeature::new(2, 1)),
+            "a point over it"
+        );
+        assert_eq!(at(20.0, 300.0), None, "the background");
+        assert_eq!(at(150.0, 51.0), Some(MapFeature::new(1, 0)), "the line");
+        // Half-width 4 and a 3 px reach: 7.5 px from the line's axis.
+        assert_eq!(at(150.0, 58.0), Some(MapFeature::new(1, 0)), "near it");
+        assert_eq!(at(150.0, 60.0), None, "beyond the reach");
+        assert_eq!(
+            at(256.0, 471.0),
+            Some(MapFeature::new(2, 0)),
+            "near a point"
+        );
+        assert_eq!(at(256.0, 476.0), None);
+        assert_eq!(at(-1.0, 10.0), None, "outside the frame");
+        assert_eq!(at(f32::NAN, 10.0), None);
+    }
+}
+
+#[test]
+fn the_selected_feature_is_highlighted_at_1x_and_2x() {
+    let mut renderer = headless();
+    let archive = world();
+    let amber = [255, 166, 0, 255];
+    for (selected, inside, outside) in [
+        // The line: drawn again 1 px wider each side in the highlight.
+        (MapFeature::new(1, 0), [150, 54], [150, 58]),
+        // The square's outline: its style's line (none here, so 1 px)
+        // widened by 1 px each side, over the fill's edge at x = 128.
+        (MapFeature::new(0, 0), [128, 256], [131, 256]),
+        // The point: its radius 10 widened by 1.
+        (MapFeature::new(2, 0), [256, 470], [256, 474]),
+    ] {
+        let map = renderer
+            .register_map_chart(config(0.0).with_selected(Some(selected)))
+            .unwrap();
+        for scale in [1.0f32, 2.0] {
+            let image = renderer
+                .map_chart(map)
+                .unwrap()
+                .export_rgba_blocking(&archive, (512, 512), ExportOptions::panel(scale))
+                .unwrap();
+            save(
+                &image,
+                &format!("map_highlight_{}_{scale}x.png", selected.layer),
+            );
+            let s = scale as u32;
+            let at = |[x, y]: [u32; 2]| pixel(&image, x * s, y * s);
+            assert_eq!(at(inside), amber, "{selected:?} at {scale}x");
+            assert_ne!(at(outside), amber, "{selected:?} at {scale}x");
+            // Nothing else changes.
+            if selected.layer != 0 {
+                assert_eq!(at([256, 256]), [255, 0, 0, 255]);
+            }
+        }
+    }
+    // A selection in a layer no visible style draws, or of a feature no
+    // tile holds, highlights nothing.
+    let plain = renderer.register_map_chart(config(0.0)).unwrap();
+    let reference = renderer
+        .map_chart(plain)
+        .unwrap()
+        .export_rgba_blocking(&archive, (512, 512), ExportOptions::panel(1.0))
+        .unwrap();
+    for selected in [MapFeature::new(7, 0), MapFeature::new(1, 5)] {
+        let map = renderer
+            .register_map_chart(config(0.0).with_selected(Some(selected)))
+            .unwrap();
+        let image = renderer
+            .map_chart(map)
+            .unwrap()
+            .export_rgba_blocking(&archive, (512, 512), ExportOptions::panel(1.0))
+            .unwrap();
+        assert_eq!(image.rgba, reference.rgba, "{selected:?}");
+    }
+}
+
+#[test]
+fn step_selection_walks_dense_feature_ids_and_layers() {
+    let mut renderer = headless();
+    let mut archive = world();
+    archive.features = Some(3);
+    let map = renderer.register_map_chart(config(0.0)).unwrap();
+    let mut chart = renderer.map_chart(map).unwrap();
+    let selected = |chart: &renderer::MapChartMut<'_>| chart.config().unwrap().selected;
+    assert!(!chart.step_selection(&archive, 0, 0).unwrap());
+    assert!(chart.step_selection(&archive, 1, 0).unwrap());
+    assert_eq!(selected(&chart), Some(MapFeature::new(0, 0)), "the first");
+    chart.step_selection(&archive, 1, 0).unwrap();
+    assert_eq!(selected(&chart), Some(MapFeature::new(0, 1)));
+    chart.step_selection(&archive, -2, 0).unwrap();
+    assert_eq!(selected(&chart), Some(MapFeature::new(0, 2)), "wraps back");
+    chart.step_selection(&archive, 1, 0).unwrap();
+    assert_eq!(selected(&chart), Some(MapFeature::new(0, 0)), "wraps on");
+    chart.step_selection(&archive, 0, 1).unwrap();
+    assert_eq!(selected(&chart), Some(MapFeature::new(1, 0)), "next layer");
+    chart.step_selection(&archive, 0, 2).unwrap();
+    assert_eq!(
+        selected(&chart),
+        Some(MapFeature::new(0, 0)),
+        "wraps layers"
+    );
+    // A source without counts stops at 0 and runs on without wrapping.
+    archive.features = None;
+    assert!(!chart.step_selection(&archive, -1, 0).unwrap());
+    chart.step_selection(&archive, 5, 0).unwrap();
+    assert_eq!(selected(&chart), Some(MapFeature::new(0, 5)));
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn the_document_round_trips_with_its_selection() {
+    let config = config(3.5)
+        .with_selected(Some(MapFeature::new(2, 41)))
+        .with_layer(MapLayerStyle::new(3).with_name("roads"));
+    let json = serde_json::to_string(&config).unwrap();
+    let back: MapConfig = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, config);
+    assert_eq!(serde_json::to_string(&back).unwrap(), json);
+    // A phase 2 document (no selection, highlight or names) reads back
+    // with the defaults and saves unchanged.
+    let old = r#"{"camera":{"lon":0.0,"lat":0.0,"zoom":1.0},"background":{"r":1.0,"g":1.0,"b":1.0,"a":1.0},"layers":[{"layer":0,"line_width":1.0,"point_radius":3.0}]}"#;
+    let read: MapConfig = serde_json::from_str(old).unwrap();
+    assert_eq!(read.selected, None);
+    assert_eq!(serde_json::to_string(&read).unwrap(), old);
 }

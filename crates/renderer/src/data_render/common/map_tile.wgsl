@@ -6,9 +6,16 @@
 struct MapGlobals {
     // The frame's size in physical pixels.
     size: vec2<f32>,
-    _pad: vec2<u32>,
+    // The selected feature: its layer plus one (0: none) and its id.
+    selected: vec2<u32>,
     // The background, premultiplied, in the target's encoding.
     background: vec4<f32>,
+    // The selected feature's highlight, premultiplied, in the target's
+    // encoding.
+    highlight: vec4<f32>,
+    // x: how much wider (each side, physical pixels) the highlight draws a
+    // line or point than its style; y: how much wider a pick takes them.
+    widen: vec4<f32>,
 }
 
 // One draw: one section of one tile, placed by the host-side camera.
@@ -31,7 +38,8 @@ struct MapDraw {
     vertex_count: u32,
     // The style's index; `MAP_BACKGROUND` draws the background.
     style: u32,
-    _pad: u32,
+    // The section's item features as a word of the arena.
+    features: u32,
     // The pixels the draw may cover, frame-local: x0, y0, x1, y1 (whole
     // pixels; the tile's rounded edges, shared with its neighbours).
     clip: vec4<f32>,
@@ -42,7 +50,8 @@ struct MapStyle {
     fill: vec4<f32>,
     line: vec4<f32>,
     point: vec4<f32>,
-    // Line half-width and point radius in physical pixels.
+    // Line half-width and point radius in physical pixels; z holds the
+    // archive layer's index (`bitcast<u32>`).
     sizes: vec4<f32>,
 }
 
@@ -95,6 +104,28 @@ fn map_vertex(d: MapDraw, s: MapSection, i: u32) -> vec2<f32> {
     let q = unpack2x16unorm(map_arena[s.vertices + i]);
     let t = q * (1.0 + 2.0 * d.buffer) - vec2<f32>(d.buffer, d.buffer);
     return d.origin + t * d.size;
+}
+
+// The layer-wide feature id of vertex `i` of draw `d`'s section: its item
+// (a point section has item width 0: vertex `i` is item `i`), then the
+// item's feature (`crates/model/MAP.md`).
+fn map_feature(d: MapDraw, s: MapSection, i: u32) -> u32 {
+    var item = i;
+    if s.item_width != 0u {
+        item = map_narrow(s.items, s.item_width, i);
+    }
+    return map_arena[d.features + item];
+}
+
+// The archive layer draw `d`'s style draws.
+fn map_layer(d: MapDraw) -> u32 {
+    return bitcast<u32>(map_styles[d.style].sizes.z);
+}
+
+// Whether vertex `i` of draw `d`'s section belongs to the selected feature.
+fn map_is_selected(d: MapDraw, s: MapSection, i: u32) -> bool {
+    return map_globals.selected.x == map_layer(d) + 1u
+        && map_globals.selected.y == map_feature(d, s, i);
 }
 
 // Clip space of a frame-local physical pixel position.

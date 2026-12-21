@@ -7,7 +7,8 @@
 
 #[cfg(feature = "map")]
 pub use model::map::{
-    MapCamera, MapConfig, MapConfigError, MapLayerStyle, MapSource, TileId, TileReply,
+    MapCamera, MapConfig, MapConfigError, MapFeature, MapHighlight, MapLayerStyle, MapSource,
+    TileId, TileReply,
 };
 
 /// The assembled map module: fills, lines and points over the tile arena.
@@ -22,6 +23,8 @@ mod create;
 #[cfg(feature = "map")]
 mod frame;
 #[cfg(feature = "map")]
+mod pick;
+#[cfg(feature = "map")]
 mod prepare;
 #[cfg(feature = "map")]
 mod render;
@@ -34,6 +37,8 @@ pub(crate) use arena::MapArena;
 pub(crate) use create::MapPipelines;
 #[cfg(feature = "map")]
 pub use frame::MapFrame;
+#[cfg(feature = "map")]
+pub use pick::MapPickTicket;
 #[cfg(feature = "map")]
 pub(crate) use prepare::MapCache;
 

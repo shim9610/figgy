@@ -72,6 +72,12 @@ pub struct MapLayerStyle {
     /// Point radius in logical pixels.
     #[cfg_attr(feature = "serde", serde(default = "crate::map::config::point_radius"))]
     pub point_radius: f32,
+    /// The layer's name in the legend; `None` lists it as `Layer <n>`.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub name: Option<String>,
 }
 
 impl MapLayerStyle {
@@ -86,7 +92,14 @@ impl MapLayerStyle {
             line_width: 1.0,
             point: None,
             point_radius: 3.0,
+            name: None,
         }
+    }
+
+    /// With a name for the legend.
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
     }
 
     /// With a fill colour.
@@ -130,6 +143,57 @@ fn point_radius() -> f32 {
     3.0
 }
 
+/// One feature of the archive: its layer (the index in the archive's layer
+/// table) and its layer-wide feature id, dense from 0 (`crates/model/MAP.md`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct MapFeature {
+    pub layer: u32,
+    pub feature: u32,
+}
+
+impl MapFeature {
+    /// Feature `feature` of layer `layer`.
+    pub const fn new(layer: u32, feature: u32) -> Self {
+        Self { layer, feature }
+    }
+}
+
+/// How the selected feature is drawn: its outline, line or point again in
+/// `color`, `width` logical pixels wider than its style (a fill's outline
+/// is `width` wide).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct MapHighlight {
+    pub color: Color,
+    pub width: f32,
+}
+
+impl MapHighlight {
+    /// The documented highlight: amber, 2 px.
+    pub const fn new() -> Self {
+        Self {
+            color: Color {
+                r: 1.0,
+                g: 0.65,
+                b: 0.0,
+                a: 1.0,
+            },
+            width: 2.0,
+        }
+    }
+
+    #[cfg(feature = "serde")]
+    fn is_default(&self) -> bool {
+        *self == Self::new()
+    }
+}
+
+#[cfg(feature = "serde")]
+fn highlight() -> MapHighlight {
+    MapHighlight::new()
+}
+
 /// A map chart's document: the single source of truth the renderer stores
 /// for a registered map chart.
 #[derive(Clone, Debug, PartialEq)]
@@ -140,6 +204,22 @@ pub struct MapConfig {
     pub background: Color,
     /// Drawn in order: later layers over earlier ones.
     pub layers: Vec<MapLayerStyle>,
+    /// The selected feature, drawn with [`Self::highlight`] in every tile
+    /// and level that holds it.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub selected: Option<MapFeature>,
+    /// How [`Self::selected`] is drawn.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "crate::map::config::highlight",
+            skip_serializing_if = "MapHighlight::is_default"
+        )
+    )]
+    pub highlight: MapHighlight,
 }
 
 impl MapConfig {
@@ -149,7 +229,15 @@ impl MapConfig {
             camera,
             background,
             layers: Vec::new(),
+            selected: None,
+            highlight: MapHighlight::new(),
         }
+    }
+
+    /// With `feature` selected.
+    pub fn with_selected(mut self, feature: Option<MapFeature>) -> Self {
+        self.selected = feature;
+        self
     }
 
     /// With `style` drawn over the layers before it.
@@ -175,8 +263,11 @@ impl MapConfig {
             return Err(MapConfigError::Camera("zoom outside 0..=31"));
         }
         let color_ok = |c: &Color| [c.r, c.g, c.b, c.a].iter().all(|v| (0.0..=1.0).contains(v));
-        if !color_ok(&self.background) {
+        if !color_ok(&self.background) || !color_ok(&self.highlight.color) {
             return Err(MapConfigError::Color);
+        }
+        if !(self.highlight.width.is_finite() && self.highlight.width >= 0.0) {
+            return Err(MapConfigError::Width);
         }
         for style in &self.layers {
             if !(style.line_width.is_finite() && style.line_width >= 0.0) {

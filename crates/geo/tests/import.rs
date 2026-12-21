@@ -480,5 +480,26 @@ fn the_archive_serves_every_tile_it_holds() {
     }
     // Far from the data: nothing.
     assert_eq!(source.tile(TileId::new(8, 0, 0).unwrap()), TileReply::Empty);
+    // The layer table: the feature count, the name and the attributes a
+    // picked feature reads.
+    assert_eq!(source.feature_count(0), Some(3));
+    assert_eq!(source.feature_count(1), None);
+    assert_eq!(source.layer_name(0), Some("city"));
+    assert_eq!(
+        source.attribute_names(0).collect::<Vec<_>>(),
+        ["name", "pop"]
+    );
+    use figgy_geo::AttributeValue;
+    use model::map::MapFeature;
+    assert_eq!(
+        source.attribute(MapFeature::new(0, 0), "pop"),
+        Some(AttributeValue::Number(12.5))
+    );
+    assert_eq!(
+        source.attribute(MapFeature::new(0, 1), "name"),
+        Some(AttributeValue::Category("river"))
+    );
+    assert_eq!(source.attribute(MapFeature::new(0, 2), "pop"), None);
+    assert_eq!(source.attribute(MapFeature::new(0, 9), "pop"), None);
     assert!(figgy_geo::PmTilesSource::from_bytes(b"not an archive".to_vec()).is_err());
 }

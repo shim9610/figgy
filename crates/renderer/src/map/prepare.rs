@@ -243,8 +243,17 @@ impl MapCache {
         let styles = styles(config, scale, self.pipelines.format.is_srgb());
         let globals = GlobalsGpu {
             size: [physical.0 as f32, physical.1 as f32],
-            pad: [0; 2],
+            selected: config
+                .selected
+                .map_or([0, 0], |f| [f.layer.wrapping_add(1), f.feature]),
             background: color(config.background, self.pipelines.format.is_srgb()),
+            highlight: color(config.highlight.color, self.pipelines.format.is_srgb()),
+            widen: [
+                config.highlight.width * 0.5 * scale,
+                PICK_REACH * scale,
+                0.0,
+                0.0,
+            ],
         };
         let globals = self.upload(
             "map globals",
@@ -288,9 +297,12 @@ impl MapCache {
             })
         })?;
         Ok(MapFrame {
+            gpu: self.gpu.clone(),
             size: physical,
+            scale,
             target: self.pipelines.target.clone(),
             export: self.pipelines.export_set().clone(),
+            pick: self.pipelines.pick.clone(),
             bind_group,
             calls,
             pending,
@@ -325,7 +337,9 @@ impl MapCache {
     }
 }
 
-/// A colour as the shader reads it: straight alpha, sRGB-encoded.
+/// How far past a line or point a pick still takes it, in logical pixels.
+pub(crate) const PICK_REACH: f32 = 3.0;
+
 /// `c` (straight alpha, sRGB-encoded) premultiplied, in the encoding of a
 /// target that stores sRGB (`srgb`, converted to linear) or not. Done once
 /// per frame here, so no vertex or fragment converts a colour.
@@ -358,7 +372,12 @@ fn styles(config: &MapConfig, scale: f32, srgb: bool) -> Vec<StyleGpu> {
             fill: s.fill.map_or(none, |c| color(c, srgb)),
             line: s.line.map_or(none, |c| color(c, srgb)),
             point: s.point.map_or(none, |c| color(c, srgb)),
-            sizes: [s.line_width * 0.5 * scale, s.point_radius * scale, 0.0, 0.0],
+            sizes: [
+                s.line_width * 0.5 * scale,
+                s.point_radius * scale,
+                f32::from_bits(s.layer),
+                0.0,
+            ],
         })
         .collect();
     if styles.is_empty() {
@@ -386,7 +405,7 @@ fn draws(
         widths: 0,
         vertex_count: 0,
         style: u32::MAX,
-        pad: 0,
+        features: 0,
         clip: [0.0, 0.0, w as f32, h as f32],
     }];
     let mut calls = vec![DrawCall {
@@ -400,27 +419,47 @@ fn draws(
             height: h,
         },
     }];
-    for (style_index, style) in config.layers.iter().enumerate() {
-        if !style.visible {
-            continue;
-        }
-        let kinds = [
-            (DrawKind::Fill, style.fill.is_some()),
-            (
-                // An opaque line looks the same blended once or twice at a
-                // join; only a translucent one pays for the join test.
-                if style.line.is_some_and(|c| c.a < 1.0) {
-                    DrawKind::LineJoined
-                } else {
-                    DrawKind::Line
-                },
-                style.line.is_some() && style.line_width > 0.0,
-            ),
-            (
-                DrawKind::Point,
-                style.point.is_some() && style.point_radius > 0.0,
-            ),
-        ];
+    // The selected feature's highlight, drawn after every layer with the
+    // first visible style of its layer.
+    let highlight = config.selected.and_then(|f| {
+        config
+            .layers
+            .iter()
+            .position(|s| s.visible && s.layer == f.layer)
+    });
+    let passes = config
+        .layers
+        .iter()
+        .enumerate()
+        .filter(|(_, style)| style.visible)
+        .map(|(i, style)| (i, style, false))
+        .chain(highlight.map(|i| (i, &config.layers[i], true)));
+    for (style_index, style, highlighting) in passes {
+        let kinds = if highlighting {
+            [
+                (DrawKind::LineHighlight, true),
+                (DrawKind::PointHighlight, true),
+                (DrawKind::Fill, false),
+            ]
+        } else {
+            [
+                (DrawKind::Fill, style.fill.is_some()),
+                (
+                    // An opaque line looks the same blended once or twice at a
+                    // join; only a translucent one pays for the join test.
+                    if style.line.is_some_and(|c| c.a < 1.0) {
+                        DrawKind::LineJoined
+                    } else {
+                        DrawKind::Line
+                    },
+                    style.line.is_some() && style.line_width > 0.0,
+                ),
+                (
+                    DrawKind::Point,
+                    style.point.is_some() && style.point_radius > 0.0,
+                ),
+            ]
+        };
         for (kind, drawn) in kinds {
             if !drawn {
                 continue;
@@ -438,13 +477,15 @@ fn draws(
                     // vertex of a ring starts a segment.
                     let vertices = match (kind, section.kind) {
                         (DrawKind::Fill, SectionKind::Fill) => Some(section.index_count),
-                        (DrawKind::Line | DrawKind::LineJoined, SectionKind::Fill) => {
-                            section.vertex_count.checked_mul(6)
-                        }
-                        (DrawKind::Line | DrawKind::LineJoined, SectionKind::Line) => {
-                            section.vertex_count.saturating_sub(1).checked_mul(6)
-                        }
-                        (DrawKind::Point, SectionKind::Point) => {
+                        (
+                            DrawKind::Line | DrawKind::LineJoined | DrawKind::LineHighlight,
+                            SectionKind::Fill,
+                        ) => section.vertex_count.checked_mul(6),
+                        (
+                            DrawKind::Line | DrawKind::LineJoined | DrawKind::LineHighlight,
+                            SectionKind::Line,
+                        ) => section.vertex_count.saturating_sub(1).checked_mul(6),
+                        (DrawKind::Point | DrawKind::PointHighlight, SectionKind::Point) => {
                             section.vertex_count.checked_mul(6)
                         }
                         _ => continue,
@@ -471,7 +512,7 @@ fn draws(
                             | u32::from(section.item_width) << 16,
                         vertex_count: section.vertex_count,
                         style: style_index as u32,
-                        pad: 0,
+                        features: word(section.item_features),
                         clip: [
                             tile.clip.x as f32,
                             tile.clip.y as f32,

@@ -28,4 +28,12 @@ pub trait MapSource {
 
     /// Tile `id`'s payload.
     fn tile(&self, id: TileId) -> TileReply<'_>;
+
+    /// How many features layer `layer` holds (its ids are `0..count`), or
+    /// `None` when the source does not know. Stepping the selection wraps
+    /// at the count; without one it stops at id 0 and never wraps forward.
+    fn feature_count(&self, layer: u32) -> Option<u64> {
+        let _ = layer;
+        None
+    }
 }
