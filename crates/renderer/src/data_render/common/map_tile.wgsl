@@ -6,10 +6,8 @@
 struct MapGlobals {
     // The frame's size in physical pixels.
     size: vec2<f32>,
-    // 1 when the target stores sRGB (the colours are converted to linear).
-    srgb: u32,
-    _pad: u32,
-    // The background, straight alpha, sRGB-encoded.
+    _pad: vec2<u32>,
+    // The background, premultiplied, in the target's encoding.
     background: vec4<f32>,
 }
 
@@ -22,10 +20,15 @@ struct MapDraw {
     size: f32,
     // The tile's buffer as a fraction of its edge (FGM header `buffer`).
     buffer: f32,
-    // The first word of the tile's payload in the arena.
-    base: u32,
-    // The section's index in the payload's section table.
-    section: u32,
+    // The section's streams as words of the arena (the tile's payload base
+    // plus the FGM offsets), read from its table entry on the CPU.
+    vertices: u32,
+    indices: u32,
+    items: u32,
+    starts: u32,
+    // The FGM section kind, index width and item width in bytes 0, 1, 2.
+    widths: u32,
+    vertex_count: u32,
     // The style's index; `MAP_BACKGROUND` draws the background.
     style: u32,
     _pad: u32,
@@ -34,6 +37,7 @@ struct MapDraw {
     clip: vec4<f32>,
 }
 
+// Colours premultiplied, in the target's encoding (converted on the CPU).
 struct MapStyle {
     fill: vec4<f32>,
     line: vec4<f32>,
@@ -62,19 +66,17 @@ struct MapSection {
     starts: u32,
 }
 
-// The section table entry of draw `d`: the header is 8 words, an entry 16.
+// The section of draw `d`.
 fn map_section(d: MapDraw) -> MapSection {
-    let e = d.base + 8u + 16u * d.section;
-    let widths = map_arena[e + 1u];
     var s: MapSection;
-    s.kind = widths & 0xffu;
-    s.vertex_count = map_arena[e + 2u];
-    s.index_width = (widths >> 8u) & 0xffu;
-    s.item_width = (widths >> 16u) & 0xffu;
-    s.vertices = d.base + map_arena[e + 6u] / 4u;
-    s.indices = d.base + map_arena[e + 7u] / 4u;
-    s.items = d.base + map_arena[e + 8u] / 4u;
-    s.starts = d.base + map_arena[e + 9u] / 4u;
+    s.kind = d.widths & 0xffu;
+    s.index_width = (d.widths >> 8u) & 0xffu;
+    s.item_width = (d.widths >> 16u) & 0xffu;
+    s.vertex_count = d.vertex_count;
+    s.vertices = d.vertices;
+    s.indices = d.indices;
+    s.items = d.items;
+    s.starts = d.starts;
     return s;
 }
 
@@ -113,13 +115,7 @@ fn map_inside(p: vec2<f32>, clip: vec4<f32>) -> bool {
 // primitive has no area and draws nothing.
 const MAP_SKIPPED: vec4<f32> = vec4<f32>(2.0, 2.0, 0.0, 1.0);
 
-// The premultiplied output of straight-alpha sRGB-encoded `color` at
-// `coverage`, in the target's encoding.
-fn map_output(color: vec4<f32>, coverage: f32) -> vec4<f32> {
-    var rgb = color.rgb;
-    if map_globals.srgb == 1u {
-        rgb = select(pow((rgb + 0.055) / 1.055, vec3<f32>(2.4)), rgb / 12.92, rgb <= vec3<f32>(0.04045));
-    }
-    let a = color.a * clamp(coverage, 0.0, 1.0);
-    return vec4<f32>(rgb * a, a);
+// A fragment's output: the premultiplied colour (`MapStyle`) at `coverage`.
+fn map_output(premultiplied: vec4<f32>, coverage: f32) -> vec4<f32> {
+    return premultiplied * clamp(coverage, 0.0, 1.0);
 }

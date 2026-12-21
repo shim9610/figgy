@@ -3443,7 +3443,7 @@
           "binding": 2,
           "buffer": {
             "hasDynamicOffset": false,
-            "minBindingSize": 48,
+            "minBindingSize": 64,
             "type": "read-only-storage"
           },
           "visibility": 1
@@ -8854,13 +8854,13 @@
         }
       },
       "kind": "render",
-      "source": "9f90e8c1f4fa88a1"
+      "source": "bf1b28a36e9ae06c"
     },
     {
       "descriptor": {
         "fragment": {
           "constants": {},
-          "entryPoint": "fs_fill",
+          "entryPoint": "fs_fill_clipped",
           "targets": [
             {
               "blend": {
@@ -8900,7 +8900,7 @@
         }
       },
       "kind": "render",
-      "source": "9f90e8c1f4fa88a1"
+      "source": "bf1b28a36e9ae06c"
     },
     {
       "descriptor": {
@@ -9264,13 +9264,13 @@
         }
       },
       "kind": "render",
-      "source": "9f90e8c1f4fa88a1"
+      "source": "bf1b28a36e9ae06c"
     },
     {
       "descriptor": {
         "fragment": {
           "constants": {},
-          "entryPoint": "fs_line",
+          "entryPoint": "fs_line_clipped",
           "targets": [
             {
               "blend": {
@@ -9310,7 +9310,99 @@
         }
       },
       "kind": "render",
-      "source": "9f90e8c1f4fa88a1"
+      "source": "bf1b28a36e9ae06c"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_line_joined",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "map line joined",
+        "layout": 43,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_line_joined"
+        }
+      },
+      "kind": "render",
+      "source": "bf1b28a36e9ae06c"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_line_joined_clipped",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "map line joined",
+        "layout": 43,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_line_joined"
+        }
+      },
+      "kind": "render",
+      "source": "bf1b28a36e9ae06c"
     },
     {
       "descriptor": {
@@ -16914,13 +17006,13 @@
         }
       },
       "kind": "render",
-      "source": "9f90e8c1f4fa88a1"
+      "source": "bf1b28a36e9ae06c"
     },
     {
       "descriptor": {
         "fragment": {
           "constants": {},
-          "entryPoint": "fs_point",
+          "entryPoint": "fs_point_clipped",
           "targets": [
             {
               "blend": {
@@ -16960,7 +17052,7 @@
         }
       },
       "kind": "render",
-      "source": "9f90e8c1f4fa88a1"
+      "source": "bf1b28a36e9ae06c"
     },
     {
       "descriptor": {

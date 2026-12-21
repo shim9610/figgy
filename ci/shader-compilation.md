@@ -1512,6 +1512,61 @@ change (median of three runs):
   which is bound by vertex work.
 - Peak RSS grows with lavapipe's vertex buffers for the extra line draws.
 
+### Map frame optimization (#699)
+
+The map's frames get cheaper on a CPU rasterizer, with exports
+byte-identical (the three Natural Earth archives' first and last views, and
+every `map_render` image):
+
+- Style colours are premultiplied, in the target's encoding, once per frame
+  on the CPU; no fragment converts sRGB.
+- A draw record (now 64 bytes) carries the section's stream words, widths
+  and vertex count, so no vertex reads the section table.
+- Opaque lines and translucent lines have their own pipelines
+  (`vs_line`/`fs_line` and `vs_line_joined`/`fs_line_joined`). The opaque
+  entry's outputs drop the join test's neighbours and flags, and the fill
+  entry's drop the line shape: on lavapipe every interpolated output costs
+  per triangle even when the fragment stage does not read it.
+- Each fragment entry has a `_clipped` twin, used only at more than one
+  sample, which discards a pixel outside the draw's clip. A single-sampled
+  target relies on the scissor, whose whole-pixel edges are the clip
+  (`single_sampled_targets_draw_buffered_geometry_once`). A pipeline
+  constant did not remove the branch on lavapipe; separate entries do.
+
+The `map` module grows from 12,357 to 14,627 bytes, and the map creates
+eight pipelines instead of six. The bind group layout does not change.
+
+Median of three runs, with the shader cache off, before and after
+alternating in the same session:
+
+| Pipeline | lavapipe, before | lavapipe, after | SwiftShader, before | SwiftShader, after |
+|---|---:|---:|---:|---:|
+| Module `map` | 6.7 ms | 6.5 ms | 3.4 ms | 4.0 ms |
+| Fill, 1x / 4x | 3.6 / 3.0 ms | 2.5 / 2.5 ms | 15.3 / 10.0 ms | 11.3 / 8.7 ms |
+| Line, 1x / 4x | 7.1 / 6.9 ms | 5.2 / 5.6 ms | 24.5 / 19.7 ms | 18.8 / 17.2 ms |
+| Translucent line, 1x / 4x | (in Line) | 6.4 / 6.4 ms | (in Line) | 22.5 / 20.5 ms |
+| Point, 1x / 4x | 3.4 / 3.4 ms | 2.5 / 2.7 ms | 11.0 / 7.4 ms | 8.5 / 7.9 ms |
+| All pipelines | 27.4 ms | 33.8 ms | 87.9 ms | 115.4 ms |
+
+Every pipeline that existed compiles faster, but the two translucent line
+pipelines are new: creating the map's pipelines costs about 6 ms more on
+lavapipe and 28 ms more on SwiftShader, once per renderer, when its first
+map chart is registered. Repeat creations stay under 0.5 ms.
+
+Frames, from `map_bench` on lavapipe at 1920×1080, median of three runs,
+alternating with the code before the change:
+
+| Archive | Frame median, before | after | First frame, before | after | Peak RSS, before | after |
+|---|---:|---:|---:|---:|---:|---:|
+| Countries, fills and outlines | 35.5 ms | 28.9 ms | 0.153 s | 0.147 s | 197 MiB | 190 MiB |
+| Roads (opaque) | 65.0 ms | 58.9 ms | 0.325 s | 0.323 s | 215 MiB | 216 MiB |
+| Places | 6.6 ms | 4.4 ms | 0.109 s | 0.110 s | 137 MiB | 139 MiB |
+
+A map chart has no picking yet (phase 3 of #699), so there is no first-pick
+row. In the same session MapLibre Native 6.4.1 (llvmpipe GL under Xvfb,
+the same data cut by tippecanoe, the same fly-through) draws these in 18.1,
+32.1 and 3.4 ms, with peak RSS of 368, 487 and 275 MiB.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
