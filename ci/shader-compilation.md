@@ -1567,6 +1567,61 @@ row. In the same session MapLibre Native 6.4.1 (llvmpipe GL under Xvfb,
 the same data cut by tippecanoe, the same fly-through) draws these in 18.1,
 32.1 and 3.4 ms, with peak RSS of 368, 487 and 275 MiB.
 
+### Map interactions (#699)
+
+Phase 3 of #699 adds picks, the selected feature's highlight and the
+decorations. The `map` module grows from 14,627 to 19,840 bytes (the
+pick and highlight entries, the feature and layer reads); the globals grow
+from 32 to 64 bytes and the draw record's padding word becomes the
+section's feature stream, so the record stays 64 bytes. Seven pipelines
+are new, created with the map's other pipelines when the first map chart
+is registered: a line and a point highlight per sample count (their
+fragment stages are the opaque line's and the point's) and three pick
+pipelines into an `Rg32Uint` target. The title, legend and scale bar are
+drawn with the existing fullscreen textured pipeline, created by the first
+frame that has one; a map without decorations creates none.
+
+Median of three runs, with the shader cache off, before (68695376) and
+after; lavapipe from `all_shader_compilation_times_and_entry_coverage`,
+SwiftShader from `ci/shader_compile.cjs` over the map module and its
+pipelines alone:
+
+| Pipeline | lavapipe, before | lavapipe, after | SwiftShader, before | SwiftShader, after |
+|---|---:|---:|---:|---:|
+| Module `map` | 12.4 ms | 12.3 ms | 6.8 ms | 6.7 ms |
+| Fill, 1x / 4x | 3.5 / 4.6 ms | 4.2 / 3.6 ms | 19.5 / 14.8 ms | 16.1 / 14.8 ms |
+| Line, 1x / 4x | 8.4 / 9.5 ms | 8.4 / 8.3 ms | 29.7 / 29.3 ms | 24.5 / 27.4 ms |
+| Translucent line, 1x / 4x | 10.0 / 11.0 ms | 9.3 / 8.4 ms | 39.0 / 34.8 ms | 28.2 / 34.5 ms |
+| Point, 1x / 4x | 4.3 / 3.7 ms | 4.0 / 5.3 ms | 14.4 / 13.0 ms | 16.2 / 14.9 ms |
+| Line highlight, 1x / 4x | | 9.9 / 9.1 ms | | 33.2 / 29.6 ms |
+| Point highlight, 1x / 4x | | 6.1 / 7.4 ms | | 21.0 / 12.2 ms |
+| Fill / line / point pick | | 4.3 / 8.7 / 6.5 ms | | 20.3 / 28.4 / 18.1 ms |
+| All pipelines | 56.4 ms (47.1–58.8) | 106.4 ms (94.6–110.3) | 201.9 ms (178.5–223.5) | 347.5 ms (322.1–357.3) |
+
+The pipelines that existed compile in the same time; the seven new ones
+cost about 50 ms on lavapipe and 146 ms on SwiftShader, once per renderer,
+when its first map chart is registered. (This run's lavapipe totals are
+higher than the previous section's because the whole compile test runs
+beside them.)
+
+Frames, from `map_bench` on lavapipe at 1920×1080, alternating the two
+builds; a map without a selection or decorations draws the same calls as
+before:
+
+| Archive | Frame median, before | after | First frame, before | after | Peak RSS, before | after |
+|---|---:|---:|---:|---:|---:|---:|
+| Countries, fills and outlines | 33.5 ms (32.1–34.2) | 33.0 ms (32.7–36.9) | 0.177 s | 0.215 s | 195 MiB | 202 MiB |
+| Roads (opaque), seven runs | 64.9 ms (62.6–74.6) | 68.9 ms (64.9–73.6) | 0.366 s | 0.399 s | 270 MiB | 276 MiB |
+| Places | 6.9 ms (5.7–7.2) | 6.4 ms (6.0–6.9) | 0.145 s | 0.193 s | 148 MiB | 154 MiB |
+
+Frame times are within the runs' spread (the normal entries pass a
+constant zero widening, and no varying changed); the first frame pays the
+new pipelines. Picks on the fly-through's last view (`map_bench` now
+reports them), median of three runs: the first pick takes 9.7 ms
+(countries), 9.8 ms (roads) and 8.2 ms (places), with one outlier per
+archive's first run of 100.6 and 45.8 ms; later picks take 0.9, 2.7 and
+0.4 ms. A pick draws the visible calls once more into a 1×1 target.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도

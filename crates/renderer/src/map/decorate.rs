@@ -145,18 +145,21 @@ fn emit_title(config: &MapConfig, f: &Frame, sink: &mut dyn Sink) {
 }
 
 fn emit_legend(config: &MapConfig, legend: &MapLegend, f: &Frame, sink: &mut dyn Sink) {
-    let rows: Vec<(usize, String, TextExtents)> = config
-        .layers
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| s.visible)
-        .map(|(i, _)| {
-            let name = layer_name(config, i);
-            let m = plain(&name, &legend.font_family, legend.font_size, f.scale);
-            (i, name, m)
-        })
-        .collect();
-    if rows.is_empty() {
+    // The visible styles, each with its name and its measured text.
+    let rows = || {
+        config
+            .layers
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.visible)
+            .map(|(i, s)| {
+                let name = layer_name(config, i);
+                let m = plain(&name, &legend.font_family, legend.font_size, f.scale);
+                (s, name, m)
+            })
+    };
+    let (count, text_w) = rows().fold((0usize, 0.0f32), |(n, w), r| (n + 1, w.max(r.2.width)));
+    if count == 0 {
         return;
     }
     let line = font_line_metrics(
@@ -166,9 +169,8 @@ fn emit_legend(config: &MapConfig, legend: &MapLegend, f: &Frame, sink: &mut dyn
     );
     let (ascent, descent) = (line.ascent / f.scale, line.descent / f.scale);
     let row = (ascent + descent).max(SWATCH) + 4.0;
-    let text_w = rows.iter().map(|r| r.2.width).fold(0.0f32, f32::max);
     let width = PAD + SWATCH + GAP + text_w + PAD;
-    let height = PAD * 2.0 + row * rows.len() as f32 - 4.0;
+    let height = PAD * 2.0 + row * count as f32 - 4.0;
     let offset = config.decorations.effective_offset(&DecorationId::Legend);
     let x = f.area.x + f.area.width - INSET - width + offset[0];
     let y = f.area.y + INSET + offset[1];
@@ -187,9 +189,8 @@ fn emit_legend(config: &MapConfig, legend: &MapLegend, f: &Frame, sink: &mut dyn
             tag: "legend",
         }),
     );
-    for (k, (index, name, m)) in rows.iter().enumerate() {
+    for (k, (style, name, m)) in rows().enumerate() {
         let top = y + PAD + row * k as f32;
-        let style = &config.layers[*index];
         let swatch = RectF {
             x: x + PAD,
             y: top + (row - 4.0 - SWATCH) * 0.5,
@@ -215,13 +216,13 @@ fn emit_legend(config: &MapConfig, legend: &MapLegend, f: &Frame, sink: &mut dyn
             Slot::Above,
             &PlacedText {
                 text: TextRef::Plain {
-                    text: name,
+                    text: &name,
                     family: &legend.font_family,
                     size: legend.font_size,
                     color: legend.text_color,
                 },
                 origin: (x + PAD + SWATCH + GAP, baseline),
-                extents: *m,
+                extents: m,
                 rotation: None,
                 outline: None,
             },
