@@ -233,7 +233,42 @@ through its `MapChartId`; no general chart call takes it.
   scissor. A multisampled target also tests each pixel in the fragment
   stage (the `_clipped` entries), since some implementations apply the
   scissor per sample; a single-sampled target needs only the scissor.
-- **Exports.** PNG and RGBA exports draw at 4x MSAA and resolve.
+- **Exports.** PNG and RGBA exports draw the tiles at 4x MSAA and
+  resolve, then draw the decorations and the annotation layer over the
+  resolved image in a single-sample pass.
+
+### Interactions
+
+- **Picks.** `MapFrame::pick(position)` draws every pickable call into a
+  1x1 `Rg32Uint` target placed under the position, with the draw's own
+  geometry: lines and points reach 3 logical px further, fills take their
+  triangles. The last draw wins, so the feature on top is picked. It
+  answers a `MapFeature` (archive layer and feature id) or nothing; the
+  background is not pickable. Each section carries its items' feature ids
+  (the `item features` stream), so no CPU lookup is involved.
+- **Selection.** `MapConfig::selected` names one feature. After every
+  layer, the selected feature's lines, fill outlines and points draw again
+  in `MapConfig::highlight` (colour and width), with the first visible
+  style of its layer. Only the selected feature's vertices are kept; the
+  others are moved off screen by the vertex stage. `step_selection` walks
+  dense feature ids (wrapping at `MapSource::feature_count` when the source
+  knows it) and the visible layers.
+- **Decorations.** The title (a band above the map), the legend (a swatch
+  and name per visible style, top right of the map) and the scale bar
+  (bottom left: the longest 1, 2 or 5 x 10^k metres within 100 px at the
+  camera's latitude) are drawn on the CPU into one texture over the
+  tiles, with the selected decoration's selection box. They are
+  `DecorationId::ChartTitle`, `Legend` and `ScaleBar` in a
+  `HitMap<MapConfig>` (`MapFrame::decorations`), with the data area
+  (`DecorationId::DataArea`, the map's own rectangle) behind them:
+  hit-tested, dragged (with snapping) and, for the data area, resized
+  through the common contract. The map draws inside the data area and is
+  cut by it. Without a title, legend or scale bar nothing is rasterized
+  and the map fills the canvas, as before.
+- **Annotation layer.** `MapConfig::annotations` is the shared annotation
+  layer, prepared with `MapChartMut::prepare_annotations(&frame)` and
+  drawn after the frame. Until the map's coordinate axes (phase 4) items
+  anchor by ratio of the data area.
 
 Known limits of this phase: segments that are not consecutive in one item
 still blend twice where they overlap (a hairpin, two runs meeting end to

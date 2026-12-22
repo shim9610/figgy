@@ -3,6 +3,7 @@
 //! placement, and eviction from a small tile arena.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use model::map::fgm::{self, SectionData, SectionKind};
 
@@ -190,6 +191,7 @@ fn buffered_geometry_draws_once_on_a_single_sample_target() {
                 &archive,
                 (300, 300),
                 scale,
+                crate::layout::SnapGuides::NONE,
             )
             .unwrap();
         let size = frame.size();
@@ -213,7 +215,15 @@ fn a_region_draw_matches_the_whole_draw_and_touches_nothing_else() {
     let (mut cache, mut arena) = setup(1);
     let (archive, config) = seam_archive();
     let frame = cache
-        .prepare(&mut arena, chart_id(1), &config, &archive, (200, 150), 1.0)
+        .prepare(
+            &mut arena,
+            chart_id(1),
+            &config,
+            &archive,
+            (200, 150),
+            1.0,
+            crate::layout::SnapGuides::NONE,
+        )
         .unwrap();
     let whole = pixels(cache.gpu(), (200, 150), 1, |pass| frame.draw(pass));
     let area = Rect {
@@ -334,6 +344,7 @@ fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
             &archive,
             (512, 512),
             1.0,
+            crate::layout::SnapGuides::NONE,
         )
         .unwrap();
     assert!(arena.stats().1 >= 2);
@@ -349,6 +360,7 @@ fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
                 &archive,
                 (256, 256),
                 1.0,
+                crate::layout::SnapGuides::NONE,
             )
             .unwrap();
     }
@@ -364,6 +376,7 @@ fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
             &archive,
             (512, 512),
             1.0,
+            crate::layout::SnapGuides::NONE,
         )
         .unwrap();
     let image = pixels(cache.gpu(), kept.size(), 1, |pass| kept.draw(pass));
@@ -375,10 +388,44 @@ fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
             &archive,
             (512, 512),
             1.0,
+            crate::layout::SnapGuides::NONE,
         )
         .unwrap();
     assert!(arena.stats().0 > capacity, "grew while a frame was alive");
     let again = pixels(cache.gpu(), kept.size(), 1, |pass| kept.draw(pass));
     assert_eq!(image, again, "the kept frame draws as it did");
     assert!(image.iter().all(|p| *p == [0, 0, 0, 255]), "black tiles");
+}
+
+#[test]
+fn selection_style_and_camera_edits_copy_no_resident_tile_again() {
+    let (mut cache, mut arena) = setup(1);
+    let (archive, config) = seam_archive();
+    let prepare = |cache: &mut MapCache, arena: &mut MapArena, config: &MapConfig| {
+        cache
+            .prepare(
+                arena,
+                chart_id(1),
+                config,
+                &archive,
+                (300, 300),
+                1.0,
+                crate::layout::SnapGuides::NONE,
+            )
+            .unwrap()
+    };
+    let first = prepare(&mut cache, &mut arena, &config);
+    assert_eq!(arena.copies, 4, "the four visible tiles, once");
+    let mut edited = config.clone();
+    edited.selected = Some(MapFeature::new(0, 0));
+    let selected = prepare(&mut cache, &mut arena, &edited);
+    assert!(!Arc::ptr_eq(&first, &selected), "a new frame");
+    edited.layers[0].fill = Some(crate::Color::BLACK);
+    edited.highlight.width = 4.0;
+    prepare(&mut cache, &mut arena, &edited);
+    // A pan and a zoom inside the same level and tiles.
+    edited.camera.lon += 10.0;
+    edited.camera.zoom = 1.4;
+    prepare(&mut cache, &mut arena, &edited);
+    assert_eq!(arena.copies, 4, "no resident tile copied again");
 }

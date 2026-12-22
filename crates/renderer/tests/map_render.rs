@@ -7,8 +7,9 @@ use std::collections::{HashMap, HashSet};
 
 use model::map::fgm::{self, SectionData, SectionKind};
 use renderer::{
-    Color, ExportOptions, MapCamera, MapConfig, MapLayerStyle, MapSource, RasterImage, Renderer,
-    TileId, TileReply,
+    Color, DecorationId, ExportOptions, MapCamera, MapConfig, MapFeature, MapLayerStyle, MapLegend,
+    MapScaleBar, MapSource, RasterImage, Renderer, TileId, TileReply,
+    layout::{NudgeResult, RectF},
 };
 
 const RED: Color = Color::new(1.0, 0.0, 0.0, 1.0);
@@ -21,6 +22,8 @@ struct Archive {
     tiles: HashMap<TileId, Vec<u8>>,
     pending: HashSet<TileId>,
     max_level: u8,
+    /// Every layer's feature count, when the archive knows it.
+    features: Option<u64>,
 }
 
 impl MapSource for Archive {
@@ -34,6 +37,9 @@ impl MapSource for Archive {
         self.tiles
             .get(&id)
             .map_or(TileReply::Empty, |bytes| TileReply::Ready(bytes))
+    }
+    fn feature_count(&self, _layer: u32) -> Option<u64> {
+        self.features
     }
 }
 
@@ -663,4 +669,465 @@ fn a_bad_payload_is_refused_with_its_tile() {
         ),
         "{error:?}"
     );
+}
+
+#[test]
+fn picks_take_the_feature_on_top_at_1x_and_2x() {
+    let mut renderer = headless();
+    let mut archive = world();
+    // A second point, inside the square: the point layer draws over the
+    // fill, so it takes the pick there.
+    archive.tiles.insert(
+        id(0, 0, 0),
+        tile(&[
+            Section::rect(0, [0.25, 0.25, 0.75, 0.75]),
+            Section::line(1, &[[0.1, 0.1], [0.5, 0.1], [0.9, 0.1]]),
+            Section::points(2, &[[0.5, 0.9], [0.6, 0.6]]),
+        ]),
+    );
+    let map = renderer.register_map_chart(config(0.0)).unwrap();
+    for scale in [1.0f32, 2.0] {
+        let frame = renderer
+            .map_chart(map)
+            .unwrap()
+            .prepare(&archive, (512, 512), scale)
+            .unwrap();
+        let at = |x: f32, y: f32| frame.pick([x, y]).unwrap().resolve_blocking().unwrap();
+        assert_eq!(at(256.0, 256.0), Some(MapFeature::new(0, 0)), "the fill");
+        assert_eq!(
+            at(307.2, 307.2),
+            Some(MapFeature::new(2, 1)),
+            "a point over it"
+        );
+        assert_eq!(at(20.0, 300.0), None, "the background");
+        assert_eq!(at(150.0, 51.0), Some(MapFeature::new(1, 0)), "the line");
+        // Half-width 4 and a 3 px reach: 7.5 px from the line's axis.
+        assert_eq!(at(150.0, 58.0), Some(MapFeature::new(1, 0)), "near it");
+        assert_eq!(at(150.0, 60.0), None, "beyond the reach");
+        assert_eq!(
+            at(256.0, 471.0),
+            Some(MapFeature::new(2, 0)),
+            "near a point"
+        );
+        assert_eq!(at(256.0, 476.0), None);
+        assert_eq!(at(-1.0, 10.0), None, "outside the frame");
+        assert_eq!(at(f32::NAN, 10.0), None);
+    }
+}
+
+#[test]
+fn the_selected_feature_is_highlighted_at_1x_and_2x() {
+    let mut renderer = headless();
+    let archive = world();
+    let amber = [255, 166, 0, 255];
+    for (selected, inside, outside) in [
+        // The line: drawn again 1 px wider each side in the highlight.
+        (MapFeature::new(1, 0), [150, 54], [150, 58]),
+        // The square's outline: its style's line (none here, so 1 px)
+        // widened by 1 px each side, over the fill's edge at x = 128.
+        (MapFeature::new(0, 0), [128, 256], [131, 256]),
+        // The point: its radius 10 widened by 1.
+        (MapFeature::new(2, 0), [256, 470], [256, 474]),
+    ] {
+        let map = renderer
+            .register_map_chart(config(0.0).with_selected(Some(selected)))
+            .unwrap();
+        for scale in [1.0f32, 2.0] {
+            let image = renderer
+                .map_chart(map)
+                .unwrap()
+                .export_rgba_blocking(&archive, (512, 512), ExportOptions::panel(scale))
+                .unwrap();
+            save(
+                &image,
+                &format!("map_highlight_{}_{scale}x.png", selected.layer),
+            );
+            let s = scale as u32;
+            let at = |[x, y]: [u32; 2]| pixel(&image, x * s, y * s);
+            assert_eq!(at(inside), amber, "{selected:?} at {scale}x");
+            assert_ne!(at(outside), amber, "{selected:?} at {scale}x");
+            // Nothing else changes.
+            if selected.layer != 0 {
+                assert_eq!(at([256, 256]), [255, 0, 0, 255]);
+            }
+        }
+    }
+    // A selection in a layer no visible style draws, or of a feature no
+    // tile holds, highlights nothing.
+    let plain = renderer.register_map_chart(config(0.0)).unwrap();
+    let reference = renderer
+        .map_chart(plain)
+        .unwrap()
+        .export_rgba_blocking(&archive, (512, 512), ExportOptions::panel(1.0))
+        .unwrap();
+    for selected in [MapFeature::new(7, 0), MapFeature::new(1, 5)] {
+        let map = renderer
+            .register_map_chart(config(0.0).with_selected(Some(selected)))
+            .unwrap();
+        let image = renderer
+            .map_chart(map)
+            .unwrap()
+            .export_rgba_blocking(&archive, (512, 512), ExportOptions::panel(1.0))
+            .unwrap();
+        assert_eq!(image.rgba, reference.rgba, "{selected:?}");
+    }
+}
+
+#[test]
+fn step_selection_walks_dense_feature_ids_and_layers() {
+    let mut renderer = headless();
+    let mut archive = world();
+    archive.features = Some(3);
+    let map = renderer.register_map_chart(config(0.0)).unwrap();
+    let mut chart = renderer.map_chart(map).unwrap();
+    let selected = |chart: &renderer::MapChartMut<'_>| chart.config().unwrap().selected;
+    assert!(!chart.step_selection(&archive, 0, 0).unwrap());
+    assert!(chart.step_selection(&archive, 1, 0).unwrap());
+    assert_eq!(selected(&chart), Some(MapFeature::new(0, 0)), "the first");
+    chart.step_selection(&archive, 1, 0).unwrap();
+    assert_eq!(selected(&chart), Some(MapFeature::new(0, 1)));
+    chart.step_selection(&archive, -2, 0).unwrap();
+    assert_eq!(selected(&chart), Some(MapFeature::new(0, 2)), "wraps back");
+    chart.step_selection(&archive, 1, 0).unwrap();
+    assert_eq!(selected(&chart), Some(MapFeature::new(0, 0)), "wraps on");
+    chart.step_selection(&archive, 0, 1).unwrap();
+    assert_eq!(selected(&chart), Some(MapFeature::new(1, 0)), "next layer");
+    chart.step_selection(&archive, 0, 2).unwrap();
+    assert_eq!(
+        selected(&chart),
+        Some(MapFeature::new(0, 0)),
+        "wraps layers"
+    );
+    // A source without counts stops at 0 and runs on without wrapping.
+    archive.features = None;
+    assert!(!chart.step_selection(&archive, -1, 0).unwrap());
+    chart.step_selection(&archive, 5, 0).unwrap();
+    assert_eq!(selected(&chart), Some(MapFeature::new(0, 5)));
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn the_document_round_trips_with_its_selection() {
+    let config = config(3.5)
+        .with_selected(Some(MapFeature::new(2, 41)))
+        .with_layer(MapLayerStyle::new(3).with_name("roads"));
+    let json = serde_json::to_string(&config).unwrap();
+    let back: MapConfig = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, config);
+    assert_eq!(serde_json::to_string(&back).unwrap(), json);
+    // A phase 2 document (no selection, highlight or names) reads back
+    // with the defaults and saves unchanged.
+    let old = r#"{"camera":{"lon":0.0,"lat":0.0,"zoom":1.0},"background":{"r":1.0,"g":1.0,"b":1.0,"a":1.0},"layers":[{"layer":0,"line_width":1.0,"point_radius":3.0}]}"#;
+    let read: MapConfig = serde_json::from_str(old).unwrap();
+    assert_eq!(read.selected, None);
+    assert_eq!(serde_json::to_string(&read).unwrap(), old);
+}
+
+/// `config(0)` with a title, a legend and a scale bar.
+fn decorated() -> MapConfig {
+    let mut c = config(0.0)
+        .with_title("World")
+        .with_legend(Some(MapLegend::new()))
+        .with_scale_bar(Some(MapScaleBar::new()));
+    c.layers[0] = c.layers[0].clone().with_name("land");
+    c
+}
+
+/// How many pixels of `image` in `r` (logical, at `s`) are dark: text and
+/// bar ink.
+fn dark(image: &RasterImage, r: RectF, s: u32) -> usize {
+    let (x0, y0) = ((r.x.max(0.0) as u32) * s, (r.y.max(0.0) as u32) * s);
+    let (x1, y1) = (
+        (((r.x + r.width) as u32) * s).min(image.width),
+        (((r.y + r.height) as u32) * s).min(image.height),
+    );
+    (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let p = pixel(image, x, y);
+            p[0] < 120 && p[1] < 120 && p[2] < 120
+        })
+        .count()
+}
+
+#[test]
+fn the_title_legend_and_scale_bar_draw_over_the_map_at_1x_and_2x() {
+    let mut renderer = headless();
+    let archive = world();
+    let map = renderer.register_map_chart(decorated()).unwrap();
+    for scale in [1.0f32, 2.0] {
+        let frame = renderer
+            .map_chart(map)
+            .unwrap()
+            .prepare(&archive, (512, 560), scale)
+            .unwrap();
+        let config = renderer.map_chart(map).unwrap().config().unwrap().clone();
+        let ids: Vec<DecorationId> = frame.decoration_ids().map(|(_, id)| id).collect();
+        assert_eq!(
+            ids,
+            [
+                DecorationId::DataArea,
+                DecorationId::ChartTitle,
+                DecorationId::ScaleBar,
+                DecorationId::Legend
+            ]
+        );
+        let bounds = |id: DecorationId| {
+            frame
+                .decoration_bounds(&config, frame.decoration(&id).unwrap())
+                .unwrap()
+        };
+        let area = bounds(DecorationId::DataArea);
+        // The title band takes the top; the map fills the rest.
+        assert!(area.y > 20.0 && area.y < 48.0, "{area:?}");
+        assert_eq!((area.x, area.width), (0.0, 512.0));
+        assert!((area.y + area.height - 560.0).abs() < 1e-3);
+        let title = bounds(DecorationId::ChartTitle);
+        assert!(title.y + title.height <= area.y, "{title:?} above {area:?}");
+        assert!((title.x + title.width * 0.5 - 256.0).abs() < 1.0, "centred");
+        let legend = bounds(DecorationId::Legend);
+        assert!(legend.x + legend.width <= 502.5 && legend.y >= area.y + 9.5);
+        let bar = bounds(DecorationId::ScaleBar);
+        assert!(bar.x >= 9.5 && bar.y + bar.height <= 550.5, "{bar:?}");
+
+        let image = renderer
+            .map_chart(map)
+            .unwrap()
+            .export_rgba_blocking(&archive, (512, 560), ExportOptions::panel(scale))
+            .unwrap();
+        save(&image, &format!("map_decorated_{scale}x.png"));
+        let s = scale as u32;
+        assert!(dark(&image, title, s) > 20 * s as usize, "the title's ink");
+        assert!(
+            dark(&image, legend, s) > 20 * s as usize,
+            "the legend's text"
+        );
+        assert!(
+            dark(&image, bar, s) > 40 * s as usize,
+            "the bar and its label"
+        );
+        // The legend's swatch is the land's red; the box sits on white.
+        let at = |x: f32, y: f32| pixel(&image, (x * scale) as u32, (y * scale) as u32);
+        assert_eq!(at(legend.x + 14.0, legend.y + 14.0), [255, 0, 0, 255]);
+        // The map moved down by the band: the square's centre is the
+        // area's centre.
+        let centre = [256.0, area.y + area.height * 0.5];
+        assert_eq!(at(centre[0], centre[1]), [255, 0, 0, 255]);
+        let pick = frame.pick(centre).unwrap().resolve_blocking().unwrap();
+        assert_eq!(pick, Some(MapFeature::new(0, 0)));
+        // Above the area, in the title band, no feature is picked.
+        assert_eq!(
+            frame
+                .pick([256.0, 2.0])
+                .unwrap()
+                .resolve_blocking()
+                .unwrap(),
+            None
+        );
+    }
+}
+
+#[test]
+fn a_map_without_decorations_draws_as_before() {
+    let mut renderer = headless();
+    let archive = world();
+    // `config` has none: the map fills the canvas (the phase 2 tests check
+    // its pixels). A legend over the map is the only change it makes.
+    let plain = renderer.register_map_chart(config(0.0)).unwrap();
+    let frame = renderer
+        .map_chart(plain)
+        .unwrap()
+        .prepare(&archive, (512, 512), 1.0)
+        .unwrap();
+    let config = config(0.0);
+    let area = frame
+        .decoration_bounds(&config, frame.decoration(&DecorationId::DataArea).unwrap())
+        .unwrap();
+    assert_eq!(
+        area,
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            width: 512.0,
+            height: 512.0
+        }
+    );
+    assert_eq!(frame.decoration_ids().count(), 1, "only the data area");
+}
+
+#[test]
+fn decorations_drag_snap_and_the_map_resizes() {
+    let mut renderer = headless();
+    let archive = world();
+    let map = renderer.register_map_chart(decorated()).unwrap();
+    let mut config = renderer.map_chart(map).unwrap().config().unwrap().clone();
+    let frame = renderer
+        .map_chart(map)
+        .unwrap()
+        .prepare(&archive, (512, 560), 1.0)
+        .unwrap();
+    let legend = frame.decoration(&DecorationId::Legend).unwrap();
+    let before = frame.decoration_bounds(&config, legend).unwrap();
+    // The legend is on top where it overlaps the map.
+    let inside = [before.x + 4.0, before.y + 4.0];
+    assert_eq!(frame.decoration_at(&config, inside), Some(legend));
+    assert_eq!(frame.decoration_at(&config, [-1.0, 4.0]), None);
+    assert_eq!(
+        frame.drag_decoration(&mut config, legend, -40.0, 25.0),
+        Some(NudgeResult::Moved)
+    );
+    assert_eq!(
+        config.decorations.effective_offset(&DecorationId::Legend),
+        [-40.0, 25.0]
+    );
+    let moved = frame.decoration_bounds(&config, legend).unwrap();
+    assert_eq!((moved.x, moved.y), (before.x - 40.0, before.y + 25.0));
+    // Off the canvas is refused and changes nothing.
+    let kept = config.clone();
+    assert!(matches!(
+        frame.drag_decoration(&mut config, legend, 900.0, 0.0),
+        Some(NudgeResult::Rejected(_))
+    ));
+    assert_eq!(config, kept);
+    // A snapped drag of the title lands on the canvas centre line.
+    let title = frame.decoration(&DecorationId::ChartTitle).unwrap();
+    let mut snap = renderer::layout::DragSnap::new(1.0);
+    frame
+        .drag_decoration_snapped(&mut config, title, 3.0, 0.0, &mut snap)
+        .unwrap();
+    let t = frame.decoration_bounds(&config, title).unwrap();
+    assert!(
+        (t.x + t.width * 0.5 - 256.0).abs() < 0.5,
+        "snapped back {t:?}"
+    );
+    // The data area resizes from its corner; the map follows it.
+    let area = frame.decoration(&DecorationId::DataArea).unwrap();
+    let a = frame.decoration_bounds(&config, area).unwrap();
+    let corner = [a.x + a.width, a.y + a.height];
+    let handle = frame
+        .decoration_resize_handle(&config, area, corner)
+        .expect("the corner handle");
+    assert_eq!(
+        frame.resize_decoration(&mut config, area, handle, -112.0, -120.0),
+        Some(NudgeResult::Moved)
+    );
+    let resized = config.decorations.data_area.unwrap();
+    assert_eq!((resized.width, resized.height), (400.0, a.height - 120.0));
+    renderer
+        .map_chart(map)
+        .unwrap()
+        .set_config(config.clone())
+        .unwrap();
+    let image = renderer
+        .map_chart(map)
+        .unwrap()
+        .export_rgba_blocking(&archive, (512, 560), ExportOptions::panel(1.0))
+        .unwrap();
+    save(&image, "map_resized.png");
+    let centre = [
+        resized.x + resized.width * 0.5,
+        resized.y + resized.height * 0.5,
+    ];
+    assert_eq!(
+        pixel(&image, centre[0] as u32, centre[1] as u32),
+        [255, 0, 0, 255]
+    );
+    // Right of the area the map is cut: the background shows.
+    assert_eq!(pixel(&image, 450, 300), [255, 255, 255, 255]);
+}
+
+#[test]
+fn the_selected_decoration_draws_its_selection_box() {
+    let mut renderer = headless();
+    let archive = world();
+    let map = renderer.register_map_chart(decorated()).unwrap();
+    let export = |renderer: &mut Renderer| {
+        renderer
+            .map_chart(map)
+            .unwrap()
+            .export_rgba_blocking(&archive, (512, 560), ExportOptions::panel(1.0))
+            .unwrap()
+    };
+    let plain = export(&mut renderer);
+    renderer
+        .map_chart(map)
+        .unwrap()
+        .edit_config(|c| c.decorations.selected = Some(DecorationId::Legend))
+        .unwrap();
+    let selected = export(&mut renderer);
+    save(&selected, "map_legend_selected.png");
+    assert_ne!(plain.rgba, selected.rgba);
+    // A frame is rebuilt for the selection, with no tile copied again
+    // (checked by the unit tests), and the same frame comes back while
+    // nothing changes.
+    let mut chart = renderer.map_chart(map).unwrap();
+    let a = chart.prepare(&archive, (512, 560), 1.0).unwrap();
+    let b = chart.prepare(&archive, (512, 560), 1.0).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&a, &b));
+}
+
+#[test]
+fn the_annotation_layer_draws_over_the_map_and_exports() {
+    use renderer::{Anchor, Annotation, AnnotationKind, AnnotationLayer, BoxStyle};
+    let mut renderer = headless();
+    let archive = world();
+    let note = Annotation::new(AnnotationKind::Text {
+        anchor: Anchor::Ratio { x: 0.2, y: 0.8 },
+        text: renderer::text::RichText::plain("note", Color::BLACK, 14.0, ""),
+        box_style: Some(
+            BoxStyle::new()
+                .with_fill(Color::WHITE)
+                .with_border_color(Color::BLACK)
+                .with_border_width(1.0)
+                .with_padding(8.0),
+        ),
+        align: Default::default(),
+    });
+    let config = config(0.0).with_annotations(AnnotationLayer::new().with_items(vec![note]));
+    let map = renderer.register_map_chart(config.clone()).unwrap();
+    for scale in [1.0f32, 2.0] {
+        let mut chart = renderer.map_chart(map).unwrap();
+        let frame = chart.prepare(&archive, (512, 512), scale).unwrap();
+        let layer = chart.prepare_annotations(&frame).unwrap();
+        assert!(layer.draws_overlay());
+        assert!(layer.render_warnings().is_empty());
+        assert_eq!(layer.size(), frame.size());
+        let again = chart.prepare_annotations(&frame).unwrap();
+        assert!(layer.shares_rasters_with(&again), "cached");
+        let id = layer.annotations().entries().next().unwrap().0;
+        let bounds = layer.annotations().bounds(id).unwrap();
+        // Anchored at 20 % across and 80 % down the map.
+        assert!(bounds.contains(102.4, 409.6), "{bounds:?}");
+        let image = chart
+            .export_rgba_blocking(&archive, (512, 512), ExportOptions::panel(scale))
+            .unwrap();
+        save(&image, &format!("map_annotation_{scale}x.png"));
+        assert!(dark(&image, bounds, scale as u32) > 10, "the note's text");
+    }
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn decorations_round_trip_and_title_offsets_are_refused() {
+    let mut config = decorated();
+    config.decorations = config.decorations.clone().with_data_area(Some(RectF {
+        x: 10.0,
+        y: 40.0,
+        width: 300.0,
+        height: 200.0,
+    }));
+    config.decorations.selected = Some(DecorationId::ScaleBar);
+    let json = serde_json::to_string(&config).unwrap();
+    let back: MapConfig = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, config);
+    assert_eq!(serde_json::to_string(&back).unwrap(), json);
+    // The title is written without offsets: they live in `decorations`.
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert!(value["chart_title"].get("offset_x").is_none());
+    let mut bad = decorated();
+    bad.chart_title.as_mut().unwrap().offset_x = 5.0;
+    assert_eq!(bad.validate(), Err(renderer::MapConfigError::TitleOffsets));
+    let mut bad = decorated();
+    bad.legend.as_mut().unwrap().font_size = 0.0;
+    assert_eq!(bad.validate(), Err(renderer::MapConfigError::Text));
 }

@@ -47,6 +47,9 @@ pub(crate) struct MapArena {
     /// The epochs of the frames bound to the current buffer, oldest first,
     /// each with a `Weak` of its frame's marker.
     live: VecDeque<(u64, Weak<()>)>,
+    /// How many payloads were copied in, for the SSOT tests.
+    #[cfg(test)]
+    pub(crate) copies: u64,
 }
 
 impl std::fmt::Debug for MapArena {
@@ -74,6 +77,8 @@ impl MapArena {
             tiles: HashMap::new(),
             epoch: 0,
             live: VecDeque::new(),
+            #[cfg(test)]
+            copies: 0,
         })
     }
 
@@ -159,6 +164,10 @@ impl MapArena {
         let size = len.div_ceil(ALIGN) * ALIGN;
         let offset = self.allocate(size, epoch)?;
         self.gpu.queue().write_buffer(&self.buffer, offset, payload);
+        #[cfg(test)]
+        {
+            self.copies += 1;
+        }
         self.tiles.insert(
             (chart, id),
             Resident {

@@ -3425,7 +3425,7 @@
           "binding": 0,
           "buffer": {
             "hasDynamicOffset": false,
-            "minBindingSize": 32,
+            "minBindingSize": 64,
             "type": "uniform"
           },
           "visibility": 3
@@ -8854,7 +8854,7 @@
         }
       },
       "kind": "render",
-      "source": "bf1b28a36e9ae06c"
+      "source": "0290beeca395a7c8"
     },
     {
       "descriptor": {
@@ -8900,7 +8900,41 @@
         }
       },
       "kind": "render",
-      "source": "bf1b28a36e9ae06c"
+      "source": "0290beeca395a7c8"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_fill_pick",
+          "targets": [
+            {
+              "format": "rg32uint",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "map fill pick",
+        "layout": 43,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_fill_pick"
+        }
+      },
+      "kind": "render",
+      "source": "0290beeca395a7c8"
     },
     {
       "descriptor": {
@@ -9244,6 +9278,52 @@
             }
           ]
         },
+        "label": "map line highlight",
+        "layout": 43,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_line_highlight"
+        }
+      },
+      "kind": "render",
+      "source": "0290beeca395a7c8"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_line",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
         "label": "map line",
         "layout": 43,
         "multisample": {
@@ -9264,7 +9344,53 @@
         }
       },
       "kind": "render",
-      "source": "bf1b28a36e9ae06c"
+      "source": "0290beeca395a7c8"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_line_clipped",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "map line highlight",
+        "layout": 43,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_line_highlight"
+        }
+      },
+      "kind": "render",
+      "source": "0290beeca395a7c8"
     },
     {
       "descriptor": {
@@ -9310,7 +9436,7 @@
         }
       },
       "kind": "render",
-      "source": "bf1b28a36e9ae06c"
+      "source": "0290beeca395a7c8"
     },
     {
       "descriptor": {
@@ -9356,7 +9482,7 @@
         }
       },
       "kind": "render",
-      "source": "bf1b28a36e9ae06c"
+      "source": "0290beeca395a7c8"
     },
     {
       "descriptor": {
@@ -9402,7 +9528,41 @@
         }
       },
       "kind": "render",
-      "source": "bf1b28a36e9ae06c"
+      "source": "0290beeca395a7c8"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_line_pick",
+          "targets": [
+            {
+              "format": "rg32uint",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "map line pick",
+        "layout": 43,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_line_pick"
+        }
+      },
+      "kind": "render",
+      "source": "0290beeca395a7c8"
     },
     {
       "descriptor": {
@@ -16986,6 +17146,52 @@
             }
           ]
         },
+        "label": "map point highlight",
+        "layout": 43,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_point_highlight"
+        }
+      },
+      "kind": "render",
+      "source": "0290beeca395a7c8"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_point",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
         "label": "map point",
         "layout": 43,
         "multisample": {
@@ -17006,7 +17212,53 @@
         }
       },
       "kind": "render",
-      "source": "bf1b28a36e9ae06c"
+      "source": "0290beeca395a7c8"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_point_clipped",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "map point highlight",
+        "layout": 43,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_point_highlight"
+        }
+      },
+      "kind": "render",
+      "source": "0290beeca395a7c8"
     },
     {
       "descriptor": {
@@ -17052,7 +17304,41 @@
         }
       },
       "kind": "render",
-      "source": "bf1b28a36e9ae06c"
+      "source": "0290beeca395a7c8"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_point_pick",
+          "targets": [
+            {
+              "format": "rg32uint",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "map point pick",
+        "layout": 43,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_point_pick"
+        }
+      },
+      "kind": "render",
+      "source": "0290beeca395a7c8"
     },
     {
       "descriptor": {

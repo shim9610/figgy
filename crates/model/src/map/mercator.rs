@@ -8,6 +8,9 @@
 
 use core::f64::consts::PI;
 
+/// The sphere Web Mercator projects, in metres (WGS 84's semi-major axis).
+pub const EARTH_RADIUS_M: f64 = 6_378_137.0;
+
 /// The latitude, in degrees, at which the Web Mercator square ends:
 /// `atan(sinh(π))`. Latitudes beyond it are clamped to it.
 pub const MAX_LATITUDE: f64 = 85.051_128_779_806_59;

@@ -9,7 +9,8 @@
 //! creation, the first tiles' upload and the draw, to the GPU's
 //! completion), the later frames' median and p99 (prepare, draw and GPU
 //! completion), the prepare alone (the CPU's camera update and tile
-//! uploads), the tile arena's size, and the process's peak RSS.
+//! uploads), the first pick on the last view and the median of ten more,
+//! the tile arena's size, and the process's peak RSS.
 
 use std::time::Instant;
 
@@ -121,6 +122,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         prepare.push(prepared);
         draws += frame.pending_tiles();
     }
+    // Picks on the last view: the first one, then the median of ten
+    // across the frame.
+    let last = renderer.map_chart(map)?.prepare(&source, size, 1.0)?;
+    let at = |k: u32| {
+        [
+            width as f32 * (0.1 + 0.08 * k as f32),
+            height as f32 * (0.5 + 0.03 * k as f32),
+        ]
+    };
+    let begin = Instant::now();
+    last.pick(at(0))?.resolve_blocking()?;
+    let first_pick = begin.elapsed().as_secs_f64();
+    let mut picks = Vec::with_capacity(10);
+    for k in 1..=10 {
+        let begin = Instant::now();
+        last.pick(at(k))?.resolve_blocking()?;
+        picks.push(begin.elapsed().as_secs_f64());
+    }
     if let Some(png) = &png {
         let bytes = renderer.map_chart(map)?.export_png_blocking(
             &source,
@@ -145,13 +164,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "{{\"archive\":{:?},\"tiles\":{},\"size\":[{width},{height}],\"first_frame_s\":{first:.3},\
          \"frame_ms_median\":{:.2},\"frame_ms_p99\":{:.2},\"prepare_ms_median\":{:.3},\
-         \"prepare_ms_p99\":{:.3},\"pending\":{draws},\"map_tiles_bytes\":{},\"peak_rss_mib\":{}}}",
+         \"prepare_ms_p99\":{:.3},\"first_pick_ms\":{:.2},\"pick_ms_median\":{:.2},\
+         \"pending\":{draws},\"map_tiles_bytes\":{},\"peak_rss_mib\":{}}}",
         path,
         source.tile_count(),
         quantile(&mut total, 0.5),
         quantile(&mut total, 0.99),
         quantile(&mut prepare, 0.5),
         quantile(&mut prepare, 0.99),
+        first_pick * 1e3,
+        quantile(&mut picks, 0.5),
         usage.live_bytes_of(renderer::GpuResourceKind::MapTiles),
         peak_rss_kib / 1024,
     );

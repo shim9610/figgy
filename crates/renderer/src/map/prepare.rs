@@ -13,8 +13,10 @@ use crate::gpu_memory::{GpuResourceKind, TrackedBuffer};
 use crate::layout::Rect;
 use crate::renderer::ChartId;
 
-use super::frame::{DrawCall, DrawGpu, DrawKind, GlobalsGpu, MapFrame, StyleGpu};
+use super::frame::{DrawCall, DrawGpu, DrawKind, GlobalsGpu, MapFrame, Overlay, StyleGpu};
 use super::{MapArena, MapConfig, MapError, MapPipelines, MapSource, TileId, TileReply};
+use crate::annotation::AnnotationPipeline;
+use crate::layout::SnapGuides;
 
 /// A tile's edge in logical pixels at its own level.
 pub(crate) const TILE_PX: f64 = 512.0;
@@ -118,7 +120,24 @@ struct Placed<'s> {
 pub(crate) struct MapCache {
     gpu: RendererDevice,
     pipelines: MapPipelines,
-    cached: Option<(MapConfig, (u32, u32), u32, Arc<MapFrame>)>,
+    cached: Option<(FrameKey, Arc<MapFrame>)>,
+    /// The fullscreen textured pipeline the decoration raster is drawn
+    /// with, created by the first frame that has a decoration to draw.
+    overlay: Option<AnnotationPipeline>,
+    /// The chart's annotation layer.
+    pub(crate) annotations: crate::annotation::RadialAnnotationCache,
+}
+
+/// What a frame is built from besides the tiles: the document, the logical
+/// size, the scale's bits, the snap guides drawn with the selection box
+/// and the font generation.
+#[derive(PartialEq)]
+struct FrameKey {
+    config: MapConfig,
+    size: (u32, u32),
+    scale: u32,
+    guides: SnapGuides,
+    fonts: u64,
 }
 
 impl MapCache {
@@ -127,6 +146,11 @@ impl MapCache {
             gpu,
             pipelines: pipelines.clone(),
             cached: None,
+            overlay: None,
+            annotations: crate::annotation::RadialAnnotationCache::new(
+                pipelines.format,
+                pipelines.sample_count,
+            ),
         }
     }
 
@@ -137,6 +161,11 @@ impl MapCache {
         {
             self.pipelines = pipelines.clone();
             self.cached = None;
+            self.overlay = None;
+            self.annotations = crate::annotation::RadialAnnotationCache::new(
+                pipelines.format,
+                pipelines.sample_count,
+            );
         }
     }
 
@@ -149,8 +178,10 @@ impl MapCache {
     }
 
     /// The frame of `config` at logical `size` and `scale`, the tiles read
-    /// from `source`. The last frame is returned again while the document,
-    /// size and scale are unchanged and it had no pending tile.
+    /// from `source`, with the snap guides `guides` drawn with the selected
+    /// decoration's selection box. The last frame is returned again while
+    /// the document, size, scale and guides are unchanged and it had no
+    /// pending tile.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare(
         &mut self,
@@ -160,41 +191,83 @@ impl MapCache {
         source: &dyn MapSource,
         size: (u32, u32),
         scale: f32,
+        guides: SnapGuides,
     ) -> crate::Result<Arc<MapFrame>> {
-        if let Some((cached, s, k, frame)) = &self.cached
-            && cached == config
-            && *s == size
-            && *k == scale.to_bits()
+        let guides = if config.decorations.selected.is_some() {
+            guides
+        } else {
+            SnapGuides::NONE
+        };
+        let fonts = crate::text_render::font_generation();
+        if let Some((key, frame)) = &self.cached
+            && key.config == *config
+            && key.size == size
+            && key.scale == scale.to_bits()
+            && key.guides == guides
+            && key.fonts == fonts
             && frame.pending == 0
         {
             return Ok(Arc::clone(frame));
         }
-        let frame = Arc::new(self.build(arena, chart, config, source, size, scale)?);
-        self.cached = Some((config.clone(), size, scale.to_bits(), Arc::clone(&frame)));
+        let frame = Arc::new(self.build(arena, chart, config, source, size, scale, guides)?);
+        self.cached = Some((
+            FrameKey {
+                config: config.clone(),
+                size,
+                scale: scale.to_bits(),
+                guides,
+                fonts,
+            },
+            Arc::clone(&frame),
+        ));
         Ok(frame)
     }
 
-    /// A new frame, never cached: an export's.
+    /// A new frame, never cached: an export's (without guides).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn build(
-        &self,
+        &mut self,
         arena: &mut MapArena,
         chart: ChartId,
         config: &MapConfig,
         source: &dyn MapSource,
         size: (u32, u32),
         scale: f32,
+        guides: SnapGuides,
     ) -> crate::Result<MapFrame> {
         let physical = physical_size(size, scale)?;
+        // The decorations first: they place the data area the tiles draw in.
+        let (decorations, layout, raster) =
+            super::decorate::layout(config, size, scale, Some(guides))?;
+        let overlay = match raster {
+            Some(rgba) => Some(self.upload_overlay(physical, &rgba)?),
+            None => None,
+        };
+        let area = physical_area(layout.area, scale, physical);
         let (epoch, live) = arena.begin()?;
-        let view = View::new(config, source.max_level(), physical, scale);
+        let view = View::new(
+            config,
+            source.max_level(),
+            (area.width.max(1), area.height.max(1)),
+            scale,
+        );
+        let offset = [area.x as f32, area.y as f32];
         let mut pending = 0usize;
         let mut tiles: Vec<Placed<'_>> = Vec::new();
         let ([i0, i1], [j0, j1]) = view.range();
         let n = 1i64 << view.level;
         for j in j0..=j1 {
             for i in i0..=i1 {
-                let Some(clip) = view.clip(i, j, physical) else {
+                if area.width == 0 || area.height == 0 {
+                    break;
+                }
+                let Some(clip) = view.clip(i, j, (area.width, area.height)) else {
                     continue;
+                };
+                let clip = Rect {
+                    x: clip.x + area.x,
+                    y: clip.y + area.y,
+                    ..clip
                 };
                 // Coordinates below 2^30 fit a u32.
                 let id = TileId {
@@ -232,7 +305,10 @@ impl MapCache {
                 tiles.push(Placed {
                     view: parsed,
                     base,
-                    origin: [view.edge(0, ia, up) as f32, view.edge(1, ja, up) as f32],
+                    origin: [
+                        view.edge(0, ia, up) as f32 + offset[0],
+                        view.edge(1, ja, up) as f32 + offset[1],
+                    ],
                     size: view.tile_px(up) as f32,
                     buffer: parsed.buffer() as f32 / 65_536.0,
                     clip,
@@ -243,8 +319,17 @@ impl MapCache {
         let styles = styles(config, scale, self.pipelines.format.is_srgb());
         let globals = GlobalsGpu {
             size: [physical.0 as f32, physical.1 as f32],
-            pad: [0; 2],
+            selected: config
+                .selected
+                .map_or([0, 0], |f| [f.layer.wrapping_add(1), f.feature]),
             background: color(config.background, self.pipelines.format.is_srgb()),
+            highlight: color(config.highlight.color, self.pipelines.format.is_srgb()),
+            widen: [
+                config.highlight.width * 0.5 * scale,
+                PICK_REACH * scale,
+                0.0,
+                0.0,
+            ],
         };
         let globals = self.upload(
             "map globals",
@@ -288,9 +373,21 @@ impl MapCache {
             })
         })?;
         Ok(MapFrame {
+            gpu: self.gpu.clone(),
             size: physical,
+            logical: size,
+            scale,
+            decorations,
+            space: model::annotation::PixelSpace {
+                panel: layout.canvas,
+                plot: layout.area,
+                x: model::annotation::AxisSpace::NONE,
+                y: model::annotation::AxisSpace::NONE,
+            },
+            overlay,
             target: self.pipelines.target.clone(),
             export: self.pipelines.export_set().clone(),
+            pick: self.pipelines.pick.clone(),
             bind_group,
             calls,
             pending,
@@ -299,6 +396,30 @@ impl MapCache {
             _styles: styles,
             _arena: arena_buffer,
             _live: live,
+        })
+    }
+
+    /// The decoration raster (`physical` pixels, premultiplied RGBA8) as
+    /// a texture with the pipelines that draw it.
+    fn upload_overlay(&mut self, physical: (u32, u32), rgba: &[u8]) -> crate::Result<Overlay> {
+        let ledger = self.gpu.ledger();
+        let needed = ledger
+            .total_bytes()
+            .saturating_add(u64::from(physical.0) * u64::from(physical.1) * 4);
+        let limit = ledger.budget_limit();
+        if needed > limit {
+            return Err(MapError::Budget { needed, limit }.into());
+        }
+        let gpu = &self.gpu;
+        let (format, samples) = (self.pipelines.format, self.pipelines.sample_count);
+        let pipeline = self.overlay.get_or_insert_with(|| {
+            AnnotationPipeline::new(&gpu.device(), gpu.pipeline_cache(), format, samples)
+        });
+        let layer = pipeline.upload(gpu, gpu.ledger(), "map decorations", physical, rgba)?;
+        Ok(Overlay {
+            layer,
+            pipeline: pipeline.pipeline.clone(),
+            target: pipeline.target.clone(),
         })
     }
 
@@ -325,7 +446,23 @@ impl MapCache {
     }
 }
 
-/// A colour as the shader reads it: straight alpha, sRGB-encoded.
+/// The data area `area` (logical pixels) in physical pixels: its edges
+/// rounded, cut by the frame of `physical` pixels.
+fn physical_area(area: crate::layout::RectF, scale: f32, (w, h): (u32, u32)) -> Rect {
+    let cut = |v: f32, max: u32| (v * scale).round().clamp(0.0, max as f32) as u32;
+    let (x0, x1) = (cut(area.x, w), cut(area.x + area.width, w));
+    let (y0, y1) = (cut(area.y, h), cut(area.y + area.height, h));
+    Rect {
+        x: x0,
+        y: y0,
+        width: x1.saturating_sub(x0),
+        height: y1.saturating_sub(y0),
+    }
+}
+
+/// How far past a line or point a pick still takes it, in logical pixels.
+pub(crate) const PICK_REACH: f32 = 3.0;
+
 /// `c` (straight alpha, sRGB-encoded) premultiplied, in the encoding of a
 /// target that stores sRGB (`srgb`, converted to linear) or not. Done once
 /// per frame here, so no vertex or fragment converts a colour.
@@ -358,7 +495,12 @@ fn styles(config: &MapConfig, scale: f32, srgb: bool) -> Vec<StyleGpu> {
             fill: s.fill.map_or(none, |c| color(c, srgb)),
             line: s.line.map_or(none, |c| color(c, srgb)),
             point: s.point.map_or(none, |c| color(c, srgb)),
-            sizes: [s.line_width * 0.5 * scale, s.point_radius * scale, 0.0, 0.0],
+            sizes: [
+                s.line_width * 0.5 * scale,
+                s.point_radius * scale,
+                f32::from_bits(s.layer),
+                0.0,
+            ],
         })
         .collect();
     if styles.is_empty() {
@@ -386,7 +528,7 @@ fn draws(
         widths: 0,
         vertex_count: 0,
         style: u32::MAX,
-        pad: 0,
+        features: 0,
         clip: [0.0, 0.0, w as f32, h as f32],
     }];
     let mut calls = vec![DrawCall {
@@ -400,27 +542,47 @@ fn draws(
             height: h,
         },
     }];
-    for (style_index, style) in config.layers.iter().enumerate() {
-        if !style.visible {
-            continue;
-        }
-        let kinds = [
-            (DrawKind::Fill, style.fill.is_some()),
-            (
-                // An opaque line looks the same blended once or twice at a
-                // join; only a translucent one pays for the join test.
-                if style.line.is_some_and(|c| c.a < 1.0) {
-                    DrawKind::LineJoined
-                } else {
-                    DrawKind::Line
-                },
-                style.line.is_some() && style.line_width > 0.0,
-            ),
-            (
-                DrawKind::Point,
-                style.point.is_some() && style.point_radius > 0.0,
-            ),
-        ];
+    // The selected feature's highlight, drawn after every layer with the
+    // first visible style of its layer.
+    let highlight = config.selected.and_then(|f| {
+        config
+            .layers
+            .iter()
+            .position(|s| s.visible && s.layer == f.layer)
+    });
+    let passes = config
+        .layers
+        .iter()
+        .enumerate()
+        .filter(|(_, style)| style.visible)
+        .map(|(i, style)| (i, style, false))
+        .chain(highlight.map(|i| (i, &config.layers[i], true)));
+    for (style_index, style, highlighting) in passes {
+        let kinds = if highlighting {
+            [
+                (DrawKind::LineHighlight, true),
+                (DrawKind::PointHighlight, true),
+                (DrawKind::Fill, false),
+            ]
+        } else {
+            [
+                (DrawKind::Fill, style.fill.is_some()),
+                (
+                    // An opaque line looks the same blended once or twice at a
+                    // join; only a translucent one pays for the join test.
+                    if style.line.is_some_and(|c| c.a < 1.0) {
+                        DrawKind::LineJoined
+                    } else {
+                        DrawKind::Line
+                    },
+                    style.line.is_some() && style.line_width > 0.0,
+                ),
+                (
+                    DrawKind::Point,
+                    style.point.is_some() && style.point_radius > 0.0,
+                ),
+            ]
+        };
         for (kind, drawn) in kinds {
             if !drawn {
                 continue;
@@ -438,13 +600,15 @@ fn draws(
                     // vertex of a ring starts a segment.
                     let vertices = match (kind, section.kind) {
                         (DrawKind::Fill, SectionKind::Fill) => Some(section.index_count),
-                        (DrawKind::Line | DrawKind::LineJoined, SectionKind::Fill) => {
-                            section.vertex_count.checked_mul(6)
-                        }
-                        (DrawKind::Line | DrawKind::LineJoined, SectionKind::Line) => {
-                            section.vertex_count.saturating_sub(1).checked_mul(6)
-                        }
-                        (DrawKind::Point, SectionKind::Point) => {
+                        (
+                            DrawKind::Line | DrawKind::LineJoined | DrawKind::LineHighlight,
+                            SectionKind::Fill,
+                        ) => section.vertex_count.checked_mul(6),
+                        (
+                            DrawKind::Line | DrawKind::LineJoined | DrawKind::LineHighlight,
+                            SectionKind::Line,
+                        ) => section.vertex_count.saturating_sub(1).checked_mul(6),
+                        (DrawKind::Point | DrawKind::PointHighlight, SectionKind::Point) => {
                             section.vertex_count.checked_mul(6)
                         }
                         _ => continue,
@@ -471,7 +635,7 @@ fn draws(
                             | u32::from(section.item_width) << 16,
                         vertex_count: section.vertex_count,
                         style: style_index as u32,
-                        pad: 0,
+                        features: word(section.item_features),
                         clip: [
                             tile.clip.x as f32,
                             tile.clip.y as f32,

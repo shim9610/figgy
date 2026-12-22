@@ -313,8 +313,8 @@ pub use model::legacy;
 /// no map chart.
 #[cfg(feature = "map")]
 pub use map::{
-    MapCamera, MapConfig, MapConfigError, MapError, MapFrame, MapLayerStyle, MapSource, TileId,
-    TileReply,
+    MapCamera, MapConfig, MapConfigError, MapError, MapFeature, MapFrame, MapHighlight,
+    MapLayerStyle, MapLegend, MapPickTicket, MapScaleBar, MapSource, TileId, TileReply,
 };
 pub use model::{
     BoxOutlierShape, BoxPlotLabels, BoxPlotOverride, BoxPlotStyle, BoxPlotTarget, Category,

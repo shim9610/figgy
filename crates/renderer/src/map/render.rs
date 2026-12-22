@@ -2,6 +2,7 @@
 //! target, resolved, and read back as straight-alpha RGBA8.
 
 use crate::RasterImage;
+use crate::annotation::BoundedAnnotationFrame;
 use crate::gpu_memory::{GpuResourceKind, TrackedBuffer, TrackedTexture};
 use crate::gpu_readback::{GpuReadback, ReadbackError};
 
@@ -21,7 +22,7 @@ struct MapRgbaJob {
 }
 
 /// A readback failure as the map chart reports it.
-fn readback_error(error: ReadbackError) -> crate::FiggyError {
+pub(super) fn readback_error(error: ReadbackError) -> crate::FiggyError {
     match error {
         ReadbackError::Poll(error) | ReadbackError::Health(error) => error,
         ReadbackError::Canceled(error) => MapError::Gpu(error.to_string()).into(),
@@ -35,18 +36,19 @@ impl MapCache {
     pub(crate) async fn render_rgba(
         &self,
         frame: &MapFrame,
+        layer: &BoundedAnnotationFrame,
         clear: crate::Color,
     ) -> crate::Result<RasterImage> {
         self.gpu().health().check()?;
         #[cfg(not(target_arch = "wasm32"))]
         let result = crate::renderer::native_export_scoped(
             self.gpu().device(),
-            self.render_rgba_inner(frame, clear),
+            self.render_rgba_inner(frame, layer, clear),
             std::convert::identity,
         )
         .await;
         #[cfg(target_arch = "wasm32")]
-        let result = self.render_rgba_inner(frame, clear).await;
+        let result = self.render_rgba_inner(frame, layer, clear).await;
         self.render_rgba_end(result)
     }
 
@@ -55,13 +57,14 @@ impl MapCache {
     pub(crate) fn render_rgba_blocking(
         &self,
         frame: &MapFrame,
+        layer: &BoundedAnnotationFrame,
         clear: crate::Color,
     ) -> crate::Result<RasterImage> {
         self.gpu().health().check()?;
         let result = crate::renderer::native_export_scoped_blocking(
             self.gpu().device(),
             || {
-                let mut job = self.submit(frame, clear)?;
+                let mut job = self.submit(frame, layer, clear)?;
                 job.readback.wait_blocking().map_err(readback_error)?;
                 self.finish(job)
             },
@@ -73,10 +76,11 @@ impl MapCache {
     async fn render_rgba_inner(
         &self,
         frame: &MapFrame,
+        layer: &BoundedAnnotationFrame,
         clear: crate::Color,
     ) -> crate::Result<RasterImage> {
         #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
-        let mut job = self.submit(frame, clear)?;
+        let mut job = self.submit(frame, layer, clear)?;
         #[cfg(target_arch = "wasm32")]
         if let Some(scopes) = job.scopes.take() {
             scopes.request_all().finish().await?;
@@ -94,7 +98,12 @@ impl MapCache {
         Ok(image)
     }
 
-    fn submit(&self, frame: &MapFrame, clear: crate::Color) -> crate::Result<MapRgbaJob> {
+    fn submit(
+        &self,
+        frame: &MapFrame,
+        layer: &BoundedAnnotationFrame,
+        clear: crate::Color,
+    ) -> crate::Result<MapRgbaJob> {
         let (width, height) = frame.size;
         let device = self.gpu().device();
         let limits = device.limits();
@@ -185,6 +194,26 @@ impl MapCache {
                 ..Default::default()
             });
             frame.draw_export(&mut pass);
+        }
+        // The decorations and the annotation layer: a single-sample pass
+        // over the resolved tiles.
+        if frame.has_overlay() || layer.draws_overlay() {
+            let resolve = resolved.create_view(&Default::default());
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("map export decorations"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &resolve,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            frame.draw_export_overlay(&mut pass);
+            layer.draw_overlay_export(&mut pass);
         }
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {

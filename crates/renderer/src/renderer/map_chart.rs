@@ -5,7 +5,9 @@
 //! host's, lent as a [`MapSource`] to each call that reads them (G1).
 
 use super::*;
-use crate::map::{MapArena, MapCache, MapConfig, MapError, MapFrame, MapPipelines, MapSource};
+use crate::map::{
+    MapArena, MapCache, MapConfig, MapError, MapFeature, MapFrame, MapPipelines, MapSource,
+};
 
 /// A registered map chart (#699). Issued by [`Renderer::register_map_chart`];
 /// no other chart call takes it.
@@ -149,6 +151,27 @@ impl MapChartMut<'_> {
         self.renderer.reported(result)
     }
 
+    /// Steps the selection ([`MapConfig::selected`]) by `dx` features and
+    /// `dy` layers. Feature ids are dense per layer, so the next feature is
+    /// the next id, wrapping at the layer's [`MapSource::feature_count`];
+    /// a source that does not know the count stops at id 0 and steps
+    /// forward without wrapping. A layer step moves to the layer of the
+    /// next (or previous) visible layer style, wrapping, at feature 0.
+    /// Without a selection any step selects feature 0 of the first visible
+    /// style's layer. `true` when the selection moved; nothing else is
+    /// read, so no tile is touched.
+    pub fn step_selection(&mut self, source: &dyn MapSource, dx: i32, dy: i32) -> Result<bool> {
+        let result = self
+            .config()
+            .map(|config| (config.selected, step(config, source, dx, dy)));
+        let (selected, next) = self.renderer.reported(result)?;
+        let moved = next != selected;
+        if moved {
+            self.edit_config(|c| c.selected = next)?;
+        }
+        Ok(moved)
+    }
+
     fn entry(&mut self) -> Result<&mut MapEntry> {
         self.renderer
             .map_charts
@@ -208,11 +231,53 @@ impl MapChartMut<'_> {
         size: (u32, u32),
         scale: f32,
     ) -> Result<Arc<MapFrame>> {
+        self.prepare_with_guides(source, size, scale, crate::layout::SnapGuides::NONE)
+    }
+
+    /// [`Self::prepare`] with `guides`, the snap guides of the decoration
+    /// drag in progress (a host's [`crate::layout::DragSnap::guides`],
+    /// #440), drawn with the selected decoration's selection box; nothing
+    /// without a selected decoration. Exports never draw them.
+    pub fn prepare_with_guides(
+        &mut self,
+        source: &dyn MapSource,
+        size: (u32, u32),
+        scale: f32,
+        guides: crate::layout::SnapGuides,
+    ) -> Result<Arc<MapFrame>> {
         self.renderer.frame_prepare();
         let id = self.id;
         let result = self.state().and_then(|(config, cache, arena)| {
-            cache.prepare(arena, id, config, source, size, scale)
+            cache.prepare(arena, id, config, source, size, scale, guides)
         });
+        self.renderer.reported(result)
+    }
+
+    /// The annotation layer of the document ([`MapConfig::annotations`])
+    /// over `frame`, a frame this chart prepared: its texture and its hit
+    /// map, cached while the layer, the frame's size and the selection are
+    /// unchanged. Draw it after the frame, into the same region
+    /// (`draw_overlay`, `draw_overlay_in`, `draw_overlay_to`). The map has
+    /// no value axes yet (phase 4 of #699), so items anchor by ratio of the
+    /// canvas or the data area, and a span is skipped with a warning.
+    pub fn prepare_annotations(
+        &mut self,
+        frame: &MapFrame,
+    ) -> Result<Arc<crate::annotation::BoundedAnnotationFrame>> {
+        self.prepare_annotations_with_guides(frame, crate::layout::SnapGuides::NONE)
+    }
+
+    /// [`Self::prepare_annotations`] with `guides`, the snap guides of the
+    /// annotation drag in progress, drawn with the selected annotation's
+    /// selection box.
+    pub fn prepare_annotations_with_guides(
+        &mut self,
+        frame: &MapFrame,
+        guides: crate::layout::SnapGuides,
+    ) -> Result<Arc<crate::annotation::BoundedAnnotationFrame>> {
+        let result = self
+            .state()
+            .and_then(|(config, cache, _)| annotations(cache, config, frame, guides, true));
         self.renderer.reported(result)
     }
 
@@ -229,8 +294,23 @@ impl MapChartMut<'_> {
     ) -> Result<RasterImage> {
         let id = self.id;
         let (config, cache, arena) = self.state()?;
-        let frame = cache.build(arena, id, config, source, size, options.scale)?;
-        cache.render_rgba(&frame, options.clear).await
+        let frame = cache.build(
+            arena,
+            id,
+            config,
+            source,
+            size,
+            options.scale,
+            crate::layout::SnapGuides::NONE,
+        )?;
+        let layer = annotations(
+            cache,
+            config,
+            &frame,
+            crate::layout::SnapGuides::NONE,
+            false,
+        )?;
+        cache.render_rgba(&frame, &layer, options.clear).await
     }
 
     /// [`Self::export_rgba`], polling the device on this thread until the
@@ -244,8 +324,23 @@ impl MapChartMut<'_> {
     ) -> Result<RasterImage> {
         let id = self.id;
         let result = self.state().and_then(|(config, cache, arena)| {
-            let frame = cache.build(arena, id, config, source, size, options.scale)?;
-            cache.render_rgba_blocking(&frame, options.clear)
+            let frame = cache.build(
+                arena,
+                id,
+                config,
+                source,
+                size,
+                options.scale,
+                crate::layout::SnapGuides::NONE,
+            )?;
+            let layer = annotations(
+                cache,
+                config,
+                &frame,
+                crate::layout::SnapGuides::NONE,
+                false,
+            )?;
+            cache.render_rgba_blocking(&frame, &layer, options.clear)
         });
         self.renderer.reported(result)
     }
@@ -272,4 +367,95 @@ impl MapChartMut<'_> {
         let image = self.export_rgba_blocking(source, size, options)?;
         crate::encode_png(&image)
     }
+}
+
+/// The annotation layer of `config` over `frame`; `keep` false (an
+/// export) leaves the cached layer as it is.
+fn annotations(
+    cache: &mut MapCache,
+    config: &MapConfig,
+    frame: &MapFrame,
+    guides: crate::layout::SnapGuides,
+    keep: bool,
+) -> Result<Arc<crate::annotation::BoundedAnnotationFrame>> {
+    let selected = crate::annotation::selected_index(config.decorations.selected.as_ref());
+    let guides = selected.map_or(crate::layout::SnapGuides::NONE, |_| guides);
+    let space = frame.annotation_space();
+    let scale = frame.scale;
+    let gpu = cache.gpu().clone();
+    if cache.annotations.needs_raster(
+        &config.annotations,
+        space,
+        frame.size,
+        scale,
+        selected,
+        guides,
+    ) {
+        let ledger = gpu.ledger();
+        let needed = ledger.total_bytes().saturating_add(
+            cache
+                .annotations
+                .bytes_needed(&config.annotations, frame.size),
+        );
+        let limit = ledger.budget_limit();
+        if needed > limit {
+            return Err(MapError::Budget { needed, limit }.into());
+        }
+    }
+    cache.annotations.prepare(
+        &gpu,
+        gpu.ledger(),
+        &config.annotations,
+        space,
+        frame.size,
+        scale,
+        selected,
+        guides,
+        keep,
+    )
+}
+
+/// The archive layers of `config`'s visible styles, each once, in style
+/// order.
+fn style_layers(config: &MapConfig) -> impl Iterator<Item = u32> + '_ {
+    let visible = || config.layers.iter().filter(|s| s.visible);
+    visible()
+        .enumerate()
+        .filter(move |&(i, s)| !visible().take(i).any(|t| t.layer == s.layer))
+        .map(|(_, s)| s.layer)
+}
+
+/// `config`'s selection after a step of `dx` features and `dy` layers
+/// (`MapChartMut::step_selection`).
+fn step(config: &MapConfig, source: &dyn MapSource, dx: i32, dy: i32) -> Option<MapFeature> {
+    let selected = config.selected;
+    let Some(first) = style_layers(config).next() else {
+        return selected;
+    };
+    if dx == 0 && dy == 0 {
+        return selected;
+    }
+    let Some(current) = selected else {
+        return Some(MapFeature::new(first, 0));
+    };
+    if dy != 0 {
+        let at = style_layers(config)
+            .position(|l| l == current.layer)
+            .unwrap_or(0) as i64;
+        let n = style_layers(config).count() as i64;
+        let to = (at + i64::from(dy)).rem_euclid(n) as usize;
+        return style_layers(config)
+            .nth(to)
+            .map(|layer| MapFeature::new(layer, 0));
+    }
+    let id = i64::from(current.feature) + i64::from(dx);
+    let feature = match source.feature_count(current.layer) {
+        Some(0) => return selected,
+        Some(n) => id.rem_euclid(n as i64),
+        None => id.max(0),
+    };
+    Some(MapFeature::new(
+        current.layer,
+        u32::try_from(feature).unwrap_or(u32::MAX),
+    ))
 }
