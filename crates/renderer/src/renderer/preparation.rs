@@ -559,7 +559,7 @@ impl PipelinePreparation {
                 {
                     continue;
                 }
-                let _ = crate::browser_compile::compute_with_constants(
+                let compiled = crate::browser_compile::compute_with_constants(
                     &self.device,
                     kernel.label(),
                     &kernel.source(set),
@@ -567,6 +567,10 @@ impl PipelinePreparation {
                     &[],
                 )
                 .await;
+                if compiled.is_err() {
+                    // The pick creates it synchronously and reports the same
+                    // failure through the device's error scope.
+                }
             }
             return;
         }
@@ -583,7 +587,7 @@ impl PipelinePreparation {
             {
                 continue;
             }
-            let _ = crate::browser_compile::compute_with_constants(
+            let compiled = crate::browser_compile::compute_with_constants(
                 &self.device,
                 label,
                 &module.of(set).source(),
@@ -591,6 +595,10 @@ impl PipelinePreparation {
                 &[],
             )
             .await;
+            if compiled.is_err() {
+                // The pick creates it synchronously and reports the same
+                // failure through the device's error scope.
+            }
         }
     }
 
