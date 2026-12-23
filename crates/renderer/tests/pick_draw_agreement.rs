@@ -5698,8 +5698,7 @@ fn web_mercator_axis_places_points_at_every_zoom() {
             // axes, so its square's hard edges sit a quarter pixel from the
             // pixel centres: a placement error under a quarter pixel cannot
             // move a row or column of ink, and the centroid is a quarter
-            // pixel off by construction. On the grid itself (the fractions
-            // as given) an ulp decides the row, and WARP's ulp differs.
+            // pixel off by construction.
             let area = chart.config().data_area().expect("data area").0;
             let quarter =
                 |fraction: f64, length_2x: f64| ((fraction * length_2x).round() + 0.25) / length_2x;
