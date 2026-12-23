@@ -1,5 +1,7 @@
 // TypeScript types of figgy's web API (#499): the documents the kernel
-// (`FiggyChart`, `FiggyBoundedChart`) and `<figgy-chart>` take and return,
+// (`FiggyPage`, its chart objects `FiggyChart` from `page.chart(id)` and
+// `FiggyBoundedChart` from `page.radial(id)`, #722) and `<figgy-chart>` take
+// and return,
 // and the results of their queries. The generated `pkg/figgy.d.ts` embeds
 // this file; `figgy-chart.d.ts` imports it.
 //
@@ -427,8 +429,8 @@ export interface FiggyStreamingLimits {
 }
 
 /**
- * One init stage reported by `createWithProgress`, the `onProgress` of
- * `createWithOptions`, `prewarmAllWithProgress` and the element's
+ * One init stage reported by the `onProgress` of `FiggyPage.create`,
+ * `prewarmAllWithProgress` and the element's
  * `figgy-init-progress` event. An output: `scope` and `stage` name the
  * renderer's stages and gain values as it changes, so a host keeps a
  * default branch when it switches on them.
@@ -440,13 +442,12 @@ export interface FiggyInitProgressEvent {
 }
 
 /**
- * The callback of `createWithProgress`, the `onProgress` of
- * `createWithOptions` and `prewarmAllWithProgress`. It must not call the
- * chart; an exception it throws rejects the call that reported the stage.
+ * The `onProgress` of `FiggyPage.create` and the callback of
+ * `prewarmAllWithProgress`. It must not call the page; an exception it throws rejects the call that reported the stage.
  */
 export type FiggyInitProgressCallback = (event: FiggyInitProgressEvent) => void;
 
-/** `FiggyChart.createWithOptions`: both optional; any other key is refused. */
+/** `FiggyPage.create`: both optional; any other key is refused. */
 export interface FiggyCreateOptions {
     shaders?: "basic" | "full";
     onProgress?: FiggyInitProgressCallback;

@@ -19,10 +19,12 @@ impl ColumnPool {
         create_staging: impl FnOnce(u64) -> Result<TrackedBuffer, AllocError>,
     ) -> Result<ColumnUpsert<'a>, AllocError> {
         let n = input.len_values;
+        let queue = ctx.queue;
         self.begin_upsert_column_staged_with(input, ctx, |byte_size, staged_lanes| {
             let staging = create_staging(byte_size)?;
             let bounds = write_staging_pairs(
                 &staging,
+                queue,
                 staged_lanes.raw_bytes(n),
                 staged_lanes,
                 write_pairs,
@@ -407,9 +409,10 @@ impl ColumnPool {
     /// Single attempt without auto-retry. Internal + test use.
     ///
     /// 1. First-fit allocation from the free list.
-    /// 2. Create a `mapped_at_creation: true` staging buffer.
+    /// 2. Create a staging buffer (`staging_descriptor`: mapped at
+    ///    creation, or written through the queue on `wasm32`).
     /// 3. `ColumnSource::write_pairs` writes the values through the
-    ///    write-only mapped view; the writer records their statistics.
+    ///    write-only staging view; the writer records their statistics.
     /// 4. Unmap, encode a staging→primary copy, submit.
     #[cfg(any(test, feature = "test-internals"))]
     pub(in crate::data_render::column_pool) fn try_add_column(
@@ -459,12 +462,7 @@ impl ColumnPool {
             create_buffer_checked(
                 device,
                 ctx.ledger,
-                &BufferDescriptor {
-                    label: Some("figgy column staging"),
-                    size: byte_size,
-                    usage: BufferUsages::COPY_SRC,
-                    mapped_at_creation: true,
-                },
+                &staging_descriptor("figgy column staging", byte_size),
                 "column staging buffer",
             )
         })
@@ -521,6 +519,7 @@ impl ColumnPool {
         let staging = create_staging(byte_size)?;
         let bounds = write_staging_pairs(
             &staging,
+            ctx.queue,
             staged_lanes.raw_bytes(n),
             staged_lanes,
             write_pairs,

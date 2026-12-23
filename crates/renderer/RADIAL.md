@@ -13,8 +13,9 @@ slice written in the model, like its name, color and explode distance. It
 uses no axes and no auto-fit either. Pass a model that holds all category
 values and styles, and the renderer stores it and builds immutable frames
 from it. In the
-browser, `FiggyBoundedChart` in `crates/web`, the browser product, draws
-radial charts through a `Renderer` and exposes hit maps, selection, dragging
+browser, `crates/web`, the browser product, adds radial charts to its
+`FiggyPage` (`addRadialChart`, #722), draws them through the page's one
+`Renderer` and exposes hit maps, selection, dragging
 and PNG output
 ([WASM guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/WASM.md#bounded-chart-host)).
 
@@ -712,9 +713,8 @@ radial charts and the Cartesian charts of one renderer share one accounting
 and one budget (`memory_budget`, `set_memory_budget`). A page that draws a
 Cartesian chart and a pie chart on one device registers both on one
 `Renderer`. If the device is lost, the next radial call returns
-`FiggyError::DeviceLost`. In the browser,
-`FiggyBoundedChart.createOn(parent, ...)` creates a radial chart on the
-parent chart's device bundle.
+`FiggyError::DeviceLost`. In the browser, every radial and Cartesian chart
+of a `FiggyPage` is registered on the page's one `Renderer` (#722).
 
 Each immutable frame can create a new small uniform and slice table, so
 release frames you are done with and submit or discard all related command
@@ -801,7 +801,7 @@ skipped, without changing the document or the selection
 고치며, 바뀌기 전에 검증한다. 원형 차트는 컬럼을 쓰지 않는다.
 `ColumnSource`와 스트리밍이 없고, 조각의 값은 이름·색·분리 거리처럼 모델에 적는 조각의 속성이다.
 축과 자동 맞춤도 사용하지 않는다. 범주 값과 스타일을 모두 담은 모델을 넘기면 불변 프레임을 만든다.
-브라우저에서는 브라우저용 제품인 `crates/web`의 `FiggyBoundedChart`가 `Renderer`로 원형 차트를 그리고
+브라우저에서는 브라우저용 제품인 `crates/web`가 원형 차트를 `FiggyPage`에 더해(`addRadialChart`, #722) 페이지의 `Renderer`로 그리고
 히트맵·선택·드래그·PNG 출력을 노출한다([WASM 가이드](https://github.com/shim9610/figgy/blob/master/crates/renderer/WASM.md#bounded-chart-host)).
 
 원형 차트 API는 crates.io의 `figgy-renderer` 0.16.1부터 들어 있다. 0.18까지는 별도의
@@ -1335,8 +1335,8 @@ readback 버퍼를 만들고, 결과를 읽은 뒤 놓는다. 라벨 배치가 �
 집계는 렌더러와 그 장치 묶음(`RendererDevice`)의 것이다. 한 렌더러의 원형 차트와 직교 좌표 차트는
 집계와 예산(`memory_budget`, `set_memory_budget`)을 함께 쓴다. 한 장치에 직교 좌표 차트와 파이 차트를
 함께 그리는 페이지는 두 차트를 한 `Renderer`에 등록한다. 장치를 잃으면 다음 원형 차트 호출이
-`FiggyError::DeviceLost`를 돌려준다. 브라우저에서는 `FiggyBoundedChart.createOn(parent, ...)`가
-부모 차트의 장치 묶음에 원형 차트를 만든다.
+`FiggyError::DeviceLost`를 돌려준다. 브라우저에서는 `FiggyPage`의 원형 차트와 직교 좌표 차트를
+모두 페이지의 `Renderer` 하나에 등록한다(#722).
 
 불변 프레임마다 작은 uniform·조각 표를 새로 만들 수 있으므로, 사용이 끝난 프레임을 놓고 렌더러의
 다음 프레임 경계(`FrameGuard` 해제, `end_gpu_frame()`, 프레임 밖의 `prepare`) 전에 관련 command

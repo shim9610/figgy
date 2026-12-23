@@ -14,6 +14,7 @@ use wasm_bindgen_test::*;
 use web_sys::HtmlCanvasElement;
 
 mod support;
+use support::PageChart;
 use support::raw_device_method;
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -65,7 +66,7 @@ fn canvas(width: u32, height: u32) -> HtmlCanvasElement {
 
 #[wasm_bindgen_test(async)]
 async fn raw_figgy_prewarm_is_idempotent_and_pick_reuses_it() {
-    let mut chart = figgy::FiggyChart::create(canvas(400, 400))
+    let mut chart = PageChart::create(canvas(400, 400))
         .await
         .expect("raw chart creation failed");
     chart
@@ -135,7 +136,7 @@ async fn raw_figgy_prewarm_is_idempotent_and_pick_reuses_it() {
         .expect("idempotent raw picker prewarm failed");
     // The first draw fits the margins to the tick labels; the line's
     // middle datum is the centre of the data area it drew in.
-    let [x, y] = data_area_centre(&chart);
+    let [x, y] = data_area_centre(&mut chart);
     let picked = chart.pick_point(x, y, 2.0).await.expect("raw pick failed");
     assert!(!picked.is_undefined(), "known line point was not picked");
     let picked: serde_json::Value = support::value(&picked);
@@ -170,7 +171,7 @@ async fn raw_figgy_prewarm_is_idempotent_and_pick_reuses_it() {
 async fn streamline_series_round_trip_and_pick_through_the_wrapper() {
     // Created at a size the default layout fits (its margins need 152 px
     // across); the config below shrinks the chart to 100 x 100 without them.
-    let mut chart = figgy::FiggyChart::create(canvas(400, 400))
+    let mut chart = PageChart::create(canvas(400, 400))
         .await
         .expect("chart creation failed");
     chart
@@ -230,7 +231,7 @@ async fn streamline_series_round_trip_and_pick_through_the_wrapper() {
         .expect("picker prewarm failed");
     // The first streamline runs along y = 1, the middle of the data area
     // the first draw fitted to the tick labels.
-    let [x, y] = data_area_centre(&chart);
+    let [x, y] = data_area_centre(&mut chart);
     let picked = chart.pick_point(x, y, 2.0).await.expect("pick failed");
     assert!(
         !picked.is_undefined(),
@@ -403,7 +404,7 @@ async fn chrome_dawn_creates_and_executes_gpu_pick_pipeline_without_validation_e
 }
 
 /// The centre of the chart's data area in canvas pixels, as drawn.
-fn data_area_centre(chart: &figgy::FiggyChart) -> [f32; 2] {
+fn data_area_centre(chart: &mut PageChart) -> [f32; 2] {
     let area: serde_json::Value = serde_json::from_str(&support::text_of(
         &chart.data_area_rect().expect("data area read failed"),
     ))

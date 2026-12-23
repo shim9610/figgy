@@ -14,6 +14,9 @@ mod pipeline_kinds;
 mod precise_variants;
 mod prewarm;
 mod renderer_prewarm;
+pub(in crate::renderer) use renderer_prewarm::{
+    MeshLayouts, PrewarmMeshStage, prewarm_mesh_stage_into,
+};
 mod target;
 mod target_pipelines;
 

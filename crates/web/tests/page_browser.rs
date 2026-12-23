@@ -1,0 +1,175 @@
+//! One page, several charts (#722): the charts share the page's renderer
+//! and columns, a column several charts draw is stored once, and a long
+//! call on one chart does not hold the others.
+#![cfg(target_arch = "wasm32")]
+
+use figgy::FiggyPage;
+use wasm_bindgen::JsValue;
+use wasm_bindgen_test::*;
+
+mod support;
+use support::{canvas_320x240, run_export, value};
+
+wasm_bindgen_test_configure!(run_in_browser);
+
+async fn page_with(ids: &[&str]) -> FiggyPage {
+    let mut page = FiggyPage::create(JsValue::UNDEFINED)
+        .await
+        .expect("create page");
+    for id in ids {
+        page.add_chart((*id).into(), canvas_320x240())
+            .expect("add chart");
+    }
+    page
+}
+
+fn line_series(series: &str, x: &str, y: &str) -> String {
+    serde_json::to_string(&[renderer::SeriesConfig::line(series, x, y)]).unwrap()
+}
+
+fn series_ids(page: &mut FiggyPage, chart: &str) -> Vec<String> {
+    let series: serde_json::Value =
+        serde_json::from_str(&page.get_series_json(chart).unwrap()).unwrap();
+    series
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["series_id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn pool_column_bytes(page: &mut FiggyPage) -> f64 {
+    let status = value(&page.gpu_memory_status().unwrap());
+    status["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|source| source["encoded_bytes"].as_f64())
+        .sum()
+}
+
+fn f64_column(len: usize) -> js_sys::Float64Array {
+    let values: Vec<f64> = (0..len).map(|i| i as f64).collect();
+    js_sys::Float64Array::from(&values[..])
+}
+
+/// A column the charts of a page share is registered and stored once,
+/// whatever the number of charts that draw it.
+#[wasm_bindgen_test(async)]
+async fn a_shared_column_is_stored_once_for_every_chart() {
+    let ids: Vec<String> = (0..8).map(|i| format!("c{i}")).collect();
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let mut page = page_with(&refs[..1]).await;
+    page.register_column_f64("x", f64_column(4096)).unwrap();
+    page.register_column_f64("y", f64_column(4096)).unwrap();
+    page.set_series_json("c0", &line_series("s", "x", "y"))
+        .unwrap();
+    let one = pool_column_bytes(&mut page);
+    for id in &refs[1..] {
+        page.add_chart((*id).into(), canvas_320x240()).unwrap();
+        page.set_series_json(id, &line_series("s", "x", "y"))
+            .unwrap();
+        page.frame(id).unwrap();
+    }
+    assert_eq!(pool_column_bytes(&mut page), one);
+    assert_eq!(page.chart_ids(), ids);
+}
+
+/// A duplicate column id is refused; an update shows in every chart; a
+/// removed chart leaves its columns to the others, and a removed column
+/// takes its series from every chart.
+#[wasm_bindgen_test(async)]
+async fn columns_are_page_data() {
+    let mut page = page_with(&["a", "b"]).await;
+    page.register_column_f64("x", f64_column(16)).unwrap();
+    page.register_column_f64("y", f64_column(16)).unwrap();
+    let error = page.register_column_f64("x", f64_column(8)).unwrap_err();
+    assert!(support::code(&error).is_some(), "{error:?}");
+    for chart in ["a", "b"] {
+        page.set_series_json(chart, &line_series("s", "x", "y"))
+            .unwrap();
+    }
+    let before = page.column_revision("y").unwrap();
+    page.update_register_column_f64("y", f64_column(32))
+        .unwrap();
+    assert!(page.column_revision("y").unwrap() > before);
+    for chart in ["a", "b"] {
+        page.frame(chart).unwrap();
+    }
+
+    assert!(page.remove_chart("a").unwrap());
+    assert!(!page.remove_chart("a").unwrap());
+    assert!(page.column_revision("x").is_some());
+    assert_eq!(series_ids(&mut page, "b"), ["s"]);
+    page.frame("b").unwrap();
+
+    page.add_chart("c".into(), canvas_320x240()).unwrap();
+    page.set_series_json("c", &line_series("s", "x", "y"))
+        .unwrap();
+    assert!(page.remove_column("y").unwrap());
+    assert!(series_ids(&mut page, "b").is_empty());
+    assert!(series_ids(&mut page, "c").is_empty());
+    assert!(!page.remove_column("y").unwrap());
+    let error = page.frame("a").unwrap_err();
+    assert_eq!(support::code(&error).as_deref(), Some("unknown_chart"));
+    let error = page.add_chart("b".into(), canvas_320x240()).unwrap_err();
+    assert_eq!(support::code(&error).as_deref(), Some("duplicate_id"));
+}
+
+/// While one chart's export is in flight, another chart draws and takes
+/// edits: the step holds no borrow of the page.
+#[wasm_bindgen_test(async)]
+async fn an_export_in_flight_holds_no_other_chart() {
+    let mut page = page_with(&["a", "b"]).await;
+    page.register_column_f64("x", f64_column(64)).unwrap();
+    page.register_column_f64("y", f64_column(64)).unwrap();
+    for chart in ["a", "b"] {
+        page.set_series_json(chart, &line_series("s", "x", "y"))
+            .unwrap();
+    }
+    // Compile what the export draws with first, so the step is submitted.
+    let _ = run_export(&mut page, "a", "png", 1.0, None).await.unwrap();
+    let mut step = page.begin_export("a", "png", 1.0).unwrap();
+    assert_eq!(step.next(), "wait");
+    let wait = step.wait();
+    page.frame("b").unwrap();
+    page.set_series_json("b", &line_series("t", "x", "y"))
+        .unwrap();
+    page.frame("b").unwrap();
+    wait.await.unwrap();
+    assert_eq!(step.next(), "png");
+    let png = step.take_png().unwrap();
+    assert!(png.length() > 8);
+    // The same chart's export, awaited whole, is the same image.
+    let again: js_sys::Uint8Array = run_export(&mut page, "a", "png", 1.0, None)
+        .await
+        .unwrap()
+        .into();
+    assert_eq!(png.to_vec(), again.to_vec());
+}
+/// Registering a column reads the typed array in place: wasm memory does
+/// not grow by the column's size.
+#[wasm_bindgen_test(async)]
+async fn a_large_registration_does_not_grow_wasm_memory() {
+    use wasm_bindgen::JsCast;
+    let mut page = page_with(&["a"]).await;
+    // Warm the registration path with a small column first.
+    page.register_column_f32("warm", js_sys::Float32Array::new_with_length(1024))
+        .unwrap();
+    let memory = || {
+        wasm_bindgen::memory()
+            .unchecked_into::<js_sys::WebAssembly::Memory>()
+            .buffer()
+            .unchecked_into::<js_sys::ArrayBuffer>()
+            .byte_length()
+    };
+    let column_bytes = 16 * 1024 * 1024;
+    let values = js_sys::Float32Array::new_with_length(column_bytes / 4);
+    let before = memory();
+    page.register_column_f32("big", values).unwrap();
+    let grown = memory() - before;
+    assert!(
+        grown < column_bytes / 4,
+        "wasm memory grew by {grown} bytes for a {column_bytes}-byte column"
+    );
+}

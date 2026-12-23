@@ -277,6 +277,169 @@ async function loadFacade({ initImpl, createImpl } = {}) {
     }
   }
 
+  // The page (#722) as the facade sees it: each chart's calls go to the
+  // fake kernel `createImpl` made for it, the page's own calls to the last
+  // chart's kernel, and the long calls the facade runs in steps wrap the
+  // kernel's awaited call.
+  function awaitedStep(run) {
+    let state = "wait";
+    let value;
+    return {
+      next: () => state,
+      async wait() {
+        value = await run();
+        state = typeof value === "string" || !(value instanceof Uint8Array) && value?.png === undefined
+          ? (typeof value === "string" ? "document" : "png")
+          : "png";
+      },
+      takePng: () => value,
+      takeDocument: () => value,
+      free() {},
+    };
+  }
+  class RawFiggyPage {
+    static async create(options = {}) {
+      return new FakePage(options);
+    }
+  }
+  class FakePage {
+    constructor(options) {
+      this.options = options;
+      this.kernels = new Map();
+      this.last = null;
+      this.framed = null;
+      return new Proxy(this, {
+        get(target, name) {
+          if (name in target) return target[name];
+          if (typeof name !== "string" || name === "then") return undefined;
+          if (typeof target.last?.[name] !== "function") return undefined;
+          return (...args) => {
+            const routed = typeof args[0] === "string" && target.kernels.has(args[0]);
+            const kernel = routed ? target.kernels.get(args.shift()) : target.last;
+            if (typeof kernel?.[name] !== "function") throw new Error(`fake page: no ${name}`);
+            return kernel[name](...args);
+          };
+        },
+      });
+    }
+    async addChart(id, canvas) {
+      const kernel = await RawFiggyChart.createWithOptions(canvas, this.options);
+      this.kernels.set(id, kernel);
+      this.last = kernel;
+    }
+    removeChart(id) {
+      const kernel = this.kernels.get(id);
+      this.kernels.delete(id);
+      kernel?.free();
+      return kernel !== undefined;
+    }
+    shaderSet() {
+      return this.last?.shaderSet?.() ?? this.last?.shaderSetValue ?? this.options.shaders ?? "basic";
+    }
+    _beginExport(id, format, scale) {
+      const kernel = this.kernels.get(id);
+      const call = { png: "exportPng", svg: "exportSvg", pdf: "exportPdf" }[format];
+      return awaitedStep(() => kernel[call](scale));
+    }
+    _beginExportMonotonic(id, format, scale, sources) {
+      const kernel = this.kernels.get(id);
+      const call = { png: "exportPngMonotonic", svg: "exportSvgMonotonic", pdf: "exportPdfMonotonic" }[format];
+      return awaitedStep(() => kernel[call](scale, sources));
+    }
+    _cancelExport() {}
+    _continueExport() {}
+    _beginReleaseUnusedGpuMemory() {
+      const kernel = this.last;
+      let status;
+      let done = false;
+      return {
+        async wait() { status = await kernel.releaseUnusedGpuMemory(); },
+        done: () => done,
+        take() { done = true; return status; },
+        free() {},
+      };
+    }
+    _continueReleaseUnusedGpuMemory(step) {
+      return step.take();
+    }
+    // The page's step calls (#722), each run by the chart kernel's mock
+    // of the call the steps replace.
+    mockStep(id, run) {
+      const kernel = this.kernels.get(id);
+      let value;
+      let done = false;
+      return {
+        async wait() { value = await run(kernel); done = true; },
+        isDone: () => done,
+        needsStream: () => false,
+        result: () => value,
+        details: () => value,
+        free() {},
+      };
+    }
+    _beginPick(id, x, y, max, data) {
+      return this.mockStep(id, (k) => (data ? k.pickData(x, y, max) : k.pickPoint(x, y, max)));
+    }
+    _continuePick() {}
+    _beginSelectionDetails(id) {
+      return this.mockStep(id, (k) => k.selectionDetails());
+    }
+    _continueSelectionDetails() {}
+    _beginAutoFitAll(id, padding) {
+      return this.mockStep(id, (k) => k.autoFitAll(padding));
+    }
+    _continueAutoFitAll() {}
+    _beginPrewarm(id, group, onEvent) {
+      if (group === "radial") {
+        (this.radialCalls ??= []).push(["prewarm", id]);
+        return this.mockStep(id, () => undefined);
+      }
+      return this.mockStep(id, (k) => {
+        if (group === "extent") return k.ensureExtentEngine();
+        if (group === "picking") return k.prewarmGpuPicking();
+        return onEvent === undefined ? k.prewarmAll() : k.prewarmAllWithProgress(onEvent);
+      });
+    }
+    _continuePrewarm() {}
+    // Radial charts (#722): recorded calls only.
+    addRadialChart(...args) {
+      (this.radialCalls ??= []).push(["addRadialChart", ...args]);
+    }
+    radialGetDocument(id) {
+      this.radialCalls.push(["radialGetDocument", id]);
+      return { slices: [] };
+    }
+    _radialHit(id, x, y) {
+      this.radialCalls.push(["_radialHit", id, x, y]);
+      const calls = this.radialCalls;
+      return {
+        point: [x, y],
+        async wait() { calls.push(["wait", x, y]); },
+        free() { calls.push(["free"]); },
+      };
+    }
+    radialPick(id, hit, toggle) {
+      this.radialCalls.push(["radialPick", id, hit.point, toggle]);
+      return { ring: 0, index: 1 };
+    }
+    radialHover(id, hit, dt) {
+      this.radialCalls.push(["radialHover", id, hit?.point, dt]);
+      return true;
+    }
+    _drawStep(id) {
+      this.framed = this.kernels.get(id);
+      return true;
+    }
+    _submittedWork() {
+      return this.framed.firstFrameReady();
+    }
+    readiness() {
+      const kernel = this.framed ?? this.last;
+      if (kernel.readiness) return kernel.readiness();
+      return { seriesReady: () => kernel.seriesReady?.() ?? Promise.resolve() };
+    }
+  }
+
   const init = () => {
     state.initCalls += 1;
     return initImpl?.() ?? Promise.resolve();
@@ -284,14 +447,14 @@ async function loadFacade({ initImpl, createImpl } = {}) {
   const bindings = new vm.SyntheticModule(
     [
       "default",
-      "FiggyChart",
+      "FiggyPage",
       "colorCycleCss",
       "drawStyleModes",
       "drawStyleParamSpecs",
     ],
     function setBindings() {
       this.setExport("default", init);
-      this.setExport("FiggyChart", RawFiggyChart);
+      this.setExport("FiggyPage", RawFiggyPage);
       this.setExport("colorCycleCss", () => []);
       this.setExport("drawStyleModes", () => []);
       this.setExport("drawStyleParamSpecs", () => []);
@@ -312,10 +475,17 @@ async function loadFacade({ initImpl, createImpl } = {}) {
 
   return {
     Element: facade.namespace.FiggyChartElement,
+    Page: facade.namespace.FiggyPage,
     state,
     document,
     browserWindow: context.window,
   };
+}
+
+// The fake kernel behind an element's chart on the page (#722).
+function kernelOf(element) {
+  const chart = element.kernel;
+  return chart ? chart.page.kernels.get(chart.id) : chart;
 }
 
 function connect(element) {
@@ -980,7 +1150,7 @@ test("disconnect during wasm init rejects only the old ready generation", async 
   create.resolve(kernel);
   await nextReady;
   await waitForIdle(element);
-  assert.equal(element.kernel, kernel);
+  assert.equal(kernelOf(element), kernel);
   assert.equal(readyEvents, 1);
   assert.equal(state.observers.filter((observer) => observer.target === element).length, 1);
   assert.equal(state.rafs.size, 1);
@@ -1014,7 +1184,7 @@ test("resize callback generation changes stop stale create before it starts", as
   await reconnectedReady;
   await waitForIdle(element);
   assert.equal(state.createCalls.length, 1, "stale generation must stop after resize callback");
-  assert.equal(element.kernel, kernel);
+  assert.equal(kernelOf(element), kernel);
   assert.equal(state.observers.filter((observer) => observer.target === element).length, 1);
   assert.equal(state.rafs.size, 1);
 });
@@ -1047,7 +1217,7 @@ test("stale create success is freed and stale rejection cannot fail current read
     second.resolve(currentKernel);
     await currentReady;
     await waitForIdle(element);
-    assert.equal(element.kernel, currentKernel);
+    assert.equal(kernelOf(element), currentKernel);
   }
 
   {
@@ -1078,7 +1248,7 @@ test("stale create success is freed and stale rejection cannot fail current read
     const staleError = new Error("stale create failed");
     first.reject(staleError);
     await flushTasks();
-    assert.equal(element.kernel, currentKernel);
+    assert.equal(kernelOf(element), currentKernel);
     assert.equal(errorEvents, 0);
     assert.equal(state.errors.length, 0);
   }
@@ -1107,7 +1277,7 @@ test("stale create success is freed and stale rejection cannot fail current read
     await waitForIdle(element);
     first.resolve(staleKernel);
     await flushTasks();
-    assert.equal(element.kernel, currentKernel);
+    assert.equal(kernelOf(element), currentKernel);
     assert.equal(staleKernel.freeCalls, 1);
     assert.equal(currentKernel.freeCalls, 0);
   }
@@ -1141,7 +1311,7 @@ test("ready-event teardown publishes only the reconnected observer and rAF", asy
   await waitForIdle(element);
   assert.equal(readyEvents, 2);
   assert.equal(firstKernel.freeCalls, 1);
-  assert.equal(element.kernel, currentKernel);
+  assert.equal(kernelOf(element), currentKernel);
   assert.equal(state.observers.filter((observer) => observer.target === element).length, 1);
   assert.equal(state.rafs.size, 1, "stale ready callback must not schedule its own rAF");
 });
@@ -1365,7 +1535,7 @@ test("stale background prewarm settles and frees only its disconnected generatio
   newPrewarm.resolve();
   await flushTasks();
   assert.equal(element.busy, false);
-  assert.equal(element.kernel, newKernel);
+  assert.equal(kernelOf(element), newKernel);
   disconnect(element);
   assert.equal(newKernel.freeCalls, 1);
 });
@@ -2719,7 +2889,7 @@ test("release cleanup cannot strand busy and listener teardown suppresses stale 
     assert.equal(element.busy, false);
     assert.equal(kernel.freeCalls, 1);
     assert.equal(kernel.calls.filter(([name]) => name === "resize").length, 0);
-    assert.equal(element.kernel, currentKernel);
+    assert.equal(kernelOf(element), currentKernel);
     assert.equal(currentKernel.calls.filter(([name]) => name === "resize").length, 0);
   }
 
@@ -3197,7 +3367,8 @@ test("the edit-safety, editor-query and annotation-id calls forward (#311, #312,
     kernel.calls.push(["begin_column_upload", ...args]);
     return {
       push: (offset, chunk) => upload.push(["push", offset, chunk.length]),
-      commit: (target) => { upload.push(["commit", target === kernel]); return "handle"; },
+      // An upload commits on the page (#722), whose columns every chart reads.
+      commit: (target) => { upload.push(["commit", target.kernels?.has("figgy-chart-0") === true]); return "handle"; },
       cancel: () => upload.push(["cancel"]),
       written: () => 3,
       length: () => 4,
@@ -3733,4 +3904,61 @@ test("the element takes option objects and keeps text only for the document form
   assert.deepEqual(kernel.calls, []);
   assert.equal(typeof element.addLineSeries, "undefined");
   assert.equal(typeof element.annotationIndex, "undefined");
+});
+
+test("a streaming wait holds the page and every other call refuses with page_busy (#722)", async () => {
+  const cancel = deferred();
+  const kernel = makeKernel("held", { cancelImpl: () => cancel.promise });
+  const other = makeKernel("other");
+  const kernels = [kernel, other];
+  const { Page } = await loadFacade({ createImpl: () => Promise.resolve(kernels.shift()) });
+  const page = await Page.create({});
+  await page.raw.addChart("held", new FakeCanvas());
+  await page.raw.addChart("other", new FakeCanvas());
+  const held = page.chart("held");
+  const elsewhere = page.chart("other");
+
+  const waiting = held._cancelStreamingAndWait();
+  await flushTasks();
+  assert.equal(page.busy, true);
+  for (const call of [
+    () => elsewhere.pickPoint(1, 2, 4),
+    () => elsewhere.exportPng(1),
+    () => page.shaderSet(),
+    () => held._cancelStreamingAndWait(),
+  ]) {
+    assert.throws(call, (error) => error?.code === "page_busy");
+  }
+
+  cancel.resolve();
+  await waiting;
+  assert.equal(page.busy, false);
+  await elsewhere.pickPoint(1, 2, 4);
+});
+
+test("a radial chart's object forwards its calls by id and awaits its picks off the page (#722)", async () => {
+  const { Page } = await loadFacade({ createImpl: () => Promise.resolve(makeKernel("unused")) });
+  const page = await Page.create({});
+  const canvas = new FakeCanvas();
+  await page.addRadialChart("r", canvas, "radial", { slices: [] }, 480, 360);
+  const calls = page.raw.radialCalls;
+  assert.deepEqual(calls.splice(0), [
+    ["prewarm", undefined],
+    ["addRadialChart", "r", canvas, "radial", { slices: [] }, 480, 360],
+  ]);
+  const radial = page.radial("r");
+  assert.deepEqual(plain(radial.getDocument()), { slices: [] });
+  assert.deepEqual(calls.splice(0), [["radialGetDocument", "r"]]);
+  assert.deepEqual(plain(await radial.pick(3, 4, true)), { ring: 0, index: 1 });
+  assert.deepEqual(calls.splice(0), [
+    ["_radialHit", "r", 3, 4],
+    ["wait", 3, 4],
+    ["radialPick", "r", [3, 4], true],
+  ]);
+  assert.equal(await radial.hover(undefined, undefined, 0.05), true);
+  assert.deepEqual(calls.splice(0), [["radialHover", "r", undefined, 0.05]]);
+  assert.equal(radial.notACall, undefined);
+  page.busy = true;
+  assert.throws(() => radial.getDocument(), (error) => error?.code === "page_busy");
+  page.busy = false;
 });

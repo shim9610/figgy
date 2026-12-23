@@ -7,11 +7,11 @@
 //! of every scale are the renderer's tests (`probability_interactions.rs`,
 //! `pick_draw_agreement.rs`).
 
-use figgy::FiggyChart;
 use renderer::config::{AxisScale, Config, ProbabilityScale};
 use renderer::data_config::{DataScatterStyleConfig, ScatterShape, XySeries};
 use renderer::format::LabelFormat;
 use renderer::{Color, DataRenderType, SeriesConfig};
+use support::PageChart;
 use wasm_bindgen_test::*;
 
 mod support;
@@ -53,7 +53,7 @@ fn at(config: &Config, x: f64, p: f64) -> (f32, f32) {
 
 #[wasm_bindgen_test(async)]
 async fn a_probability_axis_round_trips_draws_picks_and_exports() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart
         .register_column_f64("x", &POINTS.map(|p| p.0))
         .unwrap();

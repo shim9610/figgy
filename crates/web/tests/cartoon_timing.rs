@@ -16,11 +16,11 @@
 //!
 //! The scenes are those of `crates/renderer/tests/cartoon_measure.rs`.
 
-use figgy::FiggyChart;
 use renderer::layout::{ChartArea, Rect};
 use renderer::{
     CartoonSeries, Config, DataRenderType, MoleculeBonds, MoleculeSeries, SeriesConfig, View3d,
 };
+use support::PageChart;
 use wasm_bindgen_test::*;
 
 #[path = "../../renderer/tests/support/cartoon_scene.rs"]
@@ -71,7 +71,7 @@ async fn first_frame_and_first_pick() {
         "100k" => 855,
         other => panic!("size {other}"),
     };
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart.first_frame_ready().await.unwrap();
     let t = cartoon_scene::lattice(copies);
     let per_copy = t.len() / copies;

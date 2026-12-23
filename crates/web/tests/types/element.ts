@@ -1,7 +1,7 @@
 // The element's declarations used as a host uses them (#499), with the
 // real outputs of `samples.ts` as arguments: `tsc --strict` must accept
 // every call and refuse the forms the API removed.
-import type { FiggyChartElement } from "../../figgy-chart";
+import type { FiggyChartElement, FiggyPage } from "../../figgy-chart";
 import type {
   FiggyConfig,
   FiggyCreateOptions,
@@ -96,4 +96,21 @@ export async function host(): Promise<void> {
   chart.addCornerNote(rich_text_from_tex, "Middle");
   // @ts-expect-error An anchor kind is "Data" or "Ratio".
   chart.convertAnnotationAnchor(annotation_0, "Pixel");
+}
+
+declare const page: FiggyPage;
+declare const canvas: HTMLCanvasElement;
+
+// The page (#722): charts by id on one renderer, the long calls awaited.
+export async function usePage(): Promise<void> {
+  page.addChart("a", canvas);
+  await page.firstFrameReady("a");
+  const png: Uint8Array = await page.exportPng("a", 2);
+  const pick = await page.pickPoint("a", 10, 20, 8);
+  console.info(png.length, pick);
+  const chart = page.chart("a");
+  console.info(chart.id);
+  // @ts-expect-error A page call takes the chart id first.
+  await page.exportPng(2);
+  page.removeChart("a");
 }

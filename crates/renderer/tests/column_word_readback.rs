@@ -176,3 +176,22 @@ fn one_call_reads_many_words() {
         assert_eq!(value(*word), column[i], "value {i}");
     }
 }
+
+/// `begin_read_column_words` (#722) submits the read and lets the renderer
+/// go: an edit between the begin and the resolve does not reach the words,
+/// which are those `read_column_words` returns.
+#[test]
+fn a_begun_read_resolves_without_the_renderer() {
+    let mut r = renderer();
+    let values: Vec<f64> = (0..10).map(|i| i as f64 * 1.5 - 3.0).collect();
+    let handle = r.upsert_column("x", &values).unwrap();
+    let reads = [(handle, 9), (handle, 0), (handle, 4)];
+    let expected = r.read_column_words_blocking(&reads).unwrap();
+    let read = r.begin_read_column_words(&reads).unwrap();
+    let other: Vec<f64> = vec![7.0; 3];
+    r.upsert_column("y", &other).unwrap();
+    let words = test_gpu::block_on(read.resolve()).unwrap();
+    assert_eq!(words, expected);
+    let read: Vec<f64> = words.into_iter().map(value).collect();
+    assert_eq!(read, [values[9], values[0], values[4]]);
+}

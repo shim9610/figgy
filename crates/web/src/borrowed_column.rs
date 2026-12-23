@@ -1,12 +1,15 @@
 //! Borrowed adapters for streaming web column inputs into renderer staging
 //! buffers without constructing an owned per-value mirror. Each adapter only
-//! writes values; the renderer's writer records their statistics.
+//! writes values; the renderer's writer records their statistics. The page
+//! reads JS typed arrays in place (#722); the slice adapters write the same
+//! values from Rust slices for the native tests.
 
 use renderer::{
     ColumnLanes, ColumnPairWriter, ColumnRangeWriteError, ColumnSource, HiLoColumnSource,
 };
 
 /// The slice range a streamed chunk of `len` values from `start` reads.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 fn chunk_range(
     total: usize,
     start: u64,
@@ -21,17 +24,20 @@ fn chunk_range(
 }
 
 /// Borrowed `f32` column.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BorrowedF32Column<'a> {
     data: &'a [f32],
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl<'a> BorrowedF32Column<'a> {
     pub(crate) fn new(data: &'a [f32]) -> Self {
         Self { data }
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl ColumnSource for BorrowedF32Column<'_> {
     fn len(&self) -> usize {
         self.data.len()
@@ -59,6 +65,7 @@ impl ColumnSource for BorrowedF32Column<'_> {
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl HiLoColumnSource for BorrowedF32Column<'_> {
     fn len(&self) -> usize {
         self.data.len()
@@ -111,17 +118,20 @@ impl ColumnSource for BorrowedCastF32Column<'_> {
 /// JavaScript as a `Uint32Array`. Every value is written as the f64
 /// `(hi, lo)` split, which holds every `u32` exactly, so the pool's `u32`
 /// index lanes receive every index up to `u32::MAX` unchanged.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BorrowedU32Column<'a> {
     data: &'a [u32],
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl<'a> BorrowedU32Column<'a> {
     pub(crate) fn new(data: &'a [u32]) -> Self {
         Self { data }
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl ColumnSource for BorrowedU32Column<'_> {
     fn len(&self) -> usize {
         self.data.len()
@@ -137,17 +147,20 @@ impl ColumnSource for BorrowedU32Column<'_> {
 /// Borrowed f64 column. Both traits write the `(hi, lo)` split (#107), so a
 /// batch upload, which takes `&dyn ColumnSource`, keeps the same precision as
 /// a single `HiLoColumnSource` upload.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BorrowedF64Column<'a> {
     data: &'a [f64],
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl<'a> BorrowedF64Column<'a> {
     pub(crate) fn new(data: &'a [f64]) -> Self {
         Self { data }
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl ColumnSource for BorrowedF64Column<'_> {
     fn len(&self) -> usize {
         self.data.len()
@@ -158,6 +171,7 @@ impl ColumnSource for BorrowedF64Column<'_> {
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl HiLoColumnSource for BorrowedF64Column<'_> {
     fn len(&self) -> usize {
         self.data.len()
@@ -192,7 +206,50 @@ pub(crate) enum JsStreamColumn {
 pub(crate) struct JsF32StreamSource(js_sys::Float32Array);
 
 #[cfg(target_arch = "wasm32")]
+impl JsF32StreamSource {
+    /// `values`, read in place: the typed array is never copied into
+    /// wasm memory (#722).
+    pub(crate) fn new(values: js_sys::Float32Array) -> Self {
+        Self(values)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 pub(crate) struct JsF64StreamSource(js_sys::Float64Array);
+
+#[cfg(target_arch = "wasm32")]
+impl JsF64StreamSource {
+    /// `values`, read in place (#722).
+    pub(crate) fn new(values: js_sys::Float64Array) -> Self {
+        Self(values)
+    }
+}
+
+/// A `Uint32Array` triangle index column (#210), read in place (#722).
+/// Every value is written as the f64 `(hi, lo)` split, as
+/// [`BorrowedU32Column`] writes a slice.
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct JsU32Column(js_sys::Uint32Array);
+
+#[cfg(target_arch = "wasm32")]
+impl JsU32Column {
+    pub(crate) fn new(values: js_sys::Uint32Array) -> Self {
+        Self(values)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl ColumnSource for JsU32Column {
+    fn len(&self) -> usize {
+        self.0.length() as usize
+    }
+
+    fn write_pairs(&self, dst: &mut ColumnPairWriter<'_>) {
+        for index in 0..dst.len() {
+            dst.write_value(index, f64::from(self.0.get_index(index as u32)));
+        }
+    }
+}
 
 #[cfg(target_arch = "wasm32")]
 impl JsStreamColumn {
