@@ -77,7 +77,7 @@ pub use radial_chart::{RadialChartId, RadialChartMut, RadialChartRef};
 #[cfg(feature = "map")]
 mod map_chart;
 #[cfg(feature = "map")]
-pub use map_chart::{MapArchiveId, MapChartId, MapChartMut};
+pub use map_chart::{MapArchiveId, MapChartId, MapChartMut, MapChartRef};
 mod selection_prepare;
 mod surface_pick;
 

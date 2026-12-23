@@ -1861,6 +1861,75 @@ try {
 
 <a id="error-codes"></a>
 
+## 9. Map charts
+
+A page draws map charts (#699) from PMTiles archives of FGM tiles
+(`figgy-geo`'s importer writes them; see
+[`crates/model/MAP.md`](../model/MAP.md)). The web package's `map` feature
+is on by default.
+
+```js
+const page = await FiggyPage.create();
+await page.addMapArchive("world", { url: "/tiles/world.pmtiles" });
+await page.addMapChart("m", canvas, "world", document, 800, 500);
+const map = page.map("m");
+map.pan(dx, dy);
+await map.frame();
+const feature = await map.pick(x, y); // { layer, feature, layerName, attributes }
+const png = await map.exportPng(2);
+```
+
+- **Archives belong to the page.** `addMapArchive(id, source, options)`
+  reads an archive over byte ranges: `source` is `{ url }` (HTTP range
+  requests; a server that answers the whole file is sliced) or
+  `{ fetchRange(offset, length) }`, the host's own reader, which resolves
+  to a `Uint8Array`. The page fetches the first 16 KiB and the metadata
+  (the layer table) once; every chart added on that archive id
+  (`addMapChart(id, canvas, archive, document, width, height)`) shares the
+  archive's reader and its tiles on the GPU. `removeMapArchive(id)` is
+  refused with `in_use` while a chart reads it.
+- **Each range is fetched once, and copied once.** A frame lists the tiles
+  it shows that the archive does not hold; the JS page fetches exactly
+  those ranges (a leaf directory first when a tile is behind one, each
+  distinct range once), hands them in and draws again until none is
+  pending. A fetched tile's bytes are copied once from the JS buffer into
+  the wasm heap and once from there into the page's GPU tile arena.
+  Without `{ keepTiles: true }` the wasm copy is released as soon as a
+  frame has made the tile resident: the arena's copy is then the only one,
+  and every chart on the archive draws from it. A tile evicted from the
+  arena is fetched again when a frame needs it, and its ancestor draws
+  meanwhile. With `keepTiles` the archive keeps every payload until it is
+  removed, and an evicted tile is copied back without a fetch.
+  `mapArchiveHeldBytes(id)` reports the bytes the archive holds.
+- **The chart object.** `page.map(id)` returns the chart's object: its
+  calls without the id. `frame()` draws, fetching what the view needs;
+  `hover(x, y)` and `pick(x, y, toggle)` resolve to the feature under a
+  canvas point (`hover` changes nothing), with its layer name and its
+  attributes from the archive's layer table. `camera()`, `setCamera(lon,
+  lat, zoom)`, `pan(dx, dy)` and `zoomAt(x, y, factor)` move the view;
+  `selection()`, `stepSelection(dx, dy)`, `clearSelection()` and
+  `hasSelection()` read and walk the selection; `decorations()`,
+  `hitTest`, `selectDecoration`, `dragDecoration`,
+  `resetDecorationPosition` and `resizeHandle` edit the title, legend,
+  scale bar and data area; `onPress`, `onMove`, `onRelease` and
+  `setSnapModifier` drive a pointer gesture (a press on the map pans it,
+  on a decoration drags it); the annotation calls (`annotations`,
+  `addAnnotation`, `dragAnnotation`, ...) are those of the radial chart.
+  `getDocument`, `setDocument(document, width, height)` and their `Json`
+  forms read and replace the map document (`MapConfig`), atomically.
+  `exportPng(scale)` fetches what the view needs, then exports. `free()`
+  removes the chart. On the wasm page these calls are named `map…` and
+  take the chart id first (`page.mapCamera(id)`); `page.beginExport(id,
+  "png", scale)` exports a map chart, and SVG or PDF is refused with
+  `unsupported_export`.
+- **Measured** in Chromium with SwiftShader (`map_browser`, a 480 × 360
+  canvas, median of three runs): the first map chart on a page takes
+  959 ms to its first finished frame, most of it the map pipelines'
+  compile; a second and a third chart on the same archive take about 30 ms
+  each and fetch nothing (1017 ms for all three). The `map` feature adds
+  372 KB of wasm code to the default release build (10 234 667 → 10 606 312
+  bytes of code section).
+
 ### Error codes
 
 Every value `FiggyPage`, the chart objects `page.chart(id)` (`FiggyChart`)
@@ -1913,6 +1982,11 @@ fields on an `Error` are snake_case as well.
 | `invalid_font`, `no_font` | Font bytes with no usable face, or text no face can draw (#525; the wrapper bundles its fonts, so `no_font` appears only in a build without them). | `role` on `no_font`: `"sans"`, `"math"` or `"handwritten"` |
 | `invalid_chart_area`, `not_prepared`, `unknown_chart`, `counter_exhausted`, `stale_handle`, `stale_state_token`, `stale_prepared_frame`, `column_index_out_of_range`, `invalid_stream_source`, `invalid_column_upload`, `reserved_column_id`, `unknown_export_format`, `write_failed`, `raster_wrap_failed`, `poll_thread_start_failed`, `async_wait_unavailable` | The other renderer errors, one code per `FiggyError` variant. | |
 | `theme_error`, `radial_error`, `pool_error`, `renderer_error`, `readiness` | A theme, radial, column pool, renderer or readiness-wait error of a kind this wrapper does not name yet. | |
+| `unknown_archive` | No map archive with that id on the page (#699). | |
+| `in_use` | `removeMapArchive` on an archive a map chart on the page reads. | |
+| `map_archive` | A map archive's bytes did not parse: the head, the metadata, a leaf directory or a tile. | |
+| `map_fetch` | The JS page's range fetch of a `{ url }` archive failed. | |
+| `unsupported_export` | An SVG or PDF export of a map chart, which exports PNG only. | |
 | `internal` | An internal invariant did not hold: a figgy bug. | |
 
 A code is never a Rust variant name in its original case. The table may gain

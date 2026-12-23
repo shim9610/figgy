@@ -30,6 +30,11 @@ including polar plots (`Config.polar`; see the
 [polar guide](../renderer/POLAR.md)), categorical bars, box plots and radar
 charts. `page.addRadialChart(id, canvas, "radial", document, width, height)`
 adds a radial chart (including donuts).
+`page.addMapArchive(id, { url })` adds a PMTiles map archive read over byte
+ranges, and `page.addMapChart(id, canvas, archive, document, width, height)`
+a map chart on it (#699): the charts on one archive share its tiles on the
+GPU, each tile fetched once
+([map charts](../renderer/WASM.md#9-map-charts)).
 
 The JS module [figgy-chart.js](figgy-chart.js) exports a `FiggyPage` that wraps
 the wasm page. Its `page.chart(id)` returns the chart's own object, called
@@ -429,7 +434,9 @@ on the renderer, with its own deployment and UI.
 차트마다 자기 캔버스에 그리고, 호스트가 붙인 id로 찾는다. 컬럼은 페이지에 속하므로 여러 차트가 그리는
 컬럼도 한 번만 올리고 한 번만 저장하며, 파이프라인도 모든 차트를 위해 한 번만 컴파일한다.
 `page.addChart(id, canvas)`는 직교 좌표 차트를, `page.addRadialChart(id, canvas, "radial", document, width, height)`는
-원형 차트를 더한다. JS 모듈 `figgy-chart.js`의 `FiggyPage`는 wasm 페이지를 감싸며, `page.chart(id)`가
+원형 차트를 더한다. `page.addMapArchive(id, { url })`는 범위 요청으로 읽는 PMTiles 지도 아카이브를,
+`page.addMapChart(id, canvas, archive, document, width, height)`는 그 아카이브의 지도 차트를 더한다.
+한 아카이브의 차트들은 GPU의 타일을 함께 쓰고, 타일마다 한 번만 받는다. JS 모듈 `figgy-chart.js`의 `FiggyPage`는 wasm 페이지를 감싸며, `page.chart(id)`가
 돌려주는 차트 객체(이 안내서에서 `FiggyChart`라 부른다)는 id 없이 차트 메서드를 그대로 받고 `free()`로
 페이지에서 빠진다. `page.radial(id)`가 돌려주는 원형 차트 객체는 `FiggyBoundedChart`라 부른다.
 wasm 페이지에서는 차트 메서드가 차트 id를 첫 인자로 받고(`page.setConfig(id, config)`), 원형 차트 메서드는

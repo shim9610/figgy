@@ -47,6 +47,8 @@ import type {
   FiggyPipelineStatus,
   FiggyPointPick,
   FiggyRadialDocument,
+  FiggyMapArchiveSource,
+  FiggyMapDocument,
   FiggyRect,
   FiggyRenderWarning,
   FiggyRichSegment,
@@ -375,6 +377,20 @@ export declare class FiggyPage {
   removeChart(id: string): void;
   chart(id: string): FiggyPageChart;
   radial(id: string): FiggyPageChart;
+  /**
+   * Adds a map archive read over byte ranges (#699). By default a tile's
+   * bytes are dropped once a chart has copied it to the GPU; with
+   * `keepTiles` the page keeps them until the archive is removed.
+   */
+  addMapArchive(id: string, source: FiggyMapArchiveSource,
+    options?: { keepTiles?: boolean }): Promise<void>;
+  /** Removes a map archive; throws `code` `"in_use"` while a map chart reads it. */
+  removeMapArchive(id: string): boolean;
+  /** Adds a map chart reading `archive`; resolves once its view's tiles are drawn. */
+  addMapChart(id: string, canvas: HTMLCanvasElement, archive: string,
+    document: FiggyMapDocument, width: number, height: number): Promise<void>;
+  /** A map chart: `map…` page calls under their short names, plus `frame()`, which fetches what the view needs. */
+  map(id: string): FiggyPageChart;
   firstFrameReady(chart: string): Promise<void>;
   seriesReady(chart: string): Promise<void>;
   exportPng(chart: string, scale: number): Promise<Uint8Array>;

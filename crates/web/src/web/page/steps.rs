@@ -238,6 +238,14 @@ impl FiggyPage {
         scale: f32,
     ) -> Result<FiggyExportStep, JsValue> {
         let format = ExportFormat::parse(format)?;
+        #[cfg(feature = "map")]
+        if self
+            .charts
+            .iter()
+            .any(|entry| entry.id == chart && matches!(entry.kind, PageKind::Map(_)))
+        {
+            return self.map(chart)?.begin_document_export(format, scale);
+        }
         #[cfg(feature = "radial")]
         if self
             .charts
