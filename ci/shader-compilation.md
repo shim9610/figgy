@@ -1877,3 +1877,46 @@ Every difference is inside the spread. A first SwiftShader batch that ran
 every "after" before every "before" showed later frames about 30 ms slower
 after in both scenes. Probability never runs the changed code, and with the
 order alternated the gap went both ways.
+
+## Web Mercator span joined by a ratio (#699)
+
+`merc_range` (`probability.wgsl`) computes a Web Mercator axis' span for
+`merc_data_t` and `merc_inverse` as `high · (1 + low / high)`, where it was
+`fma(1.0, max_hi − min_hi, max_lo − min_lo)`. A compiler may regroup that
+sum so the low lanes round away; near a pole at deep zoom the span is a few
+hundred ulps of the latitude, and WARP (DX12) drew points 1.31 px off at
+zoom 17 and 78.2° after #735. No pipeline, bind group layout or entry point
+changes, and the prewarm contract is unchanged.
+
+WGSL bytes: every full-set module that places data grows by 820 bytes
+(scatter 97,814 → 98,634; bar 296,387 → 297,207), most of it the comment.
+The basic set is unchanged.
+
+Measured on 2026-12-23 as in "Web Mercator axis (#699)". Before is
+integration/0.20 at 106417cc, after is the same with this change, with
+before and after alternating, median (min–max).
+
+lavapipe, 6 runs a side:
+
+| Scene | First frame | Later frame | First pick | Peak RSS at the end |
+|---|---:|---:|---:|---:|
+| Web Mercator, before | 0.55 s (0.44–0.58) | 0.43 s (0.33–0.51) | 0.85 s (0.65–1.25) | 212 MiB (211–212) |
+| Web Mercator, after | 0.49 s (0.45–0.78) | 0.44 s (0.38–0.52) | 0.79 s (0.63–1.05) | 212 MiB (211–212) |
+| Probability, before | 0.49 s (0.45–0.59) | 0.42 s (0.38–0.59) | 0.78 s (0.67–1.11) | 212 MiB (210–212) |
+| Probability, after | 0.51 s (0.47–0.54) | 0.42 s (0.34–0.47) | 0.76 s (0.66–1.17) | 212 MiB (210–212) |
+
+Chromium + SwiftShader, 6 runs a side for Web Mercator and 3 for
+probability:
+
+| Scene | First frame | Later frame | Picker warm-up | First pick | GPU process peak |
+|---|---:|---:|---:|---:|---:|
+| Web Mercator, before | 1174 ms (1136–1443) | 142 ms (123–210) | 732 ms (648–918) | 692 ms (583–732) | 465 MiB (463–482) |
+| Web Mercator, after | 1223 ms (1146–1267) | 144 ms (130–173) | 723 ms (650–822) | 651 ms (547–770) | 468 MiB (458–475) |
+| Probability, before | 1256 ms (1210–1275) | 166 ms (146–187) | 692 ms (672–758) | 617 ms (607–637) | 476 MiB (468–481) |
+| Probability, after | 1249 ms (1204–1301) | 135 ms (113–160) | 726 ms (694–870) | 709 ms (709–824) | 476 MiB (469–476) |
+
+Every difference is inside the spread. The first three SwiftShader runs
+of the Web Mercator scene put every "after" first frame above every
+"before" (1168–1256 against 1136–1156 ms); three more, in the opposite
+order, did not (1146–1267 against 1192–1443 ms), and the probability
+scene, which compiles the same modules, shows no change.
