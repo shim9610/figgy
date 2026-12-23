@@ -290,7 +290,7 @@ fn pick_pair_is_valid(v: vec2<f32>) -> bool {
 fn pick_coordinate_is_valid(v: vec2<f32>, axis: u32) -> bool {
     return pick_pair_is_valid(v)
         & ((pick_query_params.transform.scale_log[axis] == 0.0) | (v.x + v.y > 0.0))
-        & ((pick_query_params.transform.scale_prob[axis] < 0.5) | prob_in_domain(v));
+        & ((pick_query_params.transform.scale_prob[axis] < 0.5) | prob_in_domain(v, pick_query_params.transform.scale_prob[axis]));
 }
 
 fn pick_project_axis_pair(v: vec2<f32>, axis: u32) -> f32 {

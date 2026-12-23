@@ -18,7 +18,9 @@
 //! grouped category bar series over three categories with their values
 //! outside the bars; `radar-plain` the radar chart without labels, the
 //! control. `hexbin` (#692) is a hexagonal grid of 200 × 150 cells, whose
-//! first frame runs the GPU lattice check.
+//! first frame runs the GPU lattice check. `points-linear`,
+//! `points-probability` and `points-mercator` (#699) are 1,000 markers on a
+//! linear, a normal probability and a Web Mercator y axis.
 
 use test_gpu::BlockOn as _;
 #[path = "support/gpu.rs"]
@@ -173,6 +175,56 @@ fn hexbin(mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, vec![series])
 }
 
+/// The `points-*` scenes (#699): a line with markers through 1,000 rows on
+/// a linear, a normal probability or a Web Mercator y axis. The first is
+/// drawn by the basic shader set, the other two by the full one.
+fn points_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let n = 1000;
+    let t: Vec<f64> = (0..n).map(|i| i as f64 / (n - 1) as f64).collect();
+    vec![
+        ("px", t.iter().map(|t| t * 10.0).collect()),
+        ("plin", t.iter().map(|t| 10.0 * t * t).collect()),
+        ("pprob", t.iter().map(|t| 0.02 + 0.96 * t * t).collect()),
+        ("pmerc", t.iter().map(|t| -60.0 + 130.0 * t * t).collect()),
+    ]
+}
+
+fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::config::{AxisScale, ProbabilityScale};
+    let (scale, min, max, column) = match name {
+        "points-linear" => (AxisScale::Linear, 0.0, 10.0, "plin"),
+        "points-probability" => (
+            AxisScale::Probability(ProbabilityScale::Normal),
+            0.01,
+            0.99,
+            "pprob",
+        ),
+        _ => (AxisScale::WebMercator, -65.0, 75.0, "pmerc"),
+    };
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 10.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.scale = scale.clone();
+        axis.min = min;
+        axis.max = max;
+        // Degrees of latitude take the linear spacing: 20° majors, where
+        // the default spacing of 1 would draw 140 labels.
+        if axis.scale == AxisScale::WebMercator {
+            axis.major_spacing = 20.0;
+        }
+    }
+    let style = renderer::data_config::DataScatterStyleConfig::new()
+        .with_point_color(Color::from_rgb8(200, 40, 40))
+        .with_point_size(4.0);
+    let series = SeriesConfig::new(
+        "points",
+        "px",
+        column,
+        DataRenderType::Xy(renderer::data_config::XySeries::scatter(style)),
+    );
+    (config, vec![series])
+}
+
 fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
     let radar = |id: &str, column: &str, values: &[f64], labelled: bool| {
         let mut series = RadarPolygonSeries::new(Color::from_rgb8(200, 40, 40));
@@ -243,6 +295,7 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         }
         "candles" | "candles-inked" => candles(name, base_config()),
         "hexbin" => hexbin(base_config()),
+        "points-linear" | "points-probability" | "points-mercator" => points(name, base_config()),
         other => panic!("scene {other}"),
     }
 }
@@ -281,6 +334,7 @@ fn first_frame_and_first_pick() {
     ]
     .into_iter()
     .chain(candle_columns())
+    .chain(points_columns())
     {
         r.add_column(id, &values).unwrap();
     }
@@ -310,6 +364,18 @@ fn first_frame_and_first_pick() {
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
         .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
+    if name.starts_with("points-") {
+        // A marker's pick reads the ink an on-screen prepare drew (#381):
+        // show the chart once, outside the timed pick.
+        let mut view = r
+            .create_chart_view(&chart, config.chart_area.0, renderer::ViewOptions::new())
+            .unwrap();
+        r.prepare_registered(&mut [renderer::RegisteredChartDrawItem {
+            chart_id: id,
+            view: &mut view,
+        }])
+        .unwrap();
+    }
     let request = GpuPickRequest::new(
         [WIDTH as f32 * 0.5, HEIGHT as f32 * 0.4],
         config.chart_area.0,
@@ -325,7 +391,7 @@ fn first_frame_and_first_pick() {
             .resolve(),
     );
     let first_pick = started.elapsed();
-    for module in ["bar", "field"] {
+    for (module, _) in renderer::shader_assembly::MODULES_BY_SET {
         for set in [
             renderer::shader_assembly::ShaderSet::Basic,
             renderer::shader_assembly::ShaderSet::Full,

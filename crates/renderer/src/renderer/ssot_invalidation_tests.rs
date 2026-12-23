@@ -1099,7 +1099,8 @@ fn in_unit_interval(mut c: Config) -> Config {
 }
 
 /// Probability scale edits (#209), each scale on each of the four axes, the
-/// overlay axis and a subplot axis. A scale moves every sample on its axis
+/// overlay axis and a subplot axis, and the Web Mercator scale (#699) on the
+/// y axes. A scale moves every sample on its axis
 /// as the logarithmic edit does, so the base axes replay, the partner axes
 /// redraw chrome only, and the overlay and subplot pack. The stream pass
 /// refuses a probability base axis, so these are resident only.
@@ -1140,6 +1141,26 @@ fn probability_edits() -> Vec<Edit> {
     scale!(right_y, Normal, Prefix);
     scale!(right_y, Weibull, Prefix);
     scale!(right_y, Logistic, Prefix);
+    // Web Mercator (#699): a y axis only, so `left_y` replays and `right_y`
+    // redraws chrome, as a probability scale does.
+    push(
+        "left_y.scale (WebMercator)",
+        |c: &mut Config| c.left_y.scale = AxisScale::WebMercator,
+        Work::Replay,
+    );
+    // Over the baseline's 0.1..0.9 degrees the Mercator ticks sit within a
+    // small part of a pixel of the linear ones, so `right_y` redraws its
+    // chrome to the same pixels.
+    cases.push(Edit {
+        name: "right_y.scale (WebMercator)",
+        apply: |c: &mut Config| c.right_y.scale = AxisScale::WebMercator,
+        work: Work::Prefix,
+        differs: true,
+        raster: true,
+        annotation: false,
+        pixels: Pixels::Unchanged,
+        streams: false,
+    });
     cases
 }
 
@@ -1170,6 +1191,9 @@ fn probability_overlay_edits() -> Vec<Edit> {
         packed_probability_edit("overlays[0].y_axis.scale (Probability Logistic)", |c| {
             c.overlays[0].y_axis.scale = AxisScale::Probability(Logistic)
         }),
+        packed_probability_edit("overlays[0].y_axis.scale (WebMercator)", |c| {
+            c.overlays[0].y_axis.scale = AxisScale::WebMercator
+        }),
     ]
 }
 
@@ -1188,6 +1212,9 @@ fn probability_subplot_edits() -> Vec<Edit> {
             "subplots[0].config.left_y.scale (Probability Logistic)",
             |c| c.subplots[0].config.left_y.scale = AxisScale::Probability(Logistic),
         ),
+        packed_probability_edit("subplots[0].config.left_y.scale (WebMercator)", |c| {
+            c.subplots[0].config.left_y.scale = AxisScale::WebMercator
+        }),
     ]
 }
 

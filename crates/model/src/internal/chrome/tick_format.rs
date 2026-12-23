@@ -156,7 +156,10 @@ pub(crate) fn format_tick_auto(
     range_max: f64,
 ) -> AutoTickText {
     match scale {
-        AxisScale::Linear => auto.linear_tick(value, major_spacing, range_min, range_max),
+        // Degrees of latitude print as a linear axis' values (#699).
+        AxisScale::Linear | AxisScale::WebMercator => {
+            auto.linear_tick(value, major_spacing, range_min, range_max)
+        }
         AxisScale::Logarithmic => auto.log_tick(value, sig_digits),
         AxisScale::Probability(_) => AutoTickText {
             mantissa: format_probability_tick(

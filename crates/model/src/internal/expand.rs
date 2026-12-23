@@ -1044,9 +1044,10 @@ fn shift_axis(axis: &mut AxisOptions, by: f64) {
                 cut.to /= factor;
             }
         }
-        AxisScale::Probability(scale) => {
+        AxisScale::Probability(_) | AxisScale::WebMercator => {
             // In transformed units; a bound past the f64 tails keeps its
             // value, which validation then reports.
+            let scale = axis.scale.clone();
             let shift = |p: f64| {
                 scale
                     .forward(p)

@@ -659,12 +659,16 @@ impl Renderer {
 
 /// Whether an axis needs the full shaders (#299): its breaks cut it (the
 /// axes whose transform holds a break table, `data_render::break_constants`)
-/// or it has a probability scale (`data_render::probability_code`).
+/// or it has a probability or Web Mercator scale
+/// (`data_render::probability_code`).
 fn axis_needs_full_shaders(axis: &AxisOptions) -> bool {
     axis.breaks
         .as_ref()
         .is_some_and(|breaks| !breaks.ranges.is_empty())
-        || matches!(axis.scale, crate::config::AxisScale::Probability(_))
+        || matches!(
+            axis.scale,
+            crate::config::AxisScale::Probability(_) | crate::config::AxisScale::WebMercator
+        )
 }
 
 /// Whether any layer of `config` uses a feature only the full shaders

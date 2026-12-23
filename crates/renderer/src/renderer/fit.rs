@@ -162,6 +162,7 @@ pub(super) fn axis_fit_stamp(axis: &AxisOptions) -> (u8, u64, u64) {
         AxisScale::Probability(crate::config::ProbabilityScale::Normal) => 2,
         AxisScale::Probability(crate::config::ProbabilityScale::Weibull) => 3,
         AxisScale::Probability(crate::config::ProbabilityScale::Logistic) => 4,
+        AxisScale::WebMercator => 5,
         // #551: a variant this renderer does not know; covered by
         // `AxisScale::ALL`. Its own stamp, so it never
         // matches a known scale's.

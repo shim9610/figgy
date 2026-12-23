@@ -79,6 +79,19 @@ pub(crate) fn apply_axis_range(
                 _ => {}
             }
         }
+        // #699: degrees of latitude, the linear axis' minors and an
+        // automatic format; another format is the axis' explicit choice.
+        AxisScale::WebMercator => {
+            axis.minor_count = 4;
+            if matches!(
+                axis.label_style.format,
+                LabelFormat::Decimal | LabelFormat::Power
+            ) {
+                axis.label_style.format =
+                    LabelFormat::Auto(crate::format::AutoNumberFormat::DEFAULT);
+                axis.label_style.significant_digits = 3;
+            }
+        }
         // #551: a variant this renderer does not know; covered by
         // `AxisScale::ALL`. The axis keeps its tick and
         // label settings.
@@ -163,6 +176,28 @@ fn probability_padded(scale: &AxisScale, min: f64, max: f64, padding_ratio: f64)
     }
 }
 
+/// A Web Mercator fit (#699): the latitudes `min..max`, clamped to the
+/// square world, padded by `padding_ratio` of their Mercator span and kept
+/// inside it. A flat extent widens by one degree each side.
+fn mercator_padded(min: f64, max: f64, padding_ratio: f64) -> (f64, f64) {
+    let limit = AxisScale::MERCATOR_MAX_LATITUDE;
+    let (min, max) = (min.clamp(-limit, limit), max.clamp(-limit, limit));
+    let (min, max) = if max > min {
+        (min, max)
+    } else {
+        ((min - 1.0).max(-limit), (max + 1.0).min(limit))
+    };
+    let scale = AxisScale::WebMercator;
+    let (Some(lo), Some(hi)) = (scale.forward(min), scale.forward(max)) else {
+        return (min, max);
+    };
+    let pad = (hi - lo) * padding_ratio.max(0.0);
+    match (scale.inverse(lo - pad), scale.inverse(hi + pad)) {
+        (Some(a), Some(b)) => (a.max(-limit), b.min(limit)),
+        _ => (min, max),
+    }
+}
+
 /// One axis' fit input: the union of everything that must stay visible.
 /// `min_positive` carries the log-axis safe floor (smallest positive bound)
 /// so log fitting works even when the extent dips to zero or below.
@@ -242,9 +277,10 @@ impl FitExtent {
         if by == 0.0 {
             return *self;
         }
-        if let AxisScale::Probability(_) = scale {
+        if let AxisScale::Probability(_) | AxisScale::WebMercator = scale {
             // Shifted in `F⁻¹` units, as `shift_axis` shifts the axis
-            // (#209); a value outside (0, 1) has no position and stays.
+            // (#209, and in Mercator units, #699); a value with no
+            // position stays.
             let shift = |p: f64| {
                 scale
                     .forward(p)
@@ -426,6 +462,7 @@ fn fitted_axis_range(
             probability_padded(&axis.scale, min, max, padding_ratio)
         }
         AxisScale::Linear => Chart::padded(ext.min, ext.max, padding_ratio),
+        AxisScale::WebMercator => mercator_padded(ext.min, ext.max, padding_ratio),
         // #551: a variant this renderer does not know; covered by
         // `AxisScale::ALL`. Not fitted.
         _ => return None,

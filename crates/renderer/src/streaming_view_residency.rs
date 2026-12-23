@@ -828,6 +828,8 @@ impl AxisProjection {
             // A streamed series on a probability axis is refused (rule 8,
             // #209): no residency projection.
             AxisScale::Probability(_) => return None,
+            // Likewise a Web Mercator axis (rule 8, #699).
+            AxisScale::WebMercator => return None,
             // #551: a variant this renderer does not know; covered by
             // `AxisScale::ALL`. No residency projection.
             _ => return None,

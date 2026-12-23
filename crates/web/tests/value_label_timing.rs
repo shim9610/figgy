@@ -21,7 +21,10 @@
 //! families whose pipelines take per-slot lanes. `FIGGY_MEASURE_LANES`
 //! (`f64`, the default, `f32` or `mixed`, every other column f32) sets how
 //! the `xy`, `line` and `hexbin` scenes register their columns, and the line printed
-//! ends with the column pool's used bytes.
+//! ends with the column pool's used bytes. `points-linear`,
+//! `points-probability` and `points-mercator` (#699) are 1,000 markers on a
+//! linear, a normal probability and a Web Mercator y axis; their later frame
+//! moves the x range.
 
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
@@ -172,6 +175,7 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "candles" | "candles-inked" => candles(name, config),
         "hexbin" => hexbin(config),
         "xy" => xy(config),
+        "points-linear" | "points-probability" | "points-mercator" => points(name, config),
         "line" => {
             config.bottom_x.min = 0.0;
             config.bottom_x.max = 100.0;
@@ -336,6 +340,55 @@ fn hexbin(mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, vec![series])
 }
 
+/// The `points-*` scenes (#699), as in `value_label_measure.rs`: 1,000
+/// markers on a linear, a normal probability or a Web Mercator y axis.
+fn points_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let n = 1000;
+    let t: Vec<f64> = (0..n).map(|i| i as f64 / (n - 1) as f64).collect();
+    vec![
+        ("px", t.iter().map(|t| t * 10.0).collect()),
+        ("plin", t.iter().map(|t| 10.0 * t * t).collect()),
+        ("pprob", t.iter().map(|t| 0.02 + 0.96 * t * t).collect()),
+        ("pmerc", t.iter().map(|t| -60.0 + 130.0 * t * t).collect()),
+    ]
+}
+
+fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::config::{AxisScale, ProbabilityScale};
+    let (scale, min, max, column) = match name {
+        "points-linear" => (AxisScale::Linear, 0.0, 10.0, "plin"),
+        "points-probability" => (
+            AxisScale::Probability(ProbabilityScale::Normal),
+            0.01,
+            0.99,
+            "pprob",
+        ),
+        _ => (AxisScale::WebMercator, -65.0, 75.0, "pmerc"),
+    };
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 10.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.scale = scale.clone();
+        axis.min = min;
+        axis.max = max;
+        // Degrees of latitude take the linear spacing: 20° majors, where
+        // the default spacing of 1 would draw 140 labels.
+        if axis.scale == AxisScale::WebMercator {
+            axis.major_spacing = 20.0;
+        }
+    }
+    let style = renderer::data_config::DataScatterStyleConfig::new()
+        .with_point_color(Color::from_rgb8(200, 40, 40))
+        .with_point_size(4.0);
+    let series = SeriesConfig::new(
+        "points",
+        "px",
+        column,
+        DataRenderType::Xy(renderer::data_config::XySeries::scatter(style)),
+    );
+    (config, vec![series])
+}
+
 fn now() -> f64 {
     js_sys::eval("performance.now()").unwrap().as_f64().unwrap()
 }
@@ -349,6 +402,7 @@ async fn first_frame_and_first_pick() {
     let scene_columns = match name {
         "line" => line_columns(),
         "xy" => xy_columns(),
+        "points-linear" | "points-probability" | "points-mercator" => points_columns(),
         _ => Vec::new(),
     };
     for (k, (id, values)) in scene_columns.into_iter().enumerate() {
@@ -404,7 +458,7 @@ async fn first_frame_and_first_pick() {
     // A later frame: the value axis' top moved, so the labels and the
     // series are placed again with every pipeline compiled.
     let mut moved: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
-    if name == "line" {
+    if name == "line" || name.starts_with("points-") {
         moved.bottom_x.min += 0.2;
         moved.bottom_x.max += 0.2;
     } else {

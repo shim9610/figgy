@@ -748,6 +748,9 @@ pub enum AxisMap {
         min: f64,
         max: f64,
     },
+    /// A Web Mercator axis over `min..max`, latitudes in degrees (#699),
+    /// placed at `atanh(sin φ)`. Values at or past a pole have no position.
+    Mercator { min: f64, max: f64 },
     /// The category axis of a bar or box chart: category `i` is centred at
     /// coordinate `i`, so `-0.5..0.5` is the first category's slot.
     Index { count: usize },
@@ -811,6 +814,9 @@ impl AxisSpace {
             AxisMap::Probability { scale, min, max } => {
                 span_fraction(value, min, max, &AxisScale::Probability(scale))?
             }
+            AxisMap::Mercator { min, max } => {
+                span_fraction(value, min, max, &AxisScale::WebMercator)?
+            }
             AxisMap::Index { count } => {
                 if count == 0 {
                     return None;
@@ -866,6 +872,11 @@ impl AxisSpace {
             }
             AxisMap::Probability { scale, min, max } => {
                 let scale = AxisScale::Probability(scale);
+                let (low, high) = (scale.forward(min)?, scale.forward(max)?);
+                scale.inverse(low + t * (high - low))?
+            }
+            AxisMap::Mercator { min, max } => {
+                let scale = AxisScale::WebMercator;
                 let (low, high) = (scale.forward(min)?, scale.forward(max)?);
                 scale.inverse(low + t * (high - low))?
             }

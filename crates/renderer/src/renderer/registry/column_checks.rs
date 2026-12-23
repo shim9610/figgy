@@ -111,6 +111,15 @@ pub(in crate::renderer) fn validate_axis_view_state(
             kind: crate::RuleKind::ProbabilityAxisBounds,
         });
     }
+    if matches!(axis.scale, AxisScale::WebMercator)
+        && !(axis.min >= -AxisScale::MERCATOR_MAX_LATITUDE
+            && axis.max <= AxisScale::MERCATOR_MAX_LATITUDE)
+    {
+        return Err(FiggyError::InvalidConfig {
+            field,
+            kind: crate::RuleKind::WebMercatorAxisBounds,
+        });
+    }
     Ok(())
 }
 

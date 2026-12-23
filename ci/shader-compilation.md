@@ -1643,6 +1643,67 @@ no longer parses the section table of every resident tile on every frame.
 First picks (11.7/12.6, 8.5/9.3 and 7.7/6.1 ms) and later picks (1.1/1.1,
 2.6/2.9 and 0.3/0.3 ms) are unchanged.
 
+## Web Mercator axis (#699)
+
+`AxisScale::WebMercator` adds the Mercator placement to the full shader
+set's `probability.wgsl` (`merc_sin_versin`, `merc_bound`, `merc_atanh`,
+`merc_delta`, `merc_data_t`, `merc_inverse`) and a code 4 branch to
+`axis_data_t` and `t_to_pair`; `prob_in_domain` takes the scale code. The
+basic set gains two stubs, unreached with code 0. No pipeline, bind group
+layout or entry point is added or removed: the pipeline count is
+unchanged. The prewarm contract is regenerated (the modules' sources
+changed).
+
+WGSL bytes of every assembled module (all of each module's text,
+comments included, as `module_by_set` returns it):
+
+| Modules | Basic set | Full set |
+|---|---:|---:|
+| The 24 other modules that place data (scatter, line, errorbar, field, meshes, surfaces, ternary, molecule, cartoon, line arc, vector, contour label, the pick kernels) | +558 to +636 each (scatter 80,653 → 81,243) | +5,912 to +5,990 each (scatter 91,058 → 97,002) |
+| `bar` | 279,258 → 279,816 | 289,663 → 295,575 |
+| `contour_anchor` | 68,645 → 69,403 | 84,579 → 90,691 |
+
+Scenes (new in `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`): 1,000 markers on a linear y axis
+(`points-linear`, the basic set), on a normal probability axis
+(`points-probability`, the full set) and on a Web Mercator axis
+(`points-mercator`, the full set; after only). Before is integration/0.20
+at 79ebe134 with the same measurement files. Measured on 2026-12-23 as for
+#692 (lavapipe, Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release,
+480 × 360, each run in a fresh process; headed Chromium with SwiftShader
+under Xvfb, 800 × 500, the GPU process's peak RSS sampled every 0.1 s, each
+run in a fresh browser), before and after alternating, median (min–max).
+
+lavapipe, 9 runs a side (3 for `points-mercator`):
+
+| Scene | First frame | Later frame | First pick | Peak RSS at the end |
+|---|---:|---:|---:|---:|
+| Linear, before | 0.35 s (0.30–0.38) | 0.26 s (0.22–0.33) | 0.50 s (0.31–0.61) | 184 MiB (183–184) |
+| Linear, after | 0.35 s (0.31–0.51) | 0.26 s (0.23–0.31) | 0.40 s (0.32–0.67) | 184 MiB (182–184) |
+| Probability, before | 0.42 s (0.39–0.51) | 0.33 s (0.28–0.44) | 0.78 s (0.55–0.81) | 208 MiB (207–208) |
+| Probability, after | 0.45 s (0.39–0.56) | 0.38 s (0.33–0.50) | 0.66 s (0.56–0.96) | 212 MiB (209–212) |
+| Web Mercator, after | 0.40 s (0.36–0.40) | 0.31 s (0.30–0.32) | 0.65 s (0.59–0.79) | 210 MiB (209–211) |
+
+Chromium + SwiftShader, 3 runs a side:
+
+| Scene | First frame | Later frame | Picker warm-up | First pick | GPU process peak |
+|---|---:|---:|---:|---:|---:|
+| Linear, before | 806 ms (753–1073) | 131 ms (112–192) | 15 ms (12–16) | 441 ms (394–487) | 365 MiB (363–371) |
+| Linear, after | 828 ms (743–968) | 136 ms (129–156) | 12 ms (6–18) | 394 ms (283–464) | 367 MiB (366–368) |
+| Probability, before | 1152 ms (959–1171) | 112 ms (110–120) | 618 ms (491–638) | 616 ms (474–703) | 451 MiB (449–460) |
+| Probability, after | 1065 ms (998–1133) | 114 ms (108–139) | 728 ms (614–1339) | 550 ms (147–592) | 461 MiB (438–466) |
+| Web Mercator, after | 981 ms (980–1002) | 117 ms (110–128) | 671 ms (534–752) | 534 ms (520–557) | 464 MiB (458–472) |
+
+The basic set, which a chart with no break, probability or Web Mercator
+axis and no polar coordinates uses, is unchanged within the spread. The
+full set's times are within the spread. Its peak memory is higher: on
+lavapipe by 4 MiB at the end of the run (208 → 212 MiB, the ranges do not
+overlap), from compiling about 5.9 KB more WGSL into every full-set
+pipeline; on SwiftShader the GPU process's median is 10 MiB higher, inside
+a 28 MiB spread. A first Web Mercator run whose axis kept the default
+`major_spacing` of 1 drew 140 labels a frame (later frame about 300 ms on
+SwiftShader); the scenes give the axis 20° majors, as a host does.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도

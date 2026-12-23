@@ -136,7 +136,7 @@ impl ParallelAxis {
                 (value.log10() - self.min.log10()) / (self.max.log10() - self.min.log10())
             }
             // Refused on a parallel axis (#209).
-            AxisScale::Probability(_) => return None,
+            AxisScale::Probability(_) | AxisScale::WebMercator => return None,
         };
         f.is_finite()
             .then_some(if self.inverted { 1.0 - f } else { f })
@@ -167,7 +167,10 @@ impl ParallelAxis {
         if self.scale == AxisScale::Logarithmic && self.min <= 0.0 {
             return Err(crate::RuleKind::ParallelLogAxisRange);
         }
-        if matches!(self.scale, AxisScale::Probability(_)) {
+        if matches!(
+            self.scale,
+            AxisScale::Probability(_) | AxisScale::WebMercator
+        ) {
             return Err(crate::RuleKind::ParallelAxisScale);
         }
         if self.label_offset.iter().any(|v| !v.is_finite()) {

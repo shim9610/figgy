@@ -169,7 +169,8 @@ pub(crate) fn nice_log_step(decades: f64, target: usize) -> Option<f64> {
 /// the rule cannot measure gets 1.0.
 pub fn axis_major_spacing(scale: &AxisScale, min: f64, max: f64) -> f64 {
     match scale {
-        AxisScale::Linear => {
+        // Degrees of latitude step like a linear axis (#699).
+        AxisScale::Linear | AxisScale::WebMercator => {
             nice_linear_step(max - min, AXIS_LINEAR_TARGET, LooseRange::Above).unwrap_or(1.0)
         }
         AxisScale::Logarithmic => {
@@ -232,6 +233,20 @@ fn compute_linear(
         data_max
     };
     checked_plan(nice_min, nice_max, step, 4, data_min, data_max, false)
+}
+
+/// [`compute_linear`] in degrees of latitude (#699), the widened range kept
+/// inside the square world: an end the widening would carry past
+/// ±[`AxisScale::MERCATOR_MAX_LATITUDE`] stays at that latitude.
+fn compute_mercator(
+    data_min: f64,
+    data_max: f64,
+    target_count: usize,
+) -> Result<TickPlan, TickError> {
+    let mut plan = compute_linear(data_min, data_max, target_count)?;
+    plan.min = plan.min.max(-AxisScale::MERCATOR_MAX_LATITUDE);
+    plan.max = plan.max.min(AxisScale::MERCATOR_MAX_LATITUDE);
+    Ok(plan)
 }
 
 /// `p` widened to the next tail decade below it (#209): `10^⌊log₁₀ p⌋` in
@@ -311,8 +326,15 @@ impl AxisOptions {
         if matches!(scale, AxisScale::Probability(_)) && !(data_min > 0.0 && data_max < 1.0) {
             return Err(TickError::OutsideProbability);
         }
+        if matches!(scale, AxisScale::WebMercator)
+            && !(data_min >= -AxisScale::MERCATOR_MAX_LATITUDE
+                && data_max <= AxisScale::MERCATOR_MAX_LATITUDE)
+        {
+            return Err(TickError::InvalidRange);
+        }
         match scale {
             AxisScale::Linear => compute_linear(data_min, data_max, target_count),
+            AxisScale::WebMercator => compute_mercator(data_min, data_max, target_count),
             AxisScale::Logarithmic => compute_log(data_min, data_max, target_count),
             AxisScale::Probability(_) => compute_probability(data_min, data_max),
         }
@@ -1013,7 +1035,7 @@ pub fn log_multiple(value: f64) -> Option<u8> {
 /// `None` on a linear axis.
 pub(crate) fn ladder_multiple(value: f64, scale: &AxisScale) -> Option<u8> {
     match scale {
-        AxisScale::Linear => None,
+        AxisScale::Linear | AxisScale::WebMercator => None,
         AxisScale::Logarithmic => log_multiple(value),
         AxisScale::Probability(_) => {
             if !(value.is_finite() && value > 0.0 && value < 1.0) {
@@ -1364,7 +1386,8 @@ pub fn major_ticks(axis: &AxisOptions) -> MajorTicks {
         return MajorTicks(MajorWalk::Pieces { grids, at: 0 }, unit);
     }
     let walk = match axis.scale {
-        AxisScale::Linear => {
+        // Degrees of latitude, placed by the scale (#699).
+        AxisScale::Linear | AxisScale::WebMercator => {
             if !walkable_range(axis) {
                 MajorWalk::Empty
             } else {
@@ -1580,7 +1603,7 @@ pub(crate) fn minor_ticks(axis: &AxisOptions) -> MinorTicks {
         );
     }
     let walk = match axis.scale {
-        AxisScale::Linear => {
+        AxisScale::Linear | AxisScale::WebMercator => {
             if !walkable_range(axis) {
                 MinorWalk::Empty
             } else {

@@ -140,6 +140,22 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_PROBABILITY_REASON.into(),
             });
         }
+        // Nor to Web Mercator axes (rule 8, #699).
+        if [&config.bottom_x, &config.left_y]
+            .into_iter()
+            .chain(
+                config
+                    .overlays
+                    .iter()
+                    .flat_map(|overlay| [&overlay.y_axis, &overlay.x_axis]),
+            )
+            .any(|axis| matches!(axis.scale, crate::config::AxisScale::WebMercator))
+        {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: streaming_runtime::STREAMED_WEB_MERCATOR_REASON.into(),
+            });
+        }
         // Streaming is not extended to polar charts.
         if config.polar().is_some() {
             return Err(FiggyError::InvalidSeriesConfig {

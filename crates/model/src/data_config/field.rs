@@ -476,9 +476,10 @@ impl ContourConfig {
                     }
                 }
             }
-            // The probability axis's own majors (#209); a colourbar refuses
-            // the scale, so this serves another caller's axis.
-            AxisScale::Probability(_) => {
+            // The probability (#209) or Web Mercator (#699) axis's own
+            // majors; a colourbar refuses both scales, so this serves
+            // another caller's axis.
+            AxisScale::Probability(_) | AxisScale::WebMercator => {
                 for value in crate::tick::major_ticks(axis) {
                     if inside(value) {
                         push_contour_level(&mut out, value)?;

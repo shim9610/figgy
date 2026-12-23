@@ -74,7 +74,8 @@ pub(super) fn push_walker_warnings(
         return;
     }
     match axis.scale {
-        AxisScale::Linear => {
+        // A Web Mercator axis walks degrees on the linear grid (#699).
+        AxisScale::Linear | AxisScale::WebMercator => {
             // Both linear walkers draw nothing on any other range.
             if !walkable_range(axis) {
                 return;
