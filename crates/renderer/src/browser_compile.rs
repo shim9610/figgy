@@ -984,6 +984,34 @@ impl CompileQueue {
         }
     }
 
+    /// Whether a compile of `set` in `scope` is still waiting or compiling
+    /// (#722): what [`Self::wait_scope`] would wait for. A failed compile
+    /// is not pending; the wait would end at once with it.
+    pub(crate) fn scope_pending(
+        &self,
+        set: crate::shader_assembly::ShaderSet,
+        scope: crate::compile_schedule::Scope,
+    ) -> bool {
+        matches!(self.0.borrow().schedule.scope_state(set, scope), Ok(true))
+    }
+
+    /// Whether a scheduled compile of `set` whose label `include` accepts
+    /// is still waiting or compiling, following supersessions (#722): what
+    /// [`Self::wait_for`] would wait for.
+    pub(crate) fn pending_where(
+        &self,
+        set: crate::shader_assembly::ShaderSet,
+        include: impl Fn(&str) -> bool,
+    ) -> bool {
+        let state = self.0.borrow();
+        (0..state.schedule.len()).any(|i| {
+            let compile = state.schedule.compile(i);
+            compile.set == set
+                && include(&compile.label)
+                && matches!(state.schedule.wait_step(i), WaitStep::Pending(_))
+        })
+    }
+
     /// A handle on this queue that does not keep it alive (#315): once the
     /// renderer drops the queue, the handle sees it gone.
     pub(crate) fn downgrade(&self) -> WeakCompileQueue {

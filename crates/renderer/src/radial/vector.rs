@@ -46,7 +46,7 @@ impl RadialCache {
 
     /// The vector export's frame: laid out without labels, bound to a
     /// zeroed label texture.
-    fn vector_frame(
+    pub(super) fn vector_frame(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
@@ -97,7 +97,11 @@ impl RadialCache {
         })
     }
 
-    fn draw_vector_frame(&self, pass: &mut wgpu::RenderPass<'_>, frame: &RadialVectorFrame) {
+    pub(super) fn draw_vector_frame(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &RadialVectorFrame,
+    ) {
         let (width, height) = frame.size;
         pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
         pass.set_scissor_rect(0, 0, width, height);
@@ -108,7 +112,7 @@ impl RadialCache {
 
     /// After the frame image: write it, then the title, labels, leader
     /// lines, split connectors and annotation overlay as vector content.
-    fn write_vector_rest(
+    pub(super) fn write_vector_rest(
         &self,
         chart: &RadialChart,
         size: (u32, u32),

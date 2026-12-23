@@ -250,6 +250,83 @@ impl Renderer {
         Ok(())
     }
 
+    /// [`Self::release_unused_pool_memory`] in steps (#722), so a host that
+    /// shares one renderer between several charts keeps drawing while the
+    /// queue drains. Await [`PoolRelease::wait`], then hand the step to
+    /// [`Self::continue_release_unused_pool_memory`], until it returns
+    /// `None`. The steps release what the awaited call releases, in the
+    /// same order, each after the queued work before it is done.
+    pub fn begin_release_unused_pool_memory(
+        &mut self,
+        minimum_capacity: u64,
+    ) -> Result<PoolRelease> {
+        self.health.check()?;
+        Ok(self.pool_release_step(minimum_capacity, PoolReleaseStage::DropBackup))
+    }
+
+    /// Take the next step of a release once its wait is done; `None` once
+    /// the release is complete.
+    pub fn continue_release_unused_pool_memory(
+        &mut self,
+        step: PoolRelease,
+    ) -> Result<Option<PoolRelease>> {
+        let result = self.continue_pool_release(step);
+        self.reported(result)
+    }
+
+    fn continue_pool_release(&mut self, step: PoolRelease) -> Result<Option<PoolRelease>> {
+        let PoolRelease {
+            minimum_capacity,
+            stage,
+            waited,
+            ..
+        } = step;
+        let waited = waited.ok_or_else(|| FiggyError::StaleStateToken {
+            reason: "a pool release step was continued before its wait".into(),
+        });
+        match stage {
+            PoolReleaseStage::DropBackup => {
+                self.submitted_work_waited(waited?)?;
+                self.release_pool_backup();
+                Ok(Some(self.pool_release_step(
+                    minimum_capacity,
+                    PoolReleaseStage::Relayout,
+                )))
+            }
+            PoolReleaseStage::Relayout => {
+                self.submitted_work_waited(waited?)?;
+                match self.relayout_pool_to_used(minimum_capacity) {
+                    Some(relayout) => {
+                        Ok(Some(self.pool_release_step(
+                            minimum_capacity,
+                            PoolReleaseStage::Finish(relayout),
+                        )))
+                    }
+                    None => {
+                        self.release_unused_data_pick_kernels();
+                        Ok(None)
+                    }
+                }
+            }
+            PoolReleaseStage::Finish(relayout) => {
+                relayout?;
+                self.submitted_work_waited(waited?)?;
+                self.release_unused_data_pick_kernels();
+                Ok(None)
+            }
+        }
+    }
+
+    fn pool_release_step(&self, minimum_capacity: u64, stage: PoolReleaseStage) -> PoolRelease {
+        PoolRelease {
+            minimum_capacity,
+            stage,
+            done: self.submitted_work_done(),
+            health: self.health.clone(),
+            waited: None,
+        }
+    }
+
     /// [`Self::release_unused_pool_memory`], polling the device on this
     /// thread for each wait.
     #[cfg(not(target_arch = "wasm32"))]
@@ -600,5 +677,35 @@ impl Renderer {
             readback,
             _buffer: buffer,
         })
+    }
+}
+
+/// A release of unused pool memory between two of its steps (#722): the
+/// completion of the work queued before the next step, held without the
+/// renderer.
+#[must_use = "wait, then continue the release"]
+pub struct PoolRelease {
+    minimum_capacity: u64,
+    stage: PoolReleaseStage,
+    done: crate::gpu_readback::Completion<()>,
+    health: DeviceHealth,
+    waited: Option<std::result::Result<(), crate::gpu_readback::ReadbackError>>,
+}
+
+/// The step a [`PoolRelease`] takes next.
+enum PoolReleaseStage {
+    DropBackup,
+    Relayout,
+    /// The relayout's result, returned once its work is done.
+    Finish(Result<()>),
+}
+
+impl PoolRelease {
+    /// Resolves once the GPU has finished the work queued before this
+    /// step. On native the bundle's poll thread completes it.
+    pub async fn wait(&mut self) {
+        if self.waited.is_none() {
+            self.waited = Some(self.done.wait(&self.health).await);
+        }
     }
 }

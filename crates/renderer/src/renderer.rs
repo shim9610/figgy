@@ -16,6 +16,8 @@
 mod export;
 #[cfg(all(not(target_arch = "wasm32"), any(feature = "radial", feature = "map")))]
 pub(crate) use export::native_export_scoped;
+#[cfg(all(not(target_arch = "wasm32"), feature = "radial"))]
+pub(crate) use export::native_export_scoped_blocking;
 pub use export::*;
 pub(crate) use export::{EXPORT_FORMAT, EXPORT_TEXEL_BYTES, straight_rgba8};
 mod picking;

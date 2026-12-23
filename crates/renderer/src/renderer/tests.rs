@@ -12532,6 +12532,44 @@ fn pool_cleanup_releases_capacity_after_delete_and_keeps_survivor() {
     );
 }
 
+/// The stepped release (#722) releases what the awaited one does, and the
+/// renderer takes a column between two steps.
+#[test]
+fn a_stepped_pool_release_releases_what_the_awaited_one_does() {
+    let Some(mut renderer) = state_test_renderer_with_capacity(1024 * 1024) else {
+        return;
+    };
+    renderer
+        .add_column("keep", &col_f64(vec![1.0, 2.0, 3.0]))
+        .unwrap();
+    renderer
+        .add_column("drop", &col_f64(vec![4.0, 5.0, 6.0]))
+        .unwrap();
+    renderer.remove_column("drop").unwrap();
+    let before = renderer.gpu_memory_usage().total_bytes();
+    let mut step = renderer
+        .begin_release_unused_pool_memory(16 * 1024)
+        .unwrap();
+    let mut steps = 0;
+    loop {
+        crate::test_gpu::block_on(step.wait());
+        steps += 1;
+        if steps == 1 {
+            renderer.add_column("between", &col_f64(vec![7.0])).unwrap();
+        }
+        match renderer.continue_release_unused_pool_memory(step).unwrap() {
+            Some(next) => step = next,
+            None => break,
+        }
+    }
+    assert_eq!(steps, 3, "backup, relayout, and the relayout's wait");
+    assert_eq!(renderer.pool().capacity(), 16 * 1024);
+    assert_eq!(renderer.pool().backup_bytes(), 0);
+    assert_eq!(renderer.pool().slot("keep").unwrap().len_values, 3);
+    assert_eq!(renderer.pool().slot("between").unwrap().len_values, 1);
+    assert!(renderer.gpu_memory_usage().total_bytes() < before);
+}
+
 #[test]
 fn pool_cleanup_rebinds_active_picker_to_shrunk_primary() {
     let Some(mut renderer) = state_test_renderer_with_capacity(1024 * 1024) else {
@@ -17175,6 +17213,102 @@ fn an_awaited_pick_returns_pending_until_its_work_completes() {
     assert!(polls >= 1);
 }
 
+/// A ticket export (#722) is the awaited export's image at 1x and 2x, and
+/// the renderer is free while the ticket is pending: another export and a
+/// column registration run before it resolves.
+#[test]
+fn an_export_ticket_resolves_to_the_awaited_image() {
+    let mut renderer = wait_test_renderer(shared_bundle());
+    let (chart, _, _) = wait_test_chart(&mut renderer);
+    for scale in [1.0, 2.0] {
+        let options = crate::ExportOptions::document(scale);
+        let expected = renderer
+            .export_rgba_blocking(crate::ExportSource::Registered(chart), options)
+            .unwrap();
+        let begin = |renderer: &mut Renderer| match renderer
+            .begin_export_rgba(crate::ExportSource::Registered(chart), options)
+            .unwrap()
+        {
+            crate::ExportStep::Submitted(ticket) => ticket,
+            crate::ExportStep::NotReady(_) => panic!("native exports never wait for compiles"),
+        };
+        let awaited = begin(&mut renderer);
+        let blocked = begin(&mut renderer);
+        // The renderer is not borrowed by either ticket.
+        renderer
+            .add_column(&format!("ticket-extra-{scale}"), &col_f64(vec![1.0, 2.0]))
+            .unwrap();
+        let other = renderer
+            .export_rgba_blocking(crate::ExportSource::Registered(chart), options)
+            .unwrap();
+        let same = |a: &RasterImage, b: &RasterImage| {
+            (a.width, a.height) == (b.width, b.height) && a.rgba == b.rgba
+        };
+        assert!(same(&other, &expected));
+        assert!(same(
+            &crate::test_gpu::block_on(awaited.resolve()).unwrap(),
+            &expected
+        ));
+        assert!(same(&blocked.resolve_blocking().unwrap(), &expected));
+    }
+}
+
+/// A stepped vector export (#722) writes the awaited export's SVG and PDF,
+/// while the renderer exports another image between its steps; an upload
+/// between two steps fails the next one as stale.
+#[test]
+fn a_stepped_vector_export_writes_the_awaited_document() {
+    let mut renderer = wait_test_renderer(shared_bundle());
+    let (chart, _, _) = wait_test_chart(&mut renderer);
+    let options = crate::ExportOptions::default();
+    let source = crate::ExportSource::Registered(chart);
+    let run = |renderer: &mut Renderer, pdf: bool| {
+        let mut step = if pdf {
+            renderer.begin_export_pdf(source, options)
+        } else {
+            renderer.begin_export_svg(source, options)
+        }
+        .unwrap();
+        let mut images = 0;
+        loop {
+            match step {
+                crate::VectorExportStep::Image(job, ticket) => {
+                    images += 1;
+                    // The renderer is free while the image is read back.
+                    renderer
+                        .export_rgba_blocking(source, crate::ExportOptions::document(1.0))
+                        .unwrap();
+                    let image = crate::test_gpu::block_on(ticket.resolve()).unwrap();
+                    step = renderer.continue_vector_export(job, image).unwrap();
+                }
+                crate::VectorExportStep::Done(document) => break (document, images),
+                crate::VectorExportStep::NotReady(_) => panic!("native exports never wait"),
+            }
+        }
+    };
+    let (svg, images) = run(&mut renderer, false);
+    assert!(images >= 1, "the scatter is drawn as a data image");
+    let expected = renderer.export_svg_blocking(source, options).unwrap();
+    assert!(matches!(svg, crate::VectorDocument::Svg(svg) if svg == expected));
+    let (pdf, _) = run(&mut renderer, true);
+    let expected = renderer.export_pdf_blocking(source, options).unwrap();
+    assert!(matches!(pdf, crate::VectorDocument::Pdf(pdf) if pdf == expected));
+
+    let crate::VectorExportStep::Image(job, ticket) =
+        renderer.begin_export_svg(source, options).unwrap()
+    else {
+        panic!("the first step submits an image");
+    };
+    let image = crate::test_gpu::block_on(ticket.resolve()).unwrap();
+    renderer
+        .add_column("stale-upload", &col_f64(vec![1.0]))
+        .unwrap();
+    assert!(matches!(
+        renderer.continue_vector_export(job, image),
+        Err(FiggyError::StaleStateToken { .. })
+    ));
+}
+
 #[test]
 fn an_export_is_the_same_awaited_and_blocking() {
     let mut renderer = wait_test_renderer(shared_bundle());
@@ -18145,6 +18279,82 @@ fn every_renderer_pipeline_goes_through_the_bundles_pipeline_cache() {
         Vec::<String>::new(),
         "pipelines created without the bundle's cache"
     );
+}
+
+/// A radial chart's ticket export and stepped vector export (#722) are its
+/// awaited exports, at 1x and 2x and over another background.
+#[cfg(feature = "radial")]
+#[test]
+fn a_radial_ticket_export_is_the_awaited_export() {
+    let mut renderer = Renderer::try_new(
+        figgy_requested_bundle(),
+        wgpu::TextureFormat::Rgba8Unorm,
+        1024 * 1024,
+    )
+    .expect("required GPU test: renderer initialization failed");
+    let mut chart = crate::radial::RadialChart::new().with_slices(vec![
+        crate::radial::RadialSlice::new("A", 1.0, crate::Color::BLACK),
+        crate::radial::RadialSlice::new("B", 2.0, crate::Color::WHITE),
+    ]);
+    chart.format_labels();
+    let id = renderer.register_radial_chart(chart).unwrap();
+    let same = |a: &RasterImage, b: &RasterImage| {
+        (a.width, a.height) == (b.width, b.height) && a.rgba == b.rgba
+    };
+    for scale in [1.0, 2.0] {
+        let options = crate::ExportOptions::document(scale);
+        for background in [
+            crate::radial::RadialExportBackground::Document,
+            crate::radial::RadialExportBackground::Transparent,
+        ] {
+            let expected = renderer
+                .radial_chart(id)
+                .unwrap()
+                .export_rgba_with_background_blocking((320, 240), options, background)
+                .unwrap();
+            let crate::ExportStep::Submitted(ticket) = renderer
+                .radial_chart(id)
+                .unwrap()
+                .begin_export_rgba((320, 240), options, background)
+                .unwrap()
+            else {
+                panic!("a radial export never waits");
+            };
+            assert!(same(&ticket.resolve_blocking().unwrap(), &expected));
+        }
+        for pdf in [false, true] {
+            let mut radial = renderer.radial_chart(id).unwrap();
+            let step = if pdf {
+                radial.begin_export_pdf((320, 240), options)
+            } else {
+                radial.begin_export_svg((320, 240), options)
+            }
+            .unwrap();
+            let crate::VectorExportStep::Image(job, ticket) = step else {
+                panic!("the slices are one image");
+            };
+            let image = ticket.resolve_blocking().unwrap();
+            let crate::VectorExportStep::Done(document) =
+                radial.continue_vector_export(job, image).unwrap()
+            else {
+                panic!("the image is the only step");
+            };
+            match document {
+                crate::VectorDocument::Svg(svg) => {
+                    assert_eq!(
+                        svg,
+                        radial.export_svg_blocking((320, 240), options).unwrap()
+                    )
+                }
+                crate::VectorDocument::Pdf(pdf) => {
+                    assert_eq!(
+                        pdf,
+                        radial.export_pdf_blocking((320, 240), options).unwrap()
+                    )
+                }
+            }
+        }
+    }
 }
 
 /// The radial pipelines live in the target pipeline set and follow the
