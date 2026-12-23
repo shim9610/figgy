@@ -1929,6 +1929,30 @@ const png = await map.exportPng(2);
   each and fetch nothing (1017 ms for all three). The `map` feature adds
   372 KB of wasm code to the default release build (10 234 667 → 10 606 312
   bytes of code section).
+- **Interaction**, measured by `map_timing` (Chromium with SwiftShader, an
+  800 × 500 canvas, an 18 MB archive of 1 152 polygons of 768 vertices and
+  600 lines, median of three runs; from the input call to the GPU's
+  finished frame). The wrapper's CPU part (input, prepare, encode, fetch
+  bookkeeping) is about 2–3 ms a canvas a frame; the rest is SwiftShader's
+  rasterization, which a hardware GPU does in a fraction of it.
+
+  | Gesture | 1 canvas: median / worst | 3 canvases: median / worst | CPU part, median |
+  |---|---|---|---|
+  | Drag-pan, warm tiles | 53 / 74 ms | 96 / 109 ms | 2.2 / 5.0 ms |
+  | Drag-pan, new tiles | 51 / 212 ms | 137 / 334 ms | 2.4 / 5.9 ms |
+  | Wheel zoom, levels 2–6 and back, warm | 39 / 136 ms | 116 / 277 ms | 1.9 / 4.9 ms |
+  | Wheel zoom, new tiles (16 fetched) | 65 / 236 ms | 112 / 318 ms | 2.5 / 5.4 ms |
+  | Hover (pick only, no redraw) | 3.2 / 68 ms (first) | 3.2 / 68 ms (first) | |
+  | Click selection (pick and redraw) | 41 / 90 ms | 38 / 86 ms | |
+  | Title drag | 33 / 55 ms | 32 / 55 ms | 2.1 / 2.0 ms |
+
+  A pick in flight does not hold the page: another chart's frame takes the
+  same time with one waiting (52 against 53 ms, median). Twenty hovers
+  begun at once all resolve within 26 ms, against 3.4 ms for one. A view
+  whose tiles were evicted and released fetches them again: three tiles
+  took 4 ms of CPU and drew in 134 ms against 22 ms warm, since the page
+  draws a frame for each fetch round (the ancestor first). Network latency
+  is not in these numbers: the test reads the archive from memory.
 
 ### Error codes
 
