@@ -413,18 +413,14 @@ impl ColumnPool {
             let staging = create_buffer_checked(
                 device,
                 ctx.ledger,
-                &BufferDescriptor {
-                    label: Some("figgy batch column staging"),
-                    size: member.byte_size,
-                    usage: BufferUsages::COPY_SRC,
-                    mapped_at_creation: true,
-                },
+                &staging_descriptor("figgy batch column staging", member.byte_size),
                 "batch column staging buffer",
             )?;
             let index_lanes = matches!(member.role, MemberRole::Offsets(_));
             let role = &mut member.role;
             let bounds = write_staging_pairs_observed(
                 &staging,
+                ctx.queue,
                 member.lanes.raw_bytes(member.len_values),
                 member.lanes,
                 index_lanes,

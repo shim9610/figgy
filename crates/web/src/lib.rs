@@ -3957,7 +3957,8 @@ mod web {
     #[allow(unused_imports)]
     use chart::state::StatePage;
     use chart::{
-        POOL_CAPACITY, create_options, new_chart_state, observe_init_progress, remove_chart_state,
+        POOL_CAPACITY, create_options, emit_init_progress, new_chart_state, observe_init_progress,
+        remove_chart_state,
     };
     #[allow(unused_imports)]
     use columns::ColumnsPage;

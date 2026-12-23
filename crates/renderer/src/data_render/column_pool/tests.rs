@@ -5401,3 +5401,108 @@ fn an_in_place_upsert_copies_no_table_and_rolls_back_exactly() {
         values[8]
     );
 }
+
+/// The whole pool buffer up to its used bytes.
+fn read_pool_bytes(ctx: GpuAllocCtx<'_>, pool: &ColumnPool) -> Vec<u8> {
+    let (device, queue) = (ctx.device, ctx.queue);
+    let size = pool.used_bytes();
+    let readback = device.create_buffer(&BufferDescriptor {
+        label: Some("figgy column pool test readback"),
+        size,
+        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("figgy column pool test readback"),
+    });
+    encoder.copy_buffer_to_buffer(pool.buffer(), 0, &readback, 0, size);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    encoder.map_buffer_on_submit(&readback, wgpu::MapMode::Read, 0..size, move |result| {
+        let _ = sender.send(result);
+    });
+    let submission = queue.submit(std::iter::once(encoder.finish()));
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })
+        .expect("readback poll");
+    receiver
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("readback callback")
+        .expect("map readback");
+    let bytes = readback
+        .slice(..size)
+        .get_mapped_range()
+        .expect("pool readback is mapped after map_async")
+        .to_vec();
+    readback.unmap();
+    bytes
+}
+
+/// Single, pair, batch, replacement and chunked uploads, then the pool's
+/// bytes and every slot's statistics.
+fn staged_pool_state(queued: bool) -> Option<(Vec<u8>, Vec<(String, f64, f64)>)> {
+    transactions::QUEUED_STAGING_FOR_TEST.with(|flag| flag.set(queued));
+    let result = (|| {
+        let (device, queue, ledger, mut pool) = mk_pool(64 * ALIGN)?;
+        let ctx = || GpuAllocCtx::new(&device, &queue, &ledger);
+        let single: Vec<f32> = (0..3001).map(|i| i as f32 * 0.5 - 7.0).collect();
+        let pair = col_f64((0..2049).map(|i| (i as f64).sqrt() * 1e-3 + 1e6).collect());
+        let a = col_f64(vec![1.0, 2.0, 3.0]);
+        let b: Vec<f32> = vec![-4.0, 8.0];
+        let replaced = col_f64((0..700).map(|i| -(i as f64)).collect());
+        pool.add_column("single".into(), &single, ctx())
+            .expect("single-lane add");
+        pool.add_column("pair".into(), &pair, ctx())
+            .expect("pair add");
+        pool.add_columns(
+            &[
+                ("a", &a as &dyn ColumnSource),
+                ("b", &b as &dyn ColumnSource),
+            ],
+            ctx(),
+        )
+        .expect("batch add");
+        pool.begin_upsert_column("pair".into(), &replaced, ctx())
+            .expect("replacement")
+            .commit();
+        let chunked: Vec<f32> = (0..1500).map(|i| i as f32 * 3.0).collect();
+        let mut staging =
+            ColumnStaging::new(chunked.len(), crate::StreamEncoding::ScalarF32, ctx())
+                .expect("chunked staging");
+        for (start, chunk) in [(0usize, &chunked[..600]), (600, &chunked[600..])] {
+            staging
+                .write_range(start as u64, StreamColumnSource::Scalar(&chunk))
+                .expect("chunk");
+        }
+        pool.begin_upsert_staged_column("chunked".into(), staging, ctx())
+            .expect("chunked install")
+            .commit();
+        let bytes = read_pool_bytes(ctx(), &pool);
+        let mut stats: Vec<_> = ["single", "pair", "a", "b", "chunked"]
+            .iter()
+            .map(|id| {
+                let slot = pool.slot(id).expect("slot");
+                (id.to_string(), slot.min, slot.max)
+            })
+            .collect();
+        stats.sort_by(|x, y| x.0.cmp(&y.0));
+        Some((bytes, stats))
+    })();
+    transactions::QUEUED_STAGING_FOR_TEST.with(|flag| flag.set(false));
+    result
+}
+
+/// The queued staging write `wasm32` takes (#722) leaves the same pool bytes
+/// and statistics as the mapped write.
+#[test]
+fn queued_staging_matches_mapped_staging() {
+    let Some(mapped) = staged_pool_state(false) else {
+        eprintln!("queued_staging_matches_mapped_staging: no adapter, skipped");
+        return;
+    };
+    let queued = staged_pool_state(true).expect("a second device");
+    assert_eq!(queued.1, mapped.1);
+    assert!(queued.0 == mapped.0, "queued staging changed pool bytes");
+}

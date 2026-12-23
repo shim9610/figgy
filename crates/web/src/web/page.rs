@@ -26,6 +26,10 @@ pub struct FiggyPage {
     /// The charts in the order the host added them: the one `Vec` the
     /// plan names (#722). Ids are unique; no count limit (rule 10).
     pub(super) charts: Vec<PageChart>,
+    /// The `onProgress` callback the page was made with: `addChart`
+    /// reports each chart's `chart resources` and `first frame` stages to
+    /// it, as each chart's own creation did before (#722).
+    on_progress: Option<js_sys::Function>,
 }
 
 /// One chart on the page: its id, its canvas surface and its state.
@@ -124,6 +128,7 @@ impl FiggyPage {
         Ok(FiggyPage {
             renderer,
             charts: Vec::new(),
+            on_progress: on_event,
         })
     }
 
@@ -141,11 +146,24 @@ impl FiggyPage {
                 format!("chart '{id}' is already on this page"),
             ));
         }
+        let progress = self.on_progress.clone();
+        let report = |stage, phase| {
+            emit_init_progress(
+                progress.as_ref(),
+                InitEvent::new("web.create", stage, phase),
+            )
+        };
+        report("chart resources", InitPhase::Started)?;
         let (w, h) = (canvas.width().max(1), canvas.height().max(1));
         let surface = CanvasSurface::new(&self.renderer, canvas, (w, h)).map_err(js_err)?;
         let state = new_chart_state(&mut self.renderer, (w, h))?;
         self.charts.push(PageChart { id, surface, state });
-        self.chart_at(self.charts.len() - 1).frame()
+        report("chart resources", InitPhase::Finished)?;
+        // The chart's first frame, drawn with what is compiled so far; the
+        // host waits for every series with `firstFrameReady`.
+        report("first frame", InitPhase::Started)?;
+        self.chart_at(self.charts.len() - 1).frame()?;
+        report("first frame", InitPhase::Finished)
     }
 
     /// Remove chart `id` and everything it alone holds (its renderer

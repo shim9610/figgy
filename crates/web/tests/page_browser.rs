@@ -147,3 +147,29 @@ async fn an_export_in_flight_holds_no_other_chart() {
         .into();
     assert_eq!(png.to_vec(), again.to_vec());
 }
+/// Registering a column reads the typed array in place: wasm memory does
+/// not grow by the column's size.
+#[wasm_bindgen_test(async)]
+async fn a_large_registration_does_not_grow_wasm_memory() {
+    use wasm_bindgen::JsCast;
+    let mut page = page_with(&["a"]).await;
+    // Warm the registration path with a small column first.
+    page.register_column_f32("warm", js_sys::Float32Array::new_with_length(1024))
+        .unwrap();
+    let memory = || {
+        wasm_bindgen::memory()
+            .unchecked_into::<js_sys::WebAssembly::Memory>()
+            .buffer()
+            .unchecked_into::<js_sys::ArrayBuffer>()
+            .byte_length()
+    };
+    let column_bytes = 16 * 1024 * 1024;
+    let values = js_sys::Float32Array::new_with_length(column_bytes / 4);
+    let before = memory();
+    page.register_column_f32("big", values).unwrap();
+    let grown = memory() - before;
+    assert!(
+        grown < column_bytes / 4,
+        "wasm memory grew by {grown} bytes for a {column_bytes}-byte column"
+    );
+}

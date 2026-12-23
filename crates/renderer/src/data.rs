@@ -44,7 +44,7 @@ pub enum ColumnLanes {
 /// f64 itself for [`Self::write_value`] and from `hi + lo` for
 /// [`Self::write_pair`]. A source supplies values, never statistics.
 pub struct ColumnPairWriter<'a> {
-    dst: wgpu::WriteOnly<'a, [u8]>,
+    dst: PairDst<'a>,
     observer: Option<&'a mut dyn FnMut(usize, f32, f32)>,
     /// Store each pair as a `u32` index lane instead of the f32 pair: a
     /// ragged column's offsets (`SHADER_COMMON.md` §5.14).
@@ -87,16 +87,74 @@ impl Drop for ColumnPairWriter<'_> {
     }
 }
 
+/// Where a [`ColumnPairWriter`] puts its encoded blocks.
+///
+/// `Mapped` writes into a mapped staging view. `Queued` hands each block to
+/// [`wgpu::Queue::write_buffer`] at its offset in an unmapped staging
+/// buffer: on `wasm32`, wgpu's WebGPU backend copies a whole mapped range
+/// into the wasm heap and back (`WebBufferMappedRange::temporary_mapping`),
+/// so a column staged through a mapping leaves a column-sized wasm
+/// allocation behind, and the queued form holds only the writer's block.
+pub(crate) enum PairDst<'a> {
+    Mapped(wgpu::WriteOnly<'a, [u8]>),
+    Queued {
+        queue: &'a wgpu::Queue,
+        buffer: &'a wgpu::Buffer,
+        /// The byte offset of `dst`'s first byte in `buffer`.
+        offset: u64,
+        /// `dst`'s length in bytes.
+        len: usize,
+    },
+}
+
+impl<'a> From<wgpu::WriteOnly<'a, [u8]>> for PairDst<'a> {
+    fn from(dst: wgpu::WriteOnly<'a, [u8]>) -> Self {
+        Self::Mapped(dst)
+    }
+}
+
+impl PairDst<'_> {
+    /// The destination's length in bytes.
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Mapped(dst) => dst.len(),
+            Self::Queued { len, .. } => *len,
+        }
+    }
+
+    /// Copy `bytes` to byte `at` of the destination. Every caller writes
+    /// whole 4-byte values at 4-byte offsets of a 4-byte aligned
+    /// destination, as `write_buffer` requires.
+    pub(crate) fn write(&mut self, at: usize, bytes: &[u8]) {
+        match self {
+            Self::Mapped(dst) => dst.slice(at..at + bytes.len()).copy_from_slice(bytes),
+            Self::Queued {
+                queue,
+                buffer,
+                offset,
+                len,
+            } => {
+                // The writer counts its values from `len`, so every block
+                // lies inside it; a block that did not would write past
+                // the column's range, and is dropped instead.
+                if at.checked_add(bytes.len()).is_some_and(|end| end <= *len) {
+                    queue.write_buffer(buffer, *offset + at as u64, bytes);
+                }
+            }
+        }
+    }
+}
+
 impl<'a> ColumnPairWriter<'a> {
     /// A writer over `dst`. `len()` counts complete pairs only, so a write
     /// never reaches past `dst`; a write outside `0..len()` sets
     /// `out_of_range`, which the caller checks after the source returns.
     pub(crate) fn new(
-        dst: wgpu::WriteOnly<'a, [u8]>,
+        dst: impl Into<PairDst<'a>>,
         out_of_range: &'a std::cell::Cell<bool>,
     ) -> Self {
         Self {
-            dst,
+            dst: dst.into(),
             observer: None,
             index_lanes: false,
             value_bytes: COLUMN_VALUE_BYTES,
@@ -143,7 +201,7 @@ impl<'a> ColumnPairWriter<'a> {
     }
 
     pub(crate) fn new_observed(
-        dst: wgpu::WriteOnly<'a, [u8]>,
+        dst: impl Into<PairDst<'a>>,
         out_of_range: &'a std::cell::Cell<bool>,
         observer: &'a mut dyn FnMut(usize, f32, f32),
     ) -> Self {
@@ -327,9 +385,7 @@ impl<'a> ColumnPairWriter<'a> {
                     f64::INFINITY
                 });
             }
-            self.dst
-                .slice(first * bytes..(first + chunk.len()) * bytes)
-                .copy_from_slice(&block[..chunk.len() * bytes]);
+            self.dst.write(first * bytes, &block[..chunk.len() * bytes]);
         }
         if min <= max {
             self.bounds.record_value(min);
@@ -376,9 +432,7 @@ impl<'a> ColumnPairWriter<'a> {
             }
         }
         let start = self.block_start * bytes;
-        self.dst
-            .slice(start..start + count * bytes)
-            .copy_from_slice(&block[..count * bytes]);
+        self.dst.write(start, &block[..count * bytes]);
         // `recorded` is finite or NaN; NaN leaves every bound, and `+ 0.0`
         // makes a negative zero positive, as `record_value`.
         let (mut min, mut max, mut min_positive) =

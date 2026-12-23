@@ -119,12 +119,7 @@ impl ColumnPool {
             staging.push(create_buffer_checked(
                 device,
                 ctx.ledger,
-                &BufferDescriptor {
-                    label: Some("figgy batch column staging"),
-                    size: chunk.byte_size,
-                    usage: BufferUsages::COPY_SRC,
-                    mapped_at_creation: true,
-                },
+                &staging_descriptor("figgy batch column staging", chunk.byte_size),
                 "batch column staging buffer",
             )?);
         }
@@ -134,12 +129,12 @@ impl ColumnPool {
         let mut epoch = first_epoch;
         let written = (|| {
             for (chunk, buffer) in chunks.iter().zip(&staging) {
-                let mut view = buffer
-                    .slice(0..chunk.byte_size)
-                    .get_mapped_range_mut()
-                    .map_err(|error| AllocError::Gpu {
-                        resource: "batch column staging buffer",
-                        reason: error.to_string(),
+                let mut view =
+                    StagingView::open(buffer, 0..chunk.byte_size, ctx.queue).map_err(|reason| {
+                        AllocError::Gpu {
+                            resource: "batch column staging buffer",
+                            reason,
+                        }
                     })?;
                 for index in chunk.columns.clone() {
                     let (id, source) = columns[index];
@@ -195,7 +190,7 @@ impl ColumnPool {
                     );
                 }
                 drop(view);
-                buffer.unmap();
+                finish_staging(buffer);
             }
             Ok(())
         })();
@@ -312,12 +307,7 @@ impl ColumnPool {
                     create_buffer_checked(
                         device,
                         ctx.ledger,
-                        &BufferDescriptor {
-                            label: Some("figgy column upsert staging"),
-                            size: byte_size,
-                            usage: BufferUsages::COPY_SRC,
-                            mapped_at_creation: true,
-                        },
+                        &staging_descriptor("figgy column upsert staging", byte_size),
                         "column staging buffer",
                     )
                 },
@@ -346,12 +336,7 @@ impl ColumnPool {
                     create_buffer_checked(
                         device,
                         ctx.ledger,
-                        &BufferDescriptor {
-                            label: Some("figgy column upsert staging"),
-                            size: byte_size,
-                            usage: BufferUsages::COPY_SRC,
-                            mapped_at_creation: true,
-                        },
+                        &staging_descriptor("figgy column upsert staging", byte_size),
                         "column staging buffer",
                     )
                 },
