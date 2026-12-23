@@ -30,7 +30,7 @@ macro_rules! renderer_prewarm_layouts {
 }
 /// A renderer prewarm's mesh stages, in order.
 #[derive(Clone, Copy)]
-pub(super) enum PrewarmMeshStage {
+pub(in crate::renderer) enum PrewarmMeshStage {
     Surface,
     TriSurface,
     View3d,
@@ -38,7 +38,7 @@ pub(super) enum PrewarmMeshStage {
 }
 
 impl PrewarmMeshStage {
-    const ALL: [Self; 4] = [
+    pub(in crate::renderer) const ALL: [Self; 4] = [
         Self::Surface,
         Self::TriSurface,
         Self::View3d,
@@ -127,7 +127,11 @@ impl Renderer {
         // compile on the main thread (#299).
         #[cfg(target_arch = "wasm32")]
         for &feature in PreparationFeature::ALL {
-            if feature == PreparationFeature::Picking || self.preparation_ready(feature) {
+            if matches!(
+                feature,
+                PreparationFeature::Picking | PreparationFeature::Meshes
+            ) || self.preparation_ready(feature)
+            {
                 continue;
             }
             data_render::prewarm_browser_render_feature(
@@ -273,87 +277,114 @@ impl Renderer {
         stage: PrewarmMeshStage,
         observer: &mut dyn FnMut(InitEvent),
     ) {
-        match stage {
-            PrewarmMeshStage::Surface => {
-                // The 3D surface and its floor contours (`Config.view_3d`).
-                started(observer, "renderer.prewarm", "surface");
-                for pass in data_render::surface_mesh::SurfacePass::ALL {
-                    self.pipelines.ensure_surface_pass(
-                        &self.device,
-                        self.pipeline_cache.as_ref(),
+        let layouts = MeshLayouts {
+            device: &self.device,
+            cache: self.pipeline_cache.as_ref(),
+            format: self.surface_format,
+            transform: &self.transform_bgl,
+            style: &self.style_bgl,
+            field: &self.field_bgl,
+            surface: &self.surface_bgl,
+            mapped: &self.per_point_style_map_bgl,
+            view3d_value_map: &self.view3d_value_map_bgl,
+            vector: &self.vector_bgl,
+            region: &self.region_bgl,
+        };
+        prewarm_mesh_stage_into(&mut self.pipelines, &layouts, stage, observer);
+    }
+}
+
+/// The layouts and target the mesh prewarm stages create their pipelines
+/// with: the renderer's own, or a preparation job's (#722).
+pub(in crate::renderer) struct MeshLayouts<'a> {
+    pub(in crate::renderer) device: &'a wgpu::Device,
+    pub(in crate::renderer) cache: Option<&'a wgpu::PipelineCache>,
+    pub(in crate::renderer) format: wgpu::TextureFormat,
+    pub(in crate::renderer) transform: &'a wgpu::BindGroupLayout,
+    pub(in crate::renderer) style: &'a wgpu::BindGroupLayout,
+    pub(in crate::renderer) field: &'a wgpu::BindGroupLayout,
+    pub(in crate::renderer) surface: &'a wgpu::BindGroupLayout,
+    pub(in crate::renderer) mapped: &'a wgpu::BindGroupLayout,
+    pub(in crate::renderer) view3d_value_map: &'a wgpu::BindGroupLayout,
+    pub(in crate::renderer) vector: &'a wgpu::BindGroupLayout,
+    pub(in crate::renderer) region: &'a wgpu::BindGroupLayout,
+}
+
+pub(in crate::renderer) fn prewarm_mesh_stage_into(
+    pipelines: &mut TargetPipelines,
+    l: &MeshLayouts<'_>,
+    stage: PrewarmMeshStage,
+    observer: &mut dyn FnMut(InitEvent),
+) {
+    match stage {
+        PrewarmMeshStage::Surface => {
+            // The 3D surface and its floor contours (`Config.view_3d`).
+            started(observer, "renderer.prewarm", "surface");
+            for pass in data_render::surface_mesh::SurfacePass::ALL {
+                pipelines.ensure_surface_pass(
+                    l.device,
+                    l.cache,
+                    [l.transform, l.style, l.field, l.surface],
+                    l.format,
+                    pass,
+                );
+            }
+            finished(observer, "renderer.prewarm", "surface");
+        }
+        PrewarmMeshStage::TriSurface => {
+            // A triangle mesh on a 3D chart: its surface and its floor
+            // contours (#210).
+            started(observer, "renderer.prewarm", "triangle surface");
+            for pass in data_render::surface_mesh::SurfacePass::ALL {
+                pipelines.ensure_tri_surface_pass(
+                    l.device,
+                    l.cache,
+                    [l.transform, l.style, l.field, l.surface],
+                    l.format,
+                    pass,
+                );
+            }
+            finished(observer, "renderer.prewarm", "triangle surface");
+        }
+        PrewarmMeshStage::View3d => {
+            // The 3D scatter and line entries (#132).
+            for kind in View3dPipeline::ALL {
+                if pipelines.view3d[kind as usize].is_none() {
+                    started(observer, "renderer.prewarm", kind.stage());
+                    pipelines.ensure_view3d_pass(
+                        l.device,
+                        l.cache,
                         [
-                            &self.transform_bgl,
-                            &self.style_bgl,
-                            &self.field_bgl,
-                            &self.surface_bgl,
+                            l.transform,
+                            l.style,
+                            l.mapped,
+                            l.surface,
+                            l.view3d_value_map,
+                            l.vector,
                         ],
-                        self.surface_format,
-                        pass,
+                        l.format,
+                        kind,
                     );
-                }
-                finished(observer, "renderer.prewarm", "surface");
-            }
-            PrewarmMeshStage::TriSurface => {
-                // A triangle mesh on a 3D chart: its surface and its floor
-                // contours (#210).
-                started(observer, "renderer.prewarm", "triangle surface");
-                for pass in data_render::surface_mesh::SurfacePass::ALL {
-                    self.pipelines.ensure_tri_surface_pass(
-                        &self.device,
-                        self.pipeline_cache.as_ref(),
-                        [
-                            &self.transform_bgl,
-                            &self.style_bgl,
-                            &self.field_bgl,
-                            &self.surface_bgl,
-                        ],
-                        self.surface_format,
-                        pass,
-                    );
-                }
-                finished(observer, "renderer.prewarm", "triangle surface");
-            }
-            PrewarmMeshStage::View3d => {
-                // The 3D scatter and line entries (#132).
-                for kind in View3dPipeline::ALL {
-                    if self.pipelines.view3d[kind as usize].is_none() {
-                        started(observer, "renderer.prewarm", kind.stage());
-                        self.pipelines.ensure_view3d_pass(
-                            &self.device,
-                            self.pipeline_cache.as_ref(),
-                            [
-                                &self.transform_bgl,
-                                &self.style_bgl,
-                                &self.per_point_style_map_bgl,
-                                &self.surface_bgl,
-                                &self.view3d_value_map_bgl,
-                                &self.vector_bgl,
-                            ],
-                            self.surface_format,
-                            kind,
-                        );
-                        finished(observer, "renderer.prewarm", kind.stage());
-                    }
+                    finished(observer, "renderer.prewarm", kind.stage());
                 }
             }
-            PrewarmMeshStage::TernaryRegion => {
-                // A ternary series' region fill (`TernaryRegionStyle`).
-                started(observer, "renderer.prewarm", "ternary region");
-                for pass in data_render::ternary_region::TernaryRegionPass::ALL {
-                    self.pipelines.ensure_ternary_region_pass(
-                        &self.device,
-                        self.pipeline_cache.as_ref(),
-                        &self.transform_bgl,
-                        &self.region_bgl,
-                        self.surface_format,
-                        pass,
-                    );
-                }
-                // The ring-start scan the region draw and pick read (#49).
-                self.pipelines
-                    .ensure_ternary_region_scan(&self.device, self.pipeline_cache.as_ref());
-                finished(observer, "renderer.prewarm", "ternary region");
+        }
+        PrewarmMeshStage::TernaryRegion => {
+            // A ternary series' region fill (`TernaryRegionStyle`).
+            started(observer, "renderer.prewarm", "ternary region");
+            for pass in data_render::ternary_region::TernaryRegionPass::ALL {
+                pipelines.ensure_ternary_region_pass(
+                    l.device,
+                    l.cache,
+                    l.transform,
+                    l.region,
+                    l.format,
+                    pass,
+                );
             }
+            // The ring-start scan the region draw and pick read (#49).
+            pipelines.ensure_ternary_region_scan(l.device, l.cache);
+            finished(observer, "renderer.prewarm", "ternary region");
         }
     }
 }
