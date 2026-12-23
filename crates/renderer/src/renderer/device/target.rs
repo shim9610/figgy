@@ -349,6 +349,14 @@ impl Renderer {
         self.surface_format
     }
 
+    /// The MSAA sample count the render pipelines target, beside
+    /// [`Self::surface_format`] (#722). A host that draws into its own
+    /// surfaces through [`Self::paint_prepared_to`] makes each colour
+    /// target, or its multisampled twin, at this count.
+    pub fn target_sample_count(&self) -> u32 {
+        self.target_sample_count
+    }
+
     /// Rebuild render-target pipelines if the host swap-chain format changed.
     ///
     /// Column data, chart views, textures, bind groups, styles, and buffers do

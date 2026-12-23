@@ -17175,6 +17175,46 @@ fn an_awaited_pick_returns_pending_until_its_work_completes() {
     assert!(polls >= 1);
 }
 
+/// A ticket export (#722) is the awaited export's image at 1x and 2x, and
+/// the renderer is free while the ticket is pending: another export and a
+/// column registration run before it resolves.
+#[test]
+fn an_export_ticket_resolves_to_the_awaited_image() {
+    let mut renderer = wait_test_renderer(shared_bundle());
+    let (chart, _, _) = wait_test_chart(&mut renderer);
+    for scale in [1.0, 2.0] {
+        let options = crate::ExportOptions::document(scale);
+        let expected = renderer
+            .export_rgba_blocking(crate::ExportSource::Registered(chart), options)
+            .unwrap();
+        let begin = |renderer: &mut Renderer| match renderer
+            .begin_export_rgba(crate::ExportSource::Registered(chart), options)
+            .unwrap()
+        {
+            crate::ExportStep::Submitted(ticket) => ticket,
+            crate::ExportStep::NotReady(_) => panic!("native exports never wait for compiles"),
+        };
+        let awaited = begin(&mut renderer);
+        let blocked = begin(&mut renderer);
+        // The renderer is not borrowed by either ticket.
+        renderer
+            .add_column(&format!("ticket-extra-{scale}"), &col_f64(vec![1.0, 2.0]))
+            .unwrap();
+        let other = renderer
+            .export_rgba_blocking(crate::ExportSource::Registered(chart), options)
+            .unwrap();
+        let same = |a: &RasterImage, b: &RasterImage| {
+            (a.width, a.height) == (b.width, b.height) && a.rgba == b.rgba
+        };
+        assert!(same(&other, &expected));
+        assert!(same(
+            &crate::test_gpu::block_on(awaited.resolve()).unwrap(),
+            &expected
+        ));
+        assert!(same(&blocked.resolve_blocking().unwrap(), &expected));
+    }
+}
+
 #[test]
 fn an_export_is_the_same_awaited_and_blocking() {
     let mut renderer = wait_test_renderer(shared_bundle());

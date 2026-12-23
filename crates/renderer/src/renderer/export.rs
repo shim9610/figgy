@@ -516,6 +516,119 @@ impl Renderer {
         }
     }
 
+    /// [`Self::export_rgba`] in two halves (#722): draw and submit the
+    /// export now, and return a ticket that reads it back without
+    /// borrowing the renderer, so a host that shares one renderer between
+    /// several charts keeps drawing the others while the image is read.
+    ///
+    /// In a browser the export first waits for its background compiles:
+    /// while any is still compiling this returns
+    /// [`ExportStep::NotReady`]; await it and call again. The image the
+    /// ticket resolves to is the one `export_rgba` returns.
+    pub fn begin_export_rgba(
+        &mut self,
+        source: ExportSource<'_>,
+        options: ExportOptions,
+    ) -> Result<ExportStep> {
+        match source {
+            ExportSource::Chart { chart, series } => {
+                self.begin_export_rgba_scoped(chart, series, options)
+            }
+            ExportSource::Registered(id) => {
+                let (chart, series) = self.registered_export_state(id)?;
+                self.begin_export_rgba_scoped(&chart, &series, options)
+            }
+            #[cfg(feature = "monotonic")]
+            ExportSource::Monotonic { chart, monotonic } => {
+                // Wait for the compiles before the transient envelopes are
+                // built, so a step that is not ready leaves nothing behind.
+                #[cfg(target_arch = "wasm32")]
+                if let Some(readiness) = self.export_readiness(chart.0)? {
+                    return Ok(ExportStep::NotReady(readiness));
+                }
+                let (chart, series, transient) =
+                    self.registered_export_with(chart.0, monotonic, options.scale, options.scope)?;
+                // Submitted work reads the envelopes in queue order, so
+                // they may go as soon as the export is submitted.
+                let result = self.begin_export_rgba_scoped(&chart, &series, options);
+                self.end_monotonic_export(&transient);
+                result
+            }
+        }
+    }
+
+    /// The compiles a registered chart's export waits for, if any.
+    #[cfg(all(target_arch = "wasm32", feature = "monotonic"))]
+    fn export_readiness(&mut self, id: ChartId) -> Result<Option<ExportReadiness>> {
+        let full = config_needs_full_shaders(
+            &self
+                .chart_states
+                .get(&id)
+                .ok_or(FiggyError::UnknownChart { id })?
+                .config,
+        );
+        self.admit_full_shaders(full);
+        Ok(self.schedule_export_compiles())
+    }
+
+    fn begin_export_rgba_scoped(
+        &mut self,
+        chart: &Chart,
+        series: &[SeriesConfig],
+        options: ExportOptions,
+    ) -> Result<ExportStep> {
+        self.export_begin(series)?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.admit_full_shaders(config_needs_full_shaders(chart.config()));
+            if let Some(readiness) = self.schedule_export_compiles() {
+                return Ok(ExportStep::NotReady(readiness));
+            }
+        }
+        // The ticket keeps the target: dropping its tracked owner destroys
+        // the texture the readback copies from.
+        let draw = |renderer: &mut Self| -> Result<(ExportReadback, TrackedTexture)> {
+            let mut frame = renderer.prepare_export(chart, series, options.scale, options.scope)?;
+            let panels = 0..frame.items.len();
+            let readback =
+                renderer.paint_export_draw(&mut frame, panels, true, options.clear, &|_| {
+                    super::composite::DataSteps::ALL
+                })?;
+            Ok((readback, frame.target))
+        };
+        #[cfg(target_arch = "wasm32")]
+        let drawn = draw(self).map(|(mut readback, target)| {
+            // Popped before returning to JS, so the scopes do not stay on
+            // the device's stack while another chart draws.
+            let pending = readback
+                .draw_scopes
+                .take()
+                .map(BrowserErrorScopes::request_all);
+            (readback, target, pending)
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        let drawn = {
+            let device = self.device.clone();
+            native_export_scoped_blocking(&device, || draw(self), std::convert::identity)
+        };
+        // The draw is submitted: what it retired goes once the queue is
+        // past it, as at the end of `export_rgba`.
+        self.retire_outside_frame();
+        #[cfg(target_arch = "wasm32")]
+        let (readback, target, draw) = drawn?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let (readback, target) = drawn?;
+        Ok(ExportStep::Submitted(ExportTicket {
+            readback,
+            _target: target,
+            device: self.device.clone(),
+            queue: self.queue.clone(),
+            health: self.health.clone(),
+            #[cfg(target_arch = "wasm32")]
+            draw,
+        }))
+    }
+
     /// [`Self::export_rgba`], encoded as PNG bytes in memory. Saving them is
     /// the caller's.
     pub async fn export_png(
@@ -1400,7 +1513,7 @@ impl Renderer {
         if let Some(scopes) = job.draw_scopes.take() {
             scopes.request_all().finish().await?;
         }
-        while let Some(mut chunk) = job.next_chunk(self)? {
+        while let Some(mut chunk) = job.next_chunk(&self.device, &self.queue, &self.health)? {
             #[cfg(target_arch = "wasm32")]
             if let Some(scopes) = chunk.scopes.take() {
                 scopes.request_all().finish().await?;
@@ -1425,7 +1538,7 @@ impl Renderer {
         steps: &dyn Fn(usize) -> super::composite::DataSteps,
     ) -> Result<RasterImage> {
         let mut job = self.paint_export_draw(frame, panels, chrome, clear, steps)?;
-        while let Some(mut chunk) = job.next_chunk(self)? {
+        while let Some(mut chunk) = job.next_chunk(&self.device, &self.queue, &self.health)? {
             chunk
                 .readback
                 .wait_blocking()
@@ -1602,22 +1715,24 @@ pub(crate) struct ExportChunk {
 impl ExportReadback {
     /// Copy the next chunk of rows into the readback buffer and request its
     /// map; `None` once every row has been read.
-    fn next_chunk(&mut self, renderer: &Renderer) -> Result<Option<ExportChunk>> {
+    fn next_chunk(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        health: &DeviceHealth,
+    ) -> Result<Option<ExportChunk>> {
         let (w, h) = self.size;
         if self.y0 >= h {
             return Ok(None);
         }
         #[cfg(target_arch = "wasm32")]
-        let scopes = BrowserErrorScopes::push(&renderer.device, "figgy export readback")?;
+        let scopes = BrowserErrorScopes::push(device, "figgy export readback")?;
 
         let rows = self.rows_per_chunk.min(h - self.y0);
         let chunk_size = u64::from(self.padded_bpr) * u64::from(rows);
-        let mut copy_encoder =
-            renderer
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("figgy export copy encoder"),
-                });
+        let mut copy_encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("figgy export copy encoder"),
+        });
         copy_encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.target,
@@ -1643,15 +1758,8 @@ impl ExportReadback {
                 depth_or_array_layers: 1,
             },
         );
-        renderer
-            .queue
-            .submit(std::iter::once(copy_encoder.finish()));
-        let readback = GpuReadback::map(
-            &renderer.device,
-            &renderer.health,
-            &self.readback,
-            Some(chunk_size),
-        );
+        queue.submit(std::iter::once(copy_encoder.finish()));
+        let readback = GpuReadback::map(device, health, &self.readback, Some(chunk_size));
         Ok(Some(ExportChunk {
             readback,
             rows,
@@ -1720,6 +1828,123 @@ fn export_readback_error(error: ReadbackError) -> FiggyError {
     }
 }
 
+/// The compute pipelines an export waits for on the screen's queue: they do
+/// not depend on the target.
+#[cfg(target_arch = "wasm32")]
+fn export_compute_label(set: crate::shader_assembly::ShaderSet) -> impl Fn(&str) -> bool {
+    move |label: &str| data_render::browser_on_demand_compute_source(set, label).is_some()
+}
+
+/// What [`Renderer::begin_export_rgba`] did (#722).
+#[must_use = "a submitted export is read by resolving its ticket"]
+pub enum ExportStep {
+    /// Pipelines the export draws with are still compiling in the
+    /// browser's background compiler: await [`ExportReadiness::ready`],
+    /// then call `begin_export_rgba` again. Never returned on native.
+    NotReady(ExportReadiness),
+    /// The export is drawn and submitted; its ticket reads it back.
+    Submitted(ExportTicket),
+}
+
+/// The background compiles an export waits for before it draws (#722).
+/// Holds the compile queues, not the renderer: the renderer may draw other
+/// charts, take edits or be dropped while this is awaited.
+#[must_use = "await `ready` before beginning the export again"]
+pub struct ExportReadiness {
+    #[cfg(target_arch = "wasm32")]
+    export: crate::browser_compile::CompileQueue,
+    #[cfg(target_arch = "wasm32")]
+    screen: crate::browser_compile::CompileQueue,
+    #[cfg(target_arch = "wasm32")]
+    set: crate::shader_assembly::ShaderSet,
+}
+
+impl ExportReadiness {
+    /// Resolves once every compile the export waits for has ended, ready or
+    /// not. Every compile ends, so this always resolves.
+    pub async fn ready(self) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            use crate::compile_schedule::Scope;
+            if self
+                .export
+                .wait_scope(self.set, Scope::Screen)
+                .await
+                .is_err()
+            {
+                // A compile that failed is created by the export, which
+                // reports the error through the usual path.
+            }
+            if self
+                .screen
+                .wait_for(self.set, export_compute_label(self.set), &mut |_| {})
+                .await
+                .is_err()
+            {
+                // As above: the export creates it and reports the error.
+            }
+        }
+    }
+}
+
+/// A submitted raster export (#722): the export's target and readback, and
+/// handles onto the device, so it reads the image back without borrowing
+/// the renderer. Dropping it abandons the readback.
+#[must_use = "resolve the ticket to read the image back"]
+pub struct ExportTicket {
+    readback: ExportReadback,
+    /// The target's tracked owner, held until the readback is done.
+    _target: TrackedTexture,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    health: DeviceHealth,
+    /// The draw's browser error scopes, popped when the draw was submitted.
+    #[cfg(target_arch = "wasm32")]
+    draw: Option<super::device::BrowserPendingErrorScopes>,
+}
+
+impl ExportTicket {
+    /// Read the export back, chunk by chunk, as straight-alpha RGBA8: the
+    /// same image [`Renderer::export_rgba`] returns. On native the bundle's
+    /// poll thread completes each map, as for `export_rgba`.
+    pub async fn resolve(mut self) -> Result<RasterImage> {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(draw) = self.draw.take() {
+            draw.finish().await?;
+        }
+        while let Some(mut chunk) =
+            self.readback
+                .next_chunk(&self.device, &self.queue, &self.health)?
+        {
+            #[cfg(target_arch = "wasm32")]
+            if let Some(scopes) = chunk.scopes.take() {
+                scopes.request_all().finish().await?;
+            }
+            chunk.readback.wait().await.map_err(export_readback_error)?;
+            self.readback.consume(chunk)?;
+        }
+        self.health.check()?;
+        Ok(self.readback.into_image())
+    }
+
+    /// [`Self::resolve`], polling the device on this thread for each map.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn resolve_blocking(mut self) -> Result<RasterImage> {
+        while let Some(mut chunk) =
+            self.readback
+                .next_chunk(&self.device, &self.queue, &self.health)?
+        {
+            chunk
+                .readback
+                .wait_blocking()
+                .map_err(export_readback_error)?;
+            self.readback.consume(chunk)?;
+        }
+        self.health.check()?;
+        Ok(self.readback.into_image())
+    }
+}
+
 /// The export target, resident and streamed alike: premultiplied half
 /// floats. Every primitive blends into it at half precision, and the image
 /// is quantized to 8 bits once, at readback ([`straight_rgba8`]). With an 8-bit target each blend rounded to 8 bits against
@@ -1783,10 +2008,18 @@ impl Renderer {
     /// the screen did not draw, a compile that fails or a queue that cannot
     /// be made leaves the export to create the pipeline, as before.
     pub(super) async fn compile_for_export(&mut self) {
+        if let Some(readiness) = self.schedule_export_compiles() {
+            readiness.ready().await;
+        }
+    }
+
+    /// The synchronous half of [`Self::compile_for_export`] (#722): issue
+    /// the export's compiles and hand back what to wait for, or `None` when
+    /// none of them is still waiting or compiling (a compile that failed is
+    /// created by the export, as before).
+    pub(super) fn schedule_export_compiles(&mut self) -> Option<ExportReadiness> {
         use crate::compile_schedule::{LabelReadiness, Scope};
-        let Some(screen) = self.compile_queue.clone() else {
-            return;
-        };
+        let screen = self.compile_queue.clone()?;
         let format = EXPORT_FORMAT;
         let samples = preferred_msaa_sample_count(self.caps, format);
         let queue = match &self.export_compile_queue {
@@ -1797,7 +2030,7 @@ impl Renderer {
                     queue
                 }
                 // No queue: the export creates its pipelines as before.
-                Err(_) => return,
+                Err(_) => return None,
             },
         };
         let set = self.pipelines.shaders.set;
@@ -1815,16 +2048,12 @@ impl Renderer {
             queue.mark_wanted(set, label);
             queue.prioritize(set, label);
         });
-        if queue.wait_scope(set, Scope::Screen).await.is_err() {
-            // A compile that failed is created by the export, which reports
-            // the error through the usual path.
-        }
-        // Compute pipelines do not depend on the target: the screen's queue
-        // compiles them, and the export waits for those it has scheduled.
-        let compute =
-            |label: &str| data_render::browser_on_demand_compute_source(set, label).is_some();
-        if screen.wait_for(set, compute, &mut |_| {}).await.is_err() {
-            // As above: the export creates it and reports the error.
-        }
+        let pending = queue.scope_pending(set, Scope::Screen)
+            || screen.pending_where(set, export_compute_label(set));
+        pending.then_some(ExportReadiness {
+            export: queue,
+            screen,
+            set,
+        })
     }
 }
