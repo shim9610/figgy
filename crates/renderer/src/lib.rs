@@ -271,9 +271,10 @@ pub use renderer::{
     RadialLabelFitTicket, RasterImage, ReadinessError, ReadinessStatus, RegisteredChartDrawItem,
     RenderRevision, Renderer, RendererColumnUpsert, RendererDevice, ResolvedAutoFitAll,
     ResolvedLinkExitFit, ResolvedRadialLabelFit, Series, SeriesDrawInfo, StreamingOperation,
-    StreamingSelectionRequest, StreamingSelectionTicket, StyleOptions, ViewOptions, WindowOptions,
-    WindowedRenderer, clamp_export_scale, display_config_for_surface, dpi_to_scale,
-    draw_style_supports, encode_png, energy_level_records, fit_display_panel, place_document,
+    StreamingSelectionRequest, StreamingSelectionTicket, StyleOptions, VectorDocument,
+    VectorExport, VectorExportStep, ViewOptions, WindowOptions, WindowedRenderer,
+    clamp_export_scale, display_config_for_surface, dpi_to_scale, draw_style_supports, encode_png,
+    energy_level_records, fit_display_panel, place_document,
 };
 /// The monotonic chart (#271); with the `monotonic` feature (#620).
 #[cfg(feature = "monotonic")]

@@ -431,7 +431,7 @@ pub(crate) struct ExportFrame {
     panel_configs: Vec<Config>,
     /// One prepared draw per panel, in panel order.
     pub(super) items: Vec<PreparedItem>,
-    target: TrackedTexture,
+    target: std::sync::Arc<TrackedTexture>,
     msaa: Option<MsaaTarget>,
     _view: ChartView,
     _styles: Vec<ChartStyle>,
@@ -558,7 +558,7 @@ impl Renderer {
     }
 
     /// The compiles a registered chart's export waits for, if any.
-    #[cfg(all(target_arch = "wasm32", feature = "monotonic"))]
+    #[cfg(target_arch = "wasm32")]
     fn export_readiness(&mut self, id: ChartId) -> Result<Option<ExportReadiness>> {
         let full = config_needs_full_shaders(
             &self
@@ -587,15 +587,17 @@ impl Renderer {
         }
         // The ticket keeps the target: dropping its tracked owner destroys
         // the texture the readback copies from.
-        let draw = |renderer: &mut Self| -> Result<(ExportReadback, TrackedTexture)> {
-            let mut frame = renderer.prepare_export(chart, series, options.scale, options.scope)?;
-            let panels = 0..frame.items.len();
-            let readback =
-                renderer.paint_export_draw(&mut frame, panels, true, options.clear, &|_| {
-                    super::composite::DataSteps::ALL
-                })?;
-            Ok((readback, frame.target))
-        };
+        let draw =
+            |renderer: &mut Self| -> Result<(ExportReadback, std::sync::Arc<TrackedTexture>)> {
+                let mut frame =
+                    renderer.prepare_export(chart, series, options.scale, options.scope)?;
+                let panels = 0..frame.items.len();
+                let readback =
+                    renderer.paint_export_draw(&mut frame, panels, true, options.clear, &|_| {
+                        super::composite::DataSteps::ALL
+                    })?;
+                Ok((readback, frame.target))
+            };
         #[cfg(target_arch = "wasm32")]
         let drawn = draw(self).map(|(mut readback, target)| {
             // Popped before returning to JS, so the scopes do not stay on
@@ -618,7 +620,235 @@ impl Renderer {
         let (readback, target, draw) = drawn?;
         #[cfg(not(target_arch = "wasm32"))]
         let (readback, target) = drawn?;
-        Ok(ExportStep::Submitted(ExportTicket {
+        Ok(ExportStep::Submitted(self.export_ticket(
+            readback,
+            target,
+            #[cfg(target_arch = "wasm32")]
+            draw,
+        )))
+    }
+
+    /// [`Self::export_svg`] in steps (#722): each data image is drawn and
+    /// submitted by one step, read back through its [`ExportTicket`]
+    /// without borrowing the renderer, and handed to
+    /// [`Self::continue_vector_export`], which writes it and takes the next
+    /// step. The document is the one `export_svg` writes.
+    ///
+    /// The export reads the columns as they were when it began: a column
+    /// upload or a pool relocation between two steps fails the next step
+    /// with [`FiggyError::StaleStateToken`], and the host begins again.
+    pub fn begin_export_svg(
+        &mut self,
+        source: ExportSource<'_>,
+        options: ExportOptions,
+    ) -> Result<VectorExportStep> {
+        self.begin_vector_export(false, source, options)
+    }
+
+    /// [`Self::begin_export_svg`] for [`Self::export_pdf`]'s document.
+    pub fn begin_export_pdf(
+        &mut self,
+        source: ExportSource<'_>,
+        options: ExportOptions,
+    ) -> Result<VectorExportStep> {
+        self.begin_vector_export(true, source, options)
+    }
+
+    /// Write the image the last step of `export` submitted, then take the
+    /// next step (#722). `image` is what that step's ticket resolved to.
+    pub fn continue_vector_export(
+        &mut self,
+        export: VectorExport,
+        image: RasterImage,
+    ) -> Result<VectorExportStep> {
+        let mut job = export.0;
+        let written = if job.stamp != self.vector_export_stamp() {
+            Err(FiggyError::StaleStateToken {
+                reason: "columns were uploaded or moved during a vector export".into(),
+            })
+        } else {
+            match job.pending.take() {
+                Some(area) => {
+                    crate::vector_export::DocumentWriter::write_image(job.out.out(), area, image)
+                }
+                None => Err(FiggyError::StaleStateToken {
+                    reason: "the vector export step submitted no image".into(),
+                }),
+            }
+        };
+        match written {
+            Ok(()) => self.vector_export_step(job),
+            Err(error) => {
+                self.end_monotonic_export(&job.transient);
+                Err(error)
+            }
+        }
+    }
+
+    /// Abandon a stepped vector export and release what it holds (a
+    /// monotonic chart's transient envelopes).
+    pub fn cancel_vector_export(&mut self, export: VectorExport) {
+        self.end_monotonic_export(&export.0.transient);
+    }
+
+    fn begin_vector_export(
+        &mut self,
+        pdf: bool,
+        source: ExportSource<'_>,
+        options: ExportOptions,
+    ) -> Result<VectorExportStep> {
+        check_vector_scope(options)?;
+        // Wait for the compiles before anything is built, so a step that is
+        // not ready leaves nothing behind.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let readiness = match &source {
+                ExportSource::Chart { chart, .. } => {
+                    self.admit_full_shaders(config_needs_full_shaders(chart.config()));
+                    self.schedule_export_compiles()
+                }
+                ExportSource::Registered(id) => self.export_readiness(*id)?,
+                #[cfg(feature = "monotonic")]
+                ExportSource::Monotonic { chart, .. } => self.export_readiness(chart.0)?,
+            };
+            if let Some(readiness) = readiness {
+                return Ok(VectorExportStep::NotReady(readiness));
+            }
+        }
+        // Configuration only is copied (rule 2): the steps prepare through
+        // `&mut self`, so the job cannot borrow the registry.
+        let (chart, series, transient) = match source {
+            ExportSource::Chart { chart, series } => (
+                Chart::stored(chart.config().clone()),
+                series.to_vec(),
+                Vec::new(),
+            ),
+            ExportSource::Registered(id) => {
+                let (chart, series) = self.registered_export_state(id)?;
+                (chart, series, Vec::new())
+            }
+            #[cfg(feature = "monotonic")]
+            ExportSource::Monotonic { chart, monotonic } => self.registered_export_with(
+                chart.0,
+                monotonic,
+                options.scale,
+                ExportScope::Document,
+            )?,
+        };
+        let prepare = |renderer: &mut Self| {
+            renderer.export_begin(&series)?;
+            let frame =
+                renderer.prepare_export(&chart, &series, options.scale, ExportScope::Document)?;
+            let out = crate::vector_export::VectorFileOut::create(pdf, &frame, options.clear);
+            Ok((frame, out))
+        };
+        #[cfg(target_arch = "wasm32")]
+        let begun = prepare(self);
+        #[cfg(not(target_arch = "wasm32"))]
+        let begun = {
+            let device = self.device.clone();
+            native_export_scoped_blocking(&device, || prepare(self), std::convert::identity)
+        };
+        let (frame, out) = match begun {
+            Ok(begun) => begun,
+            Err(error) => {
+                self.end_monotonic_export(&transient);
+                return Err(error);
+            }
+        };
+        let job = Box::new(VectorExportJob {
+            frame,
+            writer: crate::vector_export::DocumentWriter::new(),
+            out,
+            series,
+            pending: None,
+            stamp: self.vector_export_stamp(),
+            transient,
+        });
+        self.vector_export_step(job)
+    }
+
+    /// What a vector export's frame was prepared against: the pool's
+    /// uploads and layout, and the target pipelines. Generations, never
+    /// identities ("Identity and staleness checks").
+    fn vector_export_stamp(&self) -> [u64; 3] {
+        [
+            self.pool.allocation_epoch_counter(),
+            self.pool.layout_generation(),
+            self.target_pipeline_generation,
+        ]
+    }
+
+    /// Write passes up to the next data image and submit it, or finish the
+    /// file once every pass is written.
+    fn vector_export_step(&mut self, mut job: Box<VectorExportJob>) -> Result<VectorExportStep> {
+        let drawn = self.vector_export_draw(&mut job);
+        // The draw is submitted: what it retired goes once the queue is
+        // past it, as at the end of an export.
+        self.retire_outside_frame();
+        match drawn {
+            Ok(Some(ticket)) => Ok(VectorExportStep::Image(VectorExport(job), ticket)),
+            Ok(None) => {
+                self.end_monotonic_export(&job.transient);
+                self.health.check()?;
+                let job = *job;
+                Ok(VectorExportStep::Done(job.out.finish()?))
+            }
+            Err(error) => {
+                self.end_monotonic_export(&job.transient);
+                Err(error)
+            }
+        }
+    }
+
+    fn vector_export_draw(&self, job: &mut VectorExportJob) -> Result<Option<ExportTicket>> {
+        let VectorExportJob {
+            frame,
+            writer,
+            out,
+            series,
+            pending,
+            ..
+        } = job;
+        let Some(data) = writer.next_data(frame, series, out.out())? else {
+            return Ok(None);
+        };
+        let mut draw = |renderer: &Self| {
+            renderer.paint_export_draw(
+                frame,
+                data.range.clone(),
+                false,
+                crate::vector_export::DATA_IMAGE_CLEAR,
+                &|index| data.steps(index),
+            )
+        };
+        #[cfg(target_arch = "wasm32")]
+        let ticket = {
+            let mut readback = draw(self)?;
+            let scopes = readback
+                .draw_scopes
+                .take()
+                .map(BrowserErrorScopes::request_all);
+            self.export_ticket(readback, std::sync::Arc::clone(&frame.target), scopes)
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let ticket = {
+            let readback =
+                native_export_scoped_blocking(&self.device, || draw(self), std::convert::identity)?;
+            self.export_ticket(readback, std::sync::Arc::clone(&frame.target))
+        };
+        *pending = Some(data.area);
+        Ok(Some(ticket))
+    }
+
+    /// The ticket that reads `readback` back without the renderer.
+    fn export_ticket(
+        &self,
+        readback: ExportReadback,
+        target: std::sync::Arc<TrackedTexture>,
+        #[cfg(target_arch = "wasm32")] draw: Option<super::device::BrowserPendingErrorScopes>,
+    ) -> ExportTicket {
+        ExportTicket {
             readback,
             _target: target,
             device: self.device.clone(),
@@ -626,7 +856,7 @@ impl Renderer {
             health: self.health.clone(),
             #[cfg(target_arch = "wasm32")]
             draw,
-        }))
+        }
     }
 
     /// [`Self::export_rgba`], encoded as PNG bytes in memory. Saving them is
@@ -1324,7 +1554,7 @@ impl Renderer {
             chart: scaled_chart,
             panel_configs,
             items: prepared_items,
-            target: target_tex,
+            target: std::sync::Arc::new(target_tex),
             msaa: msaa_export_target,
             _view: view,
             _styles: scaled_styles,
@@ -1846,6 +2076,46 @@ pub enum ExportStep {
     Submitted(ExportTicket),
 }
 
+/// What a step of a vector export did (#722).
+#[must_use = "a submitted image is read by resolving its ticket"]
+pub enum VectorExportStep {
+    /// Pipelines the export draws with are still compiling in the
+    /// browser's background compiler: await [`ExportReadiness::ready`],
+    /// then begin again. Only the first step returns it, never on native.
+    NotReady(ExportReadiness),
+    /// One data image is drawn and submitted: resolve the ticket and hand
+    /// the image to [`Renderer::continue_vector_export`].
+    Image(VectorExport, ExportTicket),
+    /// The finished document.
+    Done(VectorDocument),
+}
+
+/// A vector export between two steps (#722): the prepared export frame,
+/// the document written so far and the configuration it was prepared from.
+/// It holds no borrow of the renderer.
+#[must_use = "continue or cancel the vector export"]
+pub struct VectorExport(Box<VectorExportJob>);
+
+struct VectorExportJob {
+    frame: ExportFrame,
+    writer: crate::vector_export::DocumentWriter,
+    out: crate::vector_export::VectorFileOut,
+    series: Vec<SeriesConfig>,
+    /// Where the image the last step submitted goes.
+    pending: Option<Rect>,
+    stamp: [u64; 3],
+    /// A monotonic chart's transient envelope columns.
+    transient: Vec<ColumnId>,
+}
+
+/// A finished vector export: what [`Renderer::export_svg`] or
+/// [`Renderer::export_pdf`] return, by format.
+#[derive(Debug)]
+pub enum VectorDocument {
+    Svg(String),
+    Pdf(Vec<u8>),
+}
+
 /// The background compiles an export waits for before it draws (#722).
 /// Holds the compile queues, not the renderer: the renderer may draw other
 /// charts, take edits or be dropped while this is awaited.
@@ -1894,7 +2164,7 @@ impl ExportReadiness {
 pub struct ExportTicket {
     readback: ExportReadback,
     /// The target's tracked owner, held until the readback is done.
-    _target: TrackedTexture,
+    _target: std::sync::Arc<TrackedTexture>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     health: DeviceHealth,

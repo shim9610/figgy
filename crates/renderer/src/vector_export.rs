@@ -1368,7 +1368,7 @@ fn write_dataless(
 
 /// The clear colour of a data group's image: transparent, so the vector
 /// content under it shows.
-const DATA_IMAGE_CLEAR: Color = Color::new(0.0, 0.0, 0.0, 0.0);
+pub(crate) const DATA_IMAGE_CLEAR: Color = Color::new(0.0, 0.0, 0.0, 0.0);
 
 /// Write the document of `frame` into `out`: every pass in order, the data
 /// images painted by the GPU one run of a panel group at a time, and the
@@ -1461,6 +1461,40 @@ impl VectorFile for PdfOut {
     }
     fn finish_file(self) -> Result<Vec<u8>> {
         self.finish()
+    }
+}
+
+/// The file a stepped vector export (#722) writes into.
+pub(crate) enum VectorFileOut {
+    Svg(SvgOut),
+    Pdf(PdfOut),
+}
+
+impl VectorFileOut {
+    /// A writer for `frame`'s page, with `clear` under everything.
+    pub(crate) fn create(pdf: bool, frame: &ExportFrame, clear: Color) -> Self {
+        let page = page_points(frame.logical);
+        let mut out = if pdf {
+            Self::Pdf(PdfOut::create(frame.size, page))
+        } else {
+            Self::Svg(SvgOut::create(frame.size, page))
+        };
+        write_background(out.out(), frame.size, clear);
+        out
+    }
+
+    pub(crate) fn out(&mut self) -> &mut dyn VectorOut {
+        match self {
+            Self::Svg(out) => out,
+            Self::Pdf(out) => out,
+        }
+    }
+
+    pub(crate) fn finish(self) -> Result<crate::renderer::VectorDocument> {
+        Ok(match self {
+            Self::Svg(out) => crate::renderer::VectorDocument::Svg(out.finish_file()?),
+            Self::Pdf(out) => crate::renderer::VectorDocument::Pdf(out.finish_file()?),
+        })
     }
 }
 

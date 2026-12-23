@@ -17215,6 +17215,62 @@ fn an_export_ticket_resolves_to_the_awaited_image() {
     }
 }
 
+/// A stepped vector export (#722) writes the awaited export's SVG and PDF,
+/// while the renderer exports another image between its steps; an upload
+/// between two steps fails the next one as stale.
+#[test]
+fn a_stepped_vector_export_writes_the_awaited_document() {
+    let mut renderer = wait_test_renderer(shared_bundle());
+    let (chart, _, _) = wait_test_chart(&mut renderer);
+    let options = crate::ExportOptions::default();
+    let source = crate::ExportSource::Registered(chart);
+    let run = |renderer: &mut Renderer, pdf: bool| {
+        let mut step = if pdf {
+            renderer.begin_export_pdf(source, options)
+        } else {
+            renderer.begin_export_svg(source, options)
+        }
+        .unwrap();
+        let mut images = 0;
+        loop {
+            match step {
+                crate::VectorExportStep::Image(job, ticket) => {
+                    images += 1;
+                    // The renderer is free while the image is read back.
+                    renderer
+                        .export_rgba_blocking(source, crate::ExportOptions::document(1.0))
+                        .unwrap();
+                    let image = crate::test_gpu::block_on(ticket.resolve()).unwrap();
+                    step = renderer.continue_vector_export(job, image).unwrap();
+                }
+                crate::VectorExportStep::Done(document) => break (document, images),
+                crate::VectorExportStep::NotReady(_) => panic!("native exports never wait"),
+            }
+        }
+    };
+    let (svg, images) = run(&mut renderer, false);
+    assert!(images >= 1, "the scatter is drawn as a data image");
+    let expected = renderer.export_svg_blocking(source, options).unwrap();
+    assert!(matches!(svg, crate::VectorDocument::Svg(svg) if svg == expected));
+    let (pdf, _) = run(&mut renderer, true);
+    let expected = renderer.export_pdf_blocking(source, options).unwrap();
+    assert!(matches!(pdf, crate::VectorDocument::Pdf(pdf) if pdf == expected));
+
+    let crate::VectorExportStep::Image(job, ticket) =
+        renderer.begin_export_svg(source, options).unwrap()
+    else {
+        panic!("the first step submits an image");
+    };
+    let image = crate::test_gpu::block_on(ticket.resolve()).unwrap();
+    renderer
+        .add_column("stale-upload", &col_f64(vec![1.0]))
+        .unwrap();
+    assert!(matches!(
+        renderer.continue_vector_export(job, image),
+        Err(FiggyError::StaleStateToken { .. })
+    ));
+}
+
 #[test]
 fn an_export_is_the_same_awaited_and_blocking() {
     let mut renderer = wait_test_renderer(shared_bundle());
