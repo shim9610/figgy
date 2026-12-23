@@ -14,10 +14,21 @@ use crate::map::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MapChartId(pub(crate) ChartId);
 
-/// One registered map chart: its document and its caches.
+/// The tiles of one archive, shared by the map charts that read it
+/// (#699, #722). Issued by [`Renderer::register_map_archive`]; charts
+/// registered on it with [`Renderer::register_map_chart_on`] share its
+/// resident tiles in the tile arena, so a tile two charts draw is copied
+/// into the arena once. It holds nothing itself: the tiles leave the arena
+/// as it needs the space, as for a removed chart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MapArchiveId(pub(crate) ChartId);
+
+/// One registered map chart: its document, its caches and the archive its
+/// resident tiles are keyed by.
 pub(super) struct MapEntry {
     config: MapConfig,
     cache: MapCache,
+    archive: ChartId,
 }
 
 /// The calls of one map chart (#699), from [`Renderer::map_chart`]. Every
@@ -49,12 +60,64 @@ impl Renderer {
     /// creates the renderer's map pipelines. A map chart draws into RGBA8
     /// or BGRA8 targets, linear or sRGB; on another target format this is
     /// `FiggyError::Map(MapError::TargetFormat)`.
+    ///
+    /// The chart's tiles are its own in the tile arena; charts that read
+    /// one archive share them when registered on it
+    /// ([`Self::register_map_chart_on`]).
     pub fn register_map_chart(&mut self, config: MapConfig) -> Result<MapChartId> {
-        let result = self.register_map_chart_unreported(config);
+        let result = self.register_map_chart_unreported(config, None);
         self.reported(result)
     }
 
-    fn register_map_chart_unreported(&mut self, config: MapConfig) -> Result<MapChartId> {
+    /// Registers a map archive (#722): an id the map charts that read one
+    /// archive are registered on ([`Self::register_map_chart_on`]), so a
+    /// tile they draw is copied into the tile arena once and every one of
+    /// them draws that copy. Every source lent to a chart on the archive
+    /// must serve the same tiles: the arena knows a tile by the archive
+    /// and the tile id only.
+    pub fn register_map_archive(&mut self) -> Result<MapArchiveId> {
+        let result = self.health.check().and_then(|()| self.issue_chart_id());
+        self.reported(result.map(MapArchiveId))
+    }
+
+    /// [`Self::register_map_chart`] on `archive`: the chart shares the
+    /// archive's resident tiles with the other charts registered on it. An
+    /// archive of another renderer is `FiggyError::UnknownChart`.
+    pub fn register_map_chart_on(
+        &mut self,
+        config: MapConfig,
+        archive: MapArchiveId,
+    ) -> Result<MapChartId> {
+        let result = if archive.0.renderer_identity == self.renderer_identity
+            && archive.0.sequence <= self.next_chart_id
+        {
+            self.register_map_chart_unreported(config, Some(archive.0))
+        } else {
+            Err(FiggyError::UnknownChart { id: archive.0 })
+        };
+        self.reported(result)
+    }
+
+    /// The next chart id, issued: a chart's or an archive's.
+    fn issue_chart_id(&mut self) -> Result<ChartId> {
+        let sequence = self
+            .next_chart_id
+            .checked_add(1)
+            .ok_or(FiggyError::CounterExhausted {
+                counter: "chart id",
+            })?;
+        self.next_chart_id = sequence;
+        Ok(ChartId {
+            renderer_identity: self.renderer_identity,
+            sequence,
+        })
+    }
+
+    fn register_map_chart_unreported(
+        &mut self,
+        config: MapConfig,
+        archive: Option<ChartId>,
+    ) -> Result<MapChartId> {
         self.health.check()?;
         validated(&config)?;
         self.ensure_map_pipelines()?;
@@ -80,7 +143,14 @@ impl Renderer {
                 resource: "map chart",
                 reason: error.to_string(),
             })?;
-        self.map_charts.insert(id, MapEntry { config, cache });
+        self.map_charts.insert(
+            id,
+            MapEntry {
+                config,
+                cache,
+                archive: archive.unwrap_or(id),
+            },
+        );
         self.next_chart_id = id_value;
         Ok(MapChartId(id))
     }
@@ -172,6 +242,16 @@ impl MapChartMut<'_> {
         Ok(moved)
     }
 
+    /// The key of the chart's resident tiles: its archive, or the chart
+    /// itself when it was registered on none.
+    fn archive(&self) -> Result<ChartId> {
+        self.renderer
+            .map_charts
+            .get(&self.id)
+            .map(|entry| entry.archive)
+            .ok_or(FiggyError::UnknownChart { id: self.id })
+    }
+
     fn entry(&mut self) -> Result<&mut MapEntry> {
         self.renderer
             .map_charts
@@ -246,7 +326,7 @@ impl MapChartMut<'_> {
         guides: crate::layout::SnapGuides,
     ) -> Result<Arc<MapFrame>> {
         self.renderer.frame_prepare();
-        let id = self.id;
+        let id = self.archive()?;
         let result = self.state().and_then(|(config, cache, arena)| {
             cache.prepare(arena, id, config, source, size, scale, guides)
         });
@@ -292,7 +372,7 @@ impl MapChartMut<'_> {
         size: (u32, u32),
         options: crate::ExportOptions,
     ) -> Result<RasterImage> {
-        let id = self.id;
+        let id = self.archive()?;
         let (config, cache, arena) = self.state()?;
         let frame = cache.build(
             arena,
@@ -324,7 +404,7 @@ impl MapChartMut<'_> {
         size: (u32, u32),
         options: crate::ExportOptions,
     ) -> Result<crate::ExportStep> {
-        let id = self.id;
+        let id = self.archive()?;
         let result = self.state().and_then(|(config, cache, arena)| {
             let frame = cache.build(
                 arena,
@@ -358,7 +438,7 @@ impl MapChartMut<'_> {
         size: (u32, u32),
         options: crate::ExportOptions,
     ) -> Result<RasterImage> {
-        let id = self.id;
+        let id = self.archive()?;
         let result = self.state().and_then(|(config, cache, arena)| {
             let frame = cache.build(
                 arena,
@@ -494,4 +574,70 @@ fn step(config: &MapConfig, source: &dyn MapSource, dx: i32, dy: i32) -> Option<
         current.layer,
         u32::try_from(feature).unwrap_or(u32::MAX),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two charts on one archive copy a tile into the arena once and both
+    /// draw it; a chart on no archive keeps its own copy (#722).
+    #[test]
+    fn charts_on_one_archive_share_their_resident_tiles() {
+        let mut renderer =
+            Renderer::headless_blocking(crate::HeadlessOptions::new()).expect("headless renderer");
+        let (archive, config) = crate::map::tests::seam_archive();
+        let shared = renderer.register_map_archive().unwrap();
+        let a = renderer
+            .register_map_chart_on(config.clone(), shared)
+            .unwrap();
+        let mut moved = config.clone();
+        moved.camera.lon += 5.0;
+        let b = renderer.register_map_chart_on(moved, shared).unwrap();
+        let alone = renderer.register_map_chart(config).unwrap();
+        let copies = |renderer: &Renderer| renderer.map_arena.as_ref().unwrap().copies;
+        let draw = |renderer: &mut Renderer, id| {
+            let frame = renderer
+                .map_chart(id)
+                .unwrap()
+                .prepare(&archive, (300, 300), 1.0)
+                .unwrap();
+            assert_eq!(frame.pending_tiles(), 0);
+        };
+        draw(&mut renderer, a);
+        assert_eq!(copies(&renderer), 4, "the four visible tiles, once");
+        draw(&mut renderer, b);
+        assert_eq!(
+            copies(&renderer),
+            4,
+            "the second chart draws the same copies"
+        );
+        let one = renderer
+            .map_chart(a)
+            .unwrap()
+            .export_rgba_blocking(&archive, (300, 300), crate::ExportOptions::panel(1.0))
+            .unwrap();
+        draw(&mut renderer, alone);
+        assert_eq!(copies(&renderer), 8, "a chart on no archive has its own");
+        let own = renderer
+            .map_chart(alone)
+            .unwrap()
+            .export_rgba_blocking(&archive, (300, 300), crate::ExportOptions::panel(1.0))
+            .unwrap();
+        assert!(one.rgba == own.rgba, "the shared tiles draw the same image");
+        // An archive of another renderer is refused.
+        let mut other =
+            Renderer::headless_blocking(crate::HeadlessOptions::new()).expect("headless renderer");
+        let foreign = other.register_map_archive().unwrap();
+        assert!(matches!(
+            renderer.register_map_chart_on(
+                MapConfig::new(
+                    crate::map::MapCamera::new(0.0, 0.0, 0.0),
+                    crate::Color::WHITE
+                ),
+                foreign
+            ),
+            Err(FiggyError::UnknownChart { .. })
+        ));
+    }
 }

@@ -13,7 +13,7 @@ use crate::RendererDevice;
 use crate::layout::Rect;
 use crate::renderer::ChartId;
 
-struct Archive {
+pub(crate) struct Archive {
     tiles: HashMap<TileId, Vec<u8>>,
     pending: HashSet<TileId>,
     max_level: u8,
@@ -163,7 +163,7 @@ fn pixels(
 
 /// Four level-1 tiles, each filled to the edge of its buffer with
 /// half-transparent black.
-fn seam_archive() -> (Archive, MapConfig) {
+pub(crate) fn seam_archive() -> (Archive, MapConfig) {
     let mut tiles = HashMap::new();
     for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
         tiles.insert(TileId { z: 1, x, y }, rect_tile([-0.03, -0.03, 1.03, 1.03]));
