@@ -37,10 +37,14 @@
 
 mod clip;
 #[cfg(feature = "source")]
+mod ranges;
+#[cfg(feature = "source")]
 mod source;
 mod store;
 mod tiler;
 
+#[cfg(feature = "source")]
+pub use ranges::{ByteRange, Fetch, PmTilesRanges};
 #[cfg(feature = "source")]
 pub use source::{AttributeValue, PmTilesSource};
 

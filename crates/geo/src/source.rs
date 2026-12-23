@@ -17,12 +17,8 @@ pub struct PmTilesSource {
     tiles: HashMap<TileId, (usize, usize)>,
     min_level: u8,
     max_level: u8,
-    /// Each layer's feature count, from the metadata's layer table, by
-    /// layer id.
-    features: Vec<u64>,
-    /// The metadata's layer table (`figgy_map.layers`), for names and
-    /// attributes.
-    layers: serde_json::Value,
+    /// The metadata's layer table.
+    table: LayerTable,
 }
 
 /// One attribute value of a feature, from the archive's layer table.
@@ -64,7 +60,7 @@ impl PmTilesSource {
         let data = usize::try_from(header.data_offset())
             .map_err(|_| GeoError::Archive("data offset beyond memory".into()))?;
         let (min_level, max_level) = (header.min_zoom, header.max_zoom);
-        let (features, layers) = layer_table(&reader.get_metadata()?)?;
+        let table = LayerTable::parse(&reader.get_metadata()?)?;
         let mut tiles = HashMap::new();
         for entry in reader.entries() {
             let entry = entry?;
@@ -88,8 +84,7 @@ impl PmTilesSource {
             tiles,
             min_level,
             max_level,
-            features,
-            layers,
+            table,
         })
     }
 
@@ -103,25 +98,14 @@ impl PmTilesSource {
         self.tiles.len()
     }
 
-    fn layer(&self, layer: u32) -> Option<&serde_json::Value> {
-        self.layers
-            .as_array()?
-            .iter()
-            .find(|l| l["id"].as_u64() == Some(u64::from(layer)))
-    }
-
     /// Layer `layer`'s name in the archive.
     pub fn layer_name(&self, layer: u32) -> Option<&str> {
-        self.layer(layer)?["name"].as_str()
+        self.table.layer_name(layer)
     }
 
     /// The names of layer `layer`'s attributes, in the archive's order.
     pub fn attribute_names(&self, layer: u32) -> impl Iterator<Item = &str> + '_ {
-        self.layer(layer)
-            .and_then(|l| l["attributes"].as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(|a| a["name"].as_str())
+        self.table.attribute_names(layer)
     }
 
     /// Attribute `name` of `feature` (a picked [`model::map::MapFeature`]),
@@ -133,18 +117,7 @@ impl PmTilesSource {
         feature: model::map::MapFeature,
         name: &str,
     ) -> Option<AttributeValue<'_>> {
-        let attribute = self.layer(feature.layer)?["attributes"]
-            .as_array()?
-            .iter()
-            .find(|a| a["name"].as_str() == Some(name))?;
-        let value = &attribute["values"][feature.feature as usize];
-        match attribute["type"].as_str()? {
-            "number" => value.as_f64().map(AttributeValue::Number),
-            "category" => attribute["categories"][value.as_u64()? as usize]
-                .as_str()
-                .map(AttributeValue::Category),
-            _ => None,
-        }
+        self.table.attribute(feature, name)
     }
 }
 
@@ -164,38 +137,97 @@ impl MapSource for PmTilesSource {
     }
 
     fn feature_count(&self, layer: u32) -> Option<u64> {
-        self.features.get(layer as usize).copied()
+        self.table.feature_count(layer)
     }
 }
 
-/// The metadata's layer table (`figgy_map.layers`, `crates/model/MAP.md`)
-/// and each layer's `features`, indexed by layer id. An archive without the
-/// table has no layers.
-fn layer_table(metadata: &str) -> Result<(Vec<u64>, serde_json::Value), GeoError> {
-    if metadata.trim().is_empty() {
-        return Ok((Vec::new(), serde_json::Value::Null));
+/// An archive's layer table (`figgy_map.layers` in its metadata,
+/// `crates/model/MAP.md`): each layer's feature count by layer id, and the
+/// table itself for names and attributes. An archive without the table has
+/// no layers.
+#[derive(Debug, Default)]
+pub(crate) struct LayerTable {
+    features: Vec<u64>,
+    layers: serde_json::Value,
+}
+
+impl LayerTable {
+    pub(crate) fn parse(metadata: &str) -> Result<Self, GeoError> {
+        if metadata.trim().is_empty() {
+            return Ok(Self::default());
+        }
+        let bad = |why: &str| GeoError::Archive(format!("metadata layer table: {why}"));
+        let value: serde_json::Value =
+            serde_json::from_str(metadata).map_err(|e| bad(&e.to_string()))?;
+        let Some(table) = value.pointer("/figgy_map/layers") else {
+            return Ok(Self::default());
+        };
+        let layers = table.as_array().ok_or_else(|| bad("not a list"))?;
+        let mut counts = vec![0u64; layers.len()];
+        for layer in layers {
+            let id = layer["id"]
+                .as_u64()
+                .ok_or_else(|| bad("a layer without an id"))?;
+            let count = layer["features"]
+                .as_u64()
+                .ok_or_else(|| bad("a layer without a feature count"))?;
+            let slot = usize::try_from(id)
+                .ok()
+                .and_then(|id| counts.get_mut(id))
+                .ok_or_else(|| bad("a layer id past the table"))?;
+            *slot = count;
+        }
+        Ok(Self {
+            features: counts,
+            layers: table.clone(),
+        })
     }
-    let bad = |why: &str| GeoError::Archive(format!("metadata layer table: {why}"));
-    let value: serde_json::Value =
-        serde_json::from_str(metadata).map_err(|e| bad(&e.to_string()))?;
-    let Some(table) = value.pointer("/figgy_map/layers") else {
-        return Ok((Vec::new(), serde_json::Value::Null));
-    };
-    let layers = table.as_array().ok_or_else(|| bad("not a list"))?;
-    let mut counts = vec![0u64; layers.len()];
-    for layer in layers {
-        let id = layer["id"]
-            .as_u64()
-            .ok_or_else(|| bad("a layer without an id"))?;
-        let count = layer["features"]
-            .as_u64()
-            .ok_or_else(|| bad("a layer without a feature count"))?;
-        let slot = usize::try_from(id)
-            .ok()
-            .and_then(|id| counts.get_mut(id))
-            .ok_or_else(|| bad("a layer id past the table"))?;
-        *slot = count;
+
+    pub(crate) fn feature_count(&self, layer: u32) -> Option<u64> {
+        self.features.get(layer as usize).copied()
     }
-    let table = table.clone();
-    Ok((counts, table))
+
+    fn layer(&self, layer: u32) -> Option<&serde_json::Value> {
+        self.layers
+            .as_array()?
+            .iter()
+            .find(|l| l["id"].as_u64() == Some(u64::from(layer)))
+    }
+
+    /// Layer `layer`'s name in the archive.
+    pub(crate) fn layer_name(&self, layer: u32) -> Option<&str> {
+        self.layer(layer)?["name"].as_str()
+    }
+
+    /// The names of layer `layer`'s attributes, in the archive's order.
+    pub(crate) fn attribute_names(&self, layer: u32) -> impl Iterator<Item = &str> + '_ {
+        self.layer(layer)
+            .and_then(|l| l["attributes"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a["name"].as_str())
+    }
+
+    /// Attribute `name` of `feature` (a picked [`model::map::MapFeature`]),
+    /// or `None` when the layer, the attribute or the feature's value is
+    /// missing. Attributes live in the archive's layer table, never in
+    /// tiles (`crates/model/MAP.md`).
+    pub(crate) fn attribute(
+        &self,
+        feature: model::map::MapFeature,
+        name: &str,
+    ) -> Option<AttributeValue<'_>> {
+        let attribute = self.layer(feature.layer)?["attributes"]
+            .as_array()?
+            .iter()
+            .find(|a| a["name"].as_str() == Some(name))?;
+        let value = &attribute["values"][feature.feature as usize];
+        match attribute["type"].as_str()? {
+            "number" => value.as_f64().map(AttributeValue::Number),
+            "category" => attribute["categories"][value.as_u64()? as usize]
+                .as_str()
+                .map(AttributeValue::Category),
+            _ => None,
+        }
+    }
 }

@@ -905,6 +905,7 @@ dependencies = [
  "earcut",
  "figgy-model",
  "figgy-renderer",
+ "flate2",
  "flatgeobuf",
  "geozero",
  "pmtiles",
