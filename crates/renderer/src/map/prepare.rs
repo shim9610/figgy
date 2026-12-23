@@ -133,10 +133,7 @@ fn annotation_space(
         stretch,
     };
     let (left, top) = (f64::from(area.x), f64::from(area.y));
-    let (right, bottom) = (
-        left + f64::from(area.width),
-        top + f64::from(area.height),
-    );
+    let (right, bottom) = (left + f64::from(area.width), top + f64::from(area.height));
     let axis = |map| AxisSpace {
         map,
         inverted: false,
@@ -265,9 +262,8 @@ impl MapCache {
         {
             return Ok(Arc::clone(frame));
         }
-        let frame = Arc::new(self.build(
-            arena, chart, config, source, size, scale, stretch, guides,
-        )?);
+        let frame =
+            Arc::new(self.build(arena, chart, config, source, size, scale, stretch, guides)?);
         self.cached = Some((
             FrameKey {
                 config: config.clone(),

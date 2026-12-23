@@ -57,7 +57,10 @@ fn points() -> Points {
             let (x, y) = (tx + f64::from(dx), ty + f64::from(dy));
             let local = [wx * n - x, wy * n - y];
             let reach = f64::from(fgm::DEFAULT_BUFFER) / 65_536.0;
-            if x < 0.0 || y < 0.0 || x >= n || y >= n
+            if x < 0.0
+                || y < 0.0
+                || x >= n
+                || y >= n
                 || local.iter().any(|t| *t < -reach || *t > 1.0 + reach)
             {
                 continue;
@@ -275,7 +278,12 @@ fn map_area(config: &MapConfig) -> RectF {
 /// In the linked export the chart's red squares sit on the map's green
 /// points, within half a pixel, at 1x and 2x; `stretch` is the map's y
 /// stretch, from the chart's ranges when it has no aspect lock.
-fn assert_aligned(renderer: &mut Renderer, map: renderer::MapChartId, chart: renderer::ChartId, case: &str) {
+fn assert_aligned(
+    renderer: &mut Renderer,
+    map: renderer::MapChartId,
+    chart: renderer::ChartId,
+    case: &str,
+) {
     assert_layer_aligned(renderer, map, chart, LayerRef::Base, case);
 }
 
@@ -292,19 +300,25 @@ fn assert_layer_aligned(
     let merc = mercator::mercator_y;
     let (x_axis, y_axis) = layer_axes(&chart_config, layer);
     let span = (merc(y_axis.max) - merc(y_axis.min)) / std::f64::consts::TAU;
-    let x_px = f64::from(chart_config.data_area().unwrap().0.width) * 360.0
-        / (x_axis.max - x_axis.min);
+    let x_px =
+        f64::from(chart_config.data_area().unwrap().0.width) * 360.0 / (x_axis.max - x_axis.min);
     let stretch = f64::from(chart_config.data_area().unwrap().0.height) / span / x_px;
     for (lon, lat) in PLACES {
         let a = on_map(&config, area, stretch, lon, lat);
         let b = on_layer(&chart_config, layer, lon, lat);
         let gap = (a[0] - b[0]).abs().max((a[1] - b[1]).abs());
-        assert!(gap < 1e-6, "{case}: the documents place ({lon}, {lat}) {gap} px apart");
+        assert!(
+            gap < 1e-6,
+            "{case}: the documents place ({lon}, {lat}) {gap} px apart"
+        );
     }
     for scale in [1.0f32, 2.0] {
         let image = linked_export(renderer, map, scale);
         save(&image, &format!("map_link_{case}_{scale}x.png"));
-        assert_eq!((image.width, image.height), (WIDTH * scale as u32, HEIGHT * scale as u32));
+        assert_eq!(
+            (image.width, image.height),
+            (WIDTH * scale as u32, HEIGHT * scale as u32)
+        );
         let alone = renderer
             .map_chart(map)
             .unwrap()
@@ -319,7 +333,10 @@ fn assert_layer_aligned(
                 .unwrap_or_else(|| panic!("{case} {scale}x: no map point at {at:?}"));
             for (what, c) in [("chart", red), ("map", green)] {
                 let off = (c[0] - at[0]).abs().max((c[1] - at[1]).abs());
-                assert!(off <= 0.5, "{case} {scale}x: {what} point ({lon}, {lat}) {off} px off");
+                assert!(
+                    off <= 0.5,
+                    "{case} {scale}x: {what} point ({lon}, {lat}) {off} px off"
+                );
             }
         }
     }
@@ -334,7 +351,13 @@ fn a_chart_follows_the_map_and_lands_on_its_features() {
     renderer
         .link_map(map, chart, LayerRef::Base, LinkOwner::Map, true)
         .unwrap();
-    let placed = renderer.chart(chart).unwrap().config().data_area().unwrap().0;
+    let placed = renderer
+        .chart(chart)
+        .unwrap()
+        .config()
+        .data_area()
+        .unwrap()
+        .0;
     assert_eq!(
         placed,
         Rect {
@@ -363,7 +386,12 @@ fn the_map_follows_a_chart_with_and_without_the_aspect_lock() {
         let config = renderer.chart(chart).unwrap().config().clone();
         let area = config.data_area().unwrap().0;
         assert_eq!(
-            renderer.map_chart_ref(map).unwrap().config().decorations.data_area,
+            renderer
+                .map_chart_ref(map)
+                .unwrap()
+                .config()
+                .decorations
+                .data_area,
             Some(RectF {
                 x: area.x as f32,
                 y: area.y as f32,
@@ -373,11 +401,22 @@ fn the_map_follows_a_chart_with_and_without_the_aspect_lock() {
             "the map's data area is the chart's"
         );
         if aspect {
-            assert_ne!((config.left_y.min, config.left_y.max), (asked.min, asked.max));
+            assert_ne!(
+                (config.left_y.min, config.left_y.max),
+                (asked.min, asked.max)
+            );
         } else {
-            assert_eq!((config.left_y.min, config.left_y.max), (asked.min, asked.max));
+            assert_eq!(
+                (config.left_y.min, config.left_y.max),
+                (asked.min, asked.max)
+            );
         }
-        assert_aligned(&mut renderer, map, chart, if aspect { "conformal" } else { "stretched" });
+        assert_aligned(
+            &mut renderer,
+            map,
+            chart,
+            if aspect { "conformal" } else { "stretched" },
+        );
         // The map's pick reads the drawn, stretched places.
         for scale in [1.0f32, 2.0] {
             let frame = renderer
@@ -394,7 +433,8 @@ fn the_map_follows_a_chart_with_and_without_the_aspect_lock() {
                         .resolve_blocking()
                         .unwrap()
                 };
-                let hit = at(x, y).unwrap_or_else(|| panic!("{aspect} {scale}x: no pick at ({lon}, {lat})"));
+                let hit = at(x, y)
+                    .unwrap_or_else(|| panic!("{aspect} {scale}x: no pick at ({lon}, {lat})"));
                 assert_eq!(hit.layer, 0);
                 assert_eq!(at(x, y + 12.0), None, "{aspect} {scale}x: past the point");
             }
@@ -416,14 +456,21 @@ fn the_side_that_moved_sets_the_view() {
     let mut panned = renderer.chart(chart).unwrap().config().clone();
     panned.bottom_x.min += 0.1;
     panned.bottom_x.max += 0.1;
-    renderer.chart_mut(chart).unwrap().set_config(panned).unwrap();
+    renderer
+        .chart_mut(chart)
+        .unwrap()
+        .set_config(panned)
+        .unwrap();
     renderer
         .map_chart(map)
         .unwrap()
         .prepare(&points(), (WIDTH, HEIGHT), 1.0)
         .unwrap();
     let lon = renderer.map_chart_ref(map).unwrap().config().camera.lon;
-    assert!((lon - 10.1).abs() < 1e-9, "the map followed the chart: {lon}");
+    assert!(
+        (lon - 10.1).abs() < 1e-9,
+        "the map followed the chart: {lon}"
+    );
     assert_aligned(&mut renderer, map, chart, "chart_moved");
     // A zoom of the map moves the chart.
     renderer
@@ -439,7 +486,10 @@ fn the_side_that_moved_sets_the_view() {
         .unwrap();
     let after = renderer.chart(chart).unwrap().config().bottom_x.clone();
     let ratio = (before.max - before.min) / (after.max - after.min);
-    assert!((ratio - 0.3f64.exp2()).abs() < 1e-9, "the chart followed the map: {ratio}");
+    assert!(
+        (ratio - 0.3f64.exp2()).abs() < 1e-9,
+        "the chart followed the map: {ratio}"
+    );
     assert_aligned(&mut renderer, map, chart, "map_moved");
     // An unchanged pair syncs nothing.
     let stamp = renderer.chart(chart).unwrap().render_stamp();
@@ -479,7 +529,11 @@ fn links_refuse_what_cannot_follow_a_map() {
         MapLinkError::Axes
     );
     let chart = renderer.register_chart(chart_config(), series()).unwrap();
-    for layer in [LayerRef::Annotations, LayerRef::Overlay(3), LayerRef::Subplot(0)] {
+    for layer in [
+        LayerRef::Annotations,
+        LayerRef::Overlay(3),
+        LayerRef::Subplot(0),
+    ] {
         assert_eq!(
             link_error(renderer.link_map(map, chart, layer, LinkOwner::Map, true)),
             MapLinkError::Layer,
@@ -553,10 +607,12 @@ fn map_annotations_anchor_at_longitude_and_latitude() {
         assert!(layer.render_warnings().is_empty());
         let id = layer.annotations().entries().next().unwrap().0;
         let bounds = layer.annotations().bounds(id).unwrap();
-        assert!(bounds.contains(at[0] as f32, at[1] as f32), "{scale}x: {bounds:?} misses {at:?}");
+        assert!(
+            bounds.contains(at[0] as f32, at[1] as f32),
+            "{scale}x: {bounds:?} misses {at:?}"
+        );
     }
 }
-
 
 /// An overlay with its own axes follows the map: its ranges move, the
 /// base keeps its own, and the shared data area is the map's.
@@ -592,12 +648,19 @@ fn an_overlay_layer_follows_the_map() {
         .link_map(map, chart, LayerRef::Overlay(0), LinkOwner::Map, true)
         .unwrap();
     let linked = renderer.chart(chart).unwrap().config().clone();
-    assert_eq!(linked.bottom_x.min, base_x.min, "the base keeps its x range");
+    assert_eq!(
+        linked.bottom_x.min, base_x.min,
+        "the base keeps its x range"
+    );
     assert!(linked.overlays[0].x_axis.max < 11.0 && linked.overlays[0].x_axis.min > 9.0);
     assert_aligned_overlay(&mut renderer, map, chart);
 }
 
-fn assert_aligned_overlay(renderer: &mut Renderer, map: renderer::MapChartId, chart: renderer::ChartId) {
+fn assert_aligned_overlay(
+    renderer: &mut Renderer,
+    map: renderer::MapChartId,
+    chart: renderer::ChartId,
+) {
     assert_layer_aligned(renderer, map, chart, LayerRef::Overlay(0), "overlay");
 }
 
@@ -631,7 +694,10 @@ fn a_subplot_leads_the_map() {
     let followed = renderer.map_chart_ref(map).unwrap().config().clone();
     let placed = followed.decorations.data_area.unwrap();
     assert_eq!(placed.x, area.x as f32, "in the document's canvas");
-    assert_eq!((placed.width, placed.height), (area.width as f32, area.height as f32));
+    assert_eq!(
+        (placed.width, placed.height),
+        (area.width as f32, area.height as f32)
+    );
     let merc = mercator::mercator_y;
     for (lon, lat) in PLACES {
         let a = on_map(&followed, placed, 1.0, lon, lat);

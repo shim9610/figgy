@@ -8,8 +8,8 @@
 
 use super::*;
 use crate::layout::{DataArea, FitStrategy, RectF};
-use crate::map::{MapConfig, MapError, MapLinkError};
 use crate::map::placement::{self, Placement};
+use crate::map::{MapConfig, MapError, MapLinkError};
 
 /// A map link (#699 phase 4), issued by [`Renderer::link_map`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -117,7 +117,10 @@ fn axes(config: &Config, layer: crate::LayerRef) -> Result<(&AxisOptions, &AxisO
 }
 
 /// [`axes`], to write.
-fn axes_mut(config: &mut Config, layer: crate::LayerRef) -> Option<(&mut AxisOptions, &mut AxisOptions)> {
+fn axes_mut(
+    config: &mut Config,
+    layer: crate::LayerRef,
+) -> Option<(&mut AxisOptions, &mut AxisOptions)> {
     match layer {
         crate::LayerRef::Base => Some((&mut config.bottom_x, &mut config.left_y)),
         crate::LayerRef::Overlay(index) => {
@@ -130,7 +133,11 @@ fn axes_mut(config: &mut Config, layer: crate::LayerRef) -> Option<(&mut AxisOpt
             let overlay = overlays.get_mut(index)?;
             let (link_x, link_y) = (overlay.link_x, overlay.link_y);
             Some((
-                if link_x { bottom_x } else { &mut overlay.x_axis },
+                if link_x {
+                    bottom_x
+                } else {
+                    &mut overlay.x_axis
+                },
                 if link_y { left_y } else { &mut overlay.y_axis },
             ))
         }
@@ -157,7 +164,10 @@ fn plot_config(config: &Config, plot: Option<usize>) -> Result<&Config> {
 fn plot_config_mut(config: &mut Config, plot: Option<usize>) -> Option<&mut Config> {
     match plot {
         None => Some(config),
-        Some(index) => config.subplots.get_mut(index).map(|subplot| &mut subplot.config),
+        Some(index) => config
+            .subplots
+            .get_mut(index)
+            .map(|subplot| &mut subplot.config),
     }
 }
 
@@ -238,9 +248,10 @@ impl Renderer {
             .ok_or(FiggyError::UnknownChart { id: chart })?;
         let plot = plot_of(layer)?;
         axes(&state.config, layer)?;
-        let taken = self.map_links.iter().any(|link| {
-            link.chart == chart && plot_of(link.layer).ok().flatten() == plot
-        });
+        let taken = self
+            .map_links
+            .iter()
+            .any(|link| link.chart == chart && plot_of(link.layer).ok().flatten() == plot);
         if taken {
             return Err(refused(MapLinkError::Taken));
         }
@@ -274,7 +285,10 @@ impl Renderer {
             Some(index) => {
                 let link = self.map_links.remove(index);
                 if let Some(entry) = self.map_charts.get_mut(&link.map)
-                    && !self.map_links.iter().any(|l| l.map == link.map && !l.aspect)
+                    && !self
+                        .map_links
+                        .iter()
+                        .any(|l| l.map == link.map && !l.aspect)
                 {
                     entry.stretch = 1.0;
                 }
@@ -358,8 +372,9 @@ impl Renderer {
         let plot = plot_of(layer)?;
         axes(&state.config, layer)?;
         let document = state.config.document_area();
-        let area = crate::map::decorate::data_area(&entry.config, (document.width, document.height))
-            .ok_or(refused(MapLinkError::DataArea))?;
+        let area =
+            crate::map::decorate::data_area(&entry.config, (document.width, document.height))
+                .ok_or(refused(MapLinkError::DataArea))?;
         let view = Placement {
             camera: entry.config.camera,
             area,
@@ -369,7 +384,9 @@ impl Renderer {
         let x0 = f64::from(area.x).round();
         let x1 = (f64::from(area.x) + f64::from(area.width)).round();
         let y0 = f64::from(area.y).max(north).round();
-        let y1 = (f64::from(area.y) + f64::from(area.height)).min(south).round();
+        let y1 = (f64::from(area.y) + f64::from(area.height))
+            .min(south)
+            .round();
         if !(x1 > x0 && y1 > y0 && x0 >= 0.0 && y0 >= 0.0 && x1 <= f64::from(u32::MAX)) {
             return Err(refused(MapLinkError::DataArea));
         }
@@ -416,12 +433,8 @@ impl Renderer {
         let (x, mut y) = ([x.min, x.max], [y.min, y.max]);
         let area = plot_area(&state.config, plot)?;
         if aspect {
-            let conformal = placement::conformal_y(
-                f64::from(area.width),
-                f64::from(area.height),
-                x,
-                y,
-            );
+            let conformal =
+                placement::conformal_y(f64::from(area.width), f64::from(area.height), x, y);
             if conformal != y {
                 let mut config = state.config.clone();
                 let (_, axis) = axes_mut(&mut config, layer).ok_or(refused(MapLinkError::Layer))?;

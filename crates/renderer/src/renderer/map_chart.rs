@@ -317,7 +317,8 @@ impl MapChartMut<'_> {
     /// the chart synced ([`Renderer::link_map`]).
     fn state(&mut self) -> Result<(&MapConfig, &mut MapCache, &mut MapArena, f64)> {
         self.renderer.health.check()?;
-        self.renderer.sync_map_links(super::map_link::Side::Map(self.id))?;
+        self.renderer
+            .sync_map_links(super::map_link::Side::Map(self.id))?;
         self.renderer.ensure_map_pipelines()?;
         let renderer = &mut *self.renderer;
         if renderer.map_arena.is_none() {
@@ -344,7 +345,8 @@ impl MapChartMut<'_> {
     /// valid; the chart's tiles leave the arena as it needs the space.
     pub fn remove(self) -> Result<()> {
         self.renderer.map_charts.remove(&self.id);
-        self.renderer.forget_map_links(super::map_link::Side::Map(self.id));
+        self.renderer
+            .forget_map_links(super::map_link::Side::Map(self.id));
         Ok(())
     }
 

@@ -145,7 +145,10 @@ mod tests {
         assert!((p.lon_at(240.0) - 10.0).abs() < 1e-12);
         assert!((p.lat_at(180.0) - 50.0).abs() < 1e-9);
         let [x, y] = p.point(10.0, 50.0);
-        assert!((x - 240.0).abs() < 1e-9 && (y - 180.0).abs() < 1e-9, "{x} {y}");
+        assert!(
+            (x - 240.0).abs() < 1e-9 && (y - 180.0).abs() < 1e-9,
+            "{x} {y}"
+        );
     }
 
     #[test]
@@ -170,7 +173,10 @@ mod tests {
             width: 500.0,
             height: 320.0,
         };
-        for (x, y) in [([-3.0, 4.0], [40.0, 44.0]), ([120.0, 121.0], [-33.9, -33.0])] {
+        for (x, y) in [
+            ([-3.0, 4.0], [40.0, 44.0]),
+            ([120.0, 121.0], [-33.9, -33.0]),
+        ] {
             let (camera, stretch) = view_of(area, x, y, 31.0).expect("view");
             let p = Placement {
                 camera,
@@ -194,8 +200,14 @@ mod tests {
     #[test]
     fn a_conformal_range_past_an_edge_moves_inside_the_square() {
         let y = conformal_y(400.0, 300.0, [0.0, 90.0], [80.0, 85.0]);
-        assert!(y[1] <= mercator::MAX_LATITUDE + 1e-12 && y[0] < 80.0, "{y:?}");
+        assert!(
+            y[1] <= mercator::MAX_LATITUDE + 1e-12 && y[0] < 80.0,
+            "{y:?}"
+        );
         let whole = conformal_y(100.0, 300.0, [-180.0, 180.0], [0.0, 1.0]);
-        assert!((whole[1] - mercator::MAX_LATITUDE).abs() < 1e-9, "{whole:?}");
+        assert!(
+            (whole[1] - mercator::MAX_LATITUDE).abs() < 1e-9,
+            "{whole:?}"
+        );
     }
 }
