@@ -456,6 +456,57 @@ export interface FiggyCreateOptions {
 /** A radial document (`FiggyBoundedChart`). */
 export type FiggyRadialDocument = FiggyRadialChart;
 
+/** A map chart's camera: centre longitude and latitude in degrees, zoom from 0. */
+export interface FiggyMapCamera {
+    lon: number;
+    lat: number;
+    zoom: number;
+}
+
+/** How one layer of a map archive is drawn: each geometry kind draws when its colour is set. */
+export interface FiggyMapLayerStyle {
+    layer: number;
+    visible?: boolean;
+    fill?: FiggyColor;
+    line?: FiggyColor;
+    line_width?: number;
+    point?: FiggyColor;
+    point_radius?: number;
+    name?: string;
+}
+
+/** One feature of a map archive: its layer index and layer-wide feature id. */
+export interface FiggyMapFeatureId {
+    layer: number;
+    feature: number;
+}
+
+/** A map document (`MapConfig`, #699). */
+export interface FiggyMapDocument {
+    camera: FiggyMapCamera;
+    background: FiggyColor;
+    layers: FiggyMapLayerStyle[];
+    selected?: FiggyMapFeatureId;
+    highlight?: { color: FiggyColor; width: number };
+    decorations?: FiggyDecorationLayout;
+    chart_title?: FiggyBoundedTitleOptions | null;
+    legend?: { font_family: string; font_size: number; text_color: FiggyColor; background: FiggyColor };
+    scale_bar?: { font_family: string; font_size: number; color: FiggyColor };
+    annotations?: FiggyAnnotationLayer;
+    active_layer?: FiggyLayerRef;
+}
+
+/** A picked or selected map feature, with what the archive's metadata says of it. */
+export interface FiggyMapFeature extends FiggyMapFeatureId {
+    layerName: string | null;
+    attributes: Record<string, number | string | null>;
+}
+
+/** Where a map archive's bytes come from: an HTTP URL read with `Range` requests, or the host's own fetch. */
+export type FiggyMapArchiveSource =
+    | { url: string }
+    | { fetchRange(offset: number, length: number): Promise<ArrayBuffer | Uint8Array> };
+
 // ---- documents (the figgy-model serde types) ----------------------------
 
 /** A chart document (`getConfig`). */

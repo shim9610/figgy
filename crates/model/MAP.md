@@ -254,6 +254,14 @@ through its `MapChartId`; no general chart call takes it.
   does the same in two halves (#722): it draws and submits the export with
   the source lent to that call only, and returns an `ExportStep` whose
   `ExportTicket` reads the image back without borrowing the renderer.
+- **On a web page.** `FiggyPage` (the web package's `map` feature, #722)
+  keeps one `PmTilesRanges` per archive id and registers it with
+  `register_map_archive`; its map charts are registered on it, so they
+  share the archive's resident tiles. The JS page fetches the ranges the
+  frame's pending tiles need, each once. A payload a chart fetched is
+  released once its frame made the tile resident, unless the archive keeps
+  its tiles (`keepTiles`); see
+  [WASM.md](https://github.com/shim9610/figgy/blob/master/crates/renderer/WASM.md#9-map-charts).
 
 ### Interactions
 

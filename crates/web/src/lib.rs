@@ -3966,6 +3966,8 @@ mod web {
     pub(crate) use decorations::DecorationsPage;
     #[allow(unused_imports)]
     use export::ExportPage;
+    #[cfg(feature = "map")]
+    pub use page::FiggyMapHit;
     #[cfg(feature = "radial")]
     pub use page::FiggyRadialHit;
     pub(crate) use page::{ChartCtx, ExportFormat, ExportState};
@@ -3990,10 +3992,10 @@ mod web {
         to_js, value_text, web_error, with_stage_fields,
     };
     mod decorations;
-    #[cfg_attr(not(feature = "radial"), allow(unused_imports))]
+    #[cfg_attr(not(any(feature = "radial", feature = "map")), allow(unused_imports))]
     pub(crate) use decorations::vertex_handle_index;
     pub use decorations::{AxisPreset, inspect_config_layout};
-    #[cfg_attr(not(feature = "radial"), allow(unused_imports))]
+    #[cfg_attr(not(any(feature = "radial", feature = "map")), allow(unused_imports))]
     pub(crate) use decorations::{
         annotation_at, annotation_kind_name, annotation_preview_value, annotation_warnings_json,
         claim_annotation_id, fill_annotation_ids,

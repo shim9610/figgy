@@ -39,6 +39,33 @@ pub struct MapChartMut<'r> {
     id: ChartId,
 }
 
+/// The read-only calls of one map chart, from [`Renderer::map_chart_ref`].
+#[derive(Clone, Copy)]
+pub struct MapChartRef<'r> {
+    id: MapChartId,
+    entry: &'r MapEntry,
+}
+
+impl std::fmt::Debug for MapChartRef<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MapChartRef")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'r> MapChartRef<'r> {
+    /// The chart's id.
+    pub fn id(&self) -> MapChartId {
+        self.id
+    }
+
+    /// The chart's document, as the renderer stores it.
+    pub fn config(&self) -> &'r MapConfig {
+        &self.entry.config
+    }
+}
+
 impl std::fmt::Debug for MapChartMut<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MapChartMut")
@@ -153,6 +180,16 @@ impl Renderer {
         );
         self.next_chart_id = id_value;
         Ok(MapChartId(id))
+    }
+
+    /// The read-only calls of map chart `id`, for a caller that holds the
+    /// renderer shared (as [`Self::radial_chart_ref`]).
+    pub fn map_chart_ref(&self, id: MapChartId) -> Result<MapChartRef<'_>> {
+        let entry = self
+            .map_charts
+            .get(&id.0)
+            .ok_or(FiggyError::UnknownChart { id: id.0 })?;
+        Ok(MapChartRef { id, entry })
     }
 
     /// The calls of map chart `id`.

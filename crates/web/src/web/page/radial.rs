@@ -509,7 +509,7 @@ impl FiggyPage {
                 surface: &mut entry.surface,
                 s: state,
             }),
-            PageKind::Chart(_) => Err(web_error(
+            _ => Err(web_error(
                 "wrong_kind",
                 format!("chart '{id}' is not a radial chart"),
             )),

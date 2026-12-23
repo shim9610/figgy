@@ -426,6 +426,48 @@ async function loadFacade({ initImpl, createImpl } = {}) {
       this.radialCalls.push(["radialHover", id, hit?.point, dt]);
       return true;
     }
+    // Map charts (#699): recorded calls, a tile behind a leaf directory
+    // pending until both ranges are supplied.
+    _addMapArchive(id, head, keepTiles) {
+      (this.mapCalls ??= []).push(["_addMapArchive", id, head.length, keepTiles]);
+      return [100, 20];
+    }
+    _mapSupplyMetadata(id, bytes) {
+      this.mapCalls.push(["_mapSupplyMetadata", id, bytes.length]);
+    }
+    removeMapArchive(id) {
+      this.mapCalls.push(["removeMapArchive", id]);
+      return true;
+    }
+    _addMapChart(id, canvas, archive, document, width, height) {
+      this.mapCalls.push(["_addMapChart", id, archive, document, width, height]);
+      this.mapArchives = { ...this.mapArchives, [id]: archive };
+      this.mapStage = 0;
+    }
+    _mapArchiveOf(id) {
+      return this.mapArchives[id];
+    }
+    _mapFrame(id) {
+      this.mapCalls.push(["_mapFrame", id]);
+      return this.mapStage >= 2 ? 0 : 2;
+    }
+    _mapRequests(id) {
+      this.mapCalls.push(["_mapRequests", id]);
+      // Two tiles behind one leaf directory, then their payloads.
+      if (this.mapStage === 0) return new Float64Array([1, 0, 0, 0, 500, 40, 1, 1, 0, 0, 500, 40]);
+      if (this.mapStage === 1) return new Float64Array([1, 0, 0, 1, 600, 8, 1, 1, 0, 1, 608, 8]);
+      return new Float64Array([]);
+    }
+    _mapSupply(id, z, x, y, kind, offset, bytes) {
+      this.mapCalls.push(["_mapSupply", id, z, x, y, kind, offset, bytes.length]);
+      this.mapSupplied = (this.mapSupplied ?? 0) + 1;
+      if (this.mapStage === 0 && this.mapSupplied === 1) this.mapStage = 1;
+      if (this.mapStage === 1 && this.mapSupplied === 3) this.mapStage = 2;
+    }
+    mapCamera(id) {
+      this.mapCalls.push(["mapCamera", id]);
+      return { lon: 1, lat: 2, zoom: 3 };
+    }
     _drawStep(id) {
       this.framed = this.kernels.get(id);
       return true;
@@ -3961,4 +4003,63 @@ test("a radial chart's object forwards its calls by id and awaits its picks off 
   page.busy = true;
   assert.throws(() => radial.getDocument(), (error) => error?.code === "page_busy");
   page.busy = false;
+});
+
+test("a map chart fetches its archive's ranges once each and forwards its calls by id (#699)", async () => {
+  const { Page } = await loadFacade({ createImpl: () => Promise.resolve(makeKernel("unused")) });
+  const page = await Page.create({});
+  const fetched = [];
+  const source = {
+    async fetchRange(offset, length) {
+      fetched.push([offset, length]);
+      return new Uint8Array(length);
+    },
+  };
+  await page.addMapArchive("world", source, { keepTiles: true });
+  const canvas = new FakeCanvas();
+  await page.addMapChart("m", canvas, "world", { layers: [] }, 480, 360);
+  // The head, the metadata, the shared leaf directory once, each payload.
+  assert.deepEqual(fetched, [[0, 16384], [100, 20], [500, 40], [600, 8], [608, 8]]);
+  const calls = page.raw.mapCalls;
+  assert.deepEqual(calls.splice(0, 3), [
+    ["_addMapArchive", "world", 16384, true],
+    ["_mapSupplyMetadata", "world", 20],
+    ["_addMapChart", "m", "world", { layers: [] }, 480, 360],
+  ]);
+  const supplied = calls.filter((c) => c[0] === "_mapSupply");
+  assert.deepEqual(supplied, [
+    ["_mapSupply", "m", 1, 0, 0, 0, 500, 40],
+    ["_mapSupply", "m", 1, 0, 0, 1, 600, 8],
+    ["_mapSupply", "m", 1, 1, 0, 1, 608, 8],
+  ]);
+  assert.deepEqual(calls.at(-1), ["_mapFrame", "m"]);
+  calls.splice(0);
+  const map = page.map("m");
+  assert.deepEqual(plain(map.camera()), { lon: 1, lat: 2, zoom: 3 });
+  assert.deepEqual(calls.splice(0), [["mapCamera", "m"]]);
+  await map.frame();
+  assert.deepEqual(calls.splice(0), [["_mapFrame", "m"]]);
+  await assert.rejects(
+    page.addMapChart("n", canvas, "nowhere", { layers: [] }, 480, 360),
+    (error) => error?.code === "unknown_archive",
+  );
+  assert.equal(page.removeMapArchive("world"), true);
+});
+
+test("map calls are refused with feature_disabled on a build without the map feature (#699)", async () => {
+  const { Page } = await loadFacade({ createImpl: () => Promise.resolve(makeKernel("unused")) });
+  const page = await Page.create({});
+  // A wasm page built without `map` has none of the map calls.
+  page.raw._addMapArchive = undefined;
+  const disabled = (error) => error?.code === "feature_disabled";
+  await assert.rejects(
+    page.addMapArchive("world", { fetchRange: async () => new Uint8Array(0) }),
+    disabled,
+  );
+  await assert.rejects(
+    page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360),
+    disabled,
+  );
+  assert.throws(() => page.map("m"), disabled);
+  assert.throws(() => page.removeMapArchive("world"), disabled);
 });

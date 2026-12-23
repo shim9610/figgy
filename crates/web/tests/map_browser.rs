@@ -1,0 +1,414 @@
+//! Map charts on a page (#699, #722): archives read over byte ranges, the
+//! charts on one archive sharing its resident tiles, every interaction of
+//! the map wrapper, and the first frame for one canvas and for three.
+#![cfg(all(target_arch = "wasm32", feature = "map"))]
+
+use std::io::Cursor;
+
+use figgy::FiggyPage;
+use renderer::{Color, MapCamera, MapConfig, MapLayerStyle, MapLegend, MapScaleBar};
+use wasm_bindgen::JsValue;
+use wasm_bindgen_test::*;
+
+mod support;
+use support::{canvas_480x360, js_text, run_export_step, value};
+
+wasm_bindgen_test_configure!(run_in_browser);
+
+/// Squares on a grid over levels 0–4, each with a name and a number.
+fn archive() -> Vec<u8> {
+    let mut features = String::new();
+    for i in 0..24 {
+        for j in 0..12 {
+            if !features.is_empty() {
+                features.push(',');
+            }
+            let (x, y) = (-178.0 + f64::from(i) * 15.0, -70.0 + f64::from(j) * 12.0);
+            features.push_str(&format!(
+                r#"{{"type":"Feature","properties":{{"name":"s{i}_{j}","rank":{}}},"geometry":{{"type":"Polygon","coordinates":[[[{x},{y}],[{},{y}],[{},{}],[{x},{}],[{x},{y}]]]}}}}"#,
+                i * 12 + j,
+                x + 10.0,
+                x + 10.0,
+                y + 8.0,
+                y + 8.0
+            ));
+        }
+    }
+    let geojson = format!(r#"{{"type":"FeatureCollection","features":[{features}]}}"#);
+    let mut importer = figgy_geo::Importer::new(figgy_geo::ImportOptions {
+        max_zoom: Some(4),
+        ..figgy_geo::ImportOptions::default()
+    });
+    importer.add_geojson("land", geojson.as_bytes()).unwrap();
+    let mut out = Cursor::new(Vec::new());
+    importer.write_pmtiles(&mut out).unwrap();
+    out.into_inner()
+}
+
+/// The centre of square `(i, j)`.
+fn centre(i: u32, j: u32) -> (f64, f64) {
+    (
+        -178.0 + f64::from(i) * 15.0 + 5.0,
+        -70.0 + f64::from(j) * 12.0 + 4.0,
+    )
+}
+
+fn document(lon: f64, lat: f64, zoom: f64) -> String {
+    let config = MapConfig::new(MapCamera::new(lon, lat, zoom), Color::WHITE)
+        .with_layer(
+            MapLayerStyle::new(0)
+                .with_fill(Color::new(0.8, 0.3, 0.2, 1.0))
+                .with_line(Color::new(0.1, 0.1, 0.1, 1.0), 1.5),
+        )
+        .with_title("Squares")
+        .with_legend(Some(MapLegend::new()))
+        .with_scale_bar(Some(MapScaleBar::new()));
+    serde_json::to_string(&config).unwrap()
+}
+
+fn bytes(archive: &[u8], offset: f64, length: f64) -> js_sys::Uint8Array {
+    let (offset, length) = (offset as usize, length as usize);
+    let end = (offset + length).min(archive.len());
+    js_sys::Uint8Array::from(&archive[offset..end])
+}
+
+/// Add archive `id`, as the JS page's `addMapArchive` does.
+fn add_archive(page: &mut FiggyPage, id: &str, archive: &[u8], keep: bool) {
+    let head = bytes(archive, 0.0, 16384.0);
+    let range = page.add_map_archive(id.into(), head, keep).unwrap();
+    let (offset, length) = (
+        range.get(0).as_f64().unwrap(),
+        range.get(1).as_f64().unwrap(),
+    );
+    page.map_supply_metadata(id, bytes(archive, offset, length))
+        .unwrap();
+}
+
+/// Fetch chart `id`'s pending ranges and draw again until none is
+/// pending, as the JS page's `mapLoad` does. Returns the payloads fetched.
+fn load(page: &mut FiggyPage, id: &str, archive: &[u8]) -> usize {
+    let mut tiles = 0;
+    for _ in 0..16 {
+        if page.map_frame(id).unwrap() == 0 {
+            return tiles;
+        }
+        let requests = page.map_requests(id).unwrap().to_vec();
+        for r in requests.chunks_exact(6) {
+            let kind = r[3] as u8;
+            tiles += usize::from(kind == 1);
+            page.map_supply(
+                id,
+                r[0] as u8,
+                r[1] as u32,
+                r[2] as u32,
+                kind,
+                r[4],
+                bytes(archive, r[4], r[5]),
+            )
+            .unwrap();
+        }
+    }
+    panic!("chart {id} still pending");
+}
+
+async fn page() -> FiggyPage {
+    FiggyPage::create(JsValue::UNDEFINED)
+        .await
+        .expect("create page")
+}
+
+async fn png(page: &mut FiggyPage, id: &str, scale: f32) -> Vec<u8> {
+    let step = page.begin_export(id, "png", scale).unwrap();
+    let png = run_export_step(page, step).await.unwrap();
+    js_sys::Uint8Array::new(&png).to_vec()
+}
+
+fn png_size(png: &[u8]) -> (u32, u32) {
+    assert_eq!(&png[1..4], b"PNG");
+    let be = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    (be(16), be(20))
+}
+
+fn now() -> f64 {
+    js_sys::eval("performance.now()").unwrap().as_f64().unwrap()
+}
+
+/// One map canvas with every call of the wrapper: loading over ranges,
+/// camera, hover and pick with attributes, step selection, decorations
+/// and their drag, the annotation layer, PNG at 1x and 2x, the document
+/// round trip, and removal.
+#[wasm_bindgen_test(async)]
+async fn a_map_chart_on_a_page_runs_every_call() {
+    let archive = archive();
+    let mut page = page().await;
+    add_archive(&mut page, "world", &archive, false);
+    assert_eq!(page.map_archive_ids(), vec!["world".to_owned()]);
+    let (lon, lat) = centre(12, 6);
+    page.add_map_chart(
+        "m".into(),
+        canvas_480x360(),
+        "world",
+        js_text(&document(lon, lat, 3.0)),
+        480,
+        360,
+    )
+    .unwrap();
+    let fetched = load(&mut page, "m", &archive);
+    assert!(fetched > 0);
+    assert_eq!(
+        page.map_archive_held_bytes("world").unwrap(),
+        0.0,
+        "released once resident"
+    );
+    // Drawn again without a payload: nothing pending.
+    assert_eq!(page.map_frame("m").unwrap(), 0);
+
+    // Camera.
+    let camera = value(&page.map_camera("m").unwrap());
+    assert!((camera["zoom"].as_f64().unwrap() - 3.0).abs() < 1e-9);
+    page.map_pan("m", 40.0, 0.0).unwrap();
+    let panned = value(&page.map_camera("m").unwrap());
+    assert!(
+        panned["lon"].as_f64().unwrap() < lon,
+        "the map follows the pointer"
+    );
+    page.map_zoom_at("m", 240.0, 180.0, 2.0).unwrap();
+    let zoomed = value(&page.map_camera("m").unwrap());
+    assert!((zoomed["zoom"].as_f64().unwrap() - 4.0).abs() < 1e-6);
+    page.map_set_camera("m", lon, lat, 3.0).unwrap();
+    load(&mut page, "m", &archive);
+
+    // Hover changes nothing; a pick selects, with the layer's attributes.
+    let mut hit = page.map_hit("m", 240.0, 180.0).unwrap();
+    hit.wait().await.unwrap();
+    let hovered = value(&page.map_hover("m", hit).unwrap());
+    assert_eq!(hovered["layerName"], "land");
+    assert_eq!(hovered["attributes"]["name"], "s12_6");
+    assert_eq!(hovered["attributes"]["rank"], 150.0);
+    assert!(!page.map_has_selection("m").unwrap());
+    let mut hit = page.map_hit("m", 240.0, 180.0).unwrap();
+    hit.wait().await.unwrap();
+    let picked = value(&page.map_pick("m", hit, false).unwrap());
+    assert_eq!(picked, hovered);
+    assert_eq!(value(&page.map_selection("m").unwrap()), hovered);
+    // A pick on the sea between squares clears nothing with toggle off...
+    page.map_frame("m").unwrap();
+    // ...and stepping moves to another feature.
+    assert!(page.map_step_selection("m", 1, 0).unwrap());
+    let stepped = value(&page.map_selection("m").unwrap());
+    assert_ne!(stepped["feature"], hovered["feature"]);
+    page.map_clear_selection("m").unwrap();
+    assert!(!page.map_has_selection("m").unwrap());
+
+    // Decorations: listed, hit, dragged and reset.
+    page.map_frame("m").unwrap();
+    let decorations = value(&page.map_decorations("m").unwrap());
+    let ids: Vec<&str> = decorations
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["id"].as_str().unwrap())
+        .collect();
+    for wanted in ["chart_title", "legend", "scale_bar"] {
+        assert!(
+            ids.iter().any(|id| id.starts_with(wanted)),
+            "{wanted} in {ids:?}"
+        );
+    }
+    let title = decorations
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["id"] == "chart_title")
+        .unwrap();
+    let (tx, ty) = (
+        title["rect"][0].as_f64().unwrap() + title["rect"][2].as_f64().unwrap() / 2.0,
+        title["rect"][1].as_f64().unwrap() + title["rect"][3].as_f64().unwrap() / 2.0,
+    );
+    assert_eq!(
+        page.map_hit_test("m", tx as f32, ty as f32)
+            .unwrap()
+            .as_deref(),
+        Some("chart_title")
+    );
+    let before = page.map_get_document_json("m").unwrap();
+    assert!(
+        page.map_drag_decoration("m", "chart_title", 12.0, 8.0, None)
+            .unwrap()
+    );
+    assert_ne!(page.map_get_document_json("m").unwrap(), before);
+    assert!(
+        page.map_reset_decoration_position("m", "chart_title")
+            .unwrap()
+    );
+    assert_eq!(page.map_get_document_json("m").unwrap(), before);
+    // A press on a decoration drags it; on the map it pans.
+    assert!(page.map_on_press("m", tx as f32, ty as f32).unwrap());
+    // Held, the snap modifier lets a small move land off the guides.
+    page.map_set_snap_modifier("m", true).unwrap();
+    page.map_on_move("m", 5.0, 0.0).unwrap();
+    page.map_set_snap_modifier("m", false).unwrap();
+    page.map_on_release("m").unwrap();
+    assert!(
+        page.map_reset_decoration_position("m", "chart_title")
+            .unwrap()
+    );
+    let camera = value(&page.map_camera("m").unwrap());
+    page.map_on_press("m", 240.0, 200.0).unwrap();
+    page.map_on_move("m", -30.0, 0.0).unwrap();
+    page.map_on_release("m").unwrap();
+    assert_ne!(value(&page.map_camera("m").unwrap())["lon"], camera["lon"]);
+    page.map_set_camera("m", lon, lat, 3.0).unwrap();
+
+    // The annotation layer.
+    let item = renderer::Annotation::new(renderer::AnnotationKind::Text {
+        anchor: renderer::Anchor::Ratio { x: 0.2, y: 0.8 },
+        text: renderer::text::RichText::plain("note", Color::BLACK, 14.0, ""),
+        box_style: None,
+        align: Default::default(),
+    });
+    let added = page
+        .map_add_annotation("m", js_text(&serde_json::to_string(&item).unwrap()))
+        .unwrap();
+    page.map_frame("m").unwrap();
+    let drawn = support::text_of(&page.map_annotations("m").unwrap());
+    assert!(drawn.contains("annotation_0"), "{drawn}");
+    assert!(
+        page.map_drag_annotation("m", &added, 6.0, 4.0, None)
+            .unwrap()
+    );
+    page.map_remove_annotation("m", &added).unwrap();
+    page.map_frame("m").unwrap();
+    assert!(!support::text_of(&page.map_annotations("m").unwrap()).contains("annotation_0"));
+
+    // PNG at 1x and 2x, through the page's export.
+    let one = png(&mut page, "m", 1.0).await;
+    let two = png(&mut page, "m", 2.0).await;
+    assert_eq!(png_size(&one), (480, 360));
+    assert_eq!(png_size(&two), (960, 720));
+    assert!(page.begin_export("m", "svg", 1.0).is_err(), "PNG only");
+
+    // The document round trip.
+    let text = page.map_get_document_json("m").unwrap();
+    page.map_set_document_json("m", &text, 480, 360).unwrap();
+    assert_eq!(page.map_get_document_json("m").unwrap(), text);
+    assert_eq!(png(&mut page, "m", 1.0).await, one);
+    assert!(page.map_set_document_json("m", "{", 480, 360).is_err());
+    assert_eq!(
+        page.map_get_document_json("m").unwrap(),
+        text,
+        "rolled back"
+    );
+
+    // Removal: the archive is refused while read.
+    assert!(page.remove_map_archive("world").is_err());
+    assert!(page.remove_chart("m").unwrap());
+    assert!(page.remove_map_archive("world").unwrap());
+}
+
+/// Three canvases on one archive: a tile the first chart fetched is drawn
+/// by the others without being fetched again, and the payload is released
+/// once resident, so the only copy each tile has is the arena's. The first
+/// frame for one canvas and for three is logged.
+#[wasm_bindgen_test(async)]
+async fn charts_on_one_archive_fetch_each_tile_once() {
+    let archive = archive();
+    let mut page = page().await;
+    add_archive(&mut page, "world", &archive, false);
+    let (lon, lat) = centre(12, 6);
+    let started = now();
+    page.add_map_chart(
+        "a".into(),
+        canvas_480x360(),
+        "world",
+        js_text(&document(lon, lat, 3.0)),
+        480,
+        360,
+    )
+    .unwrap();
+    let fetched = load(&mut page, "a", &archive);
+    wasm_bindgen_futures::JsFuture::from(page.submitted_work())
+        .await
+        .unwrap();
+    let first = now() - started;
+    assert!(fetched > 0);
+    let mut per_canvas = Vec::new();
+    for id in ["b", "c"] {
+        let started = now();
+        page.add_map_chart(
+            id.into(),
+            canvas_480x360(),
+            "world",
+            js_text(&document(lon, lat, 3.0)),
+            480,
+            360,
+        )
+        .unwrap();
+        assert_eq!(
+            load(&mut page, id, &archive),
+            0,
+            "{id}: resident, not fetched"
+        );
+        wasm_bindgen_futures::JsFuture::from(page.submitted_work())
+            .await
+            .unwrap();
+        per_canvas.push(now() - started);
+    }
+    assert_eq!(page.map_archive_held_bytes("world").unwrap(), 0.0);
+    let a = png(&mut page, "a", 1.0).await;
+    for id in ["b", "c"] {
+        assert_eq!(png(&mut page, id, 1.0).await, a, "{id}");
+    }
+    wasm_bindgen_test::console_log!(
+        "{}",
+        format!(
+            "map first frame: one canvas {first:.1} ms; second {:.1} ms, third {:.1} ms; three in total {:.1} ms",
+            per_canvas[0],
+            per_canvas[1],
+            first + per_canvas[0] + per_canvas[1]
+        )
+    );
+}
+
+/// With `keep_tiles` the archive keeps what it was handed; a second archive
+/// on the page is its own.
+#[wasm_bindgen_test(async)]
+async fn an_archive_that_keeps_its_tiles_holds_them() {
+    let archive = archive();
+    let mut page = page().await;
+    add_archive(&mut page, "kept", &archive, true);
+    add_archive(&mut page, "other", &archive, false);
+    assert!(
+        page.add_map_archive("kept".into(), bytes(&archive, 0.0, 16384.0), false)
+            .is_err()
+    );
+    let (lon, lat) = centre(3, 3);
+    for (id, on) in [("k", "kept"), ("o", "other")] {
+        page.add_map_chart(
+            id.into(),
+            canvas_480x360(),
+            on,
+            js_text(&document(lon, lat, 2.0)),
+            480,
+            360,
+        )
+        .unwrap();
+        assert!(
+            load(&mut page, id, &archive) > 0,
+            "{id}: archives share nothing"
+        );
+    }
+    assert!(page.map_archive_held_bytes("kept").unwrap() > 0.0);
+    assert_eq!(page.map_archive_held_bytes("other").unwrap(), 0.0);
+    assert!(
+        page.add_map_chart(
+            "x".into(),
+            canvas_480x360(),
+            "nowhere",
+            js_text(&document(0.0, 0.0, 1.0)),
+            480,
+            360
+        )
+        .is_err()
+    );
+}

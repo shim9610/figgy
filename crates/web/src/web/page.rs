@@ -7,6 +7,8 @@
 use super::*;
 
 mod api;
+#[cfg(feature = "map")]
+mod map;
 #[cfg(feature = "radial")]
 mod radial;
 mod steps;
@@ -18,6 +20,8 @@ pub use steps::{
     FiggySelectionRead,
 };
 
+#[cfg(feature = "map")]
+pub use map::FiggyMapHit;
 #[cfg(feature = "radial")]
 pub use radial::FiggyRadialHit;
 pub(crate) use surface::CanvasSurface;
@@ -37,6 +41,11 @@ pub struct FiggyPage {
     /// reports each chart's `chart resources` and `first frame` stages to
     /// it, as each chart's own creation did before (#722).
     pub(super) on_progress: Option<js_sys::Function>,
+    /// The map archives on the page (#699): each one byte-range reader
+    /// and the renderer archive its map charts share tiles on. No count
+    /// limit (rule 10).
+    #[cfg(feature = "map")]
+    pub(super) archives: Vec<map::PageArchive>,
 }
 
 /// One chart on the page: its id, its canvas surface and its state.
@@ -52,6 +61,8 @@ pub(super) enum PageKind {
     Chart(ChartState),
     #[cfg(feature = "radial")]
     Radial(radial::RadialState),
+    #[cfg(feature = "map")]
+    Map(map::MapState),
 }
 
 impl PageChart {
@@ -61,6 +72,8 @@ impl PageChart {
             PageKind::Chart(state) => Some(state),
             #[cfg(feature = "radial")]
             PageKind::Radial(_) => None,
+            #[cfg(feature = "map")]
+            PageKind::Map(_) => None,
         }
     }
 }
@@ -81,8 +94,12 @@ impl FiggyPage {
             .iter()
             .position(|chart| chart.id == id)
             .ok_or_else(|| web_error("unknown_chart", format!("no chart '{id}' on this page")))?;
-        self.chart_at(index)
-            .ok_or_else(|| web_error("wrong_kind", format!("chart '{id}' is a radial chart")))
+        self.chart_at(index).ok_or_else(|| {
+            web_error(
+                "wrong_kind",
+                format!("chart '{id}' is a radial or map chart"),
+            )
+        })
     }
 
     /// The chart whose renderer chart is `chart_id`, if it is still on the
@@ -107,8 +124,19 @@ impl FiggyPage {
             }),
             #[cfg(feature = "radial")]
             PageKind::Radial(_) => None,
+            #[cfg(feature = "map")]
+            PageKind::Map(_) => None,
         }
     }
+}
+
+/// The scale a surface of `pixels` shows a chart of logical `size` at: a
+/// map chart's, as a radial chart's.
+#[cfg(feature = "map")]
+pub(super) fn radial_scale(pixels: (u32, u32), size: (u32, u32)) -> f32 {
+    (pixels.0 as f32 / size.0.max(1) as f32)
+        .min(pixels.1 as f32 / size.1.max(1) as f32)
+        .clamp(0.5, 4.)
 }
 
 #[wasm_bindgen]
@@ -151,6 +179,8 @@ impl FiggyPage {
             renderer,
             charts: Vec::new(),
             on_progress: on_event,
+            #[cfg(feature = "map")]
+            archives: Vec::new(),
         })
     }
 
@@ -206,6 +236,8 @@ impl FiggyPage {
             PageKind::Chart(state) => remove_chart_state(&mut self.renderer, state)?,
             #[cfg(feature = "radial")]
             PageKind::Radial(state) => radial::remove_radial_state(&mut self.renderer, state)?,
+            #[cfg(feature = "map")]
+            PageKind::Map(state) => map::remove_map_state(&mut self.renderer, state)?,
         }
         Ok(true)
     }

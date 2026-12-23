@@ -883,8 +883,11 @@ dependencies = [
 name = "figgy"
 version = "0.16.1"
 dependencies = [
+ "bytes",
  "console_error_panic_hook",
  "figgy",
+ "figgy-geo",
+ "figgy-model",
  "figgy-renderer",
  "futures-channel",
  "js-sys",

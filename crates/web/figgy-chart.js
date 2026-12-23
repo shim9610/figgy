@@ -140,6 +140,40 @@ async function runSteps(step, next) {
   }
 }
 
+// The bytes a PMTiles archive keeps its header and root directory in.
+const MAP_HEAD_BYTES = 16384;
+
+// `source`'s range fetcher: `fetchRange(offset, length)` resolving to a
+// `Uint8Array`. A `{ url }` source fetches with an HTTP `Range` header; a
+// server that ignores it and sends the whole file is answered from that
+// response's slice.
+function mapRangeFetcher(source) {
+  if (typeof source?.fetchRange === "function") {
+    return async (offset, length) => {
+      const bytes = await source.fetchRange(offset, length);
+      return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    };
+  }
+  if (typeof source?.url !== "string") {
+    throw figgyError("invalid_argument", "a map archive source is { url } or { fetchRange }");
+  }
+  return async (offset, length) => {
+    const response = await fetch(source.url, {
+      headers: { Range: `bytes=${offset}-${offset + length - 1}` },
+    });
+    if (!response.ok) {
+      throw figgyError("map_fetch", `fetching ${source.url} failed: ${response.status}`);
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (response.status === 206) {
+      return bytes;
+    }
+    // A full response: the requested range of it (the archive's head may
+    // be shorter than the 16 KiB asked for).
+    return bytes.subarray(offset, Math.min(offset + length, bytes.length));
+  };
+}
+
 // The page every `<figgy-chart>` of a document draws on, made by the
 // first one that connects.
 let sharedPage = null;
@@ -414,6 +448,160 @@ export class FiggyPage {
           return undefined;
         }
         const call = raw[`radial${name[0].toUpperCase()}${name.slice(1)}`];
+        return typeof call === "function"
+          ? page.guard(name, (...args) => call.call(raw, id, ...args))
+          : undefined;
+      },
+    });
+  }
+
+  // Add map archive `id` (#699): a PMTiles archive of figgy map tiles that
+  // the page reads over byte ranges. `source` is `{ url }` (HTTP `Range`
+  // requests) or `{ fetchRange(offset, length) }` resolving to an
+  // `ArrayBuffer` or `Uint8Array`. The header and root directory (the
+  // first 16 KiB) and the metadata are fetched now; tiles as charts need
+  // them. With `options.keepTiles` the page keeps every tile it fetched
+  // until the archive is removed; by default a tile's bytes are dropped
+  // once a chart has copied it to the GPU, and fetched again if the GPU
+  // copy is evicted and needed again.
+  async addMapArchive(id, source, options) {
+    this.requireMap();
+    const fetchRange = mapRangeFetcher(source);
+    const head = await fetchRange(0, MAP_HEAD_BYTES);
+    const [offset, length] = this.raw._addMapArchive(id, head, Boolean(options?.keepTiles));
+    try {
+      if (length > 0) {
+        this.raw._mapSupplyMetadata(id, await fetchRange(offset, length));
+      }
+    } catch (error) {
+      this.raw.removeMapArchive(id);
+      throw error;
+    }
+    this.mapFetchers.set(id, fetchRange);
+  }
+
+  // Map charts are a Cargo feature of the wasm build (`map`, off by
+  // default, #699): without it the wasm page has no map calls, and every
+  // map call here is refused with `feature_disabled`.
+  requireMap() {
+    if (typeof this.raw._addMapArchive !== "function") {
+      throw figgyError(
+        "feature_disabled",
+        "this figgy build has no map charts: build the wasm package with the `map` feature",
+      );
+    }
+  }
+
+  // The range fetcher of each map archive on the page.
+  mapFetchers = new Map();
+
+  // Remove map archive `id`; refused with `in_use` while a map chart reads
+  // it. Resolves whether the archive was on the page.
+  removeMapArchive(id) {
+    this.requireMap();
+    const removed = this.raw.removeMapArchive(id);
+    this.mapFetchers.delete(id);
+    return removed;
+  }
+
+  // Draw map chart `chart` and fetch the tiles its view still needs,
+  // drawing again until none is pending.
+  async mapLoad(chart, archive) {
+    const fetchRange = this.mapFetchers.get(archive);
+    for (let pending = this.raw._mapFrame(chart); pending > 0;) {
+      let requests = this.raw._mapRequests(chart);
+      if (requests.length === 0) {
+        break;
+      }
+      while (requests.length > 0) {
+        // One fetch per distinct range: tiles behind one leaf directory
+        // share it.
+        const ranges = new Map();
+        for (let i = 0; i < requests.length; i += 6) {
+          const key = `${requests[i + 3]}:${requests[i + 4]}:${requests[i + 5]}`;
+          if (!ranges.has(key)) {
+            ranges.set(key, fetchRange(requests[i + 4], requests[i + 5]));
+          }
+        }
+        const done = new Set();
+        for (let i = 0; i < requests.length; i += 6) {
+          const kind = requests[i + 3];
+          const key = `${kind}:${requests[i + 4]}:${requests[i + 5]}`;
+          const bytes = await ranges.get(key);
+          if (kind === 0 && done.has(key)) {
+            continue;
+          }
+          done.add(key);
+          this.raw._mapSupply(
+            chart, requests[i], requests[i + 1], requests[i + 2], kind, requests[i + 4], bytes);
+        }
+        requests = this.raw._mapRequests(chart);
+      }
+      pending = this.raw._mapFrame(chart);
+    }
+  }
+
+  // Add map chart `id` drawn into `canvas`, reading map archive `archive`:
+  // `document` is the map document and `width` x `height` its logical
+  // size. Resolves once its view's tiles are fetched and drawn.
+  async addMapChart(id, canvas, archive, document, width, height) {
+    this.requireMap();
+    if (!this.mapFetchers.has(archive)) {
+      throw figgyError("unknown_archive", `no map archive '${archive}' on this page`);
+    }
+    this.raw._addMapChart(id, canvas, archive, objectArg(document, "document"), width, height);
+    await this.mapLoad(id, archive);
+  }
+
+  // Map chart `id` as an object of its calls under their short names
+  // (`frame`, `pan`, `onMove`, …): each takes the chart's arguments only,
+  // and `free()` removes the chart from the page. `frame()` draws and
+  // fetches what the view needs; a GPU pick (`hover`, `pick`) is begun on
+  // the page and awaited without it.
+  map(id) {
+    this.requireMap();
+    const page = this;
+    const raw = page.raw;
+    const archive = () => raw._mapArchiveOf(id);
+    const hit = async (x, y) => {
+      const step = raw._mapHit(id, x, y);
+      try {
+        await step.wait();
+      } catch (error) {
+        step.free();
+        throw error;
+      }
+      return step;
+    };
+    const own = {
+      id,
+      page: raw,
+      free: () => { raw.removeChart(id); },
+      frame: () => page.mapLoad(id, archive()),
+      firstFrameReady: async () => {
+        await page.mapLoad(id, archive());
+        await raw._submittedWork();
+      },
+      resize: (width, height) => raw.mapResize(id, width, height),
+      hover: async (x, y) => raw.mapHover(id, await hit(x, y)),
+      pick: async (x, y, toggle) => raw.mapPick(id, await hit(x, y), Boolean(toggle)),
+      exportPng: async (scale) => {
+        await page.mapLoad(id, archive());
+        return runExport(raw, () => raw._beginMapExportPng(id, scale));
+      },
+    };
+    return new Proxy(own, {
+      get(target, name) {
+        if (name in target) {
+          const value = target[name];
+          return typeof value === "function" && name !== "free"
+            ? page.guard(name, value)
+            : value;
+        }
+        if (typeof name !== "string" || name.length === 0) {
+          return undefined;
+        }
+        const call = raw[`map${name[0].toUpperCase()}${name.slice(1)}`];
         return typeof call === "function"
           ? page.guard(name, (...args) => call.call(raw, id, ...args))
           : undefined;

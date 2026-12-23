@@ -47,6 +47,11 @@ parallel = ["renderer/parallel"]
 ternary = ["renderer/ternary"]
 # Streamed sources and streaming charts (#620).
 streaming = ["renderer/streaming"]
+# Map charts on the page (#699): PMTiles archives read over byte ranges.
+# Off by default, so a build that draws no maps carries none of their code
+# (about 372 KB of wasm); `wasm-pack build -- --features map` or
+# `cargo build --features map` turns it on.
+map = ["renderer/map", "dep:figgy-geo", "dep:bytes", "dep:model"]
 # Diagnostics that are not part of the product API (#499):
 # `FiggyChart.load_demo` and `FiggyChart.wait_submitted_work`. The crate's
 # own browser tests enable it through the dev-dependency below.
@@ -83,6 +88,11 @@ web-sys = { version = "0.3", features = [
     "Window",
 ] }
 console_error_panic_hook = "0.1"
+# The byte-range PMTiles reader of the map charts (feature `map`).
+figgy-geo = { path = "../geo", version = "=0.1.0", default-features = false, features = ["source"], optional = true }
+bytes = { version = "1.10", optional = true }
+# The map camera's projection (`mercator`), shared with the renderer.
+model = { package = "figgy-model", path = "../model", version = "=0.13.4", default-features = false, features = ["map"], optional = true }
 
 [dev-dependencies]
 # The wrapper's unit tests build a standalone column pool and ledger, which
@@ -92,4 +102,7 @@ renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
 # The browser tests call the `debug-api` diagnostics.
-figgy = { path = ".", features = ["debug-api"] }
+# The map browser tests (#699) need the `map` feature, off by default.
+figgy = { path = ".", features = ["debug-api", "map"] }
+# The map browser tests import their archive in the browser.
+figgy-geo = { path = "../geo", default-features = false, features = ["geojson", "source"] }
