@@ -18281,6 +18281,82 @@ fn every_renderer_pipeline_goes_through_the_bundles_pipeline_cache() {
     );
 }
 
+/// A radial chart's ticket export and stepped vector export (#722) are its
+/// awaited exports, at 1x and 2x and over another background.
+#[cfg(feature = "radial")]
+#[test]
+fn a_radial_ticket_export_is_the_awaited_export() {
+    let mut renderer = Renderer::try_new(
+        figgy_requested_bundle(),
+        wgpu::TextureFormat::Rgba8Unorm,
+        1024 * 1024,
+    )
+    .expect("required GPU test: renderer initialization failed");
+    let mut chart = crate::radial::RadialChart::new().with_slices(vec![
+        crate::radial::RadialSlice::new("A", 1.0, crate::Color::BLACK),
+        crate::radial::RadialSlice::new("B", 2.0, crate::Color::WHITE),
+    ]);
+    chart.format_labels();
+    let id = renderer.register_radial_chart(chart).unwrap();
+    let same = |a: &RasterImage, b: &RasterImage| {
+        (a.width, a.height) == (b.width, b.height) && a.rgba == b.rgba
+    };
+    for scale in [1.0, 2.0] {
+        let options = crate::ExportOptions::document(scale);
+        for background in [
+            crate::radial::RadialExportBackground::Document,
+            crate::radial::RadialExportBackground::Transparent,
+        ] {
+            let expected = renderer
+                .radial_chart(id)
+                .unwrap()
+                .export_rgba_with_background_blocking((320, 240), options, background)
+                .unwrap();
+            let crate::ExportStep::Submitted(ticket) = renderer
+                .radial_chart(id)
+                .unwrap()
+                .begin_export_rgba((320, 240), options, background)
+                .unwrap()
+            else {
+                panic!("a radial export never waits");
+            };
+            assert!(same(&ticket.resolve_blocking().unwrap(), &expected));
+        }
+        for pdf in [false, true] {
+            let mut radial = renderer.radial_chart(id).unwrap();
+            let step = if pdf {
+                radial.begin_export_pdf((320, 240), options)
+            } else {
+                radial.begin_export_svg((320, 240), options)
+            }
+            .unwrap();
+            let crate::VectorExportStep::Image(job, ticket) = step else {
+                panic!("the slices are one image");
+            };
+            let image = ticket.resolve_blocking().unwrap();
+            let crate::VectorExportStep::Done(document) =
+                radial.continue_vector_export(job, image).unwrap()
+            else {
+                panic!("the image is the only step");
+            };
+            match document {
+                crate::VectorDocument::Svg(svg) => {
+                    assert_eq!(
+                        svg,
+                        radial.export_svg_blocking((320, 240), options).unwrap()
+                    )
+                }
+                crate::VectorDocument::Pdf(pdf) => {
+                    assert_eq!(
+                        pdf,
+                        radial.export_pdf_blocking((320, 240), options).unwrap()
+                    )
+                }
+            }
+        }
+    }
+}
+
 /// The radial pipelines live in the target pipeline set and follow the
 /// target's sample count (#572): a target change drops them, the next
 /// radial call creates them for the new target (never the prewarm), a

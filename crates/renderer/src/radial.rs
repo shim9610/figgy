@@ -244,6 +244,28 @@ struct RadialRgbaJob {
 }
 
 #[cfg(feature = "radial")]
+/// A submitted radial raster export (#722): its job, with the bundle
+/// handles and the target format its readback needs, held without the
+/// renderer.
+pub(crate) struct RadialTicket {
+    job: RadialRgbaJob,
+    gpu: RendererDevice,
+    format: wgpu::TextureFormat,
+}
+
+#[cfg(feature = "radial")]
+/// A radial vector export between its image and the rest (#722): the
+/// chart it was laid out from (configuration only, rule 2), its frame and
+/// the file.
+pub(crate) struct RadialVectorJob {
+    chart: RadialChart,
+    size: (u32, u32),
+    scale: f32,
+    frame: RadialVectorFrame,
+    out: crate::vector_export::VectorFileOut,
+}
+
+#[cfg(feature = "radial")]
 /// A radial vector export's frame, bound for its one image render.
 struct RadialVectorFrame {
     size: (u32, u32),

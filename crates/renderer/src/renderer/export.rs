@@ -661,7 +661,15 @@ impl Renderer {
         export: VectorExport,
         image: RasterImage,
     ) -> Result<VectorExportStep> {
-        let mut job = export.0;
+        let mut job = match export.0 {
+            VectorJob::Chart(job) => job,
+            #[cfg(feature = "radial")]
+            VectorJob::Radial(_) => {
+                return Err(FiggyError::StaleStateToken {
+                    reason: "a radial chart's vector export continues on its radial chart".into(),
+                });
+            }
+        };
         let written = if job.stamp != self.vector_export_stamp() {
             Err(FiggyError::StaleStateToken {
                 reason: "columns were uploaded or moved during a vector export".into(),
@@ -688,7 +696,12 @@ impl Renderer {
     /// Abandon a stepped vector export and release what it holds (a
     /// monotonic chart's transient envelopes).
     pub fn cancel_vector_export(&mut self, export: VectorExport) {
-        self.end_monotonic_export(&export.0.transient);
+        match export.0 {
+            VectorJob::Chart(job) => self.end_monotonic_export(&job.transient),
+            // A radial export holds nothing in the renderer.
+            #[cfg(feature = "radial")]
+            VectorJob::Radial(_) => {}
+        }
     }
 
     fn begin_vector_export(
@@ -787,7 +800,10 @@ impl Renderer {
         // past it, as at the end of an export.
         self.retire_outside_frame();
         match drawn {
-            Ok(Some(ticket)) => Ok(VectorExportStep::Image(VectorExport(job), ticket)),
+            Ok(Some(ticket)) => Ok(VectorExportStep::Image(
+                VectorExport(VectorJob::Chart(job)),
+                ticket,
+            )),
             Ok(None) => {
                 self.end_monotonic_export(&job.transient);
                 self.health.check()?;
@@ -849,10 +865,12 @@ impl Renderer {
         #[cfg(target_arch = "wasm32")] draw: Option<super::device::BrowserPendingErrorScopes>,
     ) -> ExportTicket {
         ExportTicket {
-            readback,
-            _target: target,
-            device: self.device.clone(),
-            queue: self.queue.clone(),
+            read: TicketRead::Chart {
+                readback,
+                _target: target,
+                device: self.device.clone(),
+                queue: self.queue.clone(),
+            },
             health: self.health.clone(),
             #[cfg(target_arch = "wasm32")]
             draw,
@@ -2094,9 +2112,16 @@ pub enum VectorExportStep {
 /// the document written so far and the configuration it was prepared from.
 /// It holds no borrow of the renderer.
 #[must_use = "continue or cancel the vector export"]
-pub struct VectorExport(Box<VectorExportJob>);
+pub struct VectorExport(pub(crate) VectorJob);
 
-struct VectorExportJob {
+/// A chart's or a radial chart's vector export between two steps.
+pub(crate) enum VectorJob {
+    Chart(Box<VectorExportJob>),
+    #[cfg(feature = "radial")]
+    Radial(Box<crate::radial::RadialVectorJob>),
+}
+
+pub(crate) struct VectorExportJob {
     frame: ExportFrame,
     writer: crate::vector_export::DocumentWriter,
     out: crate::vector_export::VectorFileOut,
@@ -2162,56 +2187,101 @@ impl ExportReadiness {
 /// the renderer. Dropping it abandons the readback.
 #[must_use = "resolve the ticket to read the image back"]
 pub struct ExportTicket {
-    readback: ExportReadback,
-    /// The target's tracked owner, held until the readback is done.
-    _target: std::sync::Arc<TrackedTexture>,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+    read: TicketRead,
     health: DeviceHealth,
     /// The draw's browser error scopes, popped when the draw was submitted.
     #[cfg(target_arch = "wasm32")]
     draw: Option<super::device::BrowserPendingErrorScopes>,
 }
 
+/// What an [`ExportTicket`] reads back.
+enum TicketRead {
+    /// A chart's export target, read in chunks of rows.
+    Chart {
+        readback: ExportReadback,
+        /// The target's tracked owner, held until the readback is done.
+        _target: std::sync::Arc<TrackedTexture>,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+    },
+    /// A radial chart's export, copied and mapped at submission.
+    #[cfg(feature = "radial")]
+    Radial(crate::radial::RadialTicket),
+}
+
 impl ExportTicket {
-    /// Read the export back, chunk by chunk, as straight-alpha RGBA8: the
-    /// same image [`Renderer::export_rgba`] returns. On native the bundle's
-    /// poll thread completes each map, as for `export_rgba`.
+    #[cfg(feature = "radial")]
+    pub(crate) fn radial(
+        ticket: crate::radial::RadialTicket,
+        health: DeviceHealth,
+        #[cfg(target_arch = "wasm32")] draw: Option<super::device::BrowserPendingErrorScopes>,
+    ) -> Self {
+        Self {
+            read: TicketRead::Radial(ticket),
+            health,
+            #[cfg(target_arch = "wasm32")]
+            draw,
+        }
+    }
+
+    /// Read the export back as straight-alpha RGBA8: the image the
+    /// awaited export of the same chart returns ([`Renderer::export_rgba`],
+    /// or the radial chart's). On native the bundle's poll thread completes
+    /// each map, as for the awaited export.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
     pub async fn resolve(mut self) -> Result<RasterImage> {
         #[cfg(target_arch = "wasm32")]
         if let Some(draw) = self.draw.take() {
             draw.finish().await?;
         }
-        while let Some(mut chunk) =
-            self.readback
-                .next_chunk(&self.device, &self.queue, &self.health)?
-        {
-            #[cfg(target_arch = "wasm32")]
-            if let Some(scopes) = chunk.scopes.take() {
-                scopes.request_all().finish().await?;
+        let image = match self.read {
+            TicketRead::Chart {
+                mut readback,
+                device,
+                queue,
+                ..
+            } => {
+                while let Some(mut chunk) = readback.next_chunk(&device, &queue, &self.health)? {
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some(scopes) = chunk.scopes.take() {
+                        scopes.request_all().finish().await?;
+                    }
+                    chunk.readback.wait().await.map_err(export_readback_error)?;
+                    readback.consume(chunk)?;
+                }
+                readback.into_image()
             }
-            chunk.readback.wait().await.map_err(export_readback_error)?;
-            self.readback.consume(chunk)?;
-        }
+            #[cfg(feature = "radial")]
+            TicketRead::Radial(ticket) => ticket.resolve().await?,
+        };
         self.health.check()?;
-        Ok(self.readback.into_image())
+        Ok(image)
     }
 
     /// [`Self::resolve`], polling the device on this thread for each map.
     #[cfg(all(test, not(target_arch = "wasm32")))]
-    pub(crate) fn resolve_blocking(mut self) -> Result<RasterImage> {
-        while let Some(mut chunk) =
-            self.readback
-                .next_chunk(&self.device, &self.queue, &self.health)?
-        {
-            chunk
-                .readback
-                .wait_blocking()
-                .map_err(export_readback_error)?;
-            self.readback.consume(chunk)?;
-        }
+    pub(crate) fn resolve_blocking(self) -> Result<RasterImage> {
+        let image = match self.read {
+            TicketRead::Chart {
+                mut readback,
+                device,
+                queue,
+                ..
+            } => {
+                while let Some(mut chunk) = readback.next_chunk(&device, &queue, &self.health)? {
+                    chunk
+                        .readback
+                        .wait_blocking()
+                        .map_err(export_readback_error)?;
+                    readback.consume(chunk)?;
+                }
+                readback.into_image()
+            }
+            #[cfg(feature = "radial")]
+            TicketRead::Radial(ticket) => ticket.resolve_blocking()?,
+        };
         self.health.check()?;
-        Ok(self.readback.into_image())
+        Ok(image)
     }
 }
 

@@ -1473,14 +1473,19 @@ pub(crate) enum VectorFileOut {
 impl VectorFileOut {
     /// A writer for `frame`'s page, with `clear` under everything.
     pub(crate) fn create(pdf: bool, frame: &ExportFrame, clear: Color) -> Self {
-        let page = page_points(frame.logical);
-        let mut out = if pdf {
-            Self::Pdf(PdfOut::create(frame.size, page))
-        } else {
-            Self::Svg(SvgOut::create(frame.size, page))
-        };
+        let mut out = Self::new(pdf, frame.size, page_points(frame.logical));
         write_background(out.out(), frame.size, clear);
         out
+    }
+
+    /// A writer for a page of `size` physical pixels shown at `page`
+    /// points, with nothing written yet.
+    pub(crate) fn new(pdf: bool, size: (u32, u32), page: [f32; 2]) -> Self {
+        if pdf {
+            Self::Pdf(PdfOut::create(size, page))
+        } else {
+            Self::Svg(SvgOut::create(size, page))
+        }
     }
 
     pub(crate) fn out(&mut self) -> &mut dyn VectorOut {
