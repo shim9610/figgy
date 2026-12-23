@@ -99,6 +99,10 @@ fn axis_space(axis: &AxisOptions, len: f32) -> AxisSpace {
             let (min, max) = crate::layout::guarded_probability_range(axis.min, axis.max);
             AxisMap::Probability { scale, min, max }
         }
+        AxisScale::WebMercator => {
+            let (min, max) = crate::layout::guarded_mercator_range(axis.min, axis.max);
+            AxisMap::Mercator { min, max }
+        }
         // #551: a variant this renderer does not know; covered by
         // `AxisScale::ALL`. No value maps onto it,
         // so no item anchored to its values is drawn.

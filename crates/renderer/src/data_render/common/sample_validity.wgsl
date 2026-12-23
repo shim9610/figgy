@@ -31,8 +31,8 @@ fn sample_valid(t: Transform, xv: vec2<f32>, yv: vec2<f32>) -> bool {
     ok = ok & sample_finite(x) & sample_finite(y);
     ok = ok & ((t.scale_log.x == 0.0) | (x > 0.0));
     ok = ok & ((t.scale_log.y == 0.0) | (y > 0.0));
-    ok = ok & ((t.scale_prob.x < 0.5) | prob_in_domain(xv));
-    ok = ok & ((t.scale_prob.y < 0.5) | prob_in_domain(yv));
+    ok = ok & ((t.scale_prob.x < 0.5) | prob_in_domain(xv, t.scale_prob.x));
+    ok = ok & ((t.scale_prob.y < 0.5) | prob_in_domain(yv, t.scale_prob.y));
     return ok & polar_sample_valid(t, xv, yv);
 }
 

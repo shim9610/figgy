@@ -196,10 +196,13 @@ rule_kinds! {
         AxisBoundsOrder => "axis max must be greater than min",
         LogAxisBounds => "logarithmic axis bounds must be positive",
         ProbabilityAxisBounds => "probability axis bounds must lie strictly between 0 and 1",
+        WebMercatorAxisBounds => "Web Mercator axis bounds must lie within ±85.0511287798 degrees of latitude",
+        WebMercatorAxis => "only the y axis of a Cartesian chart, continuous and not a colourbar, can take a Web Mercator scale",
         AxisUnitScale => "an axis unit's scale must be finite and non-zero",
         AxisUnitOffset => "an axis unit's offset must be finite",
         AxisUnitLog => "a logarithmic axis takes a unit with offset 0 and a positive scale",
         AxisUnitProbability => "a probability axis cannot have a unit",
+        AxisUnitWebMercator => "a Web Mercator axis cannot have a unit",
         AxisUnitTimestamp => "an axis with timestamp labels cannot have a unit",
         AxisUnitCategorical => "a categorical axis cannot have a unit",
         SeriesIdEmpty => "series_id must not be empty",
@@ -601,6 +604,7 @@ rule_kinds! {
         StreamedTernary => "ternary series require GPU-resident columns; streamed sources are not supported",
         StreamedBreak => "broken axes require GPU-resident columns; streamed sources are not supported",
         StreamedProbability => "probability axes require GPU-resident columns; streamed sources are not supported",
+        StreamedWebMercator => "Web Mercator axes require GPU-resident columns; streamed sources are not supported",
         StreamedImage => "image series require GPU-resident columns; streamed sources are not supported",
         StreamedParallel => "parallel coordinates series require GPU-resident columns; streamed sources are not supported",
         StreamedTriMesh => "triangle mesh series require GPU-resident columns; streamed sources are not supported",
@@ -1547,6 +1551,14 @@ mod tests {
                 "probability axis bounds must lie strictly between 0 and 1",
             ),
             (
+                RuleKind::WebMercatorAxisBounds,
+                "Web Mercator axis bounds must lie within ±85.0511287798 degrees of latitude",
+            ),
+            (
+                RuleKind::WebMercatorAxis,
+                "only the y axis of a Cartesian chart, continuous and not a colourbar, can take a Web Mercator scale",
+            ),
+            (
                 RuleKind::AxisUnitScale,
                 "an axis unit's scale must be finite and non-zero",
             ),
@@ -1561,6 +1573,10 @@ mod tests {
             (
                 RuleKind::AxisUnitProbability,
                 "a probability axis cannot have a unit",
+            ),
+            (
+                RuleKind::AxisUnitWebMercator,
+                "a Web Mercator axis cannot have a unit",
             ),
             (
                 RuleKind::AxisUnitTimestamp,
@@ -3000,6 +3016,10 @@ mod tests {
             (
                 RuleKind::StreamedProbability,
                 "probability axes require GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::StreamedWebMercator,
+                "Web Mercator axes require GPU-resident columns; streamed sources are not supported",
             ),
             (
                 RuleKind::StreamedImage,

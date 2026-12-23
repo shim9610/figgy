@@ -805,7 +805,7 @@ mod tests {
             }
         }
         // The count the docs give (SHADER_COMMON.md §4).
-        assert_eq!(shared_total, 5 + 4 + 2 + 4 + 3);
+        assert_eq!(shared_total, 5 + 6 + 2 + 4 + 3);
         // No other fragment reads a member of `AxisCuts` or builds one.
         let cut_fragments = super::SET_FRAGMENTS[0];
         for file in &files {

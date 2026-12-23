@@ -1280,6 +1280,7 @@ export interface FiggyAxisBreaks {
 export type FiggyAxisScale =
     | "Linear"
     | "Logarithmic"
+    | "WebMercator"
     | { Probability: FiggyProbabilityScale };
 
 export interface FiggyAxisTitleOptions {

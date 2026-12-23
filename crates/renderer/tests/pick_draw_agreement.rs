@@ -2777,7 +2777,7 @@ fn axis_px(axis: &renderer::config::AxisOptions, value: f64, start: f64, length:
         renderer::config::AxisScale::Logarithmic => {
             (value.log10() - axis.min.log10()) / (axis.max.log10() - axis.min.log10())
         }
-        renderer::config::AxisScale::Probability(_) => {
+        renderer::config::AxisScale::Probability(_) | renderer::config::AxisScale::WebMercator => {
             let f = |p: f64| axis.scale.forward(p).expect("in domain");
             (f(value) - f(axis.min)) / (f(axis.max) - f(axis.min))
         }
@@ -5649,5 +5649,182 @@ fn point_vectors_draw_alike_on_screen_and_in_an_export() {
             (0, 0),
             "{scale}x: export-only and screen-only ink ({both} alike)"
         );
+    }
+}
+
+/// A Web Mercator y axis (#699) places a point where a map tile would: at
+/// every zoom from 0 to 20 (a 512 px tile per `2^z` of the world's height)
+/// and at latitudes from the equator to the edge of the square world, the
+/// ink centroid at 2x and the GPU pick are within half a pixel of the f64
+/// Mercator position, and the CPU twin picks the same point.
+#[test]
+fn web_mercator_axis_places_points_at_every_zoom() {
+    use renderer::config::AxisScale;
+    let merc = |lat: f64| AxisScale::WebMercator.forward(lat).expect("in domain");
+    let unmerc = |m: f64| AxisScale::WebMercator.inverse(m).expect("finite");
+    let fractions = [0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9];
+    let mut checked = 0;
+    let mut worst: f64 = 0.0;
+    let mut worst_pick: f64 = 0.0;
+    for zoom in [0, 2, 5, 8, 11, 14, 17, 20] {
+        for (centre, inverted) in [
+            (0.0, false),
+            (41.3, true),
+            (-63.7, false),
+            (78.2, false),
+            (84.9, true),
+        ] {
+            let mut renderer = renderer();
+            let mut chart = bare_chart();
+            chart.config_mut().left_y.scale = AxisScale::WebMercator;
+            chart.config_mut().left_y.inverted = inverted;
+            let height = f64::from(chart.config().data_area().expect("data area").0.height);
+            // The window's Mercator height in radians at this zoom.
+            let span = std::f64::consts::TAU * height / (512.0 * 2f64.powi(zoom));
+            let middle = merc(centre).clamp(
+                -std::f64::consts::PI + span / 2.0,
+                std::f64::consts::PI - span / 2.0,
+            );
+            // libm's `atan(sinh(π))` is an ulp past the correctly rounded
+            // edge the axis accepts.
+            let limit = AxisScale::MERCATOR_MAX_LATITUDE;
+            let (low, high) = (
+                unmerc(middle - span / 2.0).max(-limit),
+                unmerc(middle + span / 2.0).min(limit),
+            );
+            let ys: Vec<f64> = fractions
+                .iter()
+                .map(|f| unmerc(middle - span / 2.0 + f * span))
+                .collect();
+            let xs: Vec<f64> = (0..ys.len()).map(|i| 1.0 + i as f64).collect();
+            upload_xy(&mut renderer, xs.clone(), ys.clone());
+            chart.set_x_range(0.0, ys.len() as f64 + 1.0);
+            chart.set_y_range(low, high);
+            let series = [scatter("points", ScatterShape::SquareFilled, 4.0, RED)];
+            let image = renderer
+                .export_rgba(
+                    renderer::ExportSource::chart(&chart, &series),
+                    renderer::ExportOptions::panel(2.0),
+                )
+                .block_on()
+                .expect("export");
+            let probe = Probe::register(&mut renderer, &chart, &series, 1.0);
+            let columns = F32Columns(vec![
+                ("x".into(), xs.iter().map(|v| *v as f32).collect()),
+                ("y".into(), ys.iter().map(|v| *v as f32).collect()),
+            ]);
+            let cfg = chart.config().clone();
+            let da = cfg.data_area().expect("data area").0;
+            let case = format!("zoom {zoom} at {centre}°, inverted {inverted}");
+            for (index, (&x, &y)) in xs.iter().zip(&ys).enumerate() {
+                let (y_start, y_length) = if inverted {
+                    (da.y as f64, da.height as f64)
+                } else {
+                    ((da.y + da.height) as f64, -(da.height as f64))
+                };
+                let expected = (
+                    axis_px(&cfg.bottom_x, x, da.x as f64, da.width as f64),
+                    axis_px(&cfg.left_y, y, y_start, y_length),
+                );
+                let at2 = (expected.0 * 2.0, expected.1 * 2.0);
+                let (mut sum_x, mut sum_y, mut ink) = (0.0, 0.0, 0.0);
+                for py in (at2.1 as i64 - 20).max(0)..(at2.1 as i64 + 20).min(2 * HEIGHT as i64) {
+                    for px in (at2.0 as i64 - 20).max(0)..(at2.0 as i64 + 20).min(2 * WIDTH as i64)
+                    {
+                        let i = ((py as u32 * image.width + px as u32) * 4) as usize;
+                        let [r, g, b, a] = image.rgba[i..i + 4].try_into().unwrap();
+                        if r > 0 && g < 100 && b < 100 && a > 0 {
+                            let w = f64::from(r);
+                            sum_x += (px as f64 + 0.5) * w;
+                            sum_y += (py as f64 + 0.5) * w;
+                            ink += w;
+                        }
+                    }
+                }
+                assert!(ink > 0.0, "{case}: point {index} is not drawn near {at2:?}");
+                let error = ((sum_x / ink - at2.0).abs()).max((sum_y / ink - at2.1).abs());
+                worst = worst.max(error);
+                assert!(
+                    error <= 0.5,
+                    "{case}: point {index} (lat {y}) drawn {error} px off at 2x"
+                );
+                let at = (expected.0 as f32, expected.1 as f32);
+                let gpu = probe
+                    .nearest_hit(&mut renderer, at.0, at.1, 3.0)
+                    .unwrap_or_else(|| panic!("{case}: GPU misses point {index} at {at:?}"));
+                assert_eq!(gpu.point_index, index, "{case}");
+                worst_pick = worst_pick.max(f64::from(gpu.distance_px));
+                assert!(
+                    gpu.distance_px <= 0.5,
+                    "{case}: point {index}: GPU {} px",
+                    gpu.distance_px
+                );
+                // The CPU twin reads f32 values, which resolve a pixel only
+                // up to about zoom 14; past it the twin's own input rounds.
+                if zoom <= 14 {
+                    let cpu = renderer::pick::cpu_twin::pick_nearest_point(
+                        &cfg,
+                        &series,
+                        &columns,
+                        at.0,
+                        at.1,
+                        renderer::pick::cpu_twin::PointPickOptions {
+                            max_distance_px: 3.0,
+                        },
+                    )
+                    .unwrap_or_else(|| panic!("{case}: CPU misses point {index} at {at:?}"));
+                    assert_eq!(cpu.point_index, index, "{case}");
+                }
+                checked += 1;
+            }
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
+        }
+    }
+    eprintln!(
+        "web mercator placement: worst ink centroid error {worst:.4} px at 2x, worst pick {worst_pick:.4} px"
+    );
+    assert_eq!(checked, 8 * 5 * fractions.len());
+}
+
+/// A streamed series on a Web Mercator y axis is refused with the
+/// documented rule (#699, CLAUDE.md rule 8), as on a probability axis.
+#[test]
+fn a_streamed_source_on_a_web_mercator_axis_is_refused() {
+    use renderer::config::AxisScale;
+    let mut r = renderer();
+    let streamed = |id: &str| renderer::StreamColumn {
+        id: id.into(),
+        len: 4,
+        revision: 1,
+        encoding: renderer::StreamEncoding::ScalarF32,
+        replay: renderer::StreamReplay::RandomAccess,
+        statistics: renderer::StreamStatistics::Unknown,
+    };
+    r.register_streamed_columns(vec![streamed("st_x"), streamed("st_y")])
+        .unwrap();
+    let mut points = scatter("m", ScatterShape::CircleFilled, 4.0, RED);
+    points.x_column = "st_x".into();
+    points.y_column = "st_y".into();
+    let mut config = bare_chart().config().clone();
+    config.left_y.scale = AxisScale::WebMercator;
+    config.left_y.min = -60.0;
+    config.left_y.max = 70.0;
+    let id = r
+        .register_chart(config, vec![points])
+        .expect("registration admits the columns; the streaming inspector names the rule");
+    let result = r.inspect_streaming_capability(id);
+    r.chart_mut(id).unwrap().remove().unwrap();
+    match result {
+        Err(renderer::FiggyError::InvalidSeriesConfig {
+            series_id,
+            kind: reason,
+        }) => {
+            assert_eq!(series_id, "m");
+            assert_eq!(reason, renderer::RuleKind::StreamedWebMercator);
+        }
+        other => panic!(
+            "expected the streamed rejection, got {:?}",
+            other.map(|_| ())
+        ),
     }
 }

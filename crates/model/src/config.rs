@@ -804,6 +804,8 @@ impl ColorBarOptions {
             }
             // Refused on a colourbar axis (#209): no colour.
             AxisScale::Probability(_) => return None,
+            // Refused on a colourbar axis (#699).
+            AxisScale::WebMercator => return None,
         };
         let span = high - low;
         if span <= 0.0 {

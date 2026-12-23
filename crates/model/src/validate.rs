@@ -137,6 +137,12 @@ fn validate_axis_range(field: &'static str, axis: &AxisOptions) -> Result<(), Co
     if matches!(axis.scale, AxisScale::Probability(_)) && !(axis.min > 0.0 && axis.max < 1.0) {
         return fail(crate::RuleKind::ProbabilityAxisBounds);
     }
+    if matches!(axis.scale, AxisScale::WebMercator)
+        && !(axis.min >= -AxisScale::MERCATOR_MAX_LATITUDE
+            && axis.max <= AxisScale::MERCATOR_MAX_LATITUDE)
+    {
+        return fail(crate::RuleKind::WebMercatorAxisBounds);
+    }
     Ok(())
 }
 
@@ -225,6 +231,14 @@ impl Config {
             .chain(colorbar_axis.map(|axis| ("colorbar.axis", axis)))
         {
             validate_axis_range(field, axis)?;
+            // Web Mercator places latitude (#699): a y axis of a
+            // rectangular chart only.
+            if matches!(axis.scale, AxisScale::WebMercator)
+                && (matches!(field, "top_x" | "bottom_x" | "colorbar.axis")
+                    || !matches!(self.coordinates, crate::coordinates::Coordinates::Cartesian))
+            {
+                return Err(ConfigError::chart(field, crate::RuleKind::WebMercatorAxis));
+            }
             // Group headers (#203) run along a categorical x axis.
             if axis.category_groups.is_some()
                 && (axis.categories.is_none() || !matches!(field, "top_x" | "bottom_x"))
@@ -269,6 +283,9 @@ impl Config {
                 ("overlays.x_axis", &overlay.x_axis),
             ] {
                 validate_axis_range(field, axis)?;
+                if matches!(axis.scale, AxisScale::WebMercator) && field == "overlays.x_axis" {
+                    return Err(ConfigError::chart(field, crate::RuleKind::WebMercatorAxis));
+                }
                 if axis.category_groups.is_some() {
                     return Err(ConfigError::chart(
                         field,

@@ -11,8 +11,9 @@ pub(crate) use fit::PanelAreas;
 pub use geometry::{
     BreakKnot, BreakMap, LABEL_GAP, MeasuredTitle, TICK_ROW_REFERENCE, TitleBand, TitlePlacement,
     auto_layout, axis_anchor, axis_fraction, axis_title_placement, colorbar_rect,
-    colorbar_title_placement, fit_chart_title_margin, guarded_log_range, guarded_probability_range,
-    label_origin, label_rect, legend_rect, mirrored_breaks, point_on_rect_side, value_in_cut,
+    colorbar_title_placement, fit_chart_title_margin, guarded_log_range, guarded_mercator_range,
+    guarded_probability_range, label_origin, label_rect, legend_rect, mirrored_breaks,
+    point_on_rect_side, value_in_cut,
 };
 pub(crate) use geometry::{
     LEGEND_BORDER_WIDTH, LEGEND_INSET, axis_cross, axis_offset, chart_title_placement_in,

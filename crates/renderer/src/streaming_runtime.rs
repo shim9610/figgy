@@ -64,6 +64,11 @@ pub(crate) const STREAMED_BREAK_REASON: crate::RuleKind = crate::RuleKind::Strea
 pub(crate) const STREAMED_PROBABILITY_REASON: crate::RuleKind =
     crate::RuleKind::StreamedProbability;
 
+/// Why a streamed series on a Web Mercator axis is rejected (CLAUDE.md
+/// rule 8, #699): the Mercator transform is resident-only.
+pub(crate) const STREAMED_WEB_MERCATOR_REASON: crate::RuleKind =
+    crate::RuleKind::StreamedWebMercator;
+
 /// Why a streamed image series is rejected (CLAUDE.md rule 8, #139).
 pub(crate) const STREAMED_IMAGE_REASON: crate::RuleKind = crate::RuleKind::StreamedImage;
 

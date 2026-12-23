@@ -466,7 +466,7 @@ with their twins, which declare the same functions with none of that code
 | Full fragment | Basic twin | The twin's functions |
 |---|---|---|
 | `axis_cuts.wgsl` | `axis_cuts_basic.wgsl` | `AxisCuts` with no knots; `no_cuts`; `cuts_of` reads nothing; `cut_remap` and `cut_unmap` return their argument; `cut_scale_at` returns 1 |
-| `probability.wgsl` | `probability_basic.wgsl` | `prob_in_domain` is false, so a probability axis draws no sample; `prob_forward`, `prob_slope` and `prob_inverse` are unreached with code 0 |
+| `probability.wgsl` | `probability_basic.wgsl` | `prob_in_domain` is false, so a probability or Web Mercator axis draws no sample; `prob_forward`, `prob_slope`, `prob_inverse`, `merc_data_t` and `merc_inverse` are unreached with code 0 |
 | `axis_scale.wgsl` | `axis_scale_basic.wgsl` | `axis_data_t` and `axis_pair_to_t` with the same linear and logarithmic arithmetic, no probability branch and no cut remap |
 | `polar.wgsl` | `polar_basic.wgsl` | `polar_sample_valid` and `polar_fragment_visible` are true on a rectangular chart and false on a polar one; `polar_ndc` and `polar_unproject` are unreached with the polar flag 0 |
 | `field_polar.wgsl` | `field_polar_basic.wgsl` | `field_polar_lookup` misses; `field_lookup` reaches it only with the polar flag set. The contour distance's foot-point walk (`ContourFootWalk`, `contour_foot_walk`, `contour_foot_advance`, #453) ends at once; `contour_foot_begin` starts one only with the polar flag set |
@@ -475,7 +475,7 @@ The two modules differ in nothing else, so every binding, layout and entry
 point is the same and one pipeline descriptor fits both
 (`shader_pipeline_contract.json` stores it once, under the basic source).
 
-- A fragment outside the table calls only the 18 functions the twins
+- A fragment outside the table calls only the 20 functions the twins
   declare and names the types `AxisCuts`, `PolarUnproject` and
   `ContourFootWalk`. It never
   reads a member of `AxisCuts`, builds one with its constructor or calls a
@@ -2438,7 +2438,7 @@ The bundle's pipeline is `DataPickPipelineBundle.parallel`
 ### 5.24 Probability axes (`common/probability.wgsl`)
 
 The full set of a module splices this fragment; the basic variant splices
-`probability_basic.wgsl`, which has the four signatures below and no `F⁻¹`
+`probability_basic.wgsl`, which has the six signatures below and no `F⁻¹`
 (§4, "Two assemblies of every module").
 
 [#209](https://github.com/shim9610/figgy/issues/209). A probability `p` in
@@ -2448,9 +2448,9 @@ The full set of a module splices this fragment; the basic variant splices
 
 | Function | What it computes |
 | --- | --- |
-| `prob_in_domain(pair)` | `p > 0` and `q > 0`, which also rules out NaN and ±∞ |
+| `prob_in_domain(pair, kind)` | `p > 0` and `q > 0`, which also rules out NaN and ±∞; on a Web Mercator axis (code 4) `|φ| < 90` |
 | `prob_forward(pair, kind)` | Normal: AS241 `PPND7` on `min(p, q)`, signed by side (about 1e-7 relative). Weibull: `ln(w)`, `w = −ln(1 − p)` by the series below `p = 0.01` and `−ln(q)` above. Logistic: `ln(p) − ln(q)`. `p` and `q` are floored at `1e-30` first |
-| `prob_slope(pair, kind)` | `dF⁻¹/dp`: `√(2π)·exp(z²/2)`, `1/(q·w)`, `1/(p·q)` |
+| `prob_slope(pair, kind)` | `dF⁻¹/dp`: `√(2π)·exp(z²/2)`, `1/(q·w)`, `1/(p·q)`; Web Mercator `1/cos φ` |
 | `prob_inverse(y, kind)` | `(p, 0)` below the median and `(1, −q)` above; the normal uses Numerical Recipes' `erfcc` (under 1.2e-7) |
 
 **Sites.** `axis_pair_to_t` and `axis_px_per_unit_at` take `prob` after
@@ -2476,6 +2476,39 @@ low tail reaches the floor (`z ≈ −11.4`); the high tail ends at the f64
 input, `q ≥ 2⁻⁵³` (`z ≤ 8.2`). A window like `0.4999..0.5001` shows the
 f32 error, as a log axis does. CPU twin (test support):
 `cpu_twin::prob_forward`.
+
+**Web Mercator (code 4,
+[#699](https://github.com/shim9610/figgy/issues/699)).** A latitude `φ`
+in degrees is drawn at `atanh(sin φ)`. The transform holds the first
+bound `φ₀` in `data_min` and `φ₀` plus the Mercator span in degrees in
+`data_max` (both f64 on the CPU), so `range` is the span. An f32
+`atanh(sin φ) − atanh(sin φ₀)` loses the window at high zoom (about 4 px
+at zoom 18), so the fragment computes the difference relative to `φ₀`:
+
+| Function | What it computes |
+| --- | --- |
+| `merc_sin_versin(x)` | `(sin x, 1 − cos x)` by their Taylor series to `x¹³` and `x¹⁴`, `|x| ≤ π/2` (truncation under 1e-8 there, relative at every size; WGSL's built-in `sin` promises only an absolute 2⁻¹¹) |
+| `merc_bound(min_hi, min_lo)` | `(sin φ₀, cos φ₀)` from the series |
+| `merc_atanh(x)` | `x + x³/3 + …` below `|x| < 1/16`, `½ ln((1 + x)/(1 − x))` above |
+| `merc_delta(v, min_hi, min_lo)` | `d = (v.hi − min_hi) + (v.lo − min_lo)` in radians; `s = sin φ − sin φ₀ = c₀ sin d − s₀ (1 − cos d)` from the half angle; `atanh(s / (c₀² − s₀ s))` in degrees |
+| `merc_data_t(v, …)` | `merc_delta / range`, which `axis_data_t` returns for code 4 before the linear and log arithmetic |
+| `merc_inverse(t, …)` | the latitude pair at `t`: `s` from `tanh`, then `d` by four Newton steps on `c₀ sin d − s₀ (1 − cos d) = s` from `d = s / c₀`, returned as `(min_hi, min_lo + d)`; `t_to_pair` (contour label anchors) calls it |
+
+`prob_in_domain(pair, 4)` is `|φ| < 90`, so a marker or line sample at a
+pole is omitted; `axis_baseline_ndc` clamps a baseline there to the end on
+its side (south below the equator). `prob_slope(pair, 4)` is `1 / cos φ`,
+the Mercator degrees per degree of latitude. A Web Mercator axis selects the
+full set (`axis_needs_full_shaders`); the basic twin's `merc_data_t` and
+`merc_inverse` are unreached with code 0.
+
+**Accuracy.** `web_mercator_axis_places_points_at_every_zoom`
+(`tests/pick_draw_agreement.rs`) draws seven points on windows from zoom 0
+to 20 at five latitudes from the equator to 84.9°, upright and inverted:
+the ink centroid at 2x and the GPU pick are within 0.5 px of the f64
+position (measured on lavapipe: 0.0000 px and 0.0002 px), and the CPU twin
+picks the same points up to zoom 14, where its f32 inputs still resolve a
+pixel. The same test with an absolute f32 `atanh(sin φ)` fails at zoom 11
+by 2 px.
 
 ### 5.25 Triangle meshes (group 2 under `FIELD_MESH`)
 
