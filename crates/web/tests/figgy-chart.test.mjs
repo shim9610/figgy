@@ -4046,6 +4046,130 @@ test("a map chart fetches its archive's ranges once each and forwards its calls 
   assert.equal(page.removeMapArchive("world"), true);
 });
 
+// A map page whose wasm side is a small model: each chart's view needs
+// tiles at `ranges` (offset, length); a tile is pending until its range is
+// handed in, and `_mapRequests` names the pending ones of the last frame.
+async function modelMapPage(views) {
+  const { Page } = await loadFacade({ createImpl: () => Promise.resolve(makeKernel("unused")) });
+  const page = await Page.create({});
+  const raw = page.raw;
+  const supplied = new Set();
+  const lastPending = new Map();
+  const view = new Map();
+  raw._addMapArchive = () => [100, 0];
+  raw._addMapChart = (id) => view.set(id, views[id]);
+  raw._mapArchiveOf = () => "world";
+  raw._mapFrame = (id) => {
+    if (!view.has(id)) throw Object.assign(new Error("no chart"), { code: "unknown_chart" });
+    const pending = view.get(id).filter(([offset]) => !supplied.has(offset));
+    lastPending.set(id, pending);
+    return pending.length;
+  };
+  raw._mapRequests = (id) => {
+    const out = [];
+    for (const [offset, length] of lastPending.get(id) ?? []) {
+      if (!supplied.has(offset)) out.push(1, offset, 0, 1, offset, length);
+    }
+    return new Float64Array(out);
+  };
+  raw._mapSupply = (id, z, x, y, kind, offset) => supplied.add(offset);
+  const model = { page, view, supplied, fetched: [], fetches: new Map(), fail: new Set() };
+  // Each fetch waits until the test settles it.
+  const source = {
+    fetchRange(offset, length) {
+      model.fetched.push(offset);
+      const wait = deferred();
+      model.fetches.set(offset, wait);
+      return wait.promise.then(() => {
+        if (model.fail.has(offset)) {
+          throw Object.assign(new Error(`range ${offset} failed`), { code: "map_fetch" });
+        }
+        return new Uint8Array(length);
+      });
+    },
+  };
+  // The head comes back at once.
+  const head = source.fetchRange;
+  source.fetchRange = (offset, length) =>
+    offset === 0 ? Promise.resolve(new Uint8Array(length)) : head(offset, length);
+  await page.addMapArchive("world", source);
+  model.settle = async (offsets) => {
+    for (const offset of offsets) model.fetches.get(offset).resolve();
+    await flushTasks();
+  };
+  return model;
+}
+
+test("frames asked for while a map chart's tiles are on their way fetch each range once (#699)", async () => {
+  const model = await modelMapPage({ m: [[1000, 10], [2000, 10]] });
+  const { page } = model;
+  const adding = page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360);
+  await flushTasks();
+  assert.deepEqual(model.fetched, [1000, 2000]);
+  // A pan, say, asks for frames while both ranges are still in flight:
+  // each draws now and joins the running load instead of fetching again.
+  const map = page.map("m");
+  const frames = [map.frame(), map.frame(), map.frame()];
+  await flushTasks();
+  assert.deepEqual(model.fetched, [1000, 2000]);
+  // The view moves on to a third tile before the fetches come back: the
+  // load goes round again for it.
+  model.view.set("m", [[1000, 10], [2000, 10], [3000, 10]]);
+  frames.push(map.frame());
+  await model.settle([1000, 2000]);
+  assert.deepEqual(model.fetched, [1000, 2000, 3000]);
+  await model.settle([3000]);
+  await Promise.all([adding, ...frames]);
+  assert.deepEqual([...model.supplied].sort(), [1000, 2000, 3000]);
+  assert.equal(page.raw._mapFrame("m"), 0);
+});
+
+test("map charts on one archive share a range fetch in flight (#699)", async () => {
+  const model = await modelMapPage({ m: [[1000, 10], [2000, 10]], n: [[2000, 10], [3000, 10]] });
+  const { page } = model;
+  const m = page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360);
+  const n = page.addMapChart("n", new FakeCanvas(), "world", { layers: [] }, 480, 360);
+  await flushTasks();
+  assert.deepEqual(model.fetched, [1000, 2000, 3000]);
+  await model.settle([1000, 2000, 3000]);
+  await Promise.all([m, n]);
+  assert.deepEqual(model.fetched, [1000, 2000, 3000]);
+  assert.equal(page.raw._mapFrame("m") + page.raw._mapFrame("n"), 0);
+});
+
+test("a failed map range fetch rejects the frame once and leaves no unhandled rejection (#699)", async () => {
+  const model = await modelMapPage({ m: [[1000, 10], [2000, 10], [3000, 10]] });
+  const { page } = model;
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    model.fail.add(1000);
+    model.fail.add(3000);
+    const adding = assert.rejects(
+      page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360),
+      (error) => error?.code === "map_fetch",
+    );
+    await flushTasks();
+    await model.settle([1000, 2000, 3000]);
+    await adding;
+    await flushTasks();
+    assert.deepEqual(unhandled, []);
+    // The range that came was handed in; the next frame fetches the two
+    // that failed, and recovers.
+    assert.deepEqual([...model.supplied], [2000]);
+    model.fail.clear();
+    const again = page.map("m").frame();
+    await flushTasks();
+    await model.settle([1000, 3000]);
+    await again;
+    assert.equal(page.raw._mapFrame("m"), 0);
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
 test("map calls are refused with feature_disabled on a build without the map feature (#699)", async () => {
   const { Page } = await loadFacade({ createImpl: () => Promise.resolve(makeKernel("unused")) });
   const page = await Page.create({});

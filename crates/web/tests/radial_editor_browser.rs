@@ -657,6 +657,25 @@ async fn a_radial_decoration_drag_snaps_inside_a_gesture() {
         chart.set_document_json(&snapped, SIZE.0, SIZE.1).unwrap();
         assert_eq!(chart.get_document_json().unwrap(), snapped);
 
+        // The reach is 6 px on screen at every DPR, as on a Cartesian
+        // chart: 4 screen px off the centre the title snaps, 8 px off it
+        // stays where the pointer puts it (it snapped within 12 px at DPR
+        // 2 before).
+        for (off, snaps) in [(4.0, true), (8.0, false)] {
+            chart.set_document_json(&before, SIZE.0, SIZE.1).unwrap();
+            chart.frame().unwrap();
+            assert!(chart.on_press(press.0, press.1).await.unwrap());
+            let dx = (centre - (start[0] + start[2] / 2.0) - off) as f32;
+            chart.on_move(dx, 0.0).unwrap();
+            let r = decoration_rect(&mut chart, "chart_title");
+            chart.on_release().unwrap();
+            let want = if snaps { centre } else { centre - off };
+            assert!(
+                ((r[0] + r[2] / 2.0) - want).abs() < 1e-2 * k,
+                "dpr {dpr}, {off} px off: {r:?}"
+            );
+        }
+
         // A press on nothing selects nothing and starts no gesture.
         assert!(!chart.on_press(1.0, 1.0).await.unwrap());
         chart.on_move(40.0, 0.0).unwrap();
