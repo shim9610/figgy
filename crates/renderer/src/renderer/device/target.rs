@@ -631,13 +631,13 @@ impl Renderer {
     }
 
     /// The completion of the work submitted so far.
-    pub(super) fn submitted_work_done(&self) -> crate::gpu_readback::Completion<()> {
+    pub(in crate::renderer) fn submitted_work_done(&self) -> crate::gpu_readback::Completion<()> {
         let (callback, done) = crate::gpu_readback::completion(&self.health);
         self.queue.on_submitted_work_done(move || callback(()));
         done
     }
 
-    pub(super) fn submitted_work_waited(
+    pub(in crate::renderer) fn submitted_work_waited(
         &self,
         waited: std::result::Result<(), crate::gpu_readback::ReadbackError>,
     ) -> Result<()> {

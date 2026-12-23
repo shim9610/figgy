@@ -12532,6 +12532,44 @@ fn pool_cleanup_releases_capacity_after_delete_and_keeps_survivor() {
     );
 }
 
+/// The stepped release (#722) releases what the awaited one does, and the
+/// renderer takes a column between two steps.
+#[test]
+fn a_stepped_pool_release_releases_what_the_awaited_one_does() {
+    let Some(mut renderer) = state_test_renderer_with_capacity(1024 * 1024) else {
+        return;
+    };
+    renderer
+        .add_column("keep", &col_f64(vec![1.0, 2.0, 3.0]))
+        .unwrap();
+    renderer
+        .add_column("drop", &col_f64(vec![4.0, 5.0, 6.0]))
+        .unwrap();
+    renderer.remove_column("drop").unwrap();
+    let before = renderer.gpu_memory_usage().total_bytes();
+    let mut step = renderer
+        .begin_release_unused_pool_memory(16 * 1024)
+        .unwrap();
+    let mut steps = 0;
+    loop {
+        crate::test_gpu::block_on(step.wait());
+        steps += 1;
+        if steps == 1 {
+            renderer.add_column("between", &col_f64(vec![7.0])).unwrap();
+        }
+        match renderer.continue_release_unused_pool_memory(step).unwrap() {
+            Some(next) => step = next,
+            None => break,
+        }
+    }
+    assert_eq!(steps, 3, "backup, relayout, and the relayout's wait");
+    assert_eq!(renderer.pool().capacity(), 16 * 1024);
+    assert_eq!(renderer.pool().backup_bytes(), 0);
+    assert_eq!(renderer.pool().slot("keep").unwrap().len_values, 3);
+    assert_eq!(renderer.pool().slot("between").unwrap().len_values, 1);
+    assert!(renderer.gpu_memory_usage().total_bytes() < before);
+}
+
 #[test]
 fn pool_cleanup_rebinds_active_picker_to_shrunk_primary() {
     let Some(mut renderer) = state_test_renderer_with_capacity(1024 * 1024) else {
