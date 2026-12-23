@@ -2523,6 +2523,16 @@ growing eightfold every three zooms, as WARP (DX12) drew before the split.
 Only additions of like magnitude follow the split, so no reordering of them
 cancels anything.
 
+**The span joins its lanes by a ratio.** The axis' Mercator span in degrees
+(`merc_range`, read by `merc_data_t` and `merc_inverse`) is the same kind of
+pair difference: near a pole at deep zoom it is a few hundred ulps of the
+latitude, so a compiler that regroups `(max_hi − min_hi) + (max_lo − min_lo)`
+(for example as `(max_hi + max_lo) − (min_hi + min_lo)`) loses the low lanes:
+WARP drew points 1.3 px off at zoom 17 and 78.2° after the split above, and
+that regrouping written into the shader fails the same case on lavapipe.
+`merc_range` computes `high · (1 + low / high)` (or `low` when the high lanes
+are equal), and no reordering moves a term across a division.
+
 ### 5.25 Triangle meshes (group 2 under `FIELD_MESH`)
 
 The triangle mesh module (`tri_mesh.rs::TRI_MESH_SHADER`, #210) splices
