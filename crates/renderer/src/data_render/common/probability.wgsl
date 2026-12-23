@@ -184,7 +184,16 @@ fn merc_bound(min_hi: f32, min_lo: f32) -> vec2<f32> {
 // is clamped short of it here so the result stays finite.
 fn merc_delta(v: vec2<f32>, min_hi: f32, min_lo: f32) -> f32 {
     let sc = merc_bound(min_hi, min_lo);
-    let d = clamp(fma(1.0, v.x - min_hi, v.y - min_lo), -179.0, 179.0) / MERC_DEGREES;
+    // The high lanes' difference is exact (Sterbenz, or tiny next to the
+    // span); the low lanes' joins at the end through the slope, never by a
+    // sum with the high one. A shader compiler may reassociate float sums
+    // (HLSL refactoring on DX12): `(v.x − min_hi) + (v.y − min_lo)` taken
+    // as `(v.x + v.y) − …` rounds the low lane away, as WARP's placement
+    // 0.4 px off at zoom 14 and 63.7° matched. Nothing here adds the two
+    // lanes before the nonlinear steps, so no reordering can cancel them.
+    let d_hi = clamp(v.x - min_hi, -179.0, 179.0);
+    let d_lo = v.y - min_lo;
+    let d = d_hi / MERC_DEGREES;
     let half = merc_sin_versin(0.5 * d);
     // sin d = 2 sin(d/2) cos(d/2), 1 − cos d = 2 sin²(d/2), from the
     // half angle so the series stay inside |x| ≤ π/2.
@@ -193,7 +202,11 @@ fn merc_delta(v: vec2<f32>, min_hi: f32, min_lo: f32) -> f32 {
     let s = sc.y * sin_d - sc.x * versin_d;
     let denom = max(sc.y * sc.y - sc.x * s, 1e-12);
     let x = clamp(s / denom, -0.99999994, 0.99999994);
-    return merc_atanh(x) * MERC_DEGREES;
+    // cos(φ₀ + d), the latitude's cosine: the Mercator slope is its
+    // inverse, and the low lanes (under an ulp of the latitude) take it to
+    // first order.
+    let cos_phi = max(sc.y * (1.0 - versin_d) - sc.x * sin_d, 1e-6);
+    return merc_atanh(x) * MERC_DEGREES + d_lo / cos_phi;
 }
 
 // The raw data t of `v` on a Web Mercator axis whose transform holds φ₀ in

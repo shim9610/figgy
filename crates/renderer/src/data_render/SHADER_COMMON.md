@@ -2490,7 +2490,7 @@ at zoom 18), so the fragment computes the difference relative to `φ₀`:
 | `merc_sin_versin(x)` | `(sin x, 1 − cos x)` by their Taylor series to `x¹³` and `x¹⁴`, `|x| ≤ π/2` (truncation under 1e-8 there, relative at every size; WGSL's built-in `sin` promises only an absolute 2⁻¹¹) |
 | `merc_bound(min_hi, min_lo)` | `(sin φ₀, cos φ₀)` from the series |
 | `merc_atanh(x)` | `x + x³/3 + …` below `|x| < 1/16`, `½ ln((1 + x)/(1 − x))` above |
-| `merc_delta(v, min_hi, min_lo)` | `d = (v.hi − min_hi) + (v.lo − min_lo)` in radians; `s = sin φ − sin φ₀ = c₀ sin d − s₀ (1 − cos d)` from the half angle; `atanh(s / (c₀² − s₀ s))` in degrees |
+| `merc_delta(v, min_hi, min_lo)` | `d = v.hi − min_hi` in radians; `s = sin φ − sin φ₀ = c₀ sin d − s₀ (1 − cos d)` from the half angle; `atanh(s / (c₀² − s₀ s))` in degrees, plus the low lanes' `(v.lo − min_lo) / cos φ` (first order) |
 | `merc_data_t(v, …)` | `merc_delta / range`, which `axis_data_t` returns for code 4 before the linear and log arithmetic |
 | `merc_inverse(t, …)` | the latitude pair at `t`: `s` from `tanh`, then `d` by four Newton steps on `c₀ sin d − s₀ (1 − cos d) = s` from `d = s / c₀`, returned as `(min_hi, min_lo + d)`; `t_to_pair` (contour label anchors) calls it |
 
@@ -2509,11 +2509,19 @@ position, and the CPU twin
 picks the same points up to zoom 14, where its f32 inputs still resolve a
 pixel. Each point sits a quarter of a 2x pixel off the pixel grid, so its
 hard-edged square covers the same rows under any error below a quarter
-pixel and its centroid is 0.25 px off by construction: on the grid itself
-one ulp decides a row, which WARP (DX12) rounded the other way (a 1 px
-step). The GPU pick, which has no such step, measures 0.0002 px on
-lavapipe. The same test with an absolute f32 `atanh(sin φ)` fails at zoom
-11 by 2 px.
+pixel and its centroid is 0.25 px off by construction. The GPU pick, which
+has no such step, measures 0.0002 px on lavapipe. The same test with an
+absolute f32 `atanh(sin φ)` fails at zoom 11 by 2 px.
+
+**The low lanes join last.** The two lanes' differences are never added
+before the nonlinear steps: the high one drives the series and `atanh`, the
+low one is added at the end through the slope `1 / cos φ`. A shader compiler
+may reassociate float sums (HLSL allows it unless a value is `precise`), and
+`(v.hi − min_hi) + (v.lo − min_lo)` reordered as `(v.hi + v.lo) − …` rounds
+the low lane to the latitude's ulp: 0.4 px at 2x at zoom 14 and 63.7°,
+growing eightfold every three zooms, as WARP (DX12) drew before the split.
+Only additions of like magnitude follow the split, so no reordering of them
+cancels anything.
 
 ### 5.25 Triangle meshes (group 2 under `FIELD_MESH`)
 

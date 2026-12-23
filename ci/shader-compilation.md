@@ -1832,3 +1832,48 @@ SwiftShader에서 8.3~19.9 ms 걸린다. lavapipe의 1920 × 1080 비행 벤치�
 반투명 선은 연속한 두 선분이 겹치는 이음매 픽셀을 한 선분에만 그린다. 선 파이프라인 컴파일은 SwiftShader에서 약 12 ms(1x)와
 9 ms(4x) 늘었고, lavapipe에서 1~4 ms 늘었다. 지도 차트를 처음 등록할 때 한 번만 든다. 불투명 도로 프레임은 변경 전과 같고, 국가
 외곽선은 lavapipe에서 프레임당 약 22 ms가 든다.
+
+## Web Mercator low lanes joined last (#699)
+
+`merc_delta` (`probability.wgsl`) no longer adds a latitude's two lanes
+before the Mercator steps. The high lanes' difference drives the series and
+`atanh`, and the low lanes' difference is added at the end through the slope
+`1 / cos φ`. The old sum, `fma(1.0, v.hi − min_hi, v.lo − min_lo)`, could be
+reassociated by an HLSL compiler (refactoring is allowed unless a value is
+`precise`), which rounds the low lane to the latitude's ulp. WARP (DX12)
+drew `web_mercator_axis_places_points_at_every_zoom` 0.68 px off at zoom 14
+and 63.7° (full CI on cef1f970). Writing the reassociated sum into the
+shader reproduces the same case on lavapipe (0.78 px). No pipeline, bind
+group layout or entry point changes, and the prewarm contract is unchanged.
+
+WGSL bytes: every full-set module that places data grows by 812 bytes
+(scatter 97,002 → 97,814; bar 295,575 → 296,387), most of it the comment.
+The basic set is unchanged.
+
+Measured on 2026-12-23 as in "Web Mercator axis (#699)". Before is
+integration/0.20 at cef1f970, after is the same with this change, with
+before and after alternating, median (min–max).
+
+lavapipe, 6 runs a side:
+
+| Scene | First frame | Later frame | First pick | Peak RSS at the end |
+|---|---:|---:|---:|---:|
+| Web Mercator, before | 0.48 s (0.42–0.50) | 0.36 s (0.34–0.47) | 0.80 s (0.65–0.98) | 211 MiB (210–212) |
+| Web Mercator, after | 0.44 s (0.41–0.48) | 0.37 s (0.34–0.47) | 0.82 s (0.62–0.94) | 211 MiB (211–212) |
+| Probability, before | 0.46 s (0.42–0.55) | 0.38 s (0.33–0.43) | 0.69 s (0.65–1.01) | 211 MiB (210–212) |
+| Probability, after | 0.44 s (0.40–0.53) | 0.39 s (0.34–0.46) | 0.88 s (0.67–1.13) | 212 MiB (210–212) |
+
+Chromium + SwiftShader, 3 runs a side for Web Mercator and 6 for
+probability:
+
+| Scene | First frame | Later frame | Picker warm-up | First pick | GPU process peak |
+|---|---:|---:|---:|---:|---:|
+| Web Mercator, before | 1270 ms (1016–1308) | 123 ms (120–128) | 761 ms (632–942) | 684 ms (609–706) | 460 MiB (459–471) |
+| Web Mercator, after | 1059 ms (1003–1377) | 124 ms (115–136) | 641 ms (552–936) | 581 ms (562–830) | 465 MiB (460–469) |
+| Probability, before | 1163 ms (999–1299) | 132 ms (106–175) | 784 ms (570–2264) | 675 ms (200–754) | 467 MiB (449–469) |
+| Probability, after | 1256 ms (1098–1430) | 139 ms (104–179) | 997 ms (657–1746) | 741 ms (172–785) | 465 MiB (439–468) |
+
+Every difference is inside the spread. A first SwiftShader batch that ran
+every "after" before every "before" showed later frames about 30 ms slower
+after in both scenes. Probability never runs the changed code, and with the
+order alternated the gap went both ways.
