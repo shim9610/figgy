@@ -62,6 +62,8 @@ struct Section {
     vertices: Vec<u32>,
     indices: Vec<u32>,
     starts: Vec<u32>,
+    /// Fill edge flags; empty for none.
+    edge_flags: Vec<u32>,
 }
 
 impl Section {
@@ -73,6 +75,7 @@ impl Section {
             vertices: vec![v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)],
             indices: vec![0, 1, 2, 0, 2, 3],
             starts: vec![0, 4],
+            edge_flags: Vec::new(),
         }
     }
     /// One polyline.
@@ -83,6 +86,7 @@ impl Section {
             vertices: points.iter().map(|p| v(p[0], p[1])).collect(),
             indices: Vec::new(),
             starts: vec![0, points.len() as u32],
+            edge_flags: Vec::new(),
         }
     }
     /// Points.
@@ -93,6 +97,7 @@ impl Section {
             vertices: points.iter().map(|p| v(p[0], p[1])).collect(),
             indices: Vec::new(),
             starts: (0..=points.len() as u32).collect(),
+            edge_flags: Vec::new(),
         }
     }
 }
@@ -112,6 +117,7 @@ fn tile(sections: &[Section]) -> Vec<u8> {
             indices: &s.indices,
             item_starts: &s.starts,
             item_features: f,
+            edge_flags: &s.edge_flags,
         })
         .collect();
     let mut out = Vec::new();
@@ -483,6 +489,7 @@ fn fill_outlines_draw_from_the_rings() {
         vertices,
         indices,
         starts: vec![0, 4, 8],
+        edge_flags: Vec::new(),
     };
     archive.tiles.insert(id(0, 0, 0), tile(&[section]));
     let config = MapConfig::new(MapCamera::new(0.0, 0.0, 0.0), Color::WHITE)
@@ -518,6 +525,62 @@ fn fill_outlines_draw_from_the_rings() {
 }
 
 #[test]
+fn outlines_skip_the_edges_a_clip_made_at_1x_and_2x() {
+    // The left half of a square, cut by a clip at x = 0.5: its ring's
+    // edge 1, from (0.5, 0.2) to (0.5, 0.8), carries an edge flag and is
+    // not stroked. Its neighbours, the top and bottom edges, keep their
+    // whole ends for a translucent line too: the edge that is not drawn
+    // takes no join pixels from them.
+    let mut renderer = headless();
+    let mut archive = Archive::default();
+    let section = Section {
+        layer: 0,
+        kind: SectionKind::Fill,
+        vertices: vec![v(0.2, 0.2), v(0.5, 0.2), v(0.5, 0.8), v(0.2, 0.8)],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        starts: vec![0, 4],
+        edge_flags: vec![1 << 1],
+    };
+    archive.tiles.insert(id(0, 0, 0), tile(&[section]));
+    for line in [BLUE, Color::new(0.0, 0.0, 1.0, 0.5)] {
+        let config = MapConfig::new(MapCamera::new(0.0, 0.0, 0.0), Color::WHITE)
+            .with_layer(MapLayerStyle::new(0).with_fill(RED).with_line(line, 4.0));
+        let map = renderer.register_map_chart(config).unwrap();
+        for scale in [1.0f32, 2.0] {
+            let image = renderer
+                .map_chart(map)
+                .unwrap()
+                .export_rgba_blocking(&archive, (512, 512), ExportOptions::panel(scale))
+                .unwrap();
+            save(&image, &format!("map_cut_edge_{}_{scale}x.png", line.a));
+            let s = scale as u32;
+            let at = |x: u32, y: u32| pixel(&image, x * s, y * s);
+            // The cut edge at x = 256: fill to its left, background to its
+            // right, no stroke on either side.
+            for y in 120..390 {
+                assert_eq!(at(254, y), [255, 0, 0, 255], "fill left of the cut, y {y}");
+                assert_eq!(
+                    at(257, y),
+                    [255, 255, 255, 255],
+                    "no stroke right of the cut, y {y}"
+                );
+            }
+            // The top and bottom edges are stroked evenly up to the cut.
+            let (top, bottom) = (at(200, 102), at(200, 409));
+            assert!(top[2] > 100 && bottom[2] > 100, "{top:?} {bottom:?}");
+            for x in 150..=255 {
+                assert_eq!(at(x, 102), top, "top edge at x {x}");
+                assert_eq!(at(x, 409), bottom, "bottom edge at x {x}");
+            }
+            // Their round ends reach past the corner, into pixels nearer
+            // the cut edge than to them: they draw there all the same.
+            assert_ne!(at(256, 103), [255, 255, 255, 255], "the top edge's end");
+            assert_ne!(at(256, 408), [255, 255, 255, 255], "the bottom edge's end");
+        }
+    }
+}
+
+#[test]
 fn translucent_lines_are_not_darker_at_joins() {
     let mut renderer = headless();
     let mut archive = Archive::default();
@@ -541,6 +604,7 @@ fn translucent_lines_are_not_darker_at_joins() {
                 vertices: ring.to_vec(),
                 indices: vec![0, 1, 2, 0, 2, 3],
                 starts: vec![0, 4],
+                edge_flags: Vec::new(),
             },
         ]),
     );

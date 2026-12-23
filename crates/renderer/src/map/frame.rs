@@ -34,10 +34,12 @@ pub(crate) struct DrawGpu {
     /// The section's streams as arena words (`MapDraw` in `map_tile.wgsl`),
     /// read from its table entry on the CPU so no vertex reads it.
     pub(crate) vertices: u32,
+    /// A fill outline's edge flags instead, when `widths` byte 3 is 1.
     pub(crate) indices: u32,
     pub(crate) items: u32,
     pub(crate) starts: u32,
-    /// Kind, index width and item width in bytes 0, 1 and 2.
+    /// Kind, index width and item width in bytes 0, 1 and 2; byte 3 is 1
+    /// when `indices` holds a fill outline's edge flags.
     pub(crate) widths: u32,
     pub(crate) vertex_count: u32,
     pub(crate) style: u32,

@@ -52,6 +52,7 @@ fn rect_tile([x0, y0, x1, y1]: [f64; 4]) -> Vec<u8> {
             indices: &[0, 1, 2, 0, 2, 3],
             item_starts: &[0, 4],
             item_features: &[0],
+            edge_flags: &[],
         }],
         fgm::DEFAULT_BUFFER,
         &mut out,

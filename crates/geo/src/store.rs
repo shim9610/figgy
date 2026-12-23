@@ -2,13 +2,16 @@
 //! units (Web Mercator, `[0, 1]²`), in flat arrays per layer.
 //!
 //! Memory is 16 bytes per input vertex plus 8 for its importance, and a few
-//! words per path, polygon and feature. Nothing here reaches the renderer.
+//! words per path, polygon and feature; vector tile input adds one bit per
+//! vertex for its cut edges. Nothing here reaches the renderer.
 
 use std::collections::HashMap;
 
 use geozero::error::{GeozeroError, Result as GzResult};
 use geozero::{ColumnValue, FeatureProcessor, GeomProcessor, PropertyProcessor};
 use model::map::mercator;
+
+use crate::clip::{self, CUT, Pt};
 
 /// How input coordinates map to world units. A build with only some
 /// readers constructs only their systems.
@@ -47,6 +50,24 @@ impl Crs {
                     (f64::from(y) + b / extent) / n,
                 ]
             }
+        }
+    }
+
+    /// The world rectangle (`[min_x, min_y, max_x, max_y]`) the input's
+    /// geometry belongs to, when it came cut to one: a vector tile's own
+    /// tile, without its buffer.
+    fn cut_bounds(self) -> Option<[f64; 4]> {
+        match self {
+            Self::TileLocal { z, x, y, .. } => {
+                let n = (1u64 << z) as f64;
+                Some([
+                    f64::from(x) / n,
+                    f64::from(y) / n,
+                    f64::from(x + 1) / n,
+                    f64::from(y + 1) / n,
+                ])
+            }
+            Self::LonLat | Self::WebMercatorMetres => None,
         }
     }
 }
@@ -98,6 +119,11 @@ pub(crate) struct Layer {
     pub attr_lookup: HashMap<String, usize>,
     /// Every ring and line coordinate, in world units.
     pub coords: Vec<[f64; 2]>,
+    /// Bit `i % 64` of word `i / 64`: the ring edge from `coords[i]` to
+    /// the next vertex was cut by the tile the input came in (vector
+    /// tiles). Empty when no input had cuts; shorter than `coords` when
+    /// the last ones have none.
+    pub cut: Vec<u64>,
     /// Path `i` is `coords[path_starts[i]..path_starts[i + 1]]`.
     pub path_starts: Vec<u32>,
     pub polys: Vec<Poly>,
@@ -123,6 +149,39 @@ impl Layer {
     pub(crate) fn path_count(&self) -> u32 {
         (self.path_starts.len() - 1) as u32
     }
+
+    /// Whether the ring edge from `coords[i]` was cut ([`Self::cut`]).
+    pub(crate) fn is_cut(&self, i: usize) -> bool {
+        self.cut.get(i / 64).is_some_and(|w| w >> (i % 64) & 1 == 1)
+    }
+
+    /// Drops the coordinates from `len` on, with their cut marks.
+    fn truncate_coords(&mut self, len: usize) {
+        self.coords.truncate(len);
+        if self.cut.len() > len / 64 {
+            self.cut.truncate(len.div_ceil(64));
+            if let Some(last) = self.cut.last_mut()
+                && len % 64 != 0
+            {
+                *last &= (1u64 << (len % 64)) - 1;
+            }
+        }
+    }
+
+    fn set_cut(&mut self, i: usize, cut: bool) {
+        if !cut && self.cut.len() <= i / 64 {
+            return;
+        }
+        if self.cut.len() <= i / 64 {
+            self.cut.resize(i / 64 + 1, 0);
+        }
+        let bit = 1u64 << (i % 64);
+        if cut {
+            self.cut[i / 64] |= bit;
+        } else {
+            self.cut[i / 64] &= !bit;
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -147,6 +206,12 @@ pub(crate) struct Ingest<'a> {
     poly_first_path: u32,
     /// Coordinates of the path being read start here.
     path_begin: usize,
+    /// Vector tile input: the tile's rectangle, which every path is cut to.
+    bounds: Option<[f64; 4]>,
+    /// Scratch for cutting a path to `bounds`.
+    path: Vec<Pt>,
+    clipped: Vec<Pt>,
+    tmp: Vec<Pt>,
 }
 
 impl<'a> Ingest<'a> {
@@ -161,6 +226,10 @@ impl<'a> Ingest<'a> {
             skip_polygon: false,
             poly_first_path: 0,
             path_begin: 0,
+            bounds: crs.cut_bounds(),
+            path: Vec::new(),
+            clipped: Vec::new(),
+            tmp: Vec::new(),
         }
     }
 
@@ -178,11 +247,61 @@ impl<'a> Ingest<'a> {
         }
     }
 
+    /// Cuts the ring being read to `bounds` and marks its cut edges: the
+    /// edges the cut makes, and edges already lying on one of the tile's
+    /// borders (a vector tile cut with no buffer), which a vector tile
+    /// writes only where it cut the geometry. The ring stays closed.
+    fn cut_ring(&mut self, b: [f64; 4]) {
+        let begin = self.path_begin;
+        let coords = &self.layer.coords[begin..];
+        let mut n = coords.len();
+        if n >= 2 && coords[0] == coords[n - 1] {
+            n -= 1;
+        }
+        self.path.clear();
+        for k in 0..n {
+            let ([x0, y0], [x1, y1]) = (coords[k], coords[(k + 1) % n]);
+            let on_border = (x0 == x1 && (x0 == b[0] || x0 == b[2]))
+                || (y0 == y1 && (y0 == b[1] || y0 == b[3]));
+            self.path
+                .push([x0, y0, 0.0, if on_border { CUT } else { 0.0 }]);
+        }
+        clip::clip_ring(&self.path, b, &mut self.clipped, &mut self.tmp);
+        self.layer.truncate_coords(begin);
+        for (k, p) in self.clipped.iter().enumerate() {
+            self.layer.coords.push([p[0], p[1]]);
+            self.layer.set_cut(begin + k, clip::is_cut(p));
+        }
+        if let Some(&[x, y, ..]) = self.clipped.first() {
+            self.layer.coords.push([x, y]);
+            self.layer.set_cut(begin + self.clipped.len(), false);
+        }
+    }
+
+    /// Cuts the line being read to `bounds`: each run inside becomes a
+    /// line of the feature.
+    fn cut_line(&mut self, b: [f64; 4]) {
+        let begin = self.path_begin;
+        self.path.clear();
+        self.path.extend(
+            self.layer.coords[begin..]
+                .iter()
+                .map(|&[x, y]| [x, y, 0.0, 0.0]),
+        );
+        self.layer.truncate_coords(begin);
+        let (layer, feature) = (&mut *self.layer, self.feature);
+        clip::clip_line(&self.path, b, &mut self.clipped, &mut |run| {
+            layer.coords.extend(run.iter().map(|p| [p[0], p[1]]));
+            layer.path_starts.push(layer.coords.len() as u32);
+            layer.lines.push((feature, layer.path_count() - 1));
+        });
+    }
+
     fn end_path(&mut self) -> Option<u32> {
         let end = self.layer.coords.len();
         let min = if self.mode == Mode::Ring { 4 } else { 2 };
         if end - self.path_begin < min {
-            self.layer.coords.truncate(self.path_begin);
+            self.layer.truncate_coords(self.path_begin);
             return None;
         }
         self.layer.path_starts.push(end as u32);
@@ -243,6 +362,16 @@ impl GeomProcessor for Ingest<'_> {
         let mode = self.mode;
         if mode == Mode::Skip {
             return Ok(());
+        }
+        if let Some(b) = self.bounds {
+            if mode == Mode::Line {
+                self.cut_line(b);
+                self.mode = Mode::Idle;
+                return Ok(());
+            }
+            if mode == Mode::Ring {
+                self.cut_ring(b);
+            }
         }
         if let Some(path) = self.end_path() {
             if mode == Mode::Line {

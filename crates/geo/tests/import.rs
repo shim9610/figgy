@@ -603,3 +603,231 @@ fn byte_ranges_serve_the_same_tiles_as_the_whole_archive() {
     assert!(ranges.supply_tile(first, wrong).is_err());
     assert!(PmTilesRanges::new(bytes::Bytes::from_static(b"not an archive")).is_err());
 }
+
+/// Every stroked fill edge of a tile, in world units: `[x0, y0, x1, y1]`.
+fn stroked_edges(view: &TileView<'_>, tile: TileId) -> Vec<[f64; 4]> {
+    let n = (1u64 << tile.z) as f64;
+    let world = |(qx, qy): (u16, u16)| {
+        [
+            (f64::from(tile.x) + fgm::dequantize(qx, view.buffer())) / n,
+            (f64::from(tile.y) + fgm::dequantize(qy, view.buffer())) / n,
+        ]
+    };
+    let mut edges = Vec::new();
+    for i in 0..view.section_count() {
+        let s = view.section(i).unwrap();
+        if s.kind != SectionKind::Fill {
+            continue;
+        }
+        for item in 0..s.item_count {
+            let (start, end) = (view.item_start(&s, item), view.item_start(&s, item + 1));
+            for k in start..end {
+                if !view.edge_stroked(&s, k) {
+                    continue;
+                }
+                let next = if k + 1 == end { start } else { k + 1 };
+                let ([x0, y0], [x1, y1]) =
+                    (world(view.vertex(&s, k)), world(view.vertex(&s, next)));
+                edges.push([x0, y0, x1, y1]);
+            }
+        }
+    }
+    edges
+}
+
+/// Checks that every stroked fill edge of every tile lies on the outline
+/// of the rectangle `r` (world units), and that inside each tile's own
+/// square the stroked edges cover the outline's four sides.
+fn outline_is_the_rectangle(tiles: &[(TileId, Vec<u8>)], r: [f64; 4]) {
+    assert!(!tiles.is_empty());
+    for (tile, bytes) in tiles {
+        let view = TileView::parse(bytes).unwrap();
+        let n = (1u64 << tile.z) as f64;
+        // Quantization: 1/65535 of the buffered tile.
+        let eps = 2.0 / (65_535.0 * n);
+        let t = [
+            f64::from(tile.x) / n,
+            f64::from(tile.y) / n,
+            f64::from(tile.x + 1) / n,
+            f64::from(tile.y + 1) / n,
+        ];
+        // Covered length per side (west, east, north, south) inside `t`.
+        let mut covered = [0.0f64; 4];
+        for [x0, y0, x1, y1] in stroked_edges(&view, *tile) {
+            let on = |a: f64, b: f64, v: f64| (a - v).abs() < eps && (b - v).abs() < eps;
+            let span =
+                |a: f64, b: f64, lo: f64, hi: f64| (a.max(b).min(hi) - a.min(b).max(lo)).max(0.0);
+            let side = if on(x0, x1, r[0]) {
+                0
+            } else if on(x0, x1, r[2]) {
+                1
+            } else if on(y0, y1, r[1]) {
+                2
+            } else if on(y0, y1, r[3]) {
+                3
+            } else {
+                panic!(
+                    "tile {tile:?}: a stroked edge ({x0}, {y0})..({x1}, {y1}) is not on the outline"
+                );
+            };
+            covered[side] += if side < 2 {
+                span(y0, y1, t[1], t[3])
+            } else {
+                span(x0, x1, t[0], t[2])
+            };
+        }
+        let want = |a: f64, lo: f64, hi: f64, s0: f64, s1: f64| {
+            if a > lo - eps && a < hi + eps {
+                (s1.min(hi) - s0.max(lo)).max(0.0)
+            } else {
+                0.0
+            }
+        };
+        let expected = [
+            want(r[0], t[0], t[2], r[1].max(t[1]), r[3].min(t[3])),
+            want(r[2], t[0], t[2], r[1].max(t[1]), r[3].min(t[3])),
+            want(r[1], t[1], t[3], r[0].max(t[0]), r[2].min(t[2])),
+            want(r[3], t[1], t[3], r[0].max(t[0]), r[2].min(t[2])),
+        ];
+        for side in 0..4 {
+            assert!(
+                covered[side] >= expected[side] - 4.0 * eps,
+                "tile {tile:?}: side {side} stroked over {} of {}",
+                covered[side],
+                expected[side]
+            );
+        }
+    }
+}
+
+fn all_tiles(importer: &Importer) -> Vec<(TileId, Vec<u8>)> {
+    let mut tiles = Vec::new();
+    importer
+        .tiles(|t, b| {
+            TileView::parse(b).unwrap().validate().unwrap();
+            tiles.push((t, b.to_vec()));
+            Ok(())
+        })
+        .unwrap();
+    tiles
+}
+
+/// The world rectangle of MVT pixels `[x0, y0]..[x1, y1]` of tile
+/// `4/x/5`.
+fn mvt_world(x: u32, [x0, y0, x1, y1]: [i32; 4]) -> [f64; 4] {
+    let w = |t: u32, p: i32| (f64::from(t) + f64::from(p) / 4096.0) / 16.0;
+    [w(x, x0), w(5, y0), w(x, x1), w(5, y1)]
+}
+
+/// One rectangle crossing from MVT tile 4/8/5 into 4/9/5, as an MVT
+/// writer cuts it with `buffer` units beyond each tile.
+fn seam_tiles(buffer: i32, max_zoom: u8) -> Vec<(TileId, Vec<u8>)> {
+    let mut importer = Importer::new(ImportOptions {
+        max_zoom: Some(max_zoom),
+        ..ImportOptions::default()
+    });
+    let rect = |x0: i32, x1: i32| [(x0, 1000), (x1, 1000), (x1, 3000), (x0, 3000)];
+    for (x, ring) in [(8, rect(1000, 4096 + buffer)), (9, rect(-buffer, 3000))] {
+        importer
+            .add_mvt(TileId::new(4, x, 5).unwrap(), &mvt_polygon_tile(&ring))
+            .unwrap();
+    }
+    all_tiles(&importer)
+}
+
+#[test]
+fn vector_tile_cuts_are_not_stroked() {
+    // The outline is the rectangle's: no stroke at the seam between the
+    // two MVT tiles (at coarser levels it lies inside a tile) and none from
+    // the buffer piece each reaches into the other. Every level, 0 to 6.
+    let tiles = seam_tiles(64, 6);
+    assert!(tiles.iter().any(|(t, _)| t.z == 0) && tiles.iter().any(|(t, _)| t.z == 6));
+    let [x0, y0, ..] = mvt_world(8, [1000, 1000, 0, 0]);
+    let [.., x1, y1] = mvt_world(9, [0, 0, 3000, 3000]);
+    outline_is_the_rectangle(&tiles, [x0, y0, x1, y1]);
+}
+
+#[test]
+fn vector_tiles_cut_with_no_buffer_are_not_stroked_at_the_cut() {
+    // The same rectangle written with no buffer: the cut edges lie exactly
+    // on the MVT tile's border, where an MVT has geometry only if it cut.
+    let tiles = seam_tiles(0, 5);
+    let [x0, y0, ..] = mvt_world(8, [1000, 1000, 0, 0]);
+    let [.., x1, y1] = mvt_world(9, [0, 0, 3000, 3000]);
+    outline_is_the_rectangle(&tiles, [x0, y0, x1, y1]);
+}
+
+#[test]
+fn vector_tile_lines_are_cut_to_their_tile() {
+    // A line running through the buffer on both sides keeps only its part
+    // over its own tile, so the neighbour's copy is not drawn twice.
+    let tile = TileId::new(10, 873, 396).unwrap();
+    let mvt = mvt_line_tile(&[(-64, 100), (4160, 100)]);
+    let mut importer = Importer::new(ImportOptions {
+        max_zoom: Some(10),
+        ..ImportOptions::default()
+    });
+    importer.add_mvt(tile, &mvt).unwrap();
+    let mut found = false;
+    for (t, bytes) in all_tiles(&importer) {
+        if t != tile {
+            continue;
+        }
+        let v = TileView::parse(&bytes).unwrap();
+        let s = v.section(0).unwrap();
+        assert_eq!((s.kind, s.vertex_count), (SectionKind::Line, 2));
+        let xs = [v.vertex(&s, 0).0, v.vertex(&s, 1).0].map(|q| fgm::dequantize(q, v.buffer()));
+        assert!(xs[0].abs() < 2e-5 && (xs[1] - 1.0).abs() < 2e-5, "{xs:?}");
+        found = true;
+    }
+    assert!(found);
+}
+
+#[test]
+fn a_real_edge_on_a_tile_border_is_stroked() {
+    // A square from longitude 0 to 10 and latitude -10 to 0: its west and
+    // north sides lie exactly on tile borders at every level, and are its
+    // own edges, so they are stroked; the clips at the buffered tile
+    // edges are not.
+    let json = r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+      "geometry":{"type":"Polygon","coordinates":[[[0,-10],[10,-10],[10,0],[0,0],[0,-10]]]}}]}"#;
+    let mut importer = Importer::new(ImportOptions {
+        max_zoom: Some(4),
+        ..ImportOptions::default()
+    });
+    importer.add_geojson("land", json.as_bytes()).unwrap();
+    let [x0, y1] = mercator::lon_lat_to_world(0.0, -10.0);
+    let [x1, y0] = mercator::lon_lat_to_world(10.0, 0.0);
+    outline_is_the_rectangle(&all_tiles(&importer), [x0, y0, x1, y1]);
+}
+
+/// A minimal MVT tile: one layer "land", one polygon with the given ring
+/// (MVT pixel coordinates, clockwise on screen).
+fn mvt_polygon_tile(ring: &[(i32, i32)]) -> Vec<u8> {
+    use geozero::mvt::{Message, Tile, tile};
+    let zigzag = |v: i32| ((v << 1) ^ (v >> 31)) as u32;
+    let mut geometry = vec![1 | (1 << 3), zigzag(ring[0].0), zigzag(ring[0].1)];
+    geometry.push(2 | (((ring.len() - 1) as u32) << 3));
+    for w in ring.windows(2) {
+        geometry.push(zigzag(w[1].0 - w[0].0));
+        geometry.push(zigzag(w[1].1 - w[0].1));
+    }
+    geometry.push(7 | (1 << 3));
+    let layer = tile::Layer {
+        version: 2,
+        name: "land".into(),
+        features: vec![tile::Feature {
+            id: Some(1),
+            tags: vec![],
+            r#type: Some(tile::GeomType::Polygon as i32),
+            geometry,
+        }],
+        keys: vec![],
+        values: vec![],
+        extent: Some(4096),
+    };
+    Tile {
+        layers: vec![layer],
+    }
+    .encode_to_vec()
+}
