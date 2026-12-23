@@ -333,6 +333,94 @@ export class FiggyPage {
     await this.raw.readiness().seriesReady();
   }
 
+  // The families `addRadialChart` opens (`["radial"]`), or none in a build
+  // without radial charts.
+  static radialFamilies() {
+    return RawFiggyPage.radialFamilies?.() ?? [];
+  }
+
+  // Add radial chart `id` drawn into `canvas`: the radial pipelines are
+  // compiled first, without holding the page, then the chart is added and
+  // its first frame drawn. `document` is the radial document object and
+  // `width` x `height` its logical size.
+  async addRadialChart(id, canvas, family, document, width, height) {
+    await this.prewarm(undefined, "radial");
+    this.raw.addRadialChart(id, canvas, family, document, width, height);
+  }
+
+  // Radial chart `id` as an object of its calls under the names
+  // `FiggyBoundedChart` had: each takes the chart's arguments only, and
+  // `free()` removes the chart from the page. A GPU pick (hover, pick,
+  // press, hit test) is begun on the page and awaited without it.
+  radial(id) {
+    const page = this;
+    const raw = page.raw;
+    // The awaited slice pick at `(x, y)`, handed to the call that applies it.
+    const hit = async (x, y) => {
+      const step = raw._radialHit(id, x, y);
+      try {
+        await step.wait();
+      } catch (error) {
+        step.free();
+        throw error;
+      }
+      return step;
+    };
+    const own = {
+      id,
+      page: raw,
+      free: () => { raw.removeChart(id); },
+      exportPng: (scale) => page.exportPng(id, scale),
+      exportSvg: (scale) => page.exportSvg(id, scale),
+      exportPdf: (scale) => page.exportPdf(id, scale),
+      exportPngWithBackground: (scale, background) =>
+        runExport(raw, () => raw._beginRadialExportPng(id, scale, background)),
+      firstFrameReady: async () => {
+        raw.radialFrame(id);
+        await raw._submittedWork();
+      },
+      hitTest: async (x, y) => {
+        const step = raw._radialDecorationAt(id, x, y);
+        try {
+          await step.wait();
+          return step.decoration();
+        } finally {
+          step.free();
+        }
+      },
+      onPress: async (x, y) => {
+        const step = raw._radialBeginPress(id, x, y);
+        try {
+          await step.wait();
+        } catch (error) {
+          step.free();
+          throw error;
+        }
+        return raw.radialPress(id, step);
+      },
+      pick: async (x, y, toggle) => raw.radialPick(id, await hit(x, y), toggle),
+      hover: async (x, y, dt) => raw.radialHover(
+        id, x === undefined || y === undefined ? undefined : await hit(x, y), dt),
+    };
+    return new Proxy(own, {
+      get(target, name) {
+        if (name in target) {
+          const value = target[name];
+          return typeof value === "function" && name !== "free"
+            ? page.guard(name, value)
+            : value;
+        }
+        if (typeof name !== "string" || name.length === 0) {
+          return undefined;
+        }
+        const call = raw[`radial${name[0].toUpperCase()}${name.slice(1)}`];
+        return typeof call === "function"
+          ? page.guard(name, (...args) => call.call(raw, id, ...args))
+          : undefined;
+      },
+    });
+  }
+
   // Chart `id` as an object of its own calls: each takes the chart's
   // arguments only, and `free()` removes the chart from the page. What
   // the `<figgy-chart>` element calls.

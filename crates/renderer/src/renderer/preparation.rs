@@ -18,6 +18,11 @@ pub enum PreparationFeature {
     /// region pipelines, and the ink mask a chart's first pick runs: what
     /// `prewarm_all` creates besides the other groups (#722).
     Meshes,
+    /// The radial chart's pipelines (#722): what a page compiles before it
+    /// adds its first radial chart. Not in [`Self::ALL`]: a renderer with
+    /// no radial chart never needs them.
+    #[cfg(feature = "radial")]
+    Radial,
 }
 impl PreparationFeature {
     pub const ALL: &'static [Self] = &[
@@ -40,9 +45,15 @@ impl PreparationFeature {
             Self::Constellation => "constellation",
             Self::Picking => "picking",
             Self::Meshes => "meshes",
+            #[cfg(feature = "radial")]
+            Self::Radial => "radial",
         }
     }
     pub fn from_name(name: &str) -> Option<Self> {
+        #[cfg(feature = "radial")]
+        if name == Self::Radial.name() {
+            return Some(Self::Radial);
+        }
         Self::ALL.iter().copied().find(|f| f.name() == name)
     }
     pub(super) fn style_key(self) -> Option<StyleKey> {
@@ -194,6 +205,10 @@ pub struct PipelinePreparation {
     /// The pick kernels a [`Renderer::begin_pick_preparation`] job warms
     /// and installs (#722).
     pick: Option<PickKernels>,
+    /// Whether a basic job creates the stacked category-bar reduction: a
+    /// chart's fit needs it and it is missing (#466), as
+    /// `ensure_errorbar_extent_engine` creates it.
+    stack_fit: bool,
     /// The renderer's background compiles, which a browser preparation
     /// waits on instead of issuing its own (#299).
     #[cfg(target_arch = "wasm32")]
@@ -275,6 +290,18 @@ impl PipelinePreparation {
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<PreparedPipelines> {
         let mut parts = CompiledParts::new();
+        #[cfg(feature = "radial")]
+        if self.feature == PreparationFeature::Radial {
+            #[cfg(target_arch = "wasm32")]
+            crate::radial::RadialPipelines::compile_async(
+                &self.device,
+                self.format,
+                self.pipelines.sample_count,
+            )
+            .await?;
+            self.create_radial()?;
+            return Ok(self.prepared(parts));
+        }
         if self.feature == PreparationFeature::Meshes {
             for stage in PrewarmMeshStage::ALL {
                 self.prewarm_mesh_stage(stage, observer);
@@ -285,25 +312,63 @@ impl PipelinePreparation {
             #[cfg(target_arch = "wasm32")]
             self.warm_pick_kernels().await;
         } else if self.feature == PreparationFeature::Picking {
-            parts
-                .picker
-                .enable_observed_async(
-                    self.device.clone(),
-                    self.queue.clone(),
-                    self.ledger.clone(),
-                    self.health.clone(),
-                    self.pipeline_cache.clone(),
-                    picker_shaders!(self),
-                    &self.transform,
-                    &self.field,
-                    &self.mapped,
-                    &self.vector,
-                    &self.category_bar,
-                    &self.parallel,
-                    observer,
-                )
-                .await
-                .map_err(failure)?;
+            // The gate and reduce compiles a chart's warm-up scheduled
+            // (#395) are waited for, issued first if they still wait, as
+            // `enable_gpu_picking` does: when every one compiled, the picker
+            // is created from the browser's cache, with no second compile.
+            #[cfg(target_arch = "wasm32")]
+            let warmed = match self.compile_queue.clone() {
+                Some(queue) => {
+                    let mut warmed = true;
+                    for label in crate::gpu_pick::GATE_PIPELINE_LABELS {
+                        warmed &= queue.wait_pick(self.pipelines.shaders.set, label).await;
+                    }
+                    warmed
+                }
+                None => false,
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let warmed = false;
+            if warmed {
+                parts
+                    .picker
+                    .enable_observed(
+                        self.device.clone(),
+                        self.queue.clone(),
+                        self.ledger.clone(),
+                        self.health.clone(),
+                        self.pipeline_cache.clone(),
+                        picker_shaders!(self),
+                        &self.transform,
+                        &self.field,
+                        &self.mapped,
+                        &self.vector,
+                        &self.category_bar,
+                        &self.parallel,
+                        observer,
+                    )
+                    .map_err(failure)?;
+            } else {
+                parts
+                    .picker
+                    .enable_observed_async(
+                        self.device.clone(),
+                        self.queue.clone(),
+                        self.ledger.clone(),
+                        self.health.clone(),
+                        self.pipeline_cache.clone(),
+                        picker_shaders!(self),
+                        &self.transform,
+                        &self.field,
+                        &self.mapped,
+                        &self.vector,
+                        &self.category_bar,
+                        &self.parallel,
+                        observer,
+                    )
+                    .await
+                    .map_err(failure)?;
+            }
             #[cfg(target_arch = "wasm32")]
             self.warm_pick_kernels().await;
         } else {
@@ -358,6 +423,25 @@ impl PipelinePreparation {
                     .await
                     .map_err(failure)?;
                 parts.extent = Some(self.extent_engine());
+                if self.stack_fit {
+                    #[cfg(target_arch = "wasm32")]
+                    crate::init::prewarm_compute_entries_js(
+                        &self.device,
+                        "renderer.category_stack",
+                        &data_render::BAR_SHADER_BY_SET
+                            .of(self.pipelines.shaders.set)
+                            .source(),
+                        &[(
+                            data_render::CATEGORY_STACK_FIT_LABEL,
+                            data_render::CategoryStackFit::ENTRY,
+                        )],
+                        observer,
+                    )
+                    .await
+                    .map_err(failure)?;
+                    self.pipelines
+                        .ensure_category_stack_fit(&self.device, self.pipeline_cache.as_ref());
+                }
             }
         }
         Ok(self.prepared(parts))
@@ -371,6 +455,11 @@ impl PipelinePreparation {
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<PreparedPipelines> {
         let mut parts = CompiledParts::new();
+        #[cfg(feature = "radial")]
+        if self.feature == PreparationFeature::Radial {
+            self.create_radial()?;
+            return Ok(self.prepared(parts));
+        }
         if self.feature == PreparationFeature::Meshes {
             for stage in PrewarmMeshStage::ALL {
                 self.prewarm_mesh_stage(stage, observer);
@@ -412,6 +501,10 @@ impl PipelinePreparation {
                     observer,
                 ));
                 parts.extent = Some(self.extent_engine());
+                if self.stack_fit {
+                    self.pipelines
+                        .ensure_category_stack_fit(&self.device, self.pipeline_cache.as_ref());
+                }
             }
         }
         Ok(self.prepared(parts))
@@ -510,6 +603,20 @@ impl PipelinePreparation {
         .with_health(self.health.clone())
     }
 
+    /// Create the radial pipelines into the job's set, for its target's
+    /// format and sample count: in the browser after `compile_async`
+    /// compiled them, so creating them waits for nothing.
+    #[cfg(feature = "radial")]
+    fn create_radial(&mut self) -> Result<()> {
+        self.pipelines.radial = Some(crate::radial::RadialPipelines::create(
+            &self.device,
+            self.pipeline_cache.as_ref(),
+            self.format,
+            self.pipelines.sample_count,
+        )?);
+        Ok(())
+    }
+
     fn prepared(self, parts: CompiledParts) -> PreparedPipelines {
         PreparedPipelines {
             job: self,
@@ -562,6 +669,7 @@ impl Renderer {
                             p.ternary.iter().all(Option::is_some)
                                 && self.arc_pipelines.is_some()
                                 && self.errorbar_extent_engine.is_some()
+                                && !self.category_stack_fit_missing()
                         }
                         PreparationFeature::Bars => {
                             p.bar_envelope.is_some() || cfg!(not(feature = "bar"))
@@ -576,6 +684,8 @@ impl Renderer {
             PreparationFeature::Sketch => p.styled.contains_key(&StyleKey::Sketch),
             PreparationFeature::Milkyway => p.styled.contains_key(&StyleKey::Milkyway),
             PreparationFeature::Constellation => p.styled.contains_key(&StyleKey::Constellation),
+            #[cfg(feature = "radial")]
+            PreparationFeature::Radial => p.radial.is_some(),
             PreparationFeature::Meshes => {
                 self.ink_mask_pipeline.is_some()
                     && p.surface.iter().all(Option::is_some)
@@ -709,6 +819,7 @@ impl Renderer {
             region: self.region_bgl.clone(),
             enable_picker: true,
             pick: None,
+            stack_fit: feature == PreparationFeature::Basic && self.category_stack_fit_missing(),
             #[cfg(target_arch = "wasm32")]
             compile_queue: self.compile_queue.clone(),
         }
@@ -969,6 +1080,29 @@ mod tests {
     /// A pick preparation (#722) enables the picker through an owned job;
     /// once installed, a pick needs nothing more, natively, where the pick
     /// creates its kernels on the calling thread.
+    /// A radial preparation (#722) installs the radial pipelines, so a
+    /// radial chart then registers without compiling them.
+    #[cfg(feature = "radial")]
+    #[test]
+    fn a_radial_preparation_installs_the_radial_pipelines() {
+        let mut r = renderer();
+        assert!(!r.preparation_ready(PreparationFeature::Radial));
+        assert_eq!(
+            PreparationFeature::from_name("radial"),
+            Some(PreparationFeature::Radial)
+        );
+        assert!(!PreparationFeature::ALL.contains(&PreparationFeature::Radial));
+        let job = r
+            .begin_preparation(PreparationFeature::Radial)
+            .expect("a fresh renderer has no radial pipelines");
+        let prepared = crate::test_gpu::block_on(job.compile(&mut |_| {})).unwrap();
+        r.install_preparation(prepared).unwrap();
+        assert!(r.preparation_ready(PreparationFeature::Radial));
+        assert!(r.begin_preparation(PreparationFeature::Radial).is_none());
+        let held = r.pipelines.radial.as_ref().map(|p| p.sample_count);
+        assert_eq!(held, Some(r.target_sample_count));
+    }
+
     #[test]
     fn a_pick_preparation_enables_the_picker_through_a_job() {
         let mut r = renderer();

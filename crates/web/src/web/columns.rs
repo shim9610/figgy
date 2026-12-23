@@ -361,7 +361,15 @@ impl FiggyPage {
         edits.try_reserve_exact(self.charts.len()).map_err(js_err)?;
         let mut failed = None;
         for index in 0..self.charts.len() {
-            match self.chart_at(index).legend_before_removal(id) {
+            // A radial chart draws no column: its edit changes nothing.
+            let edit = match self.chart_at(index) {
+                Some(mut chart) => chart.legend_before_removal(id),
+                None => Ok(LegendEdit {
+                    general: None,
+                    shown: None,
+                }),
+            };
+            match edit {
                 Ok(edit) => edits.push(edit),
                 Err(error) => {
                     failed = Some(error);
@@ -372,7 +380,10 @@ impl FiggyPage {
         if failed.is_none() {
             for (index, edit) in edits.iter().enumerate() {
                 if let Some((_, next)) = &edit.general {
-                    let chart_id = self.charts[index].state.chart_id;
+                    let Some(chart_id) = self.charts[index].state().map(|state| state.chart_id)
+                    else {
+                        continue;
+                    };
                     if let Err(error) = self
                         .renderer
                         .chart_mut(chart_id)
@@ -393,7 +404,9 @@ impl FiggyPage {
             Err(error) => {
                 // Every chart's document goes back as it was.
                 for (index, edit) in edits.into_iter().enumerate() {
-                    self.chart_at(index).undo_legend_edit(edit)?;
+                    if let Some(mut chart) = self.chart_at(index) {
+                        chart.undo_legend_edit(edit)?;
+                    }
                 }
                 return Err(error);
             }

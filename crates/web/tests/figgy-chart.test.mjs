@@ -390,6 +390,10 @@ async function loadFacade({ initImpl, createImpl } = {}) {
     }
     _continueAutoFitAll() {}
     _beginPrewarm(id, group, onEvent) {
+      if (group === "radial") {
+        (this.radialCalls ??= []).push(["prewarm", id]);
+        return this.mockStep(id, () => undefined);
+      }
       return this.mockStep(id, (k) => {
         if (group === "extent") return k.ensureExtentEngine();
         if (group === "picking") return k.prewarmGpuPicking();
@@ -397,6 +401,31 @@ async function loadFacade({ initImpl, createImpl } = {}) {
       });
     }
     _continuePrewarm() {}
+    // Radial charts (#722): recorded calls only.
+    addRadialChart(...args) {
+      (this.radialCalls ??= []).push(["addRadialChart", ...args]);
+    }
+    radialGetDocument(id) {
+      this.radialCalls.push(["radialGetDocument", id]);
+      return { slices: [] };
+    }
+    _radialHit(id, x, y) {
+      this.radialCalls.push(["_radialHit", id, x, y]);
+      const calls = this.radialCalls;
+      return {
+        point: [x, y],
+        async wait() { calls.push(["wait", x, y]); },
+        free() { calls.push(["free"]); },
+      };
+    }
+    radialPick(id, hit, toggle) {
+      this.radialCalls.push(["radialPick", id, hit.point, toggle]);
+      return { ring: 0, index: 1 };
+    }
+    radialHover(id, hit, dt) {
+      this.radialCalls.push(["radialHover", id, hit?.point, dt]);
+      return true;
+    }
     _drawStep(id) {
       this.framed = this.kernels.get(id);
       return true;
@@ -3905,4 +3934,31 @@ test("a streaming wait holds the page and every other call refuses with page_bus
   await waiting;
   assert.equal(page.busy, false);
   await elsewhere.pickPoint(1, 2, 4);
+});
+
+test("a radial chart's object forwards its calls by id and awaits its picks off the page (#722)", async () => {
+  const { Page } = await loadFacade({ createImpl: () => Promise.resolve(makeKernel("unused")) });
+  const page = await Page.create({});
+  const canvas = new FakeCanvas();
+  await page.addRadialChart("r", canvas, "radial", { slices: [] }, 480, 360);
+  const calls = page.raw.radialCalls;
+  assert.deepEqual(calls.splice(0), [
+    ["prewarm", undefined],
+    ["addRadialChart", "r", canvas, "radial", { slices: [] }, 480, 360],
+  ]);
+  const radial = page.radial("r");
+  assert.deepEqual(plain(radial.getDocument()), { slices: [] });
+  assert.deepEqual(calls.splice(0), [["radialGetDocument", "r"]]);
+  assert.deepEqual(plain(await radial.pick(3, 4, true)), { ring: 0, index: 1 });
+  assert.deepEqual(calls.splice(0), [
+    ["_radialHit", "r", 3, 4],
+    ["wait", 3, 4],
+    ["radialPick", "r", [3, 4], true],
+  ]);
+  assert.equal(await radial.hover(undefined, undefined, 0.05), true);
+  assert.deepEqual(calls.splice(0), [["radialHover", "r", undefined, 0.05]]);
+  assert.equal(radial.notACall, undefined);
+  page.busy = true;
+  assert.throws(() => radial.getDocument(), (error) => error?.code === "page_busy");
+  page.busy = false;
 });

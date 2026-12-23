@@ -3,8 +3,9 @@
 //! `FiggyBoundedChart` opens.
 #![cfg(target_arch = "wasm32")]
 
-use figgy::{FiggyRadialChart, FiggyReadiness};
+use figgy::FiggyReadiness;
 use support::PageChart;
+use support::PageRadial;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
@@ -274,7 +275,7 @@ async fn an_annotation_is_addressed_by_its_stable_id() {
 /// to `PageChart` is refused with the setter that opens it.
 #[wasm_bindgen_test(async)]
 async fn the_bounded_chart_lists_its_families() {
-    let families: Vec<String> = FiggyRadialChart::supported_families()
+    let families: Vec<String> = PageRadial::supported_families()
         .iter()
         .map(|family| family.as_string().unwrap())
         .collect();
@@ -284,18 +285,11 @@ async fn the_bounded_chart_lists_its_families() {
         ("boxplot", "setBoxplotDocument"),
         ("radar", "setRadarDocument"),
     ] {
-        let error = match FiggyRadialChart::create(
-            canvas(),
-            family,
-            support::js_text("{}"),
-            320,
-            240,
-        )
-        .await
-        {
-            Ok(_) => panic!("{family} is not a bounded family"),
-            Err(error) => error,
-        };
+        let error =
+            match PageRadial::create(canvas(), family, support::js_text("{}"), 320, 240).await {
+                Ok(_) => panic!("{family} is not a bounded family"),
+                Err(error) => error,
+            };
         assert!(
             error_message(&error).contains(setter),
             "{family}: {}",

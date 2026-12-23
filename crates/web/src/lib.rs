@@ -3966,6 +3966,8 @@ mod web {
     pub(crate) use decorations::DecorationsPage;
     #[allow(unused_imports)]
     use export::ExportPage;
+    #[cfg(feature = "radial")]
+    pub use page::FiggyRadialHit;
     pub(crate) use page::{ChartCtx, ExportFormat, ExportState};
     pub use page::{
         FiggyAutoFit, FiggyExportStep, FiggyPage, FiggyPickStep, FiggyPoolRelease, FiggyPrewarm,
@@ -4201,9 +4203,7 @@ mod web {
                 )
                 .unwrap();
             add_line(&mut chart, "stable", "stable-x", "stable-y", 2.0, "stable").unwrap();
-            let mut prewarm = page
-                .begin_prewarm(TEST_CHART.into(), "extent", None)
-                .unwrap();
+            let mut prewarm = page.begin_prewarm(None, "extent", None).unwrap();
             while !prewarm.is_done() {
                 prewarm.wait().await.unwrap();
                 page.continue_prewarm(&mut prewarm).unwrap();
@@ -5320,11 +5320,3 @@ mod web {
 
 #[cfg(target_arch = "wasm32")]
 pub use web::*;
-
-#[cfg(all(target_arch = "wasm32", feature = "radial"))]
-mod radial;
-/// The radial chart's browser host (`FiggyBoundedChart` in JavaScript), for
-/// Rust callers, its static calls such as `supportedFamilies` (#315) and the
-/// browser tests (#313).
-#[cfg(all(target_arch = "wasm32", feature = "radial"))]
-pub use radial::FiggyRadialChart;

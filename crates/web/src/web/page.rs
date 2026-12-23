@@ -7,6 +7,8 @@
 use super::*;
 
 mod api;
+#[cfg(feature = "radial")]
+mod radial;
 mod steps;
 mod surface;
 
@@ -16,6 +18,8 @@ pub use steps::{
     FiggySelectionRead,
 };
 
+#[cfg(feature = "radial")]
+pub use radial::FiggyRadialHit;
 pub(crate) use surface::CanvasSurface;
 
 /// The web page: the renderer and the charts on it.
@@ -39,7 +43,26 @@ pub struct FiggyPage {
 pub(super) struct PageChart {
     pub(super) id: String,
     pub(super) surface: CanvasSurface,
-    pub(super) state: ChartState,
+    pub(super) kind: PageKind,
+}
+
+/// What a chart on the page is: a chart of the renderer's chart table
+/// (Cartesian, polar, 3D, monotonic, streamed), or a radial chart.
+pub(super) enum PageKind {
+    Chart(ChartState),
+    #[cfg(feature = "radial")]
+    Radial(radial::RadialState),
+}
+
+impl PageChart {
+    /// The chart's state, unless it is a radial chart.
+    pub(super) fn state(&self) -> Option<&ChartState> {
+        match &self.kind {
+            PageKind::Chart(state) => Some(state),
+            #[cfg(feature = "radial")]
+            PageKind::Radial(_) => None,
+        }
+    }
 }
 
 /// A chart's calls run on this: the page's renderer, lent to the call, and
@@ -58,36 +81,32 @@ impl FiggyPage {
             .iter()
             .position(|chart| chart.id == id)
             .ok_or_else(|| web_error("unknown_chart", format!("no chart '{id}' on this page")))?;
-        Ok(self.chart_at(index))
+        self.chart_at(index)
+            .ok_or_else(|| web_error("wrong_kind", format!("chart '{id}' is a radial chart")))
     }
 
     /// The chart whose renderer chart is `chart_id`, if it is still on the
     /// page: what a column transaction finds its chart by.
     pub(super) fn chart_by_id(&mut self, chart_id: ChartId) -> Option<ChartCtx<'_>> {
-        let index = self
-            .charts
-            .iter()
-            .position(|chart| chart.state.chart_id == chart_id)?;
-        Some(self.chart_at(index))
+        let index = self.charts.iter().position(|chart| {
+            chart
+                .state()
+                .is_some_and(|state| state.chart_id == chart_id)
+        })?;
+        self.chart_at(index)
     }
 
-    /// What a radial chart made on this page draws with (#313): the page's
-    /// device bundle and the instance and adapter its surfaces come from.
-    #[cfg_attr(not(feature = "radial"), allow(dead_code))]
-    pub(crate) fn shared_gpu(&self) -> (renderer::RendererDevice, wgpu::Instance, wgpu::Adapter) {
-        (
-            self.renderer.renderer_device(),
-            self.renderer.instance().clone(),
-            self.renderer.adapter().clone(),
-        )
-    }
-
-    pub(super) fn chart_at(&mut self, index: usize) -> ChartCtx<'_> {
-        let entry = &mut self.charts[index];
-        ChartCtx {
-            renderer: &mut self.renderer,
-            surface: &mut entry.surface,
-            c: &mut entry.state,
+    /// The chart at `index`, unless it is a radial chart.
+    pub(super) fn chart_at(&mut self, index: usize) -> Option<ChartCtx<'_>> {
+        let entry = self.charts.get_mut(index)?;
+        match &mut entry.kind {
+            PageKind::Chart(state) => Some(ChartCtx {
+                renderer: &mut self.renderer,
+                surface: &mut entry.surface,
+                c: state,
+            }),
+            #[cfg(feature = "radial")]
+            PageKind::Radial(_) => None,
         }
     }
 }
@@ -160,12 +179,16 @@ impl FiggyPage {
         let (w, h) = (canvas.width().max(1), canvas.height().max(1));
         let surface = CanvasSurface::new(&self.renderer, canvas, (w, h)).map_err(js_err)?;
         let state = new_chart_state(&mut self.renderer, (w, h))?;
-        self.charts.push(PageChart { id, surface, state });
+        self.charts.push(PageChart {
+            id: id.clone(),
+            surface,
+            kind: PageKind::Chart(state),
+        });
         report("chart resources", InitPhase::Finished)?;
         // The chart's first frame, drawn with what is compiled so far; the
         // host waits for every series with `firstFrameReady`.
         report("first frame", InitPhase::Started)?;
-        self.chart_at(self.charts.len() - 1).frame()?;
+        self.chart(&id)?.frame()?;
         report("first frame", InitPhase::Finished)
     }
 
@@ -179,7 +202,11 @@ impl FiggyPage {
             return Ok(false);
         };
         let chart = self.charts.remove(index);
-        remove_chart_state(&mut self.renderer, chart.state)?;
+        match chart.kind {
+            PageKind::Chart(state) => remove_chart_state(&mut self.renderer, state)?,
+            #[cfg(feature = "radial")]
+            PageKind::Radial(state) => radial::remove_radial_state(&mut self.renderer, state)?,
+        }
         Ok(true)
     }
 

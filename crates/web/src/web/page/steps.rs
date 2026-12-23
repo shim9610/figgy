@@ -72,14 +72,14 @@ impl ExportState {
         .map_err(js_err)
     }
 
-    fn from_raster(step: renderer::ExportStep) -> Self {
+    pub(super) fn from_raster(step: renderer::ExportStep) -> Self {
         match step {
             renderer::ExportStep::NotReady(readiness) => Self::NotReady(readiness),
             renderer::ExportStep::Submitted(ticket) => Self::Raster(ticket),
         }
     }
 
-    fn from_vector(step: renderer::VectorExportStep) -> Self {
+    pub(super) fn from_vector(step: renderer::VectorExportStep) -> Self {
         match step {
             renderer::VectorExportStep::NotReady(readiness) => Self::NotReady(readiness),
             renderer::VectorExportStep::Image(export, ticket) => Self::Vector(export, ticket),
@@ -104,6 +104,10 @@ pub struct FiggyExportStep {
     /// The step's GPU work has been awaited (a not-ready step awaited is
     /// begun again).
     waited: bool,
+    /// The radial chart a radial export draws: its vector export
+    /// continues on that chart.
+    #[cfg(feature = "radial")]
+    radial: Option<renderer::RadialChartId>,
 }
 
 impl FiggyExportStep {
@@ -111,7 +115,16 @@ impl FiggyExportStep {
         Self {
             state,
             waited: false,
+            #[cfg(feature = "radial")]
+            radial: None,
         }
+    }
+
+    /// The step of an export of radial chart `radial`.
+    #[cfg(feature = "radial")]
+    pub(super) fn on_radial(mut self, radial: renderer::RadialChartId) -> Self {
+        self.radial = Some(radial);
+        self
     }
 }
 
@@ -225,6 +238,14 @@ impl FiggyPage {
         scale: f32,
     ) -> Result<FiggyExportStep, JsValue> {
         let format = ExportFormat::parse(format)?;
+        #[cfg(feature = "radial")]
+        if self
+            .charts
+            .iter()
+            .any(|entry| entry.id == chart && entry.state().is_none())
+        {
+            return self.radial(chart)?.begin_document_export(format, scale);
+        }
         let state = self.chart(chart)?.begin_export(format, scale)?;
         Ok(FiggyExportStep::new(state))
     }
@@ -255,6 +276,16 @@ impl FiggyPage {
     pub fn continue_export(&mut self, step: &mut FiggyExportStep) -> Result<(), JsValue> {
         match std::mem::replace(&mut step.state, ExportState::Spent) {
             ExportState::VectorImage(export, image) => {
+                #[cfg(feature = "radial")]
+                if let Some(radial) = step.radial {
+                    let next = self
+                        .renderer
+                        .radial_chart(radial)
+                        .and_then(|mut chart| chart.continue_vector_export(export, image))
+                        .map_err(js_err)?;
+                    step.state = ExportState::from_vector(next);
+                    return Ok(());
+                }
                 let next = self
                     .renderer
                     .continue_vector_export(export, image)
@@ -290,10 +321,10 @@ impl FiggyPage {
     /// steps and resolves to `gpuMemoryStatus`.
     #[wasm_bindgen(js_name = _beginReleaseUnusedGpuMemory)]
     pub fn begin_release_unused_gpu_memory(&mut self) -> Result<FiggyPoolRelease, JsValue> {
-        for chart in &self.charts {
+        for state in self.charts.iter().filter_map(PageChart::state) {
             let status = self
                 .renderer
-                .stream_status(chart.state.chart_id)
+                .stream_status(state.chart_id)
                 .map_err(js_err)?;
             if matches!(
                 status.status,
@@ -698,13 +729,15 @@ impl FiggyPage {
 
     /// Begin compiling pipeline `group`: `"all"` (every preparation group;
     /// `prewarmAll` and `prewarmAllWithProgress`), `"extent"` (the extent
-    /// engine; `ensureExtentEngine`) or `"picking"` (the picker, then
-    /// chart `chart`'s pick cache; `prewarmGpuPicking`). Each stage is
-    /// reported to `onProgress`. JS: the page wrapper runs the steps.
+    /// engine; `ensureExtentEngine`), `"picking"` (the picker, then
+    /// chart `chart`'s pick cache; `prewarmGpuPicking`) or `"radial"` (the
+    /// radial chart's pipelines; `addRadialChart`). Only `"picking"` takes a
+    /// chart. Each stage is reported to `onProgress`. JS: the page wrapper
+    /// runs the steps.
     #[wasm_bindgen(js_name = _beginPrewarm)]
     pub fn begin_prewarm(
         &mut self,
-        chart: String,
+        chart: Option<String>,
         group: &str,
         on_progress: Option<js_sys::Function>,
     ) -> Result<FiggyPrewarm, JsValue> {
@@ -713,6 +746,8 @@ impl FiggyPage {
             "all" => F::ALL,
             "extent" => &[F::Basic],
             "picking" => &[F::Picking],
+            #[cfg(feature = "radial")]
+            "radial" => &[F::Radial],
             _ => {
                 return Err(web_error(
                     "invalid_argument",
@@ -720,14 +755,26 @@ impl FiggyPage {
                 ));
             }
         };
-        self.chart(&chart)?;
+        // Only the picking group prepares a chart: its pick cache.
+        let chart = match (group, chart) {
+            ("picking", Some(chart)) => {
+                self.chart(&chart)?;
+                Some(chart)
+            }
+            ("picking", None) => {
+                return Err(web_error(
+                    "invalid_argument",
+                    "the picking prewarm needs the chart whose picks it prepares",
+                ));
+            }
+            _ => None,
+        };
         let mut step = FiggyPrewarm {
             chart,
             features,
             next: 0,
             current: None,
             on_progress,
-            picking: group == "picking",
             done: false,
         };
         self.prewarm_steps(&mut step)?;
@@ -756,8 +803,8 @@ impl FiggyPage {
                 return Ok(());
             }
         }
-        if step.picking {
-            self.chart(&step.chart)?.prepare_chart_picking()?;
+        if let Some(chart) = step.chart.as_deref() {
+            self.chart(chart)?.prepare_chart_picking()?;
         }
         step.done = true;
         Ok(())
@@ -770,12 +817,12 @@ impl FiggyPage {
 /// `isDone()`.
 #[wasm_bindgen]
 pub struct FiggyPrewarm {
-    chart: String,
+    /// The chart whose pick cache a picking prewarm prepares at its end.
+    chart: Option<String>,
     features: &'static [renderer::PreparationFeature],
     next: usize,
     current: Option<FiggyPreparation>,
     on_progress: Option<js_sys::Function>,
-    picking: bool,
     done: bool,
 }
 

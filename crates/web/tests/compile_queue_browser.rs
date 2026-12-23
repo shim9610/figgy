@@ -992,7 +992,7 @@ async fn a_radial_chart_compiles_its_pipelines_asynchronously() {
     ]))
     .unwrap();
     let chart =
-        figgy::FiggyRadialChart::create(canvas(), "radial", support::js_text(&document), 320, 240)
+        support::PageRadial::create(canvas(), "radial", support::js_text(&document), 320, 240)
             .await
             .unwrap();
     for label in ["radial surfaces", "radial pick"] {

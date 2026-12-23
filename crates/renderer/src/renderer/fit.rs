@@ -926,7 +926,7 @@ impl Renderer {
 
     /// Whether a registered chart's fit needs the stacked category-bar
     /// reduction and it is not created yet (#466).
-    fn category_stack_fit_missing(&self) -> bool {
+    pub(in crate::renderer) fn category_stack_fit_missing(&self) -> bool {
         self.pipelines.category_stack_fit.is_none() && self.any_chart_draws_stacked_bars()
     }
 

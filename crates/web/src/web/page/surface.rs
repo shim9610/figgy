@@ -141,6 +141,21 @@ impl CanvasSurface {
         clear: Color,
         prepared: &renderer::PreparedFrame,
     ) -> renderer::Result<()> {
+        let size = self.size();
+        self.paint(renderer, clear, |pass| {
+            renderer.paint_prepared(pass, size, prepared)
+        })
+    }
+
+    /// Acquire the surface texture, clear it to `clear`, let `draw` paint
+    /// into the pass (at the page's sample count, resolved into the
+    /// texture) and present it.
+    pub(crate) fn paint(
+        &mut self,
+        renderer: &Renderer,
+        clear: Color,
+        draw: impl FnOnce(&mut wgpu::RenderPass<'_>) -> renderer::Result<()>,
+    ) -> renderer::Result<()> {
         let texture = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t)
             | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
@@ -189,7 +204,7 @@ impl CanvasSurface {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            renderer.paint_prepared(&mut pass, self.size(), prepared)?;
+            draw(&mut pass)?;
         }
         renderer.queue().submit(std::iter::once(encoder.finish()));
         renderer.queue().present(texture);

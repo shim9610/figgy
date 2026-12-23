@@ -5,9 +5,14 @@
 
 mod page_chart;
 mod page_chart_steps;
+#[cfg(feature = "radial")]
+mod page_radial;
 pub use page_chart::PageChart;
 #[allow(unused_imports)]
 pub use page_chart_steps::*;
+#[cfg(feature = "radial")]
+#[allow(unused_imports)]
+pub use page_radial::*;
 use renderer::config::{DataSelectionsConfig, PickedDataRef};
 use renderer::gpu::{create_instance, request_adapter, request_device};
 use renderer::{Config, DataRenderType, Renderer, RendererDevice, SeriesConfig};

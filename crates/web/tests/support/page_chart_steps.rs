@@ -195,7 +195,7 @@ pub async fn prewarm(
     group: &str,
     on_progress: Option<js_sys::Function>,
 ) -> Result<(), JsValue> {
-    let mut step = page.begin_prewarm(chart.into(), group, on_progress)?;
+    let mut step = page.begin_prewarm(Some(chart.into()), group, on_progress)?;
     while !step.is_done() {
         step.wait().await?;
         page.continue_prewarm(&mut step)?;
