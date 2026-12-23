@@ -80,14 +80,15 @@ length is a multiple of 16.
 | 8 | `u32` | Section count |
 | 12 | `u32` | Payload length in bytes |
 | 16 | `u32` | Buffer, in 1/65536 of the tile width |
-| 20 | 12 bytes | Reserved, zero |
+| 20 | `u32` | Text offset: where the string tables begin, 0 when there are none |
+| 24 | 8 bytes | Reserved, zero |
 
 ### Section table (64 bytes per section, from offset 32)
 
 | Offset | Type | Field |
 | --- | --- | --- |
 | 0 | `u32` | Layer (index into the layer table) |
-| 4 | `u8` | Kind: 1 fill, 2 line, 3 point |
+| 4 | `u8` | Kind: 1 fill, 2 line, 3 point, 4 label |
 | 5 | `u8` | Index width: 0 (none), 2 or 4 bytes |
 | 6 | `u8` | Item width: 0 (implicit), 2 or 4 bytes |
 | 7 | `u8` | Reserved, zero |
@@ -100,7 +101,10 @@ length is a multiple of 16.
 | 32 | `u32` | Offset of vertex items: `n ×` item width |
 | 36 | `u32` | Offset of item starts: `(p + 1) × u32` |
 | 40 | `u32` | Offset of item features: `p × u32` |
-| 44 | 20 bytes | Reserved, zero |
+| 44 | `u32` | The kind's own stream; label: offset of label parameters, `p × 12` bytes; zero for other kinds |
+| 48 | `u32` | Label: offset of the string table; zero otherwise |
+| 52 | `u32` | Label: string count `s`; zero otherwise |
+| 56 | 8 bytes | Reserved, zero |
 
 Offsets are from the start of the payload. An empty stream has offset 0.
 
@@ -121,6 +125,19 @@ Offsets are from the start of the payload. An empty stream has offset 0.
 - **Indices** (fills only). Triangles over the section's vertices, three
   per triangle, counter-clockwise or clockwise as the triangulation gave
   them.
+- **Label parameters** (labels only, #699 phase 5). 12 bytes per label:
+  priority `u16` (lower places first), placement `u8` (1 beside a point,
+  2 centred on an area, 3 along a line), a zero byte, angle `u16` (lines:
+  the line's direction in 1/65536 of a turn, clockwise from east), straight
+  run `u16` (lines: how far the line stays within 15° of that direction,
+  centred on the anchor, in pixels of the tile's level, saturating) and
+  text `u32` (an index into the section's string table).
+- **String table** (labels only). `(s + 1) × u32` byte offsets, the first
+  0, then the UTF-8 bytes they delimit. A text appears once per tile's
+  section however many labels use it. String tables are the payload's last
+  streams, from the header's text offset: everything the GPU reads lies
+  before it, and the renderer copies only `TileView::gpu_len` bytes, so no
+  text reaches GPU memory.
 
 Widths follow the counts, so no count is capped: indices are 2 bytes when
 the section has at most 65 536 vertices, else 4; vertex items are 2 bytes
@@ -132,9 +149,10 @@ when it has at most 65 536 items, else 4. Points have item width 0: vertex
 | Fill | triangles, a multiple of 3 | one ring | every item has at least three vertices, in ring order, closing from the last to the first; a polygon's rings are consecutive items of its feature and its triangles index across them |
 | Line | none | one polyline run | every item has at least two vertices; consecutive vertices of an item form segments |
 | Point | none | one point | item width 0, item count = vertex count |
+| Label | none | one label | as a point: the vertex is the label's anchor; one parameter entry per item |
 
 A tile holds at most one section of each kind per layer, in layer order,
-fill before line before point.
+fill before line before point before label.
 
 ### Reading
 
@@ -165,8 +183,22 @@ that passes `parse` can only draw wrongly inside the tile arena.
    vertex.
 5. **Quantize and triangulate.** Vertices are quantized; repeated ones are
    merged; polygons with their holes are triangulated with earcut.
-6. **Write.** Each layer's fills, lines and points become sections; an empty
-   tile is not written and its subtree is skipped.
+6. **Labels** (layers named in `ImportOptions::labels`). A feature's text
+   is its first present attribute of the list (`NAME_KO`, then `NAME`).
+   Anchors: a point feature's first point; an area's `LABEL_X`/`LABEL_Y`
+   (longitude, latitude) when the layer has both, otherwise the pole of
+   inaccessibility of its largest outer ring (polylabel); along a line,
+   candidates every 256 px at the deepest level, candidate `k` appearing
+   from the level whose doubled spacing still divides its position, so a
+   level's candidates are a subset of the next's. An anchor is written into
+   the one tile whose own rectangle (half-open, not the buffer) holds it.
+   Priority is the rank of `LabelOptions::priority` (missing values last),
+   else larger areas and longer lines first. Below the deepest level a tile
+   keeps one anchor per 64 × 64 px cell, the parent tile's kept anchors
+   first, then by priority, feature and anchor: a label kept at one level is
+   kept at every deeper one.
+7. **Write.** Each layer's fills, lines, points and labels become sections;
+   an empty tile is not written and its subtree is skipped.
 
 The deepest level is chosen from the data unless given: about four pixels
 per median path segment (at most level 20), and for points the first level
@@ -179,6 +211,20 @@ Measured on Natural Earth 1:10m (release build, one thread):
 | admin 0 countries | 13.3 MB | 0–7 | 11 370 | 1.60 M (1.51 M triangles) | 19.5 MB | 11.2 MB | 0.67 s |
 | roads | 50.5 MB | 0–7 | 3 710 | 2.34 M | 18.7 MB | 11.4 MB | 1.2 s |
 | populated places | 4.9 MB | 0–5 | 551 | 47 k | 1.06 MB | 0.67 MB | 0.15 s |
+
+With labels (`NAME_KO` then `NAME`; priority `LABELRANK`, `SCALERANK`,
+`scalerank`), tile payloads grow as follows; the text is outside what the
+GPU copies:
+
+| Input | Labels written (all levels) | Text bytes | Payloads | Archive |
+| --- | --- | --- | --- | --- |
+| admin 0 countries | 1 408 | 33 KB | +134 KB (+0.7 %) | +146 KB (+0.7 %) |
+| roads | 1 750 | 16 KB | +123 KB (+0.7 %) | +123 KB (+0.7 %) |
+| populated places | 10 971 | 182 KB | +496 KB (+79 %) | +496 KB (+16 %) |
+
+A label costs about 24 bytes besides its text (anchor, item start,
+feature, parameters). The places archive is mostly points, so its labels
+weigh the most there.
 
 The archive holds every level and the triangles ready to draw, so it is
 larger than a decoded-at-load format such as MVT; what it saves is the work

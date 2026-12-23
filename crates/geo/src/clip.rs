@@ -22,11 +22,17 @@ pub(crate) struct Geo {
     pub polys: Vec<Poly>,
     pub lines: Vec<(u32, u32)>,
     pub points: Vec<(u32, [f64; 2])>,
+    /// `(anchor, position)` of every label anchor: the anchor indexes the
+    /// layer's label set.
+    pub labels: Vec<(u32, [f64; 2])>,
 }
 
 impl Geo {
     pub(crate) fn is_empty(&self) -> bool {
-        self.polys.is_empty() && self.lines.is_empty() && self.points.is_empty()
+        self.polys.is_empty()
+            && self.lines.is_empty()
+            && self.points.is_empty()
+            && self.labels.is_empty()
     }
 
     pub(crate) fn path(&self, i: u32) -> &[Pt] {
@@ -93,6 +99,7 @@ impl Geo {
         out.polys.clear();
         out.lines.clear();
         out.points.clear();
+        out.labels.clear();
         let mut a: Vec<Pt> = Vec::new();
         let mut b: Vec<Pt> = Vec::new();
         for poly in &self.polys {
@@ -141,6 +148,11 @@ impl Geo {
         for &(feature, [x, y]) in &self.points {
             if x >= bounds[0] && x <= bounds[2] && y >= bounds[1] && y <= bounds[3] {
                 out.points.push((feature, [x, y]));
+            }
+        }
+        for &(anchor, [x, y]) in &self.labels {
+            if x >= bounds[0] && x <= bounds[2] && y >= bounds[1] && y <= bounds[3] {
+                out.labels.push((anchor, [x, y]));
             }
         }
     }

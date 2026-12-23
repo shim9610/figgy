@@ -603,3 +603,216 @@ fn byte_ranges_serve_the_same_tiles_as_the_whole_archive() {
     assert!(ranges.supply_tile(first, wrong).is_err());
     assert!(PmTilesRanges::new(bytes::Bytes::from_static(b"not an archive")).is_err());
 }
+
+/// Every label of an archive: (level, layer, feature, text, placement,
+/// lon/lat, priority).
+type LabelRow = (u8, u32, u32, String, fgm::LabelPlacement, [f64; 2], u16);
+
+fn labels_of(tiles: &[(TileId, Vec<u8>)]) -> Vec<LabelRow> {
+    let mut out = Vec::new();
+    for (tile, bytes) in tiles {
+        let view = TileView::parse(bytes).unwrap();
+        for i in 0..view.section_count() {
+            let s = view.section(i).unwrap();
+            if s.kind != SectionKind::Label {
+                continue;
+            }
+            // A tile's string table holds each text once.
+            let texts: Vec<&str> = (0..s.string_count)
+                .map(|k| view.string(&s, k).unwrap())
+                .collect();
+            let mut unique = texts.clone();
+            unique.sort_unstable();
+            unique.dedup();
+            assert_eq!(unique.len(), texts.len(), "{tile:?}: {texts:?}");
+            for k in 0..s.item_count {
+                let l = view.label(&s, k).unwrap();
+                let pos = lon_lat(&view, &s, k, *tile);
+                // The anchor lies in the tile's own rectangle.
+                let [wx, wy] = mercator::lon_lat_to_world(pos[0], pos[1]);
+                let n = (1u64 << tile.z) as f64;
+                let (tx, ty) = (wx * n - f64::from(tile.x), wy * n - f64::from(tile.y));
+                assert!((-1e-4..=1.0 + 1e-4).contains(&tx) && (-1e-4..=1.0 + 1e-4).contains(&ty));
+                out.push((
+                    tile.z,
+                    s.layer,
+                    view.item_feature(&s, k),
+                    view.string(&s, l.text).unwrap().to_owned(),
+                    l.placement,
+                    pos,
+                    l.priority,
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Labels: points, areas and lines get anchors with the first present text
+/// attribute; a point or area label is written once per level; a label kept
+/// at one level is kept at every deeper one; text never reaches the bytes
+/// the GPU copies.
+#[test]
+fn labels_are_anchored_once_per_level_and_nested() {
+    let mut importer = Importer::new(ImportOptions {
+        max_zoom: Some(10),
+        labels: vec![figgy_geo::LabelOptions {
+            layer: "city".into(),
+            text: vec!["name_ko".into(), "name".into()],
+            priority: Some(figgy_geo::LabelPriority {
+                attribute: "pop".into(),
+                ascending: false,
+            }),
+        }],
+        ..ImportOptions::default()
+    });
+    let korean = GEOJSON.replace(
+        r#""name": "park", "pop": 12.5"#,
+        r#""name": "park", "name_ko": "공원", "pop": 12.5"#,
+    );
+    importer.add_geojson("city", korean.as_bytes()).unwrap();
+    let path = temp("labels.pmtiles");
+    let stats = importer
+        .write_pmtiles(std::fs::File::create(&path).unwrap())
+        .unwrap();
+    let (_, tiles) = read_archive(&path);
+    let labels = labels_of(&tiles);
+    assert_eq!(stats.labels as usize, labels.len());
+    let mut station_shown = false;
+    for z in 0..=10u8 {
+        let at = |f: u32| labels.iter().filter(|l| l.0 == z && l.2 == f).count();
+        // The park (higher priority) at every level, once. The station
+        // shares the park's 64-pixel cell at shallow levels and loses it;
+        // once shown, it stays, once per level.
+        assert_eq!(at(0), 1, "park at {z}");
+        assert!(at(2) <= 1, "station at {z}");
+        if station_shown {
+            assert_eq!(at(2), 1, "station kept at {z}");
+        }
+        station_shown |= at(2) == 1;
+    }
+    assert!(station_shown);
+    let park = labels.iter().find(|l| l.2 == 0).unwrap();
+    assert_eq!(
+        (park.3.as_str(), park.4),
+        ("공원", fgm::LabelPlacement::Area)
+    );
+    // The park's anchor is inside the outer ring and outside the hole.
+    let [lon, lat] = park.5;
+    assert!((126.90..127.10).contains(&lon) && (37.50..37.60).contains(&lat));
+    assert!(!((126.95..127.00).contains(&lon) && (37.52..37.55).contains(&lat)));
+    let station = labels.iter().find(|l| l.2 == 2).unwrap();
+    assert_eq!(station.3, "station");
+    assert!((station.5[0] - 126.9707).abs() < 1e-4);
+    // Priority follows `pop` descending; the station has none and is last.
+    assert!(park.6 < station.6);
+    // The river (0.4° long) has line candidates at the deep levels only.
+    let river: Vec<&LabelRow> = labels.iter().filter(|l| l.2 == 1).collect();
+    assert!(!river.is_empty());
+    assert!(
+        river
+            .iter()
+            .all(|l| l.4 == fgm::LabelPlacement::Line && l.3 == "river")
+    );
+    let shallowest = river.iter().map(|l| l.0).min().unwrap();
+    for z in shallowest..10 {
+        let here: Vec<[f64; 2]> = river.iter().filter(|l| l.0 == z).map(|l| l.5).collect();
+        let deeper: Vec<[f64; 2]> = river.iter().filter(|l| l.0 == z + 1).map(|l| l.5).collect();
+        for p in &here {
+            assert!(
+                deeper
+                    .iter()
+                    .any(|q| (p[0] - q[0]).abs() < 1e-4 && (p[1] - q[1]).abs() < 1e-4),
+                "candidate {p:?} at {z} missing at {}",
+                z + 1
+            );
+        }
+        assert!(deeper.len() >= here.len());
+    }
+    // Text sits after every stream the GPU reads.
+    assert!(stats.label_text_bytes > 0);
+    for (_, bytes) in &tiles {
+        let view = TileView::parse(bytes).unwrap();
+        for i in 0..view.section_count() {
+            let s = view.section(i).unwrap();
+            for off in [
+                s.vertices,
+                s.indices,
+                s.vertex_items,
+                s.item_starts,
+                s.item_features,
+                s.label_params,
+            ] {
+                assert!((off as usize) < view.gpu_len() || off == 0);
+            }
+        }
+    }
+}
+
+/// Dense labels thin to one per 64-pixel cell below the deepest level, and
+/// every label shown at a level stays at the deeper ones (nested), whatever
+/// the count (G8: no cap on labels).
+#[test]
+fn dense_labels_thin_by_cell_and_nest() {
+    let mut features = Vec::new();
+    for i in 0..3000 {
+        let lon = 6.0 + (i % 60) as f64 * 0.07;
+        let lat = 46.0 + (i / 60) as f64 * 0.03;
+        features.push(format!(
+            r#"{{"type":"Feature","properties":{{"n":"p{i}","rank":{}}},"geometry":{{"type":"Point","coordinates":[{lon},{lat}]}}}}"#,
+            i % 7
+        ));
+    }
+    let geojson = format!(
+        r#"{{"type":"FeatureCollection","features":[{}]}}"#,
+        features.join(",")
+    );
+    let max = 9u8;
+    let mut importer = Importer::new(ImportOptions {
+        max_zoom: Some(max),
+        labels: vec![figgy_geo::LabelOptions {
+            layer: "p".into(),
+            text: vec!["n".into()],
+            priority: Some(figgy_geo::LabelPriority {
+                attribute: "rank".into(),
+                ascending: true,
+            }),
+        }],
+        ..ImportOptions::default()
+    });
+    importer.add_geojson("p", geojson.as_bytes()).unwrap();
+    let path = temp("dense-labels.pmtiles");
+    importer
+        .write_pmtiles(std::fs::File::create(&path).unwrap())
+        .unwrap();
+    let (_, tiles) = read_archive(&path);
+    let labels = labels_of(&tiles);
+    let at = |z: u8| -> std::collections::HashSet<u32> {
+        labels.iter().filter(|l| l.0 == z).map(|l| l.2).collect()
+    };
+    assert_eq!(at(max).len(), 3000, "the deepest level keeps every label");
+    for z in 0..max {
+        let cell = 64.0 / (512.0 * (1u64 << z) as f64);
+        let mut cells = std::collections::HashSet::new();
+        for l in labels.iter().filter(|l| l.0 == z) {
+            let [x, y] = mercator::lon_lat_to_world(l.5[0], l.5[1]);
+            assert!(
+                cells.insert(((x / cell) as u64, (y / cell) as u64)),
+                "two in one cell at {z}"
+            );
+        }
+        assert!(
+            at(z).is_subset(&at(z + 1)),
+            "level {z} not nested in {}",
+            z + 1
+        );
+    }
+    // The shallowest level keeps the best-ranked labels it can.
+    let top = labels
+        .iter()
+        .filter(|l| l.0 == 0)
+        .map(|l| l.6)
+        .max()
+        .unwrap();
+    assert_eq!(top, 0, "rank 0 wins every cell at level 0");
+}

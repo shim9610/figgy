@@ -36,6 +36,7 @@
 )]
 
 mod clip;
+mod label;
 #[cfg(feature = "source")]
 mod ranges;
 #[cfg(feature = "source")]
@@ -124,6 +125,33 @@ pub struct ImportOptions {
     /// every attribute. Tiles carry only feature ids, so attributes cost
     /// nothing per tile either way.
     pub attributes: Option<Vec<String>>,
+    /// The layers whose features are labelled (#699 phase 5). Each label
+    /// anchor is written into one tile per level with its priority and its
+    /// text; the tile's string table holds each distinct text once. Empty
+    /// by default: no labels.
+    pub labels: Vec<LabelOptions>,
+}
+
+/// How one layer is labelled.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LabelOptions {
+    /// The layer, by name.
+    pub layer: String,
+    /// The attributes tried in order: the first a feature has is its text
+    /// (for example `NAME_KO`, then `NAME`). A feature with none of them
+    /// is not labelled.
+    pub text: Vec<String>,
+    /// The number attribute that orders the labels; `None` places larger
+    /// areas and longer lines first, then input order.
+    pub priority: Option<LabelPriority>,
+}
+
+/// A priority attribute: a number column, smaller values first when
+/// `ascending` (a rank), larger first otherwise (a population).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LabelPriority {
+    pub attribute: String,
+    pub ascending: bool,
 }
 
 impl Default for ImportOptions {
@@ -134,6 +162,7 @@ impl Default for ImportOptions {
             simplify_px: 0.5,
             buffer: fgm::DEFAULT_BUFFER,
             attributes: None,
+            labels: Vec::new(),
         }
     }
 }
@@ -149,6 +178,10 @@ pub struct ImportStats {
     pub bytes: u64,
     pub vertices: u64,
     pub triangles: u64,
+    /// Label anchors written, over every tile and level.
+    pub labels: u64,
+    /// Bytes of the tiles' string tables (included in `bytes`).
+    pub label_text_bytes: u64,
 }
 
 /// Collects layers from input files, then writes the pyramid.
@@ -313,6 +346,11 @@ impl Importer {
         }
         if self.options.buffer > 65_536 {
             return Err(GeoError::Option("buffer past one tile"));
+        }
+        for l in &self.options.labels {
+            if !self.layers.iter().any(|layer| layer.name == l.layer) {
+                return Err(GeoError::Option("labels name a layer that was not added"));
+            }
         }
         Ok(max)
     }
