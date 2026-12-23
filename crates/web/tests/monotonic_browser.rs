@@ -12,9 +12,9 @@
 
 mod support;
 
-use figgy::FiggyChart;
 use renderer::layout::{ChartArea, Rect};
 use renderer::{Chart, SeriesConfig};
+use support::PageChart;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::*;
 use web_sys::HtmlCanvasElement;
@@ -58,13 +58,13 @@ fn value(i: usize) -> f64 {
     150.0 * (i as f64 * 0.01).sin()
 }
 
-fn needs(chart: &FiggyChart) -> serde_json::Value {
+fn needs(chart: &mut PageChart) -> serde_json::Value {
     serde_json::from_str(&support::text_of(&chart.needs_source().unwrap())).unwrap()
 }
 
 #[wasm_bindgen_test(async)]
 async fn typed_arrays_feed_set_append_pick_and_export() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let series = vec![
         SeriesConfig::monotonic_line("a", "daq", 0),
         SeriesConfig::monotonic_line("b", "daq", 1),
@@ -76,7 +76,7 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
     chart
         .set_monotonic_document(support::js(&config()), support::js_text(&series_json))
         .unwrap();
-    assert_eq!(needs(&chart)[0]["change"], "NotBuilt");
+    assert_eq!(needs(&mut chart)[0]["change"], "NotBuilt");
 
     // One Float64Array per channel.
     let a: Vec<f64> = (0..N).map(value).collect();
@@ -94,7 +94,7 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
     ))
     .unwrap();
     assert_eq!(update["len"], N);
-    assert_eq!(needs(&chart), serde_json::json!([]));
+    assert_eq!(needs(&mut chart), serde_json::json!([]));
     chart.frame().unwrap();
 
     // One interleaved Int16Array, a timestamp column first.
@@ -163,7 +163,7 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
     ))
     .unwrap();
     assert_eq!(update["x_range"][0], 100.0);
-    assert_eq!(needs(&chart), serde_json::json!([]));
+    assert_eq!(needs(&mut chart), serde_json::json!([]));
     chart.frame().unwrap();
 
     // A zoom through the general config call would move the x-to-pixel
@@ -190,7 +190,7 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
     assert_eq!(zoomed.bottom_x.max, 500.0);
     // A style edit needs no source.
     chart.apply_theme("midnight").unwrap();
-    assert_eq!(needs(&chart), serde_json::json!([]));
+    assert_eq!(needs(&mut chart), serde_json::json!([]));
     // A resize moves the mapping: the plain call is refused, the
     // monotonic one reduces the group again from its source.
     assert_eq!(
@@ -201,14 +201,14 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
     chart
         .resize_monotonic(WIDTH / 2, HEIGHT / 2, sources(&a, &b), JsValue::UNDEFINED)
         .unwrap();
-    assert_eq!(needs(&chart), serde_json::json!([]));
+    assert_eq!(needs(&mut chart), serde_json::json!([]));
     chart.frame().unwrap();
     chart
         .resize_monotonic(WIDTH, HEIGHT, sources(&a, &b), JsValue::UNDEFINED)
         .unwrap();
     // The layout fit takes the source too.
     chart.fit_layout(Some(sources(&a, &b))).unwrap();
-    assert_eq!(needs(&chart), serde_json::json!([]));
+    assert_eq!(needs(&mut chart), serde_json::json!([]));
     chart.frame().unwrap();
 
     // A plot-area resize gesture proposes a plot rect and applies nothing;
@@ -259,7 +259,7 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
         u64::from(resized.data_area().unwrap().0.width),
         rect["width"].as_u64().unwrap()
     );
-    assert_eq!(needs(&chart), serde_json::json!([]));
+    assert_eq!(needs(&mut chart), serde_json::json!([]));
     chart.frame().unwrap();
 
     // A pick lands on a kept point and reports its logical index; the
@@ -287,7 +287,7 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
 /// `code` `"monotonic_fill"`, changing nothing.
 #[wasm_bindgen_test(async)]
 async fn a_fill_to_the_baseline_draws_and_exports() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let a: Vec<f64> = (0..N).map(value).collect();
     let b: Vec<f64> = (0..N).map(|i| -value(i)).collect();
     let plain = vec![

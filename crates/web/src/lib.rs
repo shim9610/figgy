@@ -3930,7 +3930,7 @@ mod web {
     #[cfg(feature = "debug-api")]
     use crate::borrowed_column::BorrowedCastF32Column;
     use crate::borrowed_column::{
-        BorrowedF32Column, BorrowedF64Column, BorrowedU32Column, JsStreamColumn,
+        JsF32StreamSource, JsF64StreamSource, JsStreamColumn, JsU32Column,
     };
     use crate::{
         ColumnRegistryAction, FrameDecision, ShownDocument, annotation_preview_json,
@@ -3942,12 +3942,39 @@ mod web {
 
     mod chart;
     pub use chart::{
-        FiggyChart, FiggyReadiness, auto_layout, convert_boxplot_document,
-        convert_categorical_document, convert_radar_document, default_config, draw_style_modes,
-        draw_style_param_specs, normalize_config, rich_text_from_tex, validate_config,
+        FiggyReadiness, auto_layout, convert_boxplot_document, convert_categorical_document,
+        convert_radar_document, default_config, draw_style_modes, draw_style_param_specs,
+        normalize_config, rich_text_from_tex, validate_config,
     };
+    mod page;
+    pub(crate) use chart::ChartState;
+    #[allow(unused_imports)]
+    use chart::documents::DocumentsPage;
+    #[allow(unused_imports)]
+    use chart::frame::FramePage;
+    #[allow(unused_imports)]
+    use chart::lifecycle::LifecyclePage;
+    #[allow(unused_imports)]
+    use chart::state::StatePage;
+    use chart::{
+        POOL_CAPACITY, create_options, new_chart_state, observe_init_progress, remove_chart_state,
+    };
+    #[allow(unused_imports)]
+    use columns::ColumnsPage;
+    #[allow(unused_imports)]
+    pub(crate) use decorations::DecorationsPage;
+    #[allow(unused_imports)]
+    use export::ExportPage;
+    pub(crate) use page::{ChartCtx, ExportFormat, ExportState};
+    pub use page::{FiggyExportStep, FiggyPage, FiggyPoolRelease};
+    #[allow(unused_imports)]
+    use picking::PickingPage;
+    #[allow(unused_imports)]
+    use picking::selection_details::SelectionDetailsPage;
+    #[allow(unused_imports)]
+    use streaming::StreamingPage;
     mod columns;
-    pub use columns::ColumnUploadHandle;
+    pub use columns::{ColumnTransaction, ColumnUploadHandle};
     use columns::{VectorColumns, referenced_columns, vector_columns};
     pub(crate) mod convert;
     pub use convert::{ColorCycle, color_cycle_css};
@@ -3994,6 +4021,19 @@ mod web {
 
         wasm_bindgen_test_configure!(run_in_browser);
 
+        /// The id of the one chart on a test page.
+        const TEST_CHART: &str = "chart";
+
+        /// A page with one chart, `TEST_CHART`, drawn into `canvas`.
+        async fn new_page(canvas: HtmlCanvasElement) -> FiggyPage {
+            let mut page = FiggyPage::create(JsValue::UNDEFINED)
+                .await
+                .expect("create page");
+            page.add_chart(TEST_CHART.into(), canvas)
+                .expect("add the test chart");
+            page
+        }
+
         /// The JSON text `text` as the object a call takes (#499).
         fn js_text(text: &str) -> JsValue {
             js_sys::JSON::parse(text).unwrap()
@@ -4008,7 +4048,7 @@ mod web {
         /// `label` when it is not empty, through `setSeries`: what the
         /// removed `add_line_series` registered (#499).
         fn add_line(
-            chart: &mut FiggyChart,
+            chart: &mut ChartCtx<'_>,
             id: &str,
             x: &str,
             y: &str,
@@ -4078,7 +4118,7 @@ mod web {
             hasher.finish()
         }
 
-        fn snapshot(chart: &FiggyChart) -> FiggyAuthority {
+        fn snapshot(chart: &ChartCtx<'_>) -> FiggyAuthority {
             let pool = chart.renderer.pool();
             let mut ids = chart
                 .renderer
@@ -4114,11 +4154,19 @@ mod web {
                 config: chart.chart_config().unwrap().clone(),
                 series: chart.chart_series().unwrap().to_vec(),
                 column_revisions,
-                legend_auto_managed: chart.legend_auto_managed,
-                color_seq: chart.color_seq,
-                chart_stamp: chart.renderer.chart(chart.chart_id).unwrap().render_stamp(),
+                legend_auto_managed: chart.c.legend_auto_managed,
+                color_seq: chart.c.color_seq,
+                chart_stamp: chart
+                    .renderer
+                    .chart(chart.c.chart_id)
+                    .unwrap()
+                    .render_stamp(),
                 visual_revision: chart.renderer.visual_revision(),
-                picker_visible_selection: chart.renderer.chart(chart.chart_id).unwrap().selection(),
+                picker_visible_selection: chart
+                    .renderer
+                    .chart(chart.c.chart_id)
+                    .unwrap()
+                    .selection(),
                 pending_maintenance: chart.renderer.has_pending_maintenance(),
                 pool: PoolAuthority {
                     buffer: buffer_identity(pool.buffer()),
@@ -4131,24 +4179,34 @@ mod web {
             }
         }
 
-        async fn chart_with_stable_extent() -> FiggyChart {
-            let mut chart = FiggyChart::create(canvas()).await.expect("create chart");
+        async fn chart_with_stable_extent() -> FiggyPage {
+            let mut page = new_page(canvas()).await;
+            let mut chart = page.chart(TEST_CHART).expect("the test chart");
             chart
-                .register_column_f64("stable-x", &[0.0, 1.0, 2.0])
+                .renderer
+                .web_register_column_f64(
+                    "stable-x",
+                    js_sys::Float64Array::from(&[0.0, 1.0, 2.0][..]),
+                )
                 .unwrap();
             chart
-                .register_column_f64("stable-y", &[2.0, 3.0, 4.0])
+                .renderer
+                .web_register_column_f64(
+                    "stable-y",
+                    js_sys::Float64Array::from(&[2.0, 3.0, 4.0][..]),
+                )
                 .unwrap();
             add_line(&mut chart, "stable", "stable-x", "stable-y", 2.0, "stable").unwrap();
-            chart.ensure_extent_engine().await.unwrap();
+            chart.renderer.web_ensure_extent_engine().await.unwrap();
             chart.auto_fit_all(0.0).await.unwrap();
-            chart
+            page
         }
 
         #[wasm_bindgen_test(async)]
         async fn real_load_demo_late_abort_preserves_every_authority_then_retries() {
             set_load_demo_abort_before_renderer_commit(false);
-            let mut chart = chart_with_stable_extent().await;
+            let mut page = chart_with_stable_extent().await;
+            let mut chart = page.chart(TEST_CHART).expect("the test chart");
             chart
                 .renderer
                 .enable_gpu_picking(renderer::PickingOptions::new())
@@ -4156,7 +4214,7 @@ mod web {
                 .unwrap();
             chart
                 .renderer
-                .chart_mut(chart.chart_id)
+                .chart_mut(chart.c.chart_id)
                 .unwrap()
                 .prepare_picking()
                 .unwrap();
@@ -4205,7 +4263,8 @@ mod web {
         #[wasm_bindgen_test(async)]
         async fn a_column_batch_registers_every_column_in_one_upload() {
             const N: usize = 16;
-            let mut chart = FiggyChart::create(canvas()).await.expect("create chart");
+            let mut page = new_page(canvas()).await;
+            let chart = page.chart(TEST_CHART).expect("the test chart");
             let ids: Vec<String> = (0..N).map(|c| format!("g{c}")).collect();
             // A grid whose values need the low half: the integer part alone would
             // round away the +0.125 / +0.875 offsets in f32.
@@ -4218,7 +4277,8 @@ mod web {
                 .gpu_memory_usage()
                 .creations_of(renderer::GpuResourceKind::ColumnPool);
             chart
-                .register_columns_f64(ids.clone(), &data, N)
+                .renderer
+                .web_register_columns_f64(ids.clone(), js_sys::Float64Array::from(&data[..]), N)
                 .expect("batch register");
             let creations = chart
                 .renderer
@@ -4249,7 +4309,12 @@ mod web {
             // A second batch naming one of the same ids is rejected whole.
             let clash = vec![format!("fresh"), ids[0].clone()];
             let small: Vec<f64> = vec![0.0; 2 * N];
-            assert!(chart.register_columns_f64(clash, &small, N).is_err());
+            assert!(
+                chart
+                    .renderer
+                    .web_register_columns_f64(clash, js_sys::Float64Array::from(&small[..]), N)
+                    .is_err()
+            );
             assert!(chart.renderer.logical_column("fresh").is_none());
         }
 
@@ -4843,11 +4908,13 @@ mod web {
 
         /// A chart drawing `scene`: its columns, record and ragged columns
         /// registered through the JS API, then its config and series set.
-        async fn scene_chart(scene: &SelectionScene) -> FiggyChart {
-            let mut chart = FiggyChart::create(canvas()).await.expect("create chart");
+        async fn scene_chart(scene: &SelectionScene) -> FiggyPage {
+            let mut page = new_page(canvas()).await;
+            let mut chart = page.chart(TEST_CHART).expect("the test chart");
             for (id, data) in &scene.columns {
                 chart
-                    .register_column_f64(id, data)
+                    .renderer
+                    .web_register_column_f64(id, js_sys::Float64Array::from(&data[..]))
                     .unwrap_or_else(|e| panic!("{}: column {id}: {e:?}", scene.name));
             }
             if let Some((id, fields)) = &scene.record {
@@ -4861,12 +4928,18 @@ mod web {
                     .unwrap();
                 }
                 chart
-                    .register_record(id, object.into())
+                    .renderer
+                    .web_register_record(id, object.into())
                     .unwrap_or_else(|e| panic!("{}: record: {e:?}", scene.name));
             }
             for (id, values, offsets) in &scene.ragged {
                 chart
-                    .register_ragged(id, values, offsets)
+                    .renderer
+                    .web_register_ragged(
+                        id,
+                        js_sys::Float64Array::from(&values[..]),
+                        js_sys::Float64Array::from(&offsets[..]),
+                    )
                     .unwrap_or_else(|e| panic!("{}: ragged: {e:?}", scene.name));
             }
             let mut config = chart.chart_config().unwrap().clone();
@@ -4879,7 +4952,7 @@ mod web {
                     &serde_json::to_string(&[scene.series.clone()]).unwrap(),
                 ))
                 .unwrap_or_else(|e| panic!("{}: series: {e:?}", scene.name));
-            chart
+            page
         }
 
         /// SELECTION_READBACK_LEN (#152): `read_selection_samples` answers
@@ -4890,11 +4963,18 @@ mod web {
         #[wasm_bindgen_test(async)]
         async fn selection_readback_answers_one_value_per_sample() {
             const LEN: usize = 32;
-            let mut chart = FiggyChart::create(canvas()).await.expect("create chart");
+            let mut page = new_page(canvas()).await;
+            let chart = page.chart(TEST_CHART).expect("the test chart");
             let a: Vec<f64> = (0..LEN).map(|i| i as f64 * 0.25 - 3.0).collect();
             let b: Vec<f64> = (0..LEN).map(|i| 1000.0 + i as f64 * 0.5).collect();
-            chart.register_column_f64("ra", &a).unwrap();
-            chart.register_column_f64("rb", &b).unwrap();
+            chart
+                .renderer
+                .web_register_column_f64("ra", js_sys::Float64Array::from(&a[..]))
+                .unwrap();
+            chart
+                .renderer
+                .web_register_column_f64("rb", js_sys::Float64Array::from(&b[..]))
+                .unwrap();
             for count in [0usize, 1, 64] {
                 let samples: Vec<(String, usize)> = (0..count)
                     .map(|k| {
@@ -4902,7 +4982,11 @@ mod web {
                         (column.to_string(), (k * 7) % LEN)
                     })
                     .collect();
-                let values = chart.read_selection_samples(&samples).await.unwrap();
+                let values = chart
+                    .renderer
+                    .web_read_selection_samples(&samples)
+                    .await
+                    .unwrap();
                 assert_eq!(values.len(), samples.len(), "{count} samples");
                 for (k, (column, index)) in samples.iter().enumerate() {
                     let registered = if column == "ra" { a[*index] } else { b[*index] };
@@ -4911,13 +4995,15 @@ mod web {
             }
             assert!(
                 chart
-                    .read_selection_samples(&[("ra".into(), LEN)])
+                    .renderer
+                    .web_read_selection_samples(&[("ra".into(), LEN)])
                     .await
                     .is_err()
             );
             assert!(
                 chart
-                    .read_selection_samples(&[("missing".into(), 0)])
+                    .renderer
+                    .web_read_selection_samples(&[("missing".into(), 0)])
                     .await
                     .is_err()
             );
@@ -4933,7 +5019,8 @@ mod web {
         #[wasm_bindgen_test(async)]
         async fn selection_details_answers_every_branch() {
             for scene in selection_scenes() {
-                let mut chart = scene_chart(&scene).await;
+                let mut page = scene_chart(&scene).await;
+                let mut chart = page.chart(TEST_CHART).expect("the test chart");
                 let mut config = chart.chart_config().unwrap().clone();
                 config.picked_data = Some(
                     renderer::config::DataSelectionsConfig::new()
@@ -5055,16 +5142,15 @@ mod web {
         }"#;
 
         /// Remove every registered column of `chart` in turn.
-        fn remove_every_column(chart: &mut FiggyChart, at: &str) {
-            let mut ids = chart
+        fn remove_every_column(page: &mut FiggyPage, at: &str) {
+            let mut ids = page
                 .renderer
                 .logical_column_ids()
                 .map(str::to_string)
                 .collect::<Vec<_>>();
             ids.sort();
             for id in ids {
-                chart
-                    .remove_column(&id)
+                page.remove_page_column(&id)
                     .unwrap_or_else(|error| panic!("{at}: remove_column {id}: {error:?}"));
             }
         }
@@ -5080,9 +5166,16 @@ mod web {
         /// component), its record and ragged columns.
         #[wasm_bindgen_test(async)]
         async fn every_series_change_commits_or_rejects_whole() {
-            let mut chart = FiggyChart::create(canvas()).await.expect("create chart");
-            chart.register_column_f64("lx", &[0.0, 1.0, 2.0]).unwrap();
-            chart.register_column_f64("ly", &[2.0, 3.0, 4.0]).unwrap();
+            let mut page = new_page(canvas()).await;
+            let mut chart = page.chart(TEST_CHART).expect("the test chart");
+            chart
+                .renderer
+                .web_register_column_f64("lx", js_sys::Float64Array::from(&[0.0, 1.0, 2.0][..]))
+                .unwrap();
+            chart
+                .renderer
+                .web_register_column_f64("ly", js_sys::Float64Array::from(&[2.0, 3.0, 4.0][..]))
+                .unwrap();
             add_line(&mut chart, "a", "lx", "ly", 2.0, "A").unwrap();
             add_line(&mut chart, "a", "lx", "ly", 3.0, "").unwrap();
             add_line(&mut chart, "b", "lx", "ly", 2.0, "B").unwrap();
@@ -5138,32 +5231,38 @@ mod web {
                 .set_categorical_document(js_text(CATEGORICAL_DOCUMENT), None)
                 .unwrap();
             assert!(chart.set_categorical_document(js_text("42"), None).is_err());
-            remove_every_column(&mut chart, "categorical document");
+            remove_every_column(&mut page, "categorical document");
+            let mut chart = page.chart(TEST_CHART).expect("the test chart");
             chart
                 .set_boxplot_document(js_text(BOXPLOT_DOCUMENT), None)
                 .unwrap();
             assert!(chart.set_boxplot_document(js_text("42"), None).is_err());
-            remove_every_column(&mut chart, "box plot document");
+            remove_every_column(&mut page, "box plot document");
+            let mut chart = page.chart(TEST_CHART).expect("the test chart");
             chart
                 .set_radar_document(js_text(RADAR_DOCUMENT), None)
                 .unwrap();
             assert!(chart.set_radar_document(js_text("42"), None).is_err());
-            remove_every_column(&mut chart, "radar document");
-            assert!(!chart.remove_column("missing").unwrap());
+            remove_every_column(&mut page, "radar document");
+            assert!(!page.remove_page_column("missing").unwrap());
 
             // Each column a series of every kind reads, removed and put
             // back: the series goes with it and comes back with it.
             for scene in selection_scenes() {
-                let mut chart = scene_chart(&scene).await;
+                let mut page = scene_chart(&scene).await;
                 let series_json = serde_json::to_string(&[scene.series.clone()]).unwrap();
                 for (id, data) in &scene.columns {
-                    assert!(chart.remove_column(id).unwrap(), "{}: {id}", scene.name);
+                    assert!(page.remove_page_column(id).unwrap(), "{}: {id}", scene.name);
+                    let mut chart = page.chart(TEST_CHART).expect("the test chart");
                     assert!(
                         chart.chart_series().unwrap().is_empty(),
                         "{}: a series reading {id} stays",
                         scene.name
                     );
-                    chart.register_column_f64(id, data).unwrap();
+                    chart
+                        .renderer
+                        .web_register_column_f64(id, js_sys::Float64Array::from(&data[..]))
+                        .unwrap();
                     chart.set_series_json(&series_json).unwrap();
                 }
                 let composites = scene
@@ -5173,7 +5272,7 @@ mod web {
                     .chain(scene.ragged.iter().map(|(id, _, _)| *id));
                 for id in composites {
                     // A record or ragged id is not a registry column.
-                    let _removed = chart.remove_column(id);
+                    let _removed = page.remove_page_column(id);
                 }
             }
         }

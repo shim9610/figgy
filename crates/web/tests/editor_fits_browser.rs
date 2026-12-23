@@ -6,12 +6,12 @@
 //! for a size-mapped point.
 #![cfg(target_arch = "wasm32")]
 
-use figgy::FiggyChart;
 use renderer::{
     Chart, Color, DataRenderType, SeriesConfig, VectorSeries,
     config::{AxisOptions, Config, DataSelectionsConfig, PickedDataRef},
     data_config::{MatrixRef, VectorScale},
 };
+use support::PageChart;
 use wasm_bindgen::JsValue;
 use wasm_bindgen_test::*;
 
@@ -39,11 +39,11 @@ fn assert_range(axis: &AxisOptions, min: f64, max: f64) {
     );
 }
 
-fn config_of(chart: &FiggyChart) -> Config {
+fn config_of(chart: &mut PageChart) -> Config {
     serde_json::from_str(&chart.get_config_json().unwrap()).unwrap()
 }
 
-fn series_of(chart: &FiggyChart) -> Vec<SeriesConfig> {
+fn series_of(chart: &mut PageChart) -> Vec<SeriesConfig> {
     serde_json::from_str(&chart.get_series_json().unwrap()).unwrap()
 }
 
@@ -51,8 +51,8 @@ fn series_of(chart: &FiggyChart) -> Vec<SeriesConfig> {
 /// 100..200, `u` 20..30, `flat` all 3, `zero` all 0) and `pair` (0, 1), a
 /// line `a` on the base layer and a line `b` on an overlay with its own X
 /// axis.
-async fn layered_chart() -> FiggyChart {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+async fn layered_chart() -> PageChart {
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let column = |from: f64, step: f64| -> Vec<f64> {
         (0..=10).map(|i| from + step * f64::from(i)).collect()
     };
@@ -74,7 +74,7 @@ async fn layered_chart() -> FiggyChart {
     chart
         .set_series_json(&serde_json::to_string(&series).unwrap())
         .unwrap();
-    let mut config = config_of(&chart);
+    let mut config = config_of(&mut chart);
     let area = config.chart_area.clone();
     config = Chart::new(config)
         .with_overlay_xy(
@@ -118,7 +118,7 @@ async fn fit_config_fits_a_candidate_without_installing_it() {
     ))
     .unwrap();
     chart.fit_ranges().unwrap();
-    let after = config_of(&chart);
+    let after = config_of(&mut chart);
     assert_eq!(after.bottom_x, at_five.bottom_x, "one fit path");
     assert_eq!(after.left_y, at_five.left_y);
     assert_eq!(after.overlays[0], at_five.overlays[0]);
@@ -136,8 +136,8 @@ async fn fit_config_fits_a_candidate_without_installing_it() {
 // The Y-only fit keeps every X axis exactly as given.
 #[wasm_bindgen_test(async)]
 async fn fit_y_axes_config_keeps_every_x_axis() {
-    let chart = layered_chart().await;
-    let mut candidate = config_of(&chart);
+    let mut chart = layered_chart().await;
+    let mut candidate = config_of(&mut chart);
     candidate.bottom_x.min = 2.0;
     candidate.bottom_x.max = 3.0;
     candidate.overlays[0].x_axis.min = -7.0;
@@ -166,9 +166,9 @@ async fn fit_y_axes_config_keeps_every_x_axis() {
 // does not have.
 #[wasm_bindgen_test(async)]
 async fn fit_config_scoped_moves_only_the_scope() {
-    let chart = layered_chart().await;
+    let mut chart = layered_chart().await;
     let installed = chart.get_config_json().unwrap();
-    let mut candidate = config_of(&chart);
+    let mut candidate = config_of(&mut chart);
     candidate.left_y.min = 4.0;
     candidate.left_y.max = 5.0;
     let json = serde_json::to_string(&candidate).unwrap();
@@ -269,7 +269,7 @@ async fn fit_config_scoped_moves_only_the_scope() {
 // A candidate the chart cannot fit is refused, and nothing changes.
 #[wasm_bindgen_test(async)]
 async fn candidate_fits_refuse_what_they_cannot_fit() {
-    let chart = layered_chart().await;
+    let mut chart = layered_chart().await;
     let installed = chart.get_config_json().unwrap();
     for padding in [-0.1, f64::NAN] {
         let error = chart
@@ -281,7 +281,7 @@ async fn candidate_fits_refuse_what_they_cannot_fit() {
             .unwrap_err();
         assert_eq!(code(&error), "fit_padding");
     }
-    let mut ghost = config_of(&chart);
+    let mut ghost = config_of(&mut chart);
     ghost.overlays[0].series.push("ghost".into());
     let ghost = serde_json::to_string(&ghost).unwrap();
     assert_eq!(
@@ -322,15 +322,15 @@ fn size_domain(series: &SeriesConfig) -> (f64, f64) {
 #[wasm_bindgen_test(async)]
 async fn fit_point_size_domain_takes_the_column_extent() {
     let mut chart = layered_chart().await;
-    let mut series = series_of(&chart);
+    let mut series = series_of(&mut chart);
     series.push(SeriesConfig::scatter("s", "t", "a").size_by("b", [0.0, 1.0], [2.0, 12.0]));
     series.push(SeriesConfig::scatter("f", "t", "a").size_by("flat", [0.0, 1.0], [2.0, 12.0]));
     chart
         .set_series_json(&serde_json::to_string(&series).unwrap())
         .unwrap();
-    let before = series_of(&chart);
+    let before = series_of(&mut chart);
     chart.fit_point_size_domain("s").unwrap();
-    let after = series_of(&chart);
+    let after = series_of(&mut chart);
     assert_eq!(size_domain(&after[2]), (100.0, 200.0));
     assert_eq!(after[..2], before[..2], "other series are untouched");
     assert_eq!(after[3], before[3]);
@@ -344,7 +344,7 @@ async fn fit_point_size_domain_takes_the_column_extent() {
         if !expected.is_empty() {
             assert_eq!(code(&error), expected, "{id}");
         }
-        assert_eq!(series_of(&chart), after, "{id}: unchanged");
+        assert_eq!(series_of(&mut chart), after, "{id}: unchanged");
     }
     for scale in [1.0, 2.0] {
         assert!(chart.export_png(scale).await.unwrap().length() > 0);
@@ -367,7 +367,7 @@ fn vector_scale(series: &SeriesConfig) -> f64 {
 #[wasm_bindgen_test(async)]
 async fn fit_vector_scale_fits_points_and_grids() {
     let mut chart = layered_chart().await;
-    let mut series = series_of(&chart);
+    let mut series = series_of(&mut chart);
     series.push(
         SeriesConfig::vectors("p", "t", "a", "u", "a")
             .vector_scale(VectorScale::Pixels { px_per_unit: 1.0 }),
@@ -387,13 +387,13 @@ async fn fit_vector_scale_fits_points_and_grids() {
         .set_series_json(&serde_json::to_string(&series).unwrap())
         .unwrap();
     let before_png = chart.export_png(1.0).await.unwrap().to_vec();
-    let before = series_of(&chart);
+    let before = series_of(&mut chart);
     chart.fit_vector_scale("p", 24.0).unwrap();
-    let after = series_of(&chart);
+    let after = series_of(&mut chart);
     assert!((vector_scale(&after[2]) - 24.0 / 30f64.hypot(1.0)).abs() < 1e-12);
     assert_eq!(after[3], before[3], "only that series changes");
     chart.fit_vector_scale("g", 2.0).unwrap();
-    let after = series_of(&chart);
+    let after = series_of(&mut chart);
     assert!((vector_scale(&after[3]) - 2.0 / 200f64.hypot(30.0)).abs() < 1e-12);
     assert_ne!(chart.export_png(1.0).await.unwrap().to_vec(), before_png);
 
@@ -408,7 +408,7 @@ async fn fit_vector_scale_fits_points_and_grids() {
         if !expected.is_empty() {
             assert_eq!(code(&error), expected, "{id}");
         }
-        assert_eq!(series_of(&chart), after, "{id}: unchanged");
+        assert_eq!(series_of(&mut chart), after, "{id}: unchanged");
     }
     for scale in [1.0, 2.0] {
         assert!(chart.export_png(scale).await.unwrap().length() > 0);
@@ -419,7 +419,7 @@ async fn fit_vector_scale_fits_points_and_grids() {
 // maps to, in logical pixels, and whether the size hides it.
 #[wasm_bindgen_test(async)]
 async fn selection_details_report_the_mapped_radius() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart
         .register_column_f32("x", &[0.0, 1.0, 2.0, 3.0])
         .unwrap();
@@ -443,7 +443,7 @@ async fn selection_details_report_the_mapped_radius() {
         _ => unreachable!(),
     };
     for (index, hidden) in [(0, false), (1, false), (2, true), (3, false)] {
-        let mut config = config_of(&chart);
+        let mut config = config_of(&mut chart);
         config.picked_data =
             Some(
                 DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
@@ -479,7 +479,7 @@ async fn selection_details_report_the_mapped_radius() {
 async fn range_fits_keep_an_explicit_percent_radius_format() {
     use renderer::data_config::{BarGroups, CategoryBarDirection, CategoryBarMode};
     use renderer::format::LabelFormat;
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart
         .register_column_f64("directions", &(0..16).map(f64::from).collect::<Vec<_>>())
         .unwrap();
@@ -495,7 +495,7 @@ async fn range_fits_keep_an_explicit_percent_radius_format() {
         .collect();
     // The categorical axis first: category bars refuse an axis without
     // categories.
-    let mut config = config_of(&chart);
+    let mut config = config_of(&mut chart);
     config.bottom_x.categories = Some(
         (0..16)
             .map(|i| renderer::config::Category::new(format!("row-{i}"), format!("D{i}")))
@@ -529,7 +529,7 @@ async fn range_fits_keep_an_explicit_percent_radius_format() {
     .unwrap();
     assert_eq!(candidate.left_y.label_style.format, LabelFormat::Percent);
     chart.fit_ranges().unwrap();
-    let fitted = config_of(&chart);
+    let fitted = config_of(&mut chart);
     assert_eq!(fitted.left_y.label_style.format, LabelFormat::Percent);
     assert!(fitted.left_y.max > 0.1 && fitted.left_y.max < 0.5);
     assert_eq!(fitted.left_y, candidate.left_y, "one fit path");

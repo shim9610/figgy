@@ -1,0 +1,179 @@
+//! The `PageChart` calls the generated forwarders do not cover: making the
+//! page and its chart, and the long calls the JS `FiggyPage` runs in steps
+//! (#722), run here the same way.
+#![allow(dead_code)]
+
+use super::page_chart::PageChart;
+use figgy::*;
+use wasm_bindgen::JsValue;
+
+/// The id of the one chart on a test page.
+pub const CHART: &str = "chart";
+
+impl PageChart {
+    /// A page with one chart drawn into `canvas`.
+    pub async fn create(canvas: web_sys::HtmlCanvasElement) -> Result<PageChart, JsValue> {
+        Self::create_with_options(canvas, JsValue::UNDEFINED).await
+    }
+
+    /// [`Self::create`] with the page's `options` (`shaders`, `onProgress`).
+    pub async fn create_with_options(
+        canvas: web_sys::HtmlCanvasElement,
+        options: JsValue,
+    ) -> Result<PageChart, JsValue> {
+        let mut page = FiggyPage::create(options).await?;
+        page.add_chart(CHART.into(), canvas)?;
+        Ok(PageChart {
+            page,
+            id: CHART.into(),
+        })
+    }
+
+    /// [`Self::create`], reporting each init stage to `on_event`.
+    pub async fn create_with_progress(
+        canvas: web_sys::HtmlCanvasElement,
+        on_event: js_sys::Function,
+    ) -> Result<PageChart, JsValue> {
+        let options = js_sys::Object::new();
+        js_sys::Reflect::set(&options, &"onProgress".into(), &on_event)?;
+        Self::create_with_options(canvas, options.into()).await
+    }
+
+    pub async fn export_png(&mut self, scale: f32) -> Result<js_sys::Uint8Array, JsValue> {
+        let document = run_export(&mut self.page, &self.id, "png", scale, None).await?;
+        Ok(document.into())
+    }
+
+    pub async fn export_svg(&mut self, scale: f32) -> Result<String, JsValue> {
+        let document = run_export(&mut self.page, &self.id, "svg", scale, None).await?;
+        document
+            .as_string()
+            .ok_or_else(|| JsValue::from_str("an SVG export is text"))
+    }
+
+    pub async fn export_pdf(&mut self, scale: f32) -> Result<js_sys::Uint8Array, JsValue> {
+        let document = run_export(&mut self.page, &self.id, "pdf", scale, None).await?;
+        Ok(document.into())
+    }
+
+    pub async fn export_png_monotonic(
+        &mut self,
+        scale: f32,
+        sources: js_sys::Array,
+    ) -> Result<js_sys::Uint8Array, JsValue> {
+        let document = run_export(&mut self.page, &self.id, "png", scale, Some(&sources)).await?;
+        Ok(document.into())
+    }
+
+    pub async fn export_svg_monotonic(
+        &mut self,
+        scale: f32,
+        sources: js_sys::Array,
+    ) -> Result<String, JsValue> {
+        let document = run_export(&mut self.page, &self.id, "svg", scale, Some(&sources)).await?;
+        document
+            .as_string()
+            .ok_or_else(|| JsValue::from_str("an SVG export is text"))
+    }
+
+    pub async fn export_pdf_monotonic(
+        &mut self,
+        scale: f32,
+        sources: js_sys::Array,
+    ) -> Result<js_sys::Uint8Array, JsValue> {
+        let document = run_export(&mut self.page, &self.id, "pdf", scale, Some(&sources)).await?;
+        Ok(document.into())
+    }
+
+    pub async fn release_unused_gpu_memory(&mut self) -> Result<JsValue, JsValue> {
+        release_unused_gpu_memory(&mut self.page).await
+    }
+
+    pub async fn first_frame_ready(&mut self) -> Result<(), JsValue> {
+        draw_until_complete(&mut self.page, &self.id).await?;
+        wasm_bindgen_futures::JsFuture::from(self.page.submitted_work()).await?;
+        Ok(())
+    }
+
+    pub async fn series_ready(&mut self) -> Result<(), JsValue> {
+        draw_until_complete(&mut self.page, &self.id).await?;
+        let readiness = self.page.readiness();
+        wasm_bindgen_futures::JsFuture::from(readiness.series_ready()).await?;
+        Ok(())
+    }
+
+    pub async fn pipelines_ready(&mut self) -> Result<(), JsValue> {
+        wasm_bindgen_futures::JsFuture::from(self.page.pipelines_ready()).await?;
+        Ok(())
+    }
+}
+
+/// The steps of `page.exportPng` / `exportSvg` / `exportPdf` in
+/// `figgy-chart.js`: begin (again while the pipelines compile), await each
+/// step, hand a vector export's images back, and take the result.
+pub async fn run_export(
+    page: &mut FiggyPage,
+    chart: &str,
+    format: &str,
+    scale: f32,
+    sources: Option<&js_sys::Array>,
+) -> Result<JsValue, JsValue> {
+    let begin = |page: &mut FiggyPage| match sources {
+        #[cfg(feature = "monotonic")]
+        Some(sources) => page.begin_export_monotonic(chart, format, scale, sources.clone()),
+        #[cfg(not(feature = "monotonic"))]
+        Some(_) => Err(JsValue::from_str(
+            "monotonic exports need the monotonic feature",
+        )),
+        None => page.begin_export(chart, format, scale),
+    };
+    let mut step = begin(page)?;
+    loop {
+        match step.next().as_str() {
+            "wait" => {
+                if let Err(error) = step.wait().await {
+                    page.cancel_export(&mut step);
+                    return Err(error);
+                }
+            }
+            "begin_again" => step = begin(page)?,
+            "continue" => {
+                if let Err(error) = page.continue_export(&mut step) {
+                    page.cancel_export(&mut step);
+                    return Err(error);
+                }
+            }
+            "png" => return Ok(step.take_png()?.into()),
+            "document" => return step.take_document(),
+            other => {
+                return Err(JsValue::from_str(&format!(
+                    "unexpected export step {other}"
+                )));
+            }
+        }
+    }
+}
+
+/// The steps of `page.releaseUnusedGpuMemory`.
+pub async fn release_unused_gpu_memory(page: &mut FiggyPage) -> Result<JsValue, JsValue> {
+    let mut step = page.begin_release_unused_gpu_memory()?;
+    loop {
+        step.wait().await;
+        let status = page.continue_release_unused_gpu_memory(&mut step)?;
+        if step.done() {
+            return Ok(status);
+        }
+    }
+}
+
+/// The draw steps of `page.firstFrameReady` / `seriesReady`.
+pub async fn draw_until_complete(page: &mut FiggyPage, chart: &str) -> Result<(), JsValue> {
+    let mut again = false;
+    while !page.draw_step(chart, again)? {
+        let readiness = page.readiness();
+        // A failed compile is reported by the draw that needs it.
+        let _ = wasm_bindgen_futures::JsFuture::from(readiness.series_ready()).await;
+        again = true;
+    }
+    Ok(())
+}

@@ -1,0 +1,170 @@
+//! `FiggyPage` (#722): one page object owns the device, the one renderer,
+//! the column pool and every chart on the page. Charts are addressed by
+//! the id the host gives them; columns belong to the page, so a column
+//! several charts draw is uploaded and stored once. Each chart draws into
+//! its own canvas through its own surface ([`CanvasSurface`]).
+
+use super::*;
+
+mod api;
+mod steps;
+mod surface;
+
+pub(crate) use steps::{ExportFormat, ExportState};
+pub use steps::{FiggyExportStep, FiggyPoolRelease};
+
+pub(crate) use surface::CanvasSurface;
+
+/// The web page: the renderer and the charts on it.
+#[wasm_bindgen]
+pub struct FiggyPage {
+    /// The one renderer, made for a 1x1 `OffscreenCanvas` it never draws
+    /// to: `for_window` picks the browser's MSAA sample count and starts
+    /// the background compile queue. Every chart's canvas has its own
+    /// surface at this renderer's format and sample count.
+    pub(super) renderer: WindowedRenderer<'static>,
+    /// The charts in the order the host added them: the one `Vec` the
+    /// plan names (#722). Ids are unique; no count limit (rule 10).
+    pub(super) charts: Vec<PageChart>,
+}
+
+/// One chart on the page: its id, its canvas surface and its state.
+pub(super) struct PageChart {
+    pub(super) id: String,
+    pub(super) surface: CanvasSurface,
+    pub(super) state: ChartState,
+}
+
+/// A chart's calls run on this: the page's renderer, lent to the call, and
+/// the chart's own surface and state. It lives for one call.
+pub(crate) struct ChartCtx<'a> {
+    pub(crate) renderer: &'a mut WindowedRenderer<'static>,
+    pub(crate) surface: &'a mut CanvasSurface,
+    pub(crate) c: &'a mut ChartState,
+}
+
+impl FiggyPage {
+    /// The chart `id`, with the renderer lent to its call.
+    pub(super) fn chart(&mut self, id: &str) -> Result<ChartCtx<'_>, JsValue> {
+        let index = self
+            .charts
+            .iter()
+            .position(|chart| chart.id == id)
+            .ok_or_else(|| web_error("unknown_chart", format!("no chart '{id}' on this page")))?;
+        Ok(self.chart_at(index))
+    }
+
+    /// The chart whose renderer chart is `chart_id`, if it is still on the
+    /// page: what a column transaction finds its chart by.
+    pub(super) fn chart_by_id(&mut self, chart_id: ChartId) -> Option<ChartCtx<'_>> {
+        let index = self
+            .charts
+            .iter()
+            .position(|chart| chart.state.chart_id == chart_id)?;
+        Some(self.chart_at(index))
+    }
+
+    /// What a radial chart made on this page draws with (#313): the page's
+    /// device bundle and the instance and adapter its surfaces come from.
+    #[cfg_attr(not(feature = "radial"), allow(dead_code))]
+    pub(crate) fn shared_gpu(&self) -> (renderer::RendererDevice, wgpu::Instance, wgpu::Adapter) {
+        (
+            self.renderer.renderer_device(),
+            self.renderer.instance().clone(),
+            self.renderer.adapter().clone(),
+        )
+    }
+
+    pub(super) fn chart_at(&mut self, index: usize) -> ChartCtx<'_> {
+        let entry = &mut self.charts[index];
+        ChartCtx {
+            renderer: &mut self.renderer,
+            surface: &mut entry.surface,
+            c: &mut entry.state,
+        }
+    }
+}
+
+#[wasm_bindgen]
+impl FiggyPage {
+    /// Make the page: the device and the one renderer every chart on it
+    /// shares. `options` (all optional): `shaders` (`"basic"`, the default,
+    /// or `"full"`) and `onProgress` (`{ scope, stage, phase }` per init
+    /// stage), as before on each chart.
+    ///
+    /// JS: `const page = await FiggyPage.create({ shaders: "full" });`
+    pub async fn create(
+        #[wasm_bindgen(unchecked_optional_param_type = "FiggyCreateOptions")] options: JsValue,
+    ) -> Result<FiggyPage, JsValue> {
+        console_error_panic_hook::set_once();
+        let (shader_set, on_event) = create_options(&options)?;
+        let on_event_ref = on_event.as_ref();
+        let mut failed = None;
+        let mut observer = |event| observe_init_progress(on_event_ref, event, &mut failed);
+        let anchor = web_sys::OffscreenCanvas::new(1, 1)?;
+        // No pipeline compile is awaited (#299): the renderer schedules its
+        // shader set's render pipelines on its compile queue, which the
+        // browser works through in the background.
+        let renderer = Renderer::for_window(
+            wgpu::SurfaceTarget::OffscreenCanvas(anchor),
+            (1, 1),
+            renderer::WindowOptions::new()
+                .with_column_pool_bytes(POOL_CAPACITY)
+                .with_shader_set(shader_set)
+                .with_first_frame(renderer::FirstFrame::Immediately)
+                .with_observer(&mut observer),
+        )
+        .await
+        .map_err(js_err);
+        if let Some(error) = failed {
+            return Err(error);
+        }
+        let mut renderer = renderer?;
+        renderer.set_defrag_policy(DefragPolicy::OnAllocFailure);
+        Ok(FiggyPage {
+            renderer,
+            charts: Vec::new(),
+        })
+    }
+
+    /// Add a chart drawn into `canvas` under `id`, at the canvas's current
+    /// pixel size, and draw its first frame. An id already on the page is
+    /// refused. A canvas whose surface cannot take the page's format is
+    /// refused with `surface_format`.
+    ///
+    /// JS: `page.addChart("a", canvas);`
+    #[wasm_bindgen(js_name = addChart)]
+    pub fn add_chart(&mut self, id: String, canvas: HtmlCanvasElement) -> Result<(), JsValue> {
+        if self.charts.iter().any(|chart| chart.id == id) {
+            return Err(web_error(
+                "duplicate_id",
+                format!("chart '{id}' is already on this page"),
+            ));
+        }
+        let (w, h) = (canvas.width().max(1), canvas.height().max(1));
+        let surface = CanvasSurface::new(&self.renderer, canvas, (w, h)).map_err(js_err)?;
+        let state = new_chart_state(&mut self.renderer, (w, h))?;
+        self.charts.push(PageChart { id, surface, state });
+        self.chart_at(self.charts.len() - 1).frame()
+    }
+
+    /// Remove chart `id` and everything it alone holds (its renderer
+    /// chart, view and surface). The page's columns stay: another chart may
+    /// draw them, and the host removes them with `removeColumn`. Returns
+    /// whether the chart was on the page.
+    #[wasm_bindgen(js_name = removeChart)]
+    pub fn remove_chart(&mut self, id: &str) -> Result<bool, JsValue> {
+        let Some(index) = self.charts.iter().position(|chart| chart.id == id) else {
+            return Ok(false);
+        };
+        let chart = self.charts.remove(index);
+        remove_chart_state(&mut self.renderer, chart.state)?;
+        Ok(true)
+    }
+
+    /// The ids of the charts on the page, in the order they were added.
+    #[wasm_bindgen(js_name = chartIds)]
+    pub fn chart_ids(&self) -> Vec<String> {
+        self.charts.iter().map(|chart| chart.id.clone()).collect()
+    }
+}

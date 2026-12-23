@@ -20,9 +20,10 @@
 
 use std::future::Future;
 
-use figgy::{FiggyChart, FiggyRadialChart};
+use figgy::FiggyRadialChart;
 use renderer::RendererDevice;
 use renderer::{RadialChart, RadialSlice, Renderer};
+use support::PageChart;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
@@ -124,9 +125,9 @@ fn radial_document() -> String {
     serde_json::to_string(&chart).unwrap()
 }
 
-async fn radial_on(parent: &FiggyChart) -> FiggyRadialChart {
+async fn radial_on(parent: &mut PageChart) -> FiggyRadialChart {
     FiggyRadialChart::create_on_device_of(
-        parent,
+        &parent.page,
         small_canvas(),
         "radial".into(),
         radial_document(),
@@ -144,8 +145,8 @@ fn small_canvas() -> HtmlCanvasElement {
     canvas
 }
 
-async fn line_chart() -> FiggyChart {
-    let mut chart = FiggyChart::create(small_canvas()).await.unwrap();
+async fn line_chart() -> PageChart {
+    let mut chart = PageChart::create(small_canvas()).await.unwrap();
     let xs: Vec<f32> = (0..1000).map(|i| i as f32).collect();
     let ys: Vec<f32> = xs.iter().map(|x| (x * 0.01).sin()).collect();
     chart.register_column_f32("x", &xs).unwrap();
@@ -159,7 +160,7 @@ async fn line_chart() -> FiggyChart {
 async fn a_chart_freed_with_work_in_flight_does_not_hang_the_page() {
     count_destroys();
     for _ in 0..ROUNDS {
-        let mut chart = FiggyChart::create(canvas()).await.unwrap();
+        let mut chart = PageChart::create(canvas()).await.unwrap();
         let values: Vec<f32> = (0..1_000_000).map(|i| (i as f32 * 0.01).sin()).collect();
         let xs: Vec<f32> = (0..1_000_000).map(|i| i as f32).collect();
         chart.register_column_f32("x", &xs).unwrap();
@@ -195,8 +196,8 @@ async fn a_chart_freed_with_work_in_flight_does_not_hang_the_page() {
 async fn a_shared_device_outlives_the_chart_freed_first() {
     count_destroys();
     // The parent first.
-    let parent = line_chart().await;
-    let mut child = radial_on(&parent).await;
+    let mut parent = line_chart().await;
+    let mut child = radial_on(&mut parent).await;
     child.first_frame_ready().await.unwrap();
     drop(parent);
     settle().await;
@@ -209,7 +210,7 @@ async fn a_shared_device_outlives_the_chart_freed_first() {
 
     // The child first.
     let mut parent = line_chart().await;
-    let child = radial_on(&parent).await;
+    let child = radial_on(&mut parent).await;
     drop(child);
     settle().await;
     assert_eq!(destroyed(), 1, "the parent still draws on the device");

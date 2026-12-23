@@ -3,13 +3,13 @@
 
 use super::*;
 
-mod documents;
-mod frame;
+pub(in crate::web) mod documents;
+pub(in crate::web) mod frame;
 mod init;
 mod kernel;
-mod lifecycle;
+pub(in crate::web) mod lifecycle;
 mod model_api;
-mod state;
+pub(in crate::web) mod state;
 
 pub(super) use documents::*;
 pub use init::*;
@@ -20,9 +20,9 @@ pub use model_api::*;
 // FiggyChart — low-level wasm kernel bound to one canvas.
 // ------------------------------------------------------------------
 
-#[wasm_bindgen]
-pub struct FiggyChart {
-    pub(super) renderer: WindowedRenderer<'static>,
+/// One chart's state on the page (#722): everything the former
+/// `FiggyChart` kept beside its renderer, which is now the page's.
+pub(crate) struct ChartState {
     pub(super) chart_id: ChartId,
     pub(super) view: ChartView,
     /// Current WebGPU surface size in physical canvas pixels. This is a
@@ -121,16 +121,16 @@ pub(super) type MonotonicChartId = renderer::MonotonicChartId;
 #[derive(Clone, Copy)]
 pub(super) enum MonotonicChartId {}
 
-impl FiggyChart {
+impl ChartCtx<'_> {
     /// Whether the kernel shows a monotonic chart (#271).
-    pub(super) fn has_monotonic(&self) -> Result<bool, JsValue> {
-        Ok(self.monotonic.is_some())
+    pub(crate) fn has_monotonic(&self) -> Result<bool, JsValue> {
+        Ok(self.c.monotonic.is_some())
     }
 
     /// Refuses a streamed call while the kernel shows a monotonic chart: a
     /// monotonic series is fed by its own calls, never streamed (M5).
-    pub(super) fn refuse_streaming(&self) -> Result<(), JsValue> {
-        match self.monotonic {
+    pub(crate) fn refuse_streaming(&self) -> Result<(), JsValue> {
+        match self.c.monotonic {
             Some(_) => Err(web_error(
                 "monotonic_chart",
                 "a monotonic chart is not streamed: its series are fed by set_monotonic",

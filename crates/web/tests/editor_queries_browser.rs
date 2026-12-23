@@ -1,4 +1,4 @@
-//! The editor queries of the raw `FiggyChart` (#312) on a real GPU, at 1x
+//! The editor queries of the raw `PageChart` (#312) on a real GPU, at 1x
 //! and 2x: the preview of an annotation that is not accepted yet and its
 //! anchor conversion, the displayed layout of a document and its panels,
 //! one legend row for a series, and the whole frame's render warnings.
@@ -6,10 +6,11 @@
 //! are checked to stay as they were.
 #![cfg(target_arch = "wasm32")]
 
-use figgy::{FiggyChart, inspect_config_layout};
+use figgy::inspect_config_layout;
 use renderer::config::AxisScale;
 use renderer::layout::{ChartArea, Rect};
 use renderer::{Anchor, Annotation, AnnotationAxis, AnnotationKind, Color, LayerRef};
+use support::PageChart;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
 
@@ -35,11 +36,11 @@ fn canvas() -> web_sys::HtmlCanvasElement {
     canvas
 }
 
-fn config_of(chart: &FiggyChart) -> renderer::Config {
+fn config_of(chart: &mut PageChart) -> renderer::Config {
     serde_json::from_str(&chart.get_config_json().unwrap()).unwrap()
 }
 
-fn set_config(chart: &mut FiggyChart, config: &renderer::Config) {
+fn set_config(chart: &mut PageChart, config: &renderer::Config) {
     chart
         .set_config_json(&serde_json::to_string(config).unwrap())
         .unwrap();
@@ -51,14 +52,14 @@ fn close(a: [f64; 4], b: [f64; 4], tolerance: f64) -> bool {
 
 /// A chart whose document is `DOC` with axes 0..10 and 0..1, shown at
 /// `scale` canvas pixels per document pixel.
-async fn chart_at(scale: u32) -> FiggyChart {
+async fn chart_at(scale: u32) -> PageChart {
     chart_on(canvas(), scale).await
 }
 
 /// `chart_at` on a given canvas.
-async fn chart_on(canvas: web_sys::HtmlCanvasElement, scale: u32) -> FiggyChart {
-    let mut chart = FiggyChart::create(canvas).await.unwrap();
-    let mut config = config_of(&chart);
+async fn chart_on(canvas: web_sys::HtmlCanvasElement, scale: u32) -> PageChart {
+    let mut chart = PageChart::create(canvas).await.unwrap();
+    let mut config = config_of(&mut chart);
     config.chart_area = ChartArea(Rect {
         x: 0,
         y: 0,
@@ -190,7 +191,7 @@ async fn anchor_conversion_keeps_the_drawn_position() {
         });
         let item = serde_json::to_string(&arrow).unwrap();
         let before = chart.get_config_json().unwrap();
-        let shape = |chart: &FiggyChart, item: &str| {
+        let shape = |chart: &mut PageChart, item: &str| {
             json(&support::text_of(
                 &chart.annotation_preview(support::js_text(item)).unwrap(),
             ))["canvas"]["points"]
@@ -208,8 +209,8 @@ async fn anchor_conversion_keeps_the_drawn_position() {
                 assert_eq!(format!("{:?}", anchor.kind()), kind);
             }
             let (a, b) = (
-                shape(&chart, &item),
-                shape(&chart, &support::text_of(&converted)),
+                shape(&mut chart, &item),
+                shape(&mut chart, &support::text_of(&converted)),
             );
             for i in 0..2 {
                 for axis in 0..2 {
@@ -239,7 +240,7 @@ async fn anchor_conversion_keeps_the_drawn_position() {
             .unwrap_err();
         assert_eq!(code(&error).as_deref(), Some("anchor_kind"));
         // y = -1 has no position on a logarithmic axis.
-        let mut config = config_of(&chart);
+        let mut config = config_of(&mut chart);
         config.left_y.scale = AxisScale::Logarithmic;
         config.left_y.min = 1.0;
         config.left_y.max = 100.0;
@@ -259,7 +260,7 @@ async fn anchor_conversion_keeps_the_drawn_position() {
 }
 
 /// A parent with one overlay and a subplot to its right.
-fn layered(chart: &FiggyChart) -> renderer::Config {
+fn layered(chart: &mut PageChart) -> renderer::Config {
     let mut config = config_of(chart);
     config.chart_area = ChartArea(Rect {
         x: 0,
@@ -289,7 +290,7 @@ fn layered(chart: &FiggyChart) -> renderer::Config {
 async fn document_layout_panels_and_data_area() {
     for scale in [1u32, 2] {
         let mut chart = chart_at(scale).await;
-        let config = layered(&chart);
+        let config = layered(&mut chart);
         set_config(&mut chart, &config);
         chart.frame().unwrap();
         let before = chart.get_config_json().unwrap();
@@ -379,7 +380,7 @@ async fn document_layout_panels_and_data_area() {
         assert_eq!(chart.get_config_json().unwrap(), before);
 
         // A candidate is laid out on this canvas and not installed.
-        let mut candidate = config_of(&chart);
+        let mut candidate = config_of(&mut chart);
         candidate.subplots[0].config.chart_area = ChartArea(Rect {
             x: 0,
             y: DOC.1,
@@ -431,7 +432,7 @@ async fn layout_at_a_surface_size_is_the_resized_canvas_layout() {
     for scale in [1u32, 2] {
         let canvas = canvas();
         let mut chart = chart_on(canvas.clone(), scale).await;
-        let config = layered(&chart);
+        let config = layered(&mut chart);
         set_config(&mut chart, &config);
         chart.frame().unwrap();
         let before = chart.get_config_json().unwrap();
@@ -539,7 +540,7 @@ async fn layout_at_a_surface_size_is_the_resized_canvas_layout() {
         }
         let error = inspect_config_layout(support::js_text("42"), 640.0, 480.0).unwrap_err();
         assert_eq!(code(&error).as_deref(), Some("config_json"));
-        let mut infeasible = config_of(&chart);
+        let mut infeasible = config_of(&mut chart);
         infeasible.overlays[0].series = vec!["a".into()];
         infeasible.overlays.push(infeasible.overlays[0].clone());
         let infeasible = serde_json::to_string(&infeasible).unwrap();
@@ -566,18 +567,18 @@ async fn legend_entry_is_the_auto_row_for_one_series() {
         chart.register_column_f32("x", &[0.0, 1.0, 2.0]).unwrap();
         chart.register_column_f32("y", &[0.0, 0.5, 0.25]).unwrap();
         support::add_line(&mut chart, "a", "x", "y", 2.0, "Alpha").unwrap();
-        let auto = config_of(&chart).legend.content.segments;
+        let auto = config_of(&mut chart).legend.content.segments;
         let row: Vec<renderer::text::RichSegment> =
             serde_json::from_str(&support::text_of(&chart.legend_entry("a").unwrap())).unwrap();
         assert!(auto.ends_with(&row), "{auto:?} vs {row:?}");
         assert_eq!(row[0].series_id.as_deref(), Some("a"));
 
         // A host-written legend; a second series added without a label.
-        let mut config = config_of(&chart);
+        let mut config = config_of(&mut chart);
         config.legend.content.segments = renderer::text::rich_segments_from_text("user text");
         set_config(&mut chart, &config);
         support::add_line(&mut chart, "b", "x", "y", 2.0, "").unwrap();
-        let mut config = config_of(&chart);
+        let mut config = config_of(&mut chart);
         let before = chart.get_config_json().unwrap();
         let row: Vec<renderer::text::RichSegment> =
             serde_json::from_str(&support::text_of(&chart.legend_entry("b").unwrap())).unwrap();
@@ -591,7 +592,7 @@ async fn legend_entry_is_the_auto_row_for_one_series() {
         config.legend.content.segments.extend(row);
         set_config(&mut chart, &config);
         chart.frame().unwrap();
-        let text: String = config_of(&chart)
+        let text: String = config_of(&mut chart)
             .legend
             .content
             .segments
@@ -611,7 +612,7 @@ async fn render_warnings_report_the_whole_frame() {
     for scale in [1u32, 2] {
         let mut chart = chart_at(scale).await;
         assert_eq!(support::text_of(&chart.render_warnings().unwrap()), "[]");
-        let mut config = config_of(&chart);
+        let mut config = config_of(&mut chart);
         config.bottom_x.major_spacing = 0.0;
         config.left_y.minor_count = 5000;
         config
@@ -648,7 +649,7 @@ async fn render_warnings_report_the_whole_frame() {
         let annotations = json(&support::text_of(&chart.annotation_warnings().unwrap()));
         assert_eq!(annotations.as_array().unwrap().len(), 1);
         // Fixed settings clear them on the next frame.
-        let mut config = config_of(&chart);
+        let mut config = config_of(&mut chart);
         config.bottom_x.major_spacing = 2.0;
         config.left_y.minor_count = 1;
         config.annotations.items.clear();

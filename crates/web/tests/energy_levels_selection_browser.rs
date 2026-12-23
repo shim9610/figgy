@@ -3,7 +3,7 @@
 //! in the series' own rows by `part` and `category_index`, never in the
 //! categorical `labels.text`.
 
-use figgy::FiggyChart;
+use support::PageChart;
 use wasm_bindgen_test::*;
 
 mod support;
@@ -46,7 +46,7 @@ fn levels() -> serde_json::Value {
     }])
 }
 
-fn select(chart: &mut FiggyChart, index: usize, part: &str) {
+fn select(chart: &mut PageChart, index: usize, part: &str) {
     chart
         .set_picked_data(support::js_text(
             &serde_json::json!({"refs": [{"kind": "value_label", "series_id": "levels",
@@ -58,7 +58,7 @@ fn select(chart: &mut FiggyChart, index: usize, part: &str) {
 
 #[wasm_bindgen_test(async)]
 async fn an_energy_level_label_reports_its_row_for_every_part() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let mut config: serde_json::Value =
         serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config["bottom_x"]["categories"] = serde_json::json!([
@@ -72,7 +72,7 @@ async fn an_energy_level_label_reports_its_row_for_every_part() {
 
     // The issue's case: the second level, part "level".
     select(&mut chart, 1, "level");
-    let row = details(&chart).await;
+    let row = details(&mut chart).await;
     assert_eq!(row["part"], "level", "{row}");
     assert_eq!(row["index"], 1);
     assert_eq!(row["id"], "b");
@@ -86,7 +86,7 @@ async fn an_energy_level_label_reports_its_row_for_every_part() {
         ("band", "pb", "band"),
     ] {
         select(&mut chart, 0, part);
-        let row = details(&chart).await;
+        let row = details(&mut chart).await;
         assert_eq!(row["part"], part, "{row}");
         assert_eq!(row["id"], id);
         assert_eq!(row["text"], text);
@@ -94,13 +94,13 @@ async fn an_energy_level_label_reports_its_row_for_every_part() {
 
     // A level without a label reports a null text, not an error.
     select(&mut chart, 2, "level");
-    let row = details(&chart).await;
+    let row = details(&mut chart).await;
     assert_eq!(row["id"], "c", "{row}");
     assert!(row["text"].is_null());
     assert!(row["label"].is_null());
 }
 
-fn select_ref(chart: &mut FiggyChart, reference: serde_json::Value) {
+fn select_ref(chart: &mut PageChart, reference: serde_json::Value) {
     chart
         .set_picked_data(support::js_text(
             &serde_json::json!({ "refs": [reference] }).to_string(),
@@ -110,7 +110,7 @@ fn select_ref(chart: &mut FiggyChart, reference: serde_json::Value) {
 
 #[wasm_bindgen_test(async)]
 async fn an_energy_level_stroke_and_transition_report_their_records() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let mut config: serde_json::Value =
         serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config["bottom_x"]["categories"] = serde_json::json!([
@@ -128,7 +128,7 @@ async fn an_energy_level_stroke_and_transition_report_their_records() {
         &mut chart,
         serde_json::json!({"kind": "histogram_bin", "series_id": "levels", "bin_index": 1}),
     );
-    let row = details(&chart).await;
+    let row = details(&mut chart).await;
     assert_eq!(row["part"], "level", "{row}");
     assert_eq!(row["index"], 1);
     assert_eq!(row["id"], "b");
@@ -139,7 +139,7 @@ async fn an_energy_level_stroke_and_transition_report_their_records() {
         &mut chart,
         serde_json::json!({"kind": "point", "series_id": "levels", "point_index": 0}),
     );
-    let row = details(&chart).await;
+    let row = details(&mut chart).await;
     assert_eq!(row["part"], "transition", "{row}");
     assert_eq!(row["index"], 0);
     assert_eq!(row["id"], "t");
@@ -160,7 +160,7 @@ async fn an_energy_level_stroke_and_transition_report_their_records() {
 
 #[wasm_bindgen_test(async)]
 async fn an_inset_reports_the_rows_of_its_source() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let mut config: serde_json::Value =
         serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config["bottom_x"]["categories"] = serde_json::json!([
@@ -184,7 +184,7 @@ async fn an_inset_reports_the_rows_of_its_source() {
         &mut chart,
         serde_json::json!({"kind": "point", "series_id": "inset", "point_index": 0}),
     );
-    let row = details(&chart).await;
+    let row = details(&mut chart).await;
     assert_eq!(row["series_id"], "inset", "{row}");
     assert_eq!(row["id"], "t");
     // Its labels are its source's rows too (#318).
@@ -193,7 +193,7 @@ async fn an_inset_reports_the_rows_of_its_source() {
         serde_json::json!({"kind": "value_label", "series_id": "inset",
             "category_index": 0, "part": "level"}),
     );
-    let row = details(&chart).await;
+    let row = details(&mut chart).await;
     assert_eq!(row["id"], "a", "{row}");
     assert_eq!(row["text"], "ground");
 }

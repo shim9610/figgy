@@ -3,11 +3,11 @@
 //! none, and what the screen asks for issued before the rest.
 #![cfg(target_arch = "wasm32")]
 
-use figgy::FiggyChart;
 use renderer::data_config::{
     FieldFillConfig, FieldSeries, FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
 };
 use renderer::{DataRenderType, HistogramSeries, SeriesConfig, TernarySeries, VectorSeries};
+use support::PageChart;
 use wasm_bindgen_test::*;
 
 mod support;
@@ -118,9 +118,14 @@ async fn turn() {
 
 /// Wait until `done` holds, at most `seconds`; past that, fail with the
 /// chart's compile status, so a regression fails instead of hanging.
-async fn within(chart: &FiggyChart, seconds: f64, what: &str, mut done: impl FnMut() -> bool) {
+async fn within(
+    chart: &mut PageChart,
+    seconds: f64,
+    what: &str,
+    mut done: impl FnMut(&mut PageChart) -> bool,
+) {
     let start = js_sys::Date::now();
-    while !done() {
+    while !done(chart) {
         assert!(
             js_sys::Date::now() - start < seconds * 1000.0,
             "{what} not within {seconds} s: status {}, {} issued, {} open",
@@ -133,7 +138,7 @@ async fn within(chart: &FiggyChart, seconds: f64, what: &str, mut done: impl FnM
 }
 
 /// The chart's compile status as JSON text, for messages.
-fn status_text(chart: &FiggyChart) -> String {
+fn status_text(chart: &mut PageChart) -> String {
     js_sys::JSON::stringify(&chart.pipeline_status().unwrap())
         .unwrap()
         .as_string()
@@ -141,13 +146,13 @@ fn status_text(chart: &FiggyChart) -> String {
 }
 
 /// The chart's compile status.
-fn status(chart: &FiggyChart) -> serde_json::Value {
+fn status(chart: &mut PageChart) -> serde_json::Value {
     serde_json::from_str(&status_text(chart)).unwrap()
 }
 
 /// Draw frames until one draws every series, at most `seconds`: no frame
 /// waits on a compile for good.
-async fn complete_within(chart: &mut FiggyChart, seconds: f64, what: &str) {
+async fn complete_within(chart: &mut PageChart, seconds: f64, what: &str) {
     let start = js_sys::Date::now();
     loop {
         chart.frame().unwrap();
@@ -169,8 +174,8 @@ async fn complete_within(chart: &mut FiggyChart, seconds: f64, what: &str) {
 async fn the_in_flight_compiles_never_exceed_the_core_count() {
     for (cores, limit) in [(Some(2), 2), (Some(3), 3), (None, 4), (Some(0), 4)] {
         hook(cores);
-        let chart = FiggyChart::create(canvas()).await.unwrap();
-        within(&chart, 120.0, "21 compiles issued", || {
+        let mut chart = PageChart::create(canvas()).await.unwrap();
+        within(&mut chart, 120.0, "21 compiles issued", |_| {
             number("globalThis.__queue.labels.length") > 20
         })
         .await;
@@ -183,7 +188,7 @@ async fn the_in_flight_compiles_never_exceed_the_core_count() {
 }
 
 /// Show a heatmap, on columns registered here.
-fn show_heatmap(chart: &mut FiggyChart) {
+fn show_heatmap(chart: &mut PageChart) {
     chart
         .register_column_f32("fx", &[0.0, 1.0, 2.0, 3.0])
         .unwrap();
@@ -237,7 +242,7 @@ fn show_heatmap(chart: &mut FiggyChart) {
 #[wasm_bindgen_test(async)]
 async fn a_pipeline_the_screen_asks_for_is_issued_first() {
     hook(Some(1));
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     show_heatmap(&mut chart);
     // No await since `create`: the compiles issued so far are the ones the
     // screen could not move ahead of.
@@ -271,8 +276,8 @@ async fn a_pipeline_the_screen_asks_for_is_issued_first() {
 #[wasm_bindgen_test(async)]
 async fn an_upgrade_while_basic_compiles_are_in_flight_completes() {
     hook(Some(2));
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    let basic = status(&chart);
+    let mut chart = PageChart::create(canvas()).await.unwrap();
+    let basic = status(&mut chart);
     assert!(basic["all"]["compiling"].as_u64().unwrap() > 0, "{basic}");
     assert_eq!(
         number("globalThis.__queue.open"),
@@ -280,18 +285,18 @@ async fn an_upgrade_while_basic_compiles_are_in_flight_completes() {
         "basic compiles in flight"
     );
     chart.require_shader_set("full".into()).unwrap();
-    let full = status(&chart);
+    let full = status(&mut chart);
     assert_eq!(chart.shader_set(), "full");
     assert!(full["all"]["total"].as_u64().unwrap() > 20, "{full}");
     chart.require_shader_set("full".into()).unwrap();
     assert_eq!(
-        status(&chart)["all"]["total"],
+        status(&mut chart)["all"]["total"],
         full["all"]["total"],
         "a second request schedules nothing"
     );
     show_heatmap(&mut chart);
     complete_within(&mut chart, 180.0, "the heatmap after a mid-compile upgrade").await;
-    assert_eq!(status(&chart)["all"]["failed"], 0);
+    assert_eq!(status(&mut chart)["all"]["failed"], 0);
 }
 
 /// An upgrade once every basic compile has settled schedules the full set,
@@ -299,13 +304,13 @@ async fn an_upgrade_while_basic_compiles_are_in_flight_completes() {
 #[wasm_bindgen_test(async)]
 async fn an_upgrade_after_the_basic_compiles_settled_completes() {
     hook(Some(4));
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    within(&chart, 180.0, "the basic set compiled", || {
-        status(&chart)["all"]["compiling"] == 0
+    let mut chart = PageChart::create(canvas()).await.unwrap();
+    within(&mut chart, 180.0, "the basic set compiled", |chart| {
+        status(chart)["all"]["compiling"] == 0
     })
     .await;
     chart.require_shader_set("full".into()).unwrap();
-    let full = status(&chart);
+    let full = status(&mut chart);
     assert!(full["all"]["total"].as_u64().unwrap() > 20, "{full}");
     assert!(full["all"]["compiling"].as_u64().unwrap() > 0, "{full}");
     show_heatmap(&mut chart);
@@ -319,14 +324,14 @@ async fn an_upgrade_after_the_basic_compiles_settled_completes() {
 async fn a_rejected_compile_blocks_nothing() {
     hook(Some(2));
     js_sys::eval("globalThis.__queue.reject = 'figgy field columnar pipeline'").unwrap();
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     show_heatmap(&mut chart);
     complete_within(&mut chart, 120.0, "the heatmap with a rejected compile").await;
-    within(&chart, 180.0, "the rest of the set compiled", || {
-        status(&chart)["all"]["compiling"] == 0
+    within(&mut chart, 180.0, "the rest of the set compiled", |chart| {
+        status(chart)["all"]["compiling"] == 0
     })
     .await;
-    let after = status(&chart);
+    let after = status(&mut chart);
     assert!(after["all"]["failed"].as_u64().unwrap() >= 1, "{after}");
     assert_eq!(
         after["all"]["ready"].as_u64().unwrap() + after["all"]["failed"].as_u64().unwrap(),
@@ -341,7 +346,7 @@ async fn a_rejected_compile_blocks_nothing() {
 async fn device_loss_ends_a_wait_on_an_open_compile() {
     hook(Some(1));
     js_sys::eval("globalThis.__queue.hold = 'figgy field columnar pipeline'").unwrap();
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     show_heatmap(&mut chart);
     chart.frame().unwrap();
     assert!(
@@ -358,7 +363,7 @@ async fn device_loss_ends_a_wait_on_an_open_compile() {
     // Ends with the device-loss error or with a frame; it must not hang
     // (the runner's time limit fails a hang).
     let _ = chart.first_frame_ready().await;
-    let after = status(&chart);
+    let after = status(&mut chart);
     assert_eq!(after["all"]["compiling"], 0, "{after}");
 }
 
@@ -376,7 +381,7 @@ fn issued_on_own_devices() -> u32 {
 #[wasm_bindgen_test(async)]
 async fn a_dropped_chart_issues_no_more_compiles() {
     hook(Some(2));
-    let chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     assert_eq!(
         number("globalThis.__queue.created.length"),
         1,
@@ -386,7 +391,7 @@ async fn a_dropped_chart_issues_no_more_compiles() {
     let issued = issued_on_own_devices();
     assert!(issued >= 2, "{issued}");
     assert!(
-        status(&chart)["all"]["total"].as_u64().unwrap() > issued as u64 + 20,
+        status(&mut chart)["all"]["total"].as_u64().unwrap() > issued as u64 + 20,
         "most of the set still waits"
     );
     drop(chart);
@@ -430,7 +435,7 @@ fn issued_and_cold(label: &str) -> (bool, bool) {
 /// A series of a module compiled only on demand: the first frame leaves it
 /// out and issues the module's compile, the chart completes once it
 /// resolves, and no draw creates `label` cold.
-async fn waits_for_its_on_demand_module(chart: &mut FiggyChart, label: &str, what: &str) {
+async fn waits_for_its_on_demand_module(chart: &mut PageChart, label: &str, what: &str) {
     assert!(
         !issued_and_cold(label).0,
         "{what}: {label} is not compiled before a chart needs it"
@@ -456,7 +461,7 @@ async fn waits_for_its_on_demand_module(chart: &mut FiggyChart, label: &str, wha
 #[wasm_bindgen_test(async)]
 async fn a_vector_series_waits_for_its_module() {
     hook(Some(4));
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     for (id, values) in [
         ("vx", [0.0, 1.0, 2.0]),
         ("vy", [0.0, 1.0, 2.0]),
@@ -502,7 +507,7 @@ async fn a_vector_series_waits_for_its_module() {
 #[wasm_bindgen_test(async)]
 async fn a_3d_surface_waits_for_its_module() {
     hook(Some(4));
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     show_heatmap(&mut chart);
     let mut series: serde_json::Value =
         serde_json::from_str(&chart.get_series_json().unwrap()).unwrap();
@@ -523,7 +528,7 @@ async fn a_3d_surface_waits_for_its_module() {
 #[wasm_bindgen_test(async)]
 async fn a_molecule_waits_for_its_module() {
     hook(Some(4));
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     for (id, values) in [
         ("ax", [3.0, 3.8, 7.0]),
         ("ay", [5.0, 5.6, 5.0]),
@@ -568,7 +573,7 @@ async fn a_molecule_waits_for_its_module() {
 #[wasm_bindgen_test(async)]
 async fn a_cartoon_waits_for_its_module() {
     hook(Some(4));
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     for (id, values) in [
         ("cx", [2.0, 5.0, 8.0]),
         ("cy", [5.0, 5.6, 5.0]),
@@ -604,7 +609,7 @@ async fn a_cartoon_waits_for_its_module() {
 #[wasm_bindgen_test(async)]
 async fn a_ternary_region_waits_for_its_module() {
     hook(Some(4));
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     for (id, values) in [
         ("ta", [60.0, 20.0, 20.0]),
         ("tb", [20.0, 60.0, 20.0]),
@@ -654,15 +659,15 @@ async fn a_ternary_region_waits_for_its_module() {
 #[wasm_bindgen_test(async)]
 async fn the_status_api_reports_the_screen_and_failures() {
     hook(Some(2));
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     show_heatmap(&mut chart);
     chart.frame().unwrap();
-    let before = status(&chart);
+    let before = status(&mut chart);
     assert_eq!(before["screen"]["total"], 1, "{before}");
     assert!(before["all"]["total"].as_u64().unwrap() > 20, "{before}");
     assert_eq!(before["frame_complete"], false);
     chart.series_ready().await.unwrap();
-    let after = status(&chart);
+    let after = status(&mut chart);
     assert_eq!(after["frame_complete"], true, "{after}");
     assert_eq!(after["screen"]["ready"], 1, "{after}");
     assert_eq!(after["screen"]["compiling"], 0, "{after}");
@@ -671,7 +676,7 @@ async fn the_status_api_reports_the_screen_and_failures() {
     // A second chart whose heatmap compile the browser rejects.
     hook(Some(2));
     js_sys::eval("globalThis.__queue.reject = 'figgy field columnar pipeline'").unwrap();
-    let mut rejected = FiggyChart::create(canvas()).await.unwrap();
+    let mut rejected = PageChart::create(canvas()).await.unwrap();
     show_heatmap(&mut rejected);
     let error = rejected.series_ready().await.unwrap_err();
     let get = |key: &str| {
@@ -700,7 +705,7 @@ async fn the_status_api_reports_the_screen_and_failures() {
 #[wasm_bindgen_test(async)]
 async fn an_export_compiles_its_pipelines_in_the_background() {
     hook(Some(4));
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     show_heatmap(&mut chart);
     chart.frame().unwrap();
     let png = chart.export_png(1.0).await.unwrap();
@@ -737,7 +742,7 @@ async fn an_export_compiles_its_pipelines_in_the_background() {
 #[wasm_bindgen_test(async)]
 async fn a_drawn_charts_first_pick_compiles_each_pipeline_once() {
     hook(Some(4));
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart.register_column_f32("px", &[0.0, 1.0, 2.0]).unwrap();
     chart.register_column_f32("py", &[0.0, 1.0, 2.0]).unwrap();
     support::add_line(&mut chart, "line", "px", "py", 2.0, "line").unwrap();
@@ -789,7 +794,7 @@ async fn a_drawn_charts_first_pick_compiles_each_pipeline_once() {
 #[wasm_bindgen_test(async)]
 async fn a_dashed_line_waits_for_its_arc_scan() {
     hook(Some(4));
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart.register_column_f32("lx", &[0.0, 1.0, 2.0]).unwrap();
     chart.register_column_f32("ly", &[0.0, 2.0, 1.0]).unwrap();
     support::add_line(&mut chart, "dashed", "lx", "ly", 2.0, "dashed").unwrap();
@@ -805,7 +810,7 @@ async fn a_dashed_line_waits_for_its_arc_scan() {
 async fn a_histogram_waits_for_its_envelope_scan() {
     use renderer::data_config::{BarOrientation, DataBarStyleConfig};
     hook(Some(4));
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart
         .register_column_f32("edges", &[0.0, 1.0, 2.0, 3.0, 4.0])
         .unwrap();
@@ -842,7 +847,7 @@ async fn a_histogram_waits_for_its_envelope_scan() {
 #[wasm_bindgen_test(async)]
 async fn contour_labels_wait_for_their_anchor_scan() {
     hook(Some(4));
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     for (id, values) in [
         ("gx", [0.0, 1.0, 2.0]),
         ("gy", [0.0, 1.0, 2.0]),
@@ -940,7 +945,7 @@ fn created_sync(label: &str) -> bool {
 #[wasm_bindgen_test(async)]
 async fn a_data_pick_compiles_only_its_charts_kernels() {
     hook(Some(4));
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart.register_column_f32("lx", &[0.0, 1.0, 2.0]).unwrap();
     chart.register_column_f32("ly", &[0.0, 1.0, 2.0]).unwrap();
     support::add_line(&mut chart, "line", "lx", "ly", 2.0, "line").unwrap();

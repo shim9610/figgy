@@ -3,15 +3,8 @@
 
 use super::*;
 
-#[wasm_bindgen]
-impl FiggyChart {
-    /// Inspect the first resident typed selection as an object, or `null`
-    /// when none is selected. Only selected GPU samples are read back. Histograms
-    /// expose `bin_start`, `bin_end`, `value`, and `orientation`; the value
-    /// is the stored height (also valid for weighted/density histograms).
-    /// Point and matrix selections expose their coordinates and cell value.
-    #[wasm_bindgen(js_name = selectionDetails, unchecked_return_type = "FiggySelectionDetails | null")]
-    pub async fn selection_details(&self) -> Result<JsValue, JsValue> {
+impl ChartCtx<'_> {
+    pub(crate) async fn selection_details(&self) -> Result<JsValue, JsValue> {
         use renderer::config::PickedDataRef;
         let Some(reference) = self
             .chart_config()?
@@ -108,13 +101,15 @@ impl FiggyChart {
                     .await?;
             }
             PickedDataRef::HistogramBin { bin_index, .. } => {
-                self.histogram_bin_details(&series, bin_index, &mut result)
+                self.renderer
+                    .web_histogram_bin_details(&series, bin_index, &mut result)
                     .await?;
             }
             PickedDataRef::MatrixCell {
                 x_index, y_index, ..
             } => {
-                self.matrix_cell_details(&series, x_index, y_index, &mut result)
+                self.renderer
+                    .web_matrix_cell_details(&series, x_index, y_index, &mut result)
                     .await?;
             }
             // A value label reports its category, its drawn string and its
@@ -137,15 +132,21 @@ impl FiggyChart {
             // is read back. A vertex reports where it is drawn: its `at`, or
             // the layout's place while it has none (`placed: false`).
             PickedDataRef::FeynmanVertex { vertex_index, .. } => {
-                self.feynman_vertex_details(&series, vertex_index, &mut result)?;
+                self.renderer
+                    .web_feynman_vertex_details(&series, vertex_index, &mut result)?;
             }
             PickedDataRef::FeynmanPropagator {
                 propagator_index, ..
             } => {
-                self.feynman_propagator_details(&series, propagator_index, &mut result)?;
+                self.renderer.web_feynman_propagator_details(
+                    &series,
+                    propagator_index,
+                    &mut result,
+                )?;
             }
             PickedDataRef::FeynmanLabel { part, index, .. } => {
-                self.feynman_label_details(&series, part, index, &mut result)?;
+                self.renderer
+                    .web_feynman_label_details(&series, part, index, &mut result)?;
             }
             // A mesh triangle reports its three vertex indices, read from
             // its index column's `u32` lanes, then their coordinates and its
@@ -158,7 +159,8 @@ impl FiggyChart {
             // A molecule bond (#560) reports its two atom rows and its
             // order, read back from the bond columns the draw used.
             PickedDataRef::MoleculeBond { bond_index, .. } => {
-                self.molecule_bond_details(&series, bond_index, &mut result)
+                self.renderer
+                    .web_molecule_bond_details(&series, bond_index, &mut result)
                     .await?;
             }
             _ => return Ok("null".into()),
@@ -167,7 +169,7 @@ impl FiggyChart {
     }
 }
 
-impl FiggyChart {
+impl ChartCtx<'_> {
     fn energy_level_details(
         &self,
         series: &SeriesConfig,
@@ -242,7 +244,7 @@ impl FiggyChart {
             (points.positions.clone(), *point_index),
             (points.values.clone(), *point_index),
         ];
-        let values = self.read_selection_samples(&samples).await?;
+        let values = self.renderer.web_read_selection_samples(&samples).await?;
         result["index"] = serde_json::json!(point_index);
         result["position"] = serde_json::json!(values[0].is_finite().then_some(values[0]));
         result["value"] = serde_json::json!(values[1].is_finite().then_some(values[1]));
@@ -342,7 +344,7 @@ impl FiggyChart {
         if let Some(z) = &height {
             samples.push((z.clone(), *point_index));
         }
-        let values = self.read_selection_samples(&samples).await?;
+        let values = self.renderer.web_read_selection_samples(&samples).await?;
         let mut last = values.len();
         if height.is_some() {
             last -= 1;
@@ -421,7 +423,7 @@ impl FiggyChart {
             if let Some(column) = &parallel.color_column {
                 samples.push((column.to_owned(), *point_index));
             }
-            let read = self.read_selection_samples(&samples).await?;
+            let read = self.renderer.web_read_selection_samples(&samples).await?;
             let axes = parallel.columns.len();
             result["values"] = serde_json::json!(read[..axes]);
             if parallel.color_column.is_some() {
@@ -503,7 +505,11 @@ impl FiggyChart {
             }
         }
         let values = match &reads {
-            Some(reads) => self.read_handle_samples(&reads[..count]).await?,
+            Some(reads) => {
+                self.renderer
+                    .web_read_handle_samples(&reads[..count])
+                    .await?
+            }
             None => Vec::new(),
         };
         result["index"] = serde_json::json!(bin_index);
@@ -558,7 +564,10 @@ impl FiggyChart {
             samples[count] = (column.to_owned(), *bin_index);
             count += 1;
         }
-        let values = self.read_selection_samples(&samples[..count]).await?;
+        let values = self
+            .renderer
+            .web_read_selection_samples(&samples[..count])
+            .await?;
         result["index"] = serde_json::json!(bin_index);
         for (name, value) in names.iter().zip(&values) {
             result[*name] = serde_json::json!(value.is_finite().then_some(*value));
@@ -651,157 +660,13 @@ impl FiggyChart {
         result["category_label"] = serde_json::json!(category.label);
         let (_, values) = series.category_bar_columns(groups.direction);
         let values = self
-            .read_selection_samples(&[(values.to_owned(), *bin_index)])
+            .renderer
+            .web_read_selection_samples(&[(values.to_owned(), *bin_index)])
             .await?;
         result["index"] = serde_json::json!(bin_index);
         result["value"] = serde_json::json!(values[0]);
         result["direction"] = serde_json::json!(groups.direction);
         result["mode"] = serde_json::json!(groups.mode);
-        Ok(())
-    }
-
-    async fn histogram_bin_details(
-        &self,
-        series: &SeriesConfig,
-        bin_index: &usize,
-        result: &mut serde_json::Value,
-    ) -> Result<(), JsValue> {
-        let renderer::DataRenderType::Histogram(renderer::HistogramSeries { bar, .. }) =
-            &series.render_type
-        else {
-            return Err(web_error(
-                "wrong_kind",
-                "selected series is not a histogram",
-            ));
-        };
-        let (edges, heights) = match bar.orientation {
-            renderer::data_config::BarOrientation::Vertical => (&series.x_column, &series.y_column),
-            renderer::data_config::BarOrientation::Horizontal => {
-                (&series.y_column, &series.x_column)
-            }
-        };
-        let values = self
-            .read_selection_samples(&[
-                (edges.clone(), *bin_index),
-                (edges.clone(), bin_index + 1),
-                (heights.clone(), *bin_index),
-            ])
-            .await?;
-        result["index"] = serde_json::json!(bin_index);
-        result["bin_start"] = serde_json::json!(values[0]);
-        result["bin_end"] = serde_json::json!(values[1]);
-        result["value"] = serde_json::json!(values[2]);
-        result["orientation"] = serde_json::json!(bar.orientation);
-        Ok(())
-    }
-
-    async fn matrix_cell_details(
-        &self,
-        series: &SeriesConfig,
-        x_index: &usize,
-        y_index: &usize,
-        result: &mut serde_json::Value,
-    ) -> Result<(), JsValue> {
-        use renderer::data_config::{GridLayout, MatrixOrientation};
-        // A field's matrix, or a grid vector's `u` grid with its `v`
-        // grid and colour grid beside it.
-        let image = series.render_type.rgb_image();
-        let (matrix, vector) = match &series.render_type {
-            DataRenderType::Field(renderer::data_config::FieldSeries { matrix, .. }) => {
-                (matrix, None)
-            }
-            // An image's lattice is its red grid's; the green and
-            // blue values are read beside it (#139).
-            DataRenderType::RgbImage(RgbImageSeries { red, .. }) => (red, None),
-            rt => match vector_columns(rt) {
-                Some(VectorColumns::Grid { u, v, color }) => (u, Some((v, color))),
-                _ => return Err(web_error("wrong_kind", "selected series is not a grid")),
-            },
-        };
-        let across_x = matches!(matrix.orientation, MatrixOrientation::ColumnsAreY);
-        let column_index = if across_x { *y_index } else { *x_index };
-        let sample_index = if across_x { *x_index } else { *y_index };
-        let grid_column = |grid: &renderer::data_config::MatrixRef| {
-            grid.columns
-                .get(column_index)
-                .cloned()
-                .ok_or_else(|| web_error("stale", "selected cell no longer exists"))
-        };
-        let mut samples = vec![
-            (series.x_column.clone(), *x_index),
-            (series.y_column.clone(), *y_index),
-            (grid_column(matrix)?, sample_index),
-        ];
-        let edges = matches!(matrix.grid_layout, GridLayout::Edges);
-        if edges {
-            samples.extend([
-                (series.x_column.clone(), x_index + 1),
-                (series.y_column.clone(), y_index + 1),
-            ]);
-        }
-        // A hexagonal grid's odd columns are raised by half the row
-        // pitch (#134): the centre reported is the raised one.
-        let hexagonal = matches!(matrix.grid_layout, GridLayout::Hexagonal);
-        if hexagonal {
-            samples.extend([(series.y_column.clone(), 0), (series.y_column.clone(), 1)]);
-        }
-        if let Some((v, color)) = vector {
-            samples.push((grid_column(v)?, sample_index));
-            if let Some(color) = color {
-                samples.push((grid_column(color)?, sample_index));
-            }
-        }
-        if let Some([_, green, blue]) = image {
-            samples.push((grid_column(green)?, sample_index));
-            samples.push((grid_column(blue)?, sample_index));
-        }
-        // A surface coloured by a second grid also reports the value
-        // its colour came from.
-        let surface_color = series
-            .render_type
-            .surface_style()
-            .and_then(|style| style.color_matrix.as_ref())
-            .filter(|_| vector.is_none());
-        if let Some(color) = surface_color {
-            samples.push((grid_column(color)?, sample_index));
-        }
-        let values = self.read_selection_samples(&samples).await?;
-        result["x_index"] = serde_json::json!(x_index);
-        result["y_index"] = serde_json::json!(y_index);
-        result["x"] = serde_json::json!(if edges {
-            (values[0] + values[3]) * 0.5
-        } else {
-            values[0]
-        });
-        result["y"] = serde_json::json!(if edges {
-            (values[1] + values[4]) * 0.5
-        } else if hexagonal {
-            values[1] + (x_index % 2) as f64 * (values[4] - values[3]) * 0.5
-        } else {
-            values[1]
-        });
-        let mut next = if edges || hexagonal { 5 } else { 3 };
-        match vector {
-            None if image.is_some() => {
-                result["red"] = serde_json::json!(values[2]);
-                result["green"] = serde_json::json!(values[next]);
-                result["blue"] = serde_json::json!(values[next + 1]);
-            }
-            None => {
-                result["value"] = serde_json::json!(values[2]);
-                if surface_color.is_some() {
-                    result["color_value"] = serde_json::json!(values[next]);
-                }
-            }
-            Some((_, color)) => {
-                result["u"] = serde_json::json!(values[2]);
-                result["v"] = serde_json::json!(values[next]);
-                next += 1;
-                if color.is_some() {
-                    result["color_value"] = serde_json::json!(values[next]);
-                }
-            }
-        }
         Ok(())
     }
 
@@ -906,7 +771,276 @@ impl FiggyChart {
         Ok(())
     }
 
-    fn feynman_vertex_details(
+    async fn mesh_triangle_details(
+        &self,
+        series: &SeriesConfig,
+        triangle_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let mesh = series
+            .render_type
+            .tri_mesh()
+            .ok_or_else(|| web_error("wrong_kind", "selected series is not a triangle mesh"))?;
+        let indices = self
+            .renderer
+            .triangle_indices_handle(&mesh.triangles)
+            .ok_or_else(|| web_error("stale", "selected triangles no longer exist"))?;
+        let first = triangle_index
+            .checked_mul(3)
+            .ok_or_else(|| web_error("stale", "selected triangle is outside the mesh"))?;
+        let corners = self
+            .renderer
+            .web_read_handle_indices(&[
+                (indices, first),
+                (indices, first + 1),
+                (indices, first + 2),
+            ])
+            .await?;
+        let faces = mesh.values.at == renderer::MeshValueLocation::Faces;
+        // On a 3D chart the triangle's heights too (#210), read last.
+        let height = self
+            .chart_config()?
+            .drawn_z_column(&series)
+            .map(str::to_owned);
+        let mut samples: [(String, usize); 12] = Default::default();
+        for (corner, &vertex) in corners.iter().enumerate() {
+            let vertex = vertex as usize;
+            samples[corner] = (series.x_column.clone(), vertex);
+            samples[3 + corner] = (series.y_column.clone(), vertex);
+            samples[6 + corner] = (mesh.values.column.clone(), vertex);
+        }
+        let mut count = if faces {
+            samples[6] = (mesh.values.column.clone(), *triangle_index);
+            7
+        } else {
+            9
+        };
+        let heights_at = height.map(|z| {
+            for (corner, &vertex) in corners.iter().enumerate() {
+                samples[count + corner] = (z.clone(), vertex as usize);
+            }
+            count += 3;
+            count - 3
+        });
+        let values = self
+            .renderer
+            .web_read_selection_samples(&samples[..count])
+            .await?;
+        let finite = |v: f64| v.is_finite().then_some(v);
+        result["index"] = serde_json::json!(triangle_index);
+        result["vertices"] = serde_json::json!(corners);
+        let triple = |i: usize| {
+            serde_json::json!([
+                finite(values[i]),
+                finite(values[i + 1]),
+                finite(values[i + 2])
+            ])
+        };
+        result["x"] = triple(0);
+        result["y"] = triple(3);
+        if faces {
+            result["value"] = serde_json::json!(finite(values[6]));
+        } else {
+            result["values"] = triple(6);
+        }
+        if let Some(at) = heights_at {
+            result["z"] = triple(at);
+        }
+        result["at"] = serde_json::json!(mesh.values.at);
+        Ok(())
+    }
+}
+
+/// The page-level calls of this file (#722): they read and write the
+/// renderer only, never a chart's state.
+pub(in crate::web) trait SelectionDetailsPage {
+    async fn web_histogram_bin_details(
+        &self,
+        series: &SeriesConfig,
+        bin_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue>;
+    async fn web_matrix_cell_details(
+        &self,
+        series: &SeriesConfig,
+        x_index: &usize,
+        y_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue>;
+    fn web_feynman_vertex_details(
+        &self,
+        series: &SeriesConfig,
+        vertex_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue>;
+    fn web_feynman_propagator_details(
+        &self,
+        series: &SeriesConfig,
+        propagator_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue>;
+    fn web_feynman_label_details(
+        &self,
+        series: &SeriesConfig,
+        part: &renderer::FeynmanLabelPart,
+        index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue>;
+    async fn web_molecule_bond_details(
+        &self,
+        series: &SeriesConfig,
+        bond_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue>;
+}
+
+impl SelectionDetailsPage for WindowedRenderer<'static> {
+    async fn web_histogram_bin_details(
+        &self,
+        series: &SeriesConfig,
+        bin_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let renderer::DataRenderType::Histogram(renderer::HistogramSeries { bar, .. }) =
+            &series.render_type
+        else {
+            return Err(web_error(
+                "wrong_kind",
+                "selected series is not a histogram",
+            ));
+        };
+        let (edges, heights) = match bar.orientation {
+            renderer::data_config::BarOrientation::Vertical => (&series.x_column, &series.y_column),
+            renderer::data_config::BarOrientation::Horizontal => {
+                (&series.y_column, &series.x_column)
+            }
+        };
+        let values = self
+            .web_read_selection_samples(&[
+                (edges.clone(), *bin_index),
+                (edges.clone(), bin_index + 1),
+                (heights.clone(), *bin_index),
+            ])
+            .await?;
+        result["index"] = serde_json::json!(bin_index);
+        result["bin_start"] = serde_json::json!(values[0]);
+        result["bin_end"] = serde_json::json!(values[1]);
+        result["value"] = serde_json::json!(values[2]);
+        result["orientation"] = serde_json::json!(bar.orientation);
+        Ok(())
+    }
+
+    async fn web_matrix_cell_details(
+        &self,
+        series: &SeriesConfig,
+        x_index: &usize,
+        y_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        use renderer::data_config::{GridLayout, MatrixOrientation};
+        // A field's matrix, or a grid vector's `u` grid with its `v`
+        // grid and colour grid beside it.
+        let image = series.render_type.rgb_image();
+        let (matrix, vector) = match &series.render_type {
+            DataRenderType::Field(renderer::data_config::FieldSeries { matrix, .. }) => {
+                (matrix, None)
+            }
+            // An image's lattice is its red grid's; the green and
+            // blue values are read beside it (#139).
+            DataRenderType::RgbImage(RgbImageSeries { red, .. }) => (red, None),
+            rt => match vector_columns(rt) {
+                Some(VectorColumns::Grid { u, v, color }) => (u, Some((v, color))),
+                _ => return Err(web_error("wrong_kind", "selected series is not a grid")),
+            },
+        };
+        let across_x = matches!(matrix.orientation, MatrixOrientation::ColumnsAreY);
+        let column_index = if across_x { *y_index } else { *x_index };
+        let sample_index = if across_x { *x_index } else { *y_index };
+        let grid_column = |grid: &renderer::data_config::MatrixRef| {
+            grid.columns
+                .get(column_index)
+                .cloned()
+                .ok_or_else(|| web_error("stale", "selected cell no longer exists"))
+        };
+        let mut samples = vec![
+            (series.x_column.clone(), *x_index),
+            (series.y_column.clone(), *y_index),
+            (grid_column(matrix)?, sample_index),
+        ];
+        let edges = matches!(matrix.grid_layout, GridLayout::Edges);
+        if edges {
+            samples.extend([
+                (series.x_column.clone(), x_index + 1),
+                (series.y_column.clone(), y_index + 1),
+            ]);
+        }
+        // A hexagonal grid's odd columns are raised by half the row
+        // pitch (#134): the centre reported is the raised one.
+        let hexagonal = matches!(matrix.grid_layout, GridLayout::Hexagonal);
+        if hexagonal {
+            samples.extend([(series.y_column.clone(), 0), (series.y_column.clone(), 1)]);
+        }
+        if let Some((v, color)) = vector {
+            samples.push((grid_column(v)?, sample_index));
+            if let Some(color) = color {
+                samples.push((grid_column(color)?, sample_index));
+            }
+        }
+        if let Some([_, green, blue]) = image {
+            samples.push((grid_column(green)?, sample_index));
+            samples.push((grid_column(blue)?, sample_index));
+        }
+        // A surface coloured by a second grid also reports the value
+        // its colour came from.
+        let surface_color = series
+            .render_type
+            .surface_style()
+            .and_then(|style| style.color_matrix.as_ref())
+            .filter(|_| vector.is_none());
+        if let Some(color) = surface_color {
+            samples.push((grid_column(color)?, sample_index));
+        }
+        let values = self.web_read_selection_samples(&samples).await?;
+        result["x_index"] = serde_json::json!(x_index);
+        result["y_index"] = serde_json::json!(y_index);
+        result["x"] = serde_json::json!(if edges {
+            (values[0] + values[3]) * 0.5
+        } else {
+            values[0]
+        });
+        result["y"] = serde_json::json!(if edges {
+            (values[1] + values[4]) * 0.5
+        } else if hexagonal {
+            values[1] + (x_index % 2) as f64 * (values[4] - values[3]) * 0.5
+        } else {
+            values[1]
+        });
+        let mut next = if edges || hexagonal { 5 } else { 3 };
+        match vector {
+            None if image.is_some() => {
+                result["red"] = serde_json::json!(values[2]);
+                result["green"] = serde_json::json!(values[next]);
+                result["blue"] = serde_json::json!(values[next + 1]);
+            }
+            None => {
+                result["value"] = serde_json::json!(values[2]);
+                if surface_color.is_some() {
+                    result["color_value"] = serde_json::json!(values[next]);
+                }
+            }
+            Some((_, color)) => {
+                result["u"] = serde_json::json!(values[2]);
+                result["v"] = serde_json::json!(values[next]);
+                next += 1;
+                if color.is_some() {
+                    result["color_value"] = serde_json::json!(values[next]);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn web_feynman_vertex_details(
         &self,
         series: &SeriesConfig,
         vertex_index: &usize,
@@ -943,7 +1077,7 @@ impl FiggyChart {
         Ok(())
     }
 
-    fn feynman_propagator_details(
+    fn web_feynman_propagator_details(
         &self,
         series: &SeriesConfig,
         propagator_index: &usize,
@@ -966,7 +1100,7 @@ impl FiggyChart {
         Ok(())
     }
 
-    fn feynman_label_details(
+    fn web_feynman_label_details(
         &self,
         series: &SeriesConfig,
         part: &renderer::FeynmanLabelPart,
@@ -986,7 +1120,7 @@ impl FiggyChart {
         Ok(())
     }
 
-    async fn molecule_bond_details(
+    async fn web_molecule_bond_details(
         &self,
         series: &SeriesConfig,
         bond_index: &usize,
@@ -1007,84 +1141,13 @@ impl FiggyChart {
             }
             None => 2,
         };
-        let values = self.read_selection_samples(&samples[..count]).await?;
+        let values = self.web_read_selection_samples(&samples[..count]).await?;
         let atom = |v: f64| (v.is_finite() && v >= 0.0 && v.fract() == 0.0).then_some(v as u64);
         result["index"] = serde_json::json!(bond_index);
         result["atoms"] = serde_json::json!([atom(values[0]), atom(values[1])]);
         if count == 3 {
             result["order"] = serde_json::json!(values[2].is_finite().then_some(values[2]));
         }
-        Ok(())
-    }
-
-    async fn mesh_triangle_details(
-        &self,
-        series: &SeriesConfig,
-        triangle_index: &usize,
-        result: &mut serde_json::Value,
-    ) -> Result<(), JsValue> {
-        let mesh = series
-            .render_type
-            .tri_mesh()
-            .ok_or_else(|| web_error("wrong_kind", "selected series is not a triangle mesh"))?;
-        let indices = self
-            .renderer
-            .triangle_indices_handle(&mesh.triangles)
-            .ok_or_else(|| web_error("stale", "selected triangles no longer exist"))?;
-        let first = triangle_index
-            .checked_mul(3)
-            .ok_or_else(|| web_error("stale", "selected triangle is outside the mesh"))?;
-        let corners = self
-            .read_handle_indices(&[(indices, first), (indices, first + 1), (indices, first + 2)])
-            .await?;
-        let faces = mesh.values.at == renderer::MeshValueLocation::Faces;
-        // On a 3D chart the triangle's heights too (#210), read last.
-        let height = self
-            .chart_config()?
-            .drawn_z_column(&series)
-            .map(str::to_owned);
-        let mut samples: [(String, usize); 12] = Default::default();
-        for (corner, &vertex) in corners.iter().enumerate() {
-            let vertex = vertex as usize;
-            samples[corner] = (series.x_column.clone(), vertex);
-            samples[3 + corner] = (series.y_column.clone(), vertex);
-            samples[6 + corner] = (mesh.values.column.clone(), vertex);
-        }
-        let mut count = if faces {
-            samples[6] = (mesh.values.column.clone(), *triangle_index);
-            7
-        } else {
-            9
-        };
-        let heights_at = height.map(|z| {
-            for (corner, &vertex) in corners.iter().enumerate() {
-                samples[count + corner] = (z.clone(), vertex as usize);
-            }
-            count += 3;
-            count - 3
-        });
-        let values = self.read_selection_samples(&samples[..count]).await?;
-        let finite = |v: f64| v.is_finite().then_some(v);
-        result["index"] = serde_json::json!(triangle_index);
-        result["vertices"] = serde_json::json!(corners);
-        let triple = |i: usize| {
-            serde_json::json!([
-                finite(values[i]),
-                finite(values[i + 1]),
-                finite(values[i + 2])
-            ])
-        };
-        result["x"] = triple(0);
-        result["y"] = triple(3);
-        if faces {
-            result["value"] = serde_json::json!(finite(values[6]));
-        } else {
-            result["values"] = triple(6);
-        }
-        if let Some(at) = heights_at {
-            result["z"] = triple(at);
-        }
-        result["at"] = serde_json::json!(mesh.values.at);
         Ok(())
     }
 }

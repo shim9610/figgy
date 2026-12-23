@@ -4,11 +4,11 @@
 //! each chain, `selection_details`, `step_selection`, the picked highlight,
 //! the PNG export at 1x and 2x and the document round trip.
 
-use figgy::FiggyChart;
 use renderer::{
     CartoonSeries, CartoonStyle, Config, DataRenderType, SeriesConfig, View3d,
     config::{DataSelectionsConfig, PickedDataRef},
 };
+use support::PageChart;
 use wasm_bindgen_test::*;
 
 mod support;
@@ -58,7 +58,7 @@ fn at(config: &Config, p: [f64; 3]) -> (f32, f32) {
 
 #[wasm_bindgen_test(async)]
 async fn a_cartoon_draws_picks_reports_steps_and_exports() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let rows = trace();
     for (k, id) in ["cx", "cy", "cz", "chain"].into_iter().enumerate() {
         let values: Vec<f64> = rows.iter().map(|r| r[k]).collect();
@@ -116,10 +116,10 @@ async fn a_cartoon_draws_picks_reports_steps_and_exports() {
         .set_config_json(&serde_json::to_string(&selected).unwrap())
         .unwrap();
     chart.frame().unwrap();
-    let residue = details(&chart).await;
+    let residue = details(&mut chart).await;
     assert_eq!(residue["x"], 0.0, "{residue}");
     assert!(chart.step_selection(1, 0).unwrap());
-    let next = details(&chart).await["x"].as_f64().unwrap();
+    let next = details(&mut chart).await["x"].as_f64().unwrap();
     assert!((next - 12.0).abs() < 1e-9, "{next}");
     assert!(chart.step_selection(9, 0).unwrap());
     assert!(!chart.step_selection(1, 0).unwrap());

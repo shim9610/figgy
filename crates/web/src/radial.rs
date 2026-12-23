@@ -226,7 +226,7 @@ impl FiggyRadialChart {
     /// (await it first), and disposing the parent does not cancel it.
     #[wasm_bindgen(js_name = createOn, unchecked_return_type = "Promise<FiggyBoundedChart>")]
     pub fn create_on(
-        parent: &crate::web::FiggyChart,
+        parent: &crate::web::FiggyPage,
         canvas: HtmlCanvasElement,
         family: String,
         #[wasm_bindgen(unchecked_param_type = "FiggyRadialDocument")] document: JsValue,
@@ -980,7 +980,7 @@ impl FiggyRadialChart {
         &self,
         #[wasm_bindgen(unchecked_param_type = "FiggyAnnotation")] item: JsValue,
     ) -> Result<JsValue, JsValue> {
-        let item = crate::web::FiggyChart::parse_annotation(&json_text(&item, "annotation")?)?;
+        let item = <renderer::WindowedRenderer<'static> as crate::web::DecorationsPage>::web_parse_annotation(&json_text(&item, "annotation")?)?;
         let placed = crate::radial_annotation_preview(
             &item,
             *self.annotations.annotations().space(),
@@ -1320,7 +1320,7 @@ impl FiggyRadialChart {
     /// promise. The parent is read before the returned future starts, so
     /// the future borrows nothing.
     pub fn create_on_device_of(
-        parent: &crate::web::FiggyChart,
+        parent: &crate::web::FiggyPage,
         canvas: HtmlCanvasElement,
         family: String,
         value: String,

@@ -3,7 +3,11 @@
 //! includes this module with `mod support;` and uses what it needs.
 #![allow(dead_code)]
 
-use figgy::FiggyChart;
+mod page_chart;
+mod page_chart_steps;
+pub use page_chart::PageChart;
+#[allow(unused_imports)]
+pub use page_chart_steps::*;
 use renderer::config::{DataSelectionsConfig, PickedDataRef};
 use renderer::gpu::{create_instance, request_adapter, request_device};
 use renderer::{Config, DataRenderType, Renderer, RendererDevice, SeriesConfig};
@@ -105,7 +109,7 @@ pub fn js_text(text: &str) -> JsValue {
 /// columns, labelled `label` when it is not empty: what the removed
 /// `add_line_series` did, through `setSeries` (#499).
 pub fn add_line(
-    chart: &mut FiggyChart,
+    chart: &mut PageChart,
     id: &str,
     x: &str,
     y: &str,
@@ -148,11 +152,11 @@ pub fn code(error: &JsValue) -> Option<String> {
         .and_then(|code| code.as_string())
 }
 
-pub async fn details(chart: &FiggyChart) -> serde_json::Value {
+pub async fn details(chart: &mut PageChart) -> serde_json::Value {
     value(&chart.selection_details().await.unwrap())
 }
 
-pub fn select(chart: &mut FiggyChart, series_id: &str, bin_index: usize) {
+pub fn select(chart: &mut PageChart, series_id: &str, bin_index: usize) {
     let mut config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config.picked_data =
         Some(
@@ -338,7 +342,7 @@ macro_rules! legacy_text_calls {
 
             /// The chart's document setter on JSON text.
             pub fn $set(
-                chart: &mut FiggyChart,
+                chart: &mut PageChart,
                 json: &str,
                 options: Option<String>,
             ) -> Result<String, JsValue> {

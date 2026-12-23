@@ -1,16 +1,17 @@
 #![cfg(target_arch = "wasm32")]
 
 //! The radial chart's editor calls in a real browser (#313): a radial chart
-//! on a `FiggyChart`'s device (one device, one ledger, the parent's and the
+//! on a `PageChart`'s device (one device, one ledger, the parent's and the
 //! child's disposal and a device loss), the export background override at
 //! DPR 1 and 2 and two export scales, the generated slice labels after a
 //! value or format edit with a save and reopen, the decoration position
 //! reset, the read-only annotation preview at DPR 1 and 2 (#334), and the
 //! `dashboard-dark` theme drawn and exported (#530).
 
-use figgy::{FiggyChart, FiggyRadialChart};
+use figgy::FiggyRadialChart;
 use renderer::Color;
 use renderer::{RadialChart, RadialLabelFormat, RadialLabels, RadialSlice};
+use support::PageChart;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
@@ -100,7 +101,7 @@ fn devices_requested() -> u32 {
         .unwrap() as u32
 }
 
-fn total_bytes(parent: &FiggyChart) -> u64 {
+fn total_bytes(parent: &mut PageChart) -> u64 {
     let status: serde_json::Value =
         serde_json::from_str(&support::text_of(&parent.gpu_memory_status().unwrap())).unwrap();
     status["total_bytes"].as_u64().unwrap()
@@ -165,12 +166,12 @@ fn message(error: &JsValue) -> String {
 #[wasm_bindgen_test(async)]
 async fn radial_charts_on_a_cartesian_device_share_one_device_and_ledger() {
     count_devices();
-    let mut parent = FiggyChart::create(canvas(1)).await.unwrap();
+    let mut parent = PageChart::create(canvas(1)).await.unwrap();
     assert_eq!(devices_requested(), 1);
-    let alone = total_bytes(&parent);
+    let alone = total_bytes(&mut parent);
     for round in 0..3 {
         let mut child = FiggyRadialChart::create_on_device_of(
-            &parent,
+            &parent.page,
             canvas(1),
             "radial".into(),
             document(),
@@ -182,7 +183,7 @@ async fn radial_charts_on_a_cartesian_device_share_one_device_and_ledger() {
         child.first_frame_ready().await.unwrap();
         assert_eq!(devices_requested(), 1, "round {round}: no second device");
         assert!(
-            total_bytes(&parent) > alone,
+            total_bytes(&mut parent) > alone,
             "round {round}: the radial frame is on the parent's ledger"
         );
         let png = child.export_png(1.0).await.unwrap();
@@ -194,7 +195,7 @@ async fn radial_charts_on_a_cartesian_device_share_one_device_and_ledger() {
     }
     // The JS form: a promise of the chart, disposed with `free()`.
     let promise = FiggyRadialChart::create_on(
-        &parent,
+        &parent.page,
         canvas(2),
         "radial".into(),
         support::js_text(&document()),
@@ -213,7 +214,7 @@ async fn radial_charts_on_a_cartesian_device_share_one_device_and_ledger() {
     parent.first_frame_ready().await.unwrap();
     // A family that is not radial, and an invalid document, reject.
     let promise = FiggyRadialChart::create_on(
-        &parent,
+        &parent.page,
         canvas(1),
         "radar".into(),
         support::js_text(&document()),
@@ -223,7 +224,7 @@ async fn radial_charts_on_a_cartesian_device_share_one_device_and_ledger() {
     let error = JsFuture::from(promise.unwrap()).await.unwrap_err();
     assert!(message(&error).contains("setRadarDocument"), "{error:?}");
     let error = FiggyRadialChart::create_on_device_of(
-        &parent,
+        &parent.page,
         canvas(1),
         "radial".into(),
         document(),
@@ -242,9 +243,9 @@ async fn radial_charts_on_a_cartesian_device_share_one_device_and_ledger() {
 /// working.
 #[wasm_bindgen_test(async)]
 async fn disposing_either_chart_during_a_pending_export() {
-    let parent = FiggyChart::create(canvas(1)).await.unwrap();
+    let parent = PageChart::create(canvas(1)).await.unwrap();
     let mut child = FiggyRadialChart::create_on_device_of(
-        &parent,
+        &parent.page,
         canvas(1),
         "radial".into(),
         document(),
@@ -264,9 +265,9 @@ async fn disposing_either_chart_during_a_pending_export() {
     child.frame().unwrap();
     child.first_frame_ready().await.unwrap();
 
-    let mut parent = FiggyChart::create(canvas(1)).await.unwrap();
+    let mut parent = PageChart::create(canvas(1)).await.unwrap();
     let mut child = FiggyRadialChart::create_on_device_of(
-        &parent,
+        &parent.page,
         canvas(1),
         "radial".into(),
         document(),
@@ -287,9 +288,9 @@ async fn disposing_either_chart_during_a_pending_export() {
 #[wasm_bindgen_test(async)]
 async fn a_device_loss_reaches_the_radial_child_and_the_parent() {
     count_devices();
-    let mut parent = FiggyChart::create(canvas(1)).await.unwrap();
+    let mut parent = PageChart::create(canvas(1)).await.unwrap();
     let mut child = FiggyRadialChart::create_on_device_of(
-        &parent,
+        &parent.page,
         canvas(1),
         "radial".into(),
         document(),
@@ -824,7 +825,7 @@ async fn an_annotation_preview_is_where_the_layer_draws_the_item() {
 #[wasm_bindgen_test(async)]
 async fn palette_presets_reach_the_browser() {
     use figgy::ColorCycle;
-    let mut parent = FiggyChart::create(canvas(1)).await.unwrap();
+    let mut parent = PageChart::create(canvas(1)).await.unwrap();
     parent.register_column_f64("px", &[0.0, 1.0, 2.0]).unwrap();
     parent.register_column_f64("py", &[1.0, 2.0, 3.0]).unwrap();
     for id in ["a", "b", "c"] {
@@ -850,13 +851,10 @@ async fn palette_presets_reach_the_browser() {
         theme["series"]["palette"].as_array().unwrap().len(),
         renderer::ColorCycle::Set2.len()
     );
-    parent
-        .apply_custom_theme(
-            parent
-                .theme_with_palette("gallery", ColorCycle::Set2)
-                .unwrap(),
-        )
+    let theme = parent
+        .theme_with_palette("gallery", ColorCycle::Set2)
         .unwrap();
+    parent.apply_custom_theme(theme).unwrap();
     let themed: Vec<renderer::SeriesConfig> =
         serde_json::from_str(&parent.get_series_json().unwrap()).unwrap();
     let renderer::DataRenderType::Xy(xy) = &themed[2].render_type else {
