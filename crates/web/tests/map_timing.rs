@@ -456,3 +456,136 @@ async fn map_interaction_timings() {
         console_log!("MAPTIMING {line}");
     }
 }
+
+/// A map with 100,000 scatter points linked over it (#699 phase 4), against
+/// the map alone: a drag-pan tick draws the map, and with the link also the
+/// chart, whose ranges followed the pan, to the finished GPU work.
+#[wasm_bindgen_test(async)]
+async fn linked_scatter_timings() {
+    use renderer::config::AxisScale;
+    use renderer::data_config::{DataRenderType, DataScatterStyleConfig, ScatterShape, XySeries};
+    let archive = archive();
+    let mut page = setup(&archive, &["a"], false).await;
+    let mut map: MapConfig =
+        serde_json::from_str(&page.map_get_document_json("a").unwrap()).unwrap();
+    map.camera = MapCamera::new(10.0, 45.0, 5.0);
+    map.decorations.data_area = Some(renderer::layout::RectF {
+        x: 130.0,
+        y: 60.0,
+        width: 600.0,
+        height: 360.0,
+    });
+    page.map_set_document_json("a", &serde_json::to_string(&map).unwrap(), 800, 500)
+        .unwrap();
+    load(&mut page, "a", &archive);
+    gpu_done(&page).await;
+    let mut alone = pan_ticks(&mut page, &archive, &[]).await;
+
+    // 100,000 points over the view, deterministic.
+    let n = 100_000;
+    let mut seed = 0x2545_f491u32;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        f64::from(seed) / f64::from(u32::MAX)
+    };
+    let lon: Vec<f64> = (0..n).map(|_| -10.0 + 40.0 * next()).collect();
+    let lat: Vec<f64> = (0..n).map(|_| 30.0 + 28.0 * next()).collect();
+    page.add_chart("c".into(), canvas_800x500()).unwrap();
+    page.register_column_f64("lon", js_sys::Float64Array::from(&lon[..]))
+        .unwrap();
+    page.register_column_f64("lat", js_sys::Float64Array::from(&lat[..]))
+        .unwrap();
+    let mut config = renderer::default::default_config();
+    config.chart_area = renderer::layout::ChartArea(renderer::layout::Rect {
+        x: 0,
+        y: 0,
+        width: 800,
+        height: 500,
+    });
+    config.background = None;
+    config.legend.visible = false;
+    config.chart_title.visible = false;
+    config.left_y.scale = AxisScale::WebMercator;
+    config.left_y.min = 30.0;
+    config.left_y.max = 58.0;
+    config.bottom_x.min = -10.0;
+    config.bottom_x.max = 30.0;
+    config.bottom_x.major_spacing = 5.0;
+    config.left_y.major_spacing = 5.0;
+    page.set_config_json("c", &serde_json::to_string(&config).unwrap())
+        .unwrap();
+    let series = vec![renderer::SeriesConfig::new(
+        "points",
+        "lon",
+        "lat",
+        DataRenderType::Xy(XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::new(0.1, 0.2, 0.9, 0.8))
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(3.0)
+                .with_point_style_table(None)
+                .with_point_style_index_column(None)
+                .with_point_style_overrides(None)
+                .with_point_color_map(None)
+                .with_point_size_map(None),
+        )),
+    )];
+    page.set_series_json("c", &serde_json::to_string(&series).unwrap())
+        .unwrap();
+    // The chart alone: each tick shifts its x range and draws it.
+    for _ in 0..3 {
+        page.frame("c").unwrap();
+        gpu_done(&page).await;
+    }
+    let mut chart_alone = Stats(Vec::new(), Vec::new());
+    for k in 0..30 {
+        let shift = if k % 2 == 0 { 0.1 } else { -0.1 };
+        config.bottom_x.min += shift;
+        config.bottom_x.max += shift;
+        let t = now();
+        page.set_config_json("c", &serde_json::to_string(&config).unwrap())
+            .unwrap();
+        page.frame("c").unwrap();
+        chart_alone.1.push(now() - t);
+        gpu_done(&page).await;
+        chart_alone.0.push(now() - t);
+    }
+    let _link = page
+        .link_map("a", "c", js_sys::JSON::parse(r#"{"owner":"map"}"#).unwrap())
+        .unwrap();
+    // Warm the chart's pipelines outside the measurement.
+    for _ in 0..3 {
+        page.frame("c").unwrap();
+        gpu_done(&page).await;
+    }
+    let mut linked = pan_ticks(&mut page, &archive, &["c"]).await;
+    let out = [
+        alone.line("map alone, pan tick", 0),
+        chart_alone.line("100,000 scatter points alone, range shift tick", 0),
+        linked.line("map + 100,000 linked scatter points, pan tick", 0),
+    ];
+    for line in &out {
+        console_log!("MAPTIMING {line}");
+    }
+}
+
+/// 30 drag-pan ticks of map `a`, each drawing the map and then `charts`,
+/// to the finished GPU work.
+async fn pan_ticks(page: &mut FiggyPage, archive: &[u8], charts: &[&str]) -> Stats {
+    let mut s = Stats(Vec::new(), Vec::new());
+    for k in 0..30 {
+        let dx = if k % 2 == 0 { 6.0 } else { -6.0 };
+        let t = now();
+        page.map_pan("a", dx, 0.0).unwrap();
+        load(page, "a", archive);
+        for id in charts {
+            page.frame(id).unwrap();
+        }
+        s.1.push(now() - t);
+        gpu_done(page).await;
+        s.0.push(now() - t);
+    }
+    s
+}
