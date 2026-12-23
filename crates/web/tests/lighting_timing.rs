@@ -16,13 +16,13 @@
 //!
 //! The scenes are those of `crates/renderer/tests/lighting_measure.rs`.
 
-use figgy::FiggyChart;
 use renderer::layout::{ChartArea, Rect};
 use renderer::view3d::{AmbientOcclusion, DepthCue, Outline3d};
 use renderer::{
     CartoonColor, CartoonSeries, CartoonStyle, Config, DataRenderType, MoleculeBonds,
     MoleculeRepresentation, MoleculeSeries, MoleculeStyle, SeriesConfig, View3d,
 };
+use support::PageChart;
 use wasm_bindgen_test::*;
 
 #[path = "../../renderer/tests/support/cartoon_scene.rs"]
@@ -96,7 +96,7 @@ async fn first_frame_and_first_pick() {
         "100k" => 855,
         other => panic!("size {other}"),
     };
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart.first_frame_ready().await.unwrap();
     let (t, bases) = if copies == 1 {
         let (t, bases) = cartoon_scene::complex();

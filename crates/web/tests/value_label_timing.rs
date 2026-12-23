@@ -23,7 +23,6 @@
 //! the `xy`, `line` and `hexbin` scenes register their columns, and the line printed
 //! ends with the column pool's used bytes.
 
-use figgy::FiggyChart;
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
     BarGroups, CategoryBarDirection, CategoryBarLabels, CategoryBarMode, CategoryBarSeriesLabels,
@@ -33,6 +32,7 @@ use renderer::{
     CategoryBarSeries, Color, Config, DataRenderType, PolarOptions, RadarLabels,
     RadarPolygonSeries, RadarSeriesLabels, SeriesConfig,
 };
+use support::PageChart;
 use wasm_bindgen_test::*;
 
 mod support;
@@ -343,7 +343,7 @@ fn now() -> f64 {
 #[wasm_bindgen_test(async)]
 async fn first_frame_and_first_pick() {
     let name = option_env!("FIGGY_MEASURE_SCENE").unwrap_or("radar-labels");
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart.first_frame_ready().await.unwrap();
     let lanes = option_env!("FIGGY_MEASURE_LANES").unwrap_or("f64");
     let scene_columns = match name {

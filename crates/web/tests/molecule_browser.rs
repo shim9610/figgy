@@ -4,11 +4,11 @@
 //! bond, `selection_details`, `step_selection`, the PNG export at 1x and 2x
 //! and the document round trip.
 
-use figgy::FiggyChart;
 use renderer::{
     Config, DataRenderType, MoleculeBonds, MoleculeSeries, SeriesConfig, View3d,
     config::{DataSelectionsConfig, PickedDataRef},
 };
+use support::PageChart;
 use wasm_bindgen_test::*;
 
 mod support;
@@ -59,7 +59,7 @@ fn at(config: &Config, p: [f64; 3]) -> (f32, f32) {
 
 #[wasm_bindgen_test(async)]
 async fn a_molecule_draws_picks_reports_steps_and_exports() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     for k in 0..3 {
         let values: Vec<f64> = ATOMS.iter().map(|a| a[k]).collect();
         chart
@@ -131,12 +131,15 @@ async fn a_molecule_draws_picks_reports_steps_and_exports() {
         .set_config_json(&serde_json::to_string(&selected).unwrap())
         .unwrap();
     chart.frame().unwrap();
-    let bond = details(&chart).await;
+    let bond = details(&mut chart).await;
     assert_eq!(bond["identity"]["kind"], "molecule_bond", "{bond}");
     assert_eq!(bond["atoms"], serde_json::json!([3, 5]), "{bond}");
     // `dx` walks the bonds and stops at the last.
     assert!(chart.step_selection(2, 0).unwrap());
-    assert_eq!(details(&chart).await["atoms"], serde_json::json!([3, 7]));
+    assert_eq!(
+        details(&mut chart).await["atoms"],
+        serde_json::json!([3, 7])
+    );
     assert!(!chart.step_selection(1, 0).unwrap());
 
     selected.picked_data =
@@ -151,11 +154,11 @@ async fn a_molecule_draws_picks_reports_steps_and_exports() {
         .set_config_json(&serde_json::to_string(&selected).unwrap())
         .unwrap();
     chart.frame().unwrap();
-    let atom = details(&chart).await;
+    let atom = details(&mut chart).await;
     assert_eq!(atom["x"], 7.0, "{atom}");
     assert_eq!(atom["z"], 5.0, "{atom}");
     assert!(chart.step_selection(1, 0).unwrap());
-    let next = details(&chart).await["x"].as_f64().unwrap();
+    let next = details(&mut chart).await["x"].as_f64().unwrap();
     assert!((next - 7.63).abs() < 1e-9, "{next}");
 
     // The PNG export at 1x and 2x.

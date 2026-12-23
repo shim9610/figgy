@@ -18133,6 +18133,34 @@ fn stacked_fit_chart(
     )
 }
 
+/// The basic preparation job (#722) creates the stacked fit's reduction a
+/// registered stacked group needs, as `ensure_errorbar_extent_engine`
+/// does, so a page's fit that found the engine missing is not left with
+/// the basic group prepared and the reduction still missing.
+#[test]
+fn a_basic_preparation_creates_the_stacked_fit_reduction_a_chart_needs() {
+    use crate::data_config::CategoryBarMode;
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    let (config, series) = stacked_fit_chart(&mut renderer, CategoryBarMode::Stacked);
+    let id = renderer.register_chart_as_given(config, series).unwrap();
+    // The extent engine alone: the basic group still waits for the reduction.
+    renderer.ensure_errorbar_extent_engine_blocking().unwrap();
+    renderer.pipelines.category_stack_fit = None;
+    while let Some(job) = renderer.begin_preparation(crate::PreparationFeature::Basic) {
+        let prepared = job.compile_blocking(&mut |_| {}).unwrap();
+        renderer.install_preparation(prepared).unwrap();
+    }
+    assert!(renderer.pipelines.category_stack_fit.is_some());
+    let ticket = renderer.begin_auto_fit_all(id, 0.0).unwrap();
+    renderer
+        .commit_auto_fit_all(ticket.resolve_blocking().unwrap())
+        .unwrap();
+    let fitted = renderer.chart_config(id).unwrap();
+    assert_eq!((fitted.left_y.min, fitted.left_y.max), (0.0, 101.0));
+}
+
 /// The stacked fit's reduction (#466) is created lazily by the first fit
 /// of a stacked group and never by a draw or a pick; a fit requests no
 /// draw or pick pipeline; percent stacks and grouped bars dispatch nothing

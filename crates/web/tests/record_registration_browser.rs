@@ -8,8 +8,8 @@
 
 mod support;
 
-use figgy::FiggyChart;
 use js_sys::{Float32Array, Float64Array, Object, Reflect};
+use support::PageChart;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::*;
 
@@ -52,7 +52,7 @@ fn message(error: JsValue) -> String {
 
 #[wasm_bindgen_test(async)]
 async fn records_and_ragged_columns_register_replace_and_reject() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let summary: [(&str, &[f64]); 5] = [
         ("median", &[2.0, 3.0]),
         ("q1", &[1.0, 2.0]),

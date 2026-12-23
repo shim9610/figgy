@@ -14,6 +14,15 @@ pub enum PreparationFeature {
     Milkyway,
     Constellation,
     Picking,
+    /// The 3D surface, triangle surface, 3D scatter and line, and ternary
+    /// region pipelines, and the ink mask a chart's first pick runs: what
+    /// `prewarm_all` creates besides the other groups (#722).
+    Meshes,
+    /// The radial chart's pipelines (#722): what a page compiles before it
+    /// adds its first radial chart. Not in [`Self::ALL`]: a renderer with
+    /// no radial chart never needs them.
+    #[cfg(feature = "radial")]
+    Radial,
 }
 impl PreparationFeature {
     pub const ALL: &'static [Self] = &[
@@ -24,6 +33,7 @@ impl PreparationFeature {
         Self::Milkyway,
         Self::Constellation,
         Self::Picking,
+        Self::Meshes,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -34,9 +44,16 @@ impl PreparationFeature {
             Self::Milkyway => "milkyway",
             Self::Constellation => "constellation",
             Self::Picking => "picking",
+            Self::Meshes => "meshes",
+            #[cfg(feature = "radial")]
+            Self::Radial => "radial",
         }
     }
     pub fn from_name(name: &str) -> Option<Self> {
+        #[cfg(feature = "radial")]
+        if name == Self::Radial.name() {
+            return Some(Self::Radial);
+        }
         Self::ALL.iter().copied().find(|f| f.name() == name)
     }
     pub(super) fn style_key(self) -> Option<StyleKey> {
@@ -179,6 +196,19 @@ pub struct PipelinePreparation {
     vector: wgpu::BindGroupLayout,
     category_bar: wgpu::BindGroupLayout,
     parallel: wgpu::BindGroupLayout,
+    surface: wgpu::BindGroupLayout,
+    view3d_value_map: wgpu::BindGroupLayout,
+    region: wgpu::BindGroupLayout,
+    /// Whether a picking job enables the picker: false when the renderer's
+    /// picker is enabled already and the job only adds pick kernels.
+    enable_picker: bool,
+    /// The pick kernels a [`Renderer::begin_pick_preparation`] job warms
+    /// and installs (#722).
+    pick: Option<PickKernels>,
+    /// Whether a basic job creates the stacked category-bar reduction: a
+    /// chart's fit needs it and it is missing (#466), as
+    /// `ensure_errorbar_extent_engine` creates it.
+    stack_fit: bool,
     /// The renderer's background compiles, which a browser preparation
     /// waits on instead of issuing its own (#299).
     #[cfg(target_arch = "wasm32")]
@@ -191,7 +221,22 @@ pub struct PreparedPipelines {
     arc: Option<data_render::line_arc::ArcScanPipelines>,
     extent: Option<crate::gpu_extent::GpuErrorbarExtentEngine>,
     picker: RendererPicker,
+    ink_mask: Option<InkMaskPipeline>,
 }
+
+/// The kernels one chart's pick needs that the picker has not created:
+/// the nearest-datum kernels of a point pick, or the typed data pick
+/// kernels of a data pick.
+#[derive(Clone, Copy)]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+struct PickKernels {
+    chart: ChartId,
+    data: bool,
+    /// Which of `NEAREST_PICK_COMPILES` a point pick still needs.
+    nearest: [bool; 2],
+    kernels: crate::gpu_data_pick::DataPickKernelSet,
+}
+
 fn failure(reason: impl std::fmt::Display) -> FiggyError {
     FiggyError::GpuResourceAllocationFailed {
         resource: "pipeline preparation",
@@ -245,26 +290,87 @@ impl PipelinePreparation {
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<PreparedPipelines> {
         let mut parts = CompiledParts::new();
-        if self.feature == PreparationFeature::Picking {
-            parts
-                .picker
-                .enable_observed_async(
-                    self.device.clone(),
-                    self.queue.clone(),
-                    self.ledger.clone(),
-                    self.health.clone(),
-                    self.pipeline_cache.clone(),
-                    picker_shaders!(self),
-                    &self.transform,
-                    &self.field,
-                    &self.mapped,
-                    &self.vector,
-                    &self.category_bar,
-                    &self.parallel,
-                    observer,
-                )
-                .await
-                .map_err(failure)?;
+        #[cfg(feature = "radial")]
+        if self.feature == PreparationFeature::Radial {
+            #[cfg(target_arch = "wasm32")]
+            crate::radial::RadialPipelines::compile_async(
+                &self.device,
+                self.format,
+                self.pipelines.sample_count,
+            )
+            .await?;
+            self.create_radial()?;
+            return Ok(self.prepared(parts));
+        }
+        if self.feature == PreparationFeature::Meshes {
+            for stage in PrewarmMeshStage::ALL {
+                self.prewarm_mesh_stage(stage, observer);
+                crate::init::yield_init_frame().await;
+            }
+            parts.ink_mask = Some(self.ink_mask());
+        } else if self.feature == PreparationFeature::Picking && !self.enable_picker {
+            #[cfg(target_arch = "wasm32")]
+            self.warm_pick_kernels().await;
+        } else if self.feature == PreparationFeature::Picking {
+            // The gate and reduce compiles a chart's warm-up scheduled
+            // (#395) are waited for, issued first if they still wait, as
+            // `enable_gpu_picking` does: when every one compiled, the picker
+            // is created from the browser's cache, with no second compile.
+            #[cfg(target_arch = "wasm32")]
+            let warmed = match self.compile_queue.clone() {
+                Some(queue) => {
+                    let mut warmed = true;
+                    for label in crate::gpu_pick::GATE_PIPELINE_LABELS {
+                        warmed &= queue.wait_pick(self.pipelines.shaders.set, label).await;
+                    }
+                    warmed
+                }
+                None => false,
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let warmed = false;
+            if warmed {
+                parts
+                    .picker
+                    .enable_observed(
+                        self.device.clone(),
+                        self.queue.clone(),
+                        self.ledger.clone(),
+                        self.health.clone(),
+                        self.pipeline_cache.clone(),
+                        picker_shaders!(self),
+                        &self.transform,
+                        &self.field,
+                        &self.mapped,
+                        &self.vector,
+                        &self.category_bar,
+                        &self.parallel,
+                        observer,
+                    )
+                    .map_err(failure)?;
+            } else {
+                parts
+                    .picker
+                    .enable_observed_async(
+                        self.device.clone(),
+                        self.queue.clone(),
+                        self.ledger.clone(),
+                        self.health.clone(),
+                        self.pipeline_cache.clone(),
+                        picker_shaders!(self),
+                        &self.transform,
+                        &self.field,
+                        &self.mapped,
+                        &self.vector,
+                        &self.category_bar,
+                        &self.parallel,
+                        observer,
+                    )
+                    .await
+                    .map_err(failure)?;
+            }
+            #[cfg(target_arch = "wasm32")]
+            self.warm_pick_kernels().await;
         } else {
             #[cfg(target_arch = "wasm32")]
             data_render::prewarm_browser_render_feature(
@@ -317,6 +423,25 @@ impl PipelinePreparation {
                     .await
                     .map_err(failure)?;
                 parts.extent = Some(self.extent_engine());
+                if self.stack_fit {
+                    #[cfg(target_arch = "wasm32")]
+                    crate::init::prewarm_compute_entries_js(
+                        &self.device,
+                        "renderer.category_stack",
+                        &data_render::BAR_SHADER_BY_SET
+                            .of(self.pipelines.shaders.set)
+                            .source(),
+                        &[(
+                            data_render::CATEGORY_STACK_FIT_LABEL,
+                            data_render::CategoryStackFit::ENTRY,
+                        )],
+                        observer,
+                    )
+                    .await
+                    .map_err(failure)?;
+                    self.pipelines
+                        .ensure_category_stack_fit(&self.device, self.pipeline_cache.as_ref());
+                }
             }
         }
         Ok(self.prepared(parts))
@@ -330,7 +455,19 @@ impl PipelinePreparation {
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<PreparedPipelines> {
         let mut parts = CompiledParts::new();
-        if self.feature == PreparationFeature::Picking {
+        #[cfg(feature = "radial")]
+        if self.feature == PreparationFeature::Radial {
+            self.create_radial()?;
+            return Ok(self.prepared(parts));
+        }
+        if self.feature == PreparationFeature::Meshes {
+            for stage in PrewarmMeshStage::ALL {
+                self.prewarm_mesh_stage(stage, observer);
+            }
+            parts.ink_mask = Some(self.ink_mask());
+        } else if self.feature == PreparationFeature::Picking && !self.enable_picker {
+            // A native device compiles each kernel when it is created.
+        } else if self.feature == PreparationFeature::Picking {
             parts
                 .picker
                 .enable_observed(
@@ -364,6 +501,10 @@ impl PipelinePreparation {
                     observer,
                 ));
                 parts.extent = Some(self.extent_engine());
+                if self.stack_fit {
+                    self.pipelines
+                        .ensure_category_stack_fit(&self.device, self.pipeline_cache.as_ref());
+                }
             }
         }
         Ok(self.prepared(parts))
@@ -378,6 +519,81 @@ impl PipelinePreparation {
         )
     }
 
+    fn ink_mask(&self) -> InkMaskPipeline {
+        InkMaskPipeline::new(&self.device, self.pipeline_cache.as_ref())
+    }
+
+    /// One mesh prewarm stage, into the job's own pipelines.
+    fn prewarm_mesh_stage(&mut self, stage: PrewarmMeshStage, observer: &mut dyn FnMut(InitEvent)) {
+        let layouts = MeshLayouts {
+            device: &self.device,
+            cache: self.pipeline_cache.as_ref(),
+            format: self.format,
+            transform: &self.transform,
+            style: &self.style,
+            field: &self.field,
+            surface: &self.surface,
+            mapped: &self.mapped,
+            view3d_value_map: &self.view3d_value_map,
+            vector: &self.vector,
+            region: &self.region,
+        };
+        prewarm_mesh_stage_into(&mut self.pipelines, &layouts, stage, observer);
+    }
+
+    /// Compile, through the browser's async API, the pick kernels the job
+    /// carries, or wait for the compile the queue scheduled for one (#381),
+    /// so their creation at install hits the device's compilation cache.
+    /// A failed compile is reported by that creation, as before.
+    #[cfg(target_arch = "wasm32")]
+    async fn warm_pick_kernels(&self) {
+        let Some(pick) = self.pick else {
+            return;
+        };
+        let set = self.pipelines.shaders.set;
+        let queue = self.compile_queue.clone();
+        if pick.data {
+            for kernel in pick.kernels.iter() {
+                if let Some(queue) = &queue
+                    && queue.wait_pick(set, kernel.label()).await
+                {
+                    continue;
+                }
+                let _ = crate::browser_compile::compute_with_constants(
+                    &self.device,
+                    kernel.label(),
+                    &kernel.source(set),
+                    kernel.entry(),
+                    &[],
+                )
+                .await;
+            }
+            return;
+        }
+        for (needed, (tracked, (label, module))) in pick
+            .nearest
+            .into_iter()
+            .zip(crate::gpu_pick::NEAREST_PICK_COMPILES)
+        {
+            if !needed {
+                continue;
+            }
+            if let Some(queue) = &queue
+                && queue.wait_pick(set, tracked).await
+            {
+                continue;
+            }
+            let _ = crate::browser_compile::compute_with_constants(
+                &self.device,
+                label,
+                &module.of(set).source(),
+                "pick_nearest_points",
+                &[],
+            )
+            .await;
+        }
+    }
+
     fn extent_engine(&self) -> crate::gpu_extent::GpuErrorbarExtentEngine {
         crate::gpu_extent::GpuErrorbarExtentEngine::new_tracked(
             &self.device,
@@ -387,6 +603,20 @@ impl PipelinePreparation {
         .with_health(self.health.clone())
     }
 
+    /// Create the radial pipelines into the job's set, for its target's
+    /// format and sample count: in the browser after `compile_async`
+    /// compiled them, so creating them waits for nothing.
+    #[cfg(feature = "radial")]
+    fn create_radial(&mut self) -> Result<()> {
+        self.pipelines.radial = Some(crate::radial::RadialPipelines::create(
+            &self.device,
+            self.pipeline_cache.as_ref(),
+            self.format,
+            self.pipelines.sample_count,
+        )?);
+        Ok(())
+    }
+
     fn prepared(self, parts: CompiledParts) -> PreparedPipelines {
         PreparedPipelines {
             job: self,
@@ -394,6 +624,7 @@ impl PipelinePreparation {
             arc: parts.arc,
             extent: parts.extent,
             picker: parts.picker,
+            ink_mask: parts.ink_mask,
         }
     }
 }
@@ -404,6 +635,7 @@ struct CompiledParts {
     arc: Option<data_render::line_arc::ArcScanPipelines>,
     extent: Option<crate::gpu_extent::GpuErrorbarExtentEngine>,
     picker: RendererPicker,
+    ink_mask: Option<InkMaskPipeline>,
 }
 
 impl CompiledParts {
@@ -413,6 +645,7 @@ impl CompiledParts {
             arc: None,
             extent: None,
             picker: RendererPicker::disabled(),
+            ink_mask: None,
         }
     }
 }
@@ -436,6 +669,7 @@ impl Renderer {
                             p.ternary.iter().all(Option::is_some)
                                 && self.arc_pipelines.is_some()
                                 && self.errorbar_extent_engine.is_some()
+                                && !self.category_stack_fit_missing()
                         }
                         PreparationFeature::Bars => {
                             p.bar_envelope.is_some() || cfg!(not(feature = "bar"))
@@ -450,13 +684,116 @@ impl Renderer {
             PreparationFeature::Sketch => p.styled.contains_key(&StyleKey::Sketch),
             PreparationFeature::Milkyway => p.styled.contains_key(&StyleKey::Milkyway),
             PreparationFeature::Constellation => p.styled.contains_key(&StyleKey::Constellation),
+            #[cfg(feature = "radial")]
+            PreparationFeature::Radial => p.radial.is_some(),
+            PreparationFeature::Meshes => {
+                self.ink_mask_pipeline.is_some()
+                    && p.surface.iter().all(Option::is_some)
+                    && p.tri_surface.iter().all(Option::is_some)
+                    && p.view3d.iter().all(Option::is_some)
+                    && p.ternary_region.iter().all(Option::is_some)
+                    && p.ternary_region_scan.is_some()
+            }
         }
     }
     pub fn begin_preparation(&self, feature: PreparationFeature) -> Option<PipelinePreparation> {
         if self.preparation_ready(feature) {
             return None;
         }
-        Some(PipelinePreparation {
+        Some(self.preparation_job(feature))
+    }
+
+    /// A picking job for the pick of chart `id` at `request` (#722): it
+    /// enables the picker when it is not enabled, and compiles the kernels
+    /// the pick dispatches that the picker has not created, the nearest-datum
+    /// kernels of the chart's projection for a point pick, or, with `data`,
+    /// the typed data pick kernels of a [`ChartMut::pick_data`]. In a
+    /// browser its compile waits for a kernel the compile queue scheduled
+    /// instead of compiling it again (#381). [`Self::install_preparation`]
+    /// creates them, so the pick that follows compiles nothing on the
+    /// page's thread. `None` when the pick needs nothing more.
+    pub fn begin_pick_preparation(
+        &mut self,
+        id: ChartId,
+        request: GpuPickRequest,
+        data: bool,
+    ) -> Result<Option<PipelinePreparation>> {
+        let result = self.pick_kernels_needed(id, request, data);
+        let pick = self.reported(result)?;
+        let enable_picker = !self.preparation_ready(PreparationFeature::Picking);
+        if !enable_picker && pick.is_none() {
+            return Ok(None);
+        }
+        let mut job = self.preparation_job(PreparationFeature::Picking);
+        job.enable_picker = enable_picker;
+        job.pick = pick;
+        Ok(Some(job))
+    }
+
+    /// The kernels chart `id`'s pick at `request` needs that the picker
+    /// has not created, if any.
+    fn pick_kernels_needed(
+        &mut self,
+        id: ChartId,
+        request: GpuPickRequest,
+        data: bool,
+    ) -> Result<Option<PickKernels>> {
+        self.health.check()?;
+        let view3d = self
+            .chart_states
+            .get(&id)
+            .ok_or(FiggyError::from(
+                crate::gpu_pick::GpuPickError::UnknownChart(id),
+            ))?
+            .config
+            .view_3d()
+            .is_some();
+        // A native pick creates its kernels on the calling thread, where
+        // nothing compiles in the background: there is nothing to prepare.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (view3d, request, data);
+            Ok(None)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let set = self.pipelines.shaders.set;
+            let mut pick = PickKernels {
+                chart: id,
+                data,
+                nearest: [false; 2],
+                kernels: crate::gpu_data_pick::DataPickKernelSet::EMPTY,
+            };
+            if data {
+                let needed = self.data_pick_kernels_for(id, request)?;
+                for kernel in needed.iter() {
+                    if self.picker.data_kernels.get(kernel).is_none() {
+                        pick.kernels = pick
+                            .kernels
+                            .union(crate::gpu_data_pick::DataPickKernelSet::EMPTY.with(kernel));
+                    }
+                }
+                if pick.kernels == crate::gpu_data_pick::DataPickKernelSet::EMPTY {
+                    return Ok(None);
+                }
+            } else {
+                let (flat, flat_3d) = match &self.picker.nearest {
+                    Some(pipelines) if pipelines.set() == set => {
+                        (pipelines.has_flat(), pipelines.has_3d() || !view3d)
+                    }
+                    _ => (false, !view3d),
+                };
+                pick.nearest = [!flat, !flat_3d];
+                if pick.nearest == [false; 2] {
+                    return Ok(None);
+                }
+            }
+            Ok(Some(pick))
+        }
+    }
+
+    fn preparation_job(&self, feature: PreparationFeature) -> PipelinePreparation {
+        PipelinePreparation {
             feature,
             identity: self.renderer_identity,
             generation: self.target_pipeline_generation,
@@ -477,9 +814,15 @@ impl Renderer {
             vector: self.vector_bgl.clone(),
             category_bar: self.category_bar_data_bgl.clone(),
             parallel: self.parallel_bgl.clone(),
+            surface: self.surface_bgl.clone(),
+            view3d_value_map: self.view3d_value_map_bgl.clone(),
+            region: self.region_bgl.clone(),
+            enable_picker: true,
+            pick: None,
+            stack_fit: feature == PreparationFeature::Basic && self.category_stack_fit_missing(),
             #[cfg(target_arch = "wasm32")]
             compile_queue: self.compile_queue.clone(),
-        })
+        }
     }
     pub fn install_preparation(&mut self, prepared: PreparedPipelines) -> Result<()> {
         let result = self.install_preparation_unreported(prepared);
@@ -493,6 +836,7 @@ impl Renderer {
             arc,
             extent,
             picker,
+            ink_mask,
         } = prepared;
         if self.renderer_identity != job.identity
             || self.target_pipeline_generation != job.generation
@@ -517,12 +861,52 @@ impl Renderer {
         if self.errorbar_extent_engine.is_none() {
             self.errorbar_extent_engine = extent;
         }
+        if self.ink_mask_pipeline.is_none() {
+            self.ink_mask_pipeline = ink_mask;
+        }
         if !matches!(
             self.picker.pipeline_state,
             PickerPipelineState::Ready { .. }
         ) && matches!(picker.pipeline_state, PickerPipelineState::Ready { .. })
         {
             self.picker.pipeline_state = picker.pipeline_state;
+        }
+        if let Some(pick) = job.pick {
+            self.install_pick_kernels(pick).map_err(FiggyError::from)?;
+        }
+        Ok(())
+    }
+
+    /// Create the pick kernels a pick preparation compiled, from the
+    /// device's compilation cache. Only a browser job carries any.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    fn install_pick_kernels(
+        &mut self,
+        pick: PickKernels,
+    ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
+        if pick.data {
+            let bundle = self.picker.ready_data_bundle()?;
+            for kernel in pick.kernels.iter() {
+                self.picker.data_kernels.ensure(&bundle, kernel)?;
+            }
+            return Ok(());
+        }
+        let view3d = self
+            .chart_states
+            .get(&pick.chart)
+            .ok_or(crate::gpu_pick::GpuPickError::UnknownChart(pick.chart))?
+            .config
+            .view_3d()
+            .is_some();
+        let bundle = self.picker.ready_bundle()?;
+        let set = bundle.set;
+        let pipelines = match &mut self.picker.nearest {
+            Some(pipelines) if pipelines.set() == set => pipelines,
+            slot => slot.insert(crate::gpu_pick::NearestPickPipelines::new(set)),
+        };
+        pipelines.ensure(&bundle);
+        if view3d {
+            pipelines.ensure_3d(&bundle);
         }
         Ok(())
     }
@@ -614,6 +998,11 @@ impl TargetPipelines {
         if self.tri_surface_shader.is_none() {
             self.tri_surface_shader = other.tri_surface_shader;
         }
+        for (slot, other) in self.ternary_region.iter_mut().zip(other.ternary_region) {
+            if slot.is_none() {
+                *slot = other;
+            }
+        }
         for (slot, other) in self.tri_surface.iter_mut().zip(other.tri_surface) {
             if slot.is_none() {
                 *slot = other;
@@ -688,6 +1077,72 @@ mod tests {
             assert!(r.begin_preparation(feature).is_none());
         }
     }
+    /// A pick preparation (#722) enables the picker through an owned job;
+    /// once installed, a pick needs nothing more, natively, where the pick
+    /// creates its kernels on the calling thread.
+    /// A radial preparation (#722) installs the radial pipelines, so a
+    /// radial chart then registers without compiling them.
+    #[cfg(feature = "radial")]
+    #[test]
+    fn a_radial_preparation_installs_the_radial_pipelines() {
+        let mut r = renderer();
+        assert!(!r.preparation_ready(PreparationFeature::Radial));
+        assert_eq!(
+            PreparationFeature::from_name("radial"),
+            Some(PreparationFeature::Radial)
+        );
+        assert!(!PreparationFeature::ALL.contains(&PreparationFeature::Radial));
+        let job = r
+            .begin_preparation(PreparationFeature::Radial)
+            .expect("a fresh renderer has no radial pipelines");
+        let prepared = crate::test_gpu::block_on(job.compile(&mut |_| {})).unwrap();
+        r.install_preparation(prepared).unwrap();
+        assert!(r.preparation_ready(PreparationFeature::Radial));
+        assert!(r.begin_preparation(PreparationFeature::Radial).is_none());
+        let held = r.pipelines.radial.as_ref().map(|p| p.sample_count);
+        assert_eq!(held, Some(r.target_sample_count));
+    }
+
+    #[test]
+    fn a_pick_preparation_enables_the_picker_through_a_job() {
+        let mut r = renderer();
+        let id = r
+            .register_chart(crate::default::default_config(), vec![])
+            .unwrap();
+        let request = GpuPickRequest::new(
+            [10.0, 10.0],
+            Rect {
+                x: 0,
+                y: 0,
+                width: 320,
+                height: 240,
+            },
+            1.0,
+            8.0,
+        );
+        for data in [false, true] {
+            let mut r = renderer();
+            let id = r
+                .register_chart(crate::default::default_config(), vec![])
+                .unwrap();
+            let job = r
+                .begin_pick_preparation(id, request, data)
+                .unwrap()
+                .expect("a fresh renderer has no picker");
+            let prepared = crate::test_gpu::block_on(job.compile(&mut |_| {})).unwrap();
+            r.install_preparation(prepared).unwrap();
+            assert!(r.preparation_ready(PreparationFeature::Picking));
+            assert!(
+                r.begin_pick_preparation(id, request, data)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        // A chart that is gone is refused.
+        r.remove_chart(id).unwrap();
+        assert!(r.begin_pick_preparation(id, request, false).is_err());
+    }
+
     #[test]
     fn detached_preparation_rejects_replaced_target_and_other_renderer() {
         let mut r = renderer();

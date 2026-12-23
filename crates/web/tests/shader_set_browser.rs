@@ -3,7 +3,7 @@
 //! and what the options refuse.
 #![cfg(target_arch = "wasm32")]
 
-use figgy::FiggyChart;
+use support::PageChart;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::*;
 
@@ -72,7 +72,7 @@ async fn turn() {
 /// Wait until no compile is in flight: the chart's background queue has
 /// issued everything it holds and all of it has settled (#299). Fails after
 /// `seconds`, naming the compiles still in flight and the slowest settled.
-async fn drain(chart: &FiggyChart, seconds: f64) {
+async fn drain(chart: &mut PageChart, seconds: f64) {
     let start = js_sys::Date::now();
     loop {
         turn().await;
@@ -110,8 +110,8 @@ fn message(error: JsValue) -> String {
 #[wasm_bindgen_test(async)]
 async fn the_default_is_the_basic_set_and_an_upgrade_issues_the_full_one() {
     js_sys::eval(HOOK).unwrap();
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    drain(&chart, 120.0).await;
+    let mut chart = PageChart::create(canvas()).await.unwrap();
+    drain(&mut chart, 120.0).await;
     assert_eq!(chart.shader_set(), "basic");
     assert!(count("basic") > 0);
     assert_eq!(count("full"), 0, "a new chart creates no full module");
@@ -126,7 +126,7 @@ async fn the_default_is_the_basic_set_and_an_upgrade_issues_the_full_one() {
 
     chart.require_shader_set("full".into()).unwrap();
     assert_eq!(chart.shader_set(), "full");
-    drain(&chart, 480.0).await;
+    drain(&mut chart, 480.0).await;
     assert!(count("full") > 0);
     assert_eq!(
         count("asyncFull"),
@@ -156,10 +156,11 @@ async fn the_default_is_the_basic_set_and_an_upgrade_issues_the_full_one() {
 #[wasm_bindgen_test(async)]
 async fn the_full_option_creates_no_basic_module() {
     js_sys::eval(HOOK).unwrap();
-    let chart = FiggyChart::create_with_options(canvas(), options(&[("shaders", "full".into())]))
-        .await
-        .unwrap();
-    drain(&chart, 480.0).await;
+    let mut chart =
+        PageChart::create_with_options(canvas(), options(&[("shaders", "full".into())]))
+            .await
+            .unwrap();
+    drain(&mut chart, 480.0).await;
     assert_eq!(chart.shader_set(), "full");
     assert_eq!(count("basic"), 0, "no basic module is created");
     assert_eq!(count("asyncBasic"), 0, "no basic compile is issued");
@@ -167,17 +168,18 @@ async fn the_full_option_creates_no_basic_module() {
     assert!(count("asyncFull") > 20);
 
     js_sys::eval(HOOK).unwrap();
-    let basic = FiggyChart::create_with_options(canvas(), options(&[("shaders", "basic".into())]))
-        .await
-        .unwrap();
-    drain(&basic, 120.0).await;
+    let mut basic =
+        PageChart::create_with_options(canvas(), options(&[("shaders", "basic".into())]))
+            .await
+            .unwrap();
+    drain(&mut basic, 120.0).await;
     assert_eq!(basic.shader_set(), "basic");
     assert_eq!((count("full"), count("asyncFull")), (0, 0));
     assert!(count("asyncBasic") > 20);
 
     // No options at all, and an empty object: the default.
     for none in [JsValue::UNDEFINED, JsValue::NULL, options(&[])] {
-        let chart = FiggyChart::create_with_options(canvas(), none)
+        let mut chart = PageChart::create_with_options(canvas(), none)
             .await
             .unwrap();
         assert_eq!(chart.shader_set(), "basic");
@@ -222,7 +224,7 @@ async fn invalid_create_options_are_refused() {
         ),
     ];
     for (given, expected) in cases {
-        let refused = FiggyChart::create_with_options(canvas(), given)
+        let refused = PageChart::create_with_options(canvas(), given)
             .await
             .err()
             .expect("the options are refused");
@@ -247,7 +249,7 @@ async fn create_with_options_reports_progress() {
         .as_ref()
         .unchecked_ref::<js_sys::Function>()
         .clone();
-    let chart = FiggyChart::create_with_options(
+    let mut chart = PageChart::create_with_options(
         canvas(),
         options(&[("shaders", "full".into()), ("onProgress", function.into())]),
     )

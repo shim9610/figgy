@@ -3,7 +3,9 @@
 //! `FiggyBoundedChart` opens.
 #![cfg(target_arch = "wasm32")]
 
-use figgy::{FiggyChart, FiggyRadialChart, FiggyReadiness};
+use figgy::FiggyReadiness;
+use support::PageChart;
+use support::PageRadial;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
@@ -81,7 +83,7 @@ fn error_message(error: &JsValue) -> String {
 #[wasm_bindgen_test(async)]
 async fn a_readiness_wait_leaves_the_chart_free_and_ends_when_it_is_freed() {
     hold_compiles();
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let readiness = chart.readiness();
     let pending = readiness.pipelines_ready();
     watch(&pending, "__usabilityPending");
@@ -141,7 +143,7 @@ async fn a_readiness_wait_leaves_the_chart_free_and_ends_when_it_is_freed() {
 #[wasm_bindgen_test(async)]
 async fn a_readiness_wait_resolves_once_the_compiles_end() {
     release_compiles();
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let readiness = chart.readiness();
     JsFuture::from(readiness.pipelines_ready())
         .await
@@ -170,7 +172,7 @@ fn annotation(id: &str) -> String {
     serde_json::to_string(&item).unwrap()
 }
 
-fn ids(chart: &FiggyChart) -> Vec<String> {
+fn ids(chart: &mut PageChart) -> Vec<String> {
     chart
         .annotation_ids()
         .unwrap()
@@ -186,7 +188,7 @@ fn ids(chart: &FiggyChart) -> Vec<String> {
 /// were.
 #[wasm_bindgen_test(async)]
 async fn an_annotation_is_addressed_by_its_stable_id() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let added: Vec<String> = ["peak", "", "note"]
         .into_iter()
         .map(|id| {
@@ -196,7 +198,7 @@ async fn an_annotation_is_addressed_by_its_stable_id() {
         })
         .collect();
     assert_eq!(added, ["peak", "annotation-1", "note"]);
-    assert_eq!(ids(&chart), ["peak", "annotation-1", "note"]);
+    assert_eq!(ids(&mut chart), ["peak", "annotation-1", "note"]);
 
     chart.select_annotation(Some("note".into())).unwrap();
     assert_eq!(
@@ -207,7 +209,7 @@ async fn an_annotation_is_addressed_by_its_stable_id() {
     // Removing an earlier item shifts the index; the id still finds it and
     // the selection follows.
     chart.remove_annotation("peak").unwrap();
-    assert_eq!(ids(&chart), ["annotation-1", "note"]);
+    assert_eq!(ids(&mut chart), ["annotation-1", "note"]);
     assert_eq!(
         chart.selected_annotation().unwrap().as_deref(),
         Some("note")
@@ -218,7 +220,7 @@ async fn an_annotation_is_addressed_by_its_stable_id() {
     chart
         .set_annotation("annotation-1", support::js_text(&annotation("")))
         .unwrap();
-    assert_eq!(ids(&chart), ["annotation-1", "note"]);
+    assert_eq!(ids(&mut chart), ["annotation-1", "note"]);
     let code = |error: JsValue| support::code(&error);
     assert_eq!(
         chart
@@ -266,14 +268,14 @@ async fn an_annotation_is_addressed_by_its_stable_id() {
     // The ids survive a serialization round trip of the config.
     let config = chart.get_config_json().unwrap();
     chart.set_config_json(&config).unwrap();
-    assert_eq!(ids(&chart), ["note", "note"]);
+    assert_eq!(ids(&mut chart), ["note", "note"]);
 }
 
 /// `FiggyBoundedChart` opens only the radial family; each family that moved
-/// to `FiggyChart` is refused with the setter that opens it.
+/// to `PageChart` is refused with the setter that opens it.
 #[wasm_bindgen_test(async)]
 async fn the_bounded_chart_lists_its_families() {
-    let families: Vec<String> = FiggyRadialChart::supported_families()
+    let families: Vec<String> = PageRadial::supported_families()
         .iter()
         .map(|family| family.as_string().unwrap())
         .collect();
@@ -283,18 +285,11 @@ async fn the_bounded_chart_lists_its_families() {
         ("boxplot", "setBoxplotDocument"),
         ("radar", "setRadarDocument"),
     ] {
-        let error = match FiggyRadialChart::create(
-            canvas(),
-            family,
-            support::js_text("{}"),
-            320,
-            240,
-        )
-        .await
-        {
-            Ok(_) => panic!("{family} is not a bounded family"),
-            Err(error) => error,
-        };
+        let error =
+            match PageRadial::create(canvas(), family, support::js_text("{}"), 320, 240).await {
+                Ok(_) => panic!("{family} is not a bounded family"),
+                Err(error) => error,
+            };
         assert!(
             error_message(&error).contains(setter),
             "{family}: {}",
@@ -308,7 +303,7 @@ async fn the_bounded_chart_lists_its_families() {
 /// can be selected, dragged and removed; an item that has an id keeps it.
 #[wasm_bindgen_test(async)]
 async fn a_document_without_annotation_ids_stays_editable() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let mut config: renderer::Config =
         serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     for id in ["", "annotation-1", ""] {
@@ -321,7 +316,7 @@ async fn a_document_without_annotation_ids_stays_editable() {
         .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();
     assert_eq!(
-        ids(&chart),
+        ids(&mut chart),
         ["annotation-2", "annotation-1", "annotation-3"]
     );
 
@@ -338,7 +333,7 @@ async fn a_document_without_annotation_ids_stays_editable() {
         .drag_annotation("annotation-2", 1.0, 1.0, None)
         .unwrap();
     chart.remove_annotation("annotation-2").unwrap();
-    assert_eq!(ids(&chart), ["annotation-1", "annotation-3"]);
+    assert_eq!(ids(&mut chart), ["annotation-1", "annotation-3"]);
 
     // The ids are part of the saved document and read back unchanged.
     let saved = chart.get_config_json().unwrap();

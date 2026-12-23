@@ -5,8 +5,10 @@
 // `setConfigJson`, `getSeriesJson`, `setSeriesJson`) take and return JSON
 // text. Pointer positions and deltas are physical canvas pixels.
 //
-// The data types are those of `figgy-types.d.ts`; `element.kernel` is the
-// raw `FiggyChart` of the generated `pkg/figgy.d.ts`.
+// The data types are those of `figgy-types.d.ts`. `FiggyPage` (#722) owns
+// the device, the one renderer and the columns of every chart on a page;
+// `element.kernel` is the element's chart object on the shared page
+// (`page.chart(id)`), whose methods are the page calls without the id.
 
 import type {
   FiggyAnchor,
@@ -20,6 +22,7 @@ import type {
   FiggyColumnUpload,
   FiggyConfig,
   FiggyConversionReport,
+  FiggyCreateOptions,
   FiggyDataAreaRect,
   FiggyDataPick,
   FiggyDataSelectionsConfig,
@@ -43,6 +46,7 @@ import type {
   FiggyPipelineFailure,
   FiggyPipelineStatus,
   FiggyPointPick,
+  FiggyRadialDocument,
   FiggyRect,
   FiggyRenderWarning,
   FiggyRichSegment,
@@ -134,8 +138,8 @@ export declare class FiggyChartElement extends HTMLElement {
   /** Resolves once the chart drew its first frame. */
   readonly ready: Promise<void>;
   readonly canvas: HTMLCanvasElement;
-  /** The raw kernel (`FiggyChart` of `pkg/figgy.d.ts`), for hosts that own its browser duties. */
-  readonly kernel: import("./pkg/figgy.js").FiggyChart | null;
+  /** The element's chart on the shared page (`page.chart(id)`), for hosts that own its browser duties. */
+  readonly kernel: FiggyPageChart | null;
   /** An operation holds the chart; calls that mutate it throw `code` `"busy"`. */
   readonly busy: boolean;
   shaders: "basic" | "full";
@@ -335,8 +339,63 @@ export declare class FiggyChartElement extends HTMLElement {
   pointerToAnchor(x: number, y: number, kind: "Data" | "Ratio"): FiggyAnchor | null;
 }
 
-/** The raw kernel class, re-exported. */
-export { FiggyChart as RawFiggyChart } from "./pkg/figgy.js";
+/**
+ * A chart on a page (`page.chart(id)`, `page.radial(id)`): it holds only
+ * the page and the id. Each method is the page call of the same name
+ * (`radial…` for a radial chart) with the id given; the method set is
+ * documented in `crates/web/README.md` and `WASM.md`.
+ */
+export interface FiggyPageChart {
+  readonly id: string;
+  /** Removes the chart from the page. */
+  free(): void;
+  [method: string]: unknown;
+}
+
+/**
+ * One page: the device, the one renderer, the column pool and every chart
+ * on it, addressed by id (#722). A call this class does not declare goes
+ * to the wasm page (`RawFiggyPage`) unchanged.
+ */
+export declare class FiggyPage {
+  /** The wasm page. */
+  readonly raw: import("./pkg/figgy.js").FiggyPage;
+  /** A streaming wait holds the page; other calls throw `code` `"page_busy"`. */
+  readonly busy: boolean;
+  static create(options?: FiggyCreateOptions): Promise<FiggyPage>;
+  /** The page the document's `<figgy-chart>` elements share. */
+  static shared(options?: FiggyCreateOptions): Promise<FiggyPage>;
+  /** The families `addRadialChart` opens: `["radial"]`. */
+  static radialFamilies(): string[];
+  /** Adds a chart drawn into `canvas`; the id must be new on the page. */
+  addChart(id: string, canvas: HTMLCanvasElement): void;
+  /** Adds a radial chart; `width` and `height` are the document's logical size. */
+  addRadialChart(id: string, canvas: HTMLCanvasElement, family: string,
+    document: FiggyRadialDocument, width: number, height: number): Promise<void>;
+  removeChart(id: string): void;
+  chart(id: string): FiggyPageChart;
+  radial(id: string): FiggyPageChart;
+  firstFrameReady(chart: string): Promise<void>;
+  seriesReady(chart: string): Promise<void>;
+  exportPng(chart: string, scale: number): Promise<Uint8Array>;
+  exportSvg(chart: string, scale: number): Promise<string>;
+  exportPdf(chart: string, scale: number): Promise<Uint8Array>;
+  pickPoint(chart: string, x: number, y: number, maxDistancePx: number): Promise<FiggyPointPick | null>;
+  pickData(chart: string, x: number, y: number, maxDistancePx: number): Promise<FiggyDataPick | null>;
+  selectionDetails(chart: string): Promise<FiggySelectionDetails | null>;
+  autoFitAll(chart: string, padding: number): Promise<void>;
+  prewarmGpuPicking(chart: string): Promise<void>;
+  prewarmAll(chart: string | null): Promise<void>;
+  prewarmAllWithProgress(chart: string | null,
+    onEvent: FiggyInitProgressCallback): Promise<void>;
+  releaseUnusedGpuMemory(): Promise<FiggyGpuMemoryStatus>;
+  /** Frees every chart and the device. */
+  free(): void;
+  [method: string]: unknown;
+}
+
+/** The wasm page class, re-exported. */
+export { FiggyPage as RawFiggyPage } from "./pkg/figgy.js";
 export declare function colorCycleCss(cycle: FiggyColorCycle): string[];
 export declare function drawStyleModes(): string[];
 export declare function drawStyleParamSpecs(mode: string): FiggyDrawStyleParamSpec[];

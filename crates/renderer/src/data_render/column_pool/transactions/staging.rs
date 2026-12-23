@@ -2,16 +2,132 @@
 
 use super::*;
 
+/// Whether column staging is written through `Queue::write_buffer` instead
+/// of a mapped view. On `wasm32`, wgpu's WebGPU backend copies a whole
+/// mapped range into the wasm heap when it is written and back when it
+/// drops (`WebBufferMappedRange::temporary_mapping`), so a mapped staging
+/// write leaves a column-sized wasm allocation behind; the queued write
+/// hands the writer's fixed block to the browser instead (#722). Native
+/// backends map the buffer itself and keep the mapped write.
+pub(in crate::data_render::column_pool) fn queued_staging() -> bool {
+    #[cfg(test)]
+    if QUEUED_STAGING_FOR_TEST.with(std::cell::Cell::get) {
+        return true;
+    }
+    cfg!(target_arch = "wasm32")
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test support: stage through the queued write on this thread, so a
+    /// native test runs the path `wasm32` takes.
+    pub(in crate::data_render::column_pool) static QUEUED_STAGING_FOR_TEST: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// The descriptor of a column staging buffer of `size` bytes: mapped at
+/// creation for the mapped write, or a copy destination for the queued one
+/// ([`queued_staging`]).
+pub(in crate::data_render::column_pool) fn staging_descriptor(
+    label: &'static str,
+    size: u64,
+) -> BufferDescriptor<'static> {
+    let queued = queued_staging();
+    BufferDescriptor {
+        label: Some(label),
+        size,
+        usage: if queued {
+            BufferUsages::COPY_SRC | BufferUsages::COPY_DST
+        } else {
+            BufferUsages::COPY_SRC
+        },
+        mapped_at_creation: !queued,
+    }
+}
+
+/// A write-only view of a byte range of a column staging buffer that
+/// [`staging_descriptor`] made: the mapped view, or the queued write's
+/// buffer and range.
+pub(in crate::data_render::column_pool) enum StagingView<'a> {
+    Mapped(wgpu::BufferViewMut),
+    Queued {
+        queue: &'a Queue,
+        buffer: &'a Buffer,
+        base: u64,
+        len: usize,
+    },
+}
+
+impl<'a> StagingView<'a> {
+    /// Open `range` of `buffer` for writing.
+    pub(in crate::data_render::column_pool) fn open(
+        buffer: &'a Buffer,
+        range: std::ops::Range<u64>,
+        queue: &'a Queue,
+    ) -> Result<Self, String> {
+        if queued_staging() {
+            let len = usize::try_from(range.end - range.start)
+                .map_err(|_| "the staging range does not fit in memory".to_string())?;
+            return Ok(Self::Queued {
+                queue,
+                buffer,
+                base: range.start,
+                len,
+            });
+        }
+        buffer
+            .slice(range)
+            .get_mapped_range_mut()
+            .map(Self::Mapped)
+            .map_err(|error| error.to_string())
+    }
+
+    /// The destination for `range` of this view.
+    pub(in crate::data_render::column_pool) fn slice(
+        &mut self,
+        range: std::ops::Range<usize>,
+    ) -> PairDst<'_> {
+        match self {
+            Self::Mapped(view) => PairDst::Mapped(view.slice(range)),
+            Self::Queued {
+                queue,
+                buffer,
+                base,
+                len,
+            } => {
+                // Callers slice inside the view; a range past it is cut to
+                // the view, so no write leaves the range opened.
+                let range = range.start.min(range.end.min(*len))..range.end.min(*len);
+                PairDst::Queued {
+                    queue,
+                    buffer,
+                    offset: *base + range.start as u64,
+                    len: range.end - range.start,
+                }
+            }
+        }
+    }
+}
+
+/// End the writes to a staging buffer that [`staging_descriptor`] made:
+/// a mapped buffer is unmapped; a queued one was never mapped.
+pub(in crate::data_render::column_pool) fn finish_staging(staging: &Buffer) {
+    if !queued_staging() {
+        staging.unmap();
+    }
+}
+
 /// Invoke the fused source capability once while the write-only view is
 /// live. `lanes` decides the staging layout (#317): `raw_bytes` is
 /// the source's bytes in that layout.
 pub(in crate::data_render::column_pool) fn write_staging_pairs(
     staging: &Buffer,
+    queue: &Queue,
     raw_bytes: u64,
     lanes: StagedLanes,
     write_pairs: impl FnOnce(&mut ColumnPairWriter<'_>),
 ) -> Result<Option<crate::StreamBounds>, AllocError> {
-    write_staging_pairs_observed(staging, raw_bytes, lanes, false, None, write_pairs)
+    write_staging_pairs_observed(staging, queue, raw_bytes, lanes, false, None, write_pairs)
 }
 
 /// [`write_staging_pairs`] with an observer of every written pair,
@@ -21,21 +137,21 @@ pub(in crate::data_render::column_pool) fn write_staging_pairs(
 /// it while the staging write happens (#311).
 pub(in crate::data_render::column_pool) fn write_staging_pairs_observed(
     staging: &Buffer,
+    queue: &Queue,
     raw_bytes: u64,
     lanes: StagedLanes,
     index_lanes: bool,
     observe: Option<&mut dyn FnMut(usize, f32, f32)>,
     write_pairs: impl FnOnce(&mut ColumnPairWriter<'_>),
 ) -> Result<Option<crate::StreamBounds>, AllocError> {
-    let mut view = staging
-        .slice(0..raw_bytes)
-        .get_mapped_range_mut()
-        .map_err(|error| AllocError::Gpu {
+    let mut view =
+        StagingView::open(staging, 0..raw_bytes, queue).map_err(|reason| AllocError::Gpu {
             resource: "column staging buffer",
-            reason: error.to_string(),
+            reason,
         })?;
     let header = COLUMN_HEADER_BYTES as usize;
-    write_header(view.slice(..header), lanes, lanes.len_of(raw_bytes));
+    let raw = raw_bytes as usize;
+    write_header(view.slice(0..header), lanes, lanes.len_of(raw_bytes));
     let out_of_range = std::cell::Cell::new(false);
     let second_lane = std::cell::Cell::new(false);
     let bounds = {
@@ -43,9 +159,9 @@ pub(in crate::data_render::column_pool) fn write_staging_pairs_observed(
         // column's write makes no call per value (#692).
         let writer = match observe {
             Some(observe) => {
-                ColumnPairWriter::new_observed(view.slice(header..), &out_of_range, observe)
+                ColumnPairWriter::new_observed(view.slice(header..raw), &out_of_range, observe)
             }
-            None => ColumnPairWriter::new(view.slice(header..), &out_of_range),
+            None => ColumnPairWriter::new(view.slice(header..raw), &out_of_range),
         };
         let mut writer = writer
             .with_index_lanes(index_lanes)
@@ -54,7 +170,7 @@ pub(in crate::data_render::column_pool) fn write_staging_pairs_observed(
         writer.bounds()
     };
     drop(view);
-    staging.unmap();
+    finish_staging(staging);
     if out_of_range.get() {
         return Err(source_wrote_out_of_range());
     }
@@ -67,12 +183,13 @@ pub(in crate::data_render::column_pool) fn write_staging_pairs_observed(
 /// Write the header of a column of `len_values` values stored as `lanes`
 /// into `dst`, the [`COLUMN_HEADER_BYTES`] in front of the column's staged
 /// values (#630).
-pub(in crate::data_render::column_pool) fn write_header(
-    mut dst: wgpu::WriteOnly<'_, [u8]>,
+pub(in crate::data_render::column_pool) fn write_header<'a>(
+    dst: impl Into<PairDst<'a>>,
     lanes: StagedLanes,
     len_values: usize,
 ) {
-    dst.copy_from_slice(&column_header(lanes.stored_words(), len_values));
+    dst.into()
+        .write(0, &column_header(lanes.stored_words(), len_values));
 }
 
 /// A column's statistics as its slot stores them, from the bounds its writer
@@ -148,10 +265,13 @@ pub(crate) struct ColumnStaging {
     written: usize,
     pub(super) bounds: Option<crate::StreamBounds>,
     encoding: crate::StreamEncoding,
-    /// Whether the buffer is still mapped: an install unmaps it before it
-    /// copies the values, and a rolled-back batch install leaves it so
-    /// (#334). An atomic only for `&self` access; nothing is shared.
+    /// Whether the buffer still takes writes: an install unmaps a mapped
+    /// staging before it copies the values, and a rolled-back batch
+    /// install leaves it so (#334). An atomic only for `&self` access;
+    /// nothing is shared.
     mapped: std::sync::atomic::AtomicBool,
+    /// The queue a queued staging ([`queued_staging`]) is written through.
+    queue: Queue,
 }
 
 /// Why a range write to a [`ColumnStaging`] was refused (#311).
@@ -244,29 +364,25 @@ impl ColumnStaging {
         let staging = create_buffer_checked(
             ctx.device,
             ctx.ledger,
-            &BufferDescriptor {
-                label: Some("figgy column upload staging"),
-                size: byte_size,
-                usage: BufferUsages::COPY_SRC,
-                mapped_at_creation: true,
-            },
+            &staging_descriptor("figgy column upload staging", byte_size),
             RESOURCE,
         )?;
         // The header (#630) is written once, here; the ranges write the
         // values behind it. A chunked upload stages pairs.
         let pairs = StagedLanes::PAIRS;
-        write_header(
-            staging
-                .slice(..COLUMN_HEADER_BYTES)
-                .get_mapped_range_mut()
-                .map_err(|error| AllocError::Gpu {
+        let mut header =
+            StagingView::open(&staging, 0..COLUMN_HEADER_BYTES, ctx.queue).map_err(|reason| {
+                AllocError::Gpu {
                     resource: RESOURCE,
-                    reason: error.to_string(),
-                })?
-                .slice(..),
+                    reason,
+                }
+            })?;
+        write_header(
+            header.slice(0..COLUMN_HEADER_BYTES as usize),
             pairs,
             len_values,
         );
+        drop(header);
         Ok(Self {
             staging,
             len_values,
@@ -275,6 +391,7 @@ impl ColumnStaging {
             bounds: None,
             encoding,
             mapped: std::sync::atomic::AtomicBool::new(true),
+            queue: ctx.queue.clone(),
         })
     }
 
@@ -322,7 +439,7 @@ impl ColumnStaging {
             .mapped
             .swap(false, std::sync::atomic::Ordering::Relaxed)
         {
-            self.staging.unmap();
+            finish_staging(&self.staging);
         }
     }
 
@@ -359,14 +476,12 @@ impl ColumnStaging {
             .ok_or(ColumnStagingError::PastEnd)?;
         let from = COLUMN_HEADER_BYTES + start as u64 * COLUMN_VALUE_BYTES as u64;
         let to = COLUMN_HEADER_BYTES + end as u64 * COLUMN_VALUE_BYTES as u64;
-        let mut view = self
-            .staging
-            .slice(from..to)
-            .get_mapped_range_mut()
+        let mut view = StagingView::open(&self.staging, from..to, &self.queue)
             .map_err(|_| ColumnStagingError::Unmapped)?;
+        let range_bytes = (to - from) as usize;
         let out_of_range = std::cell::Cell::new(false);
         let bounds = {
-            let mut writer = ColumnPairWriter::new(view.slice(..), &out_of_range);
+            let mut writer = ColumnPairWriter::new(view.slice(0..range_bytes), &out_of_range);
             match source {
                 StreamColumnSource::Scalar(source) => source.write_pairs(&mut writer),
                 StreamColumnSource::HiLo(source) => source.write_pairs(&mut writer),

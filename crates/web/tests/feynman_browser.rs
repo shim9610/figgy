@@ -4,11 +4,11 @@
 //! and `on_move` drag them, `selection_details` reports them and
 //! `step_selection` walks them.
 
-use figgy::FiggyChart;
 use renderer::AnnotationSpace as _;
 use renderer::layout::{ChartArea, Rect};
 use renderer::{AnnotationAxis, Chart, DataRenderType, SeriesConfig};
 use renderer::{FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexRole};
+use support::PageChart;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
 use web_sys::HtmlCanvasElement;
@@ -84,19 +84,19 @@ fn config() -> renderer::Config {
     chart.config().clone()
 }
 
-fn series(chart: &FiggyChart) -> FeynmanSeries {
+fn series(chart: &mut PageChart) -> FeynmanSeries {
     let list: Vec<SeriesConfig> = serde_json::from_str(&chart.get_series_json().unwrap()).unwrap();
     list[0].render_type.feynman().unwrap().clone()
 }
 
-async fn pick(chart: &mut FiggyChart, at: [f32; 2]) -> serde_json::Value {
+async fn pick(chart: &mut PageChart, at: [f32; 2]) -> serde_json::Value {
     let hit = chart.pick_point(at[0], at[1], 4.0).await.unwrap();
     support::value(&hit)
 }
 
 #[wasm_bindgen_test(async)]
 async fn a_diagram_is_laid_out_on_registration_picked_dragged_and_reported() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let config = config();
     chart
         .set_config_json(&serde_json::to_string(&config).unwrap())
@@ -105,7 +105,7 @@ async fn a_diagram_is_laid_out_on_registration_picked_dragged_and_reported() {
         .set_series_json(&serde_json::to_string(&vec![s_channel()]).unwrap())
         .unwrap();
     // Registration commits the layout: every vertex is placed.
-    let diagram = series(&chart);
+    let diagram = series(&mut chart);
     assert!(diagram.vertices.iter().all(|v| v.at.is_some()));
     assert!(
         !chart.place_feynman_vertices("d").unwrap(),
@@ -130,13 +130,13 @@ async fn a_diagram_is_laid_out_on_registration_picked_dragged_and_reported() {
     assert!(chart.press_feynman("d", "feynman_vertex", 2, None).unwrap());
     chart.on_move(0.0, -20.0).unwrap();
     chart.on_release().expect("release");
-    let moved = series(&chart).vertices[2].at.unwrap();
+    let moved = series(&mut chart).vertices[2].at.unwrap();
     let before = diagram.vertices[2].at.unwrap();
     let plot = config.data_area().unwrap().0;
     let want = before[1] + 20.0 / plot.height as f64;
     assert!((moved[0] - before[0]).abs() < 1e-6, "{moved:?}");
     assert!((moved[1] - want).abs() < 1e-3, "{moved:?} {want}");
-    let selected = details(&chart).await;
+    let selected = details(&mut chart).await;
     assert_eq!(selected["identity"]["kind"], "feynman_vertex");
     assert_eq!(selected["id"], "v1");
     assert_eq!(selected["role"], "Internal");
@@ -145,7 +145,7 @@ async fn a_diagram_is_laid_out_on_registration_picked_dragged_and_reported() {
     // Step to the next vertex; a propagator bends; a label reports its
     // offset.
     assert!(chart.step_selection(1, 0).unwrap());
-    assert_eq!(details(&chart).await["id"], "v2");
+    assert_eq!(details(&mut chart).await["id"], "v2");
     assert!(
         chart
             .press_feynman("d", "feynman_propagator", 2, None)
@@ -153,8 +153,8 @@ async fn a_diagram_is_laid_out_on_registration_picked_dragged_and_reported() {
     );
     chart.on_move(0.0, -15.0).unwrap();
     chart.on_release().expect("release");
-    assert!(series(&chart).propagators[2].bend.is_some());
-    let selected = details(&chart).await;
+    assert!(series(&mut chart).propagators[2].bend.is_some());
+    let selected = details(&mut chart).await;
     assert_eq!(selected["particle"], "Photon");
     assert_eq!(selected["from"], "v1");
     assert!(
@@ -164,7 +164,7 @@ async fn a_diagram_is_laid_out_on_registration_picked_dragged_and_reported() {
     );
     chart.on_move(3.0, 4.0).unwrap();
     chart.on_release().expect("release");
-    let selected = details(&chart).await;
+    let selected = details(&mut chart).await;
     assert_eq!(selected["identity"]["kind"], "feynman_label");
     assert_eq!(selected["offset"], serde_json::json!([3, 4]));
     // Unknown parts and rows change nothing.
@@ -250,7 +250,7 @@ async fn literal_unicode_charges_draw_without_the_notdef_box() {
     ];
     let mut pngs = Vec::new();
     for series in &variants {
-        let mut chart = FiggyChart::create(canvas()).await.unwrap();
+        let mut chart = PageChart::create(canvas()).await.unwrap();
         chart
             .set_config_json(&serde_json::to_string(&config).unwrap())
             .unwrap();

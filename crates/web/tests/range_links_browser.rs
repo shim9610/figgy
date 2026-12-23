@@ -4,9 +4,9 @@
 //! the bars do (#406).
 #![cfg(target_arch = "wasm32")]
 
-use figgy::FiggyChart;
 use renderer::data_config::{BarGroups, CategoryBarDirection, CategoryBarMode};
 use renderer::{Color, DataRenderType, SeriesConfig};
+use support::PageChart;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
 
@@ -51,7 +51,7 @@ fn unhook() {
 }
 
 /// Horizontal bars over a numeric position axis.
-fn config(chart: &FiggyChart) -> serde_json::Value {
+fn config(chart: &mut PageChart) -> serde_json::Value {
     let mut config: serde_json::Value =
         serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config["bar_groups"] = serde_json::to_value(
@@ -72,7 +72,7 @@ fn config(chart: &FiggyChart) -> serde_json::Value {
 
 /// The two range bars of the issues (positions 0 and 1, from 0 to 2 and
 /// from 5 to 8) and a link from the first to the second.
-fn show(chart: &mut FiggyChart, with_links: bool) {
+fn show(chart: &mut PageChart, with_links: bool) {
     for (id, data) in [
         ("pos", [0.0, 1.0]),
         ("start", [0.0, 5.0]),
@@ -80,7 +80,8 @@ fn show(chart: &mut FiggyChart, with_links: bool) {
     ] {
         chart.register_column_f64(id, &data).unwrap();
     }
-    chart.set_config_json(&config(chart).to_string()).unwrap();
+    let next = config(chart).to_string();
+    chart.set_config_json(&next).unwrap();
     let bars = SeriesConfig::range_bars("bars", "pos", "start", "end")
         .color(Color::from_rgb8(0, 255, 0))
         .style_range_bars(|bars| {
@@ -105,7 +106,7 @@ fn show(chart: &mut FiggyChart, with_links: bool) {
         .unwrap();
 }
 
-fn ranges(chart: &FiggyChart) -> [f64; 4] {
+fn ranges(chart: &mut PageChart) -> [f64; 4] {
     let config: serde_json::Value =
         serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     [
@@ -156,15 +157,15 @@ fn is_orange(p: &[u8]) -> bool {
 /// the bars alone do.
 #[wasm_bindgen_test(async)]
 async fn fit_ranges_with_range_links_is_the_fit_of_their_bars() {
-    let mut expected = FiggyChart::create(canvas()).await.unwrap();
+    let mut expected = PageChart::create(canvas()).await.unwrap();
     show(&mut expected, false);
     expected.fit_ranges().unwrap();
 
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     show(&mut chart, true);
     chart.fit_ranges().expect("fit_ranges with range links");
-    assert_eq!(ranges(&chart), ranges(&expected));
-    assert_ne!(ranges(&chart), [-1.0, 9.0, -0.5, 1.5], "the fit moved");
+    assert_eq!(ranges(&mut chart), ranges(&mut expected));
+    assert_ne!(ranges(&mut chart), [-1.0, 9.0, -0.5, 1.5], "the fit moved");
     chart.first_frame_ready().await.unwrap();
 }
 
@@ -174,7 +175,7 @@ async fn fit_ranges_with_range_links_is_the_fit_of_their_bars() {
 #[wasm_bindgen_test(async)]
 async fn a_cold_frame_with_links_ready_before_their_bars_does_not_fail() {
     hold(RANGE_BAR_PIPELINE);
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     show(&mut chart, true);
     // Draw until the held compile is asked for: every frame meanwhile
     // succeeds and leaves the bars out.

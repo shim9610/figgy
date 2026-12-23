@@ -105,7 +105,8 @@ use crate::gpu_memory::{GpuLedger, GpuResourceKind, TrackedBuffer};
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, Queue};
 
 use crate::data::{
-    COLUMN_VALUE_BYTES, ColumnPairWriter, ColumnSource, HiLoColumnSource, StreamColumnSource,
+    COLUMN_VALUE_BYTES, ColumnPairWriter, ColumnSource, HiLoColumnSource, PairDst,
+    StreamColumnSource,
 };
 
 // Defined in the model crate (`model::data`); re-exported here so

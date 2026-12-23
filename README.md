@@ -405,10 +405,11 @@ WebGPU. [`crates/web`](crates/web/README.md) is figgy's **browser product**: the
 wasm-bindgen wrapper and the `<figgy-chart>` custom element, which connect a
 canvas, events and async calls. It is developed alongside the renderer and has
 wrapper methods for every renderer feature. Its JavaScript API is its own,
-separate from the Rust library's API. The `FiggyChart` export and the
-`<figgy-chart>` element cover Cartesian charts (categorical bars and box plots
+separate from the Rust library's API. One `FiggyPage` owns the device, the
+renderer and the columns of every chart on a page (#722). Its charts
+(`page.chart(id)`) and the `<figgy-chart>` element cover Cartesian charts (categorical bars and box plots
 included) and polar charts (radar charts included, through
-`setRadarDocument`). `FiggyBoundedChart`, the radial chart host, covers pies
+`setRadarDocument`). Its radial charts (`page.radial(id)`) cover pies
 and donuts; your page handles their canvas events. Every export uses
 camelCase names, takes and returns objects, and ships TypeScript
 declarations. The wrapper is the Cargo package `figgy`, built from

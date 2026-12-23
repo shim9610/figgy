@@ -479,14 +479,14 @@ const COLUMN_WORD_BYTES: u64 = 8;
 
 /// One submitted chunk of a [`Renderer::read_column_words`]: the readback
 /// buffer its words were copied into, and its map.
-struct ColumnWordsRead {
+struct ColumnWordsChunk {
     readback: crate::gpu_readback::GpuReadback,
     /// Holds the readback buffer and its ledger charge until the words are
     /// decoded.
     _buffer: TrackedBuffer,
 }
 
-impl ColumnWordsRead {
+impl ColumnWordsChunk {
     /// After the map: append the chunk's words to `words`, in order.
     fn finish_into(mut self, words: &mut Vec<[u8; 8]>) -> Result<()> {
         self.readback
@@ -550,16 +550,37 @@ impl Renderer {
     /// the wait; `read_column_words_blocking` (native) polls on the calling
     /// thread instead.
     pub async fn read_column_words(&self, reads: &[(ColumnHandle, usize)]) -> Result<Vec<[u8; 8]>> {
-        let result = async {
-            let mut words = self.column_words_for(reads)?;
-            for chunk in reads.chunks(self.column_words_per_copy()) {
-                let mut read = self.submit_column_words(chunk)?;
-                read.readback.wait().await.map_err(column_words_error)?;
-                read.finish_into(&mut words)?;
+        let read = self.begin_read_column_words(reads)?;
+        let result = read.resolve().await;
+        self.reported(result)
+    }
+
+    /// [`Self::read_column_words`] without holding the renderer (#722):
+    /// every copy of the read is submitted now, one readback buffer per
+    /// [`Self::column_words_per_copy`] words, and the returned
+    /// [`ColumnWordsRead`] maps and decodes them on its own. The renderer
+    /// may draw, take edits or be dropped meanwhile; the words are the
+    /// values as this call read them. Refused as `read_column_words`
+    /// refuses.
+    pub fn begin_read_column_words(
+        &self,
+        reads: &[(ColumnHandle, usize)],
+    ) -> Result<ColumnWordsRead> {
+        let result = (|| {
+            let words = self.column_words_for(reads)?;
+            let per_copy = self.column_words_per_copy();
+            let mut chunks = Vec::new();
+            chunks
+                .try_reserve_exact(reads.len().div_ceil(per_copy))
+                .map_err(|error| FiggyError::StateAllocationFailed {
+                    resource: "column word readback",
+                    reason: error.to_string(),
+                })?;
+            for chunk in reads.chunks(per_copy) {
+                chunks.push(self.submit_column_words(chunk)?);
             }
-            Ok(words)
-        }
-        .await;
+            Ok(ColumnWordsRead { chunks, words })
+        })();
         self.reported(result)
     }
 
@@ -639,7 +660,7 @@ impl Renderer {
     /// Copy the words of `reads` (checked, and at most
     /// [`Self::column_words_per_copy`]) into a readback buffer and request
     /// its map.
-    fn submit_column_words(&self, reads: &[(ColumnHandle, usize)]) -> Result<ColumnWordsRead> {
+    fn submit_column_words(&self, reads: &[(ColumnHandle, usize)]) -> Result<ColumnWordsChunk> {
         let size = reads.len() as u64 * COLUMN_WORD_BYTES;
         // gpu-alloc: Readback
         let buffer = TrackedBuffer::new(
@@ -673,10 +694,33 @@ impl Renderer {
         self.queue.submit([encoder.finish()]);
         let readback =
             crate::gpu_readback::GpuReadback::map(&self.device, &self.health, &buffer, Some(size));
-        Ok(ColumnWordsRead {
+        Ok(ColumnWordsChunk {
             readback,
             _buffer: buffer,
         })
+    }
+}
+
+/// A submitted [`Renderer::begin_read_column_words`] (#722): the readback
+/// of every copy, held without the renderer. Dropping it abandons the
+/// read.
+#[must_use = "resolve the read to get the words"]
+pub struct ColumnWordsRead {
+    /// The read's copies, in order: one per readback buffer.
+    chunks: Vec<ColumnWordsChunk>,
+    words: Vec<[u8; 8]>,
+}
+
+impl ColumnWordsRead {
+    /// Map each copy's readback and return the words, one per read, in the
+    /// order they were asked for: as [`Renderer::read_column_words`]
+    /// returns them.
+    pub async fn resolve(mut self) -> Result<Vec<[u8; 8]>> {
+        for mut chunk in std::mem::take(&mut self.chunks) {
+            chunk.readback.wait().await.map_err(column_words_error)?;
+            chunk.finish_into(&mut self.words)?;
+        }
+        Ok(self.words)
     }
 }
 

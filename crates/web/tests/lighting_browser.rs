@@ -5,9 +5,9 @@
 //! lighting pass is drawn, the typed pick unchanged, the PNG export at 1x
 //! and 2x and the document round trip.
 
-use figgy::FiggyChart;
 use renderer::view3d::{AmbientOcclusion, DepthCue, Outline3d};
 use renderer::{CartoonSeries, CartoonStyle, Config, DataRenderType, SeriesConfig, View3d};
+use support::PageChart;
 use wasm_bindgen_test::*;
 
 mod support;
@@ -53,7 +53,7 @@ fn at(config: &Config, p: [f64; 3]) -> (f32, f32) {
 
 #[wasm_bindgen_test(async)]
 async fn each_effect_draws_through_the_queue_and_keeps_picks() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let rows = trace();
     for (k, id) in ["cx", "cy", "cz", "chain"].into_iter().enumerate() {
         let values: Vec<f64> = rows.iter().map(|r| r[k]).collect();
@@ -142,7 +142,7 @@ async fn each_effect_draws_through_the_queue_and_keeps_picks() {
 /// flat chart reports that nothing was lit.
 #[wasm_bindgen_test(async)]
 async fn the_publication_preset_lights_the_chart() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let rows = trace();
     for (k, id) in ["cx", "cy", "cz", "chain"].into_iter().enumerate() {
         let values: Vec<f64> = rows.iter().map(|r| r[k]).collect();
