@@ -319,8 +319,10 @@ point is copied.
   the vertex stage, while strokes and point circles keep their widths.
 - **When it syncs.** The link is checked by generation, never by
   comparing documents: the map's revision and the chart's configuration
-  revision. Every read of either side syncs first (prepares, picks,
-  exports, annotations), and a follower is written only when its view
+  revision. A document set through either side's handle (`set_config`,
+  `edit_config`, `set_state`) moves the other at once, and every read
+  that draws syncs first (prepares, picks, exports, annotations), which
+  covers edits made elsewhere. A follower is written only when its view
   changes.
 - **Where it draws.** The map's canvas is the size of the chart's
   document, so the two draw at the same place when the host draws the map

@@ -418,7 +418,10 @@ impl Renderer {
     }
 
     pub(crate) fn set_chart_config(&mut self, id: ChartId, config: Config) -> Result<()> {
-        let result = self.set_chart_config_unreported(id, config);
+        // A map linked to the chart follows the edit at once (#699).
+        let result = self
+            .set_chart_config_unreported(id, config)
+            .and_then(|()| self.sync_chart_map_links(id));
         self.reported(result)
     }
 

@@ -254,10 +254,19 @@ impl MapChartMut<'_> {
     }
 
     /// Replaces the document, validated first; a refused document changes
-    /// nothing. The next prepare draws it.
+    /// nothing. The next prepare draws it, and a chart linked to the map
+    /// follows at once.
     pub fn set_config(&mut self, config: MapConfig) -> Result<()> {
-        let result = validated(&config).and_then(|()| self.entry()?.replace(config));
+        let result = validated(&config)
+            .and_then(|()| self.entry()?.replace(config))
+            .and_then(|()| self.sync_links());
         self.renderer.reported(result)
+    }
+
+    /// Brings the charts linked to this map to its edited view (#699).
+    fn sync_links(&mut self) -> Result<()> {
+        self.renderer
+            .sync_map_links(super::map_link::Side::Map(self.id))
     }
 
     /// Edits the document through `edit`, on a copy that replaces the
@@ -269,6 +278,7 @@ impl MapChartMut<'_> {
             let value = edit(&mut config);
             validated(&config)?;
             self.entry()?.replace(config)?;
+            self.sync_links()?;
             Ok(value)
         });
         self.renderer.reported(result)

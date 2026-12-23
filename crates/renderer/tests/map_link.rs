@@ -452,7 +452,7 @@ fn the_side_that_moved_sets_the_view() {
     renderer
         .link_map(map, chart, LayerRef::Base, LinkOwner::Map, true)
         .unwrap();
-    // A pan of the follower moves the owner.
+    // A pan of the follower moves the owner at once.
     let mut panned = renderer.chart(chart).unwrap().config().clone();
     panned.bottom_x.min += 0.1;
     panned.bottom_x.max += 0.1;
@@ -461,28 +461,18 @@ fn the_side_that_moved_sets_the_view() {
         .unwrap()
         .set_config(panned)
         .unwrap();
-    renderer
-        .map_chart(map)
-        .unwrap()
-        .prepare(&points(), (WIDTH, HEIGHT), 1.0)
-        .unwrap();
     let lon = renderer.map_chart_ref(map).unwrap().config().camera.lon;
     assert!(
         (lon - 10.1).abs() < 1e-9,
         "the map followed the chart: {lon}"
     );
     assert_aligned(&mut renderer, map, chart, "chart_moved");
-    // A zoom of the map moves the chart.
-    renderer
-        .map_chart(map)
-        .unwrap()
-        .edit_config(|c| c.camera = MapCamera::new(10.0, 50.0, 8.7))
-        .unwrap();
+    // A zoom of the map moves the chart at once.
     let before = renderer.chart(chart).unwrap().config().bottom_x.clone();
     renderer
         .map_chart(map)
         .unwrap()
-        .prepare(&points(), (WIDTH, HEIGHT), 1.0)
+        .edit_config(|c| c.camera = MapCamera::new(10.0, 50.0, 8.7))
         .unwrap();
     let after = renderer.chart(chart).unwrap().config().bottom_x.clone();
     let ratio = (before.max - before.min) / (after.max - after.min);
@@ -718,4 +708,122 @@ fn a_subplot_leads_the_map() {
         link_error(renderer.link_map(other, chart, LayerRef::Subplot(0), LinkOwner::Map, true)),
         MapLinkError::Taken
     );
+}
+
+/// Dragging and resizing either side's plot area moves the other: the
+/// map's data area through its decoration drag, the chart's through its
+/// own nudge.
+#[test]
+fn plot_area_drags_on_either_side_carry_the_other() {
+    use renderer::layout::{Element, NudgeResult, Side};
+    let mut renderer = headless();
+    let map = renderer
+        .register_map_chart(map_config(MapCamera::new(10.0, 50.0, 8.4)))
+        .unwrap();
+    let chart = renderer.register_chart(chart_config(), series()).unwrap();
+    renderer
+        .link_map(map, chart, LayerRef::Base, LinkOwner::Map, true)
+        .unwrap();
+    // The map's data area, dragged and then resized on its frame.
+    let frame = renderer
+        .map_chart(map)
+        .unwrap()
+        .prepare(&points(), (WIDTH, HEIGHT), 1.0)
+        .unwrap();
+    let hit = frame
+        .decoration_ids()
+        .find(|(_, id)| *id == renderer::DecorationId::DataArea)
+        .unwrap()
+        .0;
+    let mut edited = renderer.map_chart_ref(map).unwrap().config().clone();
+    assert_eq!(
+        frame.drag_decoration(&mut edited, hit, -12.0, 8.0),
+        Some(NudgeResult::Moved)
+    );
+    let corner = {
+        let area = edited.decorations.data_area.unwrap();
+        [area.x + area.width, area.y + area.height / 2.0]
+    };
+    drop(frame);
+    renderer
+        .map_chart(map)
+        .unwrap()
+        .set_config(edited.clone())
+        .unwrap();
+    let moved = renderer
+        .chart(chart)
+        .unwrap()
+        .config()
+        .data_area()
+        .unwrap()
+        .0;
+    let want = edited.decorations.data_area.unwrap();
+    assert_eq!(
+        (moved.x as f32, moved.y as f32),
+        (want.x, want.y),
+        "the chart's area moved"
+    );
+    assert_aligned(&mut renderer, map, chart, "map area dragged");
+    let frame = renderer
+        .map_chart(map)
+        .unwrap()
+        .prepare(&points(), (WIDTH, HEIGHT), 1.0)
+        .unwrap();
+    let handle = frame
+        .decoration_resize_handle(&edited, hit, corner)
+        .unwrap();
+    assert_eq!(
+        frame.resize_decoration(&mut edited, hit, handle, -30.0, 0.0),
+        Some(NudgeResult::Moved)
+    );
+    drop(frame);
+    renderer
+        .map_chart(map)
+        .unwrap()
+        .set_config(edited.clone())
+        .unwrap();
+    let resized = renderer
+        .chart(chart)
+        .unwrap()
+        .config()
+        .data_area()
+        .unwrap()
+        .0;
+    assert_eq!(
+        resized.width as f32,
+        edited.decorations.data_area.unwrap().width
+    );
+    assert_aligned(&mut renderer, map, chart, "map area resized");
+
+    // The chart's plot area, dragged and resized through its nudge.
+    let measure = renderer::CpuTextMeasure::default();
+    for (name, element, dx, dy) in [
+        ("chart plot drag", Element::DataArea, 16.0, -6.0),
+        (
+            "chart plot resize",
+            Element::DataAreaEdge(Side::Right),
+            -24.0,
+            0.0,
+        ),
+    ] {
+        let mut config = renderer.chart(chart).unwrap().config().clone();
+        assert_eq!(
+            config.nudge(element, &measure, dx, dy),
+            NudgeResult::Moved,
+            "{name}"
+        );
+        let area = config.data_area().unwrap().0;
+        renderer
+            .chart_mut(chart)
+            .unwrap()
+            .set_config(config)
+            .unwrap();
+        let followed = map_area(renderer.map_chart_ref(map).unwrap().config());
+        assert_eq!(
+            (followed.x, followed.y, followed.width),
+            (area.x as f32, area.y as f32, area.width as f32),
+            "{name}: the map's area follows"
+        );
+        assert_aligned(&mut renderer, map, chart, name);
+    }
 }
