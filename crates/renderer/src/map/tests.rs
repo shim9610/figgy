@@ -191,6 +191,7 @@ fn buffered_geometry_draws_once_on_a_single_sample_target() {
                 &archive,
                 (300, 300),
                 scale,
+                1.0,
                 crate::layout::SnapGuides::NONE,
             )
             .unwrap();
@@ -221,6 +222,7 @@ fn a_region_draw_matches_the_whole_draw_and_touches_nothing_else() {
             &config,
             &archive,
             (200, 150),
+            1.0,
             1.0,
             crate::layout::SnapGuides::NONE,
         )
@@ -286,7 +288,7 @@ fn neighbouring_tiles_share_their_scissor_edges() {
     let config = MapConfig::new(MapCamera::new(12.3, -45.6, 7.37), crate::Color::WHITE);
     for scale in [1.0f32, 1.25, 2.0] {
         let size = physical_size((333, 251), scale).unwrap();
-        let view = View::new(&config, 20, size, scale);
+        let view = View::new(&config, 20, size, scale, 1.0);
         assert_eq!(view.level, 7);
         let ([i0, i1], [j0, j1]) = view.range();
         let mut covered = vec![0u8; (size.0 * size.1) as usize];
@@ -305,8 +307,8 @@ fn neighbouring_tiles_share_their_scissor_edges() {
     }
     // The level follows the whole zoom and stops at the archive's depth.
     let deep = MapConfig::new(MapCamera::new(0.0, 0.0, 12.9), crate::Color::WHITE);
-    assert_eq!(View::new(&deep, 20, (100, 100), 1.0).level, 12);
-    assert_eq!(View::new(&deep, 9, (100, 100), 1.0).level, 9);
+    assert_eq!(View::new(&deep, 20, (100, 100), 1.0, 1.0).level, 12);
+    assert_eq!(View::new(&deep, 9, (100, 100), 1.0, 1.0).level, 9);
 }
 
 #[test]
@@ -344,6 +346,7 @@ fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
             &archive,
             (512, 512),
             1.0,
+            1.0,
             crate::layout::SnapGuides::NONE,
         )
         .unwrap();
@@ -359,6 +362,7 @@ fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
                 &style(lon),
                 &archive,
                 (256, 256),
+                1.0,
                 1.0,
                 crate::layout::SnapGuides::NONE,
             )
@@ -376,6 +380,7 @@ fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
             &archive,
             (512, 512),
             1.0,
+            1.0,
             crate::layout::SnapGuides::NONE,
         )
         .unwrap();
@@ -387,6 +392,7 @@ fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
             &style(135.0),
             &archive,
             (512, 512),
+            1.0,
             1.0,
             crate::layout::SnapGuides::NONE,
         )
@@ -409,6 +415,7 @@ fn selection_style_and_camera_edits_copy_no_resident_tile_again() {
                 config,
                 &archive,
                 (300, 300),
+                1.0,
                 1.0,
                 crate::layout::SnapGuides::NONE,
             )
@@ -472,6 +479,7 @@ fn an_evicted_tile_the_host_dropped_is_asked_for_again() {
                 &style(lon),
                 source,
                 (256, 256),
+                1.0,
                 1.0,
                 crate::layout::SnapGuides::NONE,
             )

@@ -391,6 +391,8 @@ impl Renderer {
         }
         let visual_revision = self.visual_revision.successor("renderer visual revision")?;
         self.chart_states.remove(&id);
+        #[cfg(feature = "map")]
+        self.forget_map_links(super::map_link::Side::Chart(id));
         self.chart_order.retain(|candidate| *candidate != id);
         self.ink_masks.retain(|mask| mask.chart != id);
         // Its value label atlases and cells go with it (#443).
@@ -416,7 +418,10 @@ impl Renderer {
     }
 
     pub(crate) fn set_chart_config(&mut self, id: ChartId, config: Config) -> Result<()> {
-        let result = self.set_chart_config_unreported(id, config);
+        // A map linked to the chart follows the edit at once (#699).
+        let result = self
+            .set_chart_config_unreported(id, config)
+            .and_then(|()| self.sync_chart_map_links(id));
         self.reported(result)
     }
 

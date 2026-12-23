@@ -293,8 +293,50 @@ through its `MapChartId`; no general chart call takes it.
   and the map fills the canvas, as before.
 - **Annotation layer.** `MapConfig::annotations` is the shared annotation
   layer, prepared with `MapChartMut::prepare_annotations(&frame)` and
-  drawn after the frame. Until the map's coordinate axes (phase 4) items
-  anchor by ratio of the data area.
+  drawn after the frame. An item anchored by data (`Anchor::Data`) takes
+  `x` as longitude and `y` as latitude in degrees; other anchors place it
+  by ratio of the data area.
+
+### Linking a map and a chart
+
+`Renderer::link_map(map, chart, layer, owner, aspect)` makes one Cartesian
+plot of a chart (its base, an overlay or a subplot, `LayerRef`) and a map
+chart show the same place. The plot's x axis is longitude in degrees and
+its y axis is `AxisScale::WebMercator`. The two keep their own documents,
+pipelines and passes; nothing is shared but the view, and nothing per
+point is copied.
+
+- **Owner.** With `LinkOwner::Map` the map's camera sets the plot: its
+  data area becomes the map's data area, cut to the rows the world fills,
+  and its axis ranges become the longitudes and latitudes at that area's
+  edges. With `LinkOwner::Chart` the plot's ranges set the camera, and the
+  map's data area becomes the plot's. After that, whichever side was
+  edited since the last sync leads; if both were, the owner does.
+- **Aspect.** Map pixels are square. With `aspect`, a chart-owned link
+  rewrites the plot's y range so its Mercator span matches the x span at
+  the area's ratio. Without it, the map is drawn taller or wider to fit
+  the plot: one y/x ratio (`MapGlobals.widen.z`) scales tile positions in
+  the vertex stage, while strokes and point circles keep their widths.
+- **When it syncs.** The link is checked by generation, never by
+  comparing documents: the map's revision and the chart's configuration
+  revision. A document set through either side's handle (`set_config`,
+  `edit_config`, `set_state`) moves the other at once, and every read
+  that draws syncs first (prepares, picks, exports, annotations), which
+  covers edits made elsewhere. A follower is written only when its view
+  changes.
+- **Where it draws.** The map's canvas is the size of the chart's
+  document, so the two draw at the same place when the host draws the map
+  first and the chart over it with a transparent background.
+  `MapChartMut::begin_export_rgba_linked` exports that composite: the map
+  and every linked chart are drawn and read back on their own, and the
+  charts are laid over the map on the CPU (straight alpha, one image
+  buffer for the result).
+- **Refusals** (`MapLinkError`): a layer the chart does not have, axes
+  that are not degrees and Web Mercator, a subplot whose axes follow
+  another cell, a plot that already follows a map, a view the map cannot
+  show, or a data area the chart's margins cannot place.
+  `Renderer::unlink_map` removes a link; removing either chart removes its
+  links.
 
 Known limits of this phase: segments that are not consecutive in one item
 still blend twice where they overlap (a hairpin, two runs meeting end to

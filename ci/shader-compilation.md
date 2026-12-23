@@ -1878,6 +1878,40 @@ every "after" before every "before" showed later frames about 30 ms slower
 after in both scenes. Probability never runs the changed code, and with the
 order alternated the gap went both ways.
 
+## Map link stretch (#699)
+
+Phase 4 lets a chart stretch a linked map vertically. The map's globals
+already had a spare lane: `widen.z` now carries the y/x ratio (1 unless a
+link stretches the map), and `map_vertex` scales the tile size by it. The
+`map` module grows from 19,840 to 20,110 bytes, all of it comments and the
+one multiply. No pipeline, bind group layout or entry point changes; the
+prewarm contract changes only in the map module's source hash.
+
+Before is integration/0.20 at 106417cc, after is the same with this
+change. Lavapipe from `all_shader_compilation_times_and_entry_coverage`,
+six runs a side alternating, shader cache off; SwiftShader from
+`ci/shader_compile.cjs` over the map module and its 15 pipelines, three
+runs a side alternating. Median (min–max):
+
+| Item | lavapipe, before | lavapipe, after | SwiftShader, before | SwiftShader, after |
+|---|---:|---:|---:|---:|
+| Module `map` | 13.9 ms (12.6–17.3) | 13.1 ms (11.8–13.9) | 6.5 ms (6.4–23.2) | 7.6 ms (5.4–9.0) |
+| All 15 map pipelines | 117.9 ms (108.0–144.6) | 120.6 ms (102.1–125.2) | 354.6 ms (316.2–421.0) | 370.0 ms (358.5–400.1) |
+
+Frames, from `map_bench` on lavapipe at 1920×1080, alternating the two
+builds, median of three runs:
+
+| Archive | Frame median, before | after | Prepare median, before | after | First frame, before | after | Peak RSS, before | after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Countries | 34.3 ms (33.6–34.5) | 34.5 ms (33.3–35.9) | 0.198 ms | 0.203 ms | 0.232 s | 0.232 s | 203 MiB | 204 MiB |
+| Roads | 64.5 ms (58.2–67.8) | 61.3 ms (61.1–67.3) | 0.202 ms | 0.205 ms | 0.389 s | 0.398 s | 277 MiB | 278 MiB |
+| Places | 6.8 ms (5.8–7.0) | 6.7 ms (6.5–6.8) | 0.148 ms | 0.164 ms | 0.189 s | 0.178 s | 155 MiB | 156 MiB |
+
+Everything is within the runs' spread. First picks (13.1/12.8, 9.3/8.2
+and 6.9/7.3 ms, with one 66.6 ms outlier in the first after run of
+countries) and later picks (1.0/0.95, 2.6/2.7 and 0.44/0.42 ms) are
+unchanged.
+
 ## Web Mercator span joined by a ratio (#699)
 
 `merc_range` (`probability.wgsl`) computes a Web Mercator axis' span for

@@ -273,6 +273,8 @@ impl Renderer {
             map_charts: HashMap::new(),
             #[cfg(feature = "map")]
             map_arena: None,
+            #[cfg(feature = "map")]
+            map_links: Vec::new(),
         })
     }
 
@@ -471,6 +473,8 @@ impl Renderer {
             map_charts: HashMap::new(),
             #[cfg(feature = "map")]
             map_arena: None,
+            #[cfg(feature = "map")]
+            map_links: Vec::new(),
         })
     }
 }

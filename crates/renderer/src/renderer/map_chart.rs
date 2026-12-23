@@ -26,9 +26,26 @@ pub struct MapArchiveId(pub(crate) ChartId);
 /// One registered map chart: its document, its caches and the archive its
 /// resident tiles are keyed by.
 pub(super) struct MapEntry {
-    config: MapConfig,
+    pub(super) config: MapConfig,
     cache: MapCache,
     archive: ChartId,
+    /// Moves on every edit of the document (the generation pattern): a
+    /// map link ([`Renderer::link_map`]) compares it to tell which side
+    /// moved since it last synced.
+    pub(super) revision: RenderRevision,
+    /// How much taller than wide the world is drawn: 1 unless a linked
+    /// chart with its own aspect stretches the map (#699 phase 4). Renderer
+    /// state, never part of the document.
+    pub(super) stretch: f64,
+}
+
+impl MapEntry {
+    /// Replaces the document and moves the revision.
+    pub(super) fn replace(&mut self, config: MapConfig) -> Result<()> {
+        self.revision = self.revision.successor("map chart revision")?;
+        self.config = config;
+        Ok(())
+    }
 }
 
 /// The calls of one map chart (#699), from [`Renderer::map_chart`]. Every
@@ -126,7 +143,7 @@ impl Renderer {
     }
 
     /// The next chart id, issued: a chart's or an archive's.
-    fn issue_chart_id(&mut self) -> Result<ChartId> {
+    pub(super) fn issue_chart_id(&mut self) -> Result<ChartId> {
         let sequence = self
             .next_chart_id
             .checked_add(1)
@@ -176,6 +193,8 @@ impl Renderer {
                 config,
                 cache,
                 archive: archive.unwrap_or(id),
+                revision: RenderRevision::initial(self.renderer_identity),
+                stretch: 1.0,
             },
         );
         self.next_chart_id = id_value;
@@ -235,13 +254,19 @@ impl MapChartMut<'_> {
     }
 
     /// Replaces the document, validated first; a refused document changes
-    /// nothing. The next prepare draws it.
+    /// nothing. The next prepare draws it, and a chart linked to the map
+    /// follows at once.
     pub fn set_config(&mut self, config: MapConfig) -> Result<()> {
-        let result = validated(&config).and_then(|()| {
-            self.entry()?.config = config;
-            Ok(())
-        });
+        let result = validated(&config)
+            .and_then(|()| self.entry()?.replace(config))
+            .and_then(|()| self.sync_links());
         self.renderer.reported(result)
+    }
+
+    /// Brings the charts linked to this map to its edited view (#699).
+    fn sync_links(&mut self) -> Result<()> {
+        self.renderer
+            .sync_map_links(super::map_link::Side::Map(self.id))
     }
 
     /// Edits the document through `edit`, on a copy that replaces the
@@ -252,7 +277,8 @@ impl MapChartMut<'_> {
         let result = self.config().cloned().and_then(|mut config| {
             let value = edit(&mut config);
             validated(&config)?;
-            self.entry()?.config = config;
+            self.entry()?.replace(config)?;
+            self.sync_links()?;
             Ok(value)
         });
         self.renderer.reported(result)
@@ -296,10 +322,13 @@ impl MapChartMut<'_> {
             .ok_or(FiggyError::UnknownChart { id: self.id })
     }
 
-    /// The chart's document, its cache on the current map pipelines, and
-    /// the renderer's tile arena.
-    fn state(&mut self) -> Result<(&MapConfig, &mut MapCache, &mut MapArena)> {
+    /// The chart's document, its cache on the current map pipelines, the
+    /// renderer's tile arena and the link's stretch, after every link of
+    /// the chart synced ([`Renderer::link_map`]).
+    fn state(&mut self) -> Result<(&MapConfig, &mut MapCache, &mut MapArena, f64)> {
         self.renderer.health.check()?;
+        self.renderer
+            .sync_map_links(super::map_link::Side::Map(self.id))?;
         self.renderer.ensure_map_pipelines()?;
         let renderer = &mut *self.renderer;
         if renderer.map_arena.is_none() {
@@ -319,13 +348,15 @@ impl MapChartMut<'_> {
             .as_mut()
             .ok_or(FiggyError::internal("the map arena was just created"))?;
         entry.cache.use_pipelines(pipelines);
-        Ok((&entry.config, &mut entry.cache, arena))
+        Ok((&entry.config, &mut entry.cache, arena, entry.stretch))
     }
 
     /// Remove the chart with its document. Frames the host still holds stay
     /// valid; the chart's tiles leave the arena as it needs the space.
     pub fn remove(self) -> Result<()> {
         self.renderer.map_charts.remove(&self.id);
+        self.renderer
+            .forget_map_links(super::map_link::Side::Map(self.id));
         Ok(())
     }
 
@@ -364,8 +395,8 @@ impl MapChartMut<'_> {
     ) -> Result<Arc<MapFrame>> {
         self.renderer.frame_prepare();
         let id = self.archive()?;
-        let result = self.state().and_then(|(config, cache, arena)| {
-            cache.prepare(arena, id, config, source, size, scale, guides)
+        let result = self.state().and_then(|(config, cache, arena, stretch)| {
+            cache.prepare(arena, id, config, source, size, scale, stretch, guides)
         });
         self.renderer.reported(result)
     }
@@ -374,9 +405,9 @@ impl MapChartMut<'_> {
     /// over `frame`, a frame this chart prepared: its texture and its hit
     /// map, cached while the layer, the frame's size and the selection are
     /// unchanged. Draw it after the frame, into the same region
-    /// (`draw_overlay`, `draw_overlay_in`, `draw_overlay_to`). The map has
-    /// no value axes yet (phase 4 of #699), so items anchor by ratio of the
-    /// canvas or the data area, and a span is skipped with a warning.
+    /// (`draw_overlay`, `draw_overlay_in`, `draw_overlay_to`). Items anchor
+    /// by ratio of the canvas or the data area, or at data coordinates
+    /// read as (longitude, latitude) through the camera (#699 phase 4).
     pub fn prepare_annotations(
         &mut self,
         frame: &MapFrame,
@@ -394,7 +425,7 @@ impl MapChartMut<'_> {
     ) -> Result<Arc<crate::annotation::BoundedAnnotationFrame>> {
         let result = self
             .state()
-            .and_then(|(config, cache, _)| annotations(cache, config, frame, guides, true));
+            .and_then(|(config, cache, _, _)| annotations(cache, config, frame, guides, true));
         self.renderer.reported(result)
     }
 
@@ -410,7 +441,7 @@ impl MapChartMut<'_> {
         options: crate::ExportOptions,
     ) -> Result<RasterImage> {
         let id = self.archive()?;
-        let (config, cache, arena) = self.state()?;
+        let (config, cache, arena, stretch) = self.state()?;
         let frame = cache.build(
             arena,
             id,
@@ -418,6 +449,7 @@ impl MapChartMut<'_> {
             source,
             size,
             options.scale,
+            stretch,
             crate::layout::SnapGuides::NONE,
         )?;
         let layer = annotations(
@@ -442,7 +474,7 @@ impl MapChartMut<'_> {
         options: crate::ExportOptions,
     ) -> Result<crate::ExportStep> {
         let id = self.archive()?;
-        let result = self.state().and_then(|(config, cache, arena)| {
+        let result = self.state().and_then(|(config, cache, arena, stretch)| {
             let frame = cache.build(
                 arena,
                 id,
@@ -450,6 +482,7 @@ impl MapChartMut<'_> {
                 source,
                 size,
                 options.scale,
+                stretch,
                 crate::layout::SnapGuides::NONE,
             )?;
             let layer = annotations(
@@ -466,6 +499,67 @@ impl MapChartMut<'_> {
         ))
     }
 
+    /// [`Self::begin_export_rgba`] with the charts linked to the map
+    /// ([`Renderer::link_map`], #699 phase 4) over it: the map, then each
+    /// linked chart's document export at the same scale on a transparent
+    /// background, in link order, each drawn at the origin and cut at the
+    /// map's edges. Each chart exports the view the link gives it. While a
+    /// chart's export waits for background compiles (a browser), this
+    /// returns [`crate::ExportStep::NotReady`] and submits no map.
+    ///
+    /// The charts are composed over the map when the ticket is read, in
+    /// straight-alpha RGBA8 as their exports are, one image at a time.
+    pub fn begin_export_rgba_linked(
+        &mut self,
+        source: &dyn MapSource,
+        size: (u32, u32),
+        options: crate::ExportOptions,
+    ) -> Result<crate::ExportStep> {
+        let result = self.begin_linked(source, size, options);
+        self.renderer.reported(result)
+    }
+
+    fn begin_linked(
+        &mut self,
+        source: &dyn MapSource,
+        size: (u32, u32),
+        options: crate::ExportOptions,
+    ) -> Result<crate::ExportStep> {
+        self.renderer
+            .sync_map_links(super::map_link::Side::Map(self.id))?;
+        let charts = self.renderer.linked_charts(self.id).count();
+        let mut tickets = Vec::new();
+        tickets
+            .try_reserve_exact(charts)
+            .map_err(|error| FiggyError::StateAllocationFailed {
+                resource: "linked export tickets",
+                reason: error.to_string(),
+            })?;
+        for index in 0..charts {
+            let Some(chart) = self.renderer.linked_charts(self.id).nth(index) else {
+                break;
+            };
+            let chart_options = crate::ExportOptions {
+                scope: crate::ExportScope::Document,
+                scale: options.scale,
+                clear: crate::Color::new(0.0, 0.0, 0.0, 0.0),
+            };
+            match self
+                .renderer
+                .begin_export_rgba(crate::ExportSource::Registered(chart), chart_options)?
+            {
+                crate::ExportStep::Submitted(ticket) => tickets.push(ticket),
+                waiting => return Ok(waiting),
+            }
+        }
+        match self.begin_export_rgba(source, size, options)? {
+            crate::ExportStep::Submitted(map) => Ok(crate::ExportStep::Submitted(
+                crate::ExportTicket::linked(map, tickets),
+            )),
+            waiting => Ok(waiting),
+        }
+    }
+
     /// [`Self::export_rgba`], polling the device on this thread until the
     /// readback completes.
     #[cfg(not(target_arch = "wasm32"))]
@@ -476,7 +570,7 @@ impl MapChartMut<'_> {
         options: crate::ExportOptions,
     ) -> Result<RasterImage> {
         let id = self.archive()?;
-        let result = self.state().and_then(|(config, cache, arena)| {
+        let result = self.state().and_then(|(config, cache, arena, stretch)| {
             let frame = cache.build(
                 arena,
                 id,
@@ -484,6 +578,7 @@ impl MapChartMut<'_> {
                 source,
                 size,
                 options.scale,
+                stretch,
                 crate::layout::SnapGuides::NONE,
             )?;
             let layer = annotations(
