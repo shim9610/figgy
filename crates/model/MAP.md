@@ -239,7 +239,10 @@ through its `MapChartId`; no general chart call takes it.
   scissor per sample; a single-sampled target needs only the scissor.
 - **Exports.** PNG and RGBA exports draw the tiles at 4x MSAA and
   resolve, then draw the decorations and the annotation layer over the
-  resolved image in a single-sample pass.
+  resolved image in a single-sample pass. `MapChartMut::begin_export_rgba`
+  does the same in two halves (#722): it draws and submits the export with
+  the source lent to that call only, and returns an `ExportStep` whose
+  `ExportTicket` reads the image back without borrowing the renderer.
 
 ### Interactions
 
