@@ -1,5 +1,5 @@
 import init, {
-  FiggyChart as RawFiggyChart,
+  FiggyPage as RawFiggyPage,
   colorCycleCss,
   drawStyleModes,
   drawStyleParamSpecs,
@@ -13,6 +13,248 @@ async function ensureWasm() {
   }
   await wasmReady;
 }
+
+// ------------------------------------------------------------------
+// FiggyPage (#722): one renderer, one column pool and every chart of a
+// page. The wasm page is called synchronously; its long calls are begun
+// by a sync call and awaited as a step object that does not hold the
+// page, so every other chart keeps drawing meanwhile.
+// ------------------------------------------------------------------
+
+// The wasm page's calls that take no chart id: the rest take the chart id
+// first.
+const PAGE_CALLS = new Set([
+  "_cancelStreamOperationAndWait",
+  "_discardStreamSelectionRequest",
+  "_finishStreamExport",
+  "_streamingGpuReady",
+  "beginColumnUpload",
+  "columnRevision",
+  "configureAutoResidency",
+  "configureStreaming",
+  "ensureExtentEngine",
+  "frameComplete",
+  "gpuMemoryStatus",
+  "inspectColumnAdmission",
+  "inspectStreamingCapabilities",
+  "pipelineFailures",
+  "pipelineStatus",
+  "pipelinesReady",
+  "readiness",
+  "registerColumnF32",
+  "registerColumnF64",
+  "registerColumnsF32",
+  "registerColumnsF64",
+  "registerFont",
+  "registerRagged",
+  "registerRecord",
+  "registerTriangles",
+  "removeTriangles",
+  "requireShaderSet",
+  "setPoolAutoGrowth",
+  "shaderSet",
+  "streamingUsage",
+  "themeNames",
+  "updateRegisterColumnF32",
+  "updateRegisterColumnF64",
+  "waitSubmittedWork",
+]);
+
+// The steps of an export (`FiggyExportStep.next()`): begin again while the
+// pipelines compile, await each step, hand a vector export's images back,
+// and take the image or the document.
+async function runExport(raw, begin) {
+  let step = begin();
+  for (;;) {
+    switch (step.next()) {
+      case "wait":
+        try {
+          await step.wait();
+        } catch (error) {
+          raw._cancelExport(step);
+          step.free();
+          throw error;
+        }
+        break;
+      case "begin_again":
+        step.free();
+        step = begin();
+        break;
+      case "continue":
+        try {
+          raw._continueExport(step);
+        } catch (error) {
+          raw._cancelExport(step);
+          step.free();
+          throw error;
+        }
+        break;
+      case "png": {
+        const png = step.takePng();
+        step.free();
+        return png;
+      }
+      case "document": {
+        const document = step.takeDocument();
+        step.free();
+        return document;
+      }
+      default:
+        step.free();
+        throw figgyError("internal", "an export step was left in no state");
+    }
+  }
+}
+
+// Draw `chart` until a frame draws every series (#299), awaiting the
+// page's compiles between the draws without holding the page.
+async function drawUntilComplete(raw, chart) {
+  let again = false;
+  while (!raw._drawStep(chart, again)) {
+    // A failed compile is reported by the draw that needs it.
+    await raw.readiness().seriesReady().catch(() => {});
+    again = true;
+  }
+}
+
+// The page every `<figgy-chart>` of a document draws on, made by the
+// first one that connects.
+let sharedPage = null;
+
+export class FiggyPage {
+  // The wasm page. Its calls are reached through this object as well:
+  // a call this class does not define goes to it unchanged.
+  raw;
+
+  // `options` as the wasm page takes them: `shaders` ("basic", the
+  // default, or "full") and `onProgress`.
+  static async create(options) {
+    await ensureWasm();
+    const page = new FiggyPage();
+    page.raw = await RawFiggyPage.create(options);
+    return new Proxy(page, {
+      get(target, name, receiver) {
+        if (name in target) {
+          return Reflect.get(target, name, receiver);
+        }
+        const value = target.raw[name];
+        return typeof value === "function" ? value.bind(target.raw) : value;
+      },
+    });
+  }
+
+  // The page the document's `<figgy-chart>` elements share. The first
+  // call makes it with `options`; a later call that asks for the full
+  // shader set upgrades it.
+  static async shared(options) {
+    sharedPage ??= FiggyPage.create(options).catch((error) => {
+      // A page that failed to start is made again by the next element.
+      sharedPage = null;
+      throw error;
+    });
+    const page = await sharedPage;
+    if (options?.shaders === "full" && page.raw.shaderSet() !== "full") {
+      page.raw.requireShaderSet("full");
+    }
+    return page;
+  }
+
+  exportPng(chart, scale) {
+    return runExport(this.raw, () => this.raw._beginExport(chart, "png", scale));
+  }
+
+  exportSvg(chart, scale) {
+    return runExport(this.raw, () => this.raw._beginExport(chart, "svg", scale));
+  }
+
+  exportPdf(chart, scale) {
+    return runExport(this.raw, () => this.raw._beginExport(chart, "pdf", scale));
+  }
+
+  exportPngMonotonic(chart, scale, sources) {
+    return runExport(this.raw,
+      () => this.raw._beginExportMonotonic(chart, "png", scale, sources));
+  }
+
+  exportSvgMonotonic(chart, scale, sources) {
+    return runExport(this.raw,
+      () => this.raw._beginExportMonotonic(chart, "svg", scale, sources));
+  }
+
+  exportPdfMonotonic(chart, scale, sources) {
+    return runExport(this.raw,
+      () => this.raw._beginExportMonotonic(chart, "pdf", scale, sources));
+  }
+
+  // Compact the page's columns and drop the unused pool slab, in steps;
+  // resolves to `gpuMemoryStatus()`.
+  async releaseUnusedGpuMemory() {
+    const step = this.raw._beginReleaseUnusedGpuMemory();
+    try {
+      for (;;) {
+        await step.wait();
+        const status = this.raw._continueReleaseUnusedGpuMemory(step);
+        if (step.done()) {
+          return status;
+        }
+      }
+    } finally {
+      step.free();
+    }
+  }
+
+  // Resolves once a frame of `chart` draws every series and the GPU has
+  // finished it.
+  async firstFrameReady(chart) {
+    await drawUntilComplete(this.raw, chart);
+    await this.raw._submittedWork();
+  }
+
+  // Resolves once a frame of `chart` draws every series; rejects with the
+  // first of its compiles that failed.
+  async seriesReady(chart) {
+    await drawUntilComplete(this.raw, chart);
+    await this.raw.readiness().seriesReady();
+  }
+
+  // Chart `id` as an object of its own calls: each takes the chart's
+  // arguments only, and `free()` removes the chart from the page. What
+  // the `<figgy-chart>` element calls.
+  chart(id) {
+    const page = this;
+    const own = {
+      id,
+      page: page.raw,
+      free: () => { page.raw.removeChart(id); },
+      exportPng: (scale) => page.exportPng(id, scale),
+      exportSvg: (scale) => page.exportSvg(id, scale),
+      exportPdf: (scale) => page.exportPdf(id, scale),
+      exportPngMonotonic: (scale, sources) => page.exportPngMonotonic(id, scale, sources),
+      exportSvgMonotonic: (scale, sources) => page.exportSvgMonotonic(id, scale, sources),
+      exportPdfMonotonic: (scale, sources) => page.exportPdfMonotonic(id, scale, sources),
+      releaseUnusedGpuMemory: () => page.releaseUnusedGpuMemory(),
+      firstFrameReady: () => page.firstFrameReady(id),
+      seriesReady: () => page.seriesReady(id),
+      pipelinesReady: () => page.raw.pipelinesReady(),
+    };
+    return new Proxy(own, {
+      get(target, name) {
+        if (name in target) {
+          return target[name];
+        }
+        const value = page.raw[name];
+        if (typeof value !== "function") {
+          return value;
+        }
+        return PAGE_CALLS.has(name)
+          ? value.bind(page.raw)
+          : (...args) => value.call(page.raw, id, ...args);
+      },
+    });
+  }
+}
+
+let nextChartId = 0;
 
 // Every value the element throws or rejects with is an `Error` with a
 // stable snake_case `code` (#499), as every error of the kernel is.
@@ -226,7 +468,9 @@ export class FiggyChartElement extends HTMLElement {
       // The `shaders` attribute as it is when the element connects (#299):
       // the kernel refuses a value other than "basic" or "full", and that
       // rejection fails `ready`.
-      kernel = await RawFiggyChart.createWithOptions(this.#canvas, {
+      // Every element of the document draws on one page (#722): the
+      // first to connect makes it, and its progress is reported here.
+      const page = await FiggyPage.shared({
         shaders: this.getAttribute("shaders") ?? "basic",
         onProgress: (event) => {
           if (this.#isCurrentConnection(generation, readyToken)
@@ -235,6 +479,9 @@ export class FiggyChartElement extends HTMLElement {
           }
         },
       });
+      const id = `figgy-chart-${nextChartId++}`;
+      await page.raw.addChart(id, this.#canvas);
+      kernel = page.chart(id);
       token.kernel = kernel;
       if (!this.#isCurrentConnection(generation, readyToken)
           || !this.#isCurrentOperation(token)) {
@@ -2496,7 +2743,7 @@ export class FiggyChartElement extends HTMLElement {
     return {
       push: (offset, chunk) => handle.push(offset, chunk),
       commit: () => {
-        const result = handle.commit(this.#kernelForCall());
+        const result = handle.commit(this.#kernelForCall().page);
         this.#notifyStreamingMutation();
         return result;
       },
@@ -2515,12 +2762,12 @@ export class FiggyChartElement extends HTMLElement {
   beginColumnsTransaction(maxChunkBytes) {
     const tx = this.#kernelForCall().beginColumnsTransaction(maxChunkBytes);
     return {
-      stage: (column) => tx.stage(this.#kernelForCall(), objectArg(column, "column")),
+      stage: (column) => tx.stage(this.#kernelForCall().page, objectArg(column, "column")),
       push: (id, offset, chunk) => tx.push(id, offset, chunk),
       setState: (config, series) =>
         tx.setState(objectArg(config, "config"), optionalObjectArg(series, "series")),
       commit: () => {
-        const result = tx.commit(this.#kernelForCall());
+        const result = tx.commit(this.#kernelForCall().page);
         this.#notifyStreamingMutation();
         return result;
       },
@@ -2865,7 +3112,7 @@ if (!customElements.get("figgy-chart")) {
 }
 
 export {
-  RawFiggyChart,
+  RawFiggyPage,
   colorCycleCss,
   drawStyleModes,
   drawStyleParamSpecs,

@@ -277,6 +277,105 @@ async function loadFacade({ initImpl, createImpl } = {}) {
     }
   }
 
+  // The page (#722) as the facade sees it: each chart's calls go to the
+  // fake kernel `createImpl` made for it, the page's own calls to the last
+  // chart's kernel, and the long calls the facade runs in steps wrap the
+  // kernel's awaited call.
+  function awaitedStep(run) {
+    let state = "wait";
+    let value;
+    return {
+      next: () => state,
+      async wait() {
+        value = await run();
+        state = typeof value === "string" || !(value instanceof Uint8Array) && value?.png === undefined
+          ? (typeof value === "string" ? "document" : "png")
+          : "png";
+      },
+      takePng: () => value,
+      takeDocument: () => value,
+      free() {},
+    };
+  }
+  class RawFiggyPage {
+    static async create(options = {}) {
+      return new FakePage(options);
+    }
+  }
+  class FakePage {
+    constructor(options) {
+      this.options = options;
+      this.kernels = new Map();
+      this.last = null;
+      this.framed = null;
+      return new Proxy(this, {
+        get(target, name) {
+          if (name in target) return target[name];
+          if (typeof name !== "string" || name === "then") return undefined;
+          if (typeof target.last?.[name] !== "function") return undefined;
+          return (...args) => {
+            const routed = typeof args[0] === "string" && target.kernels.has(args[0]);
+            const kernel = routed ? target.kernels.get(args.shift()) : target.last;
+            if (typeof kernel?.[name] !== "function") throw new Error(`fake page: no ${name}`);
+            return kernel[name](...args);
+          };
+        },
+      });
+    }
+    async addChart(id, canvas) {
+      const kernel = await RawFiggyChart.createWithOptions(canvas, this.options);
+      this.kernels.set(id, kernel);
+      this.last = kernel;
+    }
+    removeChart(id) {
+      const kernel = this.kernels.get(id);
+      this.kernels.delete(id);
+      kernel?.free();
+      return kernel !== undefined;
+    }
+    shaderSet() {
+      return this.last?.shaderSet?.() ?? this.last?.shaderSetValue ?? this.options.shaders ?? "basic";
+    }
+    _beginExport(id, format, scale) {
+      const kernel = this.kernels.get(id);
+      const call = { png: "exportPng", svg: "exportSvg", pdf: "exportPdf" }[format];
+      return awaitedStep(() => kernel[call](scale));
+    }
+    _beginExportMonotonic(id, format, scale, sources) {
+      const kernel = this.kernels.get(id);
+      const call = { png: "exportPngMonotonic", svg: "exportSvgMonotonic", pdf: "exportPdfMonotonic" }[format];
+      return awaitedStep(() => kernel[call](scale, sources));
+    }
+    _cancelExport() {}
+    _continueExport() {}
+    _beginReleaseUnusedGpuMemory() {
+      const kernel = this.last;
+      let status;
+      let done = false;
+      return {
+        async wait() { status = await kernel.releaseUnusedGpuMemory(); },
+        done: () => done,
+        take() { done = true; return status; },
+        free() {},
+      };
+    }
+    _continueReleaseUnusedGpuMemory(step) {
+      return step.take();
+    }
+    _drawStep(id) {
+      this.framed = this.kernels.get(id);
+      return true;
+    }
+    _submittedWork() {
+      return this.framed.firstFrameReady();
+    }
+    readiness() {
+      const kernel = this.framed ?? this.last;
+      if (kernel.readiness) return kernel.readiness();
+      return { seriesReady: () => kernel.seriesReady?.() ?? Promise.resolve() };
+    }
+  }
+
   const init = () => {
     state.initCalls += 1;
     return initImpl?.() ?? Promise.resolve();
@@ -284,14 +383,14 @@ async function loadFacade({ initImpl, createImpl } = {}) {
   const bindings = new vm.SyntheticModule(
     [
       "default",
-      "FiggyChart",
+      "FiggyPage",
       "colorCycleCss",
       "drawStyleModes",
       "drawStyleParamSpecs",
     ],
     function setBindings() {
       this.setExport("default", init);
-      this.setExport("FiggyChart", RawFiggyChart);
+      this.setExport("FiggyPage", RawFiggyPage);
       this.setExport("colorCycleCss", () => []);
       this.setExport("drawStyleModes", () => []);
       this.setExport("drawStyleParamSpecs", () => []);
@@ -316,6 +415,12 @@ async function loadFacade({ initImpl, createImpl } = {}) {
     document,
     browserWindow: context.window,
   };
+}
+
+// The fake kernel behind an element's chart on the page (#722).
+function kernelOf(element) {
+  const chart = element.kernel;
+  return chart ? chart.page.kernels.get(chart.id) : chart;
 }
 
 function connect(element) {
@@ -980,7 +1085,7 @@ test("disconnect during wasm init rejects only the old ready generation", async 
   create.resolve(kernel);
   await nextReady;
   await waitForIdle(element);
-  assert.equal(element.kernel, kernel);
+  assert.equal(kernelOf(element), kernel);
   assert.equal(readyEvents, 1);
   assert.equal(state.observers.filter((observer) => observer.target === element).length, 1);
   assert.equal(state.rafs.size, 1);
@@ -1014,7 +1119,7 @@ test("resize callback generation changes stop stale create before it starts", as
   await reconnectedReady;
   await waitForIdle(element);
   assert.equal(state.createCalls.length, 1, "stale generation must stop after resize callback");
-  assert.equal(element.kernel, kernel);
+  assert.equal(kernelOf(element), kernel);
   assert.equal(state.observers.filter((observer) => observer.target === element).length, 1);
   assert.equal(state.rafs.size, 1);
 });
@@ -1047,7 +1152,7 @@ test("stale create success is freed and stale rejection cannot fail current read
     second.resolve(currentKernel);
     await currentReady;
     await waitForIdle(element);
-    assert.equal(element.kernel, currentKernel);
+    assert.equal(kernelOf(element), currentKernel);
   }
 
   {
@@ -1078,7 +1183,7 @@ test("stale create success is freed and stale rejection cannot fail current read
     const staleError = new Error("stale create failed");
     first.reject(staleError);
     await flushTasks();
-    assert.equal(element.kernel, currentKernel);
+    assert.equal(kernelOf(element), currentKernel);
     assert.equal(errorEvents, 0);
     assert.equal(state.errors.length, 0);
   }
@@ -1107,7 +1212,7 @@ test("stale create success is freed and stale rejection cannot fail current read
     await waitForIdle(element);
     first.resolve(staleKernel);
     await flushTasks();
-    assert.equal(element.kernel, currentKernel);
+    assert.equal(kernelOf(element), currentKernel);
     assert.equal(staleKernel.freeCalls, 1);
     assert.equal(currentKernel.freeCalls, 0);
   }
@@ -1141,7 +1246,7 @@ test("ready-event teardown publishes only the reconnected observer and rAF", asy
   await waitForIdle(element);
   assert.equal(readyEvents, 2);
   assert.equal(firstKernel.freeCalls, 1);
-  assert.equal(element.kernel, currentKernel);
+  assert.equal(kernelOf(element), currentKernel);
   assert.equal(state.observers.filter((observer) => observer.target === element).length, 1);
   assert.equal(state.rafs.size, 1, "stale ready callback must not schedule its own rAF");
 });
@@ -1365,7 +1470,7 @@ test("stale background prewarm settles and frees only its disconnected generatio
   newPrewarm.resolve();
   await flushTasks();
   assert.equal(element.busy, false);
-  assert.equal(element.kernel, newKernel);
+  assert.equal(kernelOf(element), newKernel);
   disconnect(element);
   assert.equal(newKernel.freeCalls, 1);
 });
@@ -2719,7 +2824,7 @@ test("release cleanup cannot strand busy and listener teardown suppresses stale 
     assert.equal(element.busy, false);
     assert.equal(kernel.freeCalls, 1);
     assert.equal(kernel.calls.filter(([name]) => name === "resize").length, 0);
-    assert.equal(element.kernel, currentKernel);
+    assert.equal(kernelOf(element), currentKernel);
     assert.equal(currentKernel.calls.filter(([name]) => name === "resize").length, 0);
   }
 
@@ -3197,7 +3302,8 @@ test("the edit-safety, editor-query and annotation-id calls forward (#311, #312,
     kernel.calls.push(["begin_column_upload", ...args]);
     return {
       push: (offset, chunk) => upload.push(["push", offset, chunk.length]),
-      commit: (target) => { upload.push(["commit", target === kernel]); return "handle"; },
+      // An upload commits on the page (#722), whose columns every chart reads.
+      commit: (target) => { upload.push(["commit", target.kernels?.has("figgy-chart-0") === true]); return "handle"; },
       cancel: () => upload.push(["cancel"]),
       written: () => 3,
       length: () => 4,
