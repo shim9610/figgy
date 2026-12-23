@@ -464,7 +464,7 @@ fn an_evicted_tile_the_host_dropped_is_asked_for_again() {
         MapConfig::new(MapCamera::new(lon, 0.0, 3.0), crate::Color::WHITE)
             .with_layer(MapLayerStyle::new(0).with_fill(crate::Color::BLACK))
     };
-    let mut prepare = |cache: &mut MapCache, arena: &mut MapArena, lon, source: &Archive| {
+    let prepare = |cache: &mut MapCache, arena: &mut MapArena, lon, source: &Archive| {
         cache
             .prepare(
                 arena,
