@@ -29,11 +29,43 @@ const INITIAL_BYTES: u64 = 4 << 20;
 /// Every payload starts on this boundary (FGM's own stream alignment).
 const ALIGN: u64 = 16;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Resident {
     offset: u64,
     len: u64,
     last_used: u64,
+    /// The payload's section table and tile buffer, read once when it was
+    /// copied in: what a frame places the tile's draws with, so a resident
+    /// tile draws without its payload (#722). Sized by the tile's
+    /// sections, never by its geometry.
+    table: TileTable,
+}
+
+/// A resident tile's section table (#722): the counts and stream offsets of
+/// each section, and the tile's buffer. Shared with the frames that draw it.
+#[derive(Clone, Debug)]
+pub(crate) struct TileTable {
+    pub(crate) sections: Arc<[model::map::fgm::SectionView]>,
+    pub(crate) buffer: u32,
+}
+
+impl TileTable {
+    /// The table of a parsed payload. A section the parser refuses is left
+    /// out, as a frame skipped it before.
+    pub(crate) fn of(view: &model::map::TileView<'_>) -> Self {
+        Self {
+            sections: (0..view.section_count())
+                .filter_map(|i| view.section(i))
+                .collect(),
+            buffer: view.buffer(),
+        }
+    }
+}
+
+/// A tile placed by a prepare: its first word in the arena and its table.
+pub(crate) struct ResidentTile {
+    pub(crate) base: u32,
+    pub(crate) table: TileTable,
 }
 
 /// The tile arena of one renderer.
@@ -139,19 +171,37 @@ impl MapArena {
         Arc::clone(&self.buffer)
     }
 
-    /// The word offset of tile `id` of `chart` in the arena, copying
-    /// `payload` in first when the tile is not resident. `epoch` is the
-    /// prepare's.
+    /// Tile `id` of `chart` when it is resident, marked used by the
+    /// prepare of `epoch`: a resident tile is drawn without asking the
+    /// source (#722).
+    pub(crate) fn resident(
+        &mut self,
+        chart: ChartId,
+        id: TileId,
+        epoch: u64,
+    ) -> crate::Result<Option<ResidentTile>> {
+        let Some(resident) = self.tiles.get_mut(&(chart, id)) else {
+            return Ok(None);
+        };
+        resident.last_used = epoch;
+        Ok(Some(ResidentTile {
+            base: word(resident.offset)?,
+            table: resident.table.clone(),
+        }))
+    }
+
+    /// Tile `id` of `chart`, copying `payload` (parsed as `view`) in first
+    /// when the tile is not resident. `epoch` is the prepare's.
     pub(crate) fn ensure(
         &mut self,
         chart: ChartId,
         id: TileId,
         payload: &[u8],
+        view: &model::map::TileView<'_>,
         epoch: u64,
-    ) -> crate::Result<u32> {
-        if let Some(resident) = self.tiles.get_mut(&(chart, id)) {
-            resident.last_used = epoch;
-            return word(resident.offset);
+    ) -> crate::Result<ResidentTile> {
+        if let Some(tile) = self.resident(chart, id, epoch)? {
+            return Ok(tile);
         }
         let len = payload.len() as u64;
         if len % wgpu::COPY_BUFFER_ALIGNMENT != 0 {
@@ -168,15 +218,20 @@ impl MapArena {
         {
             self.copies += 1;
         }
+        let table = TileTable::of(view);
         self.tiles.insert(
             (chart, id),
             Resident {
                 offset,
                 len: size,
                 last_used: epoch,
+                table: table.clone(),
             },
         );
-        word(offset)
+        Ok(ResidentTile {
+            base: word(offset)?,
+            table,
+        })
     }
 
     /// A region of `size` bytes: first fit, else after evicting the least

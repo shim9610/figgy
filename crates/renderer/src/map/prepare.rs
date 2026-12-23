@@ -107,8 +107,8 @@ impl View {
 /// One tile to draw: its payload, its place in the arena and on the frame,
 /// and the scissor it draws in (its own rectangle, or a pending
 /// descendant's).
-struct Placed<'s> {
-    view: TileView<'s>,
+struct Placed {
+    sections: Arc<[model::map::fgm::SectionView]>,
     base: u32,
     origin: [f32; 2],
     size: f32,
@@ -253,7 +253,7 @@ impl MapCache {
         );
         let offset = [area.x as f32, area.y as f32];
         let mut pending: Vec<TileId> = Vec::new();
-        let mut tiles: Vec<Placed<'_>> = Vec::new();
+        let mut tiles: Vec<Placed> = Vec::new();
         let ([i0, i1], [j0, j1]) = view.range();
         let n = 1i64 << view.level;
         for j in j0..=j1 {
@@ -275,46 +275,53 @@ impl MapCache {
                     x: i.rem_euclid(n) as u32,
                     y: j as u32,
                 };
+                // A resident tile draws from the arena without asking the
+                // source; a pending one shows its nearest ancestor that is
+                // resident or that the source has, in the tile's own
+                // scissor.
                 let mut up = 0u8;
-                let mut reply = source.tile(id);
-                if reply == TileReply::Pending {
-                    // A world repeated east and west asks for the same
-                    // tile again; the list names it once.
-                    if !pending.contains(&id) {
-                        pending.push(id);
-                    }
-                }
-                // A pending tile shows its nearest ancestor the source has,
-                // in the tile's own scissor.
-                while reply == TileReply::Pending && up < view.level {
-                    up += 1;
-                    reply = source.tile(TileId {
+                let placed = loop {
+                    let tile = TileId {
                         z: id.z - up,
                         x: id.x >> up,
                         y: id.y >> up,
-                    });
-                }
-                let TileReply::Ready(payload) = reply else {
+                    };
+                    if let Some(resident) = arena.resident(chart, tile, epoch)? {
+                        break Some(resident);
+                    }
+                    match source.tile(tile) {
+                        TileReply::Ready(payload) => {
+                            let parsed = TileView::parse(payload)
+                                .map_err(|error| MapError::Tile { id: tile, error })?;
+                            break Some(arena.ensure(chart, tile, payload, &parsed, epoch)?);
+                        }
+                        TileReply::Pending => {
+                            // A world repeated east and west asks for the
+                            // same tile again; the list names it once.
+                            if up == 0 && !pending.contains(&id) {
+                                pending.push(id);
+                            }
+                            if up >= view.level {
+                                break None;
+                            }
+                            up += 1;
+                        }
+                        TileReply::Empty => break None,
+                    }
+                };
+                let Some(resident) = placed else {
                     continue;
                 };
-                let tile = TileId {
-                    z: id.z - up,
-                    x: id.x >> up,
-                    y: id.y >> up,
-                };
-                let parsed =
-                    TileView::parse(payload).map_err(|error| MapError::Tile { id: tile, error })?;
-                let base = arena.ensure(chart, tile, payload, epoch)?;
                 let (ia, ja) = (i.div_euclid(1 << up), j.div_euclid(1 << up));
                 tiles.push(Placed {
-                    view: parsed,
-                    base,
+                    sections: resident.table.sections,
+                    base: resident.base,
                     origin: [
                         view.edge(0, ia, up) as f32 + offset[0],
                         view.edge(1, ja, up) as f32 + offset[1],
                     ],
                     size: view.tile_px(up) as f32,
-                    buffer: parsed.buffer() as f32 / 65_536.0,
+                    buffer: resident.table.buffer as f32 / 65_536.0,
                     clip,
                 });
             }
@@ -518,7 +525,7 @@ fn styles(config: &MapConfig, scale: f32, srgb: bool) -> Vec<StyleGpu> {
 /// every tile in view.
 fn draws(
     config: &MapConfig,
-    tiles: &[Placed<'_>],
+    tiles: &[Placed],
     (w, h): (u32, u32),
 ) -> crate::Result<(Vec<DrawGpu>, Vec<DrawCall>)> {
     let mut records = vec![DrawGpu {
@@ -592,10 +599,7 @@ fn draws(
                 continue;
             }
             for tile in tiles {
-                for index in 0..tile.view.section_count() {
-                    let Some(section) = tile.view.section(index) else {
-                        continue;
-                    };
+                for section in tile.sections.iter() {
                     if section.layer != style.layer {
                         continue;
                     }
