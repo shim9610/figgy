@@ -5656,7 +5656,9 @@ fn point_vectors_draw_alike_on_screen_and_in_an_export() {
 /// every zoom from 0 to 20 (a 512 px tile per `2^z` of the world's height)
 /// and at latitudes from the equator to the edge of the square world, the
 /// ink centroid at 2x and the GPU pick are within half a pixel of the f64
-/// Mercator position, and the CPU twin picks the same point.
+/// Mercator position, and the CPU twin picks the same point. Every point
+/// sits a quarter pixel off the 2x pixel grid, so the bound leaves a
+/// quarter pixel for the placement error.
 #[test]
 fn web_mercator_axis_places_points_at_every_zoom() {
     use renderer::config::AxisScale;
@@ -5692,11 +5694,23 @@ fn web_mercator_axis_places_points_at_every_zoom() {
                 unmerc(middle - span / 2.0).max(-limit),
                 unmerc(middle + span / 2.0).min(limit),
             );
+            // Each point a quarter of a 2x pixel off the pixel grid on both
+            // axes, so its square's hard edges sit a quarter pixel from the
+            // pixel centres: a placement error under a quarter pixel cannot
+            // move a row or column of ink, and the centroid is a quarter
+            // pixel off by construction. On the grid itself (the fractions
+            // as given) an ulp decides the row, and WARP's ulp differs.
+            let area = chart.config().data_area().expect("data area").0;
+            let quarter =
+                |fraction: f64, length_2x: f64| ((fraction * length_2x).round() + 0.25) / length_2x;
             let ys: Vec<f64> = fractions
                 .iter()
-                .map(|f| unmerc(middle - span / 2.0 + f * span))
+                .map(|f| unmerc(middle - span / 2.0 + quarter(*f, 2.0 * height) * span))
                 .collect();
-            let xs: Vec<f64> = (0..ys.len()).map(|i| 1.0 + i as f64).collect();
+            let x_span = fractions.len() as f64 + 1.0;
+            let xs: Vec<f64> = (0..fractions.len())
+                .map(|i| x_span * quarter((1.0 + i as f64) / x_span, 2.0 * f64::from(area.width)))
+                .collect();
             upload_xy(&mut renderer, xs.clone(), ys.clone());
             chart.set_x_range(0.0, ys.len() as f64 + 1.0);
             chart.set_y_range(low, high);
