@@ -21,11 +21,13 @@ mod arena;
 #[cfg(feature = "map")]
 mod create;
 #[cfg(feature = "map")]
-mod decorate;
+pub(crate) mod decorate;
 #[cfg(feature = "map")]
 mod frame;
 #[cfg(feature = "map")]
 mod pick;
+#[cfg(feature = "map")]
+pub(crate) mod placement;
 #[cfg(feature = "map")]
 mod prepare;
 #[cfg(feature = "map")]
@@ -70,6 +72,54 @@ pub enum MapError {
     ArenaLimit { needed: u64, limit: u64 },
     /// A GPU operation failed.
     Gpu(String),
+    /// A map link was refused, or could not keep its two sides together
+    /// (`Renderer::link_map`, #699 phase 4).
+    Link(MapLinkError),
+}
+
+#[cfg(feature = "map")]
+/// Why a map link ([`crate::Renderer::link_map`]) was refused, or could not
+/// keep its two sides together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MapLinkError {
+    /// The layer is not the chart's base, one of its overlays or one of its
+    /// subplots, or the chart no longer has it.
+    Layer,
+    /// The layer's x axis is not linear, its y axis not Web Mercator, or
+    /// one of them is inverted.
+    Axes,
+    /// The subplot's x or y axis follows another cell
+    /// ([`crate::Subplot::link_x`]): it takes its range from there.
+    FollowsCell,
+    /// The layer's plot (the chart's base with its overlays, or one
+    /// subplot) already follows a map: it has one set of ranges.
+    Taken,
+    /// The chart's view is wider than the world (a zoom below 0) or deeper
+    /// than the deepest zoom, or one of its ranges is empty.
+    View,
+    /// The follower's data area cannot be placed where the owner's is:
+    /// the chart's margins cannot place it, or it leaves the chart's area.
+    DataArea,
+    /// The link is not one of this renderer's live links.
+    Unknown,
+}
+
+#[cfg(feature = "map")]
+impl std::fmt::Display for MapLinkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Layer => "a map link joins a chart's base, an overlay or a subplot",
+            Self::Axes => {
+                "a map link needs a linear x axis and a Web Mercator y axis, neither inverted"
+            }
+            Self::FollowsCell => "the subplot's axis follows another cell",
+            Self::Taken => "the plot already follows a map",
+            Self::View => "the view is wider than the world, too deep, or empty",
+            Self::DataArea => "the data area cannot be placed where the other side's is",
+            Self::Unknown => "unknown map link",
+        })
+    }
 }
 
 #[cfg(feature = "map")]
@@ -92,6 +142,7 @@ impl std::fmt::Display for MapError {
                  {limit} bytes"
             ),
             Self::Gpu(s) => f.write_str(s),
+            Self::Link(error) => write!(f, "map link: {error}"),
         }
     }
 }

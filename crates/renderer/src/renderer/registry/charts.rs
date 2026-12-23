@@ -391,6 +391,8 @@ impl Renderer {
         }
         let visual_revision = self.visual_revision.successor("renderer visual revision")?;
         self.chart_states.remove(&id);
+        #[cfg(feature = "map")]
+        self.forget_map_links(super::map_link::Side::Chart(id));
         self.chart_order.retain(|candidate| *candidate != id);
         self.ink_masks.retain(|mask| mask.chart != id);
         // Its value label atlases and cells go with it (#443).

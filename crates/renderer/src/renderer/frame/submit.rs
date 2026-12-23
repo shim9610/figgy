@@ -319,6 +319,10 @@ impl Renderer {
                 return Err(FiggyError::UnknownChart { id: item.chart_id });
             }
         }
+        // A chart linked to a map draws the view the link gives it (#699).
+        for item in items.iter() {
+            self.sync_chart_map_links(item.chart_id)?;
+        }
         for item in items.iter_mut() {
             self.refresh_stale_registered_view(item.view, item.chart_id)?;
             if let Some(state) = self.chart_states.get(&item.chart_id) {

@@ -342,7 +342,8 @@ pub struct MapConfig {
     )]
     pub scale_bar: Option<MapScaleBar>,
     /// The dedicated annotation layer, shared with every chart family; its
-    /// items are placed in pixels of the canvas or ratios of the map.
+    /// items are placed in pixels of the canvas, ratios of the map, or at
+    /// data coordinates read as (longitude, latitude).
     #[cfg_attr(
         feature = "serde",
         serde(

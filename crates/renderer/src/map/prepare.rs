@@ -45,20 +45,30 @@ pub(crate) struct View {
     pub(crate) level: u8,
     /// Tiles per side at `level`.
     n: f64,
-    world_px: f64,
+    /// The world's edge in physical pixels on each axis: the y one is the
+    /// x one times the link's stretch (1 unless a chart stretches it,
+    /// #699 phase 4).
+    world_px: [f64; 2],
     center: [f64; 2],
     half: [f64; 2],
 }
 
 impl View {
-    pub(crate) fn new(config: &MapConfig, max_level: u8, (w, h): (u32, u32), scale: f32) -> Self {
+    pub(crate) fn new(
+        config: &MapConfig,
+        max_level: u8,
+        (w, h): (u32, u32),
+        scale: f32,
+        stretch: f64,
+    ) -> Self {
         let zoom = config.camera.zoom;
+        let world_px = TILE_PX * zoom.exp2() * f64::from(scale);
         let level = (zoom.floor().clamp(0.0, f64::from(MAX_DRAW_LEVEL)) as u8)
             .min(max_level.min(MAX_DRAW_LEVEL));
         Self {
             level,
             n: f64::from(1u32 << level),
-            world_px: TILE_PX * zoom.exp2() * f64::from(scale),
+            world_px: [world_px, world_px * stretch],
             center: config.camera.center_world(),
             half: [f64::from(w) * 0.5, f64::from(h) * 0.5],
         }
@@ -68,19 +78,20 @@ impl View {
     /// east and west) on `axis`, at a level `up` above the view's.
     pub(crate) fn edge(&self, axis: usize, i: i64, up: u8) -> f64 {
         let n = self.n / f64::from(1u32 << up);
-        (i as f64 / n - self.center[axis]) * self.world_px + self.half[axis]
+        (i as f64 / n - self.center[axis]) * self.world_px[axis] + self.half[axis]
     }
 
-    /// The tile edge in physical pixels, `up` levels above the view's.
+    /// The tile edge in physical pixels, `up` levels above the view's,
+    /// along x (the y edge is it times the stretch).
     pub(crate) fn tile_px(&self, up: u8) -> f64 {
-        self.world_px / self.n * f64::from(1u32 << up)
+        self.world_px[0] / self.n * f64::from(1u32 << up)
     }
 
     /// The unwrapped tile columns and the rows in view, inclusive.
     pub(crate) fn range(&self) -> ([i64; 2], [i64; 2]) {
         let span = |axis: usize| {
-            let lo = (self.center[axis] - self.half[axis] / self.world_px) * self.n;
-            let hi = (self.center[axis] + self.half[axis] / self.world_px) * self.n;
+            let lo = (self.center[axis] - self.half[axis] / self.world_px[axis]) * self.n;
+            let hi = (self.center[axis] + self.half[axis] / self.world_px[axis]) * self.n;
             [lo.floor() as i64, hi.floor() as i64]
         };
         let rows = span(1);
@@ -101,6 +112,47 @@ impl View {
             width: x1 - x0,
             height: y1 - y0,
         })
+    }
+}
+
+/// The annotation layer's anchor space (#699 phase 4): the map's data area
+/// as the plot, longitude on x and latitude on a Web Mercator y, the values
+/// at the area's edges as the camera places them. `Anchor::Data` items sit
+/// at (lon, lat) on the tiles, exactly while the area stays inside the
+/// rows the world covers; past them the edge latitude is the square's.
+fn annotation_space(
+    config: &MapConfig,
+    canvas: crate::layout::RectF,
+    area: crate::layout::RectF,
+    stretch: f64,
+) -> model::annotation::PixelSpace {
+    use model::annotation::{AxisMap, AxisSpace};
+    let place = super::placement::Placement {
+        camera: config.camera,
+        area,
+        stretch,
+    };
+    let (left, top) = (f64::from(area.x), f64::from(area.y));
+    let (right, bottom) = (
+        left + f64::from(area.width),
+        top + f64::from(area.height),
+    );
+    let axis = |map| AxisSpace {
+        map,
+        inverted: false,
+        breaks: crate::layout::BreakMap::IDENTITY,
+    };
+    model::annotation::PixelSpace {
+        panel: canvas,
+        plot: area,
+        x: axis(AxisMap::Linear {
+            min: place.lon_at(left),
+            max: place.lon_at(right),
+        }),
+        y: axis(AxisMap::Mercator {
+            min: place.lat_at(bottom),
+            max: place.lat_at(top),
+        }),
     }
 }
 
@@ -136,6 +188,8 @@ struct FrameKey {
     config: MapConfig,
     size: (u32, u32),
     scale: u32,
+    /// The link's stretch's bits (#699 phase 4).
+    stretch: u64,
     guides: SnapGuides,
     fonts: u64,
 }
@@ -191,6 +245,7 @@ impl MapCache {
         source: &dyn MapSource,
         size: (u32, u32),
         scale: f32,
+        stretch: f64,
         guides: SnapGuides,
     ) -> crate::Result<Arc<MapFrame>> {
         let guides = if config.decorations.selected.is_some() {
@@ -203,18 +258,22 @@ impl MapCache {
             && key.config == *config
             && key.size == size
             && key.scale == scale.to_bits()
+            && key.stretch == stretch.to_bits()
             && key.guides == guides
             && key.fonts == fonts
             && frame.pending.is_empty()
         {
             return Ok(Arc::clone(frame));
         }
-        let frame = Arc::new(self.build(arena, chart, config, source, size, scale, guides)?);
+        let frame = Arc::new(self.build(
+            arena, chart, config, source, size, scale, stretch, guides,
+        )?);
         self.cached = Some((
             FrameKey {
                 config: config.clone(),
                 size,
                 scale: scale.to_bits(),
+                stretch: stretch.to_bits(),
                 guides,
                 fonts,
             },
@@ -233,6 +292,7 @@ impl MapCache {
         source: &dyn MapSource,
         size: (u32, u32),
         scale: f32,
+        stretch: f64,
         guides: SnapGuides,
     ) -> crate::Result<MapFrame> {
         let physical = physical_size(size, scale)?;
@@ -250,6 +310,7 @@ impl MapCache {
             source.max_level(),
             (area.width.max(1), area.height.max(1)),
             scale,
+            stretch,
         );
         let offset = [area.x as f32, area.y as f32];
         let mut pending: Vec<TileId> = Vec::new();
@@ -338,7 +399,7 @@ impl MapCache {
             widen: [
                 config.highlight.width * 0.5 * scale,
                 PICK_REACH * scale,
-                0.0,
+                stretch as f32,
                 0.0,
             ],
         };
@@ -389,12 +450,7 @@ impl MapCache {
             logical: size,
             scale,
             decorations,
-            space: model::annotation::PixelSpace {
-                panel: layout.canvas,
-                plot: layout.area,
-                x: model::annotation::AxisSpace::NONE,
-                y: model::annotation::AxisSpace::NONE,
-            },
+            space: annotation_space(config, layout.canvas, layout.area, stretch),
             overlay,
             target: self.pipelines.target.clone(),
             export: self.pipelines.export_set().clone(),

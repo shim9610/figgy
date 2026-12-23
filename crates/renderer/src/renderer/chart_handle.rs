@@ -50,6 +50,19 @@ impl std::fmt::Debug for ChartMut<'_> {
 }
 
 impl Renderer {
+    /// Syncs the map links of chart `id` (#699 phase 4) before a prepare,
+    /// an export or a pick reads its document; nothing without the `map`
+    /// feature.
+    pub(in crate::renderer) fn sync_chart_map_links(&mut self, id: ChartId) -> Result<()> {
+        #[cfg(feature = "map")]
+        return self.sync_map_links(map_link::Side::Chart(id));
+        #[cfg(not(feature = "map"))]
+        {
+            let _ = id;
+            Ok(())
+        }
+    }
+
     /// The read-only calls of registered chart `id`. Refused with
     /// [`FiggyError::UnknownChart`] for a chart this renderer does not
     /// hold.
@@ -297,18 +310,21 @@ impl<'r> ChartMut<'r> {
     /// [`crate::GpuPickTicket::resolve_full`] the hit, the owner and every series'
     /// nearest datum.
     pub fn pick(&mut self, request: GpuPickRequest) -> Result<crate::GpuPickTicket> {
+        self.renderer.sync_chart_map_links(self.id)?;
         self.renderer.pick_chart(self.id, request)
     }
 
     /// The nearest-datum pick (#381): each series' datum nearest to the
     /// cursor, with no ink test.
     pub fn pick_nearest(&mut self, request: GpuPickRequest) -> Result<crate::NearestPickTicket> {
+        self.renderer.sync_chart_map_links(self.id)?;
         self.renderer.pick_chart_nearest(self.id, request)
     }
 
     /// A typed data pick: the point, bar, cell or contour under the cursor,
     /// matching the drawn shape (#327).
     pub fn pick_data(&mut self, request: GpuPickRequest) -> Result<crate::GpuDataPickTicket> {
+        self.renderer.sync_chart_map_links(self.id)?;
         self.renderer.pick_chart_data(self.id, request)
     }
 

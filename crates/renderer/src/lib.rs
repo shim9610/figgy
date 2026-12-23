@@ -315,7 +315,8 @@ pub use model::legacy;
 #[cfg(feature = "map")]
 pub use map::{
     MapCamera, MapConfig, MapConfigError, MapError, MapFeature, MapFrame, MapHighlight,
-    MapLayerStyle, MapLegend, MapPickTicket, MapScaleBar, MapSource, TileId, TileReply,
+    MapLayerStyle, MapLegend, MapLinkError, MapPickTicket, MapScaleBar, MapSource, TileId,
+    TileReply,
 };
 pub use model::{
     BoxOutlierShape, BoxPlotLabels, BoxPlotOverride, BoxPlotStyle, BoxPlotTarget, Category,
@@ -333,7 +334,7 @@ pub use radial::{
 #[cfg(feature = "radial")]
 pub use radial::{RadialExportBackground, RadialFrame, RadialPickTicket};
 #[cfg(feature = "map")]
-pub use renderer::{MapArchiveId, MapChartId, MapChartMut, MapChartRef};
+pub use renderer::{LinkOwner, MapArchiveId, MapChartId, MapChartMut, MapChartRef, MapLinkId};
 #[cfg(feature = "radial")]
 pub use renderer::{RadialChartId, RadialChartMut, RadialChartRef};
 

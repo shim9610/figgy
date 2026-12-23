@@ -78,6 +78,10 @@ pub use radial_chart::{RadialChartId, RadialChartMut, RadialChartRef};
 mod map_chart;
 #[cfg(feature = "map")]
 pub use map_chart::{MapArchiveId, MapChartId, MapChartMut, MapChartRef};
+#[cfg(feature = "map")]
+mod map_link;
+#[cfg(feature = "map")]
+pub use map_link::{LinkOwner, MapLinkId};
 mod selection_prepare;
 mod surface_pick;
 
@@ -605,6 +609,10 @@ pub struct Renderer {
     /// shared by every map chart of the renderer.
     #[cfg(feature = "map")]
     map_arena: Option<crate::map::MapArena>,
+    /// The map links (#699 phase 4), in the order they were made: ids and
+    /// the revisions each last synced at, never a copy of either side.
+    #[cfg(feature = "map")]
+    map_links: Vec<map_link::MapLink>,
 
     /// Host policy for renderer-selected streamed -> resident transitions.
     /// `None` keeps native callers in explicit-control mode. This is separate

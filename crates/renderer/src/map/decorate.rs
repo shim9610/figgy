@@ -109,6 +109,13 @@ pub(super) fn frame(config: &MapConfig, size: (u32, u32), scale: f32) -> Option<
     })
 }
 
+/// The data area of `config` on a canvas of logical `size`, at scale 1:
+/// where a map link reads the map's place (#699 phase 4). `None` when it
+/// does not resolve.
+pub(crate) fn data_area(config: &MapConfig, size: (u32, u32)) -> Option<RectF> {
+    frame(config, size, 1.0).map(|f| f.area)
+}
+
 /// The inset of the legend and the scale bar from the map's edges.
 const INSET: f32 = 10.0;
 /// The legend's padding, swatch edge and gap after the swatch.

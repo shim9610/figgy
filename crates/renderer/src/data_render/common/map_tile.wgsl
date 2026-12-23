@@ -14,7 +14,9 @@ struct MapGlobals {
     // encoding.
     highlight: vec4<f32>,
     // x: how much wider (each side, physical pixels) the highlight draws a
-    // line or point than its style; y: how much wider a pick takes them.
+    // line or point than its style; y: how much wider a pick takes them;
+    // z: how much taller than wide the world is drawn (1 unless a linked
+    // chart stretches the map, #699 phase 4).
     widen: vec4<f32>,
 }
 
@@ -99,11 +101,13 @@ fn map_narrow(start: u32, width: u32, i: u32) -> u32 {
 }
 
 // Vertex `i` of section `s`, frame-local physical pixels: the u16 pair is
-// quantized over the tile widened by its buffer (FGM `dequantize`).
+// quantized over the tile widened by its buffer (FGM `dequantize`). The
+// stretch scales positions only: strokes and point circles are widened
+// after it, so they stay round.
 fn map_vertex(d: MapDraw, s: MapSection, i: u32) -> vec2<f32> {
     let q = unpack2x16unorm(map_arena[s.vertices + i]);
     let t = q * (1.0 + 2.0 * d.buffer) - vec2<f32>(d.buffer, d.buffer);
-    return d.origin + t * d.size;
+    return d.origin + t * (d.size * vec2<f32>(1.0, map_globals.widen.z));
 }
 
 // The layer-wide feature id of vertex `i` of draw `d`'s section: its item

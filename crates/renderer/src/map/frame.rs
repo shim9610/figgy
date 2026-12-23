@@ -18,7 +18,9 @@ pub(crate) struct GlobalsGpu {
     pub(crate) background: [f32; 4],
     /// The highlight, premultiplied, in the target's encoding.
     pub(crate) highlight: [f32; 4],
-    /// x: the highlight's widening, y: the pick's, in physical pixels.
+    /// x: the highlight's widening, y: the pick's, in physical pixels; z:
+    /// the stretch of y against x (1 unless a link stretches the map, #699
+    /// phase 4).
     pub(crate) widen: [f32; 4],
 }
 

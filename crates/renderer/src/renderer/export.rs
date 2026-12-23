@@ -1135,7 +1135,9 @@ impl Renderer {
         Ok((chart, series, transient))
     }
 
-    fn registered_export_state(&self, id: ChartId) -> Result<(Chart, Vec<SeriesConfig>)> {
+    fn registered_export_state(&mut self, id: ChartId) -> Result<(Chart, Vec<SeriesConfig>)> {
+        // A chart linked to a map exports the view the link gives it.
+        self.sync_chart_map_links(id)?;
         let state = self
             .chart_states
             .get(&id)
@@ -2210,6 +2212,13 @@ enum TicketRead {
     /// A map chart's export, copied and mapped at submission.
     #[cfg(feature = "map")]
     Map(crate::map::MapTicket),
+    /// A map's export and the exports of the charts linked to it (#699
+    /// phase 4), each drawn over the one before, in link order, when read.
+    #[cfg(feature = "map")]
+    Linked {
+        map: Box<ExportTicket>,
+        charts: Vec<ExportTicket>,
+    },
 }
 
 impl ExportTicket {
@@ -2224,6 +2233,22 @@ impl ExportTicket {
             health,
             #[cfg(target_arch = "wasm32")]
             draw,
+        }
+    }
+
+    /// The map's export `map` with the linked charts' `charts` over it
+    /// (#699 phase 4).
+    #[cfg(feature = "map")]
+    pub(crate) fn linked(map: ExportTicket, charts: Vec<ExportTicket>) -> Self {
+        let health = map.health.clone();
+        Self {
+            read: TicketRead::Linked {
+                map: Box::new(map),
+                charts,
+            },
+            health,
+            #[cfg(target_arch = "wasm32")]
+            draw: None,
         }
     }
 
@@ -2272,6 +2297,14 @@ impl ExportTicket {
             TicketRead::Radial(ticket) => ticket.resolve().await?,
             #[cfg(feature = "map")]
             TicketRead::Map(ticket) => ticket.resolve().await?,
+            #[cfg(feature = "map")]
+            TicketRead::Linked { map, charts } => {
+                let mut image = Box::pin(map.resolve()).await?;
+                for chart in charts {
+                    composite_over(&mut image, &Box::pin(chart.resolve()).await?);
+                }
+                image
+            }
         };
         self.health.check()?;
         Ok(image)
@@ -2300,9 +2333,44 @@ impl ExportTicket {
             TicketRead::Radial(ticket) => ticket.resolve_blocking()?,
             #[cfg(feature = "map")]
             TicketRead::Map(ticket) => ticket.resolve_blocking()?,
+            #[cfg(feature = "map")]
+            TicketRead::Linked { map, charts } => {
+                let mut image = map.resolve_blocking()?;
+                for chart in charts {
+                    composite_over(&mut image, &chart.resolve_blocking()?);
+                }
+                image
+            }
         };
         self.health.check()?;
         Ok(image)
+    }
+}
+
+/// `top` drawn over `image` at its origin, both straight-alpha RGBA8 in
+/// their encoding, as a GPU blend into the export target composes them;
+/// the part of `top` past `image`'s edges is cut (rule 11). A linked map
+/// export's charts over its map (#699 phase 4).
+#[cfg(feature = "map")]
+fn composite_over(image: &mut RasterImage, top: &RasterImage) {
+    let width = image.width.min(top.width) as usize;
+    let rows = image.height.min(top.height) as usize;
+    for y in 0..rows {
+        let under = &mut image.rgba[y * image.width as usize * 4..][..width * 4];
+        let over = &top.rgba[y * top.width as usize * 4..][..width * 4];
+        for (d, s) in under.chunks_exact_mut(4).zip(over.chunks_exact(4)) {
+            let sa = f32::from(s[3]) / 255.0;
+            if sa <= 0.0 {
+                continue;
+            }
+            let da = f32::from(d[3]) / 255.0;
+            let a = sa + da * (1.0 - sa);
+            for c in 0..3 {
+                let v = (f32::from(s[c]) * sa + f32::from(d[c]) * da * (1.0 - sa)) / a;
+                d[c] = v.round().clamp(0.0, 255.0) as u8;
+            }
+            d[3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
     }
 }
 
