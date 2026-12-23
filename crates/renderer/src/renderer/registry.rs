@@ -19,6 +19,7 @@ mod view_state;
 pub(super) use charts::refuse_feynman_series;
 pub(super) use charts::{kept_layout, refuse_monotonic_series};
 pub(super) use column_checks::*;
+pub use pool::PoolRelease;
 pub(super) use state::*;
 pub use upsert::*;
 pub(super) use validate::*;
