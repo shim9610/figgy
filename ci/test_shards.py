@@ -259,7 +259,16 @@ class WorkflowMatrix(unittest.TestCase):
         body, shards = self.matrix("packages")
         [runners] = re.findall(r"^\s+os: \[(.*)\]$", body, flags=re.M)
         runners = [runner.strip() for runner in runners.split(",")]
-        self.assertEqual(sorted(runners), sorted(RUNNERS.values()))
+        # macOS runs in `packages_macos`, with this job's environment and
+        # steps, a few shards at a time.
+        mac_body, mac_shards = self.matrix("packages_macos")
+        [mac_runner] = re.findall(r"^\s+os: \[(.*)\]$", mac_body, flags=re.M)
+        mac_runner = mac_runner.strip()
+        self.assertEqual(sorted([*runners, mac_runner]), sorted(RUNNERS.values()))
+        self.assertEqual(len(mac_shards), len(set(mac_shards)))
+        self.assertIn("max-parallel:", mac_body)
+        self.assertIn("env: *package-env", mac_body)
+        self.assertIn("steps: *package-steps", mac_body)
         self.assertEqual(len(shards), len(set(shards)))
         excluded = re.findall(r"^          - os: (\S+)\n            shard: (\S+)$",
                               body.split("        exclude:\n", 1)[1].split("        include:\n")[0],
@@ -267,7 +276,8 @@ class WorkflowMatrix(unittest.TestCase):
         self.assertEqual(len(excluded), len(set(excluded)))
         self.assertTrue(all(runner in runners and shard in shards for runner, shard in excluded))
         for layout, runner in RUNNERS.items():
-            runs = [shard for shard in shards if (runner, shard) not in excluded]
+            runs = (mac_shards if runner == mac_runner else
+                    [shard for shard in shards if (runner, shard) not in excluded])
             self.assertEqual(sorted(runs), sorted([*verify.layout_shards(layout), "static"]),
                              runner)
         self.assertIn("LAYOUT: ${{ runner.os }}", body)
