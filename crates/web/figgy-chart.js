@@ -465,6 +465,7 @@ export class FiggyPage {
   // once a chart has copied it to the GPU, and fetched again if the GPU
   // copy is evicted and needed again.
   async addMapArchive(id, source, options) {
+    this.requireMap();
     const fetchRange = mapRangeFetcher(source);
     const head = await fetchRange(0, MAP_HEAD_BYTES);
     const [offset, length] = this.raw._addMapArchive(id, head, Boolean(options?.keepTiles));
@@ -479,12 +480,25 @@ export class FiggyPage {
     this.mapFetchers.set(id, fetchRange);
   }
 
+  // Map charts are a Cargo feature of the wasm build (`map`, off by
+  // default, #699): without it the wasm page has no map calls, and every
+  // map call here is refused with `feature_disabled`.
+  requireMap() {
+    if (typeof this.raw._addMapArchive !== "function") {
+      throw figgyError(
+        "feature_disabled",
+        "this figgy build has no map charts: build the wasm package with the `map` feature",
+      );
+    }
+  }
+
   // The range fetcher of each map archive on the page.
   mapFetchers = new Map();
 
   // Remove map archive `id`; refused with `in_use` while a map chart reads
   // it. Resolves whether the archive was on the page.
   removeMapArchive(id) {
+    this.requireMap();
     const removed = this.raw.removeMapArchive(id);
     this.mapFetchers.delete(id);
     return removed;
@@ -531,6 +545,7 @@ export class FiggyPage {
   // `document` is the map document and `width` x `height` its logical
   // size. Resolves once its view's tiles are fetched and drawn.
   async addMapChart(id, canvas, archive, document, width, height) {
+    this.requireMap();
     if (!this.mapFetchers.has(archive)) {
       throw figgyError("unknown_archive", `no map archive '${archive}' on this page`);
     }
@@ -544,6 +559,7 @@ export class FiggyPage {
   // fetches what the view needs; a GPU pick (`hover`, `pick`) is begun on
   // the page and awaited without it.
   map(id) {
+    this.requireMap();
     const page = this;
     const raw = page.raw;
     const archive = () => raw._mapArchiveOf(id);

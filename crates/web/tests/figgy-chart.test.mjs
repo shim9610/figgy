@@ -4045,3 +4045,21 @@ test("a map chart fetches its archive's ranges once each and forwards its calls 
   );
   assert.equal(page.removeMapArchive("world"), true);
 });
+
+test("map calls are refused with feature_disabled on a build without the map feature (#699)", async () => {
+  const { Page } = await loadFacade({ createImpl: () => Promise.resolve(makeKernel("unused")) });
+  const page = await Page.create({});
+  // A wasm page built without `map` has none of the map calls.
+  page.raw._addMapArchive = undefined;
+  const disabled = (error) => error?.code === "feature_disabled";
+  await assert.rejects(
+    page.addMapArchive("world", { fetchRange: async () => new Uint8Array(0) }),
+    disabled,
+  );
+  await assert.rejects(
+    page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360),
+    disabled,
+  );
+  assert.throws(() => page.map("m"), disabled);
+  assert.throws(() => page.removeMapArchive("world"), disabled);
+});

@@ -1865,8 +1865,16 @@ try {
 
 A page draws map charts (#699) from PMTiles archives of FGM tiles
 (`figgy-geo`'s importer writes them; see
-[`crates/model/MAP.md`](https://github.com/shim9610/figgy/blob/master/crates/model/MAP.md)). The web package's `map` feature
-is on by default.
+[`crates/model/MAP.md`](https://github.com/shim9610/figgy/blob/master/crates/model/MAP.md)). Map charts are the web package's
+`map` feature, off by default so a page that draws no maps carries none of
+their code (about 372 KB of wasm). Build with it on:
+
+```sh
+wasm-pack build crates/web --target web -- --features map
+```
+
+Without it, every map call on the JS page is refused with
+`feature_disabled`.
 
 ```js
 const page = await FiggyPage.create();
@@ -2010,6 +2018,7 @@ fields on an `Error` are snake_case as well.
 | `in_use` | `removeMapArchive` on an archive a map chart on the page reads. | |
 | `map_archive` | A map archive's bytes did not parse: the head, the metadata, a leaf directory or a tile. | |
 | `map_fetch` | The JS page's range fetch of a `{ url }` archive failed. | |
+| `feature_disabled` | A map call on a wasm build without the `map` feature, which is off by default. | |
 | `unsupported_export` | An SVG or PDF export of a map chart, which exports PNG only. | |
 | `internal` | An internal invariant did not hold: a figgy bug. | |
 

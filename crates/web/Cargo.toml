@@ -17,7 +17,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "map"]
+default = ["feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming"]
 # Series kinds (#620), forwarded to the renderer; on by default.
 # Feynman diagrams.
 feynman = ["renderer/feynman"]
@@ -48,6 +48,9 @@ ternary = ["renderer/ternary"]
 # Streamed sources and streaming charts (#620).
 streaming = ["renderer/streaming"]
 # Map charts on the page (#699): PMTiles archives read over byte ranges.
+# Off by default, so a build that draws no maps carries none of their code
+# (about 372 KB of wasm); `wasm-pack build -- --features map` or
+# `cargo build --features map` turns it on.
 map = ["renderer/map", "dep:figgy-geo", "dep:bytes", "dep:model"]
 # Diagnostics that are not part of the product API (#499):
 # `FiggyChart.load_demo` and `FiggyChart.wait_submitted_work`. The crate's
@@ -99,6 +102,7 @@ renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
 # The browser tests call the `debug-api` diagnostics.
-figgy = { path = ".", features = ["debug-api"] }
+# The map browser tests (#699) need the `map` feature, off by default.
+figgy = { path = ".", features = ["debug-api", "map"] }
 # The map browser tests import their archive in the browser.
 figgy-geo = { path = "../geo", default-features = false, features = ["geojson", "source"] }
