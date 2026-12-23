@@ -210,6 +210,17 @@ through its `MapChartId`; no general chart call takes it.
   the least recently used tiles that no live frame holds are evicted; then
   the arena doubles with a GPU copy, up to the device's storage binding
   and buffer limits. Its bytes are reported as `map tiles` GPU memory.
+  A resident tile is known by its chart and id, or, for charts registered
+  on one archive (`register_map_archive`, `register_map_chart_on`), by the
+  archive and id: those charts draw one copy of each tile they share.
+  When it copies a payload in, the arena also keeps the payload's section
+  table (each section's counts and stream offsets, a few dozen bytes per
+  section, no geometry). A resident tile draws from that table without
+  asking the source again, so the host decides how long it keeps the
+  bytes: a source that has dropped a resident tile may answer `Pending`.
+  A tile evicted later is asked for again; a source without it answers
+  `Pending`, the frame lists it in `pending_tile_ids` and draws its
+  ancestor until the host fetches it again.
 - **Draws.** Vertices are pulled from the arena in the shader. Each draw
   has a 64-byte record (tile origin and size in pixels relative to the
   view, buffer, the section's stream words and widths read from its table

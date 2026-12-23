@@ -31,7 +31,7 @@ mod prepare;
 #[cfg(feature = "map")]
 mod render;
 #[cfg(all(test, feature = "map"))]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(feature = "map")]
 pub(crate) use arena::MapArena;

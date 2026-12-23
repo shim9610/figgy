@@ -333,7 +333,7 @@ pub use radial::{
 #[cfg(feature = "radial")]
 pub use radial::{RadialExportBackground, RadialFrame, RadialPickTicket};
 #[cfg(feature = "map")]
-pub use renderer::{MapChartId, MapChartMut};
+pub use renderer::{MapArchiveId, MapChartId, MapChartMut};
 #[cfg(feature = "radial")]
 pub use renderer::{RadialChartId, RadialChartMut, RadialChartRef};
 

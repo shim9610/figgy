@@ -1219,3 +1219,39 @@ fn a_map_export_ticket_resolves_to_the_awaited_image() {
         }
     }
 }
+
+/// A resident tile draws from the arena without its payload (#722): once
+/// prepared, the source may forget it (answer `Pending`), and the export
+/// at 1x and 2x is the same image, with nothing pending.
+#[test]
+fn a_resident_tile_draws_after_the_source_releases_it() {
+    let mut renderer = headless();
+    let map = renderer.register_map_chart(config(0.0)).unwrap();
+    let archive = world();
+    let frame = renderer
+        .map_chart(map)
+        .unwrap()
+        .prepare(&archive, (512, 512), 1.0)
+        .unwrap();
+    assert_eq!(frame.pending_tiles(), 0);
+    let mut released = Archive {
+        max_level: archive.max_level,
+        ..Archive::default()
+    };
+    released.pending.insert(id(0, 0, 0));
+    for scale in [1.0f32, 2.0] {
+        let options = ExportOptions::panel(scale);
+        let mut chart = renderer.map_chart(map).unwrap();
+        let expected = chart
+            .export_rgba_blocking(&archive, (512, 512), options)
+            .unwrap();
+        let image = chart
+            .export_rgba_blocking(&released, (512, 512), options)
+            .unwrap();
+        assert!(image.rgba == expected.rgba, "{scale}x");
+    }
+    let mut edited = renderer.map_chart(map).unwrap();
+    edited.edit_config(|c| c.camera.lon = 3.0).unwrap();
+    let frame = edited.prepare(&released, (512, 512), 1.0).unwrap();
+    assert_eq!(frame.pending_tiles(), 0, "resident, so not pending");
+}

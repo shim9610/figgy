@@ -13,7 +13,7 @@ use crate::RendererDevice;
 use crate::layout::Rect;
 use crate::renderer::ChartId;
 
-struct Archive {
+pub(crate) struct Archive {
     tiles: HashMap<TileId, Vec<u8>>,
     pending: HashSet<TileId>,
     max_level: u8,
@@ -163,7 +163,7 @@ fn pixels(
 
 /// Four level-1 tiles, each filled to the edge of its buffer with
 /// half-transparent black.
-fn seam_archive() -> (Archive, MapConfig) {
+pub(crate) fn seam_archive() -> (Archive, MapConfig) {
     let mut tiles = HashMap::new();
     for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
         tiles.insert(TileId { z: 1, x, y }, rect_tile([-0.03, -0.03, 1.03, 1.03]));
@@ -428,4 +428,90 @@ fn selection_style_and_camera_edits_copy_no_resident_tile_again() {
     edited.camera.zoom = 1.4;
     prepare(&mut cache, &mut arena, &edited);
     assert_eq!(arena.copies, 4, "no resident tile copied again");
+}
+
+/// A tile the host dropped once it was resident (#722) draws from the arena
+/// while it stays; once evicted it is asked for again, and a source without
+/// it answers `Pending`: the frame lists it and draws it once it is handed
+/// in again, copied once more.
+#[test]
+fn an_evicted_tile_the_host_dropped_is_asked_for_again() {
+    let (device, queue) = crate::test_gpu::device();
+    let pipelines =
+        MapPipelines::create(&device, None, wgpu::TextureFormat::Rgba8Unorm, 1).unwrap();
+    let gpu = RendererDevice::new(device, queue).expect("figgy poll thread");
+    let tile_bytes = rect_tile([0.0, 0.0, 1.0, 1.0]).len() as u64;
+    let mut arena = MapArena::with_capacity(gpu.clone(), tile_bytes.div_ceil(16) * 16 * 4).unwrap();
+    let mut cache = MapCache::new(gpu, &pipelines);
+    let mut tiles = HashMap::new();
+    for y in 0..8u32 {
+        for x in 0..8u32 {
+            tiles.insert(TileId { z: 3, x, y }, rect_tile([0.0, 0.0, 1.0, 1.0]));
+        }
+    }
+    let full = Archive {
+        tiles,
+        pending: HashSet::new(),
+        max_level: 3,
+    };
+    // The host dropped every payload: each tile not resident is pending.
+    let dropped = Archive {
+        tiles: HashMap::new(),
+        pending: full.tiles.keys().copied().collect(),
+        max_level: 3,
+    };
+    let style = |lon: f64| {
+        MapConfig::new(MapCamera::new(lon, 0.0, 3.0), crate::Color::WHITE)
+            .with_layer(MapLayerStyle::new(0).with_fill(crate::Color::BLACK))
+    };
+    let mut prepare = |cache: &mut MapCache, arena: &mut MapArena, lon, source: &Archive| {
+        cache
+            .prepare(
+                arena,
+                chart_id(1),
+                &style(lon),
+                source,
+                (256, 256),
+                1.0,
+                crate::layout::SnapGuides::NONE,
+            )
+            .unwrap()
+    };
+    let home = -157.5;
+    let first = prepare(&mut cache, &mut arena, home, &full);
+    assert!(first.pending_tile_ids().is_empty());
+    let copied = arena.copies;
+    drop(first);
+    // Resident: drawn without the payload.
+    let again = prepare(&mut cache, &mut arena, home + 1.0, &dropped);
+    assert!(
+        again.pending_tile_ids().is_empty(),
+        "resident tiles need no payload"
+    );
+    assert_eq!(arena.copies, copied);
+    drop(again);
+    // Panning far away evicts them.
+    for step in 1..6 {
+        drop(prepare(
+            &mut cache,
+            &mut arena,
+            home + 45.0 * f64::from(step),
+            &full,
+        ));
+    }
+    let back = prepare(&mut cache, &mut arena, home, &dropped);
+    assert!(
+        !back.pending_tile_ids().is_empty(),
+        "evicted and dropped: pending"
+    );
+    let wanted = back.pending_tile_ids().to_vec();
+    drop(back);
+    let copies = arena.copies;
+    let fetched = prepare(&mut cache, &mut arena, home, &full);
+    assert!(fetched.pending_tile_ids().is_empty());
+    assert_eq!(
+        arena.copies - copies,
+        wanted.len() as u64,
+        "each handed in again, copied once"
+    );
 }
