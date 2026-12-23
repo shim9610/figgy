@@ -5658,7 +5658,9 @@ fn point_vectors_draw_alike_on_screen_and_in_an_export() {
 /// ink centroid at 2x and the GPU pick are within half a pixel of the f64
 /// Mercator position, and the CPU twin picks the same point. Every point
 /// sits a quarter pixel off the 2x pixel grid, so the bound leaves a
-/// quarter pixel for the placement error.
+/// quarter pixel for the placement error. Every zoom runs at every
+/// latitude before the test reports, so one run on a backend we only reach
+/// through CI (WARP, #699) lists every case that fails.
 #[test]
 fn web_mercator_axis_places_points_at_every_zoom() {
     use renderer::config::AxisScale;
@@ -5668,7 +5670,10 @@ fn web_mercator_axis_places_points_at_every_zoom() {
     let mut checked = 0;
     let mut worst: f64 = 0.0;
     let mut worst_pick: f64 = 0.0;
-    for zoom in [0, 2, 5, 8, 11, 14, 17, 20] {
+    // Every case runs before the test fails, so one run (one CI job on a
+    // backend we cannot run here) shows every zoom and latitude that fails.
+    let mut failures: Vec<String> = Vec::new();
+    for zoom in 0..=20 {
         for (centre, inverted) in [
             (0.0, false),
             (41.3, true),
@@ -5754,24 +5759,32 @@ fn web_mercator_axis_places_points_at_every_zoom() {
                         }
                     }
                 }
-                assert!(ink > 0.0, "{case}: point {index} is not drawn near {at2:?}");
+                if ink == 0.0 {
+                    failures.push(format!("{case}: point {index} is not drawn near {at2:?}"));
+                    continue;
+                }
                 let error = ((sum_x / ink - at2.0).abs()).max((sum_y / ink - at2.1).abs());
                 worst = worst.max(error);
-                assert!(
-                    error <= 0.5,
-                    "{case}: point {index} (lat {y}) drawn {error} px off at 2x"
-                );
+                if error > 0.5 {
+                    failures.push(format!(
+                        "{case}: point {index} (lat {y}) drawn {error} px off at 2x"
+                    ));
+                }
                 let at = (expected.0 as f32, expected.1 as f32);
-                let gpu = probe
-                    .nearest_hit(&mut renderer, at.0, at.1, 3.0)
-                    .unwrap_or_else(|| panic!("{case}: GPU misses point {index} at {at:?}"));
-                assert_eq!(gpu.point_index, index, "{case}");
-                worst_pick = worst_pick.max(f64::from(gpu.distance_px));
-                assert!(
-                    gpu.distance_px <= 0.5,
-                    "{case}: point {index}: GPU {} px",
-                    gpu.distance_px
-                );
+                match probe.nearest_hit(&mut renderer, at.0, at.1, 3.0) {
+                    None => failures.push(format!("{case}: GPU misses point {index} at {at:?}")),
+                    Some(gpu) if gpu.point_index != index => failures.push(format!(
+                        "{case}: GPU picks point {} for {index}",
+                        gpu.point_index
+                    )),
+                    Some(gpu) => {
+                        worst_pick = worst_pick.max(f64::from(gpu.distance_px));
+                        if gpu.distance_px > 0.5 {
+                            failures
+                                .push(format!("{case}: point {index}: GPU {} px", gpu.distance_px));
+                        }
+                    }
+                }
                 // The CPU twin reads f32 values, which resolve a pixel only
                 // up to about zoom 14; past it the twin's own input rounds.
                 if zoom <= 14 {
@@ -5796,7 +5809,13 @@ fn web_mercator_axis_places_points_at_every_zoom() {
     eprintln!(
         "web mercator placement: worst ink centroid error {worst:.4} px at 2x, worst pick {worst_pick:.4} px"
     );
-    assert_eq!(checked, 8 * 5 * fractions.len());
+    assert!(
+        failures.is_empty(),
+        "{} of {checked} points failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    assert_eq!(checked, 21 * 5 * fractions.len());
 }
 
 /// A streamed series on a Web Mercator y axis is refused with the

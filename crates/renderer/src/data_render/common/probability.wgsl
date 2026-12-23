@@ -209,11 +209,25 @@ fn merc_delta(v: vec2<f32>, min_hi: f32, min_lo: f32) -> f32 {
     return merc_atanh(x) * MERC_DEGREES + d_lo / cos_phi;
 }
 
+// The axis' Mercator span in degrees, `(max_hi − min_hi) + (max_lo −
+// min_lo)`, written so no compiler can regroup the four lanes. Near a pole
+// at deep zoom the span is a few hundred ulps of the latitude, so a sum a
+// compiler reassociates as `(max_hi + (max_lo − min_hi)) − min_lo` or
+// `(max_hi + max_lo) − (min_hi + min_lo)` rounds the low lanes away: WARP
+// (DX12) drew points 1.3 px off at zoom 17 and 78.2°, and the second form
+// written into the shader reproduces it on lavapipe. The high lanes'
+// difference is exact (Sterbenz); the low lanes join as a ratio, and a
+// division is never reordered into a sum.
+fn merc_range(min_hi: f32, max_hi: f32, min_lo: f32, max_lo: f32) -> f32 {
+    let high = max_hi - min_hi;
+    let low = max_lo - min_lo;
+    return select(high * (1.0 + low / high), low, high == 0.0);
+}
+
 // The raw data t of `v` on a Web Mercator axis whose transform holds φ₀ in
 // `min` and φ₀ plus the span in `max`.
 fn merc_data_t(v: vec2<f32>, min_hi: f32, max_hi: f32, min_lo: f32, max_lo: f32) -> f32 {
-    let range = fma(1.0, max_hi - min_hi, max_lo - min_lo);
-    return merc_delta(v, min_hi, min_lo) / range;
+    return merc_delta(v, min_hi, min_lo) / merc_range(min_hi, max_hi, min_lo, max_lo);
 }
 
 // The latitude pair at raw data t, the inverse of `merc_data_t`: `s` from
@@ -222,7 +236,7 @@ fn merc_data_t(v: vec2<f32>, min_hi: f32, max_hi: f32, min_lo: f32, max_lo: f32)
 // `(min_hi, min_lo + d)` so the bound's precision stays in the pair.
 fn merc_inverse(t: f32, min_hi: f32, max_hi: f32, min_lo: f32, max_lo: f32) -> vec2<f32> {
     let sc = merc_bound(min_hi, min_lo);
-    let range = fma(1.0, max_hi - min_hi, max_lo - min_lo);
+    let range = merc_range(min_hi, max_hi, min_lo, max_lo);
     let m = clamp(t * range / MERC_DEGREES, -20.0, 20.0);
     let e = exp(-2.0 * abs(m));
     let tanh_m = sign(m) * (1.0 - e) / (1.0 + e);
