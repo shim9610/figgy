@@ -2505,10 +2505,15 @@ full set (`axis_needs_full_shaders`); the basic twin's `merc_data_t` and
 (`tests/pick_draw_agreement.rs`) draws seven points on windows from zoom 0
 to 20 at five latitudes from the equator to 84.9°, upright and inverted:
 the ink centroid at 2x and the GPU pick are within 0.5 px of the f64
-position (measured on lavapipe: 0.0000 px and 0.0002 px), and the CPU twin
+position, and the CPU twin
 picks the same points up to zoom 14, where its f32 inputs still resolve a
-pixel. The same test with an absolute f32 `atanh(sin φ)` fails at zoom 11
-by 2 px.
+pixel. Each point sits a quarter of a 2x pixel off the pixel grid, so its
+hard-edged square covers the same rows under any error below a quarter
+pixel and its centroid is 0.25 px off by construction: on the grid itself
+one ulp decides a row, which WARP (DX12) rounded the other way (a 1 px
+step). The GPU pick, which has no such step, measures 0.0002 px on
+lavapipe. The same test with an absolute f32 `atanh(sin φ)` fails at zoom
+11 by 2 px.
 
 ### 5.25 Triangle meshes (group 2 under `FIELD_MESH`)
 
