@@ -1622,6 +1622,27 @@ reports them), median of three runs: the first pick takes 9.7 ms
 archive's first run of 100.6 and 45.8 ms; later picks take 0.9, 2.7 and
 0.4 ms. A pick draws the visible calls once more into a 1×1 target.
 
+### Resident map tiles without their payload (#722)
+
+A resident tile now draws from the section table the arena read when it
+copied the payload in, without asking the source again, so a host may drop
+the tile's bytes once it is resident. Charts registered on one archive
+(`MapArchiveId`) share its resident tiles. No WGSL, pipeline or bind group
+layout changed, so the shader table above stands. Frames, from `map_bench`
+on lavapipe at 1920×1080, alternating the two builds, median of three runs
+(range in brackets):
+
+| Archive | Frame median, before | after | Prepare median, before | after | First frame, before | after | Peak RSS, before | after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Countries | 38.4 ms (34.2–39.3) | 35.0 ms (33.6–37.8) | 0.225 ms | 0.209 ms | 0.239 s | 0.226 s | 201 MiB | 201 MiB |
+| Roads | 66.1 ms (64.3–71.3) | 64.4 ms (59.7–66.6) | 0.218 ms | 0.202 ms | 0.449 s | 0.405 s | 276 MiB | 276 MiB |
+| Places | 6.8 ms (6.6–7.1) | 6.9 ms (6.2–6.9) | 0.169 ms | 0.154 ms | 0.172 s | 0.182 s | 154 MiB | 154 MiB |
+
+Frames are within the spread. The prepare is about 7 % faster, because it
+no longer parses the section table of every resident tile on every frame.
+First picks (11.7/12.6, 8.5/9.3 and 7.7/6.1 ms) and later picks (1.1/1.1,
+2.6/2.9 and 0.3/0.3 ms) are unchanged.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
