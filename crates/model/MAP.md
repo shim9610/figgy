@@ -261,7 +261,7 @@ through its `MapChartId`; no general chart call takes it.
   frame's pending tiles need, each once. A payload a chart fetched is
   released once its frame made the tile resident, unless the archive keeps
   its tiles (`keepTiles`); see
-  [WASM.md](../renderer/WASM.md#9-map-charts).
+  [WASM.md](https://github.com/shim9610/figgy/blob/master/crates/renderer/WASM.md#9-map-charts).
 
 ### Interactions
 

@@ -1865,7 +1865,7 @@ try {
 
 A page draws map charts (#699) from PMTiles archives of FGM tiles
 (`figgy-geo`'s importer writes them; see
-[`crates/model/MAP.md`](../model/MAP.md)). The web package's `map` feature
+[`crates/model/MAP.md`](https://github.com/shim9610/figgy/blob/master/crates/model/MAP.md)). The web package's `map` feature
 is on by default.
 
 ```js
