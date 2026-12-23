@@ -236,6 +236,7 @@ fn a_pending_tile_shows_its_parent() {
     let mut chart = renderer.map_chart(map).unwrap();
     let frame = chart.prepare(&archive, (1024, 1024), 1.0).unwrap();
     assert_eq!(frame.pending_tiles(), 1);
+    assert_eq!(frame.pending_tile_ids(), [id(1, 0, 0)]);
     let image = chart
         .export_rgba_blocking(&archive, (1024, 1024), ExportOptions::panel(1.0))
         .unwrap();
@@ -250,6 +251,22 @@ fn a_pending_tile_shows_its_parent() {
     // The parent is cut at the pending tile's edge: below it, tile 1/0/1
     // is ready and red, and the parent's white corner does not show.
     assert_eq!(pixel(&image, 100, 600), [255, 0, 0, 255]);
+}
+
+#[test]
+fn a_repeated_world_lists_a_pending_tile_once() {
+    let mut renderer = headless();
+    let mut archive = world();
+    archive.pending.insert(id(0, 0, 0));
+    // Zoom 0 on a wide frame shows tile 0/0/0 three times.
+    let map = renderer.register_map_chart(config(0.0)).unwrap();
+    let frame = renderer
+        .map_chart(map)
+        .unwrap()
+        .prepare(&archive, (1400, 512), 1.0)
+        .unwrap();
+    assert_eq!(frame.pending_tile_ids(), [id(0, 0, 0)]);
+    assert_eq!(frame.pending_tiles(), 1);
 }
 
 #[test]

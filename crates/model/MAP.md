@@ -195,7 +195,11 @@ through its `MapChartId`; no general chart call takes it.
 - **Source.** The host implements `MapSource` (`max_level` and `tile`),
   which answers each tile with `Ready(bytes)`, `Pending` or `Empty`. It is
   lent to `prepare` and to the exports and never retained. `figgy-geo`'s
-  `PmTilesSource` serves an uncompressed PMTiles archive.
+  `PmTilesSource` serves an uncompressed PMTiles archive held in memory;
+  `PmTilesRanges` serves one the host fetches by byte ranges: the frame's
+  `pending_tile_ids` name the tiles to fetch, `request` names each range
+  (a leaf directory, then the payload), and a payload handed in is held
+  once and lent without a copy until `release`.
 - **Levels.** A view draws level `min(floor(zoom), max_level, 30)`; deeper
   views overzoom the deepest level. A `Pending` tile draws its nearest
   ready ancestor, clipped to the tile's rectangle; `Empty` draws nothing.

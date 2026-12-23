@@ -205,7 +205,7 @@ impl MapCache {
             && key.scale == scale.to_bits()
             && key.guides == guides
             && key.fonts == fonts
-            && frame.pending == 0
+            && frame.pending.is_empty()
         {
             return Ok(Arc::clone(frame));
         }
@@ -252,7 +252,7 @@ impl MapCache {
             scale,
         );
         let offset = [area.x as f32, area.y as f32];
-        let mut pending = 0usize;
+        let mut pending: Vec<TileId> = Vec::new();
         let mut tiles: Vec<Placed<'_>> = Vec::new();
         let ([i0, i1], [j0, j1]) = view.range();
         let n = 1i64 << view.level;
@@ -278,7 +278,11 @@ impl MapCache {
                 let mut up = 0u8;
                 let mut reply = source.tile(id);
                 if reply == TileReply::Pending {
-                    pending += 1;
+                    // A world repeated east and west asks for the same
+                    // tile again; the list names it once.
+                    if !pending.contains(&id) {
+                        pending.push(id);
+                    }
                 }
                 // A pending tile shows its nearest ancestor the source has,
                 // in the tile's own scissor.

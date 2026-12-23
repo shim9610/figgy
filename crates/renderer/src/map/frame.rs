@@ -120,7 +120,8 @@ pub struct MapFrame {
     pub(crate) pick: MapPickSet,
     pub(crate) bind_group: wgpu::BindGroup,
     pub(crate) calls: Vec<DrawCall>,
-    pub(crate) pending: usize,
+    /// The visible tiles the source answered `Pending` for, each once.
+    pub(crate) pending: Vec<super::TileId>,
     pub(crate) _globals: TrackedBuffer,
     pub(crate) _draws: TrackedBuffer,
     pub(crate) _styles: TrackedBuffer,
@@ -135,7 +136,7 @@ impl std::fmt::Debug for MapFrame {
         f.debug_struct("MapFrame")
             .field("size", &self.size)
             .field("draws", &self.calls.len())
-            .field("pending", &self.pending)
+            .field("pending", &self.pending.len())
             .finish_non_exhaustive()
     }
 }
@@ -150,7 +151,16 @@ impl MapFrame {
     /// [`super::TileReply::Pending`] for. Their places show the nearest
     /// ancestor the source had; prepare again once the tiles arrive.
     pub fn pending_tiles(&self) -> usize {
-        self.pending
+        self.pending.len()
+    }
+
+    /// The visible tiles the source answered
+    /// [`super::TileReply::Pending`] for, each once, in the order the frame
+    /// asked for them: a host that fetches tiles (over HTTP range requests,
+    /// for example) fetches these, then prepares again. Sized by the tiles
+    /// in view.
+    pub fn pending_tile_ids(&self) -> &[super::TileId] {
+        &self.pending
     }
 
     /// Draw the frame at the top-left corner of the pass's attachment, a

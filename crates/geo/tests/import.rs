@@ -503,3 +503,103 @@ fn the_archive_serves_every_tile_it_holds() {
     assert_eq!(source.attribute(MapFeature::new(0, 9), "pop"), None);
     assert!(figgy_geo::PmTilesSource::from_bytes(b"not an archive".to_vec()).is_err());
 }
+
+/// Reads tile `id` from `ranges` as a browser host would: fetch each range
+/// the reader names from `archive` and hand it in, until it can answer.
+/// Returns how many leaf directories it fetched.
+#[cfg(feature = "source")]
+fn fetch(ranges: &mut figgy_geo::PmTilesRanges, archive: &bytes::Bytes, id: TileId) -> usize {
+    use figgy_geo::Fetch;
+    let mut leaves = 0;
+    while let Some(need) = ranges.request(id) {
+        let range = match need {
+            Fetch::Leaf(r) | Fetch::Tile(r) => r,
+        };
+        let bytes = archive.slice(range.offset as usize..(range.offset + range.length) as usize);
+        match need {
+            Fetch::Leaf(r) => {
+                leaves += 1;
+                ranges.supply_leaf(r, bytes).unwrap();
+            }
+            Fetch::Tile(_) => ranges.supply_tile(id, bytes).unwrap(),
+        }
+    }
+    leaves
+}
+
+#[cfg(feature = "source")]
+#[test]
+fn byte_ranges_serve_the_same_tiles_as_the_whole_archive() {
+    use figgy_geo::{PmTilesRanges, PmTilesSource};
+    use model::map::{MapSource, TileReply};
+    // Points on a fine grid over the world: enough distinct tiles that the
+    // writer spills its directory into leaves.
+    let mut features = String::new();
+    for i in 0..160 {
+        for j in 0..90 {
+            if !features.is_empty() {
+                features.push(',');
+            }
+            let (lon, lat) = (-179.0 + i as f64 * 2.24, -80.0 + j as f64 * 1.79);
+            features.push_str(&format!(
+                r#"{{"type":"Feature","properties":{{"n":{}}},"geometry":{{"type":"Point","coordinates":[{lon},{lat}]}}}}"#,
+                i * 90 + j
+            ));
+        }
+    }
+    let geojson = format!(r#"{{"type":"FeatureCollection","features":[{features}]}}"#);
+    let mut importer = Importer::new(ImportOptions {
+        max_zoom: Some(7),
+        ..ImportOptions::default()
+    });
+    importer.add_geojson("grid", geojson.as_bytes()).unwrap();
+    let mut written = Vec::new();
+    importer
+        .tiles(|t, b| {
+            written.push((t, b.to_vec()));
+            Ok(())
+        })
+        .unwrap();
+    let mut archive = Cursor::new(Vec::new());
+    importer.write_pmtiles(&mut archive).unwrap();
+    let archive = bytes::Bytes::from(archive.into_inner());
+    let whole = PmTilesSource::from_bytes(archive.to_vec()).unwrap();
+    let head = archive.slice(..(PmTilesRanges::HEAD_BYTES as usize).min(archive.len()));
+    let mut ranges = PmTilesRanges::new(head).unwrap();
+    assert_eq!(ranges.levels(), whole.levels());
+    assert_eq!(ranges.max_level(), 7);
+    // Before anything is fetched a tile is pending (or empty where the
+    // root alone says so), and the metadata is unknown.
+    assert_eq!(ranges.feature_count(0), None);
+    let first = written[0].0;
+    assert_ne!(ranges.tile(first), TileReply::Ready(&written[0].1));
+    let mut leaves = 0;
+    for (id, bytes) in &written {
+        leaves += fetch(&mut ranges, &archive, *id);
+        assert_eq!(ranges.tile(*id), TileReply::Ready(bytes), "{id:?}");
+        assert_eq!(ranges.tile(*id), whole.tile(*id));
+    }
+    assert!(leaves > 0, "the archive has leaf directories");
+    // A tile not in the archive: empty once its directory is known.
+    let far = TileId::new(7, 0, 0).unwrap();
+    fetch(&mut ranges, &archive, far);
+    assert_eq!(ranges.tile(far), whole.tile(far));
+    // The metadata: the same layer table.
+    let meta = ranges.metadata_range();
+    ranges
+        .supply_metadata(archive.slice(meta.offset as usize..(meta.offset + meta.length) as usize))
+        .unwrap();
+    assert_eq!(ranges.feature_count(0), Some(160 * 90));
+    assert_eq!(ranges.layer_name(0), Some("grid"));
+    // Released payloads are pending again; held bytes count each payload
+    // once.
+    let held = ranges.held_bytes();
+    assert!(held > 0);
+    assert!(ranges.release(first));
+    assert_eq!(ranges.tile(first), TileReply::Pending);
+    assert!(ranges.held_bytes() < held);
+    // Bytes of the wrong length are refused.
+    let wrong = archive.slice(0..3);
+    assert!(ranges.supply_tile(first, wrong).is_err());
+    assert!(PmTilesRanges::new(bytes::Bytes::from_static(b"not an archive")).is_err());
+}
