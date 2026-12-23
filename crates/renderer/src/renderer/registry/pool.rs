@@ -556,9 +556,9 @@ impl Renderer {
     }
 
     /// [`Self::read_column_words`] without holding the renderer (#722):
-    /// every copy of the read is submitted now, one readback buffer per
-    /// [`Self::column_words_per_copy`] words, and the returned
-    /// [`ColumnWordsRead`] maps and decodes them on its own. The renderer
+    /// every copy of the read is submitted now, each into a readback
+    /// buffer that holds as many words as the device allows, and the
+    /// returned [`ColumnWordsRead`] maps and decodes them on its own. The renderer
     /// may draw, take edits or be dropped meanwhile; the words are the
     /// values as this call read them. Refused as `read_column_words`
     /// refuses.
