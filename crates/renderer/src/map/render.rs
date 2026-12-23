@@ -11,7 +11,7 @@ use super::{MapCache, MapError, MapFrame};
 
 /// An export's submitted work and the resources it keeps alive until its
 /// readback completes.
-struct MapRgbaJob {
+pub(crate) struct MapRgbaJob {
     readback: GpuReadback,
     size: (u32, u32),
     stride: u64,
@@ -31,7 +31,83 @@ pub(super) fn readback_error(error: ReadbackError) -> crate::FiggyError {
     }
 }
 
+/// A submitted map export (#722): its job and handles onto the device, so
+/// the readback needs no borrow of the renderer.
+pub(crate) struct MapTicket {
+    job: MapRgbaJob,
+    gpu: crate::RendererDevice,
+    format: wgpu::TextureFormat,
+}
+
+impl MapTicket {
+    /// Wait for the map, read the image and end the export as
+    /// [`MapCache::render_rgba`] does.
+    pub(crate) async fn resolve(mut self) -> crate::Result<RasterImage> {
+        let waited = self.job.readback.wait().await.map_err(readback_error);
+        self.end(waited)
+    }
+
+    /// [`Self::resolve`], polling the device on this thread.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn resolve_blocking(mut self) -> crate::Result<RasterImage> {
+        let waited = self.job.readback.wait_blocking().map_err(readback_error);
+        self.end(waited)
+    }
+
+    fn end(self, waited: crate::Result<()>) -> crate::Result<RasterImage> {
+        let result = waited.and_then(|()| finish(self.job, self.format));
+        end(&self.gpu, result)
+    }
+}
+
+/// The export's work is done and its resources dropped: end the frame, and
+/// fail on a GPU error that reached the device meanwhile.
+fn end(
+    gpu: &crate::RendererDevice,
+    result: crate::Result<RasterImage>,
+) -> crate::Result<RasterImage> {
+    crate::renderer::retire_on_completion(gpu.ledger(), gpu.queue());
+    let image = result?;
+    gpu.health().check()?;
+    Ok(image)
+}
+
 impl MapCache {
+    /// Render `frame` over `clear`, submit it and return the ticket that
+    /// reads it back (#722). A map chart waits for no background compile.
+    pub(crate) fn begin_rgba(
+        &self,
+        frame: &MapFrame,
+        layer: &BoundedAnnotationFrame,
+        clear: crate::Color,
+    ) -> crate::Result<crate::ExportTicket> {
+        self.gpu().health().check()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let job = crate::renderer::native_export_scoped_blocking(
+            self.gpu().device(),
+            || self.submit(frame, layer, clear),
+            std::convert::identity,
+        )?;
+        #[cfg(target_arch = "wasm32")]
+        let mut job = self.submit(frame, layer, clear)?;
+        #[cfg(target_arch = "wasm32")]
+        let draw = job
+            .scopes
+            .take()
+            .map(crate::renderer::BrowserErrorScopes::request_all);
+        let ticket = MapTicket {
+            job,
+            gpu: self.gpu().clone(),
+            format: self.pipelines().format,
+        };
+        Ok(crate::ExportTicket::map(
+            ticket,
+            self.gpu().health().clone(),
+            #[cfg(target_arch = "wasm32")]
+            draw,
+        ))
+    }
+
     /// Render `frame` over `clear` and read it back.
     pub(crate) async fn render_rgba(
         &self,
@@ -66,7 +142,7 @@ impl MapCache {
             || {
                 let mut job = self.submit(frame, layer, clear)?;
                 job.readback.wait_blocking().map_err(readback_error)?;
-                self.finish(job)
+                finish(job, self.pipelines().format)
             },
             std::convert::identity,
         );
@@ -86,16 +162,13 @@ impl MapCache {
             scopes.request_all().finish().await?;
         }
         job.readback.wait().await.map_err(readback_error)?;
-        self.finish(job)
+        finish(job, self.pipelines().format)
     }
 
     /// The export's work is done and its resources dropped: end the frame,
     /// and fail on a GPU error that reached the device meanwhile.
     fn render_rgba_end(&self, result: crate::Result<RasterImage>) -> crate::Result<RasterImage> {
-        crate::renderer::retire_on_completion(self.gpu().ledger(), self.gpu().queue());
-        let image = result?;
-        self.gpu().health().check()?;
-        Ok(image)
+        end(self.gpu(), result)
     }
 
     fn submit(
@@ -248,40 +321,39 @@ impl MapCache {
             scopes: Some(browser_scopes),
         })
     }
+}
 
-    /// After the job's wait: the target as straight-alpha RGBA8, in the
-    /// target's encoding.
-    fn finish(&self, mut job: MapRgbaJob) -> crate::Result<RasterImage> {
-        let (width, height) = job.size;
-        let stride = job.stride as usize;
-        let row = width as usize * 4;
-        let mut rgba = job
-            .readback
-            .finish(|data| {
-                let mut rgba = Vec::with_capacity(row * height as usize);
-                for line in data.chunks_exact(stride) {
-                    rgba.extend_from_slice(&line[..row]);
-                }
-                rgba
-            })
-            .map_err(readback_error)?;
-        let format = self.pipelines().format;
-        let bgra = matches!(
-            format,
-            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
-        );
-        for pixel in rgba.chunks_exact_mut(4) {
-            if bgra {
-                pixel.swap(0, 2);
+/// After the job's wait: the target as straight-alpha RGBA8, in the
+/// target's encoding.
+fn finish(mut job: MapRgbaJob, format: wgpu::TextureFormat) -> crate::Result<RasterImage> {
+    let (width, height) = job.size;
+    let stride = job.stride as usize;
+    let row = width as usize * 4;
+    let mut rgba = job
+        .readback
+        .finish(|data| {
+            let mut rgba = Vec::with_capacity(row * height as usize);
+            for line in data.chunks_exact(stride) {
+                rgba.extend_from_slice(&line[..row]);
             }
-            unpremultiply(pixel, format.is_srgb());
-        }
-        Ok(RasterImage {
-            width,
-            height,
-            rgba,
+            rgba
         })
+        .map_err(readback_error)?;
+    let bgra = matches!(
+        format,
+        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+    );
+    for pixel in rgba.chunks_exact_mut(4) {
+        if bgra {
+            pixel.swap(0, 2);
+        }
+        unpremultiply(pixel, format.is_srgb());
     }
+    Ok(RasterImage {
+        width,
+        height,
+        rgba,
+    })
 }
 
 /// One premultiplied pixel as straight alpha; an sRGB target's values are

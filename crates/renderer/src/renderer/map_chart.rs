@@ -313,6 +313,42 @@ impl MapChartMut<'_> {
         cache.render_rgba(&frame, &layer, options.clear).await
     }
 
+    /// [`Self::export_rgba`] in two halves (#722): draw and submit the
+    /// export now, and return a ticket that reads it back without
+    /// borrowing the renderer, so the source is lent only to this call. A
+    /// map chart waits for no background compile, so this never returns
+    /// [`crate::ExportStep::NotReady`].
+    pub fn begin_export_rgba(
+        &mut self,
+        source: &dyn MapSource,
+        size: (u32, u32),
+        options: crate::ExportOptions,
+    ) -> Result<crate::ExportStep> {
+        let id = self.id;
+        let result = self.state().and_then(|(config, cache, arena)| {
+            let frame = cache.build(
+                arena,
+                id,
+                config,
+                source,
+                size,
+                options.scale,
+                crate::layout::SnapGuides::NONE,
+            )?;
+            let layer = annotations(
+                cache,
+                config,
+                &frame,
+                crate::layout::SnapGuides::NONE,
+                false,
+            )?;
+            cache.begin_rgba(&frame, &layer, options.clear)
+        });
+        Ok(crate::ExportStep::Submitted(
+            self.renderer.reported(result)?,
+        ))
+    }
+
     /// [`Self::export_rgba`], polling the device on this thread until the
     /// readback completes.
     #[cfg(not(target_arch = "wasm32"))]

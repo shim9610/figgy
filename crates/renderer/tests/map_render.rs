@@ -1148,3 +1148,74 @@ fn decorations_round_trip_and_title_offsets_are_refused() {
     bad.legend.as_mut().unwrap().font_size = 0.0;
     assert_eq!(bad.validate(), Err(renderer::MapConfigError::Text));
 }
+
+/// Run `future` on this thread; the renderer's poll thread completes the
+/// readback's map and wakes it.
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    struct Unpark(std::thread::Thread);
+    impl std::task::Wake for Unpark {
+        fn wake(self: std::sync::Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = std::task::Waker::from(std::sync::Arc::new(Unpark(std::thread::current())));
+    let mut context = std::task::Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        if let std::task::Poll::Ready(output) = future.as_mut().poll(&mut context) {
+            return output;
+        }
+        std::thread::park();
+    }
+}
+
+/// A map export in two halves (#722) is the awaited export's image at 1x
+/// and 2x. The source is lent to the first half only, and the renderer is
+/// free while the ticket is pending: another export runs before it
+/// resolves.
+#[test]
+fn a_map_export_ticket_resolves_to_the_awaited_image() {
+    let mut renderer = headless();
+    let map = renderer
+        .register_map_chart(config(0.0).with_title("Ticket"))
+        .unwrap();
+    for scale in [1.0f32, 2.0] {
+        let options = ExportOptions::panel(scale);
+        let archive = world();
+        let expected = renderer
+            .map_chart(map)
+            .unwrap()
+            .export_rgba_blocking(&archive, (512, 512), options)
+            .unwrap();
+        let begin = |renderer: &mut Renderer| {
+            let archive = world();
+            match renderer
+                .map_chart(map)
+                .unwrap()
+                .begin_export_rgba(&archive, (512, 512), options)
+                .unwrap()
+            {
+                renderer::ExportStep::Submitted(ticket) => ticket,
+                renderer::ExportStep::NotReady(_) => {
+                    panic!("a map export waits for no compile")
+                }
+            }
+        };
+        let first = begin(&mut renderer);
+        let second = begin(&mut renderer);
+        let between = renderer
+            .map_chart(map)
+            .unwrap()
+            .export_rgba_blocking(&archive, (512, 512), options)
+            .unwrap();
+        assert!(between.rgba == expected.rgba);
+        for ticket in [second, first] {
+            let image = block_on(ticket.resolve()).unwrap();
+            assert_eq!(
+                (image.width, image.height),
+                (expected.width, expected.height)
+            );
+            assert!(image.rgba == expected.rgba, "{scale}x");
+        }
+    }
+}

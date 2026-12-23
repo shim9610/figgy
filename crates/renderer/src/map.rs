@@ -43,6 +43,8 @@ pub use frame::MapFrame;
 pub use pick::MapPickTicket;
 #[cfg(feature = "map")]
 pub(crate) use prepare::MapCache;
+#[cfg(feature = "map")]
+pub(crate) use render::MapTicket;
 
 #[cfg(feature = "map")]
 /// Why a map chart call failed.

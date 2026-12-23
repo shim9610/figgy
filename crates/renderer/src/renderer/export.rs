@@ -2207,9 +2207,26 @@ enum TicketRead {
     /// A radial chart's export, copied and mapped at submission.
     #[cfg(feature = "radial")]
     Radial(crate::radial::RadialTicket),
+    /// A map chart's export, copied and mapped at submission.
+    #[cfg(feature = "map")]
+    Map(crate::map::MapTicket),
 }
 
 impl ExportTicket {
+    #[cfg(feature = "map")]
+    pub(crate) fn map(
+        ticket: crate::map::MapTicket,
+        health: DeviceHealth,
+        #[cfg(target_arch = "wasm32")] draw: Option<super::device::BrowserPendingErrorScopes>,
+    ) -> Self {
+        Self {
+            read: TicketRead::Map(ticket),
+            health,
+            #[cfg(target_arch = "wasm32")]
+            draw,
+        }
+    }
+
     #[cfg(feature = "radial")]
     pub(crate) fn radial(
         ticket: crate::radial::RadialTicket,
@@ -2253,6 +2270,8 @@ impl ExportTicket {
             }
             #[cfg(feature = "radial")]
             TicketRead::Radial(ticket) => ticket.resolve().await?,
+            #[cfg(feature = "map")]
+            TicketRead::Map(ticket) => ticket.resolve().await?,
         };
         self.health.check()?;
         Ok(image)
@@ -2279,6 +2298,8 @@ impl ExportTicket {
             }
             #[cfg(feature = "radial")]
             TicketRead::Radial(ticket) => ticket.resolve_blocking()?,
+            #[cfg(feature = "map")]
+            TicketRead::Map(ticket) => ticket.resolve_blocking()?,
         };
         self.health.check()?;
         Ok(image)
