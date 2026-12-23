@@ -3967,7 +3967,10 @@ mod web {
     #[allow(unused_imports)]
     use export::ExportPage;
     pub(crate) use page::{ChartCtx, ExportFormat, ExportState};
-    pub use page::{FiggyExportStep, FiggyPage, FiggyPoolRelease};
+    pub use page::{
+        FiggyAutoFit, FiggyExportStep, FiggyPage, FiggyPickStep, FiggyPoolRelease, FiggyPrewarm,
+        FiggySelectionRead,
+    };
     #[allow(unused_imports)]
     use picking::PickingPage;
     #[allow(unused_imports)]
@@ -4198,8 +4201,18 @@ mod web {
                 )
                 .unwrap();
             add_line(&mut chart, "stable", "stable-x", "stable-y", 2.0, "stable").unwrap();
-            chart.renderer.web_ensure_extent_engine().await.unwrap();
-            chart.auto_fit_all(0.0).await.unwrap();
+            let mut prewarm = page
+                .begin_prewarm(TEST_CHART.into(), "extent", None)
+                .unwrap();
+            while !prewarm.is_done() {
+                prewarm.wait().await.unwrap();
+                page.continue_prewarm(&mut prewarm).unwrap();
+            }
+            let mut fit = page.begin_auto_fit_all(TEST_CHART.into(), 0.0).unwrap();
+            while !fit.is_done() {
+                fit.wait().await.unwrap();
+                page.continue_auto_fit_all(&mut fit).unwrap();
+            }
             page
         }
 
@@ -4956,6 +4969,39 @@ mod web {
             page
         }
 
+        /// The selection samples `samples`, read in steps as
+        /// `selectionDetails` reads them (#722).
+        async fn read_samples(
+            renderer: &WindowedRenderer<'static>,
+            samples: &[(String, usize)],
+        ) -> Result<Vec<f64>, JsValue> {
+            let mut known = crate::web::picking::SelectionReads::default();
+            loop {
+                let values = renderer.web_read_selection_samples(&mut known, samples);
+                let missing = known.take_missing();
+                if missing.is_empty() {
+                    return values;
+                }
+                let words = renderer
+                    .begin_read_column_words(&missing)
+                    .map_err(js_err)?
+                    .resolve()
+                    .await
+                    .map_err(js_err)?;
+                known.add(&missing, &words);
+            }
+        }
+
+        /// The test chart's `selectionDetails`, run in its steps.
+        async fn selection_details(page: &mut FiggyPage) -> Result<JsValue, JsValue> {
+            let mut step = page.begin_selection_details(TEST_CHART.into())?;
+            while !step.is_done() {
+                step.wait().await?;
+                page.continue_selection_details(&mut step)?;
+            }
+            Ok(step.details())
+        }
+
         /// SELECTION_READBACK_LEN (#152): `read_selection_samples` answers
         /// one value per sample, `values[k]` the registered value of
         /// `samples[k]`, for none, one and 64 samples over two columns (past
@@ -4983,11 +5029,7 @@ mod web {
                         (column.to_string(), (k * 7) % LEN)
                     })
                     .collect();
-                let values = chart
-                    .renderer
-                    .web_read_selection_samples(&samples)
-                    .await
-                    .unwrap();
+                let values = read_samples(&*chart.renderer, &samples).await.unwrap();
                 assert_eq!(values.len(), samples.len(), "{count} samples");
                 for (k, (column, index)) in samples.iter().enumerate() {
                     let registered = if column == "ra" { a[*index] } else { b[*index] };
@@ -4995,16 +5037,12 @@ mod web {
                 }
             }
             assert!(
-                chart
-                    .renderer
-                    .web_read_selection_samples(&[("ra".into(), LEN)])
+                read_samples(&*chart.renderer, &[("ra".into(), LEN)])
                     .await
                     .is_err()
             );
             assert!(
-                chart
-                    .renderer
-                    .web_read_selection_samples(&[("missing".into(), 0)])
+                read_samples(&*chart.renderer, &[("missing".into(), 0)])
                     .await
                     .is_err()
             );
@@ -5030,8 +5068,8 @@ mod web {
                 chart
                     .set_config(js_text(&serde_json::to_string(&config).unwrap()))
                     .unwrap_or_else(|e| panic!("{}: pick: {e:?}", scene.name));
-                let json = chart
-                    .selection_details()
+                drop(chart);
+                let json = selection_details(&mut page)
                     .await
                     .unwrap_or_else(|e| panic!("{}: details: {e:?}", scene.name));
                 let details: serde_json::Value = serde_json::from_str(&text_of(&json)).unwrap();

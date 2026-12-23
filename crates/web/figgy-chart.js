@@ -32,7 +32,6 @@ const PAGE_CALLS = new Set([
   "columnRevision",
   "configureAutoResidency",
   "configureStreaming",
-  "ensureExtentEngine",
   "frameComplete",
   "gpuMemoryStatus",
   "inspectColumnAdmission",
@@ -117,6 +116,30 @@ async function drawUntilComplete(raw, chart) {
   }
 }
 
+// The streaming calls that hold the page while they await (rule 8, #722):
+// the page refuses every other call with `page_busy` until they end.
+const STREAM_WAITS = new Set([
+  "_cancelStreamingAndWait",
+  "_cancelStreamOperationAndWait",
+  "_finishStreamExport",
+  "_pickStream",
+]);
+
+// Run a step object to its end: await it, then let the page take its
+// next step, until it is done.
+async function runSteps(step, next) {
+  try {
+    while (!step.isDone()) {
+      await step.wait();
+      next(step);
+    }
+    return step;
+  } catch (error) {
+    step.free();
+    throw error;
+  }
+}
+
 // The page every `<figgy-chart>` of a document draws on, made by the
 // first one that connects.
 let sharedPage = null;
@@ -125,6 +148,27 @@ export class FiggyPage {
   // The wasm page. Its calls are reached through this object as well:
   // a call this class does not define goes to it unchanged.
   raw;
+
+  // Whether a streaming wait holds the page (`STREAM_WAITS`).
+  busy = false;
+
+  // `fn` bound to the page, refused while a streaming wait holds it, and
+  // holding the page itself when it is one.
+  guard(name, fn) {
+    return (...args) => {
+      if (this.busy) {
+        throw figgyError("page_busy",
+          `${String(name)} waits for a streaming call on this page to end`);
+      }
+      if (!STREAM_WAITS.has(name)) {
+        return fn(...args);
+      }
+      this.busy = true;
+      return Promise.resolve()
+        .then(() => fn(...args))
+        .finally(() => { this.busy = false; });
+    };
+  }
 
   // `options` as the wasm page takes them: `shaders` ("basic", the
   // default, or "full") and `onProgress`.
@@ -135,10 +179,15 @@ export class FiggyPage {
     return new Proxy(page, {
       get(target, name, receiver) {
         if (name in target) {
-          return Reflect.get(target, name, receiver);
+          const own = Reflect.get(target, name, receiver);
+          return typeof own === "function" && name !== "guard" && name !== "constructor"
+            ? target.guard(name, own.bind(receiver))
+            : own;
         }
         const value = target.raw[name];
-        return typeof value === "function" ? value.bind(target.raw) : value;
+        return typeof value === "function"
+          ? target.guard(name, value.bind(target.raw))
+          : value;
       },
     });
   }
@@ -203,6 +252,73 @@ export class FiggyPage {
     }
   }
 
+  // The point pick of `chart` at canvas pixel `(x, y)`, or with `data`
+  // the typed data pick: prepared and resolved in steps.
+  async pick(chart, x, y, maxDistancePx, data) {
+    const step = this.raw._beginPick(chart, x, y, maxDistancePx, data);
+    if (step.needsStream()) {
+      step.free();
+      return this.guard("_pickStream", (...args) => this.raw._pickStream(...args))(
+        chart, x, y, maxDistancePx, data);
+    }
+    await runSteps(step, (s) => this.raw._continuePick(s));
+    const result = step.result();
+    step.free();
+    return result;
+  }
+
+  pickPoint(chart, x, y, maxDistancePx) {
+    return this.pick(chart, x, y, maxDistancePx, false);
+  }
+
+  pickData(chart, x, y, maxDistancePx) {
+    return this.pick(chart, x, y, maxDistancePx, true);
+  }
+
+  // The first typed selection of `chart` as an object, or `null`; its
+  // words are read in steps.
+  async selectionDetails(chart) {
+    const step = this.raw._beginSelectionDetails(chart);
+    await runSteps(step, (s) => this.raw._continueSelectionDetails(s));
+    const details = step.details();
+    step.free();
+    return details;
+  }
+
+  // Fit every axis of `chart` to its drawable series, in steps.
+  async autoFitAll(chart, padding) {
+    const step = this.raw._beginAutoFitAll(chart, padding);
+    await runSteps(step, (s) => this.raw._continueAutoFitAll(s));
+    step.free();
+  }
+
+  // Compile pipeline `group` ("all", "extent" or "picking") in steps,
+  // reporting each stage to `onEvent`.
+  async prewarm(chart, group, onEvent) {
+    const step = this.raw._beginPrewarm(chart, group, onEvent);
+    await runSteps(step, (s) => this.raw._continuePrewarm(s));
+    step.free();
+  }
+
+  // Compile the extent engine every fit reduction runs.
+  ensureExtentEngine(chart) {
+    return this.prewarm(chart, "extent");
+  }
+
+  // Compile the picker and prepare `chart`'s pick cache.
+  prewarmGpuPicking(chart) {
+    return this.prewarm(chart, "picking");
+  }
+
+  // Compile every pipeline group, reporting each stage to `onEvent`.
+  prewarmAllWithProgress(chart, onEvent) {
+    return this.prewarm(chart, "all", onEvent);
+  }
+
+  prewarmAll(chart) {
+    return this.prewarm(chart, "all");
+  }
+
   // Resolves once a frame of `chart` draws every series and the GPU has
   // finished it.
   async firstFrameReady(chart) {
@@ -236,19 +352,30 @@ export class FiggyPage {
       firstFrameReady: () => page.firstFrameReady(id),
       seriesReady: () => page.seriesReady(id),
       pipelinesReady: () => page.raw.pipelinesReady(),
+      pickPoint: (x, y, maxDistancePx) => page.pickPoint(id, x, y, maxDistancePx),
+      pickData: (x, y, maxDistancePx) => page.pickData(id, x, y, maxDistancePx),
+      selectionDetails: () => page.selectionDetails(id),
+      autoFitAll: (padding) => page.autoFitAll(id, padding),
+      ensureExtentEngine: () => page.ensureExtentEngine(id),
+      prewarmGpuPicking: () => page.prewarmGpuPicking(id),
+      prewarmAllWithProgress: (onEvent) => page.prewarmAllWithProgress(id, onEvent),
+      prewarmAll: () => page.prewarmAll(id),
     };
     return new Proxy(own, {
       get(target, name) {
         if (name in target) {
-          return target[name];
+          const value = target[name];
+          return typeof value === "function" && name !== "free"
+            ? page.guard(name, value)
+            : value;
         }
         const value = page.raw[name];
         if (typeof value !== "function") {
           return value;
         }
-        return PAGE_CALLS.has(name)
+        return page.guard(name, PAGE_CALLS.has(name)
           ? value.bind(page.raw)
-          : (...args) => value.call(page.raw, id, ...args);
+          : (...args) => value.call(page.raw, id, ...args));
       },
     });
   }

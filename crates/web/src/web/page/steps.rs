@@ -337,3 +337,569 @@ impl FiggyPage {
         self.renderer.web_gpu_memory_status()
     }
 }
+
+/// A `selectionDetails` call between its reads (#722). The page works the
+/// details out from the words read so far; when it needs more it submits
+/// them and hands back this step: `wait()` resolves that read without the
+/// page, then `page._continueSelectionDetails(step)` works them out again,
+/// until `details()` holds the answer.
+#[wasm_bindgen]
+pub struct FiggySelectionRead {
+    chart: String,
+    reads: crate::web::picking::SelectionReads,
+    pending: Option<(
+        Vec<(renderer::ColumnHandle, usize)>,
+        renderer::ColumnWordsRead,
+    )>,
+    details: Option<JsValue>,
+}
+
+#[wasm_bindgen]
+impl FiggySelectionRead {
+    /// Await the submitted read. Borrows only this step.
+    pub async fn wait(&mut self) -> Result<(), JsValue> {
+        if let Some((reads, read)) = self.pending.take() {
+            let words = read.resolve().await.map_err(js_err)?;
+            self.reads.add(&reads, &words);
+        }
+        Ok(())
+    }
+
+    /// Whether the details are worked out: then `details()` returns them.
+    #[wasm_bindgen(js_name = isDone)]
+    pub fn is_done(&self) -> bool {
+        self.details.is_some()
+    }
+
+    /// The selection's details, or `null` when nothing is selected.
+    #[wasm_bindgen(unchecked_return_type = "FiggySelectionDetails | null")]
+    pub fn details(&self) -> JsValue {
+        self.details.clone().unwrap_or(JsValue::NULL)
+    }
+}
+
+impl FiggyPage {
+    /// One pass of chart `chart`'s selection details over the words read so
+    /// far: done, or the words it still needs submitted.
+    fn selection_pass(&mut self, step: &mut FiggySelectionRead) -> Result<(), JsValue> {
+        let chart = self.chart(&step.chart)?;
+        let outcome = chart.selection_details(&mut step.reads);
+        let missing = step.reads.take_missing();
+        if missing.is_empty() {
+            step.details = Some(outcome?);
+            return Ok(());
+        }
+        let read = chart
+            .renderer
+            .begin_read_column_words(&missing)
+            .map_err(js_err)?;
+        step.pending = Some((missing, read));
+        Ok(())
+    }
+}
+
+#[wasm_bindgen]
+impl FiggyPage {
+    /// Begin chart `chart`'s selection details. JS: `selectionDetails(chart)`
+    /// on the page wrapper runs the steps.
+    #[wasm_bindgen(js_name = _beginSelectionDetails)]
+    pub fn begin_selection_details(
+        &mut self,
+        chart: String,
+    ) -> Result<FiggySelectionRead, JsValue> {
+        let mut step = FiggySelectionRead {
+            chart,
+            reads: Default::default(),
+            pending: None,
+            details: None,
+        };
+        self.selection_pass(&mut step)?;
+        Ok(step)
+    }
+
+    /// Work the details out again once `step.wait()` resolved.
+    #[wasm_bindgen(js_name = _continueSelectionDetails)]
+    pub fn continue_selection_details(
+        &mut self,
+        step: &mut FiggySelectionRead,
+    ) -> Result<(), JsValue> {
+        if step.details.is_some() || step.pending.is_some() {
+            return Err(step_error("wait for the step before continuing it"));
+        }
+        self.selection_pass(step)
+    }
+}
+
+/// An owned pipeline preparation between its compile and its install
+/// (#722): a step of a prewarm, a pick or a fit awaits `run()`, which
+/// borrows only the preparation; then `install` installs what it compiled.
+pub(crate) struct FiggyPreparation {
+    job: Option<renderer::PipelinePreparation>,
+    prepared: Option<renderer::Result<renderer::PreparedPipelines>>,
+    on_progress: Option<js_sys::Function>,
+}
+
+impl FiggyPreparation {
+    fn new(job: renderer::PipelinePreparation, on_progress: Option<js_sys::Function>) -> Self {
+        Self {
+            job: Some(job),
+            prepared: None,
+            on_progress,
+        }
+    }
+
+    /// Compile the job, reporting each stage to the step's `onProgress`.
+    async fn run(&mut self) -> Result<(), JsValue> {
+        let Some(job) = self.job.take() else {
+            return Ok(());
+        };
+        let mut failed = None;
+        let progress = self.on_progress.clone();
+        let mut observer =
+            |event| crate::web::chart::observe_init_progress(progress.as_ref(), event, &mut failed);
+        let prepared = job.compile(&mut observer).await;
+        if let Some(error) = failed {
+            return Err(error);
+        }
+        self.prepared = Some(prepared);
+        Ok(())
+    }
+}
+
+/// Install a compiled preparation into the page's renderer.
+fn install(page: &mut FiggyPage, step: &mut FiggyPreparation) -> Result<(), JsValue> {
+    match step.prepared.take() {
+        Some(prepared) => page
+            .renderer
+            .install_preparation(prepared.map_err(js_err)?)
+            .map_err(js_err),
+        None => Err(step_error("compile the preparation before installing it")),
+    }
+}
+
+/// What a pick step waits for.
+enum PickWait {
+    Nothing,
+    Compile(FiggyPreparation),
+    Data(
+        Option<renderer::GpuDataPickTicket>,
+        Option<Result<renderer::DataPickResult, renderer::GpuPickError>>,
+    ),
+    Point(
+        Option<renderer::GpuPickTicket>,
+        Option<Result<renderer::PickResult, renderer::GpuPickError>>,
+    ),
+}
+
+/// What a pick step does next.
+#[derive(Clone, Copy)]
+enum PickPhase {
+    PreparePoint,
+    PrepareData,
+    DataTicket,
+    PointTicket,
+}
+
+/// A `pickPoint` or `pickData` between its steps (#722): the preparation
+/// it compiles and the ticket it resolves, each awaited by `wait()`
+/// without the page; `page._continuePick(step)` takes the next step until
+/// `isDone()`. A streamed chart answers through `page._pickStream`, which
+/// the page wrapper runs alone (`needsStream()`).
+#[wasm_bindgen]
+pub struct FiggyPickStep {
+    chart: String,
+    at: [f32; 2],
+    max_distance_px: f32,
+    data: bool,
+    stream: bool,
+    phase: PickPhase,
+    wait: PickWait,
+    done: Option<JsValue>,
+}
+
+#[wasm_bindgen]
+impl FiggyPickStep {
+    /// Await what the step waits for. Borrows only this step.
+    pub async fn wait(&mut self) -> Result<(), JsValue> {
+        match &mut self.wait {
+            PickWait::Nothing => {}
+            PickWait::Compile(preparation) => preparation.run().await?,
+            PickWait::Data(ticket, result) => {
+                if let Some(ticket) = ticket.take() {
+                    *result = Some(ticket.resolve_full().await);
+                }
+            }
+            PickWait::Point(ticket, result) => {
+                if let Some(ticket) = ticket.take() {
+                    *result = Some(ticket.resolve_full().await);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[wasm_bindgen(js_name = isDone)]
+    pub fn is_done(&self) -> bool {
+        self.done.is_some()
+    }
+
+    /// Whether the chart draws from a stream: then the page wrapper asks
+    /// `page._pickStream(chart, x, y, maxDistancePx, data)` instead.
+    #[wasm_bindgen(js_name = needsStream)]
+    pub fn needs_stream(&self) -> bool {
+        self.stream
+    }
+
+    /// The pick's answer, once done.
+    pub fn result(&self) -> JsValue {
+        self.done.clone().unwrap_or(JsValue::UNDEFINED)
+    }
+}
+
+impl FiggyPage {
+    /// Take the pick's next steps until one waits or it is done.
+    fn pick_steps(&mut self, step: &mut FiggyPickStep) -> Result<(), JsValue> {
+        loop {
+            match std::mem::replace(&mut step.wait, PickWait::Nothing) {
+                PickWait::Nothing => {}
+                PickWait::Compile(mut preparation) => install(self, &mut preparation)?,
+                PickWait::Data(_, Some(result)) => {
+                    let result = result.map_err(js_err)?;
+                    let chart = self.chart(&step.chart)?;
+                    if step.data {
+                        let json = match &result.picked {
+                            Some(picked) => parse_text(
+                                &crate::picked_data_json_string(picked).map_err(js_err)?,
+                            )?,
+                            None => JsValue::UNDEFINED,
+                        };
+                        step.done = Some(json);
+                        return Ok(());
+                    }
+                    if let Some(answer) = chart.point_pick_data_answer(result.data)? {
+                        step.done = Some(answer);
+                        return Ok(());
+                    }
+                    step.phase = PickPhase::PointTicket;
+                }
+                PickWait::Point(_, Some(result)) => {
+                    let result = result.map_err(js_err)?;
+                    // A miss still answers every series' nearest datum (#381).
+                    let json = crate::picked_point_with_nearest_json_string(
+                        result.hit.as_ref(),
+                        &result.nearest,
+                    )
+                    .map_err(js_err)?;
+                    step.done = Some(parse_text(&json)?);
+                    return Ok(());
+                }
+                PickWait::Data(..) | PickWait::Point(..) => {
+                    return Err(step_error("wait for the pick before continuing it"));
+                }
+            }
+            let mut chart = self.chart(&step.chart)?;
+            match step.phase {
+                PickPhase::PreparePoint => {
+                    step.phase = if step.data || chart.point_pick_asks_data()? {
+                        PickPhase::PrepareData
+                    } else {
+                        PickPhase::PointTicket
+                    };
+                    if let Some(job) =
+                        chart.begin_pick_preparation(step.at, step.max_distance_px, false)?
+                    {
+                        step.wait = PickWait::Compile(FiggyPreparation::new(job, None));
+                        return Ok(());
+                    }
+                }
+                PickPhase::PrepareData => {
+                    step.phase = PickPhase::DataTicket;
+                    if let Some(job) =
+                        chart.begin_pick_preparation(step.at, step.max_distance_px, true)?
+                    {
+                        step.wait = PickWait::Compile(FiggyPreparation::new(job, None));
+                        return Ok(());
+                    }
+                }
+                PickPhase::DataTicket => {
+                    chart.prepare_chart_picking()?;
+                    let ticket = chart.data_pick_ticket(step.at, step.max_distance_px)?;
+                    step.wait = PickWait::Data(Some(ticket), None);
+                    return Ok(());
+                }
+                PickPhase::PointTicket => {
+                    chart.prepare_chart_picking()?;
+                    let ticket = chart.point_pick_ticket(step.at, step.max_distance_px)?;
+                    step.wait = PickWait::Point(Some(ticket), None);
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+
+#[wasm_bindgen]
+impl FiggyPage {
+    /// Begin a pick of chart `chart` at canvas pixel `(x, y)`: the point
+    /// pick, or with `data` the typed data pick. JS: `pickPoint` and
+    /// `pickData` on the page wrapper run the steps.
+    #[wasm_bindgen(js_name = _beginPick)]
+    pub fn begin_pick(
+        &mut self,
+        chart: String,
+        x: f32,
+        y: f32,
+        max_distance_px: f32,
+        data: bool,
+    ) -> Result<FiggyPickStep, JsValue> {
+        let stream = self.chart(&chart)?.shows_stream();
+        let mut step = FiggyPickStep {
+            chart,
+            at: [x, y],
+            max_distance_px,
+            data,
+            stream,
+            phase: PickPhase::PreparePoint,
+            wait: PickWait::Nothing,
+            done: None,
+        };
+        if !stream {
+            self.pick_steps(&mut step)?;
+        }
+        Ok(step)
+    }
+
+    /// Take the pick's next step once `step.wait()` resolved.
+    #[wasm_bindgen(js_name = _continuePick)]
+    pub fn continue_pick(&mut self, step: &mut FiggyPickStep) -> Result<(), JsValue> {
+        if step.done.is_some() || step.stream {
+            return Err(step_error("the pick has no step left"));
+        }
+        self.pick_steps(step)
+    }
+
+    /// A pick of a streamed chart (rule 8): the page wrapper runs it alone.
+    #[wasm_bindgen(js_name = _pickStream)]
+    pub async fn pick_stream(
+        &mut self,
+        chart: String,
+        x: f32,
+        y: f32,
+        max_distance_px: f32,
+        data: bool,
+    ) -> Result<JsValue, JsValue> {
+        let mut chart = self.chart(&chart)?;
+        if data {
+            chart.pick_stream_data(x, y, max_distance_px).await
+        } else {
+            chart.pick_stream_point(x, y, max_distance_px).await
+        }
+    }
+
+    /// Begin compiling pipeline `group`: `"all"` (every preparation group;
+    /// `prewarmAll` and `prewarmAllWithProgress`), `"extent"` (the extent
+    /// engine; `ensureExtentEngine`) or `"picking"` (the picker, then
+    /// chart `chart`'s pick cache; `prewarmGpuPicking`). Each stage is
+    /// reported to `onProgress`. JS: the page wrapper runs the steps.
+    #[wasm_bindgen(js_name = _beginPrewarm)]
+    pub fn begin_prewarm(
+        &mut self,
+        chart: String,
+        group: &str,
+        on_progress: Option<js_sys::Function>,
+    ) -> Result<FiggyPrewarm, JsValue> {
+        use renderer::PreparationFeature as F;
+        let features: &'static [F] = match group {
+            "all" => F::ALL,
+            "extent" => &[F::Basic],
+            "picking" => &[F::Picking],
+            _ => {
+                return Err(web_error(
+                    "invalid_argument",
+                    format!("no prewarm group '{group}'"),
+                ));
+            }
+        };
+        self.chart(&chart)?;
+        let mut step = FiggyPrewarm {
+            chart,
+            features,
+            next: 0,
+            current: None,
+            on_progress,
+            picking: group == "picking",
+            done: false,
+        };
+        self.prewarm_steps(&mut step)?;
+        Ok(step)
+    }
+
+    /// Take the prewarm's next step once `step.wait()` resolved.
+    #[wasm_bindgen(js_name = _continuePrewarm)]
+    pub fn continue_prewarm(&mut self, step: &mut FiggyPrewarm) -> Result<(), JsValue> {
+        if step.done {
+            return Err(step_error("the prewarm has no step left"));
+        }
+        self.prewarm_steps(step)
+    }
+
+    /// Install the compiled group, then begin the next group that is not
+    /// prepared yet, or finish.
+    fn prewarm_steps(&mut self, step: &mut FiggyPrewarm) -> Result<(), JsValue> {
+        if let Some(mut compiled) = step.current.take() {
+            install(self, &mut compiled)?;
+        }
+        while let Some(&feature) = step.features.get(step.next) {
+            step.next += 1;
+            if let Some(job) = self.renderer.begin_preparation(feature) {
+                step.current = Some(FiggyPreparation::new(job, step.on_progress.clone()));
+                return Ok(());
+            }
+        }
+        if step.picking {
+            self.chart(&step.chart)?.prepare_chart_picking()?;
+        }
+        step.done = true;
+        Ok(())
+    }
+}
+
+/// A prewarm between its steps (#722): each preparation group's compile
+/// is awaited by `wait()` without the page, and
+/// `page._continuePrewarm(step)` installs it and begins the next, until
+/// `isDone()`.
+#[wasm_bindgen]
+pub struct FiggyPrewarm {
+    chart: String,
+    features: &'static [renderer::PreparationFeature],
+    next: usize,
+    current: Option<FiggyPreparation>,
+    on_progress: Option<js_sys::Function>,
+    picking: bool,
+    done: bool,
+}
+
+#[wasm_bindgen]
+impl FiggyPrewarm {
+    /// Compile the current group. Borrows only this step.
+    pub async fn wait(&mut self) -> Result<(), JsValue> {
+        match self.current.as_mut() {
+            Some(current) => current.run().await,
+            None => Ok(()),
+        }
+    }
+
+    /// Whether every group is installed.
+    #[wasm_bindgen(js_name = isDone)]
+    pub fn is_done(&self) -> bool {
+        self.done
+    }
+}
+
+/// What an `autoFitAll` step waits for.
+enum FitWait {
+    Nothing,
+    Engine(FiggyPreparation),
+    Ticket(
+        Option<renderer::AutoFitAllTicket>,
+        Option<Result<renderer::ResolvedAutoFitAll, renderer::GpuExtentError>>,
+    ),
+}
+
+/// An `autoFitAll` between its steps (#722): the extent engine's
+/// preparation on the first fit that needs a reduction, then the
+/// reduction's readback, each awaited by `wait()` without the page;
+/// `page._continueAutoFitAll(step)` takes the next step until `isDone()`.
+#[wasm_bindgen]
+pub struct FiggyAutoFit {
+    chart: String,
+    padding: f64,
+    wait: FitWait,
+    done: bool,
+}
+
+#[wasm_bindgen]
+impl FiggyAutoFit {
+    /// Await what the step waits for. Borrows only this step.
+    pub async fn wait(&mut self) -> Result<(), JsValue> {
+        match &mut self.wait {
+            FitWait::Nothing => {}
+            FitWait::Engine(preparation) => preparation.run().await?,
+            FitWait::Ticket(ticket, resolved) => {
+                if let Some(ticket) = ticket.take() {
+                    *resolved = Some(ticket.resolve().await);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[wasm_bindgen(js_name = isDone)]
+    pub fn is_done(&self) -> bool {
+        self.done
+    }
+}
+
+impl FiggyPage {
+    fn auto_fit_steps(&mut self, step: &mut FiggyAutoFit) -> Result<(), JsValue> {
+        match std::mem::replace(&mut step.wait, FitWait::Nothing) {
+            FitWait::Nothing => {}
+            FitWait::Engine(mut preparation) => install(self, &mut preparation)?,
+            FitWait::Ticket(_, Some(resolved)) => {
+                let resolved =
+                    resolved.map_err(|error| js_err(renderer::FiggyError::from(error)))?;
+                self.chart(&step.chart)?.commit_auto_fit_all(resolved)?;
+                step.done = true;
+                return Ok(());
+            }
+            FitWait::Ticket(..) => return Err(step_error("wait for the fit before continuing it")),
+        }
+        let begun = self.chart(&step.chart)?.begin_auto_fit_all(step.padding)?;
+        match begun {
+            crate::web::decorations::AutoFitBegin::Done => step.done = true,
+            crate::web::decorations::AutoFitBegin::Ticket(ticket) => {
+                step.wait = FitWait::Ticket(Some(ticket), None);
+            }
+            crate::web::decorations::AutoFitBegin::NeedsEngine => {
+                // The engine is part of the basic group; a group already
+                // prepared yet without the engine would loop, so refuse it.
+                let job = self
+                    .renderer
+                    .begin_preparation(renderer::PreparationFeature::Basic)
+                    .ok_or_else(|| web_error("internal", "the extent engine is not prepared"))?;
+                step.wait = FitWait::Engine(FiggyPreparation::new(job, None));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[wasm_bindgen]
+impl FiggyPage {
+    /// Begin chart `chart`'s `autoFitAll(padding)`. JS: `autoFitAll` on the
+    /// page wrapper runs the steps.
+    #[wasm_bindgen(js_name = _beginAutoFitAll)]
+    pub fn begin_auto_fit_all(
+        &mut self,
+        chart: String,
+        padding: f64,
+    ) -> Result<FiggyAutoFit, JsValue> {
+        let mut step = FiggyAutoFit {
+            chart,
+            padding,
+            wait: FitWait::Nothing,
+            done: false,
+        };
+        self.auto_fit_steps(&mut step)?;
+        Ok(step)
+    }
+
+    /// Take the fit's next step once `step.wait()` resolved.
+    #[wasm_bindgen(js_name = _continueAutoFitAll)]
+    pub fn continue_auto_fit_all(&mut self, step: &mut FiggyAutoFit) -> Result<(), JsValue> {
+        if step.done {
+            return Err(step_error("the fit has no step left"));
+        }
+        self.auto_fit_steps(step)
+    }
+}

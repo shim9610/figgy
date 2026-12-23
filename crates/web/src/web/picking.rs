@@ -2,6 +2,76 @@
 
 use super::*;
 
+/// The column words one selection-details read has fetched so far (#722).
+/// The details are worked out synchronously against these words; a word
+/// they need and do not have is listed in `missing` and the pass ends, so
+/// the page submits those words with `begin_read_column_words`, lets the
+/// read resolve without the renderer, and works the details out again.
+/// Kept for one `selectionDetails` call and dropped with it; the two `Vec`s
+/// hold the selected samples only (#722 PR list).
+#[derive(Default)]
+pub(crate) struct SelectionReads {
+    known: Vec<(ReadKey, [u8; 8])>,
+    missing: Vec<(renderer::ColumnHandle, usize)>,
+}
+
+/// A read's identity: its handle's allocation (generation, offset and
+/// length) and the value index. A handle the pool issued since is another
+/// key, so a column that moved between two passes is read again.
+type ReadKey = (u32, u64, usize, usize);
+
+fn read_key(handle: renderer::ColumnHandle, index: usize) -> ReadKey {
+    (
+        handle.generation(),
+        handle.offset(),
+        handle.len_values(),
+        index,
+    )
+}
+
+impl SelectionReads {
+    /// The words of `reads`, decoded, when every one was fetched; else
+    /// the ones not fetched are listed and `Err` ends the pass.
+    fn lanes<T>(
+        &mut self,
+        reads: &[(renderer::ColumnHandle, usize)],
+        decode: fn([u8; 8]) -> T,
+    ) -> Result<Vec<T>, JsValue> {
+        let mut out = Vec::with_capacity(reads.len());
+        for &(handle, index) in reads {
+            let key = read_key(handle, index);
+            match self.known.iter().find(|(known, _)| *known == key) {
+                Some((_, word)) => out.push(decode(*word)),
+                None => {
+                    if !self.missing.iter().any(|&(h, i)| read_key(h, i) == key) {
+                        self.missing.push((handle, index));
+                    }
+                }
+            }
+        }
+        if out.len() == reads.len() {
+            Ok(out)
+        } else {
+            Err(web_error("pending", "the selection's words are being read"))
+        }
+    }
+
+    /// The reads the last pass needed and did not have, now submitted.
+    pub(crate) fn take_missing(&mut self) -> Vec<(renderer::ColumnHandle, usize)> {
+        std::mem::take(&mut self.missing)
+    }
+
+    /// Record the words a read of `reads` returned, in order.
+    pub(crate) fn add(&mut self, reads: &[(renderer::ColumnHandle, usize)], words: &[[u8; 8]]) {
+        self.known.extend(
+            reads
+                .iter()
+                .zip(words)
+                .map(|(&(handle, index), &word)| (read_key(handle, index), word)),
+        );
+    }
+}
+
 pub(in crate::web) mod selection_details;
 
 /// The point style of a series that draws markers, whichever variant
@@ -125,11 +195,50 @@ impl ChartCtx<'_> {
         Ok(true)
     }
 
-    pub(crate) async fn prepare_gpu_picking(&mut self) -> Result<(), JsValue> {
+    /// The preparation a pick of the shown chart at `at` needs (#722): the
+    /// picker's pipelines and, with `data`, the typed data pick kernels a
+    /// data pick dispatches, otherwise the nearest-datum kernels; compiled
+    /// through the browser's async API by the job, so the pick compiles
+    /// nothing on the page's thread (#299, #327, #381). A monotonic chart
+    /// picks through its own query and needs only the picker. `None` when
+    /// the pick needs nothing more.
+    pub(crate) fn begin_pick_preparation(
+        &mut self,
+        at: [f32; 2],
+        max_distance_px: f32,
+        data: bool,
+    ) -> Result<Option<renderer::PipelinePreparation>, JsValue> {
+        if self.c.monotonic.is_some() {
+            return Ok(self
+                .renderer
+                .begin_preparation(renderer::PreparationFeature::Picking));
+        }
+        let request = self.window_pick_request(at, max_distance_px)?;
         self.renderer
-            .enable_gpu_picking(renderer::PickingOptions::new())
-            .await
-            .map_err(js_err)?;
+            .begin_pick_preparation(self.c.chart_id, request, data)
+            .map_err(js_err)
+    }
+
+    /// The request of a window pick at `at`: the chart's document as the
+    /// page draws it on its canvas ([`renderer::ChartRef::display_config`]).
+    fn window_pick_request(
+        &self,
+        at: [f32; 2],
+        max_distance_px: f32,
+    ) -> Result<renderer::GpuPickRequest, JsValue> {
+        let chart = self.renderer.chart(self.c.chart_id).map_err(js_err)?;
+        let (placed, _, display_scale) = chart.display_config();
+        Ok(renderer::GpuPickRequest::new(
+            at,
+            placed.document_area(),
+            display_scale,
+            max_distance_px,
+        ))
+    }
+
+    /// The chart's picker cache, once the picker is enabled: what each pick
+    /// prepares before it submits.
+    pub(crate) fn prepare_chart_picking(&mut self) -> Result<(), JsValue> {
         match self.c.monotonic {
             #[cfg(feature = "monotonic")]
             Some(id) => self
@@ -146,47 +255,9 @@ impl ChartCtx<'_> {
         }
     }
 
-    /// Compile the pick pipelines the shown chart's pick needs (the
-    /// nearest-datum kernel, and its 3D projection on a 3D chart) through
-    /// the browser's async API before the pick submits (#299, #381), so
-    /// the first pick does not compile them on the page's thread. One
-    /// pipeline serves every cursor. A monotonic chart picks through its
-    /// own query and needs none.
-    async fn compile_pick_pipelines(
-        &mut self,
-        at: [f32; 2],
-        max_distance_px: f32,
-    ) -> Result<(), JsValue> {
-        if self.c.monotonic.is_some() {
-            return Ok(());
-        }
-        self.renderer
-            .compile_window_pick_pipelines(self.c.chart_id, at, max_distance_px)
-            .await
-            .map_err(js_err)
-    }
-
-    /// Compile the typed data pick kernels a data pick at `at` dispatches
-    /// through the browser's async API before it submits (#327); kernels
-    /// other charts need wait for their own first pick. A monotonic chart
-    /// draws a line, which the point query answers, and needs none.
-    async fn compile_data_pick_pipelines(
-        &mut self,
-        at: [f32; 2],
-        max_distance_px: f32,
-    ) -> Result<(), JsValue> {
-        if self.c.monotonic.is_some() {
-            return Ok(());
-        }
-        self.renderer
-            .compile_window_data_pick_pipelines(self.c.chart_id, at, max_distance_px)
-            .await
-            .map_err(js_err)
-    }
-
     /// Whether the shown chart draws from a stream: a monotonic chart
     /// never does (#271).
-    fn shows_stream(&self) -> bool {
+    pub(crate) fn shows_stream(&self) -> bool {
         self.c.monotonic.is_none() && self.renderer.is_streaming_chart(self.c.chart_id)
     }
 
@@ -217,7 +288,7 @@ impl ChartCtx<'_> {
     }
 
     /// A typed data pick on the shown chart.
-    fn data_pick_ticket(
+    pub(crate) fn data_pick_ticket(
         &mut self,
         at: [f32; 2],
         max_distance_px: f32,
@@ -238,96 +309,95 @@ impl ChartCtx<'_> {
         }
     }
 
-    pub(crate) async fn prewarm_gpu_picking(&mut self) -> Result<(), JsValue> {
-        self.prepare_gpu_picking().await
-    }
-
-    pub(crate) async fn pick_point(
+    /// A point pick on a streamed chart, through the stream's view cache
+    /// (rule 8): the page holds every other call while it runs.
+    pub(crate) async fn pick_stream_point(
         &mut self,
         x: f32,
         y: f32,
         max_distance_px: f32,
     ) -> Result<JsValue, JsValue> {
-        if self.shows_stream() {
-            let Some(picked) = self
-                .renderer
-                .pick_chart_view_cache_at(self.c.chart_id, [x, y], max_distance_px)
-                .await
-                .map_err(js_err)?
-            else {
-                return Ok(JsValue::UNDEFINED);
-            };
-            let json = crate::picked_point_json_string(&picked).map_err(js_err)?;
-            return parse_text(&json);
-        }
-        self.prepare_gpu_picking().await?;
-        self.compile_pick_pipelines([x, y], max_distance_px).await?;
-        // A drawn value label is a typed pick target; the point pick does
-        // not see it.
-        // An energy-level series (#203) is picked on the CPU through the
-        // same typed query: its levels, arrows and labels.
-        // So is a Feynman diagram (#234): its vertices, lines and labels.
-        let labelled = self.chart_series()?.iter().any(|series| {
+        let Some(picked) = self
+            .renderer
+            .pick_chart_view_cache_at(self.c.chart_id, [x, y], max_distance_px)
+            .await
+            .map_err(js_err)?
+        else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        let json = crate::picked_point_json_string(&picked).map_err(js_err)?;
+        parse_text(&json)
+    }
+
+    /// Whether a point pick asks the typed data pick first: a drawn value
+    /// label is a typed pick target the point pick does not see, and an
+    /// energy-level (#203) or Feynman (#234) series is picked on the CPU
+    /// through the same typed query.
+    pub(crate) fn point_pick_asks_data(&self) -> Result<bool, JsValue> {
+        Ok(self.chart_series()?.iter().any(|series| {
             series.is_dataless()
                 || series
                     .value_label_text()
                     .is_some_and(|text| text.iter().any(|t| !t.is_empty()))
-        });
-        if labelled {
-            self.compile_data_pick_pipelines([x, y], max_distance_px)
-                .await?;
-            let ticket = self.data_pick_ticket([x, y], max_distance_px)?;
-            // The typed hit itself, not the selected element: a label or a
-            // DataLess element under the cursor answers even where a point
-            // series is drawn (#381).
-            match ticket.resolve_full().await.map_err(js_err)?.data {
-                Some(renderer::PickedData::ValueLabel {
-                    source_id,
-                    series_id,
+        }))
+    }
+
+    /// A point pick's answer from its typed data pick, if that pick hit a
+    /// label or a DataLess element: the typed hit itself, not the selected
+    /// element, so a label under the cursor answers even where a point
+    /// series is drawn (#381). `None` hands the pick to the point query.
+    pub(crate) fn point_pick_data_answer(
+        &self,
+        data: Option<renderer::PickedData>,
+    ) -> Result<Option<JsValue>, JsValue> {
+        match data {
+            Some(renderer::PickedData::ValueLabel {
+                source_id,
+                series_id,
+                category_index,
+                part: None,
+                distance_px,
+            }) => {
+                let json = crate::picked_label_json_string(
+                    source_id.as_deref(),
+                    &series_id,
                     category_index,
-                    part: None,
                     distance_px,
-                }) => {
-                    let json = crate::picked_label_json_string(
-                        source_id.as_deref(),
-                        &series_id,
-                        category_index,
-                        distance_px,
-                    )
-                    .map_err(js_err)?;
-                    return parse_text(&json);
-                }
-                // An energy-level hit is answered whole: its kind, row and
-                // (for a label) part, for `press_energy_label`.
-                Some(picked) if self.is_dataless_series(picked.series_id())? => {
-                    let json = crate::picked_data_json_string(&picked).map_err(js_err)?;
-                    return parse_text(&json);
-                }
-                _ => {}
+                )
+                .map_err(js_err)?;
+                parse_text(&json).map(Some)
             }
+            // An energy-level hit is answered whole: its kind, row and (for
+            // a label) part, for `press_energy_label`.
+            Some(picked) if self.is_dataless_series(picked.series_id())? => {
+                let json = crate::picked_data_json_string(&picked).map_err(js_err)?;
+                parse_text(&json).map(Some)
+            }
+            _ => Ok(None),
         }
-        let ticket = match self.c.monotonic {
+    }
+
+    /// The point pick of the shown chart at `at`.
+    pub(crate) fn point_pick_ticket(
+        &mut self,
+        at: [f32; 2],
+        max_distance_px: f32,
+    ) -> Result<renderer::GpuPickTicket, JsValue> {
+        match self.c.monotonic {
             #[cfg(feature = "monotonic")]
             Some(id) => {
-                let request = self.monotonic_pick_request(id, [x, y], max_distance_px)?;
+                let request = self.monotonic_pick_request(id, at, max_distance_px)?;
                 self.renderer
                     .monotonic_chart(id)
                     .map_err(js_err)?
                     .pick(request)
-                    .map_err(js_err)?
+                    .map_err(js_err)
             }
             _ => self
                 .renderer
-                .pick_window_point(self.c.chart_id, [x, y], max_distance_px)
-                .map_err(js_err)?,
-        };
-        // The hit, with every series' nearest datum (#381).
-        let result = ticket.resolve_full().await.map_err(js_err)?;
-        // A miss still answers every series' nearest datum (#381).
-        let json =
-            crate::picked_point_with_nearest_json_string(result.hit.as_ref(), &result.nearest)
-                .map_err(js_err)?;
-        parse_text(&json)
+                .pick_window_point(self.c.chart_id, at, max_distance_px)
+                .map_err(js_err),
+        }
     }
 
     pub(crate) fn press_value_label(&mut self, label_id: &str) -> Result<bool, JsValue> {
@@ -711,39 +781,29 @@ impl ChartCtx<'_> {
             .map_or(JsValue::UNDEFINED, |index| JsValue::from_f64(index as f64)))
     }
 
-    pub(crate) async fn pick_data(
+    /// A data pick on a streamed chart: its point, through the stream's
+    /// view cache (rule 8).
+    pub(crate) async fn pick_stream_data(
         &mut self,
         x: f32,
         y: f32,
         max_distance_px: f32,
     ) -> Result<JsValue, JsValue> {
-        if self.shows_stream() {
-            let Some(picked) = self
-                .renderer
-                .pick_chart_view_cache_at(self.c.chart_id, [x, y], max_distance_px)
-                .await
-                .map_err(js_err)?
-            else {
-                return Ok(JsValue::UNDEFINED);
-            };
-            let tagged = renderer::PickedData::Point {
-                source_id: picked.source_id,
-                series_id: picked.series_id,
-                point_index: picked.point_index,
-                distance_px: picked.distance_px,
-            };
-            let json = crate::picked_data_json_string(&tagged).map_err(js_err)?;
-            return parse_text(&json);
-        }
-        self.prepare_gpu_picking().await?;
-        self.compile_pick_pipelines([x, y], max_distance_px).await?;
-        self.compile_data_pick_pipelines([x, y], max_distance_px)
-            .await?;
-        let ticket = self.data_pick_ticket([x, y], max_distance_px)?;
-        let Some(picked) = ticket.resolve().await.map_err(js_err)? else {
+        let Some(picked) = self
+            .renderer
+            .pick_chart_view_cache_at(self.c.chart_id, [x, y], max_distance_px)
+            .await
+            .map_err(js_err)?
+        else {
             return Ok(JsValue::UNDEFINED);
         };
-        let json = crate::picked_data_json_string(&picked).map_err(js_err)?;
+        let tagged = renderer::PickedData::Point {
+            source_id: picked.source_id,
+            series_id: picked.series_id,
+            point_index: picked.point_index,
+            distance_px: picked.distance_px,
+        };
+        let json = crate::picked_data_json_string(&tagged).map_err(js_err)?;
         parse_text(&json)
     }
 
@@ -1147,44 +1207,50 @@ impl ChartCtx<'_> {
 /// The page-level calls of this file (#722): they read and write the
 /// renderer only, never a chart's state.
 pub(in crate::web) trait PickingPage {
-    async fn web_read_selection_samples(
+    fn web_read_selection_samples(
         &self,
+        known: &mut SelectionReads,
         samples: &[(String, usize)],
     ) -> Result<Vec<f64>, JsValue>;
-    async fn web_read_selection_lanes<T>(
+    fn web_read_selection_lanes<T>(
         &self,
+        known: &mut SelectionReads,
         samples: &[(String, usize)],
         decode: fn([u8; 8]) -> T,
     ) -> Result<Vec<T>, JsValue>;
-    async fn web_read_handle_samples(
+    fn web_read_handle_samples(
         &self,
+        known: &mut SelectionReads,
         reads: &[(renderer::ColumnHandle, usize)],
     ) -> Result<Vec<f64>, JsValue>;
-    async fn web_read_handle_indices(
+    fn web_read_handle_indices(
         &self,
+        known: &mut SelectionReads,
         reads: &[(renderer::ColumnHandle, usize)],
     ) -> Result<Vec<u32>, JsValue>;
-    async fn web_read_handle_lanes<T>(
+    fn web_read_handle_lanes<T>(
         &self,
+        known: &mut SelectionReads,
         reads: &[(renderer::ColumnHandle, usize)],
         decode: fn([u8; 8]) -> T,
     ) -> Result<Vec<T>, JsValue>;
 }
 
 impl PickingPage for WindowedRenderer<'static> {
-    async fn web_read_selection_samples(
+    fn web_read_selection_samples(
         &self,
+        known: &mut SelectionReads,
         samples: &[(String, usize)],
     ) -> Result<Vec<f64>, JsValue> {
-        self.web_read_selection_lanes(samples, |[h0, h1, h2, h3, l0, l1, l2, l3]| {
+        self.web_read_selection_lanes(known, samples, |[h0, h1, h2, h3, l0, l1, l2, l3]| {
             f32::from_le_bytes([h0, h1, h2, h3]) as f64
                 + f32::from_le_bytes([l0, l1, l2, l3]) as f64
         })
-        .await
     }
 
-    async fn web_read_selection_lanes<T>(
+    fn web_read_selection_lanes<T>(
         &self,
+        known: &mut SelectionReads,
         samples: &[(String, usize)],
         decode: fn([u8; 8]) -> T,
     ) -> Result<Vec<T>, JsValue> {
@@ -1198,32 +1264,33 @@ impl PickingPage for WindowedRenderer<'static> {
                 Ok((handle, *index))
             })
             .collect::<Result<Vec<_>, JsValue>>()?;
-        self.web_read_handle_lanes(&reads, decode).await
+        self.web_read_handle_lanes(known, &reads, decode)
     }
 
-    async fn web_read_handle_samples(
+    fn web_read_handle_samples(
         &self,
+        known: &mut SelectionReads,
         reads: &[(renderer::ColumnHandle, usize)],
     ) -> Result<Vec<f64>, JsValue> {
-        self.web_read_handle_lanes(reads, |[h0, h1, h2, h3, l0, l1, l2, l3]| {
+        self.web_read_handle_lanes(known, reads, |[h0, h1, h2, h3, l0, l1, l2, l3]| {
             f32::from_le_bytes([h0, h1, h2, h3]) as f64
                 + f32::from_le_bytes([l0, l1, l2, l3]) as f64
         })
-        .await
     }
 
-    async fn web_read_handle_indices(
+    fn web_read_handle_indices(
         &self,
+        known: &mut SelectionReads,
         reads: &[(renderer::ColumnHandle, usize)],
     ) -> Result<Vec<u32>, JsValue> {
-        self.web_read_handle_lanes(reads, |[i0, i1, i2, i3, ..]| {
+        self.web_read_handle_lanes(known, reads, |[i0, i1, i2, i3, ..]| {
             u32::from_le_bytes([i0, i1, i2, i3])
         })
-        .await
     }
 
-    async fn web_read_handle_lanes<T>(
+    fn web_read_handle_lanes<T>(
         &self,
+        known: &mut SelectionReads,
         reads: &[(renderer::ColumnHandle, usize)],
         decode: fn([u8; 8]) -> T,
     ) -> Result<Vec<T>, JsValue> {
@@ -1233,7 +1300,6 @@ impl PickingPage for WindowedRenderer<'static> {
         {
             return Err(web_error("stale", "selected index is outside the column"));
         }
-        let words = self.read_column_words(reads).await.map_err(js_err)?;
-        Ok(words.into_iter().map(decode).collect())
+        known.lanes(reads, decode)
     }
 }

@@ -35,34 +35,6 @@ impl ChartCtx<'_> {
         Ok(false)
     }
 
-    pub(crate) async fn prewarm_all_with_progress(
-        &mut self,
-        on_event: js_sys::Function,
-    ) -> Result<(), JsValue> {
-        let mut failed = None;
-        let mut observer = |event| observe_init_progress(Some(&on_event), event, &mut failed);
-        let prewarmed = self
-            .renderer
-            .prewarm_all(renderer::PrewarmOptions::new().with_observer(&mut observer))
-            .await
-            .map_err(js_err);
-        if let Some(error) = failed {
-            return Err(error);
-        }
-        prewarmed?;
-        self.request_host_redraw();
-        Ok(())
-    }
-
-    pub(crate) async fn prewarm_all(&mut self) -> Result<(), JsValue> {
-        self.renderer
-            .prewarm_all(renderer::PrewarmOptions::new())
-            .await
-            .map_err(js_err)?;
-        self.request_host_redraw();
-        Ok(())
-    }
-
     pub(crate) fn frame(&mut self) -> Result<(), JsValue> {
         self.renderer
             .sync_external_invalidations()
@@ -260,7 +232,6 @@ impl ChartCtx<'_> {
 /// renderer only, never a chart's state.
 pub(in crate::web) trait FramePage {
     fn web_submitted_work(&self) -> js_sys::Promise;
-    async fn web_ensure_extent_engine(&mut self) -> Result<(), JsValue>;
     fn web_pipelines_ready(&self) -> js_sys::Promise;
     fn web_frame_complete(&self) -> bool;
     fn web_pipeline_status(&self) -> Result<JsValue, JsValue>;
@@ -278,10 +249,6 @@ impl FramePage for WindowedRenderer<'static> {
                 .map_err(|error| web_error("gpu_wait", error))?;
             Ok(JsValue::UNDEFINED)
         })
-    }
-
-    async fn web_ensure_extent_engine(&mut self) -> Result<(), JsValue> {
-        self.ensure_errorbar_extent_engine().await.map_err(js_err)
     }
 
     fn web_pipelines_ready(&self) -> js_sys::Promise {

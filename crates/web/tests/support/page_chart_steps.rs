@@ -95,6 +95,16 @@ impl PageChart {
         Ok(())
     }
 
+    /// `selectionDetails`, run in its read steps as the JS page does.
+    pub async fn selection_details(&mut self) -> Result<JsValue, JsValue> {
+        let mut step = self.page.begin_selection_details(self.id.clone())?;
+        while !step.is_done() {
+            step.wait().await?;
+            self.page.continue_selection_details(&mut step)?;
+        }
+        Ok(step.details())
+    }
+
     pub async fn series_ready(&mut self) -> Result<(), JsValue> {
         draw_until_complete(&mut self.page, &self.id).await?;
         let readiness = self.page.readiness();
@@ -174,6 +184,53 @@ pub async fn draw_until_complete(page: &mut FiggyPage, chart: &str) -> Result<()
         // A failed compile is reported by the draw that needs it.
         let _ = wasm_bindgen_futures::JsFuture::from(readiness.series_ready()).await;
         again = true;
+    }
+    Ok(())
+}
+
+/// A prewarm of `group` in steps, as the JS page runs it.
+pub async fn prewarm(
+    page: &mut FiggyPage,
+    chart: &str,
+    group: &str,
+    on_progress: Option<js_sys::Function>,
+) -> Result<(), JsValue> {
+    let mut step = page.begin_prewarm(chart.into(), group, on_progress)?;
+    while !step.is_done() {
+        step.wait().await?;
+        page.continue_prewarm(&mut step)?;
+    }
+    Ok(())
+}
+
+/// A pick in steps, as the JS page's `pick` runs it.
+pub async fn pick(
+    page: &mut FiggyPage,
+    chart: &str,
+    x: f32,
+    y: f32,
+    max_distance_px: f32,
+    data: bool,
+) -> Result<JsValue, JsValue> {
+    let mut step = page.begin_pick(chart.into(), x, y, max_distance_px, data)?;
+    if step.needs_stream() {
+        return page
+            .pick_stream(chart.into(), x, y, max_distance_px, data)
+            .await;
+    }
+    while !step.is_done() {
+        step.wait().await?;
+        page.continue_pick(&mut step)?;
+    }
+    Ok(step.result())
+}
+
+/// `autoFitAll` in steps.
+pub async fn auto_fit_all(page: &mut FiggyPage, chart: &str, padding: f64) -> Result<(), JsValue> {
+    let mut step = page.begin_auto_fit_all(chart.into(), padding)?;
+    while !step.is_done() {
+        step.wait().await?;
+        page.continue_auto_fit_all(&mut step)?;
     }
     Ok(())
 }

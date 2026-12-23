@@ -4,7 +4,7 @@
 use super::*;
 
 impl ChartCtx<'_> {
-    pub(crate) async fn selection_details(&self) -> Result<JsValue, JsValue> {
+    pub(crate) fn selection_details(&self, known: &mut SelectionReads) -> Result<JsValue, JsValue> {
         use renderer::config::PickedDataRef;
         let Some(reference) = self
             .chart_config()?
@@ -52,19 +52,17 @@ impl ChartCtx<'_> {
                     .box_plot()
                     .is_some_and(|b| b.points.is_some()) =>
             {
-                self.box_point_details(&series, point_index, &mut result)
-                    .await?;
+                self.box_point_details(known, &series, point_index, &mut result)?;
             }
             PickedDataRef::Point { point_index, .. } => {
-                self.point_details(series, point_index, &mut result).await?;
+                self.point_details(known, series, point_index, &mut result)?;
             }
             // A box reports its category and its statistics, read back from
             // the record's GPU columns the draw used.
             PickedDataRef::HistogramBin {
                 bin_index, half, ..
             } if series.render_type.box_plot().is_some() => {
-                self.box_details(&series, bin_index, half, &mut result)
-                    .await?;
+                self.box_details(known, &series, bin_index, half, &mut result)?;
             }
             // A range bar reports the values its columns hold for its row,
             // read back from the GPU columns the draw used: its position
@@ -75,8 +73,7 @@ impl ChartCtx<'_> {
             PickedDataRef::HistogramBin { bin_index, .. }
                 if series.render_type.range_bars().is_some() =>
             {
-                self.range_bar_details(&series, bin_index, &mut result)
-                    .await?;
+                self.range_bar_details(known, &series, bin_index, &mut result)?;
             }
             // A dependency link (#357) reports its index, the two rows it
             // joins and its exit offset, from its SSOT entry.
@@ -97,20 +94,22 @@ impl ChartCtx<'_> {
             PickedDataRef::HistogramBin { bin_index, .. }
                 if series.render_type.category_bars().is_some() =>
             {
-                self.category_bar_details(&series, bin_index, &mut result)
-                    .await?;
+                self.category_bar_details(known, &series, bin_index, &mut result)?;
             }
             PickedDataRef::HistogramBin { bin_index, .. } => {
                 self.renderer
-                    .web_histogram_bin_details(&series, bin_index, &mut result)
-                    .await?;
+                    .web_histogram_bin_details(known, &series, bin_index, &mut result)?;
             }
             PickedDataRef::MatrixCell {
                 x_index, y_index, ..
             } => {
-                self.renderer
-                    .web_matrix_cell_details(&series, x_index, y_index, &mut result)
-                    .await?;
+                self.renderer.web_matrix_cell_details(
+                    known,
+                    &series,
+                    x_index,
+                    y_index,
+                    &mut result,
+                )?;
             }
             // A value label reports its category, its drawn string and its
             // drag offset: configuration, nothing is read back.
@@ -153,15 +152,13 @@ impl ChartCtx<'_> {
             // values (one per vertex, or its face value), read back from
             // the GPU columns the draw used (#210).
             PickedDataRef::MeshTriangle { triangle_index, .. } => {
-                self.mesh_triangle_details(&series, triangle_index, &mut result)
-                    .await?;
+                self.mesh_triangle_details(known, &series, triangle_index, &mut result)?;
             }
             // A molecule bond (#560) reports its two atom rows and its
             // order, read back from the bond columns the draw used.
             PickedDataRef::MoleculeBond { bond_index, .. } => {
                 self.renderer
-                    .web_molecule_bond_details(&series, bond_index, &mut result)
-                    .await?;
+                    .web_molecule_bond_details(known, &series, bond_index, &mut result)?;
             }
             _ => return Ok("null".into()),
         }
@@ -224,8 +221,9 @@ impl ChartCtx<'_> {
         Ok(())
     }
 
-    async fn box_point_details(
+    fn box_point_details(
         &self,
+        known: &mut SelectionReads,
         series: &SeriesConfig,
         point_index: &usize,
         result: &mut serde_json::Value,
@@ -244,7 +242,7 @@ impl ChartCtx<'_> {
             (points.positions.clone(), *point_index),
             (points.values.clone(), *point_index),
         ];
-        let values = self.renderer.web_read_selection_samples(&samples).await?;
+        let values = self.renderer.web_read_selection_samples(known, &samples)?;
         result["index"] = serde_json::json!(point_index);
         result["position"] = serde_json::json!(values[0].is_finite().then_some(values[0]));
         result["value"] = serde_json::json!(values[1].is_finite().then_some(values[1]));
@@ -288,8 +286,9 @@ impl ChartCtx<'_> {
         Ok(())
     }
 
-    async fn point_details(
+    fn point_details(
         &self,
+        known: &mut SelectionReads,
         series: SeriesConfig,
         point_index: &usize,
         result: &mut serde_json::Value,
@@ -344,7 +343,7 @@ impl ChartCtx<'_> {
         if let Some(z) = &height {
             samples.push((z.clone(), *point_index));
         }
-        let values = self.renderer.web_read_selection_samples(&samples).await?;
+        let values = self.renderer.web_read_selection_samples(known, &samples)?;
         let mut last = values.len();
         if height.is_some() {
             last -= 1;
@@ -423,7 +422,7 @@ impl ChartCtx<'_> {
             if let Some(column) = &parallel.color_column {
                 samples.push((column.to_owned(), *point_index));
             }
-            let read = self.renderer.web_read_selection_samples(&samples).await?;
+            let read = self.renderer.web_read_selection_samples(known, &samples)?;
             let axes = parallel.columns.len();
             result["values"] = serde_json::json!(read[..axes]);
             if parallel.color_column.is_some() {
@@ -433,8 +432,9 @@ impl ChartCtx<'_> {
         Ok(())
     }
 
-    async fn box_details(
+    fn box_details(
         &self,
+        known: &mut SelectionReads,
         series: &SeriesConfig,
         bin_index: &usize,
         half: &Option<renderer::data_config::ViolinSide>,
@@ -505,11 +505,9 @@ impl ChartCtx<'_> {
             }
         }
         let values = match &reads {
-            Some(reads) => {
-                self.renderer
-                    .web_read_handle_samples(&reads[..count])
-                    .await?
-            }
+            Some(reads) => self
+                .renderer
+                .web_read_handle_samples(known, &reads[..count])?,
             None => Vec::new(),
         };
         result["index"] = serde_json::json!(bin_index);
@@ -521,8 +519,9 @@ impl ChartCtx<'_> {
         Ok(())
     }
 
-    async fn range_bar_details(
+    fn range_bar_details(
         &self,
+        known: &mut SelectionReads,
         series: &SeriesConfig,
         bin_index: &usize,
         result: &mut serde_json::Value,
@@ -566,8 +565,7 @@ impl ChartCtx<'_> {
         }
         let values = self
             .renderer
-            .web_read_selection_samples(&samples[..count])
-            .await?;
+            .web_read_selection_samples(known, &samples[..count])?;
         result["index"] = serde_json::json!(bin_index);
         for (name, value) in names.iter().zip(&values) {
             result[*name] = serde_json::json!(value.is_finite().then_some(*value));
@@ -617,8 +615,9 @@ impl ChartCtx<'_> {
         Ok(())
     }
 
-    async fn category_bar_details(
+    fn category_bar_details(
         &self,
+        known: &mut SelectionReads,
         series: &SeriesConfig,
         bin_index: &usize,
         result: &mut serde_json::Value,
@@ -661,8 +660,7 @@ impl ChartCtx<'_> {
         let (_, values) = series.category_bar_columns(groups.direction);
         let values = self
             .renderer
-            .web_read_selection_samples(&[(values.to_owned(), *bin_index)])
-            .await?;
+            .web_read_selection_samples(known, &[(values.to_owned(), *bin_index)])?;
         result["index"] = serde_json::json!(bin_index);
         result["value"] = serde_json::json!(values[0]);
         result["direction"] = serde_json::json!(groups.direction);
@@ -771,8 +769,9 @@ impl ChartCtx<'_> {
         Ok(())
     }
 
-    async fn mesh_triangle_details(
+    fn mesh_triangle_details(
         &self,
+        known: &mut SelectionReads,
         series: &SeriesConfig,
         triangle_index: &usize,
         result: &mut serde_json::Value,
@@ -788,14 +787,10 @@ impl ChartCtx<'_> {
         let first = triangle_index
             .checked_mul(3)
             .ok_or_else(|| web_error("stale", "selected triangle is outside the mesh"))?;
-        let corners = self
-            .renderer
-            .web_read_handle_indices(&[
-                (indices, first),
-                (indices, first + 1),
-                (indices, first + 2),
-            ])
-            .await?;
+        let corners = self.renderer.web_read_handle_indices(
+            known,
+            &[(indices, first), (indices, first + 1), (indices, first + 2)],
+        )?;
         let faces = mesh.values.at == renderer::MeshValueLocation::Faces;
         // On a 3D chart the triangle's heights too (#210), read last.
         let height = self
@@ -824,8 +819,7 @@ impl ChartCtx<'_> {
         });
         let values = self
             .renderer
-            .web_read_selection_samples(&samples[..count])
-            .await?;
+            .web_read_selection_samples(known, &samples[..count])?;
         let finite = |v: f64| v.is_finite().then_some(v);
         result["index"] = serde_json::json!(triangle_index);
         result["vertices"] = serde_json::json!(corners);
@@ -854,14 +848,16 @@ impl ChartCtx<'_> {
 /// The page-level calls of this file (#722): they read and write the
 /// renderer only, never a chart's state.
 pub(in crate::web) trait SelectionDetailsPage {
-    async fn web_histogram_bin_details(
+    fn web_histogram_bin_details(
         &self,
+        known: &mut SelectionReads,
         series: &SeriesConfig,
         bin_index: &usize,
         result: &mut serde_json::Value,
     ) -> Result<(), JsValue>;
-    async fn web_matrix_cell_details(
+    fn web_matrix_cell_details(
         &self,
+        known: &mut SelectionReads,
         series: &SeriesConfig,
         x_index: &usize,
         y_index: &usize,
@@ -886,8 +882,9 @@ pub(in crate::web) trait SelectionDetailsPage {
         index: &usize,
         result: &mut serde_json::Value,
     ) -> Result<(), JsValue>;
-    async fn web_molecule_bond_details(
+    fn web_molecule_bond_details(
         &self,
+        known: &mut SelectionReads,
         series: &SeriesConfig,
         bond_index: &usize,
         result: &mut serde_json::Value,
@@ -895,8 +892,9 @@ pub(in crate::web) trait SelectionDetailsPage {
 }
 
 impl SelectionDetailsPage for WindowedRenderer<'static> {
-    async fn web_histogram_bin_details(
+    fn web_histogram_bin_details(
         &self,
+        known: &mut SelectionReads,
         series: &SeriesConfig,
         bin_index: &usize,
         result: &mut serde_json::Value,
@@ -915,13 +913,14 @@ impl SelectionDetailsPage for WindowedRenderer<'static> {
                 (&series.y_column, &series.x_column)
             }
         };
-        let values = self
-            .web_read_selection_samples(&[
+        let values = self.web_read_selection_samples(
+            known,
+            &[
                 (edges.clone(), *bin_index),
                 (edges.clone(), bin_index + 1),
                 (heights.clone(), *bin_index),
-            ])
-            .await?;
+            ],
+        )?;
         result["index"] = serde_json::json!(bin_index);
         result["bin_start"] = serde_json::json!(values[0]);
         result["bin_end"] = serde_json::json!(values[1]);
@@ -930,8 +929,9 @@ impl SelectionDetailsPage for WindowedRenderer<'static> {
         Ok(())
     }
 
-    async fn web_matrix_cell_details(
+    fn web_matrix_cell_details(
         &self,
+        known: &mut SelectionReads,
         series: &SeriesConfig,
         x_index: &usize,
         y_index: &usize,
@@ -1000,7 +1000,7 @@ impl SelectionDetailsPage for WindowedRenderer<'static> {
         if let Some(color) = surface_color {
             samples.push((grid_column(color)?, sample_index));
         }
-        let values = self.web_read_selection_samples(&samples).await?;
+        let values = self.web_read_selection_samples(known, &samples)?;
         result["x_index"] = serde_json::json!(x_index);
         result["y_index"] = serde_json::json!(y_index);
         result["x"] = serde_json::json!(if edges {
@@ -1120,8 +1120,9 @@ impl SelectionDetailsPage for WindowedRenderer<'static> {
         Ok(())
     }
 
-    async fn web_molecule_bond_details(
+    fn web_molecule_bond_details(
         &self,
+        known: &mut SelectionReads,
         series: &SeriesConfig,
         bond_index: &usize,
         result: &mut serde_json::Value,
@@ -1141,7 +1142,7 @@ impl SelectionDetailsPage for WindowedRenderer<'static> {
             }
             None => 2,
         };
-        let values = self.web_read_selection_samples(&samples[..count]).await?;
+        let values = self.web_read_selection_samples(known, &samples[..count])?;
         let atom = |v: f64| (v.is_finite() && v >= 0.0 && v.fract() == 0.0).then_some(v as u64);
         result["index"] = serde_json::json!(bond_index);
         result["atoms"] = serde_json::json!([atom(values[0]), atom(values[1])]);

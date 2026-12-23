@@ -291,15 +291,6 @@ impl FiggyPage {
         self.renderer.web_submitted_work()
     }
 
-    /// Compile the drawable-series fit-bound engine without drawing, and
-    /// the stacked category-bar reduction when the chart draws a stacked
-    /// group (#466). On wasm this uses `createComputePipelineAsync`. Series
-    /// registration and drawing do not do this; `autoFitAll` does.
-    #[wasm_bindgen(js_name = ensureExtentEngine)]
-    pub async fn ensure_extent_engine(&mut self) -> Result<(), JsValue> {
-        self.renderer.web_ensure_extent_engine().await
-    }
-
     /// One draw step of `firstFrameReady` and `seriesReady` (#722): draw
     /// chart `chart` (again, when `again`, though nothing changed) and
     /// report whether the frame drew every series. While a series'
@@ -367,35 +358,6 @@ impl FiggyPage {
 
     pub fn readiness(&mut self) -> FiggyReadiness {
         self.renderer.web_readiness()
-    }
-
-    /// Prepare the resident Cartesian pipeline groups while reporting the
-    /// current stage as `{ scope, stage, phase }` objects. Separate bounded
-    /// renderers, nonresident matrix/tile pipelines and future chart-specific
-    /// allocations are outside this scope. The chart is mutably
-    /// borrowed until the Promise settles; hosts must keep their normal
-    /// async busy gate active and queue chart work rather than calling the
-    /// kernel from the callback. An exception the callback throws rejects
-    /// the returned promise with it once the prewarm returns; later stages
-    /// are not reported.
-    #[wasm_bindgen(js_name = prewarmAllWithProgress)]
-    pub async fn prewarm_all_with_progress(
-        &mut self,
-        chart: String,
-        #[wasm_bindgen(js_name = onEvent, unchecked_param_type = "FiggyInitProgressCallback")]
-        on_event: js_sys::Function,
-    ) -> Result<(), JsValue> {
-        self.chart(&chart)?
-            .prewarm_all_with_progress(on_event)
-            .await
-    }
-
-    /// Prepare the same resident Cartesian groups as prewarm_all_with_progress,
-    /// without a progress callback. The host must prevent other calls on this
-    /// kernel until the Promise settles; wasm-bindgen does not queue them.
-    #[wasm_bindgen(js_name = prewarmAll)]
-    pub async fn prewarm_all(&mut self, chart: String) -> Result<(), JsValue> {
-        self.chart(&chart)?.prewarm_all().await
     }
 
     /// Process pending pool maintenance and draw only when visual state is
@@ -1009,49 +971,6 @@ impl FiggyPage {
         target: f64,
     ) -> Result<(), JsValue> {
         self.chart(chart)?.fit_vector_scale(series_id, target)
-    }
-
-    /// Fit the axes of the active layer to the union of that layer's
-    /// series, leaving a uniform `padding` fraction of the data span as
-    /// margin on each side (`0.0` = no padding, `0.05` = 5%
-    /// top/bottom/left/right). This is the whole fit policy — no rounding
-    /// of the range ends; ticks land on nice values inside the range by
-    /// themselves. Hosts should call this instead of re-deriving ranges.
-    ///
-    /// The active layer (`setActiveLayer`) decides which axes move:
-    /// `Base` and `Annotations` fit the parent's `bottom_x` and `left_y`,
-    /// `Subplot(i)` fits subplot `i`'s, and `Overlay(n)` /
-    /// `SubplotOverlay(i, n)` fit that overlay's own axes: its Y axis, and
-    /// its X axis while its `link_x` is off. An axis fits every series
-    /// drawn against it (`Config::layer_of_series`). A linked axis
-    /// (`link_x`, `link_y` of a subplot or an overlay) is one axis shared
-    /// by its link group: it fits the series of every chart and overlay in
-    /// the group and the range moves the whole group, whichever member is
-    /// active. X and Y links are followed separately. By default an overlay
-    /// follows its chart's X axis and has its own Y axis, so its series
-    /// count towards that X axis and not towards `left_y`. An axis that is not linked fits its own chart's
-    /// series only; to fit every layer, set each layer active in turn and
-    /// call this again.
-    ///
-    /// Each series contributes its exact original GPU primitive domain:
-    /// valid adjacent segments for line-only mode, paired finite points
-    /// for point-bearing modes, and enabled error endpoints. The reduction
-    /// is compiled on first fit (`createComputePipelineAsync` on wasm),
-    /// and the renderer reuses a series' extent while its columns are
-    /// unchanged (`begin_auto_fit_all`). Category bars fit their value
-    /// axis: grouped bars and percent stacks from their columns' statistics
-    /// (`0..=100` for percent stacks), and a stacked group to its actual
-    /// per-category stacks (#466), the largest positive and the smallest
-    /// negative sum, which a GPU reduction over the resident columns
-    /// measures for every fit and reads back as two values; its pipeline
-    /// compiles on the first such fit. Matrix-backed series use the same
-    /// engine to return the
-    /// exact cell/sample-lattice bounds; only histograms remain a metadata
-    /// union because their uploaded edge column already is their geometry.
-    /// Series registration itself does not submit GPU work.
-    #[wasm_bindgen(js_name = autoFitAll)]
-    pub async fn auto_fit_all(&mut self, chart: String, padding: f64) -> Result<(), JsValue> {
-        self.chart(&chart)?.auto_fit_all(padding).await
     }
 
     /// Fit the shared z axis to every column the colourbar maps: matrix
@@ -1963,45 +1882,6 @@ impl FiggyPage {
         self.chart(chart)?.zoom_view(factor)
     }
 
-    /// Compile the GPU picker and prepare it for the current chart.
-    /// Repeated calls, including retries, reuse renderer-owned state.
-    #[wasm_bindgen(js_name = prewarmGpuPicking)]
-    pub async fn prewarm_gpu_picking(&mut self, chart: String) -> Result<(), JsValue> {
-        self.chart(&chart)?.prewarm_gpu_picking().await
-    }
-
-    /// Pick at canvas pixel `(x, y)` (#381): a hit when the chart's drawn
-    /// data has ink within `max_distance_px` of it and the topmost series
-    /// that drew the nearest inked pixel has point data, naming that
-    /// series' datum nearest to the cursor. Ink of a body series (bars,
-    /// bins, cells) answers no point hit; `pickData` answers its typed hit.
-    /// Resolves to an object
-    /// `{ source_id, series_id, point_index, distance_px, nearest }`:
-    /// `nearest` lists every pickable series' datum nearest to the cursor
-    /// (`{ layer, source_id, series_id, point_index, distance_px }`), and
-    /// when no drawn ink is within `max_distance_px` the point fields are
-    /// `null` and `nearest` is still filled (#381). A streamed display's
-    /// pick resolves to `{ source_id, series_id, point_index, distance_px }`
-    /// or `undefined` on a miss, as before.
-    /// On a chart that draws value labels a label under the pointer wins
-    /// (it is drawn over the data): the hit then names the label's series,
-    /// its category as `point_index`, and its `label_id`
-    /// (`"series:<series_id>:label:<index>"`), which `pressValueLabel`
-    /// takes to drag it.
-    /// The `<figgy-chart>` facade normalizes `undefined` to `null`.
-    ///
-    /// `x`, `y` and `max_distance_px` are physical canvas pixels.
-    #[wasm_bindgen(js_name = pickPoint, unchecked_return_type = "FiggyPointPick | undefined")]
-    pub async fn pick_point(
-        &mut self,
-        chart: String,
-        x: f32,
-        y: f32,
-        #[wasm_bindgen(js_name = maxDistancePx)] max_distance_px: f32,
-    ) -> Result<JsValue, JsValue> {
-        self.chart(&chart)?.pick_point(x, y, max_distance_px).await
-    }
-
     /// Press on a value label: the label a `pickPoint` or `pickData` hit
     /// names under the pointer, by its `label_id`
     /// (`"series:<series_id>:label:<index>"`). The label becomes the typed
@@ -2136,30 +2016,6 @@ impl FiggyPage {
             .next_view_point_index(source_id, series_id, current, forward)
     }
 
-    /// Pick at canvas pixel `(x, y)` (#381, #399): the series that owns
-    /// the drawn ink nearest to the cursor decides. A point-data owner
-    /// answers its datum nearest to the cursor, a body or fill owner its
-    /// typed hit; value labels and DataLess series, which draw no ink
-    /// mask, answer by their typed hit. Unlike `pickPoint`, this includes
-    /// histogram bins, canonical heatmap cells and contour levels.
-    /// `distance_px` is the distance to the picked datum and can exceed
-    /// `max_distance_px`. Before the chart's first drawn frame nothing is
-    /// picked. The tagged result contains only stable
-    /// source/series indices plus `distance_px`; values and geometry stay
-    /// in the renderer's GPU-backed SSoT. Resolves to `undefined` on miss.
-    ///
-    /// `x`, `y` and `max_distance_px` are physical canvas pixels.
-    #[wasm_bindgen(js_name = pickData, unchecked_return_type = "FiggyDataPick | undefined")]
-    pub async fn pick_data(
-        &mut self,
-        chart: String,
-        x: f32,
-        y: f32,
-        #[wasm_bindgen(js_name = maxDistancePx)] max_distance_px: f32,
-    ) -> Result<JsValue, JsValue> {
-        self.chart(&chart)?.pick_data(x, y, max_distance_px).await
-    }
-
     /// Replace the chart's selection (`picked_data`). Passing `null` clears
     /// it.
     #[wasm_bindgen(js_name = setPickedData)]
@@ -2232,16 +2088,6 @@ impl FiggyPage {
     #[wasm_bindgen(js_name = hasSelection)]
     pub fn has_selection(&mut self, chart: &str) -> Result<bool, JsValue> {
         self.chart(chart)?.has_selection()
-    }
-
-    /// Inspect the first resident typed selection as an object, or `null`
-    /// when none is selected. Only selected GPU samples are read back. Histograms
-    /// expose `bin_start`, `bin_end`, `value`, and `orientation`; the value
-    /// is the stored height (also valid for weighted/density histograms).
-    /// Point and matrix selections expose their coordinates and cell value.
-    #[wasm_bindgen(js_name = selectionDetails, unchecked_return_type = "FiggySelectionDetails | null")]
-    pub async fn selection_details(&mut self, chart: String) -> Result<JsValue, JsValue> {
-        self.chart(&chart)?.selection_details().await
     }
 
     /// Install the renderer's bounded streaming resources once. `limits`

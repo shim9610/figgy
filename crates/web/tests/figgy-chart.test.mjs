@@ -362,6 +362,41 @@ async function loadFacade({ initImpl, createImpl } = {}) {
     _continueReleaseUnusedGpuMemory(step) {
       return step.take();
     }
+    // The page's step calls (#722), each run by the chart kernel's mock
+    // of the call the steps replace.
+    mockStep(id, run) {
+      const kernel = this.kernels.get(id);
+      let value;
+      let done = false;
+      return {
+        async wait() { value = await run(kernel); done = true; },
+        isDone: () => done,
+        needsStream: () => false,
+        result: () => value,
+        details: () => value,
+        free() {},
+      };
+    }
+    _beginPick(id, x, y, max, data) {
+      return this.mockStep(id, (k) => (data ? k.pickData(x, y, max) : k.pickPoint(x, y, max)));
+    }
+    _continuePick() {}
+    _beginSelectionDetails(id) {
+      return this.mockStep(id, (k) => k.selectionDetails());
+    }
+    _continueSelectionDetails() {}
+    _beginAutoFitAll(id, padding) {
+      return this.mockStep(id, (k) => k.autoFitAll(padding));
+    }
+    _continueAutoFitAll() {}
+    _beginPrewarm(id, group, onEvent) {
+      return this.mockStep(id, (k) => {
+        if (group === "extent") return k.ensureExtentEngine();
+        if (group === "picking") return k.prewarmGpuPicking();
+        return onEvent === undefined ? k.prewarmAll() : k.prewarmAllWithProgress(onEvent);
+      });
+    }
+    _continuePrewarm() {}
     _drawStep(id) {
       this.framed = this.kernels.get(id);
       return true;
@@ -411,6 +446,7 @@ async function loadFacade({ initImpl, createImpl } = {}) {
 
   return {
     Element: facade.namespace.FiggyChartElement,
+    Page: facade.namespace.FiggyPage,
     state,
     document,
     browserWindow: context.window,
@@ -3839,4 +3875,34 @@ test("the element takes option objects and keeps text only for the document form
   assert.deepEqual(kernel.calls, []);
   assert.equal(typeof element.addLineSeries, "undefined");
   assert.equal(typeof element.annotationIndex, "undefined");
+});
+
+test("a streaming wait holds the page and every other call refuses with page_busy (#722)", async () => {
+  const cancel = deferred();
+  const kernel = makeKernel("held", { cancelImpl: () => cancel.promise });
+  const other = makeKernel("other");
+  const kernels = [kernel, other];
+  const { Page } = await loadFacade({ createImpl: () => Promise.resolve(kernels.shift()) });
+  const page = await Page.create({});
+  await page.raw.addChart("held", new FakeCanvas());
+  await page.raw.addChart("other", new FakeCanvas());
+  const held = page.chart("held");
+  const elsewhere = page.chart("other");
+
+  const waiting = held._cancelStreamingAndWait();
+  await flushTasks();
+  assert.equal(page.busy, true);
+  for (const call of [
+    () => elsewhere.pickPoint(1, 2, 4),
+    () => elsewhere.exportPng(1),
+    () => page.shaderSet(),
+    () => held._cancelStreamingAndWait(),
+  ]) {
+    assert.throws(call, (error) => error?.code === "page_busy");
+  }
+
+  cancel.resolve();
+  await waiting;
+  assert.equal(page.busy, false);
+  await elsewhere.pickPoint(1, 2, 4);
 });

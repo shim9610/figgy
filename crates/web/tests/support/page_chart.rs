@@ -75,7 +75,7 @@ impl PageChart {
     }
 
     pub async fn ensure_extent_engine(&mut self) -> Result<(), JsValue> {
-        self.page.ensure_extent_engine().await
+        super::page_chart_steps::prewarm(&mut self.page, &self.id, "extent", None).await
     }
 
     pub fn frame_complete(&mut self) -> bool {
@@ -98,13 +98,11 @@ impl PageChart {
         &mut self,
         on_event: js_sys::Function,
     ) -> Result<(), JsValue> {
-        self.page
-            .prewarm_all_with_progress(self.id.clone(), on_event)
-            .await
+        super::page_chart_steps::prewarm(&mut self.page, &self.id, "all", Some(on_event)).await
     }
 
     pub async fn prewarm_all(&mut self) -> Result<(), JsValue> {
-        self.page.prewarm_all(self.id.clone()).await
+        super::page_chart_steps::prewarm(&mut self.page, &self.id, "all", None).await
     }
 
     pub fn frame(&mut self) -> Result<(), JsValue> {
@@ -330,7 +328,7 @@ impl PageChart {
     }
 
     pub async fn auto_fit_all(&mut self, padding: f64) -> Result<(), JsValue> {
-        self.page.auto_fit_all(self.id.clone(), padding).await
+        super::page_chart_steps::auto_fit_all(&mut self.page, &self.id, padding).await
     }
 
     pub fn auto_fit_colorbar(&mut self, padding: f64) -> Result<(), JsValue> {
@@ -653,7 +651,7 @@ impl PageChart {
     }
 
     pub async fn prewarm_gpu_picking(&mut self) -> Result<(), JsValue> {
-        self.page.prewarm_gpu_picking(self.id.clone()).await
+        super::page_chart_steps::prewarm(&mut self.page, &self.id, "picking", None).await
     }
 
     pub async fn pick_point(
@@ -662,9 +660,7 @@ impl PageChart {
         y: f32,
         max_distance_px: f32,
     ) -> Result<JsValue, JsValue> {
-        self.page
-            .pick_point(self.id.clone(), x, y, max_distance_px)
-            .await
+        super::page_chart_steps::pick(&mut self.page, &self.id, x, y, max_distance_px, false).await
     }
 
     pub fn press_value_label(&mut self, label_id: &str) -> Result<bool, JsValue> {
@@ -733,9 +729,7 @@ impl PageChart {
         y: f32,
         max_distance_px: f32,
     ) -> Result<JsValue, JsValue> {
-        self.page
-            .pick_data(self.id.clone(), x, y, max_distance_px)
-            .await
+        super::page_chart_steps::pick(&mut self.page, &self.id, x, y, max_distance_px, true).await
     }
 
     pub fn set_picked_data(&mut self, picked: JsValue) -> Result<(), JsValue> {
@@ -764,10 +758,6 @@ impl PageChart {
 
     pub fn has_selection(&mut self) -> Result<bool, JsValue> {
         self.page.has_selection(&self.id)
-    }
-
-    pub async fn selection_details(&mut self) -> Result<JsValue, JsValue> {
-        self.page.selection_details(self.id.clone()).await
     }
 
     pub fn configure_streaming(&mut self, limits: JsValue) -> Result<(), JsValue> {

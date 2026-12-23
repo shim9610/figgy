@@ -424,7 +424,12 @@ impl ChartCtx<'_> {
         Ok(())
     }
 
-    pub(crate) async fn auto_fit_all(&mut self, padding: f64) -> Result<(), JsValue> {
+    /// Begin `autoFitAll` (#722): `Ok(None)` when it is done already (a
+    /// streamed chart's fit is a request the stream answers), else the
+    /// ticket of the reduction, or `Err(EngineNotReady)` mapped to `None`
+    /// ticket with `needs_engine` when the first fit needs the extent
+    /// engine compiled first.
+    pub(crate) fn begin_auto_fit_all(&mut self, padding: f64) -> Result<AutoFitBegin, JsValue> {
         // A monotonic chart is auto-scaled by its full call (#271).
         if self.c.monotonic.is_some() {
             return Err(web_error(
@@ -434,27 +439,26 @@ impl ChartCtx<'_> {
         }
         if self.request_stream_auto_fit(padding)? {
             self.request_host_redraw();
-            return Ok(());
+            return Ok(AutoFitBegin::Done);
         }
-        let ticket = match self
+        match self
             .renderer
             .chart(self.c.chart_id)
             .and_then(|chart| chart.begin_auto_fit_all(padding))
         {
+            // The first fit that needs a reduction compiles the engine.
             Err(renderer::FiggyError::GpuExtent(renderer::GpuExtentError::EngineNotReady)) => {
-                // The first fit that needs a reduction compiles the engine.
-                self.renderer
-                    .ensure_errorbar_extent_engine()
-                    .await
-                    .map_err(js_err)?;
-                self.renderer
-                    .chart(self.c.chart_id)
-                    .and_then(|chart| chart.begin_auto_fit_all(padding))
-                    .map_err(js_err)?
+                Ok(AutoFitBegin::NeedsEngine)
             }
-            ticket => ticket.map_err(js_err)?,
-        };
-        let resolved = ticket.resolve().await.map_err(js_err)?;
+            ticket => Ok(AutoFitBegin::Ticket(ticket.map_err(js_err)?)),
+        }
+    }
+
+    /// Commit a resolved `autoFitAll`.
+    pub(crate) fn commit_auto_fit_all(
+        &mut self,
+        resolved: renderer::ResolvedAutoFitAll,
+    ) -> Result<(), JsValue> {
         self.renderer
             .commit_auto_fit_all(resolved)
             .map_err(js_err)?;
@@ -1447,4 +1451,11 @@ impl DecorationsPage for WindowedRenderer<'static> {
         })?;
         Ok(item)
     }
+}
+
+/// How `autoFitAll` began.
+pub(crate) enum AutoFitBegin {
+    Done,
+    NeedsEngine,
+    Ticket(renderer::AutoFitAllTicket),
 }

@@ -11,7 +11,10 @@ mod steps;
 mod surface;
 
 pub(crate) use steps::{ExportFormat, ExportState};
-pub use steps::{FiggyExportStep, FiggyPoolRelease};
+pub use steps::{
+    FiggyAutoFit, FiggyExportStep, FiggyPickStep, FiggyPoolRelease, FiggyPrewarm,
+    FiggySelectionRead,
+};
 
 pub(crate) use surface::CanvasSurface;
 
@@ -29,7 +32,7 @@ pub struct FiggyPage {
     /// The `onProgress` callback the page was made with: `addChart`
     /// reports each chart's `chart resources` and `first frame` stages to
     /// it, as each chart's own creation did before (#722).
-    on_progress: Option<js_sys::Function>,
+    pub(super) on_progress: Option<js_sys::Function>,
 }
 
 /// One chart on the page: its id, its canvas surface and its state.
