@@ -30,12 +30,15 @@ struct MapDraw {
     // The tile's buffer as a fraction of its edge (FGM header `buffer`).
     buffer: f32,
     // The section's streams as words of the arena (the tile's payload base
-    // plus the FGM offsets), read from its table entry on the CPU.
+    // plus the FGM offsets), read from its table entry on the CPU. A fill's
+    // outline draws no triangles: there `indices` holds its edge flags
+    // when the section has them (`widths` byte 3).
     vertices: u32,
     indices: u32,
     items: u32,
     starts: u32,
-    // The FGM section kind, index width and item width in bytes 0, 1, 2.
+    // The FGM section kind, index width and item width in bytes 0, 1, 2;
+    // byte 3 is 1 when `indices` holds the outline's edge flags.
     widths: u32,
     vertex_count: u32,
     // The style's index; `MAP_BACKGROUND` draws the background.
@@ -75,6 +78,9 @@ struct MapSection {
     items: u32,
     item_width: u32,
     starts: u32,
+    // A fill outline's edge flags as a word of the arena; 0: none, every
+    // edge is stroked.
+    edges: u32,
 }
 
 // The section of draw `d`.
@@ -88,7 +94,19 @@ fn map_section(d: MapDraw) -> MapSection {
     s.indices = d.indices;
     s.items = d.items;
     s.starts = d.starts;
+    s.edges = select(0u, d.indices, (d.widths >> 24u) != 0u);
     return s;
+}
+
+// Whether ring edge `j` of a fill section with edge flags (from vertex `j`
+// to the next of its ring) is stroked: its flag is clear
+// (`crates/model/MAP.md`). `w` is the flag word of edge `k`, read already.
+fn map_edge_stroked_near(s: MapSection, w: u32, k: u32, j: u32) -> bool {
+    var word = w;
+    if j / 32u != k / 32u {
+        word = map_arena[s.edges + j / 32u];
+    }
+    return ((word >> (j % 32u)) & 1u) == 0u;
 }
 
 // Element `i` of a stream of 2- or 4-byte values starting at word `start`.

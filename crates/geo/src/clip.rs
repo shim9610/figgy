@@ -6,11 +6,27 @@
 //! Douglas–Peucker would first drop it (`f64::INFINITY` for path ends and
 //! clip intersections), so a level keeps the vertices whose importance
 //! exceeds its squared tolerance. This is the scheme of geojson-vt.
+//!
+//! A ring vertex also carries whether the edge from it to the next vertex
+//! of its ring was made by a clip ([`CUT`]): the ring clip marks the edges
+//! it adds along its boundary, a deeper clip keeps the mark, and the tiler
+//! writes it as the fill's edge flags so the outline skips the edge. Both
+//! ends of a marked edge are clip points (importance infinite), so
+//! simplification never merges a marked edge with an unmarked one.
 
 use crate::store::{Layer, Poly};
 
-/// One vertex: world x, world y, importance.
-pub(crate) type Pt = [f64; 3];
+/// One vertex: world x, world y, importance, and [`CUT`] or 0 for the
+/// edge to the next vertex of its ring (always 0 on lines).
+pub(crate) type Pt = [f64; 4];
+
+/// `Pt[3]` of a vertex whose edge to the next ring vertex a clip made.
+pub(crate) const CUT: f64 = 1.0;
+
+/// Whether the edge from `p` to the next vertex of its ring a clip made.
+pub(crate) fn is_cut(p: &Pt) -> bool {
+    p[3] == CUT
+}
 
 /// The geometry of one layer inside one tile (or the whole world at the
 /// root).
@@ -63,7 +79,7 @@ impl Geo {
             let first = geo.starts.len() as u32 - 1;
             let mut count = 0;
             for p in poly.first_path..poly.first_path + poly.path_count {
-                load(&layer.coords[layer.path(p)], true, &mut scratch);
+                load(layer, p, true, &mut scratch);
                 if scratch.len() >= 3 {
                     geo.push_path(&scratch);
                     count += 1;
@@ -80,7 +96,7 @@ impl Geo {
             }
         }
         for &(feature, path) in &layer.lines {
-            load(&layer.coords[layer.path(path)], false, &mut scratch);
+            load(layer, path, false, &mut scratch);
             if scratch.len() >= 2 {
                 let i = geo.push_path(&scratch);
                 geo.lines.push((feature, i));
@@ -142,7 +158,10 @@ impl Geo {
                     let i = out.push_path(line);
                     out.lines.push((feature, i));
                 }
-                Side::Crossing => clip_line(line, bounds, feature, &mut a, out),
+                Side::Crossing => clip_line(line, bounds, &mut a, &mut |piece| {
+                    let i = out.push_path(piece);
+                    out.lines.push((feature, i));
+                }),
             }
         }
         for &(feature, [x, y]) in &self.points {
@@ -158,11 +177,17 @@ impl Geo {
     }
 }
 
-/// Copies a path into `out` with Douglas–Peucker importances. A ring loses
-/// its closing vertex.
-fn load(coords: &[[f64; 2]], ring: bool, out: &mut Vec<Pt>) {
+/// Copies path `path` of `layer` into `out` with Douglas–Peucker
+/// importances and, for a ring, its cut edges. A ring loses its closing
+/// vertex.
+fn load(layer: &Layer, path: u32, ring: bool, out: &mut Vec<Pt>) {
+    let range = layer.path(path);
     out.clear();
-    out.extend(coords.iter().map(|&[x, y]| [x, y, 0.0]));
+    out.extend(range.clone().map(|i| {
+        let [x, y] = layer.coords[i];
+        let cut = if ring && layer.is_cut(i) { CUT } else { 0.0 };
+        [x, y, 0.0, cut]
+    }));
     if ring {
         // Treat the ring as closed for the importances, then open it.
         if out.len() >= 2 && out[0][..2] == out[out.len() - 1][..2] {
@@ -175,6 +200,14 @@ fn load(coords: &[[f64; 2]], ring: bool, out: &mut Vec<Pt>) {
         out.push(first);
         importance(out);
         out.pop();
+        // A cut edge's ends are clip points: never simplified away.
+        let n = out.len();
+        for k in 0..n {
+            if is_cut(&out[k]) {
+                out[k][2] = f64::INFINITY;
+                out[(k + 1) % n][2] = f64::INFINITY;
+            }
+        }
     } else {
         importance(out);
     }
@@ -256,6 +289,9 @@ fn classify(path: &[Pt], b: [f64; 4]) -> Side {
 }
 
 /// Sutherland–Hodgman against the four edges of `b`. The result is in `a`.
+/// The edge each pass adds along its boundary, from the point where the
+/// ring leaves to the point where it comes back, is marked [`CUT`]; every
+/// other edge keeps the mark of the edge it is part of.
 pub(crate) fn clip_ring(ring: &[Pt], b: [f64; 4], a: &mut Vec<Pt>, tmp: &mut Vec<Pt>) {
     a.clear();
     a.extend_from_slice(ring);
@@ -277,11 +313,18 @@ pub(crate) fn clip_ring(ring: &[Pt], b: [f64; 4], a: &mut Vec<Pt>, tmp: &mut Vec
             let (ci, pi) = (inside(&cur), inside(&prev));
             if ci {
                 if !pi {
-                    tmp.push(intersect(&prev, &cur, edge, b));
+                    // Entering: the edge on to `cur` is part of prev..cur.
+                    let mut entry = intersect(&prev, &cur, edge, b);
+                    entry[3] = prev[3];
+                    tmp.push(entry);
                 }
                 tmp.push(cur);
             } else if pi {
-                tmp.push(intersect(&prev, &cur, edge, b));
+                // Leaving: the edge from here runs along the boundary to
+                // the next entry.
+                let mut exit = intersect(&prev, &cur, edge, b);
+                exit[3] = CUT;
+                tmp.push(exit);
             }
         }
         core::mem::swap(a, tmp);
@@ -300,28 +343,34 @@ fn intersect(p: &Pt, q: &Pt, edge: usize, b: [f64; 4]) -> Pt {
         p[0] + (q[0] - p[0]) * t,
         p[1] + (q[1] - p[1]) * t,
         f64::INFINITY,
+        0.0,
     ];
     r[axis] = value;
     r
 }
 
-/// Liang–Barsky per segment; each run of kept segments becomes a line.
-fn clip_line(line: &[Pt], b: [f64; 4], feature: u32, piece: &mut Vec<Pt>, out: &mut Geo) {
+/// Liang–Barsky per segment; each run of kept segments is passed to
+/// `emit`, its ends clip points.
+pub(crate) fn clip_line(
+    line: &[Pt],
+    b: [f64; 4],
+    piece: &mut Vec<Pt>,
+    emit: &mut dyn FnMut(&[Pt]),
+) {
     piece.clear();
-    let flush = |piece: &mut Vec<Pt>, out: &mut Geo| {
+    let flush = |piece: &mut Vec<Pt>, emit: &mut dyn FnMut(&[Pt])| {
         if piece.len() >= 2 {
             piece[0][2] = f64::INFINITY;
             let last = piece.len() - 1;
             piece[last][2] = f64::INFINITY;
-            let i = out.push_path(piece);
-            out.lines.push((feature, i));
+            emit(piece);
         }
         piece.clear();
     };
     for w in line.windows(2) {
         let (p, q) = (w[0], w[1]);
         match clip_segment(p, q, b) {
-            None => flush(piece, out),
+            None => flush(piece, emit),
             Some((t0, t1)) => {
                 let at = |t: f64, src: &Pt| -> Pt {
                     if t == 0.0 {
@@ -333,21 +382,22 @@ fn clip_line(line: &[Pt], b: [f64; 4], feature: u32, piece: &mut Vec<Pt>, out: &
                             p[0] + (q[0] - p[0]) * t,
                             p[1] + (q[1] - p[1]) * t,
                             f64::INFINITY,
+                            0.0,
                         ]
                     }
                 };
                 if piece.is_empty() || t0 > 0.0 {
-                    flush(piece, out);
+                    flush(piece, emit);
                     piece.push(at(t0, &q));
                 }
                 piece.push(at(t1, &q));
                 if t1 < 1.0 {
-                    flush(piece, out);
+                    flush(piece, emit);
                 }
             }
         }
     }
-    flush(piece, out);
+    flush(piece, emit);
 }
 
 fn clip_segment(p: Pt, q: Pt, b: [f64; 4]) -> Option<(f64, f64)> {
@@ -381,7 +431,7 @@ mod tests {
     use super::*;
 
     fn pt(x: f64, y: f64) -> Pt {
-        [x, y, 0.0]
+        [x, y, 0.0, 0.0]
     }
 
     #[test]
@@ -396,6 +446,25 @@ mod tests {
     }
 
     #[test]
+    fn ring_clip_marks_the_edges_it_adds() {
+        // A rectangle reaching past the box's right side, its left edge
+        // marked as cut already: the clip adds one edge along x = 1, marked,
+        // and the left edge keeps its mark. The cut sides of the top and
+        // bottom edges are not marked.
+        let mut ring = [pt(0.2, 0.2), pt(1.5, 0.2), pt(1.5, 0.8), pt(0.2, 0.8)];
+        ring[3][3] = CUT;
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        clip_ring(&ring, [0.0, 0.0, 1.0, 1.0], &mut a, &mut b);
+        let n = a.len();
+        let cut: Vec<[f64; 4]> = (0..n)
+            .filter(|&k| is_cut(&a[k]))
+            .map(|k| [a[k][0], a[k][1], a[(k + 1) % n][0], a[(k + 1) % n][1]])
+            .collect();
+        assert_eq!(cut, [[1.0, 0.2, 1.0, 0.8], [0.2, 0.8, 0.2, 0.2]]);
+        assert_eq!(n, 4);
+    }
+
+    #[test]
     fn line_split_into_pieces() {
         // In, out, in again.
         let line = [pt(0.1, 0.5), pt(2.0, 0.5), pt(2.0, 0.6), pt(0.2, 0.6)];
@@ -404,7 +473,10 @@ mod tests {
             ..Geo::default()
         };
         let mut piece = Vec::new();
-        clip_line(&line, [0.0, 0.0, 1.0, 1.0], 7, &mut piece, &mut geo);
+        clip_line(&line, [0.0, 0.0, 1.0, 1.0], &mut piece, &mut |run| {
+            let i = geo.push_path(run);
+            geo.lines.push((7, i));
+        });
         assert_eq!(geo.lines.len(), 2);
         let first = geo.path(geo.lines[0].1);
         assert_eq!(first[0][..2], [0.1, 0.5]);
