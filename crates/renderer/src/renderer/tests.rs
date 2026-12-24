@@ -17282,6 +17282,7 @@ fn a_stepped_vector_export_writes_the_awaited_document() {
                     step = renderer.continue_vector_export(job, image).unwrap();
                 }
                 crate::VectorExportStep::Done(document) => break (document, images),
+                crate::VectorExportStep::Marks(..) => panic!("an image export writes no marks"),
                 crate::VectorExportStep::NotReady(_) => panic!("native exports never wait"),
             }
         }

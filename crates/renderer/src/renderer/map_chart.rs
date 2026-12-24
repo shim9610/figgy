@@ -539,11 +539,7 @@ impl MapChartMut<'_> {
             let Some(chart) = self.renderer.linked_charts(self.id).nth(index) else {
                 break;
             };
-            let chart_options = crate::ExportOptions {
-                scope: crate::ExportScope::Document,
-                scale: options.scale,
-                clear: crate::Color::new(0.0, 0.0, 0.0, 0.0),
-            };
+            let chart_options = crate::ExportOptions::document(options.scale);
             match self
                 .renderer
                 .begin_export_rgba(crate::ExportSource::Registered(chart), chart_options)?

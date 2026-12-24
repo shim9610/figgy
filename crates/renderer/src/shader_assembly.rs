@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 103;
+pub const FRAGMENT_COUNT: usize = 105;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -170,6 +170,8 @@ fragment_table!(
     "data_render/molecule/molecule_shared.wgsl",
     "data_render/parallel_columnar.wgsl",
     "data_render/scatter_columnar.wgsl",
+    "data_render/scatter_entry.wgsl",
+    "data_render/scatter_emit.wgsl",
     "data_render/surface_mesh/surface_entry.wgsl",
     "data_render/surface_mesh/surface_input_grid.wgsl",
     "data_render/surface_mesh/surface_input_mesh.wgsl",
@@ -407,6 +409,10 @@ pub(crate) use assembled_by_set_step;
 #[cfg(any(test, feature = "test-internals"))]
 pub const MODULES: &[(&str, Assembled)] = &[
     ("scatter", crate::data_render::SCATTER_SHADER),
+    (
+        "scatter_emit",
+        crate::data_render::SCATTER_EMIT_SHADER_BY_SET.full,
+    ),
     ("line", crate::data_render::LINE_SHADER),
     ("errorbar", crate::data_render::ERRORBAR_SHADER),
     ("bar", crate::data_render::BAR_SHADER),
@@ -483,6 +489,10 @@ pub const MODULES: &[(&str, Assembled)] = &[
 #[cfg(any(test, feature = "test-internals", target_arch = "wasm32"))]
 pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     ("scatter", crate::data_render::SCATTER_SHADER_BY_SET),
+    (
+        "scatter_emit",
+        crate::data_render::SCATTER_EMIT_SHADER_BY_SET,
+    ),
     ("line", crate::data_render::LINE_SHADER_BY_SET),
     ("errorbar", crate::data_render::ERRORBAR_SHADER_BY_SET),
     ("bar", crate::data_render::BAR_SHADER_BY_SET),

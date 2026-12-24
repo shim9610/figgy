@@ -1165,6 +1165,7 @@ mod tests {
                                     style_bg: &sbg,
                                     style_map_bg: None,
                                     value_map_bg: None,
+                                    value_map: None,
                                     quad_vb: &quad,
                                     pool_buffer: buffer,
                                     x,

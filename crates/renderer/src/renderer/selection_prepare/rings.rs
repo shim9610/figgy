@@ -173,6 +173,7 @@ impl PrepareContext<'_> {
             style_map_bg: precise_pick_style_map
                 .map(|map| columns.mapped_point_bg.unwrap_or(&map.bind_group)),
             value_map_bg,
+            value_map: self.scatter_value_map_buffers(cfg, precise_pick_style_map.is_some()),
             quad_vb: &self.quad_vb,
             pool_buffer: column_buffer,
             x: x_h,

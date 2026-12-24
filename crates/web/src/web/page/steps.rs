@@ -42,6 +42,12 @@ pub(crate) enum ExportState {
     /// A vector export with its last image read back: the page writes it
     /// and takes the next step.
     VectorImage(renderer::VectorExport, renderer::RasterImage),
+    /// A vector export with one chunk of data marks submitted (#752):
+    /// await reads it back.
+    Marks(renderer::VectorExport, renderer::VectorMarksTicket),
+    /// A vector export with its last chunk of marks read back: the page
+    /// writes it and takes the next step.
+    VectorMarks(renderer::VectorExport, renderer::VectorMarks),
     /// A raster export's image.
     Image(renderer::RasterImage),
     /// A vector export's document.
@@ -83,6 +89,7 @@ impl ExportState {
         match step {
             renderer::VectorExportStep::NotReady(readiness) => Self::NotReady(readiness),
             renderer::VectorExportStep::Image(export, ticket) => Self::Vector(export, ticket),
+            renderer::VectorExportStep::Marks(export, ticket) => Self::Marks(export, ticket),
             renderer::VectorExportStep::Done(document) => Self::Done(document),
         }
     }
@@ -133,8 +140,11 @@ impl FiggyExportStep {
     /// What to do with this step next (see the type).
     pub fn next(&self) -> String {
         match &self.state {
-            ExportState::NotReady(_) | ExportState::Raster(_) | ExportState::Vector(..) => "wait",
-            ExportState::VectorImage(..) => "continue",
+            ExportState::NotReady(_)
+            | ExportState::Raster(_)
+            | ExportState::Vector(..)
+            | ExportState::Marks(..) => "wait",
+            ExportState::VectorImage(..) | ExportState::VectorMarks(..) => "continue",
             ExportState::Image(_) => "png",
             ExportState::Done(_) => "document",
             ExportState::Spent if self.waited => "begin_again",
@@ -157,6 +167,9 @@ impl FiggyExportStep {
             }
             ExportState::Vector(export, ticket) => {
                 ExportState::VectorImage(export, ticket.resolve().await.map_err(js_err)?)
+            }
+            ExportState::Marks(export, ticket) => {
+                ExportState::VectorMarks(export, ticket.resolve().await.map_err(js_err)?)
             }
             other => other,
         };
@@ -301,6 +314,14 @@ impl FiggyPage {
                 step.state = ExportState::from_vector(next);
                 Ok(())
             }
+            ExportState::VectorMarks(export, marks) => {
+                let next = self
+                    .renderer
+                    .continue_vector_export_marks(export, marks)
+                    .map_err(js_err)?;
+                step.state = ExportState::from_vector(next);
+                Ok(())
+            }
             other => {
                 step.state = other;
                 Err(step_error(
@@ -315,7 +336,10 @@ impl FiggyPage {
     #[wasm_bindgen(js_name = _cancelExport)]
     pub fn cancel_export(&mut self, step: &mut FiggyExportStep) {
         match std::mem::replace(&mut step.state, ExportState::Spent) {
-            ExportState::Vector(export, _) | ExportState::VectorImage(export, _) => {
+            ExportState::Vector(export, _)
+            | ExportState::VectorImage(export, _)
+            | ExportState::Marks(export, _)
+            | ExportState::VectorMarks(export, _) => {
                 self.renderer.cancel_vector_export(export);
             }
             _ => {}

@@ -1,0 +1,425 @@
+//! Vector data marks in the SVG export (#752, phase 1: scatter markers and
+//! their picked highlight rings).
+//!
+//! - The file's own picture (`support/svg_raster.rs` paints its elements in
+//!   order, independently of the renderer) is the PNG export of the same
+//!   document at 1x and 2x: every shape, filled and open, a colour map and
+//!   a size map, decorations included.
+//! - A series past one chunk of records is written whole, every point a
+//!   mark (rule 10).
+//! - The default export is byte for byte the image export; two exports of
+//!   one document write the same bytes; the PDF export and series the
+//!   emit does not write refuse marks with an error, never an image.
+#![cfg(not(target_arch = "wasm32"))]
+
+use test_gpu::BlockOn as _;
+#[path = "support/harness.rs"]
+mod harness;
+#[path = "support/svg_raster.rs"]
+mod svg_raster;
+#[path = "support/gpu.rs"]
+mod test_gpu;
+use harness::{SCALES, renderer_with};
+
+use renderer::data_config::{DataScatterStyleConfig, ScatterShape, XySeries};
+use renderer::layout::{ChartArea, Rect};
+use renderer::{
+    Chart, Color, DataRenderType, ExportOptions, ExportSource, FiggyError, Renderer, SeriesConfig,
+    VectorData,
+};
+
+const POOL_BYTES: u64 = 64 * 1024 * 1024;
+
+const SHAPES: [ScatterShape; 26] = [
+    ScatterShape::Circle,
+    ScatterShape::Square,
+    ScatterShape::Triangle,
+    ScatterShape::Diamond,
+    ScatterShape::Cross,
+    ScatterShape::CircleFilled,
+    ScatterShape::SquareFilled,
+    ScatterShape::TriangleFilled,
+    ScatterShape::DiamondFilled,
+    ScatterShape::TriangleDown,
+    ScatterShape::TriangleLeft,
+    ScatterShape::TriangleRight,
+    ScatterShape::Plus,
+    ScatterShape::Pentagon,
+    ScatterShape::Hexagon,
+    ScatterShape::Octagon,
+    ScatterShape::Star,
+    ScatterShape::TriangleDownFilled,
+    ScatterShape::TriangleLeftFilled,
+    ScatterShape::TriangleRightFilled,
+    ScatterShape::PlusFilled,
+    ScatterShape::CrossFilled,
+    ScatterShape::PentagonFilled,
+    ScatterShape::HexagonFilled,
+    ScatterShape::OctagonFilled,
+    ScatterShape::StarFilled,
+];
+
+fn chart(width: u32, height: u32) -> Chart {
+    let mut config = renderer::default::default_config();
+    config.chart_area = ChartArea(Rect {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    });
+    config.legend.visible = false;
+    let mut chart = Chart::new(config);
+    chart.set_x_range(-0.5, 6.5);
+    chart.set_y_range(-0.5, 4.5);
+    chart
+}
+
+fn scatter(id: &str, x: &str, y: &str, style: DataScatterStyleConfig) -> SeriesConfig {
+    SeriesConfig::new(id, x, y, DataRenderType::Xy(XySeries::scatter(style)))
+}
+
+fn upload(r: &mut Renderer, name: &str, values: Vec<f64>) {
+    r.add_columns(&[(name, &values as &dyn renderer::ColumnSource)])
+        .expect("upload");
+}
+
+/// One series per shape on a 7 × 4 grid, in two colours, half of them
+/// translucent.
+fn shape_grid(r: &mut Renderer) -> Vec<SeriesConfig> {
+    SHAPES
+        .iter()
+        .enumerate()
+        .map(|(i, shape)| {
+            let (x, y) = ((i % 7) as f64, (i / 7) as f64);
+            upload(r, &format!("x{i}"), vec![x]);
+            upload(r, &format!("y{i}"), vec![y]);
+            let color = if i % 2 == 0 {
+                Color::from_rgb8(200, 40, 40)
+            } else {
+                Color::new(0.1, 0.3, 0.8, 0.6)
+            };
+            scatter(
+                &format!("s{i}"),
+                &format!("x{i}"),
+                &format!("y{i}"),
+                DataScatterStyleConfig::new()
+                    .with_point_shape(shape.clone())
+                    .with_point_size(14.0 + (i % 3) as f32 * 4.0)
+                    .with_point_color(color),
+            )
+        })
+        .collect()
+}
+
+fn marks(scale: f32) -> ExportOptions {
+    ExportOptions::document(scale).with_vector_data(VectorData::Marks)
+}
+
+fn svg(r: &mut Renderer, chart: &Chart, series: &[SeriesConfig], options: ExportOptions) -> String {
+    r.export_svg(ExportSource::Chart { chart, series }, options)
+        .block_on()
+        .expect("SVG export")
+}
+
+fn png(
+    r: &mut Renderer,
+    chart: &Chart,
+    series: &[SeriesConfig],
+    scale: f32,
+) -> renderer::RasterImage {
+    r.export_rgba(
+        ExportSource::Chart { chart, series },
+        ExportOptions::document(scale),
+    )
+    .block_on()
+    .expect("PNG export")
+}
+
+/// The `<image>`s of `text` that overlap the chart's data area at `scale`.
+fn data_images(text: &str, chart: &Chart, scale: f32) -> usize {
+    let config = chart.config().scaled(scale);
+    let area = config.data_area().expect("a data area");
+    let num = |tag: &str, key: &str| -> f32 {
+        let at = tag.find(&format!(" {key}=\"")).expect("an image attribute") + key.len() + 3;
+        tag[at..at + tag[at..].find('"').unwrap()].parse().unwrap()
+    };
+    text.match_indices("<image ")
+        .filter(|(at, _)| {
+            let tag = &text[*at..*at + text[*at..].find('>').unwrap()];
+            let (x, y) = (num(tag, "x"), num(tag, "y"));
+            let (w, h) = (num(tag, "width"), num(tag, "height"));
+            x < (area.x + area.width) as f32
+                && x + w > area.x as f32
+                && y < (area.y + area.height) as f32
+                && y + h > area.y as f32
+        })
+        .count()
+}
+
+/// How far an independent rasterizer's edges may lie from the PNG's.
+fn reach(scale: f32) -> u32 {
+    scale.ceil() as u32 + 1
+}
+
+#[test]
+fn every_marker_shape_is_written_as_the_png_draws_it() {
+    let gpu = harness::fresh_gpu();
+    let _ = gpu;
+    let mut r = renderer_with(POOL_BYTES);
+    let series = shape_grid(&mut r);
+    let chart = chart(420, 300);
+    for scale in SCALES {
+        let text = svg(&mut r, &chart, &series, marks(scale));
+        assert_eq!(
+            data_images(&text, &chart, scale),
+            0,
+            "{scale}x: a marks export embeds no data image"
+        );
+        let uses = text.matches("<use xlink:href=\"#m").count();
+        let circles = text.matches("<circle").count();
+        assert_eq!(uses + circles, SHAPES.len(), "{scale}x: one mark per point");
+        svg_raster::assert_same_picture(
+            &png(&mut r, &chart, &series, scale),
+            &svg_raster::rasterize(&text),
+            reach(scale),
+            8,
+            &format!("shapes at {scale}x"),
+        );
+    }
+}
+
+/// A series with a colour map, a size map, a style table indexed by a
+/// column and a sparse override, two of its points picked.
+fn mapped_series(r: &mut Renderer, chart: &mut Chart) -> Vec<SeriesConfig> {
+    use renderer::config::{ColorBarOptions, DataSelectionsConfig, PickedDataRef};
+    use renderer::data_config::{
+        DataScatterPointStyleConfig, DataScatterPointStyleOverride, PointColorMap, PointSizeMap,
+    };
+    let n = 24;
+    upload(r, "mx", (0..n).map(|i| (i % 6) as f64 + 0.2).collect());
+    upload(r, "my", (0..n).map(|i| (i / 6) as f64 + 0.3).collect());
+    upload(r, "mc", (0..n).map(|i| i as f64).collect());
+    upload(r, "ms", (0..n).map(|i| ((i * 7) % 24) as f64).collect());
+    upload(r, "mi", (0..n).map(|i| (i % 3) as f64).collect());
+    let table = vec![
+        DataScatterPointStyleConfig::new().with_point_shape(Some(ScatterShape::DiamondFilled)),
+        DataScatterPointStyleConfig::new().with_point_shape(Some(ScatterShape::Star)),
+        DataScatterPointStyleConfig::new()
+            .with_point_shape(Some(ScatterShape::Square))
+            .with_point_color(Some(Color::from_rgb8(30, 30, 30))),
+    ];
+    let overrides = vec![DataScatterPointStyleOverride {
+        index: 5,
+        style: DataScatterPointStyleConfig::new()
+            .with_point_shape(Some(ScatterShape::PlusFilled))
+            .with_point_size(Some(20.0)),
+    }];
+    let config = chart.config_mut();
+    let mut bar = ColorBarOptions::new();
+    bar.axis.min = 0.0;
+    bar.axis.max = 23.0;
+    config.colorbar = Some(bar);
+    config.picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(
+                [3, 17]
+                    .map(|point_index| PickedDataRef::Point {
+                        source_id: None,
+                        series_id: "mapped".into(),
+                        point_index,
+                    })
+                    .to_vec(),
+            )
+            .with_highlight_color(Color::new(1.0, 0.0, 1.0, 1.0))
+            .with_outline_width_px(2.0),
+    );
+    vec![scatter(
+        "mapped",
+        "mx",
+        "my",
+        DataScatterStyleConfig::new()
+            .with_point_shape(ScatterShape::CircleFilled)
+            .with_point_size(8.0)
+            .with_point_color(Color::from_rgb8(200, 40, 40))
+            .with_point_style_table(Some(table))
+            .with_point_style_index_column(Some("mi".into()))
+            .with_point_style_overrides(Some(overrides))
+            .with_point_color_map(Some(PointColorMap::new("mc")))
+            .with_point_size_map(Some(PointSizeMap::new("ms", 0.0, 23.0, 3.0, 11.0))),
+    )]
+}
+
+#[test]
+fn mapped_styles_and_picked_rings_are_written_as_the_png_draws_them() {
+    let mut r = renderer_with(POOL_BYTES);
+    let mut chart = chart(420, 300);
+    let series = mapped_series(&mut r, &mut chart);
+    for scale in SCALES {
+        let text = svg(&mut r, &chart, &series, marks(scale));
+        if let Ok(dir) = std::env::var("FIGGY_PICTURE_DUMP") {
+            std::fs::write(format!("{dir}/mapped_{scale}.svg"), &text).unwrap();
+        }
+        // The colour bar's ramp is chrome, an image beside the data.
+        assert_eq!(
+            data_images(&text, &chart, scale),
+            0,
+            "{scale}x: no data image"
+        );
+        svg_raster::assert_same_picture(
+            &png(&mut r, &chart, &series, scale),
+            &svg_raster::rasterize(&text),
+            reach(scale),
+            8,
+            &format!("mapped at {scale}x"),
+        );
+    }
+}
+
+#[test]
+fn the_default_export_is_the_image_export() {
+    let mut r = renderer_with(POOL_BYTES);
+    let series = shape_grid(&mut r);
+    let chart = chart(420, 300);
+    let image = svg(&mut r, &chart, &series, ExportOptions::document(1.0));
+    let explicit = svg(
+        &mut r,
+        &chart,
+        &series,
+        ExportOptions::document(1.0).with_vector_data(VectorData::Image),
+    );
+    assert_eq!(image, explicit);
+    assert!(image.contains("<image"));
+    let a = svg(&mut r, &chart, &series, marks(2.0));
+    let b = svg(&mut r, &chart, &series, marks(2.0));
+    assert_eq!(a, b, "the same document writes the same bytes");
+}
+
+#[test]
+fn a_series_past_one_chunk_is_written_whole() {
+    let mut r = renderer_with(POOL_BYTES);
+    // Past one chunk of records, so the export reads several chunks.
+    let n = (renderer::VECTOR_MARKS_CHUNK_BYTES / 48) as usize * 2 + 1234;
+    let xs: Vec<f64> = (0..n).map(|i| (i % 640) as f64 / 100.0).collect();
+    let ys: Vec<f64> = (0..n).map(|i| (i / 640) as f64 / 100.0).collect();
+    upload(&mut r, "bx", xs);
+    upload(&mut r, "by", ys);
+    let series = vec![scatter(
+        "big",
+        "bx",
+        "by",
+        DataScatterStyleConfig::new()
+            .with_point_shape(ScatterShape::SquareFilled)
+            .with_point_size(3.0)
+            .with_point_color(Color::from_rgb8(20, 120, 60)),
+    )];
+    let text = svg(&mut r, &chart(300, 200), &series, marks(1.0));
+    assert_eq!(text.matches("<use xlink:href=\"#m").count(), n);
+}
+
+#[test]
+fn marks_are_refused_where_they_are_not_written() {
+    let mut r = renderer_with(POOL_BYTES);
+    let series = shape_grid(&mut r);
+    let chart = chart(420, 300);
+    let pdf = r
+        .export_pdf(
+            ExportSource::Chart {
+                chart: &chart,
+                series: &series,
+            },
+            marks(1.0),
+        )
+        .block_on();
+    assert!(
+        matches!(pdf, Err(FiggyError::InvalidConfig { .. })),
+        "the PDF export refuses marks: {pdf:?}"
+    );
+    upload(&mut r, "lx", vec![0.0, 1.0, 2.0]);
+    upload(&mut r, "ly", vec![0.0, 2.0, 1.0]);
+    let line = vec![SeriesConfig::new(
+        "line",
+        "lx",
+        "ly",
+        DataRenderType::Xy(XySeries::line(Default::default())),
+    )];
+    let refused = r
+        .export_svg(
+            ExportSource::Chart {
+                chart: &chart,
+                series: &line,
+            },
+            marks(1.0),
+        )
+        .block_on();
+    assert!(
+        matches!(&refused, Err(FiggyError::VectorDataUnsupported { series_id, .. }) if series_id == "line"),
+        "a line series is not written as marks yet: {refused:?}"
+    );
+}
+
+#[test]
+fn the_stepped_export_writes_the_same_marks_and_refuses_a_stale_column() {
+    use renderer::VectorExportStep;
+    let mut r = renderer_with(POOL_BYTES);
+    let n = (renderer::VECTOR_MARKS_CHUNK_BYTES / 48) as usize + 10;
+    upload(
+        &mut r,
+        "bx",
+        (0..n).map(|i| (i % 600) as f64 / 100.0).collect(),
+    );
+    upload(
+        &mut r,
+        "by",
+        (0..n).map(|i| (i / 600) as f64 / 40.0).collect(),
+    );
+    let mut series = shape_grid(&mut r);
+    series.push(scatter(
+        "big",
+        "bx",
+        "by",
+        DataScatterStyleConfig::new()
+            .with_point_shape(ScatterShape::Circle)
+            .with_point_size(2.0)
+            .with_point_color(Color::from_rgb8(20, 120, 60)),
+    ));
+    let chart = chart(420, 300);
+    let source = ExportSource::Chart {
+        chart: &chart,
+        series: &series,
+    };
+    let awaited = svg(&mut r, &chart, &series, marks(1.0));
+    let mut step = r.begin_export_svg(source, marks(1.0)).unwrap();
+    let mut chunks = 0;
+    let stepped = loop {
+        step = match step {
+            VectorExportStep::Marks(export, ticket) => {
+                chunks += 1;
+                // The renderer is free while the marks are read back.
+                png(&mut r, &chart, &series, 1.0);
+                let marks = ticket.resolve().block_on().unwrap();
+                r.continue_vector_export_marks(export, marks).unwrap()
+            }
+            VectorExportStep::Done(renderer::VectorDocument::Svg(text)) => break text,
+            VectorExportStep::Image(..) => panic!("a marks export of scatters draws no image"),
+            _ => panic!("an SVG on native"),
+        };
+    };
+    assert_eq!(stepped, awaited);
+    assert!(
+        chunks >= SHAPES.len() + 2,
+        "one chunk per layer, two for the big one"
+    );
+
+    let VectorExportStep::Marks(export, ticket) = r.begin_export_svg(source, marks(1.0)).unwrap()
+    else {
+        panic!("the first step emits marks");
+    };
+    let marks = ticket.resolve().block_on().unwrap();
+    upload(&mut r, "late", vec![1.0]);
+    let stale = r.continue_vector_export_marks(export, marks);
+    assert!(
+        matches!(stale, Err(FiggyError::StaleStateToken { .. })),
+        "an upload between steps fails the next step"
+    );
+}

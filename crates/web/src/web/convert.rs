@@ -76,6 +76,7 @@ pub(crate) fn figgy_error_code(error: &renderer::FiggyError) -> std::borrow::Cow
         E::DeviceLost { .. } => "device_lost",
         E::PollThreadStartFailed { .. } => "poll_thread_start_failed",
         E::MonotonicSourceRequired { .. } => "monotonic_source_required",
+        E::VectorDataUnsupported { .. } => "vector_data_unsupported",
         E::Monotonic { .. } => "monotonic",
         E::UnknownMonotonicGroup { .. } => "unknown_monotonic_group",
         E::AsyncWaitUnavailable => "async_wait_unavailable",
