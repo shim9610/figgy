@@ -200,7 +200,11 @@ fn mapped_series(r: &mut Renderer, chart: &mut Chart) -> Vec<SeriesConfig> {
     upload(r, "mx", (0..n).map(|i| (i % 6) as f64 + 0.2).collect());
     upload(r, "my", (0..n).map(|i| (i / 6) as f64 + 0.3).collect());
     upload(r, "mc", (0..n).map(|i| i as f64).collect());
-    upload(r, "ms", (0..n).map(|i| ((i * 7 + 17) % 24) as f64).collect());
+    upload(
+        r,
+        "ms",
+        (0..n).map(|i| ((i * 7 + 17) % 24) as f64).collect(),
+    );
     upload(r, "mi", (0..n).map(|i| (i % 3) as f64).collect());
     let table = vec![
         DataScatterPointStyleConfig::new().with_point_shape(Some(ScatterShape::DiamondFilled)),
