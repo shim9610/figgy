@@ -20,12 +20,19 @@ use figgy_geo::PmTilesSource;
 use renderer::{Color, MapCamera, MapConfig, MapLabelStyle, MapLayerStyle, Renderer};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
     let path = args
         .next()
         .ok_or("usage: map_bench ARCHIVE [WIDTH HEIGHT] [--path LON,LAT,ZOOM:LON,LAT,ZOOM]")?;
-    let width: u32 = args.next().map_or(Ok(1920), |a| a.parse())?;
-    let height: u32 = args.next().map_or(Ok(1080), |a| a.parse())?;
+    // The size is optional: a flag right after the archive keeps 1920x1080.
+    let mut size = |default: u32| -> Result<u32, std::num::ParseIntError> {
+        match args.next_if(|a| !a.starts_with("--")) {
+            Some(a) => a.parse(),
+            None => Ok(default),
+        }
+    };
+    let width = size(1920)?;
+    let height = size(1080)?;
     // The fly-through's ends; by default from the whole world to Europe at
     // zoom 7.
     let mut flight = [[-20.0, 20.0, 1.0], [10.0, 48.0, 7.0]];

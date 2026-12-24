@@ -555,6 +555,13 @@ export class FiggyPage {
   // instead of starting loads of their own.
   mapLoads = new Map();
 
+  // A turn per map chart, taken by each call that changes its feature
+  // selection (`pick`, `stepSelection`, `clearSelection`, `setDocument`,
+  // `setDocumentJson`): a `pick` that waited for the metadata selects only
+  // if no such call came after it, so a slow pick never replaces a newer
+  // selection.
+  mapSelectionTurns = new Map();
+
   // Remove map archive `id`; refused with `in_use` while a map chart reads
   // it. Resolves whether the archive was on the page.
   removeMapArchive(id) {
@@ -741,10 +748,18 @@ export class FiggyPage {
       }
       return step;
     };
+    const turn = () => {
+      const next = (page.mapSelectionTurns.get(id) ?? 0) + 1;
+      page.mapSelectionTurns.set(id, next);
+      return next;
+    };
     const own = {
       id,
       page: raw,
-      free: () => { raw.removeChart(id); },
+      free: () => {
+        raw.removeChart(id);
+        page.mapSelectionTurns.delete(id);
+      },
       frame: () => page.mapLoad(id, archive()),
       firstFrameReady: async () => {
         await page.mapLoad(id, archive());
@@ -752,7 +767,17 @@ export class FiggyPage {
       },
       resize: (width, height) => raw.mapResize(id, width, height),
       hover: async (x, y) => raw.mapHover(id, await described(x, y)),
-      pick: async (x, y, toggle) => raw.mapPick(id, await described(x, y), Boolean(toggle)),
+      // A pick overtaken by a later selection change while it waited
+      // changes nothing and returns the selection as it stands.
+      pick: async (x, y, toggle) => {
+        const mine = turn();
+        const step = await described(x, y);
+        if (page.mapSelectionTurns.get(id) !== mine) {
+          step.free();
+          return raw.mapSelection(id);
+        }
+        return raw.mapPick(id, step, Boolean(toggle));
+      },
       // Synchronous: before the metadata is in, the feature comes without
       // its layer name and attributes, and a step does not wrap at a
       // layer's last feature. Each asks for the metadata.
@@ -761,6 +786,7 @@ export class FiggyPage {
         return raw.mapSelection(id);
       },
       stepSelection: (dx, dy) => {
+        turn();
         page.mapMetadataSoon(archive());
         return raw.mapStepSelection(id, dx, dy);
       },
@@ -786,9 +812,17 @@ export class FiggyPage {
           return undefined;
         }
         const call = raw[`map${name[0].toUpperCase()}${name.slice(1)}`];
-        return typeof call === "function"
-          ? page.guard(name, (...args) => call.call(raw, id, ...args))
-          : undefined;
+        if (typeof call !== "function") {
+          return undefined;
+        }
+        const selects = name === "clearSelection" || name === "setDocument"
+          || name === "setDocumentJson";
+        return page.guard(name, (...args) => {
+          if (selects) {
+            turn();
+          }
+          return call.call(raw, id, ...args);
+        });
       },
     });
   }

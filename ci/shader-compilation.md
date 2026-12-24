@@ -2131,3 +2131,35 @@ runs of each side put the candles' first pick at 857 against 560 ms and
 the points' GPU peak at 368 against 365 MiB with ranges apart; three more
 runs, in the opposite order, closed both gaps. The candles' first pick
 falls in two groups (about 510 and about 860 ms) on both sides.
+
+### The picked box and violin point's ring (#751, follow-up in #754)
+
+The selection ring of a picked raw box or violin point
+(`fs_box_point_selection`) floored its anti-aliasing width at `1e-4`
+where every other marker ring and fill now uses `MARKER_AA_MIN_PX`. With
+a floor above zero its edges were never equal, so it drew no hole, but its
+corner pixels on a square's diagonal were hard where the fill's are
+smoothed. It now takes `max(fwidth(d), MARKER_AA_MIN_PX)`. Only the `bar`
+module changes, by 12 bytes in each set (basic 280,394 → 280,406, full
+297,785 → 297,797); no binding, layout, entry point or pipeline changes,
+and the pipeline count is the same. The prewarm contract is regenerated.
+
+Scene `candles` (the bar module), before is 786bd9b3 (#754 before this
+change), after is this change, measured on 2026-12-24 as above.
+
+lavapipe, 3 runs a side:
+
+| Scene | First frame | Later frame | First pick | Peak RSS at the end |
+|---|---:|---:|---:|---:|
+| Candles, before | 0.66 s (0.64–0.68) | 0.56 s (0.55–0.56) | 0.37 s (0.34–0.38) | 167 MiB (166–167) |
+| Candles, after | 0.62 s (0.61–0.65) | 0.54 s (0.52–0.54) | 0.34 s (0.33–0.35) | 166 MiB (166–167) |
+
+Chromium + SwiftShader, 6 runs a side (three in each order; the GPU
+process's peak was not sampled this time, the lavapipe peak stands in):
+
+| Scene | First frame | Later frame | Picker warm-up | First pick |
+|---|---:|---:|---:|---:|
+| Candles, before | 1534 ms (1235–1718) | 249 ms (182–294) | 10 ms (8–15) | 402 ms (344–683) |
+| Candles, after | 1611 ms (1336–1899) | 196 ms (188–297) | 11 ms (8–13) | 420 ms (310–495) |
+
+Every median is inside the other side's range.

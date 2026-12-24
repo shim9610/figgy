@@ -727,7 +727,7 @@ fn vs_box_point_selection(@builtin(vertex_index) vi: u32, @builtin(instance_inde
 @fragment
 fn fs_box_point_selection(in: BoxPointVsOut) -> @location(0) vec4<f32> {
     let d = box_point_distance(in);
-    let aa = max(fwidth(d), 1e-4);
+    let aa = max(fwidth(d), MARKER_AA_MIN_PX);
     // Outside the drawn marker, `ring` pixels wide.
     let outer = 1.0 - smoothstep(-aa, aa, d - in.metrics.y);
     let inner = smoothstep(-aa, aa, d);
