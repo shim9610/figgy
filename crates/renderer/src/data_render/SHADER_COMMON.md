@@ -855,7 +855,10 @@ marker's local position `p` (y up, like NDC) to the contour of the base
 shape, and `marker_edge` turns it into the coverage edge — a filled marker
 covers `d < 0`, an outline (and an open plus or cross) draws a stroke of
 half-width `STROKE_HALF_PX` centred on `d == 0`. The fragment covers its pixel
-where the edge is below the anti-aliasing width; the picker's hit distance is
+where the edge is below the anti-aliasing width, `max(fwidth(d),
+MARKER_AA_MIN_PX)`: coarse derivatives read `fwidth(d)` as zero across a
+crease of the distance (a square's diagonal), and `smoothstep` with equal
+edges is undefined (#751). The picker's hit distance is
 `max(marker_edge(d, filled), 0)` evaluated at the cursor, with the canvas y
 axis flipped into the marker's frame. So a pick at distance zero is a pixel
 at least half covered, and every painted pixel is within one anti-aliasing
