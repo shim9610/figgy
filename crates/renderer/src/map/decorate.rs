@@ -618,6 +618,52 @@ impl super::MapFrame {
         )
     }
 
+    /// Move the label of `feature` by a pointer delta in logical pixels
+    /// (#699 phase 5): its offset in the label style of every style of its
+    /// layer that labels it is written or added, keeping `offsets` sorted
+    /// by feature. A host finds the label with a pick whose
+    /// [`crate::MapPick::label`] is set. The offset stays within the data
+    /// area's size each way; the frame keeps the dragged text inside the
+    /// data area and places it before the other labels. `None` when no
+    /// style of the layer has labels. Set the edited document on the chart
+    /// and prepare again before drawing or picking.
+    pub fn drag_label(
+        &self,
+        config: &mut MapConfig,
+        feature: model::map::MapFeature,
+        dx: f32,
+        dy: f32,
+    ) -> Option<NudgeResult> {
+        if !(dx.is_finite() && dy.is_finite()) {
+            return Some(NudgeResult::Rejected(NudgeReject::OutOfBounds));
+        }
+        let area = self.space.plot;
+        let mut found = false;
+        for style in &mut config.layers {
+            if style.layer != feature.layer {
+                continue;
+            }
+            let Some(label) = style.label.as_mut() else {
+                continue;
+            };
+            found = true;
+            let [x, y] = label.offset(feature.feature);
+            let moved = model::map::MapLabelOffset {
+                feature: feature.feature,
+                dx: (x + dx).clamp(-area.width, area.width),
+                dy: (y + dy).clamp(-area.height, area.height),
+            };
+            match label
+                .offsets
+                .binary_search_by_key(&feature.feature, |o| o.feature)
+            {
+                Ok(i) => label.offsets[i] = moved,
+                Err(i) => label.offsets.insert(i, moved),
+            }
+        }
+        found.then_some(NudgeResult::Moved)
+    }
+
     /// The resize handle of decoration `hit` (the data area) at `position`.
     pub fn decoration_resize_handle(
         &self,

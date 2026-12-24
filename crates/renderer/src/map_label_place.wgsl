@@ -50,8 +50,9 @@ fn map_label_record(c: u32) -> u32 {
     return lo;
 }
 
-// The dragged offset of `feature` under `style`, physical pixels.
-fn map_label_offset(style: MapLabelStyle, feature: u32) -> vec2<f32> {
+// The dragged offset of `feature` under `style`, physical pixels, in xy;
+// z is 1 when the label was dragged, 0 otherwise.
+fn map_label_offset(style: MapLabelStyle, feature: u32) -> vec3<f32> {
     var lo = style.info.y;
     var hi = lo + style.info.z;
     loop {
@@ -62,7 +63,7 @@ fn map_label_offset(style: MapLabelStyle, feature: u32) -> vec2<f32> {
         let o = map_label_styles[mid];
         let f = bitcast<u32>(o.x);
         if f == feature {
-            return o.yz;
+            return vec3<f32>(o.yz, 1.0);
         }
         if f < feature {
             lo = mid + 1u;
@@ -70,14 +71,14 @@ fn map_label_offset(style: MapLabelStyle, feature: u32) -> vec2<f32> {
             hi = mid;
         }
     }
-    return vec2<f32>(0.0, 0.0);
+    return vec3<f32>(0.0, 0.0, 0.0);
 }
 
 // Measures candidate `c` into `label_candidates`; returns its sort key,
 // rank `MAP_LABEL_REJECTED` when it has no cell, does not fit its line's
 // straight run or leaves the data area.
 fn map_label_measure(c: u32) -> vec4<u32> {
-    let rejected = vec4<u32>(MAP_LABEL_REJECTED, 0u, c, 0u);
+    let rejected = vec4<u32>(MAP_LABEL_REJECTED, 0u, c, 1u);
     let r = map_label_record(c);
     let d = map_draws[r];
     let s = map_section(d);
@@ -98,7 +99,9 @@ fn map_label_measure(c: u32) -> vec4<u32> {
     let feature = map_arena[d.features + k];
     let size = cell.text * (style.sizes.x / label_globals.constants.y);
     let half = size * 0.5;
-    let shift = map_label_offset(style, feature);
+    let offset = map_label_offset(style, feature);
+    let shift = offset.xy;
+    let dragged = offset.z > 0.0;
     var dir = vec2<f32>(1.0, 0.0);
     var center = anchor + shift;
     var lo = center - half;
@@ -135,6 +138,26 @@ fn map_label_measure(c: u32) -> vec4<u32> {
         hi = center + ext;
     }
     let area = label_globals.area;
+    if dragged {
+        // A dragged text stays inside the data area: moved back in at the
+        // edge it crossed. Its marker stays on its point.
+        let ext = select(
+            half,
+            vec2<f32>(
+                abs(dir.x) * half.x + abs(dir.y) * half.y,
+                abs(dir.y) * half.x + abs(dir.x) * half.y,
+            ),
+            placement == 3u,
+        );
+        let back = max(area.xy - (center - ext), vec2<f32>(0.0)) + min(area.zw - (center + ext), vec2<f32>(0.0));
+        center += back;
+        lo = center - ext;
+        hi = center + ext;
+        if placement == 1u && marker > 0.0 {
+            lo = min(lo, anchor - vec2<f32>(marker, marker));
+            hi = max(hi, anchor + vec2<f32>(marker, marker));
+        }
+    }
     if any(lo < area.xy) || any(hi > area.zw) {
         return rejected;
     }
@@ -148,7 +171,8 @@ fn map_label_measure(c: u32) -> vec4<u32> {
     out.k = k;
     out.flags = flags;
     label_candidates[c] = out;
-    return vec4<u32>(style.info.w, priority, c, 0u);
+    // Dragged labels place before every other: w is 0 for them.
+    return vec4<u32>(style.info.w, priority, c, select(1u, 0u, dragged));
 }
 
 // One invocation per sorted slot: a candidate's key, or a rejected key
@@ -162,7 +186,7 @@ fn cs_label_gather(
     if c >= label_globals.counts.w {
         return;
     }
-    var key = vec4<u32>(MAP_LABEL_REJECTED, 0u, c, 0u);
+    var key = vec4<u32>(MAP_LABEL_REJECTED, 0u, c, 1u);
     if c < label_globals.counts.z {
         key = map_label_measure(c);
     }
@@ -171,6 +195,9 @@ fn cs_label_gather(
 
 // Whether key `a` sorts before key `b`.
 fn map_label_before(a: vec4<u32>, b: vec4<u32>) -> bool {
+    if a.w != b.w {
+        return a.w < b.w;
+    }
     if a.x != b.x {
         return a.x < b.x;
     }

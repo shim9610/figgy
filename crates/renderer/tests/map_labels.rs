@@ -6,10 +6,11 @@
 
 use std::collections::HashMap;
 
+use model::layout::NudgeResult;
 use model::map::fgm::{self, LabelParams, LabelPlacement, SectionData, SectionKind};
 use renderer::{
     Color, ExportOptions, MapCamera, MapConfig, MapFeature, MapLabelOffset, MapLabelStyle,
-    MapLayerStyle, MapSource, RasterImage, Renderer, TileId, TileReply,
+    MapLayerStyle, MapPick, MapSource, RasterImage, Renderer, TileId, TileReply,
 };
 
 const GREEN: Color = Color::new(0.0, 1.0, 0.0, 1.0);
@@ -311,8 +312,19 @@ fn a_label_takes_its_feature_in_picks_and_shows_the_selection() {
             .prepare(&archive, (512, 512), scale)
             .unwrap();
         let at = |x: f32, y: f32| frame.pick([x, y]).unwrap().resolve_blocking().unwrap();
-        assert_eq!(at(130.0, 100.0), Some(MapFeature::new(1, 9)), "its text");
-        assert_eq!(at(100.0, 100.0), Some(MapFeature::new(1, 9)), "its marker");
+        let label = MapPick {
+            feature: MapFeature::new(1, 9),
+            label: true,
+        };
+        assert_eq!(at(130.0, 100.0), Some(label), "its text");
+        assert_eq!(
+            at(100.0, 100.0),
+            Some(MapPick {
+                label: false,
+                ..label
+            }),
+            "its marker"
+        );
         assert_eq!(at(130.0, 140.0), None);
     }
     // The selected label's halo takes the highlight colour.
@@ -430,4 +442,161 @@ fn label_sections_past_any_count_draw() {
     let image = export(&mut renderer, map, &archive, 1.0);
     save(&image, "map_labels_many.png");
     assert!(count(&image, 1, [0, 0, 512, 512], dark) > 500);
+}
+
+/// A drag found by a pick on the text moves the label, keeps the marker on
+/// its point, and wins over a label that placed first before the drag.
+#[test]
+fn a_label_picked_on_its_text_drags_and_places_first() {
+    let mut renderer = headless();
+    // Daejeon places first (priority 2) and covers the place Ulsan is
+    // dragged to.
+    let archive = archive(
+        &[
+            point_label([200.0, 300.0], 0, 2, "Daejeon"),
+            point_label([200.0, 100.0], 5, 9, "Ulsan"),
+        ],
+        &[],
+    );
+    let map = renderer.register_map_chart(config(label_style())).unwrap();
+    for scale in [1.0f32, 2.0] {
+        let s = scale as u32;
+        renderer
+            .map_chart(map)
+            .unwrap()
+            .set_config(config(label_style()))
+            .unwrap();
+        let frame = renderer
+            .map_chart(map)
+            .unwrap()
+            .prepare(&archive, (512, 512), scale)
+            .unwrap();
+        let pick = frame
+            .pick([225.0, 100.0])
+            .unwrap()
+            .resolve_blocking()
+            .unwrap();
+        let pick = pick.expect("Ulsan's text");
+        assert_eq!(pick.feature, MapFeature::new(1, 5));
+        assert!(pick.label);
+        let mut config = renderer.map_chart(map).unwrap().config().unwrap().clone();
+        assert_eq!(
+            frame.drag_label(&mut config, pick.feature, 0.0, 120.0),
+            Some(NudgeResult::Moved)
+        );
+        assert_eq!(
+            frame.drag_label(&mut config, pick.feature, 0.0, 80.0),
+            Some(NudgeResult::Moved)
+        );
+        let offsets = &config.layers[0].label.as_ref().unwrap().offsets;
+        assert_eq!(
+            offsets,
+            &[MapLabelOffset {
+                feature: 5,
+                dx: 0.0,
+                dy: 200.0
+            }]
+        );
+        renderer.map_chart(map).unwrap().set_config(config).unwrap();
+        let image = export(&mut renderer, map, &archive, scale);
+        save(&image, &format!("map_labels_dragged_{scale}x.png"));
+        assert_eq!(
+            count(&image, s, [207, 92, 280, 108], dark),
+            0,
+            "Ulsan's text left its place"
+        );
+        assert!(green(pixel(&image, 200 * s, 100 * s)), "its marker stays");
+        let ink = count(&image, s, [207, 292, 280, 308], dark);
+        assert!(
+            ink > 40 * (s * s) as usize,
+            "Ulsan's text at its offset: {ink}"
+        );
+        assert!(
+            !green(pixel(&image, 200 * s, 300 * s)),
+            "Daejeon gave way, its marker with it"
+        );
+        // The moved text picks as the label.
+        let frame = renderer
+            .map_chart(map)
+            .unwrap()
+            .prepare(&archive, (512, 512), scale)
+            .unwrap();
+        let moved = frame
+            .pick([225.0, 300.0])
+            .unwrap()
+            .resolve_blocking()
+            .unwrap();
+        assert_eq!(moved, Some(pick));
+    }
+}
+
+/// A label dragged past the data area stops at its edge, and its offset
+/// stops growing at the area's size.
+#[test]
+fn a_label_dragged_past_the_edge_stays_inside_the_data_area() {
+    let mut renderer = headless();
+    let archive = archive(&[point_label([400.0, 200.0], 3, 0, "Pohang")], &[]);
+    let map = renderer.register_map_chart(config(label_style())).unwrap();
+    let frame = renderer
+        .map_chart(map)
+        .unwrap()
+        .prepare(&archive, (512, 512), 1.0)
+        .unwrap();
+    let mut config = renderer.map_chart(map).unwrap().config().unwrap().clone();
+    let feature = MapFeature::new(1, 3);
+    for _ in 0..4 {
+        frame.drag_label(&mut config, feature, 500.0, 0.0).unwrap();
+    }
+    let offset = config.layers[0].label.as_ref().unwrap().offset(3);
+    assert_eq!(offset, [512.0, 0.0], "the area's width");
+    renderer.map_chart(map).unwrap().set_config(config).unwrap();
+    for scale in [1.0f32, 2.0] {
+        let s = scale as u32;
+        let image = export(&mut renderer, map, &archive, scale);
+        save(&image, &format!("map_labels_edge_{scale}x.png"));
+        let ink = count(&image, s, [440, 192, 512, 208], dark);
+        assert!(
+            ink > 40 * (s * s) as usize,
+            "the text at the right edge: {ink}"
+        );
+        assert!(green(pixel(&image, 400 * s, 200 * s)), "the marker stays");
+    }
+}
+
+/// Drags in any order keep the offsets sorted by feature, and the document
+/// keeps them; a layer without labels answers `None`.
+#[test]
+fn drags_keep_offsets_sorted_and_survive_the_document() {
+    let mut renderer = headless();
+    let archive = archive(
+        &[
+            point_label([100.0, 100.0], 1, 0, "A"),
+            point_label([100.0, 300.0], 7, 0, "B"),
+            point_label([300.0, 300.0], 4, 0, "C"),
+        ],
+        &[],
+    );
+    let map = renderer.register_map_chart(config(label_style())).unwrap();
+    let frame = renderer
+        .map_chart(map)
+        .unwrap()
+        .prepare(&archive, (512, 512), 1.0)
+        .unwrap();
+    let mut config = renderer.map_chart(map).unwrap().config().unwrap().clone();
+    for feature in [7, 1, 4, 7] {
+        frame
+            .drag_label(&mut config, MapFeature::new(1, feature), 3.0, -2.0)
+            .unwrap();
+    }
+    let offsets = &config.layers[0].label.as_ref().unwrap().offsets;
+    let order: Vec<(u32, f32)> = offsets.iter().map(|o| (o.feature, o.dx)).collect();
+    assert_eq!(order, [(1, 3.0), (4, 3.0), (7, 6.0)]);
+    assert_eq!(
+        frame.drag_label(&mut config, MapFeature::new(0, 1), 1.0, 1.0),
+        None
+    );
+    let json = serde_json::to_string(&config).unwrap();
+    let back: MapConfig = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, config);
+    renderer.map_chart(map).unwrap().set_config(back).unwrap();
 }

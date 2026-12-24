@@ -62,6 +62,11 @@ struct MapStyle {
 
 const MAP_BACKGROUND: u32 = 0xffffffffu;
 
+// The part word of a map pick (`map::pick`): a feature's geometry or
+// marker, or its label's text.
+const MAP_PICK_GEOMETRY: u32 = 0u;
+const MAP_PICK_LABEL: u32 = 1u;
+
 @group(0) @binding(0) var<uniform> map_globals: MapGlobals;
 @group(0) @binding(1) var<storage, read> map_arena: array<u32>;
 @group(0) @binding(2) var<storage, read> map_draws: array<MapDraw>;

@@ -218,6 +218,52 @@ async fn korean_map_labels_draw_with_a_registered_font() {
     assert_ne!(selected, after, "the selection shows on the label");
     page.map_clear_selection("m").unwrap();
 
+    // A hover on the text says it is the label; a drag moves it, and the
+    // moved text picks as the label at its new place.
+    let mut hit = page.map_hit("m", 262.0, 180.0).unwrap();
+    hit.wait().await.unwrap();
+    let hovered = value(&page.map_hover("m", hit).unwrap());
+    assert_eq!(hovered["label"], true);
+    let mut hit = page.map_hit("m", 240.0, 180.0).unwrap();
+    hit.wait().await.unwrap();
+    let marker = value(&page.map_hover("m", hit).unwrap());
+    assert_eq!(marker["attributes"]["name"], "서울");
+    assert_eq!(marker["label"], false, "the marker is the point");
+    let (layer, feature) = (
+        hovered["layer"].as_u64().unwrap() as u32,
+        hovered["feature"].as_u64().unwrap() as u32,
+    );
+    assert!(page.map_drag_label("m", layer, feature, 0.0, 60.0).unwrap());
+    load(&mut page, "m", &archive);
+    let dragged = png(&mut page, "m", 1.0).await;
+    let image = decode(&dragged);
+    assert!(
+        label_ink(&image, 1.0, SEOUL_TEXT) < 5,
+        "the text left its place"
+    );
+    let below = [
+        SEOUL_TEXT[0],
+        SEOUL_TEXT[1] + 60.0,
+        SEOUL_TEXT[2],
+        SEOUL_TEXT[3] + 60.0,
+    ];
+    assert!(label_ink(&image, 1.0, below) > 40, "the text at its offset");
+    let mut hit = page.map_hit("m", 262.0, 240.0).unwrap();
+    hit.wait().await.unwrap();
+    assert_eq!(value(&page.map_hover("m", hit).unwrap())["label"], true);
+    let saved = page.map_get_document_json("m").unwrap();
+    let json: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(
+        json["layers"][0]["label"]["offsets"],
+        serde_json::json!([{ "feature": feature, "dx": 0.0, "dy": 60.0 }])
+    );
+    // Back where it was for the round trip below.
+    assert!(
+        page.map_drag_label("m", layer, feature, 0.0, -60.0)
+            .unwrap()
+    );
+    load(&mut page, "m", &archive);
+
     // The document keeps the label style.
     let saved = page.map_get_document_json("m").unwrap();
     let json: serde_json::Value = serde_json::from_str(&saved).unwrap();

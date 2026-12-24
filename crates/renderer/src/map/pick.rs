@@ -13,6 +13,18 @@ use super::MapFrame;
 use super::create::PICK_FORMAT;
 use super::render::readback_error;
 
+/// What a map pick hit: a feature, and whether the pointer is on its
+/// label's text (#699 phase 5) rather than its geometry or marker. A host
+/// drags a label it hit with [`MapFrame::drag_label`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MapPick {
+    pub feature: MapFeature,
+    pub label: bool,
+}
+
+/// The pick target's part word for a label's text (`MAP_PICK_LABEL`).
+const PICK_LABEL: u32 = 1;
+
 /// A copy row's alignment: one texel of the pick target, padded.
 const PICK_ROW_BYTES: u64 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as u64;
 
@@ -139,7 +151,7 @@ impl MapFrame {
         Ok(MapPickTicket {
             pending: Some(PendingMapPick {
                 _frame: Arc::clone(self),
-                readback: GpuReadback::map(device, self.gpu.health(), &buffer, Some(8)),
+                readback: GpuReadback::map(device, self.gpu.health(), &buffer, Some(12)),
                 _readback: buffer,
                 _target: target,
             }),
@@ -148,9 +160,9 @@ impl MapFrame {
 }
 
 impl MapPickTicket {
-    /// The feature the GPU picked, or `None` where no feature is drawn. The
+    /// What the GPU picked, or `None` where no feature is drawn. The
     /// bundle's poll thread completes the wait on native.
-    pub async fn resolve(mut self) -> crate::Result<Option<MapFeature>> {
+    pub async fn resolve(mut self) -> crate::Result<Option<MapPick>> {
         if let Some(pending) = &mut self.pending {
             pending.readback.wait().await.map_err(readback_error)?;
         }
@@ -160,7 +172,7 @@ impl MapPickTicket {
     /// [`Self::resolve`], polling the device on this thread until the pick
     /// completes.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn resolve_blocking(mut self) -> crate::Result<Option<MapFeature>> {
+    pub fn resolve_blocking(mut self) -> crate::Result<Option<MapPick>> {
         if let Some(pending) = &mut self.pending {
             pending.readback.wait_blocking().map_err(readback_error)?;
         }
@@ -168,7 +180,7 @@ impl MapPickTicket {
     }
 
     /// The pick if it has completed, or the ticket back, without blocking.
-    pub fn try_resolve(mut self) -> crate::Result<crate::TryResolve<Option<MapFeature>, Self>> {
+    pub fn try_resolve(mut self) -> crate::Result<crate::TryResolve<Option<MapPick>, Self>> {
         if let Some(pending) = &mut self.pending
             && !pending.readback.poll_ready().map_err(readback_error)?
         {
@@ -177,20 +189,21 @@ impl MapPickTicket {
         self.finish().map(crate::TryResolve::Ready)
     }
 
-    fn finish(&mut self) -> crate::Result<Option<MapFeature>> {
+    fn finish(&mut self) -> crate::Result<Option<MapPick>> {
         let Some(mut pending) = self.pending.take() else {
             return Ok(None);
         };
-        let [layer, feature] = pending
+        let [layer, feature, part] = pending
             .readback
             .finish(|mapped| {
-                [0, 4].map(|i| {
+                [0, 4, 8].map(|i| {
                     u32::from_le_bytes([mapped[i], mapped[i + 1], mapped[i + 2], mapped[i + 3]])
                 })
             })
             .map_err(readback_error)?;
-        Ok(layer
-            .checked_sub(1)
-            .map(|layer| MapFeature { layer, feature }))
+        Ok(layer.checked_sub(1).map(|layer| MapPick {
+            feature: MapFeature { layer, feature },
+            label: part == PICK_LABEL,
+        }))
     }
 }

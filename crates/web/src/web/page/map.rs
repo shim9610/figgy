@@ -18,7 +18,7 @@ use crate::web::convert::{from_js, js_err, json_text, to_js, web_error};
 use figgy_geo::{AttributeValue, ByteRange, Fetch, PmTilesRanges};
 use renderer::{
     AnnotationLayer, BoundedAnnotationFrame, DecorationId, LayerHit, LayerRef, MapArchiveId,
-    MapChartId, MapConfig, MapFeature, MapFrame, MapPickTicket, Renderer, TileId,
+    MapChartId, MapConfig, MapFeature, MapFrame, MapPick, MapPickTicket, Renderer, TileId,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -138,13 +138,21 @@ fn feature_value(ranges: &PmTilesRanges, feature: MapFeature) -> serde_json::Val
     })
 }
 
+/// A picked feature as the host reads it, with whether the pointer is on
+/// its label's text (#699 phase 5).
+fn pick_value(ranges: &PmTilesRanges, pick: MapPick) -> serde_json::Value {
+    let mut value = feature_value(ranges, pick.feature);
+    value["label"] = json!(pick.label);
+    value
+}
+
 /// A map pick between its steps (#722): begun by the page (`_mapHit`),
 /// awaited by `wait()`, which borrows only this step, and applied by the
 /// page (`mapPick`, `mapHover`).
 #[wasm_bindgen]
 pub struct FiggyMapHit {
     ticket: Option<MapPickTicket>,
-    picked: Option<MapFeature>,
+    picked: Option<MapPick>,
 }
 
 #[wasm_bindgen]
@@ -441,9 +449,7 @@ impl FiggyPage {
     #[wasm_bindgen(js_name = mapHover, unchecked_return_type = "FiggyMapFeature | null")]
     pub fn map_hover(&mut self, chart: &str, hit: FiggyMapHit) -> Result<JsValue, JsValue> {
         let ctx = self.map(chart)?;
-        let value = hit
-            .picked
-            .map(|feature| feature_value(&ctx.archive.ranges, feature));
+        let value = hit.picked.map(|pick| pick_value(&ctx.archive.ranges, pick));
         to_js(&value)
     }
 
@@ -458,7 +464,8 @@ impl FiggyPage {
         toggle: bool,
     ) -> Result<JsValue, JsValue> {
         let mut ctx = self.map(chart)?;
-        let picked = hit.picked;
+        let label = hit.picked.is_some_and(|p| p.label);
+        let picked = hit.picked.map(|p| p.feature);
         let selected = ctx.edit(|config| {
             config.decorations.selected = None;
             config.selected = if toggle && picked == config.selected {
@@ -468,7 +475,15 @@ impl FiggyPage {
             };
             config.selected
         })?;
-        let value = selected.map(|feature| feature_value(&ctx.archive.ranges, feature));
+        let value = selected.map(|feature| {
+            pick_value(
+                &ctx.archive.ranges,
+                MapPick {
+                    feature,
+                    label: label && Some(feature) == picked,
+                },
+            )
+        });
         to_js(&value)
     }
 
@@ -861,6 +876,25 @@ impl MapCtx<'_> {
         }
         let [dx, dy] = self.document_delta(dx, dy);
         self.drag_target(target, dx, dy, handle)
+    }
+
+    /// Move a label by a physical canvas delta (`mapDragLabel`).
+    fn drag_label(&mut self, feature: MapFeature, dx: f32, dy: f32) -> Result<bool, JsValue> {
+        if !dx.is_finite() || !dy.is_finite() {
+            return Err(web_error("invalid_argument", "drag must be finite"));
+        }
+        let [dx, dy] = self.document_delta(dx, dy);
+        let frame = Arc::clone(&self.s.frame);
+        let labelled = self
+            .config()?
+            .layers
+            .iter()
+            .any(|s| s.layer == feature.layer && s.label.is_some());
+        if !labelled {
+            return Ok(false);
+        }
+        let moved = self.edit(|config| frame.drag_label(config, feature, dx, dy))?;
+        Ok(matches!(moved, Some(renderer::layout::NudgeResult::Moved)))
     }
 
     /// Set the layer that receives pointer interaction (`"Base"` or
@@ -1477,6 +1511,23 @@ impl FiggyPage {
         handle: Option<String>,
     ) -> Result<bool, JsValue> {
         self.map(chart)?.drag_decoration(target, dx, dy, handle)
+    }
+
+    /// Move the label of feature `feature` of layer `layer` by a physical
+    /// canvas delta (#699 phase 5): a host finds it with `mapHover` or
+    /// `mapPick`, whose answer has `label: true` on a label's text. Returns
+    /// `false` when no style of the layer draws labels.
+    #[wasm_bindgen(js_name = mapDragLabel)]
+    pub fn map_drag_label(
+        &mut self,
+        chart: &str,
+        layer: u32,
+        feature: u32,
+        dx: f32,
+        dy: f32,
+    ) -> Result<bool, JsValue> {
+        self.map(chart)?
+            .drag_label(MapFeature::new(layer, feature), dx, dy)
     }
 
     /// Pointer press at a physical canvas point.

@@ -190,7 +190,12 @@ async fn a_map_chart_on_a_page_runs_every_call() {
     hit.wait().await.unwrap();
     let picked = value(&page.map_pick("m", hit, false).unwrap());
     assert_eq!(picked, hovered);
-    assert_eq!(value(&page.map_selection("m").unwrap()), hovered);
+    assert_eq!(hovered["label"], false, "a square, not a label");
+    // The selection is the feature: whether a label was hit belongs to the
+    // pick.
+    let mut feature = hovered.clone();
+    feature.as_object_mut().unwrap().remove("label");
+    assert_eq!(value(&page.map_selection("m").unwrap()), feature);
     // A pick on the sea between squares clears nothing with toggle off...
     page.map_frame("m").unwrap();
     // ...and stepping moves to another feature.

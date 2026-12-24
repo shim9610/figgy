@@ -379,8 +379,8 @@ fn vs_fill_pick(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32
 }
 
 @fragment
-fn fs_fill_pick(in: MapPickOut) -> @location(0) vec2<u32> {
-    return in.id;
+fn fs_fill_pick(in: MapPickOut) -> @location(0) vec4<u32> {
+    return vec4<u32>(in.id, MAP_PICK_GEOMETRY, 0u);
 }
 
 @vertex
@@ -397,11 +397,11 @@ fn vs_line_pick(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32
 }
 
 @fragment
-fn fs_line_pick(in: MapPickOut) -> @location(0) vec2<u32> {
+fn fs_line_pick(in: MapPickOut) -> @location(0) vec4<u32> {
     if map_segment_distance(in.local, in.shape.xy, in.shape.zw) > in.extent + 0.5 {
         discard;
     }
-    return in.id;
+    return vec4<u32>(in.id, MAP_PICK_GEOMETRY, 0u);
 }
 
 @vertex
@@ -418,9 +418,9 @@ fn vs_point_pick(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u3
 }
 
 @fragment
-fn fs_point_pick(in: MapPickOut) -> @location(0) vec2<u32> {
+fn fs_point_pick(in: MapPickOut) -> @location(0) vec4<u32> {
     if length(in.local - in.shape.xy) > in.extent + 0.5 {
         discard;
     }
-    return in.id;
+    return vec4<u32>(in.id, MAP_PICK_GEOMETRY, 0u);
 }
