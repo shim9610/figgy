@@ -154,3 +154,10 @@ const MAP_SKIPPED: vec4<f32> = vec4<f32>(2.0, 2.0, 0.0, 1.0);
 fn map_output(premultiplied: vec4<f32>, coverage: f32) -> vec4<f32> {
     return premultiplied * clamp(coverage, 0.0, 1.0);
 }
+
+// The corner `c` (0..6) of a quad as two triangles: x along, y across.
+fn map_quad_corner(c: u32) -> vec2<f32> {
+    let xs = array<f32, 6>(0.0, 1.0, 1.0, 0.0, 1.0, 0.0);
+    let ys = array<f32, 6>(0.0, 0.0, 1.0, 0.0, 1.0, 1.0);
+    return vec2<f32>(xs[c], ys[c]);
+}

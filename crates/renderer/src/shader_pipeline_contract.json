@@ -3457,6 +3457,207 @@
           },
           "visibility": 1
         }
+      ],
+      [
+        {
+          "binding": 0,
+          "texture": {
+            "multisampled": false,
+            "sampleType": "float",
+            "viewDimension": "2d"
+          },
+          "visibility": 3
+        },
+        {
+          "binding": 1,
+          "sampler": {
+            "type": "filtering"
+          },
+          "visibility": 2
+        },
+        {
+          "binding": 2,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 32,
+            "type": "read-only-storage"
+          },
+          "visibility": 1
+        },
+        {
+          "binding": 3,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 16,
+            "type": "read-only-storage"
+          },
+          "visibility": 1
+        },
+        {
+          "binding": 4,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 80,
+            "type": "read-only-storage"
+          },
+          "visibility": 1
+        },
+        {
+          "binding": 5,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 64,
+            "type": "uniform"
+          },
+          "visibility": 3
+        }
+      ]
+    ],
+    [
+      [
+        {
+          "binding": 0,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 64,
+            "type": "uniform"
+          },
+          "visibility": 3
+        },
+        {
+          "binding": 1,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 4,
+            "type": "read-only-storage"
+          },
+          "visibility": 1
+        },
+        {
+          "binding": 2,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 64,
+            "type": "read-only-storage"
+          },
+          "visibility": 1
+        },
+        {
+          "binding": 3,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 64,
+            "type": "read-only-storage"
+          },
+          "visibility": 1
+        }
+      ]
+    ],
+    [
+      [
+        {
+          "binding": 0,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 64,
+            "type": "uniform"
+          },
+          "visibility": 4
+        },
+        {
+          "binding": 1,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 4,
+            "type": "read-only-storage"
+          },
+          "visibility": 4
+        },
+        {
+          "binding": 2,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 64,
+            "type": "read-only-storage"
+          },
+          "visibility": 4
+        }
+      ],
+      [
+        {
+          "binding": 0,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 64,
+            "type": "uniform"
+          },
+          "visibility": 4
+        },
+        {
+          "binding": 1,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 32,
+            "type": "read-only-storage"
+          },
+          "visibility": 4
+        },
+        {
+          "binding": 2,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 16,
+            "type": "read-only-storage"
+          },
+          "visibility": 4
+        },
+        {
+          "binding": 3,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 64,
+            "type": "storage"
+          },
+          "visibility": 4
+        },
+        {
+          "binding": 4,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 16,
+            "type": "storage"
+          },
+          "visibility": 4
+        },
+        {
+          "binding": 5,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 4,
+            "type": "storage"
+          },
+          "visibility": 4
+        },
+        {
+          "binding": 6,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 80,
+            "type": "storage"
+          },
+          "visibility": 4
+        }
+      ],
+      [
+        {
+          "binding": 0,
+          "buffer": {
+            "hasDynamicOffset": true,
+            "minBindingSize": 16,
+            "type": "uniform"
+          },
+          "visibility": 4
+        }
       ]
     ],
     [
@@ -4000,6 +4201,42 @@
       "descriptor": {
         "compute": {
           "constants": {},
+          "entryPoint": "cs_label_gather"
+        },
+        "label": "map label gather",
+        "layout": 45
+      },
+      "kind": "compute",
+      "source": "a46cb8641d5a3eb6"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
+          "entryPoint": "cs_label_place"
+        },
+        "label": "map label place",
+        "layout": 45
+      },
+      "kind": "compute",
+      "source": "a46cb8641d5a3eb6"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
+          "entryPoint": "cs_label_sort"
+        },
+        "label": "map label sort",
+        "layout": 45
+      },
+      "kind": "compute",
+      "source": "a46cb8641d5a3eb6"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
           "entryPoint": "cs_stream_field_axis"
         },
         "label": "cs_stream_field_axis",
@@ -4087,7 +4324,7 @@
           "entryPoint": "mask"
         },
         "label": "stream replay mask",
-        "layout": 48
+        "layout": 50
       },
       "kind": "compute",
       "source": "f95a2e6c23dd3d9e"
@@ -4099,7 +4336,7 @@
           "entryPoint": "mask"
         },
         "label": "stream replay mask",
-        "layout": 52
+        "layout": 54
       },
       "kind": "compute",
       "source": "71ff5525f44eb84d"
@@ -4279,7 +4516,7 @@
           "entryPoint": "pick_reduce_candidates"
         },
         "label": "figgy GPU pick candidate reduction pipeline",
-        "layout": 55
+        "layout": 57
       },
       "kind": "compute",
       "source": "d4f4eb4537d07a74"
@@ -4447,7 +4684,7 @@
           "entryPoint": "reduce_category_stacks"
         },
         "label": "category stack extent",
-        "layout": 57
+        "layout": 59
       },
       "kind": "compute",
       "source": "52849c45e2e37210"
@@ -4483,7 +4720,7 @@
           "entryPoint": "ring_apply"
         },
         "label": "figgy ternary ring scan pipeline",
-        "layout": 56
+        "layout": 58
       },
       "kind": "compute",
       "source": "373067975cd33a6b"
@@ -4495,7 +4732,7 @@
           "entryPoint": "ring_init"
         },
         "label": "figgy ternary ring scan pipeline",
-        "layout": 56
+        "layout": 58
       },
       "kind": "compute",
       "source": "373067975cd33a6b"
@@ -4507,7 +4744,7 @@
           "entryPoint": "ring_scan_block"
         },
         "label": "figgy ternary ring scan pipeline",
-        "layout": 56
+        "layout": 58
       },
       "kind": "compute",
       "source": "373067975cd33a6b"
@@ -8835,7 +9072,7 @@
           ]
         },
         "label": "map fill",
-        "layout": 43,
+        "layout": 44,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -8854,7 +9091,7 @@
         }
       },
       "kind": "render",
-      "source": "8b0d73798006e581"
+      "source": "a9a954fb9143efa9"
     },
     {
       "descriptor": {
@@ -8881,7 +9118,7 @@
           ]
         },
         "label": "map fill",
-        "layout": 43,
+        "layout": 44,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -8900,7 +9137,7 @@
         }
       },
       "kind": "render",
-      "source": "8b0d73798006e581"
+      "source": "a9a954fb9143efa9"
     },
     {
       "descriptor": {
@@ -8915,7 +9152,7 @@
           ]
         },
         "label": "map fill pick",
-        "layout": 43,
+        "layout": 44,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -8934,7 +9171,7 @@
         }
       },
       "kind": "render",
-      "source": "8b0d73798006e581"
+      "source": "a9a954fb9143efa9"
     },
     {
       "descriptor": {
@@ -9161,6 +9398,132 @@
       },
       "kind": "render",
       "source": "022ac9e82c1a5fb3"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_label",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "map label",
+        "layout": 43,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_label"
+        }
+      },
+      "kind": "render",
+      "source": "62d1f2acf6d36108"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_label",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "map label",
+        "layout": 43,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_label"
+        }
+      },
+      "kind": "render",
+      "source": "62d1f2acf6d36108"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_label_pick",
+          "targets": [
+            {
+              "format": "rg32uint",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "map label pick",
+        "layout": 43,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_label_pick"
+        }
+      },
+      "kind": "render",
+      "source": "62d1f2acf6d36108"
     },
     {
       "descriptor": {
@@ -9187,7 +9550,7 @@
           ]
         },
         "label": "figgy lighting post msaa pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -9233,7 +9596,7 @@
           ]
         },
         "label": "figgy lighting post pipeline",
-        "layout": 44,
+        "layout": 46,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -9279,7 +9642,7 @@
           ]
         },
         "label": "map line highlight",
-        "layout": 43,
+        "layout": 44,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -9298,7 +9661,7 @@
         }
       },
       "kind": "render",
-      "source": "8b0d73798006e581"
+      "source": "a9a954fb9143efa9"
     },
     {
       "descriptor": {
@@ -9325,7 +9688,7 @@
           ]
         },
         "label": "map line",
-        "layout": 43,
+        "layout": 44,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -9344,7 +9707,7 @@
         }
       },
       "kind": "render",
-      "source": "8b0d73798006e581"
+      "source": "a9a954fb9143efa9"
     },
     {
       "descriptor": {
@@ -9371,7 +9734,7 @@
           ]
         },
         "label": "map line highlight",
-        "layout": 43,
+        "layout": 44,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -9390,7 +9753,7 @@
         }
       },
       "kind": "render",
-      "source": "8b0d73798006e581"
+      "source": "a9a954fb9143efa9"
     },
     {
       "descriptor": {
@@ -9417,7 +9780,7 @@
           ]
         },
         "label": "map line",
-        "layout": 43,
+        "layout": 44,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -9436,7 +9799,7 @@
         }
       },
       "kind": "render",
-      "source": "8b0d73798006e581"
+      "source": "a9a954fb9143efa9"
     },
     {
       "descriptor": {
@@ -9463,7 +9826,7 @@
           ]
         },
         "label": "map line joined",
-        "layout": 43,
+        "layout": 44,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -9482,7 +9845,7 @@
         }
       },
       "kind": "render",
-      "source": "8b0d73798006e581"
+      "source": "a9a954fb9143efa9"
     },
     {
       "descriptor": {
@@ -9509,7 +9872,7 @@
           ]
         },
         "label": "map line joined",
-        "layout": 43,
+        "layout": 44,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -9528,7 +9891,7 @@
         }
       },
       "kind": "render",
-      "source": "8b0d73798006e581"
+      "source": "a9a954fb9143efa9"
     },
     {
       "descriptor": {
@@ -9543,7 +9906,7 @@
           ]
         },
         "label": "map line pick",
-        "layout": 43,
+        "layout": 44,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -9562,7 +9925,7 @@
         }
       },
       "kind": "render",
-      "source": "8b0d73798006e581"
+      "source": "a9a954fb9143efa9"
     },
     {
       "descriptor": {
@@ -10835,7 +11198,7 @@
           ]
         },
         "label": "figgy fullscreen textured pipeline",
-        "layout": 45,
+        "layout": 47,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -10881,7 +11244,7 @@
           ]
         },
         "label": "figgy fullscreen textured pipeline",
-        "layout": 45,
+        "layout": 47,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -17147,7 +17510,7 @@
           ]
         },
         "label": "map point highlight",
-        "layout": 43,
+        "layout": 44,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -17166,7 +17529,7 @@
         }
       },
       "kind": "render",
-      "source": "8b0d73798006e581"
+      "source": "a9a954fb9143efa9"
     },
     {
       "descriptor": {
@@ -17193,7 +17556,7 @@
           ]
         },
         "label": "map point",
-        "layout": 43,
+        "layout": 44,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -17212,7 +17575,7 @@
         }
       },
       "kind": "render",
-      "source": "8b0d73798006e581"
+      "source": "a9a954fb9143efa9"
     },
     {
       "descriptor": {
@@ -17239,7 +17602,7 @@
           ]
         },
         "label": "map point highlight",
-        "layout": 43,
+        "layout": 44,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -17258,7 +17621,7 @@
         }
       },
       "kind": "render",
-      "source": "8b0d73798006e581"
+      "source": "a9a954fb9143efa9"
     },
     {
       "descriptor": {
@@ -17285,7 +17648,7 @@
           ]
         },
         "label": "map point",
-        "layout": 43,
+        "layout": 44,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -17304,7 +17667,7 @@
         }
       },
       "kind": "render",
-      "source": "8b0d73798006e581"
+      "source": "a9a954fb9143efa9"
     },
     {
       "descriptor": {
@@ -17319,7 +17682,7 @@
           ]
         },
         "label": "map point pick",
-        "layout": 43,
+        "layout": 44,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -17338,7 +17701,7 @@
         }
       },
       "kind": "render",
-      "source": "8b0d73798006e581"
+      "source": "a9a954fb9143efa9"
     },
     {
       "descriptor": {
@@ -20349,7 +20712,7 @@
           ]
         },
         "label": "figgy ink mask pipeline",
-        "layout": 47,
+        "layout": 49,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -20383,7 +20746,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 46,
+        "layout": 48,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -20417,7 +20780,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 50,
+        "layout": 52,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -20451,7 +20814,7 @@
           ]
         },
         "label": "stream replay restore",
-        "layout": 53,
+        "layout": 55,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -20485,7 +20848,7 @@
           ]
         },
         "label": "stream replay restore",
-        "layout": 54,
+        "layout": 56,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -20531,7 +20894,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 47,
+        "layout": 49,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -20577,7 +20940,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 51,
+        "layout": 53,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -20611,7 +20974,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 47,
+        "layout": 49,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -20645,7 +21008,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 51,
+        "layout": 53,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,

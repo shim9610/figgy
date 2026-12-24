@@ -157,8 +157,15 @@ fn annotation_space(
 /// and the scissor it draws in (its own rectangle, or a pending
 /// descendant's).
 struct Placed {
+    /// The tile drawn (the pending tile's ancestor when it stands in).
+    id: TileId,
     sections: Arc<[model::map::fgm::SectionView]>,
     base: u32,
+    /// Its label slots' word offset from `base`, its label count and what
+    /// its slots were baked against (#699 phase 5).
+    slots: u32,
+    labels: u32,
+    label_stamp: Option<(u64, u64)>,
     origin: [f32; 2],
     size: f32,
     buffer: f32,
@@ -175,6 +182,9 @@ pub(crate) struct MapCache {
     overlay: Option<AnnotationPipeline>,
     /// The chart's annotation layer.
     pub(crate) annotations: crate::annotation::RadialAnnotationCache,
+    /// The cells of the tile being baked, reused (#699 phase 5): sized by
+    /// one tile's labels.
+    label_cells: Vec<u32>,
 }
 
 /// What a frame is built from besides the tiles: the document, the logical
@@ -202,6 +212,7 @@ impl MapCache {
                 pipelines.format,
                 pipelines.sample_count,
             ),
+            label_cells: Vec::new(),
         }
     }
 
@@ -344,13 +355,16 @@ impl MapCache {
                         y: id.y >> up,
                     };
                     if let Some(resident) = arena.resident(chart, tile, epoch)? {
-                        break Some(resident);
+                        break Some((tile, resident));
                     }
                     match source.tile(tile) {
                         TileReply::Ready(payload) => {
                             let parsed = TileView::parse(payload)
                                 .map_err(|error| MapError::Tile { id: tile, error })?;
-                            break Some(arena.ensure(chart, tile, payload, &parsed, epoch)?);
+                            break Some((
+                                tile,
+                                arena.ensure(chart, tile, payload, &parsed, epoch)?,
+                            ));
                         }
                         TileReply::Pending => {
                             // A world repeated east and west asks for the
@@ -366,11 +380,15 @@ impl MapCache {
                         TileReply::Empty => break None,
                     }
                 };
-                let Some(resident) = placed else {
+                let Some((drawn, resident)) = placed else {
                     continue;
                 };
                 let (ia, ja) = (i.div_euclid(1 << up), j.div_euclid(1 << up));
                 tiles.push(Placed {
+                    id: drawn,
+                    slots: resident.table.slots,
+                    labels: resident.table.labels,
+                    label_stamp: resident.label_stamp,
                     sections: resident.table.sections,
                     base: resident.base,
                     origin: [
@@ -383,7 +401,10 @@ impl MapCache {
                 });
             }
         }
-        let (records, calls) = draws(config, &tiles, physical)?;
+        self.bake_labels(arena, chart, config, source, &mut tiles, &mut pending)?;
+        let (mut records, calls) = draws(config, &tiles, physical)?;
+        let (first_record, label_records, candidates) =
+            label_records(config, &tiles, area, &mut records)?;
         let styles = styles(config, scale, self.pipelines.format.is_srgb());
         let globals = GlobalsGpu {
             size: [physical.0 as f32, physical.1 as f32],
@@ -415,6 +436,25 @@ impl MapCache {
             wgpu::BufferUsages::STORAGE,
         )?;
         let arena_buffer = arena.buffer();
+        let labels = if candidates > 0 {
+            Some(arena.labels.place(
+                &self.pipelines,
+                super::labels::LabelInput {
+                    config,
+                    scale,
+                    srgb: self.pipelines.format.is_srgb(),
+                    area,
+                    first_record,
+                    records: label_records,
+                    candidates,
+                    map_globals: &globals,
+                    arena: &arena_buffer,
+                    draws: &records,
+                },
+            )?)
+        } else {
+            None
+        };
         let device = self.gpu.device();
         let bind_group = crate::renderer::gpu_checked(device, "map bind group", || {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -453,6 +493,7 @@ impl MapCache {
             pick: self.pipelines.pick.clone(),
             bind_group,
             calls,
+            labels,
             pending,
             _globals: globals,
             _draws: records,
@@ -460,6 +501,92 @@ impl MapCache {
             _arena: arena_buffer,
             _live: live,
         })
+    }
+
+    /// Bake the labels of the tiles in view whose slots are not baked
+    /// against the atlas's generation and the document's font families
+    /// (#699 phase 5), asking `source` for their payloads. A tile the
+    /// source has pending is listed in `pending` and drawn without its
+    /// labels until it arrives. When the atlas fills, it starts a new
+    /// generation once and the tiles in view are baked again.
+    fn bake_labels(
+        &mut self,
+        arena: &mut MapArena,
+        chart: ChartId,
+        config: &MapConfig,
+        source: &dyn MapSource,
+        tiles: &mut [Placed],
+        pending: &mut Vec<TileId>,
+    ) -> crate::Result<()> {
+        use std::hash::{Hash, Hasher};
+        // The font family of each labelled layer: its first visible
+        // labelled style's. Sized by the document's styles.
+        let mut families: Vec<(u32, &str)> = Vec::new();
+        for style in config.layers.iter().filter(|s| s.visible) {
+            if let Some(label) = &style.label
+                && !families.iter().any(|(layer, _)| *layer == style.layer)
+            {
+                families.push((style.layer, label.font_family.as_str()));
+            }
+        }
+        if families.is_empty() || tiles.iter().all(|t| t.labels == 0) {
+            return Ok(());
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        families.hash(&mut hasher);
+        let families_hash = hasher.finish();
+        arena.labels.sync_fonts()?;
+        let mut restarted = false;
+        'bake: loop {
+            let stamp = (arena.labels.generation(), families_hash);
+            for i in 0..tiles.len() {
+                if tiles[i].labels == 0 || tiles[i].label_stamp == Some(stamp) {
+                    continue;
+                }
+                let id = tiles[i].id;
+                match source.tile(id) {
+                    TileReply::Ready(payload) => {
+                        let view = TileView::parse(payload)
+                            .map_err(|error| MapError::Tile { id, error })?;
+                        let baked = super::labels::bake_tile(
+                            arena,
+                            chart,
+                            id,
+                            payload,
+                            &view,
+                            &families,
+                            stamp,
+                            &mut self.label_cells,
+                        )?;
+                        if !baked {
+                            if restarted {
+                                // One frame's labels fill the whole atlas:
+                                // the rest stay without cells.
+                                break 'bake;
+                            }
+                            restarted = true;
+                            arena.labels.reset()?;
+                            continue 'bake;
+                        }
+                    }
+                    TileReply::Pending => {
+                        if !pending.contains(&id) {
+                            pending.push(id);
+                        }
+                        continue;
+                    }
+                    TileReply::Empty => continue,
+                }
+                // A tile drawn twice (worlds repeat east and west) is baked
+                // once.
+                let base = tiles[i].base;
+                for t in tiles.iter_mut().filter(|t| t.base == base) {
+                    t.label_stamp = Some(stamp);
+                }
+            }
+            break;
+        }
+        Ok(())
     }
 
     /// The decoration raster (`physical` pixels, premultiplied RGBA8) as
@@ -529,7 +656,7 @@ pub(crate) const PICK_REACH: f32 = 3.0;
 /// `c` (straight alpha, sRGB-encoded) premultiplied, in the encoding of a
 /// target that stores sRGB (`srgb`, converted to linear) or not. Done once
 /// per frame here, so no vertex or fragment converts a colour.
-fn color(c: crate::Color, srgb: bool) -> [f32; 4] {
+pub(crate) fn color(c: crate::Color, srgb: bool) -> [f32; 4] {
     let channel = |v: f32| {
         if !srgb {
             v
@@ -641,8 +768,12 @@ fn draws(
                     style.line.is_some() && style.line_width > 0.0,
                 ),
                 (
+                    // A labelled layer's points may draw only with their
+                    // placed labels, as the label pass's markers.
                     DrawKind::Point,
-                    style.point.is_some() && style.point_radius > 0.0,
+                    style.point.is_some()
+                        && style.point_radius > 0.0
+                        && !style.label.as_ref().is_some_and(|l| l.hide_unplaced_points),
                 ),
             ]
         };
@@ -714,4 +845,74 @@ fn draws(
         }
     }
     Ok((records, calls))
+}
+
+/// The label records (#699 phase 5), appended to `records`: one per label
+/// section of a labelled visible style's layer in each tile in view, the
+/// section's label parameters in `indices`, its first label slot in
+/// `items` and its first candidate in `starts`. A tile drawn twice at one
+/// place (an ancestor standing in for several pending tiles) gives its
+/// labels once. Returns the first label record, the record count and the
+/// candidate count.
+fn label_records(
+    config: &MapConfig,
+    tiles: &[Placed],
+    area: Rect,
+    records: &mut Vec<DrawGpu>,
+) -> crate::Result<(u32, u32, u32)> {
+    let index = |len: usize| {
+        u32::try_from(len).map_err(|_| crate::FiggyError::internal("map draw record index"))
+    };
+    let first = index(records.len())?;
+    let mut candidates = 0u32;
+    for (style_index, style) in config.layers.iter().enumerate() {
+        if !style.visible || style.label.is_none() {
+            continue;
+        }
+        for (t, tile) in tiles.iter().enumerate() {
+            if tile.labels == 0
+                || tiles[..t]
+                    .iter()
+                    .any(|o| o.base == tile.base && o.origin == tile.origin)
+            {
+                continue;
+            }
+            let word = |offset: u32| tile.base + offset / 4;
+            let mut slot = tile.base + tile.slots;
+            for section in tile.sections.iter() {
+                if section.kind != SectionKind::Label {
+                    continue;
+                }
+                if section.layer == style.layer && section.item_count > 0 {
+                    records.push(DrawGpu {
+                        origin: tile.origin,
+                        size: tile.size,
+                        buffer: tile.buffer,
+                        vertices: word(section.vertices),
+                        indices: word(section.label_params),
+                        items: slot,
+                        starts: candidates,
+                        widths: u32::from(section.kind as u8),
+                        vertex_count: section.item_count,
+                        style: style_index as u32,
+                        features: word(section.item_features),
+                        clip: [
+                            area.x as f32,
+                            area.y as f32,
+                            (area.x + area.width) as f32,
+                            (area.y + area.height) as f32,
+                        ],
+                    });
+                    candidates =
+                        candidates
+                            .checked_add(section.item_count)
+                            .ok_or(MapError::Gpu(
+                                "more map label candidates in view than a u32 counts".into(),
+                            ))?;
+                }
+                slot += section.item_count;
+            }
+        }
+    }
+    Ok((first, index(records.len())? - first, candidates))
 }

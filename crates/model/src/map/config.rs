@@ -78,6 +78,91 @@ pub struct MapLayerStyle {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub name: Option<String>,
+    /// The layer's labels, drawn from the label sections of its tiles
+    /// (#699 phase 5); `None` draws none.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub label: Option<MapLabelStyle>,
+}
+
+/// How a layer's labels are drawn. The text, the anchors and the priorities
+/// come from the archive's label sections; the renderer places as many as
+/// fit without overlapping, the higher priority first.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct MapLabelStyle {
+    pub font_family: String,
+    /// Logical pixels.
+    pub font_size: f32,
+    pub color: Color,
+    /// The outline drawn around each glyph; `None` draws none.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub halo: Option<Color>,
+    /// The outline's width in logical pixels.
+    #[cfg_attr(feature = "serde", serde(default = "crate::map::config::halo_width"))]
+    pub halo_width: f32,
+    /// A point whose label is not placed is not drawn either (the label and
+    /// its marker are one symbol). Points of the layer draw with their
+    /// labels: a point without text then draws nothing. `false` draws every
+    /// point as the layer's point style says.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "crate::map::config::visible",
+            skip_serializing_if = "crate::map::config::is_visible"
+        )
+    )]
+    pub hide_unplaced_points: bool,
+    /// Per-feature offsets of dragged labels, logical pixels from their
+    /// anchors, sorted by feature, at most one per feature.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub offsets: Vec<MapLabelOffset>,
+}
+
+/// A dragged label's offset from its anchor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct MapLabelOffset {
+    pub feature: u32,
+    /// Logical pixels, x right and y down.
+    pub dx: f32,
+    pub dy: f32,
+}
+
+impl MapLabelStyle {
+    /// The documented label: 12 px sans-serif, dark grey with a white halo
+    /// 1.5 px wide.
+    pub fn new() -> Self {
+        Self {
+            font_family: "sans-serif".into(),
+            font_size: 12.0,
+            color: Color::new(0.15, 0.15, 0.15, 1.0),
+            halo: Some(Color::WHITE),
+            halo_width: 1.5,
+            hide_unplaced_points: true,
+            offsets: Vec::new(),
+        }
+    }
+
+    /// The offset of `feature`'s label, `[0, 0]` when it was not dragged.
+    pub fn offset(&self, feature: u32) -> [f32; 2] {
+        self.offsets
+            .binary_search_by_key(&feature, |o| o.feature)
+            .map_or([0.0, 0.0], |i| [self.offsets[i].dx, self.offsets[i].dy])
+    }
+}
+
+#[cfg(feature = "serde")]
+fn halo_width() -> f32 {
+    1.5
 }
 
 impl MapLayerStyle {
@@ -93,6 +178,7 @@ impl MapLayerStyle {
             point: None,
             point_radius: 3.0,
             name: None,
+            label: None,
         }
     }
 
@@ -112,6 +198,12 @@ impl MapLayerStyle {
     pub const fn with_line(mut self, color: Color, width: f32) -> Self {
         self.line = Some(color);
         self.line_width = width;
+        self
+    }
+
+    /// With labels.
+    pub fn with_label(mut self, label: MapLabelStyle) -> Self {
+        self.label = Some(label);
         self
     }
 
@@ -489,6 +581,23 @@ impl MapConfig {
             if !(style.line_width.is_finite() && style.line_width >= 0.0) {
                 return Err(MapConfigError::Width);
             }
+            if let Some(l) = &style.label {
+                if !text_ok(&l.font_family, l.font_size, &[l.color])
+                    || !l.halo.as_ref().is_none_or(color_ok)
+                {
+                    return Err(MapConfigError::Text);
+                }
+                if !(l.halo_width.is_finite() && (0.0..=8.0).contains(&l.halo_width)) {
+                    return Err(MapConfigError::Width);
+                }
+                if l.offsets
+                    .iter()
+                    .any(|o| !(o.dx.is_finite() && o.dy.is_finite()))
+                    || l.offsets.windows(2).any(|w| w[0].feature >= w[1].feature)
+                {
+                    return Err(MapConfigError::LabelOffsets);
+                }
+            }
             if !(style.point_radius.is_finite() && style.point_radius >= 0.0) {
                 return Err(MapConfigError::Width);
             }
@@ -522,6 +631,8 @@ pub enum MapConfigError {
     TitleOffsets,
     /// The decorations, the annotation layer or the title broke a rule.
     Decoration(crate::RuleKind),
+    /// A label offset is not finite, or a feature has two.
+    LabelOffsets,
 }
 
 impl core::fmt::Display for MapConfigError {
@@ -530,11 +641,16 @@ impl core::fmt::Display for MapConfigError {
             Self::Camera(why) => write!(f, "map camera: {why}"),
             Self::Width => f.write_str("map line width or point radius is negative or not finite"),
             Self::Color => f.write_str("map colour component outside 0..=1"),
-            Self::Text => f.write_str("map legend or scale bar font empty or outside 4..=128 px"),
+            Self::Text => {
+                f.write_str("map legend, scale bar or label font empty or outside 4..=128 px")
+            }
             Self::TitleOffsets => f.write_str(
                 "map title offsets and top margin must be 0: its position is in decorations",
             ),
             Self::Decoration(kind) => write!(f, "map decorations: {kind}"),
+            Self::LabelOffsets => {
+                f.write_str("map label offsets must be finite, sorted by feature, one per feature")
+            }
         }
     }
 }
@@ -579,6 +695,67 @@ mod tests {
             !json.contains("visible") && !json.contains("\"point\""),
             "{json}"
         );
+        let back: MapConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, config);
+        assert_eq!(serde_json::to_string(&back).unwrap(), json);
+        assert!(
+            !json.contains("label"),
+            "no label field without labels: {json}"
+        );
+    }
+
+    fn labelled() -> MapConfig {
+        let mut label = MapLabelStyle::new();
+        label.offsets = vec![
+            MapLabelOffset {
+                feature: 3,
+                dx: 4.0,
+                dy: -2.0,
+            },
+            MapLabelOffset {
+                feature: 9,
+                dx: 0.0,
+                dy: 10.0,
+            },
+        ];
+        MapConfig::new(MapCamera::new(127.0, 37.5, 10.5), Color::WHITE)
+            .with_layer(MapLayerStyle::new(2).with_label(label))
+    }
+
+    #[test]
+    fn label_styles_validate() {
+        let ok = labelled();
+        assert_eq!(ok.validate(), Ok(()));
+        assert_eq!(ok.layers[0].label.as_ref().unwrap().offset(9), [0.0, 10.0]);
+        assert_eq!(ok.layers[0].label.as_ref().unwrap().offset(4), [0.0, 0.0]);
+        let edit = |f: fn(&mut MapLabelStyle)| {
+            let mut c = labelled();
+            f(c.layers[0].label.as_mut().unwrap());
+            c.validate()
+        };
+        assert_eq!(
+            edit(|l| l.offsets.swap(0, 1)),
+            Err(MapConfigError::LabelOffsets)
+        );
+        assert_eq!(
+            edit(|l| l.offsets[1].feature = 3),
+            Err(MapConfigError::LabelOffsets)
+        );
+        assert_eq!(
+            edit(|l| l.offsets[0].dx = f32::NAN),
+            Err(MapConfigError::LabelOffsets)
+        );
+        assert_eq!(edit(|l| l.halo_width = 9.0), Err(MapConfigError::Width));
+        assert_eq!(edit(|l| l.font_size = 0.0), Err(MapConfigError::Text));
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn label_styles_round_trip_through_json() {
+        let config = labelled();
+        let json = serde_json::to_string(&config).unwrap();
+        // Defaults are left out.
+        assert!(!json.contains("hide_unplaced_points"), "{json}");
         let back: MapConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(back, config);
         assert_eq!(serde_json::to_string(&back).unwrap(), json);

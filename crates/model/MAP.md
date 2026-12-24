@@ -309,6 +309,61 @@ through its `MapChartId`; no general chart call takes it.
   its tiles (`keepTiles`); see
   [WASM.md](https://github.com/shim9610/figgy/blob/master/crates/renderer/WASM.md#9-map-charts).
 
+### Labels
+
+A layer style with `MapLayerStyle::label` (a `MapLabelStyle`: font family
+and size, colour, halo colour and width, `hide_unplaced_points`, dragged
+`offsets`) draws the labels of its layer's label sections (#699 phase 5).
+
+- **Atlas.** A label's text is read from its tile's string table in the
+  payload the source lends, drawn once with the ordinary text stack
+  (`draw_plain_text`, per-character font fallback) at 24 px, and stored as
+  a signed distance field (4 texels of reach) in one cell of an `R8Unorm`
+  atlas 2048 texels wide, shared by the renderer's map charts. One cell
+  serves every font size, halo, display scale and export scale. The CPU
+  keeps the cell table only (archive, layer, feature, font family to
+  cell); the text is never kept. The atlas grows by doubling its height to
+  the device's texture limit; when full there, it starts a new generation
+  and the tiles in view are baked again. A font registered later also
+  starts a new generation. Its bytes are reported as `map labels` GPU
+  memory.
+- **Slots.** A resident tile with label sections holds, after its payload
+  in the tile arena, one `u32` per label: its cell, or none until baked.
+  The tile records the generation and the layers' font families its slots
+  were baked against; a tile whose slots are stale is baked again from
+  the source (a source that has dropped it answers `Pending`, and the
+  tile draws without labels until the host hands it in again).
+- **Placement**, on the GPU, once per prepared frame: one record per
+  label section in view (the 64-byte draw record, its label parameters
+  and slots in place of the index streams), then a gather pass measures
+  each candidate (anchor, box, straight-run test for line labels, the
+  dragged offset by binary search), a bitonic sort orders them (the style
+  drawn last first, then priority, then candidate index), and one
+  invocation keeps, in that order, each label whose box covers no cell of
+  a 4-logical-pixel collision grid that an earlier one took and lies
+  inside the data area. The CPU knows only the counts; the kept labels are
+  drawn with one indirect draw after every tile draw. A point label sits
+  right of its marker; an area label is centred; a line label is centred
+  on its anchor along the line, upright, when the line's straight run
+  holds the whole text.
+- **Markers.** With `hide_unplaced_points` (the default), the layer's
+  point pass is skipped and the label pass draws the marker of each kept
+  point label, so a point and its label show or hide together; a point
+  without a label draws nothing.
+- **Interactions.** A kept label is picked as its feature (text cell and
+  marker), the selected feature's label takes the highlight colour as its
+  halo, and exports place the labels again at the export's scale. Label
+  drag (a `DecorationId` for labels) comes in its own change; until then
+  `MapLabelStyle::offsets` moves a label.
+- **Pipelines.** Created by the first frame that places labels (a map
+  without labels creates none): the label draw per sample count and its
+  pick, and three compute pipelines (gather, sort, place).
+- **Cost.** Per prepared frame, sized by the labels in view: 64 bytes per
+  candidate (plus 64 for a kept one and 16 for its sort key), the
+  collision grid (one bit per 4 × 4 logical pixels), and the sort's
+  log²(n)/2 dispatches. The bake grows with the labels of the tiles that
+  become resident.
+
 ### Interactions
 
 - **Picks.** `MapFrame::pick(position)` draws every pickable call into a

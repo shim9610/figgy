@@ -15,7 +15,7 @@
 use std::time::Instant;
 
 use figgy_geo::PmTilesSource;
-use renderer::{Color, MapCamera, MapConfig, MapLayerStyle, Renderer};
+use renderer::{Color, MapCamera, MapConfig, MapLabelStyle, MapLayerStyle, Renderer};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
@@ -74,14 +74,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Color::new(0.35, 0.40, 0.55, 1.0),
         Color::new(0.85, 0.30, 0.20, 1.0),
     ];
+    // FIGGY_MAP_BENCH_LABELS=1 draws each layer's labels (#699 phase 5)
+    // with the documented style.
+    let labels = std::env::var_os("FIGGY_MAP_BENCH_LABELS").is_some_and(|v| v == "1");
     let mut config = MapConfig::new(MapCamera::new(0.0, 20.0, 1.0), Color::WHITE);
     for layer in 0..8u32 {
-        config = config.with_layer(
-            MapLayerStyle::new(layer)
-                .with_fill(palette[0])
-                .with_line(palette[1], 1.0)
-                .with_point(palette[2], 2.5),
-        );
+        let style = MapLayerStyle::new(layer)
+            .with_fill(palette[0])
+            .with_line(palette[1], 1.0)
+            .with_point(palette[2], 2.5);
+        config = config.with_layer(if labels {
+            style.with_label(MapLabelStyle::new())
+        } else {
+            style
+        });
     }
     let map = renderer.register_map_chart(config)?;
     let size = (width, height);
