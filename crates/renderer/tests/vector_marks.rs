@@ -432,3 +432,57 @@ fn the_stepped_export_writes_the_same_marks_and_refuses_a_stale_column() {
         "an upload between steps fails the next step"
     );
 }
+
+/// A stepped marks export cancelled while its chunk is being read back
+/// keeps the chunk's readback buffer, charged, until the chunk is dropped,
+/// as a raster export's ticket holds its target: the buffer is never
+/// retired and destroyed while it is mapped (#758 review).
+#[test]
+fn a_cancelled_export_keeps_its_chunk_buffer_until_the_chunk_is_dropped() {
+    use renderer::{GpuResourceKind, VectorExportStep};
+    let mut r = renderer_with(POOL_BYTES);
+    let series = shape_grid(&mut r);
+    let chart = chart(420, 300);
+    let source = ExportSource::Chart {
+        chart: &chart,
+        series: &series,
+    };
+    let readback = |r: &mut Renderer| {
+        r.end_gpu_frame();
+        r.gpu_memory_usage()
+            .live_bytes_of(GpuResourceKind::Readback)
+    };
+    let idle = readback(&mut r);
+    let chunk = renderer::VECTOR_MARKS_CHUNK_BYTES as u64;
+    // Cancelled before the ticket resolves.
+    let VectorExportStep::Marks(export, ticket) = r.begin_export_svg(source, marks(1.0)).unwrap()
+    else {
+        panic!("the first step emits marks");
+    };
+    r.cancel_vector_export(export);
+    png(&mut r, &chart, &series, 1.0);
+    assert!(
+        readback(&mut r) >= idle + chunk,
+        "the pending chunk holds its readback buffer"
+    );
+    let read = ticket.resolve().block_on();
+    assert!(read.is_ok(), "the chunk's map completes: {:?}", read.err());
+    drop(read);
+    assert_eq!(readback(&mut r), idle, "dropping the chunk releases it");
+    // Cancelled after the ticket resolved, before the chunk is written.
+    let VectorExportStep::Marks(export, ticket) = r.begin_export_svg(source, marks(1.0)).unwrap()
+    else {
+        panic!("the first step emits marks");
+    };
+    let read = ticket.resolve().block_on().unwrap();
+    r.cancel_vector_export(export);
+    png(&mut r, &chart, &series, 1.0);
+    assert!(
+        readback(&mut r) >= idle + chunk,
+        "the mapped chunk holds its readback buffer"
+    );
+    drop(read);
+    assert_eq!(readback(&mut r), idle, "dropping the chunk releases it");
+    // A whole export still runs.
+    svg(&mut r, &chart, &series, marks(1.0));
+}

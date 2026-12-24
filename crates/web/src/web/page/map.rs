@@ -18,7 +18,7 @@ use crate::web::convert::{from_js, js_err, json_text, to_js, web_error};
 use figgy_geo::{AttributeValue, ByteRange, Fetch, PmTilesRanges};
 use renderer::{
     AnnotationLayer, BoundedAnnotationFrame, DecorationId, LayerHit, LayerRef, MapArchiveId,
-    MapChartId, MapConfig, MapFeature, MapFrame, MapPickTicket, Renderer, TileId,
+    MapChartId, MapConfig, MapFeature, MapFrame, MapPick, MapPickTicket, Renderer, TileId,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -150,6 +150,14 @@ fn feature_value(ranges: &PmTilesRanges, feature: MapFeature) -> serde_json::Val
     })
 }
 
+/// A picked feature as the host reads it, with whether the pointer is on
+/// its label's text (#699 phase 5).
+fn pick_value(ranges: &PmTilesRanges, pick: MapPick) -> serde_json::Value {
+    let mut value = feature_value(ranges, pick.feature);
+    value["label"] = json!(pick.label);
+    value
+}
+
 /// A map pick between its steps (#722): begun by the page (`_mapHit`),
 /// awaited by `wait()`, which borrows only this step, and applied by the
 /// page (`mapPick`, `mapHover`). It records the chart it was begun on and
@@ -157,7 +165,7 @@ fn feature_value(ranges: &PmTilesRanges, feature: MapFeature) -> serde_json::Val
 #[wasm_bindgen]
 pub struct FiggyMapHit {
     ticket: Option<MapPickTicket>,
-    picked: Option<MapFeature>,
+    picked: Option<MapPick>,
     chart: MapChartId,
     begun: u64,
 }
@@ -369,6 +377,14 @@ impl FiggyPage {
         self.map(chart)?.frame()
     }
 
+    /// Prepare map chart `chart`'s frame without drawing it. Returns how
+    /// many visible tiles are still pending, as `_mapFrame` does: the page
+    /// fetches them first and draws once when they come at once.
+    #[wasm_bindgen(js_name = _mapPlan)]
+    pub fn map_plan(&mut self, chart: &str) -> Result<u32, JsValue> {
+        self.map(chart)?.plan()
+    }
+
     /// The byte ranges map chart `chart`'s pending tiles need next, as a
     /// flat array of `[z, x, y, kind, offset, length]` per range: `kind` 0
     /// is a leaf directory, 1 the tile's payload. Hand each fetched range
@@ -465,9 +481,7 @@ impl FiggyPage {
     #[wasm_bindgen(js_name = mapHover, unchecked_return_type = "FiggyMapFeature | null")]
     pub fn map_hover(&mut self, chart: &str, hit: FiggyMapHit) -> Result<JsValue, JsValue> {
         let ctx = self.map(chart)?;
-        let value = hit
-            .picked
-            .map(|feature| feature_value(&ctx.archive.ranges, feature));
+        let value = hit.picked.map(|pick| pick_value(&ctx.archive.ranges, pick));
         to_js(&value)
     }
 
@@ -493,7 +507,8 @@ impl FiggyPage {
                 .map(|feature| feature_value(&ctx.archive.ranges, feature));
             return to_js(&value);
         }
-        let picked = hit.picked;
+        let label = hit.picked.is_some_and(|p| p.label);
+        let picked = hit.picked.map(|p| p.feature);
         let selected = ctx.edit(|config| {
             config.decorations.selected = None;
             config.selected = if toggle && picked == config.selected {
@@ -506,7 +521,15 @@ impl FiggyPage {
         // The selection is this pick's, as of its begin: a pick begun
         // after it, and still waiting, applies over it.
         ctx.s.selection_at = hit.begun;
-        let value = selected.map(|feature| feature_value(&ctx.archive.ranges, feature));
+        let value = selected.map(|feature| {
+            pick_value(
+                &ctx.archive.ranges,
+                MapPick {
+                    feature,
+                    label: label && Some(feature) == picked,
+                },
+            )
+        });
         to_js(&value)
     }
 
@@ -564,17 +587,7 @@ impl MapCtx<'_> {
     /// draw them into the chart's canvas, and release the payloads fetched
     /// for the chart that are resident now. Returns the pending count.
     pub(super) fn frame(&mut self) -> Result<u32, JsValue> {
-        let scale = self.surface_scale();
-        let (frame, annotations) = prepare(
-            self.renderer,
-            self.s.map,
-            &self.archive.ranges,
-            self.s.size,
-            scale,
-            self.s.drag_snap.guides(),
-        )?;
-        self.s.frame = frame;
-        self.s.annotations = annotations;
+        self.plan()?;
         let background = self.config()?.background;
         let (frame, annotations) = (&self.s.frame, &self.s.annotations);
         self.surface
@@ -598,6 +611,24 @@ impl MapCtx<'_> {
         } else {
             self.s.fetched.clear();
         }
+        Ok(u32::try_from(self.s.frame.pending_tiles()).unwrap_or(u32::MAX))
+    }
+
+    /// Prepare the chart's frame and keep it, without drawing it: the
+    /// pending tiles it lists are the ones `_mapRequests` names. Payloads
+    /// fetched for the chart are released by the next drawn frame.
+    pub(super) fn plan(&mut self) -> Result<u32, JsValue> {
+        let scale = self.surface_scale();
+        let (frame, annotations) = prepare(
+            self.renderer,
+            self.s.map,
+            &self.archive.ranges,
+            self.s.size,
+            scale,
+            self.s.drag_snap.guides(),
+        )?;
+        self.s.frame = frame;
+        self.s.annotations = annotations;
         Ok(u32::try_from(self.s.frame.pending_tiles()).unwrap_or(u32::MAX))
     }
 
@@ -930,6 +961,25 @@ impl MapCtx<'_> {
         }
         let [dx, dy] = self.document_delta(dx, dy);
         self.drag_target(target, dx, dy, handle)
+    }
+
+    /// Move a label by a physical canvas delta (`mapDragLabel`).
+    fn drag_label(&mut self, feature: MapFeature, dx: f32, dy: f32) -> Result<bool, JsValue> {
+        if !dx.is_finite() || !dy.is_finite() {
+            return Err(web_error("invalid_argument", "drag must be finite"));
+        }
+        let [dx, dy] = self.document_delta(dx, dy);
+        let frame = Arc::clone(&self.s.frame);
+        let labelled = self
+            .config()?
+            .layers
+            .iter()
+            .any(|s| s.layer == feature.layer && s.label.is_some());
+        if !labelled {
+            return Ok(false);
+        }
+        let moved = self.edit(|config| frame.drag_label(config, feature, dx, dy))?;
+        Ok(matches!(moved, Some(renderer::layout::NudgeResult::Moved)))
     }
 
     /// Set the layer that receives pointer interaction (`"Base"` or
@@ -1586,6 +1636,23 @@ impl FiggyPage {
         handle: Option<String>,
     ) -> Result<bool, JsValue> {
         self.map(chart)?.drag_decoration(target, dx, dy, handle)
+    }
+
+    /// Move the label of feature `feature` of layer `layer` by a physical
+    /// canvas delta (#699 phase 5): a host finds it with `mapHover` or
+    /// `mapPick`, whose answer has `label: true` on a label's text. Returns
+    /// `false` when no style of the layer draws labels.
+    #[wasm_bindgen(js_name = mapDragLabel)]
+    pub fn map_drag_label(
+        &mut self,
+        chart: &str,
+        layer: u32,
+        feature: u32,
+        dx: f32,
+        dy: f32,
+    ) -> Result<bool, JsValue> {
+        self.map(chart)?
+            .drag_label(MapFeature::new(layer, feature), dx, dy)
     }
 
     /// Pointer press at a physical canvas point.

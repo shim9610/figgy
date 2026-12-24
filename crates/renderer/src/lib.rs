@@ -316,7 +316,7 @@ pub use model::legacy;
 #[cfg(feature = "map")]
 pub use map::{
     MapCamera, MapConfig, MapConfigError, MapError, MapFeature, MapFrame, MapHighlight,
-    MapLabelOffset, MapLabelStyle, MapLayerStyle, MapLegend, MapLinkError, MapPickTicket,
+    MapLabelOffset, MapLabelStyle, MapLayerStyle, MapLegend, MapLinkError, MapPick, MapPickTicket,
     MapScaleBar, MapSource, TileId, TileReply,
 };
 pub use model::{

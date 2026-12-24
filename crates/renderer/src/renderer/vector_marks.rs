@@ -586,6 +586,11 @@ impl MarksCursor {
 pub(crate) struct MarksChunk {
     pub(crate) readback: GpuReadback,
     kind: crate::vector_export::ChunkKind,
+    /// The readback buffer's tracked owner, held until the readback is
+    /// done (as an export ticket holds its target): cancelling or dropping
+    /// the export would otherwise retire and destroy the buffer while it
+    /// is mapped.
+    _owner: TrackedBuffer,
     records: u32,
     viewport: Rect,
 }
@@ -816,6 +821,7 @@ impl Renderer {
             return Ok(Some(MarksChunk {
                 readback,
                 kind: source.entry.chunk(),
+                _owner: buffers.readback.clone(),
                 records: count * per,
                 viewport: item.view.panel_rect,
             }));

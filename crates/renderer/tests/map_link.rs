@@ -435,6 +435,7 @@ fn the_map_follows_a_chart_with_and_without_the_aspect_lock() {
                         .unwrap()
                         .resolve_blocking()
                         .unwrap()
+                        .map(|p| p.feature)
                 };
                 let hit = at(x, y)
                     .unwrap_or_else(|| panic!("{aspect} {scale}x: no pick at ({lon}, {lat})"));
