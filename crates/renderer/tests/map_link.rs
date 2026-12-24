@@ -94,6 +94,8 @@ fn points() -> Points {
                     item_starts: &starts,
                     item_features: &features,
                     edge_flags: &[],
+                    labels: &[],
+                    strings: &[],
                 }],
                 fgm::DEFAULT_BUFFER,
                 &mut out,

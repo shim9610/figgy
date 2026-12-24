@@ -3966,8 +3966,6 @@ mod web {
     pub(crate) use decorations::DecorationsPage;
     #[allow(unused_imports)]
     use export::ExportPage;
-    #[cfg(feature = "map")]
-    pub use page::FiggyMapHit;
     #[cfg(feature = "radial")]
     pub use page::FiggyRadialHit;
     pub(crate) use page::{ChartCtx, ExportFormat, ExportState};
@@ -3975,6 +3973,8 @@ mod web {
         FiggyAutoFit, FiggyExportStep, FiggyPage, FiggyPickStep, FiggyPoolRelease, FiggyPrewarm,
         FiggySelectionRead,
     };
+    #[cfg(feature = "map")]
+    pub use page::{FiggyMapHit, FiggyMapLink};
     #[allow(unused_imports)]
     use picking::PickingPage;
     #[allow(unused_imports)]

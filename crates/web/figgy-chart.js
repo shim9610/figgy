@@ -635,6 +635,23 @@ export class FiggyPage {
     await this.mapLoad(id, archive);
   }
 
+  // Link map chart `map` and chart `chart` so they show one place (#699):
+  // `options.owner` ("map", the default, or "chart") sets the view first,
+  // then the side edited last leads; `options.layer` is the chart's plot
+  // ("Base", { Overlay: n } or { Subplot: i }); `options.aspect` (default
+  // true) keeps map pixels square. Returns the link for `unlinkMap`. Draw
+  // both after an edit of either: the map under the chart, in one region.
+  linkMap(map, chart, options) {
+    this.requireMap();
+    return this.raw.linkMap(map, chart, options);
+  }
+
+  // End a link `linkMap` returned.
+  unlinkMap(link) {
+    this.requireMap();
+    return this.raw.unlinkMap(link);
+  }
+
   // Map chart `id` as an object of its calls under their short names
   // (`frame`, `pan`, `onMove`, …): each takes the chart's arguments only,
   // and `free()` removes the chart from the page. `frame()` draws and
@@ -670,6 +687,11 @@ export class FiggyPage {
       exportPng: async (scale) => {
         await page.mapLoad(id, archive());
         return runExport(raw, () => raw._beginMapExportPng(id, scale));
+      },
+      // The map with its linked charts drawn over it.
+      exportPngLinked: async (scale) => {
+        await page.mapLoad(id, archive());
+        return runExport(raw, () => raw._beginMapExportPngLinked(id, scale));
       },
     };
     return new Proxy(own, {

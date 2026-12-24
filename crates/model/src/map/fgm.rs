@@ -13,10 +13,13 @@
 //!             12  payload length u32 (bytes, the whole payload)
 //!             16  buffer u32: how far the tile's geometry reaches past its
 //!                 edges, in 1/65536 of the tile's width
-//!             20  reserved, zero (12 B)
+//!             20  text offset u32: where the payload's string tables
+//!                 begin (0 when it has none); the GPU needs only the
+//!                 bytes before it
+//!             24  reserved, zero (8 B)
 //! offset 32  section table: one 64-byte entry per section
 //!              0  layer u32 (index into the archive's layer table)
-//!              4  kind u8 (1 fill, 2 line, 3 point)
+//!              4  kind u8 (1 fill, 2 line, 3 point, 4 label)
 //!              5  index width u8 (0 none, 2 or 4 bytes)
 //!              6  item width u8 (0 implicit, 2 or 4 bytes)
 //!              7  reserved u8, zero
@@ -29,10 +32,12 @@
 //!             32  vertex items offset u32    [vertex count] item width
 //!             36  item starts offset u32     [item count + 1] u32
 //!             40  item features offset u32   [item count] u32
-//!             44  the kind's own stream u32: for fills, the edge flags
-//!                 offset (0: none)           [ceil(vertex count / 32)] u32;
-//!                 zero for lines and points
-//!             48  reserved, zero unless the kind defines them (16 B)
+//!             44  the kind's own stream offset u32: for fills, the
+//!                 edge flags [ceil(vertex count / 32)] u32 (0: none);
+//!                 for labels, the params [item count] x 12 B; else zero
+//!             48  label: string table offset u32, else zero
+//!             52  label: string count u32, else zero
+//!             56  reserved, zero (8 B)
 //! ```
 //!
 //! A vertex is one `u32`: `x` in the low 16 bits, `y` in the high 16 bits,
@@ -58,6 +63,12 @@
 //! - **line**: no indices; consecutive vertices of one item form segments.
 //!   Every item has at least two vertices.
 //! - **point**: no indices, item width 0: vertex `i` is item `i`.
+//! - **label**: like a point section (vertex `i` is label `i`, its anchor),
+//!   plus one [`LabelParams`] per label and a string table: `[string
+//!   count + 1]` `u32` byte offsets into the UTF-8 bytes that follow them.
+//!   String tables are the payload's last streams, after every other
+//!   stream of every section, so a reader that draws only geometry copies
+//!   the payload up to the header's text offset ([`TileView::gpu_len`]).
 //!
 //! [`TileView::parse`] checks the header, the section table and that every
 //! stream lies inside the payload: O(sections), no scan of the streams, so
@@ -91,6 +102,8 @@ pub enum SectionKind {
     Line = 2,
     /// Points.
     Point = 3,
+    /// Label anchors, their parameters and their text (#699 phase 5).
+    Label = 4,
 }
 
 impl SectionKind {
@@ -99,9 +112,54 @@ impl SectionKind {
             1 => Some(Self::Fill),
             2 => Some(Self::Line),
             3 => Some(Self::Point),
+            4 => Some(Self::Label),
             _ => None,
         }
     }
+}
+
+/// How a label sits on its anchor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum LabelPlacement {
+    /// Beside a point feature.
+    Point = 1,
+    /// Centred on an area's anchor.
+    Area = 2,
+    /// Along a line, centred on the anchor and turned to the line.
+    Line = 3,
+}
+
+impl LabelPlacement {
+    fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            1 => Some(Self::Point),
+            2 => Some(Self::Area),
+            3 => Some(Self::Line),
+            _ => None,
+        }
+    }
+}
+
+/// Bytes of one label's parameters.
+pub const LABEL_PARAMS_LEN: usize = 12;
+
+/// One label of a label section: 12 bytes, `priority` `u16`, `placement`
+/// `u8`, a zero byte, `angle` `u16`, `run_px` `u16`, `text` `u32`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LabelParams {
+    /// Lower places first.
+    pub priority: u16,
+    pub placement: LabelPlacement,
+    /// Line labels: the line's direction at the anchor, in 1/65536 of a
+    /// turn, clockwise from east on the map (y grows south). 0 otherwise.
+    pub angle: u16,
+    /// Line labels: how far the line stays straight around the anchor, in
+    /// pixels of the tile's level (a 512-pixel tile), saturating. 0
+    /// otherwise.
+    pub run_px: u16,
+    /// Index into the section's string table.
+    pub text: u32,
 }
 
 /// Why a payload was refused.
@@ -183,6 +241,11 @@ pub struct SectionData<'a> {
     /// the edge from vertex `k` to the next of its ring is not stroked).
     /// Empty for none, and for lines and points.
     pub edge_flags: &'a [u32],
+    /// Label sections: one entry per item; empty otherwise.
+    pub labels: &'a [LabelParams],
+    /// Label sections: the string table [`LabelParams::text`] indexes;
+    /// empty otherwise.
+    pub strings: &'a [&'a str],
 }
 
 /// Writes one payload into `out` (cleared first) with the given buffer.
@@ -211,13 +274,23 @@ pub fn write_tile(
                 }
                 (0, width_for(items))
             }
-            SectionKind::Point => {
+            SectionKind::Point | SectionKind::Label => {
                 if !s.indices.is_empty() || items != s.vertices.len() {
                     return Err(FgmError::Field("point items"));
                 }
                 (0, 0)
             }
         };
+        if s.kind == SectionKind::Label {
+            if s.labels.len() != items {
+                return Err(FgmError::Field("label count"));
+            }
+            if s.labels.iter().any(|l| l.text as usize >= s.strings.len()) {
+                return Err(FgmError::Field("label text"));
+            }
+        } else if !s.labels.is_empty() || !s.strings.is_empty() {
+            return Err(FgmError::Field("labels outside a label section"));
+        }
         let e = HEADER_LEN + SECTION_LEN * i;
         put_u32(out, e, s.layer);
         out[e + 4] = s.kind as u8;
@@ -273,7 +346,48 @@ pub fn write_tile(
             let off = append_u32s(out, s.edge_flags)?;
             put_u32(out, e + 44, off);
         }
+        if !s.labels.is_empty() {
+            let start = out.len();
+            for l in s.labels {
+                out.extend_from_slice(&l.priority.to_le_bytes());
+                out.push(l.placement as u8);
+                out.push(0);
+                out.extend_from_slice(&l.angle.to_le_bytes());
+                out.extend_from_slice(&l.run_px.to_le_bytes());
+                out.extend_from_slice(&l.text.to_le_bytes());
+            }
+            out.resize(align(out.len()), 0);
+            put_u32(out, e + 44, to_u32(start)?);
+        }
     }
+    // The string tables last, so the bytes before them are all the GPU
+    // reads.
+    let mut text_offset = 0;
+    for (i, s) in sections.iter().enumerate() {
+        if s.strings.is_empty() {
+            continue;
+        }
+        let start = out.len();
+        if text_offset == 0 {
+            text_offset = to_u32(start)?;
+        }
+        let mut at = 0u32;
+        out.extend_from_slice(&at.to_le_bytes());
+        for text in s.strings {
+            at = at
+                .checked_add(to_u32(text.len())?)
+                .ok_or(FgmError::TooLarge)?;
+            out.extend_from_slice(&at.to_le_bytes());
+        }
+        for text in s.strings {
+            out.extend_from_slice(text.as_bytes());
+        }
+        out.resize(align(out.len()), 0);
+        let e = HEADER_LEN + SECTION_LEN * i;
+        put_u32(out, e + 48, to_u32(start)?);
+        put_u32(out, e + 52, to_u32(s.strings.len())?);
+    }
+    put_u32(out, 20, text_offset);
     let len = to_u32(out.len())?;
     put_u32(out, 12, len);
     Ok(())
@@ -285,6 +399,7 @@ pub struct TileView<'a> {
     bytes: &'a [u8],
     sections: u32,
     buffer: u32,
+    text_offset: u32,
 }
 
 /// One section of a [`TileView`]: its counts and the byte offsets of its
@@ -305,6 +420,12 @@ pub struct SectionView {
     pub item_features: u32,
     /// Offset of the fill edge flags, 0 when the section has none.
     pub edge_flags: u32,
+    /// Label sections: the parameters stream; 0 otherwise.
+    pub label_params: u32,
+    /// Label sections: the string table; 0 when it has none.
+    pub strings: u32,
+    /// Label sections: the number of strings.
+    pub string_count: u32,
 }
 
 impl<'a> TileView<'a> {
@@ -339,10 +460,19 @@ impl<'a> TileView<'a> {
         if table_end > len {
             return Err(FgmError::Truncated);
         }
+        let text_offset = get_u32(bytes, 20);
+        if (text_offset as usize) > len
+            || !(text_offset as usize).is_multiple_of(ALIGN)
+            || (text_offset != 0 && (text_offset as usize) < table_end)
+            || bytes[24..HEADER_LEN].iter().any(|&x| x != 0)
+        {
+            return Err(FgmError::Field("text offset"));
+        }
         let view = Self {
             bytes,
             sections,
             buffer: get_u32(bytes, 16),
+            text_offset,
         };
         for i in 0..sections {
             view.read_section(i)?;
@@ -358,6 +488,17 @@ impl<'a> TileView<'a> {
     /// The buffer, in 1/65536 of the tile's width.
     pub fn buffer(&self) -> u32 {
         self.buffer
+    }
+
+    /// The bytes a reader of geometry needs: the payload up to its string
+    /// tables (the whole payload when it has none). Always a multiple of
+    /// 16.
+    pub fn gpu_len(&self) -> usize {
+        if self.text_offset == 0 {
+            self.bytes.len()
+        } else {
+            self.text_offset as usize
+        }
     }
 
     /// The number of sections.
@@ -389,7 +530,18 @@ impl<'a> TileView<'a> {
             vertex_items: get_u32(b, e + 32),
             item_starts: get_u32(b, e + 36),
             item_features: get_u32(b, e + 40),
-            edge_flags: get_u32(b, e + 44),
+            edge_flags: if kind == SectionKind::Fill {
+                get_u32(b, e + 44)
+            } else {
+                0
+            },
+            label_params: if kind == SectionKind::Label {
+                get_u32(b, e + 44)
+            } else {
+                0
+            },
+            strings: get_u32(b, e + 48),
+            string_count: get_u32(b, e + 52),
         };
         let widths_ok = match kind {
             SectionKind::Fill => {
@@ -400,17 +552,24 @@ impl<'a> TileView<'a> {
             SectionKind::Line => {
                 s.index_width == 0 && s.index_count == 0 && matches!(s.item_width, 2 | 4)
             }
-            SectionKind::Point => {
+            SectionKind::Point | SectionKind::Label => {
                 s.index_width == 0
                     && s.index_count == 0
                     && s.item_width == 0
                     && s.item_count == s.vertex_count
             }
         };
+        let label_words = if kind == SectionKind::Label {
+            (s.label_params == 0) == (s.item_count != 0)
+                || (s.strings == 0) != (s.string_count == 0)
+        } else {
+            s.label_params != 0 || s.strings != 0 || s.string_count != 0
+        };
         let reserved = b[e + 7] != 0
             || get_u32(b, e + 20) != 0
-            || (kind != SectionKind::Fill && s.edge_flags != 0)
-            || b[e + 48..e + SECTION_LEN].iter().any(|&x| x != 0);
+            || label_words
+            || (matches!(kind, SectionKind::Line | SectionKind::Point) && get_u32(b, e + 44) != 0)
+            || b[e + 56..e + SECTION_LEN].iter().any(|&x| x != 0);
         if !widths_ok || reserved {
             return Err(FgmError::Field("section widths"));
         }
@@ -431,6 +590,30 @@ impl<'a> TileView<'a> {
         self.stream(s.item_features, items * 4, "item features")?;
         if s.edge_flags != 0 {
             self.stream(s.edge_flags, verts.div_ceil(32) * 4, "edge flags")?;
+            if self.text_offset != 0 && s.edge_flags >= self.text_offset {
+                return Err(FgmError::Stream("edge flags"));
+            }
+        }
+        if kind == SectionKind::Label {
+            self.stream(
+                s.label_params,
+                items * LABEL_PARAMS_LEN as u64,
+                "label params",
+            )?;
+        }
+        if s.label_params != 0 && self.text_offset != 0 && s.label_params >= self.text_offset {
+            return Err(FgmError::Stream("label params"));
+        }
+        if s.string_count != 0 {
+            let offsets = (u64::from(s.string_count) + 1) * 4;
+            self.stream(s.strings, offsets, "string offsets")?;
+            if self.text_offset == 0 || s.strings < self.text_offset {
+                return Err(FgmError::Stream("string table"));
+            }
+            let text = u64::from(get_u32(b, s.strings as usize + 4 * s.string_count as usize));
+            if u64::from(s.strings) + offsets + text > self.bytes.len() as u64 {
+                return Err(FgmError::Stream("strings"));
+            }
         }
         Ok(s)
     }
@@ -485,8 +668,61 @@ impl<'a> TileView<'a> {
                     return Err(FgmError::Content("index out of range"));
                 }
             }
+            if s.kind == SectionKind::Label {
+                let mut prev = 0;
+                for k in 0..=s.string_count {
+                    let at = get_u32(b, s.strings as usize + 4 * k as usize);
+                    if at < prev || (k == 0 && at != 0) {
+                        return Err(FgmError::Content("string offsets order"));
+                    }
+                    prev = at;
+                }
+                for k in 0..s.string_count {
+                    if self.string(&s, k).is_none() {
+                        return Err(FgmError::Content("string is not UTF-8"));
+                    }
+                }
+                for k in 0..s.item_count {
+                    let at = s.label_params as usize + LABEL_PARAMS_LEN * k as usize;
+                    if LabelPlacement::from_u8(b[at + 2]).is_none() || b[at + 3] != 0 {
+                        return Err(FgmError::Content("label placement"));
+                    }
+                    if get_u32(b, at + 8) >= s.string_count {
+                        return Err(FgmError::Content("label text"));
+                    }
+                }
+            }
         }
         Ok(())
+    }
+
+    /// Label `k` of a label section. `None` when its placement byte is
+    /// unknown (`validate` refuses that).
+    pub fn label(&self, s: &SectionView, k: u32) -> Option<LabelParams> {
+        let b = self.bytes;
+        let at = s.label_params as usize + LABEL_PARAMS_LEN * k as usize;
+        Some(LabelParams {
+            priority: get_u16(b, at),
+            placement: LabelPlacement::from_u8(b[at + 2])?,
+            angle: get_u16(b, at + 4),
+            run_px: get_u16(b, at + 6),
+            text: get_u32(b, at + 8),
+        })
+    }
+
+    /// String `k` of a label section's table, borrowed from the payload.
+    /// `None` past the table or when the bytes are not UTF-8.
+    pub fn string(&self, s: &SectionView, k: u32) -> Option<&'a str> {
+        if k >= s.string_count {
+            return None;
+        }
+        let b = self.bytes;
+        let offsets = s.strings as usize;
+        let data = offsets + 4 * (s.string_count as usize + 1);
+        let a = get_u32(b, offsets + 4 * k as usize) as usize;
+        let z = get_u32(b, offsets + 4 * (k as usize + 1)) as usize;
+        let bytes = b.get(data + a..data + z)?;
+        core::str::from_utf8(bytes).ok()
     }
 
     /// Vertex `v` of a section, unpacked. For tests and tools; the renderer
@@ -609,6 +845,8 @@ mod tests {
                 item_starts: &[0, 4],
                 item_features: &[42],
                 edge_flags: &[],
+                labels: &[],
+                strings: &[],
             },
             SectionData {
                 layer: 1,
@@ -618,6 +856,8 @@ mod tests {
                 item_starts: &[0, 3],
                 item_features: &[7],
                 edge_flags: &[],
+                labels: &[],
+                strings: &[],
             },
             SectionData {
                 layer: 2,
@@ -627,6 +867,8 @@ mod tests {
                 item_starts: &[0, 1, 2],
                 item_features: &[3, 4],
                 edge_flags: &[],
+                labels: &[],
+                strings: &[],
             },
         ];
         let mut out = Vec::new();
@@ -706,6 +948,8 @@ mod tests {
             item_starts: &[0, 40],
             item_features: &[0],
             edge_flags: &flags,
+            labels: &[],
+            strings: &[],
         };
         let mut out = Vec::new();
         write_tile(&[fill], DEFAULT_BUFFER, &mut out).unwrap();
@@ -756,7 +1000,7 @@ mod tests {
             TileView::parse(&bad).unwrap_err(),
             FgmError::Stream("edge flags")
         );
-        // Bytes 48..64 stay reserved.
+        // Bytes 48..64 are not a fill's.
         let mut bad = out.clone();
         bad[HEADER_LEN + 50] = 1;
         assert!(TileView::parse(&bad).is_err());
@@ -779,6 +1023,8 @@ mod tests {
             item_starts: &[0, n],
             item_features: &[0],
             edge_flags: &[],
+            labels: &[],
+            strings: &[],
         };
         let mut out = Vec::new();
         write_tile(&[s], DEFAULT_BUFFER, &mut out).unwrap();
@@ -787,6 +1033,152 @@ mod tests {
         let sec = view.section(0).unwrap();
         assert_eq!((sec.index_width, sec.item_width), (4, 2));
         assert_eq!(view.index(&sec, 3 * (n - 3) + 2), n - 1);
+    }
+
+    fn labelled() -> Vec<u8> {
+        let point_v = [pack_vertex(7, 7)];
+        let label_v = [pack_vertex(7, 9), pack_vertex(100, 200), pack_vertex(5, 5)];
+        let labels = [
+            LabelParams {
+                priority: 0,
+                placement: LabelPlacement::Point,
+                angle: 0,
+                run_px: 0,
+                text: 1,
+            },
+            LabelParams {
+                priority: 9,
+                placement: LabelPlacement::Line,
+                angle: 16_384,
+                run_px: 300,
+                text: 0,
+            },
+            LabelParams {
+                priority: 9,
+                placement: LabelPlacement::Line,
+                angle: 100,
+                run_px: 120,
+                text: 0,
+            },
+        ];
+        let sections = [
+            SectionData {
+                layer: 0,
+                kind: SectionKind::Point,
+                vertices: &point_v,
+                indices: &[],
+                item_starts: &[0, 1],
+                item_features: &[3],
+                labels: &[],
+                strings: &[],
+                edge_flags: &[],
+            },
+            SectionData {
+                layer: 0,
+                kind: SectionKind::Label,
+                vertices: &label_v,
+                indices: &[],
+                item_starts: &[0, 1, 2, 3],
+                item_features: &[3, 8, 8],
+                labels: &labels,
+                strings: &["Hangang-daero", "서울"],
+                edge_flags: &[],
+            },
+        ];
+        let mut out = Vec::new();
+        write_tile(&sections, DEFAULT_BUFFER, &mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn label_sections_round_trip_and_keep_text_last() {
+        let bytes = labelled();
+        let view = TileView::parse(&bytes).unwrap();
+        view.validate().unwrap();
+        let s = view.section(1).unwrap();
+        assert_eq!(s.kind, SectionKind::Label);
+        assert_eq!((s.item_count, s.string_count), (3, 2));
+        let l = view.label(&s, 1).unwrap();
+        assert_eq!(
+            (l.placement, l.angle, l.run_px, l.priority),
+            (LabelPlacement::Line, 16_384, 300, 9)
+        );
+        assert_eq!(
+            view.string(&s, view.label(&s, 0).unwrap().text),
+            Some("서울")
+        );
+        assert_eq!(view.string(&s, l.text), Some("Hangang-daero"));
+        assert_eq!(view.string(&s, 2), None);
+        assert_eq!(view.item_feature(&s, 2), 8);
+        // Every stream the GPU reads lies before the text.
+        let gpu = view.gpu_len();
+        assert!(gpu < bytes.len() && gpu.is_multiple_of(ALIGN));
+        assert_eq!(gpu as u32, s.strings);
+        assert!(s.label_params < s.strings && s.item_features < s.strings);
+        // A payload without labels needs every byte.
+        let plain = sample();
+        assert_eq!(TileView::parse(&plain).unwrap().gpu_len(), plain.len());
+    }
+
+    #[test]
+    fn rejects_bad_label_sections() {
+        let bytes = labelled();
+        let s = TileView::parse(&bytes).unwrap().section(1).unwrap();
+        // Text index past the table.
+        let mut bad = bytes.clone();
+        let at = s.label_params as usize + 8;
+        bad[at..at + 4].copy_from_slice(&5u32.to_le_bytes());
+        assert_eq!(
+            TileView::parse(&bad).unwrap().validate().unwrap_err(),
+            FgmError::Content("label text")
+        );
+        // Unknown placement.
+        let mut bad = bytes.clone();
+        bad[s.label_params as usize + 2] = 7;
+        assert_eq!(
+            TileView::parse(&bad).unwrap().validate().unwrap_err(),
+            FgmError::Content("label placement")
+        );
+        // Broken UTF-8 inside the second string.
+        let mut bad = bytes.clone();
+        let data = s.strings as usize + 4 * 3;
+        bad[data + "Hangang-daero".len()] = 0xFF;
+        assert_eq!(
+            TileView::parse(&bad).unwrap().validate().unwrap_err(),
+            FgmError::Content("string is not UTF-8")
+        );
+        // A text offset past the payload.
+        let mut bad = bytes.clone();
+        bad[20..24].copy_from_slice(&(bytes.len() as u32 + 16).to_le_bytes());
+        assert_eq!(
+            TileView::parse(&bad).unwrap_err(),
+            FgmError::Field("text offset")
+        );
+        // Labels in a point section are refused by the writer.
+        let v = [pack_vertex(1, 1)];
+        let l = [LabelParams {
+            priority: 0,
+            placement: LabelPlacement::Point,
+            angle: 0,
+            run_px: 0,
+            text: 0,
+        }];
+        let s = SectionData {
+            layer: 0,
+            kind: SectionKind::Point,
+            vertices: &v,
+            indices: &[],
+            item_starts: &[0, 1],
+            item_features: &[0],
+            labels: &l,
+            strings: &["x"],
+            edge_flags: &[],
+        };
+        let mut out = Vec::new();
+        assert_eq!(
+            write_tile(&[s], DEFAULT_BUFFER, &mut out).unwrap_err(),
+            FgmError::Field("labels outside a label section")
+        );
     }
 
     #[test]

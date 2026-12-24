@@ -1968,6 +1968,50 @@ const png = await map.exportPng(2);
   draws a frame for each fetch round (the ancestor first). Network latency
   is not in these numbers: the test reads the archive from memory.
 
+### Linking a map and a chart
+
+A Cartesian chart on the page can show the same place as a map chart
+(#699 phase 4; `Renderer::link_map`, described in
+[`MAP.md`](https://github.com/shim9610/figgy/blob/master/crates/model/MAP.md#linking-a-map-and-a-chart)):
+its x axis is longitude in degrees and its y axis `"WebMercator"`.
+
+```js
+await page.addMapChart("m", mapCanvas, "world", mapDocument, 480, 360);
+page.addChart("c", chartCanvas); // a 480 x 360 document, transparent background
+const link = page.linkMap("m", "c", { owner: "map", layer: "Base", aspect: true });
+page.map("m").pan(dx, dy);      // the chart's ranges follow at once
+await page.map("m").frame();
+page.frame("c");                // draw the chart over the map, in the same place
+const png = await page.map("m").exportPngLinked(2);
+page.unlinkMap(link);
+```
+
+- `linkMap(map, chart, options)` links the map and one plot of the chart:
+  `layer` is `"Base"` (the default), `{ Overlay: n }` or `{ Subplot: i }`,
+  as for `setActiveLayer`. `owner` (`"map"`, the default, or `"chart"`)
+  sets the view now and whenever both sides were edited; otherwise the
+  side edited last leads, and the other follows within the same call
+  (`pan`, `setCamera`, a decoration drag, `setConfig`, ...). With `aspect`
+  (the default) map pixels stay square; with `aspect: false` a
+  chart-owned link stretches the map to the chart's ranges.
+- The map must have the chart's document size (its `addMapChart` width
+  and height), so both canvases show the same region: stack the chart's
+  canvas over the map's and draw both after an edit of either.
+- `exportPngLinked(scale)` exports the map with every linked chart drawn
+  over it, each chart at the same scale on a transparent background.
+- A link is page state, not part of either document. Removing either
+  chart ends it; `unlinkMap` of an ended link, a second link of the same
+  plot, a map of another size and a plot whose axes cannot follow a map
+  are refused with `map_link`.
+- **Measured** by `map_timing` (Chromium with SwiftShader, 800 × 500, one
+  run): a drag-pan tick of the map alone takes 36 ms; with 100,000 scatter
+  points linked over it, the tick that pans the map and draws the
+  following chart takes 1.47 s, against 3.85 s for a tick that shifts
+  the same chart's range and draws it with no map. The link adds about
+  1.5 ms of CPU to the tick (7.5 ms against 2.8 ms for the map and the
+  chart's own share); the rest is SwiftShader rasterizing 100,000
+  markers.
+
 ### Error codes
 
 Every value `FiggyPage`, the chart objects `page.chart(id)` (`FiggyChart`)
@@ -2025,6 +2069,7 @@ fields on an `Error` are snake_case as well.
 | `map_archive` | A map archive's bytes did not parse: the head, the metadata, a leaf directory or a tile. | |
 | `map_fetch` | The JS page's range fetch of a `{ url }` archive failed. | |
 | `feature_disabled` | A map call on a wasm build without the `map` feature, which is off by default. | |
+| `map_link` | `linkMap` refused: the map is not the chart's document size, the plot's axes cannot follow a map, the plot already follows one, or the view cannot be shown; or `unlinkMap` of a link that has ended. | |
 | `unsupported_export` | An SVG or PDF export of a map chart, which exports PNG only. | |
 | `internal` | An internal invariant did not hold: a figgy bug. | |
 

@@ -118,6 +118,8 @@ fn tile(sections: &[Section]) -> Vec<u8> {
             item_starts: &s.starts,
             item_features: f,
             edge_flags: &s.edge_flags,
+            labels: &[],
+            strings: &[],
         })
         .collect();
     let mut out = Vec::new();
