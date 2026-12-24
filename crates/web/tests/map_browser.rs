@@ -493,3 +493,138 @@ async fn a_map_decoration_snaps_within_the_same_reach_on_screen_at_every_scale()
         }
     }
 }
+
+/// The rectangle of decoration `id`, in physical canvas pixels.
+fn decoration_rect(page: &mut FiggyPage, id: &str) -> [f64; 4] {
+    page.map_frame("m").unwrap();
+    let decorations = value(&page.map_decorations("m").unwrap());
+    let rect = &decorations
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["id"] == id)
+        .unwrap_or_else(|| panic!("no decoration {id}: {decorations}"))["rect"];
+    [0, 1, 2, 3].map(|i| rect[i].as_f64().unwrap())
+}
+
+/// A pointer selects the map's data area through a band along the inside
+/// of its edges, at DPR 1 and 2: a press 3 screen px inside its left edge
+/// selects it, and its handles and a drag then resize and move it, while a press at its centre pans
+/// the map and selects nothing. Before the fix no press could select the
+/// data area (rule 6): `hitTest` named it only once it was selected.
+#[wasm_bindgen_test(async)]
+async fn a_press_near_the_map_data_area_edge_selects_it_at_every_scale() {
+    let archive = archive();
+    for dpr in [1u32, 2] {
+        let k = f64::from(dpr);
+        let mut page = page().await;
+        add_archive(&mut page, "world", &archive, false);
+        let (lon, lat) = centre(12, 6);
+        page.add_map_chart(
+            "m".into(),
+            canvas_sized(480 * dpr, 360 * dpr),
+            "world",
+            js_text(&document(lon, lat, 3.0)),
+            480,
+            360,
+        )
+        .unwrap();
+        load(&mut page, "m", &archive);
+        let area = decoration_rect(&mut page, "data_area");
+        let (cx, cy) = (area[0] + area[2] / 2.0, area[1] + area[3] / 2.0);
+        let (bx, by) = (area[0] + 3.0 * k, cy);
+        let (wx, wy) = (area[0] + 12.0 * k, cy);
+
+        // The centre and a point 12 screen px in pan the map.
+        assert_eq!(
+            page.map_hit_test("m", cx as f32, cy as f32).unwrap(),
+            None,
+            "dpr {dpr}"
+        );
+        assert_eq!(
+            page.map_hit_test("m", wx as f32, wy as f32).unwrap(),
+            None,
+            "dpr {dpr}"
+        );
+        let camera = value(&page.map_camera("m").unwrap());
+        assert!(
+            !page.map_on_press("m", cx as f32, cy as f32).unwrap(),
+            "dpr {dpr}"
+        );
+        page.map_on_move("m", (-30.0 * k) as f32, 0.0).unwrap();
+        page.map_on_release("m").unwrap();
+        assert_ne!(
+            value(&page.map_camera("m").unwrap())["lon"],
+            camera["lon"],
+            "dpr {dpr}"
+        );
+        assert_eq!(decoration_rect(&mut page, "data_area"), area, "dpr {dpr}");
+
+        // 3 screen px inside the left edge selects the data area and drags it.
+        assert_eq!(
+            page.map_hit_test("m", bx as f32, by as f32)
+                .unwrap()
+                .as_deref(),
+            Some("data_area"),
+            "dpr {dpr}"
+        );
+        assert!(
+            page.map_on_press("m", bx as f32, by as f32).unwrap(),
+            "dpr {dpr}"
+        );
+        page.map_on_release("m").unwrap();
+        // Selected, its right handle resizes it and a press inside drags it.
+        let decorations = value(&page.map_decorations("m").unwrap());
+        let handles = decorations
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["id"] == "data_area")
+            .unwrap()["handles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| [0, 1, 2, 3].map(|i| h[i].as_f64().unwrap()))
+            .collect::<Vec<_>>();
+        let right = area[0] + area[2];
+        let handle = handles
+            .iter()
+            .map(|h| (h[0] + h[2] / 2.0, h[1] + h[3] / 2.0))
+            .min_by(|a, b| {
+                let d = |p: &(f64, f64)| (p.0 - right).abs() + (p.1 - cy).abs();
+                d(a).total_cmp(&d(b))
+            })
+            .unwrap();
+        assert!(
+            page.map_on_press("m", handle.0 as f32, handle.1 as f32)
+                .unwrap(),
+            "dpr {dpr}"
+        );
+        page.map_on_move("m", (-80.0 * k) as f32, 0.0).unwrap();
+        page.map_on_release("m").unwrap();
+        let resized = decoration_rect(&mut page, "data_area");
+        assert!(
+            resized[2] < area[2] - 40.0 * k,
+            "dpr {dpr}: {resized:?} from {area:?}"
+        );
+        let (rx, ry) = (resized[0] + resized[2] / 2.0, resized[1] + resized[3] / 2.0);
+        assert_eq!(
+            page.map_hit_test("m", rx as f32, ry as f32)
+                .unwrap()
+                .as_deref(),
+            Some("data_area"),
+            "dpr {dpr}: selected, the whole area is the data area's"
+        );
+        assert!(
+            page.map_on_press("m", rx as f32, ry as f32).unwrap(),
+            "dpr {dpr}"
+        );
+        page.map_on_move("m", (30.0 * k) as f32, 0.0).unwrap();
+        page.map_on_release("m").unwrap();
+        let moved = decoration_rect(&mut page, "data_area");
+        assert!(
+            moved[0] > resized[0] + 15.0 * k,
+            "dpr {dpr}: {moved:?} from {resized:?}"
+        );
+    }
+}
