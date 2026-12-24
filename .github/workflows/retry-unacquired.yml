@@ -1,0 +1,32 @@
+name: Retry jobs that got no runner
+# GitHub cancels a job no hosted runner picked up; that job ran no test.
+# When every red job of a finished `Rust packages` run is such a
+# cancellation, run them again (at most `MAX_ATTEMPTS` in
+# `ci/retry_unacquired.py`). A run with a real failure is never re-run.
+# `workflow_run` workflows run from the default branch, so this takes effect
+# once it is on master.
+"on":
+  workflow_run:
+    workflows: [Rust packages]
+    types: [completed]
+permissions:
+  actions: write
+  checks: read
+  contents: read
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # The default branch's script only; the run's own code is never checked out.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: ci/retry_unacquired.py
+          sparse-checkout-cone-mode: false
+      - name: Retry jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 ci/retry_unacquired.py
