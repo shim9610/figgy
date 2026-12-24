@@ -262,6 +262,57 @@ fn a_pending_tile_shows_its_parent() {
 }
 
 #[test]
+fn an_ancestor_shown_for_many_pending_tiles_draws_as_itself() {
+    // Levels 1 and 2 all pending: every tile shows level 0, now drawn once in the
+    // pending block's joined scissor. The picture is level 0's own.
+    let mut renderer = headless();
+    let mut pending = world();
+    pending.max_level = 2;
+    for level in 1..=2 {
+        for y in 0..1 << level {
+            for x in 0..1 << level {
+                pending.pending.insert(id(level, x, y));
+            }
+        }
+    }
+    let mut only_root = world();
+    only_root.max_level = 0;
+    let a = renderer.register_map_chart(config(2.0)).unwrap();
+    let b = renderer.register_map_chart(config(2.0)).unwrap();
+    // The frame's draw calls, read from its debug form.
+    let draws = |frame: &renderer::MapFrame| {
+        let text = format!("{frame:?}");
+        let rest = &text[text.find("draws: ").unwrap() + 7..];
+        rest[..rest.find(',').unwrap()].parse::<usize>().unwrap()
+    };
+    let root_draws = draws(
+        &renderer
+            .map_chart(b)
+            .unwrap()
+            .prepare(&only_root, (2048, 2048), 1.0)
+            .unwrap(),
+    );
+    let mut chart = renderer.map_chart(a).unwrap();
+    let frame = chart.prepare(&pending, (2048, 2048), 1.0).unwrap();
+    assert_eq!(frame.pending_tiles(), 16);
+    // One draw per section, as level 0 alone, not one per pending tile.
+    assert_eq!(draws(&frame), root_draws);
+    let fallback = chart
+        .export_rgba_blocking(&pending, (2048, 2048), ExportOptions::panel(1.0))
+        .unwrap();
+    let own = renderer
+        .map_chart(b)
+        .unwrap()
+        .export_rgba_blocking(&only_root, (2048, 2048), ExportOptions::panel(1.0))
+        .unwrap();
+    save(&fallback, "map_pending_block.png");
+    assert!(
+        fallback.rgba == own.rgba,
+        "the fallback differs from level 0 drawn alone"
+    );
+}
+
+#[test]
 fn a_repeated_world_lists_a_pending_tile_once() {
     let mut renderer = headless();
     let mut archive = world();
