@@ -495,49 +495,131 @@ export class FiggyPage {
   // The range fetcher of each map archive on the page.
   mapFetchers = new Map();
 
+  // The range fetches in flight on each map archive, by range: the charts
+  // on one archive, and the loads of one chart, share them, so a range is
+  // fetched once however many frames ask for it while it is on its way.
+  mapFetches = new Map();
+
+  // The tile load running for each map chart: `frame()` calls made while
+  // it runs draw at once and ask it to go round again for their view,
+  // instead of starting loads of their own.
+  mapLoads = new Map();
+
   // Remove map archive `id`; refused with `in_use` while a map chart reads
   // it. Resolves whether the archive was on the page.
   removeMapArchive(id) {
     this.requireMap();
     const removed = this.raw.removeMapArchive(id);
     this.mapFetchers.delete(id);
+    this.mapFetches.delete(id);
     return removed;
   }
 
   // Draw map chart `chart` and fetch the tiles its view still needs,
-  // drawing again until none is pending.
+  // drawing again until none is pending. A call made while the chart's
+  // load runs draws, then resolves with that load, which goes round once
+  // more for the view the call drew.
   async mapLoad(chart, archive) {
-    const fetchRange = this.mapFetchers.get(archive);
-    for (let pending = this.raw._mapFrame(chart); pending > 0;) {
-      let requests = this.raw._mapRequests(chart);
-      if (requests.length === 0) {
-        break;
+    const pending = this.raw._mapFrame(chart);
+    const running = this.mapLoads.get(chart);
+    if (running?.archive === archive) {
+      running.again = true;
+      return running.done;
+    }
+    if (pending === 0) {
+      return undefined;
+    }
+    const load = { archive, again: false, done: null };
+    load.done = this.mapLoadRounds(chart, archive, load, pending);
+    this.mapLoads.set(chart, load);
+    try {
+      return await load.done;
+    } finally {
+      if (this.mapLoads.get(chart) === load) {
+        this.mapLoads.delete(chart);
       }
-      while (requests.length > 0) {
-        // One fetch per distinct range: tiles behind one leaf directory
-        // share it.
-        const ranges = new Map();
-        for (let i = 0; i < requests.length; i += 6) {
-          const key = `${requests[i + 3]}:${requests[i + 4]}:${requests[i + 5]}`;
-          if (!ranges.has(key)) {
-            ranges.set(key, fetchRange(requests[i + 4], requests[i + 5]));
-          }
-        }
-        const done = new Set();
-        for (let i = 0; i < requests.length; i += 6) {
-          const kind = requests[i + 3];
-          const key = `${kind}:${requests[i + 4]}:${requests[i + 5]}`;
-          const bytes = await ranges.get(key);
-          if (kind === 0 && done.has(key)) {
-            continue;
-          }
-          done.add(key);
-          this.raw._mapSupply(
-            chart, requests[i], requests[i + 1], requests[i + 2], kind, requests[i + 4], bytes);
-        }
-        requests = this.raw._mapRequests(chart);
+    }
+  }
+
+  // The fetch rounds of `load`: fetch what the chart's last frame still
+  // needs, hand it in and draw again, until nothing is pending and no
+  // `frame()` asked for another round.
+  async mapLoadRounds(chart, archive, load, pending) {
+    for (;;) {
+      const requests = pending > 0 ? this.raw._mapRequests(chart) : [];
+      if (requests.length === 0 && !load.again) {
+        return;
       }
+      if (requests.length > 0) {
+        await this.mapSupplyRound(chart, archive, requests);
+      }
+      load.again = false;
+      // Draw before asking again: the requests are the last frame's
+      // pending tiles, and another chart on the archive may have made one
+      // resident (and released its bytes) meanwhile. A tile behind a leaf
+      // directory is asked for by the frame after the leaf came in.
       pending = this.raw._mapFrame(chart);
+    }
+  }
+
+  // Fetch the ranges of one `_mapRequests` answer (each distinct range
+  // once: tiles behind one leaf directory share it) and hand them in.
+  async mapSupplyRound(chart, archive, requests) {
+    const fetchRange = this.mapFetchers.get(archive);
+    let shared = this.mapFetches.get(archive);
+    if (!shared) {
+      shared = new Map();
+      this.mapFetches.set(archive, shared);
+    }
+    const ranges = new Map();
+    for (let i = 0; i < requests.length; i += 6) {
+      const range = `${requests[i + 4]}:${requests[i + 5]}`;
+      if (ranges.has(range)) {
+        continue;
+      }
+      let fetching = shared.get(range);
+      if (!fetching) {
+        fetching = fetchRange(requests[i + 4], requests[i + 5]);
+        shared.set(range, fetching);
+        // Settled, the range leaves the in-flight set.
+        const settled = () => {
+          if (shared.get(range) === fetching) {
+            shared.delete(range);
+          }
+        };
+        fetching.then(settled, settled);
+      }
+      ranges.set(range, fetching);
+    }
+    // Every range is awaited and the ones that came are handed in, so a
+    // failed range does not cost the others a second fetch; the first
+    // failure then rejects the round.
+    const settled = new Map();
+    for (const [range, fetching] of ranges) {
+      settled.set(range, await fetching.then(
+        (bytes) => ({ bytes }),
+        (error) => ({ error }),
+      ));
+    }
+    const done = new Set();
+    let failure = null;
+    for (let i = 0; i < requests.length; i += 6) {
+      const kind = requests[i + 3];
+      const range = `${requests[i + 4]}:${requests[i + 5]}`;
+      const { bytes, error } = settled.get(range);
+      if (error !== undefined) {
+        failure ??= { error };
+        continue;
+      }
+      if (kind === 0 && done.has(range)) {
+        continue;
+      }
+      done.add(range);
+      this.raw._mapSupply(
+        chart, requests[i], requests[i + 1], requests[i + 2], kind, requests[i + 4], bytes);
+    }
+    if (failure) {
+      throw failure.error;
     }
   }
 
@@ -551,6 +633,23 @@ export class FiggyPage {
     }
     this.raw._addMapChart(id, canvas, archive, objectArg(document, "document"), width, height);
     await this.mapLoad(id, archive);
+  }
+
+  // Link map chart `map` and chart `chart` so they show one place (#699):
+  // `options.owner` ("map", the default, or "chart") sets the view first,
+  // then the side edited last leads; `options.layer` is the chart's plot
+  // ("Base", { Overlay: n } or { Subplot: i }); `options.aspect` (default
+  // true) keeps map pixels square. Returns the link for `unlinkMap`. Draw
+  // both after an edit of either: the map under the chart, in one region.
+  linkMap(map, chart, options) {
+    this.requireMap();
+    return this.raw.linkMap(map, chart, options);
+  }
+
+  // End a link `linkMap` returned.
+  unlinkMap(link) {
+    this.requireMap();
+    return this.raw.unlinkMap(link);
   }
 
   // Map chart `id` as an object of its calls under their short names
@@ -588,6 +687,11 @@ export class FiggyPage {
       exportPng: async (scale) => {
         await page.mapLoad(id, archive());
         return runExport(raw, () => raw._beginMapExportPng(id, scale));
+      },
+      // The map with its linked charts drawn over it.
+      exportPngLinked: async (scale) => {
+        await page.mapLoad(id, archive());
+        return runExport(raw, () => raw._beginMapExportPngLinked(id, scale));
       },
     };
     return new Proxy(own, {

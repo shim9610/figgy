@@ -106,3 +106,5 @@ wasm-bindgen-test = "0.3"
 figgy = { path = ".", features = ["debug-api", "map"] }
 # The map browser tests import their archive in the browser.
 figgy-geo = { path = "../geo", default-features = false, features = ["geojson", "source"] }
+# The linked map test (#699) reads its exported PNGs back.
+png = "0.18"

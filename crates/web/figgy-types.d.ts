@@ -496,6 +496,16 @@ export interface FiggyMapDocument {
     active_layer?: FiggyLayerRef;
 }
 
+/** How `linkMap` joins a map and a chart (#699). */
+export interface FiggyMapLinkOptions {
+    /** The side that sets the view first and when both moved: `"map"` (default) or `"chart"`. */
+    owner?: "map" | "chart";
+    /** The chart's plot: `"Base"` (default), `{ Overlay: n }` or `{ Subplot: i }`. */
+    layer?: FiggyLayerRef;
+    /** Keep map pixels square (default `true`); `false` stretches the map to the chart. */
+    aspect?: boolean;
+}
+
 /** A picked or selected map feature, with what the archive's metadata says of it. */
 export interface FiggyMapFeature extends FiggyMapFeatureId {
     layerName: string | null;

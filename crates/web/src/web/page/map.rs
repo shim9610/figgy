@@ -1144,9 +1144,11 @@ impl MapCtx<'_> {
             .as_ref()
             .map(DecorationId::element_id)
     }
+    /// Start a pointer gesture: drags snap until `onRelease`, within the
+    /// same reach on screen at every surface scale.
     fn begin_gesture(&mut self) {
         self.s.dragging = true;
-        self.s.drag_snap = renderer::layout::DragSnap::new(1.0);
+        self.s.drag_snap = renderer::layout::DragSnap::new(self.surface_scale());
         self.s.drag_snap.set_enabled(!self.s.snap_modifier);
     }
     fn drawn_annotation(&self, target: &str) -> Option<usize> {
@@ -1671,5 +1673,118 @@ impl FiggyPage {
         #[wasm_bindgen(unchecked_param_type = "FiggyAnnotation")] item: JsValue,
     ) -> Result<JsValue, JsValue> {
         self.map(chart)?.annotation_preview(item)
+    }
+}
+
+/// A link between a map chart and a chart on the page (#699 phase 4),
+/// returned by `linkMap` and given back to `unlinkMap`. It holds the
+/// renderer's link id only; removing either chart ends the link.
+#[wasm_bindgen]
+pub struct FiggyMapLink {
+    link: renderer::MapLinkId,
+}
+
+/// The options of `linkMap`: which side sets the view, the chart's layer,
+/// and whether map pixels stay square.
+#[derive(serde::Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct LinkOptions {
+    owner: Option<String>,
+    layer: Option<renderer::LayerRef>,
+    aspect: Option<bool>,
+}
+
+#[wasm_bindgen]
+impl FiggyPage {
+    /// Links map chart `map` and chart `chart` (#699 phase 4): one view,
+    /// set by the side the host edited last, with `options.owner`
+    /// (`"map"`, the default, or `"chart"`) setting it now and when both
+    /// moved. `options.layer` is the chart's plot (`"Base"`, the default,
+    /// `{ "Overlay": n }` or `{ "Subplot": i }`, as for `setActiveLayer`);
+    /// `options.aspect` (default `true`) keeps map pixels square. The map
+    /// must have the chart's document size, so both canvases draw the
+    /// same place; refused with `map_link` otherwise, and for what
+    /// `Renderer::link_map` refuses.
+    #[wasm_bindgen(js_name = linkMap)]
+    pub fn link_map(
+        &mut self,
+        map: &str,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyMapLinkOptions | undefined")] options: JsValue,
+    ) -> Result<FiggyMapLink, JsValue> {
+        let options: LinkOptions = if options.is_undefined() || options.is_null() {
+            LinkOptions::default()
+        } else {
+            from_js(&options, "options")?
+        };
+        let owner = match options.owner.as_deref() {
+            None | Some("map") => renderer::LinkOwner::Map,
+            Some("chart") => renderer::LinkOwner::Chart,
+            Some(other) => {
+                return Err(web_error(
+                    "invalid_argument",
+                    format!("owner is \"map\" or \"chart\", not \"{other}\""),
+                ));
+            }
+        };
+        let chart_id = self.chart(chart)?.c.chart_id;
+        let (map_id, size) = {
+            let ctx = self.map(map)?;
+            (ctx.s.map, ctx.s.size)
+        };
+        let document = self
+            .renderer
+            .chart(chart_id)
+            .map_err(js_err)?
+            .config()
+            .document_area();
+        if size != (document.width, document.height) {
+            return Err(web_error(
+                "map_link",
+                format!(
+                    "map '{map}' is {}x{} and chart '{chart}' {}x{}: a linked map has the chart's size",
+                    size.0, size.1, document.width, document.height
+                ),
+            ));
+        }
+        let link = self
+            .renderer
+            .link_map(
+                map_id,
+                chart_id,
+                options.layer.unwrap_or(renderer::LayerRef::Base),
+                owner,
+                options.aspect.unwrap_or(true),
+            )
+            .map_err(js_err)?;
+        Ok(FiggyMapLink { link })
+    }
+
+    /// Ends `link`; refused with `map_link` once it has ended (or either
+    /// chart was removed).
+    #[wasm_bindgen(js_name = unlinkMap)]
+    pub fn unlink_map(&mut self, link: &FiggyMapLink) -> Result<(), JsValue> {
+        self.renderer.unlink_map(link.link).map_err(js_err)
+    }
+
+    /// Begin map chart `chart`'s PNG export at `scale ×` its logical size
+    /// with its linked charts drawn over it: the step the JS page's
+    /// `map(id).exportPngLinked` runs.
+    #[wasm_bindgen(js_name = _beginMapExportPngLinked)]
+    pub fn begin_map_export_png_linked(
+        &mut self,
+        chart: &str,
+        scale: f32,
+    ) -> Result<FiggyExportStep, JsValue> {
+        let ctx = self.map(chart)?;
+        let options = renderer::ExportOptions::document(scale);
+        let step = ctx
+            .renderer
+            .map_chart(ctx.s.map)
+            .and_then(|mut map| {
+                map.begin_export_rgba_linked(&ctx.archive.ranges, ctx.s.size, options)
+            })
+            .map_err(js_err)?;
+        Ok(FiggyExportStep::new(ExportState::from_raster(step)))
     }
 }

@@ -49,6 +49,7 @@ import type {
   FiggyRadialDocument,
   FiggyMapArchiveSource,
   FiggyMapDocument,
+  FiggyMapLinkOptions,
   FiggyRect,
   FiggyRenderWarning,
   FiggyRichSegment,
@@ -60,6 +61,11 @@ import type {
   FiggyTheme,
   FiggyThemeScope,
 } from "./figgy-types";
+
+/** A map link (`linkMap`), an opaque handle of the wasm page. */
+export interface FiggyMapLink {
+  free(): void;
+}
 
 /** A palette preset (`applyColorCycle`, `themeWithPalette`). */
 export type FiggyColorCycle =
@@ -389,8 +395,20 @@ export declare class FiggyPage {
   /** Adds a map chart reading `archive`; resolves once its view's tiles are drawn. */
   addMapChart(id: string, canvas: HTMLCanvasElement, archive: string,
     document: FiggyMapDocument, width: number, height: number): Promise<void>;
-  /** A map chart: `map…` page calls under their short names, plus `frame()`, which fetches what the view needs. */
+  /**
+   * A map chart: `map…` page calls under their short names, plus `frame()`,
+   * which fetches what the view needs, and `exportPngLinked(scale)`, the map
+   * with its linked charts drawn over it.
+   */
   map(id: string): FiggyPageChart;
+  /**
+   * Links map chart `map` and chart `chart` so they show one place (#699).
+   * The map must have the chart's document size. Throws `code` `"map_link"`
+   * when the chart's layer cannot follow a map.
+   */
+  linkMap(map: string, chart: string, options?: FiggyMapLinkOptions): FiggyMapLink;
+  /** Ends a link `linkMap` returned; throws `"map_link"` once it has ended. */
+  unlinkMap(link: FiggyMapLink): void;
   firstFrameReady(chart: string): Promise<void>;
   seriesReady(chart: string): Promise<void>;
   exportPng(chart: string, scale: number): Promise<Uint8Array>;
