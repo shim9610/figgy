@@ -21,7 +21,8 @@ use crate::clip::{self, CUT, Pt};
         feature = "geojson",
         feature = "shapefile",
         feature = "flatgeobuf",
-        feature = "mvt"
+        feature = "mvt",
+        feature = "geoparquet"
     )),
     allow(dead_code)
 )]
