@@ -1195,10 +1195,11 @@ impl RadialCtx<'_> {
     }
     /// Start a pointer gesture: drags snap until `onRelease`.
     fn begin_gesture(&mut self) {
-        // The deltas are document logical pixels, shown one to one on the
-        // canvas: the reach is the same on screen at every surface scale.
+        // The deltas are document logical pixels, shown at the surface
+        // scale: the reach is the same on screen at every scale, as on a
+        // Cartesian chart.
         self.s.dragging = true;
-        self.s.drag_snap = renderer::layout::DragSnap::new(1.0);
+        self.s.drag_snap = renderer::layout::DragSnap::new(self.surface_scale());
         self.s.drag_snap.set_enabled(!self.s.snap_modifier);
     }
     /// The drawn annotation an `"annotation_<n>"` id names, as its index.

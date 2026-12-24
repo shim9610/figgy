@@ -412,3 +412,84 @@ async fn an_archive_that_keeps_its_tiles_holds_them() {
         .is_err()
     );
 }
+
+/// A canvas of `width x height` physical pixels.
+fn canvas_sized(width: u32, height: u32) -> web_sys::HtmlCanvasElement {
+    let canvas = canvas_480x360();
+    canvas.set_width(width);
+    canvas.set_height(height);
+    canvas
+}
+
+/// The centre x of decoration `id`, in physical canvas pixels.
+fn decoration_centre_x(page: &mut FiggyPage, id: &str) -> f64 {
+    page.map_frame("m").unwrap();
+    let decorations = value(&page.map_decorations("m").unwrap());
+    let rect = &decorations
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["id"] == id)
+        .unwrap()["rect"];
+    rect[0].as_f64().unwrap() + rect[2].as_f64().unwrap() / 2.0
+}
+
+/// A decoration drag snaps within 6 px on screen at every surface scale,
+/// as on a Cartesian chart (#440): 4 screen px off the canvas centre the
+/// title snaps onto it, 8 px off it does not, on a canvas at DPR 1 and at
+/// DPR 2. Before the fix the map snapped within 6 logical px, 12 screen px
+/// at DPR 2.
+#[wasm_bindgen_test(async)]
+async fn a_map_decoration_snaps_within_the_same_reach_on_screen_at_every_scale() {
+    let archive = archive();
+    for dpr in [1u32, 2] {
+        let k = f64::from(dpr);
+        let mut page = page().await;
+        add_archive(&mut page, "world", &archive, false);
+        let (lon, lat) = centre(12, 6);
+        page.add_map_chart(
+            "m".into(),
+            canvas_sized(480 * dpr, 360 * dpr),
+            "world",
+            js_text(&document(lon, lat, 3.0)),
+            480,
+            360,
+        )
+        .unwrap();
+        load(&mut page, "m", &archive);
+        // Move the title well off the centre, outside a gesture.
+        assert!(
+            page.map_drag_decoration("m", "chart_title", (60.0 * k) as f32, 0.0, None)
+                .unwrap()
+        );
+        let away = page.map_get_document_json("m").unwrap();
+        let centre_x = 240.0 * k;
+        let start = decoration_centre_x(&mut page, "chart_title");
+        let decorations = value(&page.map_decorations("m").unwrap());
+        let title = decorations
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["id"] == "chart_title")
+            .unwrap()["rect"]
+            .clone();
+        let press_y = title[1].as_f64().unwrap() + title[3].as_f64().unwrap() / 2.0;
+        for (off, snaps) in [(4.0, true), (8.0, false)] {
+            page.map_set_document_json("m", &away, 480, 360).unwrap();
+            assert!(
+                page.map_on_press("m", start as f32, press_y as f32)
+                    .unwrap(),
+                "dpr {dpr}: the press grabs the title"
+            );
+            let dx = (centre_x - start - off) as f32;
+            page.map_on_move("m", dx, 0.0).unwrap();
+            let landed = decoration_centre_x(&mut page, "chart_title");
+            page.map_on_release("m").unwrap();
+            let want = if snaps { centre_x } else { centre_x - off };
+            assert!(
+                (landed - want).abs() < 0.05 * k,
+                "dpr {dpr}, {off} px off the centre: landed at {landed}, want {want}"
+            );
+        }
+    }
+}

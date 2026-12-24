@@ -1144,9 +1144,11 @@ impl MapCtx<'_> {
             .as_ref()
             .map(DecorationId::element_id)
     }
+    /// Start a pointer gesture: drags snap until `onRelease`, within the
+    /// same reach on screen at every surface scale.
     fn begin_gesture(&mut self) {
         self.s.dragging = true;
-        self.s.drag_snap = renderer::layout::DragSnap::new(1.0);
+        self.s.drag_snap = renderer::layout::DragSnap::new(self.surface_scale());
         self.s.drag_snap.set_enabled(!self.s.snap_modifier);
     }
     fn drawn_annotation(&self, target: &str) -> Option<usize> {
