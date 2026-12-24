@@ -104,19 +104,13 @@ fn map_label_measure(c: u32) -> vec4<u32> {
     let dragged = offset.z > 0.0;
     var dir = vec2<f32>(1.0, 0.0);
     var center = anchor + shift;
-    var lo = center - half;
-    var hi = center + half;
+    // The text's half extent on screen.
+    var ext = half;
     var flags = 0u;
     let marker = style.sizes.z;
     if placement == 1u {
         // Beside its point: the text starts past the marker.
         center = vec2<f32>(anchor.x + marker + style.sizes.w + half.x, anchor.y) + shift;
-        lo = center - half;
-        hi = center + half;
-        if marker > 0.0 {
-            lo = min(lo, anchor - vec2<f32>(marker, marker));
-            hi = max(hi, anchor + vec2<f32>(marker, marker));
-        }
         flags = style.info.x & MAP_LABEL_MARKER;
     } else if placement == 3u {
         // Along its line, upright, when the line stays straight under the
@@ -130,33 +124,19 @@ fn map_label_measure(c: u32) -> vec4<u32> {
         if dir.x < -1e-6 || (abs(dir.x) <= 1e-6 && dir.y < 0.0) {
             dir = -dir;
         }
-        let ext = vec2<f32>(
-            abs(dir.x) * half.x + abs(dir.y) * half.y,
-            abs(dir.y) * half.x + abs(dir.x) * half.y,
-        );
-        lo = center - ext;
-        hi = center + ext;
+        ext = abs(dir.x) * half + abs(dir.y) * half.yx;
     }
     let area = label_globals.area;
     if dragged {
         // A dragged text stays inside the data area: moved back in at the
         // edge it crossed. Its marker stays on its point.
-        let ext = select(
-            half,
-            vec2<f32>(
-                abs(dir.x) * half.x + abs(dir.y) * half.y,
-                abs(dir.y) * half.x + abs(dir.x) * half.y,
-            ),
-            placement == 3u,
-        );
-        let back = max(area.xy - (center - ext), vec2<f32>(0.0)) + min(area.zw - (center + ext), vec2<f32>(0.0));
-        center += back;
-        lo = center - ext;
-        hi = center + ext;
-        if placement == 1u && marker > 0.0 {
-            lo = min(lo, anchor - vec2<f32>(marker, marker));
-            hi = max(hi, anchor + vec2<f32>(marker, marker));
-        }
+        center += max(area.xy - (center - ext), vec2<f32>(0.0)) + min(area.zw - (center + ext), vec2<f32>(0.0));
+    }
+    var lo = center - ext;
+    var hi = center + ext;
+    if placement == 1u && marker > 0.0 {
+        lo = min(lo, anchor - vec2<f32>(marker, marker));
+        hi = max(hi, anchor + vec2<f32>(marker, marker));
     }
     if any(lo < area.xy) || any(hi > area.zw) {
         return rejected;

@@ -1822,6 +1822,50 @@ pays the placement passes and the label draw (2.6 to 4.3 ms on lavapipe),
 the prepare pays the bakes of the tiles that become resident, and the
 first labelled frame pays the label pipelines and the atlas.
 
+## Map label drag (#699)
+
+Label drag changes three WGSL modules and no pipeline count or bind group
+layout. The map pick target goes from `Rg32Uint` to `Rgba32Uint` (the
+third word says whether a label's text was hit), so the four map pick
+pipelines and the label pick write a four-word target; the label
+placement sorts dragged labels first and keeps a dragged text inside the
+data area. Module sizes, before and after: `map` 22,035 → 22,307 bytes,
+`map label` 14,921 → 15,228, `map label placement` 19,023 → 19,600.
+
+Before is 71c7bc66, after is the same with this change, alternating,
+median of three runs (min–max). Lavapipe from
+`all_shader_compilation_times_and_entry_coverage` with the shader cache
+off; SwiftShader from `ci/shader_compile.cjs` over the three map modules
+and their 21 pipelines alone:
+
+| Item | lavapipe, before | lavapipe, after | SwiftShader, before | SwiftShader, after |
+|---|---:|---:|---:|---:|
+| `map` module and its 15 pipelines | 145.4 ms (115.9–164.3) | 127.9 ms (117.5–136.0) | 377.9 ms (368.8–403.2) | 349.5 ms (322.9–415.3) |
+| of which the map pick pipelines | 24.3 ms (18.5–25.3) | 17.6 ms (17.3–22.1) | 83.2 ms (72.3–85.0) | 67.3 ms (60.3–68.7) |
+| Label modules and their 6 pipelines | 38.2 ms (37.5–56.5) | 40.0 ms (36.8–42.2) | 242.3 ms (220.0–266.9) | 236.2 ms (219.3–243.5) |
+| of which gather, sort and place | 16.8 ms (15.2–25.0) | 17.5 ms (15.5–17.5) | 163.3 ms (152.7–193.1) | 163.1 ms (148.6–166.2) |
+| of which the label pick | 5.5 ms (5.4–7.1) | 5.2 ms (5.2–5.7) | 26.5 ms (19.0–29.4) | 19.8 ms (19.2–30.6) |
+
+A first version moved the dragged text with a second copy of the box
+code and cost 39 ms more on SwiftShader in gather, sort and place
+(160.6 → 199.8 ms); computing the text's extent once for every placement
+brought it back within the spread (the table). Peak RSS of the whole
+lavapipe compile test: 1,294 MiB (1,294–1,296) before, 1,296 MiB
+(1,294–1,296) after. The SwiftShader GPU process's memory was not
+measured.
+
+`map_bench` on lavapipe at 1920×1080, median of three runs, alternating
+(countries without labels; places imported with labels, drawn with
+`FIGGY_MAP_BENCH_LABELS=1`):
+
+| Archive | Frame, before | after | First frame, before | after | First pick, before | after | Pick median, before | after | Peak RSS, before | after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Countries | 34.4 ms (32.2–35.2) | 33.7 ms (33.6–35.1) | 0.231 s | 0.210 s | 11.2 ms | 11.4 ms | 1.11 ms | 0.95 ms | 183 MiB | 183 MiB |
+| Places, labelled | 9.16 ms (9.05–9.41) | 9.48 ms (9.22–9.52) | 0.264 s | 0.276 s | 7.95 ms | 7.79 ms | 0.64 ms | 0.73 ms | 200 MiB | 199 MiB |
+
+The labelled frame is 0.3 ms slower in the median, with overlapping
+ranges; nothing else moved.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도

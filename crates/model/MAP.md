@@ -353,8 +353,9 @@ and size, colour, halo colour and width, `hide_unplaced_points`, dragged
   label section in view (the 64-byte draw record, its label parameters
   and slots in place of the index streams), then a gather pass measures
   each candidate (anchor, box, straight-run test for line labels, the
-  dragged offset by binary search), a bitonic sort orders them (the style
-  drawn last first, then priority, then candidate index), and one
+  dragged offset by binary search), a bitonic sort orders them (dragged
+  labels first, then the style drawn last, then priority, then candidate
+  index), and one
   invocation keeps, in that order, each label whose box covers no cell of
   a 4-logical-pixel collision grid that an earlier one took and lies
   inside the data area. The CPU knows only the counts; the kept labels are
@@ -367,10 +368,17 @@ and size, colour, halo colour and width, `hide_unplaced_points`, dragged
   point label, so a point and its label show or hide together; a point
   without a label draws nothing.
 - **Interactions.** A kept label is picked as its feature (text cell and
-  marker), the selected feature's label takes the highlight colour as its
-  halo, and exports place the labels again at the export's scale. Label
-  drag (a `DecorationId` for labels) comes in its own change; until then
-  `MapLabelStyle::offsets` moves a label.
+  marker); the pick's `MapPick::label` is set on the text, not on the
+  marker. The selected feature's label takes the highlight colour as its
+  halo, and exports place the labels again at the export's scale.
+- **Drag.** `MapFrame::drag_label(config, feature, dx, dy)` writes the
+  label's offset into `MapLabelStyle::offsets` of every style of its layer
+  that labels it, kept sorted by feature, within the data area's size each
+  way. A label is not in the decorations' `HitMap` (its box exists only on
+  the GPU), so a host finds it with a pick, and there is no snapping. A
+  dragged label places before every other label, and its text is moved
+  back inside the data area at the edge it crosses; its marker stays on
+  its point.
 - **Pipelines.** Created by the first frame that places labels (a map
   without labels creates none): the label draw per sample count and its
   pick, and three compute pipelines (gather, sort, place).
@@ -383,10 +391,12 @@ and size, colour, halo colour and width, `hide_unplaced_points`, dragged
 ### Interactions
 
 - **Picks.** `MapFrame::pick(position)` draws every pickable call into a
-  1x1 `Rg32Uint` target placed under the position, with the draw's own
+  1x1 `Rgba32Uint` target placed under the position, with the draw's own
   geometry: lines and points reach 3 logical px further, fills take their
   triangles. The last draw wins, so the feature on top is picked. It
-  answers a `MapFeature` (archive layer and feature id) or nothing; the
+  answers a `MapPick` (the `MapFeature`, archive layer and feature id,
+  and whether the point is on its label's text: the target's third word)
+  or nothing; the
   background is not pickable. Each section carries its items' feature ids
   (the `item features` stream), so no CPU lookup is involved.
 - **Selection.** `MapConfig::selected` names one feature. After every
