@@ -1,7 +1,7 @@
 //! Imports standard geo files into figgy map tiles (#699).
 //!
-//! The importer reads GeoJSON, Shapefile, FlatGeobuf and Mapbox Vector
-//! Tiles, projects them to Web Mercator and cuts them into a tile pyramid.
+//! The importer reads GeoJSON, Shapefile, FlatGeobuf, Mapbox Vector Tiles
+//! and GeoParquet, projects them to Web Mercator and cuts them into a tile pyramid.
 //! Each tile is an FGM payload ([`model::map::fgm`]): GPU-ready sections of
 //! tile-local `u16` vertices, pre-tessellated triangles, polyline runs,
 //! points and per-item attributes, which the renderer copies to the GPU
@@ -30,12 +30,15 @@
         feature = "geojson",
         feature = "shapefile",
         feature = "flatgeobuf",
-        feature = "mvt"
+        feature = "mvt",
+        feature = "geoparquet"
     )),
     allow(dead_code, unused_imports)
 )]
 
 mod clip;
+#[cfg(feature = "geoparquet")]
+mod geoparquet;
 mod label;
 #[cfg(feature = "source")]
 mod ranges;
@@ -54,6 +57,15 @@ use std::io::{Seek, Write};
 use model::map::TileId;
 use model::map::fgm::{self, FgmError};
 
+#[cfg_attr(
+    not(any(
+        feature = "geojson",
+        feature = "shapefile",
+        feature = "flatgeobuf",
+        feature = "mvt"
+    )),
+    allow(unused_imports)
+)]
 use store::{AttrKind, Crs, Ingest, Layer};
 
 /// Why an import failed.
@@ -273,6 +285,16 @@ impl Importer {
         features
             .process_features(&mut ingest)
             .map_err(store::read_error)
+    }
+
+    /// Reads a GeoParquet file (1.0 or 1.1): its primary geometry column,
+    /// WKB or native GeoArrow, one row per feature, with its number,
+    /// boolean and string columns as attributes. The column's coordinate
+    /// system must be OGC:CRS84 or EPSG:4326 (or absent) or EPSG:3857.
+    /// Edges are taken as planar, as for every other format.
+    #[cfg(feature = "geoparquet")]
+    pub fn add_geoparquet(&mut self, layer: &str, file: std::fs::File) -> Result<(), GeoError> {
+        geoparquet::add(self.layer(layer), file)
     }
 
     /// Reads one Mapbox Vector Tile (uncompressed protobuf) of tile `tile`.

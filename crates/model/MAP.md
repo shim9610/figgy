@@ -10,7 +10,7 @@ triangulation or decoding.
   Mercator projection, the FGM writer and the reader
   (`model::map`). It is the single source of truth for the layout below.
 - `figgy-geo` imports standard files (GeoJSON, Shapefile, FlatGeobuf,
-  Mapbox Vector Tiles) and writes the pyramid as a PMTiles v3 archive.
+  Mapbox Vector Tiles, GeoParquet) and writes the pyramid as a PMTiles v3 archive.
 - The renderer's map pipeline (feature `map`) reads FGM payloads that the
   host lends it through `MapSource`; see "Renderer" below.
 
@@ -170,7 +170,8 @@ that passes `parse` can only draw wrongly inside the tile arena.
 
 1. **Read and project.** Every coordinate goes to world units in `f64`.
    GeoJSON is longitude and latitude (RFC 7946); a Shapefile's `.prj` and a
-   FlatGeobuf header choose between WGS 84 and Web Mercator, and any other
+   FlatGeobuf header choose between WGS 84 and Web Mercator, as does a
+   GeoParquet column's PROJJSON (absent means OGC:CRS84), and any other
    system is refused by name; MVT tiles are placed by their tile address.
 2. **Importance.** Each path vertex gets the squared distance at which
    Douglas–Peucker would drop it (ends and clip points are always kept).

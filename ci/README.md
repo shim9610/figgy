@@ -265,7 +265,7 @@ runs the other steps:
    `EmbarkStudios/cargo-deny-action` pinned to a commit) on every change, not
    only within the scope check: a RustSec advisory, a license outside the
    allowed list, a wildcard version or an unknown source fails it.
-1. `cargo test --locked --workspace --features figgy-renderer/serde --no-fail-fast
+1. `cargo test --locked --workspace --features figgy-renderer/serde,figgy-geo/geoparquet --no-fail-fast
    -- --test-threads=1`: every workspace member, including the browser wrapper
    `crates/web` (package `figgy`, `publish = false`, so the package jobs never
    build it), with the renderer's workspace-only test helpers. `lib` runs it
