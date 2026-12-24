@@ -124,6 +124,8 @@ pub struct MapFrame {
     pub(crate) pick: MapPickSet,
     pub(crate) bind_group: wgpu::BindGroup,
     pub(crate) calls: Vec<DrawCall>,
+    /// The kept labels (#699 phase 5), drawn after every tile draw.
+    pub(crate) labels: Option<super::labels::LabelDraw>,
     /// The visible tiles the source answered `Pending` for, each once.
     pub(crate) pending: Vec<super::TileId>,
     pub(crate) _globals: TrackedBuffer,
@@ -173,7 +175,7 @@ impl MapFrame {
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         let area = self.area_at([0, 0]);
         let target = crate::PaintTarget::new(self.size);
-        self.record(pass, &self.target, target, area);
+        self.record(pass, false, target, area);
         self.record_overlay(pass, false, target, area);
     }
 
@@ -209,7 +211,7 @@ impl MapFrame {
                 ),
             });
         }
-        self.record(pass, &self.target, target, area);
+        self.record(pass, false, target, area);
         self.record_overlay(pass, false, target, area);
         Ok(())
     }
@@ -218,7 +220,7 @@ impl MapFrame {
     /// size: the tiles, without the decorations.
     pub(crate) fn draw_export(&self, pass: &mut wgpu::RenderPass<'_>) {
         let area = self.area_at([0, 0]);
-        self.record(pass, &self.export, crate::PaintTarget::new(self.size), area);
+        self.record(pass, true, crate::PaintTarget::new(self.size), area);
     }
 
     /// The export's decorations, into its resolved single-sample target.
@@ -303,6 +305,33 @@ impl MapFrame {
             pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
             pass.draw(0..call.vertices, call.record..call.record + 1);
         }
+        if let Some(labels) = &self.labels {
+            self.record_labels(pass, &labels.pipelines.pick, target, area);
+        }
+    }
+
+    /// Record the kept labels with `pipeline` into `area` of `target`,
+    /// scissored to the data area cut by the target and its clip.
+    fn record_labels(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipeline: &wgpu::RenderPipeline,
+        target: crate::PaintTarget,
+        area: Rect,
+    ) {
+        let Some(labels) = &self.labels else {
+            return;
+        };
+        let data = Rect {
+            x: area.x.saturating_add(labels.area.x),
+            y: area.y.saturating_add(labels.area.y),
+            ..labels.area
+        };
+        let Some(scissor) = target.clamp(data) else {
+            return;
+        };
+        pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
+        labels.record(pass, pipeline);
     }
 
     /// Record every draw into `area` of `target`, each scissored to its
@@ -310,10 +339,11 @@ impl MapFrame {
     fn record(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        pipelines: &MapPipelineSet,
+        export: bool,
         target: crate::PaintTarget,
         area: Rect,
     ) {
+        let pipelines = if export { &self.export } else { &self.target };
         if target.clamp(area).is_none() {
             return;
         }
@@ -336,6 +366,14 @@ impl MapFrame {
             }
             pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
             pass.draw(0..call.vertices, call.record..call.record + 1);
+        }
+        if let Some(labels) = &self.labels {
+            let pipeline = if export {
+                labels.pipelines.export_pipeline()
+            } else {
+                &labels.pipelines.target
+            };
+            self.record_labels(pass, pipeline, target, area);
         }
     }
 }

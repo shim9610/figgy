@@ -20,8 +20,8 @@ pub mod source;
 pub mod tile;
 
 pub use config::{
-    MapCamera, MapConfig, MapConfigError, MapFeature, MapHighlight, MapLayerStyle, MapLegend,
-    MapScaleBar,
+    MapCamera, MapConfig, MapConfigError, MapFeature, MapHighlight, MapLabelOffset, MapLabelStyle,
+    MapLayerStyle, MapLegend, MapScaleBar,
 };
 pub use fgm::{FgmError, SectionKind, SectionView, TileView};
 pub use source::{MapSource, TileReply};

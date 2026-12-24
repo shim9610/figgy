@@ -32,7 +32,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// Number of rows in a [`GpuMemoryUsage`] report.
-pub const GPU_RESOURCE_KIND_COUNT: usize = 15;
+pub const GPU_RESOURCE_KIND_COUNT: usize = 16;
 
 /// Complete byte inputs for a side-effect-free resident admission check.
 ///
@@ -234,6 +234,9 @@ pub enum GpuResourceKind {
     /// The map tile arena (#699): resident tile payloads, as the importer
     /// wrote them.
     MapTiles,
+    /// The map label atlas (#699 phase 5): each baked label's distance
+    /// field and its cell table, shared by a renderer's map charts.
+    MapLabels,
 }
 
 impl GpuResourceKind {
@@ -254,6 +257,7 @@ impl GpuResourceKind {
         GpuResourceKind::StreamingUpload,
         GpuResourceKind::ViewResident,
         GpuResourceKind::MapTiles,
+        GpuResourceKind::MapLabels,
     ];
 
     /// Row index in a [`GpuMemoryUsage`] report.
@@ -274,6 +278,7 @@ impl GpuResourceKind {
             GpuResourceKind::StreamingUpload => 12,
             GpuResourceKind::ViewResident => 13,
             GpuResourceKind::MapTiles => 14,
+            GpuResourceKind::MapLabels => 15,
         }
     }
 
@@ -295,6 +300,7 @@ impl GpuResourceKind {
             GpuResourceKind::StreamingUpload => "streaming upload",
             GpuResourceKind::ViewResident => "view resident",
             GpuResourceKind::MapTiles => "map tiles",
+            GpuResourceKind::MapLabels => "map labels",
         }
     }
 }

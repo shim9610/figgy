@@ -81,13 +81,6 @@ fn fs_fill_clipped(in: MapFillOut) -> @location(0) vec4<f32> {
     return in.color;
 }
 
-// The corner `c` (0..6) of a quad as two triangles: x along, y across.
-fn map_quad_corner(c: u32) -> vec2<f32> {
-    let xs = array<f32, 6>(0.0, 1.0, 1.0, 0.0, 1.0, 0.0);
-    let ys = array<f32, 6>(0.0, 0.0, 1.0, 0.0, 1.0, 1.0);
-    return vec2<f32>(xs[c], ys[c]);
-}
-
 // The vertices of segment `k` of a line draw and of its neighbours in the
 // same item: `a`-`b` is the segment, `prev`-`a` the one before it and
 // `b`-`next` the one after, where they exist (`has`: x for the one before,
