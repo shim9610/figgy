@@ -1942,7 +1942,9 @@ const png = await map.exportPng(2);
   `resetDecorationPosition` and `resizeHandle` edit the title, legend,
   scale bar and data area; `onPress`, `onMove`, `onRelease` and
   `setSnapModifier` drive a pointer gesture (a press on the map pans it,
-  on a decoration drags it); the annotation calls (`annotations`,
+  on a decoration drags it; within 8 pixels of the data area's edges,
+  inside it, a press selects the data area, which then drags and resizes
+  like a chart's plot area); the annotation calls (`annotations`,
   `addAnnotation`, `dragAnnotation`, ...) are those of the radial chart.
   `getDocument`, `setDocument(document, width, height)` and their `Json`
   forms read and replace the map document (`MapConfig`), atomically.

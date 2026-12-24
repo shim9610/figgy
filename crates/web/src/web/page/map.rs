@@ -656,6 +656,17 @@ impl MapCtx<'_> {
     }
 }
 
+/// Whether document point `p` lies inside `area` within the resize
+/// handles' size of one of its edges: the band where a press selects the
+/// data area instead of panning the map.
+fn on_edge_band(area: renderer::layout::RectF, p: [f32; 2]) -> bool {
+    let band = model::resize::HANDLE_SIZE;
+    let (x0, y0) = (area.x, area.y);
+    let (x1, y1) = (area.x + area.width, area.y + area.height);
+    let inside = p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1;
+    inside && (p[0] - x0 < band || x1 - p[0] < band || p[1] - y0 < band || y1 - p[1] < band)
+}
+
 /// The world's width in logical pixels at `zoom` (512-pixel tiles).
 fn world_px(zoom: f64) -> f64 {
     512.0 * zoom.exp2()
@@ -709,8 +720,9 @@ impl MapCtx<'_> {
 
     /// The decoration or annotation under a physical canvas point, as its
     /// element id: what a press there would select. Over the map away from
-    /// the title, legend and scale bar it is `undefined` unless the data
-    /// area is selected (a press there pans).
+    /// the title, legend and scale bar it is `undefined` (a press there
+    /// pans), except within the resize handles' size of the data area's
+    /// edges, or anywhere over the data area once it is selected.
     fn hit_test(&self, x: f32, y: f32) -> Result<Option<String>, JsValue> {
         self.probe(self.document_point(x, y))
     }
@@ -731,7 +743,10 @@ impl MapCtx<'_> {
         let Some(key) = f.decoration_id(id) else {
             return Ok(None);
         };
-        if key == DecorationId::DataArea && c.decorations.selected != Some(key.clone()) {
+        if key == DecorationId::DataArea
+            && c.decorations.selected != Some(key.clone())
+            && !on_edge_band(f.annotation_space().plot, point)
+        {
             return Ok(None);
         }
         Ok(Some(key.element_id()))
