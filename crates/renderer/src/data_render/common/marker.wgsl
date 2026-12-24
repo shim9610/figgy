@@ -5,6 +5,14 @@
 const QUAD_MARGIN_PX: f32 = 2.0;
 // Half-width of the ~1.5 px contour stroke (outline shapes and Cross).
 const STROKE_HALF_PX: f32 = 0.75;
+// Least anti-aliasing width of a marker's coverage, in pixels: each marker
+// fragment takes `max(fwidth(d), MARKER_AA_MIN_PX)`. A real edge of the
+// pixel-space distance moves about 1 px per pixel, so the floor acts only
+// where the derivative is degenerate: coarse derivatives (one difference per
+// 2x2 block) read exactly zero across a crease of the distance, such as a
+// square's diagonal, and `smoothstep` with equal edges is undefined, which
+// SwiftShader draws as no coverage (#751).
+const MARKER_AA_MIN_PX: f32 = 0.5;
 
 const MARKER_PI: f32 = 3.14159265359;
 const MARKER_HALF_PI: f32 = 1.57079632679;
