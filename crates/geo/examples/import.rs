@@ -2,8 +2,12 @@
 //!
 //! ```text
 //! cargo run --release -p figgy-geo --example import -- \
-//!     [--max-zoom N] [--min-zoom N] -o out.pmtiles layer=file.geojson [layer=file.shp ...]
+//!     [--max-zoom N] [--min-zoom N] [--label LAYER=ATTR[,ATTR...][:PRIORITY[:asc|desc]]] \
+//!     -o out.pmtiles layer=file.geojson [layer=file.shp ...]
 //! ```
+//!
+//! `--label places=NAME_KO,NAME:SCALERANK:asc` labels layer `places` with
+//! its `NAME_KO`, else its `NAME`, smaller `SCALERANK` first.
 //!
 //! The reader is chosen by extension: `.geojson`/`.json`, `.shp`, `.fgb`,
 //! `.pmtiles` (of Mapbox Vector Tiles; its MVT layer names are kept).
@@ -11,7 +15,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use figgy_geo::{ImportOptions, Importer};
+use figgy_geo::{ImportOptions, Importer, LabelOptions, LabelPriority};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut opts = ImportOptions::default();
@@ -23,6 +27,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--max-zoom" => opts.max_zoom = Some(args.next().ok_or("--max-zoom N")?.parse()?),
             "--min-zoom" => opts.min_zoom = args.next().ok_or("--min-zoom N")?.parse()?,
             "-o" => out = Some(args.next().ok_or("-o FILE")?),
+            "--label" => {
+                let spec = args.next().ok_or("--label LAYER=ATTRS")?;
+                let (layer, rest) = spec.split_once('=').ok_or("--label LAYER=ATTRS")?;
+                let mut parts = rest.split(':');
+                let text = parts
+                    .next()
+                    .unwrap_or("")
+                    .split(',')
+                    .map(str::to_owned)
+                    .collect();
+                let priority = parts.next().map(|attribute| LabelPriority {
+                    attribute: attribute.to_owned(),
+                    ascending: parts.next() != Some("desc"),
+                });
+                opts.labels.push(LabelOptions {
+                    layer: layer.to_owned(),
+                    text,
+                    priority,
+                });
+            }
             _ => inputs.push(a),
         }
     }
@@ -47,7 +71,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let stats = importer.write_pmtiles(std::io::BufWriter::new(std::fs::File::create(&out)?))?;
     let size = std::fs::metadata(&out)?.len();
     println!(
-        "read {:.2?}, tiled and wrote {:.2?}; levels {}..={}, {} tiles, {} vertices, {} triangles, payloads {} B, archive {} B",
+        "read {:.2?}, tiled and wrote {:.2?}; levels {}..={}, {} tiles, {} vertices, {} triangles, {} labels ({} B of text), payloads {} B, archive {} B",
         read,
         start.elapsed() - read,
         stats.min_zoom,
@@ -55,6 +79,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         stats.tiles,
         stats.vertices,
         stats.triangles,
+        stats.labels,
+        stats.label_text_bytes,
         stats.bytes,
         size
     );

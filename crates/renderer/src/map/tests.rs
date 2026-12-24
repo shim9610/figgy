@@ -52,6 +52,8 @@ fn rect_tile([x0, y0, x1, y1]: [f64; 4]) -> Vec<u8> {
             indices: &[0, 1, 2, 0, 2, 3],
             item_starts: &[0, 4],
             item_features: &[0],
+            labels: &[],
+            strings: &[],
         }],
         fgm::DEFAULT_BUFFER,
         &mut out,
@@ -522,4 +524,77 @@ fn an_evicted_tile_the_host_dropped_is_asked_for_again() {
         wanted.len() as u64,
         "each handed in again, copied once"
     );
+}
+
+/// A rectangle tile with a label section whose text is long: the string
+/// table is most of the payload.
+fn labelled_tile() -> Vec<u8> {
+    let vertices = [v(0.0, 0.0), v(1.0, 0.0), v(1.0, 1.0), v(0.0, 1.0)];
+    let anchors = [v(0.5, 0.5)];
+    let labels = [fgm::LabelParams {
+        priority: 0,
+        placement: fgm::LabelPlacement::Area,
+        angle: 0,
+        run_px: 0,
+        text: 0,
+    }];
+    let name = "대한민국 ".repeat(400);
+    let strings = [name.as_str()];
+    let mut out = Vec::new();
+    fgm::write_tile(
+        &[
+            SectionData {
+                layer: 0,
+                kind: SectionKind::Fill,
+                vertices: &vertices,
+                indices: &[0, 1, 2, 0, 2, 3],
+                item_starts: &[0, 4],
+                item_features: &[0],
+                labels: &[],
+                strings: &[],
+            },
+            SectionData {
+                layer: 0,
+                kind: SectionKind::Label,
+                vertices: &anchors,
+                indices: &[],
+                item_starts: &[0, 1],
+                item_features: &[0],
+                labels: &labels,
+                strings: &strings,
+            },
+        ],
+        fgm::DEFAULT_BUFFER,
+        &mut out,
+    )
+    .unwrap();
+    out
+}
+
+/// The arena holds a labelled tile's bytes up to its string tables, never
+/// its text (#699 phase 5): an arena exactly that size takes the tile
+/// without growing.
+#[test]
+fn a_labelled_tile_copies_only_the_bytes_before_its_text() {
+    let (device, queue) = crate::test_gpu::device();
+    let gpu = RendererDevice::new(device, queue).expect("figgy poll thread");
+    let bytes = labelled_tile();
+    let view = fgm::TileView::parse(&bytes).unwrap();
+    view.validate().unwrap();
+    let gpu_len = view.gpu_len() as u64;
+    assert!(
+        gpu_len * 4 < bytes.len() as u64,
+        "{gpu_len} of {}",
+        bytes.len()
+    );
+    let mut arena = MapArena::with_capacity(gpu, gpu_len).unwrap();
+    arena
+        .ensure(chart_id(1), TileId { z: 0, x: 0, y: 0 }, &bytes, &view, 1)
+        .unwrap();
+    assert_eq!(
+        arena.stats(),
+        (gpu_len, 1),
+        "no growth: the text stayed out"
+    );
+    assert_eq!(arena.copies, 1);
 }

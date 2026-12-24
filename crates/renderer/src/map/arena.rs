@@ -203,6 +203,9 @@ impl MapArena {
         if let Some(tile) = self.resident(chart, id, epoch)? {
             return Ok(tile);
         }
+        // Only the bytes before the string tables: the GPU never reads text
+        // (#699 phase 5), and the label baker reads it from the lent payload.
+        let payload = &payload[..view.gpu_len().min(payload.len())];
         let len = payload.len() as u64;
         if len % wgpu::COPY_BUFFER_ALIGNMENT != 0 {
             return Err(MapError::Tile {
