@@ -1643,6 +1643,64 @@ no longer parses the section table of every resident tile on every frame.
 First picks (11.7/12.6, 8.5/9.3 and 7.7/6.1 ms) and later picks (1.1/1.1,
 2.6/2.9 and 0.3/0.3 ms) are unchanged.
 
+### Fill edges a clip made (#699)
+
+A fill's outline skips the ring edges a clip made, which the FGM fill
+section now marks with edge flags (`crates/model/MAP.md`). The outline's
+draw record carries the flags' arena word where a fill draw has its
+indices (`widths` byte 3 says so), so the record stays 64 bytes; no
+binding, buffer or pipeline is added. `map_segment` reads one flag word per
+outline vertex, and the join test's neighbours only on the translucent
+entries. The `map` module grows from 19,840 to 21,765 bytes; the pipeline
+count stays 15.
+
+A skipped edge's quad goes to the edge's own start, with no area. Sent off
+the frame instead (`MAP_SKIPPED`, as a line run's gap between items still
+is), lavapipe's clipper took the vertices' whole batches: Natural Earth
+countries, whose low levels have a cut edge on most rings, drew 40 % slower
+at zoom 1 to 3 in that form. A line run keeps `MAP_SKIPPED`: in-view
+degenerate quads made the roads 10 % slower.
+
+Median of three runs (range in brackets), with the shader cache off,
+before (106417cc) and after alternating. Lavapipe from
+`all_shader_compilation_times_and_entry_coverage` (`--features map`);
+SwiftShader (headed Chromium under Xvfb) from `ci/shader_compile.cjs` over
+the map module and its pipelines alone:
+
+| Pipeline | lavapipe, before | lavapipe, after | SwiftShader, before | SwiftShader, after |
+|---|---:|---:|---:|---:|
+| Module `map` | 13.5 ms | 12.8 ms | 8.0 ms | 6.2 ms |
+| Fill, 1x / 4x | 4.8 / 3.4 ms | 5.4 / 5.2 ms | 14.9 / 12.2 ms | 18.4 / 11.9 ms |
+| Line, 1x / 4x | 7.4 / 7.3 ms | 8.8 / 9.1 ms | 26.3 / 23.2 ms | 26.7 / 33.6 ms |
+| Translucent line, 1x / 4x | 9.5 / 8.2 ms | 11.6 / 10.1 ms | 36.4 / 31.2 ms | 43.7 / 33.2 ms |
+| Point, 1x / 4x | 4.1 / 4.6 ms | 4.7 / 5.0 ms | 13.2 / 12.9 ms | 10.9 / 14.0 ms |
+| Line highlight, 1x / 4x | 9.8 / 8.8 ms | 12.7 / 12.8 ms | 31.9 / 28.7 ms | 39.3 / 28.6 ms |
+| Point highlight, 1x / 4x | 5.7 / 7.1 ms | 7.3 / 6.7 ms | 19.0 / 16.9 ms | 14.4 / 13.7 ms |
+| Fill / line / point pick | 3.7 / 9.7 / 5.5 ms | 4.6 / 10.6 / 5.9 ms | 18.1 / 32.1 / 15.8 ms | 15.2 / 36.7 / 21.9 ms |
+| All pipelines | 104.7 ms (91.1–108.8) | 127.8 ms (101.5–128.2) | 342.4 ms (313.2–350.9) | 365.1 ms (336.8–390.0) |
+
+The line entries (outlines, highlight, pick) compile 1 to 4 ms slower each
+on lavapipe; in all, creating the map's pipelines costs about 23 ms more on
+both drivers, once per renderer, when its first map chart is registered.
+The ranges overlap.
+
+Frames, from `map_bench` on lavapipe at 1920×1080, five runs a side
+alternating, each build with archives it imported (the countries payloads
+grow from 20,493,408 to 20,823,152 bytes; roads have no fills and are
+unchanged):
+
+| Archive | Frame median, before | after | Frame p99, before | after | First frame, before | after | Peak RSS, before | after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Countries, fills and outlines | 33.4 ms (32.4–35.1) | 35.7 ms (32.0–36.9) | 80.0 ms | 80.0 ms | 0.200 s | 0.205 s | 182 MiB | 183 MiB |
+| Roads (opaque) | 60.1 ms (58.5–67.6) | 63.5 ms (61.3–72.0) | 246 ms | 244 ms | 0.373 s | 0.385 s | 257 MiB | 259 MiB |
+
+Frames are within the spread. First picks are within it too (countries
+10.9 → 12.4 ms, ranges 9.3–14.3 and 8.8–13.9 ms; roads 8.6 → 8.3 ms); a
+later countries pick takes 1.5 ms instead of 0.8 ms, its outline pick
+reading the flags. The fly-through's first and last views are byte-identical before
+and after, with the new archives and with the old ones drawn by the new
+build.
+
 ## Web Mercator axis (#699)
 
 `AxisScale::WebMercator` adds the Mercator placement to the full shader

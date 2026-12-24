@@ -94,7 +94,9 @@ fn map_quad_corner(c: u32) -> vec2<f32> {
 // y for the one after). A line section's item is an open run: vertex `k`
 // starts a segment when vertex `k + 1` is in its item. A fill section's item is
 // one ring (`crates/model/MAP.md`), drawn as its outline: every vertex
-// starts a segment and the last closes the ring.
+// starts a segment and the last closes the ring, except the edges a clip
+// made (`map_edge_stroked_near`), which draw nothing and, with `joins`, are
+// no neighbour.
 struct MapSegment {
     valid: bool,
     a: u32,
@@ -104,7 +106,7 @@ struct MapSegment {
     has: vec2<bool>,
 }
 
-fn map_segment(s: MapSection, k: u32) -> MapSegment {
+fn map_segment(s: MapSection, k: u32, joins: bool) -> MapSegment {
     var g: MapSegment;
     let item = map_narrow(s.items, s.item_width, k);
     g.a = k;
@@ -112,11 +114,24 @@ fn map_segment(s: MapSection, k: u32) -> MapSegment {
         // A ring: indices wrap from its last vertex to its first.
         let first = map_arena[s.starts + item];
         let end = map_arena[s.starts + item + 1u];
-        g.valid = true;
         g.b = select(k + 1u, first, k + 1u == end);
         g.prev = select(k - 1u, end - 1u, k == first);
         g.next = select(g.b + 1u, first, g.b + 1u == end);
+        g.valid = true;
         g.has = vec2<bool>(true, true);
+        if s.edges != 0u {
+            // One word holds this edge's flag and, but at a word's or a
+            // ring's end, its neighbours'. Only the join test reads the
+            // neighbours.
+            let w = map_arena[s.edges + k / 32u];
+            g.valid = ((w >> (k % 32u)) & 1u) == 0u;
+            if joins {
+                g.has = vec2<bool>(
+                    map_edge_stroked_near(s, w, k, g.prev),
+                    map_edge_stroked_near(s, w, k, g.b),
+                );
+            }
+        }
         return g;
     }
     // A run: the draw covers vertices 0 to n - 2, so k + 1 exists.
@@ -144,9 +159,17 @@ fn map_line_vertex(vi: u32, ii: u32, joins: bool, widen: f32) -> MapOut {
     let d = map_draws[ii];
     out.clip = d.clip;
     let s = map_section(d);
-    let g = map_segment(s, vi / 6u);
+    let g = map_segment(s, vi / 6u, joins);
     if !g.valid {
+        // A ring skips an edge wherever a clip cut it: its quad goes to the
+        // edge's own start, with no area. Off the frame (`MAP_SKIPPED`), on
+        // a CPU rasterizer the clipper would take those vertices' whole
+        // batches, which costs a ring with many cut edges more than its
+        // drawn edges; a run skips only its gaps between items.
         out.position = MAP_SKIPPED;
+        if s.kind == 1u {
+            out.position = map_clip(map_vertex(d, s, g.a));
+        }
         return out;
     }
     let style = map_styles[d.style];

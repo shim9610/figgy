@@ -32,8 +32,9 @@
 //!             32  vertex items offset u32    [vertex count] item width
 //!             36  item starts offset u32     [item count + 1] u32
 //!             40  item features offset u32   [item count] u32
-//!             44  the kind's own stream offset u32 (label: params,
-//!                 [item count] x 12 B), else zero
+//!             44  the kind's own stream offset u32: for fills, the
+//!                 edge flags [ceil(vertex count / 32)] u32 (0: none);
+//!                 for labels, the params [item count] x 12 B; else zero
 //!             48  label: string table offset u32, else zero
 //!             52  label: string count u32, else zero
 //!             56  reserved, zero (8 B)
@@ -55,6 +56,10 @@
 //!   closing from its last vertex to its first (an outline is drawn from
 //!   them); it has at least three vertices. A polygon's rings are
 //!   consecutive items of its feature, and its triangles index across them.
+//!   The optional edge flags mark the ring edges a clip made: bit `k % 32`
+//!   of word `k / 32` set means the edge from vertex `k` to the next vertex
+//!   of its ring is not stroked ([`TileView::edge_stroked`]). Without the
+//!   stream every edge is stroked.
 //! - **line**: no indices; consecutive vertices of one item form segments.
 //!   Every item has at least two vertices.
 //! - **point**: no indices, item width 0: vertex `i` is item `i`.
@@ -232,6 +237,10 @@ pub struct SectionData<'a> {
     pub item_starts: &'a [u32],
     /// Layer-global feature id of each item.
     pub item_features: &'a [u32],
+    /// Fill edge flags, packed 32 to a word (bit `k % 32` of word `k / 32`:
+    /// the edge from vertex `k` to the next of its ring is not stroked).
+    /// Empty for none, and for lines and points.
+    pub edge_flags: &'a [u32],
     /// Label sections: one entry per item; empty otherwise.
     pub labels: &'a [LabelParams],
     /// Label sections: the string table [`LabelParams::text`] indexes;
@@ -325,6 +334,18 @@ pub fn write_tile(
         put_u32(out, e + 36, off);
         let off = append_u32s(out, s.item_features)?;
         put_u32(out, e + 40, off);
+        if !s.edge_flags.is_empty() {
+            if s.kind != SectionKind::Fill {
+                return Err(FgmError::Field(
+                    "edge flags on a section that is not a fill",
+                ));
+            }
+            if s.edge_flags.len() != s.vertices.len().div_ceil(32) {
+                return Err(FgmError::Field("edge flags length"));
+            }
+            let off = append_u32s(out, s.edge_flags)?;
+            put_u32(out, e + 44, off);
+        }
         if !s.labels.is_empty() {
             let start = out.len();
             for l in s.labels {
@@ -397,6 +418,8 @@ pub struct SectionView {
     pub vertex_items: u32,
     pub item_starts: u32,
     pub item_features: u32,
+    /// Offset of the fill edge flags, 0 when the section has none.
+    pub edge_flags: u32,
     /// Label sections: the parameters stream; 0 otherwise.
     pub label_params: u32,
     /// Label sections: the string table; 0 when it has none.
@@ -507,7 +530,16 @@ impl<'a> TileView<'a> {
             vertex_items: get_u32(b, e + 32),
             item_starts: get_u32(b, e + 36),
             item_features: get_u32(b, e + 40),
-            label_params: get_u32(b, e + 44),
+            edge_flags: if kind == SectionKind::Fill {
+                get_u32(b, e + 44)
+            } else {
+                0
+            },
+            label_params: if kind == SectionKind::Label {
+                get_u32(b, e + 44)
+            } else {
+                0
+            },
             strings: get_u32(b, e + 48),
             string_count: get_u32(b, e + 52),
         };
@@ -536,6 +568,7 @@ impl<'a> TileView<'a> {
         let reserved = b[e + 7] != 0
             || get_u32(b, e + 20) != 0
             || label_words
+            || (matches!(kind, SectionKind::Line | SectionKind::Point) && get_u32(b, e + 44) != 0)
             || b[e + 56..e + SECTION_LEN].iter().any(|&x| x != 0);
         if !widths_ok || reserved {
             return Err(FgmError::Field("section widths"));
@@ -555,6 +588,12 @@ impl<'a> TileView<'a> {
         )?;
         self.stream(s.item_starts, (items + 1) * 4, "item starts")?;
         self.stream(s.item_features, items * 4, "item features")?;
+        if s.edge_flags != 0 {
+            self.stream(s.edge_flags, verts.div_ceil(32) * 4, "edge flags")?;
+            if self.text_offset != 0 && s.edge_flags >= self.text_offset {
+                return Err(FgmError::Stream("edge flags"));
+            }
+        }
         if kind == SectionKind::Label {
             self.stream(
                 s.label_params,
@@ -692,6 +731,14 @@ impl<'a> TileView<'a> {
         unpack_vertex(get_u32(self.bytes, s.vertices as usize + 4 * v as usize))
     }
 
+    /// Whether the edge from vertex `k` of a fill section to the next
+    /// vertex of its ring is stroked: true unless the edge flags mark it.
+    pub fn edge_stroked(&self, s: &SectionView, k: u32) -> bool {
+        s.edge_flags == 0
+            || get_u32(self.bytes, s.edge_flags as usize + 4 * (k / 32) as usize) >> (k % 32) & 1
+                == 0
+    }
+
     /// Index `k` of a fill section.
     pub fn index(&self, s: &SectionView, k: u32) -> u32 {
         read_width(self.bytes, s.indices, k, s.index_width)
@@ -797,6 +844,7 @@ mod tests {
                 indices: &[0, 1, 2, 0, 2, 3],
                 item_starts: &[0, 4],
                 item_features: &[42],
+                edge_flags: &[],
                 labels: &[],
                 strings: &[],
             },
@@ -807,6 +855,7 @@ mod tests {
                 indices: &[],
                 item_starts: &[0, 3],
                 item_features: &[7],
+                edge_flags: &[],
                 labels: &[],
                 strings: &[],
             },
@@ -817,6 +866,7 @@ mod tests {
                 indices: &[],
                 item_starts: &[0, 1, 2],
                 item_features: &[3, 4],
+                edge_flags: &[],
                 labels: &[],
                 strings: &[],
             },
@@ -885,6 +935,78 @@ mod tests {
     }
 
     #[test]
+    fn edge_flags_round_trip() {
+        // 40 vertices (two flag words): one ring, edges 3 and 33 cut.
+        let vertices: Vec<u32> = (0..40).map(|i| pack_vertex(i, i * 7 % 40)).collect();
+        let indices: Vec<u32> = (0..38).flat_map(|i| [0, i + 1, i + 2]).collect();
+        let flags = [1 << 3, 1 << 1];
+        let fill = SectionData {
+            layer: 0,
+            kind: SectionKind::Fill,
+            vertices: &vertices,
+            indices: &indices,
+            item_starts: &[0, 40],
+            item_features: &[0],
+            edge_flags: &flags,
+            labels: &[],
+            strings: &[],
+        };
+        let mut out = Vec::new();
+        write_tile(&[fill], DEFAULT_BUFFER, &mut out).unwrap();
+        let view = TileView::parse(&out).unwrap();
+        view.validate().unwrap();
+        let s = view.section(0).unwrap();
+        assert_ne!(s.edge_flags, 0);
+        let cut: Vec<u32> = (0..40).filter(|&k| !view.edge_stroked(&s, k)).collect();
+        assert_eq!(cut, [3, 33]);
+        // Without flags no stream is written and every edge is stroked:
+        // the payload is byte for byte what the writer made before flags.
+        let plain = SectionData {
+            edge_flags: &[],
+            ..fill
+        };
+        let mut old = Vec::new();
+        write_tile(&[plain], DEFAULT_BUFFER, &mut old).unwrap();
+        let view = TileView::parse(&old).unwrap();
+        let s = view.section(0).unwrap();
+        assert_eq!(s.edge_flags, 0);
+        assert!((0..40).all(|k| view.edge_stroked(&s, k)));
+        assert_eq!(old.len() + ALIGN, out.len());
+        // Wrong lengths and flags on other kinds are refused.
+        let short = SectionData {
+            edge_flags: &flags[..1],
+            ..fill
+        };
+        assert_eq!(
+            write_tile(&[short], DEFAULT_BUFFER, &mut Vec::new()).unwrap_err(),
+            FgmError::Field("edge flags length")
+        );
+        let line = SectionData {
+            kind: SectionKind::Line,
+            indices: &[],
+            ..fill
+        };
+        assert!(write_tile(&[line], DEFAULT_BUFFER, &mut Vec::new()).is_err());
+        // A line section whose word 44 is set does not parse, nor do
+        // flags past the payload's end.
+        let bytes = sample();
+        let mut bad = bytes.clone();
+        let e = HEADER_LEN + SECTION_LEN;
+        bad[e + 44..e + 48].copy_from_slice(&(HEADER_LEN as u32 + 3 * 64).to_le_bytes());
+        assert!(TileView::parse(&bad).is_err());
+        let mut bad = out.clone();
+        bad[HEADER_LEN + 44..HEADER_LEN + 48].copy_from_slice(&(out.len() as u32).to_le_bytes());
+        assert_eq!(
+            TileView::parse(&bad).unwrap_err(),
+            FgmError::Stream("edge flags")
+        );
+        // Bytes 48..64 are not a fill's.
+        let mut bad = out.clone();
+        bad[HEADER_LEN + 50] = 1;
+        assert!(TileView::parse(&bad).is_err());
+    }
+
+    #[test]
     fn wide_sections_use_four_byte_widths() {
         // 70 000 vertices: indices and vertex items need 4 bytes (rule G8:
         // no count limit, the width follows the count).
@@ -900,6 +1022,7 @@ mod tests {
             indices: &indices,
             item_starts: &[0, n],
             item_features: &[0],
+            edge_flags: &[],
             labels: &[],
             strings: &[],
         };
@@ -948,6 +1071,7 @@ mod tests {
                 item_features: &[3],
                 labels: &[],
                 strings: &[],
+                edge_flags: &[],
             },
             SectionData {
                 layer: 0,
@@ -958,6 +1082,7 @@ mod tests {
                 item_features: &[3, 8, 8],
                 labels: &labels,
                 strings: &["Hangang-daero", "서울"],
+                edge_flags: &[],
             },
         ];
         let mut out = Vec::new();
@@ -1047,6 +1172,7 @@ mod tests {
             item_features: &[0],
             labels: &l,
             strings: &["x"],
+            edge_flags: &[],
         };
         let mut out = Vec::new();
         assert_eq!(
