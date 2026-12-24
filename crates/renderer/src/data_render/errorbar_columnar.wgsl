@@ -17,6 +17,9 @@
 //
 // `scale_log.{x,y}` = 1.0 applies log10 to both the input coords and the
 // computed err endpoints.
+//
+// The entry points are in `errorbar_entry.wgsl` (#752), so the vector export's
+// emit assembles these functions without them.
 
 struct VsIn {
     @builtin(vertex_index) vi: u32,

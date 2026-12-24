@@ -44,6 +44,9 @@
 // slots 4/5 (Style.primitive_flags bit 4). One instance per segment emits one
 // trapezoid per step piece. It is a separate pipeline ("figgy line area
 // pipeline") because its slots 4/5 are (hi, lo) pairs, not arc lengths.
+//
+// The entry points are in `line_entry.wgsl` (#752), so the vector export's
+// emit assembles these functions without them.
 
 struct VsIn {
     @location(0) x_a: vec2<f32>,

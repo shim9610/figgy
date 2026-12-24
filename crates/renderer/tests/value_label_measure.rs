@@ -227,6 +227,75 @@ fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, vec![series])
 }
 
+/// The `xy-*` scenes' columns (#752): the web timing's `xy` scene, 4,096
+/// samples of a sine and its error, placed in (0, 1) for the probability
+/// axis.
+fn xy_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let n = 4096;
+    let x: Vec<f64> = (0..n).map(|i| i as f64).collect();
+    let y = x
+        .iter()
+        .map(|x| 0.5 + 0.4 * (x / n as f64 * 12.0).sin())
+        .collect();
+    let err = (0..n).map(|i| 0.01 + (i % 7) as f64 * 0.005).collect();
+    vec![("xy.x", x), ("xy.y", y), ("xy.err", err)]
+}
+
+/// One series with a line filled to a baseline, markers and y error bars,
+/// on a linear (basic shader set) or probability (full set) y axis.
+fn xy(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::config::{AxisScale, ProbabilityScale};
+    use renderer::data_config::{
+        DataErrorBarStyleConfig, DataLineStyleConfig, DataScatterStyleConfig, ErrorBars, ErrorRef,
+        ScatterShape, XySeries,
+    };
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 4096.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        if name == "xy-probability" {
+            axis.scale = AxisScale::Probability(ProbabilityScale::Normal);
+            axis.min = 0.01;
+            axis.max = 0.99;
+        } else {
+            axis.min = 0.0;
+            axis.max = 1.0;
+        }
+    }
+    let kind = XySeries::new(
+        Some(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::from_rgb8(31, 119, 180))
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(4.0),
+        ),
+        Some(
+            DataLineStyleConfig::new()
+                .with_line_color(Color::from_rgb8(200, 40, 40))
+                .with_line_width(2.0)
+                .with_fill(Some(renderer::LineFill::ToBaseline(0.5))),
+        ),
+    )
+    .with_errors(Some(ErrorBars::new(
+        None,
+        Some(ErrorRef::Symmetric {
+            column: "xy.err".into(),
+        }),
+        DataErrorBarStyleConfig::new()
+            .with_error_bar_color(Color::from_rgb8(40, 40, 40))
+            .with_error_bar_width(1.0)
+            .with_error_bar_cap_size(3.0),
+    )));
+    (
+        config,
+        vec![SeriesConfig::new(
+            "xy",
+            "xy.x",
+            "xy.y",
+            DataRenderType::Xy(kind),
+        )],
+    )
+}
+
 fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
     let radar = |id: &str, column: &str, values: &[f64], labelled: bool| {
         let mut series = RadarPolygonSeries::new(Color::from_rgb8(200, 40, 40));
@@ -298,6 +367,7 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         "candles" | "candles-inked" => candles(name, base_config()),
         "hexbin" => hexbin(base_config()),
         "points-linear" | "points-probability" | "points-mercator" => points(name, base_config()),
+        "xy-linear" | "xy-probability" => xy(name, base_config()),
         other => panic!("scene {other}"),
     }
 }
@@ -337,6 +407,7 @@ fn first_frame_and_first_pick() {
     .into_iter()
     .chain(candle_columns())
     .chain(points_columns())
+    .chain(xy_columns())
     {
         r.add_column(id, &values).unwrap();
     }
@@ -366,7 +437,7 @@ fn first_frame_and_first_pick() {
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
         .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
-    if name.starts_with("points-") {
+    if name.starts_with("points-") || name.starts_with("xy-") {
         // A marker's pick reads the ink an on-screen prepare drew (#381):
         // show the chart once, outside the timed pick.
         let mut view = r
@@ -394,8 +465,8 @@ fn first_frame_and_first_pick() {
     );
     let first_pick = started.elapsed();
     // The SVG export with vector data marks (#752): the first compiles the
-    // marker emit, the later one reuses it.
-    let marks = if name.starts_with("points-") {
+    // emits, the later one reuses them.
+    let marks = if name.starts_with("points-") || name.starts_with("xy-") {
         let svg = |r: &mut Renderer| {
             let started = std::time::Instant::now();
             r.export_svg(

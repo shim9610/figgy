@@ -2250,3 +2250,106 @@ process's peak was not sampled this time, the lavapipe peak stands in):
 | Candles, after | 1611 ms (1336–1899) | 196 ms (188–297) | 11 ms (8–13) | 420 ms (310–495) |
 
 Every median is inside the other side's range.
+
+## Vector data marks, phase 2 (#752)
+
+Lines, area fills, error bars and stems in the SVG export with
+`VectorData::Marks`. As for the markers, each emit runs in the module of its
+draw without the draw's entries: the line and error-bar modules' 17 and 10
+vertex and fragment entries move, unchanged, from `line_columnar.wgsl` and
+`errorbar_columnar.wgsl` to `line_entry.wgsl` and `errorbar_entry.wgsl`,
+spliced after them, so the draw modules hold the same declarations in
+another order plus the new fragments' header comments. No draw binding,
+bind group layout, uniform, lane or pipeline changes; the prewarm contract
+is regenerated for the new source keys and lists the emit pipelines. Two
+emit modules join the marker emit: `line_emit.wgsl` (`vector_emit_line_pieces`,
+`vector_emit_area_pieces`) and `errorbar_emit.wgsl` (`vector_emit_errorbars`,
+`vector_emit_stems`). The three share `common/vector_emit.wgsl` (bindings,
+parameters, record writers) and one pipeline layout, whose group 3 gains
+binding 5, a dashed line's arc pairs. Each emit module is compiled by the
+first export with marks whose layers need it, never prewarmed.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Line (`LINE_SHADER_BY_SET`), WGSL bytes | 113,781 | 114,188 | 131,172 | 131,579 |
+| Error bar (`ERRORBAR_SHADER_BY_SET`), WGSL bytes | 53,580 | 53,986 | 70,971 | 71,377 |
+| Scatter (`SCATTER_SHADER_BY_SET`), WGSL bytes | 82,128 | 82,128 | 99,519 | 99,519 |
+| Marker emit (`SCATTER_EMIT_SHADER_BY_SET`), WGSL bytes | 78,045 | 81,049 | 95,436 | 98,440 |
+| Line emit (`LINE_EMIT_SHADER_BY_SET`), WGSL bytes | – | 86,670 | – | 104,061 |
+| Error bar emit (`ERRORBAR_EMIT_SHADER_BY_SET`), WGSL bytes | – | 55,732 | – | 73,123 |
+
+Before is the phase 1 branch at 3c343b26 (integration/0.20 at c551de78 with
+#755); after is this change. The marker emit grows by the shared fragment's
+text; its entry is unchanged.
+
+Scene `xy-linear` (basic set) and `xy-probability` (full set) of
+`crates/renderer/tests/value_label_measure.rs`, new in this change, are the
+web timing's `xy` scene: 4,096 samples drawn as a line filled to a baseline,
+filled-circle markers and y error bars. The lavapipe runs also time two SVG
+exports with marks after the first pick (after only: before refuses lines).
+Runs alternate before and after, each in a fresh process or browser
+(lavapipe, Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release,
+480 × 360; headed Chromium with SwiftShader under Xvfb, 800 × 500, the GPU
+process's peak RSS sampled every 0.1 s). Medians (min–max). Measured on
+2026-12-24.
+
+lavapipe, six runs each:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| xy, linear, before | 0.93 s (0.83–1.05) | 0.90 s (0.71–0.95) | 0.48 s (0.35–0.97) | 144 MiB (143–144) |
+| xy, linear, after | 1.06 s (0.89–1.09) | 0.91 s (0.85–1.01) | 0.44 s (0.43–0.97) | 143 MiB (143–144) |
+| xy, probability, before | 2.46 s (2.17–3.25) | 2.41 s (2.04–2.62) | 0.84 s (0.73–2.47) | 168 MiB (164–168) |
+| xy, probability, after | 2.37 s (2.07–2.75) | 2.47 s (2.25–2.56) | 0.76 s (0.71–3.10) | 168 MiB (164–168) |
+
+Every median lies inside the other's range. The process's peak at the end
+of a run grows after the change (linear 179 → 207 MiB, probability 218 →
+272 MiB): the after runs end with the two SVG exports with marks, which
+compile three emit modules and hold the two 4 MiB chunk buffers.
+
+The SVG export with marks of the `xy` scenes, lavapipe, six runs (the first
+export compiles the marker, line and error bar emits, the later reuses
+them):
+
+| Scene | First SVG export | Later SVG export |
+|---|---:|---:|
+| xy, linear | 0.92 s (0.76–1.02) | 0.15 s (0.14–0.17) |
+| xy, probability | 3.36 s (2.95–4.09) | 0.35 s (0.31–0.38) |
+
+The emit pipelines' creation, one run of the compile coverage capture on
+lavapipe (module, then each entry):
+
+| Emit | Basic | Full |
+|---|---:|---:|
+| Marker module, `vector_emit_markers` | 9 ms, 56 ms | 12 ms, 117 ms |
+| Line module, `vector_emit_line_pieces`, `vector_emit_area_pieces` | 9 ms, 39 ms, 24 ms | 9 ms, 92 ms, 132 ms |
+| Error bar module, `vector_emit_errorbars`, `vector_emit_stems` | 6 ms, 17 ms, 14 ms | 9 ms, 57 ms, 68 ms |
+
+Chromium + SwiftShader, `ci/shader_compile.cjs` over the 106 captured
+pipelines of the line, error-bar and emit modules, three runs, no shader
+error; the emit pipelines (median, min–max):
+
+| Entry | Basic | Full |
+|---|---:|---:|
+| `vector_emit_markers` | 473 ms (352–474) | 691 ms (579–809) |
+| `vector_emit_line_pieces` | 251 ms (229–278) | 1,386 ms (1,186–1,520) |
+| `vector_emit_area_pieces` | 186 ms (185–219) | 1,588 ms (1,529–2,091) |
+| `vector_emit_errorbars` | 192 ms (170–192) | 1,139 ms (1,082–1,140) |
+| `vector_emit_stems` | 100 ms (96–137) | 956 ms (693–1,150) |
+
+The full set's emits are compiled only by a marks export of a chart with an
+axis break or a probability axis, once per renderer; a marks export of an
+xy series with every part there costs about 5.8 s of compilation on
+SwiftShader the first time, and nothing a draw does waits for it.
+
+Chromium + SwiftShader, the web timing's `xy` scene
+(`crates/web/tests/value_label_timing.rs`), six runs each (three, then three
+more because the later frame's first three medians fell outside each
+other's ranges):
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| xy, before | 1.66 s (1.38–1.90) | 0.68 s (0.59–0.90) | 1.00 s (0.92–1.25) | 353 MiB (348–358) |
+| xy, after | 1.72 s (1.53–1.99) | 0.71 s (0.68–0.76) | 1.02 s (0.96–1.07) | 353 MiB (351–358) |
+
+Every median lies inside the other's range.
