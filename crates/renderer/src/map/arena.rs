@@ -34,6 +34,8 @@ struct Resident {
     offset: u64,
     len: u64,
     last_used: u64,
+    /// What its label slots were baked against (`ResidentTile`).
+    label_stamp: Option<(u64, u64)>,
     /// The payload's section table and tile buffer, read once when it was
     /// copied in: what a frame places the tile's draws with, so a resident
     /// tile draws without its payload (#722). Sized by the tile's
@@ -47,17 +49,32 @@ struct Resident {
 pub(crate) struct TileTable {
     pub(crate) sections: Arc<[model::map::fgm::SectionView]>,
     pub(crate) buffer: u32,
+    /// The tile's label slots (#699 phase 5): one `u32` per label of its
+    /// label sections, in section order, after the payload in the arena,
+    /// as a word offset from the tile's base. 0 when it has no labels.
+    pub(crate) slots: u32,
+    /// How many labels its label sections hold.
+    pub(crate) labels: u32,
 }
 
 impl TileTable {
     /// The table of a parsed payload. A section the parser refuses is left
     /// out, as a frame skipped it before.
     pub(crate) fn of(view: &model::map::TileView<'_>) -> Self {
+        let sections: Arc<[model::map::fgm::SectionView]> = (0..view.section_count())
+            .filter_map(|i| view.section(i))
+            .collect();
+        let labels = sections
+            .iter()
+            .filter(|s| s.kind == model::map::SectionKind::Label)
+            .map(|s| s.item_count)
+            .fold(0u32, u32::saturating_add);
+        let gpu_len = (view.gpu_len() as u64).div_ceil(ALIGN) * ALIGN;
         Self {
-            sections: (0..view.section_count())
-                .filter_map(|i| view.section(i))
-                .collect(),
+            sections,
             buffer: view.buffer(),
+            slots: if labels == 0 { 0 } else { (gpu_len / 4) as u32 },
+            labels,
         }
     }
 }
@@ -66,6 +83,9 @@ impl TileTable {
 pub(crate) struct ResidentTile {
     pub(crate) base: u32,
     pub(crate) table: TileTable,
+    /// What its label slots were baked against: the atlas generation and
+    /// the hash of the layers' font families; `None` until baked.
+    pub(crate) label_stamp: Option<(u64, u64)>,
 }
 
 /// The tile arena of one renderer.
@@ -79,6 +99,8 @@ pub(crate) struct MapArena {
     /// The epochs of the frames bound to the current buffer, oldest first,
     /// each with a `Weak` of its frame's marker.
     live: VecDeque<(u64, Weak<()>)>,
+    /// The label atlas: the tiles' label slots point into it.
+    pub(crate) labels: super::labels::LabelAtlas,
     /// How many payloads were copied in, for the SSOT tests.
     #[cfg(test)]
     pub(crate) copies: u64,
@@ -98,7 +120,9 @@ impl MapArena {
     pub(crate) fn new(gpu: RendererDevice) -> crate::Result<Self> {
         let capacity = INITIAL_BYTES.min(Self::limit(&gpu));
         let buffer = Arc::new(Self::create(&gpu, capacity)?);
+        let labels = super::labels::LabelAtlas::new(gpu.clone())?;
         Ok(Self {
+            labels,
             gpu,
             buffer,
             capacity,
@@ -187,7 +211,31 @@ impl MapArena {
         Ok(Some(ResidentTile {
             base: word(resident.offset)?,
             table: resident.table.clone(),
+            label_stamp: resident.label_stamp,
         }))
+    }
+
+    /// Writes tile `id`'s label slots (one cell per label, in section
+    /// order) and records what they were baked against.
+    pub(crate) fn write_slots(
+        &mut self,
+        chart: ChartId,
+        id: TileId,
+        cells: &[u32],
+        stamp: (u64, u64),
+    ) -> crate::Result<()> {
+        let Some(resident) = self.tiles.get_mut(&(chart, id)) else {
+            return Ok(());
+        };
+        if cells.len() != resident.table.labels as usize || cells.is_empty() {
+            return Err(crate::FiggyError::internal("map label slot count"));
+        }
+        let offset = resident.offset + u64::from(resident.table.slots) * 4;
+        self.gpu
+            .queue()
+            .write_buffer(&self.buffer, offset, bytemuck::cast_slice(cells));
+        resident.label_stamp = Some(stamp);
+        Ok(())
     }
 
     /// Tile `id` of `chart`, copying `payload` (parsed as `view`) in first
@@ -214,26 +262,38 @@ impl MapArena {
             }
             .into());
         }
-        let size = len.div_ceil(ALIGN) * ALIGN;
+        let table = TileTable::of(view);
+        // The label slots follow the payload, one word per label, unbaked.
+        let slots = u64::from(table.labels) * 4;
+        let size = (len.div_ceil(ALIGN) * ALIGN + slots).div_ceil(ALIGN) * ALIGN;
         let offset = self.allocate(size, epoch)?;
         self.gpu.queue().write_buffer(&self.buffer, offset, payload);
+        if slots > 0 {
+            let unbaked = vec![0xffu8; slots as usize];
+            self.gpu.queue().write_buffer(
+                &self.buffer,
+                offset + u64::from(table.slots) * 4,
+                &unbaked,
+            );
+        }
         #[cfg(test)]
         {
             self.copies += 1;
         }
-        let table = TileTable::of(view);
         self.tiles.insert(
             (chart, id),
             Resident {
                 offset,
                 len: size,
                 last_used: epoch,
+                label_stamp: None,
                 table: table.clone(),
             },
         );
         Ok(ResidentTile {
             base: word(offset)?,
             table,
+            label_stamp: None,
         })
     }
 

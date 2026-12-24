@@ -590,14 +590,12 @@ fn a_labelled_tile_copies_only_the_bytes_before_its_text() {
         "{gpu_len} of {}",
         bytes.len()
     );
-    let mut arena = MapArena::with_capacity(gpu, gpu_len).unwrap();
+    // The payload up to its text, then one 16-byte line of label slots.
+    let needed = gpu_len.div_ceil(16) * 16 + 16;
+    let mut arena = MapArena::with_capacity(gpu, needed).unwrap();
     arena
         .ensure(chart_id(1), TileId { z: 0, x: 0, y: 0 }, &bytes, &view, 1)
         .unwrap();
-    assert_eq!(
-        arena.stats(),
-        (gpu_len, 1),
-        "no growth: the text stayed out"
-    );
+    assert_eq!(arena.stats(), (needed, 1), "no growth: the text stayed out");
     assert_eq!(arena.copies, 1);
 }

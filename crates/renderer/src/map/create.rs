@@ -1,9 +1,11 @@
 //! The map pipelines: one module, six pipelines per sample count (fill
 //! with the background, opaque line, translucent line, point, and the
 //! selected feature's line and point highlight), for the host's target and
-//! for exports, and three pick pipelines.
+//! for exports, and three pick pipelines. The labels (#699 phase 5) have
+//! their own pipelines, created by the first frame that places labels
+//! ([`LabelPipelines`]), so a map without labels compiles none of them.
 
-use super::MAP_SHADER;
+use super::{MAP_LABEL_PLACE_SHADER, MAP_LABEL_SHADER, MAP_SHADER};
 
 /// The sample count of a map export: fills have no other antialiasing.
 pub(crate) const EXPORT_SAMPLES: u32 = 4;
@@ -262,5 +264,269 @@ impl MapPipelines {
             export,
             pick,
         })
+    }
+}
+
+/// The label pipelines (#699 phase 5) for one render target: the
+/// placement's three compute pipelines (gather, sort, place) and their bind
+/// group layouts, and the label draw for the target's sample count, for
+/// exports and for picks. Held by the tile arena, which creates them with
+/// the first frame that places labels and again when the target's format
+/// or sample count changes.
+#[derive(Clone, Debug)]
+pub(crate) struct LabelPipelines {
+    pub(crate) format: wgpu::TextureFormat,
+    pub(crate) sample_count: u32,
+    /// Group 0 of the placement: the map globals, the arena and the draw
+    /// records.
+    pub(crate) place_map: wgpu::BindGroupLayout,
+    /// Group 1 of the placement (`map_label_place.wgsl`).
+    pub(crate) place: wgpu::BindGroupLayout,
+    /// Group 2 of the placement: one sort step, at a dynamic offset.
+    pub(crate) step: wgpu::BindGroupLayout,
+    /// Group 1 of the label draw (`map_label.wgsl`).
+    pub(crate) draw: wgpu::BindGroupLayout,
+    pub(crate) gather: wgpu::ComputePipeline,
+    pub(crate) sort: wgpu::ComputePipeline,
+    pub(crate) keep: wgpu::ComputePipeline,
+    pub(crate) sampler: wgpu::Sampler,
+    /// The kept labels for the host's target, at its sample count.
+    pub(crate) target: wgpu::RenderPipeline,
+    /// For exports, at [`EXPORT_SAMPLES`]; `None` when the target's sample
+    /// count is that already.
+    pub(crate) export: Option<wgpu::RenderPipeline>,
+    pub(crate) pick: wgpu::RenderPipeline,
+}
+
+impl LabelPipelines {
+    /// The label pipelines beside `map` (whose group 0 layout the label
+    /// draw shares), through the bundle's pipeline cache.
+    pub(crate) fn create(
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        map: &MapPipelines,
+    ) -> Self {
+        let buffer = |binding: u32,
+                      visibility: wgpu::ShaderStages,
+                      ty: wgpu::BufferBindingType,
+                      min: u64| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility,
+            ty: wgpu::BindingType::Buffer {
+                ty,
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(min),
+            },
+            count: None,
+        };
+        let read = wgpu::BufferBindingType::Storage { read_only: true };
+        let write = wgpu::BufferBindingType::Storage { read_only: false };
+        let uniform = wgpu::BufferBindingType::Uniform;
+        let globals_size = std::mem::size_of::<super::frame::GlobalsGpu>() as u64;
+        let draw_size = std::mem::size_of::<super::frame::DrawGpu>() as u64;
+        let label_globals = std::mem::size_of::<super::labels::LabelGlobalsGpu>() as u64;
+        let cell_size = std::mem::size_of::<super::labels::CellGpu>() as u64;
+        let candidate = super::labels::CANDIDATE_BYTES;
+        let compute = wgpu::ShaderStages::COMPUTE;
+        let vertex = wgpu::ShaderStages::VERTEX;
+        let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
+        let layout = |label: &'static str, entries: &[wgpu::BindGroupLayoutEntry]| {
+            crate::gpu_compile::bind_group_layout(
+                device,
+                &wgpu::BindGroupLayoutDescriptor {
+                    label: Some(label),
+                    entries,
+                },
+            )
+        };
+        let place_map = layout(
+            "map label placement map",
+            &[
+                buffer(0, compute, uniform, globals_size),
+                buffer(1, compute, read, 4),
+                buffer(2, compute, read, draw_size),
+            ],
+        );
+        let place = layout(
+            "map label placement",
+            &[
+                buffer(0, compute, uniform, label_globals),
+                buffer(1, compute, read, cell_size),
+                buffer(2, compute, read, 16),
+                buffer(3, compute, write, candidate),
+                buffer(4, compute, write, 16),
+                buffer(5, compute, write, 4),
+                buffer(6, compute, write, 16 + candidate),
+            ],
+        );
+        let step = layout(
+            "map label sort step",
+            &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: compute,
+                ty: wgpu::BindingType::Buffer {
+                    ty: uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: wgpu::BufferSize::new(16),
+                },
+                count: None,
+            }],
+        );
+        let draw = layout(
+            "map label draw",
+            &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: both,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                buffer(2, vertex, read, cell_size),
+                buffer(3, vertex, read, 16),
+                buffer(4, vertex, read, 16 + candidate),
+                buffer(5, both, uniform, label_globals),
+            ],
+        );
+        let draw_layout = crate::gpu_compile::pipeline_layout(
+            device,
+            &wgpu::PipelineLayoutDescriptor {
+                label: Some("map label draw"),
+                bind_group_layouts: &[Some(&map.layout), Some(&draw)],
+                immediate_size: 0,
+            },
+        );
+        let shader = crate::gpu_compile::shader_module(
+            device,
+            wgpu::ShaderModuleDescriptor {
+                label: Some("map label"),
+                source: wgpu::ShaderSource::Wgsl(MAP_LABEL_SHADER.source().into()),
+            },
+        );
+        let render = |label: &'static str,
+                      vs: &'static str,
+                      fs: &'static str,
+                      count: u32,
+                      target: wgpu::ColorTargetState| {
+            crate::gpu_compile::render_pipeline(
+                device,
+                cache,
+                &wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&draw_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some(vs),
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    primitive: Default::default(),
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState {
+                        count,
+                        ..Default::default()
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some(fs),
+                        compilation_options: Default::default(),
+                        targets: &[Some(target)],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                },
+            )
+        };
+        // Labels lie inside the data area, so the area's scissor is the
+        // only clip they need at any sample count.
+        let blended = |count: u32| {
+            render(
+                "map label",
+                "vs_label",
+                "fs_label",
+                count,
+                wgpu::ColorTargetState {
+                    format: map.format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                },
+            )
+        };
+        let target = blended(map.sample_count);
+        let export = (map.sample_count != EXPORT_SAMPLES).then(|| blended(EXPORT_SAMPLES));
+        let pick = render(
+            "map label pick",
+            "vs_label_pick",
+            "fs_label_pick",
+            1,
+            wgpu::ColorTargetState {
+                format: PICK_FORMAT,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            },
+        );
+        let place_layout = crate::gpu_compile::pipeline_layout(
+            device,
+            &wgpu::PipelineLayoutDescriptor {
+                label: Some("map label placement"),
+                bind_group_layouts: &[Some(&place_map), Some(&place), Some(&step)],
+                immediate_size: 0,
+            },
+        );
+        let place_shader = crate::gpu_compile::shader_module(
+            device,
+            wgpu::ShaderModuleDescriptor {
+                label: Some("map label placement"),
+                source: wgpu::ShaderSource::Wgsl(MAP_LABEL_PLACE_SHADER.source().into()),
+            },
+        );
+        let pass = |label: &'static str, entry: &'static str| {
+            crate::gpu_compile::compute_pipeline(
+                device,
+                cache,
+                &wgpu::ComputePipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&place_layout),
+                    module: &place_shader,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    cache: None,
+                },
+            )
+        };
+        Self {
+            format: map.format,
+            sample_count: map.sample_count,
+            gather: pass("map label gather", "cs_label_gather"),
+            sort: pass("map label sort", "cs_label_sort"),
+            keep: pass("map label place", "cs_label_place"),
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("map label atlas"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
+            place_map,
+            place,
+            step,
+            draw,
+            target,
+            export,
+            pick,
+        }
+    }
+
+    /// The label draw for an export.
+    pub(crate) fn export_pipeline(&self) -> &wgpu::RenderPipeline {
+        self.export.as_ref().unwrap_or(&self.target)
     }
 }

@@ -1762,6 +1762,66 @@ a 28 MiB spread. A first Web Mercator run whose axis kept the default
 `major_spacing` of 1 drew 140 labels a frame (later frame about 300 ms on
 SwiftShader); the scenes give the axis 20° majors, as a host does.
 
+## Map labels (#699)
+
+Phase 5 draws map labels. Two WGSL modules are new: `map label`
+(14,117 bytes: `map_tile.wgsl`, `map_label_types.wgsl`, `map_label.wgsl`)
+and `map label placement` (18,219 bytes: `map_tile.wgsl`,
+`map_label_types.wgsl`, `map_label_place.wgsl`). `map_quad_corner` moved
+from `map.wgsl` into `map_tile.wgsl`, so the `map` module keeps its 20,110
+bytes. Six pipelines are new: the label draw at the target's sample count
+and at 4x for exports, the label pick, and three compute pipelines
+(gather, sort, place). They are created by the first frame that places
+labels, not with the map's other pipelines, so a map without labels
+compiles none of them; no existing pipeline or bind group layout changed.
+
+Before is d812fee4 (phase 5 part 1), after is the same with this change,
+alternating, median of three runs (min–max). Lavapipe from
+`all_shader_compilation_times_and_entry_coverage` with the shader cache
+off; SwiftShader from `ci/shader_compile.cjs` over the map modules and
+their pipelines alone:
+
+| Item | lavapipe, before | lavapipe, after | SwiftShader, before | SwiftShader, after |
+|---|---:|---:|---:|---:|
+| The 15 map pipelines and their module | 72.1 ms (60.6–90.9) | 71.7 ms (67.3–82.2) | 274.3 ms (264.5–275.3) | 284.4 ms (238.1–295.7) |
+| Module `map label` | | 1.6 ms | | 3.3 ms |
+| Module `map label placement` | | 2.2 ms | | 3.7 ms |
+| Label draw, 1x + 4x | | 8.1 ms | | 32.6 ms |
+| Label pick | | 4.0 ms | | 14.5 ms |
+| Gather / sort / place | | 5.9 / 1.0 / 4.0 ms | | 60.2 / 15.1 / 43.9 ms |
+| All label modules and pipelines | | 26.7 ms (23.7–33.4) | | 174.0 ms (169.5–190.1) |
+
+The existing map pipelines compile in the same time. The labels cost
+about 27 ms on lavapipe and 174 ms on SwiftShader, once per renderer, on
+the first frame that places labels. Peak RSS of the whole compile test:
+1,293 MiB (1,291–1,319) before, 1,295 MiB (1,295–1,302) after.
+
+Frames, from `map_bench` on lavapipe at 1920×1080, median of three runs.
+Without labels, before and after alternating, on archives imported
+without labels:
+
+| Archive | Frame median, before | after | Prepare median, before | after | First frame, before | after | Peak RSS, before | after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Countries | 28.0 ms (27.0–28.1) | 28.6 ms (28.3–29.9) | 0.174 ms | 0.165 ms | 0.153 s | 0.144 s | 181 MiB | 181 MiB |
+| Roads | 56.5 ms (56.3–57.0) | 57.2 ms (53.1–57.8) | 0.194 ms | 0.194 ms | 0.324 s | 0.305 s | 256 MiB | 257 MiB |
+| Places | 4.5 ms (4.5–4.6) | 4.7 ms (4.6–4.7) | 0.075 ms | 0.070 ms | 0.132 s | 0.135 s | 177 MiB | 177 MiB |
+
+With labels: the same archives imported with labels (`NAME_KO`, then
+`NAME`/`name`; countries by `LABELRANK`, places by `SCALERANK`), drawn
+after this change without and with `MapLabelStyle::new()` on every layer
+(`FIGGY_MAP_BENCH_LABELS=1`):
+
+| Archive | Frame median, off | on | Prepare median, off | on | First frame, off | on | First pick, off | on | Peak RSS, off | on |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Countries | 28.3 ms (28.0–28.6) | 32.6 ms (31.3–34.2) | 0.176 ms | 0.509 ms | 0.153 s | 0.268 s | 10.7 ms | 12.9 ms | 181 MiB | 197 MiB |
+| Roads | 56.9 ms (54.0–58.8) | 61.1 ms (55.4–61.4) | 0.205 ms | 0.283 ms | 0.324 s | 0.307 s | 8.2 ms | 13.9 ms | 257 MiB | 256 MiB |
+| Places | 5.1 ms (5.1–5.3) | 7.7 ms (7.6–8.0) | 0.113 ms | 0.369 ms | 0.140 s | 0.227 s | 5.0 ms | 6.0 ms | 178 MiB | 197 MiB |
+
+Without labels a frame costs the same as before. With labels a frame
+pays the placement passes and the label draw (2.6 to 4.3 ms on lavapipe),
+the prepare pays the bakes of the tiles that become resident, and the
+first labelled frame pays the label pipelines and the atlas.
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도

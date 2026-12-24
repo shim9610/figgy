@@ -7,14 +7,31 @@
 
 #[cfg(feature = "map")]
 pub use model::map::{
-    MapCamera, MapConfig, MapConfigError, MapFeature, MapHighlight, MapLayerStyle, MapLegend,
-    MapScaleBar, MapSource, TileId, TileReply,
+    MapCamera, MapConfig, MapConfigError, MapFeature, MapHighlight, MapLabelOffset, MapLabelStyle,
+    MapLayerStyle, MapLegend, MapScaleBar, MapSource, TileId, TileReply,
 };
 
 /// The assembled map module: fills, lines and points over the tile arena.
 #[cfg(any(test, feature = "test-internals", feature = "map"))]
 pub(crate) const MAP_SHADER: crate::shader_assembly::Assembled =
     crate::shader_assembly::assembled!("data_render/common/map_tile.wgsl", "map.wgsl",);
+
+#[cfg(any(test, feature = "test-internals", feature = "map"))]
+/// The map label draws (#699 phase 5): the tile reads, the label records
+/// and the draw of the kept labels.
+pub(crate) const MAP_LABEL_SHADER: crate::shader_assembly::Assembled = crate::shader_assembly::assembled!(
+    "data_render/common/map_tile.wgsl",
+    "data_render/common/map_label_types.wgsl",
+    "map_label.wgsl",
+);
+
+#[cfg(any(test, feature = "test-internals", feature = "map"))]
+/// The map label placement (#699 phase 5): gather, sort and place.
+pub(crate) const MAP_LABEL_PLACE_SHADER: crate::shader_assembly::Assembled = crate::shader_assembly::assembled!(
+    "data_render/common/map_tile.wgsl",
+    "data_render/common/map_label_types.wgsl",
+    "map_label_place.wgsl",
+);
 
 #[cfg(feature = "map")]
 mod arena;
@@ -24,6 +41,8 @@ mod create;
 pub(crate) mod decorate;
 #[cfg(feature = "map")]
 mod frame;
+#[cfg(feature = "map")]
+mod labels;
 #[cfg(feature = "map")]
 mod pick;
 #[cfg(feature = "map")]
@@ -37,6 +56,8 @@ pub(crate) mod tests;
 
 #[cfg(feature = "map")]
 pub(crate) use arena::MapArena;
+#[cfg(all(test, feature = "map"))]
+pub(crate) use create::LabelPipelines;
 #[cfg(feature = "map")]
 pub(crate) use create::MapPipelines;
 #[cfg(feature = "map")]
