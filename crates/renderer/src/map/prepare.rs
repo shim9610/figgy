@@ -813,17 +813,28 @@ fn draws(
                     let record = u32::try_from(records.len())
                         .map_err(|_| crate::FiggyError::internal("map draw record index"))?;
                     let word = |offset: u32| tile.base + offset / 4;
+                    // A fill's outline reads no triangles: its record
+                    // carries the edge flags in their place.
+                    let outline_flags = kind != DrawKind::Fill
+                        && section.kind == SectionKind::Fill
+                        && section.edge_flags != 0;
+                    let indices = if outline_flags {
+                        word(section.edge_flags)
+                    } else {
+                        word(section.indices)
+                    };
                     records.push(DrawGpu {
                         origin: tile.origin,
                         size: tile.size,
                         buffer: tile.buffer,
                         vertices: word(section.vertices),
-                        indices: word(section.indices),
+                        indices,
                         items: word(section.vertex_items),
                         starts: word(section.item_starts),
                         widths: u32::from(section.kind as u8)
                             | u32::from(section.index_width) << 8
-                            | u32::from(section.item_width) << 16,
+                            | u32::from(section.item_width) << 16
+                            | u32::from(outline_flags) << 24,
                         vertex_count: section.vertex_count,
                         style: style_index as u32,
                         features: word(section.item_features),

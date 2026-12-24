@@ -10,7 +10,8 @@
 //! its `NAME_KO`, else its `NAME`, smaller `SCALERANK` first.
 //!
 //! The reader is chosen by extension: `.geojson`/`.json`, `.shp`, `.fgb`,
-//! `.pmtiles` (of Mapbox Vector Tiles; its MVT layer names are kept).
+//! `.pmtiles` (of Mapbox Vector Tiles; its MVT layer names are kept), and
+//! `.parquet` (GeoParquet) with `--features geoparquet`.
 
 use std::path::Path;
 use std::time::Instant;
@@ -64,6 +65,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "fgb" => importer
                 .add_flatgeobuf(layer, std::io::BufReader::new(std::fs::File::open(path)?))?,
             "pmtiles" => importer.add_mvt_pmtiles(path)?,
+            #[cfg(feature = "geoparquet")]
+            "parquet" => importer.add_geoparquet(layer, std::fs::File::open(path)?)?,
             other => return Err(format!("unknown input type .{other}").into()),
         }
     }

@@ -516,7 +516,9 @@ def repository_runs(shard, targets, bins=False):
     `main` also builds the examples, as the unsharded `cargo test` does
     (`--examples` on `cargo test` would build them as test harnesses
     instead), and tests the workspace's binaries when it has any (`bins`)."""
-    scope = ["--locked", "--workspace", "--features", f"{PACKAGES[1]}/serde"]
+    # figgy-geo's GeoParquet reader is off by default; its tests run here.
+    scope = ["--locked", "--workspace", "--features",
+             f"{PACKAGES[1]}/serde,figgy-geo/geoparquet"]
     base = ["cargo", "test", *scope, "--no-fail-fast"]
     threads = ["--", "--test-threads=1"]
     owned = owned_targets(targets)

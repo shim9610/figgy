@@ -93,6 +93,7 @@ fn points() -> Points {
                     indices: &[],
                     item_starts: &starts,
                     item_features: &features,
+                    edge_flags: &[],
                     labels: &[],
                     strings: &[],
                 }],

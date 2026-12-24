@@ -10,7 +10,7 @@ triangulation or decoding.
   Mercator projection, the FGM writer and the reader
   (`model::map`). It is the single source of truth for the layout below.
 - `figgy-geo` imports standard files (GeoJSON, Shapefile, FlatGeobuf,
-  Mapbox Vector Tiles) and writes the pyramid as a PMTiles v3 archive.
+  Mapbox Vector Tiles, GeoParquet) and writes the pyramid as a PMTiles v3 archive.
 - The renderer's map pipeline (feature `map`) reads FGM payloads that the
   host lends it through `MapSource`; see "Renderer" below.
 
@@ -101,7 +101,7 @@ length is a multiple of 16.
 | 32 | `u32` | Offset of vertex items: `n ×` item width |
 | 36 | `u32` | Offset of item starts: `(p + 1) × u32` |
 | 40 | `u32` | Offset of item features: `p × u32` |
-| 44 | `u32` | The kind's own stream; label: offset of label parameters, `p × 12` bytes; zero for other kinds |
+| 44 | `u32` | The kind's own stream. Fill: offset of edge flags, `ceil(n / 32) × u32`, or 0 for none. Label: offset of label parameters, `p × 12` bytes. Line and point: zero |
 | 48 | `u32` | Label: offset of the string table; zero otherwise |
 | 52 | `u32` | Label: string count `s`; zero otherwise |
 | 56 | 8 bytes | Reserved, zero |
@@ -125,6 +125,11 @@ Offsets are from the start of the payload. An empty stream has offset 0.
 - **Indices** (fills only). Triangles over the section's vertices, three
   per triangle, counter-clockwise or clockwise as the triangulation gave
   them.
+- **Edge flags** (fills only, optional). Bit `k % 32` of word `k / 32` is
+  set when the ring edge from vertex `k` to the next vertex of its ring
+  (from the ring's last vertex to its first) was made by a clip: the
+  outline does not stroke it. Without the stream every edge is stroked, so
+  a payload written before the stream existed draws as it did.
 - **Label parameters** (labels only, #699 phase 5). 12 bytes per label:
   priority `u16` (lower places first), placement `u8` (1 beside a point,
   2 centred on an area, 3 along a line), a zero byte, angle `u16` (lines:
@@ -170,12 +175,20 @@ that passes `parse` can only draw wrongly inside the tile arena.
 
 1. **Read and project.** Every coordinate goes to world units in `f64`.
    GeoJSON is longitude and latitude (RFC 7946); a Shapefile's `.prj` and a
-   FlatGeobuf header choose between WGS 84 and Web Mercator, and any other
+   FlatGeobuf header choose between WGS 84 and Web Mercator, as does a
+   GeoParquet column's PROJJSON (absent means OGC:CRS84), and any other
    system is refused by name; MVT tiles are placed by their tile address.
 2. **Importance.** Each path vertex gets the squared distance at which
    Douglas–Peucker would drop it (ends and clip points are always kept).
 3. **Clip.** Each tile's geometry is clipped from its parent's, widened by
-   the buffer (Sutherland–Hodgman for rings, Liang–Barsky for lines).
+   the buffer (Sutherland–Hodgman for rings, Liang–Barsky for lines). The
+   ring clip marks the edge it adds along its boundary, from where a ring
+   leaves to where it comes back, and a deeper clip keeps the mark; the
+   marks become the fill's edge flags. An edge that merely lies on a tile
+   border keeps its stroke. MVT input comes cut at its tiles: each ring and
+   line is clipped to its own tile when it is read, which drops the MVT
+   buffer (the neighbour tile's own geometry), and the ring edges that cut
+   makes or that already lie on the MVT tile's border are marked.
 4. **Simplify.** Below the deepest level, a tile keeps the vertices whose
    importance exceeds half a pixel squared (of a 512-pixel tile), drops
    rings under a quarter of a square pixel and lines shorter than half a
@@ -280,8 +293,11 @@ through its `MapChartId`; no general chart call takes it.
   Each entry's outputs carry only what its fragment stage reads.
 - **Outlines.** A layer's line style also strokes its fills' outlines,
   drawn from the fill's own vertices: a fill item is one ring, and its last
-  vertex closes to its first. Edges a tile clip created lie on the
-  buffered boundary, outside the tile's pixels, so they never draw.
+  vertex closes to its first. Edges a clip made carry an edge flag and
+  draw nothing: they are no neighbour to the join test either. A fill's
+  outline record carries the edge flags' word where a fill draw has its
+  indices, and a skipped edge's quad goes to the edge's own start with no
+  area (off the frame, a CPU rasterizer clips its vertices' whole batch).
 - **Joins.** Two consecutive segments of a translucent line (or ring) share
   the pixels around their join: the fragment stage gives each one to the
   nearer segment (a tie to the earlier one), so a join blends once. An

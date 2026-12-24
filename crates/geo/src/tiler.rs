@@ -11,7 +11,7 @@ use earcut::Earcut;
 use model::map::TileId;
 use model::map::fgm::{self, LabelParams, SectionData, SectionKind};
 
-use crate::clip::{Geo, Pt};
+use crate::clip::{self, Geo, Pt};
 use crate::label::{self, LabelSet};
 use crate::store::Layer;
 use crate::{GeoError, ImportOptions, ImportStats};
@@ -30,6 +30,8 @@ pub(crate) type Emit<'a> = dyn FnMut(TileId, &[u8]) -> Result<(), GeoError> + 'a
 struct Scratch<'a> {
     earcut: Earcut<f64>,
     ring: Vec<[f64; 2]>,
+    /// Per vertex of `ring`: its edge to the next vertex is a cut.
+    ring_cut: Vec<bool>,
     holes: Vec<u32>,
     tris: Vec<u32>,
     quant: Vec<u32>,
@@ -47,6 +49,8 @@ struct LayerBuffers<'a> {
     fill_i: Vec<u32>,
     fill_starts: Vec<u32>,
     fill_feat: Vec<u32>,
+    /// Edge flags over `fill_v`, packed; empty while no edge is cut.
+    fill_cut: Vec<u32>,
     line_v: Vec<u32>,
     line_starts: Vec<u32>,
     line_feat: Vec<u32>,
@@ -68,6 +72,7 @@ impl LayerBuffers<'_> {
             &mut self.fill_i,
             &mut self.fill_starts,
             &mut self.fill_feat,
+            &mut self.fill_cut,
             &mut self.line_v,
             &mut self.line_starts,
             &mut self.line_feat,
@@ -173,6 +178,7 @@ pub(crate) fn run(
     let mut scratch = Scratch {
         earcut: Earcut::new(),
         ring: Vec::new(),
+        ring_cut: Vec::new(),
         holes: Vec::new(),
         tris: Vec::new(),
         quant: Vec::new(),
@@ -301,6 +307,7 @@ fn encode<'a>(
                 let poly = geo.polys[k];
                 k += 1;
                 s.ring.clear();
+                s.ring_cut.clear();
                 s.holes.clear();
                 for r in 0..poly.path_count {
                     let ring = geo.path(poly.first_path + r);
@@ -311,21 +318,43 @@ fn encode<'a>(
                         }
                         continue;
                     }
+                    // A kept vertex's edge covers the edges of the
+                    // vertices dropped after it: it is a cut only if they
+                    // all are. A repeated vertex hands its edge to the one
+                    // it repeats, whose own edge has no length.
                     let mut last = None;
+                    let mut lead = true;
                     for p in ring {
+                        let cut = clip::is_cut(p);
                         if p[2] > tol_sq || tol_sq == 0.0 {
                             let v = q(p);
                             if last != Some(v) {
                                 s.ring.push([f64::from(v.0), f64::from(v.1)]);
+                                s.ring_cut.push(cut);
                                 last = Some(v);
+                            } else if let Some(c) = s.ring_cut.last_mut() {
+                                *c = cut;
                             }
+                        } else if s.ring.len() > start {
+                            if let Some(c) = s.ring_cut.last_mut() {
+                                *c &= cut;
+                            }
+                        } else {
+                            lead &= cut;
                         }
+                    }
+                    if s.ring.len() > start
+                        && let Some(c) = s.ring_cut.last_mut()
+                    {
+                        *c &= lead;
                     }
                     if s.ring.len() > start + 1 && s.ring[start] == s.ring[s.ring.len() - 1] {
                         s.ring.pop();
+                        s.ring_cut.pop();
                     }
                     if s.ring.len() - start < 3 {
                         s.ring.truncate(start);
+                        s.ring_cut.truncate(start);
                         if r == 0 {
                             break;
                         }
@@ -349,6 +378,13 @@ fn encode<'a>(
                         .iter()
                         .map(|&[x, y]| fgm::pack_vertex(x as u16, y as u16)),
                 );
+                for (k, _) in s.ring_cut.iter().enumerate().filter(|(_, c)| **c) {
+                    let v = base as usize + k;
+                    if b.fill_cut.len() <= v / 32 {
+                        b.fill_cut.resize(v / 32 + 1, 0);
+                    }
+                    b.fill_cut[v / 32] |= 1 << (v % 32);
+                }
                 b.fill_i.extend(s.tris.iter().map(|&i| base + i));
                 for &hole in &s.holes {
                     b.fill_starts.push(base + hole);
@@ -392,7 +428,7 @@ fn encode<'a>(
                     continue;
                 }
             }
-            let (qx, qy) = q(&[x, y, 0.0]);
+            let (qx, qy) = q(&[x, y, 0.0, 0.0]);
             b.point_v.push(fgm::pack_vertex(qx, qy));
             b.point_starts.push(b.point_v.len() as u32);
             b.point_feat.push(feature);
@@ -411,6 +447,11 @@ fn encode<'a>(
             );
         }
     }
+    for b in &mut s.sections {
+        if !b.fill_cut.is_empty() {
+            b.fill_cut.resize(b.fill_v.len().div_ceil(32), 0);
+        }
+    }
     let mut sections: Vec<SectionData<'_>> = Vec::new();
     for (li, b) in s.sections.iter().enumerate() {
         if !b.fill_feat.is_empty() {
@@ -421,6 +462,7 @@ fn encode<'a>(
                 indices: &b.fill_i,
                 item_starts: &b.fill_starts,
                 item_features: &b.fill_feat,
+                edge_flags: &b.fill_cut,
                 labels: &[],
                 strings: &[],
             });
@@ -433,6 +475,7 @@ fn encode<'a>(
                 indices: &[],
                 item_starts: &b.line_starts,
                 item_features: &b.line_feat,
+                edge_flags: &[],
                 labels: &[],
                 strings: &[],
             });
@@ -445,6 +488,7 @@ fn encode<'a>(
                 indices: &[],
                 item_starts: &b.point_starts,
                 item_features: &b.point_feat,
+                edge_flags: &[],
                 labels: &[],
                 strings: &[],
             });
@@ -459,6 +503,7 @@ fn encode<'a>(
                 item_features: &b.label_feat,
                 labels: &b.label_params,
                 strings: &b.strings,
+                edge_flags: &[],
             });
         }
     }
@@ -622,6 +667,7 @@ mod tests {
                         [
                             fgm::dequantize(x, view.buffer()),
                             fgm::dequantize(y, view.buffer()),
+                            0.0,
                             0.0,
                         ]
                     })
