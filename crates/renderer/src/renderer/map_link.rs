@@ -124,13 +124,9 @@ fn axes_mut(
     match layer {
         crate::LayerRef::Base => Some((&mut config.bottom_x, &mut config.left_y)),
         crate::LayerRef::Overlay(index) => {
-            let Config {
-                bottom_x,
-                left_y,
-                overlays,
-                ..
-            } = config;
-            let overlay = overlays.get_mut(index)?;
+            // Disjoint field borrows: the base axes beside the overlay.
+            let (bottom_x, left_y) = (&mut config.bottom_x, &mut config.left_y);
+            let overlay = config.overlays.get_mut(index)?;
             let (link_x, link_y) = (overlay.link_x, overlay.link_y);
             Some((
                 if link_x {
