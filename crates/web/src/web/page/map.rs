@@ -369,6 +369,14 @@ impl FiggyPage {
         self.map(chart)?.frame()
     }
 
+    /// Prepare map chart `chart`'s frame without drawing it. Returns how
+    /// many visible tiles are still pending, as `_mapFrame` does: the page
+    /// fetches them first and draws once when they come at once.
+    #[wasm_bindgen(js_name = _mapPlan)]
+    pub fn map_plan(&mut self, chart: &str) -> Result<u32, JsValue> {
+        self.map(chart)?.plan()
+    }
+
     /// The byte ranges map chart `chart`'s pending tiles need next, as a
     /// flat array of `[z, x, y, kind, offset, length]` per range: `kind` 0
     /// is a leaf directory, 1 the tile's payload. Hand each fetched range
@@ -564,17 +572,7 @@ impl MapCtx<'_> {
     /// draw them into the chart's canvas, and release the payloads fetched
     /// for the chart that are resident now. Returns the pending count.
     pub(super) fn frame(&mut self) -> Result<u32, JsValue> {
-        let scale = self.surface_scale();
-        let (frame, annotations) = prepare(
-            self.renderer,
-            self.s.map,
-            &self.archive.ranges,
-            self.s.size,
-            scale,
-            self.s.drag_snap.guides(),
-        )?;
-        self.s.frame = frame;
-        self.s.annotations = annotations;
+        self.plan()?;
         let background = self.config()?.background;
         let (frame, annotations) = (&self.s.frame, &self.s.annotations);
         self.surface
@@ -598,6 +596,24 @@ impl MapCtx<'_> {
         } else {
             self.s.fetched.clear();
         }
+        Ok(u32::try_from(self.s.frame.pending_tiles()).unwrap_or(u32::MAX))
+    }
+
+    /// Prepare the chart's frame and keep it, without drawing it: the
+    /// pending tiles it lists are the ones `_mapRequests` names. Payloads
+    /// fetched for the chart are released by the next drawn frame.
+    pub(super) fn plan(&mut self) -> Result<u32, JsValue> {
+        let scale = self.surface_scale();
+        let (frame, annotations) = prepare(
+            self.renderer,
+            self.s.map,
+            &self.archive.ranges,
+            self.s.size,
+            scale,
+            self.s.drag_snap.guides(),
+        )?;
+        self.s.frame = frame;
+        self.s.annotations = annotations;
         Ok(u32::try_from(self.s.frame.pending_tiles()).unwrap_or(u32::MAX))
     }
 
