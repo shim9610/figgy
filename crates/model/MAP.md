@@ -374,7 +374,8 @@ and size, colour, halo colour and width, `hide_unplaced_points`, dragged
 - **Drag.** `MapFrame::drag_label(config, feature, dx, dy)` writes the
   label's offset into `MapLabelStyle::offsets` of every style of its layer
   that labels it, kept sorted by feature, within the data area's size each
-  way. A label is not in the decorations' `HitMap` (its box exists only on
+  way; a label dragged back to its anchor loses its entry, since an entry
+  is what marks a label as dragged. A label is not in the decorations' `HitMap` (its box exists only on
   the GPU), so a host finds it with a pick, and there is no snapping. A
   dragged label places before every other label, and its text is moved
   back inside the data area at the edge it crosses; its marker stays on

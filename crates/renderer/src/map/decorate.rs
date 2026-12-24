@@ -621,7 +621,8 @@ impl super::MapFrame {
     /// Move the label of `feature` by a pointer delta in logical pixels
     /// (#699 phase 5): its offset in the label style of every style of its
     /// layer that labels it is written or added, keeping `offsets` sorted
-    /// by feature. A host finds the label with a pick whose
+    /// by feature, and removed when the label is back at its anchor (an
+    /// entry marks a dragged label). A host finds the label with a pick whose
     /// [`crate::MapPick::label`] is set. The offset stays within the data
     /// area's size each way; the frame keeps the dragged text inside the
     /// data area and places it before the other labels. `None` when no
@@ -653,11 +654,18 @@ impl super::MapFrame {
                 dx: (x + dx).clamp(-area.width, area.width),
                 dy: (y + dy).clamp(-area.height, area.height),
             };
+            // An entry marks a dragged label, which places first: a label
+            // dragged back to its anchor has none.
+            let home = moved.dx == 0.0 && moved.dy == 0.0;
             match label
                 .offsets
                 .binary_search_by_key(&feature.feature, |o| o.feature)
             {
+                Ok(i) if home => {
+                    label.offsets.remove(i);
+                }
                 Ok(i) => label.offsets[i] = moved,
+                Err(_) if home => {}
                 Err(i) => label.offsets.insert(i, moved),
             }
         }

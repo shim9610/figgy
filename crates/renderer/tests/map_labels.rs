@@ -591,6 +591,23 @@ fn drags_keep_offsets_sorted_and_survive_the_document() {
     let offsets = &config.layers[0].label.as_ref().unwrap().offsets;
     let order: Vec<(u32, f32)> = offsets.iter().map(|o| (o.feature, o.dx)).collect();
     assert_eq!(order, [(1, 3.0), (4, 3.0), (7, 6.0)]);
+    // Back at its anchor, a label has no entry, so it no longer places
+    // first; a zero move adds none.
+    frame
+        .drag_label(&mut config, MapFeature::new(1, 4), -3.0, 2.0)
+        .unwrap();
+    frame
+        .drag_label(&mut config, MapFeature::new(1, 9), 0.0, 0.0)
+        .unwrap();
+    let left: Vec<u32> = config.layers[0]
+        .label
+        .as_ref()
+        .unwrap()
+        .offsets
+        .iter()
+        .map(|o| o.feature)
+        .collect();
+    assert_eq!(left, [1, 7]);
     assert_eq!(
         frame.drag_label(&mut config, MapFeature::new(0, 1), 1.0, 1.0),
         None
