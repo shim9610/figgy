@@ -109,6 +109,7 @@ fn labelled(points: &[Label], lines: &[Label]) -> Vec<u8> {
         indices: &[],
         item_starts: &point_starts,
         item_features: &point_features,
+        edge_flags: &[],
         labels: &[],
         strings: &[],
     }];
@@ -120,6 +121,7 @@ fn labelled(points: &[Label], lines: &[Label]) -> Vec<u8> {
             indices: &[],
             item_starts: &p.1,
             item_features: &p.2,
+            edge_flags: &[],
             labels: &p.3,
             strings: &p.4,
         });
@@ -132,6 +134,7 @@ fn labelled(points: &[Label], lines: &[Label]) -> Vec<u8> {
             indices: &[],
             item_starts: &[0, 2],
             item_features: &[0],
+            edge_flags: &[],
             labels: &[],
             strings: &[],
         });
@@ -142,6 +145,7 @@ fn labelled(points: &[Label], lines: &[Label]) -> Vec<u8> {
             indices: &[],
             item_starts: &l.1,
             item_features: &l.2,
+            edge_flags: &[],
             labels: &l.3,
             strings: &l.4,
         });
