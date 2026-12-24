@@ -4215,51 +4215,6 @@ test("a map archive's metadata is fetched after the first view, and hover waits 
   assert.deepEqual(model.events, [["hit", "m", 5, 6], ["hover", "m", 5, 6]]);
 });
 
-test("a map pick that waits for the metadata never replaces a later selection (#699)", async () => {
-  const model = await modelMapPage({ m: [[1000, 10]] }, 50);
-  const { page, events } = model;
-  let selected = null;
-  page.raw.mapPick = (id, hit) => {
-    events.push(["pick", id, ...hit.point]);
-    selected = hit.point;
-    return { layer: 0, feature: hit.point[0] };
-  };
-  page.raw.mapSelection = (id) => (selected ? { layer: 0, feature: selected[0] } : null);
-  page.raw.mapClearSelection = (id) => { events.push(["clear", id]); selected = null; };
-  page.raw.mapStepSelection = (id) => { events.push(["step", id]); return null; };
-  const adding = page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360);
-  await flushTasks();
-  await model.settle([1000]);
-  await adding;
-  const map = page.map("m");
-  // A pick, then a clear while the pick waits for the metadata: the pick
-  // does not select once the metadata comes.
-  const first = map.pick(3, 4);
-  await flushTasks();
-  map.clearSelection();
-  await model.settle([100]);
-  assert.equal(await first, null);
-  assert.deepEqual(events, [["hit", "m", 3, 4], ["clear", "m"], ["metadata", "world", 50], ["free", "m"]]);
-  assert.equal(events.some(([kind]) => kind === "pick"), false);
-  assert.equal(selected, null);
-  // Two picks: the earlier one, overtaken, selects nothing and reports the
-  // selection as it stands; the later one selects.
-  events.splice(0);
-  const a = map.pick(5, 6);
-  const b = map.pick(7, 8);
-  assert.equal(await a, null);
-  assert.deepEqual(plain(await b), { layer: 0, feature: 7 });
-  assert.deepEqual(events.filter(([kind]) => kind === "pick"), [["pick", "m", 7, 8]]);
-  // A step taken while a pick waits overtakes it too.
-  events.splice(0);
-  const c = map.pick(9, 10);
-  map.stepSelection(1, 0);
-  await c;
-  assert.deepEqual(events.filter(([kind]) => kind === "pick"), []);
-  // An uncontested pick selects.
-  assert.deepEqual(plain(await map.pick(11, 12)), { layer: 0, feature: 11 });
-});
-
 test("a failed map metadata fetch rejects the hover waiting for it and is fetched again (#699)", async () => {
   const model = await modelMapPage({ m: [[1000, 10]] }, 50);
   const { page } = model;

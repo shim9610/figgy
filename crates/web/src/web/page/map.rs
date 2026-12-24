@@ -54,6 +54,15 @@ pub(crate) struct MapState {
     /// What the gesture in progress moves: a decoration or annotation and
     /// its resize handle, or the camera (a press on the map).
     press: Option<Press>,
+    /// The selection's generation: moves whenever an adopted document's
+    /// feature or decoration selection differs from the one before, by
+    /// whichever call made it, and on every clear and step of the
+    /// selection, which change nothing when there is nothing to clear or
+    /// step but still come after a pick in flight. A `_mapHit` step records it, and `mapPick`
+    /// applies the step only if it has not moved since, so a pick that
+    /// waited (for its GPU read or the archive's metadata) never replaces a
+    /// newer selection.
+    selection_generation: u64,
 }
 
 /// What a pointer press grabbed.
@@ -140,11 +149,14 @@ fn feature_value(ranges: &PmTilesRanges, feature: MapFeature) -> serde_json::Val
 
 /// A map pick between its steps (#722): begun by the page (`_mapHit`),
 /// awaited by `wait()`, which borrows only this step, and applied by the
-/// page (`mapPick`, `mapHover`).
+/// page (`mapPick`, `mapHover`). It records the chart it was begun on and
+/// that chart's selection generation.
 #[wasm_bindgen]
 pub struct FiggyMapHit {
     ticket: Option<MapPickTicket>,
     picked: Option<MapFeature>,
+    chart: MapChartId,
+    selection_generation: u64,
 }
 
 #[wasm_bindgen]
@@ -322,6 +334,7 @@ impl FiggyPage {
                 snap_modifier: false,
                 dragging: false,
                 press: None,
+                selection_generation: 0,
             }),
         });
         self.map(&id)?.frame().map(|_| ())
@@ -435,6 +448,8 @@ impl FiggyPage {
         Ok(FiggyMapHit {
             ticket: Some(ctx.s.frame.pick(point).map_err(js_err)?),
             picked: None,
+            chart: ctx.s.map,
+            selection_generation: ctx.s.selection_generation,
         })
     }
 
@@ -452,6 +467,9 @@ impl FiggyPage {
     /// Select the feature an awaited `_mapHit` step found (or, with
     /// `toggle`, toggle it off) and return the selection with its layer
     /// name and attributes, or `null`. The decoration selection is cleared.
+    /// A step overtaken since it was begun (the selection changed, by any
+    /// call, or the chart under this id is another one) changes nothing
+    /// and returns the selection as it stands.
     #[wasm_bindgen(js_name = mapPick, unchecked_return_type = "FiggyMapFeature | null")]
     pub fn map_pick(
         &mut self,
@@ -460,6 +478,13 @@ impl FiggyPage {
         toggle: bool,
     ) -> Result<JsValue, JsValue> {
         let mut ctx = self.map(chart)?;
+        if hit.chart != ctx.s.map || hit.selection_generation != ctx.s.selection_generation {
+            let value = ctx
+                .config()?
+                .selected
+                .map(|feature| feature_value(&ctx.archive.ranges, feature));
+            return to_js(&value);
+        }
         let picked = hit.picked;
         let selected = ctx.edit(|config| {
             config.decorations.selected = None;
@@ -1090,11 +1115,26 @@ impl MapCtx<'_> {
         to_js(&crate::annotation_preview_value(&item, placed))
     }
 
+    /// The selection generation after the current one; refused once the
+    /// counter is exhausted, before anything changes.
+    fn next_selection_generation(&self) -> Result<u64, JsValue> {
+        self.s.selection_generation.checked_add(1).ok_or_else(|| {
+            web_error(
+                "counter_exhausted",
+                "the map selection generation is exhausted",
+            )
+        })
+    }
+
     fn clear_selection(&mut self) -> Result<(), JsValue> {
+        // A clear overtakes a pick in flight even when nothing was
+        // selected: the pick was asked for before "nothing selected".
+        let generation = self.next_selection_generation()?;
         self.edit(|config| {
             config.decorations.selected = None;
             config.selected = None;
         })?;
+        self.s.selection_generation = self.s.selection_generation.max(generation);
         self.s.drag_snap.release();
         Ok(())
     }
@@ -1102,6 +1142,11 @@ impl MapCtx<'_> {
     /// Step the feature selection (`MapChartMut::step_selection`): `dx`
     /// steps features in the layer, `dy` layers. Returns whether it moved.
     fn step_selection(&mut self, dx: i32, dy: i32) -> Result<bool, JsValue> {
+        // The renderer steps its stored document itself, so the adopted
+        // document below matches the stored one: the step takes its own
+        // selection generation, and like a clear overtakes a pick in flight
+        // even when it does not move.
+        let generation = self.next_selection_generation()?;
         let moved = self
             .renderer
             .map_chart(self.s.map)
@@ -1111,6 +1156,7 @@ impl MapCtx<'_> {
             let config = self.config()?.clone();
             self.adopt(config)?;
         }
+        self.s.selection_generation = self.s.selection_generation.max(generation);
         Ok(moved)
     }
 
@@ -1280,6 +1326,13 @@ impl MapCtx<'_> {
         guides: renderer::layout::SnapGuides,
     ) -> Result<(Arc<MapFrame>, Arc<BoundedAnnotationFrame>), JsValue> {
         let previous = self.config()?.clone();
+        let reselects = previous.selected != next.selected
+            || previous.decorations.selected != next.decorations.selected;
+        let generation = if reselects {
+            self.next_selection_generation()?
+        } else {
+            self.s.selection_generation
+        };
         self.renderer
             .map_chart(self.s.map)
             .and_then(|mut chart| chart.set_config(next))
@@ -1297,6 +1350,8 @@ impl MapCtx<'_> {
                 .map_chart(self.s.map)
                 .and_then(|mut chart| chart.set_config(previous))
                 .map_err(js_err)?;
+        } else {
+            self.s.selection_generation = generation;
         }
         prepared
     }

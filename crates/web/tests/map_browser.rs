@@ -306,6 +306,112 @@ async fn a_map_chart_on_a_page_runs_every_call() {
     assert!(page.remove_map_archive("world").unwrap());
 }
 
+/// A pick applies only if the selection has not changed since its step was
+/// begun, by any call, and only on the chart it was begun on: a pick that
+/// waited (for its GPU read or the archive's metadata) never replaces a
+/// newer selection (#754).
+#[wasm_bindgen_test(async)]
+async fn a_map_pick_overtaken_while_it_waits_changes_nothing() {
+    let archive = archive();
+    let mut page = page().await;
+    add_archive(&mut page, "world", &archive, true);
+    let (lon, lat) = centre(12, 6);
+    let add = |page: &mut FiggyPage| {
+        page.add_map_chart(
+            "m".into(),
+            canvas_480x360(),
+            "world",
+            js_text(&document(lon, lat, 3.0)),
+            480,
+            360,
+        )
+        .unwrap();
+    };
+    add(&mut page);
+    load(&mut page, "m", &archive);
+    let begun = |page: &mut FiggyPage| page.map_hit("m", 240.0, 180.0).unwrap();
+
+    // A decoration selected after the pick was begun stays selected.
+    page.map_frame("m").unwrap();
+    let title = value(&page.map_decorations("m").unwrap())
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["id"].as_str().unwrap().to_owned())
+        .find(|id| id.starts_with("chart_title"))
+        .unwrap();
+    let mut hit = begun(&mut page);
+    page.map_select_decoration("m", Some(title.clone()))
+        .unwrap();
+    hit.wait().await.unwrap();
+    assert!(page.map_pick("m", hit, false).unwrap().is_null());
+    assert!(page.map_selection("m").unwrap().is_null(), "no feature");
+    assert!(
+        page.map_has_selection("m").unwrap(),
+        "the title stays selected"
+    );
+
+    // A clear after the pick was begun wins, even with nothing selected.
+    page.map_clear_selection("m").unwrap();
+    let mut hit = begun(&mut page);
+    page.map_clear_selection("m").unwrap();
+    hit.wait().await.unwrap();
+    assert!(page.map_pick("m", hit, false).unwrap().is_null());
+    assert!(!page.map_has_selection("m").unwrap());
+    let unselected = page.map_get_document_json("m").unwrap();
+
+    // An uncontested pick selects.
+    let mut hit = begun(&mut page);
+    hit.wait().await.unwrap();
+    let picked = value(&page.map_pick("m", hit, false).unwrap());
+    assert_eq!(picked["attributes"]["name"], "s12_6");
+
+    // A step after the pick was begun wins: the pick reports the stepped
+    // feature and leaves it selected.
+    let mut hit = begun(&mut page);
+    assert!(page.map_step_selection("m", 1, 0).unwrap());
+    let stepped = value(&page.map_selection("m").unwrap());
+    assert_ne!(stepped["feature"], picked["feature"]);
+    hit.wait().await.unwrap();
+    assert_eq!(value(&page.map_pick("m", hit, false).unwrap()), stepped);
+    assert_eq!(value(&page.map_selection("m").unwrap()), stepped);
+
+    // A second pick begun after the first wins; the first, applied last,
+    // changes nothing.
+    page.map_clear_selection("m").unwrap();
+    let mut first = begun(&mut page);
+    let mut second = begun(&mut page);
+    first.wait().await.unwrap();
+    second.wait().await.unwrap();
+    let won = value(&page.map_pick("m", second, false).unwrap());
+    assert_eq!(won, picked);
+    assert_eq!(
+        value(&page.map_pick("m", first, true).unwrap()),
+        picked,
+        "no toggle off"
+    );
+    assert_eq!(value(&page.map_selection("m").unwrap()), picked);
+
+    // A document set after the pick was begun, with another selection,
+    // wins.
+    let mut hit = begun(&mut page);
+    page.map_set_document_json("m", &unselected, 480, 360)
+        .unwrap();
+    hit.wait().await.unwrap();
+    assert!(page.map_pick("m", hit, false).unwrap().is_null());
+    assert!(!page.map_has_selection("m").unwrap());
+
+    // A step begun on a chart that was removed does not reach the new
+    // chart under the same id.
+    let mut hit = begun(&mut page);
+    hit.wait().await.unwrap();
+    assert!(page.remove_chart("m").unwrap());
+    add(&mut page);
+    load(&mut page, "m", &archive);
+    assert!(page.map_pick("m", hit, false).unwrap().is_null());
+    assert!(!page.map_has_selection("m").unwrap());
+}
+
 /// Three canvases on one archive: a tile the first chart fetched is drawn
 /// by the others without being fetched again, and the payload is released
 /// once resident, so the only copy each tile has is the arena's. The first
