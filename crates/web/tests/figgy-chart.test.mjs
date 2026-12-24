@@ -453,6 +453,10 @@ async function loadFacade({ initImpl, createImpl } = {}) {
       this.mapCalls.push(["_mapFrame", id]);
       return this.mapStage >= 2 ? 0 : 2;
     }
+    _mapPlan(id) {
+      this.mapCalls.push(["_mapPlan", id]);
+      return this.mapStage >= 2 ? 0 : 2;
+    }
     _mapRequests(id) {
       this.mapCalls.push(["_mapRequests", id]);
       // Two tiles behind one leaf directory, then their payloads.
@@ -4040,8 +4044,10 @@ test("a map chart fetches its archive's ranges once each and forwards its calls 
   const map = page.map("m");
   assert.deepEqual(plain(map.camera()), { lon: 1, lat: 2, zoom: 3 });
   assert.deepEqual(calls.splice(0), [["mapCamera", "m"]]);
+  // Nothing pending: planned, then drawn (an unchanged view prepares once:
+  // the second call reuses the frame).
   await map.frame();
-  assert.deepEqual(calls.splice(0), [["_mapFrame", "m"]]);
+  assert.deepEqual(calls.splice(0), [["_mapPlan", "m"], ["_mapFrame", "m"]]);
   await assert.rejects(
     page.addMapChart("n", canvas, "nowhere", { layers: [] }, 480, 360),
     (error) => error?.code === "unknown_archive",
@@ -4073,11 +4079,17 @@ async function modelMapPage(views, metadataLength = 0) {
   };
   raw._addMapChart = (id) => view.set(id, views[id]);
   raw._mapArchiveOf = () => "world";
-  raw._mapFrame = (id) => {
+  raw._mapPlan = (id) => {
     if (!view.has(id)) throw Object.assign(new Error("no chart"), { code: "unknown_chart" });
     const pending = view.get(id).filter(([offset]) => !supplied.has(offset));
     lastPending.set(id, pending);
     return pending.length;
+  };
+  // A drawn frame: planned, then drawn with what it still lacks.
+  raw._mapFrame = (id) => {
+    const pending = raw._mapPlan(id);
+    model.drawn.push([id, pending]);
+    return pending;
   };
   raw._mapRequests = (id) => {
     const out = [];
@@ -4089,13 +4101,16 @@ async function modelMapPage(views, metadataLength = 0) {
   raw._mapSupply = (id, z, x, y, kind, offset) => supplied.add(offset);
   const model = {
     page, view, supplied, fetched: [], fetches: new Map(), fail: new Set(), events: [],
+    drawn: [], instant: false,
   };
-  // Each fetch waits until the test settles it.
+  // Each fetch waits until the test settles it, or, with `model.instant`,
+  // answers at once (an async source holding the bytes).
   const source = {
     fetchRange(offset, length) {
       model.fetched.push(offset);
       const wait = deferred();
       model.fetches.set(offset, wait);
+      if (model.instant) wait.resolve();
       return wait.promise.then(() => {
         if (model.fail.has(offset)) {
           throw Object.assign(new Error(`range ${offset} failed`), { code: "map_fetch" });
@@ -4138,6 +4153,40 @@ test("frames asked for while a map chart's tiles are on their way fetch each ran
   await Promise.all([adding, ...frames]);
   assert.deepEqual([...model.supplied].sort(), [1000, 2000, 3000]);
   assert.equal(page.raw._mapFrame("m"), 0);
+});
+
+test("map tiles that come at once are drawn in one frame (#699)", async () => {
+  const model = await modelMapPage({ m: [[1000, 10], [2000, 10]] });
+  const { page } = model;
+  model.instant = true;
+  await page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360);
+  // No frame with fallback tiles: the view is drawn once, complete.
+  assert.deepEqual(model.drawn, [["m", 0]]);
+  // A new view whose tiles come at once: again one frame.
+  model.view.set("m", [[1000, 10], [3000, 10]]);
+  model.drawn.splice(0);
+  await page.map("m").frame();
+  assert.deepEqual(model.drawn, [["m", 0]]);
+  assert.deepEqual(model.fetched, [1000, 2000, 3000]);
+});
+
+test("map tiles on their way show the fallback before the page's next task (#699)", async () => {
+  const model = await modelMapPage({ m: [[1000, 10], [2000, 10]] });
+  const { page } = model;
+  model.instant = true;
+  await page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360);
+  model.instant = false;
+  model.drawn.splice(0);
+  // A slow fetch: the frame with fallback tiles is drawn within the
+  // call's own task (microtasks only), so it shows at the same rendering
+  // opportunity as a frame drawn at the call.
+  model.view.set("m", [[1000, 10], [3000, 10]]);
+  const framing = page.map("m").frame();
+  const atNextTask = await new Promise((resolve) => setTimeout(() => resolve([...model.drawn]), 0));
+  assert.deepEqual(atNextTask, [["m", 1]]);
+  await model.settle([3000]);
+  await framing;
+  assert.deepEqual(model.drawn, [["m", 1], ["m", 0]]);
 });
 
 test("map charts on one archive share a range fetch in flight (#699)", async () => {

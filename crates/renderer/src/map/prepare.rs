@@ -172,6 +172,51 @@ struct Placed {
     clip: Rect,
 }
 
+impl Placed {
+    /// Whether `other` draws the same tile at the same place (an ancestor
+    /// shown for pending tiles, a world copy apart) and its scissor follows
+    /// this one's on the right, edge to edge.
+    fn joins_right(&self, other: &Placed) -> bool {
+        self.same_tile(other)
+            && self.clip.y == other.clip.y
+            && self.clip.height == other.clip.height
+            && self.clip.x + self.clip.width == other.clip.x
+    }
+
+    fn same_tile(&self, other: &Placed) -> bool {
+        self.base == other.base && self.origin == other.origin && self.size == other.size
+    }
+}
+
+/// Joins runs of one ancestor in consecutive rows that span the same
+/// columns, so an ancestor shown for a block of pending tiles is drawn once
+/// in the block's scissor. Scissors stay disjoint and cover the same pixels,
+/// so the frame is unchanged; only repeated draws of one tile go. In place:
+/// a run that joins the one above it is dropped.
+fn join_rows(tiles: &mut Vec<Placed>) {
+    let mut kept = 0;
+    for k in 0..tiles.len() {
+        let joined = (0..kept).rev().find(|&above| {
+            let (a, b) = (&tiles[above], &tiles[k]);
+            a.same_tile(b)
+                && a.clip.x == b.clip.x
+                && a.clip.width == b.clip.width
+                && a.clip.y + a.clip.height == b.clip.y
+        });
+        match joined {
+            Some(above) => {
+                let height = tiles[k].clip.height;
+                tiles[above].clip.height += height;
+            }
+            None => {
+                tiles.swap(kept, k);
+                kept += 1;
+            }
+        }
+    }
+    tiles.truncate(kept);
+}
+
 /// A map chart's caches: its pipelines and its last frame.
 pub(crate) struct MapCache {
     gpu: RendererDevice,
@@ -384,7 +429,7 @@ impl MapCache {
                     continue;
                 };
                 let (ia, ja) = (i.div_euclid(1 << up), j.div_euclid(1 << up));
-                tiles.push(Placed {
+                let placed = Placed {
                     id: drawn,
                     slots: resident.table.slots,
                     labels: resident.table.labels,
@@ -398,9 +443,18 @@ impl MapCache {
                     size: view.tile_px(up) as f32,
                     buffer: resident.table.buffer as f32 / 65_536.0,
                     clip,
-                });
+                };
+                // An ancestor shown for several pending tiles in a row is
+                // drawn once, in their joined scissor (the row's tiles come
+                // in order, so its run is the last entry).
+                if let Some(last) = tiles.last_mut().filter(|last| last.joins_right(&placed)) {
+                    last.clip.width += placed.clip.width;
+                    continue;
+                }
+                tiles.push(placed);
             }
         }
+        join_rows(&mut tiles);
         self.bake_labels(arena, chart, config, source, &mut tiles, &mut pending)?;
         let (mut records, calls) = draws(config, &tiles, physical)?;
         let (first_record, label_records, candidates) =
@@ -926,4 +980,81 @@ fn label_records(
         }
     }
     Ok((first, index(records.len())? - first, candidates))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn placed(base: u32, [x, y, width, height]: [u32; 4]) -> Placed {
+        Placed {
+            id: TileId { z: 0, x: 0, y: 0 },
+            sections: Arc::from(Vec::new()),
+            base,
+            slots: 0,
+            labels: 0,
+            label_stamp: None,
+            origin: [0.0, 0.0],
+            size: 256.0,
+            buffer: 0.0,
+            clip: Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+        }
+    }
+
+    /// Rows already joined across, as `build` leaves them.
+    fn joined(tiles: Vec<Placed>) -> Vec<[u32; 5]> {
+        let mut tiles = tiles;
+        join_rows(&mut tiles);
+        let mut out: Vec<[u32; 5]> = tiles
+            .iter()
+            .map(|t| [t.base, t.clip.x, t.clip.y, t.clip.width, t.clip.height])
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    #[test]
+    fn an_ancestor_pending_in_a_block_is_drawn_once() {
+        // Four rows of one ancestor (base 7), each already joined across.
+        let rows = (0..4).map(|r| placed(7, [0, r * 64, 256, 64])).collect();
+        assert_eq!(joined(rows), [[7, 0, 0, 256, 256]]);
+    }
+
+    #[test]
+    fn runs_join_only_where_they_line_up() {
+        // Row 0: the ancestor over the whole width. Row 1: a resident tile
+        // (base 3) cuts the ancestor's run in two. Row 2: whole width again.
+        let tiles = vec![
+            placed(7, [0, 0, 256, 64]),
+            placed(7, [0, 64, 64, 64]),
+            placed(3, [64, 64, 64, 64]),
+            placed(7, [128, 64, 128, 64]),
+            placed(7, [0, 128, 256, 64]),
+        ];
+        assert_eq!(
+            joined(tiles),
+            [
+                [3, 64, 64, 64, 64],
+                [7, 0, 0, 256, 64],
+                [7, 0, 64, 64, 64],
+                [7, 0, 128, 256, 64],
+                [7, 128, 64, 128, 64],
+            ]
+        );
+    }
+
+    #[test]
+    fn world_copies_stay_apart() {
+        let mut copy = placed(7, [0, 64, 256, 64]);
+        copy.origin = [256.0, 0.0];
+        assert_eq!(
+            joined(vec![placed(7, [0, 0, 256, 64]), copy]),
+            [[7, 0, 0, 256, 64], [7, 0, 64, 256, 64]]
+        );
+    }
 }
