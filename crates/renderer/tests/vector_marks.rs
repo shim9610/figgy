@@ -188,8 +188,9 @@ fn every_marker_shape_is_written_as_the_png_draws_it() {
     }
 }
 
-/// A series with a colour map, a size map, a style table indexed by a
-/// column and a sparse override, two of its points picked.
+/// A series with a colour map, a size map (down to radius 0, where an open
+/// marker is its stroke's disc), a style table indexed by a column and a
+/// sparse override, two of its points picked.
 fn mapped_series(r: &mut Renderer, chart: &mut Chart) -> Vec<SeriesConfig> {
     use renderer::config::{ColorBarOptions, DataSelectionsConfig, PickedDataRef};
     use renderer::data_config::{
@@ -199,7 +200,7 @@ fn mapped_series(r: &mut Renderer, chart: &mut Chart) -> Vec<SeriesConfig> {
     upload(r, "mx", (0..n).map(|i| (i % 6) as f64 + 0.2).collect());
     upload(r, "my", (0..n).map(|i| (i / 6) as f64 + 0.3).collect());
     upload(r, "mc", (0..n).map(|i| i as f64).collect());
-    upload(r, "ms", (0..n).map(|i| ((i * 7) % 24) as f64).collect());
+    upload(r, "ms", (0..n).map(|i| ((i * 7 + 17) % 24) as f64).collect());
     upload(r, "mi", (0..n).map(|i| (i % 3) as f64).collect());
     let table = vec![
         DataScatterPointStyleConfig::new().with_point_shape(Some(ScatterShape::DiamondFilled)),
@@ -246,7 +247,7 @@ fn mapped_series(r: &mut Renderer, chart: &mut Chart) -> Vec<SeriesConfig> {
             .with_point_style_index_column(Some("mi".into()))
             .with_point_style_overrides(Some(overrides))
             .with_point_color_map(Some(PointColorMap::new("mc")))
-            .with_point_size_map(Some(PointSizeMap::new("ms", 0.0, 23.0, 3.0, 11.0))),
+            .with_point_size_map(Some(PointSizeMap::new("ms", 0.0, 23.0, 0.0, 11.0))),
     )]
 }
 

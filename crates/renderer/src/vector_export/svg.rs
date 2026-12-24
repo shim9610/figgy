@@ -282,7 +282,9 @@ impl SvgOut {
     }
 
     /// ` fill="…"` or ` fill="none" stroke="…" stroke-width="…"` for a
-    /// marker of `color`.
+    /// marker of `color`. A stroke has round caps and joins: the draw
+    /// strokes the outline's distance field, whose ends and outer corners
+    /// are round.
     fn marker_paint(&mut self, color: Color, stroke: Option<f32>) {
         let svg = &mut self.svg;
         match stroke {
@@ -297,7 +299,7 @@ impl SvgOut {
                 push_color(svg, color);
                 svg.push_str("\" stroke-width=\"");
                 push_num(svg, width);
-                svg.push('"');
+                svg.push_str("\" stroke-linecap=\"round\" stroke-linejoin=\"round\"");
                 push_opacity(svg, "stroke-opacity", color);
             }
         }
@@ -340,10 +342,19 @@ impl VectorOut for SvgOut {
                 filled,
                 stroke_half,
             } => {
-                if !(radius.is_finite() && radius > 0.0 && arm.is_finite()) {
+                if !(radius.is_finite() && radius >= 0.0 && arm.is_finite()) {
                     return;
                 }
                 let stroke = (!filled || outline.segments).then_some(2.0 * stroke_half);
+                if radius == 0.0 {
+                    // The stroke of an outline shrunk to its centre is a
+                    // disc of the stroke's half width; a fill covers
+                    // nothing.
+                    if stroke.is_some() {
+                        self.circle(marker.center, stroke_half, marker.color, None);
+                    }
+                    return;
+                }
                 if outline.circle {
                     self.circle(marker.center, radius, marker.color, stroke);
                     return;

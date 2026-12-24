@@ -13,7 +13,8 @@
 //! `<use>`s place glyph outlines from `<defs>`, and `<image>`s with a
 //! base64 PNG. Data marks (#752) are `<circle>`s and `<use>`s with a
 //! `matrix(…)` transform of a marker outline from `<defs>`, filled or
-//! stroked. SVG's own defaults apply: butt caps and miter joins.
+//! stroked, with `stroke-linecap` / `stroke-linejoin` round where given.
+//! SVG's own defaults apply otherwise: butt caps and miter joins.
 
 use std::collections::HashMap;
 use tiny_skia::{
@@ -245,6 +246,14 @@ fn paint_shape(
             let stroke = Stroke {
                 width: tag.num("stroke-width"),
                 dash,
+                line_cap: match tag.get("stroke-linecap") {
+                    Some("round") => tiny_skia::LineCap::Round,
+                    _ => tiny_skia::LineCap::Butt,
+                },
+                line_join: match tag.get("stroke-linejoin") {
+                    Some("round") => tiny_skia::LineJoin::Round,
+                    _ => tiny_skia::LineJoin::Miter,
+                },
                 ..Stroke::default()
             };
             pixmap.stroke_path(p, &paint, &stroke, ts, mask);
