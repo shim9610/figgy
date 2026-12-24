@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::gpu_readback::{GpuReadback, ReadbackError};
+pub use crate::vector_export::VECTOR_MARKS_CHUNK_BYTES;
 
 /// Lower bound for export scale. 1.0 is screen-equivalent (96 DPI baseline,
 /// `scale = dpi / 96`); 0.25 corresponds to ~24 DPI (thumbnails).
@@ -183,12 +184,32 @@ pub enum ExportScope {
 ///   [`FiggyError::GpuResourceLimit`].
 /// - `clear` is the background, fully transparent by default. A vector
 ///   export draws it as a rectangle under everything.
+/// - `vector_data` is how an SVG export writes the data layer
+///   ([`VectorData`]); the raster exports do not read it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ExportOptions {
     pub scope: ExportScope,
     pub scale: f32,
     pub clear: crate::color::Color,
+    pub vector_data: VectorData,
+}
+
+/// How a vector export writes the data the GPU draws (#752).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum VectorData {
+    /// Each panel group's data as an embedded image of the pixels the PNG
+    /// export draws: every chart, the bytes every earlier release wrote.
+    #[default]
+    Image,
+    /// The data marks as vector content, placed and styled on the GPU by
+    /// the draw's own shader code and read back in chunks of
+    /// [`VECTOR_MARKS_CHUNK_BYTES`]. SVG only; the series that can be
+    /// written this way are listed in `USAGE.md`, and a document with any
+    /// other series fails with [`FiggyError::VectorDataUnsupported`]
+    /// instead of falling back to an image.
+    Marks,
 }
 
 impl ExportOptions {
@@ -201,6 +222,7 @@ impl ExportOptions {
             scope: ExportScope::Panel,
             scale,
             clear: Self::TRANSPARENT,
+            vector_data: VectorData::Image,
         }
     }
 
@@ -210,6 +232,7 @@ impl ExportOptions {
             scope: ExportScope::Document,
             scale,
             clear: Self::TRANSPARENT,
+            vector_data: VectorData::Image,
         }
     }
 
@@ -226,6 +249,15 @@ impl ExportOptions {
     /// These options at another scale.
     pub fn with_scale(self, scale: f32) -> Self {
         Self { scale, ..self }
+    }
+
+    /// These options writing the data layer of a vector export as
+    /// `vector_data` (#752).
+    pub fn with_vector_data(self, vector_data: VectorData) -> Self {
+        Self {
+            vector_data,
+            ..self
+        }
     }
 }
 
@@ -693,6 +725,43 @@ impl Renderer {
         }
     }
 
+    /// Write the chunk of data marks the last step of `export` submitted,
+    /// then take the next step (#752). `marks` is what that step's ticket
+    /// resolved to.
+    pub fn continue_vector_export_marks(
+        &mut self,
+        export: VectorExport,
+        marks: VectorMarks,
+    ) -> Result<VectorExportStep> {
+        let mut job = match export.0 {
+            VectorJob::Chart(job) => job,
+            #[cfg(feature = "radial")]
+            VectorJob::Radial(_) => {
+                return Err(FiggyError::StaleStateToken {
+                    reason: "a radial chart's vector export writes no data marks".into(),
+                });
+            }
+        };
+        let written = if job.stamp != self.vector_export_stamp() {
+            Err(FiggyError::StaleStateToken {
+                reason: "columns were uploaded or moved during a vector export".into(),
+            })
+        } else if !std::mem::take(&mut job.marks_pending) {
+            Err(FiggyError::StaleStateToken {
+                reason: "the vector export step submitted no data marks".into(),
+            })
+        } else {
+            marks.0.write(job.out.out())
+        };
+        match written {
+            Ok(()) => self.vector_export_step(job),
+            Err(error) => {
+                self.end_monotonic_export(&job.transient);
+                Err(error)
+            }
+        }
+    }
+
     /// Abandon a stepped vector export and release what it holds (a
     /// monotonic chart's transient envelopes).
     pub fn cancel_vector_export(&mut self, export: VectorExport) {
@@ -750,10 +819,19 @@ impl Renderer {
         };
         let prepare = |renderer: &mut Self| {
             renderer.export_begin(&series)?;
+            renderer.vector_data_begin(!pdf, options)?;
             let frame =
                 renderer.prepare_export(&chart, &series, options.scale, ExportScope::Document)?;
+            let marks = check_vector_data(&frame, &series, options)?;
+            let buffers = match marks {
+                true => {
+                    renderer.ensure_vector_emit()?;
+                    Some(renderer.marks_buffers()?)
+                }
+                false => None,
+            };
             let out = crate::vector_export::VectorFileOut::create(pdf, &frame, options.clear);
-            Ok((frame, out))
+            Ok((frame, out, buffers))
         };
         #[cfg(target_arch = "wasm32")]
         let begun = prepare(self);
@@ -762,7 +840,7 @@ impl Renderer {
             let device = self.device.clone();
             native_export_scoped_blocking(&device, || prepare(self), std::convert::identity)
         };
-        let (frame, out) = match begun {
+        let (frame, out, marks_buffers) = match begun {
             Ok(begun) => begun,
             Err(error) => {
                 self.end_monotonic_export(&transient);
@@ -771,10 +849,13 @@ impl Renderer {
         };
         let job = Box::new(VectorExportJob {
             frame,
-            writer: crate::vector_export::DocumentWriter::new(),
+            writer: crate::vector_export::DocumentWriter::new().with_marks(marks_buffers.is_some()),
             out,
             series,
             pending: None,
+            marks: None,
+            marks_buffers,
+            marks_pending: false,
             stamp: self.vector_export_stamp(),
             transient,
         });
@@ -800,7 +881,11 @@ impl Renderer {
         // past it, as at the end of an export.
         self.retire_outside_frame();
         match drawn {
-            Ok(Some(ticket)) => Ok(VectorExportStep::Image(
+            Ok(Some(VectorTicket::Image(ticket))) => Ok(VectorExportStep::Image(
+                VectorExport(VectorJob::Chart(job)),
+                ticket,
+            )),
+            Ok(Some(VectorTicket::Marks(ticket))) => Ok(VectorExportStep::Marks(
                 VectorExport(VectorJob::Chart(job)),
                 ticket,
             )),
@@ -817,17 +902,41 @@ impl Renderer {
         }
     }
 
-    fn vector_export_draw(&self, job: &mut VectorExportJob) -> Result<Option<ExportTicket>> {
+    fn vector_export_draw(&self, job: &mut VectorExportJob) -> Result<Option<VectorTicket>> {
         let VectorExportJob {
             frame,
             writer,
             out,
             series,
             pending,
+            marks,
+            marks_buffers,
+            marks_pending,
             ..
         } = job;
-        let Some(data) = writer.next_data(frame, series, out.out())? else {
-            return Ok(None);
+        let data = loop {
+            if let Some(cursor) = marks.as_mut() {
+                let buffers = marks_buffers
+                    .as_ref()
+                    .ok_or(FiggyError::internal("a marks export holds its buffers"))?;
+                match self.next_marks_chunk(frame, cursor, buffers, out.out())? {
+                    Some(chunk) => {
+                        *marks_pending = true;
+                        return Ok(Some(VectorTicket::Marks(VectorMarksTicket {
+                            chunk,
+                            health: self.health.clone(),
+                        })));
+                    }
+                    None => *marks = None,
+                }
+            }
+            match writer.next_data(frame, series, out.out())? {
+                None => return Ok(None),
+                Some(crate::vector_export::DataPart::Image(data)) => break data,
+                Some(crate::vector_export::DataPart::Marks(panel)) => {
+                    *marks = Some(super::vector_marks::MarksCursor::new(panel));
+                }
+            }
         };
         let mut draw = |renderer: &Self| {
             renderer.paint_export_draw(
@@ -854,7 +963,7 @@ impl Renderer {
             self.export_ticket(readback, std::sync::Arc::clone(&frame.target))
         };
         *pending = Some(data.area);
-        Ok(Some(ticket))
+        Ok(Some(VectorTicket::Image(ticket)))
     }
 
     /// The ticket that reads `readback` back without the renderer.
@@ -1034,7 +1143,10 @@ impl Renderer {
                 (&chart, series.as_slice())
             }
         };
-        if let Err(error) = self.export_begin(series) {
+        if let Err(error) = self
+            .export_begin(series)
+            .and_then(|()| self.vector_data_begin(F::MARKS, options))
+        {
             self.end_monotonic_export(&transient);
             return Err(error);
         }
@@ -1044,11 +1156,16 @@ impl Renderer {
             || {
                 let mut frame =
                     self.prepare_export(chart, series, options.scale, ExportScope::Document)?;
+                let marks = check_vector_data(&frame, series, options)?;
+                if marks {
+                    self.ensure_vector_emit()?;
+                }
                 crate::vector_export::document_file_blocking::<F>(
                     self,
                     &mut frame,
                     series,
                     options.clear,
+                    marks,
                 )
             },
             std::convert::identity,
@@ -1086,12 +1203,11 @@ impl Renderer {
         check_vector_scope(options)?;
         match source {
             ExportSource::Chart { chart, series } => {
-                self.export_vector_scoped::<F>(chart, series, options.scale, options.clear)
-                    .await
+                self.export_vector_scoped::<F>(chart, series, options).await
             }
             ExportSource::Registered(id) => {
                 let (chart, series) = self.registered_export_state(id)?;
-                self.export_vector_scoped::<F>(&chart, &series, options.scale, options.clear)
+                self.export_vector_scoped::<F>(&chart, &series, options)
                     .await
             }
             #[cfg(feature = "monotonic")]
@@ -1103,7 +1219,7 @@ impl Renderer {
                     ExportScope::Document,
                 )?;
                 let result = self
-                    .export_vector_scoped::<F>(&chart, &series, options.scale, options.clear)
+                    .export_vector_scoped::<F>(&chart, &series, options)
                     .await;
                 self.end_monotonic_export(&transient);
                 result
@@ -1152,21 +1268,19 @@ impl Renderer {
         &mut self,
         chart: &Chart,
         series: &[SeriesConfig],
-        scale: f32,
-        clear: crate::color::Color,
+        options: ExportOptions,
     ) -> Result<F::Output> {
         self.export_begin(series)?;
+        self.vector_data_begin(F::MARKS, options)?;
         #[cfg(target_arch = "wasm32")]
-        let result = self
-            .export_vector_inner::<F>(chart, series, scale, clear)
-            .await;
+        let result = self.export_vector_inner::<F>(chart, series, options).await;
 
         #[cfg(not(target_arch = "wasm32"))]
         let result = {
             let device = self.device.clone();
             native_export_scoped(
                 &device,
-                self.export_vector_inner::<F>(chart, series, scale, clear),
+                self.export_vector_inner::<F>(chart, series, options),
                 std::convert::identity,
             )
             .await
@@ -1178,11 +1292,31 @@ impl Renderer {
         &mut self,
         chart: &Chart,
         series: &[SeriesConfig],
-        scale: f32,
-        clear: crate::color::Color,
+        options: ExportOptions,
     ) -> Result<F::Output> {
-        let mut frame = self.prepare_export(chart, series, scale, ExportScope::Document)?;
-        crate::vector_export::document_file::<F>(self, &mut frame, series, clear).await
+        let mut frame = self.prepare_export(chart, series, options.scale, ExportScope::Document)?;
+        let marks = check_vector_data(&frame, series, options)?;
+        if marks {
+            // After the prepare, which picks the shader set the emit uses.
+            self.ensure_vector_emit()?;
+        }
+        crate::vector_export::document_file::<F>(self, &mut frame, series, options.clear, marks)
+            .await
+    }
+
+    /// A vector export's check of its data mode before it prepares (#752):
+    /// marks are written by the SVG export only.
+    fn vector_data_begin(&self, svg: bool, options: ExportOptions) -> Result<()> {
+        if options.vector_data != VectorData::Marks {
+            return Ok(());
+        }
+        if !svg {
+            return Err(FiggyError::InvalidConfig {
+                field: "ExportOptions.vector_data",
+                kind: crate::RuleKind::VectorMarksSvgOnly,
+            });
+        }
+        Ok(())
     }
 
     pub(super) async fn export_rgba_with_clear_scoped(
@@ -2053,6 +2187,28 @@ impl ExportReadback {
     }
 }
 
+/// Whether a vector export of `frame` writes its data as marks (#752):
+/// with [`VectorData::Marks`], once every series of the document can be
+/// written as marks, else [`FiggyError::VectorDataUnsupported`].
+fn check_vector_data(
+    frame: &ExportFrame,
+    series: &[SeriesConfig],
+    options: ExportOptions,
+) -> Result<bool> {
+    if options.vector_data != VectorData::Marks {
+        return Ok(false);
+    }
+    let (document, panels) = (frame.chart.config(), frame.panels());
+    for cfg in series {
+        let panel = super::series_panel_index(document, panels.len(), &cfg.series_id);
+        let config = panels
+            .get(panel)
+            .ok_or(FiggyError::internal("every series draws on a panel"))?;
+        crate::vector_export::check_marks_series(config, cfg)?;
+    }
+    Ok(true)
+}
+
 /// A vector export renders the whole document.
 fn check_vector_scope(options: ExportOptions) -> Result<()> {
     if options.scope != ExportScope::Document {
@@ -2106,6 +2262,10 @@ pub enum VectorExportStep {
     /// One data image is drawn and submitted: resolve the ticket and hand
     /// the image to [`Renderer::continue_vector_export`].
     Image(VectorExport, ExportTicket),
+    /// One chunk of data marks is emitted and submitted (#752, with
+    /// [`VectorData::Marks`]): resolve the ticket and hand the marks to
+    /// [`Renderer::continue_vector_export_marks`].
+    Marks(VectorExport, VectorMarksTicket),
     /// The finished document.
     Done(VectorDocument),
 }
@@ -2115,6 +2275,12 @@ pub enum VectorExportStep {
 /// It holds no borrow of the renderer.
 #[must_use = "continue or cancel the vector export"]
 pub struct VectorExport(pub(crate) VectorJob);
+
+/// What a vector export step submitted.
+enum VectorTicket {
+    Image(ExportTicket),
+    Marks(VectorMarksTicket),
+}
 
 /// A chart's or a radial chart's vector export between two steps.
 pub(crate) enum VectorJob {
@@ -2130,6 +2296,12 @@ pub(crate) struct VectorExportJob {
     series: Vec<SeriesConfig>,
     /// Where the image the last step submitted goes.
     pending: Option<Rect>,
+    /// The panel whose marks are being written, and the chunk buffers of
+    /// an export with data marks (#752).
+    marks: Option<super::vector_marks::MarksCursor>,
+    marks_buffers: Option<super::vector_marks::MarksBuffers>,
+    /// The last step submitted a chunk of marks.
+    marks_pending: bool,
     stamp: [u64; 3],
     /// A monotonic chart's transient envelope columns.
     transient: Vec<ColumnId>,
@@ -2181,6 +2353,34 @@ impl ExportReadiness {
                 // As above: the export creates it and reports the error.
             }
         }
+    }
+}
+
+/// A submitted chunk of a vector export's data marks (#752): its readback
+/// and a handle onto the device, so it is read back without borrowing the
+/// renderer. Dropping it abandons the readback.
+#[must_use = "resolve the ticket to read the marks back"]
+pub struct VectorMarksTicket {
+    chunk: super::vector_marks::MarksChunk,
+    health: DeviceHealth,
+}
+
+/// A chunk of data marks read back (#752), mapped until
+/// [`Renderer::continue_vector_export_marks`] writes it into the document.
+#[must_use = "hand the marks to continue_vector_export_marks"]
+pub struct VectorMarks(super::vector_marks::MarksChunk);
+
+impl VectorMarksTicket {
+    /// Wait for the chunk's map. On native the bundle's poll thread
+    /// completes it, as for [`ExportTicket::resolve`].
+    pub async fn resolve(mut self) -> Result<VectorMarks> {
+        self.chunk
+            .readback
+            .wait()
+            .await
+            .map_err(super::vector_marks::marks_readback_error)?;
+        self.health.check()?;
+        Ok(VectorMarks(self.chunk))
     }
 }
 

@@ -63,7 +63,7 @@ pub(crate) use create::MapPipelines;
 #[cfg(feature = "map")]
 pub use frame::MapFrame;
 #[cfg(feature = "map")]
-pub use pick::MapPickTicket;
+pub use pick::{MapPick, MapPickTicket};
 #[cfg(feature = "map")]
 pub(crate) use prepare::MapCache;
 #[cfg(feature = "map")]

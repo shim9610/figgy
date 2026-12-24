@@ -569,15 +569,20 @@ export class FiggyPage {
   // Draw map chart `chart` and fetch the tiles its view still needs,
   // drawing again until none is pending. A call made while the chart's
   // load runs draws, then resolves with that load, which goes round once
-  // more for the view the call drew.
+  // more for the view the call drew. Tiles that come at once (from memory
+  // or a cache: their fetches settle within a few microtask turns) are
+  // drawn in one frame; otherwise the view is drawn with its fallback
+  // tiles first, before the page renders, as a frame drawn at the call.
   async mapLoad(chart, archive) {
-    const pending = this.raw._mapFrame(chart);
     const running = this.mapLoads.get(chart);
     if (running?.archive === archive) {
+      this.raw._mapFrame(chart);
       running.again = true;
       return running.done;
     }
+    const pending = this.raw._mapPlan(chart);
     if (pending === 0) {
+      this.raw._mapFrame(chart);
       return undefined;
     }
     const load = { archive, again: false, done: null };
@@ -592,30 +597,47 @@ export class FiggyPage {
     }
   }
 
-  // The fetch rounds of `load`: fetch what the chart's last frame still
-  // needs, hand it in and draw again, until nothing is pending and no
-  // `frame()` asked for another round.
+  // The fetch rounds of `load`: fetch what the chart's planned frame still
+  // needs, hand it in and plan again, until nothing is pending and no
+  // `frame()` asked for another round; then draw. A round whose ranges do
+  // not come at once draws the planned frame (its fallback tiles) first.
   async mapLoadRounds(chart, archive, load, pending) {
-    for (;;) {
-      const requests = pending > 0 ? this.raw._mapRequests(chart) : [];
-      if (requests.length === 0 && !load.again) {
-        return;
+    try {
+      for (;;) {
+        const requests = pending > 0 ? this.raw._mapRequests(chart) : [];
+        if (requests.length === 0 && !load.again) {
+          this.raw._mapFrame(chart);
+          return;
+        }
+        if (requests.length > 0) {
+          const ranges = this.mapFetchRanges(archive, requests);
+          if (!(await mapSettledAtOnce(ranges.values()))) {
+            this.raw._mapFrame(chart);
+          }
+          await this.mapSupplyRound(chart, requests, ranges);
+        }
+        load.again = false;
+        // Plan before asking again: the requests are the last frame's
+        // pending tiles, and another chart on the archive may have made one
+        // resident (and released its bytes) meanwhile. A tile behind a leaf
+        // directory is asked for by the frame after the leaf came in.
+        pending = this.raw._mapPlan(chart);
       }
-      if (requests.length > 0) {
-        await this.mapSupplyRound(chart, archive, requests);
+    } catch (error) {
+      // The view as far as it came, then the failure.
+      try {
+        this.raw._mapFrame(chart);
+      } catch {
+        // The chart's own failure (it may be gone) does not replace the
+        // fetch's.
       }
-      load.again = false;
-      // Draw before asking again: the requests are the last frame's
-      // pending tiles, and another chart on the archive may have made one
-      // resident (and released its bytes) meanwhile. A tile behind a leaf
-      // directory is asked for by the frame after the leaf came in.
-      pending = this.raw._mapFrame(chart);
+      throw error;
     }
   }
 
-  // Fetch the ranges of one `_mapRequests` answer (each distinct range
-  // once: tiles behind one leaf directory share it) and hand them in.
-  async mapSupplyRound(chart, archive, requests) {
+  // Start (or join) the fetch of each distinct range of one `_mapRequests`
+  // answer (tiles behind one leaf directory share it), by range.
+  mapFetchRanges(archive, requests) {
     const fetchRange = this.mapFetchers.get(archive);
     let shared = this.mapFetches.get(archive);
     if (!shared) {
@@ -630,7 +652,7 @@ export class FiggyPage {
       }
       let fetching = shared.get(range);
       if (!fetching) {
-        fetching = fetchRange(requests[i + 4], requests[i + 5], true);
+        fetching = Promise.resolve(fetchRange(requests[i + 4], requests[i + 5], true));
         shared.set(range, fetching);
         // Settled, the range leaves the in-flight set.
         const settled = () => {
@@ -642,6 +664,11 @@ export class FiggyPage {
       }
       ranges.set(range, fetching);
     }
+    return ranges;
+  }
+
+  // Hand in the fetched ranges of one `_mapRequests` answer.
+  async mapSupplyRound(chart, requests, ranges) {
     // Every range is awaited and the ones that came are handed in, so a
     // failed range does not cost the others a second fetch; the first
     // failure then rejects the round.
@@ -850,6 +877,25 @@ let nextChartId = 0;
 function coded(error, code) {
   error.code = code;
   return error;
+}
+
+// Microtask turns a range fetch may take and still count as at once: an
+// async function returning bytes it holds settles in one or two. Turns,
+// not time: they all run before the page renders, so a frame drawn after
+// them shows as soon as one drawn at the call.
+const MAP_AT_ONCE_TURNS = 8;
+
+// Whether every promise in `promises` settles within MAP_AT_ONCE_TURNS
+// microtask turns. Never rejects.
+async function mapSettledAtOnce(promises) {
+  let settled = false;
+  Promise.allSettled([...promises]).then(() => {
+    settled = true;
+  });
+  for (let turn = 0; turn < MAP_AT_ONCE_TURNS && !settled; turn += 1) {
+    await null;
+  }
+  return settled;
 }
 
 function figgyError(code, message) {

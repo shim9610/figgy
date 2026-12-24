@@ -282,6 +282,15 @@ pub enum FiggyError {
         change: crate::monotonic::MappingChange,
     },
 
+    /// A vector export with data marks (`VectorData::Marks`, #752) of a
+    /// document whose series `series_id` cannot be written as vector marks:
+    /// `reason` names what it draws. Nothing is written; the host exports
+    /// that document with `VectorData::Image`.
+    VectorDataUnsupported {
+        series_id: String,
+        reason: &'static str,
+    },
+
     /// A monotonic call (#271) on group `group` was refused by the
     /// envelope core: an invalid grid or mapping, an x axis that is not
     /// linear and unbroken, an append before a full call or with another
@@ -422,6 +431,10 @@ impl std::fmt::Display for FiggyError {
                 f,
                 "monotonic series {series_id}: the call would move its x mapping ({change:?}); \
                  the call takes the group's source"
+            ),
+            Self::VectorDataUnsupported { series_id, reason } => write!(
+                f,
+                "series {series_id} cannot be exported as vector marks: {reason}"
             ),
             Self::Monotonic { group, error } => write!(f, "monotonic group {group}: {error}"),
             Self::UnknownMonotonicGroup { group } => {

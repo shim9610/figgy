@@ -272,7 +272,8 @@ pub use renderer::{
     RegisteredChartDrawItem, RenderRevision, Renderer, RendererColumnUpsert, RendererDevice,
     ResolvedAutoFitAll, ResolvedLinkExitFit, ResolvedRadialLabelFit, Series, SeriesDrawInfo,
     StreamingOperation, StreamingSelectionRequest, StreamingSelectionTicket, StyleOptions,
-    VectorDocument, VectorExport, VectorExportStep, ViewOptions, WindowOptions, WindowedRenderer,
+    VECTOR_MARKS_CHUNK_BYTES, VectorData, VectorDocument, VectorExport, VectorExportStep,
+    VectorMarks, VectorMarksTicket, ViewOptions, WindowOptions, WindowedRenderer,
     clamp_export_scale, display_config_for_surface, dpi_to_scale, draw_style_supports, encode_png,
     energy_level_records, fit_display_panel, place_document,
 };
@@ -315,7 +316,7 @@ pub use model::legacy;
 #[cfg(feature = "map")]
 pub use map::{
     MapCamera, MapConfig, MapConfigError, MapError, MapFeature, MapFrame, MapHighlight,
-    MapLabelOffset, MapLabelStyle, MapLayerStyle, MapLegend, MapLinkError, MapPickTicket,
+    MapLabelOffset, MapLabelStyle, MapLayerStyle, MapLegend, MapLinkError, MapPick, MapPickTicket,
     MapScaleBar, MapSource, TileId, TileReply,
 };
 pub use model::{

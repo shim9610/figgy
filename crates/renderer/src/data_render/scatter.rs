@@ -54,6 +54,27 @@ pub(crate) const SCATTER_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/marker.wgsl",
     "data_render/scatter_columnar.wgsl",
+    "data_render/scatter_entry.wgsl",
+);
+/// The vector export's marker module (#752): the scatter module's
+/// functions without its draw entries (`scatter_entry.wgsl`), and the emit
+/// entry (`scatter_emit.wgsl`), so the export places and styles each marker
+/// with the draw's own functions.
+pub(crate) const SCATTER_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    "data_render/common/style.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/sample_validity.wgsl",
+    "data_render/common/project_3d.wgsl",
+    "data_render/common/view_depth.wgsl",
+    "data_render/common/depth_cue.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/sketch_noise.wgsl",
+    "data_render/common/marker.wgsl",
+    "data_render/scatter_columnar.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/scatter_emit.wgsl",
 );
 /// The full assembly of [`SCATTER_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
@@ -338,6 +359,10 @@ pub struct ColumnScatterLayer<'a> {
     /// renderer's neutral params when it has none. Required whenever
     /// `style_map_bg` is bound; ignored by the plain pipeline.
     pub value_map_bg: Option<&'a wgpu::BindGroup>,
+    /// The buffers of `value_map_bg`, which the vector export's marker
+    /// emit binds again beside its output (#752). `None` for a plain
+    /// series and wherever no vector export reads the layer.
+    pub value_map: Option<&'a PointValueMapBuffers>,
     pub quad_vb: &'a wgpu::Buffer,
     pub pool_buffer: &'a wgpu::Buffer,
     pub x: ColumnHandle,
@@ -400,6 +425,8 @@ pub struct ColumnPickRingLayer<'a> {
     pub style_map_bg: Option<&'a wgpu::BindGroup>,
     /// See [`ColumnScatterLayer::value_map_bg`].
     pub value_map_bg: Option<&'a wgpu::BindGroup>,
+    /// See [`ColumnScatterLayer::value_map`].
+    pub value_map: Option<&'a PointValueMapBuffers>,
     pub quad_vb: &'a wgpu::Buffer,
     pub pool_buffer: &'a wgpu::Buffer,
     pub x: ColumnHandle,

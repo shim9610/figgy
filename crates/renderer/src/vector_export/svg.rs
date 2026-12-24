@@ -13,6 +13,7 @@ use std::collections::HashMap;
 
 use swash::FontRef;
 
+use super::marks::{Marker, MarkerKind, MarkerOutline};
 use super::{PathPaint, VectorOut, segment_is_finite};
 use crate::color::Color;
 use crate::error::Result;
@@ -189,6 +190,10 @@ pub(crate) struct SvgOut {
     /// The glyph outlines, written once each.
     defs: String,
     glyphs: HashMap<GlyphKey, u32>,
+    /// The data markers' outlines (#752), written once each at unit radius:
+    /// the outline slot and its arm per unit radius (zero for an outline
+    /// without arms) to the `<defs>` id.
+    markers: HashMap<(u32, u32), u32>,
     path: Option<OpenPath>,
     /// The last path's stroke key and where its text ends: a path of the
     /// same opaque stroke right after it joins it as more subpaths.
@@ -217,6 +222,7 @@ impl SvgOut {
             defs_at,
             defs: String::new(),
             glyphs: HashMap::new(),
+            markers: HashMap::new(),
             path: None,
             last: None,
             clips: 0,
@@ -254,7 +260,129 @@ impl SvgOut {
     }
 }
 
+impl SvgOut {
+    /// The `<defs>` id of `outline` at unit radius with arms `arm` wide,
+    /// written on first use.
+    fn marker_id(&mut self, outline: &MarkerOutline, arm: f32) -> u32 {
+        let key = (outline.slot, arm.to_bits());
+        if let Some(id) = self.markers.get(&key) {
+            return *id;
+        }
+        let id = self.markers.len() as u32 + 1;
+        self.markers.insert(key, id);
+        put(&mut self.defs, format_args!("<path id=\"m{id}\" d=\""));
+        let defs = &mut self.defs;
+        outline.path([0.0, 0.0], 1.0, arm, &mut |segment| {
+            if segment_is_finite(&segment) {
+                push_segment(defs, segment);
+            }
+        });
+        self.defs.push_str("\"/>\n");
+        id
+    }
+
+    /// ` fill="…"` or ` fill="none" stroke="…" stroke-width="…"` for a
+    /// marker of `color`. A stroke has round caps and joins: the draw
+    /// strokes the outline's distance field, whose ends and outer corners
+    /// are round.
+    fn marker_paint(&mut self, color: Color, stroke: Option<f32>) {
+        let svg = &mut self.svg;
+        match stroke {
+            None => {
+                svg.push_str(" fill=\"");
+                push_color(svg, color);
+                svg.push('"');
+                push_opacity(svg, "fill-opacity", color);
+            }
+            Some(width) => {
+                svg.push_str(" fill=\"none\" stroke=\"");
+                push_color(svg, color);
+                svg.push_str("\" stroke-width=\"");
+                push_num(svg, width);
+                svg.push_str("\" stroke-linecap=\"round\" stroke-linejoin=\"round\"");
+                push_opacity(svg, "stroke-opacity", color);
+            }
+        }
+    }
+
+    fn circle(&mut self, center: [f32; 2], radius: f32, color: Color, stroke: Option<f32>) {
+        self.svg.push_str("<circle cx=\"");
+        push_num(&mut self.svg, center[0]);
+        self.svg.push_str("\" cy=\"");
+        push_num(&mut self.svg, center[1]);
+        self.svg.push_str("\" r=\"");
+        push_num(&mut self.svg, radius);
+        self.svg.push('"');
+        self.marker_paint(color, stroke);
+        self.svg.push_str("/>\n");
+    }
+}
+
 impl VectorOut for SvgOut {
+    /// A circle as `<circle>`; every other shape as a `<use>` of its
+    /// outline at unit radius, scaled to the marker's radius, with the
+    /// stroke width divided by it so an outline keeps its width.
+    fn marker(&mut self, marker: &Marker<'_>) {
+        let [x, y] = marker.center;
+        if !(x.is_finite() && y.is_finite()) {
+            return;
+        }
+        // A marker ends the path run a stroke could join.
+        self.last = None;
+        match marker.kind {
+            MarkerKind::Ring { radius, width } => {
+                if radius.is_finite() && width.is_finite() {
+                    self.circle(marker.center, radius, marker.color, Some(width));
+                }
+            }
+            MarkerKind::Shape {
+                outline,
+                radius,
+                arm,
+                filled,
+                stroke_half,
+            } => {
+                if !(radius.is_finite() && radius >= 0.0 && arm.is_finite()) {
+                    return;
+                }
+                let stroke = (!filled || outline.segments).then_some(2.0 * stroke_half);
+                if radius == 0.0 {
+                    // The stroke of an outline shrunk to its centre is a
+                    // disc of the stroke's half width; a fill covers
+                    // nothing.
+                    if stroke.is_some() {
+                        self.circle(marker.center, stroke_half, marker.color, None);
+                    }
+                    return;
+                }
+                if outline.circle {
+                    self.circle(marker.center, radius, marker.color, stroke);
+                    return;
+                }
+                let unit_arm = if outline.radius_only() {
+                    0.0
+                } else {
+                    arm / radius
+                };
+                let id = self.marker_id(outline, unit_arm);
+                put(
+                    &mut self.svg,
+                    format_args!("<use xlink:href=\"#m{id}\" transform=\"matrix("),
+                );
+                push_num(&mut self.svg, radius);
+                self.svg.push_str(" 0 0 ");
+                push_num(&mut self.svg, radius);
+                self.svg.push(' ');
+                push_num(&mut self.svg, x);
+                self.svg.push(' ');
+                push_num(&mut self.svg, y);
+                self.svg.push_str(")\"");
+                self.marker_paint(marker.color, stroke.map(|w| w / radius));
+                self.svg.push_str("/>\n");
+            }
+        }
+    }
+
     fn begin_path(&mut self, paint: PathPaint<'_>) {
         let key = StrokeKey::of(&paint);
         if let (Some(key), Some((last, end))) = (key, self.last)

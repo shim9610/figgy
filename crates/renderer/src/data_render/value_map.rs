@@ -93,7 +93,9 @@ pub fn create_point_value_map_bind_group_layout(device: &wgpu::Device) -> wgpu::
 
 /// One series' value-map buffers: the params uniform (binding 0) and the
 /// ramp (binding 1). Kept beside their bind group so a 3D chart can bind
-/// them again with the camera in one group (#132).
+/// them again with the camera in one group (#132), and by the vector
+/// export's marker emit beside its output (#752).
+#[derive(Clone)]
 pub struct PointValueMapBuffers {
     pub params: wgpu::Buffer,
     pub stops: wgpu::Buffer,

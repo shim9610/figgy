@@ -83,6 +83,8 @@ mod map_link;
 #[cfg(feature = "map")]
 pub use map_link::{LinkOwner, MapLinkId};
 mod selection_prepare;
+mod vector_marks;
+pub(crate) use vector_marks::{MarksCursor, marks_readback_error};
 mod surface_pick;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -442,6 +444,9 @@ pub struct Renderer {
     /// The neutral group's buffers, bound again with the camera for a
     /// mapped scatter series on a 3D chart that has no value map (#132).
     neutral_point_value_map_buffers: data_render::PointValueMapBuffers,
+    /// The vector export's marker emit (#752), compiled on the first export
+    /// with data marks.
+    vector_emit: Option<vector_marks::VectorEmit>,
     _neutral_point_value_map_charge: crate::gpu_memory::SharedCharge,
     /// Group 3 of a 3D chart's mapped scatter entries: the value map and the
     /// camera in one group (#132).

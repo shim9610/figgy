@@ -531,6 +531,8 @@ export interface FiggyMapLinkOptions {
 export interface FiggyMapFeature extends FiggyMapFeatureId {
     layerName: string | null;
     attributes: Record<string, number | string | null>;
+    /** From `hover` and `pick`: `true` when the point is on the feature's label text, which `dragLabel(layer, feature, dx, dy)` moves. */
+    label?: boolean;
 }
 
 /** Where a map archive's bytes come from: an HTTP URL read with `Range` requests, or the host's own fetch. */

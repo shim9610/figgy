@@ -55,8 +55,14 @@ use crate::sink::{Border, PlacedText, Sink, Slot, StrokeStyle, TextRef};
 use crate::sketch::{DecoStroker, PathSegment};
 use crate::text_render::{FontPolicy, GlyphSink, place_plain_text, place_rich_text};
 
+mod marks;
 mod pdf;
 mod svg;
+
+pub use marks::VECTOR_MARKS_CHUNK_BYTES;
+pub(crate) use marks::{
+    CHUNK_RECORDS, HEADER_BYTES, MarksViewport, RECORD_BYTES, check_marks_series, write_chunk,
+};
 
 pub(crate) use pdf::PdfOut;
 pub(crate) use svg::SvgOut;
@@ -125,6 +131,11 @@ pub(crate) trait VectorOut {
     /// A straight-alpha image with its top-left pixel at `origin`, one image
     /// pixel per user unit.
     fn image(&mut self, origin: [i32; 2], image: &RasterImage) -> Result<()>;
+    /// A data marker of a vector export with data marks (#752). Written as
+    /// paths unless the writer has a smaller form.
+    fn marker(&mut self, marker: &marks::Marker<'_>) {
+        marks::marker_as_paths(self, marker);
+    }
 }
 
 /// Write the axis-aligned rectangle `r` as a closed subpath.
@@ -1089,6 +1100,10 @@ pub(crate) struct DataLess<'a> {
     document: &'a Config,
     panels: &'a [Config],
     series: &'a [SeriesConfig],
+    /// The export writes the GPU data as vector marks (#752): every
+    /// panel's GPU step that draws a series is a vector step too, written
+    /// between the images of the steps around it.
+    marks: bool,
 }
 
 /// A run of a panel group's data steps between two CPU steps, as step
@@ -1132,7 +1147,33 @@ impl<'a> DataLess<'a> {
             document,
             panels,
             series,
+            marks: false,
         }
+    }
+
+    /// The same series, the GPU steps written as vector marks when `marks`.
+    pub(crate) fn with_marks(self, marks: bool) -> Self {
+        Self { marks, ..self }
+    }
+
+    /// Whether data step `step` is written as vector parts: a panel's CPU
+    /// step when it draws a DataLess series, and with marks its GPU step
+    /// when it draws a series on the GPU.
+    fn vector_step(&self, step: i64) -> bool {
+        let panel = (step / 3) as usize;
+        match step % 3 {
+            0 => self.marks && self.paints(panel),
+            1 => self.cuts(panel),
+            _ => false,
+        }
+    }
+
+    /// The first vector step of `range` after step `after`.
+    fn next_vector_step(&self, range: &Range<usize>, after: i64) -> Option<i64> {
+        range
+            .clone()
+            .flat_map(|panel| [3 * panel as i64, 3 * panel as i64 + 1])
+            .find(|&step| step > after && self.vector_step(step))
     }
 
     /// The series panel `panel` draws, in series order.
@@ -1155,14 +1196,9 @@ impl<'a> DataLess<'a> {
 
     /// Whether a panel of `range` draws a DataLess series.
     fn cuts_any(&self, range: &Range<usize>) -> bool {
-        range.clone().any(|panel| self.cuts(panel))
-    }
-
-    /// The first panel of `range` whose CPU step comes after step `after`.
-    fn next_cut(&self, range: &Range<usize>, after: i64) -> Option<usize> {
         range
             .clone()
-            .find(|&panel| 3 * panel as i64 + 1 > after && self.cuts(panel))
+            .any(|panel| self.cuts(panel) || (self.marks && self.paints(panel)))
     }
 
     /// Whether `run` of the group `range` draws anything on the GPU: a run
@@ -1243,8 +1279,20 @@ struct GroupRuns {
 pub(crate) struct DocumentWriter {
     passes: Passes,
     group: Option<GroupRuns>,
-    /// The panel whose DataLess series are written before the next image.
-    cut: Option<usize>,
+    /// The vector step written before the next image: a panel's DataLess
+    /// series, or with marks its GPU data.
+    cut: Option<i64>,
+    /// The GPU data is written as vector marks (#752).
+    marks: bool,
+}
+
+/// What [`DocumentWriter::next_data`] hands the driver.
+pub(crate) enum DataPart {
+    /// A data image to paint on the GPU and write.
+    Image(DataImage),
+    /// Panel `.0`'s GPU data, to write as vector marks
+    /// (`Renderer::next_marks_chunk`).
+    Marks(usize),
 }
 
 impl DocumentWriter {
@@ -1253,41 +1301,52 @@ impl DocumentWriter {
             passes: Passes::new(),
             group: None,
             cut: None,
+            marks: false,
         }
     }
 
-    /// Write passes into `out` up to the next data image, and return it;
-    /// `None` once every pass is written.
+    /// A writer that writes the GPU data as vector marks when `marks`.
+    pub(crate) fn with_marks(self, marks: bool) -> Self {
+        Self { marks, ..self }
+    }
+
+    /// Write passes into `out` up to the next data image or panel of marks,
+    /// and return it; `None` once every pass is written.
     pub(crate) fn next_data(
         &mut self,
         frame: &ExportFrame,
         series: &[SeriesConfig],
         out: &mut dyn VectorOut,
-    ) -> Result<Option<DataImage>> {
-        let dataless = DataLess::new(frame.chart.config(), frame.panels(), series);
+    ) -> Result<Option<DataPart>> {
+        let dataless =
+            DataLess::new(frame.chart.config(), frame.panels(), series).with_marks(self.marks);
         loop {
-            if let Some(panel) = self.cut.take() {
+            if let Some(step) = self.cut.take() {
+                let panel = (step / 3) as usize;
+                if step % 3 == 0 {
+                    return Ok(Some(DataPart::Marks(panel)));
+                }
                 write_dataless(out, frame, dataless, panel)?;
             }
             if let Some(group) = self.group.as_mut() {
                 let after = group.after;
-                let cut = dataless.next_cut(&group.range, after);
+                let cut = dataless.next_vector_step(&group.range, after);
                 let run = DataRun {
                     after,
-                    before: cut.map_or(i64::MAX, |panel| 3 * panel as i64 + 1),
+                    before: cut.unwrap_or(i64::MAX),
                 };
                 let (range, area) = (group.range.clone(), group.area);
                 match cut {
-                    Some(panel) => {
-                        group.after = run.before;
-                        self.cut = Some(panel);
+                    Some(step) => {
+                        group.after = step;
+                        self.cut = Some(step);
                     }
                     None => self.group = None,
                 }
                 if let Some(area) = area
                     && dataless.run_paints(&range, run)
                 {
-                    return Ok(Some(DataImage { range, area, run }));
+                    return Ok(Some(DataPart::Image(DataImage { range, area, run })));
                 }
                 continue;
             }
@@ -1304,11 +1363,11 @@ impl DocumentWriter {
                             after: DataRun::WHOLE.after,
                         });
                     } else if let Some(area) = area {
-                        return Ok(Some(DataImage {
+                        return Ok(Some(DataPart::Image(DataImage {
                             range,
                             area,
                             run: DataRun::WHOLE,
-                        }));
+                        })));
                     }
                 }
                 pass => write_pass(
@@ -1377,10 +1436,33 @@ pub(crate) async fn write_document(
     renderer: &Renderer,
     frame: &mut ExportFrame,
     series: &[SeriesConfig],
+    marks: bool,
     out: &mut dyn VectorOut,
 ) -> Result<()> {
-    let mut writer = DocumentWriter::new();
-    while let Some(data) = writer.next_data(frame, series, out)? {
+    let mut writer = DocumentWriter::new().with_marks(marks);
+    let mut buffers = None;
+    while let Some(part) = writer.next_data(frame, series, out)? {
+        let data = match part {
+            DataPart::Image(data) => data,
+            DataPart::Marks(panel) => {
+                let buffers = match &mut buffers {
+                    Some(buffers) => buffers,
+                    None => buffers.insert(renderer.marks_buffers()?),
+                };
+                let mut cursor = crate::renderer::MarksCursor::new(panel);
+                while let Some(mut chunk) =
+                    renderer.next_marks_chunk(frame, &mut cursor, buffers, out)?
+                {
+                    chunk
+                        .readback
+                        .wait()
+                        .await
+                        .map_err(crate::renderer::marks_readback_error)?;
+                    chunk.write(out)?;
+                }
+                continue;
+            }
+        };
         let image = renderer
             .paint_export(
                 frame,
@@ -1402,10 +1484,32 @@ pub(crate) fn write_document_blocking(
     renderer: &Renderer,
     frame: &mut ExportFrame,
     series: &[SeriesConfig],
+    marks: bool,
     out: &mut dyn VectorOut,
 ) -> Result<()> {
-    let mut writer = DocumentWriter::new();
-    while let Some(data) = writer.next_data(frame, series, out)? {
+    let mut writer = DocumentWriter::new().with_marks(marks);
+    let mut buffers = None;
+    while let Some(part) = writer.next_data(frame, series, out)? {
+        let data = match part {
+            DataPart::Image(data) => data,
+            DataPart::Marks(panel) => {
+                let buffers = match &mut buffers {
+                    Some(buffers) => buffers,
+                    None => buffers.insert(renderer.marks_buffers()?),
+                };
+                let mut cursor = crate::renderer::MarksCursor::new(panel);
+                while let Some(mut chunk) =
+                    renderer.next_marks_chunk(frame, &mut cursor, buffers, out)?
+                {
+                    chunk
+                        .readback
+                        .wait_blocking()
+                        .map_err(crate::renderer::marks_readback_error)?;
+                    chunk.write(out)?;
+                }
+                continue;
+            }
+        };
         let image = renderer.paint_export_blocking(
             frame,
             data.range.clone(),
@@ -1440,12 +1544,15 @@ pub(crate) fn write_background(out: &mut dyn VectorOut, size: (u32, u32), clear:
 /// pixels shown at `page` points, and the file it finishes into.
 pub(crate) trait VectorFile: VectorOut + Sized {
     type Output;
+    /// Whether this format writes data marks (#752): the SVG only.
+    const MARKS: bool;
     fn create(size: (u32, u32), page: [f32; 2]) -> Self;
     fn finish_file(self) -> Result<Self::Output>;
 }
 
 impl VectorFile for SvgOut {
     type Output = String;
+    const MARKS: bool = true;
     fn create(size: (u32, u32), page: [f32; 2]) -> Self {
         SvgOut::new(size, page)
     }
@@ -1456,6 +1563,7 @@ impl VectorFile for SvgOut {
 
 impl VectorFile for PdfOut {
     type Output = Vec<u8>;
+    const MARKS: bool = false;
     fn create(size: (u32, u32), page: [f32; 2]) -> Self {
         PdfOut::new(size, page)
     }
@@ -1509,10 +1617,11 @@ pub(crate) async fn document_file<F: VectorFile>(
     frame: &mut ExportFrame,
     series: &[SeriesConfig],
     clear: Color,
+    marks: bool,
 ) -> Result<F::Output> {
     let mut out = F::create(frame.size, page_points(frame.logical));
     write_background(&mut out, frame.size, clear);
-    write_document(renderer, frame, series, &mut out).await?;
+    write_document(renderer, frame, series, marks, &mut out).await?;
     out.finish_file()
 }
 
@@ -1523,10 +1632,11 @@ pub(crate) fn document_file_blocking<F: VectorFile>(
     frame: &mut ExportFrame,
     series: &[SeriesConfig],
     clear: Color,
+    marks: bool,
 ) -> Result<F::Output> {
     let mut out = F::create(frame.size, page_points(frame.logical));
     write_background(&mut out, frame.size, clear);
-    write_document_blocking(renderer, frame, series, &mut out)?;
+    write_document_blocking(renderer, frame, series, marks, &mut out)?;
     out.finish_file()
 }
 
@@ -1830,19 +1940,20 @@ pub fn written_document_parts(
                 }
                 let mut after = DataRun::WHOLE.after;
                 loop {
-                    let cut = dataless.next_cut(range, after);
+                    let cut = dataless.next_vector_step(range, after);
                     let run = DataRun {
                         after,
-                        before: cut.map_or(i64::MAX, |panel| 3 * panel as i64 + 1),
+                        before: cut.unwrap_or(i64::MAX),
                     };
                     if let Some(area) = area
                         && dataless.run_paints(range, run)
                     {
                         out(WrittenPart::Image(area));
                     }
-                    let Some(panel) = cut else {
+                    let Some(step) = cut else {
                         break;
                     };
+                    let panel = (step / 3) as usize;
                     let config = &panels[panel];
                     let pieces = crate::renderer::DataPieces::of(
                         config,
@@ -2337,6 +2448,7 @@ mod tests {
                     &mut frame,
                     &[],
                     clear,
+                    false,
                 ));
                 assert!(svg.unwrap().ends_with("</svg>\n"));
                 assert_eq!(frame.panels().len(), n);
@@ -2345,6 +2457,7 @@ mod tests {
                     &mut frame,
                     &[],
                     clear,
+                    false,
                 ));
                 assert!(pdf.unwrap().ends_with(b"%%EOF\n"));
                 assert_eq!(frame.panels().len(), n);

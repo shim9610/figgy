@@ -11,7 +11,10 @@
 //! `fill-opacity` / `stroke-opacity` and absolute `M`, `L`, `C`, `Z`
 //! commands, text groups (`rotate(a cx cy)` then `translate(x y)`) whose
 //! `<use>`s place glyph outlines from `<defs>`, and `<image>`s with a
-//! base64 PNG. SVG's own defaults apply: butt caps and miter joins.
+//! base64 PNG. Data marks (#752) are `<circle>`s and `<use>`s with a
+//! `matrix(…)` transform of a marker outline from `<defs>`, filled or
+//! stroked, with `stroke-linecap` / `stroke-linejoin` round where given.
+//! SVG's own defaults apply otherwise: butt caps and miter joins.
 
 use std::collections::HashMap;
 use tiny_skia::{
@@ -157,6 +160,7 @@ fn group_transform(t: &str) -> Transform {
         ts = match name {
             "rotate" => ts.pre_concat(Transform::from_rotate_at(n[0], n[1], n[2])),
             "translate" => ts.pre_translate(n[0], n[1]),
+            "matrix" => ts.pre_concat(Transform::from_row(n[0], n[1], n[2], n[3], n[4], n[5])),
             other => panic!("an unknown transform {other}"),
         };
         rest = &rest[close + 1..];
@@ -214,6 +218,57 @@ fn rect_mask(width: u32, height: u32, rect: [f32; 4]) -> Mask {
         );
     }
     mask
+}
+
+/// Fill or stroke `p` under `ts` as an element's `fill` / `stroke`
+/// attributes say: a stroke when `fill="none"`, else a fill.
+fn paint_shape(
+    pixmap: &mut Pixmap,
+    tag: &Tag<'_>,
+    p: &tiny_skia::Path,
+    ts: Transform,
+    mask: Option<&Mask>,
+) {
+    let mut paint = Paint {
+        anti_alias: true,
+        ..Paint::default()
+    };
+    match tag.get("stroke") {
+        Some(stroke) if tag.get("fill") == Some("none") => {
+            let Some(c) = color(stroke, tag.get("stroke-opacity")) else {
+                return;
+            };
+            paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
+            let dash = tag.get("stroke-dasharray").and_then(|d| {
+                let v: Vec<f32> = d.split(' ').map(|n| n.parse().expect("a dash")).collect();
+                StrokeDash::new(v, 0.0)
+            });
+            let stroke = Stroke {
+                width: tag.num("stroke-width"),
+                dash,
+                line_cap: match tag.get("stroke-linecap") {
+                    Some("round") => tiny_skia::LineCap::Round,
+                    _ => tiny_skia::LineCap::Butt,
+                },
+                line_join: match tag.get("stroke-linejoin") {
+                    Some("round") => tiny_skia::LineJoin::Round,
+                    _ => tiny_skia::LineJoin::Miter,
+                },
+                ..Stroke::default()
+            };
+            pixmap.stroke_path(p, &paint, &stroke, ts, mask);
+        }
+        _ => {
+            let Some(c) = tag
+                .get("fill")
+                .and_then(|f| color(f, tag.get("fill-opacity")))
+            else {
+                return;
+            };
+            paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
+            pixmap.fill_path(p, &paint, FillRule::Winding, ts, mask);
+        }
+    }
 }
 
 /// Paint `svg` (written by the vector export) into straight RGBA of its
@@ -331,6 +386,24 @@ pub fn rasterize(svg: &str) -> renderer::RasterImage {
                         );
                     }
                 }
+            }
+            ("circle", false) => {
+                let Some(p) = PathBuilder::from_circle(tag.num("cx"), tag.num("cy"), tag.num("r"))
+                else {
+                    continue;
+                };
+                paint_shape(&mut pixmap, tag, &p, Transform::identity(), mask);
+            }
+            ("use", false) if tag.get("transform").is_some() => {
+                let id = tag
+                    .get("xlink:href")
+                    .expect("a marker reference")
+                    .trim_start_matches('#');
+                let outline = glyphs.get(id).expect("a marker outline in <defs>");
+                let at = text
+                    .unwrap_or_default()
+                    .pre_concat(group_transform(tag.get("transform").expect("a transform")));
+                paint_shape(&mut pixmap, tag, outline, at, mask);
             }
             ("use", false) => {
                 let id = tag
