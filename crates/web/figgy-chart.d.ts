@@ -384,15 +384,21 @@ export declare class FiggyPage {
   chart(id: string): FiggyPageChart;
   radial(id: string): FiggyPageChart;
   /**
-   * Adds a map archive read over byte ranges (#699). By default a tile's
-   * bytes are dropped once a chart has copied it to the GPU; with
-   * `keepTiles` the page keeps them until the archive is removed.
+   * Adds a map archive read over byte ranges (#699), fetching its header
+   * and root directory. Its metadata (feature attributes) is fetched after
+   * the first chart on it has its first view; `hover` and `pick` wait for
+   * it. By default a tile's bytes are dropped once a chart has copied it to
+   * the GPU; with `keepTiles` the page keeps them until the archive is
+   * removed.
    */
   addMapArchive(id: string, source: FiggyMapArchiveSource,
     options?: { keepTiles?: boolean }): Promise<void>;
   /** Removes a map archive; throws `code` `"in_use"` while a map chart reads it. */
   removeMapArchive(id: string): boolean;
-  /** Adds a map chart reading `archive`; resolves once its view's tiles are drawn. */
+  /**
+   * Adds a map chart reading `archive`; resolves once its view's tiles are
+   * drawn, then fetches the archive's metadata if it has not come yet.
+   */
   addMapChart(id: string, canvas: HTMLCanvasElement, archive: string,
     document: FiggyMapDocument, width: number, height: number): Promise<void>;
   /**

@@ -143,10 +143,14 @@ async function runSteps(step, next) {
 // The bytes a PMTiles archive keeps its header and root directory in.
 const MAP_HEAD_BYTES = 16384;
 
-// `source`'s range fetcher: `fetchRange(offset, length)` resolving to a
-// `Uint8Array`. A `{ url }` source fetches with an HTTP `Range` header; a
-// server that ignores it and sends the whole file is answered from that
-// response's slice.
+// `source`'s range fetcher: `fetchRange(offset, length, tile)` resolving
+// to a `Uint8Array`. A `{ url }` source fetches with an HTTP `Range`
+// header; a server that ignores it and sends the whole file is answered
+// from that response's slice. Tile and leaf directory ranges (`tile`)
+// bypass the browser's HTTP cache: Chrome lets one request at a time write
+// a URL's cache entry, so the many ranges of one view on one archive URL
+// would come one round trip after another; outside the cache they come in
+// parallel. The head and the metadata, fetched alone, stay cacheable.
 function mapRangeFetcher(source) {
   if (typeof source?.fetchRange === "function") {
     return async (offset, length) => {
@@ -157,9 +161,10 @@ function mapRangeFetcher(source) {
   if (typeof source?.url !== "string") {
     throw figgyError("invalid_argument", "a map archive source is { url } or { fetchRange }");
   }
-  return async (offset, length) => {
+  return async (offset, length, tile) => {
     const response = await fetch(source.url, {
       headers: { Range: `bytes=${offset}-${offset + length - 1}` },
+      ...(tile ? { cache: "no-store" } : {}),
     });
     if (!response.ok) {
       throw figgyError("map_fetch", `fetching ${source.url} failed: ${response.status}`);
@@ -400,6 +405,19 @@ export class FiggyPage {
       }
       return step;
     };
+    // A hit whose feature is reported with its attributes: the archive's
+    // metadata is waited for after the GPU pick, so the pick reads the
+    // view the call was made on.
+    const described = async (x, y) => {
+      const step = await hit(x, y);
+      try {
+        await page.mapMetadataReady(archive());
+      } catch (error) {
+        step.free();
+        throw error;
+      }
+      return step;
+    };
     const own = {
       id,
       page: raw,
@@ -459,25 +477,53 @@ export class FiggyPage {
   // the page reads over byte ranges. `source` is `{ url }` (HTTP `Range`
   // requests) or `{ fetchRange(offset, length) }` resolving to an
   // `ArrayBuffer` or `Uint8Array`. The header and root directory (the
-  // first 16 KiB) and the metadata are fetched now; tiles as charts need
-  // them. With `options.keepTiles` the page keeps every tile it fetched
-  // until the archive is removed; by default a tile's bytes are dropped
-  // once a chart has copied it to the GPU, and fetched again if the GPU
-  // copy is evicted and needed again.
+  // first 16 KiB) are fetched now; tiles as charts need them. The metadata
+  // (the layer table with every feature's attributes, megabytes on a large
+  // archive) draws nothing, so it is fetched after the first chart on the
+  // archive has its first view, or earlier when a call reads it: `hover`
+  // and `pick` wait for it. With `options.keepTiles` the page keeps every
+  // tile it fetched until the archive is removed; by default a tile's
+  // bytes are dropped once a chart has copied it to the GPU, and fetched
+  // again if the GPU copy is evicted and needed again.
   async addMapArchive(id, source, options) {
     this.requireMap();
     const fetchRange = mapRangeFetcher(source);
     const head = await fetchRange(0, MAP_HEAD_BYTES);
     const [offset, length] = this.raw._addMapArchive(id, head, Boolean(options?.keepTiles));
-    try {
-      if (length > 0) {
-        this.raw._mapSupplyMetadata(id, await fetchRange(offset, length));
-      }
-    } catch (error) {
-      this.raw.removeMapArchive(id);
-      throw error;
-    }
     this.mapFetchers.set(id, fetchRange);
+    this.mapMetadata.set(id, { offset, length, loading: null, done: length === 0 });
+  }
+
+  // Resolves once map archive `archive` holds its metadata, fetching it
+  // the first time it is asked for (and again after a failed fetch). A
+  // fetch that settles after the archive was removed is dropped.
+  mapMetadataReady(archive) {
+    const entry = this.mapMetadata.get(archive);
+    if (!entry || entry.done) {
+      return Promise.resolve();
+    }
+    if (!entry.loading) {
+      const fetchRange = this.mapFetchers.get(archive);
+      entry.loading = fetchRange(entry.offset, entry.length)
+        .then((bytes) => {
+          if (this.mapMetadata.get(archive) === entry) {
+            this.raw._mapSupplyMetadata(archive, bytes);
+            entry.done = true;
+          }
+        })
+        .finally(() => {
+          if (!entry.done) {
+            entry.loading = null;
+          }
+        });
+    }
+    return entry.loading;
+  }
+
+  // Start fetching `archive`'s metadata without waiting for it; a failure
+  // is reported by the call that next waits for it.
+  mapMetadataSoon(archive) {
+    this.mapMetadataReady(archive).catch(() => {});
   }
 
   // Map charts are a Cargo feature of the wasm build (`map`, off by
@@ -494,6 +540,10 @@ export class FiggyPage {
 
   // The range fetcher of each map archive on the page.
   mapFetchers = new Map();
+
+  // The metadata of each map archive on the page: its range, the fetch in
+  // flight, and whether the archive holds it.
+  mapMetadata = new Map();
 
   // The range fetches in flight on each map archive, by range: the charts
   // on one archive, and the loads of one chart, share them, so a range is
@@ -512,6 +562,7 @@ export class FiggyPage {
     const removed = this.raw.removeMapArchive(id);
     this.mapFetchers.delete(id);
     this.mapFetches.delete(id);
+    this.mapMetadata.delete(id);
     return removed;
   }
 
@@ -579,7 +630,7 @@ export class FiggyPage {
       }
       let fetching = shared.get(range);
       if (!fetching) {
-        fetching = fetchRange(requests[i + 4], requests[i + 5]);
+        fetching = fetchRange(requests[i + 4], requests[i + 5], true);
         shared.set(range, fetching);
         // Settled, the range leaves the in-flight set.
         const settled = () => {
@@ -625,14 +676,19 @@ export class FiggyPage {
 
   // Add map chart `id` drawn into `canvas`, reading map archive `archive`:
   // `document` is the map document and `width` x `height` its logical
-  // size. Resolves once its view's tiles are fetched and drawn.
+  // size. Resolves once its view's tiles are fetched and drawn; the
+  // archive's metadata is fetched after that.
   async addMapChart(id, canvas, archive, document, width, height) {
     this.requireMap();
     if (!this.mapFetchers.has(archive)) {
       throw figgyError("unknown_archive", `no map archive '${archive}' on this page`);
     }
     this.raw._addMapChart(id, canvas, archive, objectArg(document, "document"), width, height);
-    await this.mapLoad(id, archive);
+    try {
+      await this.mapLoad(id, archive);
+    } finally {
+      this.mapMetadataSoon(archive);
+    }
   }
 
   // Link map chart `map` and chart `chart` so they show one place (#699):
@@ -672,6 +728,19 @@ export class FiggyPage {
       }
       return step;
     };
+    // A hit whose feature is reported with its attributes: the archive's
+    // metadata is waited for after the GPU pick, so the pick reads the
+    // view the call was made on.
+    const described = async (x, y) => {
+      const step = await hit(x, y);
+      try {
+        await page.mapMetadataReady(archive());
+      } catch (error) {
+        step.free();
+        throw error;
+      }
+      return step;
+    };
     const own = {
       id,
       page: raw,
@@ -682,8 +751,19 @@ export class FiggyPage {
         await raw._submittedWork();
       },
       resize: (width, height) => raw.mapResize(id, width, height),
-      hover: async (x, y) => raw.mapHover(id, await hit(x, y)),
-      pick: async (x, y, toggle) => raw.mapPick(id, await hit(x, y), Boolean(toggle)),
+      hover: async (x, y) => raw.mapHover(id, await described(x, y)),
+      pick: async (x, y, toggle) => raw.mapPick(id, await described(x, y), Boolean(toggle)),
+      // Synchronous: before the metadata is in, the feature comes without
+      // its layer name and attributes, and a step does not wrap at a
+      // layer's last feature. Each asks for the metadata.
+      selection: () => {
+        page.mapMetadataSoon(archive());
+        return raw.mapSelection(id);
+      },
+      stepSelection: (dx, dy) => {
+        page.mapMetadataSoon(archive());
+        return raw.mapStepSelection(id, dx, dy);
+      },
       exportPng: async (scale) => {
         await page.mapLoad(id, archive());
         return runExport(raw, () => raw._beginMapExportPng(id, scale));

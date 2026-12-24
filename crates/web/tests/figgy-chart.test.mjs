@@ -233,6 +233,8 @@ async function loadFacade({ initImpl, createImpl } = {}) {
     },
     window: { devicePixelRatio: 1 },
     DOMException,
+    // A map archive's `{ url }` source fetches through this.
+    fetch: (...args) => state.fetch(...args),
     console: quietConsole,
     Uint8Array,
     Float32Array,
@@ -4018,12 +4020,13 @@ test("a map chart fetches its archive's ranges once each and forwards its calls 
   await page.addMapArchive("world", source, { keepTiles: true });
   const canvas = new FakeCanvas();
   await page.addMapChart("m", canvas, "world", { layers: [] }, 480, 360);
-  // The head, the metadata, the shared leaf directory once, each payload.
-  assert.deepEqual(fetched, [[0, 16384], [100, 20], [500, 40], [600, 8], [608, 8]]);
+  await flushTasks();
+  // The head, the shared leaf directory once, each payload, and only then
+  // the metadata, which draws nothing.
+  assert.deepEqual(fetched, [[0, 16384], [500, 40], [600, 8], [608, 8], [100, 20]]);
   const calls = page.raw.mapCalls;
-  assert.deepEqual(calls.splice(0, 3), [
+  assert.deepEqual(calls.splice(0, 2), [
     ["_addMapArchive", "world", 16384, true],
-    ["_mapSupplyMetadata", "world", 20],
     ["_addMapChart", "m", "world", { layers: [] }, 480, 360],
   ]);
   const supplied = calls.filter((c) => c[0] === "_mapSupply");
@@ -4032,7 +4035,7 @@ test("a map chart fetches its archive's ranges once each and forwards its calls 
     ["_mapSupply", "m", 1, 0, 0, 1, 600, 8],
     ["_mapSupply", "m", 1, 1, 0, 1, 608, 8],
   ]);
-  assert.deepEqual(calls.at(-1), ["_mapFrame", "m"]);
+  assert.deepEqual(calls.slice(-2), [["_mapFrame", "m"], ["_mapSupplyMetadata", "world", 20]]);
   calls.splice(0);
   const map = page.map("m");
   assert.deepEqual(plain(map.camera()), { lon: 1, lat: 2, zoom: 3 });
@@ -4049,14 +4052,25 @@ test("a map chart fetches its archive's ranges once each and forwards its calls 
 // A map page whose wasm side is a small model: each chart's view needs
 // tiles at `ranges` (offset, length); a tile is pending until its range is
 // handed in, and `_mapRequests` names the pending ones of the last frame.
-async function modelMapPage(views) {
+async function modelMapPage(views, metadataLength = 0) {
   const { Page } = await loadFacade({ createImpl: () => Promise.resolve(makeKernel("unused")) });
   const page = await Page.create({});
   const raw = page.raw;
   const supplied = new Set();
   const lastPending = new Map();
   const view = new Map();
-  raw._addMapArchive = () => [100, 0];
+  raw._addMapArchive = () => [100, metadataLength];
+  raw._mapSupplyMetadata = (id, bytes) => model.events.push(["metadata", id, bytes.length]);
+  raw._mapHit = (id, x, y) => ({
+    point: [x, y],
+    freed: false,
+    async wait() { model.events.push(["hit", id, x, y]); },
+    free() { this.freed = true; model.events.push(["free", id]); },
+  });
+  raw.mapHover = (id, hit) => {
+    model.events.push(["hover", id, ...hit.point]);
+    return { layer: 0, feature: 7 };
+  };
   raw._addMapChart = (id) => view.set(id, views[id]);
   raw._mapArchiveOf = () => "world";
   raw._mapFrame = (id) => {
@@ -4073,7 +4087,9 @@ async function modelMapPage(views) {
     return new Float64Array(out);
   };
   raw._mapSupply = (id, z, x, y, kind, offset) => supplied.add(offset);
-  const model = { page, view, supplied, fetched: [], fetches: new Map(), fail: new Set() };
+  const model = {
+    page, view, supplied, fetched: [], fetches: new Map(), fail: new Set(), events: [],
+  };
   // Each fetch waits until the test settles it.
   const source = {
     fetchRange(offset, length) {
@@ -4168,6 +4184,113 @@ test("a failed map range fetch rejects the frame once and leaves no unhandled re
   } finally {
     process.off("unhandledRejection", onUnhandled);
   }
+});
+
+test("a map archive's metadata is fetched after the first view, and hover waits for it (#699)", async () => {
+  const model = await modelMapPage({ m: [[1000, 10], [2000, 10]] }, 50);
+  const { page } = model;
+  // Adding the archive fetches only its head.
+  assert.deepEqual(model.fetched, []);
+  const adding = page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360);
+  await flushTasks();
+  // The view's tiles go first, alone on the connection.
+  assert.deepEqual(model.fetched, [1000, 2000]);
+  await model.settle([1000, 2000]);
+  await adding;
+  assert.deepEqual(model.fetched, [1000, 2000, 100]);
+  // A hover before the metadata is in picks now and reports once it came.
+  let hovered = null;
+  const hover = page.map("m").hover(3, 4).then((feature) => { hovered = feature; });
+  await flushTasks();
+  assert.deepEqual(model.events, [["hit", "m", 3, 4]]);
+  assert.equal(hovered, null);
+  await model.settle([100]);
+  await hover;
+  assert.deepEqual(model.events, [["hit", "m", 3, 4], ["metadata", "world", 50], ["hover", "m", 3, 4]]);
+  assert.deepEqual(plain(hovered), { layer: 0, feature: 7 });
+  // Once in, the metadata is not fetched again.
+  model.events.splice(0);
+  await page.map("m").hover(5, 6);
+  assert.deepEqual(model.fetched, [1000, 2000, 100]);
+  assert.deepEqual(model.events, [["hit", "m", 5, 6], ["hover", "m", 5, 6]]);
+});
+
+test("a failed map metadata fetch rejects the hover waiting for it and is fetched again (#699)", async () => {
+  const model = await modelMapPage({ m: [[1000, 10]] }, 50);
+  const { page } = model;
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    model.fail.add(100);
+    const adding = page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360);
+    await flushTasks();
+    await model.settle([1000]);
+    await adding;
+    // Nothing waits for the metadata yet: its failure is not unhandled.
+    await model.settle([100]);
+    await flushTasks();
+    assert.deepEqual(unhandled, []);
+    // The next hover fetches it again; a failure rejects that hover and
+    // frees its pick.
+    const failing = assert.rejects(page.map("m").hover(1, 1), (error) => error?.code === "map_fetch");
+    await flushTasks();
+    assert.deepEqual(model.fetched, [1000, 100, 100]);
+    await model.settle([100]);
+    await failing;
+    assert.deepEqual(model.events, [["hit", "m", 1, 1], ["free", "m"]]);
+    model.fail.clear();
+    model.events.splice(0);
+    const hover = page.map("m").hover(2, 2);
+    await flushTasks();
+    await model.settle([100]);
+    await hover;
+    assert.deepEqual(model.events, [["hit", "m", 2, 2], ["metadata", "world", 50], ["hover", "m", 2, 2]]);
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+test("map metadata that arrives after its archive was removed is dropped (#699)", async () => {
+  const model = await modelMapPage({ m: [[1000, 10]] }, 50);
+  const { page } = model;
+  const adding = page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360);
+  await flushTasks();
+  await model.settle([1000]);
+  await adding;
+  assert.deepEqual(model.fetched, [1000, 100]);
+  page.raw.removeChart("m");
+  model.view.delete("m");
+  page.raw.removeMapArchive = () => true;
+  assert.equal(page.removeMapArchive("world"), true);
+  await model.settle([100]);
+  assert.deepEqual(model.events, []);
+});
+
+test("a { url } map archive fetches tile ranges outside the HTTP cache, the head and metadata in it (#699)", async () => {
+  const { Page, state } = await loadFacade({ createImpl: () => Promise.resolve(makeKernel("unused")) });
+  const page = await Page.create({});
+  const requests = [];
+  state.fetch = async (url, init) => {
+    requests.push([url, init.headers.Range, init.cache ?? "default"]);
+    const [start, end] = init.headers.Range.slice(6).split("-").map(Number);
+    return {
+      ok: true,
+      status: 206,
+      arrayBuffer: async () => new ArrayBuffer(end - start + 1),
+    };
+  };
+  await page.addMapArchive("world", { url: "/tiles/world.pmtiles" });
+  await page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360);
+  await flushTasks();
+  assert.deepEqual(requests, [
+    ["/tiles/world.pmtiles", "bytes=0-16383", "default"],
+    ["/tiles/world.pmtiles", "bytes=500-539", "no-store"],
+    ["/tiles/world.pmtiles", "bytes=600-607", "no-store"],
+    ["/tiles/world.pmtiles", "bytes=608-615", "no-store"],
+    ["/tiles/world.pmtiles", "bytes=100-119", "default"],
+  ]);
 });
 
 test("map calls are refused with feature_disabled on a build without the map feature (#699)", async () => {
