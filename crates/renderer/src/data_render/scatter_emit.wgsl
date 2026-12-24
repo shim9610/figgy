@@ -37,7 +37,10 @@ struct VectorEmitParams {
 };
 
 @group(3) @binding(2) var<storage, read> emit_pool: array<u32>;
-@group(3) @binding(3) var<storage, read_write> emit_out: array<vec4<f32>>;
+// Written as words: a float is stored by its bits (`bitcast<u32>`), so the
+// slot words and counts beside it never pass through a float, and no
+// constant is a NaN pattern.
+@group(3) @binding(3) var<storage, read_write> emit_out: array<vec4<u32>>;
 @group(3) @binding(4) var<uniform> emit_params: VectorEmitParams;
 
 const VECTOR_EMIT_HEADER_VEC4S: u32 = 256u;
@@ -70,12 +73,12 @@ fn emit_read_pair(base: u32, i: u32) -> vec2<f32> {
 }
 
 fn emit_vertex(slot: u32, k: u32, u: vec2<f32>, v: vec2<f32>) {
-    emit_out[slot * VECTOR_EMIT_SLOT_VEC4S + 1u + k] = vec4<f32>(u, v);
+    emit_out[slot * VECTOR_EMIT_SLOT_VEC4S + 1u + k] = bitcast<vec4<u32>>(vec4<f32>(u, v));
 }
 
 fn emit_slot(slot: u32, count: u32, flags: u32) {
     emit_out[slot * VECTOR_EMIT_SLOT_VEC4S] =
-        vec4<f32>(bitcast<f32>(count), bitcast<f32>(flags), STROKE_HALF_PX, 0.0);
+        vec4<u32>(count, flags, bitcast<u32>(STROKE_HALF_PX), 0u);
 }
 
 // The triangle `sd_triangle` measures, rotated by `a`: apex on the unit
@@ -172,15 +175,17 @@ fn emit_slot_word(shape_id: u32) -> u32 {
     return slot | select(0u, EMIT_FILLED_BIT, filled);
 }
 
-fn emit_record(i: u32, a: vec4<f32>, color: vec4<f32>, extra: vec4<f32>) {
+// A record: the centre (NDC) and radius, the slot word, the colour and
+// the extra floats.
+fn emit_record(i: u32, a: vec3<f32>, word: u32, color: vec4<f32>, extra: vec4<f32>) {
     let at = VECTOR_EMIT_HEADER_VEC4S + i * VECTOR_EMIT_RECORD_VEC4S;
-    emit_out[at] = a;
-    emit_out[at + 1u] = color;
-    emit_out[at + 2u] = extra;
+    emit_out[at] = vec4<u32>(bitcast<vec3<u32>>(a), word);
+    emit_out[at + 1u] = bitcast<vec4<u32>>(color);
+    emit_out[at + 2u] = bitcast<vec4<u32>>(extra);
 }
 
 fn emit_none(i: u32) {
-    emit_record(i, vec4<f32>(0.0, 0.0, 0.0, bitcast<f32>(EMIT_NO_MARKER)), vec4<f32>(0.0), vec4<f32>(0.0));
+    emit_record(i, vec3<f32>(0.0), EMIT_NO_MARKER, vec4<f32>(0.0), vec4<f32>(0.0));
 }
 
 @compute @workgroup_size(64)
@@ -227,7 +232,8 @@ fn vector_emit_markers(@builtin(global_invocation_id) id: vec3<u32>) {
         let radius = max(ring_marker_extent_px(resolved.shape_id, resolved.radius_px, inst) + style.cap_half_px, 0.0);
         emit_record(
             i,
-            vec4<f32>(ndc, radius, bitcast<f32>(EMIT_RING_SLOT)),
+            vec3<f32>(ndc, radius),
+            EMIT_RING_SLOT,
             style.color_premul,
             vec4<f32>(0.0, max(style.line_width_px, 0.5), 0.0, 0.0),
         );
@@ -241,7 +247,8 @@ fn vector_emit_markers(@builtin(global_invocation_id) id: vec3<u32>) {
     let arm = max(visual_r * 0.32, STROKE_HALF_PX);
     emit_record(
         i,
-        vec4<f32>(ndc, visual_r, bitcast<f32>(emit_slot_word(resolved.shape_id))),
+        vec3<f32>(ndc, visual_r),
+        emit_slot_word(resolved.shape_id),
         resolved.color_premul,
         vec4<f32>(arm, 0.0, 0.0, 0.0),
     );
