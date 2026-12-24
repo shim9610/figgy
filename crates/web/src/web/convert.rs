@@ -40,6 +40,8 @@ pub(crate) fn figgy_error_code(error: &renderer::FiggyError) -> std::borrow::Cow
         E::GpuPick(_) => "gpu_pick",
         E::GpuExtent(_) => "gpu_extent",
         E::Radial(radial) => return radial.code(),
+        #[cfg(feature = "map")]
+        E::Map(renderer::MapError::Link(_)) => "map_link",
         E::PipelineFailed(_) => "pipeline_failed",
         E::UnknownExportFormat { .. } => "unknown_export_format",
         E::WriteFailed { .. } => "write_failed",

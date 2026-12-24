@@ -21,7 +21,7 @@ pub use steps::{
 };
 
 #[cfg(feature = "map")]
-pub use map::FiggyMapHit;
+pub use map::{FiggyMapHit, FiggyMapLink};
 #[cfg(feature = "radial")]
 pub use radial::FiggyRadialHit;
 pub(crate) use surface::CanvasSurface;
