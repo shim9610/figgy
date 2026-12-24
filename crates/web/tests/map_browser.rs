@@ -394,6 +394,38 @@ async fn a_map_pick_overtaken_while_it_waits_changes_nothing() {
         );
     }
 
+    // A press on the selected data area's resize handle keeps it selected,
+    // so a pick begun before it changes nothing.
+    page.map_select_decoration("m", Some("data_area".into()))
+        .unwrap();
+    let handle = value(&page.map_decorations("m").unwrap())
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["id"] == "data_area")
+        .unwrap()["handles"][0]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect::<Vec<_>>();
+    let mut hit = begun(&mut page, land);
+    assert!(
+        page.map_on_press(
+            "m",
+            (handle[0] + handle[2] / 2.0) as f32,
+            (handle[1] + handle[3] / 2.0) as f32
+        )
+        .unwrap()
+    );
+    page.map_on_release("m").unwrap();
+    hit.wait().await.unwrap();
+    assert!(page.map_pick("m", hit, false).unwrap().is_null());
+    assert!(
+        page.map_has_selection("m").unwrap(),
+        "the title stays selected"
+    );
+
     // A clear after the pick was begun wins, even with nothing selected.
     page.map_clear_selection("m").unwrap();
     let mut hit = begun(&mut page, land);

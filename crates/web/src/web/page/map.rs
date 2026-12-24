@@ -57,7 +57,7 @@ pub(crate) struct MapState {
     /// The selection's clock: a generation that moves when a pick is
     /// begun (`_mapHit`), on every selection call (`selectDecoration`,
     /// `selectAnnotation`, `clearSelection`, `stepSelection`, `setDocument`,
-    /// a press that selects), whether or not it changes anything, and on
+    /// every press), whether or not it changes anything, and on
     /// every other document change but a camera move or resize. A pick's
     /// step records the tick it was begun at.
     selection_clock: u64,
@@ -851,6 +851,15 @@ impl MapCtx<'_> {
     /// selected and dragged by `onMove`; a press on the map pans it. Returns
     /// whether a decoration or annotation is selected.
     fn on_press(&mut self, x: f32, y: f32) -> Result<bool, JsValue> {
+        // Every press is a selection call: it keeps, selects or clears a
+        // decoration, so a pick begun before it never applies over it.
+        let tick = self.next_selection_tick()?;
+        let pressed = self.press_at(x, y);
+        self.mark_selection(tick);
+        pressed
+    }
+
+    fn press_at(&mut self, x: f32, y: f32) -> Result<bool, JsValue> {
         let point = self.document_point(x, y);
         self.s.press = None;
         if let Some(selected) = self.selected_target()

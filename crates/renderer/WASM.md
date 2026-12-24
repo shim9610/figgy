@@ -1902,8 +1902,8 @@ const png = await map.exportPng(2);
   `null`, `attributes` empty) and does not wrap at a layer's last feature.
   The selection call made last wins, whichever finishes first: a `pick`
   selects only if, since it was begun, no later `pick` was begun and no
-  selection call (`selectDecoration`, `selectAnnotation`, a press that
-  selects, `clearSelection`, `stepSelection`, `setDocument`, whether or
+  selection call (`selectDecoration`, `selectAnnotation`, every press,
+  `clearSelection`, `stepSelection`, `setDocument`, whether or
   not it changed anything) or other document change but a camera move
   came, and only on the chart it was begun on (not a new chart under the
   same id). Otherwise it changes nothing and resolves to the selection as
