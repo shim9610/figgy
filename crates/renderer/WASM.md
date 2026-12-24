@@ -1900,11 +1900,14 @@ const png = await map.exportPng(2);
   `selection()` or `stepSelection()` made before it is in asks for it and
   reports the feature without its layer name and attributes (`layerName`
   `null`, `attributes` empty) and does not wrap at a layer's last feature.
-  A `pick` overtaken while it waits, by any call that changes the
-  feature or decoration selection (another `pick`, `stepSelection`,
-  `clearSelection`, a press that selects a decoration, `setDocument`, …)
-  or by a new chart under the same id, selects nothing and resolves to
-  the selection as it stands, so the newest selection always wins.
+  The selection call made last wins, whichever finishes first: a `pick`
+  selects only if, since it was begun, no later `pick` was begun and no
+  selection call (`selectDecoration`, `selectAnnotation`, a press that
+  selects, `clearSelection`, `stepSelection`, `setDocument`, whether or
+  not it changed anything) or other document change but a camera move
+  came, and only on the chart it was begun on (not a new chart under the
+  same id). Otherwise it changes nothing and resolves to the selection as
+  it stands.
   A failed metadata fetch rejects the `hover` or `pick` that waits for it
   (`map_fetch`), and the next one fetches it again. With `{ url }`, tile
   and leaf directory ranges are fetched with `cache: "no-store"`: Chrome
