@@ -106,9 +106,10 @@ fn vs_label_pick(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u3
 }
 
 @fragment
-fn fs_label_pick(in: MapLabelOut) -> @location(0) vec2<u32> {
+fn fs_label_pick(in: MapLabelOut) -> @location(0) vec4<u32> {
     if in.kind == 0u && length(in.local - in.shape.xy) > in.shape.z + 0.5 {
         discard;
     }
-    return in.id;
+    // The text is the label's handle; the marker is its point.
+    return vec4<u32>(in.id, select(MAP_PICK_GEOMETRY, MAP_PICK_LABEL, in.kind == 1u), 0u);
 }

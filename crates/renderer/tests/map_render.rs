@@ -775,7 +775,11 @@ fn picks_take_the_feature_on_top_at_1x_and_2x() {
             .unwrap()
             .prepare(&archive, (512, 512), scale)
             .unwrap();
-        let at = |x: f32, y: f32| frame.pick([x, y]).unwrap().resolve_blocking().unwrap();
+        let at = |x: f32, y: f32| {
+            let pick = frame.pick([x, y]).unwrap().resolve_blocking().unwrap();
+            assert!(pick.is_none_or(|p| !p.label), "no labels here");
+            pick.map(|p| p.feature)
+        };
         assert_eq!(at(256.0, 256.0), Some(MapFeature::new(0, 0)), "the fill");
         assert_eq!(
             at(307.2, 307.2),
@@ -997,7 +1001,7 @@ fn the_title_legend_and_scale_bar_draw_over_the_map_at_1x_and_2x() {
         let centre = [256.0, area.y + area.height * 0.5];
         assert_eq!(at(centre[0], centre[1]), [255, 0, 0, 255]);
         let pick = frame.pick(centre).unwrap().resolve_blocking().unwrap();
-        assert_eq!(pick, Some(MapFeature::new(0, 0)));
+        assert_eq!(pick.map(|p| p.feature), Some(MapFeature::new(0, 0)));
         // Above the area, in the title band, no feature is picked.
         assert_eq!(
             frame

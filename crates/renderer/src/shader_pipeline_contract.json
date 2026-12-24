@@ -4307,7 +4307,7 @@
         "layout": 46
       },
       "kind": "compute",
-      "source": "17791cd117037152"
+      "source": "2764ff205a4b1200"
     },
     {
       "descriptor": {
@@ -4319,7 +4319,7 @@
         "layout": 46
       },
       "kind": "compute",
-      "source": "17791cd117037152"
+      "source": "2764ff205a4b1200"
     },
     {
       "descriptor": {
@@ -4331,7 +4331,7 @@
         "layout": 46
       },
       "kind": "compute",
-      "source": "17791cd117037152"
+      "source": "2764ff205a4b1200"
     },
     {
       "descriptor": {
@@ -9203,7 +9203,7 @@
         }
       },
       "kind": "render",
-      "source": "209bcbe5a1bb96c8"
+      "source": "4976de5d4e06fff3"
     },
     {
       "descriptor": {
@@ -9249,7 +9249,7 @@
         }
       },
       "kind": "render",
-      "source": "209bcbe5a1bb96c8"
+      "source": "4976de5d4e06fff3"
     },
     {
       "descriptor": {
@@ -9258,7 +9258,7 @@
           "entryPoint": "fs_fill_pick",
           "targets": [
             {
-              "format": "rg32uint",
+              "format": "rgba32uint",
               "writeMask": 15
             }
           ]
@@ -9283,7 +9283,7 @@
         }
       },
       "kind": "render",
-      "source": "209bcbe5a1bb96c8"
+      "source": "4976de5d4e06fff3"
     },
     {
       "descriptor": {
@@ -9555,7 +9555,7 @@
         }
       },
       "kind": "render",
-      "source": "75043e99b559071c"
+      "source": "3c552b4429b5fa25"
     },
     {
       "descriptor": {
@@ -9601,7 +9601,7 @@
         }
       },
       "kind": "render",
-      "source": "75043e99b559071c"
+      "source": "3c552b4429b5fa25"
     },
     {
       "descriptor": {
@@ -9610,7 +9610,7 @@
           "entryPoint": "fs_label_pick",
           "targets": [
             {
-              "format": "rg32uint",
+              "format": "rgba32uint",
               "writeMask": 15
             }
           ]
@@ -9635,7 +9635,7 @@
         }
       },
       "kind": "render",
-      "source": "75043e99b559071c"
+      "source": "3c552b4429b5fa25"
     },
     {
       "descriptor": {
@@ -9773,7 +9773,7 @@
         }
       },
       "kind": "render",
-      "source": "209bcbe5a1bb96c8"
+      "source": "4976de5d4e06fff3"
     },
     {
       "descriptor": {
@@ -9819,7 +9819,7 @@
         }
       },
       "kind": "render",
-      "source": "209bcbe5a1bb96c8"
+      "source": "4976de5d4e06fff3"
     },
     {
       "descriptor": {
@@ -9865,7 +9865,7 @@
         }
       },
       "kind": "render",
-      "source": "209bcbe5a1bb96c8"
+      "source": "4976de5d4e06fff3"
     },
     {
       "descriptor": {
@@ -9911,7 +9911,7 @@
         }
       },
       "kind": "render",
-      "source": "209bcbe5a1bb96c8"
+      "source": "4976de5d4e06fff3"
     },
     {
       "descriptor": {
@@ -9957,7 +9957,7 @@
         }
       },
       "kind": "render",
-      "source": "209bcbe5a1bb96c8"
+      "source": "4976de5d4e06fff3"
     },
     {
       "descriptor": {
@@ -10003,7 +10003,7 @@
         }
       },
       "kind": "render",
-      "source": "209bcbe5a1bb96c8"
+      "source": "4976de5d4e06fff3"
     },
     {
       "descriptor": {
@@ -10012,7 +10012,7 @@
           "entryPoint": "fs_line_pick",
           "targets": [
             {
-              "format": "rg32uint",
+              "format": "rgba32uint",
               "writeMask": 15
             }
           ]
@@ -10037,7 +10037,7 @@
         }
       },
       "kind": "render",
-      "source": "209bcbe5a1bb96c8"
+      "source": "4976de5d4e06fff3"
     },
     {
       "descriptor": {
@@ -17641,7 +17641,7 @@
         }
       },
       "kind": "render",
-      "source": "209bcbe5a1bb96c8"
+      "source": "4976de5d4e06fff3"
     },
     {
       "descriptor": {
@@ -17687,7 +17687,7 @@
         }
       },
       "kind": "render",
-      "source": "209bcbe5a1bb96c8"
+      "source": "4976de5d4e06fff3"
     },
     {
       "descriptor": {
@@ -17733,7 +17733,7 @@
         }
       },
       "kind": "render",
-      "source": "209bcbe5a1bb96c8"
+      "source": "4976de5d4e06fff3"
     },
     {
       "descriptor": {
@@ -17779,7 +17779,7 @@
         }
       },
       "kind": "render",
-      "source": "209bcbe5a1bb96c8"
+      "source": "4976de5d4e06fff3"
     },
     {
       "descriptor": {
@@ -17788,7 +17788,7 @@
           "entryPoint": "fs_point_pick",
           "targets": [
             {
-              "format": "rg32uint",
+              "format": "rgba32uint",
               "writeMask": 15
             }
           ]
@@ -17813,7 +17813,7 @@
         }
       },
       "kind": "render",
-      "source": "209bcbe5a1bb96c8"
+      "source": "4976de5d4e06fff3"
     },
     {
       "descriptor": {

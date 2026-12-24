@@ -1973,7 +1973,13 @@ const png = await map.exportPng(2);
   range per labelled tile; `map_labels_browser` checks it); with
   `keepTiles` nothing is fetched. A pick on a label's text or marker
   answers its feature, and the selected feature's label draws its halo in
-  the highlight colour.
+  the highlight colour. On the text, `hover` and `pick` also answer
+  `label: true` (`false` elsewhere); `dragLabel(layer, feature, dx, dy)`
+  then moves that label by a canvas delta and returns `false` when no
+  style of the layer draws labels. A press with `onPress` still pans the
+  map: a host that drags labels hovers on press and calls `dragLabel` on
+  move while the answer had `label: true`. The offsets are in the
+  document (`offsets` of the layer's `label`).
 - **Measured** in Chromium with SwiftShader (`map_browser`, a 480 × 360
   canvas, median of three runs): the first map chart on a page takes
   959 ms to its first finished frame, most of it the map pipelines'

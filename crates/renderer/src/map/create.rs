@@ -30,8 +30,9 @@ pub(crate) struct MapPickSet {
     pub(crate) point: wgpu::RenderPipeline,
 }
 
-/// A pick's target: the layer plus one and the feature id.
-pub(crate) const PICK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Uint;
+/// A pick's target: the layer plus one, the feature id and the part
+/// (`MAP_PICK_GEOMETRY` or `MAP_PICK_LABEL`, `map_tile.wgsl`).
+pub(crate) const PICK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
 
 impl MapPickSet {
     /// The pick pipeline of a draw of `kind`; highlights take no picks.
