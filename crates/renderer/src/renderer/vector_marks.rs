@@ -241,6 +241,11 @@ impl MarksCursor {
 /// with [`Self::write`] once the map has completed.
 pub(crate) struct MarksChunk {
     pub(crate) readback: GpuReadback,
+    /// The readback buffer's tracked owner, held until the readback is
+    /// done (as an export ticket holds its target): cancelling or dropping
+    /// the export would otherwise retire and destroy the buffer while it
+    /// is mapped.
+    _owner: TrackedBuffer,
     records: u32,
     viewport: Rect,
 }
@@ -457,6 +462,7 @@ impl Renderer {
             let readback = self.dispatch_marks(&source, first, count, buffers)?;
             return Ok(Some(MarksChunk {
                 readback,
+                _owner: buffers.readback.clone(),
                 records: count,
                 viewport: item.view.panel_rect,
             }));
