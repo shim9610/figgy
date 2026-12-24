@@ -80,7 +80,13 @@ Chromium 158 (Playwright) with SwiftShader, 60 flight steps. figgy runs on WebGP
   - Seoul is 2× slower over the flight and 2.7× slower at zoom 13.
   - figgy's deepest level keeps every vertex up to the quantization grid (section 3 of #699), and the level above it simplifies at half a pixel, where tippecanoe also snaps to its 4096 grid. So at zooms 13–15 figgy sends more geometry, and on lavapipe and SwiftShader every vertex and covered pixel is CPU work.
   - The Mac run of 2026-12-23 drew Natural Earth at parity with MapLibre Native once the readback was subtracted. A Mac run on the Seoul set is still needed before deciding whether dense levels need a geometry budget.
-- **Browser tile loads are not yet at the native level.** In the browser, figgy's tile load costs 33–204 ms, against 0.3–1.1 ms natively. The likely causes are the JS round trips of `mapLoad` and Dawn's buffer writes on SwiftShader, but this has not been profiled yet. It is worth profiling before 0.20.
+- **Browser tile loads are not yet at the native level.** In the browser, figgy's tile load costs 33–204 ms, against 0.3–1.1 ms natively. Profiling a cold view ([#699 comment](https://github.com/shim9610/figgy/issues/699#issuecomment-8033015747)) splits it:
+  - fetch from memory: about 0 ms;
+  - JS rounds and the copies into wasm: 0–2 ms;
+  - the frame's CPU work: under 1 ms;
+  - the GPU upload of the new tiles: 0–30 ms;
+  - **an extra full frame**: the page draws the view once before it fetches (pending tiles show their nearest resident ancestor), then again with the tiles.
+  On SwiftShader, that first frame costs 100–190 ms on Natural Earth and 350–525 ms on Seoul, more than the finished frame, because each pending tile draws its ancestor in its own scissor, so one ancestor is drawn once per pending descendant. Natively, `map_bench`'s source answers within the same `prepare`, so there is one frame. On a real network the early frame overlaps the fetch.
 
 ## Mac (Metal)
 
