@@ -210,7 +210,7 @@ class RepositoryShards(unittest.TestCase):
         each in one shard, with the unsharded run's workspace and features."""
         [unsharded] = verify.repository_runs("all", targets, bins)
         self.assertEqual(unsharded, ["cargo", "test", "--locked", "--workspace", "--features",
-                                     "figgy-renderer/serde", "--no-fail-fast", "--",
+                                     "figgy-renderer/serde,figgy-geo/geoparquet", "--no-fail-fast", "--",
                                      "--test-threads=1"])
         cover, scopes = repository_cover(targets, bins)
         self.assertEqual(scopes, {tuple(unsharded[2:6])})

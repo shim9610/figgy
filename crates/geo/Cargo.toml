@@ -33,6 +33,20 @@ bytes = { version = "1.10", optional = true }
 # (`PmTilesRanges`); the `pmtiles` crate already links it.
 flate2 = { version = "1.1", optional = true }
 flatgeobuf = { version = "7.1", default-features = false, optional = true }
+# GeoParquet: the file's geo metadata and its geometry column, WKB or
+# native GeoArrow, read one record batch at a time.
+geoparquet = { version = "0.10", optional = true }
+geoarrow-array = { version = "0.10", optional = true }
+geo-traits = { version = "0.3", optional = true }
+arrow-array = { version = "60", optional = true }
+arrow-schema = { version = "60", optional = true }
+arrow-cast = { version = "60", default-features = false, optional = true }
+# Parquet pages compressed with Snappy, Gzip, Brotli or LZ4 decode in
+# pure Rust everywhere; Zstandard (C) is added below for native targets.
+parquet = { version = "60", default-features = false, optional = true, features = ["arrow", "snap", "flate2-zlib-rs", "brotli", "lz4"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+parquet = { version = "60", default-features = false, optional = true, features = ["zstd"] }
 
 [features]
 default = ["geojson", "shapefile", "flatgeobuf", "mvt", "source"]
@@ -44,6 +58,9 @@ shapefile = ["geozero/with-shp"]
 flatgeobuf = ["dep:flatgeobuf"]
 # Mapbox Vector Tiles, alone or as a PMTiles archive of them.
 mvt = ["geozero/with-mvt", "pmtiles/iter"]
+# GeoParquet files (WKB or native GeoArrow geometry). Off by default: it
+# brings the Arrow and Parquet crates.
+geoparquet = ["dep:geoparquet", "dep:geoarrow-array", "dep:geo-traits", "dep:arrow-array", "dep:arrow-schema", "dep:arrow-cast", "dep:parquet"]
 # `PmTilesSource`: a figgy map archive served to the renderer's map chart.
 source = ["dep:bytes", "dep:flate2", "pmtiles/iter"]
 
@@ -55,3 +72,6 @@ pmtiles = { version = "0.28", default-features = false }
 # renderer's map chart.
 renderer = { package = "figgy-renderer", path = "../renderer", default-features = false, features = ["map", "helpers"] }
 wgpu = "30"
+# GeoParquet fixtures written in the tests (`tests/geoparquet.rs`).
+geoarrow-schema = "0.10"
+geo-types = "0.7"
