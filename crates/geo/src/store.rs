@@ -18,7 +18,8 @@ use model::map::mercator;
         feature = "geojson",
         feature = "shapefile",
         feature = "flatgeobuf",
-        feature = "mvt"
+        feature = "mvt",
+        feature = "geoparquet"
     )),
     allow(dead_code)
 )]

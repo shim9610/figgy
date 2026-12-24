@@ -3,8 +3,9 @@
 Imports standard geo files into figgy map tiles
 ([#699](https://github.com/shim9610/figgy/issues/699)).
 
-It reads GeoJSON, Shapefile, FlatGeobuf and Mapbox Vector Tiles (alone or as
-a PMTiles archive of them), projects them to Web Mercator and cuts them into
+It reads GeoJSON, Shapefile, FlatGeobuf, Mapbox Vector Tiles (alone or as
+a PMTiles archive of them) and GeoParquet (feature `geoparquet`, off by
+default), projects them to Web Mercator and cuts them into
 a tile pyramid. Each tile is an FGM payload: GPU-ready sections of tile-local
 `u16` vertices, pre-tessellated triangles, polyline runs and points, which
 the figgy renderer copies to the GPU unchanged. The archive is a standard
@@ -38,8 +39,9 @@ every vertex up to the quantization grid (3.7 cm at level 14).
 
 ## Features
 
-Each reader is a Cargo feature, all on by default: `geojson`, `shapefile`,
-`flatgeobuf`, `mvt`. Inputs must be in WGS 84 longitude and latitude or in
+Each reader is a Cargo feature: `geojson`, `shapefile`, `flatgeobuf` and
+`mvt` are on by default; `geoparquet` is off, since it brings the Arrow and
+Parquet crates (Zstandard pages decode on native targets only). Inputs must be in WGS 84 longitude and latitude or in
 Web Mercator; other coordinate systems are refused by name.
 
 ## License
