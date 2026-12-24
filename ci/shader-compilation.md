@@ -2072,3 +2072,62 @@ of the Web Mercator scene put every "after" first frame above every
 "before" (1168–1256 against 1136–1156 ms); three more, in the opposite
 order, did not (1146–1267 against 1192–1443 ms), and the probability
 scene, which compiles the same modules, shows no change.
+
+## Marker anti-aliasing floor (#751)
+
+The marker fragments (`precise_marker_alpha`, `mapped_marker_alpha`,
+`fs_sketch`, the box plot's markers and the violin's points) take their
+anti-aliasing width as `max(fwidth(d), MARKER_AA_MIN_PX)`, a new 0.5 px
+constant in `marker.wgsl`, where they took `fwidth(d)`. SwiftShader's
+coarse derivatives read `fwidth(d)` as exactly zero in a 2x2 block across
+a square's diagonal, and `smoothstep` with equal edges drew no coverage
+there. No binding, bind group layout, entry point or pipeline is added or
+removed: the pipeline count is unchanged. The prewarm contract is
+regenerated (only the changed modules' source keys move).
+
+WGSL bytes of the assembled modules that change (the others are
+unchanged):
+
+| Module | Basic set | Full set |
+|---|---:|---:|
+| `scatter` | 81,243 → 81,844 | 98,634 → 99,235 |
+| `bar` | 279,816 → 280,394 | 297,207 → 297,785 |
+| `pick_marker` | 113,941 → 114,473 | 131,332 → 131,864 |
+| `pick_marker_line` | 158,282 → 158,814 | 175,673 → 176,205 |
+
+The pick modules gain only the constant and its comment, which they do
+not use.
+
+Scenes: `points-linear` (1,000 markers, the scatter module) and `candles`
+(the bar module) of `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`. Before is integration/0.20 at
+9dc498de with its own contract; after is this change. Measured on
+2026-12-24 as in "Web Mercator axis (#699)" (lavapipe, Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360, each run in a fresh
+process; headed Chromium 159 with SwiftShader under Xvfb, the GPU
+process's peak RSS sampled every 0.1 s, each run in a fresh browser),
+before and after alternating, median (min–max).
+
+lavapipe, 3 runs a side:
+
+| Scene | First frame | Later frame | First pick | Peak RSS at the end |
+|---|---:|---:|---:|---:|
+| Points, before | 0.33 s (0.28–0.33) | 0.23 s (0.22–0.25) | 0.33 s (0.29–0.51) | 161 MiB (159–161) |
+| Points, after | 0.28 s (0.27–0.28) | 0.23 s (0.23–0.30) | 0.36 s (0.32–0.55) | 161 MiB (160–162) |
+| Candles, before | 0.72 s (0.70–0.73) | 0.64 s (0.59–0.65) | 0.43 s (0.34–0.47) | 167 MiB (167–169) |
+| Candles, after | 0.64 s (0.58–0.70) | 0.60 s (0.58–0.72) | 0.45 s (0.34–0.47) | 168 MiB (167–168) |
+
+Chromium + SwiftShader, 6 runs a side:
+
+| Scene | First frame | Later frame | Picker warm-up | First pick | GPU process peak |
+|---|---:|---:|---:|---:|---:|
+| Points, before | 807 ms (745–884) | 174 ms (131–250) | 12 ms (5–17) | 384 ms (323–432) | 364 MiB (356–365) |
+| Points, after | 742 ms (713–875) | 157 ms (145–180) | 10 ms (6–14) | 378 ms (265–437) | 366 MiB (362–369) |
+| Candles, before | 1727 ms (1467–2116) | 227 ms (149–285) | 11 ms (6–16) | 672 ms (470–930) | 398 MiB (397–399) |
+| Candles, after | 1672 ms (1466–2290) | 203 ms (171–281) | 10 ms (9–13) | 719 ms (514–858) | 397 MiB (396–402) |
+
+Every median is inside the other side's range. The first three browser
+runs of each side put the candles' first pick at 857 against 560 ms and
+the points' GPU peak at 368 against 365 MiB with ranges apart; three more
+runs, in the opposite order, closed both gaps. The candles' first pick
+falls in two groups (about 510 and about 860 ms) on both sides.

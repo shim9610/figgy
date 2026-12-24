@@ -94,7 +94,7 @@ fn precise_marker_alpha(local_pos: vec2<f32>) -> f32 {
     let p = local_pos * (visual_r + QUAD_MARGIN_PX);
 
     let d = shape_distance(base, p, visual_r, filled);
-    let aa = fwidth(d);
+    let aa = max(fwidth(d), MARKER_AA_MIN_PX);
     // Filled: cover d < 0. Outline/Cross: ~1.5 px stroke centered on the
     // d == 0 contour.
     let edge = marker_edge(d, filled);
@@ -445,7 +445,7 @@ fn mapped_marker_alpha(local_pos: vec2<f32>, radius_px: f32, shape_id: u32) -> f
     let p = local_pos * (visual_r + QUAD_MARGIN_PX);
 
     let d = shape_distance(base, p, visual_r, filled);
-    let aa = fwidth(d);
+    let aa = max(fwidth(d), MARKER_AA_MIN_PX);
     let edge = marker_edge(d, filled);
     return 1.0 - smoothstep(-aa, aa, edge);
 }
@@ -795,7 +795,7 @@ fn fs_sketch(in: VsSketchOut) -> @location(0) vec4<f32> {
 
     let d = sketch_marker_distance(base, p, visual_r, filled, in.wobble_px, in.seed_inst);
 
-    let aa = fwidth(d);
+    let aa = max(fwidth(d), MARKER_AA_MIN_PX);
     let edge = marker_edge(d, filled);
     let alpha = 1.0 - smoothstep(-aa, aa, edge);
     if (alpha <= 0.0) {
