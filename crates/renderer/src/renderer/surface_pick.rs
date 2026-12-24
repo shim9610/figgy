@@ -865,6 +865,7 @@ impl Renderer {
                     style_bg: &style.scatter_bg,
                     style_map_bg: style.scatter_map.as_ref().map(|(bg, _)| bg),
                     value_map_bg: None,
+                    value_map: None,
                     quad_vb: &self.quad_vb,
                     pool_buffer,
                     x: pick.x,

@@ -20,7 +20,9 @@
 //! control. `hexbin` (#692) is a hexagonal grid of 200 × 150 cells, whose
 //! first frame runs the GPU lattice check. `points-linear`,
 //! `points-probability` and `points-mercator` (#699) are 1,000 markers on a
-//! linear, a normal probability and a Web Mercator y axis.
+//! linear, a normal probability and a Web Mercator y axis; their scenes also
+//! time the SVG export with vector data marks (#752), whose first run
+//! compiles the marker emit.
 
 use test_gpu::BlockOn as _;
 #[path = "support/gpu.rs"]
@@ -391,6 +393,24 @@ fn first_frame_and_first_pick() {
             .resolve(),
     );
     let first_pick = started.elapsed();
+    // The SVG export with vector data marks (#752): the first compiles the
+    // marker emit, the later one reuses it.
+    let marks = if name.starts_with("points-") {
+        let svg = |r: &mut Renderer| {
+            let started = std::time::Instant::now();
+            r.export_svg(
+                renderer::ExportSource::chart(&chart, &series),
+                renderer::ExportOptions::document(1.0)
+                    .with_vector_data(renderer::VectorData::Marks),
+            )
+            .block_on()
+            .unwrap();
+            started.elapsed()
+        };
+        Some((svg(&mut r), svg(&mut r)))
+    } else {
+        None
+    };
     for (module, _) in renderer::shader_assembly::MODULES_BY_SET {
         for set in [
             renderer::shader_assembly::ShaderSet::Basic,
@@ -417,4 +437,11 @@ fn first_frame_and_first_pick() {
         peak_after_frame,
         peak_mib(),
     );
+    if let Some((first, later)) = marks {
+        eprintln!(
+            "MEASURE {name} marks: first SVG export {:.3} s, later SVG export {:.3} s",
+            first.as_secs_f64(),
+            later.as_secs_f64(),
+        );
+    }
 }

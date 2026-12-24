@@ -108,6 +108,7 @@ impl PrepareContext<'_> {
                 style_bg: &series.style.scatter_bg,
                 style_map_bg: precise_style_map.map(|m| &m.bind_group),
                 value_map_bg,
+                value_map: self.scatter_value_map_buffers(cfg, precise_style_map.is_some()),
                 quad_vb: &self.quad_vb,
                 pool_buffer: column_buffer,
                 x: x_h,

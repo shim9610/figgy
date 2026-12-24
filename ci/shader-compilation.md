@@ -2073,6 +2073,93 @@ of the Web Mercator scene put every "after" first frame above every
 order, did not (1146–1267 against 1192–1443 ms), and the probability
 scene, which compiles the same modules, shows no change.
 
+## Vector data marks (#752)
+
+The SVG export with `VectorData::Marks` places and styles every marker on
+the GPU with a compute entry, `vector_emit_markers` (`scatter_emit.wgsl`),
+assembled with the scatter module's own functions. So that the emit module
+carries no draw entry, the scatter module's 27 vertex and fragment entries
+move, unchanged, from `scatter_columnar.wgsl` to a fragment of their own,
+`scatter_entry.wgsl`, spliced after it: the draw module holds the same
+declarations in another order, plus the new fragment's header comment.
+No draw binding, bind group layout, uniform, lane or pipeline changes;
+the prewarm contract is regenerated for the scatter module's new source
+keys and lists the emit pipeline. The emit adds one compute pipeline per
+shader set, created by the first export with marks and never prewarmed.
+Its group 3 is its own layout: the value map's two buffers, the pool as
+one storage binding, the output and the parameters.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Scatter (`SCATTER_SHADER_BY_SET`), WGSL bytes | 81,844 | 82,128 | 99,235 | 99,519 |
+| Marker emit (`SCATTER_EMIT_SHADER_BY_SET`), WGSL bytes | – | 78,045 | – | 95,436 |
+
+The sizes are on integration/0.20 at c551de78, which brought the marker
+anti-aliasing floor (#751, below) into both modules; this change still
+adds 284 bytes to the scatter module, as it did on 9dc498de. The timings
+below were taken on 9dc498de: the merge changes no line of this change's
+draw path, and the floor's cost is measured in its own section.
+
+Scenes `points-linear` (basic set) and `points-probability` (full set) of
+`crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`: 1,000 markers, as for #699. The
+lavapipe scenes now also time two SVG exports with marks after the first
+pick. Before is integration/0.20 at 9dc498de; after is this change. Runs
+alternate before and after, each in a fresh process or browser (lavapipe,
+Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360; headed
+Chromium with SwiftShader under Xvfb, 800 × 500, the GPU process's peak
+RSS sampled every 0.1 s). Medians (min–max). Measured on 2026-12-24.
+
+lavapipe, six runs each:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Points, linear, before | 0.32 s (0.29–0.41) | 0.25 s (0.22–0.33) | 0.34 s (0.30–0.53) | 123 MiB (122–124) |
+| Points, linear, after | 0.34 s (0.30–0.39) | 0.31 s (0.23–0.34) | 0.47 s (0.33–0.58) | 124 MiB (122–125) |
+| Points, probability, before | 0.50 s (0.39–0.58) | 0.42 s (0.33–0.53) | 0.76 s (0.57–1.09) | 128 MiB (126–128) |
+| Points, probability, after | 0.51 s (0.39–0.57) | 0.40 s (0.33–0.50) | 0.68 s (0.55–1.25) | 128 MiB (127–129) |
+
+Every median lies inside the other's range. The process's peak at the end
+of a run grows by 14–24 MiB after the change (linear 160 → 183 MiB,
+probability 189 → 203 MiB): the after runs end with the two SVG exports
+with marks, which compile the emit and hold the two 4 MiB chunk buffers.
+
+The SVG export with marks, lavapipe, three runs (after only; the first
+export compiles the emit, the later reuses it):
+
+| Scene | First SVG export | Later SVG export |
+|---|---:|---:|
+| Points, linear | 0.29 s (0.29–0.30) | 0.06 s (0.05–0.06) |
+| Points, probability | 0.47 s (0.46–0.48) | 0.07 s (0.06–0.07) |
+
+Chromium + SwiftShader (linear eight runs each, probability three):
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Points, linear, before | 0.62 s (0.54–0.69) | 0.15 s (0.11–0.18) | 0.30 s (0.24–0.40) | 363 MiB (359–366) |
+| Points, linear, after | 0.66 s (0.58–0.76) | 0.15 s (0.13–0.22) | 0.31 s (0.28–0.38) | 361 MiB (349–367) |
+| Points, probability, before | 0.94 s (0.92–1.09) | 0.14 s (0.12–0.16) | 0.45 s (0.42–0.76) | 464 MiB (463–469) |
+| Points, probability, after | 0.97 s (0.92–1.03) | 0.14 s (0.13–0.18) | 0.49 s (0.45–0.60) | 457 MiB (456–478) |
+
+The first three linear runs put the after first frame at 0.69–0.76 s
+against 0.61–0.69 s; five more of each (eight in all) overlap fully, and
+every median lies inside the other's range.
+
+The emit's own compile, from the compilation capture
+(`all_shader_compilation_times_and_entry_coverage`) and
+`ci/shader_compile.cjs` on Chromium with SwiftShader (three runs):
+
+| Emit | Module, lavapipe | Pipeline, lavapipe | Module, SwiftShader | Pipeline, SwiftShader |
+|---|---:|---:|---:|---:|
+| Basic set | 7 ms | 51 ms | 17 ms (17–26) | 315 ms (293–432) |
+| Full set | 12 ms | 78 ms | 20 ms (20–23) | 533 ms (503–607) |
+
+A first build of the emit stored its record words through `bitcast<f32>`
+of constants such as `0xffffffffu`, NaN patterns, which Tint refuses as a
+constant expression ("value -nan cannot be represented as 'f32'") while
+naga and lavapipe accept them. The output is now an array of words: floats
+are stored by their bits (`bitcast<u32>`) and slot words directly.
+
 ## Marker anti-aliasing floor (#751)
 
 The marker fragments (`precise_marker_alpha`, `mapped_marker_alpha`,
