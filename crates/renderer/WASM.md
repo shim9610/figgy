@@ -1900,6 +1900,12 @@ const png = await map.exportPng(2);
   it shows that the archive does not hold; the JS page fetches exactly
   those ranges (a leaf directory first when a tile is behind one, each
   distinct range once), hands them in and draws again until none is
+  pending. Frames asked for while a chart's ranges are on their way draw
+  at once and join that chart's load, which goes round again for their
+  view, and the charts on one archive share a range in flight, so a pan
+  or several charts on one view do not fetch a range twice. When a range
+  fails, the ones that came are handed in and the frame rejects with the
+  failure (`map_fetch` for `{ url }`); the next frame fetches what is still
   pending. A fetched tile's bytes are copied once from the JS buffer into
   the wasm heap and once from there into the page's GPU tile arena.
   Without `{ keepTiles: true }` the wasm copy is released as soon as a
@@ -1927,9 +1933,9 @@ const png = await map.exportPng(2);
   forms read and replace the map document (`MapConfig`), atomically.
   `exportPng(scale)` fetches what the view needs, then exports. `free()`
   removes the chart. On the wasm page these calls are named `map…` and
-  take the chart id first (`page.mapCamera(id)`); `page.beginExport(id,
-  "png", scale)` exports a map chart, and SVG or PDF is refused with
-  `unsupported_export`.
+  take the chart id first (`page.mapCamera(id)`); `page.exportPng(id,
+  scale)` exports a map chart, and `exportSvg` or `exportPdf` is refused
+  with `unsupported_export`.
 - **Measured** in Chromium with SwiftShader (`map_browser`, a 480 × 360
   canvas, median of three runs): the first map chart on a page takes
   959 ms to its first finished frame, most of it the map pipelines'
