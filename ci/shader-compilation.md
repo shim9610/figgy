@@ -1826,8 +1826,8 @@ first labelled frame pays the label pipelines and the atlas.
 
 Label drag changes three WGSL modules and no pipeline count or bind group
 layout. The map pick target goes from `Rg32Uint` to `Rgba32Uint` (the
-third word says whether a label's text was hit), so the four map pick
-pipelines and the label pick write a four-word target; the label
+third word says whether a label's text was hit), so the three map pick
+pipelines (fill, line, point) and the label pick write a four-word target; the label
 placement sorts dragged labels first and keeps a dragged text inside the
 data area. Module sizes, before and after: `map` 22,035 → 22,307 bytes,
 `map label` 14,921 → 15,228, `map label placement` 19,023 → 19,600.
