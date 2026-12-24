@@ -37,6 +37,10 @@ All geometry work happens here, once: projection, simplification per level,
 thinning, clipping, triangulation and quantization. The deepest level keeps
 every vertex up to the quantization grid (3.7 cm at level 14).
 
+## Benchmarks
+
+Against MapLibre on Natural Earth and an OSM city extract: [BENCHMARKS.md](https://github.com/shim9610/figgy/blob/master/crates/geo/BENCHMARKS.md).
+
 ## Features
 
 Each reader is a Cargo feature: `geojson`, `shapefile`, `flatgeobuf` and

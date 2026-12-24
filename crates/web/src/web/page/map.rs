@@ -54,6 +54,18 @@ pub(crate) struct MapState {
     /// What the gesture in progress moves: a decoration or annotation and
     /// its resize handle, or the camera (a press on the map).
     press: Option<Press>,
+    /// The selection's clock: a generation that moves when a pick is
+    /// begun (`_mapHit`), on every selection call (`selectDecoration`,
+    /// `selectAnnotation`, `clearSelection`, `stepSelection`, `setDocument`,
+    /// every press), whether or not it changes anything, and on
+    /// every other document change but a camera move or resize. A pick's
+    /// step records the tick it was begun at.
+    selection_clock: u64,
+    /// The tick of the call that set the selection last: a pick's begin
+    /// tick, or the tick of any other call. `mapPick` applies a step only
+    /// if it was begun after this, so the selection call made last always
+    /// wins, whichever finishes first.
+    selection_at: u64,
 }
 
 /// What a pointer press grabbed.
@@ -140,11 +152,14 @@ fn feature_value(ranges: &PmTilesRanges, feature: MapFeature) -> serde_json::Val
 
 /// A map pick between its steps (#722): begun by the page (`_mapHit`),
 /// awaited by `wait()`, which borrows only this step, and applied by the
-/// page (`mapPick`, `mapHover`).
+/// page (`mapPick`, `mapHover`). It records the chart it was begun on and
+/// the tick of that chart's selection clock it was begun at.
 #[wasm_bindgen]
 pub struct FiggyMapHit {
     ticket: Option<MapPickTicket>,
     picked: Option<MapFeature>,
+    chart: MapChartId,
+    begun: u64,
 }
 
 #[wasm_bindgen]
@@ -167,7 +182,9 @@ impl FiggyPage {
     /// `_mapSupplyMetadata`. With `keep_tiles` the reader keeps every
     /// payload until the archive is removed; otherwise a payload is
     /// released once a chart's frame made it resident. The JS page's
-    /// `addMapArchive` fetches both. An id already on the page is refused.
+    /// `addMapArchive` fetches the head; it fetches the metadata after the
+    /// first chart on the archive has its first view, or when a hover or
+    /// pick needs it. An id already on the page is refused.
     #[wasm_bindgen(js_name = _addMapArchive, unchecked_return_type = "[number, number]")]
     pub fn add_map_archive(
         &mut self,
@@ -320,6 +337,8 @@ impl FiggyPage {
                 snap_modifier: false,
                 dragging: false,
                 press: None,
+                selection_clock: 0,
+                selection_at: 0,
             }),
         });
         self.map(&id)?.frame().map(|_| ())
@@ -430,9 +449,14 @@ impl FiggyPage {
     pub fn map_hit(&mut self, chart: &str, x: f32, y: f32) -> Result<FiggyMapHit, JsValue> {
         let ctx = self.map(chart)?;
         let point = ctx.document_point(x, y);
+        let begun = ctx.next_selection_tick()?;
+        let ticket = ctx.s.frame.pick(point).map_err(js_err)?;
+        ctx.s.selection_clock = begun;
         Ok(FiggyMapHit {
-            ticket: Some(ctx.s.frame.pick(point).map_err(js_err)?),
+            ticket: Some(ticket),
             picked: None,
+            chart: ctx.s.map,
+            begun,
         })
     }
 
@@ -450,6 +474,10 @@ impl FiggyPage {
     /// Select the feature an awaited `_mapHit` step found (or, with
     /// `toggle`, toggle it off) and return the selection with its layer
     /// name and attributes, or `null`. The decoration selection is cleared.
+    /// A step overtaken since it was begun (by a later pick's begin, or by
+    /// any selection call or document change other than a camera move or
+    /// resize, applied or not, or because the chart under this id is
+    /// another one) changes nothing and returns the selection as it stands.
     #[wasm_bindgen(js_name = mapPick, unchecked_return_type = "FiggyMapFeature | null")]
     pub fn map_pick(
         &mut self,
@@ -458,6 +486,13 @@ impl FiggyPage {
         toggle: bool,
     ) -> Result<JsValue, JsValue> {
         let mut ctx = self.map(chart)?;
+        if hit.chart != ctx.s.map || hit.begun <= ctx.s.selection_at {
+            let value = ctx
+                .config()?
+                .selected
+                .map(|feature| feature_value(&ctx.archive.ranges, feature));
+            return to_js(&value);
+        }
         let picked = hit.picked;
         let selected = ctx.edit(|config| {
             config.decorations.selected = None;
@@ -468,6 +503,9 @@ impl FiggyPage {
             };
             config.selected
         })?;
+        // The selection is this pick's, as of its begin: a pick begun
+        // after it, and still waiting, applies over it.
+        ctx.s.selection_at = hit.begun;
         let value = selected.map(|feature| feature_value(&ctx.archive.ranges, feature));
         to_js(&value)
     }
@@ -654,6 +692,17 @@ impl MapCtx<'_> {
     }
 }
 
+/// Whether document point `p` lies inside `area` within the resize
+/// handles' size of one of its edges: the band where a press selects the
+/// data area instead of panning the map.
+fn on_edge_band(area: renderer::layout::RectF, p: [f32; 2]) -> bool {
+    let band = model::resize::HANDLE_SIZE;
+    let (x0, y0) = (area.x, area.y);
+    let (x1, y1) = (area.x + area.width, area.y + area.height);
+    let inside = p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1;
+    inside && (p[0] - x0 < band || x1 - p[0] < band || p[1] - y0 < band || y1 - p[1] < band)
+}
+
 /// The world's width in logical pixels at `zoom` (512-pixel tiles).
 fn world_px(zoom: f64) -> f64 {
     512.0 * zoom.exp2()
@@ -674,6 +723,7 @@ impl MapCtx<'_> {
     /// `height`: validated and prepared before the SSOT changes, so the old
     /// document stays on failure.
     fn set_document_text(&mut self, text: &str, width: u32, height: u32) -> Result<(), JsValue> {
+        let tick = self.next_selection_tick()?;
         validate_size((width, height))?;
         let next = parse_config(text)?;
         let scale = super::radial_scale(self.surface.size(), (width, height));
@@ -682,6 +732,9 @@ impl MapCtx<'_> {
         self.s.frame = frame;
         self.s.annotations = annotations;
         self.s.size = (width, height);
+        // A selection call: it overtakes the picks in flight even when the
+        // document is the same.
+        self.mark_selection(tick);
         Ok(())
     }
 
@@ -707,8 +760,9 @@ impl MapCtx<'_> {
 
     /// The decoration or annotation under a physical canvas point, as its
     /// element id: what a press there would select. Over the map away from
-    /// the title, legend and scale bar it is `undefined` unless the data
-    /// area is selected (a press there pans).
+    /// the title, legend and scale bar it is `undefined` (a press there
+    /// pans), except within the resize handles' size of the data area's
+    /// edges, or anywhere over the data area once it is selected.
     fn hit_test(&self, x: f32, y: f32) -> Result<Option<String>, JsValue> {
         self.probe(self.document_point(x, y))
     }
@@ -729,7 +783,10 @@ impl MapCtx<'_> {
         let Some(key) = f.decoration_id(id) else {
             return Ok(None);
         };
-        if key == DecorationId::DataArea && c.decorations.selected != Some(key.clone()) {
+        if key == DecorationId::DataArea
+            && c.decorations.selected != Some(key.clone())
+            && !on_edge_band(f.annotation_space().plot, point)
+        {
             return Ok(None);
         }
         Ok(Some(key.element_id()))
@@ -753,10 +810,13 @@ impl MapCtx<'_> {
             ),
             None => None,
         };
+        let tick = self.next_selection_tick()?;
         self.edit(|config| {
             config.selected = None;
             config.decorations.selected = selected;
         })?;
+        // A selection call, also when the decoration was selected already.
+        self.mark_selection(tick);
         self.s.drag_snap.release();
         Ok(())
     }
@@ -791,6 +851,15 @@ impl MapCtx<'_> {
     /// selected and dragged by `onMove`; a press on the map pans it. Returns
     /// whether a decoration or annotation is selected.
     fn on_press(&mut self, x: f32, y: f32) -> Result<bool, JsValue> {
+        // Every press is a selection call: it keeps, selects or clears a
+        // decoration, so a pick begun before it never applies over it.
+        let tick = self.next_selection_tick()?;
+        let pressed = self.press_at(x, y);
+        self.mark_selection(tick);
+        pressed
+    }
+
+    fn press_at(&mut self, x: f32, y: f32) -> Result<bool, JsValue> {
         let point = self.document_point(x, y);
         self.s.press = None;
         if let Some(selected) = self.selected_target()
@@ -929,10 +998,14 @@ impl MapCtx<'_> {
             )?)),
             None => None,
         };
+        let tick = self.next_selection_tick()?;
         let mut next = self.config()?.clone();
         next.decorations.selected = selected;
         next.selected = None;
-        self.adopt(next)
+        self.adopt(next)?;
+        // A selection call, also when the annotation was selected already.
+        self.mark_selection(tick);
+        Ok(())
     }
 
     fn selected_annotation(&self) -> Option<String> {
@@ -1073,11 +1146,31 @@ impl MapCtx<'_> {
         to_js(&crate::annotation_preview_value(&item, placed))
     }
 
+    /// The selection clock's next tick; refused once the counter is
+    /// exhausted, before anything changes.
+    fn next_selection_tick(&self) -> Result<u64, JsValue> {
+        self.s
+            .selection_clock
+            .checked_add(1)
+            .ok_or_else(|| web_error("counter_exhausted", "the map selection clock is exhausted"))
+    }
+
+    /// Record that a call other than a pick set the selection at `tick`
+    /// (from `next_selection_tick` before the call changed anything).
+    fn mark_selection(&mut self, tick: u64) {
+        self.s.selection_clock = self.s.selection_clock.max(tick);
+        self.s.selection_at = self.s.selection_clock;
+    }
+
     fn clear_selection(&mut self) -> Result<(), JsValue> {
+        // A clear overtakes a pick in flight even when nothing was
+        // selected: the pick was asked for before "nothing selected".
+        let tick = self.next_selection_tick()?;
         self.edit(|config| {
             config.decorations.selected = None;
             config.selected = None;
         })?;
+        self.mark_selection(tick);
         self.s.drag_snap.release();
         Ok(())
     }
@@ -1085,6 +1178,11 @@ impl MapCtx<'_> {
     /// Step the feature selection (`MapChartMut::step_selection`): `dx`
     /// steps features in the layer, `dy` layers. Returns whether it moved.
     fn step_selection(&mut self, dx: i32, dy: i32) -> Result<bool, JsValue> {
+        // The renderer steps its stored document itself, so the adopted
+        // document below matches the stored one: the step marks the
+        // selection itself, and like a clear overtakes a pick in flight
+        // even when it does not move.
+        let tick = self.next_selection_tick()?;
         let moved = self
             .renderer
             .map_chart(self.s.map)
@@ -1094,6 +1192,7 @@ impl MapCtx<'_> {
             let config = self.config()?.clone();
             self.adopt(config)?;
         }
+        self.mark_selection(tick);
         Ok(moved)
     }
 
@@ -1263,6 +1362,14 @@ impl MapCtx<'_> {
         guides: renderer::layout::SnapGuides,
     ) -> Result<(Arc<MapFrame>, Arc<BoundedAnnotationFrame>), JsValue> {
         let previous = self.config()?.clone();
+        // Every document change but a camera move (or none, a resize)
+        // overtakes the picks in flight, whatever it does to the selection.
+        let camera_only = {
+            let mut probe = previous.clone();
+            probe.camera = next.camera;
+            probe == next
+        };
+        let tick = self.next_selection_tick()?;
         self.renderer
             .map_chart(self.s.map)
             .and_then(|mut chart| chart.set_config(next))
@@ -1280,6 +1387,8 @@ impl MapCtx<'_> {
                 .map_chart(self.s.map)
                 .and_then(|mut chart| chart.set_config(previous))
                 .map_err(js_err)?;
+        } else if !camera_only {
+            self.mark_selection(tick);
         }
         prepared
     }

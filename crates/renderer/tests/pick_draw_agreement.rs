@@ -644,6 +644,115 @@ fn every_marker_shape_picks_where_it_is_drawn() {
     }
 }
 
+/// #751: a filled square's coverage is the anti-aliased distance at every
+/// pixel, wherever its centre falls. Coarse derivatives read `fwidth(d)` as
+/// exactly zero in a 2x2 block across the square's diagonal crease, which
+/// put a line of uncovered pixels inside the square on SwiftShader and a
+/// hard, unsmoothed pixel at its corners on lavapipe. Each square here has a
+/// centre whose x and y fractions are equal (the diagonal runs through
+/// pixel centres) or differ; at 1x and 2x every pixel within the quad has
+/// the coverage `1 - smoothstep(-aa, aa, d)` of its centre's distance `d`
+/// for some width `aa` from the floor (0.5 px) to a corner's finite
+/// difference (2 px).
+#[test]
+fn square_markers_cover_by_distance_at_every_pixel() {
+    // Logical pixel offsets of each centre from a whole pixel: equal
+    // fractions on the diagonal, then two that differ.
+    const OFFSETS: [(f64, f64); 10] = [
+        (0.0, 0.0),
+        (0.125, 0.125),
+        (0.25, 0.25),
+        (0.375, 0.375),
+        (0.5, 0.5),
+        (0.625, 0.625),
+        (0.75, 0.75),
+        (0.875, 0.875),
+        (0.25, 0.5),
+        (0.7, 0.2),
+    ];
+    const SIZE: f32 = 4.0;
+    const SNAP_PX: f64 = 1.0 / 16.0;
+    let chart = bare_chart();
+    // Data → logical pixel is affine; invert it from two points.
+    let (x0, y0) = data_to_px(&chart, 0.0, 0.0, 1.0);
+    let (x1, y1) = data_to_px(&chart, 10.0, 10.0, 1.0);
+    let to_data = |px: f64, py: f64| (10.0 * (px - x0) / (x1 - x0), 10.0 * (py - y0) / (y1 - y0));
+    let centres: Vec<(f64, f64)> = OFFSETS
+        .iter()
+        .enumerate()
+        .map(|(i, (fx, fy))| {
+            let col = (i % 5) as f64;
+            let row = (i / 5) as f64;
+            (
+                (x0 + 20.0).floor() + 30.0 * col + fx,
+                (y1 + 20.0).floor() + 30.0 * row + fy,
+            )
+        })
+        .collect();
+    let (xs, ys) = centres.iter().map(|&(px, py)| to_data(px, py)).unzip();
+    let mut renderer = renderer();
+    upload_xy(&mut renderer, xs, ys);
+    let series = [scatter("square", ScatterShape::SquareFilled, SIZE, RED)];
+    let coverage = |d: f64, aa: f64| {
+        let t = ((d + aa) / (2.0 * aa)).clamp(0.0, 1.0);
+        1.0 - t * t * (3.0 - 2.0 * t)
+    };
+    for scale in [1.0f32, 2.0] {
+        let img = renderer
+            .export_rgba(
+                renderer::ExportSource::chart(&chart, &series),
+                renderer::ExportOptions::panel(scale).with_clear(Color::WHITE),
+            )
+            .block_on()
+            .unwrap();
+        let s = f64::from(scale);
+        // The square's half side in export pixels (`visual_shape_radius`).
+        let half = f64::from(SIZE) * s * 0.886_226_95;
+        let mut failures = Vec::new();
+        for (i, &(lx, ly)) in centres.iter().enumerate() {
+            let (cx, cy) = (lx * s, ly * s);
+            let reach = half + 2.0 * s;
+            for y in (cy - reach).floor() as u32..(cy + reach).ceil() as u32 {
+                for x in (cx - reach).floor() as u32..(cx + reach).ceil() as u32 {
+                    let d = (f64::from(x) + 0.5 - cx)
+                        .abs()
+                        .max((f64::from(y) + 0.5 - cy).abs())
+                        - half;
+                    let [r, g, b, a] = pixel(&img, x, y);
+                    assert_eq!((r, a), (255, 255), "red over white at ({x}, {y})");
+                    // Red over white: green and blue fall with coverage.
+                    let drawn = 1.0 - f64::from(g.max(b)) / 255.0;
+                    // Rasterizers snap the quad's corners to a subpixel grid
+                    // and interpolate in f32, which moves `d` by a fraction of
+                    // a pixel (SwiftShader by up to about 1/20 px).
+                    // Coverage is monotonic in `d` and in `aa`, so its range
+                    // is spanned by the four corners.
+                    let ends = [
+                        coverage(d - SNAP_PX, 0.5),
+                        coverage(d - SNAP_PX, 2.0),
+                        coverage(d + SNAP_PX, 0.5),
+                        coverage(d + SNAP_PX, 2.0),
+                    ];
+                    let lo = ends.iter().copied().fold(f64::INFINITY, f64::min);
+                    let hi = ends.iter().copied().fold(0.0, f64::max);
+                    let slack = 3.0 / 255.0;
+                    if drawn < lo - slack || drawn > hi + slack {
+                        failures.push(format!(
+                            "square {i} at ({cx:.3}, {cy:.3}), pixel ({x}, {y}): d {d:.3}, coverage {drawn:.3} outside {lo:.3}..{hi:.3}"
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{scale}x: {} pixels off their distance coverage:\n{}",
+            failures.len(),
+            failures[..failures.len().min(12)].join("\n")
+        );
+    }
+}
+
 /// G10: a marker drawn at radius zero still paints (an outline is a dot of
 /// the stroke's half width, a filled shape its anti-aliased point) and picks
 /// where it paints, whichever way the radius reaches zero: the series size,

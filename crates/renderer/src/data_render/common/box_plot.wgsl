@@ -721,7 +721,7 @@ fn fs_box_plot(in: BoxVsOut) -> @location(0) vec4<f32> {
     // derivative needs uniform control flow.
     let filled = in.metrics.w > 0.5;
     let d = shape_distance(u32(in.rect.w), in.local - in.rect.xy, in.rect.z, filled);
-    let aa = fwidth(d);
+    let aa = max(fwidth(d), MARKER_AA_MIN_PX);
     if (in.draws == BOX_DRAW_BODY) {
         let c = box_body_color(in);
         if (c.a <= 0.0) {
