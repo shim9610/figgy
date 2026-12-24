@@ -1891,8 +1891,23 @@ const png = await map.exportPng(2);
   reads an archive over byte ranges: `source` is `{ url }` (HTTP range
   requests; a server that answers the whole file is sliced) or
   `{ fetchRange(offset, length) }`, the host's own reader, which resolves
-  to a `Uint8Array`. The page fetches the first 16 KiB and the metadata
-  (the layer table) once; every chart added on that archive id
+  to a `Uint8Array`. `addMapArchive` fetches only the first 16 KiB (the
+  header and root directory). The metadata, the layer table with every
+  feature's attributes (megabytes on a large archive, and nothing a frame
+  draws), is fetched once the first chart on the archive has its first
+  view, so on a slow connection the view's tiles do not wait behind it.
+  `hover` and `pick` wait for it before they report a feature; a call to
+  `selection()` or `stepSelection()` made before it is in asks for it and
+  reports the feature without its layer name and attributes (`layerName`
+  `null`, `attributes` empty) and does not wrap at a layer's last feature.
+  A failed metadata fetch rejects the `hover` or `pick` that waits for it
+  (`map_fetch`), and the next one fetches it again. With `{ url }`, tile
+  and leaf directory ranges are fetched with `cache: "no-store"`: Chrome
+  lets one request at a time fill a URL's cache entry, so the ranges of one
+  view would otherwise come one round trip after another. They come in
+  parallel, at the cost of the browser's HTTP cache for tiles on a later
+  visit; the head and the metadata stay cacheable. Every chart added on
+  that archive id
   (`addMapChart(id, canvas, archive, document, width, height)`) shares the
   archive's reader and its tiles on the GPU. `removeMapArchive(id)` is
   refused with `in_use` while a chart reads it.

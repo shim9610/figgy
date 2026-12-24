@@ -167,7 +167,9 @@ impl FiggyPage {
     /// `_mapSupplyMetadata`. With `keep_tiles` the reader keeps every
     /// payload until the archive is removed; otherwise a payload is
     /// released once a chart's frame made it resident. The JS page's
-    /// `addMapArchive` fetches both. An id already on the page is refused.
+    /// `addMapArchive` fetches the head; it fetches the metadata after the
+    /// first chart on the archive has its first view, or when a hover or
+    /// pick needs it. An id already on the page is refused.
     #[wasm_bindgen(js_name = _addMapArchive, unchecked_return_type = "[number, number]")]
     pub fn add_map_archive(
         &mut self,
