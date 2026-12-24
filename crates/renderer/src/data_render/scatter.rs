@@ -74,6 +74,7 @@ pub(crate) const SCATTER_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBy
     "data_render/common/marker.wgsl",
     "data_render/scatter_columnar.wgsl",
     "data_render/common/column_lanes.wgsl",
+    "data_render/common/vector_emit.wgsl",
     "data_render/scatter_emit.wgsl",
 );
 /// The full assembly of [`SCATTER_SHADER_BY_SET`]: the module a chart with an axis

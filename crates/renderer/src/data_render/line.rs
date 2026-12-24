@@ -22,7 +22,35 @@ pub(crate) const LINE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cr
     "data_render/common/arc_walk.wgsl",
     "data_render/common/data_pick.wgsl",
     "data_render/line_columnar.wgsl",
+    "data_render/line_entry.wgsl",
     "data_render/parallel_columnar.wgsl",
+);
+/// The vector export's line module (#752): the line module's functions
+/// without its draw entries (`line_entry.wgsl`) and the parallel
+/// coordinates it also holds, and the emit entries (`line_emit.wgsl`), so
+/// the export places each stroke and fill piece with the draw's own
+/// functions.
+pub(crate) const LINE_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    "data_render/common/style.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/sample_validity.wgsl",
+    "data_render/common/project_3d.wgsl",
+    "data_render/common/view_depth.wgsl",
+    "data_render/common/depth_cue.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/sketch_noise.wgsl",
+    "data_render/common/arc_pair.wgsl",
+    "data_render/common/line_stroke.wgsl",
+    "data_render/common/line_step.wgsl",
+    "data_render/common/area_piece.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/arc_walk.wgsl",
+    "data_render/common/data_pick.wgsl",
+    "data_render/line_columnar.wgsl",
+    "data_render/common/vector_emit.wgsl",
+    "data_render/line_emit.wgsl",
 );
 /// The full assembly of [`LINE_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.

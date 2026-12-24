@@ -2,11 +2,13 @@
 //! marks, one fixed-size chunk at a time.
 //!
 //! A panel exported with [`VectorData::Marks`] is written as its frame
-//! draws its data slot: for every data piece its series' bodies, then for
-//! every piece the picked highlights, each clipped to its piece. Each layer
-//! is handed to the marker emit (`data_render/scatter_emit.wgsl`) with the
-//! bind groups its draw binds, so the emit places and styles every mark with
-//! the draw's own functions, and writes up to
+//! draws its data slot: for every data piece every series' area fill, then
+//! every series' stems, error bars, line and markers, then for every piece
+//! the picked highlights, each clipped to its piece. Each layer is handed to
+//! the emit entry of its draw's module (`data_render/scatter_emit.wgsl`,
+//! `line_emit.wgsl`, `errorbar_emit.wgsl`) with the bind groups its draw
+//! binds, so the emit places and styles every mark with the draw's own
+//! functions, and writes up to
 //! [`crate::vector_export::CHUNK_RECORDS`] records into one output buffer of
 //! [`crate::vector_export::VECTOR_MARKS_CHUNK_BYTES`]. The buffer is copied
 //! into one `MAP_READ` buffer of the same size, read once by
@@ -22,68 +24,181 @@ use super::*;
 use crate::gpu_readback::GpuReadback;
 use crate::vector_export::{CHUNK_RECORDS, HEADER_BYTES, MarksViewport, RECORD_BYTES, VectorOut};
 
-/// The emit's parameters (`VectorEmitParams` in `scatter_emit.wgsl`).
+/// An emit dispatch's parameters (`VectorEmitParams` in
+/// `common/vector_emit.wgsl`).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct VectorEmitParamsGpu {
-    x_base: u32,
-    y_base: u32,
-    style_index_base: u32,
-    color_base: u32,
-    size_base: u32,
+    /// Lane bases, in the entry's order.
+    bases: [u32; 8],
     flags: u32,
     first: u32,
     count: u32,
+    /// Records per instance.
+    per: u32,
 }
 
+/// `scatter_emit.wgsl`'s flags.
 const EMIT_HAS_STYLE_INDEX: u32 = 1;
 const EMIT_HAS_COLOR: u32 = 2;
 const EMIT_HAS_SIZE: u32 = 4;
 const EMIT_RING: u32 = 8;
-/// `@workgroup_size` of `vector_emit_markers`.
+/// `line_emit.wgsl`'s `LINE_EMIT_HAS_ARC`.
+const LINE_EMIT_HAS_ARC: u32 = 1;
+/// `errorbar_emit.wgsl`'s `ERRORBAR_EMIT_HAS_STYLE_INDEX`.
+const ERRORBAR_EMIT_HAS_STYLE_INDEX: u32 = 1;
+/// `@workgroup_size` of every emit entry.
 const EMIT_WORKGROUP: u32 = 64;
+/// The quads of one error bar (`vs_main`'s 36 vertices).
+const ERRORBAR_QUADS: u32 = 6;
+/// A series' body layers in draw order (`issue_series_data`): stems, error
+/// bars, the line and the markers.
+const BODY_LAYERS: usize = 4;
 
-/// The marker emit's pipeline and the layouts and neutral bindings it is
-/// dispatched with, compiled on the first export with data marks.
+/// Which emit entry a dispatch runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EmitEntry {
+    /// `vector_emit_markers`: markers and picked rings.
+    Markers,
+    /// `vector_emit_line_pieces`: a line's stroke pieces.
+    LinePieces,
+    /// `vector_emit_area_pieces`: a line's fill pieces.
+    AreaPieces,
+    /// `vector_emit_errorbars`: the quads of error bars.
+    ErrorBars,
+    /// `vector_emit_stems`: stems.
+    Stems,
+}
+
+impl EmitEntry {
+    /// How the chunk's records are written.
+    fn chunk(self) -> crate::vector_export::ChunkKind {
+        use crate::vector_export::ChunkKind;
+        match self {
+            Self::Markers => ChunkKind::Markers,
+            Self::LinePieces | Self::Stems => ChunkKind::Strokes,
+            Self::AreaPieces => ChunkKind::Fills,
+            Self::ErrorBars => ChunkKind::Quads,
+        }
+    }
+}
+
+/// The emit modules a vector export needs: one per draw module whose layers
+/// it writes.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct EmitFamilies {
+    markers: bool,
+    lines: bool,
+    errorbars: bool,
+}
+
+impl EmitFamilies {
+    /// Every emit module.
+    #[cfg(test)]
+    pub(crate) const ALL: Self = Self {
+        markers: true,
+        lines: true,
+        errorbars: true,
+    };
+
+    /// The modules the panels of `frame` draw with.
+    pub(crate) fn of(frame: &ExportFrame) -> Self {
+        let mut families = Self::default();
+        for s in frame.items.iter().flat_map(|item| &item.series) {
+            families.markers |= s.scatter.is_some() || !s.picked.is_empty();
+            families.lines |= s.line.is_some() || s.area.is_some();
+            families.errorbars |= s.errorbar.is_some() || s.stem.is_some();
+        }
+        families
+    }
+}
+
+/// The emit pipelines and the layouts and neutral bindings they are
+/// dispatched with, each module compiled on the first export that writes
+/// its layers.
 pub(in crate::renderer) struct VectorEmit {
     /// The shader set the emit was compiled for: the renderer's, so a
     /// chart with an axis break or a probability axis places its marks as
     /// its draw does.
     set: crate::shader_assembly::ShaderSet,
-    pipeline: wgpu::ComputePipeline,
-    /// Group 3: the value map (0, 1), the pool (2), the output (3) and the
-    /// parameters (4).
+    layout: wgpu::PipelineLayout,
+    /// Group 3: the value map (0, 1), the pool (2), the output (3), the
+    /// parameters (4) and a line's arc pairs (5).
     group3: wgpu::BindGroupLayout,
-    /// The style map of a series without one: no slot, no override, no
-    /// index, so `resolve_mapped_style` returns the series' style.
+    /// The style map of a layer without one: no slot, no override, no
+    /// index, so the style map resolves to the layer's style.
     neutral_style_map: data_render::ScatterStyleMap,
+    /// `vector_emit_markers`.
+    markers: Option<wgpu::ComputePipeline>,
+    /// `vector_emit_line_pieces` and `vector_emit_area_pieces`.
+    lines: Option<[wgpu::ComputePipeline; 2]>,
+    /// `vector_emit_errorbars` and `vector_emit_stems`.
+    errorbars: Option<[wgpu::ComputePipeline; 2]>,
+}
+
+impl VectorEmit {
+    fn pipeline(&self, entry: EmitEntry) -> Option<&wgpu::ComputePipeline> {
+        match entry {
+            EmitEntry::Markers => self.markers.as_ref(),
+            EmitEntry::LinePieces => self.lines.as_ref().map(|p| &p[0]),
+            EmitEntry::AreaPieces => self.lines.as_ref().map(|p| &p[1]),
+            EmitEntry::ErrorBars => self.errorbars.as_ref().map(|p| &p[0]),
+            EmitEntry::Stems => self.errorbars.as_ref().map(|p| &p[1]),
+        }
+    }
 }
 
 impl Renderer {
-    /// Compile the marker emit of the renderer's shader set unless it is
-    /// compiled.
-    pub(in crate::renderer) fn ensure_vector_emit(&mut self) -> Result<()> {
+    /// Compile the emit modules of `families` for the renderer's shader set
+    /// unless they are compiled.
+    pub(in crate::renderer) fn ensure_vector_emit(&mut self, families: EmitFamilies) -> Result<()> {
         let set = self.shader_set();
-        if self
-            .vector_emit
-            .as_ref()
-            .is_some_and(|emit| emit.set == set)
-        {
-            return Ok(());
+        if self.vector_emit.as_ref().is_none_or(|emit| emit.set != set) {
+            self.vector_emit = Some(self.vector_emit_layouts(set)?);
         }
         let device = &self.device;
-        let shader = crate::gpu_compile::shader_module(
-            device,
-            wgpu::ShaderModuleDescriptor {
-                label: Some("figgy vector marks emit shader"),
-                source: wgpu::ShaderSource::Wgsl(
-                    data_render::SCATTER_EMIT_SHADER_BY_SET
-                        .of(set)
-                        .source()
-                        .into(),
-                ),
-            },
-        );
+        let cache = self.pipeline_cache.as_ref();
+        let Some(emit) = self.vector_emit.as_mut() else {
+            return Err(FiggyError::internal("the emit layouts were just made"));
+        };
+        if families.markers && emit.markers.is_none() {
+            let [markers] = emit_pipelines(
+                device,
+                cache,
+                &emit.layout,
+                "figgy vector marks marker emit shader",
+                data_render::SCATTER_EMIT_SHADER_BY_SET.of(set).source(),
+                ["vector_emit_markers"],
+            );
+            emit.markers = Some(markers);
+        }
+        if families.lines && emit.lines.is_none() {
+            emit.lines = Some(emit_pipelines(
+                device,
+                cache,
+                &emit.layout,
+                "figgy vector marks line emit shader",
+                data_render::LINE_EMIT_SHADER_BY_SET.of(set).source(),
+                ["vector_emit_line_pieces", "vector_emit_area_pieces"],
+            ));
+        }
+        if families.errorbars && emit.errorbars.is_none() {
+            emit.errorbars = Some(emit_pipelines(
+                device,
+                cache,
+                &emit.layout,
+                "figgy vector marks error bar emit shader",
+                data_render::ERRORBAR_EMIT_SHADER_BY_SET.of(set).source(),
+                ["vector_emit_errorbars", "vector_emit_stems"],
+            ));
+        }
+        Ok(())
+    }
+
+    /// The layouts and neutral bindings every emit module of `set` is
+    /// dispatched with.
+    fn vector_emit_layouts(&self, set: crate::shader_assembly::ShaderSet) -> Result<VectorEmit> {
+        let device = &self.device;
         let uniform = crate::gpu_compile::uniform_entry;
         let storage = crate::gpu_compile::storage_entry;
         let group3 = crate::gpu_compile::bind_group_layout(
@@ -96,6 +211,7 @@ impl Renderer {
                     storage(2, true),
                     storage(3, false),
                     uniform(4),
+                    storage(5, true),
                 ],
             },
         );
@@ -112,18 +228,6 @@ impl Renderer {
                 immediate_size: 0,
             },
         );
-        let pipeline = crate::gpu_compile::compute_pipeline(
-            device,
-            self.pipeline_cache.as_ref(),
-            &wgpu::ComputePipelineDescriptor {
-                label: Some("figgy vector marks emit pipeline"),
-                layout: Some(&layout),
-                module: &shader,
-                entry_point: Some("vector_emit_markers"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                cache: None,
-            },
-        );
         let neutral_style_map = data_render::create_scatter_style_map(
             device,
             &self.per_point_style_map_bgl,
@@ -136,36 +240,269 @@ impl Renderer {
                 _pad: 0,
             },
         )?;
-        self.vector_emit = Some(VectorEmit {
+        Ok(VectorEmit {
             set,
-            pipeline,
+            layout,
             group3,
             neutral_style_map,
-        });
-        Ok(())
+            markers: None,
+            lines: None,
+            errorbars: None,
+        })
     }
+}
+
+/// Compile `source` and the pipelines of its emit `entries`.
+fn emit_pipelines<const N: usize>(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    layout: &wgpu::PipelineLayout,
+    label: &'static str,
+    source: String,
+    entries: [&'static str; N],
+) -> [wgpu::ComputePipeline; N] {
+    let shader = crate::gpu_compile::shader_module(
+        device,
+        wgpu::ShaderModuleDescriptor {
+            label: Some(label),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        },
+    );
+    entries.map(|entry| {
+        crate::gpu_compile::compute_pipeline(
+            device,
+            cache,
+            &wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(layout),
+                module: &shader,
+                entry_point: Some(entry),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            },
+        )
+    })
 }
 
 /// One emit dispatch's inputs: a layer's bind groups and columns.
 struct EmitSource<'a> {
+    entry: EmitEntry,
     transform_bg: &'a wgpu::BindGroup,
     style_bg: &'a wgpu::BindGroup,
     style_map_bg: Option<&'a wgpu::BindGroup>,
     value_map: Option<&'a data_render::PointValueMapBuffers>,
     pool_buffer: &'a wgpu::Buffer,
-    x: ColumnHandle,
-    y: ColumnHandle,
-    style_index: Option<ColumnHandle>,
-    color_value: Option<ColumnHandle>,
-    size_value: Option<ColumnHandle>,
+    /// A dashed line's arc pairs.
+    arc: Option<&'a wgpu::Buffer>,
+    /// The columns the entry reads, by its lane base order.
+    columns: [Option<ColumnHandle>; 8],
+    flags: u32,
     /// The instances the layer draws: `first..first + count`.
     first: u32,
     count: u32,
-    ring: bool,
+    /// Records per instance.
+    per: u32,
 }
 
-/// Which pass of a panel's data slot the cursor is in: the bodies of every
-/// piece, then the picked highlights of every piece.
+/// The segments of a polyline of `points` points.
+fn segments(points: usize) -> u32 {
+    points.saturating_sub(1).min(u32::MAX as usize) as u32
+}
+
+/// The step pieces of a strip of `verts_per_instance` vertices per
+/// segment: `strip_vertex_count` gives `6 * pieces - 2`.
+fn strip_pieces(verts_per_instance: u32) -> u32 {
+    (verts_per_instance + 2) / 6
+}
+
+impl<'a> EmitSource<'a> {
+    fn area(layer: &'a PreparedAreaLayer, transform: Option<&'a wgpu::BindGroup>) -> Self {
+        let points = layer
+            .x
+            .len_values
+            .min(layer.y.len_values)
+            .min(layer.base.len_values);
+        Self {
+            entry: EmitEntry::AreaPieces,
+            transform_bg: transform.unwrap_or(&layer.transform_bg),
+            style_bg: &layer.style_bg,
+            style_map_bg: None,
+            value_map: None,
+            pool_buffer: &layer.pool_buffer,
+            arc: None,
+            columns: [
+                Some(layer.x),
+                Some(layer.y),
+                Some(layer.base),
+                None,
+                None,
+                None,
+                None,
+                None,
+            ],
+            flags: 0,
+            first: 0,
+            count: segments(points),
+            per: strip_pieces(layer.verts_per_instance),
+        }
+    }
+
+    fn line(layer: &'a PreparedLineLayer, transform: Option<&'a wgpu::BindGroup>) -> Self {
+        let arc = layer.arc.as_ref().map(|(buffer, _)| buffer);
+        Self {
+            entry: EmitEntry::LinePieces,
+            transform_bg: transform.unwrap_or(&layer.transform_bg),
+            style_bg: &layer.style_bg,
+            style_map_bg: None,
+            value_map: None,
+            pool_buffer: &layer.pool_buffer,
+            arc,
+            columns: [
+                Some(layer.x),
+                Some(layer.y),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ],
+            flags: if arc.is_some() { LINE_EMIT_HAS_ARC } else { 0 },
+            first: 0,
+            count: segments(layer.x.len_values.min(layer.y.len_values)),
+            per: strip_pieces(layer.verts_per_instance),
+        }
+    }
+
+    /// An error bar layer, or a stem layer with `stems`.
+    fn errorbar(
+        layer: &'a PreparedErrorBarLayer,
+        transform: Option<&'a wgpu::BindGroup>,
+        stems: bool,
+    ) -> Self {
+        // `draw_errorbar_layer`'s count: a stem binds filler columns as
+        // long as its own.
+        let count = [
+            layer.x.len_values,
+            layer.y.len_values,
+            layer.err_y_lo.len_values,
+            layer.err_y_hi.len_values,
+            layer.err_x_lo.len_values,
+            layer.err_x_hi.len_values,
+        ]
+        .into_iter()
+        .min()
+        .unwrap_or(0)
+        .min(u32::MAX as usize) as u32;
+        let style_index = layer.style_index.filter(|_| !stems);
+        Self {
+            entry: if stems {
+                EmitEntry::Stems
+            } else {
+                EmitEntry::ErrorBars
+            },
+            transform_bg: transform.unwrap_or(&layer.transform_bg),
+            style_bg: &layer.style_bg,
+            style_map_bg: layer.style_map_bg.as_ref().filter(|_| !stems),
+            value_map: None,
+            pool_buffer: &layer.pool_buffer,
+            arc: None,
+            columns: [
+                Some(layer.x),
+                Some(layer.y),
+                Some(layer.err_y_lo),
+                Some(layer.err_y_hi),
+                Some(layer.err_x_lo),
+                Some(layer.err_x_hi),
+                style_index,
+                None,
+            ],
+            flags: if style_index.is_some() {
+                ERRORBAR_EMIT_HAS_STYLE_INDEX
+            } else {
+                0
+            },
+            first: 0,
+            count,
+            per: if stems { 1 } else { ERRORBAR_QUADS },
+        }
+    }
+
+    fn scatter(layer: &'a PreparedScatterLayer, transform: Option<&'a wgpu::BindGroup>) -> Self {
+        let mut source = Self::markers(
+            transform.unwrap_or(&layer.transform_bg),
+            &layer.style_bg,
+            layer.style_map_bg.as_ref(),
+            layer.value_map.as_ref(),
+            &layer.pool_buffer,
+            [layer.x, layer.y],
+            [layer.style_index, layer.color_value, layer.size_value],
+        );
+        source.count = layer
+            .x
+            .len_values
+            .min(layer.y.len_values)
+            .min(u32::MAX as usize) as u32;
+        source
+    }
+
+    fn ring(layer: &'a PreparedPickRingLayer, transform: Option<&'a wgpu::BindGroup>) -> Self {
+        let mut source = Self::markers(
+            transform.unwrap_or(&layer.transform_bg),
+            &layer.style_bg,
+            layer.style_map_bg.as_ref(),
+            layer.value_map.as_ref(),
+            &layer.pool_buffer,
+            [layer.x, layer.y],
+            [layer.style_index, layer.color_value, layer.size_value],
+        );
+        source.flags |= EMIT_RING;
+        source.first = layer.instance;
+        source.count = 1;
+        source
+    }
+
+    /// The marker emit of a layer's bind groups, its coordinates and its
+    /// optional style index, colour and size values.
+    fn markers(
+        transform_bg: &'a wgpu::BindGroup,
+        style_bg: &'a wgpu::BindGroup,
+        style_map_bg: Option<&'a wgpu::BindGroup>,
+        value_map: Option<&'a data_render::PointValueMapBuffers>,
+        pool_buffer: &'a wgpu::Buffer,
+        [x, y]: [ColumnHandle; 2],
+        optional: [Option<ColumnHandle>; 3],
+    ) -> Self {
+        let mut flags = 0;
+        for (column, bit) in
+            optional
+                .iter()
+                .zip([EMIT_HAS_STYLE_INDEX, EMIT_HAS_COLOR, EMIT_HAS_SIZE])
+        {
+            if column.is_some() {
+                flags |= bit;
+            }
+        }
+        let [style_index, color, size] = optional;
+        Self {
+            entry: EmitEntry::Markers,
+            transform_bg,
+            style_bg,
+            style_map_bg,
+            value_map,
+            pool_buffer,
+            arc: None,
+            columns: [Some(x), Some(y), style_index, color, size, None, None, None],
+            flags,
+            first: 0,
+            count: 0,
+            per: 1,
+        }
+    }
+}
+
+/// Which pass of a panel's data slot the cursor is in: the fills and bodies
+/// of every piece, then the picked highlights of every piece.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MarksStage {
     Bodies,
@@ -186,6 +523,11 @@ pub(crate) struct MarksCursor {
     panel: usize,
     stage: MarksStage,
     piece: usize,
+    /// The layer of the current piece in the `Bodies` stage: the area fill
+    /// of series `layer` below the series count, then [`BODY_LAYERS`] per
+    /// series.
+    layer: usize,
+    /// The series of the current piece in the `Picked` stage.
     series: usize,
     /// The picked highlight of `series` in the `Picked` stage.
     ring: usize,
@@ -202,6 +544,7 @@ impl MarksCursor {
             panel,
             stage: MarksStage::Bodies,
             piece: 0,
+            layer: 0,
             series: 0,
             ring: 0,
             next: 0,
@@ -214,7 +557,7 @@ impl MarksCursor {
         self.next = 0;
         match self.stage {
             MarksStage::Picked => self.ring += 1,
-            _ => self.series += 1,
+            _ => self.layer += 1,
         }
     }
 
@@ -231,6 +574,7 @@ impl MarksCursor {
             out.pop_clip();
         }
         self.piece += 1;
+        self.layer = 0;
         self.series = 0;
         self.ring = 0;
         self.next = 0;
@@ -241,6 +585,7 @@ impl MarksCursor {
 /// with [`Self::write`] once the map has completed.
 pub(crate) struct MarksChunk {
     pub(crate) readback: GpuReadback,
+    kind: crate::vector_export::ChunkKind,
     records: u32,
     viewport: Rect,
 }
@@ -248,9 +593,9 @@ pub(crate) struct MarksChunk {
 impl MarksChunk {
     /// After the chunk's wait: write its marks into `out` and unmap it.
     pub(crate) fn write(mut self, out: &mut dyn VectorOut) -> Result<()> {
-        let (records, viewport) = (self.records, MarksViewport(self.viewport));
+        let (kind, records, viewport) = (self.kind, self.records, MarksViewport(self.viewport));
         self.readback
-            .finish(|bytes| crate::vector_export::write_chunk(out, bytes, records, viewport))
+            .finish(|bytes| crate::vector_export::write_chunk(out, bytes, kind, records, viewport))
             .map_err(marks_readback_error)
     }
 }
@@ -302,14 +647,15 @@ impl Renderer {
     }
 
     /// Check that panel `panel` of `frame` draws nothing on the GPU but the
-    /// layers the emit writes: markers and their picked rings.
+    /// layers the emit writes: plain area fills, stems, error bars, lines,
+    /// markers and their picked rings.
     fn check_marks_panel(frame: &ExportFrame, panel: usize) -> Result<()> {
         let item = frame
             .items
             .get(panel)
             .ok_or(FiggyError::internal("a marks panel is a prepared panel"))?;
         for s in &item.series {
-            let other = s.area.is_some()
+            let other = s.area.as_ref().is_some_and(|l| l.closed)
                 || s.field.is_some()
                 || s.mesh.is_some()
                 || s.mesh_contour.is_some()
@@ -323,9 +669,13 @@ impl Renderer {
                 || s.box_points.is_some()
                 || s.contour.is_some()
                 || s.vector.is_some()
-                || s.errorbar.is_some()
-                || s.stem.is_some()
-                || s.line.is_some()
+                || s.line.as_ref().is_some_and(|l| {
+                    l.closed
+                        || l.texture_bg.is_some()
+                        || l.value_map.is_some()
+                        || l.third.is_some()
+                        || l.view3d.is_some()
+                })
                 || s.parallel.is_some()
                 || s.line_extra.is_some()
                 || s.line_3d.is_some()
@@ -362,7 +712,7 @@ impl Renderer {
         buffers: &MarksBuffers,
         out: &mut dyn VectorOut,
     ) -> Result<Option<MarksChunk>> {
-        if cursor.stage == MarksStage::Bodies && cursor.piece == 0 && cursor.series == 0 {
+        if cursor.stage == MarksStage::Bodies && cursor.piece == 0 && cursor.layer == 0 {
             Self::check_marks_panel(frame, cursor.panel)?;
         }
         let item = frame
@@ -370,6 +720,7 @@ impl Renderer {
             .get(cursor.panel)
             .ok_or(FiggyError::internal("a marks panel is a prepared panel"))?;
         let pieces = item.data_pieces.rects();
+        let series_count = item.series.len();
         loop {
             match cursor.stage {
                 MarksStage::Done => return Ok(None),
@@ -379,6 +730,7 @@ impl Renderer {
                         _ => MarksStage::Done,
                     };
                     cursor.piece = 0;
+                    cursor.layer = 0;
                     cursor.series = 0;
                     cursor.ring = 0;
                     cursor.next = 0;
@@ -392,64 +744,70 @@ impl Renderer {
                 cursor.next_piece(out);
                 continue;
             };
-            let Some(series) = item.series.get(cursor.series) else {
-                cursor.next_piece(out);
-                continue;
-            };
             let transform = item.piece_transforms[cursor.piece]
                 .as_ref()
                 .map(|piece| &piece.bind_group);
             let source = match cursor.stage {
-                MarksStage::Bodies => match series.scatter.as_ref() {
-                    Some(layer) => Some(EmitSource {
-                        transform_bg: transform.unwrap_or(&layer.transform_bg),
-                        style_bg: &layer.style_bg,
-                        style_map_bg: layer.style_map_bg.as_ref(),
-                        value_map: layer.value_map.as_ref(),
-                        pool_buffer: &layer.pool_buffer,
-                        x: layer.x,
-                        y: layer.y,
-                        style_index: layer.style_index,
-                        color_value: layer.color_value,
-                        size_value: layer.size_value,
-                        first: 0,
-                        count: layer.x.len_values.min(layer.y.len_values) as u32,
-                        ring: false,
-                    }),
-                    None => {
-                        cursor.next_layer();
+                MarksStage::Bodies => {
+                    if cursor.layer >= series_count * (1 + BODY_LAYERS) {
+                        cursor.next_piece(out);
                         continue;
                     }
-                },
-                _ => match series.picked.get(cursor.ring) {
-                    Some(layer) => Some(EmitSource {
-                        transform_bg: transform.unwrap_or(&layer.transform_bg),
-                        style_bg: &layer.style_bg,
-                        style_map_bg: layer.style_map_bg.as_ref(),
-                        value_map: layer.value_map.as_ref(),
-                        pool_buffer: &layer.pool_buffer,
-                        x: layer.x,
-                        y: layer.y,
-                        style_index: layer.style_index,
-                        color_value: layer.color_value,
-                        size_value: layer.size_value,
-                        first: layer.instance,
-                        count: 1,
-                        ring: true,
-                    }),
-                    None => {
-                        cursor.next_series();
-                        continue;
+                    // Every series' fill, then every series' bodies in
+                    // `issue_series_data`'s order.
+                    let source = match cursor.layer.checked_sub(series_count) {
+                        None => item.series[cursor.layer]
+                            .area
+                            .as_ref()
+                            .map(|l| EmitSource::area(l, transform)),
+                        Some(body) => {
+                            let s = &item.series[body / BODY_LAYERS];
+                            match body % BODY_LAYERS {
+                                0 => s
+                                    .stem
+                                    .as_ref()
+                                    .map(|l| EmitSource::errorbar(l, transform, true)),
+                                1 => s
+                                    .errorbar
+                                    .as_ref()
+                                    .map(|l| EmitSource::errorbar(l, transform, false)),
+                                2 => s.line.as_ref().map(|l| EmitSource::line(l, transform)),
+                                _ => s
+                                    .scatter
+                                    .as_ref()
+                                    .map(|l| EmitSource::scatter(l, transform)),
+                            }
+                        }
+                    };
+                    match source {
+                        Some(source) => source,
+                        None => {
+                            cursor.next_layer();
+                            continue;
+                        }
                     }
-                },
+                }
+                _ => {
+                    let Some(series) = item.series.get(cursor.series) else {
+                        cursor.next_piece(out);
+                        continue;
+                    };
+                    match series.picked.get(cursor.ring) {
+                        Some(layer) => EmitSource::ring(layer, transform),
+                        None => {
+                            cursor.next_series();
+                            continue;
+                        }
+                    }
+                }
             };
-            let Some(source) = source else { continue };
             if cursor.next >= source.count {
                 cursor.next_layer();
                 continue;
             }
+            let per = source.per.max(1);
             let first = source.first + cursor.next;
-            let count = (source.count - cursor.next).min(CHUNK_RECORDS);
+            let count = (source.count - cursor.next).min(CHUNK_RECORDS / per);
             if !std::mem::replace(&mut cursor.clipped, true) {
                 out.push_clip(rect);
             }
@@ -457,14 +815,15 @@ impl Renderer {
             let readback = self.dispatch_marks(&source, first, count, buffers)?;
             return Ok(Some(MarksChunk {
                 readback,
-                records: count,
+                kind: source.entry.chunk(),
+                records: count * per,
                 viewport: item.view.panel_rect,
             }));
         }
     }
 
-    /// Emit `count` marks of `source` from instance `first` and copy them
-    /// into the readback buffer, its map requested.
+    /// Emit the records of `count` instances of `source` from instance
+    /// `first` and copy them into the readback buffer, its map requested.
     fn dispatch_marks(
         &self,
         source: &EmitSource<'_>,
@@ -476,6 +835,9 @@ impl Renderer {
             .vector_emit
             .as_ref()
             .ok_or(FiggyError::internal("the marks export compiled the emit"))?;
+        let pipeline = emit.pipeline(source.entry).ok_or(FiggyError::internal(
+            "the marks export compiled the layer's emit",
+        ))?;
         // The value columns of a resident series start at their column's
         // first value, which the emit reads by lane base.
         let base = |h: &ColumnHandle| -> Result<u32> {
@@ -490,28 +852,19 @@ impl Renderer {
                 limit: u64::from(u32::MAX),
             })
         };
-        let mut flags = if source.ring { EMIT_RING } else { 0 };
-        let mut optional = |h: Option<ColumnHandle>, bit: u32| -> Result<u32> {
-            match h {
-                Some(h) => {
-                    flags |= bit;
-                    base(&h)
-                }
-                None => Ok(0),
+        let mut bases = [0u32; 8];
+        for (slot, column) in bases.iter_mut().zip(&source.columns) {
+            if let Some(column) = column {
+                *slot = base(column)?;
             }
-        };
-        let style_index_base = optional(source.style_index, EMIT_HAS_STYLE_INDEX)?;
-        let color_base = optional(source.color_value, EMIT_HAS_COLOR)?;
-        let size_base = optional(source.size_value, EMIT_HAS_SIZE)?;
+        }
+        let per = source.per.max(1);
         let params = VectorEmitParamsGpu {
-            x_base: base(&source.x)?,
-            y_base: base(&source.y)?,
-            style_index_base,
-            color_base,
-            size_base,
-            flags,
+            bases,
+            flags: source.flags,
             first,
             count,
+            per,
         };
         use wgpu::util::DeviceExt;
         // gpu-alloc: transient, dropped with the dispatch's bind group
@@ -524,13 +877,18 @@ impl Renderer {
                 })
         })?;
         let limit = self.device.limits().max_storage_buffer_binding_size;
-        let pool_size = source.pool_buffer.size();
-        if pool_size > limit {
-            return Err(FiggyError::GpuResourceLimit {
-                resource: "figgy vector marks pool binding",
-                requested: pool_size,
-                limit,
-            });
+        for (resource, buffer) in [
+            ("figgy vector marks pool binding", Some(source.pool_buffer)),
+            ("figgy vector marks arc binding", source.arc),
+        ] {
+            let size = buffer.map_or(0, wgpu::Buffer::size);
+            if size > limit {
+                return Err(FiggyError::GpuResourceLimit {
+                    resource,
+                    requested: size,
+                    limit,
+                });
+            }
         }
         let value_map = source
             .value_map
@@ -559,9 +917,15 @@ impl Renderer {
                     binding: 4,
                     resource: params_buffer.as_entire_binding(),
                 },
+                // A dispatch without arc pairs binds the pool, unread.
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: source.arc.unwrap_or(source.pool_buffer).as_entire_binding(),
+                },
             ],
         });
-        let len = HEADER_BYTES + u64::from(count) * RECORD_BYTES;
+        let records = count * per;
+        let len = HEADER_BYTES + u64::from(records) * RECORD_BYTES;
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -572,7 +936,7 @@ impl Renderer {
                 label: Some("figgy vector marks emit"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&emit.pipeline);
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, source.transform_bg, &[]);
             pass.set_bind_group(1, source.style_bg, &[]);
             pass.set_bind_group(
@@ -583,7 +947,7 @@ impl Renderer {
                 &[],
             );
             pass.set_bind_group(3, &group3, &[]);
-            pass.dispatch_workgroups(count.max(1).div_ceil(EMIT_WORKGROUP), 1, 1);
+            pass.dispatch_workgroups(records.max(1).div_ceil(EMIT_WORKGROUP), 1, 1);
         }
         encoder.copy_buffer_to_buffer(&buffers.output, 0, &buffers.readback, 0, len);
         self.queue.submit(std::iter::once(encoder.finish()));

@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 105;
+pub const FRAGMENT_COUNT: usize = 110;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -155,15 +155,20 @@ fragment_table!(
     "data_render/common/style.wgsl",
     "data_render/common/transform.wgsl",
     "data_render/common/value_label.wgsl",
+    "data_render/common/vector_emit.wgsl",
     "data_render/common/view_depth.wgsl",
     "data_render/common/violin.wgsl",
     "data_render/errorbar_columnar.wgsl",
+    "data_render/errorbar_emit.wgsl",
+    "data_render/errorbar_entry.wgsl",
     "data_render/field_columnar.wgsl",
     "data_render/lighting/lighting_depth_multi.wgsl",
     "data_render/lighting/lighting_depth_single.wgsl",
     "data_render/lighting/lighting_post.wgsl",
     "data_render/line_arc.wgsl",
     "data_render/line_columnar.wgsl",
+    "data_render/line_emit.wgsl",
+    "data_render/line_entry.wgsl",
     "data_render/molecule/molecule_element.wgsl",
     "data_render/molecule/molecule_entry.wgsl",
     "data_render/molecule/molecule_input.wgsl",
@@ -414,7 +419,15 @@ pub const MODULES: &[(&str, Assembled)] = &[
         crate::data_render::SCATTER_EMIT_SHADER_BY_SET.full,
     ),
     ("line", crate::data_render::LINE_SHADER),
+    (
+        "line_emit",
+        crate::data_render::LINE_EMIT_SHADER_BY_SET.full,
+    ),
     ("errorbar", crate::data_render::ERRORBAR_SHADER),
+    (
+        "errorbar_emit",
+        crate::data_render::ERRORBAR_EMIT_SHADER_BY_SET.full,
+    ),
     ("bar", crate::data_render::BAR_SHADER),
     ("field", crate::data_render::FIELD_SHADER),
     ("tri_mesh", crate::data_render::tri_mesh::TRI_MESH_SHADER),
@@ -494,7 +507,12 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         crate::data_render::SCATTER_EMIT_SHADER_BY_SET,
     ),
     ("line", crate::data_render::LINE_SHADER_BY_SET),
+    ("line_emit", crate::data_render::LINE_EMIT_SHADER_BY_SET),
     ("errorbar", crate::data_render::ERRORBAR_SHADER_BY_SET),
+    (
+        "errorbar_emit",
+        crate::data_render::ERRORBAR_EMIT_SHADER_BY_SET,
+    ),
     ("bar", crate::data_render::BAR_SHADER_BY_SET),
     ("field", crate::data_render::FIELD_SHADER_BY_SET),
     (

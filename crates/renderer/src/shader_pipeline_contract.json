@@ -2099,6 +2099,15 @@
             "type": "uniform"
           },
           "visibility": 4
+        },
+        {
+          "binding": 5,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "read-only-storage"
+          },
+          "visibility": 4
         }
       ]
     ],
@@ -4583,7 +4592,7 @@
         "layout": 36
       },
       "kind": "compute",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -4667,7 +4676,7 @@
         "layout": 36
       },
       "kind": "compute",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -4913,13 +4922,61 @@
       "descriptor": {
         "compute": {
           "constants": {},
-          "entryPoint": "vector_emit_markers"
+          "entryPoint": "vector_emit_area_pieces"
         },
-        "label": "figgy vector marks emit pipeline",
+        "label": "vector_emit_area_pieces",
         "layout": 26
       },
       "kind": "compute",
-      "source": "976497a5770cc00d"
+      "source": "c84f1d808f26aa37"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
+          "entryPoint": "vector_emit_errorbars"
+        },
+        "label": "vector_emit_errorbars",
+        "layout": 26
+      },
+      "kind": "compute",
+      "source": "81e4dfba11dfd2cc"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
+          "entryPoint": "vector_emit_line_pieces"
+        },
+        "label": "vector_emit_line_pieces",
+        "layout": 26
+      },
+      "kind": "compute",
+      "source": "c84f1d808f26aa37"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
+          "entryPoint": "vector_emit_markers"
+        },
+        "label": "vector_emit_markers",
+        "layout": 26
+      },
+      "kind": "compute",
+      "source": "3b029df1b1ae4cf1"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
+          "entryPoint": "vector_emit_stems"
+        },
+        "label": "vector_emit_stems",
+        "layout": 26
+      },
+      "kind": "compute",
+      "source": "81e4dfba11dfd2cc"
     },
     {
       "descriptor": {
@@ -5859,7 +5916,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -5999,7 +6056,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -6694,7 +6751,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -7328,7 +7385,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -7441,7 +7498,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -7554,7 +7611,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -7667,7 +7724,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -8516,7 +8573,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -8629,7 +8686,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -9396,7 +9453,7 @@
         }
       },
       "kind": "render",
-      "source": "022ac9e82c1a5fb3"
+      "source": "155102fd06b45def"
     },
     {
       "descriptor": {
@@ -9509,7 +9566,7 @@
         }
       },
       "kind": "render",
-      "source": "022ac9e82c1a5fb3"
+      "source": "155102fd06b45def"
     },
     {
       "descriptor": {
@@ -10626,7 +10683,7 @@
         }
       },
       "kind": "render",
-      "source": "022ac9e82c1a5fb3"
+      "source": "155102fd06b45def"
     },
     {
       "descriptor": {
@@ -10739,7 +10796,7 @@
         }
       },
       "kind": "render",
-      "source": "022ac9e82c1a5fb3"
+      "source": "155102fd06b45def"
     },
     {
       "descriptor": {
@@ -10852,7 +10909,7 @@
         }
       },
       "kind": "render",
-      "source": "022ac9e82c1a5fb3"
+      "source": "155102fd06b45def"
     },
     {
       "descriptor": {
@@ -10965,7 +11022,7 @@
         }
       },
       "kind": "render",
-      "source": "022ac9e82c1a5fb3"
+      "source": "155102fd06b45def"
     },
     {
       "descriptor": {
@@ -11078,7 +11135,7 @@
         }
       },
       "kind": "render",
-      "source": "022ac9e82c1a5fb3"
+      "source": "155102fd06b45def"
     },
     {
       "descriptor": {
@@ -11191,7 +11248,7 @@
         }
       },
       "kind": "render",
-      "source": "022ac9e82c1a5fb3"
+      "source": "155102fd06b45def"
     },
     {
       "descriptor": {
@@ -11488,7 +11545,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -11601,7 +11658,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -11714,7 +11771,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -11827,7 +11884,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -11940,7 +11997,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -12053,7 +12110,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -12188,7 +12245,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -12323,7 +12380,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -14196,7 +14253,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -14331,7 +14388,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -14455,7 +14512,7 @@
         }
       },
       "kind": "render",
-      "source": "022ac9e82c1a5fb3"
+      "source": "155102fd06b45def"
     },
     {
       "descriptor": {
@@ -14579,7 +14636,7 @@
         }
       },
       "kind": "render",
-      "source": "022ac9e82c1a5fb3"
+      "source": "155102fd06b45def"
     },
     {
       "descriptor": {
@@ -14703,7 +14760,7 @@
         }
       },
       "kind": "render",
-      "source": "022ac9e82c1a5fb3"
+      "source": "155102fd06b45def"
     },
     {
       "descriptor": {
@@ -14827,7 +14884,7 @@
         }
       },
       "kind": "render",
-      "source": "022ac9e82c1a5fb3"
+      "source": "155102fd06b45def"
     },
     {
       "descriptor": {
@@ -15665,7 +15722,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -15711,7 +15768,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -15757,7 +15814,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -15803,7 +15860,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -18294,7 +18351,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -18407,7 +18464,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -18797,7 +18854,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -18843,7 +18900,7 @@
         }
       },
       "kind": "render",
-      "source": "ad38ffad7883ca5c"
+      "source": "ad44f46a58769772"
     },
     {
       "descriptor": {
@@ -18956,7 +19013,7 @@
         }
       },
       "kind": "render",
-      "source": "022ac9e82c1a5fb3"
+      "source": "155102fd06b45def"
     },
     {
       "descriptor": {
@@ -19069,7 +19126,7 @@
         }
       },
       "kind": "render",
-      "source": "022ac9e82c1a5fb3"
+      "source": "155102fd06b45def"
     },
     {
       "descriptor": {
@@ -19182,7 +19239,7 @@
         }
       },
       "kind": "render",
-      "source": "022ac9e82c1a5fb3"
+      "source": "155102fd06b45def"
     },
     {
       "descriptor": {
@@ -19295,7 +19352,7 @@
         }
       },
       "kind": "render",
-      "source": "022ac9e82c1a5fb3"
+      "source": "155102fd06b45def"
     },
     {
       "descriptor": {
@@ -19408,7 +19465,7 @@
         }
       },
       "kind": "render",
-      "source": "022ac9e82c1a5fb3"
+      "source": "155102fd06b45def"
     },
     {
       "descriptor": {
@@ -19521,7 +19578,7 @@
         }
       },
       "kind": "render",
-      "source": "022ac9e82c1a5fb3"
+      "source": "155102fd06b45def"
     },
     {
       "descriptor": {

@@ -135,13 +135,15 @@ fn push_segment(out: &mut String, segment: PathSegment) {
 /// id.
 type GlyphKey = (swash::CacheKey, u32, u16, bool);
 
-/// An opaque stroke's paint: colour, width and dash, compared bit for bit.
+/// An opaque stroke's paint: colour, width, dash and dash offset, compared
+/// bit for bit.
 #[derive(Clone, Copy, PartialEq)]
 struct StrokeKey {
     color: [u32; 3],
     width: u32,
     dash: [u32; 8],
     dash_len: usize,
+    dash_offset: u32,
 }
 
 impl StrokeKey {
@@ -149,7 +151,13 @@ impl StrokeKey {
     /// the previous path of the same paint without changing a pixel, since
     /// opaque overlaps cover the same either way.
     fn of(paint: &PathPaint<'_>) -> Option<Self> {
-        let PathPaint::Stroke { color, width, dash } = *paint else {
+        let PathPaint::Stroke {
+            color,
+            width,
+            dash,
+            dash_offset,
+        } = *paint
+        else {
             return None;
         };
         if color.a < 1.0 || dash.len() > 8 {
@@ -164,6 +172,7 @@ impl StrokeKey {
             width: width.to_bits(),
             dash: bits,
             dash_len: dash.len(),
+            dash_offset: dash_offset.to_bits(),
         })
     }
 }
@@ -415,7 +424,12 @@ impl VectorOut for SvgOut {
                 svg.push('"');
                 push_opacity(svg, "fill-opacity", color);
             }
-            PathPaint::Stroke { color, width, dash } => {
+            PathPaint::Stroke {
+                color,
+                width,
+                dash,
+                dash_offset,
+            } => {
                 svg.push_str(" fill=\"none\" stroke=\"");
                 push_color(svg, color);
                 svg.push_str("\" stroke-width=\"");
@@ -431,6 +445,11 @@ impl VectorOut for SvgOut {
                         push_num(svg, *d);
                     }
                     svg.push('"');
+                    if dash_offset != 0.0 {
+                        svg.push_str(" stroke-dashoffset=\"");
+                        push_num(svg, dash_offset);
+                        svg.push('"');
+                    }
                 }
             }
         }

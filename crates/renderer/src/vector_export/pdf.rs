@@ -393,7 +393,12 @@ impl VectorOut for PdfOut {
                 self.color(color, b"rg");
                 true
             }
-            PathPaint::Stroke { color, width, dash } => {
+            PathPaint::Stroke {
+                color,
+                width,
+                dash,
+                dash_offset,
+            } => {
                 self.set_alpha(color.a);
                 self.color(color, b"RG");
                 push_num(&mut self.content, width);
@@ -404,7 +409,9 @@ impl VectorOut for PdfOut {
                     }
                     push_num(&mut self.content, *d);
                 }
-                self.content.extend_from_slice(b"] 0 d\n");
+                self.content.extend_from_slice(b"] ");
+                push_num(&mut self.content, dash_offset);
+                self.content.extend_from_slice(b" d\n");
                 false
             }
         };

@@ -825,7 +825,7 @@ impl Renderer {
             let marks = check_vector_data(&frame, &series, options)?;
             let buffers = match marks {
                 true => {
-                    renderer.ensure_vector_emit()?;
+                    renderer.ensure_vector_emit(super::vector_marks::EmitFamilies::of(&frame))?;
                     Some(renderer.marks_buffers()?)
                 }
                 false => None,
@@ -1158,7 +1158,7 @@ impl Renderer {
                     self.prepare_export(chart, series, options.scale, ExportScope::Document)?;
                 let marks = check_vector_data(&frame, series, options)?;
                 if marks {
-                    self.ensure_vector_emit()?;
+                    self.ensure_vector_emit(super::vector_marks::EmitFamilies::of(&frame))?;
                 }
                 crate::vector_export::document_file_blocking::<F>(
                     self,
@@ -1298,7 +1298,7 @@ impl Renderer {
         let marks = check_vector_data(&frame, series, options)?;
         if marks {
             // After the prepare, which picks the shader set the emit uses.
-            self.ensure_vector_emit()?;
+            self.ensure_vector_emit(super::vector_marks::EmitFamilies::of(&frame))?;
         }
         crate::vector_export::document_file::<F>(self, &mut frame, series, options.clear, marks)
             .await

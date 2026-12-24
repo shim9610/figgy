@@ -84,6 +84,8 @@ mod map_link;
 pub use map_link::{LinkOwner, MapLinkId};
 mod selection_prepare;
 mod vector_marks;
+#[cfg(test)]
+pub(crate) use vector_marks::EmitFamilies;
 pub(crate) use vector_marks::{MarksCursor, marks_readback_error};
 mod surface_pick;
 

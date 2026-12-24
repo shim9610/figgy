@@ -8,6 +8,7 @@
 //! It reads the subset `vector_export/svg.rs` writes: `<clipPath>`
 //! rectangles and the `<g clip-path>` groups that use them, `<path>`
 //! elements with `fill`, `stroke`, `stroke-width`, `stroke-dasharray`,
+//! `stroke-dashoffset`,
 //! `fill-opacity` / `stroke-opacity` and absolute `M`, `L`, `C`, `Z`
 //! commands, text groups (`rotate(a cx cy)` then `translate(x y)`) whose
 //! `<use>`s place glyph outlines from `<defs>`, and `<image>`s with a
@@ -241,7 +242,11 @@ fn paint_shape(
             paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
             let dash = tag.get("stroke-dasharray").and_then(|d| {
                 let v: Vec<f32> = d.split(' ').map(|n| n.parse().expect("a dash")).collect();
-                StrokeDash::new(v, 0.0)
+                StrokeDash::new(
+                    v,
+                    tag.get("stroke-dashoffset")
+                        .map_or(0.0, |o| o.parse().expect("an offset")),
+                )
             });
             let stroke = Stroke {
                 width: tag.num("stroke-width"),
@@ -360,7 +365,11 @@ pub fn rasterize(svg: &str) -> renderer::RasterImage {
                         let dash = tag.get("stroke-dasharray").and_then(|d| {
                             let v: Vec<f32> =
                                 d.split(' ').map(|n| n.parse().expect("a dash")).collect();
-                            StrokeDash::new(v, 0.0)
+                            StrokeDash::new(
+                                v,
+                                tag.get("stroke-dashoffset")
+                                    .map_or(0.0, |o| o.parse().expect("an offset")),
+                            )
                         });
                         let stroke = Stroke {
                             width: tag.num("stroke-width"),

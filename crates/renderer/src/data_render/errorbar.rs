@@ -15,6 +15,27 @@ pub(crate) const ERRORBAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet 
     "data_render/common/line_stroke.wgsl",
     "data_render/common/errorbar_segment.wgsl",
     "data_render/errorbar_columnar.wgsl",
+    "data_render/errorbar_entry.wgsl",
+);
+/// The vector export's error-bar module (#752): the error-bar module's
+/// functions without its draw entries (`errorbar_entry.wgsl`), and the emit
+/// entries (`errorbar_emit.wgsl`), so the export places and styles each bar
+/// and stem with the draw's own functions.
+pub(crate) const ERRORBAR_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    "data_render/common/style.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/sample_validity.wgsl",
+    "data_render/common/grid_pair.wgsl",
+    "data_render/common/arc_pair.wgsl",
+    "data_render/common/sketch_noise.wgsl",
+    "data_render/common/line_stroke.wgsl",
+    "data_render/common/errorbar_segment.wgsl",
+    "data_render/errorbar_columnar.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/vector_emit.wgsl",
+    "data_render/errorbar_emit.wgsl",
 );
 /// The full assembly of [`ERRORBAR_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.

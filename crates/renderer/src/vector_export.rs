@@ -61,7 +61,8 @@ mod svg;
 
 pub use marks::VECTOR_MARKS_CHUNK_BYTES;
 pub(crate) use marks::{
-    CHUNK_RECORDS, HEADER_BYTES, MarksViewport, RECORD_BYTES, check_marks_series, write_chunk,
+    CHUNK_RECORDS, ChunkKind, HEADER_BYTES, MarksViewport, RECORD_BYTES, check_marks_series,
+    write_chunk,
 };
 
 pub(crate) use pdf::PdfOut;
@@ -92,6 +93,9 @@ pub(crate) enum PathPaint<'a> {
         color: Color,
         width: f32,
         dash: &'a [f32],
+        /// Where along the dash pattern the path starts (SVG's
+        /// `stroke-dashoffset`, PDF's dash phase).
+        dash_offset: f32,
     },
 }
 
@@ -422,8 +426,12 @@ impl<'a> VectorSink<'a> {
         let dash = valid_dash(dash);
         match self.stroker {
             DecoStroker::Precise => {
-                self.out
-                    .begin_path(PathPaint::Stroke { color, width, dash });
+                self.out.begin_path(PathPaint::Stroke {
+                    color,
+                    width,
+                    dash,
+                    dash_offset: 0.0,
+                });
                 for (i, &p) in precise.iter().enumerate() {
                     self.out.segment(if i == 0 {
                         PathSegment::Move(p)
@@ -447,8 +455,12 @@ impl<'a> VectorSink<'a> {
                     seed ^ crate::sketch::fnv1a(tag),
                 );
                 let width = width.max(crate::sketch::SKETCH_MIN_STROKE_PX);
-                self.out
-                    .begin_path(PathPaint::Stroke { color, width, dash });
+                self.out.begin_path(PathPaint::Stroke {
+                    color,
+                    width,
+                    dash,
+                    dash_offset: 0.0,
+                });
                 let out = &mut *self.out;
                 crate::sketch::smooth_cubics(&points, |segment| out.segment(segment));
                 self.out.end_path();
@@ -584,6 +596,7 @@ impl Sink for VectorSink<'_> {
             color: style.color,
             width,
             dash,
+            dash_offset: 0.0,
         });
         for segment in segments {
             let mapped = match *segment {
