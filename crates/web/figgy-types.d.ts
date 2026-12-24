@@ -473,6 +473,27 @@ export interface FiggyMapLayerStyle {
     point?: FiggyColor;
     point_radius?: number;
     name?: string;
+    label?: FiggyMapLabelStyle;
+}
+
+/**
+ * How a map layer's labels are drawn (#699): the names, anchors and
+ * priorities come from the archive's label sections. A family the page has
+ * not registered (`registerFont`) draws in the default face.
+ */
+export interface FiggyMapLabelStyle {
+    font_family: string;
+    /** Logical pixels. */
+    font_size: number;
+    color: FiggyColor;
+    /** The outline around each glyph; absent draws none. */
+    halo?: FiggyColor;
+    /** The outline's width in logical pixels, 0 to 8 (default 1.5). */
+    halo_width?: number;
+    /** A point whose label is not placed is not drawn either (default `true`). */
+    hide_unplaced_points?: boolean;
+    /** Dragged labels: logical pixels from their anchors, sorted by feature, one per feature. */
+    offsets?: { feature: number; dx: number; dy: number }[];
 }
 
 /** One feature of a map archive: its layer index and layer-wide feature id. */

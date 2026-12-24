@@ -1936,6 +1936,19 @@ const png = await map.exportPng(2);
   take the chart id first (`page.mapCamera(id)`); `page.exportPng(id,
   scale)` exports a map chart, and `exportSvg` or `exportPdf` is refused
   with `unsupported_export`.
+- **Labels.** A layer's `label` (`FiggyMapLabelStyle`: `font_family`,
+  `font_size`, `color`, `halo`, `halo_width`, `hide_unplaced_points`,
+  `offsets`) draws the names the importer wrote into the archive's label
+  sections, placed on the GPU without overlap ([`MAP.md`](https://github.com/shim9610/figgy/blob/master/crates/model/MAP.md#labels)).
+  The browser has no system fonts: a page that labels in a script the
+  default face lacks (Hangul, for example) registers a face with
+  `registerFont(bytes)` and names its family in `font_family`. Register it
+  before the first frame. A face registered later bakes the names again
+  from the tiles, so a released tile in view is fetched once more (one
+  range per labelled tile; `map_labels_browser` checks it); with
+  `keepTiles` nothing is fetched. A pick on a label's text or marker
+  answers its feature, and the selected feature's label draws its halo in
+  the highlight colour.
 - **Measured** in Chromium with SwiftShader (`map_browser`, a 480 × 360
   canvas, median of three runs): the first map chart on a page takes
   959 ms to its first finished frame, most of it the map pipelines'
