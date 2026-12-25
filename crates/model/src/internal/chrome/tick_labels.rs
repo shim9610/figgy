@@ -220,7 +220,8 @@ fn next_stride(stride: usize) -> usize {
 /// multiple of the stride are kept, and every two kept labels that are
 /// neighbours on the walk, with every step between them drawn, keep half
 /// an em of `font_size` clear. Two kept labels with a cut between them
-/// are not tested: the caller drops the later one when they meet.
+/// are not tested: the caller drops the later one when they meet. A
+/// stride that would keep no label is never chosen.
 fn grid_label_stride(
     count: usize,
     font_size: f32,
@@ -251,7 +252,14 @@ fn grid_label_stride(
         if fits || kept <= 1 {
             return stride;
         }
-        stride = next_stride(stride);
+        // A cut can take the walk's first step, so a coarser stride may
+        // keep no label at all: stay at this one, whose meeting pairs the
+        // caller thins, rather than leave the axis bare.
+        let next = next_stride(stride);
+        if !(0..count).any(|index| step(index) % next == 0) {
+            return stride;
+        }
+        stride = next;
     }
 }
 

@@ -2147,6 +2147,17 @@ mod label_clearance_tests {
                 broken(several(), PieceSizing::Equal, y),
             ));
         }
+        // A cut that takes the walk's first major on a crowded axis: a
+        // coarser stride would keep no label, so the axis keeps labels.
+        for width in [160, 240, 320] {
+            let mut first = broken(
+                vec![AxisBreak::new(-9.25, -8.5)],
+                PieceSizing::ByValue,
+                false,
+            );
+            first.chart_area.0.width = width;
+            cases.push((format!("first major cut, {width} px"), first));
+        }
         let mut log = crate::defaults::config();
         log.chart_area.0.width = 640;
         log.bottom_x.scale = AxisScale::Logarithmic;
@@ -2166,7 +2177,13 @@ mod label_clearance_tests {
                 Side::Bottom
             };
             let (tightest, count) = tightest(config, side.clone());
-            assert!(count >= 2, "{name}: {count} labels");
+            // A narrow axis may hold one label, never none.
+            let least = if name.starts_with("first major") {
+                1
+            } else {
+                2
+            };
+            assert!(count >= least, "{name}: {count} labels");
             assert!(
                 tightest >= half_em(config, &side) - 1e-3,
                 "{name}: neighbours {tightest} px apart"
