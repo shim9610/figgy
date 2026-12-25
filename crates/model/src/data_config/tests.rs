@@ -1367,7 +1367,7 @@ mod category_bar_tests {
                 .with_mode(mode)
                 .with_across_layers(true),
         );
-        let mut layer = OverlayLayer::default();
+        let mut layer = OverlayLayer::new();
         layer.series = overlay.iter().map(|s| s.to_string()).collect();
         config.overlays.push(layer);
         config

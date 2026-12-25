@@ -93,6 +93,7 @@ struct SeriesInputs<'a, 's> {
     chart_config: &'a Config,
     series_specs: &'s [Series<'a>],
     /// The chart the panel was split from, for its bar slots (#770).
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     bar_slots: BarSlotScope<'a>,
     pipelines: &'a TargetPipelines,
     products: PreparedSeriesProducts<'a>,

@@ -93,7 +93,7 @@ impl Renderer {
         config: &Config,
         display_config: &Config,
         series: &[SeriesConfig],
-        slots: BarSlotScope<'_>,
+        #[cfg_attr(not(feature = "bar"), allow(unused_variables))] slots: BarSlotScope<'_>,
         cfg: &SeriesConfig,
         scale: f32,
     ) -> Result<Option<data_render::CategoryBarData>> {
