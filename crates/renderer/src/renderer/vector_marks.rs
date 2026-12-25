@@ -24,7 +24,9 @@
 
 use super::*;
 use crate::gpu_readback::GpuReadback;
-use crate::vector_export::{CHUNK_RECORDS, HEADER_BYTES, MarksViewport, RECORD_BYTES, VectorOut};
+use crate::vector_export::{
+    CHUNK_RECORDS, HEADER_BYTES, HighlightPart, MarksViewport, RECORD_BYTES, VectorOut,
+};
 
 /// An emit dispatch's parameters (`VectorEmitParams` in
 /// `common/vector_emit.wgsl`).
@@ -63,10 +65,18 @@ const BODY_RECORDS: u32 = 2;
 const HIGHLIGHT_RECORDS: u32 = 3;
 /// The records of one range bar: whisker, body and connector.
 const RANGE_RECORDS: u32 = 4;
+/// The records of one box beyond its draw's quads: its body's second and
+/// notch records (`vector_emit_box_plots`).
+const BOX_EXTRA_RECORDS: u32 = 2;
+/// The records of one picked box: the highlight's and its notch.
+const BOX_HIGHLIGHT_RECORDS: u32 = HIGHLIGHT_RECORDS + 1;
+/// The records of one violin segment (`bar_emit_violin`).
+const VIOLIN_RECORDS: u32 = 2;
 /// A series' body layers in draw order (`issue_series_data`): histogram
-/// bins, their envelope, category or range bars, stems, error bars, the
-/// line and the markers.
-const BODY_LAYERS: usize = 7;
+/// bins, their envelope, a box plot's violins, category or range bars or
+/// boxes, a box plot's raw points, stems, error bars, the line and the
+/// markers.
+const BODY_LAYERS: usize = 9;
 
 /// Which emit entry a dispatch runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -96,22 +106,52 @@ enum EmitEntry {
     RangeBars,
     /// `vector_emit_range_bar_selection`: a picked range bar.
     RangeBarSelection,
+    /// `vector_emit_box_plots`: a box plot's boxes.
+    BoxPlots,
+    /// `vector_emit_box_plot_selection`: a picked box.
+    BoxPlotSelection,
+    /// `vector_emit_violins`: a box plot's violins.
+    Violins,
+    /// `vector_emit_violin_selection`: a picked violin.
+    ViolinSelection,
+    /// `vector_emit_box_points`: a box plot's raw points.
+    BoxPoints,
+    /// `vector_emit_box_point_selection`: a picked raw point.
+    BoxPointSelection,
 }
 
 impl EmitEntry {
-    /// How the chunk's records are written.
-    fn chunk(self) -> crate::vector_export::ChunkKind {
+    /// Whether the entry writes a picked bar whose emphasis brightens what
+    /// lies under it (`EmphasisStep`).
+    fn emphasized(self) -> bool {
+        matches!(
+            self,
+            Self::CategoryBarSelection
+                | Self::RangeBarSelection
+                | Self::BoxPlotSelection
+                | Self::ViolinSelection
+        )
+    }
+
+    /// How the chunk's records are written, `per` records an instance, and
+    /// a picked bar's `part`.
+    fn chunk(self, per: u32, part: HighlightPart) -> crate::vector_export::ChunkKind {
         use crate::vector_export::ChunkKind;
         match self {
-            Self::Markers => ChunkKind::Markers,
+            Self::Markers | Self::BoxPoints => ChunkKind::Markers,
             Self::LinePieces | Self::Stems => ChunkKind::Strokes,
             Self::AreaPieces => ChunkKind::Fills,
             Self::ErrorBars | Self::Bars | Self::BarEnvelope | Self::BarSelection => {
                 ChunkKind::Quads
             }
             Self::CategoryBars => ChunkKind::BarBodies,
-            Self::CategoryBarSelection | Self::RangeBarSelection => ChunkKind::BarHighlights,
+            Self::CategoryBarSelection | Self::RangeBarSelection => ChunkKind::BarHighlights(part),
             Self::RangeBars => ChunkKind::RangeBars,
+            Self::BoxPlots => ChunkKind::BoxPlots { per },
+            Self::BoxPlotSelection => ChunkKind::BoxHighlights(part),
+            Self::Violins => ChunkKind::Violins,
+            Self::ViolinSelection => ChunkKind::ViolinHighlights(part),
+            Self::BoxPointSelection => ChunkKind::PointRings,
         }
     }
 
@@ -126,13 +166,19 @@ impl EmitEntry {
             Self::CategoryBarSelection => 4,
             Self::RangeBars => 5,
             Self::RangeBarSelection => 6,
+            Self::BoxPlots => 7,
+            Self::BoxPlotSelection => 8,
+            Self::Violins => 9,
+            Self::ViolinSelection => 10,
+            Self::BoxPoints => 11,
+            Self::BoxPointSelection => 12,
             _ => return None,
         })
     }
 }
 
 /// The bar emit's entry points, by [`EmitEntry::bar_index`].
-const BAR_EMIT_ENTRIES: [&str; 7] = [
+const BAR_EMIT_ENTRIES: [&str; 13] = [
     "vector_emit_bars",
     "vector_emit_bar_envelope",
     "vector_emit_bar_selection",
@@ -140,6 +186,12 @@ const BAR_EMIT_ENTRIES: [&str; 7] = [
     "vector_emit_category_bar_selection",
     "vector_emit_range_bars",
     "vector_emit_range_bar_selection",
+    "vector_emit_box_plots",
+    "vector_emit_box_plot_selection",
+    "vector_emit_violins",
+    "vector_emit_violin_selection",
+    "vector_emit_box_points",
+    "vector_emit_box_point_selection",
 ];
 
 /// The emit modules a vector export needs: one per draw module whose layers
@@ -169,8 +221,11 @@ impl EmitFamilies {
             families.markers |= s.scatter.is_some() || !s.picked.is_empty();
             families.lines |= s.line.is_some() || s.area.is_some();
             families.errorbars |= s.errorbar.is_some() || s.stem.is_some();
-            families.bars |=
-                s.bar.is_some() || s.category_bars.is_some() || !s.selected_bars.is_empty();
+            families.bars |= s.bar.is_some()
+                || s.category_bars.is_some()
+                || s.violin.is_some()
+                || s.box_points.is_some()
+                || !s.selected_bars.is_empty();
         }
         families
     }
@@ -207,7 +262,7 @@ pub(in crate::renderer) struct VectorEmit {
     /// The bar style map of a histogram without one.
     neutral_bar_style_map: data_render::BarStyleMap,
     /// [`BAR_EMIT_ENTRIES`].
-    bars: Option<[wgpu::ComputePipeline; 7]>,
+    bars: Option<[wgpu::ComputePipeline; 13]>,
 }
 
 impl VectorEmit {
@@ -700,15 +755,23 @@ impl<'a> EmitSource<'a> {
         source
     }
 
-    /// A category or range bar layer's bars.
+    /// A category group layer's bars, boxes, violins or raw points.
     fn category(
         layer: &'a PreparedCategoryBarLayer,
         transform: Option<&'a wgpu::BindGroup>,
     ) -> Option<Self> {
+        use data_render::BarLayerKind;
         let (entry, per) = match layer.kind {
-            data_render::BarLayerKind::CategoryBars => (EmitEntry::CategoryBars, BODY_RECORDS),
-            data_render::BarLayerKind::RangeBars => (EmitEntry::RangeBars, RANGE_RECORDS),
-            _ => return None,
+            BarLayerKind::CategoryBars => (EmitEntry::CategoryBars, BODY_RECORDS),
+            BarLayerKind::RangeBars => (EmitEntry::RangeBars, RANGE_RECORDS),
+            // The draw's quads of a box, its outliers' included.
+            BarLayerKind::BoxPlot => (
+                EmitEntry::BoxPlots,
+                layer.vertices / data_render::BOX_PLOT_QUAD_VERTICES + BOX_EXTRA_RECORDS,
+            ),
+            BarLayerKind::Violins => (EmitEntry::Violins, VIOLIN_RECORDS),
+            BarLayerKind::BoxPoints => (EmitEntry::BoxPoints, 1),
+            BarLayerKind::Histogram | BarLayerKind::RangeLinks => return None,
         };
         Some(Self::category_data(
             entry,
@@ -787,12 +850,35 @@ impl<'a> EmitSource<'a> {
                     per: BAR_SELECTION_QUADS,
                 });
             }
-            data_render::BarLayerKind::CategoryBars => EmitEntry::CategoryBarSelection,
-            data_render::BarLayerKind::RangeBars => EmitEntry::RangeBarSelection,
-            _ => return None,
+            data_render::BarLayerKind::BoxPoints => {
+                // The point's ring, in the highlight's own style.
+                let data = layer.category.as_ref()?;
+                return Some(Self::category_data(
+                    EmitEntry::BoxPointSelection,
+                    data,
+                    transform_bg,
+                    &layer.style_bg,
+                    layer.instance,
+                    layer.instances,
+                    1,
+                ));
+            }
+            data_render::BarLayerKind::CategoryBars => {
+                (EmitEntry::CategoryBarSelection, HIGHLIGHT_RECORDS)
+            }
+            data_render::BarLayerKind::RangeBars => {
+                (EmitEntry::RangeBarSelection, HIGHLIGHT_RECORDS)
+            }
+            data_render::BarLayerKind::BoxPlot => {
+                (EmitEntry::BoxPlotSelection, BOX_HIGHLIGHT_RECORDS)
+            }
+            data_render::BarLayerKind::Violins => (EmitEntry::ViolinSelection, VIOLIN_RECORDS),
+            data_render::BarLayerKind::RangeLinks => return None,
         };
-        // The bar's body style, resolved as the body draws, and the
-        // highlight's ring from its own style buffer.
+        let (entry, per) = entry;
+        // The body style, resolved as the body draws, and the highlight's
+        // ring (and a violin's category and half) from its own style
+        // buffer.
         let data = layer.category.as_ref()?;
         let styles = layer.emit_styles.as_ref()?;
         let mut source = Self::category_data(
@@ -802,12 +888,88 @@ impl<'a> EmitSource<'a> {
             &styles.body,
             layer.instance,
             layer.instances,
-            HIGHLIGHT_RECORDS,
+            per,
         );
         if let Some(bar) = source.bar.as_mut() {
             bar.ring = Some(&styles.ring);
         }
         Some(source)
+    }
+}
+
+/// Picked highlight `ring` of series `series` of a panel piece: its
+/// selected bars, then its pick rings (`issue_series_picked`); `None` past
+/// the series' last.
+fn picked_source<'a>(
+    series: &'a PreparedSeries,
+    ring: usize,
+    transform: Option<&'a wgpu::BindGroup>,
+) -> Result<Option<EmitSource<'a>>> {
+    let bars = series.selected_bars.len();
+    Ok(match ring.checked_sub(bars) {
+        None => Some(
+            EmitSource::bar_selection(&series.selected_bars[ring], transform).ok_or(
+                FiggyError::internal("a marks panel's bar highlights are ones the emit writes"),
+            )?,
+        ),
+        Some(ring) => series
+            .picked
+            .get(ring)
+            .map(|layer| EmitSource::ring(layer, transform)),
+    })
+}
+
+/// Body layer `layer` of a panel piece whose series are `series`: the area
+/// fill of series `layer` below the series count, then [`BODY_LAYERS`] per
+/// series; `None` where the series has no such layer.
+fn body_source<'a>(
+    series: &'a [PreparedSeries],
+    layer: usize,
+    transform: Option<&'a wgpu::BindGroup>,
+) -> Option<EmitSource<'a>> {
+    // Every series' fill, then every series' bodies in
+    // `issue_series_data`'s order.
+    match layer.checked_sub(series.len()) {
+        None => series[layer]
+            .area
+            .as_ref()
+            .map(|l| EmitSource::area(l, transform)),
+        Some(body) => {
+            let s = &series[body / BODY_LAYERS];
+            match body % BODY_LAYERS {
+                0 => s.bar.as_ref().map(|l| EmitSource::histogram(l, transform)),
+                1 => s.bar.as_ref().and_then(|l| {
+                    l.envelope
+                        .as_ref()
+                        .map(|e| EmitSource::envelope(l, e, transform))
+                }),
+                2 => s
+                    .violin
+                    .as_ref()
+                    .and_then(|l| EmitSource::category(l, transform)),
+                3 => s
+                    .category_bars
+                    .as_ref()
+                    .and_then(|l| EmitSource::category(l, transform)),
+                4 => s
+                    .box_points
+                    .as_ref()
+                    .and_then(|l| EmitSource::category(l, transform)),
+                5 => s
+                    .stem
+                    .as_ref()
+                    .map(|l| EmitSource::errorbar(l, transform, true)),
+                6 => s
+                    .errorbar
+                    .as_ref()
+                    .map(|l| EmitSource::errorbar(l, transform, false)),
+                7 => s.line.as_ref().map(|l| EmitSource::line(l, transform)),
+                _ => s
+                    .scatter
+                    .as_ref()
+                    .map(|l| EmitSource::scatter(l, transform)),
+            }
+        }
     }
 }
 
@@ -818,6 +980,23 @@ enum MarksStage {
     Bodies,
     Picked,
     Done,
+}
+
+/// Where a picked bar's highlight is (#752). The draw adds the bar's
+/// emphasis to everything under its inside, so the export writes the
+/// highlight's region first (a clip and the emphasis, `HighlightPart::
+/// Region`), then the piece's body layers and the highlights written
+/// before it again inside it, brightened (`HighlightPart::Over`), and last
+/// the ring (`HighlightPart::Ring`), which closes the region.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EmphasisStep {
+    /// The highlight's region next.
+    Region,
+    /// The piece's body layer `layer` again, from instance `next`, in the
+    /// writer's emphasis pass `pass` (`VectorOut::emphasis_passes`).
+    Under { layer: usize, next: u32, pass: u32 },
+    /// The highlight's ring next.
+    Ring,
 }
 
 /// The buffers one export's marks are emitted and read through: the
@@ -845,6 +1024,10 @@ pub(crate) struct MarksCursor {
     next: u32,
     /// Whether the writer has a clip open for the current piece.
     clipped: bool,
+    /// Where the current picked bar's highlight is, and the instances its
+    /// region was written for, which its ring is written for too.
+    emphasis: EmphasisStep,
+    span: (u32, u32),
 }
 
 impl MarksCursor {
@@ -859,6 +1042,8 @@ impl MarksCursor {
             ring: 0,
             next: 0,
             clipped: false,
+            emphasis: EmphasisStep::Region,
+            span: (0, 0),
         }
     }
 
@@ -869,6 +1054,28 @@ impl MarksCursor {
             MarksStage::Picked => self.ring += 1,
             _ => self.layer += 1,
         }
+    }
+
+    /// The `earlier`th highlight of the current piece written before the
+    /// current one, as `(series, highlight)`; `None` past the last.
+    fn earlier_highlight(
+        &self,
+        series: &[PreparedSeries],
+        earlier: usize,
+    ) -> Option<(usize, usize)> {
+        let mut left = earlier;
+        for (s, item) in series.iter().enumerate().take(self.series + 1) {
+            let count = if s == self.series {
+                self.ring
+            } else {
+                item.selected_bars.len() + item.picked.len()
+            };
+            if left < count {
+                return Some((s, left));
+            }
+            left -= count;
+        }
+        None
     }
 
     /// Move to the next series of the current piece (the `Picked` stage).
@@ -963,14 +1170,16 @@ impl Renderer {
 
     /// Check that panel `panel` of `frame` draws nothing on the GPU but the
     /// layers the emit writes: plain area fills, histogram bins, category and
-    /// range bars, stems, error bars, lines, markers, the selected bars and
-    /// the picked rings.
+    /// range bars, box plots with their violins and raw points, stems, error
+    /// bars, lines, markers, the selected bars and the picked rings.
     fn check_marks_panel(frame: &ExportFrame, panel: usize) -> Result<()> {
         // The category group kinds the bar emit writes.
         let bar_kind = |kind| {
             matches!(
                 kind,
-                data_render::BarLayerKind::CategoryBars | data_render::BarLayerKind::RangeBars
+                data_render::BarLayerKind::CategoryBars
+                    | data_render::BarLayerKind::RangeBars
+                    | data_render::BarLayerKind::BoxPlot
             )
         };
         let item = frame
@@ -986,9 +1195,7 @@ impl Renderer {
                 || s.floor.is_some()
                 || s.selected_surface.is_some()
                 || s.region.is_some()
-                || s.violin.is_some()
                 || s.category_bars.as_ref().is_some_and(|l| !bar_kind(l.kind))
-                || s.box_points.is_some()
                 || s.contour.is_some()
                 || s.vector.is_some()
                 || s.line.as_ref().is_some_and(|l| {
@@ -1009,7 +1216,7 @@ impl Renderer {
                 || !s.picked_cartoon.is_empty()
                 || s.selected_bars
                     .iter()
-                    .any(|l| l.kind != data_render::BarLayerKind::Histogram && !bar_kind(l.kind))
+                    .any(|l| l.kind == data_render::BarLayerKind::RangeLinks)
                 || !s.selected_fields.is_empty()
                 || s.scatter
                     .as_ref()
@@ -1077,42 +1284,7 @@ impl Renderer {
                         cursor.next_piece(out);
                         continue;
                     }
-                    // Every series' fill, then every series' bodies in
-                    // `issue_series_data`'s order.
-                    let source = match cursor.layer.checked_sub(series_count) {
-                        None => item.series[cursor.layer]
-                            .area
-                            .as_ref()
-                            .map(|l| EmitSource::area(l, transform)),
-                        Some(body) => {
-                            let s = &item.series[body / BODY_LAYERS];
-                            match body % BODY_LAYERS {
-                                0 => s.bar.as_ref().map(|l| EmitSource::histogram(l, transform)),
-                                1 => s.bar.as_ref().and_then(|l| {
-                                    l.envelope
-                                        .as_ref()
-                                        .map(|e| EmitSource::envelope(l, e, transform))
-                                }),
-                                2 => s
-                                    .category_bars
-                                    .as_ref()
-                                    .and_then(|l| EmitSource::category(l, transform)),
-                                3 => s
-                                    .stem
-                                    .as_ref()
-                                    .map(|l| EmitSource::errorbar(l, transform, true)),
-                                4 => s
-                                    .errorbar
-                                    .as_ref()
-                                    .map(|l| EmitSource::errorbar(l, transform, false)),
-                                5 => s.line.as_ref().map(|l| EmitSource::line(l, transform)),
-                                _ => s
-                                    .scatter
-                                    .as_ref()
-                                    .map(|l| EmitSource::scatter(l, transform)),
-                            }
-                        }
-                    };
+                    let source = body_source(&item.series, cursor.layer, transform);
                     match source {
                         Some(source) => source,
                         None => {
@@ -1126,23 +1298,12 @@ impl Renderer {
                         cursor.next_piece(out);
                         continue;
                     };
-                    // The selected bars, then the pick rings
-                    // (`issue_series_picked`).
-                    let bars = series.selected_bars.len();
-                    match cursor.ring.checked_sub(bars) {
+                    match picked_source(series, cursor.ring, transform)? {
+                        Some(source) => source,
                         None => {
-                            EmitSource::bar_selection(&series.selected_bars[cursor.ring], transform)
-                                .ok_or(FiggyError::internal(
-                                    "a marks panel's bar highlights are ones the emit writes",
-                                ))?
+                            cursor.next_series();
+                            continue;
                         }
-                        Some(ring) => match series.picked.get(ring) {
-                            Some(layer) => EmitSource::ring(layer, transform),
-                            None => {
-                                cursor.next_series();
-                                continue;
-                            }
-                        },
                     }
                 }
             };
@@ -1151,21 +1312,129 @@ impl Renderer {
                 continue;
             }
             let per = source.per.max(1);
-            let first = source.first + cursor.next;
-            let count = (source.count - cursor.next).min(CHUNK_RECORDS / per);
             if !std::mem::replace(&mut cursor.clipped, true) {
                 out.push_clip(rect);
             }
+            let viewport = item.view.panel_rect;
+            let ring = HighlightPart::Ring;
+            if cursor.stage == MarksStage::Picked && source.entry.emphasized() {
+                // A picked bar: its region, the body layers under it again,
+                // then its ring.
+                match cursor.emphasis {
+                    EmphasisStep::Region => {
+                        let first = source.first + cursor.next;
+                        let count = (source.count - cursor.next).min(CHUNK_RECORDS / per);
+                        cursor.span = (first, count);
+                        cursor.emphasis = EmphasisStep::Under {
+                            layer: 0,
+                            next: 0,
+                            pass: 0,
+                        };
+                        let kind = source.entry.chunk(per, HighlightPart::Region);
+                        return self.marks_chunk(&source, first, count, kind, buffers, viewport);
+                    }
+                    EmphasisStep::Under { layer, next, pass } => {
+                        let bodies = series_count * (1 + BODY_LAYERS);
+                        // The body layers, then the highlights written
+                        // before this one, each again.
+                        let under = match layer.checked_sub(bodies) {
+                            None => {
+                                out.emphasis_since(usize::MAX);
+                                body_source(&item.series, layer, transform)
+                            }
+                            Some(earlier) => {
+                                match cursor.earlier_highlight(&item.series, earlier) {
+                                    Some((s, r)) => {
+                                        // Brightened by the regions written
+                                        // after it only.
+                                        let mut later = 0;
+                                        for e in earlier + 1.. {
+                                            let Some((s, r)) =
+                                                cursor.earlier_highlight(&item.series, e)
+                                            else {
+                                                break;
+                                            };
+                                            let source =
+                                                picked_source(&item.series[s], r, transform)?;
+                                            later += usize::from(
+                                                source.is_some_and(|x| x.entry.emphasized()),
+                                            );
+                                        }
+                                        out.emphasis_since(later);
+                                        picked_source(&item.series[s], r, transform)?
+                                    }
+                                    None => {
+                                        // Every layer again in the next pass, if any.
+                                        cursor.emphasis = if pass + 1 < out.emphasis_passes() {
+                                            out.emphasis_pass(pass + 1);
+                                            EmphasisStep::Under {
+                                                layer: 0,
+                                                next: 0,
+                                                pass: pass + 1,
+                                            }
+                                        } else {
+                                            EmphasisStep::Ring
+                                        };
+                                        continue;
+                                    }
+                                }
+                            }
+                        };
+                        let Some(under) = under.filter(|under| next < under.count) else {
+                            cursor.emphasis = EmphasisStep::Under {
+                                layer: layer + 1,
+                                next: 0,
+                                pass,
+                            };
+                            continue;
+                        };
+                        let per = under.per.max(1);
+                        let count = (under.count - next).min(CHUNK_RECORDS / per);
+                        cursor.emphasis = EmphasisStep::Under {
+                            layer,
+                            next: next + count,
+                            pass,
+                        };
+                        let kind = under.entry.chunk(per, HighlightPart::Over);
+                        let first = under.first + next;
+                        return self.marks_chunk(&under, first, count, kind, buffers, viewport);
+                    }
+                    EmphasisStep::Ring => {
+                        let (first, count) = cursor.span;
+                        cursor.emphasis = EmphasisStep::Region;
+                        cursor.next += count;
+                        let kind = source.entry.chunk(per, ring);
+                        return self.marks_chunk(&source, first, count, kind, buffers, viewport);
+                    }
+                }
+            }
+            let first = source.first + cursor.next;
+            let count = (source.count - cursor.next).min(CHUNK_RECORDS / per);
             cursor.next += count;
-            let readback = self.dispatch_marks(&source, first, count, buffers)?;
-            return Ok(Some(MarksChunk {
-                readback,
-                kind: source.entry.chunk(),
-                _owner: buffers.readback.clone(),
-                records: count * per,
-                viewport: item.view.panel_rect,
-            }));
+            let kind = source.entry.chunk(per, ring);
+            return self.marks_chunk(&source, first, count, kind, buffers, viewport);
         }
+    }
+
+    /// The chunk of `count` instances of `source` from instance `first`,
+    /// dispatched and copied, written as `kind` in `viewport`.
+    fn marks_chunk(
+        &self,
+        source: &EmitSource<'_>,
+        first: u32,
+        count: u32,
+        kind: crate::vector_export::ChunkKind,
+        buffers: &MarksBuffers,
+        viewport: Rect,
+    ) -> Result<Option<MarksChunk>> {
+        let readback = self.dispatch_marks(source, first, count, buffers)?;
+        Ok(Some(MarksChunk {
+            readback,
+            kind,
+            _owner: buffers.readback.clone(),
+            records: count * source.per.max(1),
+            viewport,
+        }))
     }
 
     /// Emit the records of `count` instances of `source` from instance

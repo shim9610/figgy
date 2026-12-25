@@ -61,8 +61,8 @@ mod svg;
 
 pub use marks::VECTOR_MARKS_CHUNK_BYTES;
 pub(crate) use marks::{
-    CHUNK_RECORDS, ChunkKind, HEADER_BYTES, MarksViewport, RECORD_BYTES, check_marks_series,
-    write_chunk,
+    CHUNK_RECORDS, ChunkKind, HEADER_BYTES, HighlightPart, MarksViewport, RECORD_BYTES,
+    check_marks_series, write_chunk,
 };
 
 pub(crate) use pdf::PdfOut;
@@ -96,8 +96,176 @@ pub(crate) enum PathPaint<'a> {
         /// Where along the dash pattern the path starts (SVG's
         /// `stroke-dashoffset`, PDF's dash phase).
         dash_offset: f32,
+        /// Round caps and joins, so the stroke covers every point within
+        /// half its width of the path: a distance band of the draw (#752).
+        /// Butt caps and miter joins otherwise.
+        round: bool,
     },
 }
+
+/// A picked bar's emphasis (#752): the draw adds `add` to every colour
+/// under the bar's inside, so the export writes what lies there again,
+/// clipped to it, with each colour brightened by `add`. A colour's alpha is
+/// kept: a translucent mark brightened over a brightened backdrop blends to
+/// the backdrop's blend brightened, as the draw's sum does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Emphasis {
+    /// What is added to each colour channel.
+    pub(crate) add: f32,
+    /// The region's bounds in export pixels, `(x0, y0, x1, y1)`: a path or
+    /// marker wholly outside them is left out.
+    pub(crate) bounds: [f32; 4],
+}
+
+impl Emphasis {
+    /// Whether anything is written under it.
+    pub(crate) fn writes(&self) -> bool {
+        self.add > 0.0 && self.bounds[2] > self.bounds[0] && self.bounds[3] > self.bounds[1]
+    }
+
+    /// `color` brightened.
+    pub(crate) fn color(&self, color: Color) -> Color {
+        Color::new(
+            (color.r + self.add).min(1.0),
+            (color.g + self.add).min(1.0),
+            (color.b + self.add).min(1.0),
+            color.a,
+        )
+    }
+
+    /// Whether the box `b` (`(x0, y0, x1, y1)`) meets the bounds.
+    pub(crate) fn meets(&self, b: [f32; 4]) -> bool {
+        b[0] <= self.bounds[2]
+            && b[2] >= self.bounds[0]
+            && b[1] <= self.bounds[3]
+            && b[3] >= self.bounds[1]
+    }
+
+    /// `paint` brightened.
+    pub(crate) fn paint<'a>(&self, paint: PathPaint<'a>) -> PathPaint<'a> {
+        match paint {
+            PathPaint::Fill(c) => PathPaint::Fill(self.color(c)),
+            PathPaint::Stroke {
+                color,
+                width,
+                dash,
+                dash_offset,
+                round,
+            } => PathPaint::Stroke {
+                color: self.color(color),
+                width,
+                dash,
+                dash_offset,
+                round,
+            },
+        }
+    }
+}
+
+/// The emphases of one export (#752), with the clip each region was
+/// written as, `C` in the writer's own form. The draw adds every picked
+/// bar's emphasis to what lies under it, so where two regions overlap it
+/// adds both: the export writes a region's layers again once per subset of
+/// the earlier regions its bounds meet (a pass), clipped to those regions
+/// too and brightened by their sum, the smallest subset first, so each
+/// point ends brightened by the emphases of every region that holds it.
+/// The passes double with each earlier region a region meets: picks that
+/// overlap each other cost that much more to export.
+pub(crate) struct Emphases<C> {
+    /// The closed regions that brighten: clip, emphasis.
+    regions: Vec<(C, Emphasis)>,
+    /// The open region's emphasis, clip and the earlier regions it meets.
+    open: Option<(Emphasis, C, Vec<usize>)>,
+}
+
+impl<C: Clone> Emphases<C> {
+    pub(crate) fn new() -> Self {
+        Self {
+            regions: Vec::new(),
+            open: None,
+        }
+    }
+
+    /// Open `emphasis`, written as clip `clip`: its first pass.
+    pub(crate) fn push(&mut self, emphasis: Emphasis, clip: C) -> Emphasis {
+        let meets = if emphasis.writes() {
+            (0..self.regions.len())
+                .filter(|&i| {
+                    let earlier = &self.regions[i].1;
+                    earlier.writes() && emphasis.meets(earlier.bounds)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.open = Some((emphasis, clip, meets));
+        emphasis
+    }
+
+    /// The passes the open emphasis is written in.
+    pub(crate) fn passes(&self) -> u32 {
+        self.open.as_ref().map_or(1, |(_, _, meets)| {
+            1u32.checked_shl(meets.len() as u32).unwrap_or(u32::MAX)
+        })
+    }
+
+    /// Pass `pass` of the open emphasis: its emphasis, and each clip of an
+    /// earlier region it is written inside of too.
+    pub(crate) fn pass(&self, pass: u32, clip: &mut dyn FnMut(&C)) -> Option<Emphasis> {
+        let (_, _, meets) = self.open.as_ref()?;
+        for (bit, &i) in meets.iter().enumerate() {
+            if pass >> bit & 1 == 1 {
+                clip(&self.regions[i].0);
+            }
+        }
+        self.since(pass, usize::MAX)
+    }
+
+    /// The emphasis of pass `pass` for what was written before the `latest`
+    /// regions closed last only: the draw brightens a mark by the regions
+    /// drawn after it, not by those before it.
+    pub(crate) fn since(&self, pass: u32, latest: usize) -> Option<Emphasis> {
+        let (base, _, meets) = self.open.as_ref()?;
+        let first = self.regions.len().saturating_sub(latest);
+        let mut emphasis = *base;
+        for (bit, &i) in meets.iter().enumerate() {
+            if pass >> bit & 1 == 1 && i >= first {
+                emphasis.add = (emphasis.add + self.regions[i].1.add).min(1.0);
+            }
+        }
+        Some(emphasis)
+    }
+
+    /// Close the open emphasis. Every region is kept, one that adds
+    /// nothing too, so [`Self::since`] counts regions as the draw does.
+    pub(crate) fn pop(&mut self) {
+        if let Some((emphasis, clip, _)) = self.open.take() {
+            self.regions.push((clip, emphasis));
+        }
+    }
+}
+
+/// The bounds of `segment`'s points grown into `bounds`.
+pub(crate) fn grow_bounds(bounds: &mut [f32; 4], segment: &PathSegment) {
+    let mut grow = |p: (f32, f32)| {
+        bounds[0] = bounds[0].min(p.0);
+        bounds[1] = bounds[1].min(p.1);
+        bounds[2] = bounds[2].max(p.0);
+        bounds[3] = bounds[3].max(p.1);
+    };
+    match *segment {
+        PathSegment::Move(p) | PathSegment::Line(p) => grow(p),
+        PathSegment::Cubic(a, b, p) => {
+            grow(a);
+            grow(b);
+            grow(p);
+        }
+        PathSegment::Close => {}
+    }
+}
+
+/// No bounds yet: [`grow_bounds`] starts from it.
+pub(crate) const EMPTY_BOUNDS: [f32; 4] = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
 
 /// A vector file being written: the SVG or PDF writer. Coordinates are in
 /// the export's physical pixels, y down. Paths are written segment by
@@ -134,7 +302,25 @@ pub(crate) trait VectorOut {
     /// Clip what follows, until [`Self::pop_clip`], to `rect`, which need
     /// not fall on whole pixels: a range bar's progress split (#752).
     fn push_clip_rect(&mut self, rect: RectF);
+    /// Clip what follows, until [`Self::pop_clip`], to the path `path`
+    /// writes into its sink, filled by the even-odd rule when `even_odd`
+    /// and the non-zero rule otherwise: a box's notched outline (#752).
+    fn push_clip_path(&mut self, even_odd: bool, path: &mut dyn FnMut(&mut dyn FnMut(PathSegment)));
     fn pop_clip(&mut self);
+    /// Write every path and marker until [`Self::pop_emphasis`] as
+    /// `emphasis` says: brightened, and only where it meets the emphasis'
+    /// bounds; nothing at all for an emphasis that adds nothing (#752).
+    fn push_emphasis(&mut self, emphasis: Emphasis);
+    /// The passes the open emphasis is written in ([`Emphases`]).
+    fn emphasis_passes(&self) -> u32;
+    /// Write what follows as pass `pass` of the open emphasis, the first
+    /// being written from [`Self::push_emphasis`] on.
+    fn emphasis_pass(&mut self, pass: u32);
+    /// Brighten what follows, in the current pass, by the `latest` regions
+    /// closed last only ([`Emphases::since`]): a highlight written again
+    /// under a later region.
+    fn emphasis_since(&mut self, latest: usize);
+    fn pop_emphasis(&mut self);
     /// A straight-alpha image with its top-left pixel at `origin`, one image
     /// pixel per user unit.
     fn image(&mut self, origin: [i32; 2], image: &RasterImage) -> Result<()>;
@@ -434,6 +620,7 @@ impl<'a> VectorSink<'a> {
                     width,
                     dash,
                     dash_offset: 0.0,
+                    round: false,
                 });
                 for (i, &p) in precise.iter().enumerate() {
                     self.out.segment(if i == 0 {
@@ -463,6 +650,7 @@ impl<'a> VectorSink<'a> {
                     width,
                     dash,
                     dash_offset: 0.0,
+                    round: false,
                 });
                 let out = &mut *self.out;
                 crate::sketch::smooth_cubics(&points, |segment| out.segment(segment));
@@ -600,6 +788,7 @@ impl Sink for VectorSink<'_> {
             width,
             dash,
             dash_offset: 0.0,
+            round: false,
         });
         for segment in segments {
             let mapped = match *segment {

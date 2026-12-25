@@ -40,6 +40,7 @@ pub(crate) const BAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cra
     "data_render/common/range_bars_entry.wgsl",
     "data_render/common/range_links.wgsl",
     "data_render/common/violin.wgsl",
+    "data_render/common/violin_entry.wgsl",
     "data_render/bar_columnar.wgsl",
     "data_render/bar_entry.wgsl",
     "data_render/common/contour_label_box.wgsl",
@@ -47,12 +48,13 @@ pub(crate) const BAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cra
     "data_render/common/value_label.wgsl",
 );
 /// The vector export's bar module (#752): the bar module's histogram,
-/// category bar, box plot and range bar functions without their entries
-/// (`bar_entry.wgsl`, `category_bars_entry.wgsl`, `box_plot_entry.wgsl`,
-/// `range_bars_entry.wgsl`) and the emit entries (`bar_emit.wgsl`), so the
-/// export places and styles each bar with the draw's own functions. The
-/// violin, range link and value label fragments, which no bar emit reads,
-/// are left out.
+/// category bar, box plot, range bar, violin and raw point functions
+/// without their entries (`bar_entry.wgsl`, `category_bars_entry.wgsl`,
+/// `box_plot_entry.wgsl`, `range_bars_entry.wgsl`, `violin_entry.wgsl`),
+/// the marker records (`common/marker_emit.wgsl`) and the emit entries
+/// (`bar_emit.wgsl`), so the export places and styles each bar, box,
+/// violin and point with the draw's own functions. The range link and
+/// value label fragments, which no bar emit reads, are left out.
 pub(crate) const BAR_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
     "data_render/common/transform.wgsl",
     "data_render/common/style.wgsl",
@@ -71,8 +73,10 @@ pub(crate) const BAR_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet 
     "data_render/common/errorbar_segment.wgsl",
     "data_render/common/box_plot.wgsl",
     "data_render/common/range_bars.wgsl",
+    "data_render/common/violin.wgsl",
     "data_render/bar_columnar.wgsl",
     "data_render/common/vector_emit.wgsl",
+    "data_render/common/marker_emit.wgsl",
     "data_render/bar_emit.wgsl",
 );
 /// The full assembly of [`BAR_SHADER_BY_SET`]: the module a chart with an axis
@@ -275,7 +279,7 @@ pub const CATEGORY_BAR_VERTICES: u32 = 6;
 #[cfg(any(test, feature = "bar"))]
 pub const BOX_PLOT_BASE_VERTICES: u32 = 42;
 /// Vertices per quad of a box: one outlier marker adds one quad.
-#[cfg(any(test, feature = "bar"))]
+#[cfg_attr(not(feature = "bar"), allow(dead_code))]
 pub const BOX_PLOT_QUAD_VERTICES: u32 = 6;
 /// Style slots and override rows per box (`box_plot.wgsl`'s
 /// `BOX_PLOT_PARTS`): the body, the strokes and the markers.

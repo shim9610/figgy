@@ -267,7 +267,41 @@ impl FiggyPage {
         {
             return self.radial(chart)?.begin_document_export(format, scale);
         }
-        let state = self.chart(chart)?.begin_export(format, scale)?;
+        let state = self
+            .chart(chart)?
+            .begin_export(format, scale, renderer::VectorData::Image)?;
+        Ok(FiggyExportStep::new(state))
+    }
+
+    /// Begin chart `chart`'s SVG export at `scale ×` resolution with its
+    /// data marks written as vector content (`VectorData::Marks`, #752):
+    /// the step `FiggyPage.exportSvg` runs with `{ vectorData: "marks" }`.
+    /// A series the marks do not cover fails with
+    /// `vector_data_unsupported`, as do map and radial charts and a
+    /// monotonic chart with sources to lend.
+    #[wasm_bindgen(js_name = _beginExportSvgMarks)]
+    pub fn begin_export_svg_marks(
+        &mut self,
+        chart: &str,
+        scale: f32,
+    ) -> Result<FiggyExportStep, JsValue> {
+        if self
+            .charts
+            .iter()
+            .any(|entry| entry.id == chart && entry.state().is_none())
+        {
+            return Err(web_error(
+                "vector_data_unsupported",
+                format!(
+                    "chart '{chart}' is a map or radial chart: its SVG export writes no data marks"
+                ),
+            ));
+        }
+        let state = self.chart(chart)?.begin_export(
+            ExportFormat::Svg,
+            scale,
+            renderer::VectorData::Marks,
+        )?;
         Ok(FiggyExportStep::new(state))
     }
 

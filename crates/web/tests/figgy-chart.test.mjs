@@ -343,6 +343,10 @@ async function loadFacade({ initImpl, createImpl } = {}) {
       const call = { png: "exportPng", svg: "exportSvg", pdf: "exportPdf" }[format];
       return awaitedStep(() => kernel[call](scale));
     }
+    _beginExportSvgMarks(id, scale) {
+      const kernel = this.kernels.get(id);
+      return awaitedStep(() => kernel.exportSvg(scale, { vectorData: "marks" }));
+    }
     _beginExportMonotonic(id, format, scale, sources) {
       const kernel = this.kernels.get(id);
       const call = { png: "exportPngMonotonic", svg: "exportSvgMonotonic", pdf: "exportPdfMonotonic" }[format];
@@ -598,8 +602,8 @@ function makeKernel(name, options = {}) {
       calls.push(["export", scale]);
       return this.exportImpl(scale);
     },
-    exportSvg(scale) {
-      calls.push(["export_svg", scale]);
+    exportSvg(scale, options) {
+      calls.push(options === undefined ? ["export_svg", scale] : ["export_svg", scale, options.vectorData]);
       return Promise.resolve("<svg/>");
     },
     exportPdf(scale) {
@@ -826,6 +830,23 @@ test("SVG and PDF export run as the export operation on a resident chart", async
     kernel.calls.filter(([name]) => name.startsWith("export")),
     [["export_svg", 2], ["export_pdf", 1]],
   );
+});
+
+test("an SVG export with vector data marks runs the marks export and rejects an unknown kind", async () => {
+  const kernel = makeKernel("vector-marks");
+  const { Element } = await loadFacade({ createImpl: () => Promise.resolve(kernel) });
+  const element = new Element();
+  connect(element);
+  await element.ready;
+  await waitForIdle(element);
+  assert.equal(await element.exportSvg(2, { vectorData: "marks" }), "<svg/>");
+  assert.equal(await element.exportSvg(1, { vectorData: "image" }), "<svg/>");
+  await assert.rejects(element.exportSvg(1, { vectorData: "paths" }), /unknown vectorData 'paths'/);
+  assert.deepEqual(
+    kernel.calls.filter(([name]) => name === "export_svg"),
+    [["export_svg", 2, "marks"], ["export_svg", 1]],
+  );
+  assert.equal(element.busy, false);
 });
 
 test("SVG and PDF export reject a chart shown from a stream without calling the kernel", async () => {

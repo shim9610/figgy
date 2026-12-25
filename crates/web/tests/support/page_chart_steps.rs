@@ -137,6 +137,28 @@ pub async fn run_export(
         )),
         None => page.begin_export(chart, format, scale),
     };
+    run_export_steps(page, begin).await
+}
+
+/// The steps of `page.exportSvg(chart, scale, { vectorData: "marks" })`
+/// (#752).
+pub async fn run_export_svg_marks(
+    page: &mut FiggyPage,
+    chart: &str,
+    scale: f32,
+) -> Result<JsValue, JsValue> {
+    run_export_steps(page, |page: &mut FiggyPage| {
+        page.begin_export_svg_marks(chart, scale)
+    })
+    .await
+}
+
+/// An export's steps after `begin`, which begins it (again while the
+/// pipelines compile).
+async fn run_export_steps(
+    page: &mut FiggyPage,
+    begin: impl Fn(&mut FiggyPage) -> Result<figgy::FiggyExportStep, JsValue>,
+) -> Result<JsValue, JsValue> {
     let mut step = begin(page)?;
     loop {
         match step.next().as_str() {

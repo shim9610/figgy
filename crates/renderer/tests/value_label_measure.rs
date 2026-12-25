@@ -25,20 +25,25 @@
 //! compiles the marker emit. `bars-flat` (the `bars-labels` bars, flat
 //! with rounded corners and an outline, no labels) and `histogram-bins`
 //! (256 bordered bins), with `candles`, time it too where
-//! `FIGGY_MEASURE_MARKS` is set (#752 phase 3).
+//! `FIGGY_MEASURE_MARKS` is set (#752 phase 3), as do `box-plots` (two flat
+//! notched box series over eight categories with means and outliers) and
+//! `violins` (split violins over eight categories with a box and 4,000 raw
+//! points) (#752 phase 4).
 
 use test_gpu::BlockOn as _;
 #[path = "support/gpu.rs"]
 mod test_gpu;
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
-    BarGroups, CategoryBarDirection, CategoryBarLabels, CategoryBarMode, CategoryBarSeriesLabels,
-    RangeColor, RangeWhiskers,
+    BarGroups, BoxPlotSeriesLabels, BoxPlotStyle, BoxPoints, BoxPointsStyle, CategoryBarDirection,
+    CategoryBarLabels, CategoryBarMode, CategoryBarSeriesLabels, RangeColor, RangeWhiskers, Violin,
+    ViolinBody, ViolinHalf, ViolinStyle,
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::{
-    CategoryBarSeries, Chart, Color, Config, DataRenderType, GpuPickRequest, PolarOptions,
-    RadarLabels, RadarPolygonSeries, RadarSeriesLabels, Renderer, RendererDevice, SeriesConfig,
+    BOX_PLOT_RECORD, BoxSeries, CategoryBarSeries, Chart, Color, ColumnSource, Config,
+    DataRenderType, GpuPickRequest, PolarOptions, RadarLabels, RadarPolygonSeries,
+    RadarSeriesLabels, RaggedSource, RecordSource, Renderer, RendererDevice, SeriesConfig,
 };
 
 const WIDTH: u32 = 480;
@@ -424,6 +429,84 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
             };
             (config, vec![bars("one"), bars("two")])
         }
+        // Box plots and violins, which the SVG export with marks writes
+        // (#752 phase 4).
+        "box-plots" | "violins" => {
+            let mut config = base_config();
+            config.bottom_x.categories = Some(categories(BOX_GROUPS));
+            config.set_bar_groups(Some(
+                BarGroups::new()
+                    .with_mode(CategoryBarMode::Grouped)
+                    .with_direction(CategoryBarDirection::Vertical)
+                    .with_group_width(0.8)
+                    .with_bar_gap(4.0),
+            ));
+            for axis in [&mut config.left_y, &mut config.right_y] {
+                axis.min = 0.0;
+                axis.max = 100.0;
+            }
+            let style = BoxPlotStyle::new()
+                .with_material(renderer::Material::Flat)
+                .with_corner_radius(3.0)
+                .with_outline(true)
+                .with_outline_width(1.5)
+                .with_notched(name == "box-plots")
+                .with_show_mean(true)
+                .with_show_outliers(true);
+            let boxes = |color: Color| {
+                BoxSeries::new(color)
+                    .with_style(style.clone())
+                    .with_labels(BoxPlotSeriesLabels::default())
+                    .with_outliers(Some("bx.outliers".into()))
+            };
+            let series = if name == "box-plots" {
+                vec![
+                    SeriesConfig::new(
+                        "one",
+                        "bx.pos",
+                        "bx.one",
+                        DataRenderType::BoxPlot(boxes(Color::from_rgb8(220, 70, 60))),
+                    ),
+                    SeriesConfig::new(
+                        "two",
+                        "bx.pos",
+                        "bx.two",
+                        DataRenderType::BoxPlot(boxes(Color::from_rgb8(60, 110, 220))),
+                    ),
+                ]
+            } else {
+                let half = |curve: &str, fill: Color| {
+                    ViolinHalf::new(curve, format!("{curve}.density"), 1.0).with_style(
+                        ViolinStyle::new()
+                            .with_fill(Some(fill))
+                            .with_outline(true)
+                            .with_outline_width(1.5),
+                    )
+                };
+                let body = ViolinBody::Split {
+                    low: Some(half("vl.lo", Color::from_rgb8(230, 150, 150))),
+                    high: Some(half("vl.hi", Color::from_rgb8(150, 210, 150))),
+                };
+                vec![SeriesConfig::new(
+                    "v",
+                    "bx.pos",
+                    "bx.one",
+                    DataRenderType::BoxPlot(
+                        boxes(Color::from_rgb8(240, 240, 240))
+                            .with_violin(Some(Violin::new(body).with_box_width(0.25)))
+                            .with_points(Some(
+                                BoxPoints::new("pt.cat", "pt.value").with_style(
+                                    BoxPointsStyle::new()
+                                        .with_color(Color::from_rgb8(230, 120, 20))
+                                        .with_size(3.0)
+                                        .with_jitter(0.6),
+                                ),
+                            )),
+                    ),
+                )]
+            };
+            (config, series)
+        }
         "histogram-bins" => {
             let mut config = base_config();
             config.bottom_x.min = 0.0;
@@ -450,6 +533,102 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         }
         other => panic!("scene {other}"),
     }
+}
+
+/// The categories of the `box-plots` and `violins` scenes.
+const BOX_GROUPS: usize = 8;
+
+/// The `box-plots` and `violins` scenes' data: two box records, outliers,
+/// two density curves per category and 4,000 raw points.
+fn upload_box_data(r: &mut Renderer) {
+    let pos: Vec<f64> = (0..BOX_GROUPS).map(|g| g as f64).collect();
+    r.add_column("bx.pos", &pos).unwrap();
+    for (id, shift) in [("bx.one", 0.0), ("bx.two", 8.0)] {
+        // median, q1, q3, whisker low, whisker high, mean, CI low, CI high
+        let at = |k: usize| {
+            (0..BOX_GROUPS)
+                .map(|g| {
+                    let m = 40.0 + shift + 3.0 * g as f64;
+                    [
+                        m,
+                        m - 10.0,
+                        m + 12.0,
+                        m - 25.0,
+                        m + 28.0,
+                        m + 2.0,
+                        m - 4.0,
+                        m + 4.0,
+                    ][k]
+                })
+                .collect::<Vec<f64>>()
+        };
+        let columns: Vec<Vec<f64>> = (0..8).map(at).collect();
+        let names = [
+            "median",
+            "q1",
+            "q3",
+            "whisker_low",
+            "whisker_high",
+            "mean",
+            "ci_low",
+            "ci_high",
+        ];
+        let fields: Vec<(&str, &dyn ColumnSource)> = names
+            .iter()
+            .zip(&columns)
+            .map(|(name, column)| (*name, column as &dyn ColumnSource))
+            .collect();
+        r.upsert_record(
+            id,
+            &RecordSource {
+                schema: BOX_PLOT_RECORD,
+                fields: &fields,
+            },
+        )
+        .unwrap();
+    }
+    let ragged = |r: &mut Renderer, id: &str, groups: &[Vec<f64>]| {
+        let values: Vec<f64> = groups.iter().flatten().copied().collect();
+        let mut offsets = vec![0.0];
+        for g in groups {
+            offsets.push(offsets.last().unwrap() + g.len() as f64);
+        }
+        r.upsert_ragged(
+            id,
+            &RaggedSource {
+                values: &values,
+                offsets: &offsets,
+            },
+        )
+        .unwrap();
+    };
+    let outliers: Vec<Vec<f64>> = (0..BOX_GROUPS)
+        .map(|g| vec![5.0 + g as f64, 95.0 - g as f64])
+        .collect();
+    ragged(r, "bx.outliers", &outliers);
+    for (id, peak) in [("vl.lo", 35.0), ("vl.hi", 65.0)] {
+        let grid = 128;
+        let groups: Vec<Vec<f64>> = (0..BOX_GROUPS)
+            .map(|_| {
+                (0..grid)
+                    .map(|k| 10.0 + 80.0 * k as f64 / (grid - 1) as f64)
+                    .collect()
+            })
+            .collect();
+        let density: Vec<f64> = groups
+            .iter()
+            .flatten()
+            .map(|v| (1.0 - ((v - peak) / 25.0).powi(2)).max(0.05))
+            .collect();
+        ragged(r, id, &groups);
+        r.add_column(format!("{id}.density").as_str(), &density)
+            .unwrap();
+    }
+    let n = 4000;
+    let cat: Vec<f64> = (0..n).map(|i| (i % BOX_GROUPS) as f64).collect();
+    let value: Vec<f64> = (0..n).map(|i| 20.0 + ((i * 37) % 61) as f64).collect();
+    r.add_column("pt.cat", &cat).unwrap();
+    r.add_column("pt.value", &value).unwrap();
 }
 
 /// The process's peak resident memory, in MiB (Linux).
@@ -491,6 +670,9 @@ fn first_frame_and_first_pick() {
     .chain(histogram_columns())
     {
         r.add_column(id, &values).unwrap();
+    }
+    if name == "box-plots" || name == "violins" {
+        upload_box_data(&mut r);
     }
     if name == "hexbin" {
         for (id, values) in hex_columns() {
@@ -550,7 +732,10 @@ fn first_frame_and_first_pick() {
     // The bar scenes' marks only where the build writes bars as marks
     // (`FIGGY_MEASURE_MARKS`, after #752 phase 3).
     let bar_marks = std::env::var_os("FIGGY_MEASURE_MARKS").is_some()
-        && matches!(name.as_str(), "bars-flat" | "histogram-bins" | "candles");
+        && matches!(
+            name.as_str(),
+            "bars-flat" | "histogram-bins" | "candles" | "box-plots" | "violins"
+        );
     let marks = if name.starts_with("points-") || name.starts_with("xy-") || bar_marks {
         let svg = |r: &mut Renderer| {
             let started = std::time::Instant::now();

@@ -10,9 +10,12 @@ impl ChartCtx<'_> {
         &mut self,
         format: ExportFormat,
         scale: f32,
+        vector_data: renderer::VectorData,
     ) -> Result<ExportState, JsValue> {
         let source = self.export_source();
-        let options = renderer::ExportOptions::document(scale).with_clear(self.c.clear_color);
+        let options = renderer::ExportOptions::document(scale)
+            .with_clear(self.c.clear_color)
+            .with_vector_data(vector_data);
         ExportState::begin(self.renderer, format, source, options)
     }
 

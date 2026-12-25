@@ -2512,3 +2512,105 @@ both sides' first picks fall in two clusters, near 0.21 s and near 0.45 s):
 | candles, after | 1.49 s (1.09–1.66) | 0.15 s (0.13–0.22) | 0.33 s (0.21–0.60) | 385 MiB (381–400) |
 
 Every median lies inside the other's range.
+
+## Vector data marks, phases 4 and 5 (#752)
+
+Box plots, violins and raw points in the SVG export with
+`VectorData::Marks`. The violin and raw point entry points move,
+unchanged, from `common/violin.wgsl` to `common/violin_entry.wgsl`,
+spliced right after it, so the bar emit can splice the violin functions
+without them; the marker outline table and record writers move from
+`scatter_emit.wgsl` to `common/marker_emit.wgsl`, which the marker emit and
+the bar emit both splice. No draw binding, bind group layout, uniform,
+lane or pipeline changes; the prewarm contract is regenerated for the new
+source keys and lists the six new emit pipelines. The bar emit gains six
+entries (`vector_emit_box_plots`, `vector_emit_box_plot_selection`,
+`vector_emit_violins`, `vector_emit_violin_selection`,
+`vector_emit_box_points`, `vector_emit_box_point_selection`) on its
+existing pipeline layout; a violin or box highlight binds the series' body
+style as group 1 (`BarHighlightStyles`). The emit modules are compiled by
+the first export with marks whose layers need them, never prewarmed.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Bar (`BAR_SHADER_BY_SET`), WGSL bytes | 283,579 | 283,897 | 300,970 | 301,288 |
+| Bar emit (`BAR_EMIT_SHADER_BY_SET`), WGSL bytes | 177,973 | 219,027 | 195,364 | 236,418 |
+| Marker emit (`SCATTER_EMIT_SHADER_BY_SET`), WGSL bytes | 81,049 | 82,100 | 98,440 | 99,491 |
+| Scatter, line, error bar and their emits | unchanged | unchanged | unchanged | unchanged |
+
+Before is integration/0.20 at ec1e8f8c (#761, #762); after is this change.
+The bar module grows by 318 bytes (the entry fragment's header comment);
+the marker emit by 1,051 bytes (the shared fragment's header and the two
+slot-word helpers the bar emit uses); the bar emit by 41,054 bytes (the
+violin functions, the marker outline table and the six entries).
+
+Scenes of `crates/renderer/tests/value_label_measure.rs`: `box-plots`
+(new: two flat notched box series over eight categories with means and
+outliers) and `violins` (new: split violins over eight categories, each
+with its box and 4,000 raw points). Runs alternate before and after, each
+in a fresh process (lavapipe, Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`,
+release, 480 × 360). Medians (min–max) of three runs, measured on
+2026-12-25:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| box-plots, before | 0.560 s (0.554–0.588) | 0.509 s (0.506–0.513) | 0.387 s (0.382–0.390) | 145 MiB (145–145) |
+| box-plots, after | 0.563 s (0.553–0.566) | 0.512 s (0.507–0.516) | 0.389 s (0.383–0.390) | 145 MiB (145–145) |
+| violins, before | 0.900 s (0.889–0.900) | 0.841 s (0.833–0.852) | 0.813 s (0.802–0.813) | 155 MiB (155–155) |
+| violins, after | 0.903 s (0.885–0.908) | 0.851 s (0.834–0.859) | 0.805 s (0.799–0.815) | 155 MiB (155–155) |
+
+Every median lies inside the other's range.
+
+The SVG export with marks, lavapipe, three runs with
+`FIGGY_MEASURE_MARKS` (the first compiles the bar emit, the later reuses
+it; the violin scene's file holds 4,000 points and 16 violin curves of 127
+segments each):
+
+| Scene | First SVG export | Later SVG export |
+|---|---:|---:|
+| box-plots | 0.597 s (0.593–0.600) | 0.119 s (0.118–0.120) |
+| violins | 0.876 s (0.875–0.882) | 0.179 s (0.177–0.180) |
+
+A picked box or violin costs one more pass over the panel's layers per
+subset of the earlier highlights its region overlaps (a picked violin and
+its box: three passes in all), each pass one emit dispatch per layer.
+
+The emit pipelines' creation, one run of the compile coverage capture on
+lavapipe (the bar emit module 15 ms basic, 17 ms full):
+
+| Emit | Basic | Full |
+|---|---:|---:|
+| `vector_emit_box_plots` | 94 ms | 332 ms |
+| `vector_emit_box_plot_selection` | 37 ms | 116 ms |
+| `vector_emit_violins` | 47 ms | 183 ms |
+| `vector_emit_violin_selection` | 42 ms | 116 ms |
+| `vector_emit_box_points` | 45 ms | 82 ms |
+| `vector_emit_box_point_selection` | 46 ms | 82 ms |
+
+Chromium + SwiftShader, `ci/shader_compile.cjs` over the captured pipelines
+of the bar, bar emit and marker emit modules (166 before, 178 after),
+three runs each, no shader error. Median (min–max):
+
+| Entry | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Bar module | 56 ms (54–56) | 54 ms (53–55) | 59 ms (58–60) | 57 ms (55–57) |
+| Bar emit module | 34 ms (34–35) | 42 ms (41–42) | 35 ms (34–36) | 42 ms (42–43) |
+| Marker emit module | 13 ms (13–13) | 12 ms (12–13) | 16 ms (16–17) | 15 ms (15–15) |
+| `figgy violin columnar pipeline` | 274 ms (262–277) | 264 ms (253–264) | 1,584 ms (1,576–1,611) | 1,452 ms (1,357–1,656) |
+| `figgy selected violin columnar pipeline` | 185 ms (182–192) | 176 ms (173–177) | 786 ms (780–786) | 761 ms (683–762) |
+| `figgy box points columnar pipeline` | 109 ms (106–113) | 103 ms (103–104) | 289 ms (280–290) | 281 ms (262–281) |
+| `figgy violin data pick pipeline` | 430 ms (408–433) | 408 ms (401–426) | 1,506 ms (1,499–1,552) | 1,408 ms (1,314–1,410) |
+| `vector_emit_markers` | 264 ms (262–266) | 257 ms (237–260) | 466 ms (454–469) | 414 ms (408–418) |
+| `vector_emit_box_plots` | – | 669 ms (616–713) | – | 3,016 ms (3,006–3,056) |
+| `vector_emit_box_plot_selection` | – | 249 ms (234–249) | – | 1,191 ms (1,184–1,238) |
+| `vector_emit_violins` | – | 383 ms (373–392) | – | 2,075 ms (2,072–2,132) |
+| `vector_emit_violin_selection` | – | 251 ms (243–253) | – | 1,028 ms (1,007–1,047) |
+| `vector_emit_box_points` | – | 191 ms (190–203) | – | 448 ms (440–449) |
+| `vector_emit_box_point_selection` | – | 192 ms (185–209) | – | 441 ms (431–447) |
+
+The bar emit module's creation grows by 8 ms with its 41 KB of added
+source (the violin functions and the marker outline table); every draw
+pipeline of the bar module and the marker emit lies within or below its
+before range. The full set's emits are compiled only by a marks export of
+a chart with an axis break or a probability axis, once per renderer, and
+only the entries its layers use; nothing a draw does waits for them.
