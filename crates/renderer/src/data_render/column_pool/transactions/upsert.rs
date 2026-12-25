@@ -20,9 +20,11 @@ impl ColumnPool {
     ) -> Result<ColumnUpsert<'a>, AllocError> {
         let n = input.len_values;
         let queue = ctx.queue;
+        let id = input.id.clone();
         self.begin_upsert_column_staged_with(input, ctx, |byte_size, staged_lanes| {
             let staging = create_staging(byte_size)?;
             let bounds = write_staging_pairs(
+                &id,
                 &staging,
                 queue,
                 staged_lanes.raw_bytes(n),
@@ -518,6 +520,7 @@ impl ColumnPool {
         // The source writes and collects stats while the write-only view lives.
         let staging = create_staging(byte_size)?;
         let bounds = write_staging_pairs(
+            &id,
             &staging,
             ctx.queue,
             staged_lanes.raw_bytes(n),

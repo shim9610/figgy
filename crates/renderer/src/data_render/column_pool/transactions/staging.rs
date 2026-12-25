@@ -121,21 +121,34 @@ pub(in crate::data_render::column_pool) fn finish_staging(staging: &Buffer) {
 /// live. `lanes` decides the staging layout (#317): `raw_bytes` is
 /// the source's bytes in that layout.
 pub(in crate::data_render::column_pool) fn write_staging_pairs(
+    column: &str,
     staging: &Buffer,
     queue: &Queue,
     raw_bytes: u64,
     lanes: StagedLanes,
     write_pairs: impl FnOnce(&mut ColumnPairWriter<'_>),
 ) -> Result<Option<crate::StreamBounds>, AllocError> {
-    write_staging_pairs_observed(staging, queue, raw_bytes, lanes, false, None, write_pairs)
+    write_staging_pairs_observed(
+        column,
+        staging,
+        queue,
+        raw_bytes,
+        lanes,
+        false,
+        None,
+        write_pairs,
+    )
 }
 
 /// [`write_staging_pairs`] with an observer of every written pair,
 /// `observe(row, hi, lo)`, and `index_lanes` for a column stored as `u32`
 /// index lanes ([`ColumnPairWriter::with_index_lanes`]): the batch
 /// transaction measures a record's or a ragged column's statistics through
-/// it while the staging write happens (#311).
+/// it while the staging write happens (#311). `column` names the column in
+/// the error for a value outside f32's range (#609).
+#[allow(clippy::too_many_arguments)]
 pub(in crate::data_render::column_pool) fn write_staging_pairs_observed(
+    column: &str,
     staging: &Buffer,
     queue: &Queue,
     raw_bytes: u64,
@@ -154,7 +167,7 @@ pub(in crate::data_render::column_pool) fn write_staging_pairs_observed(
     write_header(view.slice(0..header), lanes, lanes.len_of(raw_bytes));
     let out_of_range = std::cell::Cell::new(false);
     let second_lane = std::cell::Cell::new(false);
-    let bounds = {
+    let (bounds, unrepresentable) = {
         // Only the batch's per-row measure is an observer, so a single
         // column's write makes no call per value (#692).
         let writer = match observe {
@@ -167,7 +180,7 @@ pub(in crate::data_render::column_pool) fn write_staging_pairs_observed(
             .with_index_lanes(index_lanes)
             .with_single_lane(lanes.compact, lanes.single.then_some(&second_lane));
         write_pairs(&mut writer);
-        writer.bounds()
+        (writer.bounds(), writer.unrepresentable())
     };
     drop(view);
     finish_staging(staging);
@@ -176,6 +189,9 @@ pub(in crate::data_render::column_pool) fn write_staging_pairs_observed(
     }
     if second_lane.get() {
         return Err(source_wrote_second_lane());
+    }
+    if let Some((index, value)) = unrepresentable {
+        return Err(source_wrote_outside_f32(column, index, value));
     }
     Ok(bounds)
 }
@@ -208,6 +224,20 @@ pub(in crate::data_render::column_pool) fn source_wrote_out_of_range() -> AllocE
     AllocError::AllocationFailed {
         resource: "column source",
         reason: "the source wrote a value index outside its own length".into(),
+    }
+}
+
+/// The error for a source that wrote a finite value outside f32's range,
+/// one the pool would hold as infinite or zero (#609): the column, the
+/// first such index and the value.
+pub(in crate::data_render::column_pool) fn source_wrote_outside_f32(
+    column: &str,
+    index: usize,
+    value: f64,
+) -> AllocError {
+    AllocError::AllocationFailed {
+        resource: "column source",
+        reason: crate::data::unrepresentable_reason(column, index, value),
     }
 }
 
@@ -289,6 +319,9 @@ pub(crate) enum ColumnStagingError {
     EncodingMismatch,
     /// The source wrote a value outside its own range.
     SourceOutOfRange,
+    /// The source wrote a finite value outside f32's range, one the pool
+    /// would hold as infinite or zero (#609).
+    OutsideF32,
     /// The staging buffer is not mapped for writing.
     Unmapped,
     /// Not every value was written.
@@ -305,6 +338,10 @@ impl ColumnStagingError {
             Self::Empty => "the chunk holds no value",
             Self::EncodingMismatch => "the chunk's encoding is not the upload's",
             Self::SourceOutOfRange => "the chunk's source wrote outside its own range",
+            Self::OutsideF32 => {
+                "the chunk holds a finite value outside the f32 range the column pool stores \
+                 (magnitudes from about 1.4e-45 to 3.4e38)"
+            }
             Self::Unmapped => "the staging buffer is not mapped for writing",
             Self::Incomplete => "not every value of the column was written",
         }
@@ -480,17 +517,20 @@ impl ColumnStaging {
             .map_err(|_| ColumnStagingError::Unmapped)?;
         let range_bytes = (to - from) as usize;
         let out_of_range = std::cell::Cell::new(false);
-        let bounds = {
+        let (bounds, unrepresentable) = {
             let mut writer = ColumnPairWriter::new(view.slice(0..range_bytes), &out_of_range);
             match source {
                 StreamColumnSource::Scalar(source) => source.write_pairs(&mut writer),
                 StreamColumnSource::HiLo(source) => source.write_pairs(&mut writer),
             }
-            writer.bounds()
+            (writer.bounds(), writer.unrepresentable())
         };
         drop(view);
         if out_of_range.get() {
             return Err(ColumnStagingError::SourceOutOfRange);
+        }
+        if unrepresentable.is_some() {
+            return Err(ColumnStagingError::OutsideF32);
         }
         self.bounds = merge_bounds(self.bounds, bounds);
         self.written = end;
@@ -581,23 +621,28 @@ pub(in crate::data_render::column_pool) fn stage_streamed_columns(
             // `write_range` is the host's code. A panic there is the host's,
             // not figgy's, and is returned as this promotion's failure, as
             // the streamed upload does (`streaming_upload.rs`).
-            let bounds = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut writer = ColumnPairWriter::new(view.slice(start..end), &out_of_range);
-                column
-                    .source
-                    .write_range(0, &mut writer)
-                    .map(|()| writer.bounds())
-            }))
-            .map_err(|_| AllocError::AllocationFailed {
-                resource: "streamed promotion source",
-                reason: "source panicked while writing the requested range".into(),
-            })?
-            .map_err(|error| AllocError::AllocationFailed {
-                resource: "streamed promotion source",
-                reason: error.reason().to_owned(),
-            })?;
+            let (bounds, unrepresentable) =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let mut writer = ColumnPairWriter::new(view.slice(start..end), &out_of_range);
+                    column
+                        .source
+                        .write_range(0, &mut writer)
+                        .map(|()| (writer.bounds(), writer.unrepresentable()))
+                }))
+                .map_err(|_| AllocError::AllocationFailed {
+                    resource: "streamed promotion source",
+                    reason: "source panicked while writing the requested range".into(),
+                })?
+                .map_err(|error| AllocError::AllocationFailed {
+                    resource: "streamed promotion source",
+                    reason: error.reason().to_owned(),
+                })?;
             if out_of_range.get() {
                 return Err(source_wrote_out_of_range());
+            }
+            // A finite value outside f32's range is refused (#609).
+            if let Some((index, value)) = unrepresentable {
+                return Err(source_wrote_outside_f32(column.id, index, value));
             }
             let (min, max, min_positive) = slot_statistics(bounds);
             staged.push(StagedStreamedColumn {

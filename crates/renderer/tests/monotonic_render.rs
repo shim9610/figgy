@@ -4172,3 +4172,44 @@ fn a_zoom_re_plans_the_ticks_and_a_slide_keeps_them() {
         .expect("y range");
     assert_eq!(spacing(&r).1, planned(-1.5, 2.5), "the y zoom re-planned y");
 }
+
+/// A sample outside f32's range refuses the full call (#609), and the
+/// refusal leaves no envelope column behind: the next full call with
+/// samples the pool holds draws the line.
+#[test]
+fn a_sample_outside_f32_refuses_the_full_call_and_leaves_no_column() {
+    let mut r = renderer();
+    let config = bare_config(320, 200, (0.0, 99.0), (-2.0, 2.0));
+    let id = r
+        .register_monotonic_chart(config, vec![monotonic_series(1.5)])
+        .expect("monotonic chart");
+    let mut values = signal_values(0..100);
+    values[40] = 1e300;
+    for _ in 0..2 {
+        let error = set_range(
+            &mut r,
+            id,
+            &values,
+            0.0,
+            1.0,
+            MonotonicRange::X {
+                min: 0.0,
+                max: 99.0,
+            },
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("outside the f32 range"),
+            "{error}"
+        );
+    }
+    let values = signal_values(0..100);
+    set(&mut r, id, &values, 0.0, 1.0);
+    let image = export(&mut r, id, 1.0).expect("export");
+    let blue = image
+        .rgba
+        .chunks_exact(4)
+        .filter(|p| p[2] > 200 && p[0] < 80 && p[1] < 80)
+        .count();
+    assert!(blue > 50, "the line is drawn: {blue} blue pixels");
+}

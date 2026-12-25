@@ -1095,8 +1095,7 @@ impl PlotKind for General<'_> {
             renderer.commit_auto_fit_all(resolved)?;
             // The renderer's fit leaves an axis alone when the data has no
             // span (one point, equal values) or a magnitude its GPU
-            // reduction cannot hold (beyond f32, such as 1e300 or 1e-300).
-            // The pool's statistics name the extent: the axis is fitted to
+            // reduction cannot hold. The pool's statistics name the extent: the axis is fitted to
             // them so the data is in view.
             if self.polar.is_none()
                 && self.view_3d.is_none()
