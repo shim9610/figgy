@@ -1047,3 +1047,236 @@ fn the_picked_genomic_range_bar_rings_where_it_is_drawn() {
         PickedDataRef::HistogramBin { bin_index: 1, .. }
     ));
 }
+
+/// A line with its fill and range bars over 100 000 segments and
+/// 1 000 000 rows draw every row and pick one (rule 10: no count limit on
+/// segments, rows or bars).
+#[test]
+fn a_million_row_line_fill_and_range_bars_draw_and_pick() {
+    use renderer::data_config::LineFill;
+    let mut r = harness::renderer_with(512 * 1024 * 1024);
+    let segments: Vec<GenomicSegment> = (0..100_000)
+        .map(|i| GenomicSegment::new(format!("c{i}"), 1000.0))
+        .collect();
+    let genomic = GenomicAxis::new(segments);
+    // Ten rows per segment at value 50, row 500 005 at 80.
+    let rows: Vec<(u32, f64, f64)> = (0..1_000_000u32)
+        .map(|i| {
+            (
+                i / 10,
+                f64::from(i % 10) * 100.0 + 50.0,
+                if i == 500_005 { 80.0 } else { 50.0 },
+            )
+        })
+        .collect();
+    upload(&mut r, &rows);
+    let config = bare_config(genomic.clone());
+    let chart = Chart::new(config.clone());
+    let line = [genomic_line(Some(LineFill::ToBaseline(0.0)), false)];
+    let img = export(&mut r, &chart, &line, 1.0);
+    save("genomic-million-line-1x", &img);
+    let (left, y) = data_to_px(&chart, genomic.locate(0, 50.0).unwrap(), 50.0, 1.0);
+    let (right, _) = data_to_px(&chart, genomic.locate(99_999, 950.0).unwrap(), 50.0, 1.0);
+    for k in 1..10 {
+        let x = left + (right - left) * f64::from(k) / 10.0;
+        assert!(is_red(&pixel_at(&img, (x, y))[..]), "stroke at x {x}");
+        assert!(
+            is_magenta(&pixel_at(&img, (x, y + 30.0))[..]),
+            "fill at x {x}"
+        );
+    }
+    // The spike of row 500 005 reaches up to 80.
+    let (sx, sy) = data_to_px(&chart, genomic.locate(50_000, 550.0).unwrap(), 80.0, 1.0);
+    assert!(is_red(&pixel_at(&img, (sx, sy + 3.0))[..]), "spike");
+    assert_eq!(
+        pick(&mut r, &config, &line, 1.0, (sx, sy + 2.0)),
+        Some(("coverage".into(), 500_005))
+    );
+
+    // The same rows as range bars on tracks 1 and 2: each row a bar from
+    // its position to 40 past it in its segment.
+    use renderer::data_config::{BarGroups, CategoryBarDirection, DataRenderType, RangeBarSeries};
+    for id in ["trk", "start"] {
+        r.remove_column(id).expect("remove");
+    }
+    let trk: Vec<f64> = (0..1_000_000u32).map(|i| f64::from(1 + i % 2)).collect();
+    let start: Vec<f64> = rows.iter().map(|r| r.1 - 40.0).collect();
+    r.add_columns(&[
+        ("trk", &col(trk) as &dyn renderer::ColumnSource),
+        ("start", &col(start) as &dyn renderer::ColumnSource),
+    ])
+    .unwrap();
+    let mut config = config;
+    config.left_y.min = 0.0;
+    config.left_y.max = 3.0;
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_direction(CategoryBarDirection::Horizontal)
+            .with_group_width(0.6)
+            .with_bar_gap(0.0),
+    ));
+    let chart = Chart::new(config.clone());
+    let bars = [SeriesConfig::new(
+        "bands",
+        "trk",
+        "pos",
+        DataRenderType::RangeBars(RangeBarSeries::new(RED, "start").with_slot_width(Some(1.0))),
+    )
+    .with_x_segment_column(Some("seg".into()))];
+    let img = export(&mut r, &chart, &bars, 1.0);
+    save("genomic-million-bars-1x", &img);
+    // Each bar is far narrower than a pixel. The same bars on a plain axis,
+    // their ends the genome coordinates computed on the host, cover the
+    // same pixels: every one of the million rows is placed.
+    let mut plain_config = config.clone();
+    plain_config.bottom_x.genomic = None;
+    let plain_chart = Chart::new(plain_config.clone());
+    let mut start_of = vec![f64::NAN; 100_000];
+    for drawn in genomic.starts() {
+        start_of[drawn.index as usize] = drawn.start;
+    }
+    let place = |f: fn(&(u32, f64, f64)) -> f64| -> Vec<f64> {
+        rows.iter().map(|r| start_of[r.0 as usize] + f(r)).collect()
+    };
+    r.add_columns(&[
+        ("gend", &col(place(|r| r.1)) as &dyn renderer::ColumnSource),
+        (
+            "gstart",
+            &col(place(|r| r.1 - 40.0)) as &dyn renderer::ColumnSource,
+        ),
+    ])
+    .unwrap();
+    let plain = [SeriesConfig::new(
+        "bands",
+        "trk",
+        "gend",
+        DataRenderType::RangeBars(RangeBarSeries::new(RED, "gstart").with_slot_width(Some(1.0))),
+    )];
+    let reference = export(&mut r, &plain_chart, &plain, 1.0);
+    save("genomic-million-bars-plain-1x", &reference);
+    let ink = |img: &renderer::RasterImage| -> Vec<bool> {
+        img.rgba.chunks_exact(4).map(|p| is_red(p)).collect()
+    };
+    let (drawn, expected) = (ink(&img), ink(&reference));
+    let inked = |v: &[bool]| v.iter().filter(|&&b| b).count();
+    assert!(
+        inked(&expected) > 500,
+        "reference ink {} (drawn {})",
+        inked(&expected),
+        inked(&drawn)
+    );
+    let differ = drawn.iter().zip(&expected).filter(|(a, b)| a != b).count();
+    assert_eq!(differ, 0, "pixels that differ from the host-placed bars");
+    // A click on an inked pixel of track 2 picks the same row as on the
+    // plain axis.
+    let (_, ty) = data_to_px(&chart, 0.0, 2.0, 1.0);
+    let row = ty as u32;
+    let x = (0..img.width)
+        .find(|&x| expected[(row * img.width + x) as usize])
+        .expect("an inked pixel on track 2");
+    let at = (f64::from(x) + 0.5, f64::from(row) + 0.5);
+    let hit = pick(&mut r, &config, &bars, 1.0, at).expect("a bar");
+    assert_eq!(
+        Some(hit.clone()),
+        pick(&mut r, &plain_config, &plain, 1.0, at)
+    );
+    assert_eq!(hit.1 % 2, 1, "a track 2 row: {}", hit.1);
+}
+
+/// A genomic line on an overlay that links x, and genomic range bars in a
+/// subplot whose own `bottom_x` is genomic, are drawn at their genome
+/// coordinates in the whole document, at 1x and 2x.
+#[test]
+fn overlay_lines_and_subplot_range_bars_follow_their_genomic_axis() {
+    use harness::{BLUE, GREEN, is_blue, is_green};
+    use renderer::data_config::{BarGroups, CategoryBarDirection, DataRenderType, RangeBarSeries};
+    let mut r = renderer();
+    let rows = [(1, 5.0, 40.0), (1, 45.0, 40.0), (2, 70.0, 40.0)];
+    upload(&mut r, &rows);
+    upload_genes(&mut r, &GENES);
+    r.add_column("oy", &col(vec![60.0, 60.0, 60.0])).unwrap();
+    let base = bare_config(table());
+    let genomic = base.bottom_x.genomic.clone().unwrap();
+    let mut sub = base.clone();
+    sub.chart_area.0.y = HEIGHT;
+    sub.left_y.min = 0.0;
+    sub.left_y.max = 3.0;
+    sub.set_bar_groups(Some(
+        BarGroups::new()
+            .with_direction(CategoryBarDirection::Horizontal)
+            .with_group_width(0.6)
+            .with_bar_gap(0.0),
+    ));
+    let mut overlay = renderer::OverlayLayer::default();
+    overlay.y_axis.min = 0.0;
+    overlay.y_axis.max = 200.0;
+    overlay.series = vec!["ov".into()];
+    overlay.link_x = true;
+    let mut document = base.clone();
+    document.overlays.push(overlay);
+    document
+        .subplots
+        .push(renderer::Subplot::new(sub.clone(), &["sub"]).with_text_scale(Default::default()));
+    let mut ov = genomic_line(None, false);
+    ov.series_id = "ov".into();
+    ov.y_column = "oy".into();
+    if let DataRenderType::Xy(xy) = &mut ov.render_type
+        && let Some(line) = &mut xy.line
+    {
+        line.line_color = BLUE;
+    }
+    let sub_bars = SeriesConfig::new(
+        "sub",
+        "trk",
+        "end",
+        DataRenderType::RangeBars(RangeBarSeries::new(GREEN, "start").with_slot_width(Some(1.0))),
+    )
+    .with_x_segment_column(Some("gseg".into()));
+    let series = [genomic_line(None, false), ov, sub_bars];
+    let chart = Chart::new(document.clone());
+    let sub_chart = Chart::new(sub);
+    for scale in [1.0f32, 2.0] {
+        let s = f64::from(scale);
+        let img = r
+            .export_rgba(
+                renderer::ExportSource::chart(&chart, &series),
+                renderer::ExportOptions::document(scale),
+            )
+            .block_on()
+            .unwrap();
+        save(&format!("genomic-overlay-line-subplot-bars-{scale}x"), &img);
+        // The base line at 40 and the overlay's at 60 of 0..200 (30 of the
+        // parent's 0..100), mid-way between rows 0 and 1 of chr2.
+        let g = genomic.locate(1, 25.0).unwrap();
+        assert!(
+            is_red(&pixel_at(&img, data_to_px(&chart, g, 40.0, s))[..]),
+            "base ({scale}x)"
+        );
+        assert!(
+            is_blue(&pixel_at(&img, data_to_px(&chart, g, 30.0, s))[..]),
+            "overlay ({scale}x)"
+        );
+        // Nothing at the bare position.
+        assert!(
+            !is_blue(&pixel_at(&img, data_to_px(&chart, 25.0, 30.0, s))[..]),
+            "bare overlay ({scale}x)"
+        );
+        for &(track, seg, start, end, ..) in &GENES {
+            let at = data_to_px(
+                &sub_chart,
+                genomic.locate(seg, (start + end) * 0.5).unwrap(),
+                track,
+                s,
+            );
+            assert!(
+                is_green(&pixel_at(&img, at)[..]),
+                "subplot bar {seg} ({scale}x)"
+            );
+            let bare = data_to_px(&sub_chart, (start + end) * 0.5, track, s);
+            assert!(
+                !is_green(&pixel_at(&img, bare)[..]),
+                "bare subplot bar {seg} ({scale}x)"
+            );
+        }
+    }
+}
