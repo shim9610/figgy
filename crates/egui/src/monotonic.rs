@@ -5,10 +5,8 @@ use std::collections::HashMap;
 use std::hash::Hash;
 
 use renderer::layout::Rect;
-use renderer::monotonic::{MonotonicAppend, MonotonicSource, MonotonicUpdate};
-use renderer::{
-    ExportSource, MonotonicChart, MonotonicGroupRef, MonotonicRange, Renderer, SeriesConfig,
-};
+use renderer::monotonic::{MonotonicAppend, MonotonicSource};
+use renderer::{ExportSource, MonotonicGroupRef, MonotonicRange, Renderer, SeriesConfig};
 
 use crate::buffer::{ErasedTail, MonotonicBuffer};
 use crate::items::color;
@@ -21,44 +19,16 @@ use crate::{Error, ExportScale, FiggyContext};
 /// A host's `MonotonicSource` behind a reference the plot can hold for one
 /// frame: the source's element type is erased, never its data.
 pub(crate) trait ErasedSource: Sync {
-    fn full(
-        &self,
-        chart: &mut MonotonicChart<'_>,
-        group: &str,
-        range: MonotonicRange,
-    ) -> renderer::Result<MonotonicUpdate>;
-    fn append(
-        &self,
-        chart: &mut MonotonicChart<'_>,
-        group: &str,
-        options: MonotonicAppend,
-    ) -> renderer::Result<MonotonicUpdate>;
     fn group<'s>(&'s self, name: &'s str) -> MonotonicGroupRef<'s>;
     /// The x of the source's last sample.
     fn newest_x(&self) -> f64;
     /// The x of the source's first sample.
     fn oldest_x(&self) -> f64;
+    /// The source's channel count.
+    fn channels(&self) -> usize;
 }
 
 impl<S: MonotonicSource + Sync> ErasedSource for S {
-    fn full(
-        &self,
-        chart: &mut MonotonicChart<'_>,
-        group: &str,
-        range: MonotonicRange,
-    ) -> renderer::Result<MonotonicUpdate> {
-        chart.set_monotonic(group, self, range)
-    }
-
-    fn append(
-        &self,
-        chart: &mut MonotonicChart<'_>,
-        group: &str,
-        options: MonotonicAppend,
-    ) -> renderer::Result<MonotonicUpdate> {
-        chart.append_monotonic(group, self, options)
-    }
-
     fn group<'s>(&'s self, name: &'s str) -> MonotonicGroupRef<'s> {
         MonotonicGroupRef::new(name, self)
     }
@@ -69,6 +39,68 @@ impl<S: MonotonicSource + Sync> ErasedSource for S {
 
     fn oldest_x(&self) -> f64 {
         self.start()
+    }
+
+    fn channels(&self) -> usize {
+        self.channel_count()
+    }
+}
+
+/// No new sample of a group's `channels` channels: the entry of a group
+/// that did not change, in an append of several groups (#618).
+struct NoSamples {
+    channels: usize,
+}
+
+impl MonotonicSource for NoSamples {
+    type Element = f64;
+
+    fn start(&self) -> f64 {
+        0.0
+    }
+
+    fn interval(&self) -> f64 {
+        1.0
+    }
+
+    fn len(&self) -> usize {
+        0
+    }
+
+    fn channel_count(&self) -> usize {
+        self.channels
+    }
+
+    fn lend(
+        &self,
+        _: std::ops::Range<usize>,
+        _: &mut dyn FnMut(renderer::monotonic::MonotonicRun<'_, f64>),
+    ) {
+    }
+}
+
+/// What a frame does with one shown group's data.
+enum Step<'s> {
+    /// Nothing: its revision is the one reduced.
+    Keep,
+    /// Merges only these new samples.
+    Append(NewSamples<'s>),
+    /// Reduces it from its whole source.
+    Full,
+}
+
+/// A group's new samples: the host's source of them, or a buffer's tail.
+enum NewSamples<'s> {
+    Lent(&'s dyn ErasedSource),
+    Tail(Box<dyn ErasedSource + 's>),
+}
+
+impl NewSamples<'_> {
+    fn source(&self) -> &dyn ErasedSource {
+        match self {
+            Self::Lent(source) => *source,
+            Self::Tail(tail) => tail.as_ref(),
+        }
     }
 }
 
@@ -142,13 +174,13 @@ impl MonotonicLine {
 /// stays where it is while the user has panned back (see
 /// [`MonotonicPlot`]'s "Following").
 ///
-/// **One group per plot in this release.** A plot's groups share its x
-/// axis, which this release moves for one group at a time, so a plot given
-/// a second group draws the first and reports
-/// [`Error::SeveralLiveGroups`](crate::Error::SeveralLiveGroups). Show
-/// series sampled at other rates or starts in separate `MonotonicPlot`s;
-/// channels of one source are lines of one group and share a plot
-/// ([#618](https://github.com/shim9610/figgy/issues/618)).
+/// **Several groups share the plot's x axis**
+/// ([#618](https://github.com/shim9610/figgy/issues/618)): series sampled
+/// at other rates or starts are groups of one plot. A zoom, a pan or a fit
+/// reduces every shown group from its source in one call, and while the
+/// plot follows, the groups' appends slide the window together, by the
+/// largest span among them; channels of one source are lines of one
+/// group.
 pub struct MonotonicGroup<'a> {
     name: String,
     source: &'a dyn ErasedSource,
@@ -232,13 +264,13 @@ impl<'a> MonotonicGroup<'a> {
 /// A live plot of monotonic-x lines: telemetry, oscilloscope and sensor
 /// views at display resolution, whatever the sample count.
 ///
-/// **One group per plot in this release.** A plot's groups share its x
-/// axis, which this release moves for one group at a time, so a plot given
-/// a second group draws the first and reports
-/// [`Error::SeveralLiveGroups`](crate::Error::SeveralLiveGroups). Show
-/// series sampled at other rates or starts in separate `MonotonicPlot`s;
-/// channels of one source are lines of one group and share a plot
-/// ([#618](https://github.com/shim9610/figgy/issues/618)).
+/// **Several groups share the plot's x axis**
+/// ([#618](https://github.com/shim9610/figgy/issues/618)): series sampled
+/// at other rates or starts are groups of one plot. A zoom, a pan or a fit
+/// reduces every shown group from its source in one call, and while the
+/// plot follows, the groups' appends slide the window together, by the
+/// largest span among them; channels of one source are lines of one
+/// group.
 ///
 /// Used as [`Plot`](crate::Plot) is, with groups in place of items:
 ///
@@ -344,17 +376,7 @@ impl MonotonicPlot {
     ) -> PlotResponse<R> {
         let mut plot_ui = MonotonicPlotUi { groups: Vec::new() };
         let inner = build(&mut plot_ui);
-        let mut groups = plot_ui.groups;
-        // Groups share the plot's x axis, which the renderer moves for one
-        // group at a time: a second group fails every frame (#618). The
-        // plot draws the first and says so.
-        let several = (groups.len() > 1).then(|| {
-            groups
-                .iter()
-                .map(|group| group.name.clone())
-                .collect::<Vec<_>>()
-        });
-        groups.truncate(1);
+        let groups = plot_ui.groups;
         let identities = line_ids(&groups)
             .iter()
             .zip(groups.iter().flat_map(|group| &group.lines))
@@ -369,15 +391,7 @@ impl MonotonicPlot {
             identities,
             hidden: Vec::new(),
         };
-        let mut response = shell::show(ui, self.id.resolve(ui), &self.options, &mut kind, inner);
-        if let Some(groups) = several {
-            let error = Error::SeveralLiveGroups { groups };
-            if self.options.show_errors {
-                shell::paint_error(ui, response.response.rect, &error);
-            }
-            response.error.get_or_insert(error);
-        }
-        response
+        shell::show(ui, self.id.resolve(ui), &self.options, &mut kind, inner)
     }
 
     /// The plot `plot` as a PNG at `scale`, as the screen shows it: the same
@@ -674,6 +688,10 @@ impl PlotKind for Live<'_> {
         // one names a sample of the old buffer, and ends.
         let ids = line_ids(&self.groups);
         let mut replaced: Vec<&str> = Vec::new();
+        // Each shown group's step. The groups share the plot's x axis, so
+        // a call that moves it takes every shown group at once (#618): one
+        // full call of all of them, or one append of all of them.
+        let mut steps: Vec<(&MonotonicGroup<'_>, Step<'_>)> = Vec::new();
         let mut first_line = 0;
         for group in &self.groups {
             let lines = first_line..first_line + group.lines.len();
@@ -700,87 +718,113 @@ impl PlotKind for Live<'_> {
                 .filter(|(buffer, _, _)| *buffer == group.buffer)
                 .map(|(_, revision, pushed)| (revision, pushed));
             if last.map(|(revision, _)| revision) == Some(group.revision) {
+                steps.push((group, Step::Keep));
                 continue;
             }
             // What the new samples since the last reduction are: one
             // revision on for a host's source; for a buffer, every sample
             // pushed since, however many pushes (B6).
-            let merge = match (last, group.appended) {
-                (Some((revision, _)), Some(Appended::Source(_))) => {
-                    revision.checked_add(1) == Some(group.revision)
+            let step = match (last, group.appended) {
+                (Some((revision, _)), Some(Appended::Source(new)))
+                    if revision.checked_add(1) == Some(group.revision) =>
+                {
+                    Step::Append(NewSamples::Lent(new))
                 }
-                (Some((_, pushed)), Some(Appended::Buffer(buffer))) => {
-                    buffer.since(pushed).is_some()
+                (Some((_, pushed)), Some(Appended::Buffer(buffer)))
+                    if buffer.since(pushed).is_some() =>
+                {
+                    Step::Append(NewSamples::Tail(buffer.tail(pushed)))
                 }
-                _ => false,
+                _ => Step::Full,
             };
-            let newest = group.source.newest_x();
-            // The window at the newest sample, at the span shown.
-            let at_newest = |[min, max]: [f64; 2]| MonotonicRange::X {
-                min: newest - (max - min),
-                max: newest,
-            };
-            let mut chart = renderer.monotonic_chart(id)?;
-            match (last, group.appended) {
-                (Some((_, pushed)), Some(new)) if merge => {
-                    let options = MonotonicAppend::new(frame.following);
-                    let slid = match new {
-                        Appended::Source(new) => new.append(&mut chart, &group.name, options),
-                        Appended::Buffer(buffer) => {
-                            buffer.append_since(&mut chart, &group.name, pushed, options)
-                        }
-                    };
-                    if slid.is_err() && frame.following {
-                        // A slide the envelope cannot make (the window was
-                        // paused while samples arrived beyond its edge): a
-                        // full call at the newest sample, from the source.
-                        let shown = shell::bounds_of(chart.config()?).x();
-                        group
-                            .source
-                            .full(&mut chart, &group.name, at_newest(shown))?;
-                        slot.full_reductions += 1;
-                    } else {
-                        slid?;
-                        // A slide moves the window by the new samples' span:
-                        // a window that was not on the newest sample (one
-                        // sample has no span to autoscale to, so its axis
-                        // stayed) would stay off it. More than half a pixel
-                        // column off, it is placed at the newest sample.
-                        if frame.following {
-                            let config = chart.config()?;
-                            let shown = shell::bounds_of(config).x();
-                            let width = config.data_area().map_or(1, |area| area.0.width);
-                            let column = (shown[1] - shown[0]) / f64::from(width.max(1));
-                            if (shown[1] - newest).abs() > 0.5 * column {
-                                group
-                                    .source
-                                    .full(&mut chart, &group.name, at_newest(shown))?;
-                                slot.full_reductions += 1;
-                            }
-                        }
-                    }
+            steps.push((group, step));
+        }
+        let newest = steps
+            .iter()
+            .map(|(group, _)| group.source.newest_x())
+            .reduce(f64::max);
+        // The window at the newest sample, at the span shown.
+        let at_newest = |[min, max]: [f64; 2]| MonotonicRange::X {
+            min: newest.unwrap_or(max) - (max - min),
+            max: newest.unwrap_or(max),
+        };
+        let full = steps.iter().any(|(_, step)| matches!(step, Step::Full));
+        let appends = steps
+            .iter()
+            .any(|(_, step)| matches!(step, Step::Append(_)));
+        let mut chart = renderer.monotonic_chart(id)?;
+        if full {
+            match manual_x {
+                Some(x) if frame.following => {
+                    chart.set_monotonic_groups(&refs, at_newest(x))?;
+                    slot.full_reductions += 1;
                 }
-                _ => match manual_x {
-                    Some(x) if frame.following => {
-                        group.source.full(&mut chart, &group.name, at_newest(x))?;
-                        slot.full_reductions += 1;
-                    }
-                    Some([min, max]) => {
-                        group.source.full(
-                            &mut chart,
-                            &group.name,
-                            MonotonicRange::X { min, max },
-                        )?;
-                        slot.full_reductions += 1;
-                    }
-                    // The automatic bounds reduce it with an autoscale.
-                    None => reduced = true,
-                },
+                Some([min, max]) => {
+                    chart.set_monotonic_groups(&refs, MonotonicRange::X { min, max })?;
+                    slot.full_reductions += 1;
+                }
+                // The automatic bounds reduce them with an autoscale.
+                None => reduced = true,
             }
-            slot.groups.insert(
-                group.name.clone(),
-                (group.buffer, group.revision, group.pushed),
-            );
+        } else if appends {
+            // While the plot follows, the append slides the window; while
+            // it is paused the window stays and the append only grows the
+            // data. A group with no new sample lends none.
+            let unchanged: Vec<NoSamples> = steps
+                .iter()
+                .filter(|(_, step)| matches!(step, Step::Keep))
+                .map(|(group, _)| NoSamples {
+                    channels: group.source.channels(),
+                })
+                .collect();
+            let mut none = unchanged.iter();
+            let entries: Vec<MonotonicGroupRef<'_>> = steps
+                .iter()
+                .filter_map(|(group, step)| match step {
+                    Step::Append(new) => Some(new.source().group(&group.name)),
+                    Step::Keep => none
+                        .next()
+                        .map(|none| MonotonicGroupRef::new(&group.name, none)),
+                    Step::Full => None,
+                })
+                .collect();
+            let options = MonotonicAppend::new(frame.following);
+            let slid = chart.append_monotonic_groups(&entries, options);
+            if slid.is_err() && frame.following {
+                // A slide the envelopes cannot make (the window was paused
+                // while samples arrived beyond its edge): a full call at the
+                // newest sample, from the sources.
+                let shown = shell::bounds_of(chart.config()?).x();
+                chart.set_monotonic_groups(&refs, at_newest(shown))?;
+                slot.full_reductions += 1;
+            } else {
+                slid?;
+                // A slide moves the window by the new samples' span: a
+                // window that was not on the newest sample (one sample has
+                // no span to autoscale to, so its axis stayed) would stay
+                // off it. More than half a pixel column off, it is placed at
+                // the newest sample.
+                if frame.following
+                    && let Some(newest) = newest
+                {
+                    let config = chart.config()?;
+                    let shown = shell::bounds_of(config).x();
+                    let width = config.data_area().map_or(1, |area| area.0.width);
+                    let column = (shown[1] - shown[0]) / f64::from(width.max(1));
+                    if (shown[1] - newest).abs() > 0.5 * column {
+                        chart.set_monotonic_groups(&refs, at_newest(shown))?;
+                        slot.full_reductions += 1;
+                    }
+                }
+            }
+        }
+        for (group, step) in &steps {
+            if !matches!(step, Step::Keep) {
+                slot.groups.insert(
+                    group.name.clone(),
+                    (group.buffer, group.revision, group.pushed),
+                );
+            }
         }
         if reduced {
             slot.data_generation += 1;
@@ -835,11 +879,11 @@ impl PlotKind for Live<'_> {
         // A live plot's fit is its full call: the group is reduced from the
         // source either way, and the host's bounds are written after it.
         let _ = axes;
-        let mut chart = renderer.monotonic_chart(id)?;
-        for group in self.shown() {
-            group
-                .source
-                .full(&mut chart, &group.name, MonotonicRange::Autoscale)?;
+        let refs = self.refs();
+        if !refs.is_empty() {
+            renderer
+                .monotonic_chart(id)?
+                .set_monotonic_groups(&refs, MonotonicRange::Autoscale)?;
             slot.full_reductions += 1;
         }
         Ok(())
@@ -858,11 +902,11 @@ impl PlotKind for Live<'_> {
         let mut chart = renderer.monotonic_chart(id)?;
         if current.x() != bounds.x() {
             // A pan or zoom of x is a full call at the new range, from the
-            // lent source (M4).
-            for group in self.shown() {
-                group.source.full(
-                    &mut chart,
-                    &group.name,
+            // lent sources of every shown group at once (M4, #618).
+            let refs = self.refs();
+            if !refs.is_empty() {
+                chart.set_monotonic_groups(
+                    &refs,
                     MonotonicRange::X {
                         min: bounds.min[0],
                         max: bounds.max[0],

@@ -382,14 +382,9 @@ pub(crate) trait ErasedTail: Sync {
     /// [`MonotonicBuffer::appended_since`]).
     fn since(&self, pushed: u64) -> Option<usize>;
 
-    /// Appends the samples pushed since `pushed` to the group's reduction.
-    fn append_since(
-        &self,
-        chart: &mut renderer::MonotonicChart<'_>,
-        group: &str,
-        pushed: u64,
-        options: renderer::monotonic::MonotonicAppend,
-    ) -> renderer::Result<renderer::monotonic::MonotonicUpdate>;
+    /// The samples pushed since `pushed`, as a source of only them, for an
+    /// append of several groups at once (#618).
+    fn tail(&self, pushed: u64) -> Box<dyn crate::monotonic::ErasedSource + '_>;
 }
 
 impl<T: MonotonicElement + Sync> ErasedTail for MonotonicBuffer<T> {
@@ -397,18 +392,11 @@ impl<T: MonotonicElement + Sync> ErasedTail for MonotonicBuffer<T> {
         self.appended_since(pushed)
     }
 
-    fn append_since(
-        &self,
-        chart: &mut renderer::MonotonicChart<'_>,
-        group: &str,
-        pushed: u64,
-        options: renderer::monotonic::MonotonicAppend,
-    ) -> renderer::Result<renderer::monotonic::MonotonicUpdate> {
-        let tail = Tail {
+    fn tail(&self, pushed: u64) -> Box<dyn crate::monotonic::ErasedSource + '_> {
+        Box::new(Tail {
             buffer: self,
             frames: self.appended_since(pushed).unwrap_or(0),
-        };
-        chart.append_monotonic(group, &tail, options)
+        })
     }
 }
 

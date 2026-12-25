@@ -303,6 +303,8 @@ export declare class FiggyChartElement extends HTMLElement {
   clearMonotonicDocument(): void;
   setMonotonic(source: FiggyMonotonicSource, range: FiggyMonotonicRange): FiggyMonotonicUpdate;
   appendMonotonic(samples: FiggyMonotonicSamples, options?: FiggyAppendOptions): FiggyMonotonicUpdate;
+  setMonotonicGroups(sources: FiggyMonotonicSource[], range: FiggyMonotonicRange): FiggyMonotonicUpdate[];
+  appendMonotonicGroups(samples: FiggyMonotonicSamples[], options?: FiggyAppendOptions): FiggyMonotonicUpdate[];
   resizeMonotonic(sources: FiggyMonotonicSource[], plotArea?: FiggyRect): void;
   needsSource(): FiggyMonotonicNeed[];
   monotonicGroups(): string[];

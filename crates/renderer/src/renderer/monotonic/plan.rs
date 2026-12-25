@@ -12,10 +12,47 @@ impl Renderer {
         &mut self,
         chart: ChartId,
         group: &str,
-        (x_min, x_max): (f64, f64),
+        x: (f64, f64),
         autoscale: bool,
         build: &mut FullCall<'_>,
     ) -> Result<MonotonicUpdate> {
+        let mut update = None;
+        let mut lend =
+            |name: &str, envelope: &mut MonotonicEnvelope, mapping: &MonotonicMapping| {
+                (name == group).then(|| {
+                    let built = build(envelope, mapping);
+                    if let Ok(built) = &built {
+                        update.get_or_insert(*built);
+                    }
+                    built
+                })
+            };
+        self.set_monotonic_groups_unreported(
+            chart,
+            &|name| name == group,
+            group,
+            x,
+            autoscale,
+            &mut lend,
+        )?;
+        update.ok_or(FiggyError::internal("a monotonic group has a member"))
+    }
+
+    /// The full call of every group `lent` names (#618), with their
+    /// sources behind `lend`: the x range `x` goes through the shared step,
+    /// which reduces each of those groups at the new mapping; with
+    /// `autoscale` the y range of every axis they draw on is then fitted to
+    /// what the reductions kept. `first` names a group for the error when
+    /// no series names any of them.
+    pub(super) fn set_monotonic_groups_unreported(
+        &mut self,
+        chart: ChartId,
+        lent: &dyn Fn(&str) -> bool,
+        first: &str,
+        (x_min, x_max): (f64, f64),
+        autoscale: bool,
+        lend: &mut Lender<'_>,
+    ) -> Result<()> {
         self.health.check()?;
         let state = self
             .chart_states
@@ -24,7 +61,7 @@ impl Renderer {
         let members: Vec<(String, crate::LayerRef)> = state
             .series
             .iter()
-            .filter(|cfg| cfg.monotonic().is_some_and(|m| m.group == group))
+            .filter(|cfg| cfg.monotonic().is_some_and(|m| lent(&m.group)))
             .map(|cfg| {
                 (
                     cfg.series_id.clone(),
@@ -34,7 +71,7 @@ impl Renderer {
             .collect();
         if members.is_empty() {
             return Err(FiggyError::UnknownMonotonicGroup {
-                group: group.to_owned(),
+                group: first.to_owned(),
             });
         }
         // An autoscaled range of one sample has no width: the fit widens it
@@ -85,21 +122,9 @@ impl Renderer {
             }
         }
         config.sync_subplot_links(None);
-        let mut update = None;
-        let mut lend =
-            |name: &str, envelope: &mut MonotonicEnvelope, mapping: &MonotonicMapping| {
-                (name == group).then(|| {
-                    let built = build(envelope, mapping);
-                    if let Ok(built) = &built {
-                        update.get_or_insert(*built);
-                    }
-                    built
-                })
-            };
-        self.set_chart_config_lent(chart, config, &mut lend)?;
-        let update = update.ok_or(FiggyError::internal("a monotonic group has a member"))?;
+        self.set_chart_config_lent(chart, config, lend)?;
         if !autoscale {
-            return Ok(update);
+            return Ok(());
         }
         // The y range: what the reduction kept, per axis.
         let state = self
@@ -110,9 +135,10 @@ impl Renderer {
         // One fit per y axis the group draws on, over every monotonic series
         // drawn on it, this group's and any other group's: fitting member by
         // member would leave the axis at the last member's range, and an
-        // axis two groups share (an overlay that follows its chart's y axis)
-        // must keep both in view. Another group's envelope is at its
-        // current mapping: a call that moved it was refused above.
+        // axis two groups share (an overlay that follows its chart's y axis,
+        // or groups of one panel, #618) must keep both in view. Another
+        // group's envelope is at its current mapping: a call that moved it
+        // was refused above.
         let axis_of = |layer: &crate::LayerRef| y_axis_layer(&state.config, *layer);
         for (index, (_, layer)) in members.iter().enumerate() {
             let axis = axis_of(layer);
@@ -133,8 +159,7 @@ impl Renderer {
             }
             fit_y_axis(&mut config, axis, &extent);
         }
-        self.set_chart_config_unreported(chart, config)?;
-        Ok(update)
+        self.set_chart_config_unreported(chart, config)
     }
 
     /// The shared step of every call that changes a registered chart
@@ -430,70 +455,120 @@ impl Renderer {
         sliding: bool,
         append: &mut AppendCall<'_>,
     ) -> Result<MonotonicUpdate> {
+        self.append_groups_unreported(chart, &[group], sliding, &mut |_, envelope| {
+            append(envelope)
+        })?
+        .pop()
+        .ok_or(FiggyError::internal("an append of one group reports it"))
+    }
+
+    /// The append call of every group in `groups` (#618), each appended by
+    /// `append` with its index: one plan, so a refusal at any step leaves
+    /// every group as it was. Each group's update, in `groups`' order.
+    pub(super) fn append_groups_unreported(
+        &mut self,
+        chart: ChartId,
+        groups: &[&str],
+        sliding: bool,
+        append: &mut dyn FnMut(
+            usize,
+            &mut MonotonicEnvelope,
+        ) -> std::result::Result<MonotonicUpdate, MonotonicError>,
+    ) -> Result<Vec<MonotonicUpdate>> {
         self.health.check()?;
-        let members = self.monotonic_members(chart, group)?;
-        let not_built = || FiggyError::Monotonic {
-            group: group.to_owned(),
-            error: MonotonicError::NotBuilt,
-        };
-        // Each member's envelope, as the last full call placed it.
-        let mut member_panels = Vec::new();
-        member_panels
-            .try_reserve_exact(members.len())
-            .map_err(|error| FiggyError::StateAllocationFailed {
-                resource: "monotonic member panels",
+        refuse_repeated_groups(groups.iter().copied())?;
+        let reserve = |resource: &'static str| {
+            move |error: std::collections::TryReserveError| FiggyError::StateAllocationFailed {
+                resource,
                 reason: error.to_string(),
-            })?;
-        for member in &members {
-            let record = self
-                .monotonic
-                .columns
-                .get(&member.x_column)
-                .filter(|record| record.chart == chart && record.series_id == member.series_id)
-                .ok_or_else(not_built)?;
-            member_panels.push(record.panel);
-        }
-        // The append runs on copies of the group's envelopes (their size
-        // is the plot's width and the channel count, never the data's, M3),
-        // so a refusal at any step leaves the group as it was (#469).
-        let mut panels: Vec<Arc<MonotonicEnvelope>> = self
-            .monotonic
-            .groups
-            .get(&chart)
-            .and_then(|groups| groups.get(group))
-            .ok_or_else(not_built)?
-            .panels
-            .clone();
-        let mut update = None;
-        for envelope in &mut panels {
-            // `make_mut` copies: the group still holds the original.
-            let done = append(Arc::make_mut(envelope)).map_err(|error| FiggyError::Monotonic {
+            }
+        };
+        let mut appended: Vec<Appended> = Vec::new();
+        appended
+            .try_reserve_exact(groups.len())
+            .map_err(reserve("monotonic appended groups"))?;
+        for (index, &group) in groups.iter().enumerate() {
+            let members = self.monotonic_members(chart, group)?;
+            let not_built = || FiggyError::Monotonic {
                 group: group.to_owned(),
-                error,
-            })?;
-            update.get_or_insert(done);
+                error: MonotonicError::NotBuilt,
+            };
+            // Each member's envelope, as the last full call placed it.
+            let mut member_panels = Vec::new();
+            member_panels
+                .try_reserve_exact(members.len())
+                .map_err(reserve("monotonic member panels"))?;
+            for member in &members {
+                let record = self
+                    .monotonic
+                    .columns
+                    .get(&member.x_column)
+                    .filter(|record| record.chart == chart && record.series_id == member.series_id)
+                    .ok_or_else(not_built)?;
+                member_panels.push(record.panel);
+            }
+            // The append runs on copies of the group's envelopes (their size
+            // is the plot's width and the channel count, never the data's,
+            // M3), so a refusal at any step leaves the group as it was (#469).
+            let mut panels: Vec<Arc<MonotonicEnvelope>> = self
+                .monotonic
+                .groups
+                .get(&chart)
+                .and_then(|groups| groups.get(group))
+                .ok_or_else(not_built)?
+                .panels
+                .clone();
+            let mut update = None;
+            for envelope in &mut panels {
+                // `make_mut` copies: the group still holds the original.
+                let done = append(index, Arc::make_mut(envelope)).map_err(|error| {
+                    FiggyError::Monotonic {
+                        group: group.to_owned(),
+                        error,
+                    }
+                })?;
+                update.get_or_insert(done);
+            }
+            appended.push(Appended {
+                members,
+                member_panels,
+                panels,
+                update: update.ok_or_else(not_built)?,
+            });
         }
-        let update = update.ok_or_else(not_built)?;
-        // The appended envelopes become the group's, and the slid ranges
+        // The appended envelopes become the groups', and the slid ranges
         // are reconciled against them. The reconcile refuses before it
-        // writes anything when the slide would move another group's
-        // mapping; the group then gets its original envelopes back.
-        let previous = self.replace_group_panels(chart, group, panels.clone());
-        if sliding {
-            if let Err(error) = self.write_slid_ranges(chart, &members, &member_panels, &panels) {
-                // A failed write after the reconcile forgot the chart's
-                // monotonic state; only a group still held is restored.
+        // writes anything when the slide would move the mapping of a group
+        // the call does not append; the groups then get their original
+        // envelopes back.
+        let mut previous = Vec::new();
+        previous
+            .try_reserve_exact(groups.len())
+            .map_err(reserve("monotonic previous envelopes"))?;
+        for (&group, done) in groups.iter().zip(&appended) {
+            previous.push(self.replace_group_panels(chart, group, done.panels.clone()));
+        }
+        if sliding && let Err(error) = self.write_slid_ranges(chart, &appended) {
+            // A failed write after the reconcile forgot the chart's
+            // monotonic state; only a group still held is restored.
+            for (&group, previous) in groups.iter().zip(previous) {
                 if let Some(previous) = previous {
                     self.replace_group_panels(chart, group, previous);
+                }
+            }
+            return Err(error);
+        }
+        for done in &appended {
+            if let Err(error) =
+                self.upload_members(&done.members, &done.member_panels, &done.panels)
+            {
+                for &group in groups {
+                    self.forget_monotonic_group(chart, group);
                 }
                 return Err(error);
             }
         }
-        if let Err(error) = self.upload_members(&members, &member_panels, &panels) {
-            self.forget_monotonic_group(chart, group);
-            return Err(error);
-        }
-        Ok(update)
+        Ok(appended.into_iter().map(|done| done.update).collect())
     }
 
     /// Replaces the envelopes of group `group` of chart `chart` with
@@ -516,25 +591,25 @@ impl Renderer {
     /// Writes the x range each slid envelope now covers to the axis its
     /// members are drawn against: the parent's `bottom_x`, or a subplot's
     /// own (the root of its link chain when it is linked).
-    fn write_slid_ranges(
-        &mut self,
-        chart: ChartId,
-        members: &[Member],
-        member_panels: &[usize],
-        panels: &[Arc<MonotonicEnvelope>],
-    ) -> Result<()> {
+    fn write_slid_ranges(&mut self, chart: ChartId, appended: &[Appended]) -> Result<()> {
         let state = self
             .chart_states
             .get(&chart)
             .ok_or(FiggyError::UnknownChart { id: chart })?;
         let mut config = state.config.clone();
-        for (member, &panel) in members.iter().zip(member_panels) {
-            let Some(mapping) = panels.get(panel).and_then(|envelope| envelope.mapping()) else {
-                continue;
-            };
-            if let Some(axis) = x_axis_mut(&mut config, &member.series_id) {
-                axis.min = mapping.x_min;
-                axis.max = mapping.x_max;
+        for done in appended {
+            for (member, &panel) in done.members.iter().zip(&done.member_panels) {
+                let Some(mapping) = done
+                    .panels
+                    .get(panel)
+                    .and_then(|envelope| envelope.mapping())
+                else {
+                    continue;
+                };
+                if let Some(axis) = x_axis_mut(&mut config, &member.series_id) {
+                    axis.min = mapping.x_min;
+                    axis.max = mapping.x_max;
+                }
             }
         }
         self.set_chart_config_unreported(chart, config)
@@ -562,4 +637,29 @@ impl Renderer {
         }
         Ok(())
     }
+}
+
+/// One group of an append (#618): its members, the envelope each member is
+/// drawn from, the appended envelopes and the group's update.
+pub(super) struct Appended {
+    members: Vec<Member>,
+    member_panels: Vec<usize>,
+    panels: Vec<Arc<MonotonicEnvelope>>,
+    update: MonotonicUpdate,
+}
+
+/// Refuses a call that names a group twice (#618): its second source would
+/// be lost (a full call) or appended twice.
+pub(super) fn refuse_repeated_groups<'g>(
+    groups: impl Iterator<Item = &'g str> + Clone,
+) -> Result<()> {
+    for (index, group) in groups.clone().enumerate() {
+        if groups.clone().take(index).any(|seen| seen == group) {
+            return Err(FiggyError::InvalidConfig {
+                field: "monotonic",
+                kind: crate::RuleKind::MonotonicGroupRepeated,
+            });
+        }
+    }
+    Ok(())
 }

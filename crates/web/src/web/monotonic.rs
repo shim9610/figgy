@@ -333,6 +333,15 @@ fn update_json(update: &MonotonicUpdate) -> Result<JsValue, JsValue> {
     }))
 }
 
+/// Each group's update, in the order the call named them.
+fn updates_json(updates: &[MonotonicUpdate]) -> Result<JsValue, JsValue> {
+    let array = js_sys::Array::new();
+    for update in updates {
+        array.push(&update_json(update)?);
+    }
+    Ok(array.into())
+}
+
 /// One group of the `sources` a call takes: `{ group, start, interval,
 /// data, stride?, columns? }`.
 struct LentGroup {
@@ -389,6 +398,28 @@ fn lent_group(entry: &JsValue) -> Result<LentGroup, JsValue> {
         .as_string()
         .ok_or_else(|| layout_error("a monotonic source names its group"))?;
     source_group(entry, group)
+}
+
+/// `samples`, `{ group, data, stride?, columns? }`, as the new samples of
+/// an append. They continue the grid of the full call: an append reads
+/// neither the source's start nor its interval, and the samples carry none.
+fn appended_group(samples: &JsValue) -> Result<LentGroup, JsValue> {
+    let group = field(samples, "group")?
+        .as_string()
+        .ok_or_else(|| layout_error("the samples name their group"))?;
+    if !field(samples, "start")?.is_undefined() || !field(samples, "interval")?.is_undefined() {
+        return Err(layout_error(
+            "appended samples continue the grid of setMonotonic: they take no start or interval",
+        ));
+    }
+    let (stride, columns) = source_layout(samples)?;
+    let source = AnySource::new(
+        (f64::NAN, f64::NAN),
+        &field(samples, "data")?,
+        stride,
+        columns.as_deref(),
+    )?;
+    Ok(LentGroup { group, source })
 }
 
 /// `appendMonotonic`'s options, `{ sliding? }` or `undefined`, as
@@ -514,24 +545,7 @@ impl ChartCtx<'_> {
         options: JsValue,
     ) -> Result<JsValue, JsValue> {
         let sliding = append_options(&options)?;
-        let group = field(&samples, "group")?
-            .as_string()
-            .ok_or_else(|| layout_error("the samples name their group"))?;
-        if !field(&samples, "start")?.is_undefined() || !field(&samples, "interval")?.is_undefined()
-        {
-            return Err(layout_error(
-                "appended samples continue the grid of setMonotonic: they take no start or interval",
-            ));
-        }
-        let (stride, columns) = source_layout(&samples)?;
-        // The new samples continue the grid of the full call: an append
-        // reads neither the source's start nor its interval.
-        let source = AnySource::new(
-            (f64::NAN, f64::NAN),
-            &field(&samples, "data")?,
-            stride,
-            columns.as_deref(),
-        )?;
+        let LentGroup { group, source } = appended_group(&samples)?;
         let mut chart = self.monotonic_chart()?;
         let options = MonotonicAppend::new(sliding);
         let update = with_source!(source, s => chart.append_monotonic(&group, s, options))
@@ -541,6 +555,52 @@ impl ChartCtx<'_> {
             self.sync_hitmap()?;
         }
         update_json(&update)
+    }
+
+    /// `setMonotonicGroups` (#618): the full call of every group in
+    /// `sources`, which share an x axis, at once.
+    pub(crate) fn set_monotonic_groups(
+        &mut self,
+        sources: js_sys::Array,
+        range: JsValue,
+    ) -> Result<JsValue, JsValue> {
+        let range = monotonic_range(&range)?;
+        let groups = lent_groups(&sources)?;
+        let refs: Vec<MonotonicGroupRef<'_>> = groups.iter().map(group_ref).collect();
+        let updates = self
+            .monotonic_chart()?
+            .set_monotonic_groups(&refs, range)
+            .map_err(js_err)?;
+        self.sync_hitmap()?;
+        updates_json(&updates)
+    }
+
+    /// `appendMonotonicGroups` (#618): the append call of every group in
+    /// `samples`, each `{ group, data, stride?, columns? }`; with
+    /// `sliding` they all move by the largest span among them.
+    pub(crate) fn append_monotonic_groups(
+        &mut self,
+        samples: js_sys::Array,
+        options: JsValue,
+    ) -> Result<JsValue, JsValue> {
+        let sliding = append_options(&options)?;
+        let mut groups = Vec::new();
+        groups
+            .try_reserve_exact(samples.length() as usize)
+            .map_err(|_| layout_error("the monotonic samples could not be allocated"))?;
+        for entry in samples.iter() {
+            groups.push(appended_group(&entry)?);
+        }
+        let refs: Vec<MonotonicGroupRef<'_>> = groups.iter().map(group_ref).collect();
+        let updates = self
+            .monotonic_chart()?
+            .append_monotonic_groups(&refs, MonotonicAppend::new(sliding))
+            .map_err(js_err)?;
+        if sliding {
+            // The slide moved the x range in the document.
+            self.sync_hitmap()?;
+        }
+        updates_json(&updates)
     }
 
     pub(crate) fn set_monotonic_document(
