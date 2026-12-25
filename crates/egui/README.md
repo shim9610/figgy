@@ -158,11 +158,10 @@ if let Some(hovered) = &response.hovered_data {
   the circle or box gets what is left, so give them about 300 × 300 pt. A
   `PieChart` smaller than 160 × 160 pt draws nothing and reports "radial
   canvas must be at least 160x160".
-- **Scrolling**: a plot inside a `ScrollArea` is laid out and its grid and
-  labels rastered again on each frame the page scrolls, about 5 ms a plot
-  on a software rasteriser. A page of many plots scrolls slower than one of
-  egui widgets; preparing a chart once and moving it is planned
-  ([#586](https://github.com/shim9610/figgy/issues/586)).
+- **Scrolling**: a plot inside a `ScrollArea` is prepared once and moved
+  by its paint offset, so a scroll lays nothing out and rasters no grid or
+  labels again ([#586](https://github.com/shim9610/figgy/issues/586)). A
+  resize, a zoom or new data still lays the plot out as before.
 - **Ids**: `Plot::new(id_source)` takes its id in the parent `Ui`'s id scope,
   as egui's widgets do (`ui.make_persistent_id`): one id source in two
   windows or two `ui.push_id` scopes is two plots, but in one `Ui` the same
