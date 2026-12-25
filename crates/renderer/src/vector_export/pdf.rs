@@ -84,10 +84,6 @@ fn write_failed(what: &str, e: std::io::Error) -> FiggyError {
 /// How deep text blocks, clips and glyphs nest their saved states.
 const MAX_DEPTH: usize = 16;
 
-/// Objects per image: its soft mask, the mask's length, the image and the
-/// image's length.
-const OBJECTS_PER_IMAGE: u32 = 4;
-
 /// The PDF writer. [`Self::finish`] returns the file.
 pub(crate) struct PdfOut {
     /// The file: the header and the image objects as they are written.
@@ -766,7 +762,8 @@ impl VectorOut for PdfOut {
         if image.width == 0 || image.height == 0 {
             return Ok(());
         }
-        let number = self.images * OBJECTS_PER_IMAGE + 1;
+        // The next object number: forms are written between images (#752).
+        let number = self.offsets.len() as u32 + 1;
         let (w, h) = (image.width, image.height);
         let header = |out: &mut Vec<u8>, colors: u32| {
             put(
@@ -822,7 +819,7 @@ impl VectorOut for PdfOut {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vector_export::VectorFile;
+    use crate::vector_export::{VectorFile, rect_path};
 
     /// PDF_DEPTH_BELOW_MAX (#152): the saved-state depth that indexes the
     /// alpha table stays below `MAX_DEPTH` through more saves than the
@@ -880,5 +877,52 @@ mod tests {
         assert!(out.depth < MAX_DEPTH);
         let pdf = out.finish_file().unwrap();
         assert!(pdf.starts_with(b"%PDF-1.4\n") && pdf.ends_with(b"%%EOF\n"));
+    }
+
+    /// An image written after an emphasis pass's form takes the next
+    /// object number (#752, phase 6): the form's objects come between
+    /// images, and the file finishes with both named on the page.
+    #[test]
+    fn an_image_after_an_emphasis_form_takes_the_next_object() {
+        let mut out = <PdfOut as VectorFile>::create((5, 3), [5.0, 3.0]);
+        out.push_clip_path(false, &mut |segment| {
+            for s in [
+                PathSegment::Move((0.0, 0.0)),
+                PathSegment::Line((4.0, 0.0)),
+                PathSegment::Line((4.0, 2.0)),
+                PathSegment::Close,
+            ] {
+                segment(s);
+            }
+        });
+        out.push_emphasis(Emphasis {
+            add: 0.1,
+            bounds: [0.0, 0.0, 5.0, 3.0],
+        });
+        for pass in 0..out.emphasis_passes() {
+            out.emphasis_pass(pass);
+            out.begin_path(PathPaint::Fill(Color::new(0.2, 0.4, 0.6, 1.0)));
+            rect_path(
+                &mut out,
+                RectF {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 3.0,
+                    height: 2.0,
+                },
+            );
+            out.end_path();
+        }
+        out.pop_emphasis();
+        out.pop_clip();
+        let image = RasterImage {
+            width: 2,
+            height: 1,
+            rgba: vec![255; 8],
+        };
+        out.image([1, 1], &image).expect("the image after the form");
+        let file = out.finish().expect("a finished file");
+        let text = String::from_utf8_lossy(&file);
+        assert!(text.contains("/Fm1 ") && text.contains("/Im1 "), "{text}");
     }
 }
