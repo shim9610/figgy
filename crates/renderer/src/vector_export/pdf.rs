@@ -113,7 +113,7 @@ pub(crate) struct PdfOut {
     last_clip: Range<usize>,
     pass_saved: bool,
     /// The current emphasis pass.
-    pass: u32,
+    pass: usize,
 }
 
 impl PdfOut {
@@ -626,7 +626,7 @@ impl VectorOut for PdfOut {
         self.emphasis = Some(self.emphases.push(emphasis, self.last_clip.clone()));
     }
 
-    fn emphasis_passes(&self) -> u32 {
+    fn emphasis_passes(&self) -> usize {
         self.emphases.passes()
     }
 
@@ -634,7 +634,7 @@ impl VectorOut for PdfOut {
         self.emphasis = self.emphases.since(self.pass, latest);
     }
 
-    fn emphasis_pass(&mut self, pass: u32) {
+    fn emphasis_pass(&mut self, pass: usize) {
         self.pass = pass;
         self.close_pass();
         let mut clipped = false;

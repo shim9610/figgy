@@ -2608,6 +2608,16 @@ three runs each, no shader error. Median (min–max):
 | `vector_emit_box_points` | – | 191 ms (190–203) | – | 448 ms (440–449) |
 | `vector_emit_box_point_selection` | – | 192 ms (185–209) | – | 441 ms (431–447) |
 
+After the review of #763 the box plot emit reads the first record of a box
+from the emit parameters' flags, so a box with more records than a chunk
+holds is written in parts (one added term and a comment): the bar emit
+module is 219,305 bytes basic and 236,696 full (278 bytes more each). No
+pipeline, binding or layout changed. Chromium + SwiftShader over the bar
+emit's 26 pipelines alone, three runs, no shader error: the module 36 ms
+(36–37) basic and 38 ms (38–38) full. That run compiles only these
+pipelines, so it is not directly comparable with the table above, which
+compiled them after the bar module.
+
 The bar emit module's creation grows by 8 ms with its 41 KB of added
 source (the violin functions and the marker outline table); every draw
 pipeline of the bar module and the marker emit lies within or below its

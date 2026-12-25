@@ -147,7 +147,7 @@ impl EmitEntry {
             Self::CategoryBars => ChunkKind::BarBodies,
             Self::CategoryBarSelection | Self::RangeBarSelection => ChunkKind::BarHighlights(part),
             Self::RangeBars => ChunkKind::RangeBars,
-            Self::BoxPlots => ChunkKind::BoxPlots { per },
+            Self::BoxPlots => ChunkKind::BoxPlots { per, skip: 0 },
             Self::BoxPlotSelection => ChunkKind::BoxHighlights(part),
             Self::Violins => ChunkKind::Violins,
             Self::ViolinSelection => ChunkKind::ViolinHighlights(part),
@@ -467,7 +467,81 @@ fn emit_pipelines<const N: usize>(
     })
 }
 
+/// The next dispatch of a layer from instance `next`: whole instances, as
+/// many as a chunk holds, or, where one instance has more records than a
+/// chunk holds (a box with more outliers than that, `vector_emit_box_plots`
+/// reads the first record as its flags), one chunk of that instance's
+/// records from record `skip` (rule 10: nothing is capped, an instance is
+/// written in as many chunks as it takes).
+struct Window {
+    /// The instances dispatched.
+    count: u32,
+    /// The records per dispatched instance, and the first one's record
+    /// within its instance.
+    per: u32,
+    skip: u32,
+    /// Where the next dispatch starts.
+    next: u32,
+    skip_after: u32,
+}
+
+impl Window {
+    fn of(source: &EmitSource<'_>, next: u32, skip: u32) -> Result<Self> {
+        let per = source.per.max(1);
+        if per <= CHUNK_RECORDS {
+            let count = (source.count - next).min(CHUNK_RECORDS / per);
+            return Ok(Self {
+                count,
+                per,
+                skip: 0,
+                next: next + count,
+                skip_after: 0,
+            });
+        }
+        if source.entry != EmitEntry::BoxPlots {
+            return Err(FiggyError::internal(
+                "only a box's records are written in parts of an instance",
+            ));
+        }
+        let n = (per - skip).min(CHUNK_RECORDS);
+        let done = skip + n >= per;
+        Ok(Self {
+            count: 1,
+            per: n,
+            skip,
+            next: if done { next + 1 } else { next },
+            skip_after: if done { 0 } else { skip + n },
+        })
+    }
+
+    /// The window's chunk of `source` from instance `first`, written as
+    /// `part` says.
+    fn chunk(
+        &self,
+        renderer: &Renderer,
+        source: &EmitSource<'_>,
+        first: u32,
+        part: HighlightPart,
+        buffers: &MarksBuffers,
+        viewport: Rect,
+    ) -> Result<Option<MarksChunk>> {
+        let mut dispatched = *source;
+        let kind = if self.per == source.per.max(1) {
+            source.entry.chunk(self.per, part)
+        } else {
+            dispatched.per = self.per;
+            dispatched.flags = self.skip;
+            crate::vector_export::ChunkKind::BoxPlots {
+                per: self.per,
+                skip: self.skip,
+            }
+        };
+        renderer.marks_chunk(&dispatched, first, self.count, kind, buffers, viewport)
+    }
+}
+
 /// One emit dispatch's inputs: a layer's bind groups and columns.
+#[derive(Clone, Copy)]
 struct EmitSource<'a> {
     entry: EmitEntry,
     transform_bg: &'a wgpu::BindGroup,
@@ -994,7 +1068,12 @@ enum EmphasisStep {
     Region,
     /// The piece's body layer `layer` again, from instance `next`, in the
     /// writer's emphasis pass `pass` (`VectorOut::emphasis_passes`).
-    Under { layer: usize, next: u32, pass: u32 },
+    Under {
+        layer: usize,
+        next: u32,
+        skip: u32,
+        pass: usize,
+    },
     /// The highlight's ring next.
     Ring,
 }
@@ -1020,8 +1099,11 @@ pub(crate) struct MarksCursor {
     series: usize,
     /// The picked highlight of `series` in the `Picked` stage.
     ring: usize,
-    /// The first instance of the next dispatch of the current layer.
+    /// The first instance of the next dispatch of the current layer, and
+    /// the first record of it when an instance has more records than a
+    /// chunk holds (`Window`).
     next: u32,
+    skip: u32,
     /// Whether the writer has a clip open for the current piece.
     clipped: bool,
     /// Where the current picked bar's highlight is, and the instances its
@@ -1041,6 +1123,7 @@ impl MarksCursor {
             series: 0,
             ring: 0,
             next: 0,
+            skip: 0,
             clipped: false,
             emphasis: EmphasisStep::Region,
             span: (0, 0),
@@ -1050,6 +1133,7 @@ impl MarksCursor {
     /// Move to the next layer of the current piece.
     fn next_layer(&mut self) {
         self.next = 0;
+        self.skip = 0;
         match self.stage {
             MarksStage::Picked => self.ring += 1,
             _ => self.layer += 1,
@@ -1081,6 +1165,7 @@ impl MarksCursor {
     /// Move to the next series of the current piece (the `Picked` stage).
     fn next_series(&mut self) {
         self.next = 0;
+        self.skip = 0;
         self.ring = 0;
         self.series += 1;
     }
@@ -1095,6 +1180,7 @@ impl MarksCursor {
         self.series = 0;
         self.ring = 0;
         self.next = 0;
+        self.skip = 0;
     }
 }
 
@@ -1328,12 +1414,18 @@ impl Renderer {
                         cursor.emphasis = EmphasisStep::Under {
                             layer: 0,
                             next: 0,
+                            skip: 0,
                             pass: 0,
                         };
                         let kind = source.entry.chunk(per, HighlightPart::Region);
                         return self.marks_chunk(&source, first, count, kind, buffers, viewport);
                     }
-                    EmphasisStep::Under { layer, next, pass } => {
+                    EmphasisStep::Under {
+                        layer,
+                        next,
+                        skip,
+                        pass,
+                    } => {
                         let bodies = series_count * (1 + BODY_LAYERS);
                         // The body layers, then the highlights written
                         // before this one, each again.
@@ -1346,7 +1438,8 @@ impl Renderer {
                                 match cursor.earlier_highlight(&item.series, earlier) {
                                     Some((s, r)) => {
                                         // Brightened by the regions written
-                                        // after it only.
+                                        // after it only, one per chunk of
+                                        // each later highlight.
                                         let mut later = 0;
                                         for e in earlier + 1.. {
                                             let Some((s, r)) =
@@ -1356,10 +1449,17 @@ impl Renderer {
                                             };
                                             let source =
                                                 picked_source(&item.series[s], r, transform)?;
-                                            later += usize::from(
-                                                source.is_some_and(|x| x.entry.emphasized()),
-                                            );
+                                            // One region per chunk of it.
+                                            later += source
+                                                .filter(|x| x.entry.emphasized())
+                                                .map_or(0, |x| {
+                                                    let per = x.per.max(1);
+                                                    x.count.div_ceil(CHUNK_RECORDS / per) as usize
+                                                });
                                         }
+                                        // And the chunks of this highlight
+                                        // already written.
+                                        later += (cursor.next / (CHUNK_RECORDS / per)) as usize;
                                         out.emphasis_since(later);
                                         picked_source(&item.series[s], r, transform)?
                                     }
@@ -1370,6 +1470,7 @@ impl Renderer {
                                             EmphasisStep::Under {
                                                 layer: 0,
                                                 next: 0,
+                                                skip: 0,
                                                 pass: pass + 1,
                                             }
                                         } else {
@@ -1384,20 +1485,27 @@ impl Renderer {
                             cursor.emphasis = EmphasisStep::Under {
                                 layer: layer + 1,
                                 next: 0,
+                                skip: 0,
                                 pass,
                             };
                             continue;
                         };
-                        let per = under.per.max(1);
-                        let count = (under.count - next).min(CHUNK_RECORDS / per);
+                        let window = Window::of(&under, next, skip)?;
                         cursor.emphasis = EmphasisStep::Under {
                             layer,
-                            next: next + count,
+                            next: window.next,
+                            skip: window.skip_after,
                             pass,
                         };
-                        let kind = under.entry.chunk(per, HighlightPart::Over);
                         let first = under.first + next;
-                        return self.marks_chunk(&under, first, count, kind, buffers, viewport);
+                        return window.chunk(
+                            self,
+                            &under,
+                            first,
+                            HighlightPart::Over,
+                            buffers,
+                            viewport,
+                        );
                     }
                     EmphasisStep::Ring => {
                         let (first, count) = cursor.span;
@@ -1409,10 +1517,10 @@ impl Renderer {
                 }
             }
             let first = source.first + cursor.next;
-            let count = (source.count - cursor.next).min(CHUNK_RECORDS / per);
-            cursor.next += count;
-            let kind = source.entry.chunk(per, ring);
-            return self.marks_chunk(&source, first, count, kind, buffers, viewport);
+            let window = Window::of(&source, cursor.next, cursor.skip)?;
+            cursor.next = window.next;
+            cursor.skip = window.skip_after;
+            return window.chunk(self, &source, first, ring, buffers, viewport);
         }
     }
 

@@ -8,8 +8,8 @@
 //!   notched boxes, a symmetric violin with its box, a split violin with
 //!   outlined halves, raw points, and a picked box, notched box, violin,
 //!   violin half and raw point.
-//! - Violin segments and raw points past one chunk of records are written
-//!   whole (rule 10).
+//! - Violin segments and raw points past one chunk of records, and one box
+//!   with more outliers than a chunk holds, are written whole (rule 10).
 //! - A box material other than flat, and value labels, are refused, never
 //!   rasterized or dropped.
 #![cfg(not(target_arch = "wasm32"))]
@@ -497,6 +497,30 @@ fn violins_and_points_past_one_chunk_are_written_whole() {
         .map(|l| l.matches('M').count())
         .sum();
     assert_eq!(segments, 3 * (grid - 1), "one trapezoid per segment");
+}
+
+#[test]
+fn a_box_with_outliers_past_one_chunk_is_written_whole() {
+    let mut r = renderer();
+    // One box holds more outliers than a chunk has records, so its records
+    // are read in several chunks of that one box (rule 10).
+    let records = (renderer::VECTOR_MARKS_CHUNK_BYTES / 48) as usize;
+    let n = records + 1234;
+    let many: Vec<f64> = (0..n).map(|i| 55.0 + (i % 41) as f64).collect();
+    upload_ragged(&mut r, "one.outliers", &[many, vec![90.0], vec![]]);
+    let series = vec![boxes(
+        "one",
+        Color::from_rgb8(220, 60, 50),
+        box_style().with_show_mean(false),
+    )];
+    let chart = chart(CategoryBarDirection::Vertical);
+    let text = svg(&mut r, &chart, &series, marks(1.0)).expect("SVG export");
+    // Every outlier is one marker of its colour.
+    assert_eq!(
+        text.matches("#f08c14").count(),
+        n + 1,
+        "one marker per outlier"
+    );
 }
 
 #[test]

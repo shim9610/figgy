@@ -166,16 +166,22 @@ impl Emphasis {
 /// written as, `C` in the writer's own form. The draw adds every picked
 /// bar's emphasis to what lies under it, so where two regions overlap it
 /// adds both: the export writes a region's layers again once per subset of
-/// the earlier regions its bounds meet (a pass), clipped to those regions
-/// too and brightened by their sum, the smallest subset first, so each
-/// point ends brightened by the emphases of every region that holds it.
-/// The passes double with each earlier region a region meets: picks that
-/// overlap each other cost that much more to export.
+/// the earlier regions that can overlap it all at once (a pass: the
+/// subset's bounds and the region's meet), clipped to those regions too and
+/// brightened by their sum, the smaller subsets first, so each point ends
+/// brightened by the emphases of every region that holds it. Subsets whose
+/// bounds do not meet are never written; where many picks overlap one
+/// another the passes grow with the subsets that do, a cost the host
+/// chooses with its picks (rule 10: never capped).
 pub(crate) struct Emphases<C> {
-    /// The closed regions that brighten: clip, emphasis.
+    /// The closed regions: clip, emphasis.
     regions: Vec<(C, Emphasis)>,
-    /// The open region's emphasis, clip and the earlier regions it meets.
-    open: Option<(Emphasis, C, Vec<usize>)>,
+    /// The open region's emphasis and clip.
+    open: Option<(Emphasis, C)>,
+    /// The open region's passes: each subset's earlier regions, one after
+    /// another in `members`, the subset starting at `starts[pass]`.
+    members: Vec<usize>,
+    starts: Vec<usize>,
 }
 
 impl<C: Clone> Emphases<C> {
@@ -183,40 +189,76 @@ impl<C: Clone> Emphases<C> {
         Self {
             regions: Vec::new(),
             open: None,
+            members: Vec::new(),
+            starts: Vec::new(),
         }
     }
 
     /// Open `emphasis`, written as clip `clip`: its first pass.
     pub(crate) fn push(&mut self, emphasis: Emphasis, clip: C) -> Emphasis {
-        let meets = if emphasis.writes() {
-            (0..self.regions.len())
-                .filter(|&i| {
-                    let earlier = &self.regions[i].1;
-                    earlier.writes() && emphasis.meets(earlier.bounds)
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        self.open = Some((emphasis, clip, meets));
+        self.members.clear();
+        self.starts.clear();
+        // The empty subset first, then subsets by size, each extended only
+        // by a later region whose bounds still meet the subset's.
+        self.starts.push(0);
+        if emphasis.writes() {
+            let mut level = 0..1;
+            loop {
+                let end = self.starts.len();
+                for pass in level.clone() {
+                    let (from, to) = self.subset_range(pass);
+                    let mut bounds = emphasis.bounds;
+                    for &i in &self.members[from..to] {
+                        bounds = intersect_bounds(bounds, self.regions[i].1.bounds);
+                    }
+                    let after = self.members[from..to].last().map_or(0, |&i| i + 1);
+                    for i in after..self.regions.len() {
+                        let earlier = self.regions[i].1;
+                        let common = intersect_bounds(bounds, earlier.bounds);
+                        if earlier.writes() && common[2] >= common[0] && common[3] >= common[1] {
+                            self.starts.push(self.members.len());
+                            self.members.extend_from_within(from..to);
+                            self.members.push(i);
+                        }
+                    }
+                }
+                if self.starts.len() == end {
+                    break;
+                }
+                level = end..self.starts.len();
+            }
+        }
+        self.open = Some((emphasis, clip));
         emphasis
     }
 
+    /// The members of pass `pass` in `members`.
+    fn subset_range(&self, pass: usize) -> (usize, usize) {
+        let from = self.starts[pass];
+        let to = self
+            .starts
+            .get(pass + 1)
+            .copied()
+            .unwrap_or(self.members.len());
+        (from, to)
+    }
+
     /// The passes the open emphasis is written in.
-    pub(crate) fn passes(&self) -> u32 {
-        self.open.as_ref().map_or(1, |(_, _, meets)| {
-            1u32.checked_shl(meets.len() as u32).unwrap_or(u32::MAX)
-        })
+    pub(crate) fn passes(&self) -> usize {
+        if self.open.is_some() {
+            self.starts.len()
+        } else {
+            1
+        }
     }
 
     /// Pass `pass` of the open emphasis: its emphasis, and each clip of an
     /// earlier region it is written inside of too.
-    pub(crate) fn pass(&self, pass: u32, clip: &mut dyn FnMut(&C)) -> Option<Emphasis> {
-        let (_, _, meets) = self.open.as_ref()?;
-        for (bit, &i) in meets.iter().enumerate() {
-            if pass >> bit & 1 == 1 {
-                clip(&self.regions[i].0);
-            }
+    pub(crate) fn pass(&self, pass: usize, clip: &mut dyn FnMut(&C)) -> Option<Emphasis> {
+        self.open.as_ref()?;
+        let (from, to) = self.subset_range(pass);
+        for &i in &self.members[from..to] {
+            clip(&self.regions[i].0);
         }
         self.since(pass, usize::MAX)
     }
@@ -224,12 +266,13 @@ impl<C: Clone> Emphases<C> {
     /// The emphasis of pass `pass` for what was written before the `latest`
     /// regions closed last only: the draw brightens a mark by the regions
     /// drawn after it, not by those before it.
-    pub(crate) fn since(&self, pass: u32, latest: usize) -> Option<Emphasis> {
-        let (base, _, meets) = self.open.as_ref()?;
+    pub(crate) fn since(&self, pass: usize, latest: usize) -> Option<Emphasis> {
+        let (base, _) = self.open.as_ref()?;
         let first = self.regions.len().saturating_sub(latest);
+        let (from, to) = self.subset_range(pass);
         let mut emphasis = *base;
-        for (bit, &i) in meets.iter().enumerate() {
-            if pass >> bit & 1 == 1 && i >= first {
+        for &i in &self.members[from..to] {
+            if i >= first {
                 emphasis.add = (emphasis.add + self.regions[i].1.add).min(1.0);
             }
         }
@@ -239,10 +282,23 @@ impl<C: Clone> Emphases<C> {
     /// Close the open emphasis. Every region is kept, one that adds
     /// nothing too, so [`Self::since`] counts regions as the draw does.
     pub(crate) fn pop(&mut self) {
-        if let Some((emphasis, clip, _)) = self.open.take() {
+        if let Some((emphasis, clip)) = self.open.take() {
             self.regions.push((clip, emphasis));
         }
+        self.members.clear();
+        self.starts.clear();
     }
+}
+
+/// The intersection of two `(x0, y0, x1, y1)` boxes, empty (x1 < x0 or
+/// y1 < y0) where they do not meet.
+fn intersect_bounds(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+        a[2].min(b[2]),
+        a[3].min(b[3]),
+    ]
 }
 
 /// The bounds of `segment`'s points grown into `bounds`.
@@ -312,10 +368,10 @@ pub(crate) trait VectorOut {
     /// bounds; nothing at all for an emphasis that adds nothing (#752).
     fn push_emphasis(&mut self, emphasis: Emphasis);
     /// The passes the open emphasis is written in ([`Emphases`]).
-    fn emphasis_passes(&self) -> u32;
+    fn emphasis_passes(&self) -> usize;
     /// Write what follows as pass `pass` of the open emphasis, the first
     /// being written from [`Self::push_emphasis`] on.
-    fn emphasis_pass(&mut self, pass: u32);
+    fn emphasis_pass(&mut self, pass: usize);
     /// Brighten what follows, in the current pass, by the `latest` regions
     /// closed last only ([`Emphases::since`]): a highlight written again
     /// under a later region.

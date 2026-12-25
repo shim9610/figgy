@@ -67,7 +67,9 @@ pub(crate) enum ChunkKind {
     /// Box plots, `per` records each (`vector_emit_box_plots`): the stem
     /// and cap quads, the body with its notch, the median quad, then the
     /// mean and the outliers as markers.
-    BoxPlots { per: u32 },
+    /// `per` records each, or, where one box has more than a chunk holds,
+    /// `per` of its records from its record `skip`.
+    BoxPlots { per: u32, skip: u32 },
     /// Picked boxes, four records each: a bar highlight and its notch.
     BoxHighlights(HighlightPart),
     /// Violin segments, two records each (`bar_emit_violin`): the
@@ -453,12 +455,17 @@ pub(crate) fn write_chunk(
                 write_quads(out, chunk_records(chunk, r + 3, 1), 1, viewport, false);
             }
         }
-        ChunkKind::BoxPlots { per } => {
+        ChunkKind::BoxPlots { per, skip } => {
             // `vector_emit_box_plots`' record order: the stems and caps
             // (0 to 3), the body (4 to 6), the median (7), the mean and the
             // outliers (8 on).
-            let per = (per as usize).max(BOX_FIRST_MARKER);
             let shapes = MarkerShapes::read(chunk);
+            if skip > 0 {
+                // A later part of one box: outliers only.
+                write_marker_records(out, chunk, &shapes, 0..records as usize, viewport);
+                return;
+            }
+            let per = (per as usize).max(BOX_FIRST_MARKER);
             for r in (0..records as usize).step_by(per) {
                 write_quads(out, chunk_records(chunk, r, 4), 4, viewport, false);
                 if let Some(body) = Body::read(chunk, r + 4, viewport) {
@@ -932,7 +939,10 @@ fn write_body_highlights(
                     bounds[2].max(b.rect[2]),
                     bounds[3].max(b.rect[3]),
                 ];
-                see_through |= b.keeps_alpha && under_fill(chunk, r)[3] < 1.0;
+                // A translucent box fill, or a range bar's part past its
+                // progress split (`tail`: a side and an opacity under 1).
+                see_through |= (b.keeps_alpha && under_fill(chunk, r)[3] < 1.0)
+                    || (b.tail[1] != 0.0 && b.tail[2] < 1.0);
             }
             open_emphasis(out, add, bounds, see_through, &mut |sink| {
                 for (_, b) in bodies() {

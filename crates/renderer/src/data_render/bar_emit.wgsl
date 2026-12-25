@@ -299,7 +299,10 @@ fn vector_emit_box_plots(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= emit_params.count * per) {
         return;
     }
-    let j = id.x % per;
+    // The flags are the first record's index within its box when a box
+    // has more records than a chunk holds and is written in parts (the
+    // dispatch is then one box, `per` of its records); 0 otherwise.
+    let j = emit_params.flags + id.x % per;
     if (j == 5u || j == 6u) {
         return;
     }

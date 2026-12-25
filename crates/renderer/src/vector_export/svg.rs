@@ -221,7 +221,7 @@ pub(crate) struct SvgOut {
     emphases: Emphases<u32>,
     pass_clips: u32,
     /// The current emphasis pass.
-    pass: u32,
+    pass: usize,
     bounds: [f32; 4],
 }
 
@@ -675,7 +675,7 @@ impl VectorOut for SvgOut {
         self.last = None;
     }
 
-    fn emphasis_passes(&self) -> u32 {
+    fn emphasis_passes(&self) -> usize {
         self.emphases.passes()
     }
 
@@ -684,7 +684,7 @@ impl VectorOut for SvgOut {
         self.last = None;
     }
 
-    fn emphasis_pass(&mut self, pass: u32) {
+    fn emphasis_pass(&mut self, pass: usize) {
         self.pass = pass;
         self.close_pass_clips();
         let (svg, opened) = (&mut self.svg, &mut self.pass_clips);
