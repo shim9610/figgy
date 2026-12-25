@@ -54,7 +54,9 @@ struct ValueLabelParams {
     /// The selection box colour, premultiplied.
     selection_color: vec4<f32>,
     /// x = the selection box stroke width, y = its padding around the
-    /// label's frame, both in render pixels; zw = 0.
+    /// label's frame, both in render pixels; z = 1 for contrast ink; w = 1
+    /// when an automatic rose wedge label that would reach past the ring
+    /// reads inside its wedge (#714).
     selection: vec4<f32>,
     /// A radar series': x = the visual gap two labels keep (#272), in
     /// render pixels, y = 0; zw = the radius axis' ray, a unit vector y
@@ -263,7 +265,10 @@ fn value_label_bar_at(row: u32, bar: CategoryBar, grouped: bool, size: vec2<f32>
 /// `VALUE_LABEL_AUTO` is the bar rule: outside grouped wedges, inside a
 /// stack's segments whose radial depth and arc fit the label. An outside
 /// label that would cross the data area's edge goes to the other side of
-/// the end.
+/// the end. An automatic outside label that would reach past the ring,
+/// where the angular category labels stand, goes inside the wedge when it
+/// fits there and its colour reads on the fill, and is hidden otherwise
+/// (#714); a dragged one stays outside.
 fn value_label_wedge(row: u32, bar: CategoryBar, grouped: bool, size: vec2<f32>, placement: u32) -> ValueLabelBox {
     let centre = bar.wedge.xy;
     let r_outer = bar.wedge.z;
@@ -273,18 +278,21 @@ fn value_label_wedge(row: u32, bar: CategoryBar, grouped: bool, size: vec2<f32>,
     let gap = value_label.metrics.x;
     let font = value_label.metrics.z;
     let reach = abs(dir.x) * size.x * 0.5 + abs(dir.y) * size.y * 0.5;
+    let pad = VALUE_LABEL_FIT_PAD * value_label.metrics.w;
+    let depth = r_outer - r_inner;
+    let width = (r_outer + r_inner) * 0.5 * bar.arc.y;
+    let fits = size.x + pad <= max(width, depth) && font * VALUE_LABEL_FIT_HEIGHT <= min(width, depth);
+    let inside_box = value_label_box_at(row, centre + dir * (r_outer + r_inner) * 0.5, size);
+    let automatic = placement == VALUE_LABEL_AUTO;
     var inside = placement == VALUE_LABEL_INSIDE;
-    if (placement == VALUE_LABEL_AUTO) {
+    if (automatic) {
         inside = !grouped;
-        let pad = VALUE_LABEL_FIT_PAD * value_label.metrics.w;
-        let depth = r_outer - r_inner;
-        let width = (r_outer + r_inner) * 0.5 * bar.arc.y;
-        if (inside && (size.x + pad > max(width, depth) || font * VALUE_LABEL_FIT_HEIGHT > min(width, depth))) {
+        if (inside && !fits) {
             return value_label_hidden();
         }
     }
     if (inside) {
-        return value_label_box_at(row, centre + dir * (r_outer + r_inner) * 0.5, size);
+        return inside_box;
     }
     if (!bar.exposed) {
         return value_label_hidden();
@@ -295,6 +303,16 @@ fn value_label_wedge(row: u32, bar: CategoryBar, grouped: bool, size: vec2<f32>,
     var box_centre = anchor + away * (gap + reach);
     if (value_label_crosses(box_centre, size, away)) {
         box_centre = anchor - away * (gap + reach);
+    }
+    // The farthest corner of the box from the ring's centre. A label the
+    // user dragged keeps the place its offset was measured from.
+    let corner = abs(box_centre - centre) + size * 0.5;
+    let dragged = any(value_label_cell(value_label.shape.z, row).zw != vec2<f32>(0.0));
+    if (automatic && !dragged && length(corner) > transform.polar_extent.w) {
+        if (fits && value_label.selection.w > 0.5) {
+            return inside_box;
+        }
+        return value_label_hidden();
     }
     return value_label_box_at(row, box_centre, size);
 }

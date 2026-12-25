@@ -2403,7 +2403,8 @@ impl Chart {
 
     /// The heights a `Data`-scaled 3D point vector's tips can reach, from
     /// its anchor heights' extent and its `w` column's statistics:
-    /// `[z_min + f·w_min, z_max + f·w_max]`, ordered for a negative factor.
+    /// `[z_min + f·w_min, z_max + f·w_max]`, ordered for a negative factor,
+    /// for a tail pivot; a middle or tip pivot shifts both ends (#712).
     /// A display parameter (rule 1): a superset of the tips, never the tips.
     /// `None` for any other series.
     fn vector_tip_heights(
@@ -2424,19 +2425,29 @@ impl Chart {
             return Ok(None);
         };
         let w = Self::slot_extent(pool, w)?;
-        let (low, high) = if factor >= 0.0 {
-            (w.min, w.max)
-        } else {
-            (w.max, w.min)
-        };
-        let min = anchors.min + factor * low;
-        let max = anchors.max + factor * high;
-        if !(min.is_finite() && max.is_finite()) {
-            return Ok(None);
+        // The pivot shifts the arrow along `w` (#712): its tail and tip are
+        // the anchor plus `tail · w` and `tip · w`, so the bound holds both.
+        let (tail, tip) = crate::renderer::vector_arrow_factors(factor, style.pivot);
+        let mut ends: Option<FitExtent> = None;
+        for c in [tail, tip] {
+            let (low, high) = if c >= 0.0 {
+                (w.min, w.max)
+            } else {
+                (w.max, w.min)
+            };
+            let min = anchors.min + c * low;
+            let max = anchors.max + c * high;
+            if !(min.is_finite() && max.is_finite()) {
+                return Ok(None);
+            }
+            let mut end = FitExtent::point(min);
+            end.union(&FitExtent::point(max));
+            match &mut ends {
+                Some(ends) => ends.union(&end),
+                None => ends = Some(end),
+            }
         }
-        let mut tips = FitExtent::point(min);
-        tips.union(&FitExtent::point(max));
-        Ok(Some(tips))
+        Ok(ends)
     }
 
     /// The `x` and `y` extents of series `series_id` of `config` as they are

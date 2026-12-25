@@ -29,7 +29,11 @@
 //! `FIGGY_MEASURE_MARKS` is set (#752 phase 3), as do `box-plots` (two flat
 //! notched box series over eight categories with means and outliers) and
 //! `violins` (split violins over eight categories with a box and 4,000 raw
-//! points) (#752 phase 4).
+//! points) (#752 phase 4). `rose-labels` (#714) is the `bars-labels` bars
+//! as a grouped rose with automatic labels, one wedge at the ring;
+//! `vector-fit` (#712) 1,000 data-scaled arrows centred on their anchors,
+//! whose scene also times the GPU extent of the fit (the first compiles
+//! the extent kernel) before its first frame.
 
 use test_gpu::BlockOn as _;
 #[path = "support/gpu.rs"]
@@ -321,6 +325,57 @@ fn xy(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
     )
 }
 
+/// The `vector-fit` scene's columns (#712): 1,000 anchors on a spiral and
+/// their components.
+fn vector_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let n = 1000;
+    let t: Vec<f64> = (0..n).map(|i| i as f64 / (n - 1) as f64).collect();
+    vec![
+        (
+            "vf.x",
+            t.iter().map(|t| 5.0 + 4.0 * t * (t * 25.0).cos()).collect(),
+        ),
+        (
+            "vf.y",
+            t.iter().map(|t| 5.0 + 4.0 * t * (t * 25.0).sin()).collect(),
+        ),
+        ("vf.u", t.iter().map(|t| -(t * 25.0).sin()).collect()),
+        ("vf.v", t.iter().map(|t| (t * 25.0).cos()).collect()),
+    ]
+}
+
+/// 1,000 arrows scaled in data units and centred on their anchors (#712).
+fn vector_fit(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{VectorComponents, VectorPivot, VectorScale, VectorStyle};
+    for axis in [
+        &mut config.bottom_x,
+        &mut config.left_y,
+        &mut config.right_y,
+    ] {
+        axis.min = 0.0;
+        axis.max = 10.0;
+    }
+    let style = VectorStyle::new()
+        .with_color(Color::from_rgb8(200, 40, 40))
+        .with_scale(VectorScale::Data { factor: 0.3 })
+        .with_pivot(VectorPivot::Middle)
+        .with_auto_scale(false);
+    let series = SeriesConfig::new(
+        "arrows",
+        "vf.x",
+        "vf.y",
+        DataRenderType::Vector(
+            renderer::VectorSeries::new(VectorComponents::Points {
+                u: "vf.u".into(),
+                v: "vf.v".into(),
+                w: None,
+            })
+            .with_style(style),
+        ),
+    );
+    (config, vec![series])
+}
+
 fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
     let radar = |id: &str, column: &str, values: &[f64], labelled: bool| {
         let mut series = RadarPolygonSeries::new(Color::from_rgb8(200, 40, 40));
@@ -389,6 +444,40 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
             ];
             (config, series)
         }
+        "rose-labels" => {
+            let mut config = base_config();
+            config.bottom_x.categories = Some(categories(3));
+            config.set_polar(Some(
+                PolarOptions::new()
+                    .with_zero_angle_degrees(90.0)
+                    .with_clockwise(true),
+            ));
+            config.set_bar_groups(Some(BarGroups::new().with_mode(CategoryBarMode::Grouped)));
+            for axis in [&mut config.left_y, &mut config.right_y] {
+                axis.min = 0.0;
+                axis.max = 20.0;
+            }
+            let bars = |id: &str, column: &str, text: &[&str]| {
+                SeriesConfig::new(
+                    id,
+                    "pos",
+                    column,
+                    DataRenderType::CategoryBars(
+                        CategoryBarSeries::new(Color::from_rgb8(254, 183, 85)).with_labels(
+                            CategoryBarSeriesLabels::new()
+                                .with_placement(CategoryBarLabels::Auto)
+                                .with_text(text.iter().map(|t| t.to_string()).collect()),
+                        ),
+                    ),
+                )
+            };
+            let series = vec![
+                bars("one", "one", &["10", "20", "5"]),
+                bars("two", "two", &["20", "10", "15"]),
+            ];
+            (config, series)
+        }
+        "vector-fit" => vector_fit(base_config()),
         "candles" | "candles-inked" => candles(name, base_config()),
         "hexbin" => hexbin(base_config()),
         "points-linear" | "points-probability" | "points-mercator" => points(name, base_config()),
@@ -669,6 +758,7 @@ fn first_frame_and_first_pick() {
     .chain(points_columns())
     .chain(xy_columns())
     .chain(histogram_columns())
+    .chain(vector_columns())
     {
         r.add_column(id, &values).unwrap();
     }
@@ -681,6 +771,25 @@ fn first_frame_and_first_pick() {
         }
     }
     let (config, series) = scene(&name);
+    // The GPU extent of the fit (#712), before the first frame: the first
+    // compiles the extent kernel, the later one reuses it.
+    if name == "vector-fit" {
+        let fit = |r: &mut Renderer| {
+            let started = std::time::Instant::now();
+            test_gpu::block_on(r.ensure_errorbar_extent_engine()).unwrap();
+            let ticket = r.begin_series_fit_extent(&series[0]).unwrap().unwrap();
+            let extent = test_gpu::block_on(ticket.resolve()).unwrap().unwrap();
+            assert!(extent.x.min < extent.x.max);
+            started.elapsed()
+        };
+        let first = fit(&mut r);
+        let later = fit(&mut r);
+        eprintln!(
+            "MEASURE {name} fit: first extent {:.3} s, later extent {:.3} s",
+            first.as_secs_f64(),
+            later.as_secs_f64(),
+        );
+    }
     let chart = Chart::new(config.clone());
     let export = |r: &mut Renderer| {
         r.export_rgba(

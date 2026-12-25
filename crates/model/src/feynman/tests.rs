@@ -246,7 +246,42 @@ fn validation_refuses_broken_diagrams() {
     assert!(config.validate_feynman(&[columns]).is_err());
     let mut categorical = config.clone();
     categorical.bottom_x.categories = Some(vec![crate::config::Category::new("a", "A")].into());
-    assert!(categorical.validate_feynman(&[series]).is_err());
+    assert!(
+        categorical
+            .validate_feynman(std::slice::from_ref(&series))
+            .is_err()
+    );
+
+    // The owning panel's X axis decides, not the root's (#720): a numeric
+    // subplot under a categorical root holds a diagram, and a categorical
+    // subplot under a numeric root refuses one.
+    let in_subplot = |root: &Config, child: &Config| {
+        let mut root = root.clone();
+        root.subplots = vec![
+            crate::defaults::subplot()
+                .with_config(child.clone())
+                .with_series(vec!["d".into()]),
+        ];
+        root
+    };
+    assert_eq!(
+        in_subplot(&categorical, &config).validate_feynman(std::slice::from_ref(&series)),
+        Ok(())
+    );
+    assert_eq!(
+        in_subplot(&config, &categorical).validate_feynman(std::slice::from_ref(&series)),
+        Err(crate::RuleKind::FeynmanNumericX)
+    );
+    let mut polar = config.clone();
+    polar.set_polar(Some(crate::polar::PolarOptions::new()));
+    assert_eq!(
+        in_subplot(&polar, &config).validate_feynman(std::slice::from_ref(&series)),
+        Ok(())
+    );
+    assert_eq!(
+        in_subplot(&config, &polar).validate_feynman(&[series]),
+        Err(crate::RuleKind::FeynmanChart)
+    );
 }
 
 #[test]
