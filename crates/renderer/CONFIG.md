@@ -475,7 +475,7 @@ Overlay elements are addressed as `DecorationId::Overlay { layer, inner }`
 
 | `AnnotationKind` | Fields | Where and how it is drawn |
 |---|---|---|
-| `ReferenceLine` | `axis: AnnotationAxis`, `value: f64`, `style: AnnotationLineStyle`, `label: Option<RichText>` | Overlay. A line across the whole plot area at `value`: vertical for `X`, horizontal for `Y`. The label sits inside the plot at the line's top (`X`) or left (`Y`) end |
+| `ReferenceLine` | `axis: AnnotationAxis`, `value: f64`, `style: AnnotationLineStyle`, `label: Option<RichText>`, `below: bool` | Overlay, or the underlay with `below` (#771; `false` is omitted from JSON). A line across the whole plot area at `value`: vertical for `X`, horizontal for `Y`. The label sits inside the plot at the line's top (`X`) or left (`Y`) end, always above the data |
 | `Span` | `axis: AnnotationAxis`, `from: f64`, `to: f64`, `fill: Color` | Underlay, below the data, so a translucent fill never tints it. The band between `from` and `to`, clipped to the plot area; a band partly outside is clipped, one entirely outside is skipped |
 | `Text` | `anchor: Anchor`, `text: RichText`, `box_style: Option<BoxStyle>`, `align: NoteAlign` | Overlay. The point of the text block (the frame when boxed) that `align` names sits at the anchor, anywhere in the panel; a block that would leave the panel is skipped. `align` (#258) is `TopLeft` by default (omitted) or `Top`, `TopRight`, `Left`, `Center`, `Right`, `BottomLeft`, `Bottom`, `BottomRight`, so a ratio anchor of `(1, 1)` with `BottomRight` puts the block in the plot's lower-right corner. `AnnotationLayer::add_corner_note(text, corner)` adds such a note at a corner or edge of the plot and returns its index; the note owns its text (for example the unit of the chart's values) and is moved, selected, hidden and edited as any text item |
 | `Arrow` | `from: Anchor`, `to: Anchor`, `style: ArrowStyle`, `text: Option<RichText>` | Overlay. A shaft from `from` to `to` with a filled triangular head at `to`; the label is centred beside the shaft's midpoint, on its upper side |
@@ -1815,7 +1815,7 @@ pub struct Config {
 
 | `AnnotationKind` | 필드 | 그리는 위치와 방식 |
 |---|---|---|
-| `ReferenceLine` | `axis: AnnotationAxis`, `value: f64`, `style: AnnotationLineStyle`, `label: Option<RichText>` | 장식 위 층. 플롯 영역 전체를 가로지르는 선. `X`면 세로선, `Y`면 가로선이며 라벨은 선의 위쪽(`X`) 또는 왼쪽(`Y`) 끝 안쪽에 둔다 |
+| `ReferenceLine` | `axis: AnnotationAxis`, `value: f64`, `style: AnnotationLineStyle`, `label: Option<RichText>`, `below: bool` | 장식 위 층. `below`이면 데이터 아래 층(#771, `false`는 JSON에서 생략). 플롯 영역 전체를 가로지르는 선. `X`면 세로선, `Y`면 가로선이며 라벨은 선의 위쪽(`X`) 또는 왼쪽(`Y`) 끝 안쪽에 두고 언제나 데이터 위에 그린다 |
 | `Span` | `axis: AnnotationAxis`, `from: f64`, `to: f64`, `fill: Color` | 데이터 아래 층. 반투명 채움이 데이터를 물들이지 않는다. `from`과 `to` 사이의 띠를 플롯 영역에 잘라 그리며, 일부만 벗어나면 잘라 그리고 전부 벗어나면 건너뛴다 |
 | `Text` | `anchor: Anchor`, `text: RichText`, `box_style: Option<BoxStyle>`, `align: NoteAlign` | 장식 위 층. 텍스트 블록(상자가 있으면 상자)에서 `align`이 가리키는 점을 앵커에 두며 패널 안이면 어디든 놓을 수 있다. 패널을 벗어나는 블록은 건너뛴다. `align`(#258)의 기본값은 `TopLeft`(생략)이고 `Top`, `TopRight`, `Left`, `Center`, `Right`, `BottomLeft`, `Bottom`, `BottomRight`를 쓸 수 있다. `Ratio` 앵커 `(1, 1)`과 `BottomRight`이면 플롯의 오른쪽 아래 모서리에 놓인다. `AnnotationLayer::add_corner_note(text, corner)`가 플롯의 모서리나 변 가운데에 이런 메모를 추가하고 그 인덱스를 돌려준다. 메모는 자기 글을 직접 가지며(예: 차트 값의 단위) 다른 텍스트 항목처럼 옮기고, 선택하고, 숨기고, 고칠 수 있다 |
 | `Arrow` | `from: Anchor`, `to: Anchor`, `style: ArrowStyle`, `text: Option<RichText>` | 장식 위 층. `from`에서 `to`로 향하는 선과 `to` 끝의 채운 삼각형 머리. 라벨은 선 중점 옆 위쪽에 가운데 정렬한다 |

@@ -931,7 +931,7 @@ export type FiggyDataRenderType =
     | { Cartoon: FiggyCartoonSeries };
 
 export type FiggyAnnotationKind =
-    | { ReferenceLine: { axis: FiggyAnnotationAxis; value: number; style: FiggyAnnotationLineStyle; label?: FiggyRichText | null; } }
+    | { ReferenceLine: { axis: FiggyAnnotationAxis; value: number; style: FiggyAnnotationLineStyle; label?: FiggyRichText | null; below?: boolean; } }
     | { Span: { axis: FiggyAnnotationAxis; from: number; to: number; fill: FiggyColor; } }
     | { Text: { anchor: FiggyAnchor; text: FiggyRichText; box_style?: FiggyBoxStyle | null; align?: FiggyNoteAlign; } }
     | { Arrow: { from: FiggyAnchor; to: FiggyAnchor; style: FiggyArrowStyle; text?: FiggyRichText | null; } }

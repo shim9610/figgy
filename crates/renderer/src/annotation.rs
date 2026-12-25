@@ -1433,12 +1433,14 @@ mod tests {
                     .with_width(2.)
                     .with_style(Default::default()),
                 label: Some(RichText::plain("half", Color::BLACK, 10., "")),
+                below: false,
             }),
             Annotation::new(AnnotationKind::ReferenceLine {
                 axis: AnnotationAxis::X,
                 value: f64::NAN,
                 style: Default::default(),
                 label: None,
+                below: false,
             }),
             Annotation::new(AnnotationKind::Text {
                 anchor: Anchor::Ratio { x: 0.1, y: 0.1 },
@@ -1603,6 +1605,7 @@ mod tests {
                 value: 0.5,
                 style: AnnotationLineStyle::default(),
                 label: Some(RichText::plain("half", Color::BLACK, 10., "")),
+                below: false,
             }),
             Annotation::new(AnnotationKind::Text {
                 anchor: Anchor::Data { x: 5., y: 0.5 },

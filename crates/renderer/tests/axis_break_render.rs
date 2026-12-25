@@ -1030,6 +1030,7 @@ fn annotations_across_a_gap_are_drawn_per_piece() {
                     .with_color(BLUE)
                     .with_width(3.0),
                 label: None,
+                below: false,
             }),
         ];
         for scale in [1.0f32, 2.0] {

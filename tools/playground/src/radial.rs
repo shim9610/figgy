@@ -436,6 +436,7 @@ impl RadialHost {
                                 .with_width(1.5)
                                 .with_style(renderer::line::LineStylePreset::Dash),
                             label: Some(RichText::plain("target", accent, 13.0, "")),
+                            below: false,
                         },
                     );
                 }

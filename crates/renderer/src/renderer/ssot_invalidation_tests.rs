@@ -1718,6 +1718,7 @@ fn annotation_edits() -> Vec<Edit> {
                         value: f64::NAN,
                         style: Default::default(),
                         label: None,
+                        below: false,
                     }))
             },
             true,
@@ -1742,6 +1743,7 @@ fn baseline_with_annotations() -> Config {
             value: 0.5,
             style: Default::default(),
             label: Some(text.clone()),
+            below: false,
         }),
         Annotation::new(AnnotationKind::Text {
             anchor: Anchor::Ratio { x: 0.1, y: 0.1 },

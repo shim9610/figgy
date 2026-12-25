@@ -3741,6 +3741,7 @@ mod tests {
                 value: 50.0,
                 style: Default::default(),
                 label: None,
+                below: false,
             });
             assert_eq!(
                 shown.annotation_preview(&outside).err(),
@@ -3817,6 +3818,7 @@ mod tests {
                 value: 1.0,
                 style: Default::default(),
                 label: None,
+                below: false,
             });
             for item in [line, note(Anchor::Data { x: 1.0, y: 1.0 }, "peak")] {
                 assert_eq!(
