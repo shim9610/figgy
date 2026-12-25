@@ -2913,3 +2913,47 @@ The `value_label_measure` scenes on Metal (rounds two and three; the
 first round of each scene compiles for both sides): `xy-linear`,
 `box-plots`, `candles` and `histogram-bins` keep their first frame, later
 frame and first pick within 1 ms (the test prints whole milliseconds).
+
+## Genomic two-sum kept against reassociation (#645)
+
+`genomic_pair_add` (`common/genomic.wgsl`) writes each step of its two-sum
+as an `fma` with the table's run-time 1.0 instead of a plain sum multiplied
+by it, so Metal's fast math and DXC cannot regroup the sums (SHADER_COMMON.md
+§5.31). Only the two modules that splice the fragment change, by its longer
+comment and the calls; no binding, layout, entry point or pipeline is added
+or removed, and the prewarm contract changes only in those modules' source
+keys.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Genomic scatter (`SCATTER_GENOMIC_SHADER_BY_SET`), WGSL bytes | 73,097 | 73,380 | 90,488 | 90,771 |
+| Genomic nearest-datum pick, WGSL bytes | 50,799 | 51,082 | 68,190 | 68,473 |
+
+Scenes `points-linear` and `points-genomic`, as in "Genomic coordinate
+axes (#645)" above. Before is integration/0.20 at c121fa87, after is this
+change. On lavapipe the runs alternate before and after; in the browser the
+scene is fixed at build time, so three before runs come first and three
+after runs follow. Medians (min–max) of three runs, 2026-12-25.
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Points, linear, before | 0.213 s (0.202–0.244) | 0.167 s (0.157–0.179) | 0.237 s (0.220–0.272) | 124 MiB (124–125) |
+| Points, linear, after | 0.210 s (0.206–0.221) | 0.166 s (0.160–0.172) | 0.238 s (0.222–0.239) | 124 MiB (124–125) |
+| Points, genomic, before | 0.243 s (0.236–0.252) | 0.197 s (0.190–0.202) | 0.213 s (0.209–0.309) | 129 MiB (129–130) |
+| Points, genomic, after | 0.238 s (0.230–0.254) | 0.191 s (0.190–0.200) | 0.211 s (0.204–0.242) | 130 MiB (129–130) |
+
+Chromium + SwiftShader:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Points, linear, before | 0.56 s (0.52–0.56) | 0.11 s (0.11–0.14) | 0.26 s (0.22–0.31) | 359 MiB (358–359) |
+| Points, linear, after | 0.54 s (0.51–0.57) | 0.13 s (0.13–0.17) | 0.22 s (0.19–0.22) | 364 MiB (364–369) |
+| Points, genomic, before | 0.60 s (0.59–0.61) | 0.13 s (0.13–0.14) | 0.57 s (0.51–0.57) | 371 MiB (367–373) |
+| Points, genomic, after | 0.57 s (0.55–0.58) | 0.12 s (0.10–0.14) | 0.51 s (0.48–0.51) | 373 MiB (359–374) |
+
+Every after median lies within or below its before range except the
+browser's linear later frame and peak, which this change cannot reach: the
+linear scene compiles no genomic module, so those are the order of the
+runs (the after runs came last), not the shader.

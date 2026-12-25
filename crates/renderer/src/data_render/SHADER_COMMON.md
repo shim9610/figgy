@@ -3005,11 +3005,16 @@ parts, so the sum is the pair of `start + position` to the bit. The
 ordinary axis path (`data_to_ndc`, `sample_valid`, polar included) then
 reads the pair as it reads any column's.
 
-**The two-sum must not be folded.** Shader compilers may treat float
-addition as associative: Mesa's NIR folds `(a + b) - a` to `b` in an
-inexact expression, which makes the error term zero (lavapipe lost about
-40 bp at 3.1 Gbp). Every step of `genomic_pair_add` is multiplied by
-`one`, the table's run-time 1.0, which no compiler can fold.
+**The two-sum must not be folded or reordered.** Shader compilers may
+treat float addition as associative: Mesa's NIR folds `(a + b) - a` to
+`b` in an inexact expression, which makes the error term zero (lavapipe
+lost about 40 bp at 3.1 Gbp), and Metal's fast math and HLSL without
+`precise` (DXC on WARP) may regroup the sums, which rounds the error term
+away as well (both failed `one_base_pair_resolves_near_three_billion` on
+the CI runners). So every step of `genomic_pair_add` is an `fma` with
+`one`, the table's run-time 1.0: the pattern of §4, which keeps a pair
+addition against reassociation, with a factor no compiler can fold.
+`fma(one, x, y)` is `x + y` rounded once.
 
 **Bindings.** A genomic draw pipeline's group 0 is the transform (binding
 0) and the table (binding 1, `genomic_draw_binding.wgsl`); its segment
