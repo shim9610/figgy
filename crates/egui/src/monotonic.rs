@@ -1056,7 +1056,6 @@ fn label_key(config: &renderer::Config) -> [u64; 6] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shell::PlotKind as _;
 
     /// A hidden group's extent moves neither the follow nor the x
     /// navigation of the groups drawn (#618); with every group hidden, the
