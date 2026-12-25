@@ -229,6 +229,15 @@ fn only_linear_and_log_value_axes_take_extra_ticks() {
         probability.validate_extra_ticks().unwrap_err().kind,
         crate::RuleKind::ExtraTicksAxis
     );
+    // A genomic axis labels its segments, not values (#645).
+    let mut genomic = axis.clone();
+    genomic.genomic = Some(crate::genomic::GenomicAxis::new(vec![
+        crate::genomic::GenomicSegment::new("chr1", 100.0),
+    ]));
+    assert_eq!(
+        genomic.validate_extra_ticks().unwrap_err().kind,
+        crate::RuleKind::ExtraTicksAxis
+    );
     let mut config = crate::defaults::config();
     config.bottom_x.extra_ticks = vec![ExtraTick::new(0.5)];
     assert!(config.validate_chart().is_ok());
