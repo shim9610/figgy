@@ -66,6 +66,7 @@ impl PrepareContext<'_> {
             Some((
                 data,
                 params.count,
+                data_render::BarLayerKind::CategoryBars,
                 data_render::CATEGORY_BAR_VERTICES,
                 pipelines
                     .precise(PrecisePipeline::CategoryBar)
@@ -118,6 +119,7 @@ impl PrepareContext<'_> {
             Some((
                 data,
                 params.count,
+                data_render::BarLayerKind::BoxPlot,
                 vertices,
                 pipelines
                     .precise(PrecisePipeline::BoxPlot)
@@ -148,6 +150,7 @@ impl PrepareContext<'_> {
             Some((
                 data,
                 count,
+                data_render::BarLayerKind::RangeBars,
                 data_render::RANGE_BAR_VERTICES,
                 pipelines
                     .precise(PrecisePipeline::RangeBar)
@@ -177,6 +180,7 @@ impl PrepareContext<'_> {
             Some((
                 data,
                 count,
+                data_render::BarLayerKind::RangeLinks,
                 data_render::RANGE_LINK_VERTICES,
                 pipelines
                     .precise(PrecisePipeline::RangeLink)
@@ -185,16 +189,19 @@ impl PrepareContext<'_> {
         } else {
             None
         };
-        Ok(category_bars.map(|(data, count, vertices, pipeline)| {
-            data_render::ColumnCategoryBarLayer {
-                pipeline,
-                transform_bg: &view.transform_bg,
-                style_bg: &series.style.bar_bg,
-                data,
-                count,
-                vertices,
-            }
-        }))
+        Ok(
+            category_bars.map(|(data, count, kind, vertices, pipeline)| {
+                data_render::ColumnCategoryBarLayer {
+                    kind,
+                    pipeline,
+                    transform_bg: &view.transform_bg,
+                    style_bg: &series.style.bar_bg,
+                    data,
+                    count,
+                    vertices,
+                }
+            }),
+        )
     }
 
     /// A box plot series' violins and raw points.
@@ -227,6 +234,11 @@ impl PrepareContext<'_> {
                 .map(|s| s.config)
         };
         let mut box_extra = |points: bool, pipeline: Option<&'a wgpu::RenderPipeline>| {
+            let kind = if points {
+                data_render::BarLayerKind::BoxPoints
+            } else {
+                data_render::BarLayerKind::Violins
+            };
             box_extras_data(
                 &self.device,
                 self.gpu_ledger,
@@ -243,6 +255,7 @@ impl PrepareContext<'_> {
             )
             .and_then(|(data, count, _)| {
                 Ok(data_render::ColumnCategoryBarLayer {
+                    kind,
                     pipeline: pipeline
                         .ok_or(FiggyError::internal("prepare ensured the violin pipelines"))?,
                     transform_bg: &view.transform_bg,

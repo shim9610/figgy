@@ -28,6 +28,42 @@ pub(crate) const BAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cra
     "data_render/common/radial_sector.wgsl",
     "data_render/common/column_lanes.wgsl",
     "data_render/common/category_bars.wgsl",
+    "data_render/common/category_bars_entry.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/sketch_noise.wgsl",
+    "data_render/common/category_jitter.wgsl",
+    "data_render/common/marker.wgsl",
+    "data_render/common/errorbar_segment.wgsl",
+    "data_render/common/box_plot.wgsl",
+    "data_render/common/box_plot_entry.wgsl",
+    "data_render/common/range_bars.wgsl",
+    "data_render/common/range_bars_entry.wgsl",
+    "data_render/common/range_links.wgsl",
+    "data_render/common/violin.wgsl",
+    "data_render/bar_columnar.wgsl",
+    "data_render/bar_entry.wgsl",
+    "data_render/common/contour_label_box.wgsl",
+    "data_render/common/label_quad.wgsl",
+    "data_render/common/value_label.wgsl",
+);
+/// The vector export's bar module (#752): the bar module's histogram,
+/// category bar, box plot and range bar functions without their entries
+/// (`bar_entry.wgsl`, `category_bars_entry.wgsl`, `box_plot_entry.wgsl`,
+/// `range_bars_entry.wgsl`) and the emit entries (`bar_emit.wgsl`), so the
+/// export places and styles each bar with the draw's own functions. The
+/// violin, range link and value label fragments, which no bar emit reads,
+/// are left out.
+pub(crate) const BAR_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    "data_render/common/style.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/data_pick.wgsl",
+    "data_render/common/material.wgsl",
+    "data_render/common/bounded_shading.wgsl",
+    "data_render/common/radial_sector.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/category_bars.wgsl",
     "data_render/common/ramp.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/category_jitter.wgsl",
@@ -35,12 +71,9 @@ pub(crate) const BAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cra
     "data_render/common/errorbar_segment.wgsl",
     "data_render/common/box_plot.wgsl",
     "data_render/common/range_bars.wgsl",
-    "data_render/common/range_links.wgsl",
-    "data_render/common/violin.wgsl",
     "data_render/bar_columnar.wgsl",
-    "data_render/common/contour_label_box.wgsl",
-    "data_render/common/label_quad.wgsl",
-    "data_render/common/value_label.wgsl",
+    "data_render/common/vector_emit.wgsl",
+    "data_render/bar_emit.wgsl",
 );
 /// The full assembly of [`BAR_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
@@ -160,6 +193,8 @@ pub(crate) fn bar_lanes(edges: &ColumnHandle, values: &ColumnHandle) -> super::S
 /// category bar pipeline: it binds the series' data group as group 3 and no
 /// vertex buffers, and `edges` / `values` are the series' columns, unread.
 pub struct ColumnBarSelectionLayer<'a> {
+    /// What the highlight is of.
+    pub kind: BarLayerKind,
     pub pipeline: &'a wgpu::RenderPipeline,
     pub transform_bg: &'a wgpu::BindGroup,
     pub style_bg: wgpu::BindGroup,
@@ -172,10 +207,46 @@ pub struct ColumnBarSelectionLayer<'a> {
     /// every segment (its vertex stage keeps the selected category's).
     pub instances: u32,
     pub category: Option<CategoryBarData>,
+    /// A category or range bar highlight's styles for the vector export's
+    /// emit (#752); the draw does not read them.
+    pub emit_styles: Option<BarHighlightStyles>,
     /// Vertices per instance: `CATEGORY_BAR_VERTICES` for a bar or box,
     /// `RANGE_LINK_VERTICES` for a range link (#357), `BAR_SELECTION_VERTICES`
     /// for a histogram bin.
     pub vertices: u32,
+}
+
+/// What the vector export's highlight emit (#752) binds beside the
+/// highlight's own groups: the bar's body style, which it resolves the
+/// colours the body shows from (the highlight's style holds the ring's
+/// colour and width in their place), and the highlight's style buffer,
+/// which it reads the ring from. Handles to the draw's own objects.
+#[derive(Clone)]
+pub struct BarHighlightStyles {
+    pub body: wgpu::BindGroup,
+    pub ring: wgpu::Buffer,
+}
+
+/// Which bar module draw a category bar layer or a bar highlight is: the
+/// vector export (#752) chooses the emit by it. Without the `bar` feature
+/// only histograms are built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "bar"), allow(dead_code))]
+pub enum BarLayerKind {
+    /// A histogram's bins.
+    Histogram,
+    /// A category bar series' bars.
+    CategoryBars,
+    /// A box plot's boxes.
+    BoxPlot,
+    /// A box plot's violins.
+    Violins,
+    /// A box plot's raw points.
+    BoxPoints,
+    /// A range bar series' bars.
+    RangeBars,
+    /// A range link series' links (#357).
+    RangeLinks,
 }
 
 /// Bars drawable from an `(edges, values)` pair.
@@ -479,6 +550,13 @@ pub struct CategoryBarData {
     pub bind_group: wgpu::BindGroup,
     pub style_map: wgpu::BindGroup,
     pub charge: crate::gpu_memory::SharedCharge,
+    /// The params uniform and the lane table `bind_group` binds (handles
+    /// to the same buffers): the vector export's bar emit (#752) binds
+    /// them beside its output.
+    pub params: wgpu::Buffer,
+    pub lanes: wgpu::Buffer,
+    /// The pool `bind_group` binds.
+    pub pool: wgpu::Buffer,
 }
 
 /// Bind the pool, `params` and the series' lane table into the category bar
@@ -531,6 +609,9 @@ pub fn create_category_bar_data_bind_group(
         bind_group,
         style_map: style_map.bind_group,
         charge,
+        params: params_buf,
+        lanes: lane_buf,
+        pool: pool_buffer.clone(),
     })
 }
 
@@ -724,6 +805,8 @@ pub(crate) fn create_category_axis_pipeline(
 /// of the longest group) or one range bar series (`count` instances of
 /// `RANGE_BAR_VERTICES`).
 pub struct ColumnCategoryBarLayer<'a> {
+    /// What the layer draws.
+    pub kind: BarLayerKind,
     pub pipeline: &'a wgpu::RenderPipeline,
     pub transform_bg: &'a wgpu::BindGroup,
     pub style_bg: &'a wgpu::BindGroup,

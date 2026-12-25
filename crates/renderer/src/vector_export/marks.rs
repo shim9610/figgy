@@ -19,7 +19,7 @@ use crate::color::Color;
 use crate::config::{Config, DrawStyle};
 use crate::data_config::{DataRenderType, SeriesConfig};
 use crate::error::{FiggyError, Result};
-use crate::layout::Rect;
+use crate::layout::{Rect, RectF};
 use crate::sketch::PathSegment;
 
 use super::{PathPaint, VectorOut};
@@ -51,8 +51,18 @@ pub(crate) enum ChunkKind {
     /// A line's fill pieces: quads of one colour, written as one filled
     /// path per chunk.
     Fills,
-    /// The quads of error bars, each in its own colour.
+    /// The quads of error bars, each in its own colour, and of histogram
+    /// bins, their envelope and their picked outlines.
     Quads,
+    /// Rounded bar bodies (`bar_emit_body`, two records each): category
+    /// bars with their fill and outline.
+    BarBodies,
+    /// Rounded bar bodies' picked highlights, two records each: the inside
+    /// ring and the emphasis brightness.
+    BarHighlights,
+    /// Range bars, four records each: the whisker quad, the body and the
+    /// connector quad.
+    RangeBars,
 }
 
 const OUTLINE_POLYGON: u32 = 1;
@@ -92,10 +102,50 @@ pub(crate) fn check_marks_series(panel: &Config, series: &SeriesConfig) -> Resul
     if panel.view_3d().is_some() {
         return refuse("a 3D chart");
     }
+    // A bar's material other than flat is a texture and lighting over its
+    // fill, which has no vector form.
+    let flat = |style: &crate::data_config::CategoryBarStyle| {
+        matches!(style.material, crate::Material::Flat)
+    };
+    // Value labels are glyph quads the bar module draws into the data
+    // image; the emit writes no text. A series labels its bars where a
+    // placement is set and it has label text (the host's strings, one per
+    // category; none draws no label).
+    let none = |placement: &crate::data_config::CategoryBarLabels| {
+        matches!(placement, crate::data_config::CategoryBarLabels::None)
+    };
     match &series.render_type {
         // Markers, a line with its fill and step modes, error bars and
         // stems: every part an xy series draws.
         DataRenderType::Xy(_) => Ok(()),
+        // A histogram's bins and their pixel column envelope.
+        DataRenderType::Histogram(_) => Ok(()),
+        DataRenderType::CategoryBars(bars) => {
+            let mut overrides = bars.overrides.iter().flatten();
+            if !flat(&bars.style)
+                || overrides
+                    .clone()
+                    .filter_map(|o| o.style.as_ref())
+                    .any(|s| !flat(s))
+            {
+                return refuse("a bar material other than Flat");
+            }
+            let placed = !none(&bars.labels.placement)
+                || overrides.any(|o| o.labels.as_ref().is_some_and(|l| !none(l)));
+            if placed && !bars.labels.text.is_empty() {
+                return refuse("value labels");
+            }
+            Ok(())
+        }
+        DataRenderType::RangeBars(bars) => {
+            if !flat(&bars.style) {
+                return refuse("a bar material other than Flat");
+            }
+            if !none(&bars.labels.placement) && !bars.labels.text.is_empty() {
+                return refuse("value labels");
+            }
+            Ok(())
+        }
         _ => refuse("a series kind without vector marks"),
     }
 }
@@ -330,7 +380,422 @@ pub(crate) fn write_chunk(
         ChunkKind::Strokes => write_strokes(out, chunk, records, viewport),
         ChunkKind::Fills => write_quads(out, chunk, records, viewport, true),
         ChunkKind::Quads => write_quads(out, chunk, records, viewport, false),
+        ChunkKind::BarBodies => {
+            for r in (0..records as usize).step_by(2) {
+                if let Some(body) = Body::read(chunk, r, viewport) {
+                    body.write(out);
+                }
+            }
+        }
+        ChunkKind::BarHighlights => {
+            for r in (0..records as usize).step_by(3) {
+                if let Some(body) = Body::read(chunk, r, viewport) {
+                    body.write_highlight(&Under::read(chunk, r), out);
+                }
+            }
+        }
+        ChunkKind::RangeBars => {
+            for r in (0..records as usize).step_by(4) {
+                write_quads(out, chunk_records(chunk, r, 1), 1, viewport, false);
+                if let Some(body) = Body::read(chunk, r + 1, viewport) {
+                    body.write(out);
+                }
+                write_quads(out, chunk_records(chunk, r + 3, 1), 1, viewport, false);
+            }
+        }
     }
+}
+
+/// The bytes of a chunk whose records start at record `first` of `chunk`
+/// and hold `count` of them, header included, so a writer of whole chunks
+/// reads them as its first records. The header vec4s before `first` are
+/// the previous records'; no record writer reads the header but the
+/// markers'.
+fn chunk_records(chunk: &[u8], first: usize, count: usize) -> &[u8] {
+    let start = first * RECORD_BYTES as usize;
+    let end = (start + HEADER_BYTES as usize + count * RECORD_BYTES as usize).min(chunk.len());
+    chunk.get(start.min(end)..end).unwrap_or(&[])
+}
+
+/// A circular arc's cubic control distance per radius.
+const ARC_K: f32 = 0.552_284_8;
+
+/// A rounded bar body of the bar emit (`bar_emit_body`), in export pixels.
+struct Body {
+    /// `(x0, y0, x1, y1)`, y down.
+    rect: [f32; 4],
+    /// The corner radii along x and y: top-left, top-right, bottom-right,
+    /// bottom-left.
+    radii: [[f32; 2]; 4],
+    /// Export pixels per render pixel along x and y.
+    scale: [f32; 2],
+    /// The export pixel of render pixel 0 along x and y.
+    origin: [f32; 2],
+    /// The body's premultiplied fill, or a highlight's ring colour.
+    paint: [f32; 4],
+    /// A body's premultiplied outline colour, or a highlight's emphasis
+    /// brightness in its first lane.
+    extra: [f32; 4],
+    /// The outline or ring width in render pixels.
+    width: f32,
+    /// A body's progress fade: the split along the value axis (render
+    /// pixels), the side past it (1 towards larger pixels, -1 towards
+    /// smaller ones, 0 for none) and the remaining opacity; then 1 when the
+    /// bar runs along x.
+    tail: [f32; 4],
+}
+
+impl Body {
+    /// The body at record `r` of a chunk, or `None` where the bar draws
+    /// nothing.
+    fn read(chunk: &[u8], r: usize, viewport: MarksViewport) -> Option<Self> {
+        let at = (HEADER_BYTES / 16) as usize + r * 3;
+        let meta = vec4(chunk, at + 4);
+        if meta[1].to_bits() == 0 {
+            return None;
+        }
+        let px = vec4(chunk, at);
+        let p2n = [meta[2], meta[3]];
+        let ndc = |x: f32, y: f32| [x * p2n[0] - 1.0, 1.0 - y * p2n[1]];
+        let a = viewport.pixel(ndc(px[0], px[1]));
+        let b = viewport.pixel(ndc(px[2], px[3]));
+        let rect = [
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[0].max(b[0]),
+            a[1].max(b[1]),
+        ];
+        let r = viewport.0;
+        let scale = [
+            p2n[0] * 0.5 * r.width as f32,
+            p2n[1] * 0.5 * r.height as f32,
+        ];
+        let radii = vec4(chunk, at + 1);
+        let body = Self {
+            rect,
+            radii: std::array::from_fn(|k| [radii[k] * scale[0], radii[k] * scale[1]]),
+            scale,
+            origin: viewport.pixel(ndc(0.0, 0.0)),
+            paint: vec4(chunk, at + 2),
+            extra: vec4(chunk, at + 3),
+            width: meta[0],
+            tail: vec4(chunk, at + 5),
+        };
+        let finite = body
+            .rect
+            .iter()
+            .chain(&body.scale)
+            .chain(&body.origin)
+            .all(|v| v.is_finite());
+        (finite && rect[2] > rect[0] && rect[3] > rect[1]).then_some(body)
+    }
+
+    /// The rect inset by the outline width, and its radii: the coverage
+    /// band's inner edge (`category_coverage`), the iso-line of the rounded
+    /// rect's distance at minus the width. `None` where the band covers the
+    /// whole body.
+    fn inner(&self) -> Option<([f32; 4], [[f32; 2]; 4])> {
+        self.inset(self.width)
+    }
+
+    /// The rect inset by `width` render pixels, and its radii, as
+    /// [`Self::inner`] insets by the outline width.
+    fn inset(&self, width: f32) -> Option<([f32; 4], [[f32; 2]; 4])> {
+        let w = [
+            width.max(0.0) * self.scale[0],
+            width.max(0.0) * self.scale[1],
+        ];
+        let rect = [
+            self.rect[0] + w[0],
+            self.rect[1] + w[1],
+            self.rect[2] - w[0],
+            self.rect[3] - w[1],
+        ];
+        (rect[2] > rect[0] && rect[3] > rect[1]).then(|| {
+            let radii = self
+                .radii
+                .map(|[rx, ry]| [(rx - w[0]).max(0.0), (ry - w[1]).max(0.0)]);
+            (rect, radii)
+        })
+    }
+
+    /// The body as the draw shades a flat one (`fs_category_bars`,
+    /// `range_body_color`): its fill opaque (the coverage is its alpha),
+    /// the outline band in the outline colour mixed over the fill by the
+    /// outline's alpha, and the part past a progress split at the
+    /// remaining opacity.
+    fn write(&self, out: &mut dyn VectorOut) {
+        let fill = opaque(self.paint);
+        let outline = straight(self.extra);
+        let band = self.width > 0.0 && outline.a > 0.0;
+        let ring = Color::new(
+            fill.r + (outline.r - fill.r) * outline.a,
+            fill.g + (outline.g - fill.g) * outline.a,
+            fill.b + (outline.b - fill.b) * outline.a,
+            1.0,
+        );
+        let inner = if band { self.inner() } else { None };
+        let paint = |out: &mut dyn VectorOut, opacity: f32| {
+            let with = |c: Color| Color::new(c.r, c.g, c.b, c.a * opacity);
+            match (band, inner) {
+                // The band covers the body: all of it is the band.
+                (true, None) => {
+                    out.begin_path(PathPaint::Fill(with(ring)));
+                    rounded_rect(out, self.rect, self.radii, false);
+                    out.end_path();
+                }
+                (true, Some((rect, radii))) => {
+                    out.begin_path(PathPaint::Fill(with(fill)));
+                    rounded_rect(out, rect, radii, false);
+                    out.end_path();
+                    out.begin_path(PathPaint::Fill(with(ring)));
+                    rounded_rect(out, self.rect, self.radii, false);
+                    rounded_rect(out, rect, radii, true);
+                    out.end_path();
+                }
+                (false, _) => {
+                    out.begin_path(PathPaint::Fill(with(fill)));
+                    rounded_rect(out, self.rect, self.radii, false);
+                    out.end_path();
+                }
+            }
+        };
+        match self.progress() {
+            None => paint(out, 1.0),
+            Some((before, past, rest)) => {
+                out.push_clip_rect(before);
+                paint(out, 1.0);
+                out.pop_clip();
+                out.push_clip_rect(past);
+                paint(out, rest);
+                out.pop_clip();
+            }
+        }
+    }
+
+    /// A progress fade's two parts as clip rects, the part drawn whole and
+    /// the part past the split, and the remaining opacity; `None` for a
+    /// body without one.
+    fn progress(&self) -> Option<(RectF, RectF, f32)> {
+        let (split, side, rest) = (self.tail[0], self.tail[1], self.tail[2]);
+        if side == 0.0 || !split.is_finite() {
+            return None;
+        }
+        // The split in export pixels along the value axis, and the body's
+        // bounds a pixel out.
+        let along_x = self.tail[3] != 0.0;
+        let axis = usize::from(!along_x);
+        let at = self.origin[axis] + split * self.scale[axis];
+        let lo = [self.rect[0] - 1.0, self.rect[1] - 1.0];
+        let hi = [self.rect[2] + 1.0, self.rect[3] + 1.0];
+        let part = |from: f32, to: f32| {
+            let (a, b) = (from.max(lo[axis]), to.min(hi[axis]));
+            let (a, b) = (a, b.max(a));
+            if along_x {
+                RectF {
+                    x: a,
+                    y: lo[1],
+                    width: b - a,
+                    height: hi[1] - lo[1],
+                }
+            } else {
+                RectF {
+                    x: lo[0],
+                    y: a,
+                    width: hi[0] - lo[0],
+                    height: b - a,
+                }
+            }
+        };
+        let (before, past) = if side > 0.0 {
+            (part(f32::MIN, at), part(at, f32::MAX))
+        } else {
+            (part(at, f32::MAX), part(f32::MIN, at))
+        };
+        Some((before, past, rest.clamp(0.0, 1.0)))
+    }
+
+    /// A picked highlight as `fs_category_bar_selection` and
+    /// `fs_range_bar_selection` draw it: the inside ring in its colour,
+    /// and inside it the emphasis added to what is under it. Where the
+    /// body is opaque (`under`, as [`Self::write`] shows it) the sum is
+    /// written exactly, as the body's colours brightened; past a progress
+    /// split, where the backdrop shows through, it is white at the
+    /// emphasis as its opacity, which adds `e · (1 − colour)` instead of
+    /// `e` (SVG and PDF have no additive paint every viewer draws).
+    fn write_highlight(&self, under: &Under, out: &mut dyn VectorOut) {
+        let ring = straight(self.paint);
+        let inner = if self.width > 0.0 { self.inner() } else { None };
+        if self.width > 0.0 && ring.a > 0.0 {
+            out.begin_path(PathPaint::Fill(ring));
+            rounded_rect(out, self.rect, self.radii, false);
+            if let Some((rect, radii)) = inner {
+                rounded_rect(out, rect, radii, true);
+            }
+            out.end_path();
+        }
+        let e = self.extra[0].clamp(0.0, 1.0);
+        if !(e > 0.0) {
+            return;
+        }
+        let (rect, radii) = if self.width > 0.0 {
+            match inner {
+                Some(inner) => inner,
+                None => return,
+            }
+        } else {
+            (self.rect, self.radii)
+        };
+        let fill = opaque(under.fill);
+        let outline = straight(under.outline);
+        let band = under.width > 0.0 && outline.a > 0.0;
+        let mixed = Color::new(
+            fill.r + (outline.r - fill.r) * outline.a,
+            fill.g + (outline.g - fill.g) * outline.a,
+            fill.b + (outline.b - fill.b) * outline.a,
+            1.0,
+        );
+        let bright = |c: Color| {
+            Color::new(
+                (c.r + e).min(1.0),
+                (c.g + e).min(1.0),
+                (c.b + e).min(1.0),
+                1.0,
+            )
+        };
+        let shape =
+            |out: &mut dyn VectorOut, paint: Color, hole: Option<([f32; 4], [[f32; 2]; 4])>| {
+                out.begin_path(PathPaint::Fill(paint));
+                rounded_rect(out, rect, radii, false);
+                if let Some((hole, hole_radii)) = hole {
+                    rounded_rect(out, hole, hole_radii, true);
+                }
+                out.end_path();
+            };
+        let solid = |out: &mut dyn VectorOut| {
+            if band && under.width > self.width {
+                // The body's outline band reaches inside the ring: its
+                // fill inside, the band between.
+                match self.inset(under.width) {
+                    Some((hole, hole_radii)) => {
+                        shape(out, bright(mixed), Some((hole, hole_radii)));
+                        out.begin_path(PathPaint::Fill(bright(fill)));
+                        rounded_rect(out, hole, hole_radii, false);
+                        out.end_path();
+                    }
+                    None => shape(out, bright(mixed), None),
+                }
+            } else {
+                shape(out, bright(fill), None);
+            }
+        };
+        match self.progress() {
+            None => solid(out),
+            Some((before, past, _)) => {
+                out.push_clip_rect(before);
+                solid(out);
+                out.pop_clip();
+                out.push_clip_rect(past);
+                shape(out, Color::new(1.0, 1.0, 1.0, e), None);
+                out.pop_clip();
+            }
+        }
+    }
+}
+
+/// The body under a picked highlight: its premultiplied fill and outline
+/// colours and its outline width in render pixels (`bar_emit_highlight`).
+struct Under {
+    fill: [f32; 4],
+    outline: [f32; 4],
+    width: f32,
+}
+
+impl Under {
+    /// The body record of the highlight at record `r` of a chunk.
+    fn read(chunk: &[u8], r: usize) -> Self {
+        let at = (HEADER_BYTES / 16) as usize + (r + 2) * 3;
+        Self {
+            fill: vec4(chunk, at),
+            outline: vec4(chunk, at + 1),
+            width: vec4(chunk, at + 2)[0],
+        }
+    }
+}
+
+/// A premultiplied colour's straight colour at full opacity, as the flat
+/// body shading reads it (`fill.rgb / max(fill.a, 1e-6)`).
+fn opaque(premul: [f32; 4]) -> Color {
+    let a = premul[3].max(1e-6);
+    Color::new(
+        (premul[0] / a).clamp(0.0, 1.0),
+        (premul[1] / a).clamp(0.0, 1.0),
+        (premul[2] / a).clamp(0.0, 1.0),
+        1.0,
+    )
+}
+
+/// The rounded rect `rect` (`(x0, y0, x1, y1)`, y down) with corner radii
+/// `radii` (top-left, top-right, bottom-right, bottom-left, each along x and
+/// y) as a closed subpath, clockwise on screen, or anticlockwise with
+/// `reverse` (a hole under the non-zero rule). Each corner is a quarter
+/// ellipse, as `bounded_shading.wgsl`'s `sdf` rounds it.
+fn rounded_rect(out: &mut dyn VectorOut, rect: [f32; 4], radii: [[f32; 2]; 4], reverse: bool) {
+    let [x0, y0, x1, y1] = rect;
+    let half = [(x1 - x0) * 0.5, (y1 - y0) * 0.5];
+    let [tl, tr, br, bl] = radii.map(|[rx, ry]| [rx.clamp(0.0, half[0]), ry.clamp(0.0, half[1])]);
+    // Each side then each corner: its end and, for a corner, its controls.
+    let k = ARC_K;
+    let pieces: [([f32; 2], Option<([f32; 2], [f32; 2])>); 8] = [
+        ([x1 - tr[0], y0], None),
+        (
+            [x1, y0 + tr[1]],
+            Some(([x1 - tr[0] + k * tr[0], y0], [x1, y0 + tr[1] - k * tr[1]])),
+        ),
+        ([x1, y1 - br[1]], None),
+        (
+            [x1 - br[0], y1],
+            Some(([x1, y1 - br[1] + k * br[1]], [x1 - br[0] + k * br[0], y1])),
+        ),
+        ([x0 + bl[0], y1], None),
+        (
+            [x0, y1 - bl[1]],
+            Some(([x0 + bl[0] - k * bl[0], y1], [x0, y1 - bl[1] + k * bl[1]])),
+        ),
+        ([x0, y0 + tl[1]], None),
+        (
+            [x0 + tl[0], y0],
+            Some(([x0, y0 + tl[1] - k * tl[1]], [x0 + tl[0] - k * tl[0], y0])),
+        ),
+    ];
+    let start = pieces[7].0;
+    let p = |q: [f32; 2]| (q[0], q[1]);
+    out.segment(PathSegment::Move(p(start)));
+    if reverse {
+        for i in (0..8).rev() {
+            let to = if i == 0 { start } else { pieces[i - 1].0 };
+            match pieces[i].1 {
+                Some((c1, c2)) if pieces[i].0 != to => {
+                    out.segment(PathSegment::Cubic(p(c2), p(c1), p(to)));
+                }
+                Some(_) => {}
+                None => out.segment(PathSegment::Line(p(to))),
+            }
+        }
+    } else {
+        let mut from = start;
+        for (end, controls) in pieces {
+            match controls {
+                Some((c1, c2)) if end != from => {
+                    out.segment(PathSegment::Cubic(p(c1), p(c2), p(end)));
+                }
+                Some(_) => {}
+                None => out.segment(PathSegment::Line(p(end))),
+            }
+            from = end;
+        }
+    }
+    out.segment(PathSegment::Close);
 }
 
 /// The markers of a chunk.

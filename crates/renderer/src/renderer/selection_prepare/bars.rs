@@ -66,6 +66,7 @@ impl PrepareContext<'_> {
             return Ok(());
         };
         selected_bars.push(ColumnBarSelectionLayer {
+            kind: data_render::BarLayerKind::Histogram,
             pipeline,
             transform_bg: &view.transform_bg,
             style_bg,
@@ -76,6 +77,7 @@ impl PrepareContext<'_> {
             instance,
             instances: 1,
             category: None,
+            emit_styles: None,
             vertices: data_render::BAR_SELECTION_VERTICES,
         });
         Ok(())
@@ -128,6 +130,7 @@ impl PrepareContext<'_> {
             };
             let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
             selected_bars.push(ColumnBarSelectionLayer {
+                kind: data_render::BarLayerKind::Violins,
                 pipeline: pipelines.precise(PrecisePipeline::ViolinSelection).ok_or(
                     FiggyError::internal("prepare ensured violin selection pipeline"),
                 )?,
@@ -144,6 +147,7 @@ impl PrepareContext<'_> {
                 instance: 0,
                 instances: segments,
                 category: Some(violin),
+                emit_styles: None,
                 vertices: data_render::CATEGORY_BAR_VERTICES,
             });
         }
@@ -151,6 +155,7 @@ impl PrepareContext<'_> {
             return Ok(());
         }
         selected_bars.push(ColumnBarSelectionLayer {
+            kind: data_render::BarLayerKind::BoxPlot,
             pipeline: pipelines.precise(PrecisePipeline::BoxPlotSelection).ok_or(
                 FiggyError::internal("prepare ensured box plot selection pipeline"),
             )?,
@@ -163,6 +168,7 @@ impl PrepareContext<'_> {
             instance: row,
             instances: 1,
             category: Some(category),
+            emit_styles: None,
             vertices: data_render::CATEGORY_BAR_VERTICES,
         });
         Ok(())
@@ -201,6 +207,7 @@ impl PrepareContext<'_> {
         highlight.line_width_px = selection_cfg.outline_width_px;
         let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
         selected_bars.push(ColumnBarSelectionLayer {
+            kind: data_render::BarLayerKind::BoxPoints,
             pipeline: pipelines
                 .precise(PrecisePipeline::BoxPointSelection)
                 .ok_or(FiggyError::internal(
@@ -215,6 +222,7 @@ impl PrepareContext<'_> {
             instance: index,
             instances: 1,
             category: Some(points),
+            emit_styles: None,
             vertices: data_render::CATEGORY_BAR_VERTICES,
         });
         Ok(())
@@ -258,6 +266,7 @@ impl PrepareContext<'_> {
         let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
         let style_bg = data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer);
         selected_bars.push(ColumnBarSelectionLayer {
+            kind: data_render::BarLayerKind::RangeBars,
             pipeline: pipelines
                 .precise(PrecisePipeline::RangeBarSelection)
                 .ok_or(FiggyError::internal(
@@ -272,6 +281,10 @@ impl PrepareContext<'_> {
             instance: row,
             instances: 1,
             category: Some(category),
+            emit_styles: Some(data_render::BarHighlightStyles {
+                body: series.style.bar_bg.clone(),
+                ring: buffer,
+            }),
             vertices: data_render::CATEGORY_BAR_VERTICES,
         });
         Ok(())
@@ -305,6 +318,7 @@ impl PrepareContext<'_> {
         let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
         let style_bg = data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer);
         selected_bars.push(ColumnBarSelectionLayer {
+            kind: data_render::BarLayerKind::RangeLinks,
             pipeline: pipelines
                 .precise(PrecisePipeline::RangeLinkSelection)
                 .ok_or(FiggyError::internal(
@@ -319,6 +333,7 @@ impl PrepareContext<'_> {
             instance: row,
             instances: 1,
             category: Some(category),
+            emit_styles: None,
             vertices: data_render::RANGE_LINK_VERTICES,
         });
         Ok(())
@@ -359,6 +374,7 @@ impl PrepareContext<'_> {
         let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
         let style_bg = data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer);
         selected_bars.push(ColumnBarSelectionLayer {
+            kind: data_render::BarLayerKind::CategoryBars,
             pipeline: pipelines
                 .precise(PrecisePipeline::CategoryBarSelection)
                 .ok_or(FiggyError::internal(
@@ -373,6 +389,10 @@ impl PrepareContext<'_> {
             instance: row,
             instances: 1,
             category: Some(category),
+            emit_styles: Some(data_render::BarHighlightStyles {
+                body: series.style.bar_bg.clone(),
+                ring: buffer,
+            }),
             vertices: data_render::CATEGORY_BAR_VERTICES,
         });
         Ok(())

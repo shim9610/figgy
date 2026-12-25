@@ -293,7 +293,9 @@ pub fn rasterize(svg: &str) -> renderer::RasterImage {
     let mut clip_rects: HashMap<String, [f32; 4]> = HashMap::new();
     // The open groups: a clip (its mask) or a text transform.
     enum Group {
-        Clip(Mask),
+        // A clip: its mask and its rect, already intersected with the
+        // enclosing clip's.
+        Clip(Mask, [f32; 4]),
         Text(Transform),
         Other,
     }
@@ -302,7 +304,11 @@ pub fn rasterize(svg: &str) -> renderer::RasterImage {
     let mut clip_id: Option<String> = None;
     for tag in &tags {
         let mask = groups.iter().rev().find_map(|g| match g {
-            Group::Clip(m) => Some(m),
+            Group::Clip(m, _) => Some(m),
+            _ => None,
+        });
+        let outer_clip = groups.iter().rev().find_map(|g| match g {
+            Group::Clip(_, r) => Some(*r),
             _ => None,
         });
         let text = groups.iter().rev().find_map(|g| match g {
@@ -329,8 +335,16 @@ pub fn rasterize(svg: &str) -> renderer::RasterImage {
             ("g", false) => {
                 let group = if let Some(clip) = tag.get("clip-path") {
                     let id = clip.trim_start_matches("url(#").trim_end_matches(')');
-                    let rect = clip_rects[id];
-                    Group::Clip(rect_mask(width, height, rect))
+                    let mut rect = clip_rects[id];
+                    // Nested clips intersect.
+                    if let Some(outer) = outer_clip {
+                        let x0 = rect[0].max(outer[0]);
+                        let y0 = rect[1].max(outer[1]);
+                        let x1 = (rect[0] + rect[2]).min(outer[0] + outer[2]);
+                        let y1 = (rect[1] + rect[3]).min(outer[1] + outer[3]);
+                        rect = [x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)];
+                    }
+                    Group::Clip(rect_mask(width, height, rect), rect)
                 } else if let Some(t) = tag.get("transform") {
                     Group::Text(group_transform(t))
                 } else {

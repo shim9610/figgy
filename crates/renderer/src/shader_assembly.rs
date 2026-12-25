@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 110;
+pub const FRAGMENT_COUNT: usize = 115;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -107,6 +107,8 @@ fragment_table!(
     "contour_anchor.wgsl",
     "contour_label.wgsl",
     "data_render/bar_columnar.wgsl",
+    "data_render/bar_emit.wgsl",
+    "data_render/bar_entry.wgsl",
     "data_render/cartoon/cartoon_entry.wgsl",
     "data_render/cartoon/cartoon_input.wgsl",
     "data_render/common/arc_pair.wgsl",
@@ -119,7 +121,9 @@ fragment_table!(
     "data_render/common/axis_scale_basic.wgsl",
     "data_render/common/bounded_shading.wgsl",
     "data_render/common/box_plot.wgsl",
+    "data_render/common/box_plot_entry.wgsl",
     "data_render/common/category_bars.wgsl",
+    "data_render/common/category_bars_entry.wgsl",
     "data_render/common/category_jitter.wgsl",
     "data_render/common/column_lanes.wgsl",
     "data_render/common/contour_label_box.wgsl",
@@ -149,6 +153,7 @@ fragment_table!(
     "data_render/common/radial_sector.wgsl",
     "data_render/common/ramp.wgsl",
     "data_render/common/range_bars.wgsl",
+    "data_render/common/range_bars_entry.wgsl",
     "data_render/common/range_links.wgsl",
     "data_render/common/sample_validity.wgsl",
     "data_render/common/sketch_noise.wgsl",
@@ -429,6 +434,7 @@ pub const MODULES: &[(&str, Assembled)] = &[
         crate::data_render::ERRORBAR_EMIT_SHADER_BY_SET.full,
     ),
     ("bar", crate::data_render::BAR_SHADER),
+    ("bar_emit", crate::data_render::BAR_EMIT_SHADER_BY_SET.full),
     ("field", crate::data_render::FIELD_SHADER),
     ("tri_mesh", crate::data_render::tri_mesh::TRI_MESH_SHADER),
     ("surface", crate::data_render::surface_mesh::SURFACE_SHADER),
@@ -514,6 +520,7 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         crate::data_render::ERRORBAR_EMIT_SHADER_BY_SET,
     ),
     ("bar", crate::data_render::BAR_SHADER_BY_SET),
+    ("bar_emit", crate::data_render::BAR_EMIT_SHADER_BY_SET),
     ("field", crate::data_render::FIELD_SHADER_BY_SET),
     (
         "tri_mesh",

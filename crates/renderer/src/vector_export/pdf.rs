@@ -27,7 +27,7 @@ use super::svg::channel;
 use super::{PathPaint, VectorOut, segment_is_finite};
 use crate::color::Color;
 use crate::error::{FiggyError, Result};
-use crate::layout::Rect;
+use crate::layout::{Rect, RectF};
 use crate::renderer::RasterImage;
 use crate::sketch::PathSegment;
 
@@ -388,6 +388,8 @@ fn write_predicted(
 impl VectorOut for PdfOut {
     fn begin_path(&mut self, paint: PathPaint<'_>) {
         let fill = match paint {
+            // An added fill has no PDF form: a PDF export never writes data
+            // marks (`RuleKind::VectorMarksSvgOnly`), which alone use it.
             PathPaint::Fill(color) => {
                 self.set_alpha(color.a);
                 self.color(color, b"rg");
@@ -535,6 +537,17 @@ impl VectorOut for PdfOut {
     }
 
     fn push_clip(&mut self, rect: Rect) {
+        self.save();
+        put(
+            &mut self.content,
+            format_args!(
+                "{} {} {} {} re W n\n",
+                rect.x, rect.y, rect.width, rect.height
+            ),
+        );
+    }
+
+    fn push_clip_rect(&mut self, rect: RectF) {
         self.save();
         put(
             &mut self.content,
