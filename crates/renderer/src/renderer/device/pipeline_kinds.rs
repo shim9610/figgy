@@ -168,23 +168,28 @@ pub(super) fn create_ternary_pipeline(
 }
 
 /// The genomic pipelines (`TargetPipelines::genomic`, #645).
-pub(in crate::renderer) const GENOMIC_PIPELINES: usize = 4;
+pub(in crate::renderer) const GENOMIC_PIPELINES: usize = 8;
 
 /// One of the pipelines of a series on a genomic axis
 /// (`TargetPipelines::genomic`, #645): the markers and the picked ring,
-/// plain and mapped, each the plain pipeline with the segment columns'
-/// vertex slots and the start table beside the transform in group 0.
+/// plain and mapped, and the stroke and area fill on a genomic x or y,
+/// each the plain pipeline with the segment columns' vertex slots and the
+/// start table beside the transform in group 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::renderer) enum GenomicPipeline {
     Scatter = 0,
     ScatterMapped = 1,
     Ring = 2,
     RingMapped = 3,
+    LineX = 4,
+    LineY = 5,
+    AreaX = 6,
+    AreaY = 7,
 }
 
 // `TargetPipelines::genomic` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(GenomicPipeline::RingMapped as usize + 1 == GENOMIC_PIPELINES);
+const _: () = assert!(GenomicPipeline::AreaY as usize + 1 == GENOMIC_PIPELINES);
 
 impl GenomicPipeline {
     pub(in crate::renderer) const ALL: [Self; GENOMIC_PIPELINES] = [
@@ -192,6 +197,10 @@ impl GenomicPipeline {
         Self::ScatterMapped,
         Self::Ring,
         Self::RingMapped,
+        Self::LineX,
+        Self::LineY,
+        Self::AreaX,
+        Self::AreaY,
     ];
 
     #[cfg_attr(not(feature = "genomic"), allow(dead_code))]
@@ -201,6 +210,10 @@ impl GenomicPipeline {
             Self::ScatterMapped => "mapped genomic scatter",
             Self::Ring => "genomic picked point ring",
             Self::RingMapped => "mapped genomic picked point ring",
+            Self::LineX => "genomic x line",
+            Self::LineY => "genomic y line",
+            Self::AreaX => "genomic x line area fill",
+            Self::AreaY => "genomic y line area fill",
         }
     }
 
@@ -212,6 +225,10 @@ impl GenomicPipeline {
             Self::ScatterMapped => "figgy scatter genomic mapped pipeline",
             Self::Ring => "figgy picked point genomic ring pipeline",
             Self::RingMapped => "figgy picked point genomic mapped ring pipeline",
+            Self::LineX => "figgy line genomic x pipeline",
+            Self::LineY => "figgy line genomic y pipeline",
+            Self::AreaX => "figgy line area genomic x pipeline",
+            Self::AreaY => "figgy line area genomic y pipeline",
         }
     }
 
@@ -242,11 +259,54 @@ pub(super) fn create_genomic_pipeline(
     // this layout is the one the panels' genomic bind groups were made with.
     let transform_bgl = data_render::create_genomic_transform_bind_group_layout(device);
     let bgls = [&transform_bgl, style_bgl, style_map_bgl, value_map_bgl];
+    let label = kind.label();
+    let line = |vs: &'static str| (vs, "fs_line_genomic", label);
+    let area = |vs: &'static str| (vs, "fs_area_genomic", label);
     let (vs, fs) = match kind {
         GenomicPipeline::Scatter => ("vs_genomic", "fs_genomic"),
         GenomicPipeline::ScatterMapped => ("vs_genomic_mapped", "fs_genomic_mapped"),
         GenomicPipeline::Ring => ("vs_pick_ring_genomic", "fs_pick_ring_genomic"),
         GenomicPipeline::RingMapped => ("vs_pick_ring_genomic_mapped", "fs_pick_ring_genomic"),
+        GenomicPipeline::LineX | GenomicPipeline::LineY => {
+            let vs = if kind == GenomicPipeline::LineX {
+                "vs_line_genomic_x"
+            } else {
+                "vs_line_genomic_y"
+            };
+            // The precise stroke's slots with the segment column at 6/7,
+            // as the ternary stroke reads its third component there.
+            return data_render::create_line_pipeline(
+                device,
+                cache,
+                shaders.line_genomic(),
+                &[Some(&transform_bgl), Some(style_bgl)],
+                data_render::LINE_MAPPED_SLOTS,
+                surface_format,
+                sample_count,
+                line(vs),
+                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+                wgpu::PrimitiveTopology::TriangleStrip,
+                None,
+                lanes,
+            );
+        }
+        GenomicPipeline::AreaX | GenomicPipeline::AreaY => {
+            let vs = if kind == GenomicPipeline::AreaX {
+                "vs_area_genomic_x"
+            } else {
+                "vs_area_genomic_y"
+            };
+            return data_render::create_line_area_genomic_pipeline(
+                device,
+                cache,
+                shaders.line_genomic(),
+                [&transform_bgl, style_bgl],
+                surface_format,
+                sample_count,
+                area(vs),
+                lanes,
+            );
+        }
     };
     let groups = if kind.mapped() { 4 } else { 2 };
     data_render::create_scatter_genomic_pipeline(
@@ -257,7 +317,7 @@ pub(super) fn create_genomic_pipeline(
         kind.mapped(),
         surface_format,
         sample_count,
-        (vs, fs, kind.label()),
+        (vs, fs, label),
         lanes,
     )
 }

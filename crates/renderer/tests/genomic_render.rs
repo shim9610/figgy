@@ -549,3 +549,304 @@ fn overlays_and_subplots_place_rows_on_their_genomic_axis() {
         }
     }
 }
+
+/// A stroke on the genomic axis, `fill` beneath it, `dashed` or solid.
+fn genomic_line(fill: Option<renderer::data_config::LineFill>, dashed: bool) -> SeriesConfig {
+    use renderer::data_config::{DataLineStyleConfig, DataRenderType, LineInterpolation, XySeries};
+    use renderer::line::LineStylePreset;
+    SeriesConfig::new(
+        "coverage",
+        "pos",
+        "val",
+        DataRenderType::Xy(XySeries::line(
+            DataLineStyleConfig::new()
+                .with_line_style(if dashed {
+                    LineStylePreset::Dash
+                } else {
+                    LineStylePreset::Solid
+                })
+                .with_line_color(RED)
+                .with_line_width(3.0)
+                .with_fill_color(fill.as_ref().map(|_| MAGENTA))
+                .with_fill(fill)
+                .with_interpolation(LineInterpolation::Linear),
+        )),
+    )
+    .with_x_segment_column(Some("seg".into()))
+}
+
+/// A line on the genomic x is stroked between its rows' drawn genome
+/// coordinates, and its fill reaches down to the baseline under it, at 1x
+/// and 2x; nothing is drawn at the rows' bare positions.
+#[test]
+fn a_line_and_its_fill_follow_the_genomic_axis() {
+    use renderer::data_config::LineFill;
+    let mut r = renderer();
+    // Three rows on chr2 and two on chr3, rising then flat.
+    let rows = [
+        (1, 5.0, 40.0),
+        (1, 25.0, 60.0),
+        (1, 45.0, 60.0),
+        (2, 10.0, 60.0),
+        (2, 70.0, 60.0),
+    ];
+    upload(&mut r, &rows);
+    let config = bare_config(table());
+    let chart = Chart::new(config.clone());
+    let genomic = config.bottom_x.genomic.clone().unwrap();
+    for scale in [1.0f32, 2.0] {
+        let line = [genomic_line(None, false)];
+        let img = export(&mut r, &chart, &line, scale);
+        save(&format!("genomic-line-{scale}x"), &img);
+        let at = |seg, pos, val| {
+            data_to_px(
+                &chart,
+                genomic.locate(seg, pos).unwrap(),
+                val,
+                f64::from(scale),
+            )
+        };
+        // Midway along the flat run on chr2 and on chr3, and on the chord
+        // that crosses the gap between them.
+        for (seg, pos, val) in [(1, 35.0, 60.0), (2, 40.0, 60.0), (1, 15.0, 50.0)] {
+            assert!(
+                is_red(&pixel_at(&img, at(seg, pos, val))[..]),
+                "stroke at segment {seg} position {pos} ({scale}x)"
+            );
+        }
+        // The bare positions lie on chr1, where nothing is drawn.
+        for (pos, val) in [(35.0, 60.0), (15.0, 50.0)] {
+            let bare = data_to_px(&chart, pos, val, f64::from(scale));
+            assert!(!is_red(&pixel_at(&img, bare)[..]), "bare {pos} ({scale}x)");
+        }
+
+        let filled = [genomic_line(Some(LineFill::ToBaseline(0.0)), false)];
+        let img = export(&mut r, &chart, &filled, scale);
+        save(&format!("genomic-fill-{scale}x"), &img);
+        for (seg, pos) in [(1, 35.0), (2, 40.0)] {
+            assert!(
+                is_magenta(&pixel_at(&img, at(seg, pos, 20.0))[..]),
+                "fill under segment {seg} position {pos} ({scale}x)"
+            );
+        }
+        let bare = data_to_px(&chart, 35.0, 20.0, f64::from(scale));
+        assert!(
+            !is_magenta(&pixel_at(&img, bare)[..]),
+            "bare fill ({scale}x)"
+        );
+    }
+}
+
+/// A line on a genomic y is stroked between its rows' drawn genome
+/// coordinates on y.
+#[test]
+fn a_line_on_a_genomic_y_follows_it() {
+    let mut r = renderer();
+    let rows = [(0, 40.0, 20.0), (0, 40.0, 80.0), (2, 40.0, 80.0)];
+    upload(&mut r, &rows);
+    let mut config = bare_config(table());
+    let genomic = config.bottom_x.genomic.take().unwrap();
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 100.0;
+    let (min, max) = genomic.full_range();
+    config.left_y.min = min;
+    config.left_y.max = max;
+    config.left_y.genomic = Some(genomic.clone());
+    let chart = Chart::new(config.clone());
+    // x = the row's value, y = its position on the genomic y.
+    let mut line = genomic_line(None, false)
+        .with_x_segment_column(None)
+        .with_y_segment_column(Some("seg".into()));
+    line.x_column = "val".into();
+    line.y_column = "pos".into();
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, std::slice::from_ref(&line), scale);
+        save(&format!("genomic-line-y-{scale}x"), &img);
+        let at = |seg, pos, val: f64| {
+            data_to_px(
+                &chart,
+                val,
+                genomic.locate(seg, pos).unwrap(),
+                f64::from(scale),
+            )
+        };
+        assert!(
+            is_red(&pixel_at(&img, at(0, 40.0, 50.0))[..]),
+            "chr1 run ({scale}x)"
+        );
+        assert!(
+            is_red(&pixel_at(&img, at(2, 40.0, 80.0))[..]),
+            "chr3 end ({scale}x)"
+        );
+    }
+}
+
+/// A dashed line on the genomic axis breaks along its drawn length: the
+/// arc scan places its ends on the axis before it measures, so a long run
+/// on chr3 has gaps, and the dash pattern is the same at 2x as at 1x.
+#[test]
+fn a_dashed_line_is_measured_on_the_genomic_axis() {
+    let mut r = renderer();
+    let rows = [(0, 5.0, 50.0), (2, 75.0, 50.0)];
+    upload(&mut r, &rows);
+    let config = bare_config(table());
+    let chart = Chart::new(config.clone());
+    let genomic = config.bottom_x.genomic.clone().unwrap();
+    let dashed = [genomic_line(None, true)];
+    let solid = [genomic_line(None, false)];
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, &dashed, scale);
+        save(&format!("genomic-dash-{scale}x"), &img);
+        let full = export(&mut r, &chart, &solid, scale);
+        // Walk the stroke from the first row to the last and count ink
+        // runs: a solid stroke is one run, a dashed one several.
+        let a = data_to_px(
+            &chart,
+            genomic.locate(0, 5.0).unwrap(),
+            50.0,
+            f64::from(scale),
+        );
+        let b = data_to_px(
+            &chart,
+            genomic.locate(2, 75.0).unwrap(),
+            50.0,
+            f64::from(scale),
+        );
+        let runs = |img: &renderer::RasterImage| {
+            let mut runs = 0;
+            let mut inked = false;
+            let steps = (b.0 - a.0).round() as i64;
+            for k in 4..steps - 4 {
+                let now = is_red(&pixel_at(img, (a.0 + k as f64, a.1))[..]);
+                if now && !inked {
+                    runs += 1;
+                }
+                inked = now;
+            }
+            runs
+        };
+        assert_eq!(runs(&full), 1, "solid ({scale}x)");
+        assert!(runs(&img) > 3, "dashed: {} runs ({scale}x)", runs(&img));
+
+        // The same line on a plain axis, its x the rows' genome coordinates
+        // computed on the host: the dashes fall on the same pixels.
+        let mut plain_config = config.clone();
+        plain_config.bottom_x.genomic = None;
+        let plain_chart = Chart::new(plain_config);
+        let gx: Vec<f64> = rows
+            .iter()
+            .map(|&(seg, pos, _)| genomic.locate(seg, pos).unwrap())
+            .collect();
+        renderer::Renderer::remove_column(&mut r, "gx").unwrap();
+        r.add_columns(&[("gx", &col(gx) as &dyn renderer::ColumnSource)])
+            .unwrap();
+        let mut plain = genomic_line(None, true).with_x_segment_column(None);
+        plain.x_column = "gx".into();
+        let reference = export(&mut r, &plain_chart, &[plain], scale);
+        let steps = (b.0 - a.0).round() as i64;
+        for k in 4..steps - 4 {
+            let at = (a.0 + k as f64, a.1);
+            assert_eq!(
+                is_red(&pixel_at(&img, at)[..]),
+                is_red(&pixel_at(&reference, at)[..]),
+                "dash at {at:?} ({scale}x)"
+            );
+        }
+    }
+}
+
+/// A click on a genomic line's stroke picks the row nearest the cursor
+/// where the stroke is drawn, at 1x and 2x, and the picked row's ring sits
+/// on the stroke at its drawn genome coordinate; nothing is picked at the
+/// bare positions.
+#[test]
+fn a_genomic_line_picks_and_rings_where_it_is_drawn() {
+    let mut r = renderer();
+    let rows = [
+        (1, 5.0, 40.0),
+        (1, 25.0, 60.0),
+        (1, 45.0, 60.0),
+        (2, 70.0, 60.0),
+    ];
+    upload(&mut r, &rows);
+    let config = bare_config(table());
+    let chart = Chart::new(config.clone());
+    let genomic = config.bottom_x.genomic.clone().unwrap();
+    let line = [genomic_line(None, false)];
+    for scale in [1.0f32, 2.0] {
+        let at = |seg, pos, val| {
+            data_to_px(
+                &chart,
+                genomic.locate(seg, pos).unwrap(),
+                val,
+                f64::from(scale),
+            )
+        };
+        // On the stroke just past row 1 and just before row 3.
+        assert_eq!(
+            pick(&mut r, &config, &line, scale, at(1, 27.0, 60.0)),
+            Some(("coverage".into(), 1)),
+            "row 1 ({scale}x)"
+        );
+        assert_eq!(
+            pick(&mut r, &config, &line, scale, at(2, 68.0, 60.0)),
+            Some(("coverage".into(), 3)),
+            "row 3 ({scale}x)"
+        );
+        let bare = data_to_px(&chart, 27.0, 60.0, f64::from(scale));
+        assert_eq!(
+            pick(&mut r, &config, &line, scale, bare),
+            None,
+            "bare ({scale}x)"
+        );
+    }
+
+    let mut ringed = config.clone();
+    ringed.picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "coverage".into(),
+                point_index: 2,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(3.0)
+            .with_point_radius_extra_px(3.0),
+    );
+    let chart = Chart::new(ringed.clone());
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, &line, scale);
+        save(&format!("genomic-line-ring-{scale}x"), &img);
+        let (cx, cy) = data_to_px(
+            &chart,
+            genomic.locate(1, 45.0).unwrap(),
+            60.0,
+            f64::from(scale),
+        );
+        let mut near = 0;
+        let mut far = 0;
+        for (i, p) in img.rgba.chunks_exact(4).enumerate() {
+            if !is_magenta(p) {
+                continue;
+            }
+            let (x, y) = (
+                (i as u32 % img.width) as f64 + 0.5,
+                (i as u32 / img.width) as f64 + 0.5,
+            );
+            if (x - cx).hypot(y - cy) < 24.0 * f64::from(scale) {
+                near += 1;
+            } else {
+                far += 1;
+            }
+        }
+        assert!(near > 10, "{scale}x: {near} ring pixels at row 2");
+        assert_eq!(far, 0, "{scale}x: ring pixels away from row 2");
+    }
+    let len = |id: &str| matches!(id, "seg" | "pos" | "val").then_some(rows.len());
+    let mut stepped = ringed;
+    assert_eq!(stepped.step_selection(&line, 1, 0, len), Ok(true));
+    assert!(matches!(
+        stepped.picked_data.as_ref().unwrap().refs[0],
+        PickedDataRef::Point { point_index: 3, .. }
+    ));
+}

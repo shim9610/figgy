@@ -53,7 +53,9 @@ struct ArcParams {
     c_base: u32,
     // `ARC_FLAG_*`.
     flags: u32,
-    _pad2: u32,
+    // A genomic line's axis (#645): 0 for x, 1 for y, its segment column
+    // at `c_base` (`seg_init_genomic`); unused otherwise.
+    genomic_axis: u32,
 };
 
 // `ArcParams.flags`: the line is a 3D chart's, its height at `c_base`.
@@ -115,6 +117,13 @@ fn segment_px(i: u32, j: u32) -> f32 {
         let b = ternary_ndc(tf, xb, yb, point_pair(params.c_base, j)) / transform.pixel_to_ndc;
         return length(b - a);
     }
+    return path_px(xa, ya, xb, yb);
+}
+
+// Pixel length of the drawn path between two placed points: the straight
+// distance, or the sum of the step pieces.
+fn path_px(xa: vec2<f32>, ya: vec2<f32>, xb: vec2<f32>, yb: vec2<f32>) -> f32 {
+    let tf = transform;
     var total = 0.0;
     let pieces = step_piece_count(params.mode);
     for (var k = 0u; k < pieces; k = k + 1u) {

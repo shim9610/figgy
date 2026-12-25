@@ -155,6 +155,47 @@ fn clip_solid_segment(first: vec2<f32>, second: vec2<f32>, pad: vec2<f32>) -> ma
     return mat2x2<f32>(a, b);
 }
 
+// The area fill's vertex: `vs_area`, and the genomic fill's once its ends
+// are placed (#645).
+fn area_vertex(in: VsIn, base: VsAreaBase, vid: u32) -> AreaOut {
+    let tf = transform;
+    var masked: AreaOut;
+    masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+    let to_series = (style.primitive_flags & AREA_FILL_TO_SERIES) != 0u;
+    let baseline = area_baseline();
+    if (!area_segment_drawn(tf, in.x_a, in.y_a, in.x_b, in.y_b, base.base_a, base.base_b, to_series, baseline)) {
+        return masked;
+    }
+
+    let mode = line_step_mode();
+    let slot = strip_slot(vid, 4u);
+    let piece = area_piece(in.x_a, in.y_a, in.x_b, in.y_b, base.base_a, base.base_b, to_series, baseline, mode, slot.piece);
+    let at_b = slot.local >= 2u;
+    let on_base = (slot.local & 1u) == 1u;
+    var out: AreaOut;
+    out.pos = vec4<f32>(area_corner_ndc(tf, piece, at_b, on_base, to_series), 0.0, 1.0);
+    out.polar_px = polar_clip_offset(tf, out.pos.xy);
+    out.polar_limits = polar_clip_limits(tf);
+    out.polar_sector = polar_clip_sector(tf);
+    return out;
+}
+
+// The area fill's colour: `fs_area`, and the genomic fill's.
+fn area_fragment(in: AreaOut) -> vec4<f32> {
+    if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
+        discard;
+    }
+    return style.color_premul;
+}
+
+// The precise stroke's colour: `fs_main`, and the genomic stroke's (#645).
+fn line_fragment(in: VsOut) -> vec4<f32> {
+    if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
+        discard;
+    }
+    return line_fragment_color(in, style.color_premul);
+}
+
 // The precise stroke's vertex: `vs_main`, and `vs_main_mapped` under its
 // colour value.
 fn line_vertex(in: VsIn, arc: VsArc, vid: u32) -> VsOut {

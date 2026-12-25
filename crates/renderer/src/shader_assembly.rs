@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 121;
+pub const FRAGMENT_COUNT: usize = 123;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -175,9 +175,11 @@ fragment_table!(
     "data_render/lighting/lighting_depth_single.wgsl",
     "data_render/lighting/lighting_post.wgsl",
     "data_render/line_arc.wgsl",
+    "data_render/line_arc_genomic.wgsl",
     "data_render/line_columnar.wgsl",
     "data_render/line_emit.wgsl",
     "data_render/line_entry.wgsl",
+    "data_render/line_genomic_entry.wgsl",
     "data_render/molecule/molecule_element.wgsl",
     "data_render/molecule/molecule_entry.wgsl",
     "data_render/molecule/molecule_input.wgsl",
@@ -435,6 +437,11 @@ pub const MODULES: &[(&str, Assembled)] = &[
         crate::data_render::SCATTER_EMIT_SHADER_BY_SET.full,
     ),
     ("line", crate::data_render::LINE_SHADER),
+    #[cfg(feature = "genomic")]
+    (
+        "line_genomic",
+        crate::data_render::LINE_GENOMIC_SHADER_BY_SET.full,
+    ),
     (
         "line_emit",
         crate::data_render::LINE_EMIT_SHADER_BY_SET.full,
@@ -534,6 +541,11 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         crate::data_render::SCATTER_EMIT_SHADER_BY_SET,
     ),
     ("line", crate::data_render::LINE_SHADER_BY_SET),
+    #[cfg(feature = "genomic")]
+    (
+        "line_genomic",
+        crate::data_render::LINE_GENOMIC_SHADER_BY_SET,
+    ),
     ("line_emit", crate::data_render::LINE_EMIT_SHADER_BY_SET),
     ("errorbar", crate::data_render::ERRORBAR_SHADER_BY_SET),
     (

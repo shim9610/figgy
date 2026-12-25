@@ -74,10 +74,7 @@ fn fs_3d_pick(in: VsLinePickOut) -> @location(0) vec4<u32> {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
-        discard;
-    }
-    return line_fragment_color(in, style.color_premul);
+    return line_fragment(in);
 }
 
 /// A 3D chart's line in the panel composite (#564): `fs_main` faded by the
@@ -148,34 +145,12 @@ fn fs_constellation_line(in: VsOut) -> @location(0) vec4<f32> {
 
 @vertex
 fn vs_area(in: VsIn, base: VsAreaBase, @builtin(vertex_index) vid: u32) -> AreaOut {
-    let tf = transform;
-    var masked: AreaOut;
-    masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
-    let to_series = (style.primitive_flags & AREA_FILL_TO_SERIES) != 0u;
-    let baseline = area_baseline();
-    if (!area_segment_drawn(tf, in.x_a, in.y_a, in.x_b, in.y_b, base.base_a, base.base_b, to_series, baseline)) {
-        return masked;
-    }
-
-    let mode = line_step_mode();
-    let slot = strip_slot(vid, 4u);
-    let piece = area_piece(in.x_a, in.y_a, in.x_b, in.y_b, base.base_a, base.base_b, to_series, baseline, mode, slot.piece);
-    let at_b = slot.local >= 2u;
-    let on_base = (slot.local & 1u) == 1u;
-    var out: AreaOut;
-    out.pos = vec4<f32>(area_corner_ndc(tf, piece, at_b, on_base, to_series), 0.0, 1.0);
-    out.polar_px = polar_clip_offset(tf, out.pos.xy);
-    out.polar_limits = polar_clip_limits(tf);
-    out.polar_sector = polar_clip_sector(tf);
-    return out;
+    return area_vertex(in, base, vid);
 }
 
 @fragment
 fn fs_area(in: AreaOut) -> @location(0) vec4<f32> {
-    if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
-        discard;
-    }
-    return style.color_premul;
+    return area_fragment(in);
 }
 
 // Subdivide each sketch line segment into S spans (k = vid/2 ∈ 0..=S,

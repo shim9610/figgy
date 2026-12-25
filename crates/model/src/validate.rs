@@ -639,9 +639,11 @@ impl Config {
 
     /// Whether `item` can be drawn on this chart's genomic axes; always
     /// `Ok` on a chart without one. A genomic axis needs the series'
-    /// segment column for it, and any other axis refuses one. Markers are
-    /// drawn on a genomic axis; every other kind, a line and a range bar
-    /// included until their genomic entries land, is refused by name.
+    /// segment column for it, and any other axis refuses one. Markers,
+    /// lines and their fills are drawn on a genomic axis, a line or fill on
+    /// one genomic axis only (its stroke has vertex slots for one segment
+    /// column); every other kind, a range bar included until its genomic
+    /// entry lands, is refused by name.
     pub(crate) fn validate_series_on_genomic(
         &self,
         item: &SeriesConfig,
@@ -664,12 +666,14 @@ impl Config {
         if x.is_none() && y.is_none() {
             return Ok(());
         }
-        let drawn = match &item.render_type {
-            DataRenderType::Xy(xy) => xy.line.is_none() && xy.errors.is_none() && xy.stem.is_none(),
-            _ => false,
-        };
-        if !drawn {
+        let DataRenderType::Xy(xy) = &item.render_type else {
             return Err(("render_type", crate::RuleKind::GenomicSeriesKind));
+        };
+        if xy.errors.is_some() || xy.stem.is_some() {
+            return Err(("render_type", crate::RuleKind::GenomicSeriesKind));
+        }
+        if xy.line.is_some() && x.is_some() && y.is_some() {
+            return Err(("render_type", crate::RuleKind::GenomicLineTwoAxes));
         }
         Ok(())
     }
@@ -1137,15 +1141,20 @@ mod tests {
             config.validate_series(&[on_genomic_x("a"), scatter("b")]),
             Ok(())
         );
-        // A line is not drawn on a genomic axis yet.
+        // A line is drawn on one genomic axis, not on two: its stroke has
+        // vertex slots for one segment column.
         let mut line = on_genomic_x("l");
         if let DataRenderType::Xy(xy) = &mut line.render_type {
             xy.line = Some(crate::defaults::data_line_style_config());
         }
-        let error = config.validate_series(&[line]).unwrap_err();
+        assert_eq!(config.validate_series(std::slice::from_ref(&line)), Ok(()));
+        let mut two = config.clone();
+        two.left_y.genomic = two.bottom_x.genomic.clone();
+        let line = line.with_y_segment_column(Some("c".into()));
+        let error = two.validate_series(&[line]).unwrap_err();
         assert_eq!(
             (error.field, error.kind),
-            ("render_type", crate::RuleKind::GenomicSeriesKind)
+            ("render_type", crate::RuleKind::GenomicLineTwoAxes)
         );
         let mut vector = on_genomic_x("v");
         vector.render_type = DataRenderType::Streamlines(StreamlineSeries {

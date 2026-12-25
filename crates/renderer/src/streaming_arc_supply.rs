@@ -51,7 +51,7 @@ impl Renderer {
                         mode: 0,
                         c_base: 0,
                         flags: 0,
-                        _pad: 0,
+                        genomic_axis: 0,
                     }),
                 )
             })
@@ -68,7 +68,7 @@ impl Renderer {
                         mode: 0,
                         c_base: 0,
                         flags: 0,
-                        _pad: 0,
+                        genomic_axis: 0,
                     }),
                 )
             })
