@@ -163,14 +163,96 @@ pub fn prune_numeric_labels(
         })
         .unwrap_or(index)
     };
+    // On the unbroken walk the stride is tested on the labels it keeps,
+    // which the cut leaves out of the list (#769): grid neighbours must
+    // stand apart, and a pair that meets only across a cut keeps the
+    // stride and loses the label after the cut instead, so one label
+    // beside the gap goes rather than every other label of the axis.
+    let stride = match grid {
+        None => stride,
+        Some(_) => grid_label_stride(
+            labels.len(),
+            ls.font_size,
+            |index| grid_index(index, labels[index].value),
+            |index| labels[index].bounds,
+        ),
+    };
+    let gap = ls.font_size * 0.5;
+    let mut previous: Option<RectF> = None;
     labels
         .into_iter()
         .filter(|label| kept(ladder, label))
         .enumerate()
         .filter_map(|(index, label)| {
-            (grid_index(index, label.value) % stride == 0).then_some(label)
+            if grid_index(index, label.value) % stride != 0 {
+                return None;
+            }
+            if grid.is_some() && previous.is_some_and(|a| !boxes_clear(a, label.bounds, gap)) {
+                return None;
+            }
+            previous = Some(label.bounds);
+            Some(label)
         })
         .collect()
+}
+
+/// Whether boxes `a` and `b` stand `gap` clear of each other, either
+/// across or along the screen.
+fn boxes_clear(a: RectF, b: RectF, gap: f32) -> bool {
+    let apart = |a: (f32, f32), b: (f32, f32)| b.0 >= a.1 + gap || a.0 >= b.1 + gap;
+    apart((a.x, a.x + a.width), (b.x, b.x + b.width))
+        || apart((a.y, a.y + a.height), (b.y, b.y + b.height))
+}
+
+/// The stride after `stride` in the 1, 2, 5, 10, 20, 50... progression:
+/// regular multiples avoid alternating crowded and sparse labels.
+fn next_stride(stride: usize) -> usize {
+    let decade = 10usize.pow(stride.ilog10());
+    match stride / decade {
+        1 => 2 * decade,
+        2 => 5 * decade,
+        _ => 10 * decade,
+    }
+}
+
+/// [`label_stride`] on a broken axis's unbroken walk (#769): of `count`
+/// labels, the ones whose step on the walk (`step(index)`, ascending) is a
+/// multiple of the stride are kept, and every two kept labels that are
+/// neighbours on the walk, with every step between them drawn, keep half
+/// an em of `font_size` clear. Two kept labels with a cut between them
+/// are not tested: the caller drops the later one when they meet.
+fn grid_label_stride(
+    count: usize,
+    font_size: f32,
+    step: impl Fn(usize) -> usize,
+    bounds: impl Fn(usize) -> RectF,
+) -> usize {
+    let gap = font_size * 0.5;
+    let mut stride = 1;
+    loop {
+        // (index, step, box) of the previous kept label.
+        let mut previous: Option<(usize, usize, RectF)> = None;
+        let mut kept = 0usize;
+        let fits = (0..count)
+            .filter(|&index| step(index) % stride == 0)
+            .all(|index| {
+                kept += 1;
+                let (k, b) = (step(index), bounds(index));
+                // Neighbours on the walk with every step between them
+                // drawn: no cut lies between.
+                let fits = previous.is_none_or(|(i, j, a)| {
+                    k.checked_sub(j) != Some(stride)
+                        || index - i != stride
+                        || boxes_clear(a, b, gap)
+                });
+                previous = Some((index, k, b));
+                fits
+            });
+        if fits || kept <= 1 {
+            return stride;
+        }
+        stride = next_stride(stride);
+    }
 }
 
 /// The stride an axis keeps every `stride`-th of its `count` labels by:
@@ -196,13 +278,7 @@ pub fn label_stride(count: usize, font_size: f32, bounds: impl Fn(usize) -> Rect
         if fits {
             return stride;
         }
-        // Regular 1/2/5 multiples avoid alternating crowded and sparse labels.
-        let decade = 10usize.pow(stride.ilog10());
-        stride = match stride / decade {
-            1 => 2 * decade,
-            2 => 5 * decade,
-            _ => 10 * decade,
-        };
+        stride = next_stride(stride);
     }
 }
 

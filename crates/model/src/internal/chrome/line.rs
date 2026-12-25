@@ -2068,4 +2068,115 @@ mod label_clearance_tests {
             "a mode is not a pixel dimension"
         );
     }
+
+    /// The narrowest distance between two neighbouring kept labels at rest
+    /// on `side`, across or along the screen, and how many there are.
+    fn tightest(config: &Config, side: Side) -> (f32, usize) {
+        let boxes = rest(config, side);
+        let apart = |a: &RectF, b: &RectF| {
+            let x = (b.x - (a.x + a.width)).max(a.x - (b.x + b.width));
+            let y = (b.y - (a.y + a.height)).max(a.y - (b.y + b.height));
+            x.max(y)
+        };
+        let tightest = boxes
+            .windows(2)
+            .map(|pair| apart(&pair[0], &pair[1]))
+            .fold(f32::INFINITY, f32::min);
+        (tightest, boxes.len())
+    }
+
+    /// #769: the labels either side of a cut were never compared, because
+    /// the stride was tested on the list and applied on the unbroken
+    /// walk; `-4.4` and `-4.0` overlapped. The stride is now tested on the
+    /// labels it keeps, and a pair that meets only across a cut loses the
+    /// label after the cut. X and Y, one or several cuts, every piece
+    /// sizing and a logarithmic axis keep half an em between neighbours.
+    #[test]
+    fn labels_either_side_of_a_cut_keep_half_an_em() {
+        use crate::config::{AxisScale, PieceSizing};
+        let broken = |ranges: Vec<AxisBreak>, sizing: PieceSizing, y: bool| {
+            let mut config = crate::defaults::config();
+            config.chart_area.0.width = 1100;
+            config.chart_area.0.height = 240;
+            if y {
+                config.chart_area.0.width = 240;
+                config.chart_area.0.height = 640;
+            }
+            let axis = if y {
+                &mut config.left_y
+            } else {
+                &mut config.bottom_x
+            };
+            axis.min = -9.3;
+            axis.max = -3.7;
+            axis.major_spacing = 0.2;
+            let mut breaks = crate::defaults::axis_breaks();
+            breaks.ranges = ranges;
+            breaks.gap_px = 8.0;
+            breaks.mark = BreakMark::None;
+            breaks.sizing = sizing;
+            axis.breaks = Some(breaks);
+            config
+        };
+        let one = || vec![AxisBreak::new(-4.4, -4.1)];
+        let several = || {
+            vec![
+                AxisBreak::new(-8.4, -8.1),
+                AxisBreak::new(-6.4, -6.1),
+                AxisBreak::new(-4.4, -4.1),
+            ]
+        };
+        let mut cases = Vec::new();
+        for y in [false, true] {
+            for sizing in [
+                PieceSizing::ByValue,
+                PieceSizing::Equal,
+                PieceSizing::Weights(vec![3.0, 1.0]),
+            ] {
+                cases.push((
+                    format!("one cut {sizing:?} y={y}"),
+                    broken(one(), sizing, y),
+                ));
+            }
+            cases.push((
+                format!("several cuts y={y}"),
+                broken(several(), PieceSizing::ByValue, y),
+            ));
+            cases.push((
+                format!("several cuts, equal pieces y={y}"),
+                broken(several(), PieceSizing::Equal, y),
+            ));
+        }
+        let mut log = crate::defaults::config();
+        log.chart_area.0.width = 640;
+        log.bottom_x.scale = AxisScale::Logarithmic;
+        log.bottom_x.min = 1.0;
+        log.bottom_x.max = 1.0e6;
+        let mut breaks = crate::defaults::axis_breaks();
+        breaks.ranges = vec![AxisBreak::new(90.0, 110.0)];
+        breaks.mark = BreakMark::None;
+        log.bottom_x.breaks = Some(breaks);
+        cases.push(("log".into(), log));
+        let half_em =
+            |config: &Config, side: &Side| axis_on(config, side).label_style.font_size * 0.5;
+        for (name, config) in &cases {
+            let side = if name.contains("y=true") {
+                Side::Left
+            } else {
+                Side::Bottom
+            };
+            let (tightest, count) = tightest(config, side.clone());
+            assert!(count >= 2, "{name}: {count} labels");
+            assert!(
+                tightest >= half_em(config, &side) - 1e-3,
+                "{name}: neighbours {tightest} px apart"
+            );
+        }
+        // The issue's axis keeps the stride of two majors (-9.2, -8.8, ...
+        // -4.4) and loses -4.0, the label after the cut that met -4.4.
+        // The issue's axis keeps the stride of two majors (-9.2, -8.8, ...
+        // -4.4) and loses -4.0, the label after the cut that met -4.4.
+        assert_eq!(tightest(&cases[5].1, Side::Left).1, 13);
+        assert_eq!(tightest(&cases[0].1, Side::Bottom).1, 13);
+    }
 }
