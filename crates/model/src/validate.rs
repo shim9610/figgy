@@ -102,6 +102,28 @@ fn validate_axis_range(field: &'static str, axis: &AxisOptions) -> Result<(), Co
     if axis.cross_at.is_some_and(|v| !v.is_finite()) {
         return fail(crate::RuleKind::AxisCrossAt);
     }
+    if let Some(genomic) = &axis.genomic {
+        if let Err(error) = genomic.validate() {
+            return fail(match error {
+                crate::genomic::GenomicAxisError::Empty => crate::RuleKind::GenomicAxisEmpty,
+                crate::genomic::GenomicAxisError::SegmentLength => {
+                    crate::RuleKind::GenomicSegmentLength
+                }
+                crate::genomic::GenomicAxisError::Order => crate::RuleKind::GenomicOrder,
+                crate::genomic::GenomicAxisError::GapFraction => {
+                    crate::RuleKind::GenomicGapFraction
+                }
+            });
+        }
+        // A genomic axis is linear in the drawn genome coordinate (#645).
+        if !matches!(axis.scale, AxisScale::Linear)
+            || axis.categories.is_some()
+            || axis.breaks.is_some()
+            || axis.unit.is_some()
+        {
+            return fail(crate::RuleKind::GenomicAxisScale);
+        }
+    }
     if let crate::format::LabelFormat::Timestamp(format) = &axis.label_style.format
         && let Err(reason) = format.validate_rule()
     {
@@ -239,6 +261,23 @@ impl Config {
             {
                 return Err(ConfigError::chart(field, crate::RuleKind::WebMercatorAxis));
             }
+            // A genomic axis (#645) places series data: the x and y of a
+            // rectangular chart, or the angle axis of a polar one.
+            if axis.genomic.is_some() {
+                let placed = match self.coordinates {
+                    crate::coordinates::Coordinates::Cartesian => {
+                        matches!(field, "bottom_x" | "left_y")
+                    }
+                    crate::coordinates::Coordinates::Polar(_) => field == "bottom_x",
+                    _ => false,
+                };
+                if !placed {
+                    return Err(ConfigError::chart(
+                        field,
+                        crate::RuleKind::GenomicAxisPlacement,
+                    ));
+                }
+            }
             // Group headers (#203) run along a categorical x axis.
             if axis.category_groups.is_some()
                 && (axis.categories.is_none() || !matches!(field, "top_x" | "bottom_x"))
@@ -285,6 +324,14 @@ impl Config {
                 validate_axis_range(field, axis)?;
                 if matches!(axis.scale, AxisScale::WebMercator) && field == "overlays.x_axis" {
                     return Err(ConfigError::chart(field, crate::RuleKind::WebMercatorAxis));
+                }
+                // An overlay's own axes are secondary sides; a linked overlay
+                // follows the parent's genomic axis (#645).
+                if axis.genomic.is_some() {
+                    return Err(ConfigError::chart(
+                        field,
+                        crate::RuleKind::GenomicAxisPlacement,
+                    ));
                 }
                 if axis.category_groups.is_some() {
                     return Err(ConfigError::chart(
@@ -522,6 +569,69 @@ impl Config {
                     field: "polar",
                     kind: reason,
                 })?;
+            self.validate_series_on_genomic(item)
+                .map_err(|(field, reason)| ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field,
+                    kind: reason,
+                })?;
+        }
+        Ok(())
+    }
+
+    /// Whether `item`'s x and y are placed on a genomic axis (#645): the
+    /// parent's `bottom_x` and `left_y`, which an overlay's series follow
+    /// while the overlay links that axis. An overlay's own axes are never
+    /// genomic (validation refuses them).
+    pub fn genomic_axes_of(
+        &self,
+        item: &SeriesConfig,
+    ) -> [Option<&crate::genomic::GenomicAxis>; 2] {
+        let overlay = self
+            .overlays
+            .iter()
+            .find(|overlay| overlay.series.iter().any(|id| *id == item.series_id));
+        let (link_x, link_y) = overlay.map_or((true, true), |o| (o.link_x, o.link_y));
+        [
+            self.bottom_x.genomic.as_ref().filter(|_| link_x),
+            self.left_y.genomic.as_ref().filter(|_| link_y),
+        ]
+    }
+
+    /// Whether `item` can be drawn on this chart's genomic axes; always
+    /// `Ok` on a chart without one. A genomic axis needs the series'
+    /// segment column for it, and any other axis refuses one. Markers,
+    /// lines and their fills, and range bars are drawn on a genomic axis;
+    /// every other kind is refused by name.
+    pub(crate) fn validate_series_on_genomic(
+        &self,
+        item: &SeriesConfig,
+    ) -> Result<(), (&'static str, crate::RuleKind)> {
+        let [x, y] = self.genomic_axes_of(item);
+        for (field, axis, column) in [
+            ("x_segment_column", x, &item.x_segment_column),
+            ("y_segment_column", y, &item.y_segment_column),
+        ] {
+            match (axis, column) {
+                (Some(_), None) => {
+                    return Err((field, crate::RuleKind::GenomicSegmentColumnMissing));
+                }
+                (None, Some(_)) => {
+                    return Err((field, crate::RuleKind::GenomicSegmentColumnUnused));
+                }
+                _ => {}
+            }
+        }
+        if x.is_none() && y.is_none() {
+            return Ok(());
+        }
+        let drawn = match &item.render_type {
+            DataRenderType::Xy(xy) => xy.errors.is_none() && xy.stem.is_none(),
+            DataRenderType::RangeBars(_) => true,
+            _ => false,
+        };
+        if !drawn {
+            return Err(("render_type", crate::RuleKind::GenomicSeriesKind));
         }
         Ok(())
     }
@@ -650,6 +760,8 @@ mod tests {
             x_column: "x".into(),
             y_column: "y".into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: Some(DataScatterStyleConfig {
                     point_color: Color::BLACK,
@@ -882,6 +994,144 @@ mod tests {
     /// A polar heatmap document has no new key: it parses and re-serializes
     /// byte-identically.
     #[cfg(feature = "serde")]
+    fn genomic() -> crate::genomic::GenomicAxis {
+        crate::genomic::GenomicAxis::new(vec![
+            crate::genomic::GenomicSegment::new("chr1", 248_956_422.0),
+            crate::genomic::GenomicSegment::new("chr2", 242_193_529.0),
+        ])
+        .with_gap_fraction(0.02)
+    }
+
+    fn on_genomic_x(id: &str) -> SeriesConfig {
+        scatter(id).with_x_segment_column(Some("chrom".into()))
+    }
+
+    /// #645: a genomic axis is a linear `bottom_x` or `left_y` of a
+    /// rectangular chart, or a polar chart's angle axis, and its table is
+    /// checked.
+    #[test]
+    fn a_genomic_axis_is_held_to_its_rules() {
+        let with = |edit: &dyn Fn(&mut Config)| {
+            let mut config = crate::defaults::config();
+            edit(&mut config);
+            config.validate_chart().map_err(|e| (e.field, e.kind))
+        };
+        assert_eq!(with(&|c| c.bottom_x.genomic = Some(genomic())), Ok(()));
+        assert_eq!(with(&|c| c.left_y.genomic = Some(genomic())), Ok(()));
+        assert_eq!(
+            with(&|c| c.top_x.genomic = Some(genomic())),
+            Err(("top_x", crate::RuleKind::GenomicAxisPlacement))
+        );
+        assert_eq!(
+            with(&|c| {
+                c.overlays.push(crate::defaults::overlay_layer());
+                c.overlays[0].y_axis.genomic = Some(genomic());
+            }),
+            Err(("overlays.y_axis", crate::RuleKind::GenomicAxisPlacement))
+        );
+        assert_eq!(
+            with(&|c| {
+                c.bottom_x.genomic = Some(genomic());
+                c.bottom_x.scale = AxisScale::Logarithmic;
+            }),
+            Err(("bottom_x", crate::RuleKind::GenomicAxisScale))
+        );
+        assert_eq!(
+            with(&|c| c.bottom_x.genomic = Some(genomic().with_gap_fraction(1.5))),
+            Err(("bottom_x", crate::RuleKind::GenomicGapFraction))
+        );
+        assert_eq!(
+            with(&|c| c.bottom_x.genomic = Some(genomic().with_order(Some(vec![0, 0].into())))),
+            Err(("bottom_x", crate::RuleKind::GenomicOrder))
+        );
+        // The angle axis of a polar chart winds the genome; its radius
+        // axis cannot.
+        assert_eq!(
+            with(&|c| {
+                c.bottom_x.genomic = Some(genomic());
+                c.set_polar(Some(crate::defaults::polar_options()));
+            }),
+            Ok(())
+        );
+        assert_eq!(
+            with(&|c| {
+                c.left_y.genomic = Some(genomic());
+                c.set_polar(Some(crate::defaults::polar_options()));
+            }),
+            Err(("left_y", crate::RuleKind::GenomicAxisPlacement))
+        );
+    }
+
+    /// #645: a series names a segment column exactly for each genomic axis
+    /// it is placed on, and only the kinds drawn there are accepted.
+    #[test]
+    fn a_series_names_a_segment_column_for_each_genomic_axis() {
+        let mut config = crate::defaults::config();
+        config.bottom_x.genomic = Some(genomic());
+        assert_eq!(config.validate_series(&[on_genomic_x("a")]), Ok(()));
+        let error = config.validate_series(&[scatter("a")]).unwrap_err();
+        assert_eq!(
+            (error.field, error.kind),
+            (
+                "x_segment_column",
+                crate::RuleKind::GenomicSegmentColumnMissing
+            )
+        );
+        let stray = on_genomic_x("a").with_y_segment_column(Some("c".into()));
+        let error = config.validate_series(&[stray]).unwrap_err();
+        assert_eq!(
+            (error.field, error.kind),
+            (
+                "y_segment_column",
+                crate::RuleKind::GenomicSegmentColumnUnused
+            )
+        );
+        // An overlay that does not link x places its series on its own x.
+        config.overlays.push(crate::defaults::overlay_layer());
+        config.overlays[0].link_x = false;
+        config.overlays[0].series = vec!["b".into()];
+        assert_eq!(
+            config.validate_series(&[on_genomic_x("a"), scatter("b")]),
+            Ok(())
+        );
+        let mut vector = on_genomic_x("v");
+        vector.render_type = DataRenderType::Streamlines(StreamlineSeries {
+            line: crate::defaults::data_line_style_config(),
+            arrows: None,
+            color_map: None,
+        });
+        let error = config.validate_series(&[vector]).unwrap_err();
+        assert_eq!(
+            (error.field, error.kind),
+            ("render_type", crate::RuleKind::GenomicSeriesKind)
+        );
+    }
+
+    /// #645: the segment table and the segment columns round-trip, and a
+    /// document without them writes neither.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_genomic_document_round_trips() {
+        let mut config = crate::defaults::config();
+        let plain = serde_json::to_string(&config).unwrap();
+        assert!(!plain.contains("genomic"));
+        assert!(
+            !serde_json::to_string(&scatter("a"))
+                .unwrap()
+                .contains("segment")
+        );
+        config.bottom_x.genomic = Some(genomic().with_order(Some(vec![1, 0].into())));
+        let series = vec![on_genomic_x("a")];
+        let config_json = serde_json::to_string(&config).unwrap();
+        let series_json = serde_json::to_string(&series).unwrap();
+        let config_back: Config = serde_json::from_str(&config_json).unwrap();
+        let series_back: Vec<SeriesConfig> = serde_json::from_str(&series_json).unwrap();
+        assert_eq!(config_back, config);
+        assert_eq!(series_back, series);
+        assert_eq!(serde_json::to_string(&config_back).unwrap(), config_json);
+        assert_eq!(serde_json::to_string(&series_back).unwrap(), series_json);
+    }
+
     #[test]
     fn a_polar_heatmap_document_round_trips() {
         use crate::data_config::GridLayout;

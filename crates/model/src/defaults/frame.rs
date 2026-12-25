@@ -63,6 +63,7 @@ pub(crate) fn axis_options_colorbar() -> AxisOptions {
         breaks: None,
         unit: None,
         category_bands: None,
+        genomic: None,
     }
 }
 
@@ -95,6 +96,7 @@ pub(crate) fn axis_options_x() -> AxisOptions {
         breaks: None,
         unit: None,
         category_bands: None,
+        genomic: None,
     }
 }
 
@@ -127,6 +129,7 @@ pub(crate) fn axis_options_y() -> AxisOptions {
         breaks: None,
         unit: None,
         category_bands: None,
+        genomic: None,
     }
 }
 

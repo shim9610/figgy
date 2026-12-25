@@ -1118,6 +1118,8 @@ mod tests {
             x_column: "x".into(),
             y_column: "y".into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::Field(crate::data_config::FieldSeries {
                 matrix: matrix(3),
                 fill: Some(FieldFillConfig {
@@ -1290,6 +1292,8 @@ mod tests {
         let point = |id: &str, z: Option<&str>| SeriesConfig {
             series_id: id.into(),
             z_column: z.map(Into::into),
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: None,
                 line: Some(crate::defaults::data_line_style_config()),
@@ -1425,6 +1429,8 @@ mod tests {
     fn vector_3d(z: Option<&str>, w: Option<&str>) -> SeriesConfig {
         SeriesConfig {
             z_column: z.map(Into::into),
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::Vector(VectorSeries {
                 components: crate::data_config::VectorComponents::Points {
                     u: "u".into(),

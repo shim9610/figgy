@@ -80,6 +80,24 @@ pub struct SeriesConfig {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub z_column: Option<ColumnId>,
+    /// The segment column of a genomic x axis (#645): row `i` lies
+    /// `x_column[i]` base pairs into segment `x_segment_column[i]`, an index
+    /// into the axis' [`GenomicAxis::segments`](crate::genomic::GenomicAxis::segments).
+    /// Every x-placed column of the series (a range bar's start and end
+    /// too) is a position in that row's segment. Required on a genomic x
+    /// axis and refused on any other; `None` (omitted from JSON) otherwise.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub x_segment_column: Option<ColumnId>,
+    /// The segment column of a genomic y axis, as
+    /// [`Self::x_segment_column`] is for x.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub y_segment_column: Option<ColumnId>,
     pub render_type: DataRenderType,
 }
 
@@ -100,6 +118,8 @@ impl SeriesConfig {
             source_id: None,
             label: None,
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
         }
     }
 
@@ -136,6 +156,18 @@ impl SeriesConfig {
     /// Sets [`Self::z_column`], for chained construction.
     pub fn with_z_column(mut self, z_column: Option<ColumnId>) -> Self {
         self.z_column = z_column;
+        self
+    }
+
+    /// Sets [`Self::x_segment_column`], for chained construction.
+    pub fn with_x_segment_column(mut self, column: Option<ColumnId>) -> Self {
+        self.x_segment_column = column;
+        self
+    }
+
+    /// Sets [`Self::y_segment_column`], for chained construction.
+    pub fn with_y_segment_column(mut self, column: Option<ColumnId>) -> Self {
+        self.y_segment_column = column;
         self
     }
 

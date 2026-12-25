@@ -203,6 +203,15 @@ rule_kinds! {
         AxisUnitLog => "a logarithmic axis takes a unit with offset 0 and a positive scale",
         AxisUnitProbability => "a probability axis cannot have a unit",
         AxisUnitWebMercator => "a Web Mercator axis cannot have a unit",
+        GenomicAxisEmpty => "a genomic axis needs at least one drawn segment",
+        GenomicSegmentLength => "a genomic segment's length must be finite and positive",
+        GenomicOrder => "a genomic axis order names each segment of the table at most once",
+        GenomicGapFraction => "a genomic axis gap fraction must lie in 0..1",
+        GenomicAxisPlacement => "only bottom_x and left_y of a rectangular chart, or the angle axis of a polar chart, can be genomic",
+        GenomicAxisScale => "a genomic axis is linear, with no categories, breaks or unit",
+        GenomicSegmentColumnMissing => "a series on a genomic axis names a segment column for it",
+        GenomicSegmentColumnUnused => "a segment column is only read on a genomic axis",
+        GenomicSeriesKind => "this series kind is not drawn on a genomic axis",
         AxisUnitTimestamp => "an axis with timestamp labels cannot have a unit",
         AxisUnitCategorical => "a categorical axis cannot have a unit",
         SeriesIdEmpty => "series_id must not be empty",
@@ -605,6 +614,7 @@ rule_kinds! {
         StreamedBreak => "broken axes require GPU-resident columns; streamed sources are not supported",
         StreamedProbability => "probability axes require GPU-resident columns; streamed sources are not supported",
         StreamedWebMercator => "Web Mercator axes require GPU-resident columns; streamed sources are not supported",
+        StreamedGenomic => "genomic axes require GPU-resident columns; streamed sources are not supported",
         StreamedImage => "image series require GPU-resident columns; streamed sources are not supported",
         StreamedParallel => "parallel coordinates series require GPU-resident columns; streamed sources are not supported",
         StreamedTriMesh => "triangle mesh series require GPU-resident columns; streamed sources are not supported",
@@ -1577,6 +1587,42 @@ mod tests {
             (
                 RuleKind::AxisUnitWebMercator,
                 "a Web Mercator axis cannot have a unit",
+            ),
+            (
+                RuleKind::GenomicAxisEmpty,
+                "a genomic axis needs at least one drawn segment",
+            ),
+            (
+                RuleKind::GenomicSegmentLength,
+                "a genomic segment's length must be finite and positive",
+            ),
+            (
+                RuleKind::GenomicOrder,
+                "a genomic axis order names each segment of the table at most once",
+            ),
+            (
+                RuleKind::GenomicGapFraction,
+                "a genomic axis gap fraction must lie in 0..1",
+            ),
+            (
+                RuleKind::GenomicAxisPlacement,
+                "only bottom_x and left_y of a rectangular chart, or the angle axis of a polar chart, can be genomic",
+            ),
+            (
+                RuleKind::GenomicAxisScale,
+                "a genomic axis is linear, with no categories, breaks or unit",
+            ),
+            (
+                RuleKind::GenomicSegmentColumnMissing,
+                "a series on a genomic axis names a segment column for it",
+            ),
+            (
+                RuleKind::GenomicSegmentColumnUnused,
+                "a segment column is only read on a genomic axis",
+            ),
+            (
+                RuleKind::GenomicSeriesKind,
+                "this series kind is not drawn on a genomic axis",
             ),
             (
                 RuleKind::AxisUnitTimestamp,
@@ -3020,6 +3066,10 @@ mod tests {
             (
                 RuleKind::StreamedWebMercator,
                 "Web Mercator axes require GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::StreamedGenomic,
+                "genomic axes require GPU-resident columns; streamed sources are not supported",
             ),
             (
                 RuleKind::StreamedImage,
