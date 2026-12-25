@@ -2,6 +2,49 @@
 
 use super::*;
 
+/// A genomic series' segment columns (#645): the x and y segment columns
+/// it names, `x` as filler for an axis that is not genomic. `None` for a
+/// series that names none.
+pub(in crate::renderer) fn genomic_segments(
+    cfg: &SeriesConfig,
+    x: ColumnHandle,
+    mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+) -> Result<Option<[ColumnHandle; 2]>> {
+    if !crate::renderer::device::series_on_genomic_axis(cfg) {
+        return Ok(None);
+    }
+    let mut column = |id: &Option<crate::data::ColumnId>| match id {
+        Some(id) => lookup(id),
+        None => Ok(x),
+    };
+    Ok(Some([
+        column(&cfg.x_segment_column)?,
+        column(&cfg.y_segment_column)?,
+    ]))
+}
+
+/// The genomic group 0 of `view` for `config` (#645): its transform and
+/// the start table written from `config`'s genomic axes. A view whose
+/// table was written from other axes was not refreshed from `config`.
+#[cfg_attr(not(feature = "genomic"), allow(unused_variables))]
+pub(in crate::renderer) fn genomic_group0<'a>(
+    view: &'a ChartView,
+    config: &Config,
+) -> Result<&'a wgpu::BindGroup> {
+    #[cfg(feature = "genomic")]
+    if let Some(genomic) = view
+        .genomic
+        .as_ref()
+        .filter(|genomic| genomic.matches(config))
+    {
+        return Ok(&genomic.bind_group);
+    }
+    Err(FiggyError::StalePreparedFrame {
+        reason: "the view's genomic axes were not refreshed from this chart; call refresh_axis"
+            .into(),
+    })
+}
+
 impl PrepareContext<'_> {
     /// A series' markers: precise, mapped, styled, ternary or 3D.
     pub(super) fn scatter_layer<'a>(
@@ -84,7 +127,19 @@ impl PrepareContext<'_> {
             let scatter_3d = z_3d
                 .map(|z| camera_binding(precise_style_map.is_some()).map(|binding| (z, binding)))
                 .transpose()?;
+            // A genomic series' markers: the genomic entries with its
+            // segment columns and the panel's start table (#645).
+            let segments = genomic_segments(cfg, x_h, &mut lookup)?;
+            let genomic = |kind: GenomicPipeline| {
+                pipelines.genomic_lanes(kind).ok_or(FiggyError::internal(
+                    "prepare ensured the genomic scatter pipeline",
+                ))
+            };
             let pipeline = match (precise_style_map, ternary_c, scatter_3d.is_some()) {
+                _ if segments.is_some() && precise_style_map.is_some() => {
+                    genomic(GenomicPipeline::ScatterMapped)?
+                }
+                _ if segments.is_some() => genomic(GenomicPipeline::Scatter)?,
                 (Some(_), _, true) => view3d(View3dPipeline::ScatterMapped)?,
                 (None, _, true) => view3d(View3dPipeline::Scatter)?,
                 (Some(_), Some(_), false) => ternary(TernaryPipeline::ScatterMapped)?,
@@ -104,7 +159,11 @@ impl PrepareContext<'_> {
                 pipeline: pipeline.pairs,
                 third: scatter_3d.as_ref().map(|(z, _)| *z).or(ternary_c),
                 view3d: scatter_3d.map(|(_, binding)| binding),
-                transform_bg: &view.transform_bg,
+                transform_bg: match segments {
+                    Some(_) => genomic_group0(view, s.chart_config)?,
+                    None => &view.transform_bg,
+                },
+                segments,
                 style_bg: &series.style.scatter_bg,
                 style_map_bg: precise_style_map.map(|m| &m.bind_group),
                 value_map_bg,

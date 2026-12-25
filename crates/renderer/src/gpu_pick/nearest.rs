@@ -5,8 +5,9 @@
 //! xy kind: markers, lines, error bars and stems by their anchors, point
 //! vectors, streamlines, radar, ternary and monotonic envelopes), assembled
 //! with one placement fragment per projection: `nearest_project_2d.wgsl`
-//! (the draw's `pick_data_px` and `pick_ternary_px`) and
-//! `nearest_project_3d.wgsl` (the shared `common/project_3d.wgsl`). The
+//! (the draw's `pick_data_px` and `pick_ternary_px`),
+//! `nearest_project_3d.wgsl` (the shared `common/project_3d.wgsl`) and
+//! `nearest_project_genomic.wgsl` (#645, the draw's start table). The
 //! kernel reads no style: there is one pipeline per projection and shader
 //! set, whatever the series' styles.
 //!
@@ -78,6 +79,51 @@ pub(crate) const NEAREST_PICK_BOND_3D_MODULE: (&str, AssembledBySet) = (
     ),
 );
 
+/// A series on a genomic axis (#645): the flat kernel with the genomic
+/// placement, its segment columns and the panel's start table in group 2
+/// (in place of the arc group, which the kernel does not read).
+/// Created on the first pick of a genomic series only.
+#[cfg(any(test, feature = "genomic"))]
+pub(crate) const NEAREST_PICK_GENOMIC_MODULE: (&str, AssembledBySet) = (
+    "figgy GPU pick nearest-datum genomic shader",
+    assembled_by_set!(
+        "gpu_pick/core.wgsl",
+        "data_render/common/column_lanes.wgsl",
+        set,
+        "data_render/common/projection.wgsl",
+        "data_render/common/sample_validity.wgsl",
+        "data_render/common/genomic.wgsl",
+        "gpu_pick/nearest_project_genomic.wgsl",
+        "gpu_pick/nearest_entry.wgsl",
+    ),
+);
+
+/// Group 2 of the genomic kernel: the start table and the segment columns
+/// (`nearest_project_genomic.wgsl`, bindings 5 and 6).
+#[cfg(feature = "genomic")]
+const GENOMIC_ENTRIES: [wgpu::BindGroupLayoutEntry; 2] = [
+    wgpu::BindGroupLayoutEntry {
+        binding: 5,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    },
+    wgpu::BindGroupLayoutEntry {
+        binding: 6,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    },
+];
+
 /// The nearest-datum pipelines a browser renderer compiles ahead of a
 /// chart's first pick (#381): the flat and the 3D projection, each with
 /// the label its compile queue tracks it by (both pipelines carry the same
@@ -111,6 +157,9 @@ pub(crate) struct NearestPickPipelines {
     view3d: Option<(wgpu::ComputePipeline, wgpu::BindGroupLayout)>,
     /// A molecule's bonds (#560), on the 3D layout.
     bonds_3d: Option<wgpu::ComputePipeline>,
+    /// A genomic series (#645) and its group 3 layout.
+    #[cfg(feature = "genomic")]
+    genomic: Option<(wgpu::ComputePipeline, wgpu::BindGroupLayout)>,
 }
 
 impl NearestPickPipelines {
@@ -120,6 +169,8 @@ impl NearestPickPipelines {
             flat: None,
             view3d: None,
             bonds_3d: None,
+            #[cfg(feature = "genomic")]
+            genomic: None,
         }
     }
 
@@ -199,6 +250,40 @@ impl NearestPickPipelines {
         })
     }
 
+    /// The genomic kernel and its group 3 layout (#645).
+    #[cfg(feature = "genomic")]
+    pub(crate) fn ensure_genomic(
+        &mut self,
+        bundle: &PickPipelineBundle,
+    ) -> &(wgpu::ComputePipeline, wgpu::BindGroupLayout) {
+        let set = self.set;
+        self.genomic.get_or_insert_with(|| {
+            let bgl = crate::gpu_compile::bind_group_layout(
+                &bundle.device,
+                &wgpu::BindGroupLayoutDescriptor {
+                    label: Some("figgy GPU pick nearest-datum genomic bgl"),
+                    entries: &GENOMIC_ENTRIES,
+                },
+            );
+            let layout = crate::gpu_compile::pipeline_layout(
+                &bundle.device,
+                &wgpu::PipelineLayoutDescriptor {
+                    label: Some("figgy GPU pick nearest-datum genomic layout"),
+                    bind_group_layouts: &[
+                        Some(&bundle.query_data_bgl),
+                        Some(&bundle.query_work_bgl),
+                        Some(&bgl),
+                    ],
+                    immediate_size: 0,
+                },
+            );
+            (
+                Self::create(bundle, set, NEAREST_PICK_GENOMIC_MODULE, &layout),
+                bgl,
+            )
+        })
+    }
+
     /// The 3D kernels' layout over the camera group `view_bgl`.
     fn layout_3d(
         bundle: &PickPipelineBundle,
@@ -247,7 +332,7 @@ impl NearestPickPipelines {
 /// series (its transform and chart rectangle, the cursor), the layer it is
 /// drawn on, and on a 3D chart the panel's camera mapped onto the cursor's
 /// pixel with the slot's height column as (f32-lane base, length).
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct NearestSlot {
     pub(crate) query: GpuPickQuery,
     pub(crate) layer: crate::LayerRef,
@@ -257,6 +342,47 @@ pub(crate) struct NearestSlot {
     /// the atom count (the heights are `view3d`'s). Placed by the bond
     /// kernel; its datum is a bond.
     pub(crate) bonds: Option<NearestBonds>,
+    /// A series on a genomic axis (#645): placed by the genomic kernel.
+    pub(crate) genomic: Option<NearestGenomic>,
+}
+
+/// What a genomic series' slot reads (#645): its x and y segment columns
+/// as (lane base, length), a length of 0 for an axis that is not genomic,
+/// and the panel's start table, borrowed from a view that holds it or
+/// written for the pick ([`crate::data_render::GenomicStarts`]).
+#[derive(Clone)]
+#[cfg_attr(not(feature = "genomic"), allow(dead_code))]
+pub(crate) struct NearestGenomic {
+    pub(crate) segments: [(u32, u32); 2],
+    pub(crate) starts: NearestStarts,
+}
+
+/// The start table a genomic slot binds (#645): a view's, or one written
+/// for the pick, charged while the slot holds it.
+#[derive(Clone)]
+#[cfg_attr(not(feature = "genomic"), allow(dead_code))]
+pub(crate) struct NearestStarts {
+    buffer: wgpu::Buffer,
+    _charge: Option<crate::gpu_memory::SharedCharge>,
+}
+
+#[cfg_attr(not(feature = "genomic"), allow(dead_code))]
+impl NearestStarts {
+    /// A table a view holds and charges.
+    pub(crate) fn held(buffer: &wgpu::Buffer) -> Self {
+        Self {
+            buffer: buffer.clone(),
+            _charge: None,
+        }
+    }
+
+    /// A table written for this pick.
+    pub(crate) fn written(table: crate::gpu_memory::TrackedBuffer) -> Self {
+        Self {
+            buffer: (*table).clone(),
+            _charge: Some(table.shared_charge()),
+        }
+    }
 }
 
 /// The atoms a molecule's bond slot reads (#560), or the residues of a
@@ -821,6 +947,40 @@ impl GpuPickEngine {
                 resource: "nearest pick cameras",
             })?;
         for slot in slots {
+            #[cfg(feature = "genomic")]
+            if let Some(genomic) = &slot.genomic {
+                let bgl = pipelines.ensure_genomic(&self.bundle).1.clone();
+                let [(x_base, x_len), (y_base, y_len)] = genomic.segments;
+                let buffer = charged_buffer_init(
+                    &tally,
+                    device,
+                    &wgpu::util::BufferInitDescriptor {
+                        label: Some("figgy GPU pick nearest-datum genomic segments"),
+                        contents: bytemuck::cast_slice(&[x_base, y_base, x_len, y_len]),
+                        usage: wgpu::BufferUsages::UNIFORM,
+                    },
+                )
+                .map_err(|error| pick_gpu_error("nearest pick genomic segments", error))?;
+                cameras.push(Some(create_bind_group_checked(
+                    device,
+                    &wgpu::BindGroupDescriptor {
+                        label: Some("figgy GPU pick nearest-datum genomic bg"),
+                        layout: &bgl,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 5,
+                                resource: genomic.starts.buffer.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 6,
+                                resource: buffer.as_entire_binding(),
+                            },
+                        ],
+                    },
+                    "nearest pick genomic bind group",
+                )?));
+                continue;
+            }
             let camera = match &slot.view3d {
                 None => None,
                 Some((view, _)) => {
@@ -853,8 +1013,15 @@ impl GpuPickEngine {
         }
         let flat = slots
             .iter()
-            .any(|slot| slot.view3d.is_none())
+            .any(|slot| slot.view3d.is_none() && slot.genomic.is_none())
             .then(|| pipelines.ensure(&self.bundle).clone());
+        #[cfg(feature = "genomic")]
+        let genomic = slots
+            .iter()
+            .any(|slot| slot.genomic.is_some())
+            .then(|| pipelines.ensure_genomic(&self.bundle).0.clone());
+        #[cfg(not(feature = "genomic"))]
+        let genomic: Option<wgpu::ComputePipeline> = None;
         let view3d = slots
             .iter()
             .any(|slot| slot.view3d.is_some() && slot.bonds.is_none())
@@ -948,6 +1115,9 @@ impl GpuPickEngine {
             {
                 let series = &registered.gpu;
                 let pipeline = match (&slot.view3d, slot.bonds, &flat, &view3d, &bonds_3d) {
+                    _ if slot.genomic.is_some() => {
+                        genomic.as_ref().ok_or(GpuPickError::InvalidGpuResult)?
+                    }
                     (Some(_), Some(_), _, _, Some(bonds)) => bonds,
                     (None, None, Some(flat), _, _) => flat,
                     (Some(_), None, _, Some(view3d), _) => view3d,
@@ -956,9 +1126,16 @@ impl GpuPickEngine {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &series.query_data_bg, &[]);
                 pass.set_bind_group(1, &series.query_work_bg, &[]);
-                pass.set_bind_group(2, &self.bundle.arc_placeholder, &[]);
-                if let Some(camera) = camera {
-                    pass.set_bind_group(3, camera, &[]);
+                // A genomic slot's group takes the arc group's place.
+                if slot.genomic.is_some() {
+                    if let Some(group) = camera {
+                        pass.set_bind_group(2, group, &[]);
+                    }
+                } else {
+                    pass.set_bind_group(2, &self.bundle.arc_placeholder, &[]);
+                    if let Some(camera) = camera {
+                        pass.set_bind_group(3, camera, &[]);
+                    }
                 }
                 pass.dispatch_workgroups(series.dispatch_x, series.dispatch_y, 1);
             }
@@ -1039,6 +1216,7 @@ mod tests {
             layer: crate::LayerRef::Base,
             view3d: None,
             bonds: None,
+            genomic: None,
         }
     }
 

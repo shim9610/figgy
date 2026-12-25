@@ -578,7 +578,8 @@ pub(crate) fn draw_scatter_layer(pass: &mut wgpu::RenderPass<'_>, s: &ColumnScat
     let count =
         s.x.len_values
             .min(s.y.len_values)
-            .min(s.third.map_or(usize::MAX, |c| c.len_values)) as u32;
+            .min(s.third.map_or(usize::MAX, |c| c.len_values))
+            .min(segment_rows(s.segments)) as u32;
     if count == 0 {
         return;
     }
@@ -619,7 +620,29 @@ pub(crate) fn draw_scatter_layer(pass: &mut wgpu::RenderPass<'_>, s: &ColumnScat
         let size_value = s.size_value.as_ref().unwrap_or(&s.x);
         pass.set_vertex_buffer(5, s.pool_buffer.slice(size_value.byte_range()));
     }
+    set_segment_slots(pass, s.pool_buffer, s.style_map_bg.is_some(), s.segments);
     pass.draw(0..4, 0..count);
+}
+
+/// The rows a genomic series' segment columns hold (#645): no bound
+/// without them.
+pub(crate) fn segment_rows(segments: Option<[ColumnHandle; 2]>) -> usize {
+    segments.map_or(usize::MAX, |[x, y]| x.len_values.min(y.len_values))
+}
+
+/// Bind a genomic series' segment columns at slots 3 and 4, or 6 and 7
+/// on a mapped pipeline (#645).
+pub(crate) fn set_segment_slots(
+    pass: &mut wgpu::RenderPass<'_>,
+    pool: &wgpu::Buffer,
+    mapped: bool,
+    segments: Option<[ColumnHandle; 2]>,
+) {
+    if let Some([x, y]) = segments {
+        let first = if mapped { 6 } else { 3 };
+        pass.set_vertex_buffer(first, pool.slice(x.byte_range()));
+        pass.set_vertex_buffer(first + 1, pool.slice(y.byte_range()));
+    }
 }
 
 /// Issue one series' picked highlights: the selected bars and fields and the
@@ -720,6 +743,7 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
             let size_value = p.size_value.as_ref().unwrap_or(&p.x);
             pass.set_vertex_buffer(5, p.pool_buffer.slice(size_value.byte_range()));
         }
+        set_segment_slots(pass, p.pool_buffer, p.style_map_bg.is_some(), p.segments);
         pass.draw(0..4, p.instance..p.instance + 1);
     }
 }

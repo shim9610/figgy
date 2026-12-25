@@ -167,6 +167,101 @@ pub(super) fn create_ternary_pipeline(
     }
 }
 
+/// The genomic pipelines (`TargetPipelines::genomic`, #645).
+pub(in crate::renderer) const GENOMIC_PIPELINES: usize = 4;
+
+/// One of the pipelines of a series on a genomic axis
+/// (`TargetPipelines::genomic`, #645): the markers and the picked ring,
+/// plain and mapped, each the plain pipeline with the segment columns'
+/// vertex slots and the start table beside the transform in group 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::renderer) enum GenomicPipeline {
+    Scatter = 0,
+    ScatterMapped = 1,
+    Ring = 2,
+    RingMapped = 3,
+}
+
+// `TargetPipelines::genomic` is indexed by `kind as usize`: the last
+// discriminant is the last slot (#152).
+const _: () = assert!(GenomicPipeline::RingMapped as usize + 1 == GENOMIC_PIPELINES);
+
+impl GenomicPipeline {
+    pub(in crate::renderer) const ALL: [Self; GENOMIC_PIPELINES] = [
+        Self::Scatter,
+        Self::ScatterMapped,
+        Self::Ring,
+        Self::RingMapped,
+    ];
+
+    #[cfg_attr(not(feature = "genomic"), allow(dead_code))]
+    pub(super) fn stage(self) -> &'static str {
+        match self {
+            Self::Scatter => "genomic scatter",
+            Self::ScatterMapped => "mapped genomic scatter",
+            Self::Ring => "genomic picked point ring",
+            Self::RingMapped => "mapped genomic picked point ring",
+        }
+    }
+
+    /// The label of the pipeline [`create_genomic_pipeline`] builds, which
+    /// the browser's background compile is keyed by (#299).
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Scatter => "figgy scatter genomic pipeline",
+            Self::ScatterMapped => "figgy scatter genomic mapped pipeline",
+            Self::Ring => "figgy picked point genomic ring pipeline",
+            Self::RingMapped => "figgy picked point genomic mapped ring pipeline",
+        }
+    }
+
+    /// Whether the kind reads the mapped layouts and slots.
+    #[cfg_attr(not(feature = "genomic"), allow(dead_code))]
+    pub(in crate::renderer) fn mapped(self) -> bool {
+        matches!(self, Self::ScatterMapped | Self::RingMapped)
+    }
+}
+
+/// The genomic pipeline `kind` over the layouts `[transform, style, style
+/// map, value map]` (the plain ones read the first two), group 0 widened
+/// with the start table.
+#[cfg(feature = "genomic")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn create_genomic_pipeline(
+    kind: GenomicPipeline,
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shaders: &mut data_render::ShaderModules,
+    [_, style_bgl, style_map_bgl, value_map_bgl]: [&wgpu::BindGroupLayout; 4],
+    surface_format: wgpu::TextureFormat,
+    sample_count: u32,
+    lanes: data_render::SlotLanes,
+) -> wgpu::RenderPipeline {
+    // Group 0 is the transform with the start table. wgpu keeps one layout
+    // per set of entries (and WebGPU compares layouts by their entries), so
+    // this layout is the one the panels' genomic bind groups were made with.
+    let transform_bgl = data_render::create_genomic_transform_bind_group_layout(device);
+    let bgls = [&transform_bgl, style_bgl, style_map_bgl, value_map_bgl];
+    let (vs, fs) = match kind {
+        GenomicPipeline::Scatter => ("vs_genomic", "fs_genomic"),
+        GenomicPipeline::ScatterMapped => ("vs_genomic_mapped", "fs_genomic_mapped"),
+        GenomicPipeline::Ring => ("vs_pick_ring_genomic", "fs_pick_ring_genomic"),
+        GenomicPipeline::RingMapped => ("vs_pick_ring_genomic_mapped", "fs_pick_ring_genomic"),
+    };
+    let groups = if kind.mapped() { 4 } else { 2 };
+    data_render::create_scatter_genomic_pipeline(
+        device,
+        cache,
+        shaders.scatter_genomic(),
+        &bgls[..groups],
+        kind.mapped(),
+        surface_format,
+        sample_count,
+        (vs, fs, kind.label()),
+        lanes,
+    )
+}
+
 /// The 3D point pipelines (`TargetPipelines::view3d`, #132).
 pub(in crate::renderer) const VIEW3D_PIPELINES: usize = 10;
 

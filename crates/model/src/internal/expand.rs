@@ -856,6 +856,9 @@ impl Config {
                 unit: _,
                 // Row striping, each chart's own style.
                 category_bands: _,
+                // The hidden left axis carries the segment table through
+                // `hidden_axis` below.
+                genomic: _,
             } = left_y;
             let mut left = hidden_axis(followed_y, crate::defaults::axis_options_y());
             left.out_margin = *out_margin;
@@ -1140,6 +1143,8 @@ fn hidden_colorbar(bar: &ColorBarOptions) -> ColorBarOptions {
         unit: _,
         // Row striping, each chart's own style.
         category_bands: _,
+        // A colourbar axis is never genomic (validation refuses it).
+        genomic: _,
     } = axis;
     let mut hidden = crate::defaults::color_bar_options();
     hidden.visible = false;
@@ -1210,6 +1215,8 @@ fn copy_axis_range(from: &AxisOptions, to: &mut AxisOptions) {
         unit,
         // Row striping, each chart's own style.
         category_bands: _,
+        // The segment table is part of the mapping (#645), like the cuts.
+        genomic,
     } = from;
     to.scale = scale.clone();
     to.min = *min;
@@ -1242,6 +1249,7 @@ fn copy_axis_range(from: &AxisOptions, to: &mut AxisOptions) {
     to.category_window = *category_window;
     to.breaks.clone_from(breaks);
     to.unit = *unit;
+    to.genomic.clone_from(genomic);
 }
 
 /// Whether an axis keeps its range, scale and direction: what decides which
@@ -1256,6 +1264,7 @@ fn same_axis_range(a: &AxisOptions, b: &AxisOptions) -> bool {
         bool,
         Option<[f64; 2]>,
         Option<&'a AxisBreaks>,
+        Option<&'a crate::genomic::GenomicAxis>,
     );
     fn range(axis: &AxisOptions) -> Range<'_> {
         let AxisOptions {
@@ -1292,6 +1301,8 @@ fn same_axis_range(a: &AxisOptions, b: &AxisOptions) -> bool {
             unit: _,
             // Row striping, each chart's own style.
             category_bands: _,
+            // The segment table is part of the mapping (#645).
+            genomic,
         } = axis;
         (
             scale.clone(),
@@ -1300,6 +1311,7 @@ fn same_axis_range(a: &AxisOptions, b: &AxisOptions) -> bool {
             *inverted,
             *category_window,
             breaks.as_ref(),
+            genomic.as_ref(),
         )
     }
     // The categories are the range; each one's own label offset (#309) is
@@ -1358,6 +1370,9 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         unit: _,
         // A hidden axis draws no bands.
         category_bands: _,
+        // The segment table places the data (#645): part of the transform
+        // the hidden axis carries.
+        genomic,
     } = axis;
     let AxisOptions {
         scale: _,
@@ -1385,6 +1400,7 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         breaks: _,
         unit: _,
         category_bands: _,
+        genomic: _,
     } = template;
     let (min, max) = axis.data_range();
     with_hidden_text(AxisOptions {
@@ -1413,6 +1429,7 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         breaks: breaks.clone(),
         unit: None,
         category_bands: None,
+        genomic: genomic.clone(),
     })
 }
 
@@ -3033,6 +3050,8 @@ mod tests {
             x_column: "positions".into(),
             y_column: format!("{id}.values"),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type,
         };
         let color = crate::Color::from_rgb8(40, 120, 200);

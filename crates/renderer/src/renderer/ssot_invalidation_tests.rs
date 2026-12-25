@@ -2179,6 +2179,7 @@ fn config_fields_are_classified() {
         breaks: _, // breaks (None -> Some) + break_edits(): ranges/style/gap Packed, mark/frames Prefix
         unit: _,   // axis!(...).unit + bar!/overlay! + log_unit_edits(): Prefix
         category_bands: _, // category_edits(): bottom Changed, top Unchanged
+        genomic: _, // genomic_axis_edits(): segments/order/gap rewrite the start table, no upload
     } = model::internal::fields::axis_options(top_x);
     let model::internal::fields::LabelStyleFields {
         visible: _,
@@ -3974,5 +3975,152 @@ fn monotonic_edits_refresh_first_frame_or_go_through_the_full_call() {
         frame(&mut r, id, true).0,
         fresh_frame(&edited, &series, "h"),
         "x range"
+    );
+}
+
+/// A resident scatter series on a genomic `bottom_x` (#645): segment
+/// lengths 1.0, 0.5 and 0.8, the axis over the full drawn range.
+#[cfg(feature = "genomic")]
+fn baseline_with_genomic() -> Config {
+    use crate::genomic::{GenomicAxis, GenomicSegment};
+    let mut c = baseline();
+    let genomic = GenomicAxis::new(vec![
+        GenomicSegment::new("chr1", 1.0),
+        GenomicSegment::new("chr2", 0.5),
+        GenomicSegment::new("chr3", 0.8),
+    ]);
+    let (min, max) = genomic.full_range();
+    c.bottom_x.min = min;
+    c.bottom_x.max = max;
+    c.bottom_x.genomic = Some(genomic);
+    c
+}
+
+#[cfg(feature = "genomic")]
+fn genomic_fixture(config: &Config) -> (Renderer, ChartId) {
+    use crate::data_config::{DataScatterStyleConfig, ScatterShape, XySeries};
+    let (device, queue) = data_render::shared_device().unwrap();
+    let mut r = Renderer::try_new_with_sample_count(
+        RendererDevice::new(device, queue).expect("figgy poll thread"),
+        wgpu::TextureFormat::Rgba8Unorm,
+        4096,
+        1,
+    )
+    .unwrap();
+    let segments: Vec<u32> = vec![0, 0, 1, 1, 2, 2, 2, 0];
+    let positions: Vec<f32> = vec![0.1, 0.6, 0.1, 0.4, 0.05, 0.3, 0.7, 0.9];
+    let (_, y) = values();
+    r.add_column("seg", &segments).unwrap();
+    r.add_column("x", &positions).unwrap();
+    r.add_column("a", &y).unwrap();
+    let series = SeriesConfig::new(
+        "s",
+        "x",
+        "a",
+        DataRenderType::Xy(XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::new(1.0, 0.0, 0.0, 1.0))
+                .with_point_shape(ScatterShape::SquareFilled)
+                .with_point_size(6.0),
+        )),
+    )
+    .with_x_segment_column(Some("seg".into()));
+    let id = r.register_chart(config.clone(), vec![series]).unwrap();
+    (r, id)
+}
+
+/// Every field of `GenomicAxis`, one edit each (#645). The segment lengths,
+/// the order (a reorder, a hidden segment) and the gap move the data: the
+/// start table is written again, and no column is uploaded or allocated. A
+/// segment name is tick text only.
+#[cfg(feature = "genomic")]
+#[test]
+fn ssot_genomic_axis_edits_rewrite_the_start_table_without_upload() {
+    use std::sync::Arc;
+    let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
+        .lock()
+        .unwrap();
+    fn genomic(c: &mut Config) -> &mut crate::genomic::GenomicAxis {
+        c.bottom_x.genomic.as_mut().unwrap()
+    }
+    let cases: [(&str, fn(&mut Config), bool); 5] = [
+        (
+            "genomic.order (reverse)",
+            |c| genomic(c).order = Some(Arc::from([2u32, 1, 0])),
+            true,
+        ),
+        (
+            "genomic.order (hide chr2)",
+            |c| genomic(c).order = Some(Arc::from([0u32, 2])),
+            true,
+        ),
+        (
+            "genomic.gap_fraction",
+            |c| genomic(c).gap_fraction = 0.1,
+            true,
+        ),
+        (
+            "genomic.segments[1].length",
+            |c| Arc::make_mut(&mut genomic(c).segments)[1].length = 0.9,
+            true,
+        ),
+        (
+            "genomic.segments[0].name",
+            |c| Arc::make_mut(&mut genomic(c).segments)[0].name = "chrX".into(),
+            false,
+        ),
+    ];
+    let c = baseline_with_genomic();
+    let mut failures = Vec::new();
+    for (name, apply, moves_data) in cases {
+        let (mut r, id) = genomic_fixture(&c);
+        let (before, _) = frame(&mut r, id, true);
+        let memory = r.gpu_memory_usage();
+        let revisions = r.chart_states[&id].revisions;
+        let mut next = c.clone();
+        apply(&mut next);
+        assert_ne!(next, c, "{name} must edit the config");
+        r.set_chart_config(id, next.clone()).unwrap();
+        let updated = r.chart_states[&id].revisions;
+        let (actual, _) = frame(&mut r, id, true);
+        let (mut fresh, fresh_id) = genomic_fixture(&next);
+        let (expected, _) = frame(&mut fresh, fresh_id, true);
+        let mut check = |ok: bool, msg: &str| {
+            if !ok {
+                failures.push(format!("{name}: {msg}"));
+            }
+        };
+        check(
+            actual == expected,
+            "first updated frame differs from a fresh render",
+        );
+        check(actual != before, "edit did not change visible pixels");
+        check(
+            (updated.view != revisions.view) == moves_data,
+            "view revision does not follow whether the data moved",
+        );
+        check(
+            updated.raster != revisions.raster,
+            "axis chrome was not redrawn",
+        );
+        check(
+            updated.series == revisions.series && updated.data == revisions.data,
+            "an axis edit changed the series or data revision",
+        );
+        check(
+            r.gpu_memory_usage()
+                .creations_of(GpuResourceKind::ColumnPool)
+                == memory.creations_of(GpuResourceKind::ColumnPool),
+            "an axis edit allocated column memory",
+        );
+        let (again, _) = frame(&mut r, id, true);
+        check(again == actual, "second frame changed after the first");
+    }
+    drop(_fonts);
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
     );
 }

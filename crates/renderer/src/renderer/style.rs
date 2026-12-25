@@ -1302,6 +1302,8 @@ impl Renderer {
             x_column: _,
             y_column: _,
             z_column: _,
+            x_segment_column: _,
+            y_segment_column: _,
             render_type,
         } = model::internal::fields::series_config(cfg);
         let series_salt = crate::sketch::fnv1a(series_id);

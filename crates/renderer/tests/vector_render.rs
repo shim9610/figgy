@@ -1298,6 +1298,35 @@ fn resolve_extent(renderer: &Renderer, series: &SeriesConfig) -> GpuSeriesExtent
     test_gpu::block_on(ticket.resolve()).unwrap().unwrap()
 }
 
+/// A data-scaled point vector's extent follows its pivot (#712): a middle
+/// pivot centres each arrow on its anchor and a tip pivot ends it there, so
+/// the fit covers the arrows as drawn, not the tail-anchored ones.
+#[test]
+fn data_scaled_point_extent_respects_pivot() {
+    let Some(mut renderer) = try_renderer() else {
+        return;
+    };
+    point_fixture(
+        &mut renderer,
+        &[(0.0, 0.0), (1.0, 1.0)],
+        &[(1.0, 2.0), (1.0, 2.0)],
+    );
+    test_gpu::block_on(renderer.ensure_errorbar_extent_engine()).unwrap();
+    for (pivot, x, y) in [
+        (VectorPivot::Tail, (0.0, 4.0), (0.0, 7.0)),
+        (VectorPivot::Middle, (-1.5, 2.5), (-3.0, 4.0)),
+        (VectorPivot::Tip, (-3.0, 1.0), (-6.0, 1.0)),
+    ] {
+        let ext = resolve_extent(&renderer, &points("arrows", data(3.0).with_pivot(pivot)));
+        assert_eq!((ext.x.min, ext.x.max), x, "{pivot:?}");
+        assert_eq!((ext.y.min, ext.y.max), y, "{pivot:?}");
+        // A pixel-scaled arrow keeps fitting its anchors whatever the pivot.
+        let ext = resolve_extent(&renderer, &points("arrows", pixels(3.0).with_pivot(pivot)));
+        assert_eq!((ext.x.min, ext.x.max), (0.0, 1.0), "{pivot:?}");
+        assert_eq!((ext.y.min, ext.y.max), (0.0, 1.0), "{pivot:?}");
+    }
+}
+
 /// Auto fit includes the tips of data-scaled point vectors, because a tip is
 /// a data coordinate; a pixel-scaled vector fits its anchors only, and a
 /// grid fits its anchors.

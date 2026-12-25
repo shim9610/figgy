@@ -3790,7 +3790,7 @@ fn error_bars_pick_where_their_stems_and_caps_are_drawn() {
                     scale,
                     None,
                     &format!("{what} {kind} bars"),
-                    MSAA_EDGE,
+                    STRICT,
                 );
                 assert!(painted > 40, "{what} {kind} at {scale}x: {painted}");
             }
@@ -3921,7 +3921,7 @@ fn stems_pick_where_they_paint() {
                     scale,
                     window,
                     &format!("{what} {kind} stems"),
-                    MSAA_EDGE,
+                    STRICT,
                 );
                 assert!(painted > 40, "{what} {kind} at {scale}x: {painted}");
             }

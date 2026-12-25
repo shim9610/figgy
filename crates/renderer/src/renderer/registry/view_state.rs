@@ -77,6 +77,9 @@ impl AxisViewState {
             unit: _,
             // Row striping: style, not how data maps (#357).
             category_bands: _,
+            // A view moves the range; the segment table stays on the axis,
+            // like the cut ranges (#645).
+            genomic: _,
         } = model::internal::fields::axis_options(axis);
         let (min, max) = match axis.categories {
             Some(_) => axis.data_range(),

@@ -336,6 +336,8 @@ mod tests {
             x_column: "x".into(),
             y_column: "y".into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::TriMesh(mesh),
         }
     }

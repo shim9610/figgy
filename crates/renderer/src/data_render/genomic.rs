@@ -1,0 +1,314 @@
+//! Genomic coordinate axes on the GPU (#645): the start table beside the
+//! transform and the layout of a genomic pipeline's group 0.
+//!
+//! The table is the one copy of the drawn segment starts (CLAUDE.md
+//! rule 2): written straight into mapped memory from the configuration
+//! ([`model::genomic::GenomicAxis::starts`]) when a panel's genomic axes
+//! change, read by the genomic entries (`common/genomic.wgsl`, whose header
+//! comment is the layout), and never kept on the CPU.
+
+use crate::config::Config;
+
+/// Header pairs before the x axis' starts: `[x count, 1.0]` and
+/// `[y count, NaN]`. The NaN is what a row past the table reads (a browser
+/// refuses a NaN constant in WGSL); the 1.0 keeps the shader's two-sum
+/// from being folded away (`genomic_pair_add`). The y starts follow the x
+/// ones.
+const HEADER_PAIRS: u64 = 2;
+
+/// Bytes per `(hi, lo)` pair of the table.
+const PAIR_BYTES: u64 = 8;
+
+/// The group 0 layout of a genomic pipeline: the transform uniform at
+/// binding 0, as every data pipeline has it, and the start table at
+/// binding 1.
+pub fn create_genomic_transform_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let stages = wgpu::ShaderStages::VERTEX_FRAGMENT.union(wgpu::ShaderStages::COMPUTE);
+    crate::gpu_compile::bind_group_layout(
+        device,
+        &wgpu::BindGroupLayoutDescriptor {
+            label: Some("figgy genomic transform bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: stages,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: stages,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        },
+    )
+}
+
+/// The transform uniform and the start table bound into the layout above.
+pub fn create_genomic_transform_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    transform: &wgpu::Buffer,
+    starts: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("figgy genomic transform bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: transform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: starts.as_entire_binding(),
+            },
+        ],
+    })
+}
+
+/// The segment tables a panel's data is placed on: its `bottom_x` and
+/// `left_y` genomic axes, either absent. `None` when neither is genomic.
+pub fn genomic_axes(config: &Config) -> Option<[Option<&model::genomic::GenomicAxis>; 2]> {
+    let axes = [
+        config.bottom_x.genomic.as_ref(),
+        config.left_y.genomic.as_ref(),
+    ];
+    (axes[0].is_some() || axes[1].is_some()).then_some(axes)
+}
+
+/// The byte size of the start table of `axes`: the header and one pair per
+/// segment of each table. `None` past the address space.
+pub fn starts_table_bytes(axes: [Option<&model::genomic::GenomicAxis>; 2]) -> Option<u64> {
+    let pairs = axes
+        .iter()
+        .map(|axis| axis.map_or(0, |axis| axis.segments.len() as u64))
+        .try_fold(HEADER_PAIRS, u64::checked_add)?;
+    pairs.checked_mul(PAIR_BYTES)
+}
+
+/// Write the start table of `axes` into `dst`, the mapped table of
+/// [`starts_table_bytes`] bytes, as `common/genomic.wgsl` reads it: the
+/// header, then each table by segment index, a hidden segment as NaN.
+/// `false` when `dst` is not that size or a count does not fit a `u32`.
+pub fn write_starts(
+    axes: [Option<&model::genomic::GenomicAxis>; 2],
+    dst: &mut wgpu::WriteOnly<'_, [u8]>,
+) -> bool {
+    if starts_table_bytes(axes) != Some(dst.len() as u64) {
+        return false;
+    }
+    let count = |axis: Option<&model::genomic::GenomicAxis>| {
+        u32::try_from(axis.map_or(0, |axis| axis.segments.len())).ok()
+    };
+    let (Some(x_count), Some(y_count)) = (count(axes[0]), count(axes[1])) else {
+        return false;
+    };
+    let Some(y_base) = (HEADER_PAIRS as u32).checked_add(x_count) else {
+        return false;
+    };
+    let mut put = |pair: usize, words: [u32; 2]| {
+        let at = pair * PAIR_BYTES as usize;
+        let mut bytes = [0u8; PAIR_BYTES as usize];
+        bytes[..4].copy_from_slice(&words[0].to_le_bytes());
+        bytes[4..].copy_from_slice(&words[1].to_le_bytes());
+        dst.slice(at..at + PAIR_BYTES as usize)
+            .copy_from_slice(&bytes);
+    };
+    let nan = f32::NAN.to_bits();
+    put(0, [x_count, 1.0f32.to_bits()]);
+    put(1, [y_count, nan]);
+    for (axis, base) in [(axes[0], HEADER_PAIRS as usize), (axes[1], y_base as usize)] {
+        let Some(axis) = axis else {
+            continue;
+        };
+        for index in 0..axis.segments.len() {
+            put(base + index, [nan, nan]);
+        }
+        for drawn in axis.starts() {
+            let (hi, lo) = crate::data::split_f64_to_f32_pair(drawn.start);
+            put(base + drawn.index as usize, [hi.to_bits(), lo.to_bits()]);
+        }
+    }
+    true
+}
+
+/// A panel's start table and its group 0 (#645): the table buffer, the
+/// bind group with the panel's transform beside it, and the axes it was
+/// written from.
+///
+/// `source` holds the configuration's own segment, order and gap values
+/// (the `Arc`s are shared, not copied): a later configuration whose tables
+/// are the same allocations with the same gap is the table already written
+/// ("shared storage" in "Identity and staleness checks",
+/// `ARCHITECTURE.md`). Any other edit writes the table again.
+pub struct GenomicStarts {
+    buffer: crate::gpu_memory::TrackedBuffer,
+    pub(crate) bind_group: wgpu::BindGroup,
+    source: [Option<model::genomic::GenomicAxis>; 2],
+}
+
+/// Whether two axes are the same tables: shared segment and order storage
+/// and the same gap fraction.
+fn same_axis(
+    a: Option<&model::genomic::GenomicAxis>,
+    b: Option<&model::genomic::GenomicAxis>,
+) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            std::sync::Arc::ptr_eq(&a.segments, &b.segments)
+                && match (&a.order, &b.order) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                    _ => false,
+                }
+                && a.gap_fraction.to_bits() == b.gap_fraction.to_bits()
+        }
+        _ => false,
+    }
+}
+
+/// A start table of `axes`, written directly into the buffer's mapped
+/// memory and charged to `ledger`.
+pub fn create_starts_table(
+    device: &wgpu::Device,
+    ledger: &std::sync::Arc<crate::gpu_memory::GpuLedger>,
+    axes: [Option<&model::genomic::GenomicAxis>; 2],
+) -> crate::Result<crate::gpu_memory::TrackedBuffer> {
+    let bytes = starts_table_bytes(axes).ok_or(crate::FiggyError::internal(
+        "a genomic start table past the address space",
+    ))?;
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("figgy genomic starts"),
+        size: bytes,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: true,
+    });
+    let written = match buffer.slice(..).get_mapped_range_mut() {
+        Ok(mut mapped) => write_starts(axes, &mut mapped.slice(..)),
+        Err(_) => false,
+    };
+    buffer.unmap();
+    if !written {
+        return Err(crate::FiggyError::internal(
+            "the genomic start table layout",
+        ));
+    }
+    Ok(crate::gpu_memory::TrackedBuffer::new(
+        ledger,
+        crate::gpu_memory::GpuResourceKind::Uniform,
+        buffer,
+    ))
+}
+
+impl GenomicStarts {
+    /// Bring `slot` to `config`'s genomic axes: drop it when the panel has
+    /// none, keep it when the axes are the tables it holds, write the
+    /// table in place when only the values changed at the same size, and
+    /// create a mapped buffer written directly otherwise. `transform` is
+    /// the panel's transform uniform, bound beside the table.
+    pub fn refresh(
+        slot: &mut Option<Self>,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        ledger: &std::sync::Arc<crate::gpu_memory::GpuLedger>,
+        transform: &wgpu::Buffer,
+        config: &Config,
+    ) -> crate::Result<()> {
+        let Some(axes) = genomic_axes(config) else {
+            *slot = None;
+            return Ok(());
+        };
+        if let Some(held) = slot.as_ref()
+            && same_axis(held.source[0].as_ref(), axes[0])
+            && same_axis(held.source[1].as_ref(), axes[1])
+        {
+            return Ok(());
+        }
+        let bytes = starts_table_bytes(axes).ok_or(crate::FiggyError::internal(
+            "a genomic start table past the address space",
+        ))?;
+        let source = [axes[0].cloned(), axes[1].cloned()];
+        if let Some(held) = slot.as_mut()
+            && held.buffer.size() == bytes
+            && let Some(size) = wgpu::BufferSize::new(bytes)
+            && let Some(mut view) = queue.write_buffer_with(&held.buffer, 0, size)
+        {
+            if !write_starts(axes, &mut view.slice(..)) {
+                return Err(crate::FiggyError::internal(
+                    "the genomic start table layout",
+                ));
+            }
+            held.source = source;
+            return Ok(());
+        }
+        let buffer = create_starts_table(device, ledger, axes)?;
+        let layout = create_genomic_transform_bind_group_layout(device);
+        let bind_group = create_genomic_transform_bind_group(device, &layout, transform, &buffer);
+        *slot = Some(Self {
+            buffer,
+            bind_group,
+            source,
+        });
+        Ok(())
+    }
+
+    /// The table buffer, bound beside a `Panels` piece's transform.
+    pub fn buffer(&self) -> &wgpu::Buffer {
+        &self.buffer
+    }
+
+    /// Whether this table was written from `config`'s genomic axes.
+    pub fn matches(&self, config: &Config) -> bool {
+        genomic_axes(config).is_some_and(|axes| {
+            same_axis(self.source[0].as_ref(), axes[0])
+                && same_axis(self.source[1].as_ref(), axes[1])
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use model::genomic::{GenomicAxis, GenomicSegment};
+
+    #[test]
+    fn the_table_holds_the_header_and_each_start_by_index() {
+        let x = GenomicAxis::new(vec![
+            GenomicSegment::new("a", 10.0),
+            GenomicSegment::new("b", 20.0),
+            GenomicSegment::new("c", 30.0),
+        ])
+        .with_order(Some(vec![2, 0].into()));
+        let axes = [Some(&x), None];
+        let bytes = starts_table_bytes(axes).unwrap();
+        assert_eq!(bytes, (2 + 3) * 8);
+        let mut table = vec![0u8; bytes as usize];
+        assert!(write_starts(
+            axes,
+            &mut wgpu::WriteOnly::from_mut(&mut table[..])
+        ));
+        let word = |i: usize| u32::from_le_bytes(table[i * 4..i * 4 + 4].try_into().unwrap());
+        assert_eq!([word(0), word(1), word(2)], [3, 1.0f32.to_bits(), 0]);
+        assert!(f32::from_bits(word(3)).is_nan());
+        // a starts after c (30 long, no gap); b is hidden; c starts at 0.
+        assert_eq!(f32::from_bits(word(4)), 30.0);
+        assert!(f32::from_bits(word(6)).is_nan());
+        assert_eq!(f32::from_bits(word(8)), 0.0);
+        assert!(!write_starts(
+            axes,
+            &mut wgpu::WriteOnly::from_mut(&mut table[..8])
+        ));
+    }
+}

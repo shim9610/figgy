@@ -139,19 +139,7 @@ fn vs_pick_ring_3d_mapped(in: VsZMappedIn, @builtin(instance_index) inst: u32) -
 
 @fragment
 fn fs_pick_ring(in: VsPickRingOut) -> @location(0) vec4<f32> {
-    if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
-        discard;
-    }
-    let radius = max(in.radius_px, 0.0);
-    let stroke = max(style.line_width_px, 0.5);
-    let half_px = radius + stroke * 0.5 + QUAD_MARGIN_PX;
-    let d = abs(length(in.local_pos * half_px) - radius) - stroke * 0.5;
-    let aa = max(fwidth(d), 0.5);
-    let alpha = 1.0 - smoothstep(-aa, aa, d);
-    if (alpha <= 0.0) {
-        discard;
-    }
-    return style.color_premul * alpha;
+    return pick_ring_fragment(in);
 }
 
 @vertex

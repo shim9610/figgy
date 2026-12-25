@@ -345,12 +345,28 @@ fn value_label_color(
             crate::data_config::CategoryBarLabels::Auto => stacked,
             _ => false,
         };
-        let c = bars.color;
-        if inside && c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722 < 0.55 {
+        if inside && !light_fill(bars.color) {
             return Color::WHITE;
         }
     }
     axis.label_style.color
+}
+
+/// Whether a bar of colour `c` is light enough for labels inside it in
+/// the value axis' tick label colour; a darker bar's are white.
+fn light_fill(c: Color) -> bool {
+    c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722 >= 0.55
+}
+
+/// Whether an automatic label of a grouped rose wedge that would reach
+/// past the ring may go inside the wedge (#714): its labels are baked in
+/// the tick label colour for the outside ([`value_label_color`]), which
+/// reads only over a light fill; over a dark one that label is hidden.
+fn wedge_label_reads_inside(render_type: &DataRenderType) -> bool {
+    render_type.category_bars().is_some_and(|bars| {
+        bars.labels.placement == crate::data_config::CategoryBarLabels::Auto
+            && light_fill(bars.color)
+    })
 }
 
 /// Whether the visible typed selection of `config` names series `cfg` (a
@@ -828,6 +844,7 @@ impl PrepareContext<'_> {
             scale,
             &group,
             value_label_ink(config, &cfg.render_type),
+            wedge_label_reads_inside(&cfg.render_type),
         ))
     }
 
@@ -867,6 +884,7 @@ impl PrepareContext<'_> {
             scale,
             &group,
             value_label_ink(config, &cfg.render_type),
+            wedge_label_reads_inside(&cfg.render_type),
         );
         data_render::create_value_label_data(
             self.device,

@@ -1181,6 +1181,7 @@ mod tests {
                                     texture_bg: None,
                                     third: None,
                                     view3d: None,
+                                    segments: None,
                                 }),
                                 selected_bars: vec![],
                                 selected_fields: vec![],

@@ -77,11 +77,15 @@ fn all_shader_compilation_times_and_entry_coverage() {
                 renderer.picker.data_kernels.ensure(&data, kernel).unwrap();
             }
             // The nearest-datum kernel in both projections (#381), and a
-            // molecule's bond kernel, created on its first pick (#560).
+            // molecule's bond kernel, created on its first pick (#560), and
+            // the genomic kernel, created on a genomic chart's first pick
+            // (#645).
             let mut nearest = crate::gpu_pick::NearestPickPipelines::new(set);
             nearest.ensure(&bundle);
             nearest.ensure_3d(&bundle);
             nearest.ensure_bonds_3d(&bundle);
+            #[cfg(feature = "genomic")]
+            nearest.ensure_genomic(&bundle);
         }
         // The vector export's marker emit (#752), created by the first
         // export with data marks, in the renderer's set.
