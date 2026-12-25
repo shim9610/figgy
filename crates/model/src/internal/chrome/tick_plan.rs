@@ -86,8 +86,8 @@ pub fn timestamp_tick_plan(
     measure: &dyn MeasureText,
 ) -> Option<crate::chrome::time::TimestampTickPlan> {
     // A categorical axis ignores its label format: its ticks are the
-    // category positions.
-    if axis.categories.is_some() {
+    // category positions. A genomic axis' are its segment boundaries.
+    if axis.categories.is_some() || axis.genomic.is_some() {
         return None;
     }
     let axis_len = crate::chrome::axis_len(&side, plot);

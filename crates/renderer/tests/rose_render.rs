@@ -673,6 +673,112 @@ fn value_labels_sit_past_the_arc_or_at_the_middle_radius() {
     }
 }
 
+/// An automatic label of a grouped wedge that reaches the ring would stand
+/// on the angular category labels past it (#714): it goes inside the wedge
+/// where it fits and its colour (the tick label colour) reads on a light
+/// fill, and is hidden over a dark one. Shorter wedges keep it past the
+/// arc, an explicit `Outside` keeps it there, and a dragged automatic label
+/// keeps the place its offset was measured from.
+#[test]
+fn automatic_labels_of_wedges_at_the_ring_stay_off_the_category_ring() {
+    const LIGHT: Color = Color::from_rgb8(254, 183, 85);
+    let mut r = renderer(&[("one", &ONE), ("two", &TWO)]);
+    let chart = chart(CategoryBarMode::Grouped, 4, (0.0, 20.0));
+    let (centre, _, _) = geometry(&chart, 1.0);
+    let labelled = |placement: CategoryBarLabels, offset: [f32; 2], colors: [Color; 2]| {
+        let mut s = [bars("one", colors[0]), bars("two", colors[1])];
+        for series in &mut s {
+            let DataRenderType::CategoryBars(CategoryBarSeries { labels, .. }) =
+                &mut series.render_type
+            else {
+                unreachable!()
+            };
+            labels.placement = placement;
+            labels.text = (0..4).map(|k| format!("{}", 10 * (k + 1))).collect();
+            labels.offsets = vec![offset; 4];
+        }
+        s
+    };
+    let auto = |r: &mut Renderer, colors| {
+        export(
+            r,
+            &chart,
+            &labelled(CategoryBarLabels::Auto, [0.0; 2], colors),
+            1.0,
+        )
+    };
+    let dark = auto(&mut r, [RED, BLUE]);
+    save("rose-labels-auto-at-ring-dark", &dark);
+    let light = auto(&mut r, [LIGHT, LIGHT]);
+    save("rose-labels-auto-at-ring-light", &light);
+    let outside = export(
+        &mut r,
+        &chart,
+        &labelled(CategoryBarLabels::Outside, [0.0; 2], [RED, BLUE]),
+        1.0,
+    );
+    let dragged = export(
+        &mut r,
+        &chart,
+        &labelled(CategoryBarLabels::Auto, [0.0, 0.5], [RED, BLUE]),
+        1.0,
+    );
+    for k in 0..4 {
+        for (m, value) in [(0, ONE[k]), (1, TWO[k])] {
+            let mid = mid_angle(&chart, 1.0, k, m, 2);
+            let r_end = radius_px(&chart, 1.0, value);
+            let past = at(centre, mid, r_end + 14.0);
+            let middle = at(centre, mid, r_end * 0.5);
+            let what = format!("category {k} member {m}");
+            if value >= 20.0 {
+                for img in [&dark, &light] {
+                    assert!(
+                        !any_within(img, past, 8.0, is_dark),
+                        "{what}: no automatic label past the ring"
+                    );
+                }
+                assert!(
+                    !any_within(&dark, middle, 12.0, is_light)
+                        && !any_within(&dark, middle, 12.0, is_dark),
+                    "{what}: no automatic label moved inside a dark wedge"
+                );
+                // At its middle radius, or just inside the arc where the
+                // edge of the data area already turned it back.
+                assert!(
+                    any_within(&light, middle, 12.0, is_dark)
+                        || any_within(&light, at(centre, mid, r_end - 24.0), 12.0, is_dark),
+                    "{what}: the automatic label inside a light wedge"
+                );
+                // Past the ring, or just inside the arc where the edge of
+                // the data area turns it back, as before #714.
+                let at_the_end = |img: &RasterImage| {
+                    any_within(img, past, 14.0, is_dark)
+                        || any_within(img, at(centre, mid, r_end - 24.0), 12.0, is_dark)
+                };
+                assert!(
+                    at_the_end(&outside),
+                    "{what}: an explicit outside label stays at the ring"
+                );
+                assert!(
+                    at_the_end(&dragged),
+                    "{what}: a dragged label stays where it was dragged from"
+                );
+            } else {
+                for img in [&dark, &light] {
+                    assert!(
+                        any_within(img, past, 14.0, is_dark),
+                        "{what}: a shorter wedge keeps its label past the arc"
+                    );
+                    assert!(
+                        !any_within(img, middle, 6.0, is_dark),
+                        "{what}: no label inside a shorter wedge"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// A polar subplot draws its own rose where the subplot is, and nothing
 /// of it in the parent's panel.
 #[test]

@@ -200,6 +200,7 @@ pub struct AxisOptionsFields<'a> {
     pub breaks: &'a Option<AxisBreaks>,
     pub unit: &'a Option<AxisUnit>,
     pub category_bands: &'a Option<CategoryBands>,
+    pub genomic: &'a Option<crate::genomic::GenomicAxis>,
 }
 
 /// Borrow every field of `value`.
@@ -230,6 +231,7 @@ pub fn axis_options(value: &crate::config::AxisOptions) -> AxisOptionsFields<'_>
         breaks,
         unit,
         category_bands,
+        genomic,
     } = value;
     AxisOptionsFields {
         scale,
@@ -257,6 +259,7 @@ pub fn axis_options(value: &crate::config::AxisOptions) -> AxisOptionsFields<'_>
         breaks,
         unit,
         category_bands,
+        genomic,
     }
 }
 
@@ -288,6 +291,7 @@ pub struct AxisOptionsFieldsMut<'a> {
     pub breaks: &'a mut Option<AxisBreaks>,
     pub unit: &'a mut Option<AxisUnit>,
     pub category_bands: &'a mut Option<CategoryBands>,
+    pub genomic: &'a mut Option<crate::genomic::GenomicAxis>,
 }
 
 /// Mutably borrow every field of `value`.
@@ -318,6 +322,7 @@ pub fn axis_options_mut(value: &mut crate::config::AxisOptions) -> AxisOptionsFi
         breaks,
         unit,
         category_bands,
+        genomic,
     } = value;
     AxisOptionsFieldsMut {
         scale,
@@ -345,6 +350,7 @@ pub fn axis_options_mut(value: &mut crate::config::AxisOptions) -> AxisOptionsFi
         breaks,
         unit,
         category_bands,
+        genomic,
     }
 }
 
@@ -1071,6 +1077,8 @@ pub struct SeriesConfigFields<'a> {
     pub x_column: &'a ColumnId,
     pub y_column: &'a ColumnId,
     pub z_column: &'a Option<ColumnId>,
+    pub x_segment_column: &'a Option<ColumnId>,
+    pub y_segment_column: &'a Option<ColumnId>,
     pub render_type: &'a DataRenderType,
 }
 
@@ -1083,6 +1091,8 @@ pub fn series_config(value: &crate::data_config::SeriesConfig) -> SeriesConfigFi
         x_column,
         y_column,
         z_column,
+        x_segment_column,
+        y_segment_column,
         render_type,
     } = value;
     SeriesConfigFields {
@@ -1092,6 +1102,8 @@ pub fn series_config(value: &crate::data_config::SeriesConfig) -> SeriesConfigFi
         x_column,
         y_column,
         z_column,
+        x_segment_column,
+        y_segment_column,
         render_type,
     }
 }

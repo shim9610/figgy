@@ -127,6 +127,11 @@ pub(crate) fn check_marks_series(panel: &Config, series: &SeriesConfig) -> Resul
     if panel.polar().is_some() {
         return refuse("a polar chart");
     }
+    // A genomic point is placed by its segment's start (#645), which the
+    // emit's entries do not read.
+    if panel.bottom_x.genomic.is_some() || panel.left_y.genomic.is_some() {
+        return refuse("a genomic axis");
+    }
     if panel.ternary().is_some() {
         return refuse("a ternary chart");
     }

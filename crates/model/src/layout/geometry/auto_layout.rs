@@ -648,6 +648,7 @@ fn auto_layout_pass(cfg: &mut Config, measure: &dyn MeasureText) -> bool {
 /// for its format: see [`auto_layout`].
 fn labels_too_long(axis: &AxisOptions, labels: &Probe) -> bool {
     axis.categories.is_none()
+        && axis.genomic.is_none()
         && matches!(
             axis.label_style.format,
             LabelFormat::Decimal | LabelFormat::Plain(_)

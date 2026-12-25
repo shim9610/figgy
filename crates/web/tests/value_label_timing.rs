@@ -24,7 +24,11 @@
 //! ends with the column pool's used bytes. `points-linear`,
 //! `points-probability` and `points-mercator` (#699) are 1,000 markers on a
 //! linear, a normal probability and a Web Mercator y axis; their later frame
-//! moves the x range.
+//! moves the x range. `rose-labels` (#714) is the `bars-labels` bars as a
+//! grouped rose with automatic labels, one wedge at the ring; `vector-fit`
+//! (#712) 1,000 data-scaled arrows centred on their anchors, whose line
+//! adds the first and a later `autoFitAll` (the first compiles the GPU
+//! extent kernel).
 
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
@@ -105,6 +109,57 @@ fn candles(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, vec![series])
 }
 
+/// The `vector-fit` scene's columns (#712): 1,000 anchors on a spiral and
+/// their components.
+fn vector_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let n = 1000;
+    let t: Vec<f64> = (0..n).map(|i| i as f64 / (n - 1) as f64).collect();
+    vec![
+        (
+            "vf.x",
+            t.iter().map(|t| 5.0 + 4.0 * t * (t * 25.0).cos()).collect(),
+        ),
+        (
+            "vf.y",
+            t.iter().map(|t| 5.0 + 4.0 * t * (t * 25.0).sin()).collect(),
+        ),
+        ("vf.u", t.iter().map(|t| -(t * 25.0).sin()).collect()),
+        ("vf.v", t.iter().map(|t| (t * 25.0).cos()).collect()),
+    ]
+}
+
+/// 1,000 arrows scaled in data units and centred on their anchors (#712).
+fn vector_fit(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{VectorComponents, VectorPivot, VectorScale, VectorStyle};
+    for axis in [
+        &mut config.bottom_x,
+        &mut config.left_y,
+        &mut config.right_y,
+    ] {
+        axis.min = 0.0;
+        axis.max = 10.0;
+    }
+    let style = VectorStyle::new()
+        .with_color(Color::from_rgb8(200, 40, 40))
+        .with_scale(VectorScale::Data { factor: 0.3 })
+        .with_pivot(VectorPivot::Middle)
+        .with_auto_scale(false);
+    let series = SeriesConfig::new(
+        "arrows",
+        "vf.x",
+        "vf.y",
+        DataRenderType::Vector(
+            renderer::VectorSeries::new(VectorComponents::Points {
+                u: "vf.u".into(),
+                v: "vf.v".into(),
+                w: None,
+            })
+            .with_style(style),
+        ),
+    );
+    (config, vec![series])
+}
+
 fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
     config.bottom_x.tick = TickVisibility::None;
     let radar = |id: &str, column: &str, values: &[f64], labelled: bool| {
@@ -172,10 +227,45 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
             ];
             (config, series)
         }
+        "rose-labels" => {
+            config.bottom_x.categories = Some(categories(3));
+            config.set_polar(Some(
+                PolarOptions::new()
+                    .with_zero_angle_degrees(90.0)
+                    .with_clockwise(true),
+            ));
+            config.set_bar_groups(Some(BarGroups::new().with_mode(CategoryBarMode::Grouped)));
+            for axis in [&mut config.left_y, &mut config.right_y] {
+                axis.min = 0.0;
+                axis.max = 20.0;
+            }
+            let bars = |id: &str, column: &str, text: &[&str]| {
+                SeriesConfig::new(
+                    id,
+                    "pos",
+                    column,
+                    DataRenderType::CategoryBars(
+                        CategoryBarSeries::new(Color::from_rgb8(254, 183, 85)).with_labels(
+                            CategoryBarSeriesLabels::new()
+                                .with_placement(CategoryBarLabels::Auto)
+                                .with_text(text.iter().map(|t| t.to_string()).collect()),
+                        ),
+                    ),
+                )
+            };
+            let series = vec![
+                bars("one", "one", &["10", "20", "5"]),
+                bars("two", "two", &["20", "10", "15"]),
+            ];
+            (config, series)
+        }
+        "vector-fit" => vector_fit(config),
         "candles" | "candles-inked" => candles(name, config),
         "hexbin" => hexbin(config),
         "xy" => xy(config),
-        "points-linear" | "points-probability" | "points-mercator" => points(name, config),
+        "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
+            points(name, config)
+        }
         "line" => {
             config.bottom_x.min = 0.0;
             config.bottom_x.max = 100.0;
@@ -350,13 +440,24 @@ fn points_columns() -> Vec<(&'static str, Vec<f64>)> {
         ("plin", t.iter().map(|t| 10.0 * t * t).collect()),
         ("pprob", t.iter().map(|t| 0.02 + 0.96 * t * t).collect()),
         ("pmerc", t.iter().map(|t| -60.0 + 130.0 * t * t).collect()),
+        // `points-genomic` (#645): the same x over four segments of 2.5.
+        (
+            "pseg",
+            t.iter().map(|t| (t * 4.0).floor().min(3.0)).collect(),
+        ),
+        (
+            "pgpos",
+            t.iter()
+                .map(|t| t * 10.0 - (t * 4.0).floor().min(3.0) * 2.5)
+                .collect(),
+        ),
     ]
 }
 
 fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
     use renderer::config::{AxisScale, ProbabilityScale};
     let (scale, min, max, column) = match name {
-        "points-linear" => (AxisScale::Linear, 0.0, 10.0, "plin"),
+        "points-linear" | "points-genomic" => (AxisScale::Linear, 0.0, 10.0, "plin"),
         "points-probability" => (
             AxisScale::Probability(ProbabilityScale::Normal),
             0.01,
@@ -386,6 +487,22 @@ fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         column,
         DataRenderType::Xy(renderer::data_config::XySeries::scatter(style)),
     );
+    // `points-genomic` (#645): x on a genomic axis of four segments, the
+    // y axis linear.
+    if name == "points-genomic" {
+        use renderer::genomic::{GenomicAxis, GenomicSegment};
+        let genomic = GenomicAxis::new(
+            (1..=4)
+                .map(|i| GenomicSegment::new(format!("chr{i}"), 2.5))
+                .collect::<Vec<_>>(),
+        );
+        (config.bottom_x.min, config.bottom_x.max) = genomic.full_range();
+        config.bottom_x.genomic = Some(genomic);
+        let series = series
+            .with_x_column("pgpos".into())
+            .with_x_segment_column(Some("pseg".into()));
+        return (config, vec![series]);
+    }
     (config, vec![series])
 }
 
@@ -402,7 +519,10 @@ async fn first_frame_and_first_pick() {
     let scene_columns = match name {
         "line" => line_columns(),
         "xy" => xy_columns(),
-        "points-linear" | "points-probability" | "points-mercator" => points_columns(),
+        "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
+            points_columns()
+        }
+        "vector-fit" => vector_columns(),
         _ => Vec::new(),
     };
     for (k, (id, values)) in scene_columns.into_iter().enumerate() {
@@ -492,6 +612,18 @@ async fn first_frame_and_first_pick() {
         .await
         .unwrap();
     let first_pick = now() - started;
+    // The GPU extent of the fit (#712): the first compiles the extent
+    // kernel, the later one reuses it.
+    let mut fit = String::new();
+    if name == "vector-fit" {
+        let started = now();
+        chart.auto_fit_all(0.05).await.unwrap();
+        let first = now() - started;
+        let started = now();
+        chart.auto_fit_all(0.05).await.unwrap();
+        let later = now() - started;
+        fit = format!(" first_fit_ms={first:.1} later_fit_ms={later:.1}");
+    }
     let status = chart.gpu_memory_status().unwrap();
     let pool = js_sys::Reflect::get(&status, &"pool".into()).unwrap();
     let pool_bytes = js_sys::Reflect::get(&pool, &"used_bytes".into())
@@ -499,7 +631,7 @@ async fn first_frame_and_first_pick() {
         .as_f64()
         .unwrap_or(f64::NAN);
     let line = format!(
-        "MEASURE scene={name} lanes={lanes} first_frame_ms={first_frame:.1} later_frame_ms={later_frame:.1} picker_ms={picker:.1} first_pick_ms={first_pick:.1} picked={} pool_bytes={pool_bytes}",
+        "MEASURE scene={name} lanes={lanes} first_frame_ms={first_frame:.1} later_frame_ms={later_frame:.1} picker_ms={picker:.1} first_pick_ms={first_pick:.1} picked={} pool_bytes={pool_bytes}{fit}",
         !picked.is_undefined()
     );
     console_log!("{line}");

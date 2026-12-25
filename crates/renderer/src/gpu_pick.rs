@@ -44,8 +44,17 @@ use engine::{GPU_PICK_DIRECT_SCAN_POINTS, GPU_PICK_WORKGROUP_SIZE, GpuPickTicket
 use engine::{ReduceResources, create_buffer_checked, gate_dispatch_layout, lane_base};
 #[cfg(target_arch = "wasm32")]
 pub(crate) use nearest::NEAREST_PICK_COMPILES;
+#[cfg(any(
+    test,
+    all(
+        feature = "genomic",
+        any(feature = "test-internals", target_arch = "wasm32")
+    )
+))]
+pub(crate) use nearest::NEAREST_PICK_GENOMIC_MODULE;
 pub(crate) use nearest::{
-    InkMaskRead, InkRead, InkSeries, NearestBonds, NearestPickPipelines, NearestSlot,
+    InkMaskRead, InkRead, InkSeries, NearestBonds, NearestGenomic, NearestPickPipelines,
+    NearestSlot, NearestStarts,
 };
 pub use nearest::{InkOwner, NearestDatum, NearestPick, NearestPickTicket};
 #[cfg(any(test, feature = "test-internals", target_arch = "wasm32"))]

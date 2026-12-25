@@ -3193,14 +3193,17 @@ impl crate::config::Config {
             if !item.x_column.is_empty() || !item.y_column.is_empty() || item.z_column.is_some() {
                 return Err(crate::RuleKind::FeynmanColumns);
             }
-            if self.polar().is_some()
-                || self.ternary().is_some()
-                || self.parallel().is_some()
-                || self.view_3d().is_some()
+            // The panel that owns the diagram decides its projection and X
+            // axis, not the root chart (#720).
+            let chart = self.series_chart(&item.series_id);
+            if chart.polar().is_some()
+                || chart.ternary().is_some()
+                || chart.parallel().is_some()
+                || chart.view_3d().is_some()
             {
                 return Err(crate::RuleKind::FeynmanChart);
             }
-            if self.bottom_x.categories.is_some() {
+            if chart.bottom_x.categories.is_some() {
                 return Err(crate::RuleKind::FeynmanNumericX);
             }
         }

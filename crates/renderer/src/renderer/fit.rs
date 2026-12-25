@@ -57,8 +57,10 @@ pub(super) struct FitSubplotStamp {
 pub(super) enum FitExtentParams {
     /// The extent is the columns' values alone.
     Columns,
-    /// A `Data`-scaled point vector: the tips are `anchor + factor * (u, v)`.
-    VectorTips { factor_bits: u64 },
+    /// A `Data`-scaled point vector: each arrow runs from
+    /// `anchor + tail * (u, v)` to `anchor + tip * (u, v)`, the factors of
+    /// its scale and pivot (`vector_arrow_factors`, #712).
+    VectorTips { tail_bits: u64, tip_bits: u64 },
     /// A histogram: the counts' extent includes the baseline, and the
     /// orientation decides which column is edges and which is counts.
     Histogram { baseline_bits: u64, orientation: u8 },
@@ -343,9 +345,13 @@ pub(super) fn build_fit_token_from_state(
                 style,
                 ..
             }) => match style.scale {
-                crate::data_config::VectorScale::Data { factor } => FitExtentParams::VectorTips {
-                    factor_bits: factor.to_bits(),
-                },
+                crate::data_config::VectorScale::Data { factor } => {
+                    let (tail, tip) = vector_arrow_factors(factor, style.pivot);
+                    FitExtentParams::VectorTips {
+                        tail_bits: tail.to_bits(),
+                        tip_bits: tip.to_bits(),
+                    }
+                }
                 crate::data_config::VectorScale::Pixels { .. } => FitExtentParams::Columns,
                 // #551: a variant this renderer does not know; covered by
                 // `VectorScale::ALL`. The extent is the columns'.
@@ -560,7 +566,10 @@ pub(super) fn begin_series_fit_extent_from_pool(
                         current_extent_handle(pool, "vector u", u)?,
                         current_extent_handle(pool, "vector v", v)?,
                     ],
-                    factor as f32,
+                    {
+                        let (tail, tip) = vector_arrow_factors(factor, style.pivot);
+                        (tail as f32, tip as f32)
+                    },
                 )
                 .map(Some)
         }
@@ -3736,4 +3745,20 @@ fn leads_category_bar_group(
             && config.layer_of_series(&other.series_id) == own
     })?;
     std::ptr::eq(leader, item).then_some(own)
+}
+
+/// The factors of a `Data`-scaled point vector's tail and tip along its
+/// components (#712): the arrow `factor * (u, v)` long, shifted by its
+/// pivot so the tail, the middle or the tip sits on the anchor, as the
+/// arrow fragment places it (`arrow.wgsl`).
+pub(crate) fn vector_arrow_factors(
+    factor: f64,
+    pivot: crate::data_config::VectorPivot,
+) -> (f64, f64) {
+    use crate::data_config::VectorPivot;
+    match pivot {
+        VectorPivot::Tail => (0.0, factor),
+        VectorPivot::Middle => (-0.5 * factor, 0.5 * factor),
+        VectorPivot::Tip => (-factor, 0.0),
+    }
 }

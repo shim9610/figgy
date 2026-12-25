@@ -229,6 +229,7 @@ pub(in crate::renderer) struct PreparedScatterLayer {
     pub(in crate::renderer) texture_bg: Option<wgpu::BindGroup>,
     pub(in crate::renderer) third: Option<ColumnHandle>,
     pub(in crate::renderer) view3d: Option<data_render::surface_mesh::View3dBinding>,
+    pub(in crate::renderer) segments: Option<[ColumnHandle; 2]>,
 }
 
 impl PreparedScatterLayer {
@@ -250,6 +251,7 @@ impl PreparedScatterLayer {
             texture_bg: layer.texture_bg.cloned(),
             third: layer.third,
             view3d: layer.view3d,
+            segments: layer.segments,
         }
     }
 
@@ -258,14 +260,16 @@ impl PreparedScatterLayer {
     }
 
     /// The layer as drawn with `transform` in place of its own transform
-    /// bind group when given: a `Panels` piece's moved map (#200).
+    /// bind group when given: a `Panels` piece's moved map (#200). A
+    /// genomic layer (#645) takes the piece's genomic group 0.
     pub(super) fn borrow_with<'a>(
         &'a self,
-        transform: Option<&'a wgpu::BindGroup>,
+        transform: Option<super::PieceBinding<'a>>,
     ) -> ColumnScatterLayer<'a> {
         ColumnScatterLayer {
             pipeline: &self.pipeline,
-            transform_bg: transform.unwrap_or(&self.transform_bg),
+            transform_bg: super::piece_transform(transform, self.segments.is_some())
+                .unwrap_or(&self.transform_bg),
             style_bg: &self.style_bg,
             style_map_bg: self.style_map_bg.as_ref(),
             value_map_bg: self.value_map_bg.as_ref(),
@@ -280,6 +284,7 @@ impl PreparedScatterLayer {
             texture_bg: self.texture_bg.as_ref(),
             third: self.third,
             view3d: self.view3d.clone(),
+            segments: self.segments,
         }
     }
 }
@@ -301,6 +306,7 @@ pub(in crate::renderer) struct PreparedPickRingLayer {
     pub(in crate::renderer) instance: u32,
     pub(in crate::renderer) third: Option<ColumnHandle>,
     pub(in crate::renderer) view3d: Option<data_render::surface_mesh::View3dBinding>,
+    pub(in crate::renderer) segments: Option<[ColumnHandle; 2]>,
 }
 
 pub(in crate::renderer) struct PreparedBarSelectionLayer {

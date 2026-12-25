@@ -293,11 +293,36 @@ impl Renderer {
                 } else {
                     None
                 };
+                // A series on a genomic axis (#645): its segment columns and
+                // the panel's start table, placed by the genomic kernel.
+                let genomic = match position.map(|position| &inputs.series[position]) {
+                    Some(cfg) if crate::renderer::device::series_on_genomic_axis(cfg) => {
+                        let segments = |id: &Option<crate::data::ColumnId>| match id {
+                            Some(id) => lane(id),
+                            None => Some((0, 0)),
+                        };
+                        let (Some(x), Some(y)) = (
+                            segments(&cfg.x_segment_column),
+                            segments(&cfg.y_segment_column),
+                        ) else {
+                            continue;
+                        };
+                        let Some(starts) = self.genomic_pick_starts(state, panel)? else {
+                            continue;
+                        };
+                        Some(crate::gpu_pick::NearestGenomic {
+                            segments: [x, y],
+                            starts,
+                        })
+                    }
+                    _ => None,
+                };
                 slots.push(crate::gpu_pick::NearestSlot {
                     query,
                     layer,
                     view3d,
                     bonds,
+                    genomic,
                 });
                 descriptors.push(descriptor);
             }
@@ -413,5 +438,39 @@ impl Renderer {
         let ink =
             crate::gpu_pick::InkRead::submit(&active.engine.handles(), &masks, cursor, reach)?;
         Ok(crate::gpu_pick::GpuPickTicket::from_nearest(nearest, ink))
+    }
+}
+
+impl Renderer {
+    /// The start table a pick of a series on `panel`'s genomic axes reads
+    /// (#645): the chart's ink view's when one of its panels was written
+    /// from the same tables, else one written for this pick. `None` when
+    /// the panel has no genomic axis.
+    #[cfg_attr(not(feature = "genomic"), allow(unused_variables))]
+    pub(in crate::renderer) fn genomic_pick_starts(
+        &self,
+        state: &ChartRenderState,
+        panel: &Config,
+    ) -> std::result::Result<Option<crate::gpu_pick::NearestStarts>, crate::gpu_pick::GpuPickError>
+    {
+        #[cfg(feature = "genomic")]
+        {
+            if let Some(view) = state.ink_view.as_ref()
+                && let Some(held) = std::iter::once(view)
+                    .chain(&view.overlay_views)
+                    .filter_map(|view| view.genomic.as_ref())
+                    .find(|held| held.matches(panel))
+            {
+                return Ok(Some(crate::gpu_pick::NearestStarts::held(held.buffer())));
+            }
+            let Some(axes) = data_render::genomic_axes(panel) else {
+                return Ok(None);
+            };
+            let table = data_render::create_starts_table(&self.device, &self.gpu_ledger, axes)
+                .map_err(crate::gpu_pick::GpuPickError::from_figgy)?;
+            Ok(Some(crate::gpu_pick::NearestStarts::written(table)))
+        }
+        #[cfg(not(feature = "genomic"))]
+        Ok(None)
     }
 }
