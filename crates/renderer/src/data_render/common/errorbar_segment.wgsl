@@ -220,6 +220,51 @@ fn errorbar_sketch_offset(amp: f32, seed: u32, seg: u32, at_a: bool) -> f32 {
     return amp * sketch_noise(lattice, seed);
 }
 
+// ───── one-pixel floor (#765) ─────
+// A flat stroke quad thinner than one device pixel is drawn one pixel wide
+// across, its colour weighed by its width: an axis-aligned quad one pixel
+// wide covers exactly one pixel centre across wherever it falls, so a
+// stroke `w < 1` px wide leaves `w` px of ink on a single-sample target
+// instead of vanishing between pixel centres. A stroke of zero (or NaN)
+// width draws nothing; one a pixel or wider is drawn as given. Only draw
+// entries apply it: picks and the vector export measure the bare quad.
+// Error bars and stems, box plot strokes, range bar whiskers and
+// connectors and histogram bars use it.
+
+// The drawn extent of a stroke `extent_px` wide (its magnitude) and the
+// weight of its colour.
+struct StrokeFloor {
+    extent: f32,
+    weight: f32,
+};
+
+fn stroke_floor(extent_px: f32) -> StrokeFloor {
+    let e = abs(extent_px);
+    if (!(e > 0.0)) {
+        return StrokeFloor(0.0, 0.0);
+    }
+    return StrokeFloor(max(e, 1.0), min(e, 1.0));
+}
+
+// `rect` (x0, y0, x1, y1), `px_per_unit` pixels per unit along x and y,
+// with each side under a pixel grown about its centre to one pixel (its
+// corners keep their order), and the product of the two weights. A side a
+// pixel or wider keeps its coordinates exactly.
+struct RectFloor {
+    rect: vec4<f32>,
+    weight: f32,
+};
+
+fn rect_floor(rect: vec4<f32>, px_per_unit: vec2<f32>) -> RectFloor {
+    let size = (rect.zw - rect.xy) * px_per_unit;
+    let fx = stroke_floor(size.x);
+    let fy = stroke_floor(size.y);
+    // Half the growth in units, signed with the side's direction; zero for
+    // a side a pixel or wider or of zero width.
+    let grow = select(vec2<f32>(0.0), (vec2<f32>(fx.extent, fy.extent) - abs(size)) * 0.5 / px_per_unit, abs(size) > vec2<f32>(0.0)) * sign(size);
+    return RectFloor(vec4<f32>(rect.xy - grow, rect.zw + grow), fx.weight * fy.weight);
+}
+
 // ───── per-point error-bar styles (Precise) ─────
 // The style rows the mapped entry binds (group 2 bindings 5-6) and the pick
 // reads after the marker rows: a slot's mask says which channels it sets.

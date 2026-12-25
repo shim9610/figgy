@@ -118,7 +118,7 @@ fn fs_stem(in: StemOut) -> @location(0) vec4<f32> {
     if (!dash_pattern_on(in.along_px, style.dash, style.dash_len)) {
         discard;
     }
-    return style.color_premul * errorbar_floor(style.line_width_px * 0.5).weight;
+    return style.color_premul * stroke_floor(style.line_width_px).weight;
 }
 
 @vertex

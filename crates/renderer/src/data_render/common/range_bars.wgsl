@@ -299,7 +299,11 @@ fn range_flat_vertex(vi: u32, rect: RangeRect, color: vec4<f32>) -> RangeVsOut {
     if (!rect.ok) {
         return out;
     }
-    let p = box_quad_corner(vi, rect.rect, 0.0);
+    // A side under a pixel is drawn one pixel wide, the colour weighed by
+    // its width (#765).
+    let fl = rect_floor(rect.rect, vec2<f32>(1.0));
+    out.fill = color * fl.weight;
+    let p = box_quad_corner(vi, fl.rect, 0.0);
     out.local = p;
     out.pos = box_px_to_clip(p);
     return out;

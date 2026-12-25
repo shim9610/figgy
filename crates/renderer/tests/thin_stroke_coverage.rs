@@ -481,7 +481,10 @@ fn strokes_a_pixel_or_wider_draw_as_before() {
             .zip(reference.chunks_exact(4))
             .filter(|(a, b)| a != b)
             .count();
-        assert_eq!(differ, 0, "{scale}x: {differ} pixels differ from the flat quads");
+        assert_eq!(
+            differ, 0,
+            "{scale}x: {differ} pixels differ from the flat quads"
+        );
     }
 }
 

@@ -31,7 +31,8 @@ fn fs_range_bars(in: RangeVsOut) -> @location(0) vec4<f32> {
         }
         return c;
     }
-    // A whisker or a connector is a flat quad, as an error bar is.
+    // A whisker or a connector is a flat quad at the one-pixel floor, as an
+    // error bar is.
     return in.fill;
 }
 

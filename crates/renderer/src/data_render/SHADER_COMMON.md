@@ -1266,6 +1266,10 @@ fn errorbar_segment(seg: u32, s: ErrorBarSample, stroke: ErrorBarStroke) -> Erro
 fn errorbar_corner(vi: u32) -> ErrorBarCorner
 fn errorbar_corner_ndc(t: Transform, g: ErrorBarSegment, at_a: bool, across_px: f32) -> vec2<f32>
 fn errorbar_sketch_offset(amp: f32, seed: u32, seg: u32, at_a: bool) -> f32
+struct StrokeFloor { extent: f32, weight: f32 };
+fn stroke_floor(extent_px: f32) -> StrokeFloor
+struct RectFloor { rect: vec4<f32>, weight: f32 };
+fn rect_floor(rect: vec4<f32>, px_per_unit: vec2<f32>) -> RectFloor
 ```
 
 - Quad `seg` (`vi / 6`): 0 the Y stem from `y - err_y_lo` to
@@ -1296,22 +1300,25 @@ fn errorbar_sketch_offset(amp: f32, seed: u32, seg: u32, at_a: bool) -> f32
   an end share it, so the quad stays a parallelogram of the same width.
 - The draw masks no sample: a log axis clamps a nonpositive end
   (`maybe_log`), and a non-finite one makes no triangle.
-- One-pixel floor (#765), in the draw module's `errorbar_columnar.wgsl`
-  (only its draw entries read it, so the pick modules that splice this
-  fragment do not carry it): `errorbar_floor` draws a stroke thinner than
-  one device pixel one pixel wide across its centre line and weighs its
-  colour by its width (`min(w, 1)`). An axis-aligned quad one pixel wide
-  covers exactly one pixel centre across wherever it falls, so a stroke
-  `w < 1` px wide leaves `w` px of ink on a single-sample target instead of
-  vanishing between pixel centres. A stroke of zero width draws nothing; a
-  stroke one pixel wide or wider draws its bare quad, unchanged. The weight
-  is one flat value per quad (the mapped entry folds it into its colour, the
-  stem fragment computes it from the uniform width), with no per-fragment
-  coverage: a per-fragment fringe cost +51 % first frame on Apple M4 Metal
-  at 1M bars. The ends are not moved. The precise, mapped and sketch
-  entries and the stems' precise and sketch entries use it; the Milkyway
-  jet keeps its bare quads, whose glow has its own profile. The pick and
-  the vector export's emit measure the bare quad.
+- One-pixel floor (#765): `stroke_floor` draws a flat stroke thinner than
+  one device pixel one pixel wide across and weighs its colour by its
+  width (`extent = max(w, 1)`, `weight = min(w, 1)`; zero or NaN draws
+  nothing). An axis-aligned quad one pixel wide covers exactly one pixel
+  centre across wherever it falls, so a stroke `w < 1` px wide leaves `w`
+  px of ink on a single-sample target instead of vanishing between pixel
+  centres; a stroke a pixel or wider is drawn as given, unchanged.
+  `rect_floor` does the same for each side of a rect, keeping a side a
+  pixel or wider exactly and the corners' order. The weight is one value
+  per quad, folded into the colour the vertex already passes where it has
+  one (mapped error bars, box plot strokes, range bar whiskers and
+  connectors, histogram bars), one flat value otherwise (precise and
+  sketch error bars) or computed from the uniform width (`fs_stem`); there
+  is no per-fragment coverage, which cost +51 % first frame on Apple M4
+  Metal at 1M bars. The ends are not moved. Only the draw entries apply it
+  (error bars and stems, `vs_box_plot`'s strokes, `range_flat_vertex`,
+  `bar_vertex`); the Milkyway jet keeps its bare quads, whose glow has its
+  own profile, and the picks and the vector export's emit measure the bare
+  quads.
 
 The per-point style rows of the precise mapped entry (`ErrorBarStyleSlot`,
 `ResolvedErrorBarStyle`, the `ERRORBAR_STYLE_MASK_*` bits,
