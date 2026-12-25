@@ -79,24 +79,31 @@ Chromium 158 (Playwright) with SwiftShader, 60 flight steps. figgy runs on WebGP
   - Natively, figgy's frames are 1.2–1.3× slower for Natural Earth countries and roads. Places are faster than MapLibre.
   - Seoul is 2× slower over the flight and 2.7× slower at zoom 13.
   - figgy's deepest level keeps every vertex up to the quantization grid (section 3 of #699), and the level above it simplifies at half a pixel, where tippecanoe also snaps to its 4096 grid. So at zooms 13–15 figgy sends more geometry, and on lavapipe and SwiftShader every vertex and covered pixel is CPU work.
-  - The Mac run of 2026-12-23 drew Natural Earth at parity with MapLibre Native once the readback was subtracted. A Mac run on the Seoul set is still needed before deciding whether dense levels need a geometry budget.
-- **Browser tile loads are not yet at the native level.** In the browser, figgy's tile load costs 33–204 ms, against 0.3–1.1 ms natively. Profiling a cold view ([#699 comment](https://github.com/shim9610/figgy/issues/699#issuecomment-8033015747)) splits it:
-  - fetch from memory: about 0 ms;
-  - JS rounds and the copies into wasm: 0–2 ms;
-  - the frame's CPU work: under 1 ms;
-  - the GPU upload of the new tiles: 0–30 ms;
-  - **an extra full frame**: the page draws the view once before it fetches (pending tiles show their nearest resident ancestor), then again with the tiles.
-  On SwiftShader, that first frame costs 100–190 ms on Natural Earth and 350–525 ms on Seoul, more than the finished frame, because each pending tile draws its ancestor in its own scissor, so one ancestor is drawn once per pending descendant. Natively, `map_bench`'s source answers within the same `prepare`, so there is one frame. On a real network the early frame overlaps the fetch.
+  - On a real GPU this cost does not show: on an M4, figgy draws the Seoul flight 2.2× faster than MapLibre Native (see Mac below), so dense levels need no geometry budget for now.
+- **Browser tile loads were an extra frame, now fixed.** In the browser, figgy's tile load (cold minus warm) cost 33–204 ms in the table above, against 0.3–1.1 ms natively. Profiling a cold view ([#699 comment](https://github.com/shim9610/figgy/issues/699#issuecomment-8033015747)) found it was not loading. The fetch from memory, the copies into wasm and the GPU upload together took a few milliseconds. The rest was an extra full frame drawn with fallback tiles before the fetch, in which each pending tile drew its ancestor in its own scissor. [#757](https://github.com/shim9610/figgy/pull/757) draws each ancestor once and, when the tiles come at once, draws the view in one frame. It cut the tile load from 359 to 6 ms on Seoul and from 121 to 2 ms on Natural Earth countries (SwiftShader, 1080p, medians of 3 alternating runs against integration/0.20 at c551de78). The table above predates that change.
 
 ## Mac (Metal)
 
-Not yet run on the Seoul set. The earlier Natural Earth run (M4, 2026-12-23, 1080p, frame median, figgy against MapLibre Native) was:
+Apple M4 (Mac mini), macOS 27.2.1, figgy `map_bench` against MapLibre Native 6.4.1 (Node 22), 1920 × 1080, integration/0.20 at 30df3b9f, 2026-12-25. Seoul flight, medians of 3 alternating runs; fixed zooms one run each. RSS is the maximum resident set size from `/usr/bin/time -l` for both engines.
+
+| Seoul | Engine | First frame | Frame median | Frame p99 | Cold | Warm | Tile load | Peak RSS |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Flight | figgy | **0.044 s** | **4.44 ms** | **11.5 ms** | **1.16 ms** | **0.73 ms** | **0.43 ms** | **234 MiB** |
+| | MapLibre | 0.448 s | 9.97 ms | 121 ms | 15.8 ms | 3.59 ms | 12.2 ms | 1558 MiB |
+| Zoom 11 | figgy | 0.040 s | **6.70 ms** | 10.0 ms | 0.58 ms | 0.34 ms | 0.24 ms | **231 MiB** |
+| | MapLibre | 0.476 s | 18.6 ms | 25.1 ms | 3.79 ms | 3.05 ms | 1.63 ms | 695 MiB |
+| Zoom 13 | figgy | 0.041 s | **5.01 ms** | 6.28 ms | **3.27 ms** | 1.99 ms | **1.28 ms** | **230 MiB** |
+| | MapLibre | 0.11 s | 6.04 ms | 8.51 ms | 52.0 ms | 4.90 ms | 47.3 ms | 492 MiB |
+
+MapLibre's empty frame is 3.06 ms (p99 4.77 ms, 160 MiB); its frame includes a readback. On the GPU the Seoul set that was 2× slower on lavapipe draws 2.2× faster than MapLibre Native over the flight, with a tenth of the p99, a twenty-eighth of the tile load and 6.7× less memory.
+
+The earlier Natural Earth run (M4, 2026-12-23, 1080p, frame median, figgy against MapLibre Native) was:
 - empty: 0.48 against 3.06 ms;
 - countries: 0.76 against 3.52 ms;
 - roads: 0.87 against 3.41 ms;
 - places: 0.55 against 3.18 ms.
 
-MapLibre's frame includes a readback, so the fair comparison subtracts each engine's empty frame. On that measure the roads frame is +0.37 against +0.35 ms.
+Subtracting each engine's empty frame, the roads frame is +0.37 against +0.35 ms.
 
 ## Reproducing
 
@@ -104,13 +111,13 @@ MapLibre's frame includes a readback, so the fair comparison subtracts each engi
   ```text
   cargo run --release -p figgy-geo --example map_bench -- ARCHIVE 1920 1080 --path LON,LAT,ZOOM:LON,LAT,ZOOM
   ```
-  Run it with `VK_ICD_FILENAMES` set to lavapipe's ICD for the CPU numbers.
+  Run it with `VK_ICD_FILENAMES` set to lavapipe's ICD for the CPU numbers. `peak_rss_mib` is read from `/proc` and is `null` elsewhere; on macOS, run under `/usr/bin/time -l` and read its maximum resident set size.
 - **Native, MapLibre:**
   ```text
   npm install @maplibre/maplibre-gl-native@6.4.1
   xvfb-run -a node bench/maplibre_native.js DIR LAYERS 1920 1080 LON,LAT,ZOOM:LON,LAT,ZOOM
   ```
-  `BENCH_EMPTY=1` draws only the background.
+  `BENCH_EMPTY=1` draws only the background. On macOS, drop `xvfb-run -a`. The 6.4.1 binaries cover Node up to 22, so use Node 22 there. Set `NODE_PATH` to the `node_modules` folder when the script runs from another directory.
 - **Browser:**
   1. Copy `bench/browser/` to a scratch folder.
   2. In that folder, run `npm install maplibre-gl@5`.

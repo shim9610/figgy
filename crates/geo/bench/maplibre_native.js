@@ -49,7 +49,8 @@ const ms = t0 => Number(process.hrtime.bigint() - t0) / 1e6;
     cold.push(r[0]); warm.push(r[1]); loads.push(r[0] - r[1]);
   }
   const q = (v, p) => { v = [...v].sort((x, y) => x - y); return +v[Math.round((v.length - 1) * p)].toFixed(2); };
-  const rss = fs.readFileSync('/proc/self/status', 'utf8').match(/VmHWM:\s+(\d+)/)[1] / 1024;
+  // Peak RSS in KiB on Linux and macOS alike.
+  const rss = process.resourceUsage().maxRSS / 1024;
   console.log(JSON.stringify({ engine: 'maplibre-native', dir, first_frame_s: +first.toFixed(3),
     frame_ms_median: q(times, 0.5), frame_ms_p99: q(times, 0.99), cold_view_ms_median: q(cold, 0.5),
     warm_view_ms_median: q(warm, 0.5), tile_load_ms_median: q(loads, 0.5), peak_rss_mib: Math.round(rss) }));

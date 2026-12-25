@@ -216,14 +216,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         v.sort_by(f64::total_cmp);
         v[((v.len() - 1) as f64 * q).round() as usize] * 1e3
     };
-    let peak_rss_kib = std::fs::read_to_string("/proc/self/status")
+    // Linux only; elsewhere `null` (on macOS, run under `/usr/bin/time -l`
+    // and read its maximum resident set size).
+    let peak_rss_mib = std::fs::read_to_string("/proc/self/status")
         .ok()
         .and_then(|s| {
             s.lines()
                 .find(|l| l.starts_with("VmHWM:"))
                 .and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
         })
-        .unwrap_or(0);
+        .map_or_else(|| "null".to_owned(), |kib| (kib / 1024).to_string());
     println!(
         "{{\"archive\":{:?},\"tiles\":{},\"size\":[{width},{height}],\"first_frame_s\":{first:.3},\
          \"frame_ms_median\":{:.2},\"frame_ms_p99\":{:.2},\"prepare_ms_median\":{:.3},\
@@ -242,7 +244,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         quantile(&mut warm, 0.5),
         quantile(&mut loads, 0.5),
         usage.live_bytes_of(renderer::GpuResourceKind::MapTiles),
-        peak_rss_kib / 1024,
+        peak_rss_mib,
     );
     Ok(())
 }
