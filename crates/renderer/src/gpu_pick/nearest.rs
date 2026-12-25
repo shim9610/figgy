@@ -83,7 +83,7 @@ pub(crate) const NEAREST_PICK_BOND_3D_MODULE: (&str, AssembledBySet) = (
 /// placement, its segment columns and the panel's start table in group 2
 /// (in place of the arc group, which the kernel does not read).
 /// Created on the first pick of a genomic series only.
-#[cfg(feature = "genomic")]
+#[cfg(any(test, feature = "genomic"))]
 pub(crate) const NEAREST_PICK_GENOMIC_MODULE: (&str, AssembledBySet) = (
     "figgy GPU pick nearest-datum genomic shader",
     assembled_by_set!(
@@ -351,6 +351,7 @@ pub(crate) struct NearestSlot {
 /// and the panel's start table, borrowed from a view that holds it or
 /// written for the pick ([`crate::data_render::GenomicStarts`]).
 #[derive(Clone)]
+#[cfg_attr(not(feature = "genomic"), allow(dead_code))]
 pub(crate) struct NearestGenomic {
     pub(crate) segments: [(u32, u32); 2],
     pub(crate) starts: NearestStarts,
@@ -359,11 +360,13 @@ pub(crate) struct NearestGenomic {
 /// The start table a genomic slot binds (#645): a view's, or one written
 /// for the pick, charged while the slot holds it.
 #[derive(Clone)]
+#[cfg_attr(not(feature = "genomic"), allow(dead_code))]
 pub(crate) struct NearestStarts {
     buffer: wgpu::Buffer,
     _charge: Option<crate::gpu_memory::SharedCharge>,
 }
 
+#[cfg_attr(not(feature = "genomic"), allow(dead_code))]
 impl NearestStarts {
     /// A table a view holds and charges.
     pub(crate) fn held(buffer: &wgpu::Buffer) -> Self {

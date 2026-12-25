@@ -175,7 +175,9 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "candles" | "candles-inked" => candles(name, config),
         "hexbin" => hexbin(config),
         "xy" => xy(config),
-        "points-linear" | "points-probability" | "points-mercator" => points(name, config),
+        "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
+            points(name, config)
+        }
         "line" => {
             config.bottom_x.min = 0.0;
             config.bottom_x.max = 100.0;
@@ -350,13 +352,24 @@ fn points_columns() -> Vec<(&'static str, Vec<f64>)> {
         ("plin", t.iter().map(|t| 10.0 * t * t).collect()),
         ("pprob", t.iter().map(|t| 0.02 + 0.96 * t * t).collect()),
         ("pmerc", t.iter().map(|t| -60.0 + 130.0 * t * t).collect()),
+        // `points-genomic` (#645): the same x over four segments of 2.5.
+        (
+            "pseg",
+            t.iter().map(|t| (t * 4.0).floor().min(3.0)).collect(),
+        ),
+        (
+            "pgpos",
+            t.iter()
+                .map(|t| t * 10.0 - (t * 4.0).floor().min(3.0) * 2.5)
+                .collect(),
+        ),
     ]
 }
 
 fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
     use renderer::config::{AxisScale, ProbabilityScale};
     let (scale, min, max, column) = match name {
-        "points-linear" => (AxisScale::Linear, 0.0, 10.0, "plin"),
+        "points-linear" | "points-genomic" => (AxisScale::Linear, 0.0, 10.0, "plin"),
         "points-probability" => (
             AxisScale::Probability(ProbabilityScale::Normal),
             0.01,
@@ -386,6 +399,22 @@ fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         column,
         DataRenderType::Xy(renderer::data_config::XySeries::scatter(style)),
     );
+    // `points-genomic` (#645): x on a genomic axis of four segments, the
+    // y axis linear.
+    if name == "points-genomic" {
+        use renderer::genomic::{GenomicAxis, GenomicSegment};
+        let genomic = GenomicAxis::new(
+            (1..=4)
+                .map(|i| GenomicSegment::new(format!("chr{i}"), 2.5))
+                .collect::<Vec<_>>(),
+        );
+        (config.bottom_x.min, config.bottom_x.max) = genomic.full_range();
+        config.bottom_x.genomic = Some(genomic);
+        let series = series
+            .with_x_column("pgpos".into())
+            .with_x_segment_column(Some("pseg".into()));
+        return (config, vec![series]);
+    }
     (config, vec![series])
 }
 
@@ -402,7 +431,9 @@ async fn first_frame_and_first_pick() {
     let scene_columns = match name {
         "line" => line_columns(),
         "xy" => xy_columns(),
-        "points-linear" | "points-probability" | "points-mercator" => points_columns(),
+        "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
+            points_columns()
+        }
         _ => Vec::new(),
     };
     for (k, (id, values)) in scene_columns.into_iter().enumerate() {

@@ -614,9 +614,9 @@ impl Config {
 
     /// Whether `item` can be drawn on this chart's genomic axes; always
     /// `Ok` on a chart without one. A genomic axis needs the series'
-    /// segment column for it, and any other axis refuses one. Markers,
-    /// lines and their fills, and range bars are drawn on a genomic axis;
-    /// every other kind is refused by name.
+    /// segment column for it, and any other axis refuses one. Markers are
+    /// drawn on a genomic axis; every other kind, a line and a range bar
+    /// included until their genomic entries land, is refused by name.
     pub(crate) fn validate_series_on_genomic(
         &self,
         item: &SeriesConfig,
@@ -640,8 +640,7 @@ impl Config {
             return Ok(());
         }
         let drawn = match &item.render_type {
-            DataRenderType::Xy(xy) => xy.errors.is_none() && xy.stem.is_none(),
-            DataRenderType::RangeBars(_) => true,
+            DataRenderType::Xy(xy) => xy.line.is_none() && xy.errors.is_none() && xy.stem.is_none(),
             _ => false,
         };
         if !drawn {
@@ -1005,9 +1004,6 @@ mod tests {
         );
     }
 
-    /// A polar heatmap document has no new key: it parses and re-serializes
-    /// byte-identically.
-    #[cfg(feature = "serde")]
     fn genomic() -> crate::genomic::GenomicAxis {
         crate::genomic::GenomicAxis::new(vec![
             crate::genomic::GenomicSegment::new("chr1", 248_956_422.0),
@@ -1062,7 +1058,7 @@ mod tests {
         assert_eq!(
             with(&|c| {
                 c.bottom_x.genomic = Some(genomic());
-                c.draw_style = crate::config::DrawStyle::Sketch(Default::default());
+                c.draw_style = crate::config::DrawStyle::Sketch(crate::defaults::sketch_options());
             }),
             Err(("draw_style", crate::RuleKind::GenomicDrawStyle))
         );
@@ -1116,6 +1112,16 @@ mod tests {
             config.validate_series(&[on_genomic_x("a"), scatter("b")]),
             Ok(())
         );
+        // A line is not drawn on a genomic axis yet.
+        let mut line = on_genomic_x("l");
+        if let DataRenderType::Xy(xy) = &mut line.render_type {
+            xy.line = Some(crate::defaults::data_line_style_config());
+        }
+        let error = config.validate_series(&[line]).unwrap_err();
+        assert_eq!(
+            (error.field, error.kind),
+            ("render_type", crate::RuleKind::GenomicSeriesKind)
+        );
         let mut vector = on_genomic_x("v");
         vector.render_type = DataRenderType::Streamlines(StreamlineSeries {
             line: crate::defaults::data_line_style_config(),
@@ -1154,6 +1160,9 @@ mod tests {
         assert_eq!(serde_json::to_string(&series_back).unwrap(), series_json);
     }
 
+    /// A polar heatmap document has no new key: it parses and re-serializes
+    /// byte-identically.
+    #[cfg(feature = "serde")]
     #[test]
     fn a_polar_heatmap_document_round_trips() {
         use crate::data_config::GridLayout;

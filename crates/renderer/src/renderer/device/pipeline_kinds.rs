@@ -216,6 +216,7 @@ impl GenomicPipeline {
     }
 
     /// Whether the kind reads the mapped layouts and slots.
+    #[cfg_attr(not(feature = "genomic"), allow(dead_code))]
     pub(in crate::renderer) fn mapped(self) -> bool {
         matches!(self, Self::ScatterMapped | Self::RingMapped)
     }
@@ -242,10 +243,10 @@ pub(super) fn create_genomic_pipeline(
     let transform_bgl = data_render::create_genomic_transform_bind_group_layout(device);
     let bgls = [&transform_bgl, style_bgl, style_map_bgl, value_map_bgl];
     let (vs, fs) = match kind {
-        GenomicPipeline::Scatter => ("vs_genomic", "fs_main"),
-        GenomicPipeline::ScatterMapped => ("vs_genomic_mapped", "fs_mapped"),
-        GenomicPipeline::Ring => ("vs_pick_ring_genomic", "fs_pick_ring"),
-        GenomicPipeline::RingMapped => ("vs_pick_ring_genomic_mapped", "fs_pick_ring"),
+        GenomicPipeline::Scatter => ("vs_genomic", "fs_genomic"),
+        GenomicPipeline::ScatterMapped => ("vs_genomic_mapped", "fs_genomic_mapped"),
+        GenomicPipeline::Ring => ("vs_pick_ring_genomic", "fs_pick_ring_genomic"),
+        GenomicPipeline::RingMapped => ("vs_pick_ring_genomic_mapped", "fs_pick_ring_genomic"),
     };
     let groups = if kind.mapped() { 4 } else { 2 };
     data_render::create_scatter_genomic_pipeline(

@@ -74,7 +74,6 @@ pub(crate) const SCATTER_GENOMIC_SHADER_BY_SET: crate::shader_assembly::Assemble
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/marker.wgsl",
     "data_render/scatter_columnar.wgsl",
-    "data_render/scatter_entry.wgsl",
     "data_render/common/genomic.wgsl",
     "data_render/common/genomic_draw_binding.wgsl",
     "data_render/scatter_genomic_entry.wgsl",

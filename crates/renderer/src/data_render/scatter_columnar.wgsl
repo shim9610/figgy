@@ -584,6 +584,24 @@ fn mapped_ring_vertex(in: VsMappedIn, inst: u32, valid: bool, center_ndc: vec2<f
     return out;
 }
 
+// The picked point ring's coverage of the stroke around the marker, in the
+// ring's colour; outside the polar clip and off the stroke it discards.
+fn pick_ring_fragment(in: VsPickRingOut) -> vec4<f32> {
+    if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
+        discard;
+    }
+    let radius = max(in.radius_px, 0.0);
+    let stroke = max(style.line_width_px, 0.5);
+    let half_px = radius + stroke * 0.5 + QUAD_MARGIN_PX;
+    let d = abs(length(in.local_pos * half_px) - radius) - stroke * 0.5;
+    let aa = max(fwidth(d), 0.5);
+    let alpha = 1.0 - smoothstep(-aa, aa, d);
+    if (alpha <= 0.0) {
+        discard;
+    }
+    return style.color_premul * alpha;
+}
+
 // Sketch varyings. The fragment stage must not read `transform` (the shared
 // transform bind group is vertex-only), so the vertex stage forwards the
 // resolved per-marker seed and the clamped wobble amplitude as flat values.

@@ -2,8 +2,9 @@
 // on a genomic axis, its segment columns at the slots after the plain or
 // mapped ones (`VsGenomicIn`, `VsGenomicMappedIn`). Each entry places the
 // row at its drawn genome coordinate (`genomic.wgsl`) and then runs the
-// plain entry's own vertex function, so a genomic marker is drawn, ringed
-// and picked exactly as a plain one. Assembled into its own module
+// plain entry's own vertex and fragment functions, so a genomic marker is
+// drawn, ringed and picked exactly as a plain one. The module holds the
+// scatter functions without the plain entries (`scatter_entry.wgsl`). Assembled into its own module
 // (`SCATTER_GENOMIC_SHADER_BY_SET`), compiled only once a genomic chart is
 // drawn.
 
@@ -71,4 +72,19 @@ fn vs_pick_ring_genomic_mapped(in: VsGenomicMappedIn, @builtin(instance_index) i
     let tf = transform;
     let p = genomic_mapped_in(in);
     return mapped_ring_vertex(p, inst, sample_valid(tf, p.x, p.y), data_to_ndc(tf, p.x, p.y));
+}
+
+@fragment
+fn fs_genomic(in: VsOut) -> @location(0) vec4<f32> {
+    return marker_fragment(in);
+}
+
+@fragment
+fn fs_genomic_mapped(in: VsMappedOut) -> @location(0) vec4<f32> {
+    return mapped_marker_fragment(in);
+}
+
+@fragment
+fn fs_pick_ring_genomic(in: VsPickRingOut) -> @location(0) vec4<f32> {
+    return pick_ring_fragment(in);
 }

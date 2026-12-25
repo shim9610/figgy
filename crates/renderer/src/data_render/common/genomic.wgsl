@@ -1,4 +1,4 @@
-// ── Genomic coordinate axes (#645, SHADER_COMMON.md §5.40) ──────────────────
+// ── Genomic coordinate axes (#645, SHADER_COMMON.md §5.31) ──────────────────
 //
 // A series on a genomic axis gives, per row, a segment index (its segment
 // column) and a position in base pairs (its value column). The draw places

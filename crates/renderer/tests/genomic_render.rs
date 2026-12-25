@@ -21,6 +21,7 @@ use renderer::config::{DataSelectionsConfig, PickedDataRef, TickVisibility};
 use renderer::genomic::{GenomicAxis, GenomicSegment};
 use renderer::layout::{ChartArea, Rect};
 use renderer::{Chart, Config, Renderer, SeriesConfig};
+use test_gpu::BlockOn as _;
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 320;
@@ -486,4 +487,65 @@ fn a_hundred_thousand_segments_and_a_million_rows_draw_and_pick() {
         pick(&mut r, &config, &[series()], 1.0, at),
         Some(("points".into(), 500_005))
     );
+}
+
+/// A series on an overlay that links x and one in a subplot whose own
+/// `bottom_x` is genomic (sharing the table's allocation) land at their
+/// genome coordinates, at 1x and 2x.
+#[test]
+fn overlays_and_subplots_place_rows_on_their_genomic_axis() {
+    use harness::{BLUE, GREEN, is_blue, is_green};
+    let mut r = renderer();
+    let rows = [(0, 50.0, 50.0), (1, 25.0, 30.0), (2, 10.0, 70.0)];
+    upload(&mut r, &rows);
+    r.add_column("oy", &col(vec![140.0, 20.0, 100.0])).unwrap();
+    let base = bare_config(table());
+    let genomic = base.bottom_x.genomic.clone().unwrap();
+    let mut sub = base.clone();
+    sub.chart_area.0.y = HEIGHT;
+    let mut overlay = renderer::OverlayLayer::default();
+    overlay.y_axis.min = 0.0;
+    overlay.y_axis.max = 200.0;
+    overlay.series = vec!["ov".into()];
+    overlay.link_x = true;
+    let mut document = base.clone();
+    document.overlays.push(overlay);
+    document
+        .subplots
+        .push(renderer::Subplot::new(sub.clone(), &["sub"]).with_text_scale(Default::default()));
+    let series = [
+        series(),
+        markers("ov", "pos", "oy", BLUE).with_x_segment_column(Some("seg".into())),
+        markers("sub", "pos", "val", GREEN).with_x_segment_column(Some("seg".into())),
+    ];
+    let chart = Chart::new(document.clone());
+    let sub_chart = Chart::new(sub);
+    let oy = [140.0, 20.0, 100.0];
+    for scale in [1.0f32, 2.0] {
+        // The whole document: the base panel, its overlay and the subplot.
+        let img = r
+            .export_rgba(
+                renderer::ExportSource::chart(&chart, &series),
+                renderer::ExportOptions::document(scale),
+            )
+            .block_on()
+            .unwrap();
+        save(&format!("genomic-overlay-subplot-{scale}x"), &img);
+        for (i, &(seg, pos, val)) in rows.iter().enumerate() {
+            let g = genomic.locate(seg, pos).unwrap();
+            let at = data_to_px(&chart, g, val, f64::from(scale));
+            assert!(is_red(&pixel_at(&img, at)[..]), "base row {i} ({scale}x)");
+            // The overlay's own y over 0..200 is the parent's 0..100 halved.
+            let at = data_to_px(&chart, g, oy[i] / 2.0, f64::from(scale));
+            assert!(
+                is_blue(&pixel_at(&img, at)[..]),
+                "overlay row {i} ({scale}x)"
+            );
+            let at = data_to_px(&sub_chart, g, val, f64::from(scale));
+            assert!(
+                is_green(&pixel_at(&img, at)[..]),
+                "subplot row {i} ({scale}x)"
+            );
+        }
+    }
 }

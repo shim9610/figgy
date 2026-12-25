@@ -395,7 +395,7 @@ impl Renderer {
         let (config, panel_rect, scale) = self.chart_display_config(id)?;
         let panels = expand_for_render(&config)?;
         let places = panel_places(&config, &panels, panel_rect);
-        if let Some(mut view) = kept
+        if let Some(view) = kept
             && view.display_scale.to_bits() == scale.to_bits()
             && view.overlay_views.len() + 1 == places.len()
             && std::iter::once(&view)
@@ -404,6 +404,8 @@ impl Renderer {
                 .all(|(view, place)| view.panel_rect == place.rect)
         {
             // Each panel's start table follows the document (#645).
+            #[cfg(feature = "genomic")]
+            let mut view = view;
             #[cfg(feature = "genomic")]
             for (index, panel) in panels.iter().enumerate() {
                 let layer = if index == 0 {
