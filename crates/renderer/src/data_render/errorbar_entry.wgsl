@@ -4,7 +4,7 @@
 // (`errorbar_emit.wgsl`) assembles the same functions without them.
 
 @vertex
-fn vs_main(in: VsIn) -> @builtin(position) vec4<f32> {
+fn vs_main(in: VsIn) -> ErrorBarOut {
     let tf = transform;
     // segment: 0 Y-stem, 1 cap@y_lo, 2 cap@y_hi, 3 X-stem, 4 cap@x_lo,
     // 5 cap@x_hi.
@@ -12,8 +12,7 @@ fn vs_main(in: VsIn) -> @builtin(position) vec4<f32> {
 
     // Disabled directions collapse at the anchor, caps included.
     if (!errorbar_segment_enabled(style.primitive_flags, seg)) {
-        let anchor = data_to_ndc(tf, in.x, in.y);
-        return vec4<f32>(anchor, 0.0, 1.0);
+        return errorbar_collapsed(tf, in.x, in.y);
     }
 
     let g = errorbar_segment(
@@ -21,14 +20,17 @@ fn vs_main(in: VsIn) -> @builtin(position) vec4<f32> {
         errorbar_sample(in),
         errorbar_stroke(style.line_width_px, style.cap_half_px, style.cap_width_px),
     );
-    let corner = errorbar_corner(in.vi);
-    let ndc = errorbar_corner_ndc(tf, g, corner.at_a, corner.side * g.half_stroke);
-    return vec4<f32>(ndc, 0.0, 1.0);
+    return errorbar_vertex(tf, g, in.vi, 0.0, 0.0);
 }
 
+// The bar's colour over the bare stroke's coverage (#765).
 @fragment
-fn fs_main() -> @location(0) vec4<f32> {
-    return style.color_premul;
+fn fs_main(in: ErrorBarOut) -> @location(0) vec4<f32> {
+    let c = errorbar_fragment_color(in.across_px, in.half_stroke, style.color_premul);
+    if (c.a <= 0.0) {
+        discard;
+    }
+    return c;
 }
 
 @vertex
@@ -37,29 +39,30 @@ fn vs_mapped(in: VsMappedIn, @builtin(instance_index) inst: u32) -> MappedOut {
     let resolved = resolve_errorbar_mapped_style(in.style_index, inst);
     let seg = in.vi / 6u;
 
-    var out: MappedOut;
-    out.color_premul = resolved.color_premul;
-
-    if (!errorbar_segment_enabled(style.primitive_flags, seg)) {
-        let anchor = data_to_ndc(tf, in.x, in.y);
-        out.pos = vec4<f32>(anchor, 0.0, 1.0);
-        return out;
+    var base = errorbar_collapsed(tf, in.x, in.y);
+    if (errorbar_segment_enabled(style.primitive_flags, seg)) {
+        let g = errorbar_segment(
+            seg,
+            ErrorBarSample(in.x, in.y, in.err_y_lo, in.err_y_hi, in.err_x_lo, in.err_x_hi),
+            errorbar_stroke(resolved.line_width_px, resolved.cap_half_px, resolved.cap_width_px),
+        );
+        base = errorbar_vertex(tf, g, in.vi, 0.0, 0.0);
     }
-
-    let g = errorbar_segment(
-        seg,
-        ErrorBarSample(in.x, in.y, in.err_y_lo, in.err_y_hi, in.err_x_lo, in.err_x_hi),
-        errorbar_stroke(resolved.line_width_px, resolved.cap_half_px, resolved.cap_width_px),
-    );
-    let corner = errorbar_corner(in.vi);
-    let ndc = errorbar_corner_ndc(tf, g, corner.at_a, corner.side * g.half_stroke);
-    out.pos = vec4<f32>(ndc, 0.0, 1.0);
+    var out: MappedOut;
+    out.pos = base.pos;
+    out.color_premul = resolved.color_premul;
+    out.across_px = base.across_px;
+    out.half_stroke = base.half_stroke;
     return out;
 }
 
 @fragment
 fn fs_mapped(in: MappedOut) -> @location(0) vec4<f32> {
-    return in.color_premul;
+    let c = errorbar_fragment_color(in.across_px, in.half_stroke, in.color_premul);
+    if (c.a <= 0.0) {
+        discard;
+    }
+    return c;
 }
 
 // The sketch errorbar uses the same six-quad construction as vs_main, but each
@@ -73,15 +76,14 @@ fn fs_mapped(in: MappedOut) -> @location(0) vec4<f32> {
 // anchor WITHOUT wobble (a displaced zero-area quad would gain area and
 // rasterize).
 @vertex
-fn vs_sketch(in: VsIn, @builtin(instance_index) inst: u32) -> @builtin(position) vec4<f32> {
+fn vs_sketch(in: VsIn, @builtin(instance_index) inst: u32) -> ErrorBarOut {
     let tf = transform;
     // segment: 0 Y-stem, 1 cap@y_lo, 2 cap@y_hi, 3 X-stem, 4 cap@x_lo,
     // 5 cap@x_hi.
     let seg = in.vi / 6u;
 
     if (!errorbar_segment_enabled(style.primitive_flags, seg)) {
-        let anchor = data_to_ndc(tf, in.x, in.y);
-        return vec4<f32>(anchor, 0.0, 1.0);
+        return errorbar_collapsed(tf, in.x, in.y);
     }
 
     let g = errorbar_segment(
@@ -89,19 +91,21 @@ fn vs_sketch(in: VsIn, @builtin(instance_index) inst: u32) -> @builtin(position)
         errorbar_sample(in),
         errorbar_stroke(style.line_width_px, style.cap_half_px, style.cap_width_px),
     );
-    let corner = errorbar_corner(in.vi);
 
     let amp = max(transform.style_params[0].x, 0.0);
     let seed = (u32(transform.style_params[0].z) ^ style.series_salt) + styled_point_index(inst);
-    let disp = errorbar_sketch_offset(amp, seed, seg, corner.at_a);
-
-    let ndc = errorbar_corner_ndc(tf, g, corner.at_a, corner.side * g.half_stroke + disp);
-    return vec4<f32>(ndc, 0.0, 1.0);
+    return errorbar_vertex(
+        tf,
+        g,
+        in.vi,
+        errorbar_sketch_offset(amp, seed, seg, true),
+        errorbar_sketch_offset(amp, seed, seg, false),
+    );
 }
 
 @vertex
 fn vs_stem(in: VsIn) -> StemOut {
-    return stem_vertex(in, style.line_width_px * 0.5, 0.0, 0.0);
+    return stem_vertex(in, style.line_width_px * 0.5, 0.0, 0.0, ERRORBAR_AA_EXTENT_PX);
 }
 
 // The sketch stem: the error bar's corner wobble at its two ends.
@@ -115,6 +119,7 @@ fn vs_stem_sketch(in: VsIn, @builtin(instance_index) inst: u32) -> StemOut {
         style.line_width_px * 0.5,
         errorbar_sketch_offset(amp, seed, seg, true),
         errorbar_sketch_offset(amp, seed, seg, false),
+        ERRORBAR_AA_EXTENT_PX,
     );
 }
 
@@ -123,7 +128,11 @@ fn fs_stem(in: StemOut) -> @location(0) vec4<f32> {
     if (!dash_pattern_on(in.along_px, style.dash, style.dash_len)) {
         discard;
     }
-    return style.color_premul;
+    let c = errorbar_fragment_color(in.across_px, in.half_stroke, style.color_premul);
+    if (c.a <= 0.0) {
+        discard;
+    }
+    return c;
 }
 
 @vertex

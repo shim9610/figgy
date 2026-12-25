@@ -1296,6 +1296,21 @@ fn errorbar_sketch_offset(amp: f32, seed: u32, seg: u32, at_a: bool) -> f32
   an end share it, so the quad stays a parallelogram of the same width.
 - The draw masks no sample: a log axis clamps a nonpositive end
   (`maybe_log`), and a non-finite one makes no triangle.
+- Coverage fringe (#765), in the draw module's `errorbar_columnar.wgsl`
+  (only its draw entries read it, so the pick modules that splice this
+  fragment do not carry it): the draw grows each quad by
+  `ERRORBAR_AA_EXTENT_PX` (0.5 px) either side of its centre line and hands
+  the fragment the corner's distance across it (`across_px`) and the bare
+  half stroke. `errorbar_coverage` is the box-filter coverage of the bare
+  stroke across the pixel: a stroke `w` px wide leaves `w` px of ink across
+  wherever it falls, so a quad between two pixel centres on a single-sample
+  target still paints, faintly, and a stroke of zero width paints nothing.
+  The ends are not grown: no corner projects more data than the bare quad,
+  and a quad of zero length still has no area. The precise, mapped and
+  sketch entries and the stems' precise and sketch entries use it (a dashed
+  stem keeps its binary dash test); the Milkyway jet keeps its bare quads,
+  whose glow has its own profile. The pick and the vector export's emit
+  measure the bare quad.
 
 The per-point style rows of the precise mapped entry (`ErrorBarStyleSlot`,
 `ResolvedErrorBarStyle`, the `ERRORBAR_STYLE_MASK_*` bits,

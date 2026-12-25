@@ -2656,3 +2656,75 @@ compression level, as it did for every PDF before this change. A marker is
 written as its outline's path rather than as a reference to one outline,
 so a PDF of many markers holds one path each; the measured sizes do not
 call for a form XObject per outline (the PDF form of the SVG's `<use>`).
+
+## Error-bar coverage fringe (#765)
+
+Error bars and stems were quads of the exact stroke width filled with one
+colour, so in a single-sample target a quad narrower than a pixel that
+fell between two pixel centres drew nothing. The draw entries of the
+error-bar module (`vs_main` / `fs_main`, `vs_mapped` / `fs_mapped`,
+`vs_sketch`, `vs_stem` / `vs_stem_sketch` / `fs_stem`) now grow each quad
+by `ERRORBAR_AA_EXTENT_PX` (0.5 px) either side of its centre line and
+pass two values to the fragment, the corner's distance across the centre
+line and the bare half stroke (flat), which `errorbar_coverage` turns into
+the stroke's box-filter coverage. The quad's ends are not grown, so every
+vertex projects the same data as before: an earlier version of this change
+also grew the ends, which took a second `data_to_ndc` per error-bar vertex
+and cost lavapipe 8.5 MiB of peak memory in `xy-probability` (its
+later-frame median also rose from 1.47 to 1.78 s, with overlapping
+ranges); it was dropped. No binding, bind group layout, vertex
+buffer, entry point or pipeline is added or removed (317 pipelines in the
+prewarm contract, as before); the contract is regenerated, and only the
+error-bar module's 20 source keys move. The Milkyway jet's entries, the
+pick module and the vector export's emit entries are unchanged.
+
+WGSL bytes of the assembled modules that change (the others are
+unchanged):
+
+| Module | Basic set | Full set |
+|---|---:|---:|
+| `errorbar` | 53,986 → 57,327 | 71,377 → 74,718 |
+| `errorbar_emit` | 55,732 → 58,943 | 73,123 → 76,334 |
+
+The emit module carries the new functions as text (it splices
+`errorbar_columnar.wgsl`) and does not call them.
+
+Scenes `xy-linear` (basic set) and `xy-probability` (full set) of
+`crates/renderer/tests/value_label_measure.rs` and the web timing's `xy`
+scene: 4,096 samples drawn as a filled line, markers and y error bars.
+Before is integration/0.20 at fae35136; after is this change. Measured on
+2026-12-25 as in "Vector data marks, phase 2 (#752)" (lavapipe, Mesa
+25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360, each run in a
+fresh process; headed Chromium 159 with SwiftShader under Xvfb, 800 × 500,
+each run in a fresh browser, the GPU process's RSS sampled every 0.1 s),
+before and after alternating, median (min–max).
+
+lavapipe, six runs a side:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| xy, linear, before | 0.57 s (0.55–0.62) | 0.50 s (0.48–0.58) | 0.26 s (0.24–0.59) | 143 MiB (142–144) |
+| xy, linear, after | 0.57 s (0.55–0.63) | 0.50 s (0.49–0.52) | 0.27 s (0.26–0.57) | 146 MiB (145–147) |
+| xy, probability, before | 1.39 s (1.36–1.45) | 1.33 s (1.31–1.80) | 0.51 s (0.50–1.49) | 167 MiB (165–167) |
+| xy, probability, after | 1.38 s (1.36–1.48) | 1.35 s (1.30–1.45) | 0.52 s (0.49–0.57) | 170 MiB (167–171) |
+
+Every time's median lies inside the other side's range. The process peak
+grows by 3 MiB in both scenes, outside the ranges: the error-bar fragment
+entries, which returned a constant, now interpolate two values and compute
+the coverage, and llvmpipe keeps the larger compiled fragment code of each
+error-bar pipeline. The peak at the end of a run (after the SVG and PDF
+exports with marks) grows by 4 MiB (linear, 208 → 212 MiB) and 5.5 MiB
+(probability, 271.5 → 277 MiB).
+
+Chromium + SwiftShader, the web timing's `xy` scene, six runs a side (the
+GPU peak in the last three):
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| xy, before | 1,305 ms (1,207–1,449) | 555 ms (480–692) | 732 ms (653–851) | 356 MiB (348–357) |
+| xy, after | 1,247 ms (1,077–1,543) | 560 ms (492–654) | 774 ms (706–856) | 351 MiB (346–351) |
+
+Every median lies inside the other side's range. `ci/shader_compile.cjs`
+compiles the 40 pipelines of the error-bar, stem, jet and error-bar emit
+entries (basic and full sets) on the same SwiftShader without a shader
+error.

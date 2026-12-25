@@ -69,10 +69,69 @@ struct ErrorBarStyleMapMeta {
 @group(2) @binding(6) var<storage, read> errorbar_style_overrides: array<ErrorBarStyleOverride>;
 @group(2) @binding(7) var<uniform> errorbar_style_meta: ErrorBarStyleMapMeta;
 
+// ───── coverage fringe (#765) ─────
+// A quad is grown by `ERRORBAR_AA_EXTENT_PX` either side of its centre line
+// for the draw, so a stroke thinner than a pixel, or one that falls between
+// pixel centres, still reaches the pixels it overlaps on a single-sample
+// target. Its fragment takes the box-filter coverage of the bare stroke
+// across the pixel: a stroke `w` pixels wide leaves `w` pixels of ink
+// across, wherever it falls, and a stroke of zero width draws nothing. The
+// quad's ends are not grown, so no corner projects more data than before
+// and a quad of zero length still has no area. The pick and the vector
+// export measure the bare quad. Only this module's draw entries read it, so
+// it stays out of the shared quad fragment the picks splice.
+const ERRORBAR_AA_EXTENT_PX: f32 = 0.5;
+
+// The share of a one-pixel span centred `across_px` from a stroke's centre
+// line that the stroke of half width `half_stroke` covers.
+fn errorbar_coverage(across_px: f32, half_stroke: f32) -> f32 {
+    let half = max(half_stroke, 0.0);
+    return clamp(min(across_px + 0.5, half) - max(across_px - 0.5, -half), 0.0, 1.0);
+}
+
+// A precise or sketch bar's quad corner: its position, its distance across
+// the centre line on the grown quad and the bare half stroke (#765).
+struct ErrorBarOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) across_px: f32,
+    @location(1) @interpolate(flat) half_stroke: f32,
+};
+
 struct MappedOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) color_premul: vec4<f32>,
+    @location(1) across_px: f32,
+    @location(2) @interpolate(flat) half_stroke: f32,
 };
+
+// Corner `vi` of quad `g`, grown across by the coverage fringe, its ends
+// displaced along the expansion axis by `disp_a` / `disp_b` pixels (the
+// sketch wobble; 0 for Precise).
+fn errorbar_vertex(t: Transform, g: ErrorBarSegment, vi: u32, disp_a: f32, disp_b: f32) -> ErrorBarOut {
+    let corner = errorbar_corner(vi);
+    let across_bare = corner.side * (g.half_stroke + ERRORBAR_AA_EXTENT_PX);
+    let across = across_bare + select(disp_b, disp_a, corner.at_a);
+    var out: ErrorBarOut;
+    out.pos = vec4<f32>(errorbar_corner_ndc(t, g, corner.at_a, across), 0.0, 1.0);
+    out.across_px = across_bare;
+    out.half_stroke = g.half_stroke;
+    return out;
+}
+
+// A collapsed quad (a disabled direction): every corner at the anchor, no
+// area, nothing drawn.
+fn errorbar_collapsed(t: Transform, x: vec2<f32>, y: vec2<f32>) -> ErrorBarOut {
+    var out: ErrorBarOut;
+    out.pos = vec4<f32>(data_to_ndc(t, x, y), 0.0, 1.0);
+    out.across_px = 0.0;
+    out.half_stroke = 0.0;
+    return out;
+}
+
+// `color` weighed by the bare stroke's coverage at the fragment.
+fn errorbar_fragment_color(across_px: f32, half_stroke: f32, color: vec4<f32>) -> vec4<f32> {
+    return color * errorbar_coverage(across_px, half_stroke);
+}
 
 fn resolve_errorbar_mapped_style(style_index: f32, inst: u32) -> ResolvedErrorBarStyle {
     var out = ResolvedErrorBarStyle(
@@ -116,6 +175,9 @@ fn resolve_errorbar_mapped_style(style_index: f32, inst: u32) -> ResolvedErrorBa
 struct StemOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) along_px: f32,
+    // The coverage fringe (#765), as `ErrorBarOut`'s.
+    @location(1) across_px: f32,
+    @location(2) @interpolate(flat) half_stroke: f32,
 };
 
 fn stem_baseline() -> vec2<f32> {
@@ -123,11 +185,15 @@ fn stem_baseline() -> vec2<f32> {
 }
 
 // One corner of the stem quad, its ends displaced along the expansion axis
-// by `disp_a` / `disp_b` pixels (the sketch wobble; 0 for Precise).
-fn stem_vertex(in: VsIn, half_stroke: f32, disp_a: f32, disp_b: f32) -> StemOut {
+// by `disp_a` / `disp_b` pixels (the sketch wobble; 0 for Precise), grown
+// across by `fringe_px` (`ERRORBAR_AA_EXTENT_PX`; 0 for the jet, whose glow
+// has its own profile).
+fn stem_vertex(in: VsIn, half_stroke: f32, disp_a: f32, disp_b: f32, fringe_px: f32) -> StemOut {
     let tf = transform;
     var out: StemOut;
     out.along_px = 0.0;
+    out.across_px = 0.0;
+    out.half_stroke = 0.0;
     if (!sample_valid(tf, in.x, in.y)) {
         // Every corner at one point: no area, nothing drawn.
         out.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
@@ -140,7 +206,10 @@ fn stem_vertex(in: VsIn, half_stroke: f32, disp_a: f32, disp_b: f32) -> StemOut 
     let corner = errorbar_corner(in.vi);
     out.along_px = select(length((b - a) / transform.pixel_to_ndc), 0.0, corner.at_a);
     let end = select(b, a, corner.at_a);
-    let across = corner.side * g.half_stroke + select(disp_b, disp_a, corner.at_a);
+    let across_bare = corner.side * (g.half_stroke + fringe_px);
+    out.across_px = across_bare;
+    out.half_stroke = g.half_stroke;
+    let across = across_bare + select(disp_b, disp_a, corner.at_a);
     out.pos = vec4<f32>(end + g.perp * across * transform.pixel_to_ndc, 0.0, 1.0);
     return out;
 }
@@ -174,7 +243,7 @@ fn stem_jet(in: VsIn, out_in: JetOut) -> JetOut {
     var out = out_in;
     out.kind = 0u;
     out.t_src = 1.0;
-    let v = stem_vertex(in, errorbar_jet_stroke(style.line_width_px, 0.0).stem_half, 0.0, 0.0);
+    let v = stem_vertex(in, errorbar_jet_stroke(style.line_width_px, 0.0).stem_half, 0.0, 0.0, 0.0);
     out.pos = v.pos;
     let corner = errorbar_corner(in.vi);
     out.local = vec2<f32>(corner.side, select(1.0, 0.0, corner.at_a));
