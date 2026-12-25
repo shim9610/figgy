@@ -38,7 +38,11 @@ fn vs_box_plot(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32
     }
     let corner = errorbar_corner(vi);
     let g = stroke.segment;
-    let ndc = errorbar_corner_ndc(transform, g, corner.at_a, corner.side * g.half_stroke);
+    // A stroke under a pixel is drawn one pixel wide, its colour weighed by
+    // its width (#765).
+    let fl = stroke_floor(2.0 * g.half_stroke);
+    out.fill = out.fill * fl.weight;
+    let ndc = errorbar_corner_ndc(transform, g, corner.at_a, corner.side * 0.5 * fl.extent);
     out.pos = vec4<f32>(ndc, 0.0, 1.0);
     out.local = category_px(ndc);
     return out;
@@ -65,7 +69,7 @@ fn fs_box_plot(in: BoxVsOut) -> @location(0) vec4<f32> {
         }
         return in.fill * alpha;
     }
-    // A stroke is a flat quad, as an error bar is.
+    // A stroke is a flat quad at the one-pixel floor, as an error bar is.
     return in.fill;
 }
 
