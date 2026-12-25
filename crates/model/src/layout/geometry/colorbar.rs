@@ -2,26 +2,46 @@
 
 use super::*;
 
-/// The colourbar and its strip rect when it is drawn: present, visible and
-/// not degenerate. The renderer draws the bar, its chrome and its title only
-/// then, and the strip, axis, label and title elements exist only then.
-pub(crate) fn visible_colorbar_rect(cfg: &Config) -> Option<(&ColorBarOptions, RectF)> {
+/// The colourbar of `cfg` when it is drawn: present, visible and its
+/// strip not degenerate. Moving the strip toward a 3D chart's box
+/// ([`placed_colorbar_rect`]) only translates it, so whether it is drawn
+/// does not depend on the text measure.
+pub(crate) fn drawn_colorbar_options(cfg: &Config) -> Option<&ColorBarOptions> {
     let bar = cfg.colorbar.as_ref()?;
     if !bar.visible {
         return None;
     }
     let da = cfg.data_area().ok()?;
-    let rect = placed_colorbar_rect(cfg, &da, bar);
-    (rect.width > 0.0 && rect.height > 0.0).then_some((bar, rect))
+    let rect = colorbar_rect(&cfg.chart_area, &da, cfg.chart_title.top_margin, bar);
+    (rect.width > 0.0 && rect.height > 0.0).then_some(bar)
+}
+
+/// The colourbar and its strip rect when it is drawn: present, visible and
+/// not degenerate. The renderer draws the bar, its chrome and its title only
+/// then, and the strip, axis, label and title elements exist only then.
+/// `measure` places a 3D chart's strip next to its box's drawn chrome
+/// ([`placed_colorbar_rect`]).
+pub(crate) fn visible_colorbar_rect<'a>(
+    cfg: &'a Config,
+    measure: &dyn MeasureText,
+) -> Option<(&'a ColorBarOptions, RectF)> {
+    let bar = drawn_colorbar_options(cfg)?;
+    let da = cfg.data_area().ok()?;
+    Some((bar, placed_colorbar_rect(cfg, &da, bar, measure)))
 }
 
 /// The strip rectangle of `cfg`'s colourbar `bar` as drawn: the
 /// [`colorbar_rect`] the layout places, moved toward the box on a 3D chart
 /// ([#578](https://github.com/shim9610/figgy/issues/578)). Every drawn,
 /// hit-tested, dragged and laid-out strip comes from here.
-pub(crate) fn placed_colorbar_rect(cfg: &Config, da: &DataArea, bar: &ColorBarOptions) -> RectF {
+pub(crate) fn placed_colorbar_rect(
+    cfg: &Config,
+    da: &DataArea,
+    bar: &ColorBarOptions,
+    measure: &dyn MeasureText,
+) -> RectF {
     let rect = colorbar_rect(&cfg.chart_area, da, cfg.chart_title.top_margin, bar);
-    let Some(ink) = box_ink(cfg) else {
+    let Some(ink) = box_ink(cfg, measure) else {
         return rect;
     };
     // The anchor moves; the user's offset stays on top of it.
@@ -30,26 +50,48 @@ pub(crate) fn placed_colorbar_rect(cfg: &Config, da: &DataArea, bar: &ColorBarOp
 }
 
 /// The extent a 3D chart's box draws at its current camera, in chart
-/// pixels: its eight projected corners grown by the band the camera's fit
-/// keeps for the axes' ticks, labels and titles (`Config::view_matrix`).
-/// `None` for a 2D chart.
-fn box_ink(cfg: &Config) -> Option<RectF> {
+/// pixels: its eight projected corners and everything its three axes draw
+/// as `measure` places it (the edges moved by `line_offset`, the ticks, the
+/// tick labels and the axis titles), read from the same emitters the
+/// raster, the hit map and the exports draw with. `None` for a 2D chart.
+fn box_ink(cfg: &Config, measure: &dyn MeasureText) -> Option<RectF> {
     let matrix = cfg.view_matrix()?;
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    let mut add = |r: RectF| {
+        if [r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite()) {
+            x0 = x0.min(r.x);
+            y0 = y0.min(r.y);
+            x1 = x1.max(r.x + r.width);
+            y1 = y1.max(r.y + r.height);
+        }
+    };
     for corner in crate::view3d::View3d::corners() {
         let p = matrix.project(corner)?;
-        let (x, y) = (p[0] as f32, p[1] as f32);
-        x0 = x0.min(x);
-        x1 = x1.max(x);
-        y0 = y0.min(y);
-        y1 = y1.max(y);
+        add(RectF {
+            x: p[0] as f32,
+            y: p[1] as f32,
+            width: 0.0,
+            height: 0.0,
+        });
     }
-    let band = cfg.box_axes_band();
+    {
+        let mut parts = Parts(&mut |part: DrawnPart| add(part.extent()));
+        for k in 0..3 {
+            let side = crate::ternary::component_side(k);
+            for element in [
+                crate::layout::Element::Axis(side.clone()),
+                crate::layout::Element::AxisLabel(side.clone()),
+                crate::layout::Element::AxisTitle(side),
+            ] {
+                crate::select::emit_element(cfg, &element, measure, &mut parts);
+            }
+        }
+    }
     let ink = RectF {
-        x: x0 - band,
-        y: y0 - band,
-        width: x1 - x0 + 2.0 * band,
-        height: y1 - y0 + 2.0 * band,
+        x: x0,
+        y: y0,
+        width: x1 - x0,
+        height: y1 - y0,
     };
     (ink.x.is_finite() && ink.y.is_finite() && ink.width.is_finite() && ink.height.is_finite())
         .then_some(ink)
@@ -58,6 +100,8 @@ fn box_ink(cfg: &Config) -> Option<RectF> {
 /// `rect`, the strip on `side`, moved toward `ink` until its inner edge is
 /// `gap` past it, never outward of where the layout put it, so it stays
 /// in the band the layout reserved and the data area does not reflow.
+/// The move is not rounded: the strip follows an orbit smoothly, and a 2x
+/// export places it at twice the 1x position, as it does the box.
 fn toward_box(rect: RectF, side: &Side, ink: RectF, gap: f32) -> RectF {
     match side {
         Side::Right => {
@@ -279,7 +323,27 @@ fn align_offset(available: f32, length: f32, align: &BarAlign) -> f32 {
 #[cfg(all(test, feature = "three_d"))]
 mod box_anchor_tests {
     use super::*;
+    use crate::text::RichText;
     use crate::view3d::View3d;
+
+    /// Glyphs 0.6 em wide, 0.8 em above and 0.2 em below the baseline.
+    struct EmMeasure;
+
+    impl MeasureText for EmMeasure {
+        fn measure_rich(&self, rt: &RichText) -> TextExtents {
+            let (mut width, mut size) = (0.0f32, 0.0f32);
+            for segment in &rt.segments {
+                let font = segment.font_size.unwrap_or(rt.font_size);
+                width += 0.6 * font;
+                size = size.max(font);
+            }
+            TextExtents {
+                width,
+                ascent: 0.8 * size,
+                descent: 0.2 * size,
+            }
+        }
+    }
 
     /// A 3D chart `w` x `h` with a visible colour bar on `side`.
     fn space_with_bar(w: u32, h: u32, side: Side) -> Config {
@@ -296,8 +360,8 @@ mod box_anchor_tests {
 
     /// The strip's distance from the box's ink, along its side's normal.
     fn gap_to_ink(cfg: &Config) -> f32 {
-        let (bar, rect) = visible_colorbar_rect(cfg).expect("a drawn bar");
-        let ink = box_ink(cfg).expect("a 3D box");
+        let (bar, rect) = visible_colorbar_rect(cfg, &EmMeasure).expect("a drawn bar");
+        let ink = box_ink(cfg, &EmMeasure).expect("a 3D box");
         match bar.side {
             Side::Right => rect.x - (ink.x + ink.width),
             Side::Left => ink.x - (rect.x + rect.width),
@@ -318,7 +382,7 @@ mod box_anchor_tests {
             let layout = colorbar_rect(&cfg.chart_area, &da, cfg.chart_title.top_margin, {
                 cfg.colorbar.as_ref().expect("bar")
             });
-            let (_, drawn) = visible_colorbar_rect(&cfg).expect("drawn");
+            let (_, drawn) = visible_colorbar_rect(&cfg, &EmMeasure).expect("drawn");
             assert!(
                 (drawn.x - layout.x).abs() > 50.0,
                 "{side:?}: the bar moved toward the box ({} -> {})",
@@ -346,7 +410,7 @@ mod box_anchor_tests {
         let da = cfg.data_area().expect("data area");
         let bar = cfg.colorbar.as_ref().expect("bar");
         let layout = colorbar_rect(&cfg.chart_area, &da, cfg.chart_title.top_margin, bar);
-        let (_, drawn) = visible_colorbar_rect(&cfg).expect("drawn");
+        let (_, drawn) = visible_colorbar_rect(&cfg, &EmMeasure).expect("drawn");
         assert!(drawn.x <= layout.x);
     }
 
@@ -355,11 +419,11 @@ mod box_anchor_tests {
     #[test]
     fn the_offset_moves_the_anchored_bar_and_2d_is_unchanged() {
         let cfg = space_with_bar(760, 360, Side::Right);
-        let (_, rest) = visible_colorbar_rect(&cfg).expect("drawn");
+        let (_, rest) = visible_colorbar_rect(&cfg, &EmMeasure).expect("drawn");
         for dx in [-15.0, 25.0] {
             let mut moved = cfg.clone();
             moved.colorbar.as_mut().expect("bar").offset_x = dx;
-            let (_, drawn) = visible_colorbar_rect(&moved).expect("drawn");
+            let (_, drawn) = visible_colorbar_rect(&moved, &EmMeasure).expect("drawn");
             assert!((drawn.x - (rest.x + dx)).abs() < 1e-3, "offset {dx}");
         }
         let mut flat = cfg.clone();
@@ -367,6 +431,116 @@ mod box_anchor_tests {
         let da = flat.data_area().expect("data area");
         let bar = flat.colorbar.as_ref().expect("bar");
         let layout = colorbar_rect(&flat.chart_area, &da, flat.chart_title.top_margin, bar);
-        assert_eq!(visible_colorbar_rect(&flat).expect("drawn").1, layout);
+        assert_eq!(
+            visible_colorbar_rect(&flat, &EmMeasure).expect("drawn").1,
+            layout
+        );
+    }
+
+    /// Every part the box's three axes draw, as `EmMeasure` places it.
+    fn axes_chrome(cfg: &Config, each: &mut dyn FnMut(RectF)) {
+        let mut parts = Parts(&mut |part: DrawnPart| each(part.extent()));
+        for k in 0..3 {
+            let side = crate::ternary::component_side(k);
+            for element in [
+                crate::layout::Element::Axis(side.clone()),
+                crate::layout::Element::AxisLabel(side.clone()),
+                crate::layout::Element::AxisTitle(side),
+            ] {
+                crate::select::emit_element(cfg, &element, &EmMeasure, &mut parts);
+            }
+        }
+    }
+
+    /// #578 review: the bar clears what the axes draw, read from their
+    /// emitters: wide tick labels, axis titles and an axis moved out by
+    /// `line_offset` reach past the band the camera's fit estimates, and
+    /// the strip still keeps `gap_px` from all of it, through an orbit.
+    #[test]
+    fn the_colour_bar_clears_wide_labels_titles_and_offset_axes() {
+        let mut cfg = space_with_bar(760, 360, Side::Right);
+        let view = cfg.view_3d().expect("3D").clone();
+        for axis in [&mut cfg.bottom_x, &mut cfg.left_y, &mut cfg.right_y] {
+            // Seven-digit labels, an axis moved out and a title.
+            axis.min = 0.0;
+            axis.max = 5_000_000.0;
+            axis.line_offset = 14.0;
+            axis.title_option.visible = true;
+            axis.title_option.text = RichText::plain(
+                "a long axis title",
+                crate::color::Color::BLACK,
+                18.0,
+                "sans-serif",
+            );
+        }
+        cfg.set_view_3d(Some(view));
+        let gap = cfg.colorbar.as_ref().expect("bar").gap_px;
+        let band = cfg.box_axes_band();
+        let mut beyond_band = false;
+        for step in 0..10 {
+            let (_, strip) = visible_colorbar_rect(&cfg, &EmMeasure).expect("drawn");
+            let matrix = cfg.view_matrix().expect("camera");
+            let corners = crate::view3d::View3d::corners()
+                .map(|c| matrix.project(c).expect("projected")[0] as f32)
+                .into_iter()
+                .fold(f32::MIN, f32::max);
+            axes_chrome(&cfg, &mut |r: RectF| {
+                beyond_band |= r.x + r.width > corners + band + 1.0;
+                // Chrome beside the strip along its length ends `gap` before it.
+                if r.y < strip.y + strip.height && r.y + r.height > strip.y {
+                    assert!(
+                        r.x + r.width <= strip.x - gap + 1e-3,
+                        "step {step}: chrome {r:?} reaches the strip {strip:?}"
+                    );
+                }
+            });
+            cfg.orbit_view(31.0, 4.0);
+        }
+        assert!(beyond_band, "the case reaches past the estimated band");
+    }
+
+    /// #578 review: dragging a thickness edge of a strip held next to the
+    /// box moves the grabbed edge by the drag and keeps the other one, for
+    /// both edges and both directions, as on a 2D chart.
+    #[test]
+    fn a_thickness_drag_moves_only_the_grabbed_edge() {
+        for three_d in [true, false] {
+            for (edge, dx) in [
+                (Side::Right, 6.0f32),
+                (Side::Right, -4.0),
+                (Side::Left, -6.0),
+                (Side::Left, 4.0),
+            ] {
+                let mut cfg = space_with_bar(760, 360, Side::Right);
+                if !three_d {
+                    cfg.set_view_3d(None);
+                }
+                let (_, before) = visible_colorbar_rect(&cfg, &EmMeasure).expect("drawn");
+                let result = cfg.nudge(
+                    crate::layout::Element::ColorBarEdge(edge.clone()),
+                    &EmMeasure,
+                    dx,
+                    0.0,
+                );
+                assert_eq!(result, crate::layout::NudgeResult::Moved);
+                let (_, after) = visible_colorbar_rect(&cfg, &EmMeasure).expect("drawn");
+                let (moved, kept) = match edge {
+                    Side::Right => (
+                        (after.x + after.width) - (before.x + before.width),
+                        after.x - before.x,
+                    ),
+                    _ => (
+                        after.x - before.x,
+                        (after.x + after.width) - (before.x + before.width),
+                    ),
+                };
+                let what = format!("3D {three_d}, edge {edge:?}, dx {dx}");
+                assert!(
+                    (moved - dx).abs() < 1e-3,
+                    "{what}: grabbed edge moved {moved}"
+                );
+                assert!(kept.abs() < 1e-3, "{what}: other edge moved {kept}");
+            }
+        }
     }
 }

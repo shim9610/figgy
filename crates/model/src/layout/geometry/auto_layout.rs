@@ -812,7 +812,7 @@ fn colorbar_band_measure(
     panel: &Config,
     measure: &dyn MeasureText,
 ) -> Option<(Side, BandMeasure, f32)> {
-    let (bar, strip) = visible_colorbar_rect(panel)?;
+    let (bar, strip) = visible_colorbar_rect(panel, measure)?;
     let inner = band_inner_edge(&bar.side, strip, bar.axis.major_tick_length.max(0.0));
     let labels = Probe::of(panel, &Element::ColorBarLabel, measure);
     let title = Probe::of(panel, &Element::ColorBarTitle, measure);

@@ -614,6 +614,42 @@ const EXCLUSIONS: &[Exclusion] = &[
         reason: "the corner pixels decode as the x axis at 2x and as another code at 1x (I7)",
         issue: "#211",
     },
+    Exclusion {
+        scene: "Surface",
+        layer: "document",
+        element: "colorbar_axis",
+        inv: Inv::I5,
+        detail: "*of its * ink pixels*differ by more than*box-filtered*",
+        reason: "a 3D chart's colour bar sits next to its box's measured chrome, at a \
+                 fractional pixel (its place at 2x is twice the 1x place within 0.01 px); \
+                 the 1 px axis line on the strip's outer edge blends with the strip's edge \
+                 pixels there, which decode as the strip at one scale and the axis at the other",
+        issue: "#578",
+    },
+    Exclusion {
+        scene: "TriSurface",
+        layer: "document",
+        element: "colorbar_axis",
+        inv: Inv::I5,
+        detail: "*of its * ink pixels*differ by more than*box-filtered*",
+        reason: "a 3D chart's colour bar sits next to its box's measured chrome, at a \
+                 fractional pixel (its place at 2x is twice the 1x place within 0.01 px); \
+                 the 1 px axis line on the strip's outer edge blends with the strip's edge \
+                 pixels there, which decode as the strip at one scale and the axis at the other",
+        issue: "#578",
+    },
+    Exclusion {
+        scene: "Quiver3d",
+        layer: "document",
+        element: "colorbar_axis",
+        inv: Inv::I5,
+        detail: "*of its * ink pixels*differ by more than*box-filtered*",
+        reason: "a 3D chart's colour bar sits next to its box's measured chrome, at a \
+                 fractional pixel (its place at 2x is twice the 1x place within 0.01 px); \
+                 the 1 px axis line on the strip's outer edge blends with the strip's edge \
+                 pixels there, which decode as the strip at one scale and the axis at the other",
+        issue: "#578",
+    },
     // The radar scene is a polar chart: the outer ring row above (its ray
     // line is hidden, so it has no ray drag row), and its ring labels.
     Exclusion {
