@@ -750,13 +750,13 @@ cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario
 
 A plot's data has a ceiling the host sets
 ([#592](https://github.com/shim9610/figgy/issues/592)). figgy keeps every
-column of a context in one GPU buffer bound as one storage binding, 8
-bytes per value, so the context holds what the device's
-`max_storage_buffer_binding_size` allows. eframe requests wgpu's default
-limits, 128 MiB: 16.7M values in all, a single line of 8.39M points. Past
-it the upload fails, `PlotResponse::error` says so and the plot draws
-nothing; a 10M-point line does that on any eframe app with default
-limits. A host that needs more raises `max_storage_buffer_binding_size`
+column of a context in one GPU buffer bound as one storage binding, at
+the width of its values (4 bytes for `f32`, 8 for `f64`), so the context
+holds what the device's `max_storage_buffer_binding_size` allows. eframe
+requests wgpu's default limits, 128 MiB: 33.5M `f32` values or 16.7M
+`f64` values in all, a single `f64` line of 8.39M points. Past it the
+upload fails, `PlotResponse::error` says so and the plot draws nothing; a
+10M-point `f64` line does that on any eframe app with default limits. A host that needs more raises `max_storage_buffer_binding_size`
 and `max_buffer_size` to the adapter's in its device descriptor
 (`WgpuSetupCreateNew::device_descriptor`), as `realtime_bench`'s windowed
 modes do, with `egui_figure::raise_data_limits`:
@@ -774,7 +774,8 @@ if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_s
 ```
 
 `FiggyContext::capacity()` says how many values the device lets the
-context hold and how many it holds now. A refused upload reports
+context hold and how many it holds now, counted in `f32` values (an `f64`
+value counts twice). A refused upload reports
 `Error::UploadRefused` (the item and the renderer's reason), drawn in the
 plot's rectangle in egui's error colour (`.show_errors(false)` leaves the
 drawing to the app). The plot does not try the same data again: it

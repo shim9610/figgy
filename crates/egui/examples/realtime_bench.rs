@@ -1659,8 +1659,8 @@ fn window(title: String, default_limits: bool) -> eframe::NativeOptions {
     // figgy keeps every column of a context in one buffer, bound as one
     // storage binding, so the pool holds what the device's
     // `max_storage_buffer_binding_size` and `max_buffer_size` allow. eframe
-    // asks for wgpu's defaults, 128 MiB and 256 MiB: 16.7M values, a line
-    // of 8.3M points. Ask for what the adapter has instead.
+    // asks for wgpu's defaults, 128 MiB and 256 MiB: 33.5M f32 values or
+    // 16.7M f64 values, a line of 8.3M f64 points. Ask for what the adapter has instead.
     if !default_limits
         && let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup
     {
@@ -2258,7 +2258,7 @@ fn report(args: &Args) {
                         .map_or("?", |(_, value)| value.as_str())
                 };
                 header = format!(
-                    "Adapter: {}. Device limits: `max_storage_buffer_binding_size` {} MiB, `max_buffer_size` {} MiB{}; figgy's column pool holds the smaller of the two, at 8 bytes per value. Window: 1280×720 points, vsync off. Build: {}. OS: {}. Each row runs in its own process and window: up to {} frames or {} s after 8 settling frames. A frame time is the time from one frame's start to the next, less the host's own update of its data.",
+                    "Adapter: {}. Device limits: `max_storage_buffer_binding_size` {} MiB, `max_buffer_size` {} MiB{}; figgy's column pool holds the smaller of the two, at 4 bytes per f32 value and 8 per f64 value. Window: 1280×720 points, vsync off. Build: {}. OS: {}. Each row runs in its own process and window: up to {} frames or {} s after 8 settling frames. A frame time is the time from one frame's start to the next, less the host's own update of its data.",
                     get("adapter"),
                     get("max_binding_mib"),
                     get("max_buffer_mib"),

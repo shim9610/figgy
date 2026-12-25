@@ -186,8 +186,10 @@ fn clear_unused_frees_every_plot_not_shown_and_an_evicted_plot_keeps_its_selecti
         "tab 0, kept alive or not, is freed; tab 1 is shown"
     );
     let in_use = figgy(&h).capacity().expect("capacity").values_in_use;
+    // Two f64 columns of 100 values, two `f32` lanes each, and the pool's
+    // headers and alignment.
     assert!(
-        in_use <= 2 * 100 + 64,
+        in_use <= 2 * 2 * 100 + 256,
         "only tab 1's columns are left: {in_use}"
     );
     h.state_mut().tab = 0;
@@ -410,9 +412,64 @@ fn a_removed_item_frees_its_columns() {
     h.state_mut().both = false;
     h.run_steps(3);
     let without = figgy(&h).capacity().expect("capacity").values_in_use;
+    // a's 100k f64 values count as 200k `f32` values.
     assert!(
-        with_a >= 100_000 && without + 100_000 <= with_a,
+        with_a >= 200_000 && without + 200_000 <= with_a,
         "a's 100k values are freed: {with_a} -> {without}"
+    );
+}
+
+// ---- #592. capacity counts a column at the width it is stored ----
+
+#[test]
+fn capacity_counts_f32_columns_at_half_the_width_of_f64_ones() {
+    struct Wide {
+        single: bool,
+        narrow: (Vec<f32>, Vec<f32>),
+        wide: (Vec<f64>, Vec<f64>),
+    }
+    const N: usize = 10_000;
+    let rs = render_state();
+    let mut h = harness(
+        &rs,
+        |ui, s: &mut Wide| {
+            Plot::new("wide").show(ui, |plot| {
+                if s.single {
+                    let (x, y) = &s.narrow;
+                    plot.line(Line::new("narrow", x.as_slice(), y.as_slice()));
+                } else {
+                    let (x, y) = &s.wide;
+                    plot.line(Line::new("wide", x.as_slice(), y.as_slice()));
+                }
+            });
+        },
+        Wide {
+            single: true,
+            narrow: ((0..N).map(|i| i as f32).collect(), vec![1.0; N]),
+            wide: ((0..N).map(|i| i as f64).collect(), vec![1.0; N]),
+        },
+    );
+    h.run_steps(3);
+    let capacity = figgy(&h).capacity().expect("capacity");
+    let narrow = capacity.values_in_use;
+    // Two columns of N `f32` values, 4 bytes each, plus the pool's headers
+    // and alignment.
+    assert!(
+        (2 * N as u64..2 * N as u64 + 256).contains(&narrow),
+        "an f32 line counts its values once: {narrow}"
+    );
+    let limits = rs.device.limits();
+    let binding = limits
+        .max_storage_buffer_binding_size
+        .min(limits.max_buffer_size);
+    assert_eq!(capacity.values, binding / 4, "the binding over 4 bytes");
+    h.state_mut().single = false;
+    h.run_steps(3);
+    figgy(&h).clear_unused().expect("clear");
+    let wide = figgy(&h).capacity().expect("capacity").values_in_use;
+    assert!(
+        (4 * N as u64..4 * N as u64 + 256).contains(&wide),
+        "an f64 line counts each value twice: {wide}"
     );
 }
 
