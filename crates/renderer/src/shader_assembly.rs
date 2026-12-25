@@ -97,13 +97,14 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 121;
+pub const FRAGMENT_COUNT: usize = 122;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
 // modules splice it and however many codegen units name them (#620). A
 // test checks that every listed file is spliced by some module.
 fragment_table!(
+    "annotation_marks.wgsl",
     "contour_anchor.wgsl",
     "contour_label.wgsl",
     "data_render/bar_columnar.wgsl",
@@ -474,6 +475,10 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ("map", crate::map::MAP_SHADER),
     ("map_label", crate::map::MAP_LABEL_SHADER),
     ("map_label_place", crate::map::MAP_LABEL_PLACE_SHADER),
+    (
+        "annotation_marks",
+        crate::annotation_marks::ANNOTATION_MARKS_SHADER,
+    ),
     ("radial", crate::radial::RADIAL_SHADER),
     ("radial_pick", crate::radial::RADIAL_PICK_SHADER),
     (

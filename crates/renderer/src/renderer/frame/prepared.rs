@@ -1,6 +1,7 @@
 //! Prepared series, views, items and frames.
 
 use super::*;
+use crate::renderer::composite::MarkLayerDraw;
 
 /// Complete owned draw packet for one series. Every pipeline, bind group,
 /// buffer, and column handle needed by paint is resolved during prepare.
@@ -55,10 +56,13 @@ pub(in crate::renderer) struct PreparedSeries {
 pub(in crate::renderer) struct PreparedView {
     pub(in crate::renderer) grid_bind_group: wgpu::BindGroup,
     pub(in crate::renderer) decoration_bind_group: wgpu::BindGroup,
-    /// The annotation layer's textures, `None` where the layer drew nothing
-    /// on that side; skipped entirely while the layer is hidden.
-    pub(in crate::renderer) annotation_underlay_bind_group: Option<wgpu::BindGroup>,
-    pub(in crate::renderer) annotation_overlay_bind_group: Option<wgpu::BindGroup>,
+    /// The annotation layer's marks (#603), `None` where the layer draws
+    /// nothing on that side; skipped entirely while the layer is hidden.
+    pub(in crate::renderer) annotation_underlay: Option<crate::annotation_marks::MarkDraw>,
+    pub(in crate::renderer) annotation_overlay: Option<crate::annotation_marks::MarkDraw>,
+    /// The target's marks pipeline, which the prepare that captured the
+    /// view ensured when the view draws marks.
+    pub(in crate::renderer) mark_pipeline: Option<wgpu::RenderPipeline>,
     pub(in crate::renderer) annotations_visible: bool,
     /// Where the annotation textures are drawn (`ChartView::annotation_rect`).
     pub(in crate::renderer) annotation_rect: Rect,
@@ -78,28 +82,20 @@ impl PreparedView {
         view: &ChartView,
         expected_content_revision: u64,
         annotations_visible: bool,
+        mark_pipeline: Option<&wgpu::RenderPipeline>,
     ) -> Self {
+        let (annotation_underlay, annotation_overlay) = view.annotation_marks.draws();
         Self {
             grid_bind_group: view.grid_bind_group.clone(),
             decoration_bind_group: view.decoration_bind_group.clone(),
-            annotation_underlay_bind_group: view
-                .annotation_underlay
-                .as_ref()
-                .map(|l| l.bind_group.clone()),
-            annotation_overlay_bind_group: view
-                .annotation_overlay
-                .as_ref()
-                .map(|l| l.bind_group.clone()),
+            annotation_underlay,
+            annotation_overlay,
+            mark_pipeline: mark_pipeline.cloned(),
             annotations_visible,
             annotation_rect: view.annotation_rect,
             _grid_charge: view.grid_texture.shared_charge(),
             _decoration_charge: view.decoration_texture.shared_charge(),
-            _annotation_charges: view
-                .annotation_underlay
-                .iter()
-                .chain(view.annotation_overlay.iter())
-                .map(|l| l.texture.shared_charge())
-                .collect(),
+            _annotation_charges: view.annotation_marks.charges(),
             _transform_charge: view.transform_buffer.shared_charge(),
             content_revision: Arc::clone(&view.content_revision),
             expected_content_revision,
@@ -107,22 +103,23 @@ impl PreparedView {
         }
     }
 
-    pub(in crate::renderer) fn annotation_layers<'a>(
-        &'a self,
-        pipeline: &'a wgpu::RenderPipeline,
-    ) -> (Option<AxisLayer<'a>>, Option<AxisLayer<'a>>) {
-        if !self.annotations_visible {
+    pub(in crate::renderer) fn annotation_layers(
+        &self,
+    ) -> (Option<MarkLayerDraw<'_>>, Option<MarkLayerDraw<'_>>) {
+        let Some(pipeline) = self
+            .mark_pipeline
+            .as_ref()
+            .filter(|_| self.annotations_visible)
+        else {
             return (None, None);
-        }
-        let layer = |bind_group: &'a Option<wgpu::BindGroup>| {
-            bind_group.as_ref().map(|bind_group| AxisLayer {
-                pipeline,
-                bind_group,
-            })
         };
         (
-            layer(&self.annotation_underlay_bind_group),
-            layer(&self.annotation_overlay_bind_group),
+            self.annotation_underlay
+                .as_ref()
+                .map(|marks| MarkLayerDraw { pipeline, marks }),
+            self.annotation_overlay
+                .as_ref()
+                .map(|marks| MarkLayerDraw { pipeline, marks }),
         )
     }
 }
