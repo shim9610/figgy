@@ -1,9 +1,9 @@
 //! Error bars and stems thinner than one device pixel (#765): drawn into a
 //! single-sample target, every stem and cap keeps ink in proportion to its
 //! width wherever it falls between pixel centres, as a line of that width
-//! does. The quads carry a coverage fringe (`errorbar_columnar.wgsl`),
-//! so a quad that covers no pixel centre still paints the pixels it
-//! overlaps, faintly.
+//! does. A quad thinner than a pixel is drawn one pixel wide with its
+//! colour weighed by its width (`errorbar_columnar.wgsl`), so it always
+//! covers one pixel centre across, faintly.
 //!
 //! Each case draws 40 strokes at x positions that walk across the pixel
 //! grid, through the on-screen path at display scales whose stroke widths
@@ -36,12 +36,6 @@ const COUNT: usize = 40;
 const STROKE: f32 = 1.2;
 const SCALES: [f32; 6] = [0.9, 0.8, 0.7, 0.6, 0.5, 0.4];
 const CAP_HALF: f32 = 10.0;
-/// The look test's bounds over every inked pixel, the worst premultiplied
-/// channel difference. Measured on lavapipe: mean 10.2 and p95 25 at 1x
-/// (thin strokes are nearly all edge), 5.6 and 26 at 2x; off the edges
-/// nothing changes.
-const MEAN_BOUND: f64 = 16.0;
-const P95_BOUND: u8 = 48;
 
 /// A chart with no grid, legend, title, ticks or labels, so the data area
 /// is nearly the whole chart and only the series paints inside it.
@@ -224,16 +218,23 @@ fn profile(img: &RasterImage, across: usize, centre: f64, at: f64) -> f64 {
         .sum()
 }
 
-/// Every stroke of `profiles` (one ink sum per stroke) carries the ink of
-/// its width, within 15 %: the box-filter coverage of the bare quad, wherever
-/// it falls between pixel centres.
+/// Every stroke of `profiles` (one ink sum per stroke) keeps its ink. A
+/// stroke thinner than a pixel carries the ink of its width, within 15 %,
+/// wherever it falls between pixel centres (the one-pixel floor). A wider
+/// one draws its bare quad, as before #765: between its width rounded down
+/// and rounded up whole pixels, never none.
 fn assert_strokes(what: &str, scale: f32, profiles: &[f64]) {
     let width_px = f64::from(STROKE * scale);
+    let (least, most) = if width_px < 1.0 {
+        (0.85 * width_px, 1.15 * width_px)
+    } else {
+        (width_px.floor() - 0.01, width_px.ceil() + 0.01)
+    };
     let thin: Vec<(usize, f64)> = profiles
         .iter()
         .copied()
         .enumerate()
-        .filter(|&(_, sum)| sum < 0.85 * width_px)
+        .filter(|&(_, sum)| sum < least)
         .collect();
     assert!(
         thin.is_empty(),
@@ -244,7 +245,7 @@ fn assert_strokes(what: &str, scale: f32, profiles: &[f64]) {
     );
     let heavy = profiles.iter().copied().fold(0.0_f64, f64::max);
     assert!(
-        heavy <= 1.15 * width_px,
+        heavy <= most,
         "{what} at {width_px:.2} px: a stroke carries {heavy:.2} px of ink"
     );
 }
@@ -364,8 +365,8 @@ fn fixture(scale: u32) -> std::path::PathBuf {
 
 /// The look scene: X and Y error bars with caps, asymmetric bars through the
 /// style map, and dashed and solid stems, exported (multisampled) at
-/// `scale`, with the series-free export as the background.
-fn look_scene(r: &mut Renderer, scale: f32) -> (RasterImage, RasterImage) {
+/// `scale`.
+fn look_scene(r: &mut Renderer, scale: f32) -> RasterImage {
     for id in ["x", "y", "e", "slot", "sx", "sy", "dx", "dy"] {
         let _ = r.remove_column(id);
     }
@@ -448,34 +449,24 @@ fn look_scene(r: &mut Renderer, scale: f32) -> (RasterImage, RasterImage) {
         .block_on()
         .unwrap()
     };
-    let img = export(r, &series);
-    let background = export(r, &[]);
-    (img, background)
+    export(r, &series)
 }
 
-/// The fringe changes only the antialiasing of error bars and stems in the
-/// multisampled export: against the flat quads they had before (#765), which
-/// rendered `tests/fixtures/errorbar_flat_quads_{1,2}x.png`, the worst
-/// premultiplied channel difference per inked pixel keeps a small mean, the pixels off an
-/// ink edge keep their colour, and no ink moves beyond a pixel.
+/// The one-pixel floor leaves every stroke a pixel or wider as it was: the
+/// multisampled export of error bars, colour-mapped bars, caps and solid and
+/// dashed stems at least one pixel wide matches, byte for byte, the flat
+/// quads they drew before #765, which rendered
+/// `tests/fixtures/errorbar_flat_quads_{1,2}x.png`.
 /// `FIGGY_UPDATE_ERRORBAR_REFERENCE=1` rewrites the references from the
 /// current renderer.
 #[test]
-fn the_fringe_look_stays_within_tolerance_of_the_flat_quads() {
+fn strokes_a_pixel_or_wider_draw_as_before() {
     for scale in [1u32, 2] {
         let mut r = harness::renderer_bgra();
-        let (img, background) = look_scene(&mut r, scale as f32);
+        let img = look_scene(&mut r, scale as f32);
         if std::env::var_os("FIGGY_UPDATE_ERRORBAR_REFERENCE").is_some() {
             std::fs::write(fixture(scale), renderer::encode_png(&img).unwrap()).unwrap();
             continue;
-        }
-        if let Ok(dir) = std::env::var("FIGGY_INTERACTION_ARTIFACTS") {
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(
-                std::path::Path::new(&dir).join(format!("errorbar_fringe_{scale}x.png")),
-                renderer::encode_png(&img).unwrap(),
-            )
-            .unwrap();
         }
         let bytes = std::fs::read(fixture(scale)).unwrap();
         let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
@@ -484,75 +475,18 @@ fn the_fringe_look_stays_within_tolerance_of_the_flat_quads() {
         let mut reference = vec![0; reader.output_buffer_size().unwrap()];
         let info = reader.next_frame(&mut reference).unwrap();
         assert_eq!((info.width, info.height), (img.width, img.height));
-        let ink =
-            |rgba: &[u8], i: usize| rgba[4 * i..4 * i + 4] != background.rgba[4 * i..4 * i + 4];
-        let (w, h) = (img.width as usize, img.height as usize);
-        let inked: [Vec<bool>; 2] =
-            [&img.rgba, &reference].map(|rgba| (0..w * h).map(|i| ink(rgba, i)).collect());
-        let around = |i: usize| {
-            let (x, y) = (i % w, i / w);
-            (y.saturating_sub(1)..=(y + 1).min(h - 1)).flat_map(move |v| {
-                (x.saturating_sub(1)..=(x + 1).min(w - 1)).map(move |u| v * w + u)
-            })
-        };
-        // A pixel of an ink edge: one of its neighbours differs in inking,
-        // in either image. The fringe settles these pixels.
-        let on_edge = |i: usize| {
-            inked
-                .iter()
-                .any(|mask| around(i).any(|j| mask[j] != mask[i]))
-        };
-        let (mut all, mut interior) = (Vec::new(), Vec::new());
-        let mut stray = 0usize;
-        for i in 0..w * h {
-            let (a, b) = (inked[0][i], inked[1][i]);
-            if !(a || b) {
-                continue;
-            }
-            if a != b && !around(i).any(|j| inked[usize::from(a)][j]) {
-                stray += 1;
-            }
-            // Premultiplied: a faint fringe pixel weighs by its coverage.
-            let premul = |rgba: &[u8], c: usize| {
-                let a = u32::from(rgba[4 * i + 3]);
-                if c == 3 {
-                    a
-                } else {
-                    (u32::from(rgba[4 * i + c]) * a + 127) / 255
-                }
-            };
-            let worst = (0..4)
-                .map(|c| premul(&img.rgba, c).abs_diff(premul(&reference, c)))
-                .max()
-                .unwrap() as u8;
-            all.push(worst);
-            if !on_edge(i) {
-                interior.push(worst);
-            }
-        }
-        all.sort_unstable();
-        interior.sort_unstable();
-        let mean = all.iter().map(|&d| f64::from(d)).sum::<f64>() / all.len() as f64;
-        let p95 = all[all.len() * 95 / 100];
-        let interior_p99 = interior
-            .get(interior.len() * 99 / 100)
-            .copied()
-            .unwrap_or(0);
-        println!(
-            "{scale}x: {} ink pixels ({} off an edge), mean {mean:.2}, p95 {p95}, \
-             interior p99 {interior_p99}, beyond a pixel {stray}",
-            all.len(),
-            interior.len()
-        );
-        assert!(mean < MEAN_BOUND, "{scale}x mean {mean}");
-        assert!(p95 <= P95_BOUND, "{scale}x p95 {p95}");
-        assert!(interior_p99 <= 8, "{scale}x interior p99 {interior_p99}");
-        assert_eq!(stray, 0, "{scale}x: ink moved beyond a pixel");
+        let differ = img
+            .rgba
+            .chunks_exact(4)
+            .zip(reference.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(differ, 0, "{scale}x: {differ} pixels differ from the flat quads");
     }
 }
 
 /// A negative stroke width draws its magnitude, as the bare quad did before
-/// the fringe and as the pick measures it (`|half_stroke|`).
+/// #765 and as the pick measures it (`|half_stroke|`).
 #[test]
 fn negative_widths_draw_their_magnitude() {
     let mut r = harness::renderer_bgra();

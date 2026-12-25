@@ -1296,21 +1296,22 @@ fn errorbar_sketch_offset(amp: f32, seed: u32, seg: u32, at_a: bool) -> f32
   an end share it, so the quad stays a parallelogram of the same width.
 - The draw masks no sample: a log axis clamps a nonpositive end
   (`maybe_log`), and a non-finite one makes no triangle.
-- Coverage fringe (#765), in the draw module's `errorbar_columnar.wgsl`
+- One-pixel floor (#765), in the draw module's `errorbar_columnar.wgsl`
   (only its draw entries read it, so the pick modules that splice this
-  fragment do not carry it): the draw grows each quad by
-  `ERRORBAR_AA_EXTENT_PX` (0.5 px) either side of its centre line and hands
-  the fragment the corner's distance across it (`across_px`) and the bare
-  half stroke. `errorbar_coverage` is the box-filter coverage of the bare
-  stroke across the pixel: a stroke `w` px wide leaves `w` px of ink across
-  wherever it falls, so a quad between two pixel centres on a single-sample
-  target still paints, faintly, and a stroke of zero width paints nothing.
-  The ends are not grown: no corner projects more data than the bare quad,
-  and a quad of zero length still has no area. The precise, mapped and
-  sketch entries and the stems' precise and sketch entries use it (a dashed
-  stem keeps its binary dash test); the Milkyway jet keeps its bare quads,
-  whose glow has its own profile. The pick and the vector export's emit
-  measure the bare quad.
+  fragment do not carry it): `errorbar_floor` draws a stroke thinner than
+  one device pixel one pixel wide across its centre line and weighs its
+  colour by its width (`min(w, 1)`). An axis-aligned quad one pixel wide
+  covers exactly one pixel centre across wherever it falls, so a stroke
+  `w < 1` px wide leaves `w` px of ink on a single-sample target instead of
+  vanishing between pixel centres. A stroke of zero width draws nothing; a
+  stroke one pixel wide or wider draws its bare quad, unchanged. The weight
+  is one flat value per quad (the mapped entry folds it into its colour, the
+  stem fragment computes it from the uniform width), with no per-fragment
+  coverage: a per-fragment fringe cost +51 % first frame on Apple M4 Metal
+  at 1M bars. The ends are not moved. The precise, mapped and sketch
+  entries and the stems' precise and sketch entries use it; the Milkyway
+  jet keeps its bare quads, whose glow has its own profile. The pick and
+  the vector export's emit measure the bare quad.
 
 The per-point style rows of the precise mapped entry (`ErrorBarStyleSlot`,
 `ResolvedErrorBarStyle`, the `ERRORBAR_STYLE_MASK_*` bits,

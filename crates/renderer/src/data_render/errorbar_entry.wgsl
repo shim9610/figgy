@@ -23,14 +23,10 @@ fn vs_main(in: VsIn) -> ErrorBarOut {
     return errorbar_vertex(tf, g, in.vi, 0.0, 0.0);
 }
 
-// The bar's colour over the bare stroke's coverage (#765).
+// The bar's colour weighed by its width under the one-pixel floor (#765).
 @fragment
 fn fs_main(in: ErrorBarOut) -> @location(0) vec4<f32> {
-    let c = errorbar_fragment_color(in.across_px, in.half_stroke, style.color_premul);
-    if (c.a <= 0.0) {
-        discard;
-    }
-    return c;
+    return style.color_premul * in.weight;
 }
 
 @vertex
@@ -50,19 +46,13 @@ fn vs_mapped(in: VsMappedIn, @builtin(instance_index) inst: u32) -> MappedOut {
     }
     var out: MappedOut;
     out.pos = base.pos;
-    out.color_premul = resolved.color_premul;
-    out.across_px = base.across_px;
-    out.half_stroke = base.half_stroke;
+    out.color_premul = resolved.color_premul * base.weight;
     return out;
 }
 
 @fragment
 fn fs_mapped(in: MappedOut) -> @location(0) vec4<f32> {
-    let c = errorbar_fragment_color(in.across_px, in.half_stroke, in.color_premul);
-    if (c.a <= 0.0) {
-        discard;
-    }
-    return c;
+    return in.color_premul;
 }
 
 // The sketch errorbar uses the same six-quad construction as vs_main, but each
@@ -105,7 +95,7 @@ fn vs_sketch(in: VsIn, @builtin(instance_index) inst: u32) -> ErrorBarOut {
 
 @vertex
 fn vs_stem(in: VsIn) -> StemOut {
-    return stem_vertex(in, style.line_width_px * 0.5, 0.0, 0.0, ERRORBAR_AA_EXTENT_PX);
+    return stem_vertex(in, style.line_width_px * 0.5, 0.0, 0.0, true);
 }
 
 // The sketch stem: the error bar's corner wobble at its two ends.
@@ -119,7 +109,7 @@ fn vs_stem_sketch(in: VsIn, @builtin(instance_index) inst: u32) -> StemOut {
         style.line_width_px * 0.5,
         errorbar_sketch_offset(amp, seed, seg, true),
         errorbar_sketch_offset(amp, seed, seg, false),
-        ERRORBAR_AA_EXTENT_PX,
+        true,
     );
 }
 
@@ -128,11 +118,7 @@ fn fs_stem(in: StemOut) -> @location(0) vec4<f32> {
     if (!dash_pattern_on(in.along_px, style.dash, style.dash_len)) {
         discard;
     }
-    let c = errorbar_fragment_color(in.across_px, in.half_stroke, style.color_premul);
-    if (c.a <= 0.0) {
-        discard;
-    }
-    return c;
+    return style.color_premul * errorbar_floor(style.line_width_px * 0.5).weight;
 }
 
 @vertex
