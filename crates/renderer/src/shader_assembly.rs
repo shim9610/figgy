@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 119;
+pub const FRAGMENT_COUNT: usize = 121;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -135,6 +135,7 @@ fragment_table!(
     "data_render/common/field_polar.wgsl",
     "data_render/common/field_polar_basic.wgsl",
     "data_render/common/genomic.wgsl",
+    "data_render/common/genomic_draw_binding.wgsl",
     "data_render/common/grid_pair.wgsl",
     "data_render/common/hex_lattice_check.wgsl",
     "data_render/common/label_quad.wgsl",
@@ -215,6 +216,7 @@ fragment_table!(
     "gpu_pick/nearest_project_2d.wgsl",
     "gpu_pick/nearest_project_3d.wgsl",
     "gpu_pick/nearest_project_bond_3d.wgsl",
+    "gpu_pick/nearest_project_genomic.wgsl",
     "gpu_pick/no_line.wgsl",
     "gpu_pick/no_scatter.wgsl",
     "gpu_pick/vector.wgsl",
@@ -509,6 +511,11 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "pick_nearest_bond_3d",
         crate::gpu_pick::NEAREST_PICK_BOND_3D_MODULE.1.full,
     ),
+    #[cfg(feature = "genomic")]
+    (
+        "pick_nearest_genomic",
+        crate::gpu_pick::NEAREST_PICK_GENOMIC_MODULE.1.full,
+    ),
 ];
 
 /// Every module assembled by variant ([`AssembledBySet`], #299), by
@@ -601,6 +608,11 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     (
         "pick_nearest_bond_3d",
         crate::gpu_pick::NEAREST_PICK_BOND_3D_MODULE.1,
+    ),
+    #[cfg(feature = "genomic")]
+    (
+        "pick_nearest_genomic",
+        crate::gpu_pick::NEAREST_PICK_GENOMIC_MODULE.1,
     ),
 ];
 

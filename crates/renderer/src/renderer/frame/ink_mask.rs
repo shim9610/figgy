@@ -395,7 +395,7 @@ impl Renderer {
         let (config, panel_rect, scale) = self.chart_display_config(id)?;
         let panels = expand_for_render(&config)?;
         let places = panel_places(&config, &panels, panel_rect);
-        if let Some(view) = kept
+        if let Some(mut view) = kept
             && view.display_scale.to_bits() == scale.to_bits()
             && view.overlay_views.len() + 1 == places.len()
             && std::iter::once(&view)
@@ -403,6 +403,23 @@ impl Renderer {
                 .zip(&places)
                 .all(|(view, place)| view.panel_rect == place.rect)
         {
+            // Each panel's start table follows the document (#645).
+            #[cfg(feature = "genomic")]
+            for (index, panel) in panels.iter().enumerate() {
+                let layer = if index == 0 {
+                    &mut view
+                } else {
+                    &mut view.overlay_views[index - 1]
+                };
+                data_render::GenomicStarts::refresh(
+                    &mut layer.genomic,
+                    &self.device,
+                    &self.queue,
+                    &self.gpu_ledger,
+                    &layer.transform_buffer,
+                    panel,
+                )?;
+            }
             return Ok(view);
         }
         let mut places = panels.iter().zip(&places);

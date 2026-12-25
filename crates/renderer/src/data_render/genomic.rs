@@ -177,6 +177,39 @@ fn same_axis(
     }
 }
 
+/// A start table of `axes`, written directly into the buffer's mapped
+/// memory and charged to `ledger`.
+pub fn create_starts_table(
+    device: &wgpu::Device,
+    ledger: &std::sync::Arc<crate::gpu_memory::GpuLedger>,
+    axes: [Option<&model::genomic::GenomicAxis>; 2],
+) -> crate::Result<crate::gpu_memory::TrackedBuffer> {
+    let bytes = starts_table_bytes(axes).ok_or(crate::FiggyError::internal(
+        "a genomic start table past the address space",
+    ))?;
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("figgy genomic starts"),
+        size: bytes,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: true,
+    });
+    let written = match buffer.slice(..).get_mapped_range_mut() {
+        Ok(mut mapped) => write_starts(axes, &mut mapped.slice(..)),
+        Err(_) => false,
+    };
+    buffer.unmap();
+    if !written {
+        return Err(crate::FiggyError::internal(
+            "the genomic start table layout",
+        ));
+    }
+    Ok(crate::gpu_memory::TrackedBuffer::new(
+        ledger,
+        crate::gpu_memory::GpuResourceKind::Uniform,
+        buffer,
+    ))
+}
+
 impl GenomicStarts {
     /// Bring `slot` to `config`'s genomic axes: drop it when the panel has
     /// none, keep it when the axes are the tables it holds, write the
@@ -218,27 +251,7 @@ impl GenomicStarts {
             held.source = source;
             return Ok(());
         }
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("figgy genomic starts"),
-            size: bytes,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: true,
-        });
-        let written = match buffer.slice(..).get_mapped_range_mut() {
-            Ok(mut mapped) => write_starts(axes, &mut mapped.slice(..)),
-            Err(_) => false,
-        };
-        buffer.unmap();
-        if !written {
-            return Err(crate::FiggyError::internal(
-                "the genomic start table layout",
-            ));
-        }
-        let buffer = crate::gpu_memory::TrackedBuffer::new(
-            ledger,
-            crate::gpu_memory::GpuResourceKind::Uniform,
-            buffer,
-        );
+        let buffer = create_starts_table(device, ledger, axes)?;
         let layout = create_genomic_transform_bind_group_layout(device);
         let bind_group = create_genomic_transform_bind_group(device, &layout, transform, &buffer);
         *slot = Some(Self {

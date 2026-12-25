@@ -6,8 +6,11 @@
 // exact `(hi, lo)` pair, and hands that pair to the ordinary axis path:
 // projection only (CLAUDE.md rule 1), nothing stored per row (rule 2).
 //
-// The start table sits beside the transform, at group 0 binding 1, only in
-// a genomic pipeline's layout. Its first two pairs are a header:
+// The start table, `genomic_starts`, is declared by the module's binding
+// fragment: beside the transform at group 0 binding 1 in a genomic draw
+// pipeline (`genomic_draw_binding.wgsl`), in the pick's own group in a
+// pick kernel (`gpu_pick/nearest_project_genomic.wgsl`). Its first two
+// pairs are a header:
 //
 //     [0] = (x segment count, y table base)   as u32 bits
 //     [1] = (y segment count, NaN)            as u32 bits
@@ -17,8 +20,6 @@
 // holds NaN, so its rows are invalid samples and a line breaks there. An
 // axis with a count of 0 is not genomic: its values pass through unchanged.
 // CPU writer: `renderer::genomic::write_starts`.
-
-@group(0) @binding(1) var<storage, read> genomic_starts: array<vec2<f32>>;
 
 /// The segment index of a segment column's `(hi, lo)` pair, or
 /// `0xffffffff` for a value that names no segment (negative, not finite or
