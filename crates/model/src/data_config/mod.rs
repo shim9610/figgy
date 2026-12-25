@@ -598,6 +598,13 @@ impl SeriesConfig {
         if let Some(z) = self.z_column.as_deref().filter(|z| !z.is_empty()) {
             visit(z);
         }
+        // A genomic series' segment columns (#645): removing one removes
+        // the series, like any other column it reads.
+        for segment in [&self.x_segment_column, &self.y_segment_column] {
+            if let Some(column) = segment.as_deref() {
+                visit(column);
+            }
+        }
         let scatter = match &self.render_type {
             DataRenderType::Xy(xy) => xy.scatter.as_ref(),
             DataRenderType::Ternary(TernarySeries { scatter, .. }) => scatter.as_ref(),

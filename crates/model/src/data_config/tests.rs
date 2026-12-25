@@ -4570,3 +4570,20 @@ mod image_tests {
         );
     }
 }
+
+/// A genomic series names its segment columns among the columns it reads,
+/// so removing one removes the series (#645).
+#[test]
+fn segment_columns_are_visited_with_the_series() {
+    let series = SeriesConfig::new(
+        "genes",
+        "pos",
+        "value",
+        DataRenderType::Xy(XySeries::scatter(DataScatterStyleConfig::default())),
+    )
+    .with_x_segment_column(Some("chrom".into()))
+    .with_y_segment_column(Some("row".into()));
+    let mut visited = Vec::new();
+    series.visit_columns(&mut |id| visited.push(id));
+    assert_eq!(visited, ["pos", "value", "chrom", "row"]);
+}
