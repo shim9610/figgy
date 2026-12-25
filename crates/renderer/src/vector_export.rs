@@ -131,6 +131,9 @@ pub(crate) trait VectorOut {
     fn end_text(&mut self);
     /// Clip what follows, until [`Self::pop_clip`], to `rect`.
     fn push_clip(&mut self, rect: Rect);
+    /// Clip what follows, until [`Self::pop_clip`], to `rect`, which need
+    /// not fall on whole pixels: a range bar's progress split (#752).
+    fn push_clip_rect(&mut self, rect: RectF);
     fn pop_clip(&mut self);
     /// A straight-alpha image with its top-left pixel at `origin`, one image
     /// pixel per user unit.

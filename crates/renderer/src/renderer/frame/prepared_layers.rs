@@ -304,6 +304,7 @@ pub(in crate::renderer) struct PreparedPickRingLayer {
 }
 
 pub(in crate::renderer) struct PreparedBarSelectionLayer {
+    pub(in crate::renderer) kind: data_render::BarLayerKind,
     pub(in crate::renderer) pipeline: wgpu::RenderPipeline,
     pub(in crate::renderer) transform_bg: wgpu::BindGroup,
     pub(in crate::renderer) style_bg: wgpu::BindGroup,
@@ -314,6 +315,7 @@ pub(in crate::renderer) struct PreparedBarSelectionLayer {
     pub(in crate::renderer) instance: u32,
     pub(in crate::renderer) instances: u32,
     pub(in crate::renderer) category: Option<data_render::CategoryBarData>,
+    pub(in crate::renderer) emit_styles: Option<data_render::BarHighlightStyles>,
     pub(in crate::renderer) vertices: u32,
 }
 
@@ -558,6 +560,7 @@ pub(in crate::renderer) struct PreparedBarLayer {
 
 /// Owned category bar layer: its data group and the charge of its params.
 pub(in crate::renderer) struct PreparedCategoryBarLayer {
+    pub(in crate::renderer) kind: data_render::BarLayerKind,
     pub(in crate::renderer) pipeline: wgpu::RenderPipeline,
     pub(in crate::renderer) transform_bg: wgpu::BindGroup,
     pub(in crate::renderer) style_bg: wgpu::BindGroup,
@@ -569,6 +572,7 @@ pub(in crate::renderer) struct PreparedCategoryBarLayer {
 impl PreparedCategoryBarLayer {
     pub(super) fn new(layer: data_render::ColumnCategoryBarLayer<'_>) -> Self {
         Self {
+            kind: layer.kind,
             pipeline: layer.pipeline.clone(),
             transform_bg: layer.transform_bg.clone(),
             style_bg: layer.style_bg.clone(),
@@ -585,6 +589,7 @@ impl PreparedCategoryBarLayer {
         transform: Option<&'a wgpu::BindGroup>,
     ) -> data_render::ColumnCategoryBarLayer<'a> {
         data_render::ColumnCategoryBarLayer {
+            kind: self.kind,
             pipeline: &self.pipeline,
             transform_bg: transform.unwrap_or(&self.transform_bg),
             style_bg: &self.style_bg,

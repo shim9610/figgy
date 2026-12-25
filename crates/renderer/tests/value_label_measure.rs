@@ -22,7 +22,10 @@
 //! `points-probability` and `points-mercator` (#699) are 1,000 markers on a
 //! linear, a normal probability and a Web Mercator y axis; their scenes also
 //! time the SVG export with vector data marks (#752), whose first run
-//! compiles the marker emit.
+//! compiles the marker emit. `bars-flat` (the `bars-labels` bars, flat
+//! with rounded corners and an outline, no labels) and `histogram-bins`
+//! (256 bordered bins), with `candles`, time it too where
+//! `FIGGY_MEASURE_MARKS` is set (#752 phase 3).
 
 use test_gpu::BlockOn as _;
 #[path = "support/gpu.rs"]
@@ -227,6 +230,22 @@ fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, vec![series])
 }
 
+/// The `histogram-bins` scene's columns (#752): 256 bins.
+fn histogram_columns() -> Vec<(&'static str, Vec<f64>)> {
+    vec![
+        (
+            "hist.edges",
+            (0..=256).map(|i| f64::from(i) / 32.0).collect(),
+        ),
+        (
+            "hist.counts",
+            (0..256)
+                .map(|i| 4.0 + 3.0 * (f64::from(i) * 0.05).sin() + (f64::from(i) * 0.7).cos())
+                .collect(),
+        ),
+    ]
+}
+
 /// The `xy-*` scenes' columns (#752): the web timing's `xy` scene, 4,096
 /// samples of a sine and its error, placed in (0, 1) for the probability
 /// axis.
@@ -368,6 +387,67 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         "hexbin" => hexbin(base_config()),
         "points-linear" | "points-probability" | "points-mercator" => points(name, base_config()),
         "xy-linear" | "xy-probability" => xy(name, base_config()),
+        // Flat bars without labels, which the SVG export with marks writes
+        // (#752): `bars-flat` the `bars-labels` bars with rounded corners
+        // and an outline, `histogram-bins` 256 bordered bins.
+        "bars-flat" => {
+            let mut config = base_config();
+            config.bottom_x.categories = Some(categories(3));
+            config.set_bar_groups(Some(
+                BarGroups::new()
+                    .with_mode(CategoryBarMode::Grouped)
+                    .with_direction(CategoryBarDirection::Vertical)
+                    .with_group_width(0.8)
+                    .with_bar_gap(4.0),
+            ));
+            for axis in [&mut config.left_y, &mut config.right_y] {
+                axis.min = 0.0;
+                axis.max = 25.0;
+            }
+            let style = renderer::CategoryBarStyle::new()
+                .with_material(renderer::Material::Flat)
+                .with_corner_radius(6.0)
+                .with_outline(true)
+                .with_outline_width(1.5);
+            let bars = |id: &str| {
+                SeriesConfig::new(
+                    id,
+                    "pos",
+                    id,
+                    DataRenderType::CategoryBars(
+                        CategoryBarSeries::new(Color::from_rgb8(40, 80, 200))
+                            .with_style(style.clone())
+                            .with_labels(CategoryBarSeriesLabels::new())
+                            .with_label_format(Default::default()),
+                    ),
+                )
+            };
+            (config, vec![bars("one"), bars("two")])
+        }
+        "histogram-bins" => {
+            let mut config = base_config();
+            config.bottom_x.min = 0.0;
+            config.bottom_x.max = 8.0;
+            for axis in [&mut config.left_y, &mut config.right_y] {
+                axis.min = 0.0;
+                axis.max = 9.0;
+            }
+            let series = SeriesConfig::new(
+                "hist",
+                "hist.edges",
+                "hist.counts",
+                DataRenderType::Histogram(
+                    renderer::HistogramSeries::new().with_bar(
+                        renderer::data_config::DataBarStyleConfig::new()
+                            .with_fill_color(Color::from_rgb8(90, 140, 220))
+                            .with_border_color(Color::from_rgb8(20, 30, 60))
+                            .with_border_width(1.0)
+                            .with_baseline(0.0),
+                    ),
+                ),
+            );
+            (config, vec![series])
+        }
         other => panic!("scene {other}"),
     }
 }
@@ -408,6 +488,7 @@ fn first_frame_and_first_pick() {
     .chain(candle_columns())
     .chain(points_columns())
     .chain(xy_columns())
+    .chain(histogram_columns())
     {
         r.add_column(id, &values).unwrap();
     }
@@ -466,7 +547,11 @@ fn first_frame_and_first_pick() {
     let first_pick = started.elapsed();
     // The SVG export with vector data marks (#752): the first compiles the
     // emits, the later one reuses them.
-    let marks = if name.starts_with("points-") || name.starts_with("xy-") {
+    // The bar scenes' marks only where the build writes bars as marks
+    // (`FIGGY_MEASURE_MARKS`, after #752 phase 3).
+    let bar_marks = std::env::var_os("FIGGY_MEASURE_MARKS").is_some()
+        && matches!(name.as_str(), "bars-flat" | "histogram-bins" | "candles");
+    let marks = if name.starts_with("points-") || name.starts_with("xy-") || bar_marks {
         let svg = |r: &mut Renderer| {
             let started = std::time::Instant::now();
             r.export_svg(

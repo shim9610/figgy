@@ -2397,3 +2397,102 @@ other's ranges):
 | xy, after | 1.72 s (1.53–1.99) | 0.71 s (0.68–0.76) | 1.02 s (0.96–1.07) | 353 MiB (351–358) |
 
 Every median lies inside the other's range.
+
+## Vector data marks, phase 3 (#752)
+
+Histograms, category bars and range bars in the SVG export with
+`VectorData::Marks`. As for the earlier phases, the emit runs in the module
+of its draw without the draw's entries: the bar module's entry points move,
+unchanged, from `bar_columnar.wgsl`, `category_bars.wgsl`,
+`range_bars.wgsl` and `box_plot.wgsl` to `bar_entry.wgsl` (11),
+`category_bars_entry.wgsl` (5), `range_bars_entry.wgsl` (5) and
+`box_plot_entry.wgsl` (5), each spliced right after its source. The draw's
+vertex stages now call five functions the emit calls too
+(`bar_quad`, `bar_quad_corner`, `bar_envelope_quad`, `bar_selection_quad`
+and `range_body_progress`), with the same placement.
+No draw binding, bind group layout, uniform, lane or pipeline changes; the
+prewarm contract is regenerated for the new source keys and lists the emit
+pipelines. The bar emit module (`bar_emit.wgsl`, seven entries) splices the
+bar module's functions with `common/vector_emit.wgsl` and leaves out the
+violins, range links and value labels. Its pipeline layout is the draw's
+groups 0 to 2 and a group 3 of its own (the envelope's bindings, the
+output, the parameters, the category group's bindings and, at 12, a
+highlight's ring style). It is compiled by the first export with marks
+whose layers need it, never prewarmed.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Bar (`BAR_SHADER_BY_SET`), WGSL bytes | 280,406 | 283,579 | 297,797 | 300,970 |
+| Bar emit (`BAR_EMIT_SHADER_BY_SET`), WGSL bytes | – | 177,973 | – | 195,364 |
+| Marker, line and error bar emits | unchanged | unchanged | unchanged | unchanged |
+
+Before is integration/0.20 at 3dee44a7 (#759); after is this change. The
+bar module grows by 3,173 bytes: the entry fragments' header comments and
+the five shared functions' signatures and comments.
+
+Scenes of `crates/renderer/tests/value_label_measure.rs`: `bars-flat` (new:
+two grouped flat category bar series over three categories, rounded corners
+and an outline, no labels), `histogram-bins` (new: 256 bordered bins) and
+`candles` (64 range bars with whiskers). The after runs also time two SVG
+exports with marks after the first pick (`FIGGY_MEASURE_MARKS`; before
+refuses bars). Runs alternate before and after, each in a fresh process
+(lavapipe, Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release,
+480 × 360). Medians (min–max) of six runs, measured on 2026-12-25.
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| bars-flat, before | 0.434 s (0.431–0.444) | 0.386 s (0.377–0.394) | 0.281 s (0.277–0.284) | 137 MiB (135–137) |
+| bars-flat, after | 0.436 s (0.430–0.451) | 0.385 s (0.382–0.389) | 0.281 s (0.276–0.322) | 137 MiB (136–137) |
+| histogram-bins, before | 0.311 s (0.306–0.316) | 0.263 s (0.260–0.265) | 0.215 s (0.214–0.220) | 129 MiB (128–129) |
+| histogram-bins, after | 0.314 s (0.305–0.331) | 0.264 s (0.259–0.277) | 0.217 s (0.214–0.312) | 129 MiB (129–129) |
+| candles, before | 0.482 s (0.475–0.539) | 0.426 s (0.425–0.432) | 0.265 s (0.262–0.282) | 139 MiB (139–140) |
+| candles, after | 0.477 s (0.471–0.487) | 0.428 s (0.425–0.449) | 0.266 s (0.266–0.272) | 139 MiB (139–140) |
+
+Every median lies inside the other's range. The process's peak at the end
+of a run grows after the change (bars-flat 167 → 188 MiB, histogram-bins
+156 → 174 MiB, candles 167 → 189 MiB): the after runs end with the two SVG
+exports with marks, which compile the bar emit and hold the two 4 MiB
+chunk buffers.
+
+The SVG export with marks, lavapipe, six runs (the first compiles the bar
+emit, the later reuses it):
+
+| Scene | First SVG export | Later SVG export |
+|---|---:|---:|
+| bars-flat | 0.280 s (0.275–0.300) | 0.068 s (0.066–0.069) |
+| histogram-bins | 0.283 s (0.272–0.294) | 0.093 s (0.092–0.099) |
+| candles | 0.369 s (0.367–0.374) | 0.078 s (0.076–0.097) |
+
+The emit pipelines' creation, one run of the compile coverage capture on
+lavapipe:
+
+| Emit | Basic | Full |
+|---|---:|---:|
+| Bar emit module | 13 ms | 14 ms |
+| `vector_emit_bars` | 24 ms | 103 ms |
+| `vector_emit_bar_envelope` | 16 ms | 54 ms |
+| `vector_emit_bar_selection` | 35 ms | 179 ms |
+| `vector_emit_category_bars` | 30 ms | 55 ms |
+| `vector_emit_category_bar_selection` | 31 ms | 56 ms |
+| `vector_emit_range_bars` | 51 ms | 185 ms |
+| `vector_emit_range_bar_selection` | 34 ms | 94 ms |
+
+Chromium + SwiftShader, `ci/shader_compile.cjs` over the 164 captured
+pipelines of the bar and bar emit modules, three runs, no shader error; the
+modules and the emit pipelines (median, min–max):
+
+| Entry | Basic | Full |
+|---|---:|---:|
+| Bar module | 59 ms (56–74) | 60 ms (59–60) |
+| Bar emit module | 34 ms (31–36) | 36 ms (35–37) |
+| `vector_emit_bars` | 144 ms (141–146) | 1,501 ms (1,456–1,514) |
+| `vector_emit_bar_envelope` | 85 ms (84–87) | 534 ms (525–579) |
+| `vector_emit_bar_selection` | 186 ms (184–191) | 2,268 ms (2,265–3,345) |
+| `vector_emit_category_bars` | 199 ms (195–204) | 396 ms (389–429) |
+| `vector_emit_category_bar_selection` | 205 ms (202–215) | 414 ms (391–522) |
+| `vector_emit_range_bars` | 566 ms (510–578) | 2,170 ms (2,000–2,704) |
+| `vector_emit_range_bar_selection` | 265 ms (261–275) | 816 ms (776–926) |
+
+The full set's emits are compiled only by a marks export of a chart with an
+axis break or a probability axis, once per renderer, and only the entries
+its layers use; nothing a draw does waits for them.

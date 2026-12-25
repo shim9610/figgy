@@ -329,6 +329,7 @@ impl PreparedSeries {
                 .selected_bars
                 .into_iter()
                 .map(|layer| PreparedBarSelectionLayer {
+                    kind: layer.kind,
                     pipeline: layer.pipeline.clone(),
                     transform_bg: layer.transform_bg.clone(),
                     style_bg: layer.style_bg,
@@ -339,6 +340,7 @@ impl PreparedSeries {
                     instance: layer.instance,
                     instances: layer.instances,
                     category: layer.category,
+                    emit_styles: layer.emit_styles,
                     vertices: layer.vertices,
                 })
                 .collect(),
@@ -521,6 +523,7 @@ impl PreparedSeries {
                 .selected_bars
                 .iter()
                 .map(|layer| ColumnBarSelectionLayer {
+                    kind: layer.kind,
                     pipeline: &layer.pipeline,
                     transform_bg: transform.unwrap_or(&layer.transform_bg),
                     style_bg: layer.style_bg.clone(),
@@ -531,6 +534,9 @@ impl PreparedSeries {
                     instance: layer.instance,
                     instances: layer.instances,
                     category: layer.category.clone(),
+                    // The draw reads none; the vector export reads the
+                    // prepared layer's.
+                    emit_styles: None,
                     vertices: layer.vertices,
                 })
                 .collect(),

@@ -56,9 +56,9 @@ To change shared shader code:
 | `material.wgsl` (§5.9) | bar (category bars, box plots, range bars), radial, field (the polar cell outline, §5), surface mesh, triangle surface, the molecule and cartoon modules, the radial pick module |
 | `radial_sector.wgsl` (§5.12) | radial, bar (the rose wedge), field (the polar cell outline, §5), the radial pick module |
 | `bounded_shading.wgsl` (§5.9 bars) | bar (category bars, box plots, range bars) |
-| `category_bars.wgsl` (§2.4, §5.13) | bar |
-| `box_plot.wgsl` (§2.5, §5.15) | bar |
-| `range_bars.wgsl` (§2.6, §5.18) | bar |
+| `category_bars.wgsl` (§2.4, §5.13) | bar (with `category_bars_entry.wgsl`), the bar emit (§5.30) |
+| `box_plot.wgsl` (§2.5, §5.15) | bar (with `box_plot_entry.wgsl`), the bar emit (§5.30) |
+| `range_bars.wgsl` (§2.6, §5.18) | bar (with `range_bars_entry.wgsl`), the bar emit (§5.30) |
 | `range_links.wgsl` (§5.18) | bar |
 | `violin.wgsl` (§2.5, §5.19) | bar |
 | `field_paint.wgsl` (§5, §5.21, §5.25) | field, surface mesh, triangle mesh, triangle surface |
@@ -71,7 +71,7 @@ To change shared shader code:
 | `molecule/molecule_input.wgsl` (§5.26) | the molecule module (with `molecule_entry.wgsl`) |
 | `molecule/molecule_shared.wgsl` (§5.26, §5.27) | the molecule and cartoon modules |
 | `cartoon/cartoon_input.wgsl` (§5.27) | the cartoon module (with `cartoon_entry.wgsl`) |
-| `vector_emit.wgsl` (§5.30) | the vector export's emit modules: marker, line and error bar |
+| `vector_emit.wgsl` (§5.30) | the vector export's emit modules: marker, line, error bar and bar |
 
 The module lists are the `assembled!` invocations next to each pipeline
 (`data_render/<kind>.rs`, `gpu_contour.rs`, `gpu_extent.rs`,
@@ -2844,15 +2844,26 @@ An SVG export with `VectorData::Marks` writes each data layer from records
 a compute entry emits in the module of the draw that layer uses: the marker
 emit (`scatter_emit.wgsl`) in the scatter module, the stroke and fill emits
 (`line_emit.wgsl`) in the line module, the error bar and stem emits
-(`errorbar_emit.wgsl`) in the error-bar module. Each such module is the draw
-module without its entry fragment (`scatter_entry.wgsl`, `line_entry.wgsl`,
-`errorbar_entry.wgsl`; the line module's parallel coordinates are left out
-too), then `column_lanes.wgsl` (§5.29), this fragment and the emit. So an
-emit entry places and styles every mark by calling the functions its draw
-calls (`data_to_ndc`, `sample_valid`, `step_piece`, `clip_solid_segment`,
-`area_corner_ndc`, `errorbar_corner_ndc`, the style resolvers), and nothing
-in it restates a placement; a draw module and its emit module share every
-non-entry function, so a change to one is a change to the other.
+(`errorbar_emit.wgsl`) in the error-bar module, the histogram, envelope,
+category bar and range bar emits and their highlights (`bar_emit.wgsl`) in
+the bar module. Each such module is the draw module without its entry
+fragments (`scatter_entry.wgsl`, `line_entry.wgsl`, `errorbar_entry.wgsl`,
+`bar_entry.wgsl` with `category_bars_entry.wgsl`, `box_plot_entry.wgsl`
+and `range_bars_entry.wgsl`; the line module's parallel coordinates and the
+bar module's violins, range links and value labels are left out too), then
+`column_lanes.wgsl` (§5.29), this fragment and the emit. So an emit entry
+places and styles every mark by calling the functions its draw calls
+(`data_to_ndc`, `sample_valid`, `step_piece`, `clip_solid_segment`,
+`area_corner_ndc`, `errorbar_corner_ndc`, `bar_quad`, `bar_envelope_quad`,
+`bar_selection_quad`, `category_bar`, `range_bar`, `range_fill`,
+`range_body_progress`, the style resolvers), and nothing in it restates a
+placement; a draw module and its emit module share every non-entry
+function, so a change to one is a change to the other. The bar emit binds
+a group 3 of its own (`bar_emit.wgsl`'s header): the envelope's bindings 0
+to 3 with the output at 3, the parameters at 4, the category group's 8 to
+10 and, at 12, a picked bar's highlight style: a category or range bar
+highlight binds the bar's body style as group 1, so it resolves the colours
+the body shows, and reads the ring from binding 12.
 
 The fragment holds what every emit shares: group 3 bindings 2 to 5 (the
 pool, the output chunk, the parameters and a dashed line's arc pairs; 0 and
@@ -2871,8 +2882,29 @@ piece. The records:
   as the draw's square cap is, or a stem): its two ends, the dash position
   at the first and a drawn flag; the header holds the colour, the half width
   and the dash pattern;
-- a quad (a fill piece or one of an error bar's six quads): its corners in
-  the draw's strip order and its colour; a zero alpha draws nothing.
+- a quad (a fill piece, one of an error bar's six quads, one of a
+  histogram bin's five, an envelope column or one of a picked bin's four
+  outline quads, a range bar's whisker or connector): its corners in the
+  draw's strip order and its colour; a zero alpha draws nothing;
+- a rounded body (a category or range bar, two records): its rect and
+  corner radii in chart-area render pixels and its premultiplied fill, then
+  its outline colour, the outline width, a drawn flag, the pixel-to-NDC
+  scale and a range bar's progress fade (the split, its side and the
+  remaining opacity) with the direction; the writer shades it as
+  `fs_category_bars` shades a flat body: the fill opaque, the outline band
+  mixed over it by the outline's alpha, the part past the split at the
+  remaining opacity;
+- a picked bar's highlight (three records): the body's two with the
+  selection's ring colour and width and the emphasis brightness, then the
+  body's fill, outline colour and outline width, so the writer adds the
+  emphasis by writing the body's colours brightened (past a progress split
+  it writes white at the emphasis as its opacity);
+- a range bar: four records, its whisker quad, its body's two and its
+  connector quad.
+
+A flat bar is written; a bar material other than `Flat` is refused
+(`FiggyError::VectorDataUnsupported`), since its texture and lighting are
+per-pixel shading the file cannot hold.
 
 The export (`renderer/vector_marks.rs`) dispatches each layer in the order
 the data slot draws it and binds the draw's own bind groups; the writer

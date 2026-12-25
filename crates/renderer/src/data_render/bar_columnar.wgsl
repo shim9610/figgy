@@ -23,6 +23,9 @@
 // values at 1e-30, so a bar based at 0 on a logarithmic count axis extends
 // past the bottom of the data area and is clipped by the scissor — which is
 // what a bar with no lower bound looks like. Nothing produces NaN.
+//
+// The entry points are in `bar_entry.wgsl` (#752), so the vector export's bar emit
+// (`bar_emit.wgsl`) assembles these functions without them.
 
 // ───── Style reinterpretation (bars only) ─────
 //
@@ -349,56 +352,86 @@ fn base_bar_style() -> ResolvedBarStyle {
     );
 }
 
-fn bar_vertex(in: VsIn, resolved: ResolvedBarStyle) -> VsOut {
-    let seg = in.vi / 6u;
-    let horizontal = style.shape_id == BAR_ORIENT_HORIZONTAL;
+/// One quad of a histogram draw: `rect` in NDC as `(x0, y0, x1, y1)`, in
+/// `color` (premultiplied). A quad that draws nothing has all four corners
+/// at `rect.xy`.
+struct BarQuad {
+    rect: vec4<f32>,
+    color: vec4<f32>,
+};
 
-    var out: VsOut;
-    out.color_premul = select(
+/// Corner `vi % 6` of `rect` in the triangle-list corner map
+/// [0,1,2, 2,1,3] over {0: (x0,y0), 1: (x1,y0), 2: (x0,y1), 3: (x1,y1)}.
+fn bar_quad_corner(rect: vec4<f32>, vi: u32) -> vec4<f32> {
+    var corner_map = array<u32, 6>(0u, 1u, 2u, 2u, 1u, 3u);
+    let corner = corner_map[vi % 6u];
+    let x = select(rect.x, rect.z, (corner & 1u) != 0u);
+    let y = select(rect.y, rect.w, corner >= 2u);
+    return vec4<f32>(x, y, 0.0, 1.0);
+}
+
+/// Quad `seg` of a bin (0 = fill, 1..4 = left / right / low / high
+/// border): the draw's and the vector export's (#752).
+fn bar_quad(edge_lo: vec2<f32>, edge_hi: vec2<f32>, value: vec2<f32>, resolved: ResolvedBarStyle, seg: u32) -> BarQuad {
+    let horizontal = style.shape_id == BAR_ORIENT_HORIZONTAL;
+    var out: BarQuad;
+    out.color = select(
         resolved.border_color_premul,
         resolved.fill_color_premul,
         seg == 0u,
     );
-
-    let raw = bar_outer_ndc(in, horizontal, 0.0, 1.0);
+    out.rect = vec4<f32>(0.0);
+    let base = bar_baseline();
+    let raw = bar_outer_ndc_values(edge_lo, edge_hi, value, base, horizontal, 0.0, 1.0);
     let span_px = select((raw.z - raw.x) / transform.pixel_to_ndc.x,
         (raw.w - raw.y) / transform.pixel_to_ndc.y, horizontal);
     // Subpixel bins are emitted once per pixel by the max-envelope pass.
     if (span_px > 0.0 && span_px < 1.0) {
-        out.pos = vec4<f32>(0.0, 0.0, 0.0, 1.0);
         return out;
     }
-    let outer = bar_outer_ndc(in, horizontal, resolved.gap_px, resolved.width_ratio);
+    let outer = bar_outer_ndc_values(edge_lo, edge_hi, value, base, horizontal, resolved.gap_px, resolved.width_ratio);
     // A genuinely zero-width bin (including width_ratio = 0) draws nothing.
     if (!(outer.z > outer.x) || !(outer.w > outer.y)) {
-        out.pos = vec4<f32>(outer.xy, 0.0, 1.0);
+        out.rect = vec4<f32>(outer.xy, outer.xy);
         return out;
     }
-    let rect = bar_segment_rect(seg, outer, bar_inner_ndc(outer, resolved.border_width_px));
-
-    // Triangle-list corner map [0,1,2, 2,1,3] over
-    // {0: (x0,y0), 1: (x1,y0), 2: (x0,y1), 3: (x1,y1)}.
-    var corner_map = array<u32, 6>(0u, 1u, 2u, 2u, 1u, 3u);
-    let corner = corner_map[in.vi % 6u];
-    let x = select(rect.x, rect.z, (corner & 1u) != 0u);
-    let y = select(rect.y, rect.w, corner >= 2u);
-    out.pos = vec4<f32>(x, y, 0.0, 1.0);
+    out.rect = bar_segment_rect(seg, outer, bar_inner_ndc(outer, resolved.border_width_px));
     return out;
 }
 
-@vertex
-fn vs_envelope_bars(in: VsIn) -> VsOut {
-    return bar_vertex(in, base_bar_style());
+fn bar_vertex(in: VsIn, resolved: ResolvedBarStyle) -> VsOut {
+    let q = bar_quad(in.edge_lo, in.edge_hi, in.value, resolved, in.vi / 6u);
+    var out: VsOut;
+    out.color_premul = q.color;
+    out.pos = bar_quad_corner(q.rect, in.vi);
+    return out;
 }
 
-@vertex
-fn vs_envelope_mapped_bars(in: VsIn, @builtin(instance_index) inst: u32) -> VsOut {
-    return bar_vertex(in, resolve_bar_style(base_bar_style(), inst));
-}
-
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    return in.color_premul;
+/// The envelope's quad of pixel column `p`: from the baseline to its
+/// winner's value, in the winner's stroke when it has one, else its fill;
+/// nothing for a column without a winner.
+fn bar_envelope_quad(p: u32) -> BarQuad {
+    var out: BarQuad;
+    out.rect = vec4<f32>(0.0);
+    out.color = vec4<f32>(0.0);
+    let winner = envelope_winners[p];
+    if (winner == 0u) { return out; }
+    let resolved = resolve_bar_style(base_bar_style(), winner - 1u);
+    let horizontal = style.shape_id == BAR_ORIENT_HORIZONTAL;
+    // Baseline to the winner's value, like the bar the bin would draw.
+    let magnitude = bar_envelope_magnitude(envelope_value(envelope_params.values, envelope_lanes(envelope_params.values), winner - 1u), bar_baseline(), horizontal);
+    let pixel = select(transform.pixel_to_ndc.x, transform.pixel_to_ndc.y, horizontal);
+    let along = vec2<f32>(-1.0 + f32(p) * pixel, -1.0 + (f32(p) + 1.0) * pixel);
+    out.rect = select(
+        vec4<f32>(along.x, magnitude.x, along.y, magnitude.y),
+        vec4<f32>(magnitude.x, along.x, magnitude.y, along.y),
+        horizontal,
+    );
+    let border = resolved.border_width_px > 0.0 && resolved.border_color_premul.a > 0.0;
+    // Subpixel bars use the winner's stroke throughout the zero-to-max area
+    // when enabled, not merely on the merged envelope's outer boundary.
+    out.color = select(resolved.fill_color_premul, resolved.border_color_premul, border);
+    return out;
 }
 
 // Pixel-column envelope. The pool remains the sole source of bin values.
@@ -432,32 +465,6 @@ fn envelope_better(candidate: u32, a: vec2<f32>, incumbent: u32, lanes: u32) -> 
     return a.x > b.x || (a.x == b.x && (a.y > b.y || (a.y == b.y && candidate < incumbent)));
 }
 
-@compute @workgroup_size(64)
-fn reduce_bar_envelope(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let i = gid.x + gid.y * 65535u * 64u;
-    if (i >= envelope_params.count) { return; }
-    let edge_lanes = envelope_lanes(envelope_params.edges);
-    let value_lanes = envelope_lanes(envelope_params.values);
-    let a = envelope_value(envelope_params.edges, edge_lanes, i);
-    let b = envelope_value(envelope_params.edges, edge_lanes, i + 1u);
-    let value = envelope_value(envelope_params.values, value_lanes, i);
-    let horizontal = style.shape_id == BAR_ORIENT_HORIZONTAL;
-    let columns = bar_envelope_columns(
-        a, b, value, horizontal,
-        resolve_bar_style(base_bar_style(), i).width_ratio,
-        f32(envelope_params.pixels),
-    );
-    for (var p = columns.x; p < columns.y; p = p + 1u) {
-        var old = atomicLoad(&envelope_atomic[p]);
-        loop {
-            if (!envelope_better(i + 1u, value, old, value_lanes)) { break; }
-            let result = atomicCompareExchangeWeak(&envelope_atomic[p], old, i + 1u);
-            if (result.exchanged) { break; }
-            old = result.old_value;
-        }
-    }
-}
-
 // Stacked category-bar fit (#466). The pool remains the sole source of the
 // bar values: each invocation stacks one category of the group bound as
 // group 3 (`category_stack`, the draw's own stack arithmetic, over every
@@ -466,55 +473,10 @@ fn reduce_bar_envelope(@builtin(global_invocation_id) gid: vec3<u32>) {
 // negative sum. Only these two words are read back.
 @group(3) @binding(11) var<storage, read_write> category_stack_extent: array<atomic<u32>, 2>;
 
-@compute @workgroup_size(64)
-fn reduce_category_stacks(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let row = gid.x + gid.y * 65535u * 64u;
-    if (row >= category_params.count) { return; }
-    let stack = category_stack(row, category_params.members);
-    let positive = stack.positive.x + stack.positive.y;
-    let negative = stack.negative.x + stack.negative.y;
-    if (bar_finite(positive)) {
-        atomicMax(&category_stack_extent[0], data_pick_ordered_bits(positive));
-    }
-    if (bar_finite(negative)) {
-        atomicMin(&category_stack_extent[1], data_pick_ordered_bits(negative));
-    }
-}
-
 struct EnvelopeVertex {
     @builtin(position) pos: vec4<f32>,
     @location(0) @interpolate(flat) fill: vec4<f32>,
 };
-
-@vertex
-fn vs_bar_envelope(@builtin(vertex_index) vi: u32, @builtin(instance_index) p: u32) -> EnvelopeVertex {
-    var out: EnvelopeVertex;
-    out.pos = vec4<f32>(0.0, 0.0, 0.0, 1.0);
-    let winner = envelope_winners[p];
-    if (winner == 0u) { return out; }
-    let resolved = resolve_bar_style(base_bar_style(), winner - 1u);
-    let horizontal = style.shape_id == BAR_ORIENT_HORIZONTAL;
-    // Baseline to the winner's value, like the bar the bin would draw.
-    let magnitude_span = bar_envelope_magnitude(envelope_value(envelope_params.values, envelope_lanes(envelope_params.values), winner - 1u), bar_baseline(), horizontal);
-    let pixel = select(transform.pixel_to_ndc.x, transform.pixel_to_ndc.y, horizontal);
-    let low = magnitude_span.x;
-    let high = magnitude_span.y;
-    let border = resolved.border_width_px > 0.0 && resolved.border_color_premul.a > 0.0;
-    var corners = array<u32, 6>(0u, 1u, 2u, 2u, 1u, 3u);
-    let corner = corners[vi % 6u];
-    let along = -1.0 + (f32(p) + select(0.0, 1.0, (corner & 1u) != 0u)) * pixel;
-    let magnitude = select(low, high, corner >= 2u);
-    out.pos = vec4<f32>(select(vec2<f32>(along, magnitude), vec2<f32>(magnitude, along), horizontal), 0.0, 1.0);
-    // Subpixel bars use the winner's stroke throughout the zero-to-max area
-    // when enabled, not merely on the merged envelope's outer boundary.
-    out.fill = select(resolved.fill_color_premul, resolved.border_color_premul, border);
-    return out;
-}
-
-@fragment
-fn fs_bar_envelope(in: EnvelopeVertex) -> @location(0) vec4<f32> {
-    return in.fill;
-}
 
 // ───── Exact data picking (compute entry) ───────────────────────────────────
 //
@@ -718,94 +680,41 @@ fn data_pick_row(group: u32, local_index: u32) -> u32 {
     return group * DATA_PICK_WORKGROUP_SIZE + local_index;
 }
 
-@compute @workgroup_size(DATA_PICK_WORKGROUP_SIZE)
-fn pick_histogram_bin(
-    @builtin(local_invocation_index) local_index: u32,
-    @builtin(workgroup_id) workgroup_id: vec3<u32>,
-    @builtin(num_workgroups) groups: vec3<u32>,
-) {
-    figgy_zero_workgroup(local_index);
-    let group = data_pick_group(workgroup_id, groups);
-    let index = data_pick_row(group, local_index);
-    var best = data_pick_invalid();
-    if (index < data_pick_query.data.z) {
-        let candidate = data_pick_bar(index);
-        if (data_pick_better(candidate, best)) {
-            best = candidate;
-        }
-    }
-    data_pick_store(local_index, group, best);
-}
-
-// The second pass of every bar module body pick (#445): one workgroup
-// folds the series' workgroup partials into its answer.
-@compute @workgroup_size(DATA_PICK_WORKGROUP_SIZE)
-fn pick_reduce_data(@builtin(local_invocation_index) local_index: u32) {
-    figgy_zero_workgroup(local_index);
-    var best = data_pick_invalid();
-    let count = arrayLength(&data_pick_partials);
-    var index = local_index;
-    while (index < count) {
-        let candidate = data_pick_partials[index];
-        if (data_pick_better(candidate, best)) {
-            best = candidate;
-        }
-        index = index + DATA_PICK_WORKGROUP_SIZE;
-    }
-    let folded = data_pick_fold(local_index, best);
-    if (local_index == 0u) {
-        data_pick_output = folded;
-    }
-}
-
 // ───── Typed selection overlay (render entry) ───────────────────────────────
 
-/// Four outline quads around the exact rendered bar outer rectangle of the
-/// selected bin, whose gap and width ratio come from `resolved` like the
+/// Outline quad `k` (0..3: left, right, low, high) of the four around the
+/// exact rendered bar outer rectangle of the selected bin, whose gap and width ratio come from `resolved` like the
 /// draw's. The highlight colour and the outline width are the selection's
 /// own `Style` lanes, never the resolved fill or border. The caller draws
 /// only the selected bin instance, so no coordinate or rectangle is stored
 /// in selection state.
-fn bar_selection_vertex(in: VsIn, resolved: ResolvedBarStyle) -> VsOut {
+fn bar_selection_quad(edge_lo: vec2<f32>, edge_hi: vec2<f32>, value: vec2<f32>, resolved: ResolvedBarStyle, k: u32) -> BarQuad {
     let horizontal = style.shape_id == BAR_ORIENT_HORIZONTAL;
-    var outer = bar_outer_ndc(in, horizontal, resolved.gap_px, resolved.width_ratio);
+    var outer = bar_outer_ndc_values(edge_lo, edge_hi, value, bar_baseline(), horizontal, resolved.gap_px, resolved.width_ratio);
     // A subpixel bin is painted by the envelope pass: outline what it paints.
     let columns = bar_envelope_columns(
-        in.edge_lo, in.edge_hi, in.value, horizontal, resolved.width_ratio, bar_panel_columns(horizontal),
+        edge_lo, edge_hi, value, horizontal, resolved.width_ratio, bar_panel_columns(horizontal),
     );
     if (columns.y > columns.x) {
-        outer = bar_envelope_rect(columns, in.value, bar_baseline(), horizontal);
+        outer = bar_envelope_rect(columns, value, bar_baseline(), horizontal);
     }
-    var out: VsOut;
-    out.color_premul = style.color_premul;
+    var out: BarQuad;
+    out.color = style.color_premul;
     if (!(outer.z > outer.x) || !(outer.w > outer.y)) {
-        out.pos = vec4<f32>(outer.xy, 0.0, 1.0);
+        out.rect = vec4<f32>(outer.xy, outer.xy);
         return out;
     }
     let border = max(style.line_width_px, 0.0) * transform.pixel_to_ndc;
     let inset = min(border, (outer.zw - outer.xy) * 0.5);
     let inner = vec4<f32>(outer.xy + inset, outer.zw - inset);
-    let segment = in.vi / 6u + 1u;
-    let rect = bar_segment_rect(segment, outer, inner);
-    var corner_map = array<u32, 6>(0u, 1u, 2u, 2u, 1u, 3u);
-    let corner = corner_map[in.vi % 6u];
-    let x = select(rect.x, rect.z, (corner & 1u) != 0u);
-    let y = select(rect.y, rect.w, corner >= 2u);
-    out.pos = vec4<f32>(x, y, 0.0, 1.0);
+    out.rect = bar_segment_rect(k + 1u, outer, inner);
     return out;
 }
 
-/// The outline of a bin of a series drawn without a style map
-/// (`vs_envelope_bars`).
-@vertex
-fn vs_bar_selection(in: VsIn) -> VsOut {
-    return bar_selection_vertex(in, base_bar_style());
-}
-
-/// The outline of a bin of a series drawn through its style map: the bin's
-/// overrides, keyed by its global index in `style.dash_len`, whatever
-/// instance the caller draws.
-@vertex
-fn vs_bar_selection_mapped(in: VsIn) -> VsOut {
-    return bar_selection_vertex(in, resolve_bar_style(base_bar_style(), style.dash_len));
+fn bar_selection_vertex(in: VsIn, resolved: ResolvedBarStyle) -> VsOut {
+    let q = bar_selection_quad(in.edge_lo, in.edge_hi, in.value, resolved, in.vi / 6u);
+    var out: VsOut;
+    out.color_premul = q.color;
+    out.pos = bar_quad_corner(q.rect, in.vi);
+    return out;
 }

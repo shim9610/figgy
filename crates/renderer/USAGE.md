@@ -1495,11 +1495,19 @@ PNG draws. These series are written as marks: xy series with markers
 (every shape, style tables, overrides, colour and size maps, and their
 picked rings), lines (solid or dashed, linear or stepped, with a gap where
 a sample is missing), area fills to a baseline or to another series, error
-bars (with their style table) and stems. A solid opaque line is one path;
+bars (with their style table), stems, histograms (bins with their border,
+and the envelope of bins narrower than a pixel), category bars and range
+bars (rounded corners, outlines, whiskers, connectors and progress fades),
+and the picked highlight of each. A solid opaque line is one path;
 a translucent line or error bar writes each piece as its own path, so the
 overlaps blend twice, as they do in the PNG. A fill is one path per chunk
 of pieces, so where a fill to another series crosses itself the overlap
-blends once instead of twice. The marks are read back in chunks of
+blends once instead of twice. A bar is written flat: a bar material other
+than `Material::Flat` fails with `FiggyError::VectorDataUnsupported`. A
+picked bar's emphasis is written as the body's colours brightened; past a
+range bar's progress split, where the background shows through, it is
+white at the emphasis as its opacity, a little dimmer than the PNG's sum
+over a light colour. The marks are read back in chunks of
 `VECTOR_MARKS_CHUNK_BYTES` (4 MiB), so a series of any length is written
 whole. A document with any other series kind, a polar, ternary or 3D chart,
 or a draw style other than `Precise` fails with
@@ -2615,7 +2623,7 @@ std::fs::write("/tmp/out.pdf", pdf)?;
 
 SVG의 `viewBox`는 실제 픽셀 단위이고 `width`·`height`는 PDF 페이지처럼 논리 크기를 포인트로 나타낸다(1 px = 0.75 pt). 따라서 2배 출력은 페이지 크기가 같고 이미지 해상도만 두 배가 된다. `scale`은 PNG 출력과 같은 범위로 제한한다. `ExportOptions::with_clear`로 정한 배경색은 맨 아래에 사각형으로 그린다. 두 출력은 문서 전체를 받으며 `ExportOptions::panel`은 `FiggyError::InvalidConfig`로 거부한다. 출력 함수는 모두 비동기이고, 네이티브 호스트는 `_blocking` 함수도 쓸 수 있다([GPU 결과](#gpu-결과-비동기-동기-확인)). `WindowedRenderer`에도 같은 메서드가 있다. 스트리밍 원본을 쓰는 시리즈는 PNG 출력처럼 `FiggyError::ColumnNotResident`로 거부한다.
 
-`ExportOptions::with_vector_data(VectorData::Marks)`를 주면 SVG 출력이 데이터 이미지 대신 데이터 마크를 벡터로 쓴다([#752](https://github.com/shim9610/figgy/issues/752)). 마크의 위치와 스타일은 그리기와 같은 셰이더 코드로 GPU가 정하므로, 파일에는 PNG에 그려지는 모습이 그대로 담긴다. 마크로 쓰는 시리즈는 xy 시리즈의 마커(모든 모양, 스타일 표, 개별 지정, 색·크기 매핑, 선택 링), 선(실선과 점선, 직선과 계단, 빠진 값은 끊김), 기준선이나 다른 시리즈까지의 면적 채우기, 에러바(스타일 표 포함), 줄기(stem)다. 불투명한 실선은 경로 하나로 쓴다. 반투명한 선과 에러바는 조각마다 경로를 따로 써서, PNG처럼 겹친 곳이 두 번 섞인다. 면적 채우기는 청크마다 경로 하나라서, 다른 시리즈까지의 채우기가 서로 교차해 겹치는 곳은 PNG와 달리 한 번만 섞인다. 마크는 `VECTOR_MARKS_CHUNK_BYTES`(4 MiB) 단위로 나눠 읽으므로 길이와 상관없이 모든 점을 쓴다. 그 밖의 시리즈 종류, 극좌표·삼원·3D 차트, `Precise`가 아닌 그리기 스타일이 있으면 `FiggyError::VectorDataUnsupported`로 실패하고, PDF 출력은 마크를 거부한다. 기본값 `VectorData::Image`는 이전과 같은 바이트를 쓴다.
+`ExportOptions::with_vector_data(VectorData::Marks)`를 주면 SVG 출력이 데이터 이미지 대신 데이터 마크를 벡터로 쓴다([#752](https://github.com/shim9610/figgy/issues/752)). 마크의 위치와 스타일은 그리기와 같은 셰이더 코드로 GPU가 정하므로, 파일에는 PNG에 그려지는 모습이 그대로 담긴다. 마크로 쓰는 시리즈는 xy 시리즈의 마커(모든 모양, 스타일 표, 개별 지정, 색·크기 매핑, 선택 링), 선(실선과 점선, 직선과 계단, 빠진 값은 끊김), 기준선이나 다른 시리즈까지의 면적 채우기, 에러바(스타일 표 포함), 줄기(stem), 히스토그램(테두리가 있는 막대와, 한 픽셀보다 좁은 막대의 외곽선), 범주 막대와 범위 막대(둥근 모서리, 테두리, 수염, 연결선, 진행 페이드), 그리고 각각의 선택 강조다. 불투명한 실선은 경로 하나로 쓴다. 반투명한 선과 에러바는 조각마다 경로를 따로 써서, PNG처럼 겹친 곳이 두 번 섞인다. 면적 채우기는 청크마다 경로 하나라서, 다른 시리즈까지의 채우기가 서로 교차해 겹치는 곳은 PNG와 달리 한 번만 섞인다. 막대는 평면 재질로 쓰며, `Material::Flat`이 아닌 재질은 `FiggyError::VectorDataUnsupported`로 거부한다. 선택한 막대의 강조 밝기는 막대 색을 밝게 한 색으로 쓴다. 범위 막대의 진행 분할 너머처럼 배경이 비치는 곳은 강조 밝기를 불투명도로 한 흰색으로 써서, 밝은 색 위에서는 PNG보다 조금 덜 밝다. 마크는 `VECTOR_MARKS_CHUNK_BYTES`(4 MiB) 단위로 나눠 읽으므로 길이와 상관없이 모든 점을 쓴다. 그 밖의 시리즈 종류, 극좌표·삼원·3D 차트, `Precise`가 아닌 그리기 스타일이 있으면 `FiggyError::VectorDataUnsupported`로 실패하고, PDF 출력은 마크를 거부한다. 기본값 `VectorData::Image`는 이전과 같은 바이트를 쓴다.
 
 원형 차트는 `renderer.radial_chart(id)?.export_svg(size, options)`와 `export_pdf`(동기 버전 `export_svg_blocking` / `export_pdf_blocking`)로 내보낸다. 조각과 배경은 이미지 한 장이고, 제목, 라벨과 그 지시선, 분할 원을 잇는 선, 주석은 벡터로 기록한다. 내부 라벨은 모두 PNG에서와 같은 위치에 모든 조각 위로 그리며, 선택 상자는 그리지 않는다.
 

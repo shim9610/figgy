@@ -17,7 +17,7 @@ use super::marks::{Marker, MarkerKind, MarkerOutline};
 use super::{PathPaint, VectorOut, segment_is_finite};
 use crate::color::Color;
 use crate::error::Result;
-use crate::layout::Rect;
+use crate::layout::{Rect, RectF};
 use crate::renderer::{RasterImage, encode_png};
 use crate::sketch::PathSegment;
 
@@ -552,6 +552,24 @@ impl VectorOut for SvgOut {
              <g clip-path=\"url(#c{n})\">\n",
                 rect.x, rect.y, rect.width, rect.height
             ),
+        );
+    }
+
+    fn push_clip_rect(&mut self, rect: RectF) {
+        self.clips += 1;
+        let n = self.clips;
+        let svg = &mut self.svg;
+        put(svg, format_args!("<clipPath id=\"c{n}\"><rect x=\""));
+        push_num(svg, rect.x);
+        svg.push_str("\" y=\"");
+        push_num(svg, rect.y);
+        svg.push_str("\" width=\"");
+        push_num(svg, rect.width);
+        svg.push_str("\" height=\"");
+        push_num(svg, rect.height);
+        put(
+            svg,
+            format_args!("\"/></clipPath>\n<g clip-path=\"url(#c{n})\">\n"),
         );
     }
 

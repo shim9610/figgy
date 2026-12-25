@@ -3,10 +3,12 @@
 //!
 //! A panel exported with [`VectorData::Marks`] is written as its frame
 //! draws its data slot: for every data piece every series' area fill, then
-//! every series' stems, error bars, line and markers, then for every piece
-//! the picked highlights, each clipped to its piece. Each layer is handed to
-//! the emit entry of its draw's module (`data_render/scatter_emit.wgsl`,
-//! `line_emit.wgsl`, `errorbar_emit.wgsl`) with the bind groups its draw
+//! every series' histogram bins and envelope, category or range bars,
+//! stems, error bars, line and markers, then for every piece the picked
+//! highlights (selected bars, then pick rings), each clipped to its piece.
+//! Each layer is handed to the emit entry of its draw's module
+//! (`data_render/scatter_emit.wgsl`, `line_emit.wgsl`, `errorbar_emit.wgsl`,
+//! `bar_emit.wgsl`) with the bind groups its draw
 //! binds, so the emit places and styles every mark with the draw's own
 //! functions, and writes up to
 //! [`crate::vector_export::CHUNK_RECORDS`] records into one output buffer of
@@ -51,9 +53,20 @@ const ERRORBAR_EMIT_HAS_STYLE_INDEX: u32 = 1;
 const EMIT_WORKGROUP: u32 = 64;
 /// The quads of one error bar (`vs_main`'s 36 vertices).
 const ERRORBAR_QUADS: u32 = 6;
-/// A series' body layers in draw order (`issue_series_data`): stems, error
-/// bars, the line and the markers.
-const BODY_LAYERS: usize = 4;
+/// The quads of one histogram bin (`BAR_VERTICES_PER_INSTANCE`).
+const BAR_QUADS: u32 = 5;
+/// The outline quads of a selected bin (`BAR_SELECTION_VERTICES`).
+const BAR_SELECTION_QUADS: u32 = 4;
+/// The records of one rounded bar body (`bar_emit_body`).
+const BODY_RECORDS: u32 = 2;
+/// The records of one picked bar's highlight (`bar_emit_highlight`).
+const HIGHLIGHT_RECORDS: u32 = 3;
+/// The records of one range bar: whisker, body and connector.
+const RANGE_RECORDS: u32 = 4;
+/// A series' body layers in draw order (`issue_series_data`): histogram
+/// bins, their envelope, category or range bars, stems, error bars, the
+/// line and the markers.
+const BODY_LAYERS: usize = 7;
 
 /// Which emit entry a dispatch runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -68,6 +81,21 @@ enum EmitEntry {
     ErrorBars,
     /// `vector_emit_stems`: stems.
     Stems,
+    /// `vector_emit_bars`: a histogram's bins.
+    Bars,
+    /// `vector_emit_bar_envelope`: a histogram's subpixel bins, one quad
+    /// per pixel column.
+    BarEnvelope,
+    /// `vector_emit_bar_selection`: a selected bin's outline.
+    BarSelection,
+    /// `vector_emit_category_bars`: a category bar series' bars.
+    CategoryBars,
+    /// `vector_emit_category_bar_selection`: a picked category bar.
+    CategoryBarSelection,
+    /// `vector_emit_range_bars`: a range bar series' bars.
+    RangeBars,
+    /// `vector_emit_range_bar_selection`: a picked range bar.
+    RangeBarSelection,
 }
 
 impl EmitEntry {
@@ -78,10 +106,41 @@ impl EmitEntry {
             Self::Markers => ChunkKind::Markers,
             Self::LinePieces | Self::Stems => ChunkKind::Strokes,
             Self::AreaPieces => ChunkKind::Fills,
-            Self::ErrorBars => ChunkKind::Quads,
+            Self::ErrorBars | Self::Bars | Self::BarEnvelope | Self::BarSelection => {
+                ChunkKind::Quads
+            }
+            Self::CategoryBars => ChunkKind::BarBodies,
+            Self::CategoryBarSelection | Self::RangeBarSelection => ChunkKind::BarHighlights,
+            Self::RangeBars => ChunkKind::RangeBars,
         }
     }
+
+    /// The bar emit's entries, in `VectorEmit::bars`' order, or `None` for
+    /// the entries of the other modules.
+    fn bar_index(self) -> Option<usize> {
+        Some(match self {
+            Self::Bars => 0,
+            Self::BarEnvelope => 1,
+            Self::BarSelection => 2,
+            Self::CategoryBars => 3,
+            Self::CategoryBarSelection => 4,
+            Self::RangeBars => 5,
+            Self::RangeBarSelection => 6,
+            _ => return None,
+        })
+    }
 }
+
+/// The bar emit's entry points, by [`EmitEntry::bar_index`].
+const BAR_EMIT_ENTRIES: [&str; 7] = [
+    "vector_emit_bars",
+    "vector_emit_bar_envelope",
+    "vector_emit_bar_selection",
+    "vector_emit_category_bars",
+    "vector_emit_category_bar_selection",
+    "vector_emit_range_bars",
+    "vector_emit_range_bar_selection",
+];
 
 /// The emit modules a vector export needs: one per draw module whose layers
 /// it writes.
@@ -90,6 +149,7 @@ pub(crate) struct EmitFamilies {
     markers: bool,
     lines: bool,
     errorbars: bool,
+    bars: bool,
 }
 
 impl EmitFamilies {
@@ -99,6 +159,7 @@ impl EmitFamilies {
         markers: true,
         lines: true,
         errorbars: true,
+        bars: true,
     };
 
     /// The modules the panels of `frame` draw with.
@@ -108,6 +169,8 @@ impl EmitFamilies {
             families.markers |= s.scatter.is_some() || !s.picked.is_empty();
             families.lines |= s.line.is_some() || s.area.is_some();
             families.errorbars |= s.errorbar.is_some() || s.stem.is_some();
+            families.bars |=
+                s.bar.is_some() || s.category_bars.is_some() || !s.selected_bars.is_empty();
         }
         families
     }
@@ -134,6 +197,17 @@ pub(in crate::renderer) struct VectorEmit {
     lines: Option<[wgpu::ComputePipeline; 2]>,
     /// `vector_emit_errorbars` and `vector_emit_stems`.
     errorbars: Option<[wgpu::ComputePipeline; 2]>,
+    /// The bar emit's layout: the draw's groups 0 to 2 (a bar style map at
+    /// 2) and its own group 3, `bar_group3`: the envelope's pool, params and
+    /// winners (0, 1, 2; 2 the pool for the bins), the output (3), the
+    /// parameters (4), a category group's pool, params and lane table
+    /// (8, 9, 10) and a highlight's own style, its ring (12).
+    bar_layout: wgpu::PipelineLayout,
+    bar_group3: wgpu::BindGroupLayout,
+    /// The bar style map of a histogram without one.
+    neutral_bar_style_map: data_render::BarStyleMap,
+    /// [`BAR_EMIT_ENTRIES`].
+    bars: Option<[wgpu::ComputePipeline; 7]>,
 }
 
 impl VectorEmit {
@@ -144,6 +218,10 @@ impl VectorEmit {
             EmitEntry::AreaPieces => self.lines.as_ref().map(|p| &p[1]),
             EmitEntry::ErrorBars => self.errorbars.as_ref().map(|p| &p[0]),
             EmitEntry::Stems => self.errorbars.as_ref().map(|p| &p[1]),
+            bar => {
+                let index = bar.bar_index()?;
+                self.bars.as_ref().map(|p| &p[index])
+            }
         }
     }
 }
@@ -192,6 +270,16 @@ impl Renderer {
                 ["vector_emit_errorbars", "vector_emit_stems"],
             ));
         }
+        if families.bars && emit.bars.is_none() {
+            emit.bars = Some(emit_pipelines(
+                device,
+                cache,
+                &emit.bar_layout,
+                "figgy vector marks bar emit shader",
+                data_render::BAR_EMIT_SHADER_BY_SET.of(set).source(),
+                BAR_EMIT_ENTRIES,
+            ));
+        }
         Ok(())
     }
 
@@ -228,6 +316,42 @@ impl Renderer {
                 immediate_size: 0,
             },
         );
+        let bar_group3 = crate::gpu_compile::bind_group_layout(
+            device,
+            &wgpu::BindGroupLayoutDescriptor {
+                label: Some("figgy vector marks bar emit group 3"),
+                entries: &[
+                    storage(0, true),
+                    uniform(1),
+                    storage(2, true),
+                    storage(3, false),
+                    uniform(4),
+                    storage(8, true),
+                    uniform(9),
+                    storage(10, true),
+                    uniform(12),
+                ],
+            },
+        );
+        let bar_layout = crate::gpu_compile::pipeline_layout(
+            device,
+            &wgpu::PipelineLayoutDescriptor {
+                label: Some("figgy vector marks bar emit layout"),
+                bind_group_layouts: &[
+                    Some(&self.transform_bgl),
+                    Some(&self.style_bgl),
+                    Some(&self.per_point_style_map_bgl),
+                    Some(&bar_group3),
+                ],
+                immediate_size: 0,
+            },
+        );
+        let neutral_bar_style_map = data_render::create_bar_style_map_with_slots(
+            device,
+            &self.per_point_style_map_bgl,
+            &[],
+            &[],
+        )?;
         let neutral_style_map = data_render::create_scatter_style_map(
             device,
             &self.per_point_style_map_bgl,
@@ -248,6 +372,10 @@ impl Renderer {
             markers: None,
             lines: None,
             errorbars: None,
+            bar_layout,
+            bar_group3,
+            neutral_bar_style_map,
+            bars: None,
         })
     }
 }
@@ -294,6 +422,8 @@ struct EmitSource<'a> {
     pool_buffer: &'a wgpu::Buffer,
     /// A dashed line's arc pairs.
     arc: Option<&'a wgpu::Buffer>,
+    /// A bar emit's group 3 buffers.
+    bar: Option<BarBuffers<'a>>,
     /// The columns the entry reads, by its lane base order.
     columns: [Option<ColumnHandle>; 8],
     flags: u32,
@@ -302,6 +432,17 @@ struct EmitSource<'a> {
     count: u32,
     /// Records per instance.
     per: u32,
+}
+
+/// What a bar emit binds in its group 3 beside the pool, the output and
+/// the parameters: a histogram envelope's params and winners, or a
+/// category group's params and lane table.
+#[derive(Clone, Copy, Default)]
+struct BarBuffers<'a> {
+    envelope: Option<(&'a wgpu::Buffer, &'a wgpu::Buffer)>,
+    category: Option<(&'a wgpu::Buffer, &'a wgpu::Buffer)>,
+    /// A highlight's own style buffer, which holds its ring.
+    ring: Option<&'a wgpu::Buffer>,
 }
 
 /// The segments of a polyline of `points` points.
@@ -330,6 +471,7 @@ impl<'a> EmitSource<'a> {
             value_map: None,
             pool_buffer: &layer.pool_buffer,
             arc: None,
+            bar: None,
             columns: [
                 Some(layer.x),
                 Some(layer.y),
@@ -357,6 +499,7 @@ impl<'a> EmitSource<'a> {
             value_map: None,
             pool_buffer: &layer.pool_buffer,
             arc,
+            bar: None,
             columns: [
                 Some(layer.x),
                 Some(layer.y),
@@ -407,6 +550,7 @@ impl<'a> EmitSource<'a> {
             value_map: None,
             pool_buffer: &layer.pool_buffer,
             arc: None,
+            bar: None,
             columns: [
                 Some(layer.x),
                 Some(layer.y),
@@ -492,12 +636,178 @@ impl<'a> EmitSource<'a> {
             value_map,
             pool_buffer,
             arc: None,
+            bar: None,
             columns: [Some(x), Some(y), style_index, color, size, None, None, None],
             flags,
             first: 0,
             count: 0,
             per: 1,
         }
+    }
+}
+
+impl<'a> EmitSource<'a> {
+    /// A histogram's bins.
+    fn histogram(layer: &'a PreparedBarLayer, transform: Option<&'a wgpu::BindGroup>) -> Self {
+        Self {
+            entry: EmitEntry::Bars,
+            transform_bg: transform.unwrap_or(&layer.transform_bg),
+            style_bg: &layer.style_bg,
+            style_map_bg: layer.style_map_bg.as_ref(),
+            value_map: None,
+            pool_buffer: &layer.pool_buffer,
+            arc: None,
+            bar: Some(BarBuffers::default()),
+            columns: [
+                Some(layer.edges),
+                Some(layer.values),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ],
+            flags: 0,
+            first: 0,
+            count: data_render::bar_instance_count(layer.edges.len_values, layer.values.len_values),
+            per: BAR_QUADS,
+        }
+    }
+
+    /// A histogram's envelope: its subpixel bins, one quad per pixel column.
+    fn envelope(
+        layer: &'a PreparedBarLayer,
+        envelope: &'a data_render::bar_envelope::Snapshot,
+        transform: Option<&'a wgpu::BindGroup>,
+    ) -> Self {
+        let mut source = Self::histogram(layer, transform);
+        source.entry = EmitEntry::BarEnvelope;
+        source.style_map_bg = Some(envelope.style_map());
+        source.bar = Some(BarBuffers {
+            envelope: Some(envelope.buffers()),
+            category: None,
+            ring: None,
+        });
+        source.columns = [None; 8];
+        // `Snapshot::draw`'s instances: none for an empty histogram.
+        source.count = if source.count == 0 {
+            0
+        } else {
+            envelope.pixels()
+        };
+        source.per = 1;
+        source
+    }
+
+    /// A category or range bar layer's bars.
+    fn category(
+        layer: &'a PreparedCategoryBarLayer,
+        transform: Option<&'a wgpu::BindGroup>,
+    ) -> Option<Self> {
+        let (entry, per) = match layer.kind {
+            data_render::BarLayerKind::CategoryBars => (EmitEntry::CategoryBars, BODY_RECORDS),
+            data_render::BarLayerKind::RangeBars => (EmitEntry::RangeBars, RANGE_RECORDS),
+            _ => return None,
+        };
+        Some(Self::category_data(
+            entry,
+            &layer.data,
+            transform.unwrap_or(&layer.transform_bg),
+            &layer.style_bg,
+            0,
+            layer.count,
+            per,
+        ))
+    }
+
+    /// An emit of a category group's `data`, instances `first..first +
+    /// count`.
+    fn category_data(
+        entry: EmitEntry,
+        data: &'a data_render::CategoryBarData,
+        transform_bg: &'a wgpu::BindGroup,
+        style_bg: &'a wgpu::BindGroup,
+        first: u32,
+        count: u32,
+        per: u32,
+    ) -> Self {
+        Self {
+            entry,
+            transform_bg,
+            style_bg,
+            style_map_bg: Some(&data.style_map),
+            value_map: None,
+            pool_buffer: &data.pool,
+            arc: None,
+            bar: Some(BarBuffers {
+                envelope: None,
+                category: Some((&data.params, &data.lanes)),
+                ring: None,
+            }),
+            columns: [None; 8],
+            flags: 0,
+            first,
+            count,
+            per,
+        }
+    }
+
+    /// A selected bar's highlight, or `None` for a highlight the bar emit
+    /// does not write.
+    fn bar_selection(
+        layer: &'a PreparedBarSelectionLayer,
+        transform: Option<&'a wgpu::BindGroup>,
+    ) -> Option<Self> {
+        let transform_bg = transform.unwrap_or(&layer.transform_bg);
+        let entry = match layer.kind {
+            data_render::BarLayerKind::Histogram => {
+                return Some(Self {
+                    entry: EmitEntry::BarSelection,
+                    transform_bg,
+                    style_bg: &layer.style_bg,
+                    style_map_bg: layer.style_map_bg.as_ref(),
+                    value_map: None,
+                    pool_buffer: &layer.pool_buffer,
+                    arc: None,
+                    bar: Some(BarBuffers::default()),
+                    columns: [
+                        Some(layer.edges),
+                        Some(layer.values),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    ],
+                    flags: 0,
+                    first: layer.instance,
+                    count: 1,
+                    per: BAR_SELECTION_QUADS,
+                });
+            }
+            data_render::BarLayerKind::CategoryBars => EmitEntry::CategoryBarSelection,
+            data_render::BarLayerKind::RangeBars => EmitEntry::RangeBarSelection,
+            _ => return None,
+        };
+        // The bar's body style, resolved as the body draws, and the
+        // highlight's ring from its own style buffer.
+        let data = layer.category.as_ref()?;
+        let styles = layer.emit_styles.as_ref()?;
+        let mut source = Self::category_data(
+            entry,
+            data,
+            transform_bg,
+            &styles.body,
+            layer.instance,
+            layer.instances,
+            HIGHLIGHT_RECORDS,
+        );
+        if let Some(bar) = source.bar.as_mut() {
+            bar.ring = Some(&styles.ring);
+        }
+        Some(source)
     }
 }
 
@@ -652,9 +962,17 @@ impl Renderer {
     }
 
     /// Check that panel `panel` of `frame` draws nothing on the GPU but the
-    /// layers the emit writes: plain area fills, stems, error bars, lines,
-    /// markers and their picked rings.
+    /// layers the emit writes: plain area fills, histogram bins, category and
+    /// range bars, stems, error bars, lines, markers, the selected bars and
+    /// the picked rings.
     fn check_marks_panel(frame: &ExportFrame, panel: usize) -> Result<()> {
+        // The category group kinds the bar emit writes.
+        let bar_kind = |kind| {
+            matches!(
+                kind,
+                data_render::BarLayerKind::CategoryBars | data_render::BarLayerKind::RangeBars
+            )
+        };
         let item = frame
             .items
             .get(panel)
@@ -668,9 +986,8 @@ impl Renderer {
                 || s.floor.is_some()
                 || s.selected_surface.is_some()
                 || s.region.is_some()
-                || s.bar.is_some()
                 || s.violin.is_some()
-                || s.category_bars.is_some()
+                || s.category_bars.as_ref().is_some_and(|l| !bar_kind(l.kind))
                 || s.box_points.is_some()
                 || s.contour.is_some()
                 || s.vector.is_some()
@@ -690,7 +1007,9 @@ impl Renderer {
                 || !s.picked_molecule.is_empty()
                 || s.cartoon.is_some()
                 || !s.picked_cartoon.is_empty()
-                || !s.selected_bars.is_empty()
+                || s.selected_bars
+                    .iter()
+                    .any(|l| l.kind != data_render::BarLayerKind::Histogram && !bar_kind(l.kind))
                 || !s.selected_fields.is_empty()
                 || s.scatter
                     .as_ref()
@@ -768,15 +1087,25 @@ impl Renderer {
                         Some(body) => {
                             let s = &item.series[body / BODY_LAYERS];
                             match body % BODY_LAYERS {
-                                0 => s
+                                0 => s.bar.as_ref().map(|l| EmitSource::histogram(l, transform)),
+                                1 => s.bar.as_ref().and_then(|l| {
+                                    l.envelope
+                                        .as_ref()
+                                        .map(|e| EmitSource::envelope(l, e, transform))
+                                }),
+                                2 => s
+                                    .category_bars
+                                    .as_ref()
+                                    .and_then(|l| EmitSource::category(l, transform)),
+                                3 => s
                                     .stem
                                     .as_ref()
                                     .map(|l| EmitSource::errorbar(l, transform, true)),
-                                1 => s
+                                4 => s
                                     .errorbar
                                     .as_ref()
                                     .map(|l| EmitSource::errorbar(l, transform, false)),
-                                2 => s.line.as_ref().map(|l| EmitSource::line(l, transform)),
+                                5 => s.line.as_ref().map(|l| EmitSource::line(l, transform)),
                                 _ => s
                                     .scatter
                                     .as_ref()
@@ -797,12 +1126,23 @@ impl Renderer {
                         cursor.next_piece(out);
                         continue;
                     };
-                    match series.picked.get(cursor.ring) {
-                        Some(layer) => EmitSource::ring(layer, transform),
+                    // The selected bars, then the pick rings
+                    // (`issue_series_picked`).
+                    let bars = series.selected_bars.len();
+                    match cursor.ring.checked_sub(bars) {
                         None => {
-                            cursor.next_series();
-                            continue;
+                            EmitSource::bar_selection(&series.selected_bars[cursor.ring], transform)
+                                .ok_or(FiggyError::internal(
+                                    "a marks panel's bar highlights are ones the emit writes",
+                                ))?
                         }
+                        Some(ring) => match series.picked.get(ring) {
+                            Some(layer) => EmitSource::ring(layer, transform),
+                            None => {
+                                cursor.next_series();
+                                continue;
+                            }
+                        },
                     }
                 }
             };
@@ -896,10 +1236,64 @@ impl Renderer {
                 });
             }
         }
+        let group3 = match source.bar {
+            Some(bar) => self.bar_group3(
+                emit,
+                source.pool_buffer,
+                bar,
+                &buffers.output,
+                &params_buffer,
+            ),
+            None => self.emit_group3(emit, source, &buffers.output, &params_buffer),
+        };
+        let neutral_map = if source.bar.is_some() {
+            &emit.neutral_bar_style_map.bind_group
+        } else {
+            &emit.neutral_style_map.bind_group
+        };
+        let records = count * per;
+        let len = HEADER_BYTES + u64::from(records) * RECORD_BYTES;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("figgy vector marks encoder"),
+            });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("figgy vector marks emit"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, source.transform_bg, &[]);
+            pass.set_bind_group(1, source.style_bg, &[]);
+            pass.set_bind_group(2, source.style_map_bg.unwrap_or(neutral_map), &[]);
+            pass.set_bind_group(3, &group3, &[]);
+            pass.dispatch_workgroups(records.max(1).div_ceil(EMIT_WORKGROUP), 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&buffers.output, 0, &buffers.readback, 0, len);
+        self.queue.submit(std::iter::once(encoder.finish()));
+        Ok(GpuReadback::map(
+            &self.device,
+            &self.health,
+            &buffers.readback,
+            Some(len),
+        ))
+    }
+
+    /// The group 3 of a scatter, line or error-bar emit: the value map (0,
+    /// 1), the pool (2), the output (3), the parameters (4) and a line's
+    /// arc pairs (5).
+    fn emit_group3(
+        &self,
+        emit: &VectorEmit,
+        source: &EmitSource<'_>,
+        output: &wgpu::Buffer,
+        params: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
         let value_map = source
             .value_map
             .unwrap_or(&self.neutral_point_value_map_buffers);
-        let group3 = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("figgy vector marks emit group 3"),
             layout: &emit.group3,
             entries: &[
@@ -917,11 +1311,11 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: buffers.output.as_entire_binding(),
+                    resource: output.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
-                    resource: params_buffer.as_entire_binding(),
+                    resource: params.as_entire_binding(),
                 },
                 // A dispatch without arc pairs binds the pool, unread.
                 wgpu::BindGroupEntry {
@@ -929,39 +1323,44 @@ impl Renderer {
                     resource: source.arc.unwrap_or(source.pool_buffer).as_entire_binding(),
                 },
             ],
-        });
-        let records = count * per;
-        let len = HEADER_BYTES + u64::from(records) * RECORD_BYTES;
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("figgy vector marks encoder"),
-            });
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("figgy vector marks emit"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, source.transform_bg, &[]);
-            pass.set_bind_group(1, source.style_bg, &[]);
-            pass.set_bind_group(
-                2,
-                source
-                    .style_map_bg
-                    .unwrap_or(&emit.neutral_style_map.bind_group),
-                &[],
-            );
-            pass.set_bind_group(3, &group3, &[]);
-            pass.dispatch_workgroups(records.max(1).div_ceil(EMIT_WORKGROUP), 1, 1);
+        })
+    }
+
+    /// The group 3 of a bar emit: the pool (0, 2 and 8), the output (3) and
+    /// the parameters (4), with an envelope's params and winners (1, 2) or a
+    /// category group's params and lane table (9, 10). What a dispatch does
+    /// not read binds the pool or the parameters, unread.
+    fn bar_group3(
+        &self,
+        emit: &VectorEmit,
+        pool: &wgpu::Buffer,
+        bar: BarBuffers<'_>,
+        output: &wgpu::Buffer,
+        params: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        let (envelope_params, winners) = bar.envelope.unwrap_or((params, pool));
+        let (category_params, lanes) = bar.category.unwrap_or((params, pool));
+        let ring = bar.ring.unwrap_or(params);
+        fn entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+            wgpu::BindGroupEntry {
+                binding,
+                resource: buffer.as_entire_binding(),
+            }
         }
-        encoder.copy_buffer_to_buffer(&buffers.output, 0, &buffers.readback, 0, len);
-        self.queue.submit(std::iter::once(encoder.finish()));
-        Ok(GpuReadback::map(
-            &self.device,
-            &self.health,
-            &buffers.readback,
-            Some(len),
-        ))
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("figgy vector marks bar emit group 3"),
+            layout: &emit.bar_group3,
+            entries: &[
+                entry(0, pool),
+                entry(1, envelope_params),
+                entry(2, winners),
+                entry(3, output),
+                entry(4, params),
+                entry(8, pool),
+                entry(9, category_params),
+                entry(10, lanes),
+                entry(12, ring),
+            ],
+        })
     }
 }
