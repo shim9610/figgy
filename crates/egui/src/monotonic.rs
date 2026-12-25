@@ -377,15 +377,7 @@ impl MonotonicPlot {
         let mut plot_ui = MonotonicPlotUi { groups: Vec::new() };
         let inner = build(&mut plot_ui);
         let groups = plot_ui.groups;
-        let identities = line_ids(&groups)
-            .iter()
-            .zip(groups.iter().flat_map(|group| &group.lines))
-            .map(|(series, line)| match line.id {
-                // The host's id: the line's identity whatever its name.
-                Some(id) => shell::fingerprint(|hasher| id.hash(hasher)),
-                None => shell::fingerprint(|hasher| series.hash(hasher)),
-            })
-            .collect();
+        let identities = line_identities(&groups);
         let mut kind = Live {
             groups,
             identities,
@@ -446,6 +438,19 @@ struct Live<'a> {
     identities: Vec<u64>,
     /// The identities of the lines the legend hid, from this frame's sync.
     hidden: Vec<u64>,
+}
+
+/// Each line's identity, in legend order: the host's id when it gave one,
+/// whatever the line's name, else its series id (`line_ids`).
+fn line_identities(groups: &[MonotonicGroup<'_>]) -> Vec<u64> {
+    line_ids(groups)
+        .iter()
+        .zip(groups.iter().flat_map(|group| &group.lines))
+        .map(|(series, line)| match line.id {
+            Some(id) => shell::fingerprint(|hasher| id.hash(hasher)),
+            None => shell::fingerprint(|hasher| series.hash(hasher)),
+        })
+        .collect()
 }
 
 /// Each line's series id, in legend order: `group/line`, with `#n` after
@@ -511,13 +516,36 @@ impl Live<'_> {
     /// refuses a group no series names); it is reduced again when a line
     /// returns.
     fn shown(&self) -> impl Iterator<Item = &MonotonicGroup<'_>> {
+        self.shown_with(&self.hidden)
+    }
+
+    /// The groups with a line that `hidden` does not hide.
+    fn shown_with<'h>(&'h self, hidden: &'h [u64]) -> impl Iterator<Item = &'h MonotonicGroup<'h>> {
         let mut first = 0;
         self.groups.iter().filter(move |group| {
             let lines = first..first + group.lines.len();
             first = lines.end;
             self.identities
                 .get(lines)
-                .is_some_and(|lines| lines.iter().any(|line| !self.hidden.contains(line)))
+                .is_some_and(|lines| lines.iter().any(|line| !hidden.contains(line)))
+        })
+    }
+
+    /// The groups whose extent the follow and the x navigation read: the
+    /// shown ones, so a hidden group never moves the window of the groups
+    /// drawn, or every group while the legend hides them all, where the
+    /// window holds still.
+    fn followed<'h>(&'h self, hidden: &'h [u64]) -> impl Iterator<Item = &'h MonotonicGroup<'h>> {
+        let any_shown = self.shown_with(hidden).next().is_some();
+        let mut first = 0;
+        self.groups.iter().filter(move |group| {
+            let lines = first..first + group.lines.len();
+            first = lines.end;
+            !any_shown
+                || self
+                    .identities
+                    .get(lines)
+                    .is_some_and(|lines| lines.iter().any(|line| !hidden.contains(line)))
         })
     }
 
@@ -978,16 +1006,14 @@ impl PlotKind for Live<'_> {
         self.identities.clone()
     }
 
-    fn newest_x(&self) -> Option<f64> {
-        self.groups
-            .iter()
+    fn newest_x(&self, hidden: &[u64]) -> Option<f64> {
+        self.followed(hidden)
             .map(|group| group.source.newest_x())
             .reduce(f64::max)
     }
 
-    fn oldest_x(&self) -> Option<f64> {
-        self.groups
-            .iter()
+    fn oldest_x(&self, hidden: &[u64]) -> Option<f64> {
+        self.followed(hidden)
             .map(|group| group.source.oldest_x())
             .reduce(f64::min)
     }
@@ -1025,4 +1051,41 @@ fn label_key(config: &renderer::Config) -> [u64; 6] {
         end(y.min),
         end(y.max),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell::PlotKind as _;
+
+    /// A hidden group's extent moves neither the follow nor the x
+    /// navigation of the groups drawn (#618); with every group hidden, the
+    /// extent of all of them holds the window.
+    #[test]
+    fn the_follow_reads_the_extent_of_the_shown_groups() {
+        let fast = [vec![0.0_f32; 4]];
+        let slow = [vec![0.0_f32; 3]];
+        let fast = [fast[0].as_slice()];
+        let slow = [slow[0].as_slice()];
+        // fast spans [1, 4], slow [0, 10].
+        let fast = renderer::monotonic::MonotonicSlices::new(1.0, 1.0, &fast);
+        let slow = renderer::monotonic::MonotonicSlices::new(0.0, 5.0, &slow);
+        let groups = vec![
+            MonotonicGroup::new("fast", &fast).line(MonotonicLine::new("a")),
+            MonotonicGroup::new("slow", &slow).line(MonotonicLine::new("b")),
+        ];
+        let identities = line_identities(&groups);
+        let live = Live {
+            groups,
+            identities: identities.clone(),
+            hidden: Vec::new(),
+        };
+        assert_eq!(live.newest_x(&[]), Some(10.0));
+        assert_eq!(live.oldest_x(&[]), Some(0.0));
+        let slow_hidden = [identities[1]];
+        assert_eq!(live.newest_x(&slow_hidden), Some(4.0));
+        assert_eq!(live.oldest_x(&slow_hidden), Some(1.0));
+        assert_eq!(live.newest_x(&identities), Some(10.0));
+        assert_eq!(live.oldest_x(&identities), Some(0.0));
+    }
 }

@@ -118,15 +118,15 @@ pub(crate) trait PlotKind {
         Ok(())
     }
 
-    /// The x of the newest sample of a live plot; `None` for a plot that
-    /// follows nothing.
-    fn newest_x(&self) -> Option<f64> {
+    /// The x of the newest sample of a live plot's shown lines, with the
+    /// items `hidden` hides; `None` for a plot that follows nothing.
+    fn newest_x(&self, _hidden: &[u64]) -> Option<f64> {
         None
     }
 
-    /// The x of the oldest sample a live plot's sources hold; `None` for a
-    /// plot that follows nothing.
-    fn oldest_x(&self) -> Option<f64> {
+    /// The x of the oldest sample a live plot's sources hold for its shown
+    /// lines, as [`Self::newest_x`]; `None` for a plot that follows nothing.
+    fn oldest_x(&self, _hidden: &[u64]) -> Option<f64> {
         None
     }
 }
@@ -516,8 +516,8 @@ pub(crate) fn show<R, K: PlotKind>(
 
     // A live plot follows its newest samples until the user pans back, and
     // again when the host asks or the user returns to the newest sample.
-    let live = kind.newest_x();
-    let oldest = kind.oldest_x();
+    let live = kind.newest_x(&memory.hidden);
+    let oldest = kind.oldest_x(&memory.hidden);
     let request: Option<bool> = ui
         .ctx()
         .data_mut(|data| data.remove_temp(follow_request_id(id)));
