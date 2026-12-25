@@ -11,8 +11,72 @@ pub(crate) fn visible_colorbar_rect(cfg: &Config) -> Option<(&ColorBarOptions, R
         return None;
     }
     let da = cfg.data_area().ok()?;
-    let rect = colorbar_rect(&cfg.chart_area, &da, cfg.chart_title.top_margin, bar);
+    let rect = placed_colorbar_rect(cfg, &da, bar);
     (rect.width > 0.0 && rect.height > 0.0).then_some((bar, rect))
+}
+
+/// The strip rectangle of `cfg`'s colourbar `bar` as drawn: the
+/// [`colorbar_rect`] the layout places, moved toward the box on a 3D chart
+/// ([#578](https://github.com/shim9610/figgy/issues/578)). Every drawn,
+/// hit-tested, dragged and laid-out strip comes from here.
+pub(crate) fn placed_colorbar_rect(cfg: &Config, da: &DataArea, bar: &ColorBarOptions) -> RectF {
+    let rect = colorbar_rect(&cfg.chart_area, da, cfg.chart_title.top_margin, bar);
+    let Some(ink) = box_ink(cfg) else {
+        return rect;
+    };
+    // The anchor moves; the user's offset stays on top of it.
+    let anchored = rect.translated(-bar.offset_x, -bar.offset_y);
+    toward_box(anchored, &bar.side, ink, bar.gap_px.max(0.0)).translated(bar.offset_x, bar.offset_y)
+}
+
+/// The extent a 3D chart's box draws at its current camera, in chart
+/// pixels: its eight projected corners grown by the band the camera's fit
+/// keeps for the axes' ticks, labels and titles (`Config::view_matrix`).
+/// `None` for a 2D chart.
+fn box_ink(cfg: &Config) -> Option<RectF> {
+    let matrix = cfg.view_matrix()?;
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for corner in crate::view3d::View3d::corners() {
+        let p = matrix.project(corner)?;
+        let (x, y) = (p[0] as f32, p[1] as f32);
+        x0 = x0.min(x);
+        x1 = x1.max(x);
+        y0 = y0.min(y);
+        y1 = y1.max(y);
+    }
+    let band = cfg.box_axes_band();
+    let ink = RectF {
+        x: x0 - band,
+        y: y0 - band,
+        width: x1 - x0 + 2.0 * band,
+        height: y1 - y0 + 2.0 * band,
+    };
+    (ink.x.is_finite() && ink.y.is_finite() && ink.width.is_finite() && ink.height.is_finite())
+        .then_some(ink)
+}
+
+/// `rect`, the strip on `side`, moved toward `ink` until its inner edge is
+/// `gap` past it, never outward of where the layout put it, so it stays
+/// in the band the layout reserved and the data area does not reflow.
+fn toward_box(rect: RectF, side: &Side, ink: RectF, gap: f32) -> RectF {
+    match side {
+        Side::Right => {
+            let x = (ink.x + ink.width + gap).min(rect.x);
+            RectF { x, ..rect }
+        }
+        Side::Left => {
+            let x = (ink.x - gap - rect.width).max(rect.x);
+            RectF { x, ..rect }
+        }
+        Side::Bottom => {
+            let y = (ink.y + ink.height + gap).min(rect.y);
+            RectF { y, ..rect }
+        }
+        Side::Top => {
+            let y = (ink.y - gap - rect.height).max(rect.y);
+            RectF { y, ..rect }
+        }
+    }
 }
 
 /// The room [`colorbar_title_placement`] keeps between the colourbar's
@@ -133,6 +197,9 @@ pub fn colorbar_title_placement(
 /// margin-noncontributing, exactly like the legend's and the titles' offsets, so
 /// dragging the bar does not reflow the data area out from under the pointer.
 ///
+/// On a 3D chart the drawn strip is this rectangle moved toward the box
+/// (#578); this function alone gives the 2D place the layout reserves.
+///
 /// Callers get a rect for a hidden bar too — the visibility decision belongs to
 /// the drawing code and to `colorbar_contribution`, not here.
 pub fn colorbar_rect(
@@ -206,5 +273,100 @@ fn align_offset(available: f32, length: f32, align: &BarAlign) -> f32 {
         BarAlign::Start => 0.0,
         BarAlign::Center => (available - length) * 0.5,
         BarAlign::End => available - length,
+    }
+}
+
+#[cfg(all(test, feature = "three_d"))]
+mod box_anchor_tests {
+    use super::*;
+    use crate::view3d::View3d;
+
+    /// A 3D chart `w` x `h` with a visible colour bar on `side`.
+    fn space_with_bar(w: u32, h: u32, side: Side) -> Config {
+        let mut cfg = crate::defaults::config();
+        cfg.chart_area.0.width = w;
+        cfg.chart_area.0.height = h;
+        let mut bar = crate::defaults::color_bar_options();
+        bar.side = side;
+        bar.visible = true;
+        cfg.colorbar = Some(bar);
+        cfg.set_view_3d(Some(View3d::new()));
+        cfg
+    }
+
+    /// The strip's distance from the box's ink, along its side's normal.
+    fn gap_to_ink(cfg: &Config) -> f32 {
+        let (bar, rect) = visible_colorbar_rect(cfg).expect("a drawn bar");
+        let ink = box_ink(cfg).expect("a 3D box");
+        match bar.side {
+            Side::Right => rect.x - (ink.x + ink.width),
+            Side::Left => ink.x - (rect.x + rect.width),
+            Side::Bottom => rect.y - (ink.y + ink.height),
+            Side::Top => ink.y - (rect.y + rect.height),
+        }
+    }
+
+    /// #578: on a wide 3D chart the bar sits `gap_px` past the box's ink,
+    /// at rest and after an orbit, instead of at the data area's edge
+    /// (about 226 px away in a 760 x 360 panel before).
+    #[test]
+    fn a_wide_3d_chart_draws_its_colour_bar_next_to_the_box() {
+        for side in [Side::Right, Side::Left] {
+            let mut cfg = space_with_bar(760, 360, side.clone());
+            let gap = cfg.colorbar.as_ref().expect("bar").gap_px;
+            let da = cfg.data_area().expect("data area");
+            let layout = colorbar_rect(&cfg.chart_area, &da, cfg.chart_title.top_margin, {
+                cfg.colorbar.as_ref().expect("bar")
+            });
+            let (_, drawn) = visible_colorbar_rect(&cfg).expect("drawn");
+            assert!(
+                (drawn.x - layout.x).abs() > 50.0,
+                "{side:?}: the bar moved toward the box ({} -> {})",
+                layout.x,
+                drawn.x
+            );
+            assert!((gap_to_ink(&cfg) - gap).abs() < 1e-3, "{side:?}: at rest");
+            for _ in 0..12 {
+                cfg.orbit_view(37.0, 5.0);
+                assert!(
+                    (gap_to_ink(&cfg) - gap).abs() < 1e-3,
+                    "{side:?}: after an orbit"
+                );
+                // The data area does not reflow with the camera.
+                assert_eq!(cfg.data_area().expect("data area"), da);
+            }
+        }
+    }
+
+    /// #578: the bar never moves outward of its place in the layout: in a
+    /// narrow panel, where the box reaches the band, it stays there.
+    #[test]
+    fn the_colour_bar_never_moves_away_from_the_box() {
+        let cfg = space_with_bar(300, 600, Side::Right);
+        let da = cfg.data_area().expect("data area");
+        let bar = cfg.colorbar.as_ref().expect("bar");
+        let layout = colorbar_rect(&cfg.chart_area, &da, cfg.chart_title.top_margin, bar);
+        let (_, drawn) = visible_colorbar_rect(&cfg).expect("drawn");
+        assert!(drawn.x <= layout.x);
+    }
+
+    /// #578: the user's offset stays on top of the box anchor, both ways,
+    /// and a 2D chart keeps the layout's rectangle exactly.
+    #[test]
+    fn the_offset_moves_the_anchored_bar_and_2d_is_unchanged() {
+        let cfg = space_with_bar(760, 360, Side::Right);
+        let (_, rest) = visible_colorbar_rect(&cfg).expect("drawn");
+        for dx in [-15.0, 25.0] {
+            let mut moved = cfg.clone();
+            moved.colorbar.as_mut().expect("bar").offset_x = dx;
+            let (_, drawn) = visible_colorbar_rect(&moved).expect("drawn");
+            assert!((drawn.x - (rest.x + dx)).abs() < 1e-3, "offset {dx}");
+        }
+        let mut flat = cfg.clone();
+        flat.set_view_3d(None);
+        let da = flat.data_area().expect("data area");
+        let bar = flat.colorbar.as_ref().expect("bar");
+        let layout = colorbar_rect(&flat.chart_area, &da, flat.chart_title.top_margin, bar);
+        assert_eq!(visible_colorbar_rect(&flat).expect("drawn").1, layout);
     }
 }

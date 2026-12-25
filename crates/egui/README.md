@@ -395,8 +395,8 @@ Plot3D::new("terrain")
   plot at the default distance and never drawn larger, so its axes' labels
   stay on the plot: a zoom in stops at that first fit.
 - The colour bar fits the values it colours and sits next to the box,
-  following an orbit, until the user drags it (the widget places it until
-  #578); x, y and z fit the data with a 5 % margin on each, so a
+  following an orbit (the renderer places it, #578); a drag moves it from
+  there. x, y and z fit the data with a 5 % margin on each, so a
   surface's peak stays off the box's lid (a 2D `Heatmap`, by contrast, is
   fitted tight to its cells).
 - `x_tick_spacing`, `y_tick_spacing` and `z_tick_spacing` set the step

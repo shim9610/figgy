@@ -3102,3 +3102,65 @@ fn box_axis_tick_labels_do_not_overlap_on_short_edges() {
         crowded.first()
     );
 }
+
+/// #578: on a 3D chart wider than its box, the colour bar is drawn next to
+/// the box's ink, not at the data area's far edge, in the PNG export at 1x
+/// and 2x, at rest and after an orbit. The bar is the right-most coloured
+/// ink on the row through the data area's middle; the box's right-most
+/// projected corner is left of it, and the bar is far left of where the 2D
+/// layout puts it.
+#[test]
+fn a_wide_3d_chart_draws_its_colour_bar_next_to_the_box() {
+    let mut r = renderer();
+    upload_grid(&mut r, 21, 17, ridge);
+    let mut config = chart_3d();
+    config.chart_area = ChartArea(Rect {
+        x: 0,
+        y: 0,
+        width: 760,
+        height: 360,
+    });
+    let series = [surface_series(21, Shading::Interpolated, None)];
+    for orbit in [0.0f32, 70.0] {
+        let mut config = config.clone();
+        config.orbit_view(orbit, 0.0);
+        let da = config.data_area().unwrap();
+        let bar = config.colorbar.as_ref().unwrap();
+        let layout = renderer::layout::colorbar_rect(
+            &config.chart_area,
+            &da,
+            config.chart_title.top_margin,
+            bar,
+        );
+        let box_right = renderer::View3d::corners()
+            .into_iter()
+            .map(|corner| config.project_3d(corner).unwrap()[0])
+            .fold(f64::MIN, f64::max) as f32;
+        for scale in [1.0f32, 2.0] {
+            let img = export(&mut r, &config, &series, scale);
+            save(&format!("surface-colorbar-wide-{orbit}-{scale}x"), &img);
+            let row = ((layout.y + layout.height / 2.0) * scale) as u32;
+            // The right-most saturated pixel on the row is the strip's
+            // right edge.
+            let strip_right = (0..img.width)
+                .rev()
+                .find(|&x| {
+                    let p = pixel(&img, (f64::from(x), f64::from(row)));
+                    let (hi, lo) = (p[0].max(p[1]).max(p[2]), p[0].min(p[1]).min(p[2]));
+                    p[3] > 200 && hi - lo > 60
+                })
+                .expect("a drawn strip") as f32
+                / scale;
+            let strip_left = strip_right - bar.thickness_px;
+            assert!(
+                strip_left > box_right,
+                "orbit {orbit}, {scale}x: the strip ({strip_left}) is right of the box ({box_right})"
+            );
+            assert!(
+                strip_right < layout.x - 50.0,
+                "orbit {orbit}, {scale}x: the strip ({strip_right}) moved from the layout's place ({})",
+                layout.x
+            );
+        }
+    }
+}
