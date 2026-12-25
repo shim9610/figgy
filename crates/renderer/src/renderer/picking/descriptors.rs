@@ -574,10 +574,12 @@ impl OwnedGpuPickSeriesDescriptor {
 /// The pick slot of a box plot series' raw points (`vs_box_points`): its
 /// points' columns as the descriptor's x and y (the category positions on
 /// the category axis' side), its markers and its place in the box group of
-/// `config`'s `series`, as `box_plot_params` places its boxes.
+/// `config`'s `series` (or across the chart `slots` names), as
+/// `box_plot_params` places its boxes.
 pub(super) fn box_points_pick_descriptor(
     config: &Config,
     series: &[SeriesConfig],
+    slots: BarSlotScope<'_>,
     item: &SeriesConfig,
     points: &crate::data_config::BoxPoints,
 ) -> OwnedGpuPickSeriesDescriptor {
@@ -589,6 +591,9 @@ pub(super) fn box_points_pick_descriptor(
         .position(|s| s.series_id == item.series_id)
         .unwrap_or(0);
     let members = boxes().count();
+    // The slot the boxes take (#770): across the chart's layers when it
+    // counts them there.
+    let (member, members) = slots.of(&item.series_id).unwrap_or((member, members));
     let style = &points.style;
     let shape = match (style.shape, style.filled) {
         (BoxOutlierShape::Circle, false) => ScatterShape::Circle,

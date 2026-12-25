@@ -364,6 +364,7 @@ rule_kinds! {
         BarLabel => "a bar label is one line of at most 160 characters",
         BarOverride => "a bar override names a category of the axis and its own series, once",
         HorizontalBarsOnOverlay => "horizontal category bars cannot sit on an overlay layer: its own axis is a value axis on y",
+        BarLayersOwnX => "bars counted across layers need every layer that holds them on the chart's X axis: an overlay with its own X axis has categories of its own",
         RoseDirection => "a rose fans its bars around the centre: the group direction on a polar chart is vertical",
         CategoryBarsAxis => "category bars need a categorical axis: bottom_x for vertical bars, left_y for horizontal ones",
         CategoryBarsValueAxis => "category bars need a linear numeric value axis",
@@ -2132,6 +2133,10 @@ mod tests {
             (
                 RuleKind::HorizontalBarsOnOverlay,
                 "horizontal category bars cannot sit on an overlay layer: its own axis is a value axis on y",
+            ),
+            (
+                RuleKind::BarLayersOwnX,
+                "bars counted across layers need every layer that holds them on the chart's X axis: an overlay with its own X axis has categories of its own",
             ),
             (
                 RuleKind::RoseDirection,

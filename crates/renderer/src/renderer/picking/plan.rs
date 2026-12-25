@@ -180,12 +180,27 @@ impl PickChartPlan {
         series: &[SeriesConfig],
     ) -> std::result::Result<Self, crate::gpu_pick::GpuPickError> {
         let inputs = active_layer_pick_inputs(config, series)?;
-        Self::new(&inputs.panel, &inputs.series)
+        Self::new_in(
+            &inputs.panel,
+            &inputs.series,
+            BarSlotScope::Declared(config, series),
+        )
     }
 
+    /// The plan of one panel drawn on its own.
     pub(in crate::renderer) fn new(
         config: &Config,
         series: &[SeriesConfig],
+    ) -> std::result::Result<Self, crate::gpu_pick::GpuPickError> {
+        Self::new_in(config, series, BarSlotScope::Panel)
+    }
+
+    /// The plan of the panel `config` with its `series`, split from the
+    /// chart `slots` names (its bar slots, #770).
+    pub(in crate::renderer) fn new_in(
+        config: &Config,
+        series: &[SeriesConfig],
+        slots: BarSlotScope<'_>,
     ) -> std::result::Result<Self, crate::gpu_pick::GpuPickError> {
         let mut descriptors = Vec::new();
         descriptors.try_reserve_exact(series.len()).map_err(|_| {
@@ -206,7 +221,7 @@ impl PickChartPlan {
                 .filter(|_| primitives.box_points)
             {
                 descriptors.push(box_points_pick_descriptor(
-                    config, all_series, series, points,
+                    config, all_series, slots, series, points,
                 ));
                 continue;
             }

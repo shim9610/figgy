@@ -1017,6 +1017,7 @@ impl PrepareContext<'_> {
                 item.view,
                 item.chart_config,
                 item.series,
+                item.bar_slots,
                 pipelines,
                 products,
                 styled,

@@ -4467,6 +4467,7 @@ impl Renderer {
                     view,
                     chart_config: config,
                     series: &series,
+                    bar_slots: BarSlotScope::Panel,
                 }],
             );
             self.pipelines.ensure_precise_variants_for_items(
@@ -4489,6 +4490,7 @@ impl Renderer {
                     view,
                     chart_config: config,
                     series: &series,
+                    bar_slots: BarSlotScope::Panel,
                 }],
                 // Streaming keeps its plain contour pass (rule 8).
                 None,

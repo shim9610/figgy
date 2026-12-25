@@ -808,6 +808,8 @@ export interface FiggyBarGroups {
     direction: FiggyCategoryBarDirection;
     group_width: number;
     bar_gap: number;
+    /** Overlays count their bars into the base layer's slots (#770). Omitted while `false`. */
+    across_layers?: boolean;
 }
 
 export type FiggyChartArea = FiggyRect;

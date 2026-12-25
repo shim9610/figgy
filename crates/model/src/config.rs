@@ -1463,6 +1463,8 @@ impl Config {
             direction: _,
             group_width: _,
             bar_gap,
+            // A switch, not a pixel dim.
+            across_layers: _,
         }) = bar_groups.as_mut()
         {
             *bar_gap *= s;

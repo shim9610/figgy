@@ -16465,6 +16465,7 @@ fn panel_storage_is_parallel_to_its_source_items() {
                 view,
                 chart_config,
                 series,
+                bar_slots: BarSlotScope::Panel,
             })
             .collect();
         let storage = PanelDrawStorage::expand(&source).unwrap();

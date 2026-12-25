@@ -358,6 +358,8 @@ impl PrepareContext<'_> {
             view,
             config,
             &specs,
+            // Streamed sources have no bars (rule 8).
+            BarSlotScope::Panel,
             pipelines,
             PreparedSeriesProducts {
                 arcs: &[],
@@ -444,6 +446,8 @@ impl PrepareContext<'_> {
             view,
             config,
             &specs,
+            // Streamed sources have no bars (rule 8).
+            BarSlotScope::Panel,
             pipelines,
             PreparedSeriesProducts {
                 arcs: &[],

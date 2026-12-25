@@ -834,6 +834,7 @@ Consequences:
 | `direction` | `CategoryBarDirection` | `Vertical`: categories on `bottom_x`, values on `left_y`; `Horizontal`: categories on `left_y`, values on `bottom_x` (base panel only). On a polar chart the bars are a rose ([POLAR.md](POLAR.md#roses-polar-bars)): `Vertical` only, the categories on the angle axis and the values on the radius |
 | `group_width` | f32 | Share of a category slot the bars of the slot cover, `0.1..=0.95` (default 0.7) |
 | `bar_gap` | f32 | Logical pixels between grouped bars, `0..=24` (default 3) |
+| `across_layers` | bool | `true`: the chart's overlays count their bars into the same slots as the base layer's, so bars on the left and the right Y axis stand side by side (#770); `false` (default, omitted): each layer places its own |
 
 The `CategoryBars` series of one layer (the base chart, an overlay, a
 subplot) form its bar group, any number of series and of bars. A subplot reads
@@ -842,6 +843,14 @@ form its box group the same way (any number of series and of boxes); their mode
 must be `Grouped` and `bar_gap` is the gap between boxes, and the
 `RangeBars` series of a layer form its range group the same way. A layer
 holds category bars, box plots or range bars, one kind.
+
+With `across_layers` on (`Config::bar_slot`), each kind keeps slots of its
+own, and a series' slot is its place among the series of its kind on the
+chart's layers, in series list order, whichever layer owns it. Stacked and
+percent stacked bars take one slot per layer that holds them, ordered by each
+layer's first bar series, and each layer stacks only its own series. Every
+bar keeps its layer's value axis. An overlay with an X axis of its own
+(`link_x` off) holding bars is refused (`BarLayersOwnX`).
 
 ### `LineOffsets` (`Config::line_offsets`)
 
@@ -2034,11 +2043,18 @@ pub struct Config {
 | `direction` | `CategoryBarDirection` | `Vertical`은 범주가 `bottom_x`, 값이 `left_y`, `Horizontal`은 범주가 `left_y`, 값이 `bottom_x`(기본 패널에서만). 극좌표 차트에서는 막대가 로즈([POLAR.md](POLAR.md#로즈극좌표-막대))가 되며 `Vertical`만 허용한다 |
 | `group_width` | f32 | 범주 칸에서 막대 묶음이 차지하는 비율, `0.1..=0.95`(기본 0.7) |
 | `bar_gap` | f32 | 묶음 안 막대 사이의 논리 픽셀, `0..=24`(기본 3) |
+| `across_layers` | bool | `true`면 차트의 오버레이 막대도 기본 레이어 막대와 같은 칸 배치를 함께 써서 왼쪽 축과 오른쪽 축의 막대가 나란히 선다(#770). `false`(기본, 생략)면 레이어마다 따로 배치한다 |
 
 한 레이어(기본 차트, 오버레이, 서브플롯)의 `CategoryBars` 시리즈가 그 레이어의 묶음이며 시리즈 수와
 막대 수에는 상한이 없다. 서브플롯은 자기 `bar_groups`를, 오버레이는 부모 차트의 것을 쓴다.
 `BoxPlot` 시리즈도 같은 방식으로 레이어의 상자 묶음(시리즈 수와 상자 수 상한 없음)을 이루며 `mode`는
 `Grouped`여야 하고 `bar_gap`은 상자 사이 간격이다. `RangeBars` 시리즈도 같은 방식으로 레이어의 범위 막대 묶음을 이룬다. 한 레이어에는 범주형 막대, 박스플롯, 범위 막대 중 한 종류만 둔다.
+
+`across_layers`를 켜면(`Config::bar_slot`) 종류마다 칸을 따로 쓰고, 시리즈의 칸은 어느 레이어에 속하든
+차트 레이어 전체에서 같은 종류 시리즈 중 목록 순서로 정한다. 누적과 백분율 누적 막대는 막대가 있는
+레이어마다 한 칸을 쓰며, 칸 순서는 각 레이어의 첫 막대 시리즈 순서를 따르고 레이어마다 자기 시리즈만
+쌓는다. 막대는 모두 자기 레이어의 값 축을 그대로 쓴다. 자기 X축이 있는(`link_x` 꺼짐) 오버레이에 막대가
+있으면 거부한다(`BarLayersOwnX`).
 
 ### `LineOffsets` (`Config::line_offsets`)
 
