@@ -3513,6 +3513,7 @@ fn assembled_pick_shaders_start_with_the_core_and_use_every_fragment() {
         super::NEAREST_PICK_MODULE,
         super::NEAREST_PICK_3D_MODULE,
         super::NEAREST_PICK_BOND_3D_MODULE,
+        super::NEAREST_PICK_GENOMIC_MODULE,
     ] {
         let fragments = by_set.full.fragments;
         assert_eq!(fragments[0], "gpu_pick/core.wgsl", "{label}");

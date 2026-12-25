@@ -156,6 +156,18 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_WEB_MERCATOR_REASON.into(),
             });
         }
+        // Nor to genomic axes (rule 8, #645): a point reads its segment
+        // column and the start table beside the resident pool.
+        if config.bottom_x.genomic.is_some()
+            || config.left_y.genomic.is_some()
+            || series.x_segment_column.is_some()
+            || series.y_segment_column.is_some()
+        {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedGenomic,
+            });
+        }
         // Streaming is not extended to polar charts.
         if config.polar().is_some() {
             return Err(FiggyError::InvalidSeriesConfig {

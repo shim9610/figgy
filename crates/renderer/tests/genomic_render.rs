@@ -1,0 +1,551 @@
+//! Genomic coordinate axes (`AxisOptions::genomic`, #645) through the
+//! public renderer API: a point is drawn at its segment's start plus its
+//! position, on the x or the y axis, at 1x and 2x.
+//!
+//! House pattern (mirrors `ternary_render.rs`): one process-wide device, a
+//! renderer per test, and assertions that name the pixel a sample lands on
+//! through the segment table's own layout (`GenomicAxis::locate`), so a
+//! wrong start, order or gap fails rather than passes.
+
+#[path = "support/harness.rs"]
+mod harness;
+#[path = "support/gpu.rs"]
+mod test_gpu;
+use harness::{
+    MAGENTA, RED, col, count, data_to_px, export, is_magenta, is_red_soft as is_red, markers,
+    pixel_at, renderer_bgra as renderer, save,
+};
+
+use harness::ShowForPick as _;
+use renderer::config::{DataSelectionsConfig, PickedDataRef, TickVisibility};
+use renderer::genomic::{GenomicAxis, GenomicSegment};
+use renderer::layout::{ChartArea, Rect};
+use renderer::{Chart, Config, Renderer, SeriesConfig};
+use test_gpu::BlockOn as _;
+
+const WIDTH: u32 = 480;
+const HEIGHT: u32 = 320;
+
+/// Three segments of 100, 50 and 80 units.
+fn table() -> GenomicAxis {
+    GenomicAxis::new(vec![
+        GenomicSegment::new("chr1", 100.0),
+        GenomicSegment::new("chr2", 50.0),
+        GenomicSegment::new("chr3", 80.0),
+    ])
+}
+
+/// A chart with no grid, legend, axes or labels, so the only red ink is
+/// the series, whose `bottom_x` is `genomic` over its full range.
+fn bare_config(genomic: GenomicAxis) -> Config {
+    let mut config = renderer::default::default_config();
+    config.chart_area = ChartArea(Rect {
+        x: 0,
+        y: 0,
+        width: WIDTH,
+        height: HEIGHT,
+    });
+    config.legend.visible = false;
+    config.grid.show_major_x = false;
+    config.grid.show_major_y = false;
+    config.grid.show_minor_x = false;
+    config.grid.show_minor_y = false;
+    for axis in [&mut config.bottom_x, &mut config.left_y] {
+        axis.min = 0.0;
+        axis.max = 100.0;
+        axis.label_style.visible = false;
+        axis.line_visible = false;
+        axis.tick = TickVisibility::None;
+        axis.title_option.visible = false;
+    }
+    let (min, max) = genomic.full_range();
+    config.bottom_x.min = min;
+    config.bottom_x.max = max;
+    config.bottom_x.genomic = Some(genomic);
+    config
+}
+
+fn upload(r: &mut Renderer, rows: &[(u32, f64, f64)]) {
+    for id in ["seg", "pos", "val"] {
+        r.remove_column(id).expect("remove");
+    }
+    let seg: Vec<u32> = rows.iter().map(|r| r.0).collect();
+    r.add_columns(&[
+        ("seg", &seg as &dyn renderer::ColumnSource),
+        (
+            "pos",
+            &col(rows.iter().map(|r| r.1).collect()) as &dyn renderer::ColumnSource,
+        ),
+        (
+            "val",
+            &col(rows.iter().map(|r| r.2).collect()) as &dyn renderer::ColumnSource,
+        ),
+    ])
+    .expect("upload");
+}
+
+fn series() -> SeriesConfig {
+    markers("points", "pos", "val", RED).with_x_segment_column(Some("seg".into()))
+}
+
+/// Each point lands at its segment's start plus its position, at 1x and
+/// 2x, and not at its bare position.
+#[test]
+fn points_land_at_their_segment_start_plus_position() {
+    let mut r = renderer();
+    let rows = [(0, 50.0, 50.0), (1, 25.0, 30.0), (2, 10.0, 70.0)];
+    upload(&mut r, &rows);
+    let config = bare_config(table());
+    let chart = Chart::new(config.clone());
+    let genomic = config.bottom_x.genomic.clone().unwrap();
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, &[series()], scale);
+        save(&format!("genomic-points-{scale}x"), &img);
+        for &(seg, pos, val) in &rows {
+            let g = genomic.locate(seg, pos).expect("drawn");
+            let at = data_to_px(&chart, g, val, f64::from(scale));
+            assert!(
+                is_red(&pixel_at(&img, at)[..]),
+                "segment {seg} position {pos} at {at:?} ({scale}x)"
+            );
+        }
+        // The second and third points are not at their bare positions.
+        for &(_, pos, val) in &rows[1..] {
+            let at = data_to_px(&chart, pos, val, f64::from(scale));
+            assert!(!is_red(&pixel_at(&img, at)[..]), "bare {pos} at {scale}x");
+        }
+        assert!(count(&img, is_red) > 0);
+    }
+}
+
+/// The GPU pick at `at` (canvas pixels at `scale`) of a chart registered
+/// with `series`: the series and index of the point hit.
+fn pick(
+    r: &mut Renderer,
+    config: &Config,
+    series: &[SeriesConfig],
+    scale: f32,
+    at: (f64, f64),
+) -> Option<(String, usize)> {
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
+    let request = renderer::GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
+            x: 0,
+            y: 0,
+            width: (WIDTH as f32 * scale) as u32,
+            height: (HEIGHT as f32 * scale) as u32,
+        },
+        scale,
+        6.0,
+    );
+    let hit = test_gpu::block_on(
+        r.shown(id, &request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
+    match hit {
+        Some(renderer::PickedData::Point {
+            series_id,
+            point_index,
+            ..
+        }) => Some((series_id, point_index)),
+        None => None,
+        Some(other) => panic!("picked {other:?}"),
+    }
+}
+
+/// A click on a point picks it where it is drawn, at its segment's start
+/// plus its position, at 1x and 2x; its bare position picks nothing.
+#[test]
+fn a_point_picks_where_it_is_drawn() {
+    let mut r = renderer();
+    let rows = [(0, 50.0, 50.0), (1, 25.0, 30.0), (2, 10.0, 70.0)];
+    upload(&mut r, &rows);
+    let config = bare_config(table());
+    let chart = Chart::new(config.clone());
+    let genomic = config.bottom_x.genomic.clone().unwrap();
+    for scale in [1.0f32, 2.0] {
+        for (index, &(seg, pos, val)) in rows.iter().enumerate() {
+            let g = genomic.locate(seg, pos).unwrap();
+            let at = data_to_px(&chart, g, val, f64::from(scale));
+            assert_eq!(
+                pick(&mut r, &config, &[series()], scale, at),
+                Some(("points".into(), index)),
+                "row {index} at {scale}x"
+            );
+        }
+        let bare = data_to_px(&chart, 10.0, 70.0, f64::from(scale));
+        assert_eq!(pick(&mut r, &config, &[series()], scale, bare), None);
+    }
+}
+
+/// The picked point's ring is drawn around its marker where the marker
+/// paints, at 1x and 2x, and stepping the selection moves to the next row.
+#[test]
+fn the_picked_point_ring_is_on_its_marker_and_steps() {
+    let mut r = renderer();
+    let rows = [(0, 50.0, 50.0), (1, 25.0, 30.0), (2, 10.0, 70.0)];
+    upload(&mut r, &rows);
+    let mut config = bare_config(table());
+    config.picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "points".into(),
+                point_index: 1,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(3.0)
+            .with_point_radius_extra_px(3.0),
+    );
+    let chart = Chart::new(config.clone());
+    let genomic = config.bottom_x.genomic.clone().unwrap();
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, &[series()], scale);
+        save(&format!("genomic-ring-{scale}x"), &img);
+        let (seg, pos, val) = rows[1];
+        let (cx, cy) = data_to_px(
+            &chart,
+            genomic.locate(seg, pos).unwrap(),
+            val,
+            f64::from(scale),
+        );
+        let mut found = 0;
+        let mut far = 0;
+        for (i, p) in img.rgba.chunks_exact(4).enumerate() {
+            if !is_magenta(p) {
+                continue;
+            }
+            let (x, y) = (
+                (i as u32 % img.width) as f64 + 0.5,
+                (i as u32 / img.width) as f64 + 0.5,
+            );
+            if (x - cx).hypot(y - cy) < 24.0 * f64::from(scale) {
+                found += 1;
+            } else {
+                far += 1;
+            }
+        }
+        assert!(found > 20, "{scale}x: {found} ring pixels at the marker");
+        assert_eq!(far, 0, "{scale}x: ring pixels away from the marker");
+    }
+    let len = |id: &str| matches!(id, "seg" | "pos" | "val").then_some(rows.len());
+    let mut stepped = config.clone();
+    assert_eq!(stepped.step_selection(&[series()], 1, 0, len), Ok(true));
+    assert!(matches!(
+        stepped.picked_data.as_ref().unwrap().refs[0],
+        PickedDataRef::Point { point_index: 2, .. }
+    ));
+}
+
+/// The axis names each drawn segment at its midpoint and ticks the
+/// boundaries between them, at 1x and 2x; the tick labels are hit-tested
+/// decorations like any other axis' labels.
+#[test]
+fn the_axis_names_its_segments_and_ticks_their_boundaries() {
+    let mut r = renderer();
+    let rows = [(0, 50.0, 50.0), (1, 25.0, 30.0), (2, 10.0, 70.0)];
+    upload(&mut r, &rows);
+    let mut config = bare_config(table().with_gap_fraction(0.06));
+    config.bottom_x.label_style.visible = true;
+    config.bottom_x.line_visible = true;
+    config.bottom_x.tick = TickVisibility::Outside;
+    let chart = Chart::new(config.clone());
+    let genomic = config.bottom_x.genomic.clone().unwrap();
+    assert_eq!(
+        renderer::chrome::major_tick_values(&config.bottom_x),
+        genomic.boundaries().collect::<Vec<_>>()
+    );
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, &[series()], scale);
+        save(&format!("genomic-axis-{scale}x"), &img);
+    }
+    // A click on each segment's name selects the axis' tick labels, which
+    // the host drags as any axis' labels.
+    let map = renderer::HitMap::standard_chart();
+    let measure = renderer::CpuTextMeasure::for_style(&config.draw_style);
+    let selection = renderer::AxisLabelElement {
+        side: renderer::layout::Side::Bottom,
+    };
+    use renderer::{Selectable as _, SelectionGeometry as _};
+    let box_ = selection.selection_box(&config, &measure).unwrap().rect();
+    let below = box_.y + box_.height * 0.5;
+    for (name, middle) in genomic.labels() {
+        let (x, _) = data_to_px(&chart, middle, 0.0, 1.0);
+        let id = map
+            .hit_test(&config, &measure, x as f32, below)
+            .unwrap_or_else(|| panic!("{name}'s label at {x}"));
+        assert_eq!(map.get(id).unwrap().element_id(), selection.element_id());
+    }
+}
+
+/// The auto-fit of a genomic axis spans its drawn segments with half a gap
+/// at each end, whatever positions the rows hold; the y axis fits its data
+/// as before.
+#[test]
+fn the_fit_spans_the_drawn_segments() {
+    let genomic = table().with_gap_fraction(0.1);
+    let mut config = bare_config(genomic.clone());
+    config.bottom_x.min = 3.0;
+    config.bottom_x.max = 4.0;
+    let mut chart = Chart::new(config);
+    chart.auto_fit_x_extent(&renderer::FitExtent::point(25.0), 0.05);
+    let (min, max) = genomic.full_range();
+    assert_eq!(
+        (chart.config().bottom_x.min, chart.config().bottom_x.max),
+        (min, max)
+    );
+    // Hiding a segment fits to the ones still drawn.
+    let shown = genomic.with_order(Some(vec![2, 0].into()));
+    let mut config = chart.config().clone();
+    config.bottom_x.genomic = Some(shown.clone());
+    let mut chart = Chart::new(config);
+    chart.auto_fit_x_extent(&renderer::FitExtent::point(25.0), 0.05);
+    assert_eq!(chart.config().bottom_x.max, shown.full_range().1);
+}
+
+/// On a polar chart the angle axis winds the genome once round the
+/// circle: each point lands at its angle, and the segment names ring it.
+#[test]
+fn a_polar_chart_winds_the_genome_round_the_circle() {
+    let mut r = renderer();
+    let rows = [(0, 50.0, 50.0), (1, 25.0, 80.0), (2, 10.0, 70.0)];
+    upload(&mut r, &rows);
+    let genomic = table().with_gap_fraction(0.06);
+    let mut config = bare_config(genomic.clone());
+    config.set_polar(Some(renderer::PolarOptions::default()));
+    config.bottom_x.label_style.visible = true;
+    config.left_y.min = 0.0;
+    config.left_y.max = 100.0;
+    let chart = Chart::new(config.clone());
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, &[series()], scale);
+        save(&format!("genomic-polar-{scale}x"), &img);
+        let scaled = chart.config().scaled(scale);
+        let g = scaled.polar_geometry().unwrap();
+        let map = scaled.polar_angle_map().unwrap();
+        for &(seg, pos, val) in &rows {
+            let angle = map.screen_angle(genomic.locate(seg, pos).unwrap());
+            let radius = f64::from(g.radius) * val / 100.0;
+            let at = [
+                f64::from(g.center[0]) + angle.cos() * radius,
+                f64::from(g.center[1]) - angle.sin() * radius,
+            ];
+            assert!(
+                is_red(&pixel_at(&img, (at[0], at[1]))[..]),
+                "segment {seg} at {at:?} ({scale}x)"
+            );
+        }
+    }
+}
+
+/// A segment the order leaves out draws none of its rows, and the ones
+/// after it close up; a reorder moves each row with its segment. The
+/// columns stay as uploaded.
+#[test]
+fn a_hidden_segment_draws_none_of_its_rows_and_a_reorder_moves_them() {
+    let mut r = renderer();
+    let rows = [(0, 50.0, 50.0), (1, 25.0, 30.0), (2, 10.0, 70.0)];
+    upload(&mut r, &rows);
+    for order in [vec![0u32, 2], vec![2, 1, 0]] {
+        let genomic = table().with_order(Some(order.clone().into()));
+        let config = bare_config(genomic.clone());
+        let chart = Chart::new(config);
+        for scale in [1.0f32, 2.0] {
+            let img = export(&mut r, &chart, &[series()], scale);
+            save(&format!("genomic-order-{order:?}-{scale}x"), &img);
+            for &(seg, pos, val) in &rows {
+                match genomic.locate(seg, pos) {
+                    Some(g) => {
+                        let at = data_to_px(&chart, g, val, f64::from(scale));
+                        assert!(
+                            is_red(&pixel_at(&img, at)[..]),
+                            "{order:?}: segment {seg} at {at:?} ({scale}x)"
+                        );
+                    }
+                    None => {
+                        // Where it would land in table order.
+                        let g = table().locate(seg, pos).unwrap();
+                        let at = data_to_px(&chart, g, val, f64::from(scale));
+                        assert!(
+                            !is_red(&pixel_at(&img, at)[..]),
+                            "{order:?}: hidden segment {seg} drawn ({scale}x)"
+                        );
+                    }
+                }
+            }
+            let drawn = rows
+                .iter()
+                .filter(|row| genomic.locate(row.0, row.1).is_some())
+                .count();
+            assert_eq!(drawn, if order.len() == 2 { 2 } else { 3 });
+        }
+    }
+}
+
+/// Positions one base pair apart near 3.1 billion land one base pair
+/// apart: the start and the position are added as an exact pair, so a
+/// 40 bp window over the end of a human-sized genome resolves each base
+/// at 1x and 2x (one f32 would round them 256 bp at a time).
+#[test]
+fn one_base_pair_resolves_near_three_billion() {
+    let mut r = renderer();
+    // 24 segments, 3.1e9 in all; the last one 60 Mbp.
+    let mut segments: Vec<GenomicSegment> = (0..23)
+        .map(|i| GenomicSegment::new(format!("chr{}", i + 1), (3.1e9 - 6.0e7) / 23.0))
+        .collect();
+    segments.push(GenomicSegment::new("chrY", 6.0e7));
+    let genomic = GenomicAxis::new(segments);
+    let base = 5.9e7 + 3.0;
+    let rows: Vec<(u32, f64, f64)> = (0..4)
+        .map(|i| (23, base + 10.0 + f64::from(i), 50.0))
+        .collect();
+    upload(&mut r, &rows);
+    let mut config = bare_config(genomic.clone());
+    let start = genomic.locate(23, base).unwrap();
+    assert!(start > 3.0e9);
+    config.bottom_x.min = start;
+    config.bottom_x.max = start + 40.0;
+    let chart = Chart::new(config);
+    use renderer::data_config::{DataScatterStyleConfig, ScatterShape, XySeries};
+    let tiny = SeriesConfig::new(
+        "points",
+        "pos",
+        "val",
+        renderer::DataRenderType::Xy(XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_color(RED)
+                .with_point_shape(ScatterShape::SquareFilled)
+                .with_point_size(3.0),
+        )),
+    )
+    .with_x_segment_column(Some("seg".into()));
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, std::slice::from_ref(&tiny), scale);
+        save(&format!("genomic-1bp-{scale}x"), &img);
+        for &(seg, pos, val) in &rows {
+            let g = genomic.locate(seg, pos).unwrap();
+            let at = data_to_px(&chart, g, val, f64::from(scale));
+            assert!(
+                is_red(&pixel_at(&img, at)[..]),
+                "{pos} at {at:?} ({scale}x)"
+            );
+            let between = data_to_px(&chart, g + 0.5, val, f64::from(scale));
+            assert!(
+                !is_red(&pixel_at(&img, between)[..]),
+                "{pos} + 0.5 bp at {between:?} is ink ({scale}x)"
+            );
+        }
+    }
+}
+
+/// A table of 100 000 segments and 1 000 000 rows draws every row and
+/// picks one (rule 10: no count limit on segments or rows).
+#[test]
+fn a_hundred_thousand_segments_and_a_million_rows_draw_and_pick() {
+    let mut r = harness::renderer_with(256 * 1024 * 1024);
+    let segments: Vec<GenomicSegment> = (0..100_000)
+        .map(|i| GenomicSegment::new(format!("c{i}"), 1000.0))
+        .collect();
+    let genomic = GenomicAxis::new(segments);
+    // Ten rows per segment, all at value 50 except row 500 005 at 80.
+    let rows: Vec<(u32, f64, f64)> = (0..1_000_000u32)
+        .map(|i| {
+            (
+                i / 10,
+                f64::from(i % 10) * 100.0 + 50.0,
+                if i == 500_005 { 80.0 } else { 50.0 },
+            )
+        })
+        .collect();
+    upload(&mut r, &rows);
+    let config = bare_config(genomic.clone());
+    let chart = Chart::new(config.clone());
+    let img = export(&mut r, &chart, &[series()], 1.0);
+    save("genomic-million-1x", &img);
+    // The rows cover the plot width along y = 50.
+    let (left, y) = data_to_px(&chart, genomic.locate(0, 50.0).unwrap(), 50.0, 1.0);
+    let (right, _) = data_to_px(&chart, genomic.locate(99_999, 850.0).unwrap(), 50.0, 1.0);
+    // The last column sits on the data area's right edge, where the clip
+    // cuts the marker.
+    for k in 0..10 {
+        let x = left + (right - left) * f64::from(k) / 10.0;
+        assert!(is_red(&pixel_at(&img, (x, y))[..]), "row ink at x {x}");
+    }
+    let (seg, pos, val) = rows[500_005];
+    let at = data_to_px(&chart, genomic.locate(seg, pos).unwrap(), val, 1.0);
+    assert!(is_red(&pixel_at(&img, at)[..]), "row 500 005");
+    assert_eq!(
+        pick(&mut r, &config, &[series()], 1.0, at),
+        Some(("points".into(), 500_005))
+    );
+}
+
+/// A series on an overlay that links x and one in a subplot whose own
+/// `bottom_x` is genomic (sharing the table's allocation) land at their
+/// genome coordinates, at 1x and 2x.
+#[test]
+fn overlays_and_subplots_place_rows_on_their_genomic_axis() {
+    use harness::{BLUE, GREEN, is_blue, is_green};
+    let mut r = renderer();
+    let rows = [(0, 50.0, 50.0), (1, 25.0, 30.0), (2, 10.0, 70.0)];
+    upload(&mut r, &rows);
+    r.add_column("oy", &col(vec![140.0, 20.0, 100.0])).unwrap();
+    let base = bare_config(table());
+    let genomic = base.bottom_x.genomic.clone().unwrap();
+    let mut sub = base.clone();
+    sub.chart_area.0.y = HEIGHT;
+    let mut overlay = renderer::OverlayLayer::default();
+    overlay.y_axis.min = 0.0;
+    overlay.y_axis.max = 200.0;
+    overlay.series = vec!["ov".into()];
+    overlay.link_x = true;
+    let mut document = base.clone();
+    document.overlays.push(overlay);
+    document
+        .subplots
+        .push(renderer::Subplot::new(sub.clone(), &["sub"]).with_text_scale(Default::default()));
+    let series = [
+        series(),
+        markers("ov", "pos", "oy", BLUE).with_x_segment_column(Some("seg".into())),
+        markers("sub", "pos", "val", GREEN).with_x_segment_column(Some("seg".into())),
+    ];
+    let chart = Chart::new(document.clone());
+    let sub_chart = Chart::new(sub);
+    let oy = [140.0, 20.0, 100.0];
+    for scale in [1.0f32, 2.0] {
+        // The whole document: the base panel, its overlay and the subplot.
+        let img = r
+            .export_rgba(
+                renderer::ExportSource::chart(&chart, &series),
+                renderer::ExportOptions::document(scale),
+            )
+            .block_on()
+            .unwrap();
+        save(&format!("genomic-overlay-subplot-{scale}x"), &img);
+        for (i, &(seg, pos, val)) in rows.iter().enumerate() {
+            let g = genomic.locate(seg, pos).unwrap();
+            let at = data_to_px(&chart, g, val, f64::from(scale));
+            assert!(is_red(&pixel_at(&img, at)[..]), "base row {i} ({scale}x)");
+            // The overlay's own y over 0..200 is the parent's 0..100 halved.
+            let at = data_to_px(&chart, g, oy[i] / 2.0, f64::from(scale));
+            assert!(
+                is_blue(&pixel_at(&img, at)[..]),
+                "overlay row {i} ({scale}x)"
+            );
+            let at = data_to_px(&sub_chart, g, val, f64::from(scale));
+            assert!(
+                is_green(&pixel_at(&img, at)[..]),
+                "subplot row {i} ({scale}x)"
+            );
+        }
+    }
+}

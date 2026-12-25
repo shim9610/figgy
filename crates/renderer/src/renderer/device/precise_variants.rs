@@ -8,6 +8,7 @@ use super::*;
 struct PreciseNeeds {
     precise: [bool; PRECISE_PIPELINES],
     ternary: [bool; TERNARY_PIPELINES],
+    genomic: [bool; GENOMIC_PIPELINES],
     view3d: [bool; VIEW3D_PIPELINES],
     tri_mesh: [bool; data_render::tri_mesh::TriMeshPass::ALL.len()],
 }
@@ -33,6 +34,7 @@ impl PreciseNeeds {
         let mut needs = Self {
             precise: [false; PRECISE_PIPELINES],
             ternary: [false; TERNARY_PIPELINES],
+            genomic: [false; GENOMIC_PIPELINES],
             view3d: [false; VIEW3D_PIPELINES],
             tri_mesh: [false; TriMeshPass::ALL.len()],
         };
@@ -246,6 +248,21 @@ impl PreciseNeeds {
                     ternary[TernaryPipeline::RingMapped as usize] |=
                         primitives.scatter && mapped && ring;
                 }
+                // A series on a genomic axis draws through the genomic
+                // entries (#645).
+                if series_on_genomic_axis(series.config) {
+                    let mapped = series.style.scatter_map.is_some();
+                    let ring = typed_point;
+                    let genomic = &mut needs.genomic;
+                    genomic[GenomicPipeline::Scatter as usize] |= primitives.scatter && !mapped;
+                    genomic[GenomicPipeline::ScatterMapped as usize] |=
+                        primitives.scatter && mapped;
+                    // A line-only series' anchors ring through the same
+                    // entries as markers do.
+                    let anchors = primitives.scatter || primitives.line;
+                    genomic[GenomicPipeline::Ring as usize] |= anchors && !mapped && ring;
+                    genomic[GenomicPipeline::RingMapped as usize] |= anchors && mapped && ring;
+                }
                 needs.add(
                     K::ErrorbarMapped,
                     has_errorbar(&series.config.render_type) && series.style.errorbar_map.is_some(),
@@ -277,6 +294,16 @@ impl PreciseNeeds {
         needs.add(K::ContourLabel, contour_label);
         needs
     }
+}
+
+/// Whether `series` is placed on a genomic axis (#645): it names a segment
+/// column, which validation accepts only for a genomic axis. Always `false`
+/// without the `genomic` feature, whose validation refuses the axis.
+pub(in crate::renderer) fn series_on_genomic_axis(
+    series: &crate::data_config::SeriesConfig,
+) -> bool {
+    cfg!(feature = "genomic")
+        && (series.x_segment_column.is_some() || series.y_segment_column.is_some())
 }
 
 impl TargetPipelines {
@@ -341,6 +368,11 @@ impl TargetPipelines {
         for kind in TernaryPipeline::ALL {
             if needs.ternary[kind as usize] {
                 self.ensure_ternary(kind, &layouts);
+            }
+        }
+        for kind in GenomicPipeline::ALL {
+            if needs.genomic[kind as usize] {
+                self.ensure_genomic(kind, &layouts);
             }
         }
         for kind in View3dPipeline::ALL {
@@ -473,6 +505,11 @@ impl PreciseNeeds {
         }
         for kind in TernaryPipeline::ALL {
             if self.ternary[kind as usize] {
+                each(kind.label());
+            }
+        }
+        for kind in GenomicPipeline::ALL {
+            if self.genomic[kind as usize] {
                 each(kind.label());
             }
         }

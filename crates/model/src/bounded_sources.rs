@@ -896,6 +896,8 @@ impl Config {
                 x_column: ColumnId::new(),
                 y_column: ColumnId::new(),
                 z_column: None,
+                x_segment_column: None,
+                y_segment_column: None,
                 render_type: DataRenderType::CategoryBars(CategoryBarSeries {
                     color: s.color,
                     style: s.style.clone().unwrap_or_else(|| chart.style.clone()),
@@ -1369,6 +1371,8 @@ impl Config {
                 x_column: BOX_PLOT_POSITIONS_COLUMN.into(),
                 y_column: record.clone(),
                 z_column: None,
+                x_segment_column: None,
+                y_segment_column: None,
                 render_type: DataRenderType::BoxPlot(BoxSeries {
                     color: s.color,
                     style: s.style.clone().unwrap_or_else(|| chart.style.clone()),
@@ -1643,6 +1647,8 @@ impl Config {
                 x_column: RADAR_POSITIONS_COLUMN.into(),
                 y_column: column.clone(),
                 z_column: None,
+                x_segment_column: None,
+                y_segment_column: None,
                 render_type: DataRenderType::Radar(RadarPolygonSeries {
                     color: s.color,
                     style: s

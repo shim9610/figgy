@@ -23,6 +23,13 @@ pub(in crate::renderer) struct TargetPipelines {
     pub(in crate::renderer) ternary: [Option<wgpu::RenderPipeline>; TERNARY_PIPELINES],
     /// The ternary kinds' single-lane variants, as `precise_lanes`.
     pub(in crate::renderer) ternary_lanes: [data_render::LaneVariants; TERNARY_PIPELINES],
+    /// The entries of a series on a genomic axis (#645), indexed by
+    /// [`GenomicPipeline`]: the markers and picked rings, plain and mapped,
+    /// each the plain pipeline with the segment columns' slots and the
+    /// start table in group 0. Empty without the `genomic` feature.
+    pub(in crate::renderer) genomic: [Option<wgpu::RenderPipeline>; GENOMIC_PIPELINES],
+    /// The genomic kinds' single-lane variants, as `precise_lanes`.
+    pub(in crate::renderer) genomic_lanes: [data_render::LaneVariants; GENOMIC_PIPELINES],
     /// A 3D chart's scatter and line entries (#132), indexed by
     /// [`View3dPipeline`]: the depth-tested draws, their ID picks and the
     /// picked rings, each the plain pipeline with the height's vertex slot
@@ -295,6 +302,14 @@ impl TargetPipelines {
         })
     }
 
+    /// The genomic pipeline `kind` with its lane variants (#645).
+    pub(in crate::renderer) fn genomic_lanes(&self, kind: GenomicPipeline) -> Option<LaneRef<'_>> {
+        self.genomic[kind as usize].as_ref().map(|pairs| LaneRef {
+            pairs,
+            variants: &self.genomic_lanes[kind as usize],
+        })
+    }
+
     /// The 3D pipeline `kind` with its lane variants (#630).
     pub(in crate::renderer) fn view3d_lanes(&self, kind: View3dPipeline) -> Option<LaneRef<'_>> {
         self.view3d[kind as usize].as_ref().map(|pairs| LaneRef {
@@ -318,6 +333,10 @@ impl TargetPipelines {
                 .view3d_lanes
                 .iter()
                 .any(data_render::LaneVariants::has_missed)
+            || self
+                .genomic_lanes
+                .iter()
+                .any(data_render::LaneVariants::has_missed)
             || self.styled.values().any(StyleSet::has_missed_lanes)
     }
 
@@ -335,6 +354,11 @@ impl TargetPipelines {
                 .sum::<usize>()
             + self
                 .view3d_lanes
+                .iter()
+                .map(data_render::LaneVariants::len)
+                .sum::<usize>()
+            + self
+                .genomic_lanes
                 .iter()
                 .map(data_render::LaneVariants::len)
                 .sum::<usize>()
@@ -383,6 +407,24 @@ impl TargetPipelines {
                     lanes,
                 );
                 self.ternary_lanes[kind as usize].insert(lanes, pipeline);
+                created = true;
+            }
+        }
+        #[cfg(feature = "genomic")]
+        for kind in GenomicPipeline::ALL {
+            let missed = self.genomic_lanes[kind as usize].take_missed();
+            for lanes in missed {
+                let pipeline = create_genomic_pipeline(
+                    kind,
+                    layouts.device,
+                    layouts.cache,
+                    &mut self.shaders,
+                    layouts.ternary(),
+                    layouts.surface_format,
+                    self.sample_count,
+                    lanes,
+                );
+                self.genomic_lanes[kind as usize].insert(lanes, pipeline);
                 created = true;
             }
         }
@@ -489,6 +531,29 @@ impl TargetPipelines {
     ) {
         if self.ternary[kind as usize].is_none() {
             self.ternary[kind as usize] = Some(create_ternary_pipeline(
+                kind,
+                layouts.device,
+                layouts.cache,
+                &mut self.shaders,
+                layouts.ternary(),
+                layouts.surface_format,
+                self.sample_count,
+                data_render::SlotLanes::PAIRS,
+            ));
+        }
+    }
+
+    /// Create the genomic entry `kind` when it is missing (#645); nothing
+    /// without the `genomic` feature, which draws no genomic chart.
+    #[cfg_attr(not(feature = "genomic"), allow(unused_variables))]
+    pub(in crate::renderer) fn ensure_genomic(
+        &mut self,
+        kind: GenomicPipeline,
+        layouts: &PreciseLayouts<'_>,
+    ) {
+        #[cfg(feature = "genomic")]
+        if self.genomic[kind as usize].is_none() {
+            self.genomic[kind as usize] = Some(create_genomic_pipeline(
                 kind,
                 layouts.device,
                 layouts.cache,

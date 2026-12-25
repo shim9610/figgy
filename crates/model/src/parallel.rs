@@ -421,6 +421,8 @@ mod tests {
             x_column: columns[0].into(),
             y_column: columns[1].into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::Parallel(ParallelSeries {
                 columns: columns.iter().map(|c| c.to_string()).collect(),
                 line: line(),
@@ -654,6 +656,8 @@ mod tests {
                 x_column: "a".into(),
                 y_column: "b".into(),
                 z_column: None,
+                x_segment_column: None,
+                y_segment_column: None,
                 render_type: DataRenderType::Parallel(ParallelSeries {
                     columns,
                     line: line(),

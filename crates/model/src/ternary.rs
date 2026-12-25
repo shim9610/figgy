@@ -485,6 +485,8 @@ mod tests {
             x_column: "a".into(),
             y_column: "b".into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type,
         }
     }

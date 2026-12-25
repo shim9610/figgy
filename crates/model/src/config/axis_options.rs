@@ -674,6 +674,23 @@ pub struct AxisOptions {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub category_bands: Option<CategoryBands>,
+
+    /// The segment table of a genomic coordinate axis (#645): named
+    /// segments (chromosomes, contigs) laid end to end, each series naming
+    /// a row's segment in its segment column
+    /// ([`crate::data_config::SeriesConfig::x_segment_column`]) and its
+    /// position in base pairs in its value column. `min` and `max` are
+    /// values of the drawn genome coordinate ([`crate::genomic`]). `None`
+    /// (the default, omitted from JSON) is an ordinary axis.
+    ///
+    /// Taken by `bottom_x` and `left_y` of a rectangular chart and by the
+    /// angle axis (`bottom_x`) of a polar one, on a linear scale, with no
+    /// categories, breaks or unit; streamed series refuse it.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub genomic: Option<crate::genomic::GenomicAxis>,
 }
 
 impl AxisOptions {
@@ -839,6 +856,12 @@ impl AxisOptions {
     /// Sets [`Self::category_bands`], for chained construction.
     pub fn with_category_bands(mut self, category_bands: Option<CategoryBands>) -> Self {
         self.category_bands = category_bands;
+        self
+    }
+
+    /// Sets [`Self::genomic`], for chained construction.
+    pub fn with_genomic(mut self, genomic: Option<crate::genomic::GenomicAxis>) -> Self {
+        self.genomic = genomic;
         self
     }
 }

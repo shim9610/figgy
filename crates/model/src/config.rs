@@ -1611,6 +1611,8 @@ fn scale_axis_in_place(axis: &mut AxisOptions, s: f32) {
         unit: _,
         // A colour and a pattern of categories, not pixels.
         category_bands: _,
+        // Lengths in base pairs and a share of the axis, not pixels.
+        genomic: _,
     } = axis;
     if let Some(AxisBreaks {
         ranges: _,

@@ -7,6 +7,7 @@ mod extras;
 mod field;
 mod lines;
 mod markers;
+pub(in crate::renderer) use markers::{genomic_group0, genomic_segments};
 mod molecule;
 mod surface;
 mod vector;

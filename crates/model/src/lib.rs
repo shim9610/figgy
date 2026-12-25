@@ -31,6 +31,7 @@ pub use layer::{
     SubplotTextScale,
 };
 pub mod format;
+pub mod genomic;
 /// The renderer's machinery, not a host API (#496).
 #[doc(hidden)]
 pub mod internal;

@@ -19,6 +19,7 @@ pub(in crate::renderer) use cartoon::*;
 pub(in crate::renderer) use contour::*;
 pub(in crate::renderer) use energy_levels::*;
 pub(in crate::renderer) use field::*;
+pub(in crate::renderer) use layers::{genomic_group0, genomic_segments};
 pub(in crate::renderer) use molecule::*;
 pub(in crate::renderer) use value_label::*;
 pub(in crate::renderer) use value_map::*;
@@ -1034,7 +1035,8 @@ impl PrepareContext<'_> {
                     .map(|area| area.0)
                     .unwrap_or(item.view.panel_rect),
             );
-            let piece_transforms = self.piece_transforms(item.chart_config, &data_pieces);
+            let piece_transforms =
+                self.piece_transforms(item.chart_config, item.view, &data_pieces);
             prepared.push(PreparedItem {
                 view: PreparedView::capture(
                     item.view,
@@ -1088,6 +1090,7 @@ impl PrepareContext<'_> {
     fn piece_transforms(
         &self,
         config: &crate::config::Config,
+        #[cfg_attr(not(feature = "genomic"), allow(unused_variables))] view: &ChartView,
         pieces: &super::composite::DataPieces,
     ) -> [Option<super::frame::PieceTransform>; super::composite::MAX_DATA_PIECES] {
         let mut out = super::frame::no_piece_transforms();
@@ -1114,9 +1117,23 @@ impl PrepareContext<'_> {
                 self.transform_bgl,
                 &buffer,
             );
+            // A genomic layer draws the piece with its transform beside the
+            // panel's start table (#645).
+            #[cfg(feature = "genomic")]
+            let genomic_bind_group = view.genomic.as_ref().map(|genomic| {
+                data_render::create_genomic_transform_bind_group(
+                    self.device,
+                    &data_render::create_genomic_transform_bind_group_layout(self.device),
+                    &buffer,
+                    genomic.buffer(),
+                )
+            });
+            #[cfg(not(feature = "genomic"))]
+            let genomic_bind_group = None;
             *slot = Some(super::frame::PieceTransform {
                 _buffer: buffer,
                 bind_group,
+                genomic_bind_group,
             });
         }
         out

@@ -2506,6 +2506,8 @@ mod tests {
             x_column: String::new(),
             y_column: String::new(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::EnergyLevels(levels),
         }
     }

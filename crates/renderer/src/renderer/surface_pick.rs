@@ -876,6 +876,7 @@ impl Renderer {
                     texture_bg: None,
                     third: Some(pick.z),
                     view3d: Some(scatter),
+                    segments: None,
                 },
             );
         }
