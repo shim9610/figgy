@@ -1187,6 +1187,7 @@ pub(crate) struct DataPickPipelineBundle {
     /// Range bars on a genomic value axis (#645): the category layout with
     /// the start table beside the transform in group 0.
     #[cfg(feature = "genomic")]
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     genomic_transform_bgl: wgpu::BindGroupLayout,
     #[cfg(feature = "genomic")]
     genomic_category_layout: wgpu::PipelineLayout,
@@ -2482,7 +2483,7 @@ enum PreparedKind {
     #[cfg(feature = "bar")]
     GenomicRangeBars(
         crate::data_render::CategoryBarData,
-        crate::gpu_pick::NearestStarts,
+        #[cfg_attr(not(feature = "genomic"), allow(dead_code))] crate::gpu_pick::NearestStarts,
         Option<wgpu::BindGroup>,
     ),
     #[cfg(feature = "bar")]

@@ -66,6 +66,7 @@ pub(in crate::renderer) enum ArcThird<'a> {
     Height(&'a str, &'a data_render::surface_mesh::View3dGpu),
     /// A genomic line's segment column, its axis (0 = x, 1 = y) and the
     /// panel's start table: its stamp and buffer (#645).
+    #[cfg_attr(not(feature = "genomic"), allow(dead_code))]
     Genomic(&'a str, u32, u64, &'a wgpu::Buffer),
 }
 

@@ -606,7 +606,9 @@ impl Renderer {
     }
 
     /// Every series' typed geometry and value labels of one layer, for
-    /// [`Self::encode_typed_layer`] to prepare.
+    /// [`Self::encode_typed_layer`] to prepare. The ink view lends its
+    /// genomic start table to range bars, the only family here that reads it.
+    #[cfg_attr(not(feature = "bar"), allow(unused_variables))]
     fn typed_layer_series(
         &mut self,
         config: &Config,

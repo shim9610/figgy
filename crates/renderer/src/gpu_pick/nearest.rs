@@ -384,7 +384,8 @@ impl NearestStarts {
         }
     }
 
-    /// The table's buffer.
+    /// The table's buffer, for a range bar pick's group 0.
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     pub(crate) fn buffer(&self) -> &wgpu::Buffer {
         &self.buffer
     }
