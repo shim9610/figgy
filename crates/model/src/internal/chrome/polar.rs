@@ -1150,6 +1150,44 @@ fn each_angle_label(
     // ring: the same 1/2/5 stride rule the straight axes use.
     let gap = ls.font_size * 0.5;
     let circumference = (geometry.radius as f64 * sweep.abs()) as f32;
+    // A genomic angle axis (#645) names each drawn segment at its
+    // midpoint, with the same stride rule.
+    #[cfg(feature = "genomic")]
+    if let Some(genomic) = &axis.genomic {
+        let names = || {
+            genomic
+                .labels()
+                .filter(|&(_, middle)| map.contains(middle))
+                .map(|(name, middle)| {
+                    let m = measure.measure_plain(name, &ls.label_font, ls.font_size);
+                    (name, middle, m)
+                })
+        };
+        let (total, count) = names().fold((0.0f32, 0usize), |(total, count), (_, _, m)| {
+            (total + m.width + gap, count + 1)
+        });
+        let stride = label_stride(total, count, circumference);
+        let band = outward_tick(axis) + 4.0;
+        let radial = PolarOptions::angle_label_offset(ls);
+        for (name, middle, m) in names().step_by(stride) {
+            if name.is_empty() {
+                continue;
+            }
+            let angle = map.screen_angle(middle);
+            let (dx, dy) = (angle.cos() as f32, -(angle.sin() as f32));
+            let reach = band + dx.abs() * m.width * 0.5 + dy.abs() * m.height() * 0.5;
+            place(
+                None,
+                TickText::Plain(name),
+                (
+                    geometry.center[0] + dx * (geometry.radius + reach + radial),
+                    geometry.center[1] + dy * (geometry.radius + reach + radial),
+                ),
+                m,
+            );
+        }
+        return;
+    }
     let mut total = 0.0f32;
     let mut count = 0usize;
     for (value, drawn) in majors.iter().zip(drawn_angles(map, majors)) {
@@ -1158,15 +1196,7 @@ fn each_angle_label(
             count += 1;
         }
     }
-    let mut stride = 1usize;
-    while count > 0 && total / stride as f32 > circumference.max(1.0) {
-        let decade = 10usize.pow(stride.ilog10());
-        stride = match stride / decade {
-            1 => 2 * decade,
-            2 => 5 * decade,
-            _ => 10 * decade,
-        };
-    }
+    let stride = label_stride(total, count, circumference);
     let band = outward_tick(axis) + 4.0;
     let radial = PolarOptions::angle_label_offset(ls);
     let mut drawn = 0usize;
@@ -1213,6 +1243,21 @@ fn each_angle_label(
             m,
         );
     }
+}
+
+/// The 1/2/5 stride that keeps `count` labels whose widths and gaps sum
+/// to `total` round `circumference` without overlap.
+fn label_stride(total: f32, count: usize, circumference: f32) -> usize {
+    let mut stride = 1usize;
+    while count > 0 && total / stride as f32 > circumference.max(1.0) {
+        let decade = 10usize.pow(stride.ilog10());
+        stride = match stride / decade {
+            1 => 2 * decade,
+            2 => 5 * decade,
+            _ => 10 * decade,
+        };
+    }
+    stride
 }
 
 /// The radius axis' tick labels as [`emit_polar_radius_labels`] places them, beside

@@ -443,6 +443,12 @@ fn fitted_axis_range(
     ext: &FitExtent,
     padding_ratio: f64,
 ) -> Option<(f64, f64)> {
+    // A genomic axis (#645) fits to its drawn segments, whatever positions
+    // the rows hold: a display choice made from the segment table.
+    if let Some(genomic) = &axis.genomic {
+        let (min, max) = genomic.full_range();
+        return (min.is_finite() && max.is_finite() && max > min).then_some((min, max));
+    }
     let spanned = ext.spanned();
     let ext = &spanned;
     if !ext.is_fittable() {

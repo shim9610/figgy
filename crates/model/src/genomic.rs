@@ -290,6 +290,66 @@ impl GenomicAxis {
     }
 }
 
+/// The boundaries of a genomic axis' drawn segments, in drawing order
+/// ([`GenomicAxis::boundaries`]): each segment's start, then its end where
+/// a gap follows it or it is the last, so segments that meet share one
+/// boundary. Holds the axis' shared storage, not a copy.
+#[derive(Debug, Clone)]
+pub struct GenomicBoundaries {
+    axis: GenomicAxis,
+    at: usize,
+    next_start: f64,
+    gap: f64,
+    end: Option<f64>,
+}
+
+impl Iterator for GenomicBoundaries {
+    type Item = f64;
+
+    fn next(&mut self) -> Option<f64> {
+        if let Some(end) = self.end.take() {
+            return Some(end);
+        }
+        let index = match &self.axis.order {
+            Some(order) => *order.get(self.at)?,
+            None => u32::try_from(self.at)
+                .ok()
+                .filter(|&index| (index as usize) < self.axis.segments.len())?,
+        };
+        self.at += 1;
+        let start = self.next_start;
+        let end = start + self.axis.length_of(index);
+        self.next_start = end + self.gap;
+        if self.gap > 0.0 || self.at == self.axis.drawn_count() {
+            self.end = Some(end);
+        }
+        Some(start)
+    }
+}
+
+impl GenomicAxis {
+    /// The boundaries of the drawn segments, in drawing order: where a
+    /// genomic axis ticks and its grid lines run.
+    pub fn boundaries(&self) -> GenomicBoundaries {
+        GenomicBoundaries {
+            axis: self.clone(),
+            at: 0,
+            next_start: 0.0,
+            gap: self.layout().gap,
+            end: None,
+        }
+    }
+
+    /// The name and the midpoint of each drawn segment, in drawing order:
+    /// where a genomic axis labels its segments.
+    pub fn labels(&self) -> impl Iterator<Item = (&str, f64)> + '_ {
+        self.starts().filter_map(|drawn| {
+            let segment = self.segments.get(drawn.index as usize)?;
+            Some((segment.name.as_str(), drawn.start + drawn.length * 0.5))
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -378,5 +438,29 @@ mod tests {
         assert_eq!(axis.starts().count(), 100_000);
         let g = axis.locate(99_999, 5.0).unwrap();
         assert_eq!(axis.resolve(g), Some((99_999, 5.0)));
+    }
+
+    #[test]
+    fn boundaries_share_a_tick_where_segments_meet() {
+        let joined: Vec<f64> = axis().boundaries().collect();
+        assert_eq!(joined, [0.0, 100.0, 150.0, 200.0]);
+        let gapped = axis().with_gap_fraction(0.3);
+        let gap = gapped.layout().gap;
+        let ticks: Vec<f64> = gapped.boundaries().collect();
+        assert_eq!(
+            ticks,
+            [
+                0.0,
+                100.0,
+                100.0 + gap,
+                150.0 + gap,
+                150.0 + 2.0 * gap,
+                200.0 + 2.0 * gap
+            ]
+        );
+        let ordered = axis().with_order(Some(vec![2, 0].into()));
+        assert_eq!(ordered.boundaries().collect::<Vec<_>>(), [0.0, 50.0, 150.0]);
+        let names: Vec<(&str, f64)> = ordered.labels().collect();
+        assert_eq!(names, [("chr3", 25.0), ("chr1", 100.0)]);
     }
 }

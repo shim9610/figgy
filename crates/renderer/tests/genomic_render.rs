@@ -244,3 +244,104 @@ fn the_picked_point_ring_is_on_its_marker_and_steps() {
         PickedDataRef::Point { point_index: 2, .. }
     ));
 }
+
+/// The axis names each drawn segment at its midpoint and ticks the
+/// boundaries between them, at 1x and 2x; the tick labels are hit-tested
+/// decorations like any other axis' labels.
+#[test]
+fn the_axis_names_its_segments_and_ticks_their_boundaries() {
+    let mut r = renderer();
+    let rows = [(0, 50.0, 50.0), (1, 25.0, 30.0), (2, 10.0, 70.0)];
+    upload(&mut r, &rows);
+    let mut config = bare_config(table().with_gap_fraction(0.06));
+    config.bottom_x.label_style.visible = true;
+    config.bottom_x.line_visible = true;
+    config.bottom_x.tick = TickVisibility::Outside;
+    let chart = Chart::new(config.clone());
+    let genomic = config.bottom_x.genomic.clone().unwrap();
+    assert_eq!(
+        renderer::chrome::major_tick_values(&config.bottom_x),
+        genomic.boundaries().collect::<Vec<_>>()
+    );
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, &[series()], scale);
+        save(&format!("genomic-axis-{scale}x"), &img);
+    }
+    // A click on each segment's name selects the axis' tick labels, which
+    // the host drags as any axis' labels.
+    let map = renderer::HitMap::standard_chart();
+    let measure = renderer::CpuTextMeasure::for_style(&config.draw_style);
+    let selection = renderer::AxisLabelElement {
+        side: renderer::layout::Side::Bottom,
+    };
+    use renderer::{Selectable as _, SelectionGeometry as _};
+    let box_ = selection.selection_box(&config, &measure).unwrap().rect();
+    let below = box_.y + box_.height * 0.5;
+    for (name, middle) in genomic.labels() {
+        let (x, _) = data_to_px(&chart, middle, 0.0, 1.0);
+        let id = map
+            .hit_test(&config, &measure, x as f32, below)
+            .unwrap_or_else(|| panic!("{name}'s label at {x}"));
+        assert_eq!(map.get(id).unwrap().element_id(), selection.element_id());
+    }
+}
+
+/// The auto-fit of a genomic axis spans its drawn segments with half a gap
+/// at each end, whatever positions the rows hold; the y axis fits its data
+/// as before.
+#[test]
+fn the_fit_spans_the_drawn_segments() {
+    let genomic = table().with_gap_fraction(0.1);
+    let mut config = bare_config(genomic.clone());
+    config.bottom_x.min = 3.0;
+    config.bottom_x.max = 4.0;
+    let mut chart = Chart::new(config);
+    chart.auto_fit_x_extent(&renderer::FitExtent::point(25.0), 0.05);
+    let (min, max) = genomic.full_range();
+    assert_eq!(
+        (chart.config().bottom_x.min, chart.config().bottom_x.max),
+        (min, max)
+    );
+    // Hiding a segment fits to the ones still drawn.
+    let shown = genomic.with_order(Some(vec![2, 0].into()));
+    let mut config = chart.config().clone();
+    config.bottom_x.genomic = Some(shown.clone());
+    let mut chart = Chart::new(config);
+    chart.auto_fit_x_extent(&renderer::FitExtent::point(25.0), 0.05);
+    assert_eq!(chart.config().bottom_x.max, shown.full_range().1);
+}
+
+/// On a polar chart the angle axis winds the genome once round the
+/// circle: each point lands at its angle, and the segment names ring it.
+#[test]
+fn a_polar_chart_winds_the_genome_round_the_circle() {
+    let mut r = renderer();
+    let rows = [(0, 50.0, 50.0), (1, 25.0, 80.0), (2, 10.0, 70.0)];
+    upload(&mut r, &rows);
+    let genomic = table().with_gap_fraction(0.06);
+    let mut config = bare_config(genomic.clone());
+    config.set_polar(Some(renderer::PolarOptions::default()));
+    config.bottom_x.label_style.visible = true;
+    config.left_y.min = 0.0;
+    config.left_y.max = 100.0;
+    let chart = Chart::new(config.clone());
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, &[series()], scale);
+        save(&format!("genomic-polar-{scale}x"), &img);
+        let scaled = chart.config().scaled(scale);
+        let g = scaled.polar_geometry().unwrap();
+        let map = scaled.polar_angle_map().unwrap();
+        for &(seg, pos, val) in &rows {
+            let angle = map.screen_angle(genomic.locate(seg, pos).unwrap());
+            let radius = f64::from(g.radius) * val / 100.0;
+            let at = [
+                f64::from(g.center[0]) + angle.cos() * radius,
+                f64::from(g.center[1]) - angle.sin() * radius,
+            ];
+            assert!(
+                is_red(&pixel_at(&img, (at[0], at[1]))[..]),
+                "segment {seg} at {at:?} ({scale}x)"
+            );
+        }
+    }
+}
