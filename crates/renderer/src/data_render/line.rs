@@ -823,19 +823,24 @@ pub(crate) fn draw_parallel_selection(
 mod arc_walk_tests {
     /// The star pass's slot search moved, unchanged, into the shared
     /// `common/arc_walk.wgsl`: the line module splices it once, before the
-    /// line shader, and the line shader declares no group-3 binding and no
-    /// search of its own.
+    /// line shader and its entries (`line_entry.wgsl`, #752), and neither
+    /// declares a group-3 binding or a search of its own; the star entry
+    /// calls the shared walk.
     #[test]
     fn star_pass_walks_the_shared_arc_slots() {
         let walk = include_str!("common/arc_walk.wgsl");
         let line = include_str!("line_columnar.wgsl");
+        let entries = include_str!("line_entry.wgsl");
         let module = super::LINE_SHADER;
         assert_eq!(module.source().matches(walk).count(), 1);
         let at = |name: &str| module.fragments.iter().position(|f| f.ends_with(name));
         assert!(at("common/arc_walk.wgsl") < at("line_columnar.wgsl"));
+        assert!(at("line_columnar.wgsl") < at("line_entry.wgsl"));
         assert!(walk.contains("fn arc_walk_segment(n: u32, arc_here: vec2<u32>) -> u32"));
-        assert!(line.contains("let lo = arc_walk_segment(n, arc_here);"));
-        assert!(!line.contains("var<storage, read> star_arc"));
-        assert!(!line.contains("loop {\n        if (hi - lo <= 1u)"));
+        assert!(entries.contains("let lo = arc_walk_segment(n, arc_here);"));
+        for source in [line, entries] {
+            assert!(!source.contains("var<storage, read> star_arc"));
+            assert!(!source.contains("loop {\n        if (hi - lo <= 1u)"));
+        }
     }
 }
