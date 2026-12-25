@@ -40,6 +40,21 @@ pub(crate) const RECORD_BYTES: u64 = 3 * 16;
 pub(crate) const CHUNK_RECORDS: u32 =
     ((VECTOR_MARKS_CHUNK_BYTES - HEADER_BYTES) / RECORD_BYTES) as u32;
 
+/// What a chunk's records are, by the emit entry that wrote them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChunkKind {
+    /// Markers and picked rings (`scatter_emit.wgsl`).
+    Markers,
+    /// Stroked rectangles: a line's pieces or stems, the stroke's colour,
+    /// width and dash pattern in the header (`emit_stroke_header`).
+    Strokes,
+    /// A line's fill pieces: quads of one colour, written as one filled
+    /// path per chunk.
+    Fills,
+    /// The quads of error bars, each in its own colour.
+    Quads,
+}
+
 const OUTLINE_POLYGON: u32 = 1;
 const OUTLINE_SEGMENTS: u32 = 2;
 const OUTLINE_CIRCLE: u32 = 4;
@@ -78,21 +93,9 @@ pub(crate) fn check_marks_series(panel: &Config, series: &SeriesConfig) -> Resul
         return refuse("a 3D chart");
     }
     match &series.render_type {
-        DataRenderType::Xy(xy) => {
-            if xy.line.is_some() {
-                return refuse("a line");
-            }
-            if xy.errors.is_some() {
-                return refuse("error bars");
-            }
-            if xy.stem.is_some() {
-                return refuse("stems");
-            }
-            if xy.scatter.is_none() {
-                return refuse("no markers");
-            }
-            Ok(())
-        }
+        // Markers, a line with its fill and step modes, error bars and
+        // stems: every part an xy series draws.
+        DataRenderType::Xy(_) => Ok(()),
         _ => refuse("a series kind without vector marks"),
     }
 }
@@ -293,6 +296,7 @@ pub(crate) fn marker_as_paths<O: VectorOut + ?Sized>(out: &mut O, marker: &Marke
                     color: marker.color,
                     width: 2.0 * stroke_half,
                     dash: &[],
+                    dash_offset: 0.0,
                 }
             };
             out.begin_path(paint);
@@ -304,6 +308,7 @@ pub(crate) fn marker_as_paths<O: VectorOut + ?Sized>(out: &mut O, marker: &Marke
                 color: marker.color,
                 width,
                 dash: &[],
+                dash_offset: 0.0,
             });
             circle_path(marker.center, radius, &mut |s| out.segment(s));
             out.end_path();
@@ -311,13 +316,25 @@ pub(crate) fn marker_as_paths<O: VectorOut + ?Sized>(out: &mut O, marker: &Marke
     }
 }
 
-/// Write the `records` records of a mapped chunk, placed in `viewport`.
+/// Write the `records` records of a mapped chunk of `kind`, placed in
+/// `viewport`.
 pub(crate) fn write_chunk(
     out: &mut dyn VectorOut,
     chunk: &[u8],
+    kind: ChunkKind,
     records: u32,
     viewport: MarksViewport,
 ) {
+    match kind {
+        ChunkKind::Markers => write_markers(out, chunk, records, viewport),
+        ChunkKind::Strokes => write_strokes(out, chunk, records, viewport),
+        ChunkKind::Fills => write_quads(out, chunk, records, viewport, true),
+        ChunkKind::Quads => write_quads(out, chunk, records, viewport, false),
+    }
+}
+
+/// The markers of a chunk.
+fn write_markers(out: &mut dyn VectorOut, chunk: &[u8], records: u32, viewport: MarksViewport) {
     let outlines = Outlines::read(chunk);
     let shapes: [MarkerOutline; OUTLINE_SLOTS] = std::array::from_fn(|slot| {
         let o = &outlines.0[slot];
@@ -366,5 +383,151 @@ pub(crate) fn write_chunk(
             kind,
             color,
         });
+    }
+}
+
+/// The bits of a record word read as a float.
+fn word(v: f32) -> u32 {
+    v.to_bits()
+}
+
+/// The stroked rectangles of a chunk: each from end `a` to end `b`, as wide
+/// as the header's half width twice, with butt ends, so its outline is the
+/// rectangle the draw fills; a dashed one starts its pattern at the
+/// record's dash position.
+///
+/// An opaque solid stroke is written as subpaths of one path (the writer
+/// joins them), which covers what the draw's overlapping rectangles cover.
+/// A translucent one is written one path per rectangle, so the overlaps
+/// blend twice, as the draw's do.
+fn write_strokes(out: &mut dyn VectorOut, chunk: &[u8], records: u32, viewport: MarksViewport) {
+    let color = straight(vec4(chunk, 0));
+    let head = vec4(chunk, 1);
+    let (half_w, count, period) = (head[0], word(head[1]) as usize, head[2]);
+    if !(color.a > 0.0 && half_w > 0.0) {
+        return;
+    }
+    // `dash_pattern_on`'s spans (negative spans count as zero); an odd
+    // count ends on an "on" span that the next period's first span
+    // continues, which a zero "off" span after it keeps.
+    let mut dash = [0.0f32; 9];
+    let mut dash_len = 0;
+    if count > 0 && period > 0.0 {
+        let spans = [vec4(chunk, 2), vec4(chunk, 3)];
+        for (k, d) in dash.iter_mut().take(count.min(8)).enumerate() {
+            *d = spans[k / 4][k % 4].max(0.0);
+        }
+        dash_len = count.min(8);
+        if dash_len % 2 == 1 {
+            dash_len += 1;
+        }
+    }
+    let dash = &dash[..dash_len];
+    let header = (HEADER_BYTES / 16) as usize;
+    for i in 0..records as usize {
+        let at = header + i * 3;
+        let place = vec4(chunk, at);
+        let meta = vec4(chunk, at + 1);
+        if word(meta[1]) != 1 {
+            continue;
+        }
+        let a = viewport.pixel([place[0], place[1]]);
+        let b = viewport.pixel([place[2], place[3]]);
+        out.begin_path(PathPaint::Stroke {
+            color,
+            width: 2.0 * half_w,
+            dash,
+            dash_offset: if dash.is_empty() { 0.0 } else { meta[0] },
+        });
+        out.segment(PathSegment::Move((a[0], a[1])));
+        out.segment(PathSegment::Line((b[0], b[1])));
+        out.end_path();
+    }
+}
+
+/// Twice the signed area of triangle `a`, `b`, `c`.
+fn cross(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> f32 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+/// Write `points` as one closed subpath, turned so every subpath of a path
+/// winds the same way: the nonzero fill of the path is then the union of
+/// its subpaths.
+fn polygon(out: &mut dyn VectorOut, points: &[[f32; 2]]) {
+    let area: f32 = (0..points.len())
+        .map(|k| {
+            let (p, q) = (points[k], points[(k + 1) % points.len()]);
+            p[0] * q[1] - q[0] * p[1]
+        })
+        .sum();
+    if !(area.abs() > 0.0) {
+        return;
+    }
+    for k in 0..points.len() {
+        let p = if area > 0.0 {
+            points[k]
+        } else {
+            points[points.len() - 1 - k]
+        };
+        out.segment(if k == 0 {
+            PathSegment::Move((p[0], p[1]))
+        } else {
+            PathSegment::Line((p[0], p[1]))
+        });
+    }
+    out.segment(PathSegment::Close);
+}
+
+/// The quad records of a chunk: each the two triangles the draw's strip
+/// fills over corners `c0` to `c3`, written as the quad `c0 c1 c3 c2` when
+/// they meet along their shared edge from either side (any trapezoid or
+/// rectangle), else as the two triangles. A quad with a non-finite corner
+/// draws nothing, as the draw's triangles do.
+///
+/// A fill (`union`) is one colour: its chunk is one filled path, so the
+/// shared edges of its pieces meet without a seam. Error bar quads join
+/// the previous quad's path while they are opaque and of its colour, and a
+/// translucent quad is its own path, so overlaps blend twice, as the draw's
+/// do.
+fn write_quads(
+    out: &mut dyn VectorOut,
+    chunk: &[u8],
+    records: u32,
+    viewport: MarksViewport,
+    union: bool,
+) {
+    let header = (HEADER_BYTES / 16) as usize;
+    let mut open: Option<Color> = None;
+    for i in 0..records as usize {
+        let at = header + i * 3;
+        let color = straight(vec4(chunk, at + 2));
+        let (p, q) = (vec4(chunk, at), vec4(chunk, at + 1));
+        let corners = [
+            viewport.pixel([p[0], p[1]]),
+            viewport.pixel([p[2], p[3]]),
+            viewport.pixel([q[0], q[1]]),
+            viewport.pixel([q[2], q[3]]),
+        ];
+        if !(color.a > 0.0) || !corners.iter().flatten().all(|v| v.is_finite()) {
+            continue;
+        }
+        let joins = open.is_some_and(|c| (union || c.a >= 1.0) && c == color);
+        if !joins {
+            if open.is_some() {
+                out.end_path();
+            }
+            out.begin_path(PathPaint::Fill(color));
+            open = Some(color);
+        }
+        let [c0, c1, c2, c3] = corners;
+        if cross(c0, c1, c2) * cross(c1, c2, c3) < 0.0 {
+            polygon(out, &[c0, c1, c3, c2]);
+        } else {
+            polygon(out, &[c0, c1, c2]);
+            polygon(out, &[c1, c2, c3]);
+        }
+    }
+    if open.is_some() {
+        out.end_path();
     }
 }

@@ -71,6 +71,7 @@ To change shared shader code:
 | `molecule/molecule_input.wgsl` (§5.26) | the molecule module (with `molecule_entry.wgsl`) |
 | `molecule/molecule_shared.wgsl` (§5.26, §5.27) | the molecule and cartoon modules |
 | `cartoon/cartoon_input.wgsl` (§5.27) | the cartoon module (with `cartoon_entry.wgsl`) |
+| `vector_emit.wgsl` (§5.30) | the vector export's emit modules: marker, line and error bar |
 
 The module lists are the `assembled!` invocations next to each pipeline
 (`data_render/<kind>.rs`, `gpu_contour.rs`, `gpu_extent.rs`,
@@ -2836,6 +2837,46 @@ leaves each hold `[header][values]` per column, and a chunk overwrites only
 the values. A view that starts inside a column (the source cache's) passes
 the column's lane base and the view's first value index, so a reader still
 finds the header at `base - 4u` and reads value `first + i`.
+
+### 5.30 Vector export emit (`common/vector_emit.wgsl`, #752)
+
+An SVG export with `VectorData::Marks` writes each data layer from records
+a compute entry emits in the module of the draw that layer uses: the marker
+emit (`scatter_emit.wgsl`) in the scatter module, the stroke and fill emits
+(`line_emit.wgsl`) in the line module, the error bar and stem emits
+(`errorbar_emit.wgsl`) in the error-bar module. Each such module is the draw
+module without its entry fragment (`scatter_entry.wgsl`, `line_entry.wgsl`,
+`errorbar_entry.wgsl`; the line module's parallel coordinates are left out
+too), then `column_lanes.wgsl` (§5.29), this fragment and the emit. So an
+emit entry places and styles every mark by calling the functions its draw
+calls (`data_to_ndc`, `sample_valid`, `step_piece`, `clip_solid_segment`,
+`area_corner_ndc`, `errorbar_corner_ndc`, the style resolvers), and nothing
+in it restates a placement; a draw module and its emit module share every
+non-entry function, so a change to one is a change to the other.
+
+The fragment holds what every emit shares: group 3 bindings 2 to 5 (the
+pool, the output chunk, the parameters and a dashed line's arc pairs; 0 and
+1 are the draw module's own value map where it has one), the parameter
+block (eight lane bases, the flags, the first instance, the instance count
+and the records per instance), and the record writers. The output is
+`array<vec4<u32>>`: floats are stored by their bits, so no constant is a
+NaN pattern, which Tint refuses. A chunk is a 256-vec4 header and three
+vec4s per record: one thread per record, the record index being the
+instance's offset in the dispatch times the records per instance plus the
+piece. The records:
+
+- a marker: its centre, radius, outline slot word, colour and arm (the
+  header holds the outlines);
+- a stroked rectangle (a line piece, past its own ends by the half width
+  as the draw's square cap is, or a stem): its two ends, the dash position
+  at the first and a drawn flag; the header holds the colour, the half width
+  and the dash pattern;
+- a quad (a fill piece or one of an error bar's six quads): its corners in
+  the draw's strip order and its colour; a zero alpha draws nothing.
+
+The export (`renderer/vector_marks.rs`) dispatches each layer in the order
+the data slot draws it and binds the draw's own bind groups; the writer
+(`vector_export/marks.rs`) only maps the records to the file.
 
 ## Checklist
 

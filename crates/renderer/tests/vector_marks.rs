@@ -1,5 +1,6 @@
 //! Vector data marks in the SVG export (#752, phase 1: scatter markers and
-//! their picked highlight rings).
+//! their picked highlight rings; lines, fills, error bars and stems are in
+//! `vector_marks_lines.rs`).
 //!
 //! - The file's own picture (`support/svg_raster.rs` paints its elements in
 //!   order, independently of the renderer) is the PNG export of the same
@@ -348,10 +349,13 @@ fn marks_are_refused_where_they_are_not_written() {
         "ly",
         DataRenderType::Xy(XySeries::line(Default::default())),
     )];
+    let mut config = chart.config().clone();
+    config.draw_style = renderer::config::DrawStyle::Sketch(Default::default());
+    let sketch = Chart::new(config);
     let refused = r
         .export_svg(
             ExportSource::Chart {
-                chart: &chart,
+                chart: &sketch,
                 series: &line,
             },
             marks(1.0),
@@ -359,7 +363,7 @@ fn marks_are_refused_where_they_are_not_written() {
         .block_on();
     assert!(
         matches!(&refused, Err(FiggyError::VectorDataUnsupported { series_id, .. }) if series_id == "line"),
-        "a line series is not written as marks yet: {refused:?}"
+        "a sketched line is not written as marks: {refused:?}"
     );
 }
 

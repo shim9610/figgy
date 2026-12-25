@@ -1487,6 +1487,25 @@ left out. The colourbar ramp and the
 Milkyway backdrop are images too; the Milkyway glow is not drawn. Selection
 boxes are never drawn, as in the PNG export.
 
+`ExportOptions::with_vector_data(VectorData::Marks)` writes the data marks
+of an SVG export as vector content instead of the data image
+([#752](https://github.com/shim9610/figgy/issues/752)). The GPU places and
+styles each mark with the draw's own shader code, so the file shows what the
+PNG draws. These series are written as marks: xy series with markers
+(every shape, style tables, overrides, colour and size maps, and their
+picked rings), lines (solid or dashed, linear or stepped, with a gap where
+a sample is missing), area fills to a baseline or to another series, error
+bars (with their style table) and stems. A solid opaque line is one path;
+a translucent line or error bar writes each piece as its own path, so the
+overlaps blend twice, as they do in the PNG. A fill is one path per chunk
+of pieces, so where a fill to another series crosses itself the overlap
+blends once instead of twice. The marks are read back in chunks of
+`VECTOR_MARKS_CHUNK_BYTES` (4 MiB), so a series of any length is written
+whole. A document with any other series kind, a polar, ternary or 3D chart,
+or a draw style other than `Precise` fails with
+`FiggyError::VectorDataUnsupported`, and the PDF export refuses marks; the
+default, `VectorData::Image`, writes the same bytes as before.
+
 The SVG's `viewBox` is in physical pixels and its `width` / `height`, like
 the PDF page, are the logical size in points (1 px = 0.75 pt), so a 2x export
 has the same page size with twice the image resolution. `scale` is clamped
@@ -2595,6 +2614,8 @@ std::fs::write("/tmp/out.pdf", pdf)?;
 데이터 층(채움, 선, 마커, 막대, 필드, 등고선, 벡터, 선택 강조, 값 라벨)은 `scale`배 해상도의 이미지로 넣으며, 이미지의 픽셀은 PNG 출력의 픽셀과 같다. 차트와 그 오버레이가 이미지 한 장이고, 서브플롯마다 한 장씩 더해진다. 에너지 준위 도표처럼 설정만으로 정의되는 시리즈도 PNG와 같은 배치로 벡터로 기록한다([#234](https://github.com/shim9610/figgy/issues/234)). 이 시리즈는 아래쪽의 다른 데이터와 위쪽 값 라벨 사이에 놓이므로, 이런 시리즈가 있는 차트나 서브플롯은 아래 데이터 이미지, 시리즈, 라벨 이미지 순으로 기록한다. 다른 시리즈가 하나도 없는 이미지는 넣지 않는다. 색상 막대의 색 띠와 Milkyway 배경도 이미지로 넣으며, Milkyway의 발광 효과는 그리지 않는다. PNG 출력과 마찬가지로 선택 상자는 그리지 않는다.
 
 SVG의 `viewBox`는 실제 픽셀 단위이고 `width`·`height`는 PDF 페이지처럼 논리 크기를 포인트로 나타낸다(1 px = 0.75 pt). 따라서 2배 출력은 페이지 크기가 같고 이미지 해상도만 두 배가 된다. `scale`은 PNG 출력과 같은 범위로 제한한다. `ExportOptions::with_clear`로 정한 배경색은 맨 아래에 사각형으로 그린다. 두 출력은 문서 전체를 받으며 `ExportOptions::panel`은 `FiggyError::InvalidConfig`로 거부한다. 출력 함수는 모두 비동기이고, 네이티브 호스트는 `_blocking` 함수도 쓸 수 있다([GPU 결과](#gpu-결과-비동기-동기-확인)). `WindowedRenderer`에도 같은 메서드가 있다. 스트리밍 원본을 쓰는 시리즈는 PNG 출력처럼 `FiggyError::ColumnNotResident`로 거부한다.
+
+`ExportOptions::with_vector_data(VectorData::Marks)`를 주면 SVG 출력이 데이터 이미지 대신 데이터 마크를 벡터로 쓴다([#752](https://github.com/shim9610/figgy/issues/752)). 마크의 위치와 스타일은 그리기와 같은 셰이더 코드로 GPU가 정하므로, 파일에는 PNG에 그려지는 모습이 그대로 담긴다. 마크로 쓰는 시리즈는 xy 시리즈의 마커(모든 모양, 스타일 표, 개별 지정, 색·크기 매핑, 선택 링), 선(실선과 점선, 직선과 계단, 빠진 값은 끊김), 기준선이나 다른 시리즈까지의 면적 채우기, 에러바(스타일 표 포함), 줄기(stem)다. 불투명한 실선은 경로 하나로 쓴다. 반투명한 선과 에러바는 조각마다 경로를 따로 써서, PNG처럼 겹친 곳이 두 번 섞인다. 면적 채우기는 청크마다 경로 하나라서, 다른 시리즈까지의 채우기가 서로 교차해 겹치는 곳은 PNG와 달리 한 번만 섞인다. 마크는 `VECTOR_MARKS_CHUNK_BYTES`(4 MiB) 단위로 나눠 읽으므로 길이와 상관없이 모든 점을 쓴다. 그 밖의 시리즈 종류, 극좌표·삼원·3D 차트, `Precise`가 아닌 그리기 스타일이 있으면 `FiggyError::VectorDataUnsupported`로 실패하고, PDF 출력은 마크를 거부한다. 기본값 `VectorData::Image`는 이전과 같은 바이트를 쓴다.
 
 원형 차트는 `renderer.radial_chart(id)?.export_svg(size, options)`와 `export_pdf`(동기 버전 `export_svg_blocking` / `export_pdf_blocking`)로 내보낸다. 조각과 배경은 이미지 한 장이고, 제목, 라벨과 그 지시선, 분할 원을 잇는 선, 주석은 벡터로 기록한다. 내부 라벨은 모두 PNG에서와 같은 위치에 모든 조각 위로 그리며, 선택 상자는 그리지 않는다.
 

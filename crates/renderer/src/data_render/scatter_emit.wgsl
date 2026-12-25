@@ -8,8 +8,8 @@
 //
 // Group 0 is the transform, group 1 the style and group 2 the per-point
 // style map, the draw's own bind groups (a series without a style map binds
-// an empty one). Group 3 is the draw's value map (bindings 0 and 1) with the
-// pool, the output chunk and the dispatch's parameters.
+// an empty one). Group 3 is the draw's value map (bindings 0 and 1) with
+// `common/vector_emit.wgsl`'s bindings.
 //
 // Output layout (`vector_export/marks.rs`, `VECTOR_EMIT_HEADER_VEC4S`):
 // - `VECTOR_EMIT_HEADER_VEC4S` vec4s of header: `VECTOR_EMIT_OUTLINE_SLOTS`
@@ -21,32 +21,16 @@
 //   dispatch: `(ndc.x, ndc.y, radius, slot word)`, the premultiplied colour,
 //   `(arm, ring stroke, 0, 0)`.
 
-struct VectorEmitParams {
-    // Lane bases of x, y, the style index, the colour and size values.
-    x_base: u32,
-    y_base: u32,
-    style_index_base: u32,
-    color_base: u32,
-    size_base: u32,
-    // Bit 0: a style index column, bit 1: a colour value column, bit 2: a
-    // size value column, bit 3: the picked ring.
-    flags: u32,
-    // The first instance of this dispatch and how many it writes.
-    first: u32,
-    count: u32,
-};
+// The lane bases (`common/vector_emit.wgsl`): x, y, the style index, the
+// colour and size values.
+const EMIT_X: u32 = 0u;
+const EMIT_Y: u32 = 1u;
+const EMIT_STYLE_INDEX: u32 = 2u;
+const EMIT_COLOR: u32 = 3u;
+const EMIT_SIZE: u32 = 4u;
 
-@group(3) @binding(2) var<storage, read> emit_pool: array<u32>;
-// Written as words: a float is stored by its bits (`bitcast<u32>`), so the
-// slot words and counts beside it never pass through a float, and no
-// constant is a NaN pattern.
-@group(3) @binding(3) var<storage, read_write> emit_out: array<vec4<u32>>;
-@group(3) @binding(4) var<uniform> emit_params: VectorEmitParams;
-
-const VECTOR_EMIT_HEADER_VEC4S: u32 = 256u;
 const VECTOR_EMIT_SLOT_VEC4S: u32 = 16u;
 const VECTOR_EMIT_OUTLINE_SLOTS: u32 = 15u;
-const VECTOR_EMIT_RECORD_VEC4S: u32 = 3u;
 
 const EMIT_HAS_STYLE_INDEX: u32 = 1u;
 const EMIT_HAS_COLOR: u32 = 2u;
@@ -65,12 +49,6 @@ const OUTLINE_CROSS_FILLED: u32 = 14u;
 const EMIT_FILLED_BIT: u32 = 256u;
 const EMIT_NO_MARKER: u32 = 0xffffffffu;
 const EMIT_RING_SLOT: u32 = 0xfffffffeu;
-
-fn emit_read_pair(base: u32, i: u32) -> vec2<f32> {
-    let lanes = emit_pool[column_header_word(base)];
-    let word = column_value_word(base, lanes, i);
-    return column_value(lanes, bitcast<f32>(emit_pool[word]), bitcast<f32>(emit_pool[word + 1u]));
-}
 
 fn emit_vertex(slot: u32, k: u32, u: vec2<f32>, v: vec2<f32>) {
     emit_out[slot * VECTOR_EMIT_SLOT_VEC4S + 1u + k] = bitcast<vec4<u32>>(vec4<f32>(u, v));
@@ -178,7 +156,7 @@ fn emit_slot_word(shape_id: u32) -> u32 {
 // A record: the centre (NDC) and radius, the slot word, the colour and
 // the extra floats.
 fn emit_record(i: u32, a: vec3<f32>, word: u32, color: vec4<f32>, extra: vec4<f32>) {
-    let at = VECTOR_EMIT_HEADER_VEC4S + i * VECTOR_EMIT_RECORD_VEC4S;
+    let at = emit_record_vec4(i);
     emit_out[at] = vec4<u32>(bitcast<vec3<u32>>(a), word);
     emit_out[at + 1u] = bitcast<vec4<u32>>(color);
     emit_out[at + 2u] = bitcast<vec4<u32>>(extra);
@@ -199,8 +177,8 @@ fn vector_emit_markers(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let inst = emit_params.first + i;
     let tf = transform;
-    let xv = emit_read_pair(emit_params.x_base, inst);
-    let yv = emit_read_pair(emit_params.y_base, inst);
+    let xv = emit_read_pair(emit_base(EMIT_X), inst);
+    let yv = emit_read_pair(emit_base(EMIT_Y), inst);
     if (!sample_valid(tf, xv, yv)) {
         emit_none(i);
         return;
@@ -210,15 +188,15 @@ fn vector_emit_markers(@builtin(global_invocation_id) id: vec3<u32>) {
     // the style map's and the value map's flags say which are real.
     var style_index = 0.0;
     if ((flags & EMIT_HAS_STYLE_INDEX) != 0u) {
-        style_index = emit_read_pair(emit_params.style_index_base, inst).x;
+        style_index = emit_read_pair(emit_base(EMIT_STYLE_INDEX), inst).x;
     }
     var color_value = vec2<f32>(0.0);
     if ((flags & EMIT_HAS_COLOR) != 0u) {
-        color_value = emit_read_pair(emit_params.color_base, inst);
+        color_value = emit_read_pair(emit_base(EMIT_COLOR), inst);
     }
     var size_value = vec2<f32>(0.0);
     if ((flags & EMIT_HAS_SIZE) != 0u) {
-        size_value = emit_read_pair(emit_params.size_base, inst);
+        size_value = emit_read_pair(emit_base(EMIT_SIZE), inst);
     }
     let resolved = resolve_mapped_style(style_index, inst, color_value, size_value);
     if (resolved.radius_px < 0.0) {

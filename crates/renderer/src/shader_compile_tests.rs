@@ -86,7 +86,9 @@ fn all_shader_compilation_times_and_entry_coverage() {
         // The vector export's marker emit (#752), created by the first
         // export with data marks, in the renderer's set.
         if samples == 1 {
-            renderer.ensure_vector_emit().unwrap();
+            renderer
+                .ensure_vector_emit(crate::renderer::EmitFamilies::ALL)
+                .unwrap();
         }
         // The molecule pipelines (#560), created only when a 3D panel draws
         // a molecule and never prewarmed.
