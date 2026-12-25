@@ -116,8 +116,9 @@ impl PrepareContext<'_> {
             PrimitiveStyle::from_color(selection_cfg.highlight_color).color_premul;
         highlight.line_width_px = selection_cfg.outline_width_px;
         highlight.dash_len = row;
-        let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
-        let style_bg = data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer);
+        let box_buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
+        let style_bg =
+            data_render::create_style_bind_group(&self.device, &self.style_bgl, &box_buffer);
         // The violin's outline first, under the box's ring:
         // every segment, the vertex stage keeping the row's
         // (and the selected half's: a selected half rings
@@ -147,7 +148,10 @@ impl PrepareContext<'_> {
                 instance: 0,
                 instances: segments,
                 category: Some(violin),
-                emit_styles: None,
+                emit_styles: Some(data_render::BarHighlightStyles {
+                    body: series.style.bar_bg.clone(),
+                    ring: buffer,
+                }),
                 vertices: data_render::CATEGORY_BAR_VERTICES,
             });
         }
@@ -168,7 +172,10 @@ impl PrepareContext<'_> {
             instance: row,
             instances: 1,
             category: Some(category),
-            emit_styles: None,
+            emit_styles: Some(data_render::BarHighlightStyles {
+                body: series.style.bar_bg.clone(),
+                ring: box_buffer,
+            }),
             vertices: data_render::CATEGORY_BAR_VERTICES,
         });
         Ok(())

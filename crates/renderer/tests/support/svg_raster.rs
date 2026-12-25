@@ -6,7 +6,8 @@
 //! raster of the series they come from, are what is checked.
 //!
 //! It reads the subset `vector_export/svg.rs` writes: `<clipPath>`
-//! rectangles and the `<g clip-path>` groups that use them, `<path>`
+//! rectangles and paths (with `clip-rule`) and the `<g clip-path>` groups
+//! that use them, `<path>`
 //! elements with `fill`, `stroke`, `stroke-width`, `stroke-dasharray`,
 //! `stroke-dashoffset`,
 //! `fill-opacity` / `stroke-opacity` and absolute `M`, `L`, `C`, `Z`
@@ -14,7 +15,8 @@
 //! `<use>`s place glyph outlines from `<defs>`, and `<image>`s with a
 //! base64 PNG. Data marks (#752) are `<circle>`s and `<use>`s with a
 //! `matrix(…)` transform of a marker outline from `<defs>`, filled or
-//! stroked, with `stroke-linecap` / `stroke-linejoin` round where given.
+//! stroked, and paths, with `stroke-linecap` / `stroke-linejoin` round
+//! where given.
 //! SVG's own defaults apply otherwise: butt caps and miter joins.
 
 use std::collections::HashMap;
@@ -288,14 +290,35 @@ pub fn rasterize(svg: &str) -> renderer::RasterImage {
         .map(|n| n.parse().expect("a viewBox number"))
         .collect();
     let (width, height) = (view[2] as u32, view[3] as u32);
-    let mut pixmap = Pixmap::new(width, height).expect("a pixmap");
+    let mut page = Pixmap::new(width, height).expect("a pixmap");
+    let mut layers: Vec<Pixmap> = Vec::new();
+    // What an element paints into: the innermost layer, else the page.
+    macro_rules! target {
+        () => {
+            match layers.last_mut() {
+                Some(layer) => layer,
+                None => &mut page,
+            }
+        };
+    }
     let mut glyphs: HashMap<&str, tiny_skia::Path> = HashMap::new();
-    let mut clip_rects: HashMap<String, [f32; 4]> = HashMap::new();
+    // A clip's rectangle, or its path and fill rule (#752).
+    enum ClipDef {
+        Rect([f32; 4]),
+        Path(tiny_skia::Path, FillRule),
+    }
+    let mut clip_defs: HashMap<String, ClipDef> = HashMap::new();
     // The open groups: a clip (its mask) or a text transform.
     enum Group {
-        // A clip: its mask and its rect, already intersected with the
-        // enclosing clip's.
-        Clip(Mask, [f32; 4]),
+        // A rect clip: its mask, already intersected with the enclosing
+        // clips' since the last layer, and its rect while every clip is a
+        // rectangle.
+        Clip(Mask, Option<[f32; 4]>),
+        // A path clip: its group is painted into a layer of its own, put
+        // through the mask when the group closes, as SVG clips a group's
+        // picture rather than each element (an antialiased edge would mix
+        // in what each element covers otherwise).
+        Layer(Mask),
         Text(Transform),
         Other,
     }
@@ -303,14 +326,18 @@ pub fn rasterize(svg: &str) -> renderer::RasterImage {
     let mut in_defs = false;
     let mut clip_id: Option<String> = None;
     for tag in &tags {
-        let mask = groups.iter().rev().find_map(|g| match g {
-            Group::Clip(m, _) => Some(m),
-            _ => None,
-        });
-        let outer_clip = groups.iter().rev().find_map(|g| match g {
-            Group::Clip(_, r) => Some(*r),
-            _ => None,
-        });
+        // The clips since the last layer: a layer's own mask applies when
+        // it closes.
+        let outer_clip = groups
+            .iter()
+            .rev()
+            .take_while(|g| !matches!(g, Group::Layer(_)))
+            .find_map(|g| match g {
+                Group::Clip(m, r) => Some((m, *r)),
+                _ => None,
+            });
+        let mask = outer_clip.map(|(m, _)| m);
+
         let text = groups.iter().rev().find_map(|g| match g {
             Group::Text(t) => Some(*t),
             _ => None,
@@ -322,40 +349,108 @@ pub fn rasterize(svg: &str) -> renderer::RasterImage {
             ("clipPath", true) => clip_id = None,
             ("rect", false) if clip_id.is_some() => {
                 let id = clip_id.clone().expect("a clip id");
-                clip_rects.insert(
+                clip_defs.insert(
                     id,
-                    [
+                    ClipDef::Rect([
                         tag.num("x"),
                         tag.num("y"),
                         tag.num("width"),
                         tag.num("height"),
-                    ],
+                    ]),
                 );
+            }
+            ("path", false) if clip_id.is_some() => {
+                let id = clip_id.clone().expect("a clip id");
+                let rule = match tag.get("clip-rule") {
+                    Some("evenodd") => FillRule::EvenOdd,
+                    _ => FillRule::Winding,
+                };
+                if let Some(p) = tag.get("d").and_then(path) {
+                    clip_defs.insert(id, ClipDef::Path(p, rule));
+                }
             }
             ("g", false) => {
                 let group = if let Some(clip) = tag.get("clip-path") {
                     let id = clip.trim_start_matches("url(#").trim_end_matches(')');
-                    let mut rect = clip_rects[id];
-                    // Nested clips intersect.
-                    if let Some(outer) = outer_clip {
-                        let x0 = rect[0].max(outer[0]);
-                        let y0 = rect[1].max(outer[1]);
-                        let x1 = (rect[0] + rect[2]).min(outer[0] + outer[2]);
-                        let y1 = (rect[1] + rect[3]).min(outer[1] + outer[3]);
-                        rect = [x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)];
+                    // Nested clips intersect: rectangles exactly, a path
+                    // through the enclosing mask.
+                    let path_clip = |p: &tiny_skia::Path, rule: FillRule, aa: bool| {
+                        let mut mask = match outer_clip {
+                            Some((m, _)) => m.clone(),
+                            None => {
+                                let mut m = Mask::new(width, height).expect("a clip mask");
+                                m.fill_path(
+                                    &PathBuilder::from_rect(
+                                        SkRect::from_xywh(0.0, 0.0, width as f32, height as f32)
+                                            .expect("a page rect"),
+                                    ),
+                                    FillRule::Winding,
+                                    false,
+                                    Transform::identity(),
+                                );
+                                m
+                            }
+                        };
+                        mask.intersect_path(p, rule, aa, Transform::identity());
+                        if aa {
+                            Group::Layer(mask)
+                        } else {
+                            Group::Clip(mask, None)
+                        }
+                    };
+                    match &clip_defs[id] {
+                        ClipDef::Rect(rect) => match outer_clip {
+                            Some((_, None)) => {
+                                match SkRect::from_xywh(rect[0], rect[1], rect[2], rect[3]) {
+                                    Some(r) => path_clip(
+                                        &PathBuilder::from_rect(r),
+                                        FillRule::Winding,
+                                        false,
+                                    ),
+                                    None => Group::Clip(
+                                        Mask::new(width, height).expect("a clip mask"),
+                                        Some([0.0; 4]),
+                                    ),
+                                }
+                            }
+                            outer => {
+                                let mut rect = *rect;
+                                if let Some((_, Some(outer))) = outer {
+                                    let x0 = rect[0].max(outer[0]);
+                                    let y0 = rect[1].max(outer[1]);
+                                    let x1 = (rect[0] + rect[2]).min(outer[0] + outer[2]);
+                                    let y1 = (rect[1] + rect[3]).min(outer[1] + outer[3]);
+                                    rect = [x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)];
+                                }
+                                Group::Clip(rect_mask(width, height, rect), Some(rect))
+                            }
+                        },
+                        ClipDef::Path(p, rule) => path_clip(p, *rule, true),
                     }
-                    Group::Clip(rect_mask(width, height, rect), rect)
                 } else if let Some(t) = tag.get("transform") {
                     Group::Text(group_transform(t))
                 } else {
                     Group::Other
                 };
                 if !tag.empty {
+                    if matches!(group, Group::Layer(_)) {
+                        layers.push(Pixmap::new(width, height).expect("a layer"));
+                    }
                     groups.push(group);
                 }
             }
             ("g", true) => {
-                groups.pop();
+                if let Some(Group::Layer(mask)) = groups.pop() {
+                    let layer = layers.pop().expect("a layer");
+                    target!().draw_pixmap(
+                        0,
+                        0,
+                        layer.as_ref(),
+                        &PixmapPaint::default(),
+                        Transform::identity(),
+                        Some(&mask),
+                    );
+                }
             }
             ("path", false) if in_defs => {
                 if let (Some(id), Some(p)) = (tag.get("id"), tag.get("d").and_then(path)) {
@@ -366,56 +461,14 @@ pub fn rasterize(svg: &str) -> renderer::RasterImage {
                 let Some(p) = tag.get("d").and_then(path) else {
                     continue;
                 };
-                let mut paint = Paint {
-                    anti_alias: true,
-                    ..Paint::default()
-                };
-                match tag.get("stroke") {
-                    Some(stroke) if tag.get("fill") == Some("none") => {
-                        let Some(c) = color(stroke, tag.get("stroke-opacity")) else {
-                            continue;
-                        };
-                        paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
-                        let dash = tag.get("stroke-dasharray").and_then(|d| {
-                            let v: Vec<f32> =
-                                d.split(' ').map(|n| n.parse().expect("a dash")).collect();
-                            StrokeDash::new(
-                                v,
-                                tag.get("stroke-dashoffset")
-                                    .map_or(0.0, |o| o.parse().expect("an offset")),
-                            )
-                        });
-                        let stroke = Stroke {
-                            width: tag.num("stroke-width"),
-                            dash,
-                            ..Stroke::default()
-                        };
-                        pixmap.stroke_path(&p, &paint, &stroke, Transform::identity(), mask);
-                    }
-                    _ => {
-                        let Some(c) = tag
-                            .get("fill")
-                            .and_then(|f| color(f, tag.get("fill-opacity")))
-                        else {
-                            continue;
-                        };
-                        paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
-                        pixmap.fill_path(
-                            &p,
-                            &paint,
-                            FillRule::Winding,
-                            Transform::identity(),
-                            mask,
-                        );
-                    }
-                }
+                paint_shape(target!(), tag, &p, Transform::identity(), mask);
             }
             ("circle", false) => {
                 let Some(p) = PathBuilder::from_circle(tag.num("cx"), tag.num("cy"), tag.num("r"))
                 else {
                     continue;
                 };
-                paint_shape(&mut pixmap, tag, &p, Transform::identity(), mask);
+                paint_shape(target!(), tag, &p, Transform::identity(), mask);
             }
             ("use", false) if tag.get("transform").is_some() => {
                 let id = tag
@@ -426,7 +479,7 @@ pub fn rasterize(svg: &str) -> renderer::RasterImage {
                 let at = text
                     .unwrap_or_default()
                     .pre_concat(group_transform(tag.get("transform").expect("a transform")));
-                paint_shape(&mut pixmap, tag, outline, at, mask);
+                paint_shape(target!(), tag, outline, at, mask);
             }
             ("use", false) => {
                 let id = tag
@@ -450,7 +503,7 @@ pub fn rasterize(svg: &str) -> renderer::RasterImage {
                 let at = text
                     .unwrap_or_default()
                     .pre_translate(tag.num("x"), tag.num("y"));
-                pixmap.fill_path(glyph, &paint, FillRule::Winding, at, mask);
+                target!().fill_path(glyph, &paint, FillRule::Winding, at, mask);
             }
             ("image", false) => {
                 let href = tag.get("xlink:href").expect("an image source");
@@ -458,7 +511,7 @@ pub fn rasterize(svg: &str) -> renderer::RasterImage {
                     .strip_prefix("data:image/png;base64,")
                     .expect("a PNG data URI");
                 let image = png_pixmap(&base64(data));
-                pixmap.draw_pixmap(
+                target!().draw_pixmap(
                     tag.num("x") as i32,
                     tag.num("y") as i32,
                     image.as_ref(),
@@ -471,7 +524,7 @@ pub fn rasterize(svg: &str) -> renderer::RasterImage {
         }
     }
     let mut rgba = Vec::with_capacity((width * height * 4) as usize);
-    for px in pixmap.pixels() {
+    for px in page.pixels() {
         let c = px.demultiply();
         rgba.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
     }

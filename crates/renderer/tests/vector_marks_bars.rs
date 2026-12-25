@@ -382,6 +382,17 @@ fn range_bars_are_written_as_the_png_draws_them() {
         }
         chart.config_mut().picked_data = Some(picked("ranges", &[0, 2]));
         assert_written_as_drawn(&mut r, &chart, &series, &format!("{name}_picked"));
+        // With the fade, the backdrop the draw brightens through it is
+        // written as white at the emphasis (`open_emphasis`), under the
+        // bars written again.
+        if let DataRenderType::RangeBars(bars) = &mut series[0].render_type {
+            bars.progress = Some(RangeProgress::new("progress", 0.3));
+        }
+        let text = svg(&mut r, &chart, &series, marks(1.0)).expect("SVG export");
+        assert!(
+            text.contains("fill=\"#ffffff\" fill-opacity=\"0.08\""),
+            "{name}: a picked bar's faded part brightens its backdrop"
+        );
     }
 }
 

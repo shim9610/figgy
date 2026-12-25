@@ -63,6 +63,17 @@ import type {
 } from "./figgy-types";
 
 /** A map link (`linkMap`), an opaque handle of the wasm page. */
+/** Options of an SVG export (#752). */
+export interface FiggyExportSvgOptions {
+  /**
+   * `"image"` (the default) embeds each panel's data as an image of the
+   * pixels the PNG export draws; `"marks"` writes the data marks as vector
+   * content, placed and styled by the draw's own shader code. A series the
+   * marks do not cover rejects with `vector_data_unsupported`.
+   */
+  vectorData?: "image" | "marks";
+}
+
 export interface FiggyMapLink {
   free(): void;
 }
@@ -168,7 +179,7 @@ export declare class FiggyChartElement extends HTMLElement {
   frame(): void;
   free(): void;
   exportPng(scale?: number): Promise<Uint8Array>;
-  exportSvg(scale?: number): Promise<string>;
+  exportSvg(scale?: number, options?: FiggyExportSvgOptions): Promise<string>;
   exportPdf(scale?: number): Promise<Uint8Array>;
   exportPngMonotonic(scale: number, sources: FiggyMonotonicSource[]): Promise<Uint8Array>;
   exportSvgMonotonic(scale: number, sources: FiggyMonotonicSource[]): Promise<string>;
@@ -418,7 +429,7 @@ export declare class FiggyPage {
   firstFrameReady(chart: string): Promise<void>;
   seriesReady(chart: string): Promise<void>;
   exportPng(chart: string, scale: number): Promise<Uint8Array>;
-  exportSvg(chart: string, scale: number): Promise<string>;
+  exportSvg(chart: string, scale: number, options?: FiggyExportSvgOptions): Promise<string>;
   exportPdf(chart: string, scale: number): Promise<Uint8Array>;
   pickPoint(chart: string, x: number, y: number, maxDistancePx: number): Promise<FiggyPointPick | null>;
   pickData(chart: string, x: number, y: number, maxDistancePx: number): Promise<FiggyDataPick | null>;

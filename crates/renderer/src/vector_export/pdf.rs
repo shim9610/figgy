@@ -18,13 +18,14 @@
 //! straight into the file.
 
 use std::io::Write as _;
+use std::ops::Range;
 
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use swash::FontRef;
 
 use super::svg::channel;
-use super::{PathPaint, VectorOut, segment_is_finite};
+use super::{Emphases, Emphasis, PathPaint, VectorOut, segment_is_finite};
 use crate::color::Color;
 use crate::error::{FiggyError, Result};
 use crate::layout::{Rect, RectF};
@@ -99,9 +100,20 @@ pub(crate) struct PdfOut {
     depth: usize,
     images: u32,
     /// The content offset of the path being written and whether it is
-    /// still valid, and whether it is a fill.
-    path: Option<(usize, bool, bool)>,
+    /// still valid, whether it is a fill and whether it is a round stroke
+    /// (in a graphics state of its own).
+    path: Option<(usize, bool, bool, bool)>,
     page: [f32; 2],
+    /// The emphasis paths are written under (#752).
+    emphasis: Option<Emphasis>,
+    /// Every emphasis region by its clip's content bytes, the last clip
+    /// path's bytes, and whether the current pass has a graphics state of
+    /// its own.
+    emphases: Emphases<Range<usize>>,
+    last_clip: Range<usize>,
+    pass_saved: bool,
+    /// The current emphasis pass.
+    pass: usize,
 }
 
 impl PdfOut {
@@ -132,6 +144,11 @@ impl PdfOut {
             depth: 0,
             images: 0,
             path: None,
+            emphasis: None,
+            emphases: Emphases::new(),
+            last_clip: 0..0,
+            pass_saved: false,
+            pass: 0,
             page,
         }
     }
@@ -385,11 +402,28 @@ fn write_predicted(
     encoder.write_all(&buf[..n])
 }
 
+impl PdfOut {
+    /// Close the graphics state of the current emphasis pass.
+    fn close_pass(&mut self) {
+        if std::mem::take(&mut self.pass_saved) {
+            self.restore();
+        }
+    }
+}
+
 impl VectorOut for PdfOut {
     fn begin_path(&mut self, paint: PathPaint<'_>) {
+        let paint = match self.emphasis {
+            // Nothing under an empty emphasis.
+            Some(emphasis) if !emphasis.writes() => {
+                self.path = None;
+                return;
+            }
+            Some(emphasis) => emphasis.paint(paint),
+            None => paint,
+        };
+        let mut round = false;
         let fill = match paint {
-            // An added fill has no PDF form: a PDF export never writes data
-            // marks (`RuleKind::VectorMarksSvgOnly`), which alone use it.
             PathPaint::Fill(color) => {
                 self.set_alpha(color.a);
                 self.color(color, b"rg");
@@ -400,7 +434,15 @@ impl VectorOut for PdfOut {
                 width,
                 dash,
                 dash_offset,
+                round: round_ends,
             } => {
+                // Round caps and joins in a state of their own, so the
+                // butt caps and miter joins every other path keeps stay.
+                round = round_ends;
+                if round {
+                    self.save();
+                    self.content.extend_from_slice(b"1 J 1 j\n");
+                }
                 self.set_alpha(color.a);
                 self.color(color, b"RG");
                 push_num(&mut self.content, width);
@@ -417,11 +459,11 @@ impl VectorOut for PdfOut {
                 false
             }
         };
-        self.path = Some((self.content.len(), true, fill));
+        self.path = Some((self.content.len(), true, fill, round));
     }
 
     fn segment(&mut self, segment: PathSegment) {
-        let Some((_, valid, _)) = self.path.as_mut() else {
+        let Some((_, valid, _, _)) = self.path.as_mut() else {
             return;
         };
         *valid &= segment_is_finite(&segment);
@@ -431,15 +473,18 @@ impl VectorOut for PdfOut {
     }
 
     fn end_path(&mut self) {
-        let Some((start, valid, fill)) = self.path.take() else {
+        let Some((start, valid, fill, round)) = self.path.take() else {
             return;
         };
         if !valid || self.content.len() == start {
             self.content.truncate(start);
-            return;
+        } else {
+            self.content
+                .extend_from_slice(if fill { b"f\n" } else { b"S\n" });
         }
-        self.content
-            .extend_from_slice(if fill { b"f\n" } else { b"S\n" });
+        if round {
+            self.restore();
+        }
     }
 
     fn begin_text(&mut self, origin: [f32; 2], rotation: Option<(f32, [f32; 2])>) {
@@ -558,8 +603,57 @@ impl VectorOut for PdfOut {
         );
     }
 
+    fn push_clip_path(
+        &mut self,
+        even_odd: bool,
+        path: &mut dyn FnMut(&mut dyn FnMut(PathSegment)),
+    ) {
+        self.save();
+        let start = self.content.len();
+        path(&mut |segment| self.push_segment(segment));
+        self.content
+            .extend_from_slice(if even_odd { b"W* n\n" } else { b"W n\n" });
+        self.last_clip = start..self.content.len();
+    }
+
     fn pop_clip(&mut self) {
         self.restore();
+    }
+
+    fn push_emphasis(&mut self, emphasis: Emphasis) {
+        self.pass = 0;
+        // The region is the clip just pushed.
+        self.emphasis = Some(self.emphases.push(emphasis, self.last_clip.clone()));
+    }
+
+    fn emphasis_passes(&self) -> usize {
+        self.emphases.passes()
+    }
+
+    fn emphasis_since(&mut self, latest: usize) {
+        self.emphasis = self.emphases.since(self.pass, latest);
+    }
+
+    fn emphasis_pass(&mut self, pass: usize) {
+        self.pass = pass;
+        self.close_pass();
+        let mut clipped = false;
+        let emphasis = self.emphases.pass(pass, &mut |_| clipped = true);
+        if clipped {
+            // One graphics state; each clip path intersects the clip.
+            self.save();
+            self.pass_saved = true;
+            let content = &mut self.content;
+            self.emphases
+                .pass(pass, &mut |clip| content.extend_from_within(clip.clone()));
+        }
+        self.emphasis = emphasis;
+    }
+
+    fn pop_emphasis(&mut self) {
+        self.close_pass();
+        self.emphases.pop();
+        self.emphasis = None;
     }
 
     fn image(&mut self, origin: [i32; 2], image: &RasterImage) -> Result<()> {

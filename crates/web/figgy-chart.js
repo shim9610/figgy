@@ -62,6 +62,15 @@ const PAGE_CALLS = new Set([
 // The steps of an export (`FiggyExportStep.next()`): begin again while the
 // pipelines compile, await each step, hand a vector export's images back,
 // and take the image or the document.
+// Whether an SVG export's `options` ask for vector data marks (#752).
+function vectorMarks(options) {
+  const value = options?.vectorData ?? "image";
+  if (value !== "image" && value !== "marks") {
+    throw figgyError("invalid_argument", `unknown vectorData '${value}': expected image or marks`);
+  }
+  return value === "marks";
+}
+
 async function runExport(raw, begin) {
   let step = begin();
   for (;;) {
@@ -251,8 +260,13 @@ export class FiggyPage {
     return runExport(this.raw, () => this.raw._beginExport(chart, "png", scale));
   }
 
-  exportSvg(chart, scale) {
-    return runExport(this.raw, () => this.raw._beginExport(chart, "svg", scale));
+  // `options.vectorData`: "image" (the default) embeds each panel's data
+  // as an image; "marks" writes the data marks as vector content (#752).
+  exportSvg(chart, scale, options) {
+    const marks = vectorMarks(options);
+    return runExport(this.raw, marks
+      ? () => this.raw._beginExportSvgMarks(chart, scale)
+      : () => this.raw._beginExport(chart, "svg", scale));
   }
 
   exportPdf(chart, scale) {
@@ -423,7 +437,7 @@ export class FiggyPage {
       page: raw,
       free: () => { raw.removeChart(id); },
       exportPng: (scale) => page.exportPng(id, scale),
-      exportSvg: (scale) => page.exportSvg(id, scale),
+      exportSvg: (scale, options) => page.exportSvg(id, scale, options),
       exportPdf: (scale) => page.exportPdf(id, scale),
       exportPngWithBackground: (scale, background) =>
         runExport(raw, () => raw._beginRadialExportPng(id, scale, background)),
@@ -832,7 +846,7 @@ export class FiggyPage {
       page: page.raw,
       free: () => { page.raw.removeChart(id); },
       exportPng: (scale) => page.exportPng(id, scale),
-      exportSvg: (scale) => page.exportSvg(id, scale),
+      exportSvg: (scale, options) => page.exportSvg(id, scale, options),
       exportPdf: (scale) => page.exportPdf(id, scale),
       exportPngMonotonic: (scale, sources) => page.exportPngMonotonic(id, scale, sources),
       exportSvgMonotonic: (scale, sources) => page.exportSvgMonotonic(id, scale, sources),
@@ -2338,9 +2352,12 @@ export class FiggyChartElement extends HTMLElement {
 
   // The SVG document (a string) and the PDF bytes of a resident chart.
   // Streaming is not extended to them: a chart shown from a stream rejects.
-  async exportSvg(scale = 1.0) {
+  // `options.vectorData: "marks"` writes the data marks as vector content
+  // instead of an image of them (#752).
+  async exportSvg(scale = 1.0, options) {
     if (this.#streamReplay) throw figgyError("streamed_source", "SVG export does not support streamed sources");
-    return this.#runKernelOperation("export", (kernel) => kernel.exportSvg(scale));
+    vectorMarks(options);
+    return this.#runKernelOperation("export", (kernel) => kernel.exportSvg(scale, options));
   }
 
   async exportPdf(scale = 1.0) {

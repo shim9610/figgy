@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 115;
+pub const FRAGMENT_COUNT: usize = 117;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -142,6 +142,7 @@ fragment_table!(
     "data_render/common/map_label_types.wgsl",
     "data_render/common/map_tile.wgsl",
     "data_render/common/marker.wgsl",
+    "data_render/common/marker_emit.wgsl",
     "data_render/common/material.wgsl",
     "data_render/common/path_arrow.wgsl",
     "data_render/common/polar.wgsl",
@@ -163,6 +164,7 @@ fragment_table!(
     "data_render/common/vector_emit.wgsl",
     "data_render/common/view_depth.wgsl",
     "data_render/common/violin.wgsl",
+    "data_render/common/violin_entry.wgsl",
     "data_render/errorbar_columnar.wgsl",
     "data_render/errorbar_emit.wgsl",
     "data_render/errorbar_entry.wgsl",

@@ -22,7 +22,7 @@ use crate::error::{FiggyError, Result};
 use crate::layout::{Rect, RectF};
 use crate::sketch::PathSegment;
 
-use super::{PathPaint, VectorOut};
+use super::{EMPTY_BOUNDS, Emphasis, PathPaint, VectorOut};
 
 /// The size of the chunk the GPU writes marks into and the export reads
 /// back, header included: the most memory a vector export with data marks
@@ -57,12 +57,43 @@ pub(crate) enum ChunkKind {
     /// Rounded bar bodies (`bar_emit_body`, two records each): category
     /// bars with their fill and outline.
     BarBodies,
-    /// Rounded bar bodies' picked highlights, two records each: the inside
-    /// ring and the emphasis brightness.
-    BarHighlights,
+    /// Rounded bar bodies' picked highlights, three records each: the
+    /// inside ring, the emphasis and the body's fill; the part of the
+    /// highlight the chunk writes.
+    BarHighlights(HighlightPart),
     /// Range bars, four records each: the whisker quad, the body and the
     /// connector quad.
     RangeBars,
+    /// Box plots, `per` records each (`vector_emit_box_plots`): the stem
+    /// and cap quads, the body with its notch, the median quad, then the
+    /// mean and the outliers as markers.
+    /// `per` records each, or, where one box has more than a chunk holds,
+    /// `per` of its records from its record `skip`.
+    BoxPlots { per: u32, skip: u32 },
+    /// Picked boxes, four records each: a bar highlight and its notch.
+    BoxHighlights(HighlightPart),
+    /// Violin segments, two records each (`bar_emit_violin`): the
+    /// trapezoid's fill and the outline.
+    Violins,
+    /// A picked violin's segments, two records each: the selection's
+    /// outline over the body's emphasis.
+    ViolinHighlights(HighlightPart),
+    /// Picked raw points: marker records whose ring lies outside the
+    /// marker, its width the record's ring stroke.
+    PointRings,
+}
+
+/// Which part of a picked bar's highlight a chunk writes (#752): the
+/// draw adds the emphasis to everything under the bar's inside, so the
+/// region opens a clip and the emphasis, the piece's layers are written
+/// again inside it, and the ring closes it and draws the ring. A body
+/// layer, or a highlight written before, written again under a later
+/// region is `Over`: as drawn, a highlight's ring without closing anything.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HighlightPart {
+    Region,
+    Ring,
+    Over,
 }
 
 const OUTLINE_POLYGON: u32 = 1;
@@ -142,6 +173,29 @@ pub(crate) fn check_marks_series(panel: &Config, series: &SeriesConfig) -> Resul
                 return refuse("a bar material other than Flat");
             }
             if !none(&bars.labels.placement) && !bars.labels.text.is_empty() {
+                return refuse("value labels");
+            }
+            Ok(())
+        }
+        // Boxes with their whiskers, notches, medians, means and outliers,
+        // violins and raw points.
+        DataRenderType::BoxPlot(boxes) => {
+            let overrides = boxes.overrides.iter().flatten();
+            if !matches!(boxes.style.material, crate::Material::Flat)
+                || overrides
+                    .clone()
+                    .filter_map(|o| o.style.as_ref())
+                    .any(|s| !matches!(s.material, crate::Material::Flat))
+            {
+                return refuse("a bar material other than Flat");
+            }
+            let none = |placement: &crate::data_config::BoxPlotLabels| {
+                matches!(placement, crate::data_config::BoxPlotLabels::None)
+            };
+            let mut overrides = overrides;
+            let placed = !none(&boxes.labels.placement)
+                || overrides.any(|o| o.labels.as_ref().is_some_and(|l| !none(l)));
+            if placed && !boxes.labels.text.is_empty() {
                 return refuse("value labels");
             }
             Ok(())
@@ -347,6 +401,7 @@ pub(crate) fn marker_as_paths<O: VectorOut + ?Sized>(out: &mut O, marker: &Marke
                     width: 2.0 * stroke_half,
                     dash: &[],
                     dash_offset: 0.0,
+                    round: false,
                 }
             };
             out.begin_path(paint);
@@ -359,6 +414,7 @@ pub(crate) fn marker_as_paths<O: VectorOut + ?Sized>(out: &mut O, marker: &Marke
                 width,
                 dash: &[],
                 dash_offset: 0.0,
+                round: false,
             });
             circle_path(marker.center, radius, &mut |s| out.segment(s));
             out.end_path();
@@ -387,12 +443,8 @@ pub(crate) fn write_chunk(
                 }
             }
         }
-        ChunkKind::BarHighlights => {
-            for r in (0..records as usize).step_by(3) {
-                if let Some(body) = Body::read(chunk, r, viewport) {
-                    body.write_highlight(&Under::read(chunk, r), out);
-                }
-            }
+        ChunkKind::BarHighlights(part) => {
+            write_body_highlights(out, chunk, records, viewport, 3, None, part);
         }
         ChunkKind::RangeBars => {
             for r in (0..records as usize).step_by(4) {
@@ -403,8 +455,39 @@ pub(crate) fn write_chunk(
                 write_quads(out, chunk_records(chunk, r + 3, 1), 1, viewport, false);
             }
         }
+        ChunkKind::BoxPlots { per, skip } => {
+            // `vector_emit_box_plots`' record order: the stems and caps
+            // (0 to 3), the body (4 to 6), the median (7), the mean and the
+            // outliers (8 on).
+            let shapes = MarkerShapes::read(chunk);
+            if skip > 0 {
+                // A later part of one box: outliers only.
+                write_marker_records(out, chunk, &shapes, 0..records as usize, viewport);
+                return;
+            }
+            let per = (per as usize).max(BOX_FIRST_MARKER);
+            for r in (0..records as usize).step_by(per) {
+                write_quads(out, chunk_records(chunk, r, 4), 4, viewport, false);
+                if let Some(body) = Body::read(chunk, r + 4, viewport) {
+                    body.with_notch(chunk, r + 6).write(out);
+                }
+                write_quads(out, chunk_records(chunk, r + 7, 1), 1, viewport, false);
+                write_marker_records(out, chunk, &shapes, r + BOX_FIRST_MARKER..r + per, viewport);
+            }
+        }
+        ChunkKind::BoxHighlights(part) => {
+            write_body_highlights(out, chunk, records, viewport, 4, Some(3), part);
+        }
+        ChunkKind::Violins => write_violins(out, chunk, records, viewport),
+        ChunkKind::ViolinHighlights(part) => {
+            write_violin_highlights(out, chunk, records, viewport, part);
+        }
+        ChunkKind::PointRings => write_point_rings(out, chunk, records, viewport),
     }
 }
+
+/// The first marker record of a box (`vector_emit_box_plots`): its mean.
+const BOX_FIRST_MARKER: usize = 8;
 
 /// The bytes of a chunk whose records start at record `first` of `chunk`
 /// and hold `count` of them, header included, so a writer of whole chunks
@@ -443,6 +526,12 @@ struct Body {
     /// smaller ones, 0 for none) and the remaining opacity; then 1 when the
     /// bar runs along x.
     tail: [f32; 4],
+    /// A box's notch along the value axis in render pixels: `(low CI,
+    /// median, high CI, depth)`, depth 0 for none (`box_body`).
+    notch: [f32; 4],
+    /// Whether the fill keeps its alpha (a box's, `box_body_color`) rather
+    /// than drawing opaque (a flat bar's).
+    keeps_alpha: bool,
 }
 
 impl Body {
@@ -480,6 +569,8 @@ impl Body {
             extra: vec4(chunk, at + 3),
             width: meta[0],
             tail: vec4(chunk, at + 5),
+            notch: [0.0; 4],
+            keeps_alpha: false,
         };
         let finite = body
             .rect
@@ -488,6 +579,117 @@ impl Body {
             .chain(&body.origin)
             .all(|v| v.is_finite());
         (finite && rect[2] > rect[0] && rect[3] > rect[1]).then_some(body)
+    }
+
+    /// The body with the notch record `r` of a box (`bar_emit_notch`).
+    fn with_notch(mut self, chunk: &[u8], r: usize) -> Self {
+        let at = (HEADER_BYTES / 16) as usize + r * 3;
+        let notch = vec4(chunk, at);
+        if notch.iter().all(|v| v.is_finite()) && notch[3] > 0.0 {
+            self.notch = notch;
+        }
+        self.keeps_alpha = vec4(chunk, at + 1)[0].to_bits() == 1;
+        self
+    }
+
+    /// Export pixels per render pixel, for a width.
+    fn width_scale(&self) -> f32 {
+        (self.scale[0] + self.scale[1]) * 0.5
+    }
+
+    /// A notched box's outline in export pixels, as `box_body_distance`
+    /// lists its vertices in the box's (across, along) frame: `None` for a
+    /// body without a notch.
+    fn notch_points(&self) -> Option<[[f32; 2]; 10]> {
+        let [low, mid, high, depth] = self.notch;
+        if !(depth > 0.0) {
+            return None;
+        }
+        let along_x = self.tail[3] != 0.0;
+        let (cross, along) = if along_x { (1, 0) } else { (0, 1) };
+        let at = |v: f32| self.origin[along] + v * self.scale[along];
+        let (l, r) = (self.rect[cross], self.rect[cross + 2]);
+        let (a, z) = (self.rect[along], self.rect[along + 2]);
+        let d = depth * self.scale[cross];
+        let (low, mid, high) = (at(low), at(mid), at(high));
+        let frame = [
+            [l, a],
+            [r, a],
+            [r, low],
+            [r - d, mid],
+            [r, high],
+            [r, z],
+            [l, z],
+            [l, high],
+            [l + d, mid],
+            [l, low],
+        ];
+        Some(frame.map(|[u, v]| if along_x { [v, u] } else { [u, v] }))
+    }
+
+    /// The body's own outline: the notched polygon or the rounded rect.
+    fn outline_path(&self, sink: &mut dyn FnMut(PathSegment)) {
+        match self.notch_points() {
+            Some(points) => {
+                for (k, p) in points.iter().enumerate() {
+                    sink(if k == 0 {
+                        PathSegment::Move((p[0], p[1]))
+                    } else {
+                        PathSegment::Line((p[0], p[1]))
+                    });
+                }
+                sink(PathSegment::Close);
+            }
+            None => rounded_rect_path(self.rect, self.radii, false, sink),
+        }
+    }
+
+    /// The body's fill and outline band colours as it shows them: the
+    /// fill (opaque for a flat bar, its own alpha for a box) and the
+    /// outline over it.
+    fn colours(&self, fill: [f32; 4], outline: [f32; 4]) -> (Color, Color) {
+        let fill = if self.keeps_alpha {
+            fill
+        } else {
+            let c = opaque(fill);
+            [c.r, c.g, c.b, 1.0]
+        };
+        let ring: [f32; 4] = std::array::from_fn(|k| outline[k] + fill[k] * (1.0 - outline[3]));
+        (straight(fill), straight(ring))
+    }
+
+    /// A notched box as `box_body_color` shades it: inside its outline (the
+    /// even-odd rule, as the shader's crossing test), the fill, and the
+    /// outline band within `band` render pixels of an edge, the edges
+    /// stroked twice that wide with round joins (the distance to the
+    /// nearest edge).
+    fn write_notched(&self, out: &mut dyn VectorOut, fill: Color, ring: Option<(Color, f32)>) {
+        out.push_clip_path(true, &mut |sink| self.outline_path(sink));
+        out.begin_path(PathPaint::Fill(fill));
+        self.outline_path(&mut |s| out.segment(s));
+        out.end_path();
+        if let Some((ring, band)) = ring {
+            self.stroke_outline(out, ring, band);
+        }
+        out.pop_clip();
+    }
+
+    /// The edges of the body's outline stroked `2 * band` render pixels
+    /// wide in `color`, round: inside a clip to the outline, the band of
+    /// points within `band` of an edge.
+    fn stroke_outline(&self, out: &mut dyn VectorOut, color: Color, band: f32) {
+        if !(band > 0.0 && color.a > 0.0) {
+            return;
+        }
+        out.begin_path(PathPaint::Stroke {
+            color,
+            width: 2.0 * band * self.width_scale(),
+            dash: &[],
+            dash_offset: 0.0,
+            round: true,
+        });
+        self.outline_path(&mut |s| out.segment(s));
+        out.end_path();
     }
 
     /// The rect inset by the outline width, and its radii: the coverage
@@ -525,15 +727,12 @@ impl Body {
     /// outline's alpha, and the part past a progress split at the
     /// remaining opacity.
     fn write(&self, out: &mut dyn VectorOut) {
-        let fill = opaque(self.paint);
-        let outline = straight(self.extra);
-        let band = self.width > 0.0 && outline.a > 0.0;
-        let ring = Color::new(
-            fill.r + (outline.r - fill.r) * outline.a,
-            fill.g + (outline.g - fill.g) * outline.a,
-            fill.b + (outline.b - fill.b) * outline.a,
-            1.0,
-        );
+        let (fill, ring) = self.colours(self.paint, self.extra);
+        let band = self.width > 0.0 && self.extra[3] > 0.0;
+        if self.notch_points().is_some() {
+            self.write_notched(out, fill, band.then_some((ring, self.width)));
+            return;
+        }
         let inner = if band { self.inner() } else { None };
         let paint = |out: &mut dyn VectorOut, opacity: f32| {
             let with = |c: Color| Color::new(c.r, c.g, c.b, c.a * opacity);
@@ -615,110 +814,440 @@ impl Body {
         Some((before, past, rest.clamp(0.0, 1.0)))
     }
 
-    /// A picked highlight as `fs_category_bar_selection` and
-    /// `fs_range_bar_selection` draw it: the inside ring in its colour,
-    /// and inside it the emphasis added to what is under it. Where the
-    /// body is opaque (`under`, as [`Self::write`] shows it) the sum is
-    /// written exactly, as the body's colours brightened; past a progress
-    /// split, where the backdrop shows through, it is white at the
-    /// emphasis as its opacity, which adds `e · (1 − colour)` instead of
-    /// `e` (SVG and PDF have no additive paint every viewer draws).
-    fn write_highlight(&self, under: &Under, out: &mut dyn VectorOut) {
-        let ring = straight(self.paint);
-        let inner = if self.width > 0.0 { self.inner() } else { None };
-        if self.width > 0.0 && ring.a > 0.0 {
-            out.begin_path(PathPaint::Fill(ring));
-            rounded_rect(out, self.rect, self.radii, false);
-            if let Some((rect, radii)) = inner {
-                rounded_rect(out, rect, radii, true);
-            }
-            out.end_path();
-        }
-        let e = self.extra[0].clamp(0.0, 1.0);
-        if !(e > 0.0) {
+    /// The inside a picked bar's emphasis brightens
+    /// (`fs_category_bar_selection`, `fs_range_bar_selection`,
+    /// `fs_box_plot_selection`: the body less the ring's band) as subpaths:
+    /// the rounded rect inset by the ring's width, or nothing where the band
+    /// covers the body; a notched box's whole outline, its band left to
+    /// the ring over it.
+    fn emphasis_region(&self, sink: &mut dyn FnMut(PathSegment)) {
+        if self.notch_points().is_some() {
+            self.outline_path(sink);
             return;
         }
-        let (rect, radii) = if self.width > 0.0 {
-            match inner {
-                Some(inner) => inner,
-                None => return,
-            }
+        let inner = if self.width > 0.0 {
+            self.inner()
         } else {
-            (self.rect, self.radii)
+            Some((self.rect, self.radii))
         };
-        let fill = opaque(under.fill);
-        let outline = straight(under.outline);
-        let band = under.width > 0.0 && outline.a > 0.0;
-        let mixed = Color::new(
-            fill.r + (outline.r - fill.r) * outline.a,
-            fill.g + (outline.g - fill.g) * outline.a,
-            fill.b + (outline.b - fill.b) * outline.a,
-            1.0,
-        );
-        let bright = |c: Color| {
-            Color::new(
-                (c.r + e).min(1.0),
-                (c.g + e).min(1.0),
-                (c.b + e).min(1.0),
-                1.0,
-            )
-        };
-        let shape =
-            |out: &mut dyn VectorOut, paint: Color, hole: Option<([f32; 4], [[f32; 2]; 4])>| {
-                out.begin_path(PathPaint::Fill(paint));
-                rounded_rect(out, rect, radii, false);
-                if let Some((hole, hole_radii)) = hole {
-                    rounded_rect(out, hole, hole_radii, true);
-                }
-                out.end_path();
-            };
-        let solid = |out: &mut dyn VectorOut| {
-            if band && under.width > self.width {
-                // The body's outline band reaches inside the ring: its
-                // fill inside, the band between.
-                match self.inset(under.width) {
-                    Some((hole, hole_radii)) => {
-                        shape(out, bright(mixed), Some((hole, hole_radii)));
-                        out.begin_path(PathPaint::Fill(bright(fill)));
-                        rounded_rect(out, hole, hole_radii, false);
-                        out.end_path();
-                    }
-                    None => shape(out, bright(mixed), None),
-                }
-            } else {
-                shape(out, bright(fill), None);
+        if let Some((rect, radii)) = inner {
+            rounded_rect_path(rect, radii, false, sink);
+        }
+    }
+
+    /// A picked highlight's ring as the selection passes draw it: the
+    /// inside band of the ring's width in its colour, the rounded rect less
+    /// its inset, or a notched box's edges stroked round inside its
+    /// outline.
+    fn write_ring(&self, out: &mut dyn VectorOut) {
+        let ring = straight(self.paint);
+        if !(self.width > 0.0 && ring.a > 0.0) {
+            return;
+        }
+        if self.notch_points().is_some() {
+            out.push_clip_path(true, &mut |sink| self.outline_path(sink));
+            self.stroke_outline(out, ring, self.width);
+            out.pop_clip();
+            return;
+        }
+        out.begin_path(PathPaint::Fill(ring));
+        rounded_rect(out, self.rect, self.radii, false);
+        if let Some((rect, radii)) = self.inner() {
+            rounded_rect(out, rect, radii, true);
+        }
+        out.end_path();
+    }
+}
+
+/// The premultiplied fill of the body under the picked highlight at record
+/// `r` of a chunk (`bar_emit_highlight`'s third record).
+fn under_fill(chunk: &[u8], r: usize) -> [f32; 4] {
+    vec4(chunk, (HEADER_BYTES / 16) as usize + (r + 2) * 3)
+}
+
+/// Open a picked bar's emphasis (`HighlightPart::Region`): a clip to the
+/// region `path` writes (the even-odd rule) and the emphasis `add` over
+/// `bounds`. Where the body is translucent the draw brightens the backdrop
+/// through it too, which the layers written again do not hold: white at the
+/// emphasis is laid under them there, which adds `add · (1 − colour)` for
+/// `add` (SVG and PDF have no additive paint every viewer draws).
+fn open_emphasis(
+    out: &mut dyn VectorOut,
+    add: f32,
+    bounds: [f32; 4],
+    see_through: bool,
+    path: &mut dyn FnMut(&mut dyn FnMut(PathSegment)),
+) {
+    out.push_clip_path(true, path);
+    let emphasis = Emphasis {
+        add: add.clamp(0.0, 1.0),
+        bounds,
+    };
+    if see_through && emphasis.writes() {
+        let [x0, y0, x1, y1] = bounds;
+        out.begin_path(PathPaint::Fill(Color::new(1.0, 1.0, 1.0, emphasis.add)));
+        out.segment(PathSegment::Move((x0, y0)));
+        out.segment(PathSegment::Line((x1, y0)));
+        out.segment(PathSegment::Line((x1, y1)));
+        out.segment(PathSegment::Line((x0, y1)));
+        out.segment(PathSegment::Close);
+        out.end_path();
+    }
+    out.push_emphasis(emphasis);
+}
+
+/// Close a picked bar's emphasis (`HighlightPart::Ring`).
+fn close_emphasis(out: &mut dyn VectorOut) {
+    out.pop_emphasis();
+    out.pop_clip();
+}
+
+/// The picked bodies of a highlight chunk, `step` records each, with the
+/// notch record `notch` records after each (a box's) when given: their
+/// region (`part` `Region`) or their rings.
+fn write_body_highlights(
+    out: &mut dyn VectorOut,
+    chunk: &[u8],
+    records: u32,
+    viewport: MarksViewport,
+    step: usize,
+    notch: Option<usize>,
+    part: HighlightPart,
+) {
+    let body = |r: usize| {
+        let body = Body::read(chunk, r, viewport)?;
+        Some(match notch {
+            Some(k) => body.with_notch(chunk, r + k),
+            None => body,
+        })
+    };
+    let bodies = || {
+        (0..records as usize)
+            .step_by(step)
+            .filter_map(|r| Some((r, body(r)?)))
+    };
+    match part {
+        HighlightPart::Region => {
+            let mut add = 0.0f32;
+            let mut bounds = EMPTY_BOUNDS;
+            let mut see_through = false;
+            for (r, b) in bodies() {
+                add = add.max(b.extra[0]);
+                bounds = [
+                    bounds[0].min(b.rect[0]),
+                    bounds[1].min(b.rect[1]),
+                    bounds[2].max(b.rect[2]),
+                    bounds[3].max(b.rect[3]),
+                ];
+                // A translucent box fill, or a range bar's part past its
+                // progress split (`tail`: a side and an opacity under 1).
+                see_through |= (b.keeps_alpha && under_fill(chunk, r)[3] < 1.0)
+                    || (b.tail[1] != 0.0 && b.tail[2] < 1.0);
             }
-        };
-        match self.progress() {
-            None => solid(out),
-            Some((before, past, _)) => {
-                out.push_clip_rect(before);
-                solid(out);
-                out.pop_clip();
-                out.push_clip_rect(past);
-                shape(out, Color::new(1.0, 1.0, 1.0, e), None);
-                out.pop_clip();
+            open_emphasis(out, add, bounds, see_through, &mut |sink| {
+                for (_, b) in bodies() {
+                    b.emphasis_region(sink);
+                }
+            });
+        }
+        HighlightPart::Ring | HighlightPart::Over => {
+            if part == HighlightPart::Ring {
+                close_emphasis(out);
+            }
+            for (_, b) in bodies() {
+                b.write_ring(out);
             }
         }
     }
 }
 
-/// The body under a picked highlight: its premultiplied fill and outline
-/// colours and its outline width in render pixels (`bar_emit_highlight`).
-struct Under {
-    fill: [f32; 4],
-    outline: [f32; 4],
+/// One violin segment of the bar emit (`bar_emit_violin`): its two points
+/// `(along, half width)` in render pixels, the member's middle across the
+/// category axis and the side sign (0 for a symmetric body), its outline
+/// or ring width, whether it has neighbours in its curve, and its colours.
+struct ViolinSegment {
+    a: [f32; 2],
+    b: [f32; 2],
+    middle: f32,
+    sign: f32,
     width: f32,
+    horizontal: bool,
+    prev: bool,
+    next: bool,
+    p2n: [f32; 2],
+    /// The body's fill, or a highlight's ring colour (premultiplied).
+    paint: [f32; 4],
+    /// The body's outline colour, or under a highlight the body's fill.
+    under: [f32; 4],
+    /// A highlight's emphasis in its first lane.
+    extra: [f32; 4],
 }
 
-impl Under {
-    /// The body record of the highlight at record `r` of a chunk.
-    fn read(chunk: &[u8], r: usize) -> Self {
-        let at = (HEADER_BYTES / 16) as usize + (r + 2) * 3;
-        Self {
-            fill: vec4(chunk, at),
-            outline: vec4(chunk, at + 1),
-            width: vec4(chunk, at + 2)[0],
+impl ViolinSegment {
+    /// The segment at record `r` of a chunk, or `None` where it draws
+    /// nothing.
+    fn read(chunk: &[u8], r: usize) -> Option<Self> {
+        let at = (HEADER_BYTES / 16) as usize + r * 3;
+        let place = vec4(chunk, at);
+        let frame = vec4(chunk, at + 3);
+        let meta = vec4(chunk, at + 4);
+        if frame[3].to_bits() != 1 {
+            return None;
+        }
+        let flags = meta[3].to_bits();
+        let seg = Self {
+            a: [place[0], place[1]],
+            b: [place[2], place[3]],
+            middle: frame[0],
+            sign: frame[1],
+            width: frame[2],
+            horizontal: meta[2].to_bits() != 0,
+            prev: flags & 1 != 0,
+            next: flags & 2 != 0,
+            p2n: [meta[0], meta[1]],
+            paint: vec4(chunk, at + 1),
+            under: vec4(chunk, at + 2),
+            extra: vec4(chunk, at + 5),
+        };
+        place
+            .iter()
+            .chain(&[seg.middle, seg.sign, seg.width, seg.p2n[0], seg.p2n[1]])
+            .all(|v| v.is_finite())
+            .then_some(seg)
+    }
+
+    /// What the segment's paths are drawn with: segments that share it
+    /// join one path.
+    fn key(&self) -> [u32; 10] {
+        let mut key = [0u32; 10];
+        for (k, v) in self.paint.iter().chain(&self.under).enumerate() {
+            key[k] = v.to_bits();
+        }
+        key[8] = self.width.to_bits();
+        key[9] = self.extra[0].to_bits();
+        key
+    }
+
+    /// The export pixel `u` render pixels across from the middle (on the
+    /// segment's side), at `along` on the value axis.
+    fn point(&self, along: f32, u: f32, viewport: MarksViewport) -> [f32; 2] {
+        let side = if self.sign == 0.0 { 1.0 } else { self.sign };
+        let cross = self.middle + side * u;
+        let (x, y) = if self.horizontal {
+            (along, cross)
+        } else {
+            (cross, along)
+        };
+        viewport.pixel([x * self.p2n[0] - 1.0, 1.0 - y * self.p2n[1]])
+    }
+
+    /// Export pixels per render pixel, for a width.
+    fn width_scale(&self, viewport: MarksViewport) -> f32 {
+        let r = viewport.0;
+        (self.p2n[0] * r.width as f32 + self.p2n[1] * r.height as f32) * 0.25
+    }
+
+    /// The trapezoid the two half widths span (`violin_coverage`'s fill),
+    /// both sides of the middle for a symmetric body.
+    fn fill(&self, sink: &mut dyn FnMut(PathSegment), viewport: MarksViewport) {
+        let low = |w: f32| if self.sign == 0.0 { -w } else { 0.0 };
+        let [a, b] = [self.a, self.b];
+        polygon_path(
+            sink,
+            &[
+                self.point(a[0], low(a[1]), viewport),
+                self.point(b[0], low(b[1]), viewport),
+                self.point(b[0], b[1], viewport),
+                self.point(a[0], a[1], viewport),
+            ],
+        );
+    }
+
+    /// The outline's edges as open subpaths (`violin_coverage`'s
+    /// distance): the curve's edge on each drawn side, and the caps across
+    /// a curve's ends; an edge where the body has no width at either end
+    /// is left out, as the shader leaves out its stalk.
+    fn edges(&self, out: &mut dyn VectorOut, viewport: MarksViewport) {
+        let mut line = |p: [f32; 2], q: [f32; 2]| {
+            out.segment(PathSegment::Move((p[0], p[1])));
+            out.segment(PathSegment::Line((q[0], q[1])));
+        };
+        let [a, b] = [self.a, self.b];
+        if a[1] > 0.0 || b[1] > 0.0 {
+            line(
+                self.point(a[0], a[1], viewport),
+                self.point(b[0], b[1], viewport),
+            );
+            if self.sign == 0.0 {
+                line(
+                    self.point(a[0], -a[1], viewport),
+                    self.point(b[0], -b[1], viewport),
+                );
+            }
+        }
+        let low = |w: f32| if self.sign == 0.0 { -w } else { 0.0 };
+        for (end, has) in [(a, self.prev), (b, self.next)] {
+            if !has && end[1] > 0.0 {
+                line(
+                    self.point(end[0], low(end[1]), viewport),
+                    self.point(end[0], end[1], viewport),
+                );
+            }
+        }
+    }
+
+    /// A one-sided half's straight side along the middle, over the
+    /// segment's value range where the body has a width: butt ends, as the
+    /// shader measures it only inside the range.
+    fn side(&self, out: &mut dyn VectorOut, viewport: MarksViewport) {
+        if self.sign != 0.0 && (self.a[1] > 0.0 || self.b[1] > 0.0) {
+            let p = self.point(self.a[0], 0.0, viewport);
+            let q = self.point(self.b[0], 0.0, viewport);
+            out.segment(PathSegment::Move((p[0], p[1])));
+            out.segment(PathSegment::Line((q[0], q[1])));
+        }
+    }
+}
+
+/// The runs of a violin chunk: consecutive segments of the same colours
+/// and width, each `(first record, end record)`.
+fn violin_runs(chunk: &[u8], records: u32) -> impl Iterator<Item = (usize, usize)> + '_ {
+    let records = records as usize;
+    let mut r = 0;
+    std::iter::from_fn(move || {
+        while r < records {
+            let Some(first) = ViolinSegment::read(chunk, r) else {
+                r += 2;
+                continue;
+            };
+            let key = first.key();
+            let start = r;
+            r += 2;
+            while r < records && ViolinSegment::read(chunk, r).is_some_and(|s| s.key() == key) {
+                r += 2;
+            }
+            return Some((start, r));
+        }
+        None
+    })
+}
+
+/// The segments of records `run` of a violin chunk.
+fn violin_run(
+    chunk: &[u8],
+    run: (usize, usize),
+) -> impl Iterator<Item = ViolinSegment> + Clone + '_ {
+    (run.0..run.1)
+        .step_by(2)
+        .filter_map(|r| ViolinSegment::read(chunk, r))
+}
+
+/// A run's outline (`ViolinSegment::edges`, `ViolinSegment::side`) in
+/// `color`, `width` render pixels wide.
+fn violin_outline(
+    out: &mut dyn VectorOut,
+    run: impl Iterator<Item = ViolinSegment> + Clone,
+    viewport: MarksViewport,
+    color: Color,
+    width: f32,
+) {
+    let Some(first) = run.clone().next() else {
+        return;
+    };
+    let width = width * first.width_scale(viewport);
+    if !(color.a > 0.0 && width > 0.0) {
+        return;
+    }
+    for round in [true, false] {
+        out.begin_path(PathPaint::Stroke {
+            color,
+            width,
+            dash: &[],
+            dash_offset: 0.0,
+            round,
+        });
+        for seg in run.clone() {
+            if round {
+                seg.edges(out, viewport);
+            } else {
+                seg.side(out, viewport);
+            }
+        }
+        out.end_path();
+    }
+}
+
+/// The violin segments of a chunk, as `fs_violin` draws them. Consecutive
+/// segments of the same colours and width are one fill path, the union of
+/// their trapezoids (they tile without overlap, as the shader's segments
+/// own their pixels), and one outline path: every edge stroked round,
+/// twice as wide as the band's half width, covers the points within it of
+/// the nearest edge, as the shader's distance does. A one-sided half's
+/// straight side is a butt stroke of its own.
+///
+/// The outline band is the outline's colour over the fill inside the body
+/// and over the backdrop outside it, where the draw mixes it as one colour
+/// with the fill under it: the same where the outline is opaque.
+fn write_violins(out: &mut dyn VectorOut, chunk: &[u8], records: u32, viewport: MarksViewport) {
+    for run in violin_runs(chunk, records) {
+        let segments = violin_run(chunk, run);
+        let Some(first) = segments.clone().next() else {
+            continue;
+        };
+        let fill = straight(first.paint);
+        if fill.a > 0.0 {
+            out.begin_path(PathPaint::Fill(fill));
+            for seg in segments.clone() {
+                seg.fill(&mut |s| out.segment(s), viewport);
+            }
+            out.end_path();
+        }
+        violin_outline(out, segments, viewport, straight(first.under), first.width);
+    }
+}
+
+/// A picked violin's segments, as `fs_violin_selection` draws them: its
+/// region (`part` `Region`), the union of the selected curve's trapezoids,
+/// under which the emphasis brightens what lies there, or its ring, the
+/// outline in the selection's colour and width.
+fn write_violin_highlights(
+    out: &mut dyn VectorOut,
+    chunk: &[u8],
+    records: u32,
+    viewport: MarksViewport,
+    part: HighlightPart,
+) {
+    let segments = || {
+        (0..records as usize)
+            .step_by(2)
+            .filter_map(|r| ViolinSegment::read(chunk, r))
+    };
+    match part {
+        HighlightPart::Region => {
+            let mut add = 0.0f32;
+            let mut bounds = EMPTY_BOUNDS;
+            let mut see_through = false;
+            for seg in segments() {
+                add = add.max(seg.extra[0]);
+                see_through |= seg.under[3] < 1.0;
+                seg.fill(&mut |s| super::grow_bounds(&mut bounds, &s), viewport);
+            }
+            open_emphasis(out, add, bounds, see_through, &mut |sink| {
+                for seg in segments() {
+                    seg.fill(sink, viewport);
+                }
+            });
+        }
+        HighlightPart::Ring | HighlightPart::Over => {
+            if part == HighlightPart::Ring {
+                close_emphasis(out);
+            }
+            for run in violin_runs(chunk, records) {
+                let segments = violin_run(chunk, run);
+                if let Some(first) = segments.clone().next() {
+                    violin_outline(out, segments, viewport, straight(first.paint), first.width);
+                }
+            }
         }
     }
 }
@@ -741,6 +1270,16 @@ fn opaque(premul: [f32; 4]) -> Color {
 /// `reverse` (a hole under the non-zero rule). Each corner is a quarter
 /// ellipse, as `bounded_shading.wgsl`'s `sdf` rounds it.
 fn rounded_rect(out: &mut dyn VectorOut, rect: [f32; 4], radii: [[f32; 2]; 4], reverse: bool) {
+    rounded_rect_path(rect, radii, reverse, &mut |s| out.segment(s));
+}
+
+/// [`rounded_rect`] into `sink`.
+fn rounded_rect_path(
+    rect: [f32; 4],
+    radii: [[f32; 2]; 4],
+    reverse: bool,
+    sink: &mut dyn FnMut(PathSegment),
+) {
     let [x0, y0, x1, y1] = rect;
     let half = [(x1 - x0) * 0.5, (y1 - y0) * 0.5];
     let [tl, tr, br, bl] = radii.map(|[rx, ry]| [rx.clamp(0.0, half[0]), ry.clamp(0.0, half[1])]);
@@ -770,16 +1309,16 @@ fn rounded_rect(out: &mut dyn VectorOut, rect: [f32; 4], radii: [[f32; 2]; 4], r
     ];
     let start = pieces[7].0;
     let p = |q: [f32; 2]| (q[0], q[1]);
-    out.segment(PathSegment::Move(p(start)));
+    sink(PathSegment::Move(p(start)));
     if reverse {
         for i in (0..8).rev() {
             let to = if i == 0 { start } else { pieces[i - 1].0 };
             match pieces[i].1 {
                 Some((c1, c2)) if pieces[i].0 != to => {
-                    out.segment(PathSegment::Cubic(p(c2), p(c1), p(to)));
+                    sink(PathSegment::Cubic(p(c2), p(c1), p(to)));
                 }
                 Some(_) => {}
-                None => out.segment(PathSegment::Line(p(to))),
+                None => sink(PathSegment::Line(p(to))),
             }
         }
     } else {
@@ -787,67 +1326,170 @@ fn rounded_rect(out: &mut dyn VectorOut, rect: [f32; 4], radii: [[f32; 2]; 4], r
         for (end, controls) in pieces {
             match controls {
                 Some((c1, c2)) if end != from => {
-                    out.segment(PathSegment::Cubic(p(c1), p(c2), p(end)));
+                    sink(PathSegment::Cubic(p(c1), p(c2), p(end)));
                 }
                 Some(_) => {}
-                None => out.segment(PathSegment::Line(p(end))),
+                None => sink(PathSegment::Line(p(end))),
             }
             from = end;
         }
     }
-    out.segment(PathSegment::Close);
+    sink(PathSegment::Close);
+}
+
+/// The marker shapes of a chunk's header, and each one's stroke
+/// half-width.
+struct MarkerShapes {
+    shapes: [MarkerOutline; OUTLINE_SLOTS],
+    stroke_half: [f32; OUTLINE_SLOTS],
+}
+
+impl MarkerShapes {
+    fn read(chunk: &[u8]) -> Self {
+        let outlines = Outlines::read(chunk);
+        Self {
+            shapes: std::array::from_fn(|slot| {
+                let o = &outlines.0[slot];
+                MarkerOutline {
+                    slot: slot as u32,
+                    circle: o.flags & OUTLINE_CIRCLE != 0,
+                    segments: o.flags & OUTLINE_SEGMENTS != 0 && o.flags & OUTLINE_POLYGON == 0,
+                    vertices: o.vertices,
+                    count: o.count,
+                }
+            }),
+            stroke_half: std::array::from_fn(|slot| outlines.0[slot].stroke_half),
+        }
+    }
+}
+
+/// One marker record of a chunk (`emit_record`): its centre in export
+/// pixels, its radius, its outline slot and filled bit, its colour and its
+/// extra floats; `None` for a record that draws nothing.
+struct MarkerRecord {
+    center: [f32; 2],
+    radius: f32,
+    word: u32,
+    color: Color,
+    extra: [f32; 4],
+}
+
+impl MarkerRecord {
+    fn read(chunk: &[u8], r: usize, viewport: MarksViewport) -> Option<Self> {
+        let at = (HEADER_BYTES / 16) as usize + r * 3;
+        let place = vec4(chunk, at);
+        let word = place[3].to_bits();
+        let color = straight(vec4(chunk, at + 1));
+        (word != NO_MARKER && color.a > 0.0).then(|| Self {
+            center: viewport.pixel([place[0], place[1]]),
+            radius: place[2],
+            word,
+            color,
+            extra: vec4(chunk, at + 2),
+        })
+    }
+
+    /// The record's outline among `shapes`, with whether it is filled.
+    fn outline<'a>(&self, shapes: &'a MarkerShapes) -> Option<(&'a MarkerOutline, bool, f32)> {
+        let slot = (self.word & !FILLED_BIT) as usize;
+        let outline = shapes.shapes.get(slot)?;
+        Some((
+            outline,
+            self.word & FILLED_BIT != 0,
+            shapes.stroke_half[slot],
+        ))
+    }
 }
 
 /// The markers of a chunk.
 fn write_markers(out: &mut dyn VectorOut, chunk: &[u8], records: u32, viewport: MarksViewport) {
-    let outlines = Outlines::read(chunk);
-    let shapes: [MarkerOutline; OUTLINE_SLOTS] = std::array::from_fn(|slot| {
-        let o = &outlines.0[slot];
-        MarkerOutline {
-            slot: slot as u32,
-            circle: o.flags & OUTLINE_CIRCLE != 0,
-            segments: o.flags & OUTLINE_SEGMENTS != 0 && o.flags & OUTLINE_POLYGON == 0,
-            vertices: o.vertices,
-            count: o.count,
-        }
-    });
-    let header = (HEADER_BYTES / 16) as usize;
-    for i in 0..records as usize {
-        let at = header + i * 3;
-        let place = vec4(chunk, at);
-        let word = place[3].to_bits();
-        if word == NO_MARKER {
+    let shapes = MarkerShapes::read(chunk);
+    write_marker_records(out, chunk, &shapes, 0..records as usize, viewport);
+}
+
+/// The marker records `range` of a chunk whose header holds `shapes`.
+fn write_marker_records(
+    out: &mut dyn VectorOut,
+    chunk: &[u8],
+    shapes: &MarkerShapes,
+    range: std::ops::Range<usize>,
+    viewport: MarksViewport,
+) {
+    for r in range {
+        let Some(m) = MarkerRecord::read(chunk, r, viewport) else {
             continue;
-        }
-        let color = straight(vec4(chunk, at + 1));
-        if !(color.a > 0.0) {
-            continue;
-        }
-        let extra = vec4(chunk, at + 2);
-        let center = viewport.pixel([place[0], place[1]]);
-        let kind = if word == RING_SLOT {
+        };
+        let kind = if m.word == RING_SLOT {
             MarkerKind::Ring {
-                radius: place[2],
-                width: extra[1],
+                radius: m.radius,
+                width: m.extra[1],
             }
         } else {
-            let slot = (word & !FILLED_BIT) as usize;
-            let Some(outline) = shapes.get(slot) else {
+            let Some((outline, filled, stroke_half)) = m.outline(shapes) else {
                 continue;
             };
             MarkerKind::Shape {
                 outline,
-                radius: place[2],
-                arm: extra[0],
-                filled: word & FILLED_BIT != 0,
-                stroke_half: outlines.0[slot].stroke_half,
+                radius: m.radius,
+                arm: m.extra[0],
+                filled,
+                stroke_half,
             }
         };
         out.marker(&Marker {
-            center,
+            center: m.center,
             kind,
-            color,
+            color: m.color,
         });
+    }
+}
+
+/// The picked raw points of a chunk, as `fs_box_point_selection` rings
+/// them: every point within the record's ring width outside the marker's
+/// outline (the outline's distance from 0 to the width), written as the
+/// outline stroked twice that wide with round joins, clipped to the
+/// outside of the shape. An open plus or cross has no inside: its ring is
+/// the stroke alone, as its distance is the strokes'.
+fn write_point_rings(out: &mut dyn VectorOut, chunk: &[u8], records: u32, viewport: MarksViewport) {
+    let shapes = MarkerShapes::read(chunk);
+    for r in 0..records as usize {
+        let Some(m) = MarkerRecord::read(chunk, r, viewport) else {
+            continue;
+        };
+        let Some((outline, _, _)) = m.outline(&shapes) else {
+            continue;
+        };
+        let (ring, arm) = (m.extra[1], m.extra[0]);
+        if !(ring > 0.0) {
+            continue;
+        }
+        let clipped = !outline.segments;
+        if clipped {
+            // The shape's outside: a square around the ring with the shape
+            // as its hole.
+            let reach = 2.0 * (m.radius + arm) + ring + 2.0;
+            let [cx, cy] = m.center;
+            out.push_clip_path(true, &mut |sink| {
+                sink(PathSegment::Move((cx - reach, cy - reach)));
+                sink(PathSegment::Line((cx + reach, cy - reach)));
+                sink(PathSegment::Line((cx + reach, cy + reach)));
+                sink(PathSegment::Line((cx - reach, cy + reach)));
+                sink(PathSegment::Close);
+                outline.path(m.center, m.radius, arm, sink);
+            });
+        }
+        out.begin_path(PathPaint::Stroke {
+            color: m.color,
+            width: 2.0 * ring,
+            dash: &[],
+            dash_offset: 0.0,
+            round: true,
+        });
+        outline.path(m.center, m.radius, arm, &mut |s| out.segment(s));
+        out.end_path();
+        if clipped {
+            out.pop_clip();
+        }
     }
 }
 
@@ -903,6 +1545,7 @@ fn write_strokes(out: &mut dyn VectorOut, chunk: &[u8], records: u32, viewport: 
             width: 2.0 * half_w,
             dash,
             dash_offset: if dash.is_empty() { 0.0 } else { meta[0] },
+            round: false,
         });
         out.segment(PathSegment::Move((a[0], a[1])));
         out.segment(PathSegment::Line((b[0], b[1])));
@@ -919,6 +1562,11 @@ fn cross(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> f32 {
 /// winds the same way: the nonzero fill of the path is then the union of
 /// its subpaths.
 fn polygon(out: &mut dyn VectorOut, points: &[[f32; 2]]) {
+    polygon_path(&mut |s| out.segment(s), points);
+}
+
+/// [`polygon`] into `sink`.
+fn polygon_path(sink: &mut dyn FnMut(PathSegment), points: &[[f32; 2]]) {
     let area: f32 = (0..points.len())
         .map(|k| {
             let (p, q) = (points[k], points[(k + 1) % points.len()]);
@@ -934,13 +1582,13 @@ fn polygon(out: &mut dyn VectorOut, points: &[[f32; 2]]) {
         } else {
             points[points.len() - 1 - k]
         };
-        out.segment(if k == 0 {
+        sink(if k == 0 {
             PathSegment::Move((p[0], p[1]))
         } else {
             PathSegment::Line((p[0], p[1]))
         });
     }
-    out.segment(PathSegment::Close);
+    sink(PathSegment::Close);
 }
 
 /// The quad records of a chunk: each the two triangles the draw's strip

@@ -44,6 +44,7 @@ To change shared shader code:
 | `arc_pair.wgsl` (§5.6 arc pairs) | line, line_arc, the path vector module, the pick line modules |
 | `ramp.wgsl` (§5.4) | field, triangle mesh, surface mesh, triangle surface, the molecule and cartoon modules, scatter, line (the colour-mapped stroke, §5.6), vector, bar (read by `marker.wgsl`), the pick marker, line and vector modules |
 | `marker.wgsl` (§5.4 size map, §5.5, §5.7) | scatter, bar (box plot means and outliers, §5.15), the pick marker modules |
+| `marker_emit.wgsl` (§5.30) | the marker and bar emits (the marker outline table and the marker record) |
 | `sketch_noise.wgsl`, `line_stroke.wgsl` (§5.6) | line, the pick line modules; the noise also scatter, errorbar, bar (read by `marker.wgsl`, `errorbar_segment.wgsl` and `category_jitter.wgsl`) and the pick marker modules |
 | `category_jitter.wgsl` (§5.20) | bar (the box group's slot layout and raw point placement), the pick marker modules |
 | `line_step.wgsl` (§5.6 step pieces) | line, line_arc, the pick line modules |
@@ -60,7 +61,7 @@ To change shared shader code:
 | `box_plot.wgsl` (§2.5, §5.15) | bar (with `box_plot_entry.wgsl`), the bar emit (§5.30) |
 | `range_bars.wgsl` (§2.6, §5.18) | bar (with `range_bars_entry.wgsl`), the bar emit (§5.30) |
 | `range_links.wgsl` (§5.18) | bar |
-| `violin.wgsl` (§2.5, §5.19) | bar |
+| `violin.wgsl` (§2.5, §5.19) | bar (with `violin_entry.wgsl`), the bar emit (§5.30) |
 | `field_paint.wgsl` (§5, §5.21, §5.25) | field, surface mesh, triangle mesh, triangle surface |
 | `surface_mesh/surface_params.wgsl`, `surface_mesh/surface_entry.wgsl` (§5.21) | surface mesh (with `surface_input_grid.wgsl`), triangle surface (with `tri_mesh/mesh_input.wgsl` and `surface_input_mesh.wgsl`) |
 | `tri_mesh/mesh_input.wgsl` (§5.25) | triangle mesh (with `mesh_entry.wgsl` and `mesh_floor.wgsl`), triangle surface |
@@ -2845,18 +2846,22 @@ a compute entry emits in the module of the draw that layer uses: the marker
 emit (`scatter_emit.wgsl`) in the scatter module, the stroke and fill emits
 (`line_emit.wgsl`) in the line module, the error bar and stem emits
 (`errorbar_emit.wgsl`) in the error-bar module, the histogram, envelope,
-category bar and range bar emits and their highlights (`bar_emit.wgsl`) in
-the bar module. Each such module is the draw module without its entry
-fragments (`scatter_entry.wgsl`, `line_entry.wgsl`, `errorbar_entry.wgsl`,
-`bar_entry.wgsl` with `category_bars_entry.wgsl`, `box_plot_entry.wgsl`
-and `range_bars_entry.wgsl`; the line module's parallel coordinates and the
-bar module's violins, range links and value labels are left out too), then
-`column_lanes.wgsl` (§5.29), this fragment and the emit. So an emit entry
+category bar, range bar, box plot, violin and raw point emits and their
+highlights (`bar_emit.wgsl`) in the bar module. Each such module is the
+draw module without its entry fragments (`scatter_entry.wgsl`,
+`line_entry.wgsl`, `errorbar_entry.wgsl`, `bar_entry.wgsl` with
+`category_bars_entry.wgsl`, `box_plot_entry.wgsl`, `range_bars_entry.wgsl`
+and `violin_entry.wgsl`; the line module's parallel coordinates and the bar
+module's range links and value labels are left out too), then
+`column_lanes.wgsl` (§5.29), this fragment, `marker_emit.wgsl` (the marker
+outline table and record, which the marker emit and the box plot's means,
+outliers and raw points share) and the emit. So an emit entry
 places and styles every mark by calling the functions its draw calls
 (`data_to_ndc`, `sample_valid`, `step_piece`, `clip_solid_segment`,
 `area_corner_ndc`, `errorbar_corner_ndc`, `bar_quad`, `bar_envelope_quad`,
 `bar_selection_quad`, `category_bar`, `range_bar`, `range_fill`,
-`range_body_progress`, the style resolvers), and nothing in it restates a
+`range_body_progress`, `box_stats`, `box_layout`, `box_body`, `violin_segment`, `box_raw_point`,
+the style resolvers), and nothing in it restates a
 placement; a draw module and its emit module share every non-entry
 function, so a change to one is a change to the other. The bar emit binds
 a group 3 of its own (`bar_emit.wgsl`'s header): the envelope's bindings 0
@@ -2900,7 +2905,35 @@ piece. The records:
   emphasis by writing the body's colours brightened (past a progress split
   it writes white at the emphasis as its opacity);
 - a range bar: four records, its whisker quad, its body's two and its
-  connector quad.
+  connector quad;
+- a box plot: its four stroke quads (whiskers and caps), its body's two
+  records and a notch record (the notch depth and half width, and whether
+  the fill keeps its alpha, as a box body does), its median quad, then its
+  mean and each outlier as marker records; a picked box is a highlight's
+  three records and the notch record, so its ring follows the notch;
+- a violin segment (two records): its two ends `(along, half width)` in
+  render pixels, the member's middle and side, the outline width, whether
+  the curve goes on past each end, and its fill and outline colours; the
+  writer joins a curve's segments into one fill path (their trapezoids
+  tile, as the shader's segments own their pixels) and strokes every edge
+  round at twice the outline's half width, which covers the points within
+  it of the nearest edge as `violin_coverage`'s distance does, and a
+  one-sided half's straight side butt;
+- a raw point: a marker record at its visual radius, with the selection
+  ring's width for a picked one, which the writer strokes round and clips
+  to the outside of the marker, as `fs_box_point_selection` covers it.
+
+A picked bar's emphasis adds to every colour under its inside, so the
+export writes the highlight in three parts: its region (a clip to the
+inside, and the emphasis), the piece's body layers and the highlights
+written before it again inside that clip with each colour brightened by
+the emphasis (`min(c + e, 1)`, alpha kept, which equals the draw's sum
+under alpha blending), and last its ring, which closes the region. Where
+regions overlap, as a picked violin's and its box's do, the draw adds both
+emphases; the writer writes a region's layers once for each subset of the
+earlier regions it meets, clipped to those too and brightened by their sum
+(a highlight written again is brightened only by the regions after it), so
+every point ends as bright as the draw makes it.
 
 A flat bar is written; a bar material other than `Flat` is refused
 (`FiggyError::VectorDataUnsupported`), since its texture and lighting are
