@@ -59,7 +59,7 @@ To change shared shader code:
 | `bounded_shading.wgsl` (§5.9 bars) | bar (category bars, box plots, range bars) |
 | `category_bars.wgsl` (§2.4, §5.13) | bar (with `category_bars_entry.wgsl`), the bar emit (§5.30) |
 | `box_plot.wgsl` (§2.5, §5.15) | bar (with `box_plot_entry.wgsl`), the bar emit (§5.30) |
-| `range_bars.wgsl` (§2.6, §5.18) | bar (with `range_bars_entry.wgsl`), the bar emit (§5.30) |
+| `range_bars.wgsl` (§2.6, §5.18) | bar (with `range_bars_entry.wgsl` and `range_place.wgsl`), the bar emit (§5.30, with `range_place.wgsl`), the genomic range bar module (§5.31, with `range_place_genomic.wgsl` and `range_bars_entry.wgsl`) |
 | `range_links.wgsl` (§5.18) | bar |
 | `violin.wgsl` (§2.5, §5.19) | bar (with `violin_entry.wgsl`), the bar emit (§5.30) |
 | `field_paint.wgsl` (§5, §5.21, §5.25) | field, surface mesh, triangle mesh, triangle surface |
@@ -73,7 +73,7 @@ To change shared shader code:
 | `molecule/molecule_shared.wgsl` (§5.26, §5.27) | the molecule and cartoon modules |
 | `cartoon/cartoon_input.wgsl` (§5.27) | the cartoon module (with `cartoon_entry.wgsl`) |
 | `vector_emit.wgsl` (§5.30) | the vector export's emit modules: marker, line, error bar and bar |
-| `genomic.wgsl` (§5.31) | the genomic scatter module (with `genomic_draw_binding.wgsl` and `scatter_genomic_entry.wgsl`), the genomic nearest-datum pick module (with `gpu_pick/nearest_project_genomic.wgsl`) |
+| `genomic.wgsl` (§5.31) | the genomic scatter module (with `genomic_draw_binding.wgsl` and `scatter_genomic_entry.wgsl`), the genomic line module (with `genomic_draw_binding.wgsl` and `line_genomic_entry.wgsl`), the line arc module (with `genomic_draw_binding.wgsl` and `line_arc_genomic.wgsl`), the genomic range bar module (with `genomic_draw_binding.wgsl` and `range_place_genomic.wgsl`), the genomic nearest-datum pick module (with `gpu_pick/nearest_project_genomic.wgsl`) |
 
 The module lists are the `assembled!` invocations next to each pipeline
 (`data_render/<kind>.rs`, `gpu_contour.rs`, `gpu_extent.rs`,
@@ -2008,6 +2008,13 @@ as follows (CPU writer: `renderer/series.rs::range_bar_params`;
 | `horizontal`, `gap_px`, `group_width` | as §5.13, from `Config::bar_groups`; the gap is in render pixels |
 | `corner_radius_px`, `emphasis`, `scale`, `seed` | as §5.13; a floating bar is rounded at both ends |
 | `slot_half` | `(0.5, 0)` on a categorical position axis, half the series' `slot_width` as a `(hi, lo)` pair on a numeric one |
+| `genomic_segment` | on a genomic value axis (§5.31), the lane base of the segment column of that axis (`x_segment_column` for horizontal bars, `y_segment_column` for vertical ones); 0 and unread elsewhere |
+
+A start, end, low or high value reaches the value axis through
+`range_place(v, row)`, spliced after `range_bars.wgsl`: `range_place.wgsl`
+returns `v` (the bar module and the bar emit), `range_place_genomic.wgsl`
+returns the drawn genome coordinate of `v` in the row's segment (the
+genomic range bar module, §5.31).
 
 The part colours are the series' bar style map's slots (group 2,
 bindings 5–7; CPU writer `renderer/style.rs::range_bar_style_map`, written
@@ -3028,6 +3035,36 @@ lengths at binding 6, in place of the arc group (a compute stage holds at
 most 8 storage buffers). The genomic scatter module is the scatter module's
 functions without `scatter_entry.wgsl`, plus its own entries; it and the
 pick kernel are compiled when a genomic chart is first drawn or picked.
+
+**Lines and fills.** A line or area fill is drawn on one genomic axis
+(validation refuses a line on two: the stroke has free vertex slots for
+one segment column). The genomic line module is the line module's
+functions without `line_entry.wgsl` and the parallel coordinates, plus
+`line_genomic_entry.wgsl`: `vs_line_genomic_x`/`_y` read the segment
+column at slots 6/7 (row and row + 1, as a ternary stroke reads its third
+column), place both ends with `genomic_axis_value` and call the plain
+`line_vertex`; `vs_area_genomic_x`/`_y` do the same for `area_vertex`
+(a fill to another series keeps its base unplaced on x and placed on y,
+where the base is a value of the genomic axis). Each entry runs the plain
+fragment function (`line_fragment`, `area_fragment`).
+
+**Dashes.** A dashed genomic line's arc scan sets `ARC_FLAG_GENOMIC` (2)
+in `ArcParams.flags`, its segment column's lane base in `c_base` and the
+axis in `genomic_axis`; its first pass is `seg_init_genomic`
+(`line_arc_genomic.wgsl`, in the line arc module with the binding
+fragment), which places both ends of each segment before it measures
+(`path_px`), with the panel's genomic group 0 bound in place of the
+transform. The arc result is keyed by the start table's issued stamp, so
+an edit of the table rebuilds it.
+
+**Range bars.** Range bars run along a genomic value axis (validation
+refuses a genomic position axis and value labels). The genomic range bar
+module is the range bar fragment and what it reads, with
+`range_place_genomic.wgsl` (§5.18) and the binding fragment; its entries
+are `range_bars_entry.wgsl`'s draw, selection and pick. The typed pick
+binds the pick's transform with the start table as group 0
+(`DataPickKernel::RangeBarGenomic`) and rebinds the plain transform before
+the shared reduction.
 
 ## Checklist
 

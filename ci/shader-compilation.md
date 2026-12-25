@@ -3015,3 +3015,88 @@ runs put the after side's first frame at 2226 against 1760 ms with the
 median just past the before side's range; three more runs in the
 opposite order closed the gap. The candles' first frame and first pick
 spread widely on both sides, as in the earlier candle measurements.
+
+## Genomic lines, fills and range bars (#645)
+
+Part 2 of the genomic axis draws lines, fills to a baseline, dashed
+strokes and range bars on a genomic axis. It adds no binding and no
+layout an existing chart uses: a line or fill reads its segment column at
+the stroke's free vertex slots 6/7, the dash scan reads the axis from the
+former padding word of `ArcParams`, and range bars read the segment lane
+base from `CategoryBarParams`' former reserved word. Two modules are new,
+each compiled only when a genomic chart first draws or picks the family
+(and by the full prewarm): the genomic line module
+(`line_genomic_entry.wgsl` over the line functions) and the genomic range
+bar module (`range_place_genomic.wgsl` with the range bar entries, also
+the source of its pick kernel). Per shader set that is six line and fill
+render pipelines (x or y genomic), the genomic dash scan, two range bar
+render pipelines (draw and selection) and one compute pipeline (the range
+bar pick). The prewarm contract goes from 326 to 340 pipelines and from
+65 to 68 layouts.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Line (`LINE_SHADER_BY_SET`), WGSL bytes | 114,188 | 114,685 | 131,579 | 132,076 |
+| Line emit, WGSL bytes | 86,670 | 88,258 | 104,061 | 105,649 |
+| Line arc (dash scan), WGSL bytes | 45,765 | 51,222 | 63,156 | 68,613 |
+| Bar (`BAR_SHADER_BY_SET`), WGSL bytes | 283,897 | 284,868 | 301,288 | 302,259 |
+| Bar emit, WGSL bytes | 219,305 | 220,276 | 236,696 | 237,667 |
+| Genomic line, WGSL bytes | – | 85,965 | – | 103,356 |
+| Genomic range bar, WGSL bytes | – | 172,384 | – | 189,775 |
+
+The line modules grow by the fragment bodies moved, unchanged, into
+`line_fragment`, `area_vertex` and `area_fragment` (the emit splices
+`line_columnar.wgsl` but not the entries); the dash scan by
+`line_arc_genomic.wgsl` and its entry; the bar modules by
+`range_place.wgsl`, an identity the compiler inlines.
+
+Scenes of `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`: `track-linear` and
+`track-genomic`, one dashed line of 4,096 samples filled to its baseline,
+on a linear x and on a genomic x of four segments; `genes-linear` and
+`genes-genomic`, 1,000 horizontal range bars with whiskers on four
+tracks, the same two x axes. Before is PR #767 at cf57a529, after is this
+change; runs alternate before and after, each in a fresh process or
+browser (lavapipe, Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`,
+release, 480 × 360; headed Chromium with SwiftShader under Xvfb, 800 ×
+500, the GPU process's peak RSS sampled every 0.1 s). Medians (min–max)
+of three runs, six for `genes-linear` on SwiftShader, measured on
+2026-12-25.
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Track, linear, before | 0.437 s (0.431–0.447) | 0.278 s (0.274–0.284) | 0.229 s (0.223–0.251) | 136 MiB (134–136) |
+| Track, linear, after | 0.440 s (0.430–0.443) | 0.276 s (0.273–0.297) | 0.235 s (0.230–0.245) | 136 MiB (136–137) |
+| Track, genomic | 0.479 s (0.473–0.484) | 0.300 s (0.296–0.306) | 0.219 s (0.216–0.220) | 140 MiB (137–140) |
+| Genes, linear, before | 0.475 s (0.469–0.477) | 0.419 s (0.417–0.429) | 0.264 s (0.261–0.270) | 139 MiB (139–139) |
+| Genes, linear, after | 0.474 s (0.468–0.478) | 0.420 s (0.418–0.425) | 0.265 s (0.263–0.269) | 139 MiB (139–139) |
+| Genes, genomic | 0.502 s (0.501–0.510) | 0.457 s (0.451–0.459) | 0.313 s (0.306–0.314) | 140 MiB (140–140) |
+
+Chromium + SwiftShader:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Track, linear, before | 1.09 s (1.06–1.15) | 0.36 s (0.36–0.38) | 0.35 s (0.32–0.38) | 375 MiB (373–375) |
+| Track, linear, after | 1.12 s (1.09–1.14) | 0.36 s (0.34–0.36) | 0.33 s (0.32–0.35) | 377 MiB (375–377) |
+| Track, genomic | 1.37 s (1.30–1.50) | 0.37 s (0.36–0.38) | 0.55 s (0.49–0.61) | 403 MiB (384–409) |
+| Genes, linear, before | 1.49 s (1.47–1.54) | 0.16 s (0.15–0.18) | 0.28 s (0.28–0.30) | 381 MiB (378–383) |
+| Genes, linear, after | 1.45 s (1.29–1.51) | 0.17 s (0.14–0.23) | 0.29 s (0.26–0.34) | 381 MiB (375–385) |
+| Genes, genomic | 0.98 s (0.98–1.04) | 0.14 s (0.14–0.15) | 0.99 s (0.95–1.01) | 413 MiB (409–414) |
+
+The linear scenes' medians lie inside each other's ranges on both
+drivers; the browser's `genes-linear` later frame overlaps background
+compilation by a varying amount (its first three after runs read
+0.19–0.23 s, the next three 0.14–0.16 s), so it was run six times. A
+genomic chart pays for its own modules once. On lavapipe that is about
+40 ms of first frame for a track and 30 ms of first frame plus 50 ms of
+first pick for range bars. In the browser a genomic track's first frame
+is about 0.25 s dearer (the genomic dash scan and line pipelines) and
+its first pick 0.2 s (its genomic pick kernel). Genomic range bars draw
+their first frame sooner than linear ones (their module is 40 % smaller
+than the bar module), but their first pick is about 0.7 s dearer: the pick kernel
+compiles from the genomic range bar module, which no other chart has
+compiled, where a linear chart's kernel comes from the bar module already
+in use. Later frames of a genomic chart are within the spread of a linear
+one, and no pipeline of a chart without a genomic axis changes.

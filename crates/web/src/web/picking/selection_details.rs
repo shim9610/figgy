@@ -587,14 +587,8 @@ impl ChartCtx<'_> {
                 .map(|p| ("progress", p.column.as_str())),
             // On a genomic value axis (#645), the row's segment: its index
             // here, its name from the axis' table below.
-            series
-                .x_segment_column
-                .as_deref()
-                .map(|c| ("x_segment", c)),
-            series
-                .y_segment_column
-                .as_deref()
-                .map(|c| ("y_segment", c)),
+            series.x_segment_column.as_deref().map(|c| ("x_segment", c)),
+            series.y_segment_column.as_deref().map(|c| ("y_segment", c)),
         ];
         let mut names = [""; 9];
         let mut samples: [(String, usize); 9] = Default::default();
