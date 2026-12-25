@@ -40,7 +40,49 @@ pub(crate) fn major_tick_values_of(
     // A broken axis draws no tick inside a cut (#200); each piece keeps the
     // axis' own spacing.
     values.retain(|&v| !crate::layout::value_in_cut(axis, v));
+    // Chosen ticks (#772): each replaces the walked tick at its value and
+    // joins the walk in value order.
+    if !axis.extra_ticks.is_empty() {
+        values.retain(|&v| !axis.extra_ticks.iter().any(|t| same_tick(axis, v, t.value)));
+        values.extend(
+            axis.extra_ticks
+                .iter()
+                .map(|t| t.value)
+                .filter(|&v| extra_tick_drawn(axis, v)),
+        );
+        values.sort_by(f64::total_cmp);
+        values.dedup();
+    }
     values
+}
+
+/// Whether an extra tick at `value` is drawn on `axis` (#772): inside the
+/// axis range, outside its cuts and, on a logarithmic axis, positive.
+fn extra_tick_drawn(axis: &AxisOptions, value: f64) -> bool {
+    let (min, max) = axis.data_range();
+    value.is_finite()
+        && value >= min.min(max)
+        && value <= min.max(max)
+        && !(matches!(axis.scale, crate::config::AxisScale::Logarithmic) && value <= 0.0)
+        && !crate::layout::value_in_cut(axis, value)
+}
+
+/// Whether a walked tick at `walked` and an extra tick at `extra` are the
+/// same tick (#772): equal up to `1e-9` of the major spacing on a linear
+/// axis, of the value on a logarithmic one, so an extra tick typed as
+/// `0.3` replaces the walked `0.30000000000000004`.
+fn same_tick(axis: &AxisOptions, walked: f64, extra: f64) -> bool {
+    let unit = match axis.scale {
+        crate::config::AxisScale::Linear => effective_major_spacing(axis).abs(),
+        _ => walked.abs().max(extra.abs()),
+    };
+    (walked - extra).abs() <= 1e-9 * unit
+}
+
+/// The extra tick of `axis` drawn at `value`, a value
+/// [`major_tick_values_of`] returned (#772): `None` for a walked tick.
+pub(crate) fn extra_tick_at(axis: &AxisOptions, value: f64) -> Option<&crate::config::ExtraTick> {
+    axis.extra_ticks.iter().find(|t| t.value == value)
 }
 
 /// The minor tick values of `axis` on `side`, as

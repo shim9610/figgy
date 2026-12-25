@@ -201,6 +201,7 @@ pub struct AxisOptionsFields<'a> {
     pub unit: &'a Option<AxisUnit>,
     pub category_bands: &'a Option<CategoryBands>,
     pub genomic: &'a Option<crate::genomic::GenomicAxis>,
+    pub extra_ticks: &'a Vec<crate::config::ExtraTick>,
 }
 
 /// Borrow every field of `value`.
@@ -232,6 +233,7 @@ pub fn axis_options(value: &crate::config::AxisOptions) -> AxisOptionsFields<'_>
         unit,
         category_bands,
         genomic,
+        extra_ticks,
     } = value;
     AxisOptionsFields {
         scale,
@@ -260,6 +262,7 @@ pub fn axis_options(value: &crate::config::AxisOptions) -> AxisOptionsFields<'_>
         unit,
         category_bands,
         genomic,
+        extra_ticks,
     }
 }
 
@@ -292,6 +295,7 @@ pub struct AxisOptionsFieldsMut<'a> {
     pub unit: &'a mut Option<AxisUnit>,
     pub category_bands: &'a mut Option<CategoryBands>,
     pub genomic: &'a mut Option<crate::genomic::GenomicAxis>,
+    pub extra_ticks: &'a mut Vec<crate::config::ExtraTick>,
 }
 
 /// Mutably borrow every field of `value`.
@@ -323,6 +327,7 @@ pub fn axis_options_mut(value: &mut crate::config::AxisOptions) -> AxisOptionsFi
         unit,
         category_bands,
         genomic,
+        extra_ticks,
     } = value;
     AxisOptionsFieldsMut {
         scale,
@@ -351,6 +356,7 @@ pub fn axis_options_mut(value: &mut crate::config::AxisOptions) -> AxisOptionsFi
         unit,
         category_bands,
         genomic,
+        extra_ticks,
     }
 }
 

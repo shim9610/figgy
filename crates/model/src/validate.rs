@@ -131,6 +131,9 @@ fn validate_axis_range(field: &'static str, axis: &AxisOptions) -> Result<(), Co
             return fail(crate::RuleKind::GenomicAxisScale);
         }
     }
+    if let Err(reason) = axis.validate_extra_ticks_rule() {
+        return fail(reason);
+    }
     if let crate::format::LabelFormat::Timestamp(format) = &axis.label_style.format
         && let Err(reason) = format.validate_rule()
     {
@@ -313,6 +316,28 @@ impl Config {
             if axis.breaks.is_some() {
                 return Err(ConfigError::chart(field, crate::RuleKind::BreaksAxis));
             }
+        }
+        // Extra ticks (#772) are drawn on the value axes of a rectangular
+        // chart; the colourbar and the other coordinate systems draw their
+        // ticks by their own rules.
+        if colorbar_axis.is_some_and(|axis| !axis.extra_ticks.is_empty()) {
+            return Err(ConfigError::chart(
+                "colorbar.axis",
+                crate::RuleKind::ExtraTicksAxis,
+            ));
+        }
+        if !matches!(self.coordinates, crate::coordinates::Coordinates::Cartesian)
+            && let Some((field, _)) = axes
+                .into_iter()
+                .chain(self.overlays.iter().flat_map(|o| {
+                    [
+                        ("overlays.y_axis", &o.y_axis),
+                        ("overlays.x_axis", &o.x_axis),
+                    ]
+                }))
+                .find(|(_, axis)| !axis.extra_ticks.is_empty())
+        {
+            return Err(ConfigError::chart(field, crate::RuleKind::ExtraTicksAxis));
         }
         let broken = self.bottom_x.breaks.is_some()
             || self.left_y.breaks.is_some()

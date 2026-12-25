@@ -7963,6 +7963,16 @@ fn streamed_series_are_rejected_per_family() {
             line.clone(),
             RuleKind::StreamedCategoricalAxis,
         ),
+        (
+            "extra ticks (#772)",
+            {
+                let mut config = base.clone();
+                config.left_y.extra_ticks = vec![crate::config::ExtraTick::new(0.5)];
+                config
+            },
+            line.clone(),
+            RuleKind::StreamedExtraTicks,
+        ),
     ];
     for (family, config, series, want) in refused {
         let result = PrepareContext::validate_stream_series(&config, &series);

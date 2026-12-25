@@ -294,6 +294,10 @@ rule_kinds! {
         CategoryGroupOverlap => "category groups run in axis order without overlapping",
         CategoryGroupLabel => "invalid category group label",
         CategoryGroupOffset => "invalid category group offset",
+        ExtraTicksAxis => "extra ticks are drawn on linear and logarithmic axes of a rectangular chart, not on a categorical, probability, Web Mercator or timestamp axis or the colourbar",
+        ExtraTickValue => "an extra tick needs a finite value",
+        ExtraTickText => "an extra tick's text is out of the rich text limits",
+        StreamedExtraTicks => "extra ticks are not drawn on a streamed chart; streamed sources are not supported",
         BreakCategorical => "a categorical axis cannot be broken",
         BreakCount => "an axis can cut out at most three ranges",
         BreakRange => "a cut range needs finite bounds with from < to",
@@ -1860,6 +1864,22 @@ mod tests {
             (
                 RuleKind::CategoryGroupOffset,
                 "invalid category group offset",
+            ),
+            (
+                RuleKind::ExtraTicksAxis,
+                "extra ticks are drawn on linear and logarithmic axes of a rectangular chart, not on a categorical, probability, Web Mercator or timestamp axis or the colourbar",
+            ),
+            (
+                RuleKind::ExtraTickValue,
+                "an extra tick needs a finite value",
+            ),
+            (
+                RuleKind::ExtraTickText,
+                "an extra tick's text is out of the rich text limits",
+            ),
+            (
+                RuleKind::StreamedExtraTicks,
+                "extra ticks are not drawn on a streamed chart; streamed sources are not supported",
             ),
             (
                 RuleKind::BreakCategorical,

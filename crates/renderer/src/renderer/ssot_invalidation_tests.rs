@@ -1075,6 +1075,46 @@ fn log_tick_edits() -> Vec<Edit> {
     cases
 }
 
+/// Chosen ticks (#772): axis chrome only, redrawn from the prefix. The
+/// stream pass refuses them (rule 8), so they are no stream case.
+fn extra_tick_edits() -> Vec<Edit> {
+    fn mid(axis: &crate::config::AxisOptions) -> f64 {
+        (axis.min + axis.max) * 0.5 + (axis.max - axis.min) * 0.013
+    }
+    let mut cases = Vec::new();
+    for (name, apply) in [
+        (
+            "bottom_x.extra_ticks",
+            (|c: &mut Config| {
+                let v = mid(&c.bottom_x);
+                c.bottom_x.extra_ticks = vec![crate::config::ExtraTick::new(v).with_text(Some(
+                    crate::text::RichText::plain("LOD", crate::Color::BLACK, 14.0, ""),
+                ))];
+            }) as fn(&mut Config),
+        ),
+        ("left_y.extra_ticks", |c| {
+            let v = mid(&c.left_y);
+            c.left_y.extra_ticks = vec![crate::config::ExtraTick::new(v).with_grid(false)];
+        }),
+        ("top_x.extra_ticks", |c| {
+            let v = mid(&c.top_x);
+            c.top_x.extra_ticks = vec![crate::config::ExtraTick::new(v)];
+        }),
+    ] {
+        cases.push(Edit {
+            name,
+            apply,
+            work: Work::Prefix,
+            differs: true,
+            raster: true,
+            annotation: false,
+            pixels: Pixels::Changed,
+            streams: false,
+        });
+    }
+    cases
+}
+
 /// `c` with every axis bounded inside `(0, 1)`, so any of them can take a
 /// probability scale (#209): `max` 1.0 is outside the domain.
 fn in_unit_interval(mut c: Config) -> Config {
@@ -1965,6 +2005,7 @@ fn matrix(resident: bool, cache: bool) {
         (baseline_with_annotations(), annotation_edits()),
         (baseline_with_categories(), category_edits()),
         (baseline_with_log_axes(), log_tick_edits()),
+        (baseline(), extra_tick_edits()),
         (baseline_with_log_axes(), log_unit_edits()),
         (baseline_with_crowded_corner(), label_clearance_edits()),
         (baseline_with_breaks(), break_edits()),
@@ -2182,6 +2223,7 @@ fn config_fields_are_classified() {
         unit: _,   // axis!(...).unit + bar!/overlay! + log_unit_edits(): Prefix
         category_bands: _, // category_edits(): bottom Changed, top Unchanged
         genomic: _, // genomic_axis_edits(): segments/order/gap rewrite the start table, no upload
+        extra_ticks: _, // extra_tick_edits(): Prefix
     } = model::internal::fields::axis_options(top_x);
     let model::internal::fields::LabelStyleFields {
         visible: _,

@@ -80,6 +80,8 @@ impl AxisViewState {
             // A view moves the range; the segment table stays on the axis,
             // like the cut ranges (#645).
             genomic: _,
+            // Chosen ticks: what the axis draws, not how data maps (#772).
+            extra_ticks: _,
         } = model::internal::fields::axis_options(axis);
         let (min, max) = match axis.categories {
             Some(_) => axis.data_range(),

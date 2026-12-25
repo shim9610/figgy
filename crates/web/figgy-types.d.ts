@@ -775,6 +775,8 @@ export interface FiggyAxisOptions {
     breaks?: FiggyAxisBreaks | null;
     unit?: FiggyAxisUnit | null;
     category_bands?: FiggyCategoryBands | null;
+    /** Ticks at chosen values (#772); omitted when empty. */
+    extra_ticks?: FiggyExtraTick[];
 }
 
 export interface FiggyColor {
@@ -2807,3 +2809,11 @@ export type FiggyWavelengthUnit =
     | "Nm"
     | "Angstrom"
     | "Um";
+
+/** A tick at a chosen value of an axis (#772). `text` absent prints the value; an empty text draws no label. `mark` and `grid` default to `true`. */
+export interface FiggyExtraTick {
+    value: number;
+    text?: FiggyRichText | null;
+    mark?: boolean;
+    grid?: boolean;
+}

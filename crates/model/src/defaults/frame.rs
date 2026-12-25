@@ -64,6 +64,7 @@ pub(crate) fn axis_options_colorbar() -> AxisOptions {
         unit: None,
         category_bands: None,
         genomic: None,
+        extra_ticks: Vec::new(),
     }
 }
 
@@ -97,6 +98,7 @@ pub(crate) fn axis_options_x() -> AxisOptions {
         unit: None,
         category_bands: None,
         genomic: None,
+        extra_ticks: Vec::new(),
     }
 }
 
@@ -130,6 +132,7 @@ pub(crate) fn axis_options_y() -> AxisOptions {
         unit: None,
         category_bands: None,
         genomic: None,
+        extra_ticks: Vec::new(),
     }
 }
 

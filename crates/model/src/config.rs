@@ -1613,7 +1613,15 @@ fn scale_axis_in_place(axis: &mut AxisOptions, s: f32) {
         category_bands: _,
         // Lengths in base pairs and a share of the axis, not pixels.
         genomic: _,
+        // Values in data units; an own text's size is pixels, scaled
+        // below.
+        extra_ticks,
     } = axis;
+    for tick in extra_ticks.iter_mut() {
+        if let Some(text) = &mut tick.text {
+            scale_rich_text(text, s);
+        }
+    }
     if let Some(AxisBreaks {
         ranges: _,
         style: _,
