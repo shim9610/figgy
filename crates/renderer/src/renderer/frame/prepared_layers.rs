@@ -574,6 +574,8 @@ pub(in crate::renderer) struct PreparedBarLayer {
 pub(in crate::renderer) struct PreparedCategoryBarLayer {
     pub(in crate::renderer) kind: data_render::BarLayerKind,
     pub(in crate::renderer) pipeline: wgpu::RenderPipeline,
+    /// Whether the layer binds the panel's genomic group 0 (#645).
+    pub(in crate::renderer) genomic: bool,
     pub(in crate::renderer) transform_bg: wgpu::BindGroup,
     pub(in crate::renderer) style_bg: wgpu::BindGroup,
     pub(in crate::renderer) data: data_render::CategoryBarData,
@@ -586,6 +588,7 @@ impl PreparedCategoryBarLayer {
         Self {
             kind: layer.kind,
             pipeline: layer.pipeline.clone(),
+            genomic: layer.genomic,
             transform_bg: layer.transform_bg.clone(),
             style_bg: layer.style_bg.clone(),
             data: layer.data,
@@ -594,16 +597,19 @@ impl PreparedCategoryBarLayer {
         }
     }
 
-    /// The layer bound to `transform`, or its own transform when `None`
-    /// (a shifted `Panels` piece, #200).
+    /// The layer bound to `piece`'s transform, its genomic group 0 for a
+    /// genomic layer, or its own transform when `None` (a shifted `Panels`
+    /// piece, #200).
     pub(super) fn layer_with<'a>(
         &'a self,
-        transform: Option<&'a wgpu::BindGroup>,
+        piece: Option<super::prepared::PieceBinding<'a>>,
     ) -> data_render::ColumnCategoryBarLayer<'a> {
         data_render::ColumnCategoryBarLayer {
             kind: self.kind,
             pipeline: &self.pipeline,
-            transform_bg: transform.unwrap_or(&self.transform_bg),
+            genomic: self.genomic,
+            transform_bg: super::prepared::piece_transform(piece, self.genomic)
+                .unwrap_or(&self.transform_bg),
             style_bg: &self.style_bg,
             data: self.data.clone(),
             count: self.count,

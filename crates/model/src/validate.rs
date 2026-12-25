@@ -642,8 +642,10 @@ impl Config {
     /// segment column for it, and any other axis refuses one. Markers,
     /// lines and their fills are drawn on a genomic axis, a line or fill on
     /// one genomic axis only (its stroke has vertex slots for one segment
-    /// column); every other kind, a range bar included until its genomic
-    /// entry lands, is refused by name.
+    /// column). Range bars run along a genomic value axis, from the row's
+    /// start to its end in the row's segment, on a position axis that is
+    /// not genomic, without value labels. Every other kind is refused by
+    /// name.
     pub(crate) fn validate_series_on_genomic(
         &self,
         item: &SeriesConfig,
@@ -664,6 +666,21 @@ impl Config {
             }
         }
         if x.is_none() && y.is_none() {
+            return Ok(());
+        }
+        if let DataRenderType::RangeBars(bars) = &item.render_type {
+            // A gene model or a band: the values run along the genomic axis
+            // in the row's segment; the bars' position axis is a track.
+            let layer = self.layer_of_series(&item.series_id);
+            let horizontal = self.bar_groups_of(layer).direction
+                == crate::data_config::CategoryBarDirection::Horizontal;
+            let position = if horizontal { y } else { x };
+            if position.is_some() {
+                return Err(("render_type", crate::RuleKind::GenomicRangeBarPosition));
+            }
+            if !bars.labels.text.is_empty() {
+                return Err(("labels", crate::RuleKind::GenomicRangeBarLabels));
+            }
             return Ok(());
         }
         let DataRenderType::Xy(xy) = &item.render_type else {
@@ -1167,6 +1184,54 @@ mod tests {
             (error.field, error.kind),
             ("render_type", crate::RuleKind::GenomicSeriesKind)
         );
+    }
+
+    /// #645: range bars run along a genomic value axis (vertical bars on a
+    /// genomic y, horizontal ones on a genomic x), never across one, and
+    /// draw no value labels there.
+    #[cfg(feature = "bar")]
+    #[test]
+    fn range_bars_run_along_a_genomic_axis() {
+        use crate::data_config::{BarGroups, CategoryBarDirection, RangeBarSeries};
+        let bars = |id: &str| {
+            let mut s = scatter(id);
+            let mut b = RangeBarSeries::new(crate::color::Color::rgb(0.2, 0.4, 0.8), "start");
+            // A numeric track axis: one track per slot.
+            b.slot_width = Some(1.0);
+            s.render_type = DataRenderType::RangeBars(b);
+            s
+        };
+        let mut config = crate::defaults::config();
+        config.left_y.genomic = Some(genomic());
+        let vertical = bars("v").with_y_segment_column(Some("chrom".into()));
+        assert_eq!(
+            config.validate_series(std::slice::from_ref(&vertical)),
+            Ok(())
+        );
+        let mut labelled = vertical.clone();
+        if let DataRenderType::RangeBars(b) = &mut labelled.render_type {
+            b.labels.text = vec!["BRCA1".into()];
+        }
+        let error = config.validate_series(&[labelled]).unwrap_err();
+        assert_eq!(
+            (error.field, error.kind),
+            ("labels", crate::RuleKind::GenomicRangeBarLabels)
+        );
+        // Horizontal bars on a genomic y: the position axis is genomic.
+        let mut across = config.clone();
+        across.bar_groups = Some(BarGroups {
+            direction: CategoryBarDirection::Horizontal,
+            ..crate::defaults::bar_groups()
+        });
+        let error = across.validate_series(&[vertical]).unwrap_err();
+        assert_eq!(
+            (error.field, error.kind),
+            ("render_type", crate::RuleKind::GenomicRangeBarPosition)
+        );
+        across.left_y.genomic = None;
+        across.bottom_x.genomic = Some(genomic());
+        let horizontal = bars("h").with_x_segment_column(Some("chrom".into()));
+        assert_eq!(across.validate_series(&[horizontal]), Ok(()));
     }
 
     /// #645: the segment table and the segment columns round-trip, and a

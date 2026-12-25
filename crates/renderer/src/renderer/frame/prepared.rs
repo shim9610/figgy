@@ -492,18 +492,15 @@ impl PreparedSeries {
                 edges: layer.edges,
                 values: layer.values,
             }),
-            violin: self
-                .violin
-                .as_ref()
-                .map(|layer| layer.layer_with(transform)),
+            violin: self.violin.as_ref().map(|layer| layer.layer_with(piece)),
             category_bars: self
                 .category_bars
                 .as_ref()
-                .map(|layer| layer.layer_with(transform)),
+                .map(|layer| layer.layer_with(piece)),
             box_points: self
                 .box_points
                 .as_ref()
-                .map(|layer| layer.layer_with(transform)),
+                .map(|layer| layer.layer_with(piece)),
             vector: self
                 .vector
                 .as_ref()

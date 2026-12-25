@@ -183,8 +183,11 @@ impl PreciseNeeds {
                 );
                 needs.add(K::BoxPlot, primitives.box_plot);
                 needs.add(K::BoxPlotSelection, primitives.box_plot && typed_bin);
-                needs.add(K::RangeBar, primitives.range_bars);
-                needs.add(K::RangeBarSelection, primitives.range_bars && typed_bin);
+                // Range bars on a genomic value axis draw through their
+                // genomic entries (#645).
+                let plain_range = primitives.range_bars && !series_on_genomic_axis(series.config);
+                needs.add(K::RangeBar, plain_range);
+                needs.add(K::RangeBarSelection, plain_range && typed_bin);
                 needs.add(K::RangeLink, primitives.range_links);
                 needs.add(K::RangeLinkSelection, primitives.range_links && typed_bin);
                 needs.add(K::Violin, primitives.violin);
@@ -280,6 +283,9 @@ impl PreciseNeeds {
                         GenomicPipeline::LineY
                     };
                     genomic[line as usize] |= primitives.line;
+                    genomic[GenomicPipeline::RangeBar as usize] |= primitives.range_bars;
+                    genomic[GenomicPipeline::RangeBarSelection as usize] |=
+                        primitives.range_bars && typed_bin;
                 }
                 needs.add(
                     K::ErrorbarMapped,

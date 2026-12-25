@@ -168,13 +168,15 @@ pub(super) fn create_ternary_pipeline(
 }
 
 /// The genomic pipelines (`TargetPipelines::genomic`, #645).
-pub(in crate::renderer) const GENOMIC_PIPELINES: usize = 8;
+pub(in crate::renderer) const GENOMIC_PIPELINES: usize = 10;
 
 /// One of the pipelines of a series on a genomic axis
 /// (`TargetPipelines::genomic`, #645): the markers and the picked ring,
-/// plain and mapped, and the stroke and area fill on a genomic x or y,
-/// each the plain pipeline with the segment columns' vertex slots and the
-/// start table beside the transform in group 0.
+/// plain and mapped, the stroke and area fill on a genomic x or y, each
+/// the plain pipeline with the segment columns' vertex slots and the start
+/// table beside the transform in group 0, and range bars and their picked
+/// bar on a genomic value axis (the segment column's lane base in their
+/// params).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::renderer) enum GenomicPipeline {
     Scatter = 0,
@@ -185,11 +187,13 @@ pub(in crate::renderer) enum GenomicPipeline {
     LineY = 5,
     AreaX = 6,
     AreaY = 7,
+    RangeBar = 8,
+    RangeBarSelection = 9,
 }
 
 // `TargetPipelines::genomic` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(GenomicPipeline::AreaY as usize + 1 == GENOMIC_PIPELINES);
+const _: () = assert!(GenomicPipeline::RangeBarSelection as usize + 1 == GENOMIC_PIPELINES);
 
 impl GenomicPipeline {
     pub(in crate::renderer) const ALL: [Self; GENOMIC_PIPELINES] = [
@@ -201,6 +205,8 @@ impl GenomicPipeline {
         Self::LineY,
         Self::AreaX,
         Self::AreaY,
+        Self::RangeBar,
+        Self::RangeBarSelection,
     ];
 
     #[cfg_attr(not(feature = "genomic"), allow(dead_code))]
@@ -214,6 +220,8 @@ impl GenomicPipeline {
             Self::LineY => "genomic y line",
             Self::AreaX => "genomic x line area fill",
             Self::AreaY => "genomic y line area fill",
+            Self::RangeBar => "genomic range bars",
+            Self::RangeBarSelection => "selected genomic range bar",
         }
     }
 
@@ -229,6 +237,8 @@ impl GenomicPipeline {
             Self::LineY => "figgy line genomic y pipeline",
             Self::AreaX => "figgy line area genomic x pipeline",
             Self::AreaY => "figgy line area genomic y pipeline",
+            Self::RangeBar => "figgy range bar genomic pipeline",
+            Self::RangeBarSelection => "figgy selected range bar genomic pipeline",
         }
     }
 
@@ -240,8 +250,9 @@ impl GenomicPipeline {
 }
 
 /// The genomic pipeline `kind` over the layouts `[transform, style, style
-/// map, value map]` (the plain ones read the first two), group 0 widened
-/// with the start table.
+/// map, value map, category bar data]` (the plain markers read the first
+/// two, the range bars all but the value map), group 0 widened with the
+/// start table.
 #[cfg(feature = "genomic")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn create_genomic_pipeline(
@@ -249,7 +260,13 @@ pub(super) fn create_genomic_pipeline(
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,
     shaders: &mut data_render::ShaderModules,
-    [_, style_bgl, style_map_bgl, value_map_bgl]: [&wgpu::BindGroupLayout; 4],
+    [
+        _,
+        style_bgl,
+        style_map_bgl,
+        value_map_bgl,
+        category_bar_data_bgl,
+    ]: [&wgpu::BindGroupLayout; 5],
     surface_format: wgpu::TextureFormat,
     sample_count: u32,
     lanes: data_render::SlotLanes,
@@ -288,6 +305,29 @@ pub(super) fn create_genomic_pipeline(
                 wgpu::PrimitiveTopology::TriangleStrip,
                 None,
                 lanes,
+            );
+        }
+        GenomicPipeline::RangeBar | GenomicPipeline::RangeBarSelection => {
+            let entries = if kind == GenomicPipeline::RangeBar {
+                ("vs_range_bars", "fs_range_bars")
+            } else {
+                ("vs_range_bar_selection", "fs_range_bar_selection")
+            };
+            // No vertex buffers: the plain range bar pipeline's layouts with
+            // the genomic group 0.
+            return data_render::create_category_axis_pipeline(
+                device,
+                cache,
+                shaders.range_bar_genomic(),
+                [
+                    &transform_bgl,
+                    style_bgl,
+                    style_map_bgl,
+                    category_bar_data_bgl,
+                ],
+                surface_format,
+                sample_count,
+                (entries.0, entries.1, label),
             );
         }
         GenomicPipeline::AreaX | GenomicPipeline::AreaY => {
@@ -1018,6 +1058,18 @@ impl PreciseLayouts<'_> {
             self.style_bgl,
             self.per_point_style_map_bgl,
             self.point_value_map_bgl,
+        ]
+    }
+
+    /// The five layouts of a genomic entry ([`create_genomic_pipeline`]).
+    #[cfg(feature = "genomic")]
+    pub(super) fn genomic(&self) -> [&wgpu::BindGroupLayout; 5] {
+        [
+            self.transform_bgl,
+            self.style_bgl,
+            self.per_point_style_map_bgl,
+            self.point_value_map_bgl,
+            self.category_bar_data_bgl,
         ]
     }
 

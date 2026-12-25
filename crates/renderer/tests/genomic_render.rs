@@ -156,6 +156,11 @@ fn pick(
             series_id,
             point_index,
             ..
+        })
+        | Some(renderer::PickedData::HistogramBin {
+            series_id,
+            bin_index: point_index,
+            ..
         }) => Some((series_id, point_index)),
         None => None,
         Some(other) => panic!("picked {other:?}"),
@@ -848,5 +853,197 @@ fn a_genomic_line_picks_and_rings_where_it_is_drawn() {
     assert!(matches!(
         stepped.picked_data.as_ref().unwrap().refs[0],
         PickedDataRef::Point { point_index: 3, .. }
+    ));
+}
+
+/// Gene models as horizontal range bars on a genomic x (#645): rows on
+/// tracks 1 and 2, each from its start to its end in its row's segment,
+/// with a whisker from its low to its high value.
+fn genes_chart() -> (Chart, GenomicAxis) {
+    use renderer::data_config::{BarGroups, CategoryBarDirection};
+    let mut config = bare_config(table());
+    config.left_y.min = 0.0;
+    config.left_y.max = 3.0;
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_direction(CategoryBarDirection::Horizontal)
+            .with_group_width(0.6)
+            .with_bar_gap(0.0),
+    ));
+    let genomic = config.bottom_x.genomic.clone().unwrap();
+    (Chart::new(config), genomic)
+}
+
+/// (track, segment, start, end, low, high)
+const GENES: [(f64, u32, f64, f64, f64, f64); 2] = [
+    (1.0, 1, 10.0, 40.0, 5.0, 45.0),
+    (2.0, 2, 5.0, 60.0, 2.0, 70.0),
+];
+
+fn upload_genes(r: &mut Renderer, rows: &[(f64, u32, f64, f64, f64, f64)]) {
+    for id in ["trk", "gseg", "start", "end", "low", "high"] {
+        r.remove_column(id).expect("remove");
+    }
+    let seg: Vec<u32> = rows.iter().map(|r| r.1).collect();
+    let column = |f: fn(&(f64, u32, f64, f64, f64, f64)) -> f64| col(rows.iter().map(f).collect());
+    let (trk, start, end, low, high) = (
+        column(|r| r.0),
+        column(|r| r.2),
+        column(|r| r.3),
+        column(|r| r.4),
+        column(|r| r.5),
+    );
+    r.add_columns(&[
+        ("trk", &trk as &dyn renderer::ColumnSource),
+        ("gseg", &seg as &dyn renderer::ColumnSource),
+        ("start", &start as &dyn renderer::ColumnSource),
+        ("end", &end as &dyn renderer::ColumnSource),
+        ("low", &low as &dyn renderer::ColumnSource),
+        ("high", &high as &dyn renderer::ColumnSource),
+    ])
+    .expect("upload");
+}
+
+fn genes() -> SeriesConfig {
+    use renderer::data_config::{DataRenderType, RangeBarSeries, RangeWhiskers};
+    SeriesConfig::new(
+        "genes",
+        "trk",
+        "end",
+        DataRenderType::RangeBars(
+            RangeBarSeries::new(RED, "start")
+                .with_slot_width(Some(1.0))
+                .with_whiskers(Some(RangeWhiskers::new("low", "high", 2.0))),
+        ),
+    )
+    .with_x_segment_column(Some("gseg".into()))
+}
+
+/// Each bar runs from its start to its end at its segment's start, its
+/// whisker from its low to its high value, at 1x and 2x; nothing is drawn
+/// at the bare positions, and a click on a bar picks its row there.
+#[test]
+fn range_bars_run_along_the_genomic_axis_and_pick_there() {
+    let mut r = renderer();
+    upload_genes(&mut r, &GENES);
+    let (chart, genomic) = genes_chart();
+    for scale in [1.0f32, 2.0] {
+        let s = f64::from(scale);
+        let img = export(&mut r, &chart, &[genes()], scale);
+        save(&format!("genomic-range-bars-{scale}x"), &img);
+        for &(track, seg, start, end, low, high) in &GENES {
+            let at = |pos: f64| data_to_px(&chart, genomic.locate(seg, pos).unwrap(), track, s);
+            for pos in [start + 2.0, (start + end) * 0.5, end - 2.0] {
+                assert!(
+                    is_red(&pixel_at(&img, at(pos))[..]),
+                    "bar {seg}:{pos} ({scale}x)"
+                );
+            }
+            // Past the bar's ends only the whisker is drawn, at the bar's
+            // middle; the whisker ends at its low and high.
+            for pos in [(low + start) * 0.5, (end + high) * 0.5] {
+                assert!(
+                    is_red(&pixel_at(&img, at(pos))[..]),
+                    "whisker {seg}:{pos} ({scale}x)"
+                );
+                let (x, y) = at(pos);
+                let off = (x, y - 8.0 * s);
+                assert!(
+                    !is_red(&pixel_at(&img, off)[..]),
+                    "bar body past {seg}:{pos} ({scale}x)"
+                );
+            }
+            for pos in [low - 3.0, high + 3.0] {
+                assert!(
+                    !is_red(&pixel_at(&img, at(pos))[..]),
+                    "past whisker {seg}:{pos} ({scale}x)"
+                );
+            }
+            let bare = data_to_px(&chart, (start + end) * 0.5, track, s);
+            assert!(!is_red(&pixel_at(&img, bare)[..]), "bare {seg} ({scale}x)");
+        }
+        let config = chart.config().clone();
+        for (row, &(track, seg, start, end, ..)) in GENES.iter().enumerate() {
+            let at = data_to_px(
+                &chart,
+                genomic.locate(seg, (start + end) * 0.5).unwrap(),
+                track,
+                s,
+            );
+            assert_eq!(
+                pick(&mut r, &config, &[genes()], scale, at),
+                Some(("genes".into(), row)),
+                "row {row} ({scale}x)"
+            );
+        }
+        let (track, _, start, end, ..) = GENES[0];
+        let bare = data_to_px(&chart, (start + end) * 0.5, track, s);
+        assert_eq!(
+            pick(&mut r, &config, &[genes()], scale, bare),
+            None,
+            "bare ({scale}x)"
+        );
+    }
+}
+
+/// The picked bar's ring is drawn around its bar where the bar is drawn,
+/// at 1x and 2x, and stepping the selection moves to the next row.
+#[test]
+fn the_picked_genomic_range_bar_rings_where_it_is_drawn() {
+    let mut r = renderer();
+    upload_genes(&mut r, &GENES);
+    let (mut chart, genomic) = genes_chart();
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: "genes".into(),
+                bin_index: 1,
+                half: None,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(3.0),
+    );
+    let (track, seg, start, end, ..) = GENES[1];
+    for scale in [1.0f32, 2.0] {
+        let s = f64::from(scale);
+        let img = export(&mut r, &chart, &[genes()], scale);
+        save(&format!("genomic-range-ring-{scale}x"), &img);
+        let (x0, y) = data_to_px(&chart, genomic.locate(seg, start).unwrap(), track, s);
+        let (x1, _) = data_to_px(&chart, genomic.locate(seg, end).unwrap(), track, s);
+        let mut near = 0;
+        let mut far = 0;
+        for (i, p) in img.rgba.chunks_exact(4).enumerate() {
+            if !is_magenta(p) {
+                continue;
+            }
+            let (x, py) = (
+                (i as u32 % img.width) as f64 + 0.5,
+                (i as u32 / img.width) as f64 + 0.5,
+            );
+            if x > x0 - 4.0 * s && x < x1 + 4.0 * s && (py - y).abs() < 40.0 * s {
+                near += 1;
+            } else {
+                far += 1;
+            }
+        }
+        assert!(near > 40, "{scale}x: {near} ring pixels on the bar");
+        assert_eq!(far, 0, "{scale}x: ring pixels away from the bar");
+    }
+    let len = |id: &str| {
+        matches!(id, "trk" | "gseg" | "start" | "end" | "low" | "high").then_some(GENES.len())
+    };
+    let mut config = chart.config().clone();
+    config.picked_data.as_mut().unwrap().refs[0] = PickedDataRef::HistogramBin {
+        source_id: None,
+        series_id: "genes".into(),
+        bin_index: 0,
+        half: None,
+    };
+    // Horizontal bars step along y.
+    assert_eq!(config.step_selection(&[genes()], 0, 1, len), Ok(true));
+    assert!(matches!(
+        config.picked_data.as_ref().unwrap().refs[0],
+        PickedDataRef::HistogramBin { bin_index: 1, .. }
     ));
 }

@@ -383,6 +383,11 @@ impl NearestStarts {
             _charge: Some(table.shared_charge()),
         }
     }
+
+    /// The table's buffer.
+    pub(crate) fn buffer(&self) -> &wgpu::Buffer {
+        &self.buffer
+    }
 }
 
 /// The atoms a molecule's bond slot reads (#560), or the residues of a

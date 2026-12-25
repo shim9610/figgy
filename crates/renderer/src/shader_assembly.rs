@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 123;
+pub const FRAGMENT_COUNT: usize = 125;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -158,6 +158,8 @@ fragment_table!(
     "data_render/common/range_bars.wgsl",
     "data_render/common/range_bars_entry.wgsl",
     "data_render/common/range_links.wgsl",
+    "data_render/common/range_place.wgsl",
+    "data_render/common/range_place_genomic.wgsl",
     "data_render/common/sample_validity.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/style.wgsl",
@@ -446,6 +448,11 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "line_emit",
         crate::data_render::LINE_EMIT_SHADER_BY_SET.full,
     ),
+    #[cfg(feature = "genomic")]
+    (
+        "bar_range_genomic",
+        crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET.full,
+    ),
     ("errorbar", crate::data_render::ERRORBAR_SHADER),
     (
         "errorbar_emit",
@@ -547,6 +554,11 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         crate::data_render::LINE_GENOMIC_SHADER_BY_SET,
     ),
     ("line_emit", crate::data_render::LINE_EMIT_SHADER_BY_SET),
+    #[cfg(feature = "genomic")]
+    (
+        "bar_range_genomic",
+        crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET,
+    ),
     ("errorbar", crate::data_render::ERRORBAR_SHADER_BY_SET),
     (
         "errorbar_emit",
@@ -1896,7 +1908,8 @@ mod tests {
                     wedge,
                     slot,
                     slots,
-                }; "_reserved0" = _reserved + 0, "_reserved1" = _reserved + 4, "_reserved2" = _reserved + 8
+                    genomic_segment,
+                }; "_reserved1" = _reserved + 0, "_reserved2" = _reserved + 4
             ),
             transform("bar", "Transform"),
             mirror!(
