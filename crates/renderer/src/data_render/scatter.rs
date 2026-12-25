@@ -484,6 +484,12 @@ pub struct ColumnScatterLayer<'a> {
     /// 3D pipeline, drawn into the panel composite with the depth test by
     /// `issue_series_surfaces`. `None` for every other series.
     pub view3d: Option<super::surface_mesh::View3dBinding>,
+    /// A series on a genomic axis (#645): its x and y segment columns, the
+    /// x column as filler for an axis that is not genomic. `pipeline` is a
+    /// genomic pipeline and `transform_bg` the panel's genomic group 0;
+    /// the columns are bound at slots 3 and 4 (precise) or 6 and 7
+    /// (mapped). `None` for every other series.
+    pub segments: Option<[ColumnHandle; 2]>,
 }
 impl ColumnScatterLayer<'_> {
     /// The lanes of each vertex slot the scatter draw binds (#630): slot 0 is the
@@ -497,6 +503,19 @@ impl ColumnScatterLayer<'_> {
             [self.style_index, self.color_value, self.size_value],
             self.third,
         )
+        .with_segments(self.style_map_bg.is_some(), self.segments)
+    }
+}
+
+impl super::SlotLanes {
+    /// These lanes with a genomic series' segment columns at their slots
+    /// (#645): 3 and 4, or 6 and 7 mapped.
+    pub(crate) fn with_segments(self, mapped: bool, segments: Option<[ColumnHandle; 2]>) -> Self {
+        let Some([x, y]) = segments else {
+            return self;
+        };
+        let first = if mapped { 6 } else { 3 };
+        self.with_column(first, &x).with_column(first + 1, &y)
     }
 }
 
@@ -541,6 +560,8 @@ pub struct ColumnPickRingLayer<'a> {
     /// See [`ColumnScatterLayer::view3d`]: the ring of a 3D series, in the
     /// live slot through `vs_pick_ring_3d`.
     pub view3d: Option<super::surface_mesh::View3dBinding>,
+    /// See [`ColumnScatterLayer::segments`]: the ring of a genomic series.
+    pub segments: Option<[ColumnHandle; 2]>,
 }
 impl ColumnPickRingLayer<'_> {
     /// The lanes of each vertex slot the pick ring binds (#630): slot 0 is the
@@ -554,5 +575,6 @@ impl ColumnPickRingLayer<'_> {
             [self.style_index, self.color_value, self.size_value],
             self.third,
         )
+        .with_segments(self.style_map_bg.is_some(), self.segments)
     }
 }

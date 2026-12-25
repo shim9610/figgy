@@ -444,6 +444,19 @@ impl Renderer {
             &self.transform_bgl,
             &transform_buffer,
         );
+        // The ink pass draws a genomic series through its genomic entry,
+        // so the panel has its start table (#645).
+        #[cfg(feature = "genomic")]
+        let mut genomic = None;
+        #[cfg(feature = "genomic")]
+        data_render::GenomicStarts::refresh(
+            &mut genomic,
+            &self.device,
+            &self.queue,
+            &self.gpu_ledger,
+            &transform_buffer,
+            config,
+        )?;
         Ok(ChartView {
             grid_texture: grid.texture,
             grid_bind_group: grid.bind_group,
@@ -464,6 +477,8 @@ impl Renderer {
             },
             transform_buffer,
             transform_bg,
+            #[cfg(feature = "genomic")]
+            genomic,
             content_revision: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             stream_revision: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             panel_rect,

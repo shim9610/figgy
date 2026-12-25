@@ -99,7 +99,10 @@ pub fn starts_table_bytes(axes: [Option<&model::genomic::GenomicAxis>; 2]) -> Op
 /// [`starts_table_bytes`] bytes, as `common/genomic.wgsl` reads it: the
 /// header, then each table by segment index, a hidden segment as NaN.
 /// `false` when `dst` is not that size or a count does not fit a `u32`.
-pub fn write_starts(axes: [Option<&model::genomic::GenomicAxis>; 2], dst: &mut [u8]) -> bool {
+pub fn write_starts(
+    axes: [Option<&model::genomic::GenomicAxis>; 2],
+    dst: &mut wgpu::WriteOnly<'_, [u8]>,
+) -> bool {
     if starts_table_bytes(axes) != Some(dst.len() as u64) {
         return false;
     }
@@ -114,8 +117,11 @@ pub fn write_starts(axes: [Option<&model::genomic::GenomicAxis>; 2], dst: &mut [
     };
     let mut put = |pair: usize, words: [u32; 2]| {
         let at = pair * PAIR_BYTES as usize;
-        dst[at..at + 4].copy_from_slice(&words[0].to_le_bytes());
-        dst[at + 4..at + 8].copy_from_slice(&words[1].to_le_bytes());
+        let mut bytes = [0u8; PAIR_BYTES as usize];
+        bytes[..4].copy_from_slice(&words[0].to_le_bytes());
+        bytes[4..].copy_from_slice(&words[1].to_le_bytes());
+        dst.slice(at..at + PAIR_BYTES as usize)
+            .copy_from_slice(&bytes);
     };
     let nan = f32::NAN.to_bits();
     put(0, [x_count, y_base]);
@@ -135,6 +141,128 @@ pub fn write_starts(axes: [Option<&model::genomic::GenomicAxis>; 2], dst: &mut [
     true
 }
 
+/// A panel's start table and its group 0 (#645): the table buffer, the
+/// bind group with the panel's transform beside it, and the axes it was
+/// written from.
+///
+/// `source` holds the configuration's own segment, order and gap values
+/// (the `Arc`s are shared, not copied): a later configuration whose tables
+/// are the same allocations with the same gap is the table already written
+/// ("shared storage" in "Identity and staleness checks",
+/// `ARCHITECTURE.md`). Any other edit writes the table again.
+pub struct GenomicStarts {
+    buffer: crate::gpu_memory::TrackedBuffer,
+    pub(crate) bind_group: wgpu::BindGroup,
+    source: [Option<model::genomic::GenomicAxis>; 2],
+}
+
+/// Whether two axes are the same tables: shared segment and order storage
+/// and the same gap fraction.
+fn same_axis(
+    a: Option<&model::genomic::GenomicAxis>,
+    b: Option<&model::genomic::GenomicAxis>,
+) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            std::sync::Arc::ptr_eq(&a.segments, &b.segments)
+                && match (&a.order, &b.order) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                    _ => false,
+                }
+                && a.gap_fraction.to_bits() == b.gap_fraction.to_bits()
+        }
+        _ => false,
+    }
+}
+
+impl GenomicStarts {
+    /// Bring `slot` to `config`'s genomic axes: drop it when the panel has
+    /// none, keep it when the axes are the tables it holds, write the
+    /// table in place when only the values changed at the same size, and
+    /// create a mapped buffer written directly otherwise. `transform` is
+    /// the panel's transform uniform, bound beside the table.
+    pub fn refresh(
+        slot: &mut Option<Self>,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        ledger: &std::sync::Arc<crate::gpu_memory::GpuLedger>,
+        transform: &wgpu::Buffer,
+        config: &Config,
+    ) -> crate::Result<()> {
+        let Some(axes) = genomic_axes(config) else {
+            *slot = None;
+            return Ok(());
+        };
+        if let Some(held) = slot.as_ref()
+            && same_axis(held.source[0].as_ref(), axes[0])
+            && same_axis(held.source[1].as_ref(), axes[1])
+        {
+            return Ok(());
+        }
+        let bytes = starts_table_bytes(axes).ok_or(crate::FiggyError::internal(
+            "a genomic start table past the address space",
+        ))?;
+        let source = [axes[0].cloned(), axes[1].cloned()];
+        if let Some(held) = slot.as_mut()
+            && held.buffer.size() == bytes
+            && let Some(size) = wgpu::BufferSize::new(bytes)
+            && let Some(mut view) = queue.write_buffer_with(&held.buffer, 0, size)
+        {
+            if !write_starts(axes, &mut view.slice(..)) {
+                return Err(crate::FiggyError::internal(
+                    "the genomic start table layout",
+                ));
+            }
+            held.source = source;
+            return Ok(());
+        }
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("figgy genomic starts"),
+            size: bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: true,
+        });
+        let written = match buffer.slice(..).get_mapped_range_mut() {
+            Ok(mut mapped) => write_starts(axes, &mut mapped.slice(..)),
+            Err(_) => false,
+        };
+        buffer.unmap();
+        if !written {
+            return Err(crate::FiggyError::internal(
+                "the genomic start table layout",
+            ));
+        }
+        let buffer = crate::gpu_memory::TrackedBuffer::new(
+            ledger,
+            crate::gpu_memory::GpuResourceKind::Uniform,
+            buffer,
+        );
+        let layout = create_genomic_transform_bind_group_layout(device);
+        let bind_group = create_genomic_transform_bind_group(device, &layout, transform, &buffer);
+        *slot = Some(Self {
+            buffer,
+            bind_group,
+            source,
+        });
+        Ok(())
+    }
+
+    /// The table buffer, bound beside a `Panels` piece's transform.
+    pub fn buffer(&self) -> &wgpu::Buffer {
+        &self.buffer
+    }
+
+    /// Whether this table was written from `config`'s genomic axes.
+    pub fn matches(&self, config: &Config) -> bool {
+        genomic_axes(config).is_some_and(|axes| {
+            same_axis(self.source[0].as_ref(), axes[0])
+                && same_axis(self.source[1].as_ref(), axes[1])
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,7 +280,10 @@ mod tests {
         let bytes = starts_table_bytes(axes).unwrap();
         assert_eq!(bytes, (2 + 3) * 8);
         let mut table = vec![0u8; bytes as usize];
-        assert!(write_starts(axes, &mut table));
+        assert!(write_starts(
+            axes,
+            &mut wgpu::WriteOnly::from_mut(&mut table[..])
+        ));
         let word = |i: usize| u32::from_le_bytes(table[i * 4..i * 4 + 4].try_into().unwrap());
         assert_eq!([word(0), word(1), word(2)], [3, 5, 0]);
         assert!(f32::from_bits(word(3)).is_nan());
@@ -160,6 +291,9 @@ mod tests {
         assert_eq!(f32::from_bits(word(4)), 30.0);
         assert!(f32::from_bits(word(6)).is_nan());
         assert_eq!(f32::from_bits(word(8)), 0.0);
-        assert!(!write_starts(axes, &mut table[..8]));
+        assert!(!write_starts(
+            axes,
+            &mut wgpu::WriteOnly::from_mut(&mut table[..8])
+        ));
     }
 }

@@ -284,6 +284,13 @@ impl Config {
                         crate::RuleKind::GenomicAxisPlacement,
                     ));
                 }
+                // The stylized draw styles have no genomic entries.
+                if !matches!(self.draw_style, crate::config::DrawStyle::Precise) {
+                    return Err(ConfigError::chart(
+                        "draw_style",
+                        crate::RuleKind::GenomicDrawStyle,
+                    ));
+                }
             }
             // Group headers (#203) run along a categorical x axis.
             if axis.category_groups.is_some()
@@ -1050,6 +1057,14 @@ mod tests {
         assert_eq!(
             with(&|c| c.bottom_x.genomic = Some(genomic().with_order(Some(vec![0, 0].into())))),
             Err(("bottom_x", crate::RuleKind::GenomicOrder))
+        );
+        // The stylized draw styles have no genomic entries.
+        assert_eq!(
+            with(&|c| {
+                c.bottom_x.genomic = Some(genomic());
+                c.draw_style = crate::config::DrawStyle::Sketch(Default::default());
+            }),
+            Err(("draw_style", crate::RuleKind::GenomicDrawStyle))
         );
         // The angle axis of a polar chart winds the genome; its radius
         // axis cannot.

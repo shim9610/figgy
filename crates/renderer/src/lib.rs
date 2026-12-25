@@ -156,6 +156,9 @@ pub use ::model::bounded_sources::{BoxColumn, BoxField};
 /// The model's default builders, behind the `helpers` feature (#266).
 #[cfg(feature = "helpers")]
 pub use ::model::default;
+/// Genomic coordinate axes (#645): the segment table a `bottom_x` or
+/// `left_y` places data on, by segment and position.
+pub use ::model::genomic;
 /// The chart chrome's placement, from the model (#160): where every grid
 /// line, axis, tick and tick label goes. The renderer's machinery, public
 /// for its own tests (`test-internals`).
