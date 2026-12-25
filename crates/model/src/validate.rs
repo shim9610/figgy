@@ -103,6 +103,13 @@ fn validate_axis_range(field: &'static str, axis: &AxisOptions) -> Result<(), Co
         return fail(crate::RuleKind::AxisCrossAt);
     }
     if let Some(genomic) = &axis.genomic {
+        // Without the `genomic` feature the renderer draws no genomic
+        // axis, so it refuses one by name (#620, #645).
+        if cfg!(not(feature = "genomic")) {
+            return fail(crate::RuleKind::FeatureDisabled {
+                feature: "genomic".into(),
+            });
+        }
         if let Err(error) = genomic.validate() {
             return fail(match error {
                 crate::genomic::GenomicAxisError::Empty => crate::RuleKind::GenomicAxisEmpty,

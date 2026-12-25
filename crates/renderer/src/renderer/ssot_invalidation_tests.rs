@@ -2179,6 +2179,7 @@ fn config_fields_are_classified() {
         breaks: _, // breaks (None -> Some) + break_edits(): ranges/style/gap Packed, mark/frames Prefix
         unit: _,   // axis!(...).unit + bar!/overlay! + log_unit_edits(): Prefix
         category_bands: _, // category_edits(): bottom Changed, top Unchanged
+        genomic: _, // genomic_axis_edits(): segments/order/gap rewrite the start table, no upload
     } = model::internal::fields::axis_options(top_x);
     let model::internal::fields::LabelStyleFields {
         visible: _,

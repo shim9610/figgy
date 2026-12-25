@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 117;
+pub const FRAGMENT_COUNT: usize = 119;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -134,8 +134,9 @@ fragment_table!(
     "data_render/common/field_paint.wgsl",
     "data_render/common/field_polar.wgsl",
     "data_render/common/field_polar_basic.wgsl",
-    "data_render/common/hex_lattice_check.wgsl",
+    "data_render/common/genomic.wgsl",
     "data_render/common/grid_pair.wgsl",
+    "data_render/common/hex_lattice_check.wgsl",
     "data_render/common/label_quad.wgsl",
     "data_render/common/line_step.wgsl",
     "data_render/common/line_stroke.wgsl",
@@ -182,8 +183,9 @@ fragment_table!(
     "data_render/molecule/molecule_shared.wgsl",
     "data_render/parallel_columnar.wgsl",
     "data_render/scatter_columnar.wgsl",
-    "data_render/scatter_entry.wgsl",
     "data_render/scatter_emit.wgsl",
+    "data_render/scatter_entry.wgsl",
+    "data_render/scatter_genomic_entry.wgsl",
     "data_render/surface_mesh/surface_entry.wgsl",
     "data_render/surface_mesh/surface_input_grid.wgsl",
     "data_render/surface_mesh/surface_input_mesh.wgsl",
@@ -421,6 +423,11 @@ pub(crate) use assembled_by_set_step;
 #[cfg(any(test, feature = "test-internals"))]
 pub const MODULES: &[(&str, Assembled)] = &[
     ("scatter", crate::data_render::SCATTER_SHADER),
+    #[cfg(feature = "genomic")]
+    (
+        "scatter_genomic",
+        crate::data_render::SCATTER_GENOMIC_SHADER_BY_SET.full,
+    ),
     (
         "scatter_emit",
         crate::data_render::SCATTER_EMIT_SHADER_BY_SET.full,
@@ -510,6 +517,11 @@ pub const MODULES: &[(&str, Assembled)] = &[
 #[cfg(any(test, feature = "test-internals", target_arch = "wasm32"))]
 pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     ("scatter", crate::data_render::SCATTER_SHADER_BY_SET),
+    #[cfg(feature = "genomic")]
+    (
+        "scatter_genomic",
+        crate::data_render::SCATTER_GENOMIC_SHADER_BY_SET,
+    ),
     (
         "scatter_emit",
         crate::data_render::SCATTER_EMIT_SHADER_BY_SET,
