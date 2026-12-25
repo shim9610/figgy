@@ -1269,7 +1269,7 @@ fn errorbar_sketch_offset(amp: f32, seed: u32, seg: u32, at_a: bool) -> f32
 struct StrokeFloor { extent: f32, weight: f32 };
 fn stroke_floor(extent_px: f32) -> StrokeFloor
 struct RectFloor { rect: vec4<f32>, weight: f32 };
-fn rect_floor(rect: vec4<f32>, px_per_unit: vec2<f32>) -> RectFloor
+fn rect_floor(rect: vec4<f32>, px_per_unit: vec2<f32>, across: vec2<bool>) -> RectFloor
 ```
 
 - Quad `seg` (`vi / 6`): 0 the Y stem from `y - err_y_lo` to
@@ -1307,8 +1307,11 @@ fn rect_floor(rect: vec4<f32>, px_per_unit: vec2<f32>) -> RectFloor
   centre across wherever it falls, so a stroke `w < 1` px wide leaves `w`
   px of ink on a single-sample target instead of vanishing between pixel
   centres; a stroke a pixel or wider is drawn as given, unchanged.
-  `rect_floor` does the same for each side of a rect, keeping a side a
-  pixel or wider exactly and the corners' order. The weight is one value
+  `rect_floor` does the same for the sides of a rect that `across` names,
+  the stroke's width (a whisker's across the position axis, a connector's
+  across the value axis, a histogram border's across its edge, both sides
+  of a histogram body), never its length; a side a pixel or wider or not
+  named keeps its coordinates exactly, and the corners keep their order. The weight is one value
   per quad, folded into the colour the vertex already passes where it has
   one (mapped error bars, box plot strokes, range bar whiskers and
   connectors, histogram bars), one flat value otherwise (precise and

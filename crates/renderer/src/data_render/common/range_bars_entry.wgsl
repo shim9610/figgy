@@ -17,9 +17,9 @@ fn vs_range_bars(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u
         return range_body_vertex(vi, row, bar, resolved, fill);
     }
     if (quad == RANGE_QUAD_WHISKER) {
-        return range_flat_vertex(vi, range_whisker(row, bar), range_slot_fill(RANGE_SLOT_WHISKER, fill));
+        return range_flat_vertex(vi, range_whisker(row, bar), range_slot_fill(RANGE_SLOT_WHISKER, fill), false);
     }
-    return range_flat_vertex(vi, range_connector(row, bar, resolved), range_slot_fill(RANGE_SLOT_CONNECTOR, resolved.fill_color_premul));
+    return range_flat_vertex(vi, range_connector(row, bar, resolved), range_slot_fill(RANGE_SLOT_CONNECTOR, resolved.fill_color_premul), true);
 }
 
 @fragment

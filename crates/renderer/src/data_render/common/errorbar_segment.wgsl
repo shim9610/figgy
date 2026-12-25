@@ -247,22 +247,25 @@ fn stroke_floor(extent_px: f32) -> StrokeFloor {
 }
 
 // `rect` (x0, y0, x1, y1), `px_per_unit` pixels per unit along x and y,
-// with each side under a pixel grown about its centre to one pixel (its
-// corners keep their order), and the product of the two weights. A side a
-// pixel or wider keeps its coordinates exactly.
+// with each side that `across` names (its stroke's width: x, y or both)
+// grown about its centre to one pixel when it is under one (its corners
+// keep their order), and the product of those sides' weights. A side a
+// pixel or wider, and a side `across` does not name (a stroke's length),
+// keeps its coordinates exactly.
 struct RectFloor {
     rect: vec4<f32>,
     weight: f32,
 };
 
-fn rect_floor(rect: vec4<f32>, px_per_unit: vec2<f32>) -> RectFloor {
+fn rect_floor(rect: vec4<f32>, px_per_unit: vec2<f32>, across: vec2<bool>) -> RectFloor {
     let size = (rect.zw - rect.xy) * px_per_unit;
     let fx = stroke_floor(size.x);
     let fy = stroke_floor(size.y);
     // Half the growth in units, signed with the side's direction; zero for
-    // a side a pixel or wider or of zero width.
-    let grow = select(vec2<f32>(0.0), (vec2<f32>(fx.extent, fy.extent) - abs(size)) * 0.5 / px_per_unit, abs(size) > vec2<f32>(0.0)) * sign(size);
-    return RectFloor(vec4<f32>(rect.xy - grow, rect.zw + grow), fx.weight * fy.weight);
+    // a side a pixel or wider, of zero width or not named.
+    let grow = select(vec2<f32>(0.0), (vec2<f32>(fx.extent, fy.extent) - abs(size)) * 0.5 / px_per_unit, across & (abs(size) > vec2<f32>(0.0))) * sign(size);
+    let weight = select(1.0, fx.weight, across.x) * select(1.0, fy.weight, across.y);
+    return RectFloor(vec4<f32>(rect.xy - grow, rect.zw + grow), weight);
 }
 
 // ───── per-point error-bar styles (Precise) ─────

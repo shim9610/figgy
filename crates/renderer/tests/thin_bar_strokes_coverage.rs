@@ -471,3 +471,50 @@ fn thin_histogram_borders_and_bodies_keep_their_ink() {
         assert_strokes("narrow histogram bodies", width_px, &narrow);
     }
 }
+
+/// Only a stroke's width takes the one-pixel floor, not its length: 40
+/// wicks three pixels wide whose low and high lie half a pixel apart draw
+/// in their full colour where they draw, never weighed down by their
+/// length, as before #765.
+#[test]
+fn short_range_bar_wicks_keep_their_colour() {
+    let mut r = harness::renderer_bgra();
+    r.add_column("pos", &col((0..COUNT).map(|i| i as f64).collect()))
+        .unwrap();
+    // The bodies sit well away from the wicks, which span 0.1 of the value
+    // axis's 100: half a pixel at 500 px.
+    r.add_column("start", &col(vec![10.0; COUNT])).unwrap();
+    r.add_column("end", &col(vec![20.0; COUNT])).unwrap();
+    r.add_column("low", &col(vec![70.0; COUNT])).unwrap();
+    r.add_column("high", &col(vec![70.1; COUNT])).unwrap();
+    let mut series = RangeBarSeries::new(BLUE, "start")
+        .with_style(flat_style())
+        .with_color_by(RangeColor::Single)
+        .with_labels(CategoryBarSeriesLabels::default());
+    series.whiskers = Some(RangeWhiskers::new("low", "high", 3.0).with_color(Some(RED)));
+    let series = [SeriesConfig::new(
+        "ranges",
+        "pos",
+        "end",
+        DataRenderType::RangeBars(series),
+    )];
+    let chart = bare_chart(true);
+    let img = screen(&mut r, &chart, &series, 1.0);
+    let bg = background(&img);
+    let (y0, y1) = (
+        value_row(&chart, 75.0, 1.0) as i64,
+        value_row(&chart, 65.0, 1.0) as i64,
+    );
+    let mut drawn = 0;
+    for y in y0..=y1 {
+        for x in 0..i64::from(img.width) {
+            let s = share(&img, x, y, bg, RED);
+            assert!(
+                !(0.02..0.98).contains(&s),
+                "a wick pixel at ({x}, {y}) is weighed down to {s:.2}"
+            );
+            drawn += usize::from(s >= 0.98);
+        }
+    }
+    assert!(drawn > 0, "no wick drew");
+}
