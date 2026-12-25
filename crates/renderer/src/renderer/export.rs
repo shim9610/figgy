@@ -184,7 +184,7 @@ pub enum ExportScope {
 ///   [`FiggyError::GpuResourceLimit`].
 /// - `clear` is the background, fully transparent by default. A vector
 ///   export draws it as a rectangle under everything.
-/// - `vector_data` is how an SVG export writes the data layer
+/// - `vector_data` is how an SVG or PDF export writes the data layer
 ///   ([`VectorData`]); the raster exports do not read it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
@@ -205,7 +205,8 @@ pub enum VectorData {
     Image,
     /// The data marks as vector content, placed and styled on the GPU by
     /// the draw's own shader code and read back in chunks of
-    /// [`VECTOR_MARKS_CHUNK_BYTES`]. SVG only; the series that can be
+    /// [`VECTOR_MARKS_CHUNK_BYTES`], in the SVG and the PDF export alike
+    /// (the PDF since #752's phase 6); the series that can be
     /// written this way are listed in `USAGE.md`, and a document with any
     /// other series fails with [`FiggyError::VectorDataUnsupported`]
     /// instead of falling back to an image.
@@ -819,7 +820,6 @@ impl Renderer {
         };
         let prepare = |renderer: &mut Self| {
             renderer.export_begin(&series)?;
-            renderer.vector_data_begin(!pdf, options)?;
             let frame =
                 renderer.prepare_export(&chart, &series, options.scale, ExportScope::Document)?;
             let marks = check_vector_data(&frame, &series, options)?;
@@ -1143,10 +1143,7 @@ impl Renderer {
                 (&chart, series.as_slice())
             }
         };
-        if let Err(error) = self
-            .export_begin(series)
-            .and_then(|()| self.vector_data_begin(F::MARKS, options))
-        {
+        if let Err(error) = self.export_begin(series) {
             self.end_monotonic_export(&transient);
             return Err(error);
         }
@@ -1271,7 +1268,6 @@ impl Renderer {
         options: ExportOptions,
     ) -> Result<F::Output> {
         self.export_begin(series)?;
-        self.vector_data_begin(F::MARKS, options)?;
         #[cfg(target_arch = "wasm32")]
         let result = self.export_vector_inner::<F>(chart, series, options).await;
 
@@ -1302,21 +1298,6 @@ impl Renderer {
         }
         crate::vector_export::document_file::<F>(self, &mut frame, series, options.clear, marks)
             .await
-    }
-
-    /// A vector export's check of its data mode before it prepares (#752):
-    /// marks are written by the SVG export only.
-    fn vector_data_begin(&self, svg: bool, options: ExportOptions) -> Result<()> {
-        if options.vector_data != VectorData::Marks {
-            return Ok(());
-        }
-        if !svg {
-            return Err(FiggyError::InvalidConfig {
-                field: "ExportOptions.vector_data",
-                kind: crate::RuleKind::VectorMarksSvgOnly,
-            });
-        }
-        Ok(())
     }
 
     pub(super) async fn export_rgba_with_clear_scoped(

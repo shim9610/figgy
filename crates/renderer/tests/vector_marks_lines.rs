@@ -14,6 +14,12 @@
 use test_gpu::BlockOn as _;
 #[path = "support/harness.rs"]
 mod harness;
+#[path = "support/pdf_raster.rs"]
+mod pdf_raster;
+#[path = "support/pdf_structure.rs"]
+mod pdf_structure;
+#[path = "support/svg_parts.rs"]
+mod svg_parts;
 #[path = "support/svg_raster.rs"]
 mod svg_raster;
 #[path = "support/gpu.rs"]
@@ -94,12 +100,21 @@ fn assert_written_as_drawn(r: &mut Renderer, chart: &Chart, series: &[SeriesConf
             !text.contains("<image"),
             "{name} at {scale}x: a marks export embeds no data image"
         );
+        let drawn = png(r, chart, series, scale);
         svg_raster::assert_same_picture(
-            &png(r, chart, series, scale),
+            &drawn,
             &svg_raster::rasterize(&text),
             reach(scale),
             8,
             &format!("{name} at {scale}x"),
+        );
+        let size = (drawn.width, drawn.height);
+        svg_raster::assert_same_picture(
+            &drawn,
+            &pdf_raster::marks_picture(r, chart, series, scale, &text, size),
+            reach(scale),
+            8,
+            &format!("{name} at {scale}x, PDF"),
         );
     }
 }

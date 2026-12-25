@@ -487,7 +487,6 @@ rule_kinds! {
         ColorbarCategorical => "a colourbar axis cannot be categorical",
         RgbaBufferLength => "the RGBA8 buffer length is not width * height * 4",
         VectorExportWholeDocument => "a vector export renders the whole document",
-        VectorMarksSvgOnly => "vector data marks are written by the SVG export only",
         FitPadding => "padding must be finite and non-negative",
         FitScopeLayer => "a fit scope names a layer the chart does not have",
         LayerOutsideChart => "a layer's area lies outside the chart area",
@@ -2577,10 +2576,6 @@ mod tests {
             (
                 RuleKind::VectorExportWholeDocument,
                 "a vector export renders the whole document",
-            ),
-            (
-                RuleKind::VectorMarksSvgOnly,
-                "vector data marks are written by the SVG export only",
             ),
             (
                 RuleKind::FitPadding,

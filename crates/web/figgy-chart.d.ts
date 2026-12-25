@@ -63,8 +63,8 @@ import type {
 } from "./figgy-types";
 
 /** A map link (`linkMap`), an opaque handle of the wasm page. */
-/** Options of an SVG export (#752). */
-export interface FiggyExportSvgOptions {
+/** Options of an SVG or PDF export (#752). */
+export interface FiggyExportVectorOptions {
   /**
    * `"image"` (the default) embeds each panel's data as an image of the
    * pixels the PNG export draws; `"marks"` writes the data marks as vector
@@ -179,8 +179,8 @@ export declare class FiggyChartElement extends HTMLElement {
   frame(): void;
   free(): void;
   exportPng(scale?: number): Promise<Uint8Array>;
-  exportSvg(scale?: number, options?: FiggyExportSvgOptions): Promise<string>;
-  exportPdf(scale?: number): Promise<Uint8Array>;
+  exportSvg(scale?: number, options?: FiggyExportVectorOptions): Promise<string>;
+  exportPdf(scale?: number, options?: FiggyExportVectorOptions): Promise<Uint8Array>;
   exportPngMonotonic(scale: number, sources: FiggyMonotonicSource[]): Promise<Uint8Array>;
   exportSvgMonotonic(scale: number, sources: FiggyMonotonicSource[]): Promise<string>;
   exportPdfMonotonic(scale: number, sources: FiggyMonotonicSource[]): Promise<Uint8Array>;
@@ -429,8 +429,8 @@ export declare class FiggyPage {
   firstFrameReady(chart: string): Promise<void>;
   seriesReady(chart: string): Promise<void>;
   exportPng(chart: string, scale: number): Promise<Uint8Array>;
-  exportSvg(chart: string, scale: number, options?: FiggyExportSvgOptions): Promise<string>;
-  exportPdf(chart: string, scale: number): Promise<Uint8Array>;
+  exportSvg(chart: string, scale: number, options?: FiggyExportVectorOptions): Promise<string>;
+  exportPdf(chart: string, scale: number, options?: FiggyExportVectorOptions): Promise<Uint8Array>;
   pickPoint(chart: string, x: number, y: number, maxDistancePx: number): Promise<FiggyPointPick | null>;
   pickData(chart: string, x: number, y: number, maxDistancePx: number): Promise<FiggyDataPick | null>;
   selectionDetails(chart: string): Promise<FiggySelectionDetails | null>;

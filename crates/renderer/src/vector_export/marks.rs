@@ -393,6 +393,17 @@ pub(crate) fn marker_as_paths<O: VectorOut + ?Sized>(out: &mut O, marker: &Marke
             filled,
             stroke_half,
         } => {
+            if radius == 0.0 {
+                // The stroke of an outline shrunk to its centre is a disc
+                // of the stroke's half width; a fill covers nothing (as
+                // the SVG writer's `marker`).
+                if !filled || outline.segments {
+                    out.begin_path(PathPaint::Fill(marker.color));
+                    circle_path(marker.center, stroke_half, &mut |s| out.segment(s));
+                    out.end_path();
+                }
+                return;
+            }
             let paint = if filled && !outline.segments {
                 PathPaint::Fill(marker.color)
             } else {
