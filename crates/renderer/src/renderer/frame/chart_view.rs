@@ -31,6 +31,11 @@ pub struct ChartView {
     pub(in crate::renderer) layer_stamps: ChartViewLayerStamps,
     pub(in crate::renderer) transform_buffer: TrackedBuffer,
     pub(in crate::renderer) transform_bg: wgpu::BindGroup,
+    /// The panel's genomic start table and the group 0 of its genomic
+    /// entries (#645), present only while the panel has a genomic axis.
+    /// Kept to the configuration by every raster refresh.
+    #[cfg(feature = "genomic")]
+    pub(in crate::renderer) genomic: Option<data_render::GenomicStarts>,
     /// Moves on every content change, so a prepared token can tell it is
     /// stale. The cell's allocation is also the panel's identity (the
     /// resident display cache keys on it), so it is created once and never

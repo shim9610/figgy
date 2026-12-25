@@ -342,22 +342,78 @@ pub(crate) fn each_measured_category_tick_label(
     side: Side,
     measure: &dyn MeasureText,
     position: impl Fn(f64) -> (f32, f32),
-    mut each: impl FnMut(TickText<'_>, (f32, f32), MeasuredTick),
+    each: impl FnMut(TickText<'_>, (f32, f32), MeasuredTick),
 ) {
+    // Only the categories centred in the axis' window are named (#205).
+    let (from, to) = axis.data_range();
+    let first = (from.ceil().max(0.0) as usize).min(categories.len());
+    let end = ((to.floor() + 1.0).max(0.0) as usize).min(categories.len());
+    // A category's rich label (#203) is drawn, and measured, in place of
+    // its plain one.
+    let labels = || {
+        categories[first..end]
+            .iter()
+            .zip(first..)
+            .map(|(category, index)| {
+                let text = match &category.rich_label {
+                    Some(rich) => TickText::Power(rich),
+                    None => TickText::Plain(category.label.as_str()),
+                };
+                (text, index as f64)
+            })
+    };
+    each_measured_staggered_label(axis, side, measure, position, labels, each);
+}
+
+/// Every segment name of a genomic axis (#645) with its position, at the
+/// segment's midpoint, in drawing order, measured, placed and staggered as
+/// [`each_measured_category_tick_label`] names categories: every drawn
+/// segment whose midpoint lies in the axis' range is named.
+#[cfg(feature = "genomic")]
+pub(crate) fn each_measured_genomic_tick_label(
+    axis: &AxisOptions,
+    genomic: &crate::genomic::GenomicAxis,
+    side: Side,
+    measure: &dyn MeasureText,
+    position: impl Fn(f64) -> (f32, f32),
+    each: impl FnMut(TickText<'_>, (f32, f32), MeasuredTick),
+) {
+    let (from, to) = axis.data_range();
+    let (low, high) = (from.min(to), from.max(to));
+    let labels = || {
+        genomic
+            .labels()
+            .filter(move |&(_, middle)| (low..=high).contains(&middle))
+            .map(|(name, middle)| (TickText::Plain(name), middle))
+    };
+    each_measured_staggered_label(axis, side, measure, position, labels, each);
+}
+
+/// The labels `labels` hands out (each time it is called, the same labels
+/// in the same order), measured and placed at their values like plain
+/// numeric labels in the axis' label style, and staggered over the fewest
+/// rows that keep each row clear (`stagger_rows`), each row one label's
+/// extent (plus a quarter em) further from the axis. An empty label keeps
+/// its slot and draws nothing. Each label is measured once per call
+/// (#450): its box goes into a scratch list the row count, the row step
+/// and the walk read, dropped when the call returns.
+fn each_measured_staggered_label<'t, I>(
+    axis: &AxisOptions,
+    side: Side,
+    measure: &dyn MeasureText,
+    position: impl Fn(f64) -> (f32, f32),
+    labels: impl Fn() -> I,
+    mut each: impl FnMut(TickText<'_>, (f32, f32), MeasuredTick),
+) where
+    I: Iterator<Item = (TickText<'t>, f64)>,
+{
     let ls = &axis.label_style;
     if !(ls.visible && ls.label_visible) {
         return;
     }
-    // A category's rich label (#203) is drawn, and measured, in place of
-    // its plain one.
-    let text_of = |index: usize| match &categories[index].rich_label {
-        Some(rich) => TickText::Power(rich),
-        None => TickText::Plain(categories[index].label.as_str()),
-    };
     let row = tick_row_extents(axis, measure);
-    let placed = |index: usize| {
-        let text = text_of(index);
-        let position = position(index as f64);
+    let placed = |(text, value): (TickText<'_>, f64)| {
+        let position = position(value);
         let metrics = match &text {
             TickText::Plain(plain) => measure.measure_plain(plain, &ls.label_font, ls.font_size),
             TickText::Power(rich) => measure.measure_rich(rich),
@@ -376,19 +432,15 @@ pub(crate) fn each_measured_category_tick_label(
         };
         (empty, position, label_rect(origin, metrics), metrics)
     };
-    // Only the categories centred in the axis' window are named (#205).
-    let (from, to) = axis.data_range();
-    let first = (from.ceil().max(0.0) as usize).min(categories.len());
-    let end = ((to.floor() + 1.0).max(0.0) as usize).min(categories.len());
-    if first >= end {
-        return;
-    }
     // Each named label's box, measured once (#450): the row search
     // compares a label with the one `rows` on for every candidate row
     // count, which measured both again each time.
     let boxes: Vec<(bool, (f32, f32), RectF, crate::text::TextExtents)> =
-        (first..end).map(placed).collect();
-    let rows = stagger_rows(end - first, ls.font_size, |k| boxes[k].2);
+        labels().map(placed).collect();
+    if boxes.is_empty() {
+        return;
+    }
+    let rows = stagger_rows(boxes.len(), ls.font_size, |k| boxes[k].2);
     // One row's step away from the axis: the largest extent across it.
     let horizontal = matches!(side, Side::Top | Side::Bottom);
     let step = if rows > 1 {
@@ -407,19 +459,19 @@ pub(crate) fn each_measured_category_tick_label(
     } else {
         0.0
     };
-    for (index, &(empty, position, bounds, extents)) in (first..end).zip(&boxes) {
+    for (k, ((text, _), &(empty, position, bounds, extents))) in labels().zip(&boxes).enumerate() {
         let finite = [bounds.x, bounds.y, bounds.width, bounds.height]
             .into_iter()
             .all(f32::is_finite);
         if !empty && finite {
-            let away = ((index - first) % rows) as f32 * step;
+            let away = (k % rows) as f32 * step;
             let position = match side {
                 Side::Bottom => (position.0, position.1 + away),
                 Side::Top => (position.0, position.1 - away),
                 Side::Left => (position.0 - away, position.1),
                 Side::Right => (position.0 + away, position.1),
             };
-            each(text_of(index), position, MeasuredTick { extents, row });
+            each(text, position, MeasuredTick { extents, row });
         }
     }
 }
@@ -718,6 +770,19 @@ pub(crate) fn each_placed_axis_tick_label(
         each_measured_category_tick_label(
             axis,
             categories,
+            side.clone(),
+            measure,
+            |value| value_to_screen(value, axis, side.clone(), plot),
+            |text, at, measured| each(text, at, measured.placement(at, side.clone(), axis)),
+        );
+        return;
+    }
+    // A genomic axis names its segments at their midpoints (#645).
+    #[cfg(feature = "genomic")]
+    if let Some(genomic) = &axis.genomic {
+        each_measured_genomic_tick_label(
+            axis,
+            genomic,
             side.clone(),
             measure,
             |value| value_to_screen(value, axis, side.clone(), plot),

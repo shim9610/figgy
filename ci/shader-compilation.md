@@ -2720,3 +2720,79 @@ frame, whose after median (1196 ms) is 7 ms past the before range; the
 before median is inside the after range. The rose's first frame and first
 pick fall in two groups (about 2.1 and 2.8 s; about 0.45 and 1.0 s) on both
 sides.
+
+## Genomic coordinate axes (#645)
+
+Part 1 of the genomic axis adds two modules, each compiled only when a
+genomic chart is first drawn or picked (and by the full prewarm): the
+genomic scatter module, the scatter module's functions without
+`scatter_entry.wgsl` plus `common/genomic.wgsl`,
+`common/genomic_draw_binding.wgsl` and `scatter_genomic_entry.wgsl`; and
+the genomic nearest-datum pick module (`nearest_project_genomic.wgsl`).
+Per shader set that is four render pipelines (marker, mapped marker, ring,
+mapped ring) and one compute pipeline. The plain scatter module changes
+only by moving the picked ring's fragment body, unchanged, into
+`pick_ring_fragment` in `scatter_columnar.wgsl`, which `fs_pick_ring` now
+calls; no binding, layout, lane or pipeline of an existing chart changes.
+The prewarm contract is regenerated for the scatter module's new source
+keys and lists the genomic pipelines.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Scatter (`SCATTER_SHADER_BY_SET`), WGSL bytes | 82,128 | 82,371 | 99,519 | 99,762 |
+| Marker emit (`SCATTER_EMIT_SHADER_BY_SET`), WGSL bytes | 82,100 | 82,799 | 99,491 | 100,190 |
+| Genomic scatter (`SCATTER_GENOMIC_SHADER_BY_SET`), WGSL bytes | – | 73,097 | – | 90,488 |
+
+The marker emit grows by the whole `pick_ring_fragment` (it splices
+`scatter_columnar.wgsl` but not the entries), the draw module by the
+call only.
+
+Scenes `points-linear` and the new `points-genomic` (the same 1,000
+markers, x on a genomic axis of four 2.5-long segments) of
+`crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`. Before is integration/0.20 at
+fae35136, after is this change; runs alternate before, after and genomic,
+each in a fresh process or browser (lavapipe, Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360; headed Chromium with
+SwiftShader under Xvfb, 800 × 500, the GPU process's peak RSS sampled every
+0.1 s). Three runs each, medians (min–max), measured on 2026-12-25. The
+after builds register the genomic scene's two columns in every points scene
+(16 KiB more pool in `points-linear`).
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Points, linear, before | 0.231 s (0.216–0.303) | 0.172 s (0.171–0.172) | 0.245 s (0.224–0.248) | 125 MiB (124–125) |
+| Points, linear, after | 0.218 s (0.216–0.218) | 0.171 s (0.171–0.171) | 0.242 s (0.225–0.242) | 123 MiB (122–125) |
+| Points, genomic | 0.255 s (0.251–0.256) | 0.205 s (0.204–0.209) | 0.232 s (0.227–0.314) | 128 MiB (128–131) |
+
+Chromium + SwiftShader:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Points, linear, before | 0.60 s (0.58–0.60) | 0.12 s (0.12–0.13) | 0.29 s (0.25–0.31) | 367 MiB (364–370) |
+| Points, linear, after | 0.59 s (0.56–0.62) | 0.11 s (0.11–0.16) | 0.26 s (0.25–0.28) | 365 MiB (362–367) |
+| Points, genomic | 0.60 s (0.60–0.61) | 0.12 s (0.11–0.12) | 0.56 s (0.54–0.56) | 367 MiB (361–373) |
+
+The linear scene's medians lie inside each other's ranges. The genomic
+scene's first browser pick is about 0.3 s dearer: it compiles the genomic
+nearest-datum kernel, which no other chart needs; the later frame of a
+genomic chart is within the spread of a linear one.
+
+The genomic modules' own compile, from the compilation capture
+(`all_shader_compilation_times_and_entry_coverage`, lavapipe, one run) and
+`ci/shader_compile.cjs` on Chromium with SwiftShader (one run):
+
+| Pipeline | lavapipe basic | lavapipe full | SwiftShader basic |
+|---|---:|---:|---:|
+| Genomic scatter module | 4 ms | 7 ms | 11 ms |
+| Genomic marker | 27 ms | 48 ms | 56 ms |
+| Genomic mapped marker | 33 ms | 56 ms | 82 ms |
+| Genomic ring | 10 ms | 30 ms | 41 ms |
+| Genomic mapped ring | 17 ms | 38 ms | 65 ms |
+| Genomic nearest-datum module | 3 ms | 5 ms | 6 ms |
+
+That `shader_compile.cjs` run reported one pipeline over its 30 s budget,
+the field contour data pick (44.5 s on SwiftShader), a module this change
+does not touch.

@@ -201,13 +201,24 @@ fn points_columns() -> Vec<(&'static str, Vec<f64>)> {
         ("plin", t.iter().map(|t| 10.0 * t * t).collect()),
         ("pprob", t.iter().map(|t| 0.02 + 0.96 * t * t).collect()),
         ("pmerc", t.iter().map(|t| -60.0 + 130.0 * t * t).collect()),
+        // `points-genomic` (#645): the same x over four segments of 2.5.
+        (
+            "pseg",
+            t.iter().map(|t| (t * 4.0).floor().min(3.0)).collect(),
+        ),
+        (
+            "pgpos",
+            t.iter()
+                .map(|t| t * 10.0 - (t * 4.0).floor().min(3.0) * 2.5)
+                .collect(),
+        ),
     ]
 }
 
 fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
     use renderer::config::{AxisScale, ProbabilityScale};
     let (scale, min, max, column) = match name {
-        "points-linear" => (AxisScale::Linear, 0.0, 10.0, "plin"),
+        "points-linear" | "points-genomic" => (AxisScale::Linear, 0.0, 10.0, "plin"),
         "points-probability" => (
             AxisScale::Probability(ProbabilityScale::Normal),
             0.01,
@@ -237,6 +248,22 @@ fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         column,
         DataRenderType::Xy(renderer::data_config::XySeries::scatter(style)),
     );
+    // `points-genomic` (#645): x on a genomic axis of four segments, the
+    // y axis linear.
+    if name == "points-genomic" {
+        use renderer::genomic::{GenomicAxis, GenomicSegment};
+        let genomic = GenomicAxis::new(
+            (1..=4)
+                .map(|i| GenomicSegment::new(format!("chr{i}"), 2.5))
+                .collect::<Vec<_>>(),
+        );
+        (config.bottom_x.min, config.bottom_x.max) = genomic.full_range();
+        config.bottom_x.genomic = Some(genomic);
+        let series = series
+            .with_x_column("pgpos".into())
+            .with_x_segment_column(Some("pseg".into()));
+        return (config, vec![series]);
+    }
     (config, vec![series])
 }
 
@@ -480,7 +507,9 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         "vector-fit" => vector_fit(base_config()),
         "candles" | "candles-inked" => candles(name, base_config()),
         "hexbin" => hexbin(base_config()),
-        "points-linear" | "points-probability" | "points-mercator" => points(name, base_config()),
+        "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
+            points(name, base_config())
+        }
         "xy-linear" | "xy-probability" => xy(name, base_config()),
         // Flat bars without labels, which the SVG export with marks writes
         // (#752): `bars-flat` the `bars-labels` bars with rounded corners
@@ -846,7 +875,10 @@ fn first_frame_and_first_pick() {
             name.as_str(),
             "bars-flat" | "histogram-bins" | "candles" | "box-plots" | "violins"
         );
-    let marks = if name.starts_with("points-") || name.starts_with("xy-") || bar_marks {
+    let marks = if (name.starts_with("points-") && name != "points-genomic")
+        || name.starts_with("xy-")
+        || bar_marks
+    {
         let options =
             renderer::ExportOptions::document(1.0).with_vector_data(renderer::VectorData::Marks);
         let svg = |r: &mut Renderer| {

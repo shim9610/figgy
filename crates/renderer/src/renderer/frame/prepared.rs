@@ -154,6 +154,32 @@ pub(in crate::renderer) struct PreparedItem {
 pub(in crate::renderer) struct PieceTransform {
     pub(in crate::renderer) _buffer: TrackedBuffer,
     pub(in crate::renderer) bind_group: wgpu::BindGroup,
+    /// The piece's transform beside the panel's genomic start table: the
+    /// group 0 a genomic layer draws the piece with (#645). `None` on a
+    /// panel without a genomic axis.
+    pub(in crate::renderer) genomic_bind_group: Option<wgpu::BindGroup>,
+}
+
+/// The group 0 a `Panels` piece draws its layers with (#200): the plain
+/// one, and the genomic one for a genomic layer (#645).
+#[derive(Clone, Copy)]
+pub(in crate::renderer) struct PieceBinding<'a> {
+    pub(in crate::renderer) plain: &'a wgpu::BindGroup,
+    pub(in crate::renderer) genomic: Option<&'a wgpu::BindGroup>,
+}
+
+/// The piece's group 0 for a layer that is `genomic` or not; `None` when
+/// the layer keeps its own.
+pub(in crate::renderer) fn piece_transform(
+    piece: Option<PieceBinding<'_>>,
+    genomic: bool,
+) -> Option<&wgpu::BindGroup> {
+    let piece = piece?;
+    if genomic {
+        piece.genomic
+    } else {
+        Some(piece.plain)
+    }
 }
 
 /// No piece drawn at its own transform.
@@ -175,7 +201,12 @@ impl PreparedItem {
             Some(
                 self.series
                     .iter()
-                    .map(|series| series.layers_with(Some(&transform.bind_group)))
+                    .map(|series| {
+                        series.layers_with(Some(PieceBinding {
+                            plain: &transform.bind_group,
+                            genomic: transform.genomic_bind_group.as_ref(),
+                        }))
+                    })
                     .collect(),
             )
         })
@@ -379,6 +410,7 @@ impl PreparedSeries {
                     instance: layer.instance,
                     third: layer.third,
                     view3d: layer.view3d,
+                    segments: layer.segments,
                 })
                 .collect(),
             energy_levels: layers
@@ -406,8 +438,9 @@ impl PreparedSeries {
     /// keep theirs: those charts have no breaks.
     pub(in crate::renderer) fn layers_with<'a>(
         &'a self,
-        transform: Option<&'a wgpu::BindGroup>,
+        piece: Option<PieceBinding<'a>>,
     ) -> data_render::SeriesLayers<'a> {
+        let transform = piece.map(|piece| piece.plain);
         data_render::SeriesLayers {
             area: self
                 .area
@@ -515,10 +548,7 @@ impl PreparedSeries {
                     star_bg: &layer.star_bg,
                     indirect: &layer.indirect,
                 }),
-            scatter: self
-                .scatter
-                .as_ref()
-                .map(|layer| layer.borrow_with(transform)),
+            scatter: self.scatter.as_ref().map(|layer| layer.borrow_with(piece)),
             selected_bars: self
                 .selected_bars
                 .iter()
@@ -560,7 +590,8 @@ impl PreparedSeries {
                 .iter()
                 .map(|layer| ColumnPickRingLayer {
                     pipeline: &layer.pipeline,
-                    transform_bg: transform.unwrap_or(&layer.transform_bg),
+                    transform_bg: piece_transform(piece, layer.segments.is_some())
+                        .unwrap_or(&layer.transform_bg),
                     style_bg: layer.style_bg.clone(),
                     style_map_bg: layer.style_map_bg.as_ref(),
                     value_map_bg: layer.value_map_bg.as_ref(),
@@ -575,6 +606,7 @@ impl PreparedSeries {
                     instance: layer.instance,
                     third: layer.third,
                     view3d: layer.view3d.clone(),
+                    segments: layer.segments,
                 })
                 .collect(),
             energy_levels: self.energy_levels.as_ref().map(|(pipeline, bind_group)| {

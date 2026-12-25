@@ -366,8 +366,8 @@ pub(crate) fn label_decision_height(font: f32) -> f32 {
 /// a label there is its own [`LabelClearanceMode`]'s call
 /// ([`emit_axis_tick_labels_clear_of`]).
 pub(crate) fn yields_corner(axis: &AxisOptions, side: &Side, across: &AxisOptions) -> bool {
-    axis.categories.is_none()
-        && (matches!(side, Side::Left | Side::Right) || across.categories.is_some())
+    let named = |axis: &AxisOptions| axis.categories.is_some() || axis.genomic.is_some();
+    !named(axis) && (matches!(side, Side::Left | Side::Right) || named(across))
 }
 
 /// The resting box ([`each_kept_axis_tick_label`]) of the label of

@@ -153,6 +153,7 @@ def run(args, *, cwd=ROOT, env=None, capture=False, collect=False):
 # the model and of the browser wrapper.
 SERIES_KIND_FEATURES = ("feynman", "energy_levels", "monotonic", "bar", "field", "radial",
                         "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming",
+                        "genomic",
                         "map")
 PANIC_GATE_LINTS = ("unwrap_used", "expect_used", "panic", "unreachable", "todo",
                     "unimplemented", "disallowed_macros", "let_underscore_must_use",

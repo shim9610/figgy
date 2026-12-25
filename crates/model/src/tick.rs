@@ -1205,6 +1205,13 @@ enum MajorWalk {
     },
     LogMultiples(LogMultiples),
     Probability(ProbabilityTicks),
+    /// A genomic axis' segment boundaries inside the range (#645).
+    #[cfg(feature = "genomic")]
+    Genomic {
+        boundaries: crate::genomic::GenomicBoundaries,
+        min: f64,
+        max: f64,
+    },
 }
 
 /// One piece of a broken linear axis whose pieces have scales of their own
@@ -1341,6 +1348,14 @@ impl MajorWalk {
             },
             MajorWalk::LogMultiples(multiples) => multiples.next(),
             MajorWalk::Probability(ticks) => ticks.next(),
+            #[cfg(feature = "genomic")]
+            MajorWalk::Genomic {
+                boundaries,
+                min,
+                max,
+            } => boundaries
+                .take_while(|value| *value <= *max)
+                .find(|value| *value >= *min),
         }
     }
 }
@@ -1348,7 +1363,9 @@ impl MajorWalk {
 /// The major tick values an axis draws, in increasing order.
 ///
 /// Categorical ([`AxisOptions::categories`]): every category position
-/// `0, 1, …, n - 1`, whatever the scale and spacing. Linear: absolute multiples of [`effective_major_spacing`] inside the
+/// `0, 1, …, n - 1`, whatever the scale and spacing. Genomic
+/// ([`AxisOptions::genomic`], #645): the start and end of each drawn
+/// segment inside the range, one tick where two meet. Linear: absolute multiples of [`effective_major_spacing`] inside the
 /// range, at most [`MAX_MAJOR_INTERVALS`] + 1, none on a range that is not
 /// [`walkable_range`]. Logarithmic: the [`log_ladder`] inside the
 /// [`crate::layout::guarded_log_range`] of the axis range, over at most
@@ -1363,6 +1380,20 @@ impl MajorWalk {
 /// scale walks the shown grid downward). [`shown_tick_value`] gives back
 /// the walked shown value a label prints.
 pub fn major_ticks(axis: &AxisOptions) -> MajorTicks {
+    // A genomic axis (#645) ticks the boundaries of its drawn segments: the
+    // walk is bounded by the segment count, which has no cap (rule 10).
+    #[cfg(feature = "genomic")]
+    if let Some(genomic) = &axis.genomic {
+        let (min, max) = axis.data_range();
+        return MajorTicks(
+            MajorWalk::Genomic {
+                boundaries: genomic.boundaries(),
+                min,
+                max,
+            },
+            None,
+        );
+    }
     if let Some(categories) = &axis.categories {
         // One tick per category: the walk is bounded by the category count,
         // which has no cap (#107), not by the numeric tick budget.
@@ -1572,7 +1603,7 @@ impl MinorWalk {
 /// [`LogLadder::Decades`], 3, 4, 6, 7, 8 and 9 × 10^k for
 /// [`LogLadder::OneTwoFive`], none for [`LogLadder::AllMantissas`].
 pub(crate) fn minor_ticks(axis: &AxisOptions) -> MinorTicks {
-    if axis.minor_count == 0 || axis.categories.is_some() {
+    if axis.minor_count == 0 || axis.categories.is_some() || axis.genomic.is_some() {
         return MinorTicks(MinorWalk::Empty, None);
     }
     let unit = axis.effective_unit();

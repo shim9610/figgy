@@ -137,7 +137,24 @@ impl PrepareContext<'_> {
                 "prepare ensured the 3D pick ring pipeline",
             ))
         };
+        // A genomic point's ring: the genomic ring entries with its
+        // segment columns and the panel's start table (#645).
+        let segments = crate::renderer::prepare::genomic_segments(cfg, x_h, &mut lookup)?;
+        let genomic_ring = |kind: GenomicPipeline| {
+            pipelines.genomic_lanes(kind).ok_or(FiggyError::internal(
+                "prepare ensured the genomic pick ring pipeline",
+            ))
+        };
         let (third, view3d, pipeline) = match &columns.view3d {
+            None if segments.is_some() => (
+                None,
+                None,
+                if uses_mapped_pick {
+                    genomic_ring(GenomicPipeline::RingMapped)?
+                } else {
+                    genomic_ring(GenomicPipeline::Ring)?
+                },
+            ),
             Some((z, binding)) => (
                 Some(*z),
                 Some(binding.clone()),
@@ -168,7 +185,11 @@ impl PrepareContext<'_> {
             pipeline: pipeline.pairs,
             third,
             view3d,
-            transform_bg: &view.transform_bg,
+            transform_bg: match segments {
+                Some(_) => crate::renderer::prepare::genomic_group0(view, chart_config)?,
+                None => &view.transform_bg,
+            },
+            segments,
             style_bg,
             style_map_bg: precise_pick_style_map
                 .map(|map| columns.mapped_point_bg.unwrap_or(&map.bind_group)),

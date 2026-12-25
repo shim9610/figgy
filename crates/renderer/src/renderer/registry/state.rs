@@ -107,7 +107,9 @@ pub(in crate::renderer) fn registration_changed(before: &Config, after: &Config)
 /// geometry.
 pub(in crate::renderer) fn overlay_geometry_equal(left: &Config, right: &Config) -> bool {
     let axis_equal = |a: &AxisOptions, b: &AxisOptions| {
-        AxisViewState::from_axis(a) == AxisViewState::from_axis(b) && break_geometry_equal(a, b)
+        AxisViewState::from_axis(a) == AxisViewState::from_axis(b)
+            && break_geometry_equal(a, b)
+            && genomic_geometry_equal(a, b)
     };
     left.overlays.len() == right.overlays.len()
         && left.overlays.iter().zip(&right.overlays).all(|(a, b)| {
@@ -145,6 +147,25 @@ pub(in crate::renderer) fn break_geometry_equal(left: &AxisOptions, right: &Axis
         })
     }
     geometry(left) == geometry(right)
+}
+
+/// Whether two axes' segment tables place data at the same coordinates
+/// (#645): the same segment lengths, drawing order and gap. The names are
+/// tick text, not part of the mapping.
+pub(in crate::renderer) fn genomic_geometry_equal(left: &AxisOptions, right: &AxisOptions) -> bool {
+    match (&left.genomic, &right.genomic) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.order == b.order
+                && a.gap_fraction.to_bits() == b.gap_fraction.to_bits()
+                && a.segments.len() == b.segments.len()
+                && a.segments
+                    .iter()
+                    .zip(b.segments.iter())
+                    .all(|(a, b)| a.length.to_bits() == b.length.to_bits())
+        }
+        _ => false,
+    }
 }
 
 /// Whether two configs map data to the same pixels in every subplot: the

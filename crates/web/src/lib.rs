@@ -4461,6 +4461,16 @@ mod web {
                 }
                 config.set_ternary(Some(renderer::TernaryOptions::new()));
             }
+            fn genomic(config: &mut renderer::Config) {
+                use renderer::genomic::{GenomicAxis, GenomicSegment};
+                let axis = GenomicAxis::new(vec![
+                    GenomicSegment::new("chr1", 100.0),
+                    GenomicSegment::new("chr2", 50.0),
+                    GenomicSegment::new("chr3", 80.0),
+                ]);
+                (config.bottom_x.min, config.bottom_x.max) = axis.full_range();
+                config.bottom_x.genomic = Some(axis);
+            }
             fn parallel(config: &mut renderer::Config) {
                 use renderer::{ParallelAxis, ParallelOptions};
                 colorbar(config);
@@ -4887,6 +4897,28 @@ mod web {
                     keys: keys(&["x", "y", "c"]),
                 },
                 SelectionScene {
+                    name: "genomic point with its segment",
+                    columns: vec![
+                        column("gs", &[0.0, 1.0, 2.0]),
+                        column("gp", &[50.0, 25.0, 10.0]),
+                        column("gy", &[0.5, 0.3, 0.7]),
+                    ],
+                    record: None,
+                    ragged: vec![],
+                    edit: genomic,
+                    series: series(
+                        "genes",
+                        "gp",
+                        "gy",
+                        DataRenderType::Xy(renderer::data_config::XySeries::scatter(scatter(
+                            None, None,
+                        ))),
+                    )
+                    .with_x_segment_column(Some("gs".into())),
+                    pick: point("genes", 1),
+                    keys: keys(&["x", "y", "x_segment", "x_segment_name"]),
+                },
+                SelectionScene {
                     name: "rgb image",
                     columns: vec![
                         column("ix", &[0.0, 1.0]),
@@ -5092,6 +5124,12 @@ mod web {
                             assert!(details.get(*name).is_none(), "{}: {name}", scene.name);
                         }
                     }
+                }
+                // Row 1 is on chr2 at position 25 (#645).
+                if scene.name.starts_with("genomic") {
+                    assert_eq!(details["x"], 25.0, "{}", scene.name);
+                    assert_eq!(details["x_segment"], 1.0, "{}", scene.name);
+                    assert_eq!(details["x_segment_name"], "chr2", "{}", scene.name);
                 }
                 if scene.name.starts_with("range bars") {
                     for (role, value) in [

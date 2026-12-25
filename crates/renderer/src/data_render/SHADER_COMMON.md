@@ -73,6 +73,7 @@ To change shared shader code:
 | `molecule/molecule_shared.wgsl` (§5.26, §5.27) | the molecule and cartoon modules |
 | `cartoon/cartoon_input.wgsl` (§5.27) | the cartoon module (with `cartoon_entry.wgsl`) |
 | `vector_emit.wgsl` (§5.30) | the vector export's emit modules: marker, line, error bar and bar |
+| `genomic.wgsl` (§5.31) | the genomic scatter module (with `genomic_draw_binding.wgsl` and `scatter_genomic_entry.wgsl`), the genomic nearest-datum pick module (with `gpu_pick/nearest_project_genomic.wgsl`) |
 
 The module lists are the `assembled!` invocations next to each pipeline
 (`data_render/<kind>.rs`, `gpu_contour.rs`, `gpu_extent.rs`,
@@ -2942,6 +2943,57 @@ per-pixel shading the file cannot hold.
 The export (`renderer/vector_marks.rs`) dispatches each layer in the order
 the data slot draws it and binds the draw's own bind groups; the writer
 (`vector_export/marks.rs`) only maps the records to the file.
+
+### 5.31 Genomic coordinate axes (`common/genomic.wgsl`, #645)
+
+A genomic axis (`AxisOptions::genomic`) places a row at its segment's start
+plus its position: `G = start[segment] + position`. The series gives the
+segment per row in a segment column (`x_segment_column`,
+`y_segment_column`) and the position in its x or y column. The renderer
+keeps the starts in one GPU table per panel and adds them in the shader;
+nothing per row is computed on the CPU or stored (rules 1 and 2), and an
+order, hide, gap or length edit rewrites the table only.
+
+**The table.** `array<vec2<f32>>`, written by `data_render::genomic::
+write_starts` from `GenomicAxis::starts` into mapped memory:
+
+| Pair | Contents |
+|---|---|
+| 0 | x segment count (u32 bits), 1.0 |
+| 1 | y segment count (u32 bits), NaN |
+| 2 .. 2 + x count | the x axis' starts as `(hi, lo)`, by table index |
+| 2 + x count .. | the y axis' starts, by table index |
+
+A hidden segment's start is NaN, so its rows are invalid samples. An axis
+with a count of 0 is not genomic. The NaN and the 1.0 live in the table
+because a browser refuses a NaN constant in WGSL and because the 1.0 must
+not be known to the compiler (below).
+
+**The readers.** `genomic_segment(seg)` turns a segment column's pair into
+its index (`u32(hi) + i32(lo)`, the form a `[u32]` `ColumnSource` writes),
+or `0xffffffff` for a value that is not a non-negative integer.
+`genomic_axis_value(axis, seg, v)` returns `v` on an axis that is not
+genomic, NaN past the table, and otherwise `genomic_pair_add(start, v,
+one)`: the two-sum of the `hi` parts, with its error added to the `lo`
+parts, so the sum is the pair of `start + position` to the bit. The
+ordinary axis path (`data_to_ndc`, `sample_valid`, polar included) then
+reads the pair as it reads any column's.
+
+**The two-sum must not be folded.** Shader compilers may treat float
+addition as associative: Mesa's NIR folds `(a + b) - a` to `b` in an
+inexact expression, which makes the error term zero (lavapipe lost about
+40 bp at 3.1 Gbp). Every step of `genomic_pair_add` is multiplied by
+`one`, the table's run-time 1.0, which no compiler can fold.
+
+**Bindings.** A genomic draw pipeline's group 0 is the transform (binding
+0) and the table (binding 1, `genomic_draw_binding.wgsl`); its segment
+columns are vertex slots after the plain or mapped ones (3/4 plain, 6/7
+mapped). The genomic nearest-datum pick (`nearest_project_genomic.wgsl`)
+binds the table at group 2 binding 5 and the segment columns' bases and
+lengths at binding 6, in place of the arc group (a compute stage holds at
+most 8 storage buffers). The genomic scatter module is the scatter module's
+functions without `scatter_entry.wgsl`, plus its own entries; it and the
+pick kernel are compiled when a genomic chart is first drawn or picked.
 
 ## Checklist
 
