@@ -550,3 +550,32 @@ fn the_fringe_look_stays_within_tolerance_of_the_flat_quads() {
         assert_eq!(stray, 0, "{scale}x: ink moved beyond a pixel");
     }
 }
+
+/// A negative stroke width draws its magnitude, as the bare quad did before
+/// the fringe and as the pick measures it (`|half_stroke|`).
+#[test]
+fn negative_widths_draw_their_magnitude() {
+    let mut r = harness::renderer_bgra();
+    let xs: Vec<f64> = (0..COUNT).map(|i| i as f64 * 1.013).collect();
+    upload(&mut r, xs.clone(), vec![3.0; COUNT]);
+    let mut chart = bare_chart(WIDTH, HEIGHT);
+    chart.set_x_range(-1.0, 41.0);
+    chart.set_y_range(0.0, 4.0);
+    let series = [bars(
+        None,
+        Some("e"),
+        bar_style()
+            .with_error_bar_width(-STROKE)
+            .with_cap_width(-STROKE),
+    )];
+    let scale = 0.6;
+    let img = screen(&mut r, &chart, &series, scale);
+    let stems: Vec<f64> = xs
+        .iter()
+        .map(|&x| {
+            let (px, py) = data_to_px(&chart, x, 3.4, scale);
+            profile(&img, 0, px, py)
+        })
+        .collect();
+    assert_strokes("negative-width Y stems", scale, &stems);
+}

@@ -85,7 +85,7 @@ const ERRORBAR_AA_EXTENT_PX: f32 = 0.5;
 // The share of a one-pixel span centred `across_px` from a stroke's centre
 // line that the stroke of half width `half_stroke` covers.
 fn errorbar_coverage(across_px: f32, half_stroke: f32) -> f32 {
-    let half = max(half_stroke, 0.0);
+    let half = abs(half_stroke);
     return clamp(min(across_px + 0.5, half) - max(across_px - 0.5, -half), 0.0, 1.0);
 }
 
@@ -109,12 +109,15 @@ struct MappedOut {
 // sketch wobble; 0 for Precise).
 fn errorbar_vertex(t: Transform, g: ErrorBarSegment, vi: u32, disp_a: f32, disp_b: f32) -> ErrorBarOut {
     let corner = errorbar_corner(vi);
-    let across_bare = corner.side * (g.half_stroke + ERRORBAR_AA_EXTENT_PX);
+    // A negative width draws its magnitude, as the bare quad did and as the
+    // pick measures it (`|half_stroke|`).
+    let half = abs(g.half_stroke);
+    let across_bare = corner.side * (half + ERRORBAR_AA_EXTENT_PX);
     let across = across_bare + select(disp_b, disp_a, corner.at_a);
     var out: ErrorBarOut;
     out.pos = vec4<f32>(errorbar_corner_ndc(t, g, corner.at_a, across), 0.0, 1.0);
     out.across_px = across_bare;
-    out.half_stroke = g.half_stroke;
+    out.half_stroke = half;
     return out;
 }
 
@@ -206,9 +209,10 @@ fn stem_vertex(in: VsIn, half_stroke: f32, disp_a: f32, disp_b: f32, fringe_px: 
     let corner = errorbar_corner(in.vi);
     out.along_px = select(length((b - a) / transform.pixel_to_ndc), 0.0, corner.at_a);
     let end = select(b, a, corner.at_a);
-    let across_bare = corner.side * (g.half_stroke + fringe_px);
+    let half = abs(g.half_stroke);
+    let across_bare = corner.side * (half + fringe_px);
     out.across_px = across_bare;
-    out.half_stroke = g.half_stroke;
+    out.half_stroke = half;
     let across = across_bare + select(disp_b, disp_a, corner.at_a);
     out.pos = vec4<f32>(end + g.perp * across * transform.pixel_to_ndc, 0.0, 1.0);
     return out;

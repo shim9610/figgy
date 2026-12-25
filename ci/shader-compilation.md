@@ -2683,11 +2683,14 @@ unchanged):
 
 | Module | Basic set | Full set |
 |---|---:|---:|
-| `errorbar` | 53,986 → 57,327 | 71,377 → 74,718 |
-| `errorbar_emit` | 55,732 → 58,943 | 73,123 → 76,334 |
+| `errorbar` | 53,986 → 57,476 | 71,377 → 74,867 |
+| `errorbar_emit` | 55,732 → 59,092 | 73,123 → 76,483 |
 
 The emit module carries the new functions as text (it splices
-`errorbar_columnar.wgsl`) and does not call them.
+`errorbar_columnar.wgsl`) and does not call them. The timings below were
+taken one commit earlier; the later commit only takes the stroke's
+magnitude (`abs`, 149 bytes) so a negative width draws as the bare quad
+did.
 
 Scenes `xy-linear` (basic set) and `xy-probability` (full set) of
 `crates/renderer/tests/value_label_measure.rs` and the web timing's `xy`
