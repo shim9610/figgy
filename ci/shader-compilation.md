@@ -3038,13 +3038,14 @@ bar pick). The prewarm contract goes from 326 to 340 pipelines and from
 |---|---:|---:|---:|---:|
 | Line (`LINE_SHADER_BY_SET`), WGSL bytes | 114,188 | 114,685 | 131,579 | 132,076 |
 | Line emit, WGSL bytes | 86,670 | 88,258 | 104,061 | 105,649 |
-| Line arc (dash scan), WGSL bytes | 45,765 | 51,222 | 63,156 | 68,613 |
-| Bar (`BAR_SHADER_BY_SET`), WGSL bytes | 283,897 | 284,868 | 301,288 | 302,259 |
-| Bar emit, WGSL bytes | 219,305 | 220,276 | 236,696 | 237,667 |
-| Genomic line, WGSL bytes | – | 85,965 | – | 103,356 |
-| Genomic range bar, WGSL bytes | – | 172,384 | – | 189,775 |
+| Line arc (dash scan), WGSL bytes | 45,765 | 51,505 | 63,156 | 68,896 |
+| Bar (`BAR_SHADER_BY_SET`), WGSL bytes | 288,271 | 289,242 | 305,662 | 306,633 |
+| Bar emit, WGSL bytes | 222,468 | 223,439 | 239,859 | 240,830 |
+| Genomic line, WGSL bytes | – | 86,248 | – | 103,639 |
+| Genomic range bar, WGSL bytes | – | 175,873 | – | 193,264 |
 
-The line modules grow by the fragment bodies moved, unchanged, into
+Sizes are integration/0.20 at ee8c8307 (with the genomic two-sum of
+#776) before and this change after. The line modules grow by the fragment bodies moved, unchanged, into
 `line_fragment`, `area_vertex` and `area_fragment` (the emit splices
 `line_columnar.wgsl` but not the entries); the dash scan by
 `line_arc_genomic.wgsl` and its entry; the bar modules by
@@ -3056,7 +3057,9 @@ Scenes of `crates/renderer/tests/value_label_measure.rs` and
 on a linear x and on a genomic x of four segments; `genes-linear` and
 `genes-genomic`, 1,000 horizontal range bars with whiskers on four
 tracks, the same two x axes. Before is PR #767 at cf57a529, after is this
-change; runs alternate before and after, each in a fresh process or
+change on that base, before the two-sum of #776 (whose own section shows
+no timing change); runs alternate before and after, each in a fresh
+process or
 browser (lavapipe, Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`,
 release, 480 × 360; headed Chromium with SwiftShader under Xvfb, 800 ×
 500, the GPU process's peak RSS sampled every 0.1 s). Medians (min–max)
