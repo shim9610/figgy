@@ -2656,3 +2656,67 @@ compression level, as it did for every PDF before this change. A marker is
 written as its outline's path rather than as a reference to one outline,
 so a PDF of many markers holds one path each; the measured sizes do not
 call for a form XObject per outline (the PDF form of the SVG's `<use>`).
+
+## Vector pivot fit and rose wedge labels (#712, #714)
+
+Two shader changes, no binding, bind group layout, entry point or pipeline
+added or removed: the pipeline count is unchanged. The prewarm contract is
+regenerated (only the changed modules' source keys move).
+
+- `gpu_errorbar.wgsl` (the extent kernel): the tips mode of a
+  `Data`-scaled point vector joins the arrow's tail and tip after the pivot
+  shift, `anchor + tail · (u, v)` and `anchor + tip · (u, v)`, the tail's
+  factor read from the mode's unused x lower offset word (#712). The two
+  ends run through one loop body, so the pair arithmetic is compiled once.
+  A first version that wrote the four bounds out in full took the browser's
+  first extent from 7.2 to 10.4 s (median of 9 runs a side, ranges apart);
+  the loop brings it back within the spread below. 24,076 → 24,719 bytes.
+- `common/value_label.wgsl` (the bar module): `value_label_wedge` moves an
+  automatic label of a grouped rose wedge that would reach past the ring
+  inside the wedge, or hides it (#714). Bar module 283,897 → 284,853 bytes
+  (basic set), 301,288 → 302,244 (full set); every other module is
+  unchanged.
+
+Scenes (new in `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`): `bars-labels` (the existing
+scene, the bar module's label entry), `rose-labels` (its bars as a grouped
+rose with automatic labels, one wedge at the ring, light fill) and
+`vector-fit` (1,000 data-scaled arrows centred on their anchors; the first
+extent compiles the extent kernel: natively `ensure_errorbar_extent_engine`
+with the series' extent, in the browser the first `autoFitAll`). Before is
+integration/0.20 at fae35136 with the same measurement files; after is this
+change. Measured on 2026-12-25 as in "Marker anti-aliasing floor (#751)"
+(lavapipe, Mesa, `MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360, each
+run in a fresh process; headed Chromium with SwiftShader under Xvfb,
+800 × 500, each run in a fresh browser), before and after alternating,
+median (min–max). The GPU process's peak was not sampled; the lavapipe
+peak stands in.
+
+lavapipe, 3 runs a side:
+
+| Scene | First extent | First frame | Later frame | First pick | Peak RSS at the end |
+|---|---:|---:|---:|---:|---:|
+| Bars, before | | 0.85 s (0.81–0.85) | 0.76 s (0.76–0.77) | 0.71 s (0.71–0.86) | 181 MiB |
+| Bars, after | | 0.84 s (0.83–0.85) | 0.73 s (0.72–0.83) | 0.71 s (0.70–0.72) | 181 MiB |
+| Rose, before | | 1.13 s (1.13–1.22) | 1.02 s (1.01–1.06) | 0.98 s (0.96–1.00) | 204 MiB |
+| Rose, after | | 1.14 s (1.12–1.24) | 1.04 s (1.02–1.07) | 1.02 s (1.00–1.15) | 204 MiB (204–205) |
+| Vectors, before | 0.83 s (0.82–0.87) | 0.25 s (0.24–0.27) | 0.19 s (0.19–0.20) | 0.25 s (0.25–0.28) | 176 MiB (176–177) |
+| Vectors, after | 0.84 s (0.82–0.85) | 0.24 s (0.24–0.24) | 0.19 s (0.19–0.20) | 0.25 s (0.25–0.26) | 177 MiB |
+
+Chromium + SwiftShader, 6 runs a side for bars and rose (three in each
+order), 3 for vectors:
+
+| Scene | First extent | First frame | Later frame | Picker warm-up | First pick |
+|---|---:|---:|---:|---:|---:|
+| Bars, before | | 1175 ms (1153–1189) | 110 ms (105–120) | 11 ms (7–14) | 794 ms (771–872) |
+| Bars, after | | 1196 ms (1137–1489) | 110 ms (92–135) | 10 ms (7–16) | 803 ms (764–870) |
+| Rose, before | | 2147 ms (1898–2850) | 116 ms (104–136) | 7 ms (6–14) | 946 ms (473–1280) |
+| Rose, after | | 2120 ms (2088–2884) | 109 ms (102–130) | 6 ms (6–7) | 978 ms (415–1010) |
+| Vectors, before | 7040 ms (6762–7284) | 578 ms (574–678) | 137 ms (124–169) | 8 ms (4–19) | 254 ms (124–311) |
+| Vectors, after | 6954 ms (6941–7072) | 632 ms (562–647) | 154 ms (148–159) | 5 ms (3–8) | 178 ms (137–337) |
+
+Every median is inside the other side's range but the browser bars' first
+frame, whose after median (1196 ms) is 7 ms past the before range; the
+before median is inside the after range. The rose's first frame and first
+pick fall in two groups (about 2.1 and 2.8 s; about 0.45 and 1.0 s) on both
+sides.

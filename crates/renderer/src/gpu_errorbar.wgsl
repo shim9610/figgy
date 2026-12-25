@@ -473,22 +473,19 @@ fn state_for_series_index(index: u32) -> SeriesState {
         if (pair_is_finite(u) && pair_is_finite(v)) {
             let x = load_pair(x_offset(), index);
             let y = load_pair(y_offset(), index);
-            let tail = tail_factor();
-            let tip = tip_factor();
-            state.x = merge_axis_states(
-                state.x,
-                merge_axis_states(
-                    state_for_bound(add_pairs(x, vec2<f32>(u.x * tail, u.y * tail))),
-                    state_for_bound(add_pairs(x, vec2<f32>(u.x * tip, u.y * tip))),
-                ),
-            );
-            state.y = merge_axis_states(
-                state.y,
-                merge_axis_states(
-                    state_for_bound(add_pairs(y, vec2<f32>(v.x * tail, v.y * tail))),
-                    state_for_bound(add_pairs(y, vec2<f32>(v.x * tip, v.y * tip))),
-                ),
-            );
+            // One pass per end, so the pair arithmetic is compiled once:
+            // the tail, then the tip.
+            for (var end = 0u; end < 2u; end = end + 1u) {
+                let factor = select(tail_factor(), tip_factor(), end == 1u);
+                state.x = merge_axis_states(
+                    state.x,
+                    state_for_bound(add_pairs(x, vec2<f32>(u.x * factor, u.y * factor))),
+                );
+                state.y = merge_axis_states(
+                    state.y,
+                    state_for_bound(add_pairs(y, vec2<f32>(v.x * factor, v.y * factor))),
+                );
+            }
         }
     }
     return state;
