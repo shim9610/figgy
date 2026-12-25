@@ -2657,77 +2657,119 @@ written as its outline's path rather than as a reference to one outline,
 so a PDF of many markers holds one path each; the measured sizes do not
 call for a form XObject per outline (the PDF form of the SVG's `<use>`).
 
-## Error-bar coverage fringe (#765)
+## Thin-stroke one-pixel floor (#765)
 
-Error bars and stems were quads of the exact stroke width filled with one
-colour, so in a single-sample target a quad narrower than a pixel that
-fell between two pixel centres drew nothing. The draw entries of the
-error-bar module (`vs_main` / `fs_main`, `vs_mapped` / `fs_mapped`,
-`vs_sketch`, `vs_stem` / `vs_stem_sketch` / `fs_stem`) now grow each quad
-by `ERRORBAR_AA_EXTENT_PX` (0.5 px) either side of its centre line and
-pass two values to the fragment, the corner's distance across the centre
-line and the bare half stroke (flat), which `errorbar_coverage` turns into
-the stroke's box-filter coverage. The quad's ends are not grown, so every
-vertex projects the same data as before: an earlier version of this change
-also grew the ends, which took a second `data_to_ndc` per error-bar vertex
-and cost lavapipe 8.5 MiB of peak memory in `xy-probability` (its
-later-frame median also rose from 1.47 to 1.78 s, with overlapping
-ranges); it was dropped. No binding, bind group layout, vertex
-buffer, entry point or pipeline is added or removed (317 pipelines in the
-prewarm contract, as before); the contract is regenerated, and only the
-error-bar module's 20 source keys move. The Milkyway jet's entries, the
-pick module and the vector export's emit entries are unchanged.
+Error bars and stems, box plot whiskers, caps and medians, range bar
+whiskers (candle wicks) and connectors, and histogram bar borders and
+bodies were flat quads of the exact width, so in a single-sample target a
+quad narrower than a pixel that fell between two pixel centres drew
+nothing. Their draw entries now draw a stroke thinner than one device pixel
+one pixel wide across and weigh its colour by its width (`stroke_floor`,
+`rect_floor`, `data_render/common/errorbar_segment.wgsl`); a stroke a pixel
+or wider is drawn as before, byte for byte. The weight is folded into the
+colour the vertex already passes (mapped error bars, box plots, range bars,
+histograms), computed from the uniform width (stems) or passed as one flat
+value (precise and sketch error bars). No binding, bind group layout,
+vertex buffer, entry point or pipeline is added or removed (317 pipelines
+in the prewarm contract, as before); the contract is regenerated.
+
+The first version of this change (`028d318a`) grew each error-bar quad by
+a 0.5 px fringe and computed a box-filter coverage per fragment. lavapipe
+and SwiftShader showed it within their spread, but on Apple M4 (Metal) it
+slowed the first draw of 1,048,576 error bars from 341 to 513 ms (+51 %)
+and later draws by about 15 %; removing the fragment's `discard` alone
+recovered only part of it (411 ms). The one-pixel floor has no
+per-fragment coverage and replaced it.
 
 WGSL bytes of the assembled modules that change (the others are
-unchanged):
+unchanged), before → after:
 
 | Module | Basic set | Full set |
 |---|---:|---:|
-| `errorbar` | 53,986 → 57,476 | 71,377 → 74,867 |
-| `errorbar_emit` | 55,732 → 59,092 | 73,123 → 76,483 |
+| `errorbar` | 53,986 → 57,533 | 71,377 → 74,924 |
+| `errorbar_emit` | 55,732 → 59,520 | 73,123 → 76,911 |
+| `bar` | 283,897 → 287,315 | 301,288 → 304,706 |
+| `bar_emit` | 219,305 → 222,468 | 236,696 → 239,859 |
+| `pick_marker` | 114,473 → 116,632 | 131,864 → 134,023 |
+| `pick_marker_line` | 158,814 → 160,973 | 176,205 → 178,364 |
 
-The emit module carries the new functions as text (it splices
-`errorbar_columnar.wgsl`) and does not call them. The timings below were
-taken one commit earlier; the later commit only takes the stroke's
-magnitude (`abs`, 149 bytes) so a negative width draws as the bare quad
-did.
+The emit and pick modules carry the shared floor functions as text (they
+splice `errorbar_segment.wgsl`) and do not call them.
 
-Scenes `xy-linear` (basic set) and `xy-probability` (full set) of
-`crates/renderer/tests/value_label_measure.rs` and the web timing's `xy`
-scene: 4,096 samples drawn as a filled line, markers and y error bars.
-Before is integration/0.20 at fae35136; after is this change. Measured on
-2026-12-25 as in "Vector data marks, phase 2 (#752)" (lavapipe, Mesa
-25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360, each run in a
-fresh process; headed Chromium 159 with SwiftShader under Xvfb, 800 × 500,
-each run in a fresh browser, the GPU process's RSS sampled every 0.1 s),
-before and after alternating, median (min–max).
+Before is integration/0.20 at fae35136; after is this change (2dbe450c).
+Measured on 2026-12-25, before and after alternating, median (min–max).
 
-lavapipe, six runs a side:
+lavapipe (Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release,
+480 × 360, each run in a fresh process), scenes of
+`crates/renderer/tests/value_label_measure.rs`, six runs a side:
 
 | Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
 |---|---:|---:|---:|---:|
-| xy, linear, before | 0.57 s (0.55–0.62) | 0.50 s (0.48–0.58) | 0.26 s (0.24–0.59) | 143 MiB (142–144) |
-| xy, linear, after | 0.57 s (0.55–0.63) | 0.50 s (0.49–0.52) | 0.27 s (0.26–0.57) | 146 MiB (145–147) |
-| xy, probability, before | 1.39 s (1.36–1.45) | 1.33 s (1.31–1.80) | 0.51 s (0.50–1.49) | 167 MiB (165–167) |
-| xy, probability, after | 1.38 s (1.36–1.48) | 1.35 s (1.30–1.45) | 0.52 s (0.49–0.57) | 170 MiB (167–171) |
+| xy, linear, before | 0.70 s (0.63–0.83) | 0.69 s (0.58–0.93) | 0.37 s (0.32–0.46) | 142.5 MiB (142–143) |
+| xy, linear, after | 0.78 s (0.64–0.81) | 0.66 s (0.55–0.70) | 0.37 s (0.34–0.41) | 144 MiB (143–145) |
+| xy, probability, before | 1.65 s (1.54–2.08) | 1.65 s (1.47–1.93) | 0.63 s (0.57–0.66) | 167 MiB (166–167) |
+| xy, probability, after | 1.67 s (1.46–2.62) | 1.64 s (1.58–2.37) | 0.63 s (0.60–0.72) | 169 MiB (165–169) |
+| box plots, before | 0.65 s (0.63–0.79) | 0.59 s (0.55–0.61) | 0.46 s (0.42–0.62) | 144 MiB (143–144) |
+| box plots, after | 0.65 s (0.64–0.87) | 0.61 s (0.54–0.65) | 0.46 s (0.41–0.53) | 144 MiB (144–145) |
+| candles, before | 0.54 s (0.50–0.73) | 0.47 s (0.45–0.53) | 0.30 s (0.29–0.40) | 139 MiB (139–140) |
+| candles, after | 0.57 s (0.52–0.72) | 0.51 s (0.46–0.68) | 0.30 s (0.28–0.40) | 140 MiB (139–140) |
+| histogram bins, before | 0.36 s (0.33–0.46) | 0.29 s (0.27–0.36) | 0.26 s (0.23–0.32) | 129 MiB (128–129) |
+| histogram bins, after | 0.36 s (0.35–0.38) | 0.30 s (0.29–0.40) | 0.26 s (0.23–0.27) | 129 MiB (129–129) |
 
-Every time's median lies inside the other side's range. The process peak
-grows by 3 MiB in both scenes, outside the ranges: the error-bar fragment
-entries, which returned a constant, now interpolate two values and compute
-the coverage, and llvmpipe keeps the larger compiled fragment code of each
-error-bar pipeline. The peak at the end of a run (after the SVG and PDF
-exports with marks) grows by 4 MiB (linear, 208 → 212 MiB) and 5.5 MiB
-(probability, 271.5 → 277 MiB).
+Every time's median lies inside the other side's range. The `xy` scenes'
+peak grows by 1.5 to 2 MiB: the precise error-bar fragment, which returned
+a uniform colour, now reads its flat weight, and llvmpipe keeps
+interpolation setup for every triangle whose fragment reads an input. It
+grows with the bar count. A probe drawing N error bars 1 px wide (three
+runs a side, process peak after the second draw; times of the first and a
+later draw):
 
-Chromium + SwiftShader, the web timing's `xy` scene, six runs a side (the
-GPU peak in the last three):
+| N | Peak before | Peak after | First draw before → after | Later draw before → after |
+|---|---:|---:|---:|---:|
+| 65,536 | 247 MiB (246–247) | 265.6 MiB (264.9–265.6) | 298 → 296 ms | 277 → 295 ms |
+| 1,048,576 | 1,677 MiB (1,627–1,678) | 1,823 MiB (1,823–1,823) | 5,845 → 5,228 ms | 5,277 → 5,247 ms |
+
+A fragment that reads only a builtin (`front_facing`) keeps the before
+peak, so the cost is the read itself, not the extra geometry; carrying the
+weight in the position's depth instead of a varying did not change it. The
+box plot, range bar and histogram entries fold the weight into a colour
+they already pass and keep their peaks. Metal and SwiftShader show no
+memory change (below).
+
+Chromium 159 with SwiftShader under Xvfb, 800 × 500, each run in a fresh
+browser, the GPU process's RSS sampled every 0.1 s, the web timing's
+scenes (`crates/web/tests/value_label_timing.rs`):
 
 | Scene | First frame | Later frame | First pick | GPU process peak |
 |---|---:|---:|---:|---:|
-| xy, before | 1,305 ms (1,207–1,449) | 555 ms (480–692) | 732 ms (653–851) | 356 MiB (348–357) |
-| xy, after | 1,247 ms (1,077–1,543) | 560 ms (492–654) | 774 ms (706–856) | 351 MiB (346–351) |
+| xy, before (6 runs) | 1,657 ms (1,316–1,744) | 627 ms (512–751) | 808 ms (669–887) | 387 MiB (385–390) |
+| xy, after (6 runs) | 1,451 ms (1,170–1,635) | 628 ms (596–675) | 785 ms (764–888) | 390 MiB (385–396) |
+| candles, before (12 runs) | 1,422 ms (1,233–1,935) | 178 ms (142–254) | 693 ms (246–865) | 429 MiB (410–433) |
+| candles, after (12 runs) | 1,720 ms (1,286–2,091) | 178 ms (152–222) | 413 ms (278–995) | 423 MiB (413–432) |
 
-Every median lies inside the other side's range. `ci/shader_compile.cjs`
-compiles the 40 pipelines of the error-bar, stem, jet and error-bar emit
-entries (basic and full sets) on the same SwiftShader without a shader
-error.
+Every median lies inside the other side's range. The candles' first frame
+is mostly pipeline compilation, so the pipelines that change were compiled
+on their own on the same SwiftShader through `ci/shader_compile.cjs`
+(three runs a side, the total of each pipeline label's creations, median):
+range bar 3,581 → 3,348 ms, box plot 4,502 → 4,086 ms, histogram bar
+4,871 → 5,209 ms (4,488–5,336 after, 4,836–5,407 before), mapped histogram
+bar 5,271 → 5,144 ms, precise error bar 910 → 857 ms, mapped error bar
+1,244 → 990 ms, stem 3,191 → 3,234 ms, category bar (unchanged, the
+control) 1,089 → 1,184 ms, all without a shader error. No pipeline
+compiles slower beyond its spread.
+
+Apple M4 (Mac16,10), Metal, three runs a side. The error-bar probe, N
+error bars 1 px wide (`/usr/bin/time -l` peak memory footprint, which
+counts Metal's allocations):
+
+| N | First draw | Later draw | Peak footprint |
+|---|---:|---:|---:|
+| 65,536, before | 19.7 ms (19.5–23.9) | 18.5 ms (18.2–21.4) | 280.0 MiB |
+| 65,536, after | 20.6 ms (20.5–23.4) | 18.5 ms (18.3–18.9) | 280.7 MiB |
+| 1,048,576, before | 340.9 ms (340.0–341.6) | 200.9 ms (192.8–218.9) | 531.5 MiB |
+| 1,048,576, after | 342.9 ms (342.0–344.1) | 194.5 ms (192.7–232.8) | 531.5 MiB |
+
+The `value_label_measure` scenes on Metal (rounds two and three; the
+first round of each scene compiles for both sides): `xy-linear`,
+`box-plots`, `candles` and `histogram-bins` keep their first frame, later
+frame and first pick within 1 ms (the test prints whole milliseconds).
