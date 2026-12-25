@@ -343,9 +343,10 @@ async function loadFacade({ initImpl, createImpl } = {}) {
       const call = { png: "exportPng", svg: "exportSvg", pdf: "exportPdf" }[format];
       return awaitedStep(() => kernel[call](scale));
     }
-    _beginExportSvgMarks(id, scale) {
+    _beginExportMarks(id, format, scale) {
       const kernel = this.kernels.get(id);
-      return awaitedStep(() => kernel.exportSvg(scale, { vectorData: "marks" }));
+      const call = { svg: "exportSvg", pdf: "exportPdf" }[format];
+      return awaitedStep(() => kernel[call](scale, { vectorData: "marks" }));
     }
     _beginExportMonotonic(id, format, scale, sources) {
       const kernel = this.kernels.get(id);
@@ -606,8 +607,8 @@ function makeKernel(name, options = {}) {
       calls.push(options === undefined ? ["export_svg", scale] : ["export_svg", scale, options.vectorData]);
       return Promise.resolve("<svg/>");
     },
-    exportPdf(scale) {
-      calls.push(["export_pdf", scale]);
+    exportPdf(scale, options) {
+      calls.push(options === undefined ? ["export_pdf", scale] : ["export_pdf", scale, options.vectorData]);
       return Promise.resolve(new Uint8Array([37, 80, 68, 70]));
     },
     firstFrameReady() {
@@ -832,7 +833,7 @@ test("SVG and PDF export run as the export operation on a resident chart", async
   );
 });
 
-test("an SVG export with vector data marks runs the marks export and rejects an unknown kind", async () => {
+test("an SVG or PDF export with vector data marks runs the marks export and rejects an unknown kind", async () => {
   const kernel = makeKernel("vector-marks");
   const { Element } = await loadFacade({ createImpl: () => Promise.resolve(kernel) });
   const element = new Element();
@@ -845,6 +846,12 @@ test("an SVG export with vector data marks runs the marks export and rejects an 
   assert.deepEqual(
     kernel.calls.filter(([name]) => name === "export_svg"),
     [["export_svg", 2, "marks"], ["export_svg", 1]],
+  );
+  assert.deepEqual(Array.from(await element.exportPdf(2, { vectorData: "marks" })), [37, 80, 68, 70]);
+  await assert.rejects(element.exportPdf(1, { vectorData: "paths" }), /unknown vectorData 'paths'/);
+  assert.deepEqual(
+    kernel.calls.filter(([name]) => name === "export_pdf"),
+    [["export_pdf", 2, "marks"]],
   );
   assert.equal(element.busy, false);
 });

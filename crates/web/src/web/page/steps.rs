@@ -273,18 +273,27 @@ impl FiggyPage {
         Ok(FiggyExportStep::new(state))
     }
 
-    /// Begin chart `chart`'s SVG export at `scale ×` resolution with its
-    /// data marks written as vector content (`VectorData::Marks`, #752):
-    /// the step `FiggyPage.exportSvg` runs with `{ vectorData: "marks" }`.
-    /// A series the marks do not cover fails with
-    /// `vector_data_unsupported`, as do map and radial charts and a
-    /// monotonic chart with sources to lend.
-    #[wasm_bindgen(js_name = _beginExportSvgMarks)]
-    pub fn begin_export_svg_marks(
+    /// Begin chart `chart`'s export as `format` (`"svg"` or `"pdf"`) at
+    /// `scale ×` resolution with its data marks written as vector content
+    /// (`VectorData::Marks`, #752): the step `FiggyPage.exportSvg` and
+    /// `exportPdf` run with `{ vectorData: "marks" }`. A series the marks
+    /// do not cover fails with `vector_data_unsupported`, as do map and
+    /// radial charts and a monotonic chart with sources to lend; `"png"`
+    /// fails with `invalid_argument`.
+    #[wasm_bindgen(js_name = _beginExportMarks)]
+    pub fn begin_export_marks(
         &mut self,
         chart: &str,
+        format: &str,
         scale: f32,
     ) -> Result<FiggyExportStep, JsValue> {
+        let format = ExportFormat::parse(format)?;
+        if matches!(format, ExportFormat::Png) {
+            return Err(web_error(
+                "invalid_argument",
+                "a PNG export has no vector data: vectorData applies to SVG and PDF",
+            ));
+        }
         if self
             .charts
             .iter()
@@ -293,15 +302,13 @@ impl FiggyPage {
             return Err(web_error(
                 "vector_data_unsupported",
                 format!(
-                    "chart '{chart}' is a map or radial chart: its SVG export writes no data marks"
+                    "chart '{chart}' is a map or radial chart: its vector export writes no data marks"
                 ),
             ));
         }
-        let state = self.chart(chart)?.begin_export(
-            ExportFormat::Svg,
-            scale,
-            renderer::VectorData::Marks,
-        )?;
+        let state = self
+            .chart(chart)?
+            .begin_export(format, scale, renderer::VectorData::Marks)?;
         Ok(FiggyExportStep::new(state))
     }
 

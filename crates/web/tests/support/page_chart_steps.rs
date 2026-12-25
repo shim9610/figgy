@@ -140,15 +140,16 @@ pub async fn run_export(
     run_export_steps(page, begin).await
 }
 
-/// The steps of `page.exportSvg(chart, scale, { vectorData: "marks" })`
-/// (#752).
-pub async fn run_export_svg_marks(
+/// The steps of `page.exportSvg` / `exportPdf(chart, scale, { vectorData:
+/// "marks" })` (#752).
+pub async fn run_export_marks(
     page: &mut FiggyPage,
     chart: &str,
+    format: &str,
     scale: f32,
 ) -> Result<JsValue, JsValue> {
     run_export_steps(page, |page: &mut FiggyPage| {
-        page.begin_export_svg_marks(chart, scale)
+        page.begin_export_marks(chart, format, scale)
     })
     .await
 }

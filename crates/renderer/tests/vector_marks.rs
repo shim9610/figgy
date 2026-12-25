@@ -9,13 +9,23 @@
 //! - A series past one chunk of records is written whole, every point a
 //!   mark (rule 10).
 //! - The default export is byte for byte the image export; two exports of
-//!   one document write the same bytes; the PDF export and series the
-//!   emit does not write refuse marks with an error, never an image.
+//!   one document write the same bytes; series the emit does not write
+//!   refuse marks with an error, never an image, in the SVG and the PDF
+//!   export.
+//! - The PDF export with marks (phase 6), painted by
+//!   `support/pdf_raster.rs`, is the same PNG in every picture test of the
+//!   vector marks files.
 #![cfg(not(target_arch = "wasm32"))]
 
 use test_gpu::BlockOn as _;
 #[path = "support/harness.rs"]
 mod harness;
+#[path = "support/pdf_raster.rs"]
+mod pdf_raster;
+#[path = "support/pdf_structure.rs"]
+mod pdf_structure;
+#[path = "support/svg_parts.rs"]
+mod svg_parts;
 #[path = "support/svg_raster.rs"]
 mod svg_raster;
 #[path = "support/gpu.rs"]
@@ -179,12 +189,21 @@ fn every_marker_shape_is_written_as_the_png_draws_it() {
         let uses = text.matches("<use xlink:href=\"#m").count();
         let circles = text.matches("<circle").count();
         assert_eq!(uses + circles, SHAPES.len(), "{scale}x: one mark per point");
+        let drawn = png(&mut r, &chart, &series, scale);
         svg_raster::assert_same_picture(
-            &png(&mut r, &chart, &series, scale),
+            &drawn,
             &svg_raster::rasterize(&text),
             reach(scale),
             8,
             &format!("shapes at {scale}x"),
+        );
+        let size = (drawn.width, drawn.height);
+        svg_raster::assert_same_picture(
+            &drawn,
+            &pdf_raster::marks_picture(&mut r, &chart, &series, scale, &text, size),
+            reach(scale),
+            8,
+            &format!("shapes at {scale}x, PDF"),
         );
     }
 }
@@ -272,12 +291,21 @@ fn mapped_styles_and_picked_rings_are_written_as_the_png_draws_them() {
             0,
             "{scale}x: no data image"
         );
+        let drawn = png(&mut r, &chart, &series, scale);
         svg_raster::assert_same_picture(
-            &png(&mut r, &chart, &series, scale),
+            &drawn,
             &svg_raster::rasterize(&text),
             reach(scale),
             8,
             &format!("mapped at {scale}x"),
+        );
+        let size = (drawn.width, drawn.height);
+        svg_raster::assert_same_picture(
+            &drawn,
+            &pdf_raster::marks_picture(&mut r, &chart, &series, scale, &text, size),
+            reach(scale),
+            8,
+            &format!("mapped at {scale}x, PDF"),
         );
     }
 }
@@ -326,21 +354,7 @@ fn a_series_past_one_chunk_is_written_whole() {
 #[test]
 fn marks_are_refused_where_they_are_not_written() {
     let mut r = renderer_with(POOL_BYTES);
-    let series = shape_grid(&mut r);
     let chart = chart(420, 300);
-    let pdf = r
-        .export_pdf(
-            ExportSource::Chart {
-                chart: &chart,
-                series: &series,
-            },
-            marks(1.0),
-        )
-        .block_on();
-    assert!(
-        matches!(pdf, Err(FiggyError::InvalidConfig { .. })),
-        "the PDF export refuses marks: {pdf:?}"
-    );
     upload(&mut r, "lx", vec![0.0, 1.0, 2.0]);
     upload(&mut r, "ly", vec![0.0, 2.0, 1.0]);
     let line = vec![SeriesConfig::new(
@@ -364,6 +378,20 @@ fn marks_are_refused_where_they_are_not_written() {
     assert!(
         matches!(&refused, Err(FiggyError::VectorDataUnsupported { series_id, .. }) if series_id == "line"),
         "a sketched line is not written as marks: {refused:?}"
+    );
+    // The PDF export refuses it the same way (#752, phase 6).
+    let refused = r
+        .export_pdf(
+            ExportSource::Chart {
+                chart: &sketch,
+                series: &line,
+            },
+            marks(1.0),
+        )
+        .block_on();
+    assert!(
+        matches!(&refused, Err(FiggyError::VectorDataUnsupported { series_id, .. }) if series_id == "line"),
+        "a sketched line is not written as PDF marks: {refused:?}"
     );
 }
 

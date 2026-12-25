@@ -9,7 +9,10 @@
 //! graphics state translated to its origin and rotated about its centre,
 //! each glyph's outline inline at its pen; an image is an RGB XObject with
 //! a DeviceGray soft mask, both deflated with PNG predictors chosen per row; a
-//! clip is a saved state with a rectangle clip.
+//! clip is a saved state with a rectangle clip. A picked mark's emphasis
+//! pass (#752) is a transparency group, a form XObject drawn inside the
+//! region's clip, so the clip's antialiased edge applies to the pass's
+//! picture once, as SVG clips a group, instead of to each path in it.
 //!
 //! Images are written as objects while the page is drawn; the content
 //! stream, the page, its parents, the cross-reference table and the
@@ -99,6 +102,18 @@ pub(crate) struct PdfOut {
     alpha: [u8; MAX_DEPTH],
     depth: usize,
     images: u32,
+    /// Each image's object number, by its name's index (`/Im1` first),
+    /// and each form's (`/Fm1` first).
+    image_objects: Vec<u32>,
+    form_objects: Vec<u32>,
+    /// The open transparency group: where its content starts, the alpha
+    /// bytes and the first image it paints with.
+    group: Option<(usize, [bool; 256], u32)>,
+    /// The page's size in physical pixels: a form's bounding box.
+    size: (u32, u32),
+    /// Whether a form could not be written (the file passed 4 GiB):
+    /// [`Self::finish`] reports it.
+    failed: bool,
     /// The content offset of the path being written and whether it is
     /// still valid, whether it is a fill and whether it is a round stroke
     /// (in a graphics state of its own).
@@ -143,6 +158,11 @@ impl PdfOut {
             alpha: [255; MAX_DEPTH],
             depth: 0,
             images: 0,
+            image_objects: Vec::new(),
+            form_objects: Vec::new(),
+            group: None,
+            size,
+            failed: false,
             path: None,
             emphasis: None,
             emphases: Emphases::new(),
@@ -206,6 +226,9 @@ impl PdfOut {
         }
         self.alpha[self.depth] = byte;
         self.alphas[byte as usize] = true;
+        if let Some((_, alphas, _)) = self.group.as_mut() {
+            alphas[byte as usize] = true;
+        }
         put(&mut self.content, format_args!("/A{byte} gs\n"));
     }
 
@@ -257,8 +280,13 @@ impl PdfOut {
     /// The finished file: the content stream, the page and its parents,
     /// the cross-reference table and the trailer.
     pub(crate) fn finish(mut self) -> Result<Vec<u8>> {
-        let images = self.images * OBJECTS_PER_IMAGE;
-        let (content, page, pages, catalog) = (images + 1, images + 3, images + 4, images + 5);
+        if self.failed {
+            return Err(FiggyError::RasterWrapFailed {
+                reason: "pdf output exceeds 4 GiB".into(),
+            });
+        }
+        let content = self.offsets.len() as u32 + 1;
+        let (page, pages, catalog) = (content + 2, content + 3, content + 4);
         let stream = std::mem::take(&mut self.content);
         self.stream_object(content, |_| {}, |encoder| encoder.write_all(&stream))?;
         drop(stream);
@@ -270,29 +298,18 @@ impl PdfOut {
         );
         let page_size = self.page;
         push_nums(&mut self.out, &page_size);
-        self.out.extend_from_slice(b"] /Resources << /XObject <<");
-        for k in 1..=self.images {
-            put(
-                &mut self.out,
-                format_args!(" /Im{k} {} 0 R", k * OBJECTS_PER_IMAGE - 1),
-            );
-        }
-        self.out.extend_from_slice(b" >> /ExtGState <<");
-        for (byte, used) in self.alphas.iter().enumerate() {
-            if *used {
-                put(
-                    &mut self.out,
-                    format_args!(" /A{byte} << /Type /ExtGState /ca "),
-                );
-                push_num(&mut self.out, byte as f32 / 255.0);
-                self.out.extend_from_slice(b" /CA ");
-                push_num(&mut self.out, byte as f32 / 255.0);
-                self.out.extend_from_slice(b" >>");
-            }
-        }
+        self.out.extend_from_slice(b"] ");
+        let alphas = self.alphas;
+        push_resources(
+            &mut self.out,
+            &alphas,
+            &self.image_objects,
+            1,
+            &self.form_objects,
+        );
         put(
             &mut self.out,
-            format_args!(" >> >> /Contents {content} 0 R >>\nendobj\n"),
+            format_args!(" /Contents {content} 0 R >>\nendobj\n"),
         );
         self.begin_object(pages)?;
         put(
@@ -322,6 +339,35 @@ impl PdfOut {
         );
         Ok(self.out)
     }
+}
+
+/// A resource dictionary: the images `images` (named from `/Im{first}`),
+/// the forms `forms` (from `/Fm1`) and one ExtGState per alpha byte used.
+fn push_resources(
+    out: &mut Vec<u8>,
+    alphas: &[bool; 256],
+    images: &[u32],
+    first: u32,
+    forms: &[u32],
+) {
+    out.extend_from_slice(b"/Resources << /XObject <<");
+    for (k, number) in (first..).zip(images) {
+        put(out, format_args!(" /Im{k} {number} 0 R"));
+    }
+    for (k, number) in (1u32..).zip(forms) {
+        put(out, format_args!(" /Fm{k} {number} 0 R"));
+    }
+    out.extend_from_slice(b" >> /ExtGState <<");
+    for (byte, used) in alphas.iter().enumerate() {
+        if *used {
+            put(out, format_args!(" /A{byte} << /Type /ExtGState /ca "));
+            push_num(out, byte as f32 / 255.0);
+            out.extend_from_slice(b" /CA ");
+            push_num(out, byte as f32 / 255.0);
+            out.extend_from_slice(b" >>");
+        }
+    }
+    out.extend_from_slice(b" >> >>");
 }
 
 /// The PNG Paeth predictor of one sample from its left, upper and
@@ -403,11 +449,70 @@ fn write_predicted(
 }
 
 impl PdfOut {
-    /// Close the graphics state of the current emphasis pass.
+    /// Close the current emphasis pass: its group, then its graphics
+    /// state.
     fn close_pass(&mut self) {
+        self.end_group();
         if std::mem::take(&mut self.pass_saved) {
             self.restore();
         }
+    }
+
+    /// Open a transparency group: what is written next goes into a form
+    /// drawn where the group closes, at alpha 1 (the group's own paths
+    /// carry theirs; a group starts at alpha 1).
+    fn begin_group(&mut self) {
+        self.set_alpha(1.0);
+        self.group = Some((self.content.len(), [false; 256], self.images + 1));
+        // The form's own state, not written: it starts at alpha 1.
+        if self.depth + 1 < MAX_DEPTH {
+            self.alpha[self.depth + 1] = 255;
+        }
+        self.depth = (self.depth + 1).min(MAX_DEPTH - 1);
+    }
+
+    /// Close the open transparency group: its content becomes a form
+    /// object, drawn in its place.
+    fn end_group(&mut self) {
+        let Some((start, alphas, first_image)) = self.group.take() else {
+            return;
+        };
+        self.depth = self.depth.saturating_sub(1);
+        if self.content.len() == start {
+            return;
+        }
+        let number = self.offsets.len() as u32 + 1;
+        let (w, h) = self.size;
+        let mut content = std::mem::take(&mut self.content);
+        let image_objects = std::mem::take(&mut self.image_objects);
+        let images = &image_objects[(first_image as usize - 1).min(image_objects.len())..];
+        let written = self.stream_object(
+            number,
+            |out| {
+                put(
+                    out,
+                    format_args!(
+                        " /Type /XObject /Subtype /Form /BBox [0 0 {w} {h}] \
+                         /Group << /S /Transparency /I true >> "
+                    ),
+                );
+                push_resources(out, &alphas, images, first_image, &[]);
+            },
+            |encoder| encoder.write_all(&content[start..]),
+        );
+        content.truncate(start);
+        self.content = content;
+        self.image_objects = image_objects;
+        if written.is_err() {
+            // The file is past its size: `finish` reports it.
+            self.failed = true;
+            return;
+        }
+        self.form_objects.push(number);
+        put(
+            &mut self.content,
+            format_args!("/Fm{} Do\n", self.form_objects.len()),
+        );
     }
 }
 
@@ -647,6 +752,7 @@ impl VectorOut for PdfOut {
             self.emphases
                 .pass(pass, &mut |clip| content.extend_from_within(clip.clone()));
         }
+        self.begin_group();
         self.emphasis = emphasis;
     }
 
@@ -691,6 +797,7 @@ impl VectorOut for PdfOut {
             |encoder| write_predicted(encoder, image, &[0, 1, 2]),
         )?;
         self.images += 1;
+        self.image_objects.push(number + 2);
         self.save();
         push_nums(
             &mut self.content,

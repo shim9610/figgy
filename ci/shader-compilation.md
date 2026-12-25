@@ -2624,3 +2624,35 @@ pipeline of the bar module and the marker emit lies within or below its
 before range. The full set's emits are compiled only by a marks export of
 a chart with an axis break or a probability axis, once per renderer, and
 only the entries its layers use; nothing a draw does waits for them.
+
+## Vector data marks, phase 6: the PDF writer (#752)
+
+The PDF export with `VectorData::Marks` writes the marks the SVG export
+writes, from the same emit dispatches and chunks. No WGSL, pipeline, binding
+or bind group layout changed, so no module size or compile time moves; the
+draw and the pick are untouched.
+
+The exports, lavapipe (Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`,
+release, 480 × 360), scenes of `crates/renderer/tests/value_label_measure.rs`
+with `FIGGY_MEASURE_MARKS`, three runs each, measured on 2026-12-25. The
+PDF export runs after the two SVG exports, with the emits compiled, so it
+compares with the later SVG export. Medians (min–max); the files are the
+same size in every run:
+
+| Scene | Later SVG export | PDF export | SVG bytes | PDF bytes |
+|---|---:|---:|---:|---:|
+| points-linear | 0.034 s (0.033–0.034) | 0.051 s (0.051–0.053) | 81,168 | 66,696 |
+| xy-linear | 0.083 s (0.083–0.086) | 0.336 s (0.335–0.340) | 1,370,021 | 545,212 |
+| bars-flat | 0.061 s (0.061–0.062) | 0.061 s (0.061–0.062) | 42,701 | 13,129 |
+| histogram-bins | 0.082 s (0.082–0.083) | 0.084 s (0.084–0.084) | 53,253 | 15,978 |
+| candles | 0.072 s (0.070–0.074) | 0.072 s (0.072–0.073) | 68,552 | 21,038 |
+| box-plots | 0.108 s (0.107–0.109) | 0.120 s (0.118–0.120) | 159,033 | 40,262 |
+| violins | 0.159 s (0.159–0.162) | 0.243 s (0.242–0.245) | 617,737 | 295,469 |
+
+Every PDF is smaller than its SVG: the content stream is deflated. Where the
+content is large (the `xy-linear` lines, the `violins` points) the PDF takes
+longer than the SVG; the writer deflates the content at the best
+compression level, as it did for every PDF before this change. A marker is
+written as its outline's path rather than as a reference to one outline,
+so a PDF of many markers holds one path each; the measured sizes do not
+call for a form XObject per outline (the PDF form of the SVG's `<use>`).

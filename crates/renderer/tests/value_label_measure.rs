@@ -22,7 +22,8 @@
 //! `points-probability` and `points-mercator` (#699) are 1,000 markers on a
 //! linear, a normal probability and a Web Mercator y axis; their scenes also
 //! time the SVG export with vector data marks (#752), whose first run
-//! compiles the marker emit. `bars-flat` (the `bars-labels` bars, flat
+//! compiles the marker emit, then the PDF export with marks and both file
+//! sizes (phase 6). `bars-flat` (the `bars-labels` bars, flat
 //! with rounded corners and an outline, no labels) and `histogram-bins`
 //! (256 bordered bins), with `candles`, time it too where
 //! `FIGGY_MEASURE_MARKS` is set (#752 phase 3), as do `box-plots` (two flat
@@ -737,18 +738,25 @@ fn first_frame_and_first_pick() {
             "bars-flat" | "histogram-bins" | "candles" | "box-plots" | "violins"
         );
     let marks = if name.starts_with("points-") || name.starts_with("xy-") || bar_marks {
+        let options =
+            renderer::ExportOptions::document(1.0).with_vector_data(renderer::VectorData::Marks);
         let svg = |r: &mut Renderer| {
             let started = std::time::Instant::now();
-            r.export_svg(
-                renderer::ExportSource::chart(&chart, &series),
-                renderer::ExportOptions::document(1.0)
-                    .with_vector_data(renderer::VectorData::Marks),
-            )
+            let text = r
+                .export_svg(renderer::ExportSource::chart(&chart, &series), options)
+                .block_on()
+                .unwrap();
+            (started.elapsed(), text.len())
+        };
+        let (first, _) = svg(&mut r);
+        let (later, svg_bytes) = svg(&mut r);
+        // The PDF export with marks (phase 6), after the emits compiled.
+        let started = std::time::Instant::now();
+        let pdf = r
+            .export_pdf(renderer::ExportSource::chart(&chart, &series), options)
             .block_on()
             .unwrap();
-            started.elapsed()
-        };
-        Some((svg(&mut r), svg(&mut r)))
+        Some((first, later, svg_bytes, started.elapsed(), pdf.len()))
     } else {
         None
     };
@@ -778,11 +786,13 @@ fn first_frame_and_first_pick() {
         peak_after_frame,
         peak_mib(),
     );
-    if let Some((first, later)) = marks {
+    if let Some((first, later, svg_bytes, pdf, pdf_bytes)) = marks {
         eprintln!(
-            "MEASURE {name} marks: first SVG export {:.3} s, later SVG export {:.3} s",
+            "MEASURE {name} marks: first SVG export {:.3} s, later SVG export {:.3} s, \
+             PDF export {:.3} s, SVG {svg_bytes} B, PDF {pdf_bytes} B",
             first.as_secs_f64(),
             later.as_secs_f64(),
+            pdf.as_secs_f64(),
         );
     }
 }

@@ -62,13 +62,22 @@ const PAGE_CALLS = new Set([
 // The steps of an export (`FiggyExportStep.next()`): begin again while the
 // pipelines compile, await each step, hand a vector export's images back,
 // and take the image or the document.
-// Whether an SVG export's `options` ask for vector data marks (#752).
+// Whether an SVG or PDF export's `options` ask for vector data marks (#752).
 function vectorMarks(options) {
   const value = options?.vectorData ?? "image";
   if (value !== "image" && value !== "marks") {
     throw figgyError("invalid_argument", `unknown vectorData '${value}': expected image or marks`);
   }
   return value === "marks";
+}
+
+// An SVG or PDF export of `chart` on the wasm page `raw`, with the data
+// marks as vector content when `options` asks for them (#752).
+function exportVector(raw, chart, format, scale, options) {
+  const marks = vectorMarks(options);
+  return runExport(raw, marks
+    ? () => raw._beginExportMarks(chart, format, scale)
+    : () => raw._beginExport(chart, format, scale));
 }
 
 async function runExport(raw, begin) {
@@ -263,14 +272,11 @@ export class FiggyPage {
   // `options.vectorData`: "image" (the default) embeds each panel's data
   // as an image; "marks" writes the data marks as vector content (#752).
   exportSvg(chart, scale, options) {
-    const marks = vectorMarks(options);
-    return runExport(this.raw, marks
-      ? () => this.raw._beginExportSvgMarks(chart, scale)
-      : () => this.raw._beginExport(chart, "svg", scale));
+    return exportVector(this.raw, chart, "svg", scale, options);
   }
 
-  exportPdf(chart, scale) {
-    return runExport(this.raw, () => this.raw._beginExport(chart, "pdf", scale));
+  exportPdf(chart, scale, options) {
+    return exportVector(this.raw, chart, "pdf", scale, options);
   }
 
   exportPngMonotonic(chart, scale, sources) {
@@ -438,7 +444,7 @@ export class FiggyPage {
       free: () => { raw.removeChart(id); },
       exportPng: (scale) => page.exportPng(id, scale),
       exportSvg: (scale, options) => page.exportSvg(id, scale, options),
-      exportPdf: (scale) => page.exportPdf(id, scale),
+      exportPdf: (scale, options) => page.exportPdf(id, scale, options),
       exportPngWithBackground: (scale, background) =>
         runExport(raw, () => raw._beginRadialExportPng(id, scale, background)),
       firstFrameReady: async () => {
@@ -847,7 +853,7 @@ export class FiggyPage {
       free: () => { page.raw.removeChart(id); },
       exportPng: (scale) => page.exportPng(id, scale),
       exportSvg: (scale, options) => page.exportSvg(id, scale, options),
-      exportPdf: (scale) => page.exportPdf(id, scale),
+      exportPdf: (scale, options) => page.exportPdf(id, scale, options),
       exportPngMonotonic: (scale, sources) => page.exportPngMonotonic(id, scale, sources),
       exportSvgMonotonic: (scale, sources) => page.exportSvgMonotonic(id, scale, sources),
       exportPdfMonotonic: (scale, sources) => page.exportPdfMonotonic(id, scale, sources),
@@ -2353,16 +2359,17 @@ export class FiggyChartElement extends HTMLElement {
   // The SVG document (a string) and the PDF bytes of a resident chart.
   // Streaming is not extended to them: a chart shown from a stream rejects.
   // `options.vectorData: "marks"` writes the data marks as vector content
-  // instead of an image of them (#752).
+  // instead of an image of them, in either document (#752).
   async exportSvg(scale = 1.0, options) {
     if (this.#streamReplay) throw figgyError("streamed_source", "SVG export does not support streamed sources");
     vectorMarks(options);
     return this.#runKernelOperation("export", (kernel) => kernel.exportSvg(scale, options));
   }
 
-  async exportPdf(scale = 1.0) {
+  async exportPdf(scale = 1.0, options) {
     if (this.#streamReplay) throw figgyError("streamed_source", "PDF export does not support streamed sources");
-    return this.#runKernelOperation("export", (kernel) => kernel.exportPdf(scale));
+    vectorMarks(options);
+    return this.#runKernelOperation("export", (kernel) => kernel.exportPdf(scale, options));
   }
 
   // An export at another scale than the screen's maps a monotonic series'

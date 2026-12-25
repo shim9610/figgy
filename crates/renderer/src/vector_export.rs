@@ -1805,15 +1805,12 @@ pub(crate) fn write_background(out: &mut dyn VectorOut, size: (u32, u32), clear:
 /// pixels shown at `page` points, and the file it finishes into.
 pub(crate) trait VectorFile: VectorOut + Sized {
     type Output;
-    /// Whether this format writes data marks (#752): the SVG only.
-    const MARKS: bool;
     fn create(size: (u32, u32), page: [f32; 2]) -> Self;
     fn finish_file(self) -> Result<Self::Output>;
 }
 
 impl VectorFile for SvgOut {
     type Output = String;
-    const MARKS: bool = true;
     fn create(size: (u32, u32), page: [f32; 2]) -> Self {
         SvgOut::new(size, page)
     }
@@ -1824,7 +1821,6 @@ impl VectorFile for SvgOut {
 
 impl VectorFile for PdfOut {
     type Output = Vec<u8>;
-    const MARKS: bool = false;
     fn create(size: (u32, u32), page: [f32; 2]) -> Self {
         PdfOut::new(size, page)
     }
