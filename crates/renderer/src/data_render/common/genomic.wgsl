@@ -12,10 +12,11 @@
 // pick kernel (`gpu_pick/nearest_project_genomic.wgsl`). Its first two
 // pairs are a header:
 //
-//     [0] = (x segment count, y table base)   as u32 bits
-//     [1] = (y segment count, NaN)            as u32 bits
+//     [0] = (x segment count as u32 bits, 1.0)
+//     [1] = (y segment count as u32 bits, NaN)
 //
-// then the x axis' starts from pair 2 and the y axis' from the y base, one
+// then the x axis' starts from pair 2 and the y axis' from pair 2 plus the
+// x count, one
 // `(hi, lo)` pair per segment of the table, by table index. A hidden segment
 // holds NaN, so its rows are invalid samples and a line breaks there. An
 // axis with a count of 0 is not genomic: its values pass through unchanged.
@@ -37,11 +38,14 @@ fn genomic_segment(seg: vec2<f32>) -> u32 {
 
 /// `a + b` for two `(hi, lo)` pairs as an exact `(hi, lo)` pair: the error
 /// of the `hi` sum (two-sum) joins the `lo` parts, so a position deep in a
-/// 3 Gbp genome keeps every base pair.
-fn genomic_pair_add(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
-    let s = a.x + b.x;
-    let bb = s - a.x;
-    let e = (a.x - (s - bb)) + (b.x - bb);
+/// 3 Gbp genome keeps every base pair. `one` is the header's 1.0, read at
+/// run time: a shader compiler may treat float arithmetic as associative
+/// and fold the two-sum's error term to zero, and it cannot fold through a
+/// product with a value it does not know.
+fn genomic_pair_add(a: vec2<f32>, b: vec2<f32>, one: f32) -> vec2<f32> {
+    let s = (a.x + b.x) * one;
+    let bb = (s - a.x) * one;
+    let e = (a.x - (s - bb) * one) + (b.x - bb);
     return vec2<f32>(s, e + a.y + b.y);
 }
 
@@ -53,11 +57,12 @@ fn genomic_axis_value(axis: u32, seg: vec2<f32>, v: vec2<f32>) -> vec2<f32> {
     if (count == 0u) {
         return v;
     }
-    let base = select(bitcast<u32>(genomic_starts[0].y), 2u, axis == 0u);
+    let x_count = bitcast<u32>(genomic_starts[0].x);
+    let base = select(2u + x_count, 2u, axis == 0u);
     let index = genomic_segment(seg);
     if (index >= count) {
         // The header's NaN: a browser refuses a NaN constant in WGSL.
         return vec2<f32>(genomic_starts[1].y);
     }
-    return genomic_pair_add(genomic_starts[base + index], v);
+    return genomic_pair_add(genomic_starts[base + index], v, genomic_starts[0].y);
 }

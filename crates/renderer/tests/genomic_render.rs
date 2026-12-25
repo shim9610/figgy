@@ -345,3 +345,145 @@ fn a_polar_chart_winds_the_genome_round_the_circle() {
         }
     }
 }
+
+/// A segment the order leaves out draws none of its rows, and the ones
+/// after it close up; a reorder moves each row with its segment. The
+/// columns stay as uploaded.
+#[test]
+fn a_hidden_segment_draws_none_of_its_rows_and_a_reorder_moves_them() {
+    let mut r = renderer();
+    let rows = [(0, 50.0, 50.0), (1, 25.0, 30.0), (2, 10.0, 70.0)];
+    upload(&mut r, &rows);
+    for order in [vec![0u32, 2], vec![2, 1, 0]] {
+        let genomic = table().with_order(Some(order.clone().into()));
+        let config = bare_config(genomic.clone());
+        let chart = Chart::new(config);
+        for scale in [1.0f32, 2.0] {
+            let img = export(&mut r, &chart, &[series()], scale);
+            save(&format!("genomic-order-{order:?}-{scale}x"), &img);
+            for &(seg, pos, val) in &rows {
+                match genomic.locate(seg, pos) {
+                    Some(g) => {
+                        let at = data_to_px(&chart, g, val, f64::from(scale));
+                        assert!(
+                            is_red(&pixel_at(&img, at)[..]),
+                            "{order:?}: segment {seg} at {at:?} ({scale}x)"
+                        );
+                    }
+                    None => {
+                        // Where it would land in table order.
+                        let g = table().locate(seg, pos).unwrap();
+                        let at = data_to_px(&chart, g, val, f64::from(scale));
+                        assert!(
+                            !is_red(&pixel_at(&img, at)[..]),
+                            "{order:?}: hidden segment {seg} drawn ({scale}x)"
+                        );
+                    }
+                }
+            }
+            let drawn = rows
+                .iter()
+                .filter(|row| genomic.locate(row.0, row.1).is_some())
+                .count();
+            assert_eq!(drawn, if order.len() == 2 { 2 } else { 3 });
+        }
+    }
+}
+
+/// Positions one base pair apart near 3.1 billion land one base pair
+/// apart: the start and the position are added as an exact pair, so a
+/// 40 bp window over the end of a human-sized genome resolves each base
+/// at 1x and 2x (one f32 would round them 256 bp at a time).
+#[test]
+fn one_base_pair_resolves_near_three_billion() {
+    let mut r = renderer();
+    // 24 segments, 3.1e9 in all; the last one 60 Mbp.
+    let mut segments: Vec<GenomicSegment> = (0..23)
+        .map(|i| GenomicSegment::new(format!("chr{}", i + 1), (3.1e9 - 6.0e7) / 23.0))
+        .collect();
+    segments.push(GenomicSegment::new("chrY", 6.0e7));
+    let genomic = GenomicAxis::new(segments);
+    let base = 5.9e7 + 3.0;
+    let rows: Vec<(u32, f64, f64)> = (0..4)
+        .map(|i| (23, base + 10.0 + f64::from(i), 50.0))
+        .collect();
+    upload(&mut r, &rows);
+    let mut config = bare_config(genomic.clone());
+    let start = genomic.locate(23, base).unwrap();
+    assert!(start > 3.0e9);
+    config.bottom_x.min = start;
+    config.bottom_x.max = start + 40.0;
+    let chart = Chart::new(config);
+    use renderer::data_config::{DataScatterStyleConfig, ScatterShape, XySeries};
+    let tiny = SeriesConfig::new(
+        "points",
+        "pos",
+        "val",
+        renderer::DataRenderType::Xy(XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_color(RED)
+                .with_point_shape(ScatterShape::SquareFilled)
+                .with_point_size(3.0),
+        )),
+    )
+    .with_x_segment_column(Some("seg".into()));
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, std::slice::from_ref(&tiny), scale);
+        save(&format!("genomic-1bp-{scale}x"), &img);
+        for &(seg, pos, val) in &rows {
+            let g = genomic.locate(seg, pos).unwrap();
+            let at = data_to_px(&chart, g, val, f64::from(scale));
+            assert!(
+                is_red(&pixel_at(&img, at)[..]),
+                "{pos} at {at:?} ({scale}x)"
+            );
+            let between = data_to_px(&chart, g + 0.5, val, f64::from(scale));
+            assert!(
+                !is_red(&pixel_at(&img, between)[..]),
+                "{pos} + 0.5 bp at {between:?} is ink ({scale}x)"
+            );
+        }
+    }
+}
+
+/// A table of 100 000 segments and 1 000 000 rows draws every row and
+/// picks one (rule 10: no count limit on segments or rows).
+#[test]
+fn a_hundred_thousand_segments_and_a_million_rows_draw_and_pick() {
+    let mut r = harness::renderer_with(256 * 1024 * 1024);
+    let segments: Vec<GenomicSegment> = (0..100_000)
+        .map(|i| GenomicSegment::new(format!("c{i}"), 1000.0))
+        .collect();
+    let genomic = GenomicAxis::new(segments);
+    // Ten rows per segment, all at value 50 except row 500 005 at 80.
+    let rows: Vec<(u32, f64, f64)> = (0..1_000_000u32)
+        .map(|i| {
+            (
+                i / 10,
+                f64::from(i % 10) * 100.0 + 50.0,
+                if i == 500_005 { 80.0 } else { 50.0 },
+            )
+        })
+        .collect();
+    upload(&mut r, &rows);
+    let config = bare_config(genomic.clone());
+    let chart = Chart::new(config.clone());
+    let img = export(&mut r, &chart, &[series()], 1.0);
+    save("genomic-million-1x", &img);
+    // The rows cover the plot width along y = 50.
+    let (left, y) = data_to_px(&chart, genomic.locate(0, 50.0).unwrap(), 50.0, 1.0);
+    let (right, _) = data_to_px(&chart, genomic.locate(99_999, 850.0).unwrap(), 50.0, 1.0);
+    // The last column sits on the data area's right edge, where the clip
+    // cuts the marker.
+    for k in 0..10 {
+        let x = left + (right - left) * f64::from(k) / 10.0;
+        assert!(is_red(&pixel_at(&img, (x, y))[..]), "row ink at x {x}");
+    }
+    let (seg, pos, val) = rows[500_005];
+    let at = data_to_px(&chart, genomic.locate(seg, pos).unwrap(), val, 1.0);
+    assert!(is_red(&pixel_at(&img, at)[..]), "row 500 005");
+    assert_eq!(
+        pick(&mut r, &config, &[series()], 1.0, at),
+        Some(("points".into(), 500_005))
+    );
+}

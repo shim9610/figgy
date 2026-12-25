@@ -1213,6 +1213,7 @@ mod tests {
             layer: crate::LayerRef::Base,
             view3d: None,
             bonds: None,
+            genomic: None,
         }
     }
 

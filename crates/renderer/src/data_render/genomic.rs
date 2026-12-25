@@ -9,9 +9,11 @@
 
 use crate::config::Config;
 
-/// Header pairs before the x axis' starts: `[x count, y base]` and
-/// `[y count, NaN]`, the NaN a row past the table reads (a browser refuses
-/// a NaN constant in WGSL).
+/// Header pairs before the x axis' starts: `[x count, 1.0]` and
+/// `[y count, NaN]`. The NaN is what a row past the table reads (a browser
+/// refuses a NaN constant in WGSL); the 1.0 keeps the shader's two-sum
+/// from being folded away (`genomic_pair_add`). The y starts follow the x
+/// ones.
 const HEADER_PAIRS: u64 = 2;
 
 /// Bytes per `(hi, lo)` pair of the table.
@@ -124,7 +126,7 @@ pub fn write_starts(
             .copy_from_slice(&bytes);
     };
     let nan = f32::NAN.to_bits();
-    put(0, [x_count, y_base]);
+    put(0, [x_count, 1.0f32.to_bits()]);
     put(1, [y_count, nan]);
     for (axis, base) in [(axes[0], HEADER_PAIRS as usize), (axes[1], y_base as usize)] {
         let Some(axis) = axis else {
@@ -298,7 +300,7 @@ mod tests {
             &mut wgpu::WriteOnly::from_mut(&mut table[..])
         ));
         let word = |i: usize| u32::from_le_bytes(table[i * 4..i * 4 + 4].try_into().unwrap());
-        assert_eq!([word(0), word(1), word(2)], [3, 5, 0]);
+        assert_eq!([word(0), word(1), word(2)], [3, 1.0f32.to_bits(), 0]);
         assert!(f32::from_bits(word(3)).is_nan());
         // a starts after c (30 long, no gap); b is hidden; c starts at 0.
         assert_eq!(f32::from_bits(word(4)), 30.0);
