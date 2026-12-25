@@ -29,6 +29,7 @@ fn seg_init_genomic(@builtin(global_invocation_id) gid: vec3<u32>) {
     let ya = genomic_arc_value(1u, params.y_base, g - 1u);
     let xb = genomic_arc_value(0u, params.x_base, g);
     let yb = genomic_arc_value(1u, params.y_base, g);
-    let valid = sample_valid(transform, xa, ya) && sample_valid(transform, xb, yb);
+    let tf = transform;
+    let valid = sample_valid(tf, xa, ya) && sample_valid(tf, xb, yb);
     seg_store(g, valid, select(0.0, path_px(xa, ya, xb, yb), valid));
 }
