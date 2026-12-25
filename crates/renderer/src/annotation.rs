@@ -570,7 +570,11 @@ impl Sink for LayerSink {
         style: &model::internal::sink::StrokeStyle<'_>,
     ) {
         self.ensure(slot);
-        self.canvas_sink().stroke(slot, a, b, style);
+        let mut sink = self.canvas_sink();
+        sink.stroke(slot, a, b, style);
+        // A stroke draws no text, so the sink ends without an error; its
+        // end paints the stroke it holds (#589).
+        let _no_text = sink.finish();
     }
 
     fn rect(
