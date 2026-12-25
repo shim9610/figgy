@@ -2496,3 +2496,19 @@ modules and the emit pipelines (median, min–max):
 The full set's emits are compiled only by a marks export of a chart with an
 axis break or a probability axis, once per renderer, and only the entries
 its layers use; nothing a draw does waits for them.
+
+Chromium + SwiftShader, the web timing's `bars-labels` and `candles` scenes
+(`crates/web/tests/value_label_timing.rs`), which draw with the bar module
+(headed Chromium under Xvfb, 800 × 500, the GPU process's peak RSS sampled
+every 0.1 s). `bars-labels` six runs each; `candles` twelve (six, then six
+more because the first pick's after median fell outside the before range;
+both sides' first picks fall in two clusters, near 0.21 s and near 0.45 s):
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| bars-labels, before | 1.34 s (1.14–1.87) | 0.11 s (0.10–0.13) | 0.97 s (0.32–1.09) | 394 MiB (385–396) |
+| bars-labels, after | 1.31 s (1.19–1.83) | 0.10 s (0.09–0.15) | 0.96 s (0.36–1.11) | 393 MiB (381–399) |
+| candles, before | 1.48 s (1.10–1.71) | 0.15 s (0.14–0.21) | 0.24 s (0.20–0.58) | 384 MiB (381–402) |
+| candles, after | 1.49 s (1.09–1.66) | 0.15 s (0.13–0.22) | 0.33 s (0.21–0.60) | 385 MiB (381–400) |
+
+Every median lies inside the other's range.
