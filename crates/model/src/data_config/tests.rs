@@ -4579,7 +4579,9 @@ fn segment_columns_are_visited_with_the_series() {
         "genes",
         "pos",
         "value",
-        DataRenderType::Xy(XySeries::scatter(DataScatterStyleConfig::default())),
+        DataRenderType::Xy(XySeries::scatter(
+            crate::defaults::data_scatter_style_config(),
+        )),
     )
     .with_x_segment_column(Some("chrom".into()))
     .with_y_segment_column(Some("row".into()));
