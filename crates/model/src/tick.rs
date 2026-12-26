@@ -1242,9 +1242,12 @@ pub struct PieceTicks {
 }
 
 /// The pieces of a broken linear axis whose pieces have scales of their
-/// own (#205), each with the spacing its ticks walk, in axis order; `None`
-/// when the pieces share one scale (they walk the axis' one grid) or the
-/// axis is not a walkable linear one. A piece's target is its share of
+/// own (#205) or whose cuts set tick intervals (#831), each with the
+/// spacing its ticks walk, in axis order; `None` when the pieces share one
+/// scale and no cut sets an interval (they walk the axis' one grid) or the
+/// axis is not a walkable linear one. A piece above a cut that sets a
+/// walkable interval walks it, and with intervals on the cuts the lowest
+/// piece walks the axis' `major_spacing` when it can. A piece's target is its share of
 /// `AXIS_LINEAR_TARGET` majors, at least two. It walks the axis'
 /// `major_spacing` when that places between half and twice its target in
 /// it, otherwise the nice step for its own span and target: a short span
@@ -1256,7 +1259,9 @@ pub fn piece_ticks(
         return None;
     }
     let map = crate::layout::BreakMap::cuts(axis);
-    if !map.is_broken() || !map.per_piece() {
+    let cuts = axis.breaks.as_ref().map_or(&[][..], |b| &b.ranges[..]);
+    let own_intervals = cuts.iter().any(|cut| cut.interval_after.is_some());
+    if !map.is_broken() || !(map.per_piece() || own_intervals) {
         return None;
     }
     let span = axis.max - axis.min;
@@ -1268,6 +1273,7 @@ pub fn piece_ticks(
     let mut count = 0;
     for (drawn, raw) in map.pieces().zip(map.raw_pieces()) {
         let (a, b) = (axis.min + raw.0 * span, axis.min + raw.1 * span);
+        let given = interval_after_cut_below(cuts, a.min(b), span.abs());
         let (a, b) = axis.shown_interval(a, b);
         let (low, high) = (a.min(b), a.max(b));
         if !(high > low) {
@@ -1283,14 +1289,43 @@ pub fn piece_ticks(
                 let n = grid.last_index() - grid.first_index() + 1.0;
                 n >= (target as f64 / 2.0).max(1.0) && n <= 2.0 * target as f64
             });
+        let walks = |step: f64| {
+            step.is_finite()
+                && step > 0.0
+                && LinearGrid::new(low, high, step, MAX_MAJOR_INTERVALS).is_some()
+        };
         out[count] = PieceTicks {
             low,
             high,
-            spacing: if fits { host } else { own },
+            spacing: match given {
+                Some(Some(step)) if walks(step) => step,
+                // With intervals set on the cuts, the axis' own interval is
+                // the lowest piece's (#831).
+                None if own_intervals && walks(host) => host,
+                _ if fits => host,
+                _ => own,
+            },
         };
         count += 1;
     }
     (count > 0).then_some((out, count))
+}
+
+/// The interval the cut below a piece sets for it (#831): `Some` with the
+/// interval of the highest cut whose upper edge is at or below `low`, the
+/// piece's lower edge in data units, or `None` for the lowest piece, which
+/// has no cut below. Matching by value keeps the pairing on a reversed axis
+/// and when a cut outside the range is dropped from the map.
+fn interval_after_cut_below(
+    cuts: &[crate::config::AxisBreak],
+    low: f64,
+    span: f64,
+) -> Option<Option<f64>> {
+    let tolerance = 1e-9 * span.max(f64::MIN_POSITIVE);
+    cuts.iter()
+        .filter(|cut| cut.from.max(cut.to) <= low + tolerance)
+        .max_by(|x, y| x.from.max(x.to).total_cmp(&y.from.max(y.to)))
+        .map(|cut| cut.interval_after)
 }
 
 /// The majors of `ladder` over the guarded log range `min..max`: whole

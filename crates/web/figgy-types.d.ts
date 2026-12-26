@@ -2320,6 +2320,8 @@ export type FiggyRadarMarker =
 export interface FiggyAxisBreak {
     from: number;
     to: number;
+    /** Major tick interval of the piece above this cut, in shown units (#831). */
+    interval_after?: number;
 }
 
 export type FiggyAxisBreakStyle =

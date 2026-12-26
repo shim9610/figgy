@@ -364,11 +364,35 @@ impl PieceSizing {
 pub struct AxisBreak {
     pub from: f64,
     pub to: f64,
+    /// The major tick interval of the piece above this cut in value, in the
+    /// units the axis shows (#831). Once any cut of a linear axis sets one,
+    /// every piece walks ticks of its own: a piece whose cut sets an
+    /// interval walks it, the lowest piece walks the axis'
+    /// `major_spacing` when that suits its length, and any other piece the
+    /// nice step for its own span. An interval the piece cannot walk
+    /// (non-finite, not positive, or too many ticks) falls back the same
+    /// way. `None` (the default, omitted from JSON) leaves the axis'
+    /// tick plan as it was.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub interval_after: Option<f64>,
 }
 
 impl AxisBreak {
     pub fn new(from: f64, to: f64) -> Self {
-        Self { from, to }
+        Self {
+            from,
+            to,
+            interval_after: None,
+        }
+    }
+
+    /// This cut with the tick interval of the piece above it (#831).
+    pub fn with_interval_after(mut self, interval: f64) -> Self {
+        self.interval_after = Some(interval);
+        self
     }
 }
 
