@@ -590,6 +590,8 @@ pub(crate) enum DataPickKernel {
     ValueLabelsRadar,
     /// The value labels of a range bar series (#626).
     ValueLabelsRange,
+    /// A flow node series' names (#678).
+    ValueLabelsFlow,
     /// The streamed typed pick's running reduction of a data candidate.
     StreamReduceData,
     /// The streamed typed pick's running reduction of the point answer.
@@ -632,7 +634,7 @@ pub(crate) enum DataPickKernel {
 }
 
 impl DataPickKernel {
-    pub(crate) const ALL: [Self; 32] = [
+    pub(crate) const ALL: [Self; 33] = [
         Self::Histogram,
         Self::FieldContour,
         Self::FieldCell,
@@ -649,6 +651,7 @@ impl DataPickKernel {
         Self::ValueLabelsBoxes,
         Self::ValueLabelsRadar,
         Self::ValueLabelsRange,
+        Self::ValueLabelsFlow,
         Self::StreamReduceData,
         Self::StreamReducePoint,
         Self::ReduceHistogram,
@@ -684,7 +687,8 @@ impl DataPickKernel {
             Self::ValueLabelsBars
             | Self::ValueLabelsBoxes
             | Self::ValueLabelsRadar
-            | Self::ValueLabelsRange => Some(Self::ReduceValueLabels),
+            | Self::ValueLabelsRange
+            | Self::ValueLabelsFlow => Some(Self::ReduceValueLabels),
             Self::Parallel => Some(Self::ReduceParallel),
             Self::TriMesh => Some(Self::ReduceTriMesh),
             Self::Polygon => Some(Self::ReducePolygon),
@@ -712,6 +716,7 @@ impl DataPickKernel {
             crate::data_render::VALUE_LABEL_KIND_BOXES => Some(Self::ValueLabelsBoxes),
             crate::data_render::VALUE_LABEL_KIND_RADAR => Some(Self::ValueLabelsRadar),
             crate::data_render::VALUE_LABEL_KIND_RANGE => Some(Self::ValueLabelsRange),
+            crate::data_render::VALUE_LABEL_KIND_FLOW => Some(Self::ValueLabelsFlow),
             _ => None,
         }
     }
@@ -741,6 +746,7 @@ impl DataPickKernel {
             Self::ValueLabelsBoxes => "pick_value_labels_boxes",
             Self::ValueLabelsRadar => "pick_value_labels_radar",
             Self::ValueLabelsRange => "pick_value_labels_range",
+            Self::ValueLabelsFlow => "pick_value_labels_flow",
             Self::StreamReduceData => "accumulate_data",
             Self::StreamReducePoint => "accumulate_point",
             Self::ReduceHistogram | Self::ReduceCategory | Self::ReduceValueLabels => {
@@ -779,6 +785,7 @@ impl DataPickKernel {
             Self::ValueLabelsBoxes => "figgy box plot value label data pick pipeline",
             Self::ValueLabelsRadar => "figgy radar value label data pick pipeline",
             Self::ValueLabelsRange => "figgy range bar value label data pick pipeline",
+            Self::ValueLabelsFlow => "figgy flow node name data pick pipeline",
             Self::StreamReduceData => "accumulate_data",
             Self::StreamReducePoint => "accumulate_point",
             Self::ReduceHistogram => "figgy histogram data pick reduction pipeline",
@@ -808,6 +815,7 @@ impl DataPickKernel {
             | Self::ValueLabelsBoxes
             | Self::ValueLabelsRadar
             | Self::ValueLabelsRange
+            | Self::ValueLabelsFlow
             | Self::ReduceHistogram
             | Self::ReduceCategory
             | Self::ReduceValueLabels => crate::data_render::BAR_SHADER_BY_SET.of(set).source(),
@@ -998,6 +1006,10 @@ fn oracle_{entry}(@builtin(local_invocation_index) local_index: u32) {{
                 "value_label.shape.y",
                 "value_label_pick(row, value_label_place_range(row))",
             ),
+            DataPickKernel::ValueLabelsFlow => bar(
+                "value_label.shape.y",
+                "value_label_pick(row, value_label_place_flow(row))",
+            ),
             DataPickKernel::Parallel => r#"
 @compute @workgroup_size(64)
 fn oracle_pick_parallel(@builtin(local_invocation_index) local_index: u32) {
@@ -1107,7 +1119,10 @@ fn oracle_pick_tree(@builtin(local_invocation_index) local_index: u32) {
 /// A set of [`DataPickKernel`]s, one bit each: the kernels a pick of one
 /// chart dispatches (#327).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DataPickKernelSet(u32);
+pub(crate) struct DataPickKernelSet(u64);
+
+// One bit per kernel.
+const _: () = assert!(DataPickKernel::ALL.len() <= 64);
 
 impl DataPickKernelSet {
     pub(crate) const EMPTY: Self = Self(0);
@@ -1138,13 +1153,36 @@ impl DataPickKernelSet {
     }
 }
 
+/// One slot per [`DataPickKernel`], by its index; more than the 32 an
+/// array's derived `Default` covers.
+pub(crate) struct KernelPipelines([Option<wgpu::ComputePipeline>; DataPickKernel::ALL.len()]);
+
+impl Default for KernelPipelines {
+    fn default() -> Self {
+        Self(std::array::from_fn(|_| None))
+    }
+}
+
+impl std::ops::Deref for KernelPipelines {
+    type Target = [Option<wgpu::ComputePipeline>];
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for KernelPipelines {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
 /// The typed data pick kernels created so far (#327). Each is created on
 /// the first pick that dispatches it and kept for the renderer's
 /// lifetime; owned by the renderer's picker next to its exact pipelines
 /// (`PickExactPipelines`) and passed to each pick, so no lock guards it.
 #[derive(Default)]
 pub(crate) struct DataPickKernels {
-    pipelines: [Option<wgpu::ComputePipeline>; DataPickKernel::ALL.len()],
+    pipelines: KernelPipelines,
     /// The bundle's own triangle mesh module: the draw compiles its own
     /// only when a mesh is drawn.
     tri_mesh_module: Option<wgpu::ShaderModule>,
@@ -1205,6 +1243,7 @@ impl DataPickKernels {
                     | DataPickKernel::ValueLabelsBoxes
                     | DataPickKernel::ValueLabelsRadar
                     | DataPickKernel::ValueLabelsRange
+                    | DataPickKernel::ValueLabelsFlow
             );
         let Self {
             pipelines,
@@ -1264,7 +1303,8 @@ impl DataPickKernels {
                 DataPickKernel::ValueLabelsBars
                 | DataPickKernel::ValueLabelsBoxes
                 | DataPickKernel::ValueLabelsRadar
-                | DataPickKernel::ValueLabelsRange => (&bundle.value_label_layout, &bundle.bar),
+                | DataPickKernel::ValueLabelsRange
+                | DataPickKernel::ValueLabelsFlow => (&bundle.value_label_layout, &bundle.bar),
                 DataPickKernel::Polygon | DataPickKernel::ReducePolygon => (
                     &bundle.polygon_layout,
                     &*polygon_module.get_or_insert_with(|| {

@@ -1276,6 +1276,7 @@ mod tests {
             ("boxes", "value_label_box_plot"),
             ("radar", "value_label_radar"),
             ("range", "value_label_range_bar"),
+            ("flow", "value_label_flow"),
         ];
         for (set, source) in [("basic", bar.basic.source()), ("full", bar.full.source())] {
             let module = parse(set, &source);
@@ -1310,6 +1311,7 @@ mod tests {
             ("boxes", 4, 4, 4),
             ("radar", 2, 2, 2),
             ("range", 5, 2, 2),
+            ("flow", 1, 1, 1),
         ] {
             for (entry, copies) in [
                 (format!("vs_value_label_{kind}"), draw),
@@ -1616,6 +1618,25 @@ mod tests {
             ("VALUE_LABEL_KIND_BOXES", dr::VALUE_LABEL_KIND_BOXES),
             ("VALUE_LABEL_KIND_RADAR", dr::VALUE_LABEL_KIND_RADAR),
             ("VALUE_LABEL_KIND_RANGE", dr::VALUE_LABEL_KIND_RANGE),
+            ("VALUE_LABEL_KIND_FLOW", dr::VALUE_LABEL_KIND_FLOW),
+            (
+                "VALUE_LABEL_FLOW_LANE_NODES",
+                dr::VALUE_LABEL_FLOW_LANE_NODES,
+            ),
+            (
+                "VALUE_LABEL_FLOW_LANE_NODE_COUNT",
+                dr::VALUE_LABEL_FLOW_LANE_NODE_COUNT,
+            ),
+            (
+                "VALUE_LABEL_FLOW_LANE_FLAGS",
+                dr::VALUE_LABEL_FLOW_LANE_FLAGS,
+            ),
+            (
+                "VALUE_LABEL_FLOW_NODE_WORDS",
+                dr::VALUE_LABEL_FLOW_NODE_WORDS,
+            ),
+            ("VALUE_LABEL_FLOW_ALONG_Y", dr::VALUE_LABEL_FLOW_ALONG_Y),
+            ("VALUE_LABEL_FLOW_POLAR", dr::VALUE_LABEL_FLOW_POLAR),
             ("VALUE_LABEL_OUTSIDE", dr::VALUE_LABEL_OUTSIDE),
             ("VALUE_LABEL_INSIDE", dr::VALUE_LABEL_INSIDE),
             ("VALUE_LABEL_AUTO", dr::VALUE_LABEL_AUTO),

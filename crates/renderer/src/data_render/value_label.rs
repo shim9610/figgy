@@ -28,6 +28,20 @@ pub(crate) const VALUE_LABEL_KIND_BARS: u32 = 0;
 pub(crate) const VALUE_LABEL_KIND_BOXES: u32 = 1;
 pub(crate) const VALUE_LABEL_KIND_RADAR: u32 = 2;
 pub(crate) const VALUE_LABEL_KIND_RANGE: u32 = 3;
+/// A flow node series' names (#678): one per node, placed from the node
+/// table of its ribbon group 3 (`value_label_place_flow`).
+pub(crate) const VALUE_LABEL_KIND_FLOW: u32 = 4;
+/// The ribbon lane table entries a flow node name reads
+/// (`value_label.wgsl`): the ribbon's own `RIBBON_LANE_FLOW_NODES`,
+/// `RIBBON_LANE_FLOW_NODE_COUNT`, `RIBBON_LANE_FLAGS`,
+/// `RIBBON_FLOW_NODE_WORDS`, `RIBBON_FLAG_ALONG_Y` and `RIBBON_FLAG_POLAR`,
+/// which `data_render/ribbon.rs` asserts equal.
+pub(crate) const VALUE_LABEL_FLOW_LANE_NODES: u32 = 1;
+pub(crate) const VALUE_LABEL_FLOW_LANE_NODE_COUNT: u32 = 2;
+pub(crate) const VALUE_LABEL_FLOW_LANE_FLAGS: u32 = 10;
+pub(crate) const VALUE_LABEL_FLOW_NODE_WORDS: u32 = 18;
+pub(crate) const VALUE_LABEL_FLOW_ALONG_Y: u32 = 2;
+pub(crate) const VALUE_LABEL_FLOW_POLAR: u32 = 256;
 /// A label's placement (`VALUE_LABEL_OUTSIDE` / `_INSIDE` / `_AUTO`).
 pub(crate) const VALUE_LABEL_OUTSIDE: u32 = 0;
 pub(crate) const VALUE_LABEL_INSIDE: u32 = 1;
@@ -257,6 +271,11 @@ pub(crate) fn value_label_kind(
             };
             shown.then_some((VALUE_LABEL_KIND_RADAR, labels.text.as_slice()))
         }
+        // A flow node series' names (#678).
+        DataRenderType::Ribbon(ribbon) => ribbon.flow_labels().and_then(|labels| {
+            (cfg!(feature = "ribbon") && labels.placement != CategoryBarLabels::None)
+                .then_some((VALUE_LABEL_KIND_FLOW, labels.text.as_slice()))
+        }),
         _ => None,
     };
     kind.filter(|(_, text)| text.iter().any(|t| !t.is_empty()))
@@ -304,6 +323,9 @@ fn label_placement(render_type: &DataRenderType, category_id: Option<&str>) -> O
             (placement != BoxPlotLabels::None).then_some(VALUE_LABEL_OUTSIDE)
         }
         DataRenderType::Radar(_) => Some(VALUE_LABEL_OUTSIDE),
+        DataRenderType::Ribbon(ribbon) => ribbon
+            .flow_labels()
+            .and_then(|labels| bar_placement(labels.placement)),
         _ => None,
     }
 }
@@ -328,7 +350,7 @@ pub(crate) fn value_label_count(
     text: &[String],
     categories: &[crate::config::Category],
 ) -> usize {
-    if kind == VALUE_LABEL_KIND_RANGE {
+    if kind == VALUE_LABEL_KIND_RANGE || kind == VALUE_LABEL_KIND_FLOW {
         text.len()
     } else {
         categories.len().min(text.len())
@@ -359,7 +381,9 @@ pub(crate) fn value_label_params(
         [ink.dark, ink.light, ink.back, ink.base].map(opaque)
     });
     let gap = match kind {
-        VALUE_LABEL_KIND_BARS | VALUE_LABEL_KIND_RANGE => BAR_LABEL_GAP * scale,
+        VALUE_LABEL_KIND_BARS | VALUE_LABEL_KIND_RANGE | VALUE_LABEL_KIND_FLOW => {
+            BAR_LABEL_GAP * scale
+        }
         VALUE_LABEL_KIND_BOXES => BOX_LABEL_GAP * scale,
         _ => radar_label_gap(font_px, scale),
     };

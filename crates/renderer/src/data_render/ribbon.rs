@@ -108,6 +108,18 @@ pub(crate) const RIBBON_FLOW_COLOR_SOURCE: u32 = 1;
 pub(crate) const RIBBON_FLOW_COLOR_TARGET: u32 = 2;
 pub(crate) const RIBBON_FLAG_FLOW_NODES: u32 = 512;
 
+// A flow node name reads the node table through the value label's own
+// copies of these entries (`value_label.wgsl`).
+const _: () = {
+    use crate::data_render::value_label as vl;
+    assert!(RIBBON_LANE_FLOW_NODES as u32 == vl::VALUE_LABEL_FLOW_LANE_NODES);
+    assert!(RIBBON_LANE_FLOW_NODE_COUNT as u32 == vl::VALUE_LABEL_FLOW_LANE_NODE_COUNT);
+    assert!(RIBBON_LANE_FLAGS as u32 == vl::VALUE_LABEL_FLOW_LANE_FLAGS);
+    assert!(RIBBON_FLOW_NODE_WORDS as u32 == vl::VALUE_LABEL_FLOW_NODE_WORDS);
+    assert!(RIBBON_FLAG_ALONG_Y == vl::VALUE_LABEL_FLOW_ALONG_Y);
+    assert!(RIBBON_FLAG_POLAR == vl::VALUE_LABEL_FLOW_POLAR);
+};
+
 /// Lane table entries (`common/ribbon.wgsl`'s `RIBBON_LANE_*`).
 pub(crate) const RIBBON_LANE_SOURCE: usize = 0;
 pub(crate) const RIBBON_LANE_TARGET: usize = 4;

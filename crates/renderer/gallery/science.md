@@ -189,3 +189,63 @@ Eight marker genes in six cell types (#654): each dot's area follows the fractio
 **Theme:** the documented look (`Theme::default()`)
 
 **Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`
+
+## Circular synteny plot
+
+<a href="../examples/comparative_genomics.rs"><img src="../assets/gallery-synteny-circos.png" alt="Circular synteny plot of two genomes" width="760"></a>
+
+Two synthetic genomes as the segments of one circular genomic axis (#668, #649): a ring of chromosomes (a thick line that follows the circle) and the syntenic blocks as ribbons through the centre, coloured by genome A's chromosome; inverted blocks twist.
+
+**Code:** [comparative_genomics.rs](../examples/comparative_genomics.rs), `synteny_circos`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example comparative_genomics -- target/comparative-genomics`
+
+## Genome dot plot
+
+<a href="../examples/comparative_genomics.rs"><img src="../assets/gallery-genome-dot-plot.png" alt="Whole-genome dot plot of genome A against genome B" width="760"></a>
+
+The same blocks as anchor points on two genomic axes (#668): genome A along x, genome B along y; inverted blocks run down.
+
+**Code:** [comparative_genomics.rs](../examples/comparative_genomics.rs), `dot_plot`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example comparative_genomics -- target/comparative-genomics`
+
+## Sashimi plot
+
+<a href="../examples/comparative_genomics.rs"><img src="../assets/gallery-sashimi.png" alt="Sashimi plot of a gene in two conditions" width="760"></a>
+
+RNA-seq coverage of one gene in two conditions (#670): the splice junctions are ribbon arcs rising from the coverage at their ends, their stroke width from the read count, over the gene's exons in a subplot.
+
+**Code:** [comparative_genomics.rs](../examples/comparative_genomics.rs), `sashimi`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example comparative_genomics -- target/comparative-genomics`
+
+## Sankey diagram
+
+<a href="../examples/flow_charts.rs"><img src="../assets/gallery-sankey.png" alt="Sankey diagram of haematopoietic differentiation" width="760"></a>
+
+Cells moving between states at three time points (#678): the host gives each link's count; the renderer sums them per node and lays out the nodes and the bands in them. Each band takes the colour of the state it leaves; the names are the node series' value labels and can be dragged.
+
+**Code:** [flow_charts.rs](../examples/flow_charts.rs), `sankey`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example flow_charts -- target/flow-charts`
+
+## Chord diagram
+
+<a href="../examples/flow_charts.rs"><img src="../assets/gallery-chord.png" alt="Chord diagram of ligand-receptor interactions between cell types" width="760"></a>
+
+Ligand-receptor interactions between eight cell types (#677) on a polar chart: one ring sector per cell type, sized by its interactions, and a band from each sender's ligands to each receiver's receptors, in the sender's colour; the names sit past the rim.
+
+**Code:** [flow_charts.rs](../examples/flow_charts.rs), `chord`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example flow_charts -- target/flow-charts`

@@ -127,6 +127,13 @@ images are actual native renderer output. GIFs show exported animation frames.
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#upset-plot"><img src="crates/renderer/assets/thumbs/gallery-upset.png" alt="UpSet plot of four gene lists" width="160"></a><br><sub>UpSet plot</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#single-cell-dot-plot"><img src="crates/renderer/assets/thumbs/gallery-dotplot.png" alt="Dot plot of marker genes by cell type" width="160"></a><br><sub>Single-cell dot plot</sub></td>
 </tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#circular-synteny-plot"><img src="crates/renderer/assets/thumbs/gallery-synteny-circos.png" alt="Circular synteny plot of two genomes" width="160"></a><br><sub>Circular synteny</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#genome-dot-plot"><img src="crates/renderer/assets/thumbs/gallery-genome-dot-plot.png" alt="Whole-genome dot plot of genome A against genome B" width="160"></a><br><sub>Genome dot plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#sashimi-plot"><img src="crates/renderer/assets/thumbs/gallery-sashimi.png" alt="Sashimi plot of a gene in two conditions" width="160"></a><br><sub>Sashimi plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#sankey-diagram"><img src="crates/renderer/assets/thumbs/gallery-sankey.png" alt="Sankey diagram of haematopoietic differentiation" width="160"></a><br><sub>Sankey diagram</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#chord-diagram"><img src="crates/renderer/assets/thumbs/gallery-chord.png" alt="Chord diagram of ligand-receptor interactions between cell types" width="160"></a><br><sub>Chord diagram</sub></td>
+</tr>
 </table>
 
 ### [Layouts and annotations](crates/renderer/gallery/layouts.md)

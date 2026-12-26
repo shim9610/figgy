@@ -1838,7 +1838,8 @@ module.
 ### 5.17 Value labels (group 1, bindings 4 to 7)
 
 The value label of each category of a `CategoryBars`, `BoxPlot` or `Radar`
-series, and of each row of a `RangeBars` series: `labels.text[i]` (SSOT configuration; the renderer never formats a
+series, of each row of a `RangeBars` series and of each node of a flow
+node series (#678, its names): `labels.text[i]` (SSOT configuration; the renderer never formats a
 value) baked into the series' label atlas by the contour labels' builder
 (`ContourLabelAtlasInput::for_value_labels`: the value axis' tick label
 face and size at the render scale, its colour or white inside a dark bar,
@@ -1868,7 +1869,7 @@ the members.
 | Member (binding 4, and binding 7's cells) | Meaning |
 |---|---|
 | `atlas` | the atlas geometry (§5.16) |
-| `shape` | `(kind, labels, rank, count)`: `VALUE_LABEL_KIND_BARS` (0), `_BOXES` (1), `_RADAR` (2) or `_RANGE` (3), and the label count: one per category in axis order, as many as the axis has categories and `labels.text` has strings, or for range bars one per string (a label per row), any number; each block of binding 7 holds that many cells. For a radar series `rank` and `count` are its rank among the members of its label group (the panel's radar series that draw value labels, in series order) and their count (`RadarLabelGroup`, #272): binding 7 holds `count` blocks, block `rank` this series'. `0` and `1` for the other kinds |
+| `shape` | `(kind, labels, rank, count)`: `VALUE_LABEL_KIND_BARS` (0), `_BOXES` (1), `_RADAR` (2), `_RANGE` (3) or `_FLOW` (4, a flow node series' names, §5.36), and the label count: one per category in axis order, as many as the axis has categories and `labels.text` has strings, or for range bars and flow nodes one per string (a label per row or node), any number; each block of binding 7 holds that many cells. For a radar series `rank` and `count` are its rank among the members of its label group (the panel's radar series that draw value labels, in series order) and their count (`RadarLabelGroup`, #272): binding 7 holds `count` blocks, block `rank` this series'. `0` and `1` for the other kinds |
 | `metrics` | `(gap, baseline, font size, scale)`: the gap between the anchor and the label (bars 6, boxes 10 logical px at the render scale; radar `max(4 logical px, 0.25 em)` past the vertex's marker), the text baseline's height above the content's bottom edge, the font size, all in render pixels, and render pixels per logical pixel |
 | `selection_color`, `selection` | the selection box: the model's `SELECTION_COLOR` premultiplied, and `(SELECTION_STROKE_WIDTH, SELECTION_PADDING, contrast, 0)` at the render scale, `contrast` 1 when the labels draw in contrast ink |
 | `radar` | a radar series' `(visual gap, 0, ray x, ray y)`: the visual gap two labels keep (the model's `visual_gap_for` of the label font, 2 px at 18 px, #272) in render pixels, and the radius axis' ray, a unit vector y down |
@@ -3341,6 +3342,44 @@ table as group 0 and rebinds the plain transform before the reduction.
 **Highlight.** `vs_ribbon_selection`/`fs_ribbon_selection` draw the picked
 link's band ring (`DataSelectionsConfig::outline_width_px` wide, outside its
 edges) or its widened stroke in the highlight colour, as one instance.
+
+**Flows (#678 Sankey, #677 chord).** A flow series (`RibbonSeries::flow`)
+draws through the third ribbon module, `ribbon_flow`, which splices
+`ribbon_place_flow.wgsl` in place of the plain placement; the plain and
+genomic placements answer its hooks (`ribbon_ends_from_flow`,
+`ribbon_flow_nodes`, `ribbon_flow_end_values`, `ribbon_flow_color`) with
+constants, so their modules fold the flow branches away. Its ends come
+from its flow column's layout record (`column_pool/flow_layout.rs`, four
+pairs per link: the nodes as `u32` bits, the weight, the offset in the
+source's outflow and in the target's inflow, written once at upload) and
+the node table the CPU writes after the colour stops from the column's
+node totals and the node series' layout (`data_render/ribbon.rs::
+FlowPlaces`), `RIBBON_FLOW_NODE_WORDS` (18) words per node:
+
+| Words | Contents |
+|---|---|
+| 0, 1 | the node's start on the along axis, `(hi, lo)` |
+| 2, 3 | its size on the along axis |
+| 4, 5 | the lane its outgoing links leave from |
+| 6, 7 | the lane its incoming links arrive at |
+| 8 .. 11 | its box's two lanes |
+| 12, 13 | where its inflow starts past its start (a chord's outflow) |
+| 14 .. 17 | its colour, premultiplied |
+
+A flow series' ends' entries (words 0 .. 8) hold instead the record's
+lane base (0), the node table's first word (1), the node count (2), the
+colour source (3: series, source node, target node) and the weight-to-
+length factor (4, `f32`: 1 on a Sankey layout, angle units per weight on a
+chord, which fills one turn of the angle axis). A links series draws a
+band per record row between its two places, stacked down from a Sankey
+node's top or from a chord sector's start; a node series
+(`RIBBON_FLAG_FLOW_NODES`) draws one box per node between its two box
+lanes along its interval, without caps (a polar box follows the circle on
+both lanes). Both pick as their rows through `DataPickKernel::RibbonFlow`.
+A node series' names are its value labels (§5.17,
+`VALUE_LABEL_KIND_FLOW`): `value_label_flow` reads the node table from
+the same group 3, through its own copies of the entries it needs
+(`VALUE_LABEL_FLOW_*`, asserted equal to the ribbon's in Rust).
 
 ## Checklist
 

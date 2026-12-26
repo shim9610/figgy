@@ -739,7 +739,7 @@ thread_local! {
 }
 
 /// The precise pipelines (`TargetPipelines::precise`, #341).
-pub(in crate::renderer) const PRECISE_PIPELINES: usize = 51;
+pub(in crate::renderer) const PRECISE_PIPELINES: usize = 53;
 
 /// One of a target's precise (unstyled) pipelines (`TargetPipelines::precise`,
 /// #341): the one table that frame preparation, the prewarm and the format
@@ -823,11 +823,15 @@ pub(in crate::renderer) enum PrecisePipeline {
     TreeDot = 49,
     /// A tree series' collapsed wedges.
     TreeWedge = 50,
+    /// The node names of a flow node series (#678), from the bar module's
+    /// value label entries over the series' ribbon group 3.
+    ValueLabelFlow = 51,
+    ValueLabelFlowSelection = 52,
 }
 
 // `TargetPipelines::precise` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(PrecisePipeline::TreeWedge as usize + 1 == PRECISE_PIPELINES);
+const _: () = assert!(PrecisePipeline::ValueLabelFlowSelection as usize + 1 == PRECISE_PIPELINES);
 
 impl PrecisePipeline {
     /// Every kind, in the order the prewarm creates them.
@@ -883,6 +887,8 @@ impl PrecisePipeline {
         Self::TreeSelection,
         Self::TreeDot,
         Self::TreeWedge,
+        Self::ValueLabelFlow,
+        Self::ValueLabelFlowSelection,
     ];
 
     /// The prewarm's progress stage for this kind (#299).
@@ -937,6 +943,8 @@ impl PrecisePipeline {
             Self::TreeSelection => "selected tree clade",
             Self::TreeDot => "tree nodes",
             Self::TreeWedge => "collapsed tree wedges",
+            Self::ValueLabelFlow => "flow node names",
+            Self::ValueLabelFlowSelection => "selected flow node name",
             Self::TileMatrix => "tile matrix",
             Self::TileMatrixSelection => "selected tile matrix entry",
         }
@@ -996,6 +1004,8 @@ impl PrecisePipeline {
             Self::TreeSelection => "figgy selected tree clade pipeline",
             Self::TreeDot => "figgy tree node pipeline",
             Self::TreeWedge => "figgy tree wedge pipeline",
+            Self::ValueLabelFlow => "figgy flow node name pipeline",
+            Self::ValueLabelFlowSelection => "figgy flow node name selection pipeline",
             Self::TileMatrix => "figgy tile matrix pipeline",
             Self::TileMatrixSelection => "figgy selected tile matrix entry pipeline",
         }
@@ -1064,6 +1074,8 @@ impl PrecisePipeline {
                 ))
             && (cfg!(feature = "tile_matrix")
                 || !matches!(self, Self::TileMatrix | Self::TileMatrixSelection))
+            && (cfg!(feature = "ribbon")
+                || !matches!(self, Self::ValueLabelFlow | Self::ValueLabelFlowSelection))
     }
 
     /// The lane mask of this kind's draw when every column it binds is
@@ -1126,7 +1138,9 @@ impl PrecisePipeline {
             | Self::ValueLabelRadar
             | Self::ValueLabelRadarSelection
             | Self::ValueLabelRange
-            | Self::ValueLabelRangeSelection => "bar_value_label",
+            | Self::ValueLabelRangeSelection
+            | Self::ValueLabelFlow
+            | Self::ValueLabelFlowSelection => "bar_value_label",
             Self::Field => "field",
             Self::VectorPoints => "vector_points",
             Self::VectorPath => "vector_path",
@@ -1159,6 +1173,9 @@ impl PrecisePipeline {
             data_render::VALUE_LABEL_KIND_RANGE => {
                 Some((Self::ValueLabelRange, Self::ValueLabelRangeSelection))
             }
+            data_render::VALUE_LABEL_KIND_FLOW => {
+                Some((Self::ValueLabelFlow, Self::ValueLabelFlowSelection))
+            }
             _ => None,
         }
     }
@@ -1172,10 +1189,12 @@ impl PrecisePipeline {
             Self::ValueLabelBoxes => ("vs_value_label_boxes", DRAW),
             Self::ValueLabelRadar => ("vs_value_label_radar", DRAW),
             Self::ValueLabelRange => ("vs_value_label_range", DRAW),
+            Self::ValueLabelFlow => ("vs_value_label_flow", DRAW),
             Self::ValueLabelBarsSelection => ("vs_value_label_selection_bars", BOX),
             Self::ValueLabelBoxesSelection => ("vs_value_label_selection_boxes", BOX),
             Self::ValueLabelRadarSelection => ("vs_value_label_selection_radar", BOX),
             Self::ValueLabelRangeSelection => ("vs_value_label_selection_range", BOX),
+            Self::ValueLabelFlowSelection => ("vs_value_label_selection_flow", BOX),
             _ => return None,
         })
     }
@@ -1648,7 +1667,9 @@ pub(super) fn create_precise_pipeline(
         | K::ValueLabelRadar
         | K::ValueLabelRadarSelection
         | K::ValueLabelRange
-        | K::ValueLabelRangeSelection => {
+        | K::ValueLabelRangeSelection
+        | K::ValueLabelFlow
+        | K::ValueLabelFlowSelection => {
             // Group 1 is the series' value label group: an equal layout to
             // the renderer's own (wgpu compares layouts by their entries),
             // so its bind groups fit.
@@ -1676,6 +1697,7 @@ pub(super) fn create_precise_pipeline(
                             | K::ValueLabelBoxesSelection
                             | K::ValueLabelRadarSelection
                             | K::ValueLabelRangeSelection
+                            | K::ValueLabelFlowSelection
                     )),
                 ),
                 None => (shaders.bar(), kind.value_label_entries()?),

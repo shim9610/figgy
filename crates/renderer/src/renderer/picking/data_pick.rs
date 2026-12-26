@@ -229,6 +229,29 @@ impl Renderer {
             )?;
             return Ok(Some(data));
         }
+        // A flow node series' names (#678) read its ribbon group 3.
+        #[cfg(feature = "ribbon")]
+        if primitives.ribbon
+            && cfg
+                .render_type
+                .ribbon()
+                .is_some_and(|ribbon| ribbon.flow_labels().is_some())
+        {
+            let ribbon = crate::renderer::series::ribbon_data(
+                &self.device,
+                &self.gpu_ledger,
+                &self.category_bar_data_bgl,
+                &self.per_point_style_map_bgl,
+                self.pool.buffer(),
+                &self.pool,
+                display_config,
+                cfg,
+                &|id| series.iter().find(|s| s.series_id == id),
+                scale,
+                |id| lookup(&self.pool, id),
+            )?;
+            return Ok(Some(ribbon.data));
+        }
         if primitives.line && cfg.render_type.radar().is_some() {
             let pool_buffer = self.pool.buffer().clone();
             let (_, preparation) = self.preparation_parts();
@@ -1106,10 +1129,16 @@ fn series_data_pick_kernels(
         use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
         needed = Set::EMPTY.with(K::RibbonFlow);
     }
+    // A flow node series' names (#678) sit on its ribbon nodes.
     let placed = primitives.category_bars
         || primitives.box_plot
         || primitives.range_bars
-        || (primitives.line && cfg.render_type.radar().is_some());
+        || (primitives.line && cfg.render_type.radar().is_some())
+        || (primitives.ribbon
+            && cfg
+                .render_type
+                .ribbon()
+                .is_some_and(|r| r.flow_labels().is_some()));
     // Each label kind has its own kernel (#626).
     if placed
         && labelled(cfg)

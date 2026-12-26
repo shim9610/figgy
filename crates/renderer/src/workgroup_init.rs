@@ -30,6 +30,7 @@ pub(super) const EXPLICIT_ZERO_ENTRIES: &[&str] = &[
     "pick_value_labels_boxes",
     "pick_value_labels_radar",
     "pick_value_labels_range",
+    "pick_value_labels_flow",
     "pick_parallel",
     "pick_tri_mesh",
     "pick_reduce_data",

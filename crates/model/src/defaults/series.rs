@@ -126,6 +126,15 @@ pub(crate) fn category_bar_series_labels() -> CategoryBarSeriesLabels {
     }
 }
 
+/// The documented default of a flow node series' labels (#678): no names,
+/// drawn beside their node once there are.
+pub(crate) fn flow_node_labels() -> CategoryBarSeriesLabels {
+    CategoryBarSeriesLabels {
+        placement: CategoryBarLabels::Outside,
+        ..category_bar_series_labels()
+    }
+}
+
 /// The documented default of [`CategoryBarStyle`]: the value a document that
 /// omits it takes.
 pub(crate) fn category_bar_style() -> CategoryBarStyle {

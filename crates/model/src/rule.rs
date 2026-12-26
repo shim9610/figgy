@@ -292,6 +292,7 @@ rule_kinds! {
         FlowParts => "a flow series draws bands: no stroke, size map, colour map, weight, segment or lane column, and its ends name no column",
         FlowColumn => "a flow series names its flow column, and a flow links series its node series",
         FlowLayoutRange => "a flow layout's node width is in (0, 1], its gap fraction in 0..1, a chord's radii finite with the inner below the outer, and every node colour channel in 0..=1",
+        FlowLabels => "a flow node series' names are one line each of at most 160 characters, with an offset per name, drawn beside or inside a node in the axis' label colour",
         FlowNodesSeries => "a flow links series names a flow node series of the same chart over the same flow column",
         FlowChartKind => "a chord layout is drawn on a polar chart and a Sankey layout on a rectangular one, neither on a genomic axis",
         FlowEmpty => "a flow column needs at least one link",
@@ -3591,6 +3592,10 @@ mod tests {
             (
                 RuleKind::FlowLayoutRange,
                 "a flow layout's node width is in (0, 1], its gap fraction in 0..1, a chord's radii finite with the inner below the outer, and every node colour channel in 0..=1",
+            ),
+            (
+                RuleKind::FlowLabels,
+                "a flow node series' names are one line each of at most 160 characters, with an offset per name, drawn beside or inside a node in the axis' label colour",
             ),
             (
                 RuleKind::FlowNodesSeries,

@@ -2668,7 +2668,7 @@ fn flow_input<'a>(
     })?;
     let stats = resident.stats().clone();
     let (nodes, layout, draws_nodes, color) = match &flow.part {
-        FlowPart::Nodes { nodes, layout } => (nodes, layout, true, 0),
+        FlowPart::Nodes { nodes, layout, .. } => (nodes, layout, true, 0),
         FlowPart::Links { nodes, color } => {
             let (nodes, layout) = chart_series(nodes)
                 .and_then(|node_series| node_series.render_type.ribbon())

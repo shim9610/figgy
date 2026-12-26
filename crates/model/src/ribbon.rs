@@ -218,9 +218,38 @@ impl RibbonSeries {
             part: FlowPart::Nodes {
                 nodes: nodes.into(),
                 layout,
+                labels: crate::defaults::flow_node_labels(),
             },
         });
         series
+    }
+
+    /// Names a flow node series' nodes (#678): `names[k]` is drawn beside
+    /// node `k`, where the labels' placement puts it (`Outside` unless
+    /// changed). Nothing for a
+    /// series that is not a flow node series.
+    pub fn with_flow_names(mut self, names: Vec<String>) -> Self {
+        if let Some(labels) = self.flow_labels_mut() {
+            labels.text = names;
+        }
+        self
+    }
+
+    /// A flow node series' labels (its node names), or `None` for every
+    /// other series.
+    pub fn flow_labels(&self) -> Option<&crate::data_config::CategoryBarSeriesLabels> {
+        match &self.flow.as_ref()?.part {
+            FlowPart::Nodes { labels, .. } => Some(labels),
+            FlowPart::Links { .. } => None,
+        }
+    }
+
+    /// [`Self::flow_labels`], to edit.
+    pub fn flow_labels_mut(&mut self) -> Option<&mut crate::data_config::CategoryBarSeriesLabels> {
+        match &mut self.flow.as_mut()?.part {
+            FlowPart::Nodes { labels, .. } => Some(labels),
+            FlowPart::Links { .. } => None,
+        }
     }
 
     /// Sets [`Self::flow`], for chained construction.
@@ -609,13 +638,25 @@ pub enum FlowPart {
         /// Where each band takes its colour.
         color: FlowColor,
     },
-    /// One bar (Sankey) or ring sector (chord) per node. The node list is
-    /// the flow's only node SSOT: its names, colours and Sankey stages.
+    /// One bar (Sankey) or ring sector (chord) per node. The node list and
+    /// the labels are the flow's only node SSOT: colours and Sankey stages,
+    /// and the names.
     Nodes {
         /// Node `k` of the flow column, by index: at least as many as the
         /// column names.
         nodes: std::sync::Arc<[FlowNode]>,
         layout: FlowLayout,
+        /// The node names, drawn as the series' value labels: `text` holds
+        /// node `k`'s name at `k` (an empty string draws nothing),
+        /// `placement` puts them beside the node (`Outside`, a Sankey bar's
+        /// right side or past a chord sector's rim) or in it (`Inside`),
+        /// and `offsets` holds where each was dragged to. Its value format
+        /// fields are unread: the names are the host's.
+        #[cfg_attr(
+            feature = "serde",
+            serde(default = "crate::defaults::flow_node_labels")
+        )]
+        labels: crate::data_config::CategoryBarSeriesLabels,
     },
 }
 
@@ -639,8 +680,6 @@ pub enum FlowColor {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct FlowNode {
-    /// The name drawn beside the node.
-    pub name: String,
     /// Its fill; channels in `0..=1`.
     pub color: Color,
     /// Its column in a Sankey layout, from 0 at the left; unread by a
@@ -655,13 +694,9 @@ fn is_zero(v: &u32) -> bool {
 }
 
 impl FlowNode {
-    /// A node named `name` in `color`, in stage 0.
-    pub fn new(name: impl Into<String>, color: Color) -> Self {
-        Self {
-            name: name.into(),
-            color,
-            stage: 0,
-        }
+    /// A node in `color`, in stage 0.
+    pub fn new(color: Color) -> Self {
+        Self { color, stage: 0 }
     }
 
     /// Sets [`Self::stage`], for chained construction.
@@ -784,7 +819,32 @@ impl RibbonSeries {
                     return Err(crate::RuleKind::FlowColumn);
                 }
             }
-            FlowPart::Nodes { nodes, layout } => {
+            FlowPart::Nodes {
+                nodes,
+                layout,
+                labels,
+            } => {
+                use crate::data_config::CategoryBarLabels;
+                // Names: one line each, offsets one per name, beside or
+                // inside a node, in the axis' label colour.
+                if labels.text.iter().any(|text| {
+                    !crate::data_config::single_line_within(
+                        text,
+                        crate::data_config::MAX_CATEGORY_BAR_LABEL_CHARS,
+                    )
+                }) || !matches!(
+                    labels.placement,
+                    CategoryBarLabels::None
+                        | CategoryBarLabels::Inside
+                        | CategoryBarLabels::Outside
+                ) || labels.contrast_ink.is_some()
+                {
+                    return Err(crate::RuleKind::FlowLabels);
+                }
+                crate::data_config::validate_value_label_offsets(
+                    &labels.offsets,
+                    labels.text.len(),
+                )?;
                 let fraction = |v: f64| v.is_finite() && (0.0..1.0).contains(&v);
                 let layout_ok = match layout {
                     FlowLayout::Sankey(sankey) => {
@@ -812,7 +872,7 @@ impl RibbonSeries {
     /// series that draws no flow nodes.
     pub fn flow_node_part(&self) -> Option<(&std::sync::Arc<[FlowNode]>, &FlowLayout)> {
         match &self.flow.as_ref()?.part {
-            FlowPart::Nodes { nodes, layout } => Some((nodes, layout)),
+            FlowPart::Nodes { nodes, layout, .. } => Some((nodes, layout)),
             FlowPart::Links { .. } => None,
         }
     }

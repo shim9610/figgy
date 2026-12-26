@@ -227,7 +227,7 @@ pub const MAX_VALUE_LABEL_OFFSET: f32 = 4096.0;
 
 /// The rules of a series' value label offsets: empty, or one finite offset
 /// per category of at most [`MAX_VALUE_LABEL_OFFSET`] along either axis.
-pub(super) fn validate_value_label_offsets(
+pub(crate) fn validate_value_label_offsets(
     offsets: &[[f32; 2]],
     categories: usize,
 ) -> Result<(), crate::RuleKind> {
@@ -272,6 +272,8 @@ impl SeriesConfig {
             DataRenderType::BoxPlot(BoxSeries { labels, .. }) => Some(&labels.offsets),
             DataRenderType::RangeBars(RangeBarSeries { labels, .. }) => Some(&labels.offsets),
             DataRenderType::Radar(RadarPolygonSeries { labels, .. }) => Some(&labels.offsets),
+            // A flow node series' names (#678).
+            DataRenderType::Ribbon(ribbon) => ribbon.flow_labels().map(|l| l.offsets.as_slice()),
             _ => None,
         }
     }
@@ -284,6 +286,7 @@ impl SeriesConfig {
             DataRenderType::BoxPlot(BoxSeries { labels, .. }) => Some(&labels.text),
             DataRenderType::RangeBars(RangeBarSeries { labels, .. }) => Some(&labels.text),
             DataRenderType::Radar(RadarPolygonSeries { labels, .. }) => Some(&labels.text),
+            DataRenderType::Ribbon(ribbon) => ribbon.flow_labels().map(|l| l.text.as_slice()),
             _ => None,
         }
     }
@@ -323,6 +326,10 @@ impl SeriesConfig {
             DataRenderType::BoxPlot(BoxSeries { labels, .. }) => &mut labels.offsets,
             DataRenderType::RangeBars(RangeBarSeries { labels, .. }) => &mut labels.offsets,
             DataRenderType::Radar(RadarPolygonSeries { labels, .. }) => &mut labels.offsets,
+            DataRenderType::Ribbon(ribbon) => match ribbon.flow_labels_mut() {
+                Some(labels) => &mut labels.offsets,
+                None => return reject,
+            },
             _ => return reject,
         };
         if index >= categories || !dx.is_finite() || !dy.is_finite() {

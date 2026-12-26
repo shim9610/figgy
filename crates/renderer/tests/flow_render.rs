@@ -15,6 +15,7 @@ use harness::{
 
 use harness::ShowForPick as _;
 use renderer::config::{DataSelectionsConfig, PickedDataRef, TickVisibility};
+use renderer::data_config::CategoryBarLabels;
 use renderer::layout::{ChartArea, Rect};
 use renderer::{
     Chart, ChordLayout, Color, Config, DataRenderType, FlowColor, FlowLayout, FlowNode, FlowPart,
@@ -72,10 +73,10 @@ const SANKEY_LINKS: [(u32, u32, f64); 3] = [(0, 2, 30.0), (0, 3, 10.0), (1, 2, 2
 
 fn sankey_series(color: FlowColor) -> [SeriesConfig; 2] {
     let nodes = vec![
-        FlowNode::new("A", RED),
-        FlowNode::new("B", GREEN),
-        FlowNode::new("C", GREEN).with_stage(1),
-        FlowNode::new("D", RED).with_stage(1),
+        FlowNode::new(RED),
+        FlowNode::new(GREEN),
+        FlowNode::new(GREEN).with_stage(1),
+        FlowNode::new(RED).with_stage(1),
     ];
     let mut layout = SankeyLayout::new();
     layout.node_width = 0.2;
@@ -172,11 +173,7 @@ const CHORD_STARTS: [(f64, f64); 3] = [
 ];
 
 fn chord_series() -> [SeriesConfig; 2] {
-    let nodes = vec![
-        FlowNode::new("x", RED),
-        FlowNode::new("y", GREEN),
-        FlowNode::new("z", RED),
-    ];
+    let nodes = vec![FlowNode::new(RED), FlowNode::new(GREEN), FlowNode::new(RED)];
     let mut layout = ChordLayout::new();
     layout.gap_fraction = 0.1;
     layout.inner = 90.0;
@@ -429,7 +426,7 @@ fn a_million_links_over_two_hundred_thousand_nodes_draw() {
     )
     .unwrap();
     let nodes: Vec<FlowNode> = (0..2 * half)
-        .map(|k| FlowNode::new(format!("n{k}"), GREEN).with_stage(u32::from(k >= half)))
+        .map(|k| FlowNode::new(GREEN).with_stage(u32::from(k >= half)))
         .collect();
     let mut layout = SankeyLayout::new();
     layout.gap_fraction = 0.0;
@@ -466,4 +463,208 @@ fn a_million_links_over_two_hundred_thousand_nodes_draw() {
     // others, 10..50,010 below its top.
     let p = data_to_px(&chart, 0.22, height - 25_010.0, 1.0);
     assert!(is_blue(&pixel_at(&img, p)[..]), "{:?}", pixel_at(&img, p));
+}
+
+fn is_ink(p: &[u8]) -> bool {
+    p[3] > 120 && p[0] < 110 && p[1] < 110 && p[2] < 110
+}
+
+/// The bounding box `(x0, y0, x1, y1)` of the ink pixels in `region`.
+fn ink_box(
+    img: &renderer::RasterImage,
+    region: (u32, u32, u32, u32),
+) -> Option<(u32, u32, u32, u32)> {
+    let mut found: Option<(u32, u32, u32, u32)> = None;
+    for y in region.1..region.3.min(img.height) {
+        for x in region.0..region.2.min(img.width) {
+            if is_ink(&harness::pixel(img, x, y)[..]) {
+                found = Some(match found {
+                    None => (x, y, x + 1, y + 1),
+                    Some(b) => (b.0.min(x), b.1.min(y), b.2.max(x + 1), b.3.max(y + 1)),
+                });
+            }
+        }
+    }
+    found
+}
+
+fn named(mut series: [SeriesConfig; 2], placement: CategoryBarLabels) -> [SeriesConfig; 2] {
+    if let DataRenderType::Ribbon(ribbon) = &mut series[1].render_type {
+        *ribbon = ribbon.clone().with_flow_names(vec![
+            "Alpha".into(),
+            "Beta".into(),
+            "Gamma".into(),
+            "Delta".into(),
+        ]);
+        ribbon.flow_labels_mut().unwrap().placement = placement;
+    }
+    series
+}
+
+/// A node's name sits beside it: right of a Sankey bar, left of the last
+/// stage's bars where the right side would cross the plot's edge; it picks
+/// as the node's value label, is outlined when selected and moves by its
+/// drag offset.
+#[test]
+fn sankey_names_sit_beside_their_nodes_pick_and_drag() {
+    let mut r = renderer();
+    upload_flow(&mut r, "flow", &SANKEY_LINKS);
+    let mut config = sankey_config();
+    // Room on the right for the names past the last stage's bars.
+    config.bottom_x.max = 1.6;
+    let chart = Chart::new(config.clone());
+    let series = named(sankey_series(FlowColor::Series), CategoryBarLabels::Outside);
+    for scale in [1.0f32, 2.0] {
+        let s = f64::from(scale);
+        let img = export(&mut r, &chart, &series, scale);
+        save(&format!("flow-sankey-names-{scale}x"), &img);
+        let px = |x: f64, y: f64| {
+            let p = data_to_px(&chart, x, y, s);
+            (p.0 as u32, p.1 as u32)
+        };
+        // Alpha: right of A (x 0.2), level with its middle (46).
+        let (a0, a1) = (px(0.2, 52.0), px(0.55, 40.0));
+        let alpha = ink_box(&img, (a0.0, a0.1, a1.0, a1.1)).expect("Alpha drawn");
+        assert!(alpha.0 > a0.0, "{scale}x {alpha:?}");
+        // Gamma: right of C (x 1.2).
+        let (c0, c1) = (px(1.2, 47.0), px(1.6, 35.0));
+        let gamma = ink_box(&img, (c0.0, c0.1, c1.0, c1.1)).expect("Gamma drawn");
+        // Picks as its node's label.
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
+        let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
+        for (k, b) in [(0usize, alpha), (2, gamma)] {
+            let request = renderer::GpuPickRequest::new(
+                [(b.0 + b.2) as f32 / 2.0, (b.1 + b.3) as f32 / 2.0],
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: img.width,
+                    height: img.height,
+                },
+                scale,
+                0.0,
+            );
+            match test_gpu::block_on(
+                r.shown(id, &request)
+                    .chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap()
+            {
+                Some(renderer::PickedData::ValueLabel {
+                    series_id,
+                    category_index,
+                    ..
+                }) => assert_eq!((series_id.as_str(), category_index), ("nodes", k)),
+                other => panic!("{scale}x name {k} picked {other:?}"),
+            }
+        }
+        r.chart_mut(id).unwrap().remove().unwrap();
+        // Selected: outlined.
+        let mut selected = Chart::new(config.clone());
+        selected.config_mut().picked_data =
+            Some(
+                DataSelectionsConfig::new().with_refs(vec![PickedDataRef::ValueLabel {
+                    source_id: None,
+                    series_id: "nodes".into(),
+                    category_index: 0,
+                    part: None,
+                }]),
+            );
+        let outlined = export(&mut r, &selected, &series, scale);
+        let changed = (alpha.1.saturating_sub(8)..alpha.3 + 8)
+            .flat_map(|y| (alpha.0.saturating_sub(8)..alpha.2 + 8).map(move |x| (x, y)))
+            .filter(|&(x, y)| harness::pixel(&img, x, y) != harness::pixel(&outlined, x, y))
+            .count();
+        assert!(changed > 0, "{scale}x: the selected name is outlined");
+        // Dragged 12 px down: drawn 12 px lower.
+        let mut dragged = series.clone();
+        let mut ribbon = dragged[1].render_type.ribbon().unwrap().clone();
+        assert!(
+            dragged[1].drag_value_label(0, 4, 0.0, 12.0) == renderer::layout::NudgeResult::Moved
+        );
+        ribbon = dragged[1].render_type.ribbon().cloned().unwrap_or(ribbon);
+        assert_eq!(ribbon.flow_labels().unwrap().offsets[0], [0.0, 12.0]);
+        let moved = export(&mut r, &chart, &dragged, scale);
+        let after = ink_box(&moved, (a0.0, a0.1, a1.0, a1.1 + (30.0 * s) as u32)).expect("moved");
+        assert_eq!(
+            after.1,
+            alpha.1 + (12.0 * s) as u32,
+            "{scale}x {after:?} {alpha:?}"
+        );
+    }
+}
+
+/// Where the right side would cross the plot's edge, a name goes left of
+/// its bar; `Inside` centres it on its bar.
+#[test]
+fn sankey_names_flip_at_the_edge_and_sit_inside() {
+    let mut r = renderer();
+    upload_flow(&mut r, "flow", &SANKEY_LINKS);
+    let chart = Chart::new(sankey_config());
+    let series = named(sankey_series(FlowColor::Series), CategoryBarLabels::Outside);
+    let img = export(&mut r, &chart, &series, 1.0);
+    let px = |x: f64, y: f64| {
+        let p = data_to_px(&chart, x, y, 1.0);
+        (p.0 as u32, p.1 as u32)
+    };
+    // Gamma: left of C (x 1.0), since the plot ends at C's right side.
+    let (c0, c1) = (px(0.6, 47.0), px(1.0, 35.0));
+    let gamma = ink_box(&img, (c0.0, c0.1, c1.0, c1.1)).expect("Gamma left of C");
+    assert!(gamma.2 <= px(1.0, 0.0).0, "{gamma:?}");
+    let series = named(sankey_series(FlowColor::Series), CategoryBarLabels::Inside);
+    let img = export(&mut r, &chart, &series, 1.0);
+    save("flow-sankey-names-inside", &img);
+    let (b0, b1) = (px(0.0, 52.0), px(0.2, 40.0));
+    assert!(
+        ink_box(&img, (b0.0, b0.1, b1.0, b1.1)).is_some(),
+        "Alpha inside A"
+    );
+}
+
+/// A chord group's name sits past the rim at the middle of its sector.
+#[test]
+fn chord_names_sit_past_the_rim() {
+    let mut r = renderer();
+    upload_flow(&mut r, "flow", &CHORD_LINKS);
+    let mut config = chord_config();
+    // Room past the rim.
+    config.left_y.max = 140.0;
+    let chart = Chart::new(config);
+    let mut series = chord_series();
+    if let DataRenderType::Ribbon(ribbon) = &mut series[1].render_type {
+        *ribbon = ribbon
+            .clone()
+            .with_flow_names(vec!["one".into(), "two".into(), "three".into()]);
+    }
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, &series, scale);
+        save(&format!("flow-chord-names-{scale}x"), &img);
+        let scaled = chart.config().scaled(scale);
+        let g = scaled.polar_geometry().unwrap();
+        let map = scaled.polar_angle_map().unwrap();
+        for &(start, size) in &CHORD_STARTS {
+            let angle = map.screen_angle(start + size / 2.0);
+            let at = |radius: f64| {
+                let radius = f64::from(g.radius) * radius / 140.0;
+                (
+                    f64::from(g.center[0]) + angle.cos() * radius,
+                    f64::from(g.center[1]) - angle.sin() * radius,
+                )
+            };
+            // Between 100 and 140 along the middle: some ink.
+            let (p, q) = (at(104.0), at(138.0));
+            let region = (
+                p.0.min(q.0) as u32 - 4,
+                p.1.min(q.1) as u32 - 4,
+                p.0.max(q.0) as u32 + 4,
+                p.1.max(q.1) as u32 + 4,
+            );
+            assert!(ink_box(&img, region).is_some(), "{scale}x name at {start}");
+        }
+    }
 }
