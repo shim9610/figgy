@@ -83,6 +83,92 @@ impl PrepareContext<'_> {
         Ok(())
     }
 
+    /// The outlines of the bins a histogram highlights (#651): one draw
+    /// through its highlight entry, which reads each bin's edges and value
+    /// from the pool. `rows` is the row set's lane base, `count` its length.
+    pub(super) fn histogram_highlight_layer<'a>(
+        &'a self,
+        s: &SelectionInputs<'a, '_>,
+        selection_cfg: &crate::config::DataSelectionsConfig,
+        rows: u32,
+        count: u32,
+        selected_bars: &mut Vec<ColumnBarSelectionLayer<'a>>,
+    ) -> Result<()> {
+        let SelectionInputs {
+            view,
+            chart_config,
+            series,
+            pipelines,
+            columns,
+            rt,
+            column_buffer,
+            ..
+        } = *s;
+        let (edges, values) = columns
+            .bar
+            .ok_or(FiggyError::internal("bar primitive has selection columns"))?;
+        let bar_cfg =
+            extract_bar(rt).ok_or(FiggyError::internal("histogram selection has a bar config"))?;
+        // The picked bin's outline style (`histogram_bin_selection`).
+        let mut outline_style = PrimitiveStyle::from_bar(bar_cfg, series.style.display_scale);
+        outline_style.color_premul =
+            PrimitiveStyle::from_color(selection_cfg.highlight_color).color_premul;
+        outline_style.line_width_px = selection_cfg.outline_width_px;
+        let outline_buffer = data_render::create_style_uniform_buffer(&self.device, &outline_style);
+        let kind = device::bar_highlight_kind(chart_config, series).ok_or(FiggyError::internal(
+            "a histogram highlight has a bar primitive",
+        ))?;
+        let pipeline = pipelines.highlight[kind as usize]
+            .as_ref()
+            .ok_or(FiggyError::internal(
+                "prepare ensured the histogram highlight pipeline",
+            ))?;
+        let base = |h: &ColumnHandle| -> Result<u32> {
+            if h.first() != 0 {
+                return Err(FiggyError::internal(
+                    "a resident column starts at its first value",
+                ));
+            }
+            u32::try_from(h.column_offset() / 4).map_err(|_| FiggyError::GpuResourceLimit {
+                resource: "figgy highlighted rows pool word",
+                requested: h.column_offset() / 4,
+                limit: u64::from(u32::MAX),
+            })
+        };
+        let edge_base = base(&edges)?;
+        let mut params = data_render::HighlightRowsGpu {
+            bases: [edge_base; 12],
+            counts: [count, 0, 0, 0],
+        };
+        params.bases[data_render::HIGHLIGHT_BASE_ROWS] = rows;
+        params.bases[data_render::HIGHLIGHT_BASE_X] = edge_base;
+        params.bases[data_render::HIGHLIGHT_BASE_Y] = base(&values)?;
+        // A bin at or past the bins the draw has draws nothing.
+        params.counts[1] = data_render::bar_instance_count(edges.len_values, values.len_values);
+        let params_buf = data_render::create_highlight_params_buffer(&self.device, &params);
+        selected_bars.push(ColumnBarSelectionLayer {
+            kind: data_render::BarLayerKind::Histogram,
+            pipeline,
+            transform_bg: &view.transform_bg,
+            style_bg: data_render::create_highlight_bind_group(
+                &self.device,
+                &outline_buffer,
+                column_buffer,
+                &params_buf,
+            ),
+            style_map_bg: series.style.bar_map.as_ref().map(|map| &map.bind_group),
+            pool_buffer: column_buffer,
+            edges,
+            values,
+            instance: 0,
+            instances: count,
+            category: None,
+            emit_styles: None,
+            vertices: data_render::BAR_SELECTION_VERTICES,
+        });
+        Ok(())
+    }
+
     /// A box plot's box or violin body.
     pub(super) fn box_selection<'a>(
         &'a self,

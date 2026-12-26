@@ -94,10 +94,13 @@ impl PreciseNeeds {
             // `point_highlight_layer` picks it.
             let stylized = style_variant(&item.chart_config.draw_style).is_some();
             for series in item.series {
-                if series.config.highlight_rows.is_some()
-                    && let Some(kind) = highlight_kind(item.chart_config, series, stylized)
-                {
-                    needs.highlight[kind as usize] = true;
+                if series.config.highlight_rows.is_some() {
+                    if let Some(kind) = highlight_kind(item.chart_config, series, stylized) {
+                        needs.highlight[kind as usize] = true;
+                    }
+                    if let Some(kind) = bar_highlight_kind(item.chart_config, series) {
+                        needs.highlight[kind as usize] = true;
+                    }
                 }
             }
             if style_variant(&item.chart_config.draw_style).is_some() {
@@ -372,6 +375,22 @@ pub(in crate::renderer) fn highlight_kind(
         view3d,
         !view3d && series_on_genomic_axis(series.config),
     ))
+}
+
+/// The highlight entry a histogram's highlighted bins take (#651), as
+/// `histogram_highlight_layer` picks it; `None` for any other series.
+pub(in crate::renderer) fn bar_highlight_kind(
+    config: &Config,
+    series: &Series<'_>,
+) -> Option<HighlightPipeline> {
+    let primitives = effective_series_primitives(&config.draw_style, &series.config.render_type);
+    primitives.bar.then(|| {
+        if series.style.bar_map.is_some() {
+            HighlightPipeline::BarMapped
+        } else {
+            HighlightPipeline::Bar
+        }
+    })
 }
 
 /// Whether `series` is placed on a genomic axis (#645): it names a segment

@@ -27,6 +27,7 @@ pub(crate) const BAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cra
     "data_render/common/bounded_shading.wgsl",
     "data_render/common/radial_sector.wgsl",
     "data_render/common/column_lanes.wgsl",
+    "data_render/common/highlight_rows.wgsl",
     "data_render/common/category_bars.wgsl",
     "data_render/common/selection_rows.wgsl",
     "data_render/common/category_bars_entry.wgsl",
@@ -184,6 +185,40 @@ pub(crate) fn create_bar_pipeline(
         shader,
         entries: (vertex_entry, "fs_main"),
         buffers: &buffers,
+        topology: wgpu::PrimitiveTopology::TriangleList,
+        depth_stencil: None,
+        multisample: multisample_state(sample_count),
+        target: blended_target(
+            target_format,
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+        ),
+    }
+    .create(device, cache)
+}
+
+/// A histogram highlight pipeline (#651): `vs_bar_highlight` or
+/// `vs_bar_highlight_mapped` over the transform, the highlight layout
+/// (style, pool, rows) and, mapped, the series' bar style map. No vertex
+/// slots: every value is read from the pool by lane base, so one pipeline
+/// serves every lane format.
+#[allow(clippy::too_many_arguments)]
+#[cfg(any(test, feature = "bar"))]
+pub(crate) fn create_bar_highlight_pipeline(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shader: &wgpu::ShaderModule,
+    bgls: &[Option<&wgpu::BindGroupLayout>],
+    target_format: wgpu::TextureFormat,
+    sample_count: u32,
+    (vertex_entry, label): (&str, &str),
+) -> wgpu::RenderPipeline {
+    let layout = RenderPipelineSpec::layout(device, label, bgls);
+    RenderPipelineSpec {
+        label,
+        layout: &layout,
+        shader,
+        entries: (vertex_entry, "fs_main"),
+        buffers: &[],
         topology: wgpu::PrimitiveTopology::TriangleList,
         depth_stencil: None,
         multisample: multisample_state(sample_count),

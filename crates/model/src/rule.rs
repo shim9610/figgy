@@ -621,6 +621,7 @@ rule_kinds! {
         TriangleIndicesOrder => "the triangle index source must write every index once, in row order",
         RowSetOrder => "the row set source must write every row once, in row order",
         StreamedHighlightRows => "highlighted rows (highlight_rows) require GPU-resident columns; streamed sources are not supported",
+        HighlightRowsNotDrawn => "energy levels and Feynman diagrams draw no highlighted rows (highlight_rows): they are drawn from the configuration, and a row set lives in the GPU column pool",
         StreamedRangeBars => "range bar series require GPU-resident columns; streamed sources are not supported",
         StreamedHistogram => "histogram series require GPU-resident columns; streamed sources are not supported",
         StreamedStreamlines => "streamline series require GPU-resident columns; streamed sources are not supported",
@@ -3126,6 +3127,10 @@ mod tests {
             (
                 RuleKind::StreamedHighlightRows,
                 "highlighted rows (highlight_rows) require GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::HighlightRowsNotDrawn,
+                "energy levels and Feynman diagrams draw no highlighted rows (highlight_rows): they are drawn from the configuration, and a row set lives in the GPU column pool",
             ),
             (
                 RuleKind::StreamedRangeBars,

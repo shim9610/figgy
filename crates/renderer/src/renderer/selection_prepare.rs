@@ -371,7 +371,8 @@ impl PrepareContext<'_> {
         if !(primitives.box_plot
             || primitives.range_bars
             || primitives.range_links
-            || primitives.category_bars)
+            || primitives.category_bars
+            || primitives.bar)
         {
             return Ok(());
         }
@@ -393,6 +394,9 @@ impl PrepareContext<'_> {
         }
         if primitives.category_bars {
             self.category_bar_selection(s, &look, rows, selected_bars)?;
+        }
+        if primitives.bar {
+            self.histogram_highlight_layer(s, &look, base, count, selected_bars)?;
         }
         Ok(())
     }

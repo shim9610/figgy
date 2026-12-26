@@ -702,9 +702,10 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
             2,
             selection.pool_buffer.slice(selection.values.byte_range()),
         );
+        // One bin picked, or every bin a row set highlights (#651).
         pass.draw(
             0..BAR_SELECTION_VERTICES,
-            selection.instance..selection.instance + 1,
+            selection.instance..selection.instance.saturating_add(selection.instances),
         );
     }
 

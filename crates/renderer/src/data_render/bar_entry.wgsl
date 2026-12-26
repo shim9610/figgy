@@ -127,3 +127,37 @@ fn vs_bar_selection(in: VsIn) -> VsOut {
 fn vs_bar_selection_mapped(in: VsIn) -> VsOut {
     return bar_selection_vertex(in, resolve_bar_style(base_bar_style(), style.dash_len));
 }
+
+/// The outlines of the bins a histogram highlights (#651): instance `i`
+/// outlines bin `rows[i]`, its edges and value read from the pool
+/// (`highlight_rows.wgsl`: the x base is the edge column, the y base the
+/// values), as the vertex slots give them to `vs_bar_selection`. Group 1 is
+/// the highlight layout, its style the outline's.
+@vertex
+fn vs_bar_highlight(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> VsOut {
+    let row = highlight_row(i);
+    return bar_highlight_vertex(vi, row, base_bar_style());
+}
+
+/// `vs_bar_highlight` of a series drawn through its style map: the bin's
+/// overrides, keyed by its row.
+@vertex
+fn vs_bar_highlight_mapped(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> VsOut {
+    let row = highlight_row(i);
+    return bar_highlight_vertex(vi, row, resolve_bar_style(base_bar_style(), row));
+}
+
+fn bar_highlight_vertex(vi: u32, row: u32, resolved: ResolvedBarStyle) -> VsOut {
+    if (!highlight_row_drawn(row)) {
+        var out: VsOut;
+        out.pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        out.color_premul = vec4<f32>(0.0);
+        return out;
+    }
+    var in: VsIn;
+    in.vi = vi;
+    in.edge_lo = highlight_pair(HIGHLIGHT_BASE_X, row);
+    in.edge_hi = highlight_pair(HIGHLIGHT_BASE_X, row + 1u);
+    in.value = highlight_pair(HIGHLIGHT_BASE_Y, row);
+    return bar_selection_vertex(in, resolved);
+}

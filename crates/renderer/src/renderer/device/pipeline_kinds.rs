@@ -363,13 +363,16 @@ pub(super) fn create_genomic_pipeline(
 }
 
 /// The highlight ring pipelines (`TargetPipelines::highlight`, #651).
-pub(in crate::renderer) const HIGHLIGHT_PIPELINES: usize = 8;
+pub(in crate::renderer) const HIGHLIGHT_PIPELINES: usize = 10;
 
 /// One highlight ring pipeline (#651): the rings of the rows a series
 /// highlights (`SeriesConfig::highlight_rows`), one instance per row, each
 /// reading its row's columns from the pool (`highlight_rows.wgsl`). One
-/// kind per picked ring entry: plain, mapped, ternary, 3D and genomic.
-/// Created by the first frame that draws a highlight; never prewarmed.
+/// kind per picked ring entry: plain, mapped, ternary, 3D and genomic; and
+/// a histogram's bin outlines, plain and mapped (their picked entries read
+/// edges and values as vertex slots, which step by instance and cannot
+/// jump to a row). Created by the first frame that draws a highlight;
+/// never prewarmed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::renderer) enum HighlightPipeline {
     Ring = 0,
@@ -380,9 +383,11 @@ pub(in crate::renderer) enum HighlightPipeline {
     View3dMapped = 5,
     Genomic = 6,
     GenomicMapped = 7,
+    Bar = 8,
+    BarMapped = 9,
 }
 
-const _: () = assert!(HighlightPipeline::GenomicMapped as usize + 1 == HIGHLIGHT_PIPELINES);
+const _: () = assert!(HighlightPipeline::BarMapped as usize + 1 == HIGHLIGHT_PIPELINES);
 
 impl HighlightPipeline {
     pub(in crate::renderer) const ALL: [Self; HIGHLIGHT_PIPELINES] = [
@@ -394,6 +399,8 @@ impl HighlightPipeline {
         Self::View3dMapped,
         Self::Genomic,
         Self::GenomicMapped,
+        Self::Bar,
+        Self::BarMapped,
     ];
 
     /// The kind of a ring that is `mapped`, of a series that is ternary,
@@ -428,6 +435,8 @@ impl HighlightPipeline {
             Self::View3dMapped => "figgy highlighted rows 3D mapped ring pipeline",
             Self::Genomic => "figgy highlighted rows genomic ring pipeline",
             Self::GenomicMapped => "figgy highlighted rows genomic mapped ring pipeline",
+            Self::Bar => "figgy highlighted rows histogram bin pipeline",
+            Self::BarMapped => "figgy highlighted rows mapped histogram bin pipeline",
         }
     }
 
@@ -441,6 +450,8 @@ impl HighlightPipeline {
             Self::View3dMapped => "vs_highlight_ring_3d_mapped",
             Self::Genomic => "vs_highlight_ring_genomic",
             Self::GenomicMapped => "vs_highlight_ring_genomic_mapped",
+            Self::Bar => "vs_bar_highlight",
+            Self::BarMapped => "vs_bar_highlight_mapped",
         }
     }
 }
@@ -500,6 +511,29 @@ pub(super) fn create_highlight_pipeline(
             ],
             Some(data_render::View3dPass::Live),
         ),
+        K::Bar | K::BarMapped => {
+            #[cfg(feature = "bar")]
+            {
+                let mapped = kind == K::BarMapped;
+                let groups = [
+                    Some(transform_bgl),
+                    Some(&highlight_bgl),
+                    mapped.then_some(style_map_bgl),
+                ];
+                let count = if mapped { 3 } else { 2 };
+                return Some(data_render::create_bar_highlight_pipeline(
+                    device,
+                    cache,
+                    shaders.bar(),
+                    &groups[..count],
+                    surface_format,
+                    sample_count,
+                    (entries.0, entries.2),
+                ));
+            }
+            #[cfg(not(feature = "bar"))]
+            return None;
+        }
         K::Genomic | K::GenomicMapped => {
             #[cfg(feature = "genomic")]
             {
