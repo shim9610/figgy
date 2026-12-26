@@ -303,20 +303,17 @@ impl<'a> Plot3DUi<'a> {
     }
 
     /// Adds text at a fraction of the plot area.
-    #[allow(dead_code)] // Annotations return with #603's renderer path.
-    pub(crate) fn text(&mut self, text: Text) {
+    pub fn text(&mut self, text: Text) {
         self.marks.push(Mark::Text(text));
     }
 
     /// Adds a boxed note at a fraction of the plot area.
-    #[allow(dead_code)] // Annotations return with #603's renderer path.
-    pub(crate) fn note(&mut self, note: Note) {
+    pub fn note(&mut self, note: Note) {
         self.marks.push(Mark::Note(note));
     }
 
     /// Adds arrows between fractions of the plot area.
-    #[allow(dead_code)] // Annotations return with #603's renderer path.
-    pub(crate) fn arrows(&mut self, arrows: Arrows<'a>) {
+    pub fn arrows(&mut self, arrows: Arrows<'a>) {
         self.marks.push(Mark::Arrows(arrows));
     }
 }

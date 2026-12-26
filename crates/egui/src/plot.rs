@@ -142,38 +142,32 @@ impl<'a> PlotUi<'a> {
     }
 
     /// Adds text at a data position.
-    #[allow(dead_code)] // Annotations return with #603's renderer path.
-    pub(crate) fn text(&mut self, text: Text) {
+    pub fn text(&mut self, text: Text) {
         self.marks.push(Mark::Text(text));
     }
 
     /// Adds a boxed note.
-    #[allow(dead_code)] // Annotations return with #603's renderer path.
-    pub(crate) fn note(&mut self, note: Note) {
+    pub fn note(&mut self, note: Note) {
         self.marks.push(Mark::Note(note));
     }
 
     /// Adds a horizontal line.
-    #[allow(dead_code)] // Annotations return with #603's renderer path.
-    pub(crate) fn hline(&mut self, line: HLine) {
+    pub fn hline(&mut self, line: HLine) {
         self.marks.push(Mark::HLine(line));
     }
 
     /// Adds a vertical line.
-    #[allow(dead_code)] // Annotations return with #603's renderer path.
-    pub(crate) fn vline(&mut self, line: VLine) {
+    pub fn vline(&mut self, line: VLine) {
         self.marks.push(Mark::VLine(line));
     }
 
     /// Adds a shaded span.
-    #[allow(dead_code)] // Annotations return with #603's renderer path.
-    pub(crate) fn span(&mut self, span: Span) {
+    pub fn span(&mut self, span: Span) {
         self.marks.push(Mark::Span(span));
     }
 
     /// Adds arrows.
-    #[allow(dead_code)] // Annotations return with #603's renderer path.
-    pub(crate) fn arrows(&mut self, arrows: Arrows<'a>) {
+    pub fn arrows(&mut self, arrows: Arrows<'a>) {
         self.marks.push(Mark::Arrows(arrows));
     }
 }
