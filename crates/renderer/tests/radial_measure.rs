@@ -100,7 +100,10 @@ fn first_frame_and_first_pick() {
     let started = std::time::Instant::now();
     let picked = test_gpu::block_on(frame.pick([290.0, 190.0]).unwrap().resolve()).unwrap();
     let first_pick = started.elapsed();
-    assert!(picked.is_some(), "the point right of the centre is on a slice");
+    assert!(
+        picked.is_some(),
+        "the point right of the centre is on a slice"
+    );
     for (module, assembled) in renderer::shader_assembly::MODULES {
         if module.starts_with("radial") {
             eprintln!(
