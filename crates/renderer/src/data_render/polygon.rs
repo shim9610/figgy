@@ -211,9 +211,8 @@ pub fn create_polygon_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGrou
 }
 
 /// The index build's pipeline (`polygon_index_build`, one per level
-/// dispatch). Its group 2 layout is the renderer's
-/// (`create_polygon_index_bind_group_layout`). The handle is reference
-/// counted by wgpu, so a clone shares it.
+/// dispatch). The handle is reference counted by wgpu, so a clone shares
+/// it.
 #[derive(Clone)]
 pub struct PolygonIndexPipelines {
     pub build: wgpu::ComputePipeline,
