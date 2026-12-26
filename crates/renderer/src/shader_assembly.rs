@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 149;
+pub const FRAGMENT_COUNT: usize = 150;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -247,6 +247,7 @@ fragment_table!(
     "gpu_pick/nearest_project_genomic.wgsl",
     "gpu_pick/no_line.wgsl",
     "gpu_pick/no_scatter.wgsl",
+    "gpu_pick/region_entry.wgsl",
     "gpu_pick/vector.wgsl",
     "map.wgsl",
     "map_label.wgsl",
@@ -610,6 +611,11 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "pick_nearest_genomic",
         crate::gpu_pick::NEAREST_PICK_GENOMIC_MODULE.1.full,
     ),
+    #[cfg(feature = "region_select")]
+    (
+        "pick_select_region",
+        crate::gpu_pick::REGION_SELECT_MODULE.1.full,
+    ),
 ];
 
 /// Every module assembled by variant ([`AssembledBySet`], #299), by
@@ -766,6 +772,11 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     (
         "pick_nearest_genomic",
         crate::gpu_pick::NEAREST_PICK_GENOMIC_MODULE.1,
+    ),
+    #[cfg(feature = "region_select")]
+    (
+        "pick_select_region",
+        crate::gpu_pick::REGION_SELECT_MODULE.1,
     ),
 ];
 

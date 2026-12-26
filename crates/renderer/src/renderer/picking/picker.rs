@@ -69,6 +69,10 @@ pub(in crate::renderer) struct RendererPicker {
     /// The nearest-datum pipelines (#381), created on the first nearest
     /// pick for the bundle's shader set.
     pub(in crate::renderer) nearest: Option<crate::gpu_pick::NearestPickPipelines>,
+    /// The region selection pipeline (#684), created on the first region
+    /// selection for the bundle's shader set.
+    #[cfg(feature = "region_select")]
+    pub(in crate::renderer) region: Option<crate::gpu_pick::RegionSelectPipeline>,
     /// The typed picks prepared for the chart picked last, one per layer
     /// (#445): kept while the key's generations hold, so a pick at another
     /// cursor reuses the series' bind groups, style maps and scratch.
@@ -87,6 +91,8 @@ impl RendererPicker {
             exact: crate::gpu_pick::PickExactPipelines::default(),
             data_kernels: crate::gpu_data_pick::DataPickKernels::default(),
             nearest: None,
+            #[cfg(feature = "region_select")]
+            region: None,
             typed_prepared: Vec::new(),
             data_readbacks: crate::gpu_data_pick::DataPickReadbacks::default(),
             #[cfg(test)]

@@ -344,6 +344,11 @@ pub(crate) struct NearestSlot {
     pub(crate) bonds: Option<NearestBonds>,
     /// A series on a genomic axis (#645): placed by the genomic kernel.
     pub(crate) genomic: Option<NearestGenomic>,
+    /// The panel's data area in canvas pixels `(x, y, width, height)`,
+    /// where the draw clips the series: a region selection (#684) selects
+    /// nothing outside it. The pick itself does not read it.
+    #[cfg_attr(not(feature = "region_select"), allow(dead_code))]
+    pub(crate) clip_px: Option<[f32; 4]>,
 }
 
 /// What a genomic series' slot reads (#645): its x and y segment columns
@@ -1223,6 +1228,7 @@ mod tests {
             view3d: None,
             bonds: None,
             genomic: None,
+            clip_px: None,
         }
     }
 

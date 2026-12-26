@@ -416,10 +416,14 @@ pub(crate) struct PickPipelineBundle {
     /// one zero pair in both bindings.
     pub(super) arc_placeholder: wgpu::BindGroup,
     /// That zero pair, bound in place of whichever buffer a series lacks
-    /// by the exact pass's test dispatch (`arc_bind_group`).
+    /// by the exact pass's test dispatch (`arc_bind_group`) and in place of
+    /// the ring starts by the region selection (#684).
     #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by the exact pass's test dispatch only")
+        not(any(test, feature = "region_select")),
+        expect(
+            dead_code,
+            reason = "read by the exact pass's test dispatch and the region selection only"
+        )
     )]
     pub(super) arc_placeholder_buffer: wgpu::Buffer,
     pub(super) _arc_placeholder_charge: SharedCharge,

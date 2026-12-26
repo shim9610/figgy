@@ -4,6 +4,19 @@
 
 use super::*;
 
+/// A nearest-datum pick's plan ([`Renderer::plan_chart_nearest`]): one slot
+/// per registered series, in registry order.
+pub(super) struct NearestPlan {
+    pub(super) slots: Vec<crate::gpu_pick::NearestSlot>,
+    pub(super) monotonic_rows: Vec<crate::renderer::MonotonicPickRows>,
+    /// The subplot whose layer group was searched (`None`: the base layer
+    /// and its overlays).
+    pub(super) subplot: Option<usize>,
+    /// The layer an exact tie goes to.
+    pub(super) active: crate::LayerRef,
+    pub(super) set: ShaderSet,
+}
+
 impl Renderer {
     /// Each series' datum nearest to the cursor, and the nearest of them,
     /// on every pickable layer drawn at the cursor (#381): the base layer
@@ -64,6 +77,38 @@ impl Renderer {
         ),
         crate::gpu_pick::GpuPickError,
     > {
+        let planned = self.plan_chart_nearest(id, request)?;
+        let picker = &mut self.picker;
+        let active_registry =
+            picker
+                .active
+                .as_ref()
+                .ok_or(crate::gpu_pick::GpuPickError::Internal(
+                    "successful chart preparation publishes an active picker registry",
+                ))?;
+        let pipelines = match &mut picker.nearest {
+            Some(pipelines) if pipelines.set() == planned.set => pipelines,
+            slot => slot.insert(crate::gpu_pick::NearestPickPipelines::new(planned.set)),
+        };
+        let mut ticket = active_registry.engine.pick_nearest(
+            pipelines,
+            &self.pool,
+            request.display_scale,
+            &planned.slots,
+            planned.active,
+        )?;
+        ticket.monotonic = planned.monotonic_rows;
+        Ok((ticket, planned.subplot, planned.active))
+    }
+
+    /// The nearest-datum pick's plan at `request`'s cursor: the layer group
+    /// drawn there, each series' slot placed where its panel draws it, with
+    /// the picker registry prepared for the plan's series (in slot order).
+    pub(super) fn plan_chart_nearest(
+        &mut self,
+        id: ChartId,
+        request: GpuPickRequest,
+    ) -> std::result::Result<NearestPlan, crate::gpu_pick::GpuPickError> {
         self.pick_health()?;
         self.ensure_gpu_picking()?;
         self.admit_chart_shaders(id);
@@ -323,12 +368,22 @@ impl Renderer {
                     }
                     _ => None,
                 };
+                let clip_px = panel.data_area().ok().map(|area| {
+                    let area = area.0;
+                    [
+                        area.x as f32,
+                        area.y as f32,
+                        area.width as f32,
+                        area.height as f32,
+                    ]
+                });
                 slots.push(crate::gpu_pick::NearestSlot {
                     query,
                     layer,
                     view3d,
                     bonds,
                     genomic,
+                    clip_px,
                 });
                 descriptors.push(descriptor);
             }
@@ -341,27 +396,13 @@ impl Renderer {
         }
         self.picker
             .prepare_plan(&self.pool, id, PickChartPlan { descriptors })?;
-        let picker = &mut self.picker;
-        let active_registry =
-            picker
-                .active
-                .as_ref()
-                .ok_or(crate::gpu_pick::GpuPickError::Internal(
-                    "successful chart preparation publishes an active picker registry",
-                ))?;
-        let pipelines = match &mut picker.nearest {
-            Some(pipelines) if pipelines.set() == set => pipelines,
-            slot => slot.insert(crate::gpu_pick::NearestPickPipelines::new(set)),
-        };
-        let mut ticket = active_registry.engine.pick_nearest(
-            pipelines,
-            &self.pool,
-            request.display_scale,
-            &slots,
+        Ok(NearestPlan {
+            slots,
+            monotonic_rows,
+            subplot,
             active,
-        )?;
-        ticket.monotonic = monotonic_rows;
-        Ok((ticket, subplot, active))
+            set,
+        })
     }
 
     /// The pick of a registered chart (#381), [`ChartMut::pick`]: the

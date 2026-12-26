@@ -28,6 +28,8 @@ use crate::pick::PickedPoint;
 
 mod engine;
 mod nearest;
+#[cfg(feature = "region_select")]
+mod region;
 mod registry;
 mod shader;
 pub(crate) mod types;
@@ -60,6 +62,17 @@ pub use nearest::{InkOwner, NearestDatum, NearestPick, NearestPickTicket};
 #[cfg(any(test, feature = "test-internals", target_arch = "wasm32"))]
 pub(crate) use nearest::{
     NEAREST_PICK_3D_MODULE, NEAREST_PICK_BOND_3D_MODULE, NEAREST_PICK_MODULE,
+};
+#[cfg(all(
+    feature = "region_select",
+    any(test, feature = "test-internals", target_arch = "wasm32")
+))]
+pub(crate) use region::REGION_SELECT_MODULE;
+#[cfg(feature = "region_select")]
+pub(crate) use region::RegionSelectPipeline;
+#[cfg(feature = "region_select")]
+pub use region::{
+    RegionSelectRequest, RegionSelectTicket, RowSelection, SelectionMode, SelectionRegion,
 };
 #[cfg(test)]
 use registry::GpuPickSeriesId;

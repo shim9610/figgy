@@ -98,6 +98,17 @@ pub enum GpuPickError {
     /// A blocking or nonblocking resolve of a pick on a streamed series:
     /// streaming keeps its asynchronous `resolve` only.
     Streamed,
+    /// A region selection (#684) in a series it cannot test: one the
+    /// nearest-datum pick does not place flat (3D, genomic, bonds), one
+    /// not drawn on the panel under the region, or two selections of
+    /// series of different lengths combined.
+    RegionNotSupported {
+        series_id: String,
+        reason: &'static str,
+    },
+    /// A region selection (#684) whose region is not usable, such as a
+    /// vertex that is not finite.
+    InvalidRegion(&'static str),
 }
 
 impl GpuPickError {
@@ -199,6 +210,10 @@ impl fmt::Display for GpuPickError {
             Self::Internal(invariant) => {
                 write!(f, "GPU pick internal invariant failed: {invariant}")
             }
+            Self::RegionNotSupported { series_id, reason } => {
+                write!(f, "region selection in series '{series_id}': {reason}")
+            }
+            Self::InvalidRegion(reason) => write!(f, "invalid selection region: {reason}"),
             Self::Gpu(reason) => write!(f, "GPU pick: GPU error: {reason}"),
             Self::DeviceLost { reason } => write!(f, "GPU pick: wgpu device lost: {reason}"),
         }
