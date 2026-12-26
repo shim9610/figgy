@@ -1286,3 +1286,25 @@ fn highlighted_clones_draw_as_picked_clones() {
         [1, 3]
     );
 }
+
+/// A picked clone's outline and a row set's outlines are as wide in
+/// logical pixels in a 2x export as at 1x: `picked_data` widths arrive
+/// scaled with the config and are not scaled again.
+#[test]
+fn clone_highlights_keep_their_width_at_2x() {
+    let mut renderer = renderer();
+    upload_scene(&mut renderer);
+    harness::check_highlight_scales(
+        "fish",
+        &mut renderer,
+        chart().config(),
+        &coloured(FishLayout::Centered),
+        &[],
+        renderer::PickedDataRef::Polygon {
+            source_id: None,
+            series_id: "clones".into(),
+            polygon_index: 1,
+        },
+        Some(&[1, 3]),
+    );
+}

@@ -332,8 +332,8 @@ impl PrepareContext<'_> {
                 }
                 let mut selection =
                     data_render::DataSelectionGpu::from_color(selection_cfg.highlight_color);
-                selection.metrics[0] =
-                    selection_cfg.outline_width_px.max(0.0) * series.style.display_scale;
+                // `picked_data` carries the display scale already.
+                selection.metrics[0] = selection_cfg.outline_width_px.max(0.0);
                 selection.indices = [data_render::DATA_SELECTION_KIND_POLYGON, index, 0, 0];
                 let (selection_bg, selection_charge) =
                     data_render::create_data_selection_bind_group(
@@ -365,12 +365,8 @@ impl PrepareContext<'_> {
             self.series_highlight_lanes(chart_config, series, &mut lookup)?
         {
             let mut selection = data_render::DataSelectionGpu::from_color(visual.color);
-            selection.metrics[0] = visual.width_px.max(0.0)
-                * if chart_config.picked_data.is_some() {
-                    series.style.display_scale
-                } else {
-                    1.0
-                };
+            // In render pixels already (`selection_look`).
+            selection.metrics[0] = visual.width_px.max(0.0);
             selection.indices = [data_render::DATA_SELECTION_KIND_POLYGON_ROWS, base, 0, 0];
             let (selection_bg, selection_charge) = data_render::create_data_selection_bind_group(
                 &self.gpu_ledger,

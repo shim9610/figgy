@@ -1033,3 +1033,111 @@ pub fn assert_highlight_draws_as_picked(
     }
     r.remove_row_set("linked-rows").expect("remove row set");
 }
+
+/// The ink a highlight adds: `on`'s largest channel difference from `off`
+/// summed over the pixels, in whole pixels (255 per pixel). Coverage, not
+/// a count of touched pixels, so an anti-aliased edge counts by how much it
+/// covers and the sum scales with the area at every size.
+pub fn changed_ink(on: &RasterImage, off: &RasterImage) -> f64 {
+    assert_eq!((on.width, on.height), (off.width, off.height));
+    on.rgba
+        .chunks_exact(4)
+        .zip(off.rgba.chunks_exact(4))
+        .map(|(a, b)| {
+            a.iter()
+                .zip(b.iter())
+                .map(|(x, y)| x.abs_diff(*y))
+                .max()
+                .unwrap_or(0) as f64
+                / 255.0
+        })
+        .sum()
+}
+
+/// A highlight's outline is as wide in logical pixels at every export
+/// scale: at 2x it is twice as long and twice as wide, so it adds about
+/// four times the ink ([`changed_ink`]) it adds at 1x. A width scaled
+/// twice adds about eight times as much, a width not scaled about twice.
+/// The anti-aliased feather is a fixed device pixel on each side, which
+/// brings a thin ring (a marker's, 2 px) down to about three times.
+pub fn assert_highlight_scales(name: &str, one: f64, two: f64) {
+    assert!(one > 0.0, "{name}: no highlight ink at 1x");
+    let ratio = two / one;
+    assert!(
+        (2.8..=5.2).contains(&ratio),
+        "{name}: the highlight adds {one:.0} px of ink at 1x and {two:.0} at 2x ({ratio:.2}x, want about 4x)"
+    );
+}
+
+/// Rule 6 for export scales: a series' picked highlight (`picked`) and its
+/// row set highlight (rows `rows`), with and without a chart look, are as
+/// wide in logical pixels at 2x as at 1x ([`assert_highlight_scales`]);
+/// `rows: None` for a series that highlights no row set.
+/// `picked_data` widths are scaled with the config; the default look is
+/// scaled by the export. `others` are drawn after the series, unchanged
+/// (an edge series' nodes).
+pub fn check_highlight_scales(
+    name: &str,
+    r: &mut Renderer,
+    config: &::renderer::Config,
+    series: &SeriesConfig,
+    others: &[SeriesConfig],
+    picked: ::renderer::config::PickedDataRef,
+    rows: Option<&[u32]>,
+) {
+    use ::renderer::config::DataSelectionsConfig;
+    if let Some(rows) = rows {
+        r.upsert_row_set(
+            "highlight_scale_rows",
+            &::renderer::RowSetSource { rows: &rows },
+        )
+        .expect("row set");
+    }
+    let linked = series
+        .clone()
+        .with_highlight_rows(Some("highlight_scale_rows".into()));
+    let mut picked_cfg = config.clone();
+    // A wide outline: the anti-aliased feather, a fixed device pixel on
+    // each side, then adds little to the ratio.
+    let look = DataSelectionsConfig::new().with_outline_width_px(6.0);
+    picked_cfg.picked_data = Some(look.clone().with_refs(vec![picked]));
+    let mut look_cfg = config.clone();
+    look_cfg.picked_data = Some(look);
+    let mut export = |cfg: &::renderer::Config, s: &SeriesConfig, scale: f32| {
+        let all: Vec<SeriesConfig> = std::iter::once(s.clone())
+            .chain(others.iter().cloned())
+            .collect();
+        r.export_rgba(
+            ::renderer::ExportSource::chart(&::renderer::Chart::new(cfg.clone()), &all),
+            ::renderer::ExportOptions::document(scale),
+        )
+        .block_on()
+        .expect("export")
+    };
+    let cases = [
+        ("picked", &picked_cfg, series),
+        ("row set", config, &linked),
+        ("row set with a look", &look_cfg, &linked),
+    ];
+    let mut wrong = Vec::new();
+    for (case, cfg, s) in cases.into_iter().take(if rows.is_some() { 3 } else { 1 }) {
+        let ink =
+            |export: &mut dyn FnMut(&::renderer::Config, &SeriesConfig, f32) -> RasterImage,
+             scale: f32| {
+                let (on, off) = (export(cfg, s, scale), export(config, series, scale));
+                changed_ink(&on, &off)
+            };
+        let (one, two) = (ink(&mut export, 1.0), ink(&mut export, 2.0));
+        let outcome = std::panic::catch_unwind(|| {
+            assert_highlight_scales(&format!("{name} {case}"), one, two)
+        });
+        if let Err(e) = outcome {
+            wrong.push(
+                e.downcast_ref::<String>()
+                    .cloned()
+                    .unwrap_or_else(|| format!("{name} {case}")),
+            );
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

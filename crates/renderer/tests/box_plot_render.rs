@@ -1559,3 +1559,24 @@ fn highlighted_rows_outline_as_picked_boxes() {
         );
     }
 }
+
+/// A picked box's outline is as wide in logical pixels in a 2x export as
+/// at 1x.
+#[test]
+fn the_box_highlight_keeps_its_width_at_2x() {
+    let mut r = renderer();
+    harness::check_highlight_scales(
+        "box plot",
+        &mut r,
+        chart(DIRECTIONS[0]).config(),
+        &boxes("two", BLUE),
+        &[boxes("one", RED)],
+        PickedDataRef::HistogramBin {
+            source_id: None,
+            series_id: "two".into(),
+            bin_index: 1,
+            half: None,
+        },
+        None,
+    );
+}
