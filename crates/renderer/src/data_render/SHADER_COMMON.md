@@ -788,6 +788,32 @@ on its slot. On linear axes the point lies on the drawn segment; on a
 logarithmic axis the data-space interpolation is a sub-pixel off the drawn
 chord, and the pick follows the same function (§5.8).
 
+**Edge form (#669).** `VECTOR_EDGES_SHADER` draws a network's edges
+(`DataRenderType::Edges`, feature `network`): the point form's glyph,
+projection and bindings, with `common/ramp.wgsl`, `common/sketch_noise.wgsl`
+and `common/marker.wgsl` for the node size map, then
+`vector/vector_input_edges.wgsl` and `vector/edge_entry.wgsl` in place of
+the point input and entry. Edge `e` reads its source and target rows from
+the `u` and `v` lanes (a `u32` column, an exact pair, or whole-number `f32`)
+and both ends from the node series' `x` / `y` columns, so an edge follows
+its nodes and nothing per edge is stored. The colour column is `c`, the
+width column `w`. The form keeps its table in the grid table (binding 1),
+`EDGE_TABLE_WORDS` = 20 words as `GridColumn` pairs (CPU twin
+`vector.rs::EdgeTableGpu`): the node count, the node size column, the flags
+(size map, area scale, width map, area scale, arrow head, bar head), the
+node radius, the gap, the bend, the pieces per edge, the node size map and
+the width map. `edge_path` cuts each end at the node's marker radius plus
+the gap plus half the stroke (the round cap; the target skips it under a
+head). A straight edge is one instance: the arrow glyph from cut end to cut
+end. A bent edge (`bend` > 0, a quadratic curve bowing to the right of its
+direction) is `EDGE_BEND_PIECES` = 16 shaft instances and one head
+instance along the tangent at the target, so `count` is edges × pieces.
+`vs_edge_selected` redraws the selected edge's instances in the selection
+colour, `line_width_px` wider. `pick_vector_edge` lays each edge out once
+for all its pieces, one edge per lane, and `pick_reduce_vector_edge` folds
+the workgroups' nearest (pick kind `DATA_PICK_KIND_EDGE`, the edge's row in
+`index0`; on a tie the later row wins, as the later edge draws on top).
+
 Group 2 is the series' data. Binding 0 is the column pool as read-only
 storage (hi/lo pairs, like the field shader's binding 0). Binding 1 is the
 grid table (`GridColumn { base, len }`, laid out like the field shader's

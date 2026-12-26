@@ -313,7 +313,6 @@ rule_kinds! {
         EdgeWidthMap => "an edge series' width map names its column, a finite non-empty domain and widths in range",
         EdgeCoordinates => "an edge series is drawn on a flat rectangular chart",
         EdgeAxis => "an edge series' axes have no breaks and are not genomic",
-        EdgeIndices => "an edge series' source and target columns hold u32 node rows",
         StreamedEdges => "edge series require GPU-resident columns; streamed sources are not supported",
         MoleculeElements => "a molecule names its element column",
         MoleculeColumnEmpty => "a molecule's optional columns are named when given (radius, chain, residue, value)",
@@ -2113,10 +2112,6 @@ mod tests {
             (
                 RuleKind::EdgeAxis,
                 "an edge series' axes have no breaks and are not genomic",
-            ),
-            (
-                RuleKind::EdgeIndices,
-                "an edge series' source and target columns hold u32 node rows",
             ),
             (
                 RuleKind::StreamedEdges,
