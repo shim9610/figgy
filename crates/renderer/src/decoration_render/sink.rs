@@ -297,13 +297,12 @@ impl<'a> CanvasSink<'a> {
         skip
     }
 
-    /// A stroke paint at the sink's scale. Dash patterns have at most eight
-    /// entries, scaled into a fixed buffer.
     /// A stroke's paint in output pixels. `width` already carries the
     /// config's scale, so only the sink's `scale` applies to it; a dash
     /// pattern is in logical pixels at 1x (`LineStylePreset::pattern`), so
     /// it takes the carried scale too, and an export at 2x doubles the 1x
-    /// pattern like the series' dashes (#829).
+    /// pattern like the series' dashes (#829). Dash patterns have at most
+    /// eight entries, scaled into a fixed buffer.
     fn stroke_paint(&self, color: &Color, width: f32, dash: &[f32]) -> Paint {
         let paint = Paint::stroke(color, width * self.scale);
         if dash.is_empty() {
