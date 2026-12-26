@@ -493,6 +493,98 @@ async fn a_broken_axis_round_trips_and_its_upper_labels_hit_and_drag() {
     assert_eq!((moved.x - label.x, moved.y - label.y), (5.0, 12.0));
 }
 
+// #647: a subplot docked through the page API stands beside the parent's
+// plot, links the shared axis, is hit as its frame, drags across its side
+// only (the gap), refuses a thin track and undocks keeping its links.
+#[wasm_bindgen_test(async)]
+async fn a_docked_track_stands_beside_the_plot_and_drags_its_gap() {
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
+    let mut json: serde_json::Value =
+        serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
+    json["chart_area"] = serde_json::json!({ "x": 0, "y": 0, "width": 960, "height": 640 });
+    json["left_y"]["out_margin"] = serde_json::json!(160.0);
+    let mut strip = json.clone();
+    for axis in ["bottom_x", "left_y", "top_x", "right_y"] {
+        strip[axis]["out_margin"] = serde_json::json!(0.0);
+    }
+    strip["chart_area"] = serde_json::json!({ "x": 0, "y": 0, "width": 40, "height": 40 });
+    json["subplots"] = serde_json::json!([{ "config": strip, "series": [] }]);
+    chart
+        .set_config_json(&json.to_string())
+        .expect("a config with a subplot");
+    chart
+        .set_subplot_dock(
+            0,
+            support::arg(r#"{ "parent": "Parent", "side": "Left", "thickness": 40 }"#),
+        )
+        .expect("dock the subplot");
+    assert_eq!(
+        support::value(&chart.subplot_dock(0).unwrap()),
+        serde_json::json!({ "parent": "Parent", "side": "Left", "thickness": 40 })
+    );
+    let cfg = chart_config(&mut chart);
+    assert_eq!(cfg.subplots[0].link_y, Some(renderer::CellRef::Parent));
+    let parent = cfg.data_area().unwrap().0;
+    let track = cfg.subplot_config(0).unwrap().data_area().unwrap().0;
+    assert_eq!(
+        (track.x + track.width, track.y, track.height),
+        (parent.x, parent.y, parent.height)
+    );
+    let (cx, cy) = (
+        track.x as f32 + track.width as f32 / 2.0,
+        track.y as f32 + track.height as f32 / 2.0,
+    );
+    assert_eq!(
+        chart.hit_test(cx, cy).unwrap().as_deref(),
+        Some("subplot_0:frame")
+    );
+    chart
+        .set_snap_modifier(true)
+        .expect("hold the snap modifier");
+    // Dragged away from the plot (left, and a little down), the track
+    // keeps spanning the plot and only its gap grows.
+    assert!(chart.on_press(cx, cy).expect("press the track"));
+    chart.on_move(-12.0, 9.0).expect("drag the track");
+    chart.on_release().expect("release the track");
+    let cfg = chart_config(&mut chart);
+    assert_eq!(cfg.subplots[0].dock.map(|d| d.gap), Some(12.0));
+    let moved = cfg.subplot_config(0).unwrap().data_area().unwrap().0;
+    assert_eq!(
+        (moved.x + moved.width + 12, moved.y, moved.height),
+        (parent.x, parent.y, parent.height)
+    );
+    // A track thinner than the minimum is refused and nothing changes.
+    assert!(
+        chart
+            .set_subplot_dock(
+                0,
+                support::arg(r#"{ "parent": "Parent", "side": "Left", "thickness": 2 }"#),
+            )
+            .is_err()
+    );
+    assert!(
+        chart
+            .set_subplot_dock(0, support::arg(r#"{ "side": 3 }"#))
+            .is_err()
+    );
+    assert_eq!(
+        chart_config(&mut chart).subplots[0].dock,
+        cfg.subplots[0].dock
+    );
+    // Undocked, the subplot keeps its link and the frame it was placed in.
+    chart
+        .set_subplot_dock(0, JsValue::NULL)
+        .expect("undock the subplot");
+    assert!(chart.subplot_dock(0).unwrap().is_null());
+    let undocked = chart_config(&mut chart);
+    assert_eq!(undocked.subplots[0].link_y, Some(renderer::CellRef::Parent));
+    assert_eq!(
+        undocked.subplots[0].config.chart_area,
+        cfg.subplots[0].config.chart_area
+    );
+    assert!(chart.set_subplot_dock(4, JsValue::NULL).is_err());
+}
+
 // #205: on the base layer a subplot's frame is hit on its plot, dragged and
 // resized by whole pixels, placed anywhere by the frame API, and read back.
 #[wasm_bindgen_test(async)]
