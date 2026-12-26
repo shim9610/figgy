@@ -289,7 +289,10 @@ fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
 fn contour_columns() -> Vec<(String, Vec<f64>)> {
     let lon: Vec<f64> = (0..64).map(|c| -180.0 + 360.0 * c as f64 / 63.0).collect();
     let lat: Vec<f64> = (0..48).map(|r| -60.0 + 135.0 * r as f64 / 47.0).collect();
-    let mut columns = vec![("cx".to_string(), lon.clone()), ("cy".to_string(), lat.clone())];
+    let mut columns = vec![
+        ("cx".to_string(), lon.clone()),
+        ("cy".to_string(), lat.clone()),
+    ];
     for (c, x) in lon.iter().enumerate() {
         columns.push((
             format!("cz{c}"),
