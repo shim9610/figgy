@@ -4877,6 +4877,35 @@ fn a_fixed_range_pauses_the_follow_and_trailing_resumes_it() {
         .expect("resume");
     assert_eq!(shown_x(&r, id), (18_999.0, 20_999.0));
     assert_eq!(follows(&r, id, "g"), vec![Some(2_000.0)]);
+    // A resize keeps the follow: the next growing append still slides.
+    let area = r
+        .monotonic_chart_ref(id)
+        .expect("config")
+        .config()
+        .chart_area
+        .0;
+    let source = MonotonicSlices::new(0.0, 1.0, &all);
+    r.monotonic_chart(id)
+        .expect("chart")
+        .resize(
+            Rect { width: 500, ..area },
+            None,
+            None,
+            &[MonotonicGroupRef::new("g", &source)],
+        )
+        .expect("resize");
+    assert_eq!(follows(&r, id, "g"), vec![Some(2_000.0)]);
+    assert_eq!(shown_x(&r, id), (18_999.0, 20_999.0));
+    let more = [&values[21_000..21_500]];
+    r.monotonic_chart(id)
+        .expect("chart")
+        .append_monotonic(
+            "g",
+            &MonotonicSlices::new(0.0, 1.0, &more),
+            MonotonicAppend::growing(),
+        )
+        .expect("growing append after resize");
+    assert_eq!(shown_x(&r, id), (19_499.0, 21_499.0));
 }
 
 /// #587 with several groups (#618): a trailing call of two groups follows
