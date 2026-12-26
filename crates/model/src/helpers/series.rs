@@ -641,6 +641,7 @@ impl SeriesConfig {
                 group: group.into(),
                 channel,
                 line: DataLineStyleConfig::default(),
+                follow: None,
             }),
         )
         .color(SERIES_INK)

@@ -4696,3 +4696,341 @@ fn a_sample_outside_f32_refuses_the_full_call_and_leaves_no_column() {
         .count();
     assert!(blue > 50, "the line is drawn: {blue} blue pixels");
 }
+
+// ---------------------------------------------------------------------------
+// Following the newest samples (#587)
+// ---------------------------------------------------------------------------
+
+/// The follow every series of group `group` carries.
+fn follows(r: &Renderer, id: MonotonicChartId, group: &str) -> Vec<Option<f64>> {
+    r.monotonic_chart_ref(id)
+        .expect("series")
+        .series()
+        .iter()
+        .filter_map(|cfg| cfg.monotonic())
+        .filter(|m| m.group == group)
+        .map(|m| m.follow.map(|follow| follow.span))
+        .collect()
+}
+
+fn shown_x(r: &Renderer, id: MonotonicChartId) -> (f64, f64) {
+    let config = r.monotonic_chart_ref(id).expect("config").config();
+    (config.bottom_x.min, config.bottom_x.max)
+}
+
+/// #587: a trailing full call shows the last `span` units; 100 appends of
+/// uneven sizes, half of them asking for a growing append, keep the window
+/// at the newest samples with the same span, and the image after them is
+/// the image of a fresh chart's trailing full call on the same samples, at
+/// 1x and 2x. A span longer than the samples shows them all, at the right.
+#[test]
+fn a_trailing_range_follows_the_newest_samples() {
+    let values = signal_values(0..400_000);
+    let span = 50_000.0;
+    let mut r = renderer();
+    let config = bare_config(600, 300, (0.0, 1.0), (-1.6, 1.6));
+    let id = r
+        .register_monotonic_chart(config.clone(), vec![named_monotonic("m", 1.0)])
+        .expect("chart");
+    let mut at = 120_000;
+    let channels = [&values[..at]];
+    let update = r
+        .monotonic_chart(id)
+        .expect("chart")
+        .set_monotonic(
+            "g",
+            &MonotonicSlices::new(0.0, 1.0, &channels),
+            MonotonicRange::Trailing { span },
+        )
+        .expect("trailing");
+    let newest = (at - 1) as f64;
+    assert_eq!(update.x_range, (newest - span, newest));
+    assert_eq!(shown_x(&r, id), (newest - span, newest));
+    assert_eq!(follows(&r, id, "g"), vec![Some(span)]);
+    let mut size = 1usize;
+    for step in 0..100 {
+        size = (size * 7 + 13) % 3_001 + 1;
+        let piece = [&values[at..at + size]];
+        // Every other append asks to grow: a following group slides.
+        let sliding = step % 2 == 0;
+        r.monotonic_chart(id)
+            .expect("chart")
+            .append_monotonic(
+                "g",
+                &MonotonicSlices::new(0.0, 1.0, &piece),
+                MonotonicAppend::new(sliding),
+            )
+            .unwrap_or_else(|error| panic!("append {step}: {error}"));
+        at += size;
+        let newest = (at - 1) as f64;
+        let (min, max) = shown_x(&r, id);
+        assert!(
+            (max - newest).abs() < 1e-6 && ((max - min) - span).abs() < 1e-6,
+            "append {step}: the window [{min}, {max}] trails {newest} by {span}"
+        );
+    }
+    let fresh = r
+        .register_monotonic_chart(config.clone(), vec![named_monotonic("fresh", 1.0)])
+        .expect("fresh");
+    let all = [&values[..at]];
+    r.monotonic_chart(fresh)
+        .expect("fresh")
+        .set_monotonic(
+            "g",
+            &MonotonicSlices::new(0.0, 1.0, &all),
+            MonotonicRange::Trailing { span },
+        )
+        .expect("fresh trailing");
+    assert_eq!(shown_x(&r, fresh), shown_x(&r, id));
+    // The followed envelope, built by the slides, against the fresh full
+    // call at 1x; at 2x both are reduced again from the samples.
+    let followed = export(&mut r, id, 1.0).expect("followed");
+    let full_call = export(&mut r, fresh, 1.0).expect("full call");
+    assert_within_one_pixel(&followed, &full_call, "1x after the follow");
+    assert_within_one_pixel(&full_call, &followed, "1x after the follow");
+    let all_source = MonotonicSlices::new(0.0, 1.0, &all);
+    let groups = [MonotonicGroupRef::new("g", &all_source)];
+    assert_identical(
+        &export_with(&mut r, id, 2.0, &groups),
+        &export_with(&mut r, fresh, 2.0, &groups),
+        "2x after the follow",
+    );
+    // A span longer than the samples: all of them, at the right.
+    let short = [&values[..1_000]];
+    r.monotonic_chart(fresh)
+        .expect("fresh")
+        .set_monotonic(
+            "g",
+            &MonotonicSlices::new(0.0, 1.0, &short),
+            MonotonicRange::Trailing { span },
+        )
+        .expect("long span");
+    assert_eq!(shown_x(&r, fresh), (999.0 - span, 999.0));
+}
+
+/// #587: a full call with a fixed range pauses the follow (a growing
+/// append then grows), and a trailing call resumes at the newest samples.
+/// A span that is not finite and positive is refused and changes nothing.
+#[test]
+fn a_fixed_range_pauses_the_follow_and_trailing_resumes_it() {
+    let values = signal_values(0..60_000);
+    let mut r = renderer();
+    let id = r
+        .register_monotonic_chart(
+            bare_config(600, 300, (0.0, 1.0), (-1.6, 1.6)),
+            vec![named_monotonic("m", 1.0)],
+        )
+        .expect("chart");
+    let first = [&values[..20_000]];
+    let source = MonotonicSlices::new(0.0, 1.0, &first);
+    let mut chart = r.monotonic_chart(id).expect("chart");
+    chart
+        .set_monotonic("g", &source, MonotonicRange::Trailing { span: 5_000.0 })
+        .expect("trailing");
+    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        let refused = chart.set_monotonic("g", &source, MonotonicRange::Trailing { span: bad });
+        assert!(
+            matches!(
+                refused,
+                Err(FiggyError::InvalidConfig {
+                    kind: renderer::RuleKind::MonotonicFollowSpan,
+                    ..
+                })
+            ),
+            "span {bad}: {refused:?}"
+        );
+    }
+    assert_eq!(follows(&r, id, "g"), vec![Some(5_000.0)]);
+    assert_eq!(shown_x(&r, id), (14_999.0, 19_999.0));
+    // Paused at a fixed range: a growing append keeps the range.
+    r.monotonic_chart(id)
+        .expect("chart")
+        .set_monotonic(
+            "g",
+            &source,
+            MonotonicRange::X {
+                min: 0.0,
+                max: 19_999.0,
+            },
+        )
+        .expect("pause");
+    assert_eq!(follows(&r, id, "g"), vec![None]);
+    let more = [&values[20_000..21_000]];
+    r.monotonic_chart(id)
+        .expect("chart")
+        .append_monotonic(
+            "g",
+            &MonotonicSlices::new(0.0, 1.0, &more),
+            MonotonicAppend::growing(),
+        )
+        .expect("growing append");
+    assert_eq!(shown_x(&r, id), (0.0, 19_999.0));
+    // Resumed at the newest samples.
+    let all = [&values[..21_000]];
+    r.monotonic_chart(id)
+        .expect("chart")
+        .set_monotonic(
+            "g",
+            &MonotonicSlices::new(0.0, 1.0, &all),
+            MonotonicRange::Trailing { span: 2_000.0 },
+        )
+        .expect("resume");
+    assert_eq!(shown_x(&r, id), (18_999.0, 20_999.0));
+    assert_eq!(follows(&r, id, "g"), vec![Some(2_000.0)]);
+    // A resize keeps the follow: the next growing append still slides.
+    let area = r
+        .monotonic_chart_ref(id)
+        .expect("config")
+        .config()
+        .chart_area
+        .0;
+    let source = MonotonicSlices::new(0.0, 1.0, &all);
+    r.monotonic_chart(id)
+        .expect("chart")
+        .resize(
+            Rect { width: 500, ..area },
+            None,
+            None,
+            &[MonotonicGroupRef::new("g", &source)],
+        )
+        .expect("resize");
+    assert_eq!(follows(&r, id, "g"), vec![Some(2_000.0)]);
+    assert_eq!(shown_x(&r, id), (18_999.0, 20_999.0));
+    let more = [&values[21_000..21_500]];
+    r.monotonic_chart(id)
+        .expect("chart")
+        .append_monotonic(
+            "g",
+            &MonotonicSlices::new(0.0, 1.0, &more),
+            MonotonicAppend::growing(),
+        )
+        .expect("growing append after resize");
+    assert_eq!(shown_x(&r, id), (19_499.0, 21_499.0));
+}
+
+/// #587 with several groups (#618): a trailing call of two groups follows
+/// the later of their newest samples, both groups follow, and a growing
+/// append of both slides them together by the larger span.
+#[test]
+fn several_groups_follow_together() {
+    let values = signal_values(0..40_000);
+    let (mut r, id) = two_groups(&values[..10_000]);
+    let a = [&values[..10_000]];
+    let b = [&values[..8_000]];
+    let (sa, sb) = (
+        MonotonicSlices::new(0.0, 1.0, &a),
+        MonotonicSlices::new(0.0, 1.0, &b),
+    );
+    r.monotonic_chart(id)
+        .expect("chart")
+        .set_monotonic_groups(
+            &[
+                MonotonicGroupRef::new("ga", &sa),
+                MonotonicGroupRef::new("gb", &sb),
+            ],
+            MonotonicRange::Trailing { span: 3_000.0 },
+        )
+        .expect("trailing groups");
+    assert_eq!(shown_x(&r, id), (6_999.0, 9_999.0));
+    assert_eq!(follows(&r, id, "ga"), vec![Some(3_000.0)]);
+    assert_eq!(follows(&r, id, "gb"), vec![Some(3_000.0)]);
+    let na = [&values[10_000..10_500]];
+    let nb = [&values[8_000..8_200]];
+    let (na, nb) = (
+        MonotonicSlices::new(0.0, 1.0, &na),
+        MonotonicSlices::new(0.0, 1.0, &nb),
+    );
+    r.monotonic_chart(id)
+        .expect("chart")
+        .append_monotonic_groups(
+            &[
+                MonotonicGroupRef::new("ga", &na),
+                MonotonicGroupRef::new("gb", &nb),
+            ],
+            MonotonicAppend::growing(),
+        )
+        .expect("append groups");
+    assert_eq!(shown_x(&r, id), (7_499.0, 10_499.0));
+    // A lagging group that appends more without passing the newest sample
+    // does not push the window past it: the window ends at the newest
+    // sample of the groups (gb reaches 10,199, ga 10,599).
+    let na = [&values[10_500..10_600]];
+    let nb = [&values[8_200..10_200]];
+    let (na, nb) = (
+        MonotonicSlices::new(0.0, 1.0, &na),
+        MonotonicSlices::new(0.0, 1.0, &nb),
+    );
+    r.monotonic_chart(id)
+        .expect("chart")
+        .append_monotonic_groups(
+            &[
+                MonotonicGroupRef::new("ga", &na),
+                MonotonicGroupRef::new("gb", &nb),
+            ],
+            MonotonicAppend::growing(),
+        )
+        .expect("append the lagging group");
+    assert_eq!(shown_x(&r, id), (7_599.0, 10_599.0));
+    // An autoscale of one group stops that group's follow only.
+    r.monotonic_chart(id)
+        .expect("chart")
+        .set_monotonic(
+            "gb",
+            &sb,
+            MonotonicRange::X {
+                min: 7_599.0,
+                max: 10_599.0,
+            },
+        )
+        .expect("pause gb");
+    assert_eq!(follows(&r, id, "ga"), vec![Some(3_000.0)]);
+    assert_eq!(follows(&r, id, "gb"), vec![None]);
+}
+
+/// #587: the follow is part of the document. A series that does not follow
+/// writes no `follow` key, so older documents re-serialize unchanged; one
+/// that follows round-trips; a group whose series follow differently, or a
+/// span that is not finite and positive, is refused.
+#[test]
+fn the_follow_round_trips_and_a_group_follows_alike() {
+    let plain = SeriesConfig::monotonic_line("m", "g", 0);
+    let json = serde_json::to_string(&plain).expect("json");
+    assert!(!json.contains("follow"), "{json}");
+    let mut following = plain.clone();
+    if let renderer::DataRenderType::MonotonicLine(m) = &mut following.render_type {
+        m.follow = Some(renderer::MonotonicFollow::new(12.5));
+    }
+    let json = serde_json::to_string(&following).expect("json");
+    assert!(json.contains("\"follow\":{\"span\":12.5}"), "{json}");
+    let back: SeriesConfig = serde_json::from_str(&json).expect("parse");
+    assert_eq!(back, following);
+    let mut r = renderer();
+    let config = bare_config(600, 300, (0.0, 1.0), (-1.6, 1.6));
+    let other = SeriesConfig::monotonic_line("n", "g", 0);
+    let mixed = r.register_monotonic_chart(config.clone(), vec![following.clone(), other]);
+    assert!(
+        matches!(
+            mixed,
+            Err(FiggyError::InvalidSeriesConfig {
+                kind: renderer::RuleKind::MonotonicFollowMixed,
+                ..
+            })
+        ),
+        "{mixed:?}"
+    );
+    let mut bad = following;
+    if let renderer::DataRenderType::MonotonicLine(m) = &mut bad.render_type {
+        m.follow = Some(renderer::MonotonicFollow::new(0.0));
+    }
+    let refused = r.register_monotonic_chart(config, vec![bad]);
+    assert!(
+        matches!(
+            refused,
+            Err(FiggyError::InvalidSeriesConfig {
+                kind: renderer::RuleKind::MonotonicFollowSpan,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+}

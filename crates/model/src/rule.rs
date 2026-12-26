@@ -362,6 +362,8 @@ rule_kinds! {
         MonotonicMappingEdit => "a monotonic chart's x range, x scale, breaks, direction and plot area change only through its monotonic calls",
         MonotonicRange => "a monotonic series' x range must be finite and increasing",
         MonotonicGroupRepeated => "a call that takes several monotonic groups names each group once",
+        MonotonicFollowSpan => "a monotonic follow span must be finite and greater than zero",
+        MonotonicFollowMixed => "the series of one monotonic group follow alike: all with the same span or none",
         VectorPixels => "vector width_px, head_length_px, head_width_px and min_length_px must be finite and non-negative",
         VectorScale => "vector scale must be finite and non-zero",
         PointSizeMapDomain => "point size map domain must be finite with domain_min < domain_max",
@@ -596,6 +598,7 @@ rule_kinds! {
         RadialLabelWithoutText => "a shown radial label has no text; call RadialChart::format_labels after editing slices, or normalize_labels on a loaded document",
         RadialCanvasSize => "radial canvas must be at least 160x160; scale must be at least 0.5",
         RadialTextureLimit => "radial output exceeds the device texture limit",
+        RadialVisibleWindow => "a radial chart's visible window must be a non-empty part of the chart",
         RadialReadbackLimit => "radial readback exceeds the device buffer limit",
         TriMeshNeedsColorbar => "a triangle mesh series needs Config.colorbar: it owns the z range and colormap, so without it there is no value to draw",
         StreamlineColorMapNeedsColorbar => "colour-mapped streamlines need Config.colorbar: it owns the z range and colormap, so without it there is no colour to draw",
@@ -2165,6 +2168,14 @@ mod tests {
                 "a call that takes several monotonic groups names each group once",
             ),
             (
+                RuleKind::MonotonicFollowSpan,
+                "a monotonic follow span must be finite and greater than zero",
+            ),
+            (
+                RuleKind::MonotonicFollowMixed,
+                "the series of one monotonic group follow alike: all with the same span or none",
+            ),
+            (
                 RuleKind::VectorPixels,
                 "vector width_px, head_length_px, head_width_px and min_length_px must be finite and non-negative",
             ),
@@ -3048,6 +3059,10 @@ mod tests {
             (
                 RuleKind::RadialTextureLimit,
                 "radial output exceeds the device texture limit",
+            ),
+            (
+                RuleKind::RadialVisibleWindow,
+                "a radial chart's visible window must be a non-empty part of the chart",
             ),
             (
                 RuleKind::RadialReadbackLimit,
