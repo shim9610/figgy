@@ -662,7 +662,7 @@ pub struct CategoryBarParamsGpu {
     /// The pattern's premultiplied colour when `pattern[3]` is 1.
     pub pattern_color: [f32; 4],
     /// The gap between grouped bars as a share of a bar's slot (#826),
-    /// read with [`CATEGORY_FLAG_GAP_FRACTION`].
+    /// read with `CATEGORY_FLAG_GAP_FRACTION`.
     pub gap_fraction: f32,
     /// `CATEGORY_FLAG_*` bits.
     pub flags: u32,
