@@ -292,6 +292,7 @@ impl PreparedSeries {
                 base: layer.base,
                 verts_per_instance: layer.verts_per_instance,
                 closed: layer.closed,
+                segment: layer.segment,
             }),
             mesh: layers.mesh.map(PreparedTriMeshLayer::own),
             mesh_contour: layers.mesh_contour.map(PreparedTriMeshLayer::own),
@@ -444,7 +445,8 @@ impl PreparedSeries {
                 .as_ref()
                 .map(|layer| data_render::ColumnAreaLayer {
                     pipeline: &layer.pipeline,
-                    transform_bg: transform.unwrap_or(&layer.transform_bg),
+                    transform_bg: piece_transform(piece, layer.segment.is_some())
+                        .unwrap_or(&layer.transform_bg),
                     style_bg: &layer.style_bg,
                     pool_buffer: &layer.pool_buffer,
                     x: layer.x,
@@ -452,6 +454,7 @@ impl PreparedSeries {
                     base: layer.base,
                     verts_per_instance: layer.verts_per_instance,
                     closed: layer.closed,
+                    segment: layer.segment,
                 }),
             mesh: self.mesh.as_ref().map(|layer| layer.borrow(transform)),
             mesh_contour: self
@@ -486,18 +489,15 @@ impl PreparedSeries {
                 edges: layer.edges,
                 values: layer.values,
             }),
-            violin: self
-                .violin
-                .as_ref()
-                .map(|layer| layer.layer_with(transform)),
+            violin: self.violin.as_ref().map(|layer| layer.layer_with(piece)),
             category_bars: self
                 .category_bars
                 .as_ref()
-                .map(|layer| layer.layer_with(transform)),
+                .map(|layer| layer.layer_with(piece)),
             box_points: self
                 .box_points
                 .as_ref()
-                .map(|layer| layer.layer_with(transform)),
+                .map(|layer| layer.layer_with(piece)),
             vector: self
                 .vector
                 .as_ref()
@@ -525,7 +525,7 @@ impl PreparedSeries {
                 .as_ref()
                 .map(|layer| layer.borrow_with(transform)),
             stem: self.stem.as_ref().map(|layer| layer.borrow_with(transform)),
-            line: self.line.as_ref().map(|layer| layer.borrow_with(transform)),
+            line: self.line.as_ref().map(|layer| layer.borrow_with(piece)),
             parallel: self.parallel.as_ref().map(PreparedParallelLayer::borrow),
             line_3d: self.line_3d.as_ref().map(PreparedLineLayer::borrow),
             scatter_3d: self.scatter_3d.as_ref().map(PreparedScatterLayer::borrow),

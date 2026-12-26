@@ -434,6 +434,14 @@ pub(crate) struct ShaderModules {
     /// chart's markers.
     #[cfg(feature = "genomic")]
     scatter_genomic: Option<wgpu::ShaderModule>,
+    /// The genomic line module (#645), compiled by the first genomic
+    /// chart's line or fill.
+    #[cfg(feature = "genomic")]
+    line_genomic: Option<wgpu::ShaderModule>,
+    /// The genomic range bar module (#645), compiled by the first genomic
+    /// chart's range bars.
+    #[cfg(feature = "genomic")]
+    range_bar_genomic: Option<wgpu::ShaderModule>,
 }
 
 impl ShaderModules {
@@ -450,6 +458,10 @@ impl ShaderModules {
             vectors: [None, None, None, None],
             #[cfg(feature = "genomic")]
             scatter_genomic: None,
+            #[cfg(feature = "genomic")]
+            line_genomic: None,
+            #[cfg(feature = "genomic")]
+            range_bar_genomic: None,
         }
     }
 
@@ -476,6 +488,43 @@ impl ShaderModules {
                     label: Some("figgy scatter genomic shader"),
                     source: wgpu::ShaderSource::Wgsl(
                         super::SCATTER_GENOMIC_SHADER_BY_SET.of(set).source().into(),
+                    ),
+                },
+            )
+        })
+    }
+
+    /// The genomic line module (#645), compiled if missing.
+    #[cfg(feature = "genomic")]
+    pub(crate) fn line_genomic(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.line_genomic.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy line genomic shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::LINE_GENOMIC_SHADER_BY_SET.of(set).source().into(),
+                    ),
+                },
+            )
+        })
+    }
+
+    /// The genomic range bar module (#645), compiled if missing.
+    #[cfg(feature = "genomic")]
+    pub(crate) fn range_bar_genomic(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.range_bar_genomic.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy range bar genomic shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::RANGE_BAR_GENOMIC_SHADER_BY_SET
+                            .of(set)
+                            .source()
+                            .into(),
                     ),
                 },
             )

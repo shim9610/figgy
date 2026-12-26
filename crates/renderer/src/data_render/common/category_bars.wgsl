@@ -60,7 +60,9 @@ struct CategoryBarParams {
     /// Slots across a category: `members` in a grouped layer, 1 in a stack,
     /// or the chart's with `BarGroups::across_layers`.
     slots: u32,
-    _reserved0: u32,
+    /// f32 lane base of a genomic range bar series' segment column (#645,
+    /// `range_place_genomic.wgsl`); 0 and unread elsewhere.
+    genomic_segment: u32,
     _reserved1: u32,
     _reserved2: u32,
 };

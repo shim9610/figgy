@@ -404,7 +404,12 @@ pub(crate) fn issue_series_fill(pass: &mut wgpu::RenderPass<'_>, series: &Series
     let Some(a) = series.area.as_ref() else {
         return;
     };
-    let count = a.x.len_values.min(a.y.len_values).min(a.base.len_values) as u32;
+    let count = a
+        .segment
+        .map_or(usize::MAX, |segment| segment.len_values)
+        .min(a.x.len_values)
+        .min(a.y.len_values)
+        .min(a.base.len_values) as u32;
     if count < 2 {
         return;
     }
@@ -435,6 +440,16 @@ pub(crate) fn issue_series_fill(pass: &mut wgpu::RenderPass<'_>, series: &Series
         a.pool_buffer
             .slice((base_full.start + a.base.value_bytes())..base_full.end),
     );
+    // A genomic fill's segment column, one value apart the same way (#645).
+    if let Some(segment) = &a.segment {
+        let full = segment.byte_range();
+        pass.set_vertex_buffer(6, a.pool_buffer.slice(full.clone()));
+        pass.set_vertex_buffer(
+            7,
+            a.pool_buffer
+                .slice((full.start + segment.value_bytes())..full.end),
+        );
+    }
     pass.draw(0..a.verts_per_instance, 0..(count - 1));
     if a.closed {
         super::line::draw_area_closing(pass, a, count);
