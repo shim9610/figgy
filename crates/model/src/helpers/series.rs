@@ -741,9 +741,11 @@ impl SeriesConfig {
                     .with_color(crate::cartoon::CartoonColor::Uniform(color));
                 cartoon.style = Some(style);
             }
+            // A tile matrix takes its colours from its glyph table (#648).
             DataRenderType::RgbImage(_)
             | DataRenderType::EnergyLevels(_)
-            | DataRenderType::Feynman(_) => {}
+            | DataRenderType::Feynman(_)
+            | DataRenderType::TileMatrix(_) => {}
         }
         self
     }
