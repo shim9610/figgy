@@ -19,8 +19,10 @@
 // overlapping and nested polygons compose in painter's order.
 //
 // A polygon of many vertices is walked through its edge index (below): a
-// pixel visits only the runs of vertices whose pixel box meets its row, so
-// its cost is near the edges that cross that row plus one box test per run.
+// pixel visits only the runs of vertices whose pixel box meets the square
+// around it (a run wholly left of it adds its crossing of the pixel's row
+// from its two ends), so its cost is near the edges that pass the pixel
+// plus one box test per run.
 // The draw's cost is still the host's to budget (rule 10).
 //
 // CPU twin: `data_render/polygon.rs::PolygonParamsGpu` (`#[repr(C)]`, 80 B).
@@ -181,11 +183,40 @@ fn polygon_run_at(i: u32, range: vec2<u32>, open: vec3<u32>, chunks: u32, spans_
     return run;
 }
 
+/// Where `y` falls in the pixel row that starts at `row`, in 2^-24 of a
+/// row, clamped to the row.
+fn polygon_row_q(y: f32, row: f32) -> i32 {
+    return i32(round(clamp(y - row, 0.0, 1.0) * 16777216.0));
+}
+
+/// The part of edge `e` inside the row of the pixel square at `corner`, in
+/// 2^-24 of a row, signed like `edge_cover`, when the edge lies wholly left
+/// of the pixel (it then covers the whole row's width); 0 otherwise. Such
+/// parts sum as integers, so the parts of a run of edges wholly left of the
+/// pixel telescope to the run's two ends exactly (`polygon_shade`).
+fn polygon_left_cross(e: vec4<f32>, corner: vec2<f32>) -> i32 {
+    if (max(e.x, e.z) > corner.x) {
+        return 0;
+    }
+    return polygon_row_q(e.w, corner.y) - polygon_row_q(e.y, corner.y);
+}
+
+/// The summed signed area that edge `e` adds to the pixel square at
+/// `corner` when it does not lie wholly left of it (`polygon_left_cross`
+/// counts those).
+fn polygon_cover(e: vec4<f32>, corner: vec2<f32>) -> f32 {
+    if (max(e.x, e.z) <= corner.x) {
+        return 0.0;
+    }
+    return edge_cover(e, corner);
+}
+
 /// [`polygon_shade`] over every edge of the vertices `range`, in order:
 /// the walk of a polygon too short to hold a run of the edge index.
 fn polygon_shade_all(t: Transform, range: vec2<u32>, centre: vec2<f32>) -> vec3<f32> {
     let corner = centre - vec2<f32>(0.5);
     var winding = 0.0;
+    var cross = 0;
     var nearest = 3.0e38;
     var placed = 0u;
     var first = vec2<f32>(0.0);
@@ -199,7 +230,9 @@ fn polygon_shade_all(t: Transform, range: vec2<u32>, centre: vec2<f32>) -> vec3<
         if (v.z == 0.0) {
             // The ring ends: close it from its last vertex to its first.
             if (ring >= 2u) {
-                winding = winding + edge_cover(vec4<f32>(prev, first), corner);
+                let e = vec4<f32>(prev, first);
+                winding = winding + polygon_cover(e, corner);
+                cross = cross + polygon_left_cross(e, corner);
                 nearest = min(nearest, polygon_segment_distance(centre, prev, first));
             }
             ring = 0u;
@@ -210,13 +243,15 @@ fn polygon_shade_all(t: Transform, range: vec2<u32>, centre: vec2<f32>) -> vec3<
         if (ring == 0u) {
             first = q;
         } else {
-            winding = winding + edge_cover(vec4<f32>(prev, q), corner);
+            let e = vec4<f32>(prev, q);
+            winding = winding + polygon_cover(e, corner);
+            cross = cross + polygon_left_cross(e, corner);
             nearest = min(nearest, polygon_segment_distance(centre, prev, q));
         }
         prev = q;
         ring = ring + 1u;
     }
-    return vec3<f32>(winding, nearest, f32(placed));
+    return vec3<f32>(winding + f32(cross) / 16777216.0, nearest, f32(placed));
 }
 
 /// The coverage the edges of polygon `p` give the pixel whose centre is
@@ -233,13 +268,16 @@ fn polygon_shade(t: Transform, p: u32, centre: vec2<f32>, reach: f32) -> vec3<f3
     }
     let corner = centre - vec2<f32>(0.5);
     // The rows an edge must reach to cover the pixel's row or to come
-    // within `reach`, with one pixel to spare.
+    // within `reach`, with one pixel to spare, and the columns likewise.
     let band = max(reach, 0.5) + 1.0;
     let row_lo = centre.y - band;
     let row_hi = centre.y + band;
+    let column_lo = centre.x - band;
+    let column_hi = centre.x + band;
     let chunks = polygon_chunks();
     let spans_base = chunks + polygon_blocks();
     var winding = 0.0;
+    var cross = 0;
     var nearest = 3.0e38;
     var placed = 0u;
     // The first vertex of the ring the walk is in, and its position once
@@ -266,10 +304,18 @@ fn polygon_shade(t: Transform, p: u32, centre: vec2<f32>, reach: f32) -> vec3<f3
         var step = 1u;
         var at = i;
         var closing = false;
+        // A run wholly left of the pixel's columns, of one ring that goes
+        // on past it, crosses the pixel's row as one edge from its first
+        // vertex to the vertex after it (`polygon_left_cross`).
+        var through = false;
         if (run_at.y != 0u) {
             let size = run_at.y;
             let run = polygon_index[run_at.x];
-            if (run.bounds.w >= row_lo && run.bounds.y <= row_hi) {
+            let rows = run.bounds.w >= row_lo && run.bounds.y <= row_hi;
+            let right = run.bounds.x > column_hi;
+            through = rows && run.bounds.z < column_lo && run.links.x == 0u
+                && run.links.y == POLYGON_NO_END;
+            if (rows && !right && !through) {
                 if (size == POLYGON_SPAN) {
                     open.x = i + size;
                 } else if (size == POLYGON_BLOCK) {
@@ -279,16 +325,18 @@ fn polygon_shade(t: Transform, p: u32, centre: vec2<f32>, reach: f32) -> vec3<f3
                 }
                 continue;
             }
-            // Skipped: its edges give the pixel nothing but the closing
-            // edge of a ring that started before it.
-            placed = placed + run.links.z;
             step = size;
-            at = run.links.y;
-            closing = at != POLYGON_NO_END && first < at;
-            if (!closing) {
-                first = max(first, run.links.x);
-                i = i + step;
-                continue;
+            if (!through) {
+                // Skipped: its edges give the pixel nothing but the
+                // closing edge of a ring that started before it.
+                placed = placed + run.links.z;
+                at = run.links.y;
+                closing = at != POLYGON_NO_END && first < at;
+                if (!closing) {
+                    first = max(first, run.links.x);
+                    i = i + step;
+                    continue;
+                }
             }
         }
         var v = ahead;
@@ -307,13 +355,13 @@ fn polygon_shade(t: Transform, p: u32, centre: vec2<f32>, reach: f32) -> vec3<f3
                 first_px = v.xy;
                 first_at = i;
             }
-            placed = placed + 1u;
+            placed = placed + step;
             var next = vec3<f32>(0.0);
-            if (i + 1u < range.y) {
-                next = polygon_vertex_px(t, i + 1u);
+            if (i + step < range.y) {
+                next = polygon_vertex_px(t, i + step);
             }
             ahead = next;
-            ahead_at = i + 1u;
+            ahead_at = i + step;
             b = next.xy;
             edge = next.z != 0.0;
             // The ring ends: close it from its last vertex to its first.
@@ -328,8 +376,12 @@ fn polygon_shade(t: Transform, p: u32, centre: vec2<f32>, reach: f32) -> vec3<f3
             edge = true;
         }
         if (edge) {
-            winding = winding + edge_cover(vec4<f32>(v.xy, b), corner);
-            nearest = min(nearest, polygon_segment_distance(centre, v.xy, b));
+            let e = vec4<f32>(v.xy, b);
+            winding = winding + polygon_cover(e, corner);
+            cross = cross + polygon_left_cross(e, corner);
+            if (!through) {
+                nearest = min(nearest, polygon_segment_distance(centre, v.xy, b));
+            }
         }
         if (step > 1u) {
             // The skipped run's ring start carries past it.
@@ -338,7 +390,7 @@ fn polygon_shade(t: Transform, p: u32, centre: vec2<f32>, reach: f32) -> vec3<f3
         }
         i = i + step;
     }
-    return vec3<f32>(winding, nearest, f32(placed));
+    return vec3<f32>(winding + f32(cross) / 16777216.0, nearest, f32(placed));
 }
 
 fn polygon_segment_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {

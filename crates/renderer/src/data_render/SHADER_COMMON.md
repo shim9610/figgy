@@ -3227,8 +3227,9 @@ vertex to its first.
 | 4 | the edge index, read (`array<PolygonIndexEntry>`, 32 B per entry, `polygon.rs::PolygonIndexEntryGpu`) |
 | 5 | the edge index, written: the index build's own group (pool, params, index) |
 
-**Edge index.** Every draw and every pick first records the index build
-over the transform it draws or picks with: three dispatches of one entry,
+**Edge index.** Every draw and every pick of a series that has a polygon
+of more than 33 vertices first records the index build over the
+transform it draws or picks with: three dispatches of one entry,
 `polygon_index_build`, whose depth names the level (`num_workgroups.z` is
 the level plus one, only the last layer works): the chunks (one invocation
 per 32 vertices), then the blocks (per 1,024) and the spans (per 32,768),
@@ -3237,7 +3238,9 @@ the pixel box of its run's placed vertices and of the vertex after it, one
 past its last vertex that cannot be placed, its first ring end (when no
 vertex before it in the run ends a ring) and its placed count. The index
 is created per draw and dropped after; nothing is kept on the CPU. Its
-size is about one byte per vertex (`polygon_index_bytes`).
+size is about one byte per vertex (`polygon_index_bytes`). A series whose
+polygons all have at most 33 vertices binds a one-entry buffer, records no
+build, and its pick creates no index pipeline.
 
 **Draw.** One instance per polygon, six vertices: `polygon_quad` walks the
 polygon in the draw's pixel frame (`data_to_px`) for its box, taking a
@@ -3246,12 +3249,25 @@ outline half width plus one pixel; fewer than three placed vertices hide
 the instance. The fragment's `polygon_shade` walks the edges in vertex
 order and returns the summed `edge_cover` (the winding integral), the
 distance to the nearest edge when it is within the caller's reach, and the
-placed count. It skips a run wholly inside the polygon (the vertex after
-it too) whose box misses the rows the pixel needs (its row, or the reach,
-plus one pixel); it adds the run's one closing edge whose ring started
-before the run itself, and carries the ring start past the run. A skipped
-edge adds an exact zero to the area and lies beyond the reach, so the
-result is the full walk's, bit for bit. `polygon_even_odd`
+placed count. A polygon that holds no whole run (32 vertices from the
+first multiple of 32 at or after its start, with a vertex after it) walks
+every edge (`polygon_shade_all`, and the plain box walk in
+`polygon_quad`), and never reads the index. Otherwise it skips a run
+wholly inside the polygon (the vertex after it too) whose box misses the
+rows the pixel needs (its row, or the reach, plus one pixel) or lies wholly
+right of the columns it needs (likewise); it adds the run's one closing
+edge whose ring started before the run itself, and carries the ring start
+past the run. A skipped edge adds an exact zero to the area and lies
+beyond the reach. An edge wholly left of the pixel covers the whole width
+of the part of the row it crosses: the walk counts that part in 2^-24 of a
+row as an integer (`polygon_left_cross`) and the other edges' areas as
+floats (`polygon_cover`, which is `edge_cover`). So a run of one ring that
+goes on past it, wholly left of the columns the pixel needs but meeting
+its rows, adds its crossing from its first vertex and the vertex after it
+alone: the integer parts telescope. The result is the full walk's, bit for
+bit, and a pixel's cost follows the edges that pass near it, not those in
+its row (a small polygon of a million vertices otherwise walked every
+edge in every pixel, which Metal stopped as a hung GPU). `polygon_even_odd`
 folds the winding `w` as `f = |w| mod 2`, coverage `1 - |1 - f|`, so
 a ring inside another is a hole, whatever the orientation. The outline is
 a stroke of half width `look.y` centred on every edge (round joins, from
