@@ -423,7 +423,7 @@ impl Config {
         dy: f32,
     ) -> NudgeResult {
         let reject = NudgeResult::Rejected(NudgeReject::OutOfBounds);
-        let Some(mut dock) = self.subplots.get(index).and_then(|s| s.dock) else {
+        let Some(mut dock) = self.subplots.get(index).and_then(|s| s.placed_dock()) else {
             return reject;
         };
         let outer = dock.side.side();
@@ -491,7 +491,7 @@ impl Config {
         let Some(rect) = self.subplots.get(index).map(|s| s.config.chart_area.0) else {
             return reject;
         };
-        if self.subplots[index].dock.is_some() {
+        if self.subplots[index].placed_dock().is_some() {
             return self.nudge_docked_frame(index, edge, at, dx, dy);
         }
         let step = |from: Option<f32>, delta: f32| -> i64 {

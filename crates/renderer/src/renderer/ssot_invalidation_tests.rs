@@ -1617,6 +1617,10 @@ fn baseline_with_subplot() -> Config {
 /// Docking the subplot (#647) moves its frame beside the parent's plot and
 /// the parent's decorations on that side past it: geometry for both.
 fn dock_edits() -> Vec<Edit> {
+    // A build without tracks refuses a dock (FeatureDisabled).
+    if cfg!(not(feature = "tracks")) {
+        return Vec::new();
+    }
     vec![Edit {
         name: "subplots[0].dock (None -> Left of Parent)",
         apply: |c| {
@@ -1657,6 +1661,9 @@ fn baseline_with_track() -> Config {
 /// stored config never holds; undocking keeps the frame and puts the
 /// parent's decorations back.
 fn track_edits() -> Vec<Edit> {
+    if cfg!(not(feature = "tracks")) {
+        return Vec::new();
+    }
     fn case(name: &'static str, apply: fn(&mut Config)) -> Edit {
         Edit {
             name,

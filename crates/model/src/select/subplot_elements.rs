@@ -161,7 +161,7 @@ impl SubplotElement {
     fn docked_plot(&self, cfg: &Config) -> bool {
         cfg.subplots
             .get(self.subplot)
-            .is_some_and(|subplot| subplot.dock.is_some())
+            .is_some_and(|subplot| subplot.placed_dock().is_some())
             && self
                 .inner
                 .as_draggable()

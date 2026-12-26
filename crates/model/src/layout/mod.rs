@@ -468,7 +468,7 @@ fn axis_dims_feasible(axis: &AxisOptions) -> Result<(), LayoutError> {
 
 // Invariant tests (data_area / margins / validate).
 
-#[cfg(test)]
+#[cfg(all(test, feature = "tracks"))]
 mod dock_tests;
 
 #[cfg(test)]

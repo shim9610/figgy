@@ -209,7 +209,7 @@ impl Config {
     pub fn has_insets(&self) -> bool {
         self.subplots
             .iter()
-            .any(|s| s.anchor.is_some() || s.dock.is_some())
+            .any(|s| s.anchor.is_some() || s.placed_dock().is_some())
             || self.insets().next().is_some()
     }
 
@@ -247,8 +247,18 @@ impl Config {
     /// the edit that it reads, so an edit snapshots those instead of the
     /// whole document.
     pub(crate) fn follow_parent_areas_from(&mut self, before: &PanelAreas, placed: Option<usize>) {
+        // Tracks first, so an inset in a track follows the track's placed
+        // plot; then again, so a track docked to a moved inset follows it.
+        self.place_docked_tracks();
         if self.subplots.len() == before.subplot_count() {
             self.follow_children(before, placed, 0);
+            // A track lies outside its parent's plot, so it is no inset of
+            // it: its own insets follow it from here.
+            for index in 0..self.subplots.len() {
+                if self.subplots[index].placed_dock().is_some() {
+                    self.follow_children(before, placed, index + 1);
+                }
+            }
         }
         self.place_docked_tracks();
     }
@@ -324,7 +334,7 @@ impl Config {
     ) -> f32 {
         self.subplots[..end.min(self.subplots.len())]
             .iter()
-            .filter_map(|subplot| subplot.dock)
+            .filter_map(|subplot| subplot.placed_dock())
             .filter(|dock| dock.parent == parent && dock.side == side)
             .map(|dock| dock.extent())
             .sum()
@@ -373,7 +383,7 @@ impl Config {
     /// `[x, y, width, height]` in whole pixels.
     fn docked_frame_signed(&self, index: usize) -> Option<[f64; 4]> {
         let subplot = self.subplots.get(index)?;
-        let dock = subplot.dock?;
+        let dock = subplot.placed_dock()?;
         let panel = match dock.parent {
             CellRef::Parent => 0,
             CellRef::Subplot(target) if target < index => target + 1,
@@ -431,7 +441,7 @@ impl Config {
                 continue;
             }
             // A docked track is placed by its dock (#647).
-            if placed != Some(index) && self.subplots[index].dock.is_none() {
+            if placed != Some(index) && self.subplots[index].placed_dock().is_none() {
                 self.follow_one(before, index, panel);
             }
             self.follow_children(before, placed, index + 1);
@@ -490,7 +500,7 @@ impl Config {
 
     /// Panel `panel`'s frame and data area (0 the document, `k + 1` subplot
     /// `k`); an empty data area when it has none.
-    fn panel_rects(&self, panel: usize) -> (crate::layout::Rect, crate::layout::Rect) {
+    pub(crate) fn panel_rects(&self, panel: usize) -> (crate::layout::Rect, crate::layout::Rect) {
         let empty = crate::layout::Rect {
             x: 0,
             y: 0,
@@ -524,7 +534,7 @@ impl Config {
             return;
         };
         // A docked track's dock owns its placement (#647).
-        if subplot.dock.is_some() {
+        if subplot.placed_dock().is_some() {
             return;
         }
         let frame = subplot.config.chart_area.0;

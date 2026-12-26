@@ -34,7 +34,7 @@ use crate::sink::{Border, DrawnPart, Parts, PlacedText, Sink, Slot, TextRef, uni
 use crate::text::MeasureText;
 
 mod category_labels;
-#[cfg(test)]
+#[cfg(all(test, feature = "tracks"))]
 mod dock_drag_tests;
 mod emit;
 mod hitmap;

@@ -315,6 +315,13 @@ impl Config {
         index: usize,
         dock: &crate::layer::TrackDock,
     ) -> Result<(), crate::RuleKind> {
+        // Without the `tracks` feature nothing places a track, so a dock is
+        // refused by name (#620, #647).
+        if cfg!(not(feature = "tracks")) {
+            return Err(crate::RuleKind::FeatureDisabled {
+                feature: "tracks".into(),
+            });
+        }
         let parent = match dock.parent {
             CellRef::Parent => self,
             CellRef::Subplot(target) if target < index => &self.subplots[target].config,
@@ -539,7 +546,7 @@ impl Config {
         };
         // A docked track (#647) is part of its parent's figure, as thin as
         // a strip: its text keeps the stored sizes, like the parent's.
-        if subplot.text_scale == SubplotTextScale::Fixed || subplot.dock.is_some() {
+        if subplot.text_scale == SubplotTextScale::Fixed || subplot.placed_dock().is_some() {
             return 1.0;
         }
         let (parent, cell) = (&self.chart_area.0, &subplot.config.chart_area.0);

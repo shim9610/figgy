@@ -468,6 +468,21 @@ impl Subplot {
         self
     }
 
+    /// The dock that places this subplot: [`Self::dock`] with the `tracks`
+    /// feature, else `None` (validation refuses a dock without it), so a
+    /// build without tracks compiles no placement, shift or drag of one.
+    #[inline]
+    pub(crate) fn placed_dock(&self) -> Option<TrackDock> {
+        #[cfg(feature = "tracks")]
+        {
+            self.dock
+        }
+        #[cfg(not(feature = "tracks"))]
+        {
+            None
+        }
+    }
+
     /// A track drawing `config`, docked to `side` of `parent`'s plot,
     /// `thickness` logical pixels thick, with no gap (#647). The shared
     /// axis is linked to `parent` (`link_y` on the left and right, `link_x`
@@ -524,6 +539,31 @@ impl DockSide {
             Self::Bottom => crate::layout::Side::Bottom,
         }
     }
+}
+
+/// Without the `tracks` feature a dock is refused by name and places
+/// nothing (#620, #647).
+#[cfg(all(test, not(feature = "tracks")))]
+#[test]
+fn a_dock_is_refused_without_the_tracks_feature() {
+    let mut config = crate::defaults::config();
+    let track = crate::defaults::config();
+    config.subplots.push(Subplot::docked(
+        track,
+        CellRef::Parent,
+        DockSide::Left,
+        24.0,
+    ));
+    assert_eq!(
+        config.validate_subplots(),
+        Err(crate::RuleKind::FeatureDisabled {
+            feature: "tracks".into()
+        })
+    );
+    assert_eq!(config.subplots[0].placed_dock(), None);
+    let before = config.subplots[0].config.chart_area.0;
+    config.place_docked_tracks();
+    assert_eq!(config.subplots[0].config.chart_area.0, before);
 }
 
 /// [`DockSide::ALL`] lists every variant once, in declaration order (#551).

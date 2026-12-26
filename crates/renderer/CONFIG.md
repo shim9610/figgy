@@ -668,7 +668,8 @@ non-finite gap or a thin track (`SubplotDockSize`), and a polar, ternary,
 parallel or 3D parent or track (`SubplotDockChart`) are refused by
 `Config::validate_subplots`, and a monotonic chart refuses docks
 (`SubplotDockMonotonic`). A streamed series cannot be drawn by any subplot,
-tracks included. There is no limit on the number of tracks.
+tracks included. There is no limit on the number of tracks. Docks need the `tracks` feature (on by default); a build without it
+refuses a dock with `FeatureDisabled { feature: "tracks" }`.
 
 A link group has one value: `Config::subplot_config(i)` resolves subplot `i`
 with its linked axes copied from the root of their chain, and

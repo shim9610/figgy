@@ -496,6 +496,7 @@ async fn a_broken_axis_round_trips_and_its_upper_labels_hit_and_drag() {
 // #647: a subplot docked through the page API stands beside the parent's
 // plot, links the shared axis, is hit as its frame, drags across its side
 // only (the gap), refuses a thin track and undocks keeping its links.
+#[cfg(feature = "tracks")]
 #[wasm_bindgen_test(async)]
 async fn a_docked_track_stands_beside_the_plot_and_drags_its_gap() {
     let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");

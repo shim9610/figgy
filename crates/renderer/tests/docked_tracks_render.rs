@@ -2,6 +2,7 @@
 //! existing series beside a parent's plot line up with its categories at 1x
 //! and 2x, follow the parent's plot, stack outward, pick their own marks
 //! and export the same bytes twice.
+#![cfg(feature = "tracks")]
 use test_gpu::BlockOn as _;
 
 #[path = "support/harness.rs"]

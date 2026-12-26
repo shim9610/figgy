@@ -422,3 +422,69 @@ fn auto_layout_makes_room_for_the_tracks_and_the_labels_past_them() {
     // The fit is a fixed point.
     assert_eq!(crate::layout::auto_layout(&fitted, &EmMeasure), fitted);
 }
+
+/// An unsynced document hits and classifies its tracks where they are
+/// drawn (#647): `subplot_at` and `insets` read the derived frame, not the
+/// stored one.
+#[test]
+fn hits_and_insets_read_the_drawn_track_frame() {
+    let mut cfg = parent();
+    cfg.subplots.push(track(DockSide::Left, 40.0));
+    // The stored frame sits inside the parent's plot, where an inset would.
+    let p = cfg.data_area().unwrap().0;
+    cfg.subplots[0].config.chart_area.0 = Rect {
+        x: p.x + 100,
+        y: p.y + 100,
+        width: 120,
+        height: 120,
+    };
+    let drawn = plot_of(&cfg, 0);
+    assert_eq!(drawn.x + 40, p.x);
+    let (x, y) = (drawn.x as f32 + 20.0, drawn.y as f32 + 50.0);
+    assert_eq!(cfg.subplot_at(x, y), Some(0));
+    assert_eq!(cfg.subplot_at(p.x as f32 + 150.0, p.y as f32 + 150.0), None);
+    assert_eq!(cfg.insets().count(), 0);
+}
+
+/// An inset anchored in a track follows the track's placed plot when the
+/// parent's plot moves (#647).
+#[test]
+fn an_inset_in_a_track_follows_the_placed_track() {
+    let mut cfg = parent();
+    cfg.subplots.push(track(DockSide::Bottom, 200.0));
+    let mut inset = crate::defaults::config();
+    inset.chart_area = ChartArea(Rect {
+        x: 0,
+        y: 0,
+        width: 160,
+        height: 120,
+    });
+    cfg.subplots.push(
+        crate::defaults::subplot()
+            .with_config(inset)
+            .with_anchor(Some(crate::layer::InsetAnchor {
+                parent: CellRef::Subplot(0),
+                frame: [[0.1, 0.5], [0.1, 0.9]],
+            })),
+    );
+    cfg.sync_subplot_links(None);
+    // Place the inset from its anchor once.
+    let start = cfg.clone();
+    cfg.follow_parent_areas(&start, None);
+    let before = cfg.clone();
+    cfg.chart_area.0.x += 50;
+    cfg.chart_area.0.y += 30;
+    cfg.follow_parent_areas(&before, None);
+    let track = plot_of(&cfg, 0);
+    let frame = cfg.subplots[1].config.chart_area.0;
+    let moved = (
+        frame.x - before.subplots[1].config.chart_area.0.x,
+        frame.y - before.subplots[1].config.chart_area.0.y,
+    );
+    assert_eq!(moved, (50, 30));
+    assert!(frame.x >= track.x && frame.y >= track.y);
+    // Following again changes nothing.
+    let placed = cfg.clone();
+    cfg.follow_parent_areas(&placed, None);
+    assert_eq!(cfg, placed);
+}
