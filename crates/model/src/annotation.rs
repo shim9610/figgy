@@ -420,6 +420,164 @@ pub enum AnnotationKind {
         #[cfg_attr(feature = "serde", serde(default = "crate::defaults::shape_style"))]
         style: ShapeStyle,
     },
+    /// A table of text cells beside the plot whose cells follow one axis
+    /// (#655, #676): a Kaplan-Meier number-at-risk table under the time
+    /// axis, or a forest plot's columns beside its study rows. One item
+    /// whatever its size; drawn on the overlay.
+    Table(TableAnnotation),
+}
+
+/// A table of text cells laid along one axis, outside the plot
+/// ([`AnnotationKind::Table`], #655, #676).
+///
+/// For [`AnnotationAxis::X`] each [`TableLine`] is a row under (`Bottom`)
+/// or over (`Top`) the plot, its cells centred on their positions along x
+/// and its label right-aligned left of the plot. For
+/// [`AnnotationAxis::Y`] each line is a column right (`Right`) or left
+/// (`Left`) of the plot, its cells left-aligned on their positions' rows
+/// and its label as the column header above the plot. The table sits
+/// `offset` logical pixels from the plot edge, so it keeps its place when
+/// the plot is resized or zoomed; a cell whose position is outside the
+/// plot's span, or has none (a non-positive value on a logarithmic axis),
+/// is not drawn. The host writes every string; nothing is formatted.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct TableAnnotation {
+    /// The axis the cells follow.
+    pub axis: AnnotationAxis,
+    /// The plot side the table sits on: `Bottom` or `Top` for an `X`
+    /// table, `Left` or `Right` for a `Y` table.
+    pub side: crate::layer::DockSide,
+    /// Logical pixels between the plot edge and the table, at least 0.
+    pub offset: f32,
+    /// The axis values the cells sit at, one per cell of every line.
+    pub positions: Vec<f64>,
+    /// The rows (`X`) or columns (`Y`) of the table.
+    pub lines: Vec<TableLine>,
+    /// A heading over the table, such as "Number at risk". `None` (the
+    /// default) is omitted from JSON.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub title: Option<RichText>,
+    pub style: TableStyle,
+}
+
+/// One row (`X`) or column (`Y`) of a [`TableAnnotation`].
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct TableLine {
+    /// The row's name or the column's header; empty for none (omitted
+    /// from JSON).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "String::is_empty")
+    )]
+    pub label: String,
+    /// One single-line string per position of the table, in the order of
+    /// [`TableAnnotation::positions`].
+    pub cells: Vec<String>,
+}
+
+/// The text of a [`TableAnnotation`]'s cells and labels.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct TableStyle {
+    /// Font family; empty for the bundled font (omitted from JSON).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "String::is_empty")
+    )]
+    pub font: String,
+    pub font_size: f32,
+    pub color: Color,
+    /// Logical pixels between lines: between rows of an `X` table, between
+    /// columns of a `Y` table.
+    pub line_gap: f32,
+}
+
+impl TableLine {
+    pub fn new(label: impl Into<String>, cells: Vec<String>) -> Self {
+        Self {
+            label: label.into(),
+            cells,
+        }
+    }
+}
+
+impl TableStyle {
+    /// Dark grey text at 12 px in the bundled font, lines 6 px apart.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        Self {
+            font: String::new(),
+            font_size: 12.0,
+            color: Color::from_rgb8(40, 40, 40),
+            line_gap: 6.0,
+        }
+    }
+
+    /// Sets [`Self::font`], for chained construction.
+    pub fn with_font(mut self, font: impl Into<String>) -> Self {
+        self.font = font.into();
+        self
+    }
+
+    /// Sets [`Self::font_size`], for chained construction.
+    pub fn with_font_size(mut self, font_size: f32) -> Self {
+        self.font_size = font_size;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::line_gap`], for chained construction.
+    pub fn with_line_gap(mut self, line_gap: f32) -> Self {
+        self.line_gap = line_gap;
+        self
+    }
+}
+
+impl TableAnnotation {
+    /// A table on `side` of the plot whose cells follow `axis`, `offset`
+    /// pixels from the plot edge, with no title and the default style.
+    pub fn new(
+        axis: AnnotationAxis,
+        side: crate::layer::DockSide,
+        offset: f32,
+        positions: Vec<f64>,
+        lines: Vec<TableLine>,
+    ) -> Self {
+        Self {
+            axis,
+            side,
+            offset,
+            positions,
+            lines,
+            title: None,
+            style: TableStyle::new(),
+        }
+    }
+
+    /// Sets [`Self::title`], for chained construction.
+    pub fn with_title(mut self, title: Option<RichText>) -> Self {
+        self.title = title;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: TableStyle) -> Self {
+        self.style = style;
+        self
+    }
 }
 
 /// Which point of a text block sits on its anchor (#258): a corner, the
@@ -577,6 +735,7 @@ impl Annotation {
             | AnnotationKind::Polygon { .. } => (None, None),
             AnnotationKind::Text { text, .. } => (Some(text), None),
             AnnotationKind::Arrow { text, .. } => (text.as_ref(), None),
+            AnnotationKind::Table(table) => (table.title.as_ref(), None),
         };
         a.into_iter().chain(b)
     }
@@ -626,6 +785,7 @@ impl Annotation {
                 }
                 style.validate()
             }
+            AnnotationKind::Table(table) => table.validate(),
         }
     }
 
@@ -660,6 +820,14 @@ impl Annotation {
             AnnotationKind::Rect { style, .. }
             | AnnotationKind::Ellipse { style, .. }
             | AnnotationKind::Polygon { style, .. } => style.border.width *= s,
+            AnnotationKind::Table(table) => {
+                table.offset *= s;
+                table.style.font_size *= s;
+                table.style.line_gap *= s;
+                if let Some(title) = &mut table.title {
+                    scale_rich_text(title, s);
+                }
+            }
         }
     }
 
@@ -683,7 +851,9 @@ impl Annotation {
             Some(())
         };
         match &mut item.kind {
-            AnnotationKind::ReferenceLine { .. } | AnnotationKind::Span { .. } => {}
+            AnnotationKind::ReferenceLine { .. }
+            | AnnotationKind::Span { .. }
+            | AnnotationKind::Table(_) => {}
             AnnotationKind::Text { anchor, .. } => convert(anchor)?,
             AnnotationKind::Arrow { from, to, .. }
             | AnnotationKind::Rect { from, to, .. }
@@ -699,6 +869,47 @@ impl Annotation {
         }
         Some(item)
     }
+}
+
+impl TableAnnotation {
+    /// [`AnnotationKind::Table`]'s rule: a side on its axis, finite sizes
+    /// in range, one cell per position and single-line strings of at most
+    /// 160 characters. The counts of positions and lines are not limited
+    /// (rule 10); a non-finite position is accepted and its cells are not
+    /// drawn, as a non-finite anchor's item is not.
+    fn validate(&self) -> Result<(), crate::RuleKind> {
+        use crate::layer::DockSide;
+        let reject = Err(crate::RuleKind::AnnotationTable);
+        let side_fits = match self.axis {
+            AnnotationAxis::X => matches!(self.side, DockSide::Bottom | DockSide::Top),
+            AnnotationAxis::Y => matches!(self.side, DockSide::Left | DockSide::Right),
+        };
+        let style = &self.style;
+        if !side_fits
+            || !range(self.offset, 0., 4096.)
+            || !range(style.font_size, 6., 160.)
+            || !range(style.line_gap, 0., 1024.)
+            || validate_color(style.color).is_err()
+            || !single_line_within(&style.font, 160)
+        {
+            return reject;
+        }
+        for line in &self.lines {
+            if line.cells.len() != self.positions.len()
+                || !single_line_within(&line.label, 160)
+                || !line.cells.iter().all(|cell| single_line_within(cell, 160))
+            {
+                return reject;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether `text` is one line of at most `max` characters with no control
+/// characters.
+fn single_line_within(text: &str, max: usize) -> bool {
+    text.chars().count() <= max && !text.chars().any(char::is_control)
 }
 
 impl ShapeStyle {
@@ -1205,6 +1416,9 @@ pub struct AnnotationElement {
     /// Set on the nudge-path copies a handle drag produces; `None` moves the
     /// whole item.
     pub handle: Option<AnnotationHandle>,
+    /// A table's measured cells ([`AnnotationKind::Table`]), `None` for
+    /// every other kind.
+    pub table: Option<TableMetrics>,
 }
 
 impl AnnotationElement {
@@ -1223,7 +1437,16 @@ impl AnnotationElement {
             space,
             text,
             handle,
+            table: None,
         }
+    }
+
+    /// Sets [`Self::table`]: a table item's measured cells. Not a host API
+    /// (#551).
+    #[doc(hidden)]
+    pub fn with_table(mut self, table: Option<TableMetrics>) -> Self {
+        self.table = table;
+        self
     }
 }
 
@@ -1250,6 +1473,8 @@ pub enum AnnotationGeometry {
     /// corners, an ellipse's chords, a polygon's vertices, in drawing
     /// order (one list per rasterized shape).
     Polygon(Vec<[f32; 2]>),
+    /// A table's block ([`table_geometry`]).
+    Table(RectF),
 }
 
 impl AnnotationGeometry {
@@ -1279,6 +1504,12 @@ impl AnnotationGeometry {
             to: [0.0; 2],
         },
         Self::Polygon(Vec::new()),
+        Self::Table(crate::layout::RectF {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        }),
     ];
 }
 
@@ -1288,13 +1519,14 @@ impl AnnotationGeometry {
 #[cfg(test)]
 #[test]
 fn annotation_geometry_all_lists_every_variant() {
-    const ARMS: usize = 5;
+    const ARMS: usize = 6;
     let position = |value: &AnnotationGeometry| match value {
         AnnotationGeometry::Line { .. } => 0,
         AnnotationGeometry::Span(_) => 1,
         AnnotationGeometry::Text(_) => 2,
         AnnotationGeometry::Arrow { .. } => 3,
         AnnotationGeometry::Polygon(_) => 4,
+        AnnotationGeometry::Table(_) => 5,
     };
     let positions: Vec<usize> = AnnotationGeometry::ALL.iter().map(position).collect();
     assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
@@ -1324,6 +1556,9 @@ impl AnnotationElement {
         if !item.visible {
             return None;
         }
+        if let AnnotationKind::Table(table) = &item.kind {
+            return table_geometry(table, &self.space, self.table.as_ref()?);
+        }
         geometry(&item.kind, &self.space, self.text_size())
     }
 
@@ -1335,7 +1570,7 @@ impl AnnotationElement {
         let mut all: Option<RectF> = None;
         let text_only = matches!(
             cfg.items.get(self.index).map(|item| &item.kind),
-            Some(AnnotationKind::Text { .. })
+            Some(AnnotationKind::Text { .. } | AnnotationKind::Table(_))
         );
         AnnotationElement::emit(
             self,
@@ -1398,7 +1633,7 @@ impl AnnotationElement {
                     }
                 }
             }
-            AnnotationGeometry::Text(_) => {}
+            AnnotationGeometry::Text(_) | AnnotationGeometry::Table(_) => {}
             AnnotationGeometry::Arrow { from, to } => {
                 let (from_name, to_name) = arrow_handle_names(from, to);
                 each(from_name, AnnotationHandle::From, from);
@@ -1460,6 +1695,12 @@ impl AnnotationElement {
         let (Some(item), Some(geometry)) = (cfg.items.get(self.index), self.geometry(cfg)) else {
             return true;
         };
+        if let (AnnotationKind::Table(table), AnnotationGeometry::Table(block), Some(metrics)) =
+            (&item.kind, &geometry, &self.table)
+        {
+            emit_table(table, *block, &self.space, metrics, sink);
+            return true;
+        }
         // A span or reference line across a broken axis' gap is drawn per
         // piece and never inside a gap, like the data (#200); a line's
         // label once, on its first part.
@@ -1698,6 +1939,8 @@ pub fn geometry(
                 .collect::<Option<Vec<_>>>()?;
             shape_geometry(points, shape_clip(space, style))
         }
+        // A table is placed from its measured cells ([`table_geometry`]).
+        AnnotationKind::Table(_) => None,
     }
 }
 
@@ -1798,6 +2041,348 @@ pub(crate) fn polygon_area(points: &[[f32; 2]]) -> f32 {
         twice += a[0] * b[1] - b[0] * a[1];
     }
     twice * 0.5
+}
+
+/// The measured text of a [`TableAnnotation`] at one output scale: the
+/// renderer measures it with its glyph stack when it places the item, so
+/// the hit bounds, the selection box and the raster share one layout.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct TableMetrics {
+    /// The width of every cell, line after line: cell `i` of line `k` at
+    /// `k * positions + i`.
+    pub cells: Vec<f32>,
+    /// The width of every line's label (0 for an empty one).
+    pub labels: Vec<f32>,
+    /// The cell font's line ascent and descent.
+    pub ascent: f32,
+    pub descent: f32,
+    /// The measured title.
+    pub title: Option<MeasuredText>,
+}
+
+impl TableAnnotation {
+    /// Measure every cell, label and the title with `measure`, in the
+    /// units it measures in.
+    pub fn measure(&self, measure: &dyn MeasureText) -> TableMetrics {
+        let style = &self.style;
+        let width = |text: &str| {
+            if text.is_empty() {
+                0.0
+            } else {
+                measure
+                    .measure_plain(text, &style.font, style.font_size)
+                    .width
+            }
+        };
+        let line = measure.font_line(&style.font, style.font_size);
+        TableMetrics {
+            cells: self
+                .lines
+                .iter()
+                .flat_map(|line| line.cells.iter().map(|cell| width(cell)))
+                .collect(),
+            labels: self.lines.iter().map(|line| width(&line.label)).collect(),
+            ascent: line.ascent,
+            descent: line.descent,
+            title: self
+                .title
+                .as_ref()
+                .filter(|title| !title.segments.is_empty())
+                .map(|title| {
+                    let m = measure.measure_rich(title);
+                    MeasuredText::new(
+                        [m.width, m.ascent + m.descent],
+                        m.ascent,
+                        0.0,
+                        title.font_size,
+                    )
+                }),
+        }
+    }
+
+    /// The room the table takes beyond each plot edge, in the units of
+    /// `metrics`, `[top, bottom, left, right]`: what a fitted layout keeps
+    /// free for it.
+    pub fn room(&self, metrics: &TableMetrics) -> [f32; 4] {
+        use crate::layer::DockSide;
+        let shape = TableShape::of(self, metrics);
+        let mut room = [0.0; 4];
+        let side = match self.side {
+            DockSide::Top => 0,
+            DockSide::Bottom => 1,
+            DockSide::Left => 2,
+            DockSide::Right => 3,
+        };
+        room[side] = self.offset + shape.thickness;
+        match self.axis {
+            // The row labels sit left of the plot.
+            AnnotationAxis::X => {
+                room[2] = room[2].max(shape.label_column);
+                room[3] = room[3].max(shape.overhang);
+            }
+            // The column headers and the title sit over the plot.
+            AnnotationAxis::Y => room[0] = room[0].max(shape.head),
+        }
+        room
+    }
+}
+
+/// The extents of a laid-out [`TableAnnotation`].
+struct TableShape {
+    /// The height of one line of cells.
+    line: f32,
+    /// The gap between a label and the plot edge or its cells.
+    label_gap: f32,
+    /// How far an `X` table's cells reach past the plot's ends: half the
+    /// widest cell, so a cell centred on an end of the axis is whole.
+    overhang: f32,
+    /// An `X` table's label column left of the plot, the overhang and the
+    /// gap included; the overhang alone without labels.
+    label_column: f32,
+    /// The title's band, its gap included; 0 without a title.
+    title_band: f32,
+    /// A `Y` table's header band (headers and title) over the plot.
+    head: f32,
+    /// The table's depth away from the plot: rows and title for `X`,
+    /// columns for `Y`.
+    thickness: f32,
+}
+
+impl TableShape {
+    fn of(table: &TableAnnotation, m: &TableMetrics) -> Self {
+        let style = &table.style;
+        let line = m.ascent + m.descent;
+        let label_gap = 0.5 * style.font_size;
+        let n = table.lines.len();
+        let gaps = n.saturating_sub(1) as f32 * style.line_gap;
+        let title_band = m
+            .title
+            .map_or(0.0, |title| title.size[1] + 0.25 * style.font_size);
+        let widest_label = m.labels.iter().copied().fold(0.0f32, f32::max);
+        match table.axis {
+            AnnotationAxis::X => {
+                let overhang = 0.5 * m.cells.iter().copied().fold(0.0f32, f32::max);
+                Self {
+                    line,
+                    label_gap,
+                    overhang,
+                    label_column: overhang
+                        + if widest_label > 0.0 {
+                            widest_label + label_gap
+                        } else {
+                            0.0
+                        },
+                    title_band,
+                    head: 0.0,
+                    thickness: title_band + n as f32 * line + gaps,
+                }
+            }
+            AnnotationAxis::Y => {
+                let columns_total = (0..n).map(|k| column_width(table, m, k)).sum::<f32>() + gaps;
+                let header = if widest_label > 0.0 {
+                    line + label_gap
+                } else {
+                    0.0
+                };
+                Self {
+                    line,
+                    label_gap,
+                    overhang: 0.0,
+                    label_column: 0.0,
+                    title_band,
+                    head: header + title_band,
+                    thickness: columns_total,
+                }
+            }
+        }
+    }
+}
+
+/// The width of column `k` of a `Y` table: its widest cell or its header.
+fn column_width(table: &TableAnnotation, m: &TableMetrics, k: usize) -> f32 {
+    let count = table.positions.len();
+    m.cells
+        .get(k * count..(k + 1) * count)
+        .into_iter()
+        .flatten()
+        .copied()
+        .fold(m.labels.get(k).copied().unwrap_or(0.0), f32::max)
+}
+
+/// Where a [`TableAnnotation`] sits in `space`: the block of its cells,
+/// labels and title, or `None` when the chart has no position on its axis
+/// or the block lies wholly outside the panel. The block spans the plot
+/// along the table's axis, so a cell that comes and goes with a zoom never
+/// moves the selection box.
+pub fn table_geometry(
+    table: &TableAnnotation,
+    space: &PixelSpace,
+    metrics: &TableMetrics,
+) -> Option<AnnotationGeometry> {
+    use crate::layer::DockSide;
+    if !space.axis(table.axis).has_values() {
+        return None;
+    }
+    let plot = space.plot;
+    let shape = TableShape::of(table, metrics);
+    let block = match table.side {
+        DockSide::Bottom | DockSide::Top => {
+            let y = if table.side == DockSide::Bottom {
+                plot.y + plot.height + table.offset
+            } else {
+                plot.y - table.offset - shape.thickness
+            };
+            RectF {
+                x: plot.x - shape.label_column,
+                y,
+                width: plot.width + shape.label_column + shape.overhang,
+                height: shape.thickness,
+            }
+        }
+        DockSide::Left | DockSide::Right => {
+            let x = if table.side == DockSide::Right {
+                plot.x + plot.width + table.offset
+            } else {
+                plot.x - table.offset - shape.thickness
+            };
+            RectF {
+                x,
+                y: plot.y - shape.head,
+                width: shape.thickness,
+                height: plot.height + shape.head,
+            }
+        }
+    };
+    let p = space.panel;
+    let meets = block.x < p.x + p.width
+        && block.x + block.width > p.x
+        && block.y < p.y + p.height
+        && block.y + block.height > p.y;
+    (meets && block.width.is_finite() && block.height.is_finite())
+        .then_some(AnnotationGeometry::Table(block))
+}
+
+/// A table cell or label of `width` with its block's top-left at
+/// `(left, top)`.
+fn table_text<'a>(
+    text: &'a str,
+    style: &'a TableStyle,
+    m: &TableMetrics,
+    width: f32,
+    left: f32,
+    top: f32,
+) -> PlacedText<'a> {
+    PlacedText {
+        text: TextRef::Plain {
+            text,
+            family: &style.font,
+            size: style.font_size,
+            color: style.color,
+        },
+        origin: (left, top + m.ascent),
+        extents: TextExtents {
+            width,
+            ascent: m.ascent,
+            descent: m.descent,
+        },
+        rotation: None,
+        outline: None,
+    }
+}
+
+/// Place a table's parts into `sink`: an unpainted box over its block,
+/// which its hit test and selection box read, then its title, labels and
+/// every cell whose position is inside the plot's span.
+fn emit_table(
+    table: &TableAnnotation,
+    block: RectF,
+    space: &PixelSpace,
+    m: &TableMetrics,
+    sink: &mut dyn Sink,
+) {
+    let style = &table.style;
+    let shape = TableShape::of(table, m);
+    sink.rect(Slot::Above, block, None, None);
+    let plain = |text, width, left, top| table_text(text, style, m, width, left, top);
+    let count = table.positions.len();
+    // The place of position `i` along the table's axis, when it is inside
+    // the plot's span.
+    let along = |i: usize| -> Option<f32> {
+        let t = space.fraction(table.axis, *table.positions.get(i)?)?;
+        (-1e-6..=1.0 + 1e-6)
+            .contains(&t)
+            .then(|| space.fraction_to_px(table.axis, t))
+            .filter(|px| px.is_finite())
+    };
+    match table.axis {
+        AnnotationAxis::X => {
+            if let (Some(title), Some(t)) = (&table.title, &m.title) {
+                sink.text(
+                    Slot::Above,
+                    &placed_label(
+                        title,
+                        RectF {
+                            x: block.x,
+                            y: block.y,
+                            width: t.size[0],
+                            height: t.size[1],
+                        },
+                        t,
+                    ),
+                );
+            }
+            let first = block.y + shape.title_band;
+            for (k, line) in table.lines.iter().enumerate() {
+                let top = first + k as f32 * (shape.line + style.line_gap);
+                if let Some(&w) = m.labels.get(k).filter(|w| **w > 0.0) {
+                    let left = space.plot.x - shape.overhang - shape.label_gap - w;
+                    sink.text(Slot::Above, &plain(&line.label, w, left, top));
+                }
+                for (i, cell) in line.cells.iter().enumerate() {
+                    let (Some(x), Some(&w)) = (along(i), m.cells.get(k * count + i)) else {
+                        continue;
+                    };
+                    if !cell.is_empty() {
+                        sink.text(Slot::Above, &plain(cell, w, x - 0.5 * w, top));
+                    }
+                }
+            }
+        }
+        AnnotationAxis::Y => {
+            if let (Some(title), Some(t)) = (&table.title, &m.title) {
+                sink.text(
+                    Slot::Above,
+                    &placed_label(
+                        title,
+                        RectF {
+                            x: block.x,
+                            y: block.y,
+                            width: t.size[0],
+                            height: t.size[1],
+                        },
+                        t,
+                    ),
+                );
+            }
+            let mut left = block.x;
+            for (k, line) in table.lines.iter().enumerate() {
+                if let Some(&w) = m.labels.get(k).filter(|w| **w > 0.0) {
+                    let top = space.plot.y - shape.label_gap - shape.line;
+                    sink.text(Slot::Above, &plain(&line.label, w, left, top));
+                }
+                for (i, cell) in line.cells.iter().enumerate() {
+                    let (Some(y), Some(&w)) = (along(i), m.cells.get(k * count + i)) else {
+                        continue;
+                    };
+                    if !cell.is_empty() {
+                        sink.text(Slot::Above, &plain(cell, w, left, y - 0.5 * shape.line));
+                    }
+                }
+                left += column_width(table, m, k) + style.line_gap;
+            }
+        }
+    }
 }
 
 /// Whether `rect` lies inside the panel (the document area of a Cartesian
@@ -2007,9 +2592,12 @@ impl Selectable<AnnotationLayer> for AnnotationElement {
     /// A line, span or arrow outlines its parts (a diagonal or a long thin
     /// stroke has no useful box); a text item is one box.
     fn outlines_parts(&self, cfg: &AnnotationLayer) -> bool {
-        cfg.items
-            .get(self.index)
-            .is_some_and(|item| !matches!(item.kind, AnnotationKind::Text { .. }))
+        cfg.items.get(self.index).is_some_and(|item| {
+            !matches!(
+                item.kind,
+                AnnotationKind::Text { .. } | AnnotationKind::Table(_)
+            )
+        })
     }
 
     fn as_draggable(&self) -> Option<&dyn Draggable<AnnotationLayer>> {
@@ -2127,7 +2715,9 @@ impl Resizable<AnnotationLayer> for AnnotationElement {
                 };
                 cfg.nudge(self.with_handle(part), measure, dx, dy)
             }
-            AnnotationKind::Text { .. } | AnnotationKind::Polygon { .. } => reject,
+            AnnotationKind::Text { .. }
+            | AnnotationKind::Polygon { .. }
+            | AnnotationKind::Table(_) => reject,
             // A box shape's handle takes both motion components through one
             // nudge, as an arrow's endpoint does.
             AnnotationKind::Rect { .. } | AnnotationKind::Ellipse { .. } => cfg.nudge(
@@ -2433,10 +3023,35 @@ impl DragConfig for AnnotationLayer {
                     style: style.clone(),
                 }
             }
+            // A table moves across its axis only, away from or toward the
+            // plot edge, and never into the plot.
+            (AnnotationKind::Table(table), None) => {
+                use crate::layer::DockSide;
+                let outward = match table.side {
+                    DockSide::Bottom => dy,
+                    DockSide::Top => -dy,
+                    DockSide::Right => dx,
+                    DockSide::Left => -dx,
+                };
+                let offset = table.offset + outward;
+                if !(0.0..=4096.0).contains(&offset) {
+                    return reject;
+                }
+                let mut table = table.clone();
+                table.offset = offset;
+                AnnotationKind::Table(table)
+            }
             _ => return reject,
         };
         // The moved item must still be drawn: the one placement decides.
-        if geometry(&next, &space, element.text_size()).is_none() {
+        let placed = match (&next, &element.table) {
+            (AnnotationKind::Table(table), Some(metrics)) => {
+                table_geometry(table, &space, metrics).is_some()
+            }
+            (AnnotationKind::Table(_), None) => false,
+            _ => geometry(&next, &space, element.text_size()).is_some(),
+        };
+        if !placed {
             return reject;
         }
         self.items[element.index].kind = next;

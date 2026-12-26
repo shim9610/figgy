@@ -330,6 +330,16 @@ impl BandMeasure {
     /// the band's inner edge: the labels and the title are placed past them
     /// already, and a side with no labels still keeps them clear of the
     /// chart edge.
+    /// Keep `room` past the inner edge free for an annotation table on
+    /// this side (#655), as a legend beside the plot is kept: the axis'
+    /// labels and title keep their places, and the band is at least as
+    /// wide as the table reaches.
+    fn hold_room(&mut self, room: f32) {
+        if room > 0.0 && room.is_finite() {
+            self.legend = Some(self.legend.map_or(room, |held| held.max(room)));
+        }
+    }
+
     fn hold_tracks(&mut self, reach: f32) {
         if reach > 0.0 {
             self.reach = Some(self.reach.map_or(reach, |labels| labels.max(reach)));
@@ -839,6 +849,18 @@ fn axis_band_measure(
     let mut band = BandMeasure::of(side, inner, held, &title, label_size, bare);
     band.hold_tracks(panel.docked_band(side) - tick);
     if let Some(doc) = doc {
+        let index = match side {
+            Side::Top => 0,
+            Side::Bottom => 1,
+            Side::Left => 2,
+            Side::Right => 3,
+        };
+        for item in doc.annotations.items.iter().filter(|item| item.visible) {
+            if let crate::annotation::AnnotationKind::Table(table) = &item.kind {
+                let room = table.room(&table.measure(measure))[index];
+                band.hold_room(room - tick + edge_padding(table.style.font_size));
+            }
+        }
         let legend = Probe::of(panel, &Element::Legend, measure);
         band.hold_legend(side, inner, tick, &legend, &title);
         for layer in 0..doc.overlays.len() {

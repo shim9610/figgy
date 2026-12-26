@@ -87,7 +87,9 @@ impl Annotation {
             AnnotationKind::Rect { style: shape, .. }
             | AnnotationKind::Ellipse { style: shape, .. }
             | AnnotationKind::Polygon { style: shape, .. } => shape.border.style = style,
-            AnnotationKind::Span { .. } | AnnotationKind::Text { .. } => {}
+            AnnotationKind::Span { .. }
+            | AnnotationKind::Text { .. }
+            | AnnotationKind::Table(_) => {}
         }
         self
     }

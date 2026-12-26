@@ -1539,7 +1539,7 @@ fn config_layout_json(
 }
 
 /// An annotation preview's shape as JSON: `{ shape, points | rect, bounds }`
-/// with `shape` one of `line`, `span`, `text`, `arrow`, `polygon`, every
+/// with `shape` one of `line`, `span`, `text`, `table`, `arrow`, `polygon`, every
 /// coordinate multiplied by `scale` (1 keeps the preview's own pixels; the
 /// radial chart's canvas is its logical placement times the display scale,
 /// #334).
@@ -1561,6 +1561,7 @@ fn annotation_preview_json(preview: &renderer::AnnotationPreview, scale: f32) ->
         }
         G::Span(r) => serde_json::json!({ "shape": "span", "rect": rect(*r) }),
         G::Text(r) => serde_json::json!({ "shape": "text", "rect": rect(*r) }),
+        G::Table(r) => serde_json::json!({ "shape": "table", "rect": rect(*r) }),
         G::Arrow { from, to } => {
             serde_json::json!({ "shape": "arrow", "points": [point(*from), point(*to)] })
         }

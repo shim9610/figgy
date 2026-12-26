@@ -142,6 +142,7 @@ pub(crate) fn annotation_kind_name(kind: &renderer::AnnotationKind) -> &'static 
         renderer::AnnotationKind::Rect { .. } => "Rect",
         renderer::AnnotationKind::Ellipse { .. } => "Ellipse",
         renderer::AnnotationKind::Polygon { .. } => "Polygon",
+        renderer::AnnotationKind::Table(_) => "Table",
         _ => "Annotation",
     }
 }
