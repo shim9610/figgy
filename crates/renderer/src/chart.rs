@@ -749,6 +749,47 @@ pub fn range_bar_extents(
     Ok((value, position, groups.direction))
 }
 
+/// The x and y extents of a ribbon series (#649), from the pool's scalar
+/// statistics: the along axis spans every end's bounds, the lane axis its
+/// fixed lanes and lane columns. An arc's rise off its lane is a pixel
+/// amount of the drawn curve, which no column statistic holds. A series
+/// that is not a ribbon gives empty extents.
+#[cfg(feature = "ribbon")]
+pub(crate) fn ribbon_extents(
+    pool: &(impl AsRef<ColumnPool> + ?Sized),
+    item: &SeriesConfig,
+) -> Result<(FitExtent, FitExtent)> {
+    let pool = pool.as_ref();
+    let mut along = FitExtent::EMPTY;
+    let mut lane = FitExtent::EMPTY;
+    let Some(ribbon) = item.render_type.ribbon() else {
+        return Ok((along, lane));
+    };
+    for end in ribbon.ends() {
+        along.union(&Chart::slot_extent(pool, &end.start)?);
+        if let Some(id) = &end.end {
+            along.union(&Chart::slot_extent(pool, id)?);
+        }
+        match &end.lane {
+            model::ribbon::RibbonLane::Fixed(value) if value.is_finite() => {
+                lane.union(&FitExtent {
+                    min: *value,
+                    max: *value,
+                    min_positive: (*value > 0.0).then_some(*value),
+                })
+            }
+            model::ribbon::RibbonLane::Column(id) => lane.union(&Chart::slot_extent(pool, id)?),
+            // A non-finite fixed lane, or a lane kind this renderer does
+            // not know (refused by `validate`), adds nothing.
+            _ => {}
+        }
+    }
+    Ok(match ribbon.along {
+        model::ribbon::RibbonAxis::Y => (lane, along),
+        _ => (along, lane),
+    })
+}
+
 /// The extents a tile matrix series `item` of `config` covers (#648), from
 /// the pool's scalar statistics: on a numeric axis its cells, index `p`
 /// spanning `p - 0.5..p + 0.5`, from the index column's range (in the dense
@@ -2127,6 +2168,19 @@ impl Chart {
                 }
                 if fit_y {
                     y.union(&along_y);
+                }
+                continue;
+            }
+            // A ribbon fits its along axis to its ends' bounds and its lane
+            // axis to its lanes (#649).
+            #[cfg(feature = "ribbon")]
+            if cfg.render_type.ribbon().is_some() {
+                let (own_x, own_y) = ribbon_extents(pool, cfg)?;
+                if fit_x {
+                    x.union(&own_x);
+                }
+                if fit_y {
+                    y.union(&own_y);
                 }
                 continue;
             }

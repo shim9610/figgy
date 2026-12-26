@@ -947,6 +947,7 @@ export type FiggyDataRenderType =
     | { BoxPlot: FiggyBoxSeries }
     | { RangeBars: FiggyRangeBarSeries }
     | { RangeLinks: FiggyRangeLinkSeries }
+    | { Ribbon: FiggyRibbonSeries }
     | { Radar: FiggyRadarPolygonSeries }
     | { Ternary: FiggyTernarySeries }
     | { Streamlines: FiggyStreamlineSeries }
@@ -1678,6 +1679,44 @@ export interface FiggyRangeLinkSeries {
     head: number;
     inset: number;
     links?: FiggyRangeLink[];
+}
+
+/** Ribbons or arcs between two intervals per row (#649). */
+export interface FiggyRibbonSeries {
+    source: FiggyRibbonEnd;
+    target: FiggyRibbonEnd;
+    along?: FiggyRibbonAxis;
+    mode: FiggyRibbonMode;
+    color: FiggyColor;
+    width?: number;
+    line_style?: FiggyLineStylePreset;
+    outline?: FiggyRibbonOutline | null;
+    curvature?: number | null;
+    arc_side?: FiggyArcSide;
+    weight?: string | null;
+    color_map?: FiggyPointColorMap | null;
+    size_map?: FiggyPointSizeMap | null;
+}
+
+/** One end of a ribbon: an interval's column ids and its lane. */
+export interface FiggyRibbonEnd {
+    start: string;
+    end?: string | null;
+    segment?: string | null;
+    lane: FiggyRibbonLane;
+}
+
+export type FiggyRibbonLane = { Fixed: number } | { Column: string };
+
+export type FiggyRibbonAxis = "X" | "Y";
+
+export type FiggyRibbonMode = "Band" | "Stroke";
+
+export type FiggyArcSide = "Positive" | "Negative";
+
+export interface FiggyRibbonOutline {
+    color: FiggyColor;
+    width: number;
 }
 
 export interface FiggyRgbImageSeries {

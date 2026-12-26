@@ -203,6 +203,39 @@ impl PrepareContext<'_> {
                     .precise(PrecisePipeline::RangeLink)
                     .ok_or(FiggyError::internal("prepare ensured range link pipeline"))?,
             ))
+        } else if primitives.ribbon && phase.is_none() {
+            // Ribbons (#649): the series' own group 3 over the pool, its
+            // links rebuilt from its columns on every draw. No streamed
+            // form.
+            #[cfg(feature = "ribbon")]
+            {
+                let ribbon = ribbon_data(
+                    &self.device,
+                    self.gpu_ledger,
+                    self.category_bar_data_bgl,
+                    self.per_point_style_map_bgl,
+                    column_buffer,
+                    chart_config,
+                    cfg,
+                    series.style.display_scale,
+                    &mut lookup,
+                )?;
+                let kind = crate::renderer::device::RibbonPipeline::of(
+                    false,
+                    crate::renderer::device::ribbon_on_genomic_axis(cfg),
+                );
+                Some((
+                    ribbon.data,
+                    ribbon.count,
+                    data_render::BarLayerKind::Ribbons,
+                    ribbon.vertices,
+                    pipelines.ribbon[kind as usize]
+                        .as_ref()
+                        .ok_or(FiggyError::internal("prepare ensured the ribbon pipeline"))?,
+                ))
+            }
+            #[cfg(not(feature = "ribbon"))]
+            None
         } else {
             None
         };
@@ -234,7 +267,8 @@ impl PrepareContext<'_> {
             }
             other => other,
         };
-        let genomic = crate::renderer::device::series_on_genomic_axis(cfg);
+        let genomic = crate::renderer::device::series_on_genomic_axis(cfg)
+            || crate::renderer::device::ribbon_on_genomic_axis(cfg);
         let transform_bg = if genomic && category_bars.is_some() {
             genomic_group0(view, chart_config)?
         } else {

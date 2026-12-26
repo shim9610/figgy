@@ -593,6 +593,17 @@ impl Config {
                     },
                 });
             }
+            // Without the `ribbon` feature the renderer draws no ribbon, so
+            // it refuses one by name (#649).
+            if cfg!(not(feature = "ribbon")) && item.render_type.ribbon().is_some() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "ribbon".into(),
+                    },
+                });
+            }
             // A composed kind draws only the combinations it has a form for.
             let composition = match &item.render_type {
                 DataRenderType::Xy(xy) => xy.validate_rule(),
@@ -606,7 +617,7 @@ impl Config {
             })?;
         }
         type Rule = fn(&Config, &[SeriesConfig]) -> Result<(), crate::RuleKind>;
-        let rules: [(&'static str, Rule); 21] = [
+        let rules: [(&'static str, Rule); 22] = [
             ("category_bars", Config::validate_category_bars),
             ("box_plots", Config::validate_box_plots),
             ("range_bars", Config::validate_range_bars),
@@ -626,6 +637,7 @@ impl Config {
             ("rgb_image", Config::validate_rgb_image_series),
             ("line_offsets", Config::validate_line_offsets),
             ("monotonic", Config::validate_monotonic_series),
+            ("ribbon", Config::validate_ribbon_series),
             ("tile_matrix", Config::validate_tile_matrix_series),
             ("category_order", Config::validate_category_order_series),
         ];
@@ -687,6 +699,9 @@ impl Config {
         &self,
         item: &SeriesConfig,
     ) -> Result<(), (&'static str, crate::RuleKind)> {
+        if let Some(ribbon) = item.render_type.ribbon() {
+            return self.validate_ribbon_on_genomic(item, ribbon);
+        }
         let [x, y] = self.genomic_axes_of(item);
         for (field, axis, column) in [
             ("x_segment_column", x, &item.x_segment_column),
@@ -832,6 +847,9 @@ impl Config {
             DataRenderType::Ternary(_) => {
                 return Err(crate::RuleKind::PolarTernary);
             }
+            // Ribbons along the angle axis (#649), checked with the
+            // ribbon rules.
+            DataRenderType::Ribbon(_) => None,
             DataRenderType::TileMatrix(_) => {
                 return Err(crate::RuleKind::TileMatrixChart);
             }

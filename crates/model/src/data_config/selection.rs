@@ -38,6 +38,8 @@ impl DataRenderType {
             | DataRenderType::CategoryBars(_)
             | DataRenderType::RangeBars(_)
             | DataRenderType::RangeLinks(_)
+            // Its links step as bins, like range links (#649).
+            | DataRenderType::Ribbon(_)
             // Its transitions step as points by their own rule (#203).
             | DataRenderType::EnergyLevels(_)
             // Its triangles step by their own rule (#210).
@@ -231,7 +233,22 @@ impl crate::config::Config {
                 let selected = &series[position].render_type;
                 let boxes = selected.box_plot().is_some();
                 let ranges = selected.range_bars().is_some();
-                if let Some(links) = selected.range_links() {
+                if let Some(ribbon) = selected.ribbon() {
+                    // A ribbon link (#649) steps along the series' rows by
+                    // either pointer axis; it stays in its series. The rows
+                    // drawn are bounded by the shortest column it reads.
+                    let next = &series[position];
+                    let count = ribbon.columns().map(|c| len(c)).min().unwrap_or(0);
+                    if count == 0 {
+                        return Ok(None);
+                    }
+                    Some(PickedDataRef::HistogramBin {
+                        series_id: next.series_id.clone(),
+                        source_id: next.source_id.clone(),
+                        bin_index: shift(*bin_index, dx + dy, count),
+                        half: None,
+                    })
+                } else if let Some(links) = selected.range_links() {
                     // A dependency link (#357) steps along the series' links
                     // by either pointer axis; it stays in its series.
                     let next = &series[position];

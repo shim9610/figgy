@@ -1135,6 +1135,9 @@ pub(super) struct EffectiveSeriesPrimitives {
     /// A range link series' links (#357). Precise mode only, like the bars
     /// they join.
     pub(super) range_links: bool,
+    /// A ribbon series' links (#649). Precise mode only, like the bars: a
+    /// stylized mode has no ribbon entry.
+    pub(super) ribbon: bool,
     /// A box plot series' violins, with its boxes.
     pub(super) violin: bool,
     /// A box plot series' raw points, with its boxes.
@@ -1175,6 +1178,7 @@ pub(super) fn effective_series_primitives(
             box_plot: false,
             range_bars: false,
             range_links: false,
+            ribbon: false,
             violin: false,
             box_points: false,
             vector: false,
@@ -1220,6 +1224,10 @@ pub(super) fn effective_series_primitives(
         // Links are precise like the bars they join.
         range_links: matches!(draw_style, DrawStyle::Precise)
             && render_type.range_links().is_some(),
+        // Ribbons are precise like bars (#649).
+        ribbon: cfg!(feature = "ribbon")
+            && matches!(draw_style, DrawStyle::Precise)
+            && render_type.ribbon().is_some(),
         // A box plot's violins and raw points are drawn with its boxes.
         violin: matches!(draw_style, DrawStyle::Precise)
             && render_type.box_plot().is_some_and(|b| b.violin.is_some()),
@@ -1319,6 +1327,7 @@ pub(super) fn constellation_supports(rt: &DataRenderType) -> bool {
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
@@ -1600,11 +1609,20 @@ impl Renderer {
             (None, None, None, Some(ranges)) => {
                 PrimitiveStyle::from_category_bars(ranges.color, &ranges.style, scale)
             }
-            (None, None, None, None) => match render_type.range_links() {
+            (None, None, None, None) => match (render_type.range_links(), render_type.ribbon()) {
                 // A range link series' colour (#357, SHADER_COMMON.md §5.18);
                 // its width, head and inset are lanes of its group 3.
-                Some(links) => PrimitiveStyle::from_color(links.color),
-                None => PrimitiveStyle::from_color(Color::BLACK),
+                (Some(links), _) => PrimitiveStyle::from_color(links.color),
+                // A ribbon's colour and its stroke's dash pattern in render
+                // pixels (#649, §5.36); its widths are lanes of its group 3,
+                // which the pick reads too.
+                (None, Some(ribbon)) => {
+                    let mut s =
+                        PrimitiveStyle::from_color_with_width(ribbon.color, ribbon.width * scale);
+                    s.pack_dash_pattern(ribbon.line_style.pattern(), scale);
+                    s
+                }
+                (None, None) => PrimitiveStyle::from_color(Color::BLACK),
             },
         };
         let (mut line, mut scatter, mut bar) = (line, scatter, bar);

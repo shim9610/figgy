@@ -57,6 +57,35 @@ fn every_series() -> Vec<SeriesConfig> {
         SeriesConfig::range_bars("ranges", "positions", "start", "end"),
         SeriesConfig::timeline_bars("timeline", "positions", "start", "end").with_progress("p"),
         SeriesConfig::range_links("links", "timeline", [(0, 1)]),
+        SeriesConfig::of_kind(
+            "ribbon",
+            "",
+            "",
+            renderer::DataRenderType::Ribbon(
+                renderer::RibbonSeries::new(
+                    renderer::RibbonEnd::new(
+                        "s0",
+                        Some("s1".into()),
+                        renderer::RibbonLane::Fixed(0.0),
+                    ),
+                    renderer::RibbonEnd::new(
+                        "t0",
+                        Some("t1".into()),
+                        renderer::RibbonLane::Column("lane".into()),
+                    )
+                    .with_segment(Some("seg".into())),
+                    renderer::RibbonMode::Band,
+                    renderer::Color::BLACK,
+                )
+                .with_outline(Some(renderer::RibbonOutline::new(
+                    renderer::Color::WHITE,
+                    1.0,
+                )))
+                .with_curvature(Some(0.5))
+                .with_arc_side(renderer::ArcSide::Negative)
+                .with_weight(Some("w".into())),
+            ),
+        ),
         SeriesConfig::radar("radar", "categories", "values"),
         SeriesConfig::ternary("ternary", "a", "b", "c"),
         SeriesConfig::parallel("parallel", ["p0", "p1", "p2"]),

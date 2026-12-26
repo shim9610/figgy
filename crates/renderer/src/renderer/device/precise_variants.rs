@@ -9,6 +9,7 @@ struct PreciseNeeds {
     precise: [bool; PRECISE_PIPELINES],
     ternary: [bool; TERNARY_PIPELINES],
     genomic: [bool; GENOMIC_PIPELINES],
+    ribbon: [bool; RIBBON_PIPELINES],
     view3d: [bool; VIEW3D_PIPELINES],
     tri_mesh: [bool; data_render::tri_mesh::TriMeshPass::ALL.len()],
 }
@@ -35,6 +36,7 @@ impl PreciseNeeds {
             precise: [false; PRECISE_PIPELINES],
             ternary: [false; TERNARY_PIPELINES],
             genomic: [false; GENOMIC_PIPELINES],
+            ribbon: [false; RIBBON_PIPELINES],
             view3d: [false; VIEW3D_PIPELINES],
             tri_mesh: [false; TriMeshPass::ALL.len()],
         };
@@ -298,6 +300,14 @@ impl PreciseNeeds {
                     genomic[GenomicPipeline::RangeBarSelection as usize] |=
                         primitives.range_bars && typed_bin;
                 }
+                // A ribbon draws through its own module (#649), the genomic
+                // one along a genomic axis; its highlight when a link is
+                // picked.
+                if primitives.ribbon {
+                    let genomic = ribbon_on_genomic_axis(series.config);
+                    needs.ribbon[RibbonPipeline::of(false, genomic) as usize] = true;
+                    needs.ribbon[RibbonPipeline::of(true, genomic) as usize] |= typed_bin;
+                }
                 needs.add(
                     K::ErrorbarMapped,
                     has_errorbar(&series.config.render_type) && series.style.errorbar_map.is_some(),
@@ -339,6 +349,19 @@ pub(in crate::renderer) fn series_on_genomic_axis(
 ) -> bool {
     cfg!(feature = "genomic")
         && (series.x_segment_column.is_some() || series.y_segment_column.is_some())
+}
+
+/// Whether `series` is a ribbon whose intervals run along a genomic axis
+/// (#649, #645): its ends name segment columns, which validation accepts
+/// only for a genomic axis. Always `false` without both features.
+pub(in crate::renderer) fn ribbon_on_genomic_axis(
+    series: &crate::data_config::SeriesConfig,
+) -> bool {
+    cfg!(all(feature = "ribbon", feature = "genomic"))
+        && series
+            .render_type
+            .ribbon()
+            .is_some_and(|ribbon| ribbon.source.segment.is_some())
 }
 
 impl TargetPipelines {
@@ -408,6 +431,11 @@ impl TargetPipelines {
         for kind in GenomicPipeline::ALL {
             if needs.genomic[kind as usize] {
                 self.ensure_genomic(kind, &layouts);
+            }
+        }
+        for kind in RibbonPipeline::ALL {
+            if needs.ribbon[kind as usize] {
+                self.ensure_ribbon(kind, &layouts);
             }
         }
         for kind in View3dPipeline::ALL {
@@ -545,6 +573,11 @@ impl PreciseNeeds {
         }
         for kind in GenomicPipeline::ALL {
             if self.genomic[kind as usize] {
+                each(kind.label());
+            }
+        }
+        for kind in RibbonPipeline::ALL {
+            if self.ribbon[kind as usize] {
                 each(kind.label());
             }
         }

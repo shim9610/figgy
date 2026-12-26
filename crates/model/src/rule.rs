@@ -277,6 +277,18 @@ rule_kinds! {
         TriMeshTernary => "a triangle mesh is not drawn on a ternary chart",
         TriMeshParallel => "a triangle mesh is not drawn on a parallel chart",
         TriMeshWithoutZColumn => "a triangle mesh on a 3D chart names its vertex height column (z_column)",
+        RibbonStartColumns => "a ribbon series' source and target each name their start column",
+        RibbonBandEnds => "a ribbon band names both ends' end columns: a band joins two intervals",
+        RibbonStyle => "a ribbon's width and outline width are 0..=64 pixels, its curvature 0..=1, its colour channels in 0..=1, a fixed lane finite and a lane column named",
+        RibbonOutlineStroke => "a ribbon outline is drawn around a band, not a stroke",
+        RibbonSizeMapBand => "a ribbon size map sets stroke widths: it needs RibbonMode::Stroke",
+        RibbonSegments => "a ribbon's source and target both name a segment column or neither does",
+        RibbonColumns => "a ribbon series reads the columns its ends name (x_column and y_column empty)",
+        RibbonChartKind => "ribbons are drawn on rectangular and polar charts, not on 3D, ternary or parallel charts",
+        PolarRibbonAlongY => "a ribbon on polar axes runs along the angle axis (RibbonAxis::X)",
+        RibbonAxisBreaks => "ribbons are not drawn on an axis with breaks: a curve across a cut has no defined shape",
+        RibbonColorbar => "a ribbon colour map needs Config.colorbar",
+        RibbonGenomicLane => "a ribbon's lanes are not on a genomic axis: only the axis its intervals run along may be genomic",
         PolygonFillOpacity => "a polygon series' fill_opacity is in 0..=1",
         PolygonOutlineWidth => "a polygon outline's width_px is finite and positive",
         PolygonOutlineOpacity => "a polygon outline's opacity is in 0..=1",
@@ -694,6 +706,7 @@ rule_kinds! {
         StreamedStem => "stem series require GPU-resident columns; streamed sources are not supported",
         StreamedEnergyLevels => "energy-level series are DataLess (SSOT only); streamed displays do not draw them",
         StreamedFeynman => "Feynman series are DataLess (SSOT only); streamed displays do not draw them",
+        StreamedRibbon => "ribbon series require GPU-resident columns; streamed sources are not supported",
     }
     fielded {
         /// A packed lane of a streamed view pick could not be read.
@@ -3480,6 +3493,58 @@ mod tests {
             (
                 RuleKind::StreamedFeynman,
                 "Feynman series are DataLess (SSOT only); streamed displays do not draw them",
+            ),
+            (
+                RuleKind::RibbonStartColumns,
+                "a ribbon series' source and target each name their start column",
+            ),
+            (
+                RuleKind::RibbonBandEnds,
+                "a ribbon band names both ends' end columns: a band joins two intervals",
+            ),
+            (
+                RuleKind::RibbonStyle,
+                "a ribbon's width and outline width are 0..=64 pixels, its curvature 0..=1, its colour channels in 0..=1, a fixed lane finite and a lane column named",
+            ),
+            (
+                RuleKind::RibbonOutlineStroke,
+                "a ribbon outline is drawn around a band, not a stroke",
+            ),
+            (
+                RuleKind::RibbonSizeMapBand,
+                "a ribbon size map sets stroke widths: it needs RibbonMode::Stroke",
+            ),
+            (
+                RuleKind::RibbonSegments,
+                "a ribbon's source and target both name a segment column or neither does",
+            ),
+            (
+                RuleKind::RibbonColumns,
+                "a ribbon series reads the columns its ends name (x_column and y_column empty)",
+            ),
+            (
+                RuleKind::RibbonChartKind,
+                "ribbons are drawn on rectangular and polar charts, not on 3D, ternary or parallel charts",
+            ),
+            (
+                RuleKind::PolarRibbonAlongY,
+                "a ribbon on polar axes runs along the angle axis (RibbonAxis::X)",
+            ),
+            (
+                RuleKind::RibbonAxisBreaks,
+                "ribbons are not drawn on an axis with breaks: a curve across a cut has no defined shape",
+            ),
+            (
+                RuleKind::RibbonColorbar,
+                "a ribbon colour map needs Config.colorbar",
+            ),
+            (
+                RuleKind::RibbonGenomicLane,
+                "a ribbon's lanes are not on a genomic axis: only the axis its intervals run along may be genomic",
+            ),
+            (
+                RuleKind::StreamedRibbon,
+                "ribbon series require GPU-resident columns; streamed sources are not supported",
             ),
         ];
         for (kind, sentence) in pinned {

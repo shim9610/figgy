@@ -57,7 +57,7 @@ To change shared shader code:
 | `material.wgsl` (§5.9) | bar (category bars, box plots, range bars), radial, field (the polar cell outline, §5), surface mesh, triangle surface, the molecule and cartoon modules, the radial pick module |
 | `radial_sector.wgsl` (§5.12) | radial, bar (the rose wedge), field (the polar cell outline, §5), the radial pick module |
 | `bounded_shading.wgsl` (§5.9 bars) | bar (category bars, box plots, range bars) |
-| `category_bars.wgsl` (§2.4, §5.13) | bar (with `category_bars_entry.wgsl`), the bar emit (§5.30) |
+| `category_bars.wgsl` (§2.4, §5.13) | bar (with `category_bars_entry.wgsl`), the bar emit (§5.30), the ribbon modules (§5.36, for its group 3 bindings) |
 | `box_plot.wgsl` (§2.5, §5.15) | bar (with `box_plot_entry.wgsl`), the bar emit (§5.30) |
 | `range_bars.wgsl` (§2.6, §5.18) | bar (with `range_bars_entry.wgsl` and `range_place.wgsl`), the bar emit (§5.30, with `range_place.wgsl`), the genomic range bar module (§5.31, with `range_place_genomic.wgsl` and `range_bars_entry.wgsl`) |
 | `range_links.wgsl` (§5.18) | bar |
@@ -73,7 +73,8 @@ To change shared shader code:
 | `molecule/molecule_shared.wgsl` (§5.26, §5.27) | the molecule and cartoon modules |
 | `cartoon/cartoon_input.wgsl` (§5.27) | the cartoon module (with `cartoon_entry.wgsl`) |
 | `vector_emit.wgsl` (§5.30) | the vector export's emit modules: marker, line, error bar and bar |
-| `genomic.wgsl` (§5.31) | the genomic scatter module (with `genomic_draw_binding.wgsl` and `scatter_genomic_entry.wgsl`), the genomic line module (with `genomic_draw_binding.wgsl` and `line_genomic_entry.wgsl`), the line arc module (with `genomic_draw_binding.wgsl` and `line_arc_genomic.wgsl`), the genomic range bar module (with `genomic_draw_binding.wgsl` and `range_place_genomic.wgsl`), the genomic nearest-datum pick module (with `gpu_pick/nearest_project_genomic.wgsl`) |
+| `genomic.wgsl` (§5.31) | the genomic scatter module (with `genomic_draw_binding.wgsl` and `scatter_genomic_entry.wgsl`), the genomic line module (with `genomic_draw_binding.wgsl` and `line_genomic_entry.wgsl`), the line arc module (with `genomic_draw_binding.wgsl` and `line_arc_genomic.wgsl`), the genomic range bar module (with `genomic_draw_binding.wgsl` and `range_place_genomic.wgsl`), the genomic ribbon module (with `genomic_draw_binding.wgsl` and `ribbon_place_genomic.wgsl`), the genomic nearest-datum pick module (with `gpu_pick/nearest_project_genomic.wgsl`) |
+| `ribbon.wgsl` (§5.36) | the ribbon module (with `ribbon_place.wgsl` and `ribbon_entry.wgsl`) and the genomic ribbon module (with `ribbon_place_genomic.wgsl` and `ribbon_entry.wgsl`) |
 
 The module lists are the `assembled!` invocations next to each pipeline
 (`data_render/<kind>.rs`, `gpu_contour.rs`, `gpu_extent.rs`,
@@ -3252,6 +3253,94 @@ pins the parallel kernel.
 over visible polygons of their box pixels times their edges. It grows
 with the data and is the host's to budget (rule 10); the renderer caps
 nothing.
+
+## Checklist
+
+When shared shader code changes:
+
+- [ ] The fragment under `data_render/common/` is edited, not a module file.
+- [ ] A changed layout is changed the same way in its Rust struct
+      (`mirrored_struct_layouts_match_their_rust_twins`).
+- [ ] A changed flag or constant that Rust also defines has the same value
+      on both sides (`wgsl_constants_equal_their_rust_constants`).
+- [ ] The CPU twins the behaviour tests compare follow the change.
+- [ ] A new flag that chooses between two values is in the §3.1 table and
+      chooses through a guarded `mix` only
+      (`flag_choices_never_blend_by_arithmetic`).
+- [ ] `cargo test -p figgy-renderer --test shader_consistency` passes.
+- [ ] `cargo test -p figgy-renderer` passes (the shader compile test in
+      `src/shader_compile_tests.rs` needs a GPU adapter).
+
+### 5.36 Ribbons and arcs (`common/ribbon.wgsl`, #649)
+
+A ribbon series (`DataRenderType::Ribbon`) draws one link per row: a band
+between a source and a target interval, or a stroke between their
+midpoints (or starts). The fragment's header comment is the geometry; this
+section is the contract around it.
+
+**Bindings.** None of its own. The module includes `category_bars.wgsl` and
+draws through the category bar data layout (group 3): the pool at binding
+8, `CategoryBarParamsGpu` at binding 9 (a ribbon reads `count`, its links,
+and `scale`) and the series' lane table at binding 10. The draw layout is
+`PreciseLayouts::ribbon()`: transform, style, style map (an empty one) and
+group 3. The genomic variant (`ribbon_genomic`) swaps group 0 for the
+panel's genomic transform (transform and start table, §5.31).
+
+**The lane table.** `RIBBON_LANES` (38) `u32` words, then the colour map's
+stops as straight RGBA `f32` bits, written by `renderer/series.rs::
+ribbon_data` into mapped memory:
+
+| Words | Contents |
+|---|---|
+| 0 .. 4 | source: start, end, segment and lane column lane bases |
+| 4 .. 8 | target: the same |
+| 8, 9 | colour map and size map column lane bases |
+| 10 | flags (`RIBBON_FLAG_*`) |
+| 11 | pieces per curve `K` |
+| 12 | curvature (`f32`) |
+| 13 .. 17 | the fixed lanes as `(hi, lo)` pairs, source then target |
+| 17, 18 | stroke width and outline width, render pixels |
+| 19 .. 23 | outline colour, premultiplied |
+| 23 .. 27 | colourbar `z_min`, `z_max` as pairs |
+| 27 .. 31 | NaN colour, premultiplied |
+| 31 .. 35 | size domain min and max as pairs |
+| 35, 36 | size range in render pixels |
+| 37 | stop count |
+
+An absent column is `RIBBON_LANE_ABSENT`. Every lane base is a column's
+own (`ColumnHandle::lane_base`): a link reads each column at its row, so
+nothing per link exists outside the pool (rule 2).
+
+**Tessellation.** `K` is `ribbon_pieces` of the plot's render size: one
+piece per 16 px of its diagonal, 32 to 256, a multiple of four (a display
+parameter, rule 1, never a data count). A link is one instance of
+`6 * (K + caps)` vertices, where a polar band adds two caps of `K / 4`
+quads that follow the circle along each end's interval. A band vertex
+carries its signed distances to the two edges (`RIBBON_INNER_EDGE` on
+inner seams) and the fragment's coverage is `max(a + b - 1, 0)` of the two
+distances clamped to `0..1`; a stroke carries its
+distance across and its arc length (Simpson over 8 intervals), which the
+dash pattern reads.
+
+**Placement.** `ribbon_place(v, end, row)` places an end's value through
+its axis: `ribbon_place.wgsl` passes it through, `ribbon_place_genomic.wgsl`
+adds the start of the end's segment (`genomic_axis_value`). The placed pair
+goes through `data_to_ndc` once (`ribbon_px`), so log, reversed, polar and
+genomic axes need no ribbon code of their own.
+
+**Pick.** `pick_ribbon` (one invocation per link, `ReduceCategory`
+reduction from the bar module) rebuilds the link with `ribbon_link` and
+the same `K` as the draw, and reports `DATA_PICK_KIND_HISTOGRAM_BIN` with
+the row as `index0` and `primitive_order`: a band hits when the pointer is
+inside its outline polygon (even-odd over `2K + 2` points and the caps) or
+within the tolerance of it, a stroke within half its width plus the
+tolerance. The topmost (last) link wins. The genomic kernel
+(`DataPickKernel::RibbonGenomic`) binds the pick transform with the start
+table as group 0 and rebinds the plain transform before the reduction.
+
+**Highlight.** `vs_ribbon_selection`/`fs_ribbon_selection` draw the picked
+link's band ring (`DataSelectionsConfig::outline_width_px` wide, outside its
+edges) or its widened stroke in the highlight colour, as one instance.
 
 ## Checklist
 

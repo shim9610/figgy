@@ -17,6 +17,9 @@ pub(super) enum DataPickRoute {
     RangeLinks,
     #[cfg(feature = "bar")]
     CategoryBars,
+    /// A ribbon series' links (#649).
+    #[cfg(feature = "ribbon")]
+    Ribbon,
     #[cfg(feature = "tile_matrix")]
     TileMatrix,
     Parallel,
@@ -45,6 +48,10 @@ impl DataPickRoute {
             return Self::RangeLinks;
         } else if primitives.category_bars {
             return Self::CategoryBars;
+        }
+        #[cfg(feature = "ribbon")]
+        if primitives.ribbon {
+            return Self::Ribbon;
         }
         // Without the `tile_matrix` feature no series is a tile matrix.
         #[cfg(feature = "tile_matrix")]
@@ -86,6 +93,8 @@ impl DataPickRoute {
             Self::RangeLinks => Set::EMPTY.with(K::RangeLink),
             #[cfg(feature = "bar")]
             Self::CategoryBars => Set::EMPTY.with(K::CategoryBar),
+            #[cfg(feature = "ribbon")]
+            Self::Ribbon => Set::EMPTY.with(K::Ribbon),
             #[cfg(feature = "tile_matrix")]
             Self::TileMatrix => Set::EMPTY.with(K::TileMatrix),
             Self::Parallel => Set::EMPTY.with(K::Parallel),
@@ -704,6 +713,15 @@ impl Renderer {
                     paint_order,
                     &mut data_series,
                 )?,
+                #[cfg(feature = "ribbon")]
+                DataPickRoute::Ribbon => self.ribbon_data_pick(
+                    &display_config,
+                    ink_view,
+                    request,
+                    cfg,
+                    paint_order,
+                    &mut data_series,
+                )?,
                 #[cfg(feature = "tile_matrix")]
                 DataPickRoute::TileMatrix => self.tile_matrix_data_pick(
                     &display_config,
@@ -1073,6 +1091,13 @@ fn series_data_pick_kernels(
     if primitives.range_bars && crate::renderer::device::series_on_genomic_axis(cfg) {
         use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
         needed = Set::EMPTY.with(K::RangeBarGenomic);
+    }
+    // A ribbon along a genomic axis picks through its genomic entry
+    // (#649).
+    #[cfg(feature = "ribbon")]
+    if primitives.ribbon && crate::renderer::device::ribbon_on_genomic_axis(cfg) {
+        use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
+        needed = Set::EMPTY.with(K::RibbonGenomic);
     }
     let placed = primitives.category_bars
         || primitives.box_plot

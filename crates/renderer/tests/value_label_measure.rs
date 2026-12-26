@@ -38,9 +38,13 @@
 //! dashed line of 4,096 samples filled to a baseline on a linear x and on a
 //! genomic x of four segments; `genes-linear` and `genes-genomic` 1,000
 //! horizontal range bars with whiskers on four tracks, on the same two x
-//! axes. `cells` (#650) is 2,000 hexagonal polygons (every fifth with a
+//! axes. `ribbon-bands`, `ribbon-genomic`, `ribbon-chords` and
+//! `ribbon-arcs` (#649) are 1,000 ribbons: bands between two lanes on a
+//! linear and on a genomic x, chords on a polar chart, and dashed arcs
+//! over one lane.
+//! `cells` (#650) is 2,000 hexagonal polygons (every fifth with a
 //! hexagonal hole) coloured by eight categories, with an outline.
-//! axes. `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10
+//! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10
 //! genes: 200 entries of three glyphs over grey background cells.
 //! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
 //! drawn as elbow edges.
@@ -355,6 +359,90 @@ fn genomic_columns() -> Vec<(&'static str, Vec<f64>)> {
         ("gene.glow", start.iter().map(|s| s - 0.01).collect()),
         ("gene.ghigh", start.iter().map(|s| s + 0.03).collect()),
     ]
+}
+
+/// The ribbon scenes' columns (#649): 1,000 links between intervals of
+/// width 0.05 on 0..10, the target mirrored, with their genomic segments
+/// (four of 2.5) and positions, and their angles in degrees.
+fn ribbon_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let m = 1000;
+    let s0: Vec<f64> = (0..m).map(|i| 9.9 * f64::from(i) / f64::from(m)).collect();
+    let t0: Vec<f64> = s0.iter().map(|s| 9.9 - s).collect();
+    let seg = |x: f64| (x / 2.5).floor().min(3.0);
+    let pos = |v: &[f64], w: f64| v.iter().map(|&x| x - seg(x) * 2.5 + w).collect::<Vec<_>>();
+    let deg = |v: &[f64], w: f64| v.iter().map(|&x| (x + w) * 36.0).collect::<Vec<_>>();
+    vec![
+        ("rib.s1", s0.iter().map(|s| s + 0.05).collect()),
+        ("rib.t1", t0.iter().map(|t| t + 0.05).collect()),
+        ("rib.sseg", s0.iter().map(|&x| seg(x)).collect()),
+        ("rib.tseg", t0.iter().map(|&x| seg(x)).collect()),
+        ("rib.gs0", pos(&s0, 0.0)),
+        ("rib.gs1", pos(&s0, 0.05)),
+        ("rib.gt0", pos(&t0, 0.0)),
+        ("rib.gt1", pos(&t0, 0.05)),
+        ("rib.as0", deg(&s0, 0.0)),
+        ("rib.as1", deg(&s0, 0.05)),
+        ("rib.at0", deg(&t0, 0.0)),
+        ("rib.at1", deg(&t0, 0.05)),
+        ("rib.s0", s0),
+        ("rib.t0", t0),
+    ]
+}
+
+/// Ribbons (#649): `ribbon-bands` 1,000 bands between two lanes on a
+/// linear x over 0..10, `ribbon-genomic` the same on a genomic x of four
+/// segments of 2.5, `ribbon-chords` 1,000 chords on a polar chart, and
+/// `ribbon-arcs` 1,000 dashed arcs over one lane.
+#[cfg(feature = "ribbon")]
+fn ribbon_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::genomic::{GenomicAxis, GenomicSegment};
+    use renderer::{RibbonEnd, RibbonLane, RibbonMode, RibbonSeries};
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 10.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = 5.0;
+    }
+    let (s0, s1, t0, t1) = match name {
+        "ribbon-genomic" => ("rib.gs0", "rib.gs1", "rib.gt0", "rib.gt1"),
+        "ribbon-chords" => ("rib.as0", "rib.as1", "rib.at0", "rib.at1"),
+        _ => ("rib.s0", "rib.s1", "rib.t0", "rib.t1"),
+    };
+    let (source_lane, target_lane) = match name {
+        "ribbon-arcs" => (2.0, 2.0),
+        "ribbon-chords" => (5.0, 5.0),
+        _ => (1.0, 4.0),
+    };
+    let mut source = RibbonEnd::new(s0, Some(s1.into()), RibbonLane::Fixed(source_lane));
+    let mut target = RibbonEnd::new(t0, Some(t1.into()), RibbonLane::Fixed(target_lane));
+    if name == "ribbon-genomic" {
+        let axis = GenomicAxis::new(
+            (1..=4)
+                .map(|i| GenomicSegment::new(format!("chr{i}"), 2.5))
+                .collect::<Vec<_>>(),
+        );
+        (config.bottom_x.min, config.bottom_x.max) = axis.full_range();
+        config.bottom_x.genomic = Some(axis);
+        source = source.with_segment(Some("rib.sseg".into()));
+        target = target.with_segment(Some("rib.tseg".into()));
+    }
+    if name == "ribbon-chords" {
+        config.set_polar(Some(PolarOptions::default()));
+        config.bottom_x.max = 360.0;
+    }
+    let mut ribbon = RibbonSeries::new(
+        source,
+        target,
+        RibbonMode::Band,
+        Color::from_rgba8(40, 80, 200, 64),
+    );
+    if name == "ribbon-arcs" {
+        ribbon = ribbon
+            .with_mode(RibbonMode::Stroke)
+            .with_line_style(renderer::line::LineStylePreset::Dash);
+    }
+    let series = SeriesConfig::of_kind("links", "", "", DataRenderType::Ribbon(ribbon));
+    (config, vec![series])
 }
 
 /// A coverage track or gene models (#645) on a linear x over 0..10 or on a
@@ -715,6 +803,10 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" => {
             genomic_scene(name, base_config())
         }
+        #[cfg(feature = "ribbon")]
+        "ribbon-bands" | "ribbon-genomic" | "ribbon-chords" | "ribbon-arcs" => {
+            ribbon_scene(name, base_config())
+        }
         "tree" => tree_scene(base_config()),
         // Flat bars without labels, which the SVG export with marks writes
         // (#752): `bars-flat` the `bars-labels` bars with rounded corners
@@ -1060,6 +1152,7 @@ fn first_frame_and_first_pick() {
     .chain(histogram_columns())
     .chain(vector_columns())
     .chain(genomic_columns())
+    .chain(ribbon_columns())
     .chain(tile_columns())
     {
         r.add_column(id, &values).unwrap();

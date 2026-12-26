@@ -1052,6 +1052,7 @@ fn prepare_demo_declarations(
                 DataRenderType::BoxPlot(BoxSeries { color, .. }) => *color,
                 DataRenderType::RangeBars(RangeBarSeries { color, .. }) => *color,
                 DataRenderType::RangeLinks(links) => links.color,
+                DataRenderType::Ribbon(ribbon) => ribbon.color,
                 DataRenderType::Radar(RadarPolygonSeries { color, .. }) => *color,
                 DataRenderType::Field(renderer::data_config::FieldSeries {
                     contour: Some(contour),

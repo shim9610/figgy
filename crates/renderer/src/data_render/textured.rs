@@ -445,6 +445,13 @@ pub(crate) struct ShaderModules {
     /// chart's range bars.
     #[cfg(feature = "genomic")]
     range_bar_genomic: Option<wgpu::ShaderModule>,
+    /// The ribbon module (#649), compiled by the first ribbon drawn.
+    #[cfg(feature = "ribbon")]
+    ribbon: Option<wgpu::ShaderModule>,
+    /// The genomic ribbon module (#649, #645), compiled by the first
+    /// ribbon drawn along a genomic axis.
+    #[cfg(all(feature = "ribbon", feature = "genomic"))]
+    ribbon_genomic: Option<wgpu::ShaderModule>,
     /// The tree module (#646), compiled the first time a tree is drawn.
     #[cfg(feature = "hierarchy")]
     tree: Option<wgpu::ShaderModule>,
@@ -470,6 +477,10 @@ impl ShaderModules {
             line_genomic: None,
             #[cfg(feature = "genomic")]
             range_bar_genomic: None,
+            #[cfg(feature = "ribbon")]
+            ribbon: None,
+            #[cfg(all(feature = "ribbon", feature = "genomic"))]
+            ribbon_genomic: None,
             #[cfg(feature = "hierarchy")]
             tree: None,
         }
@@ -501,6 +512,12 @@ impl ShaderModules {
             fill(&mut self.scatter_genomic, &other.scatter_genomic);
             fill(&mut self.line_genomic, &other.line_genomic);
             fill(&mut self.range_bar_genomic, &other.range_bar_genomic);
+        }
+        #[cfg(feature = "ribbon")]
+        fill(&mut self.ribbon, &other.ribbon);
+        #[cfg(all(feature = "ribbon", feature = "genomic"))]
+        {
+            fill(&mut self.ribbon_genomic, &other.ribbon_genomic);
         }
     }
 
@@ -569,6 +586,43 @@ impl ShaderModules {
                     label: Some("figgy range bar genomic shader"),
                     source: wgpu::ShaderSource::Wgsl(
                         super::RANGE_BAR_GENOMIC_SHADER_BY_SET
+                            .of(set)
+                            .source()
+                            .into(),
+                    ),
+                },
+            )
+        })
+    }
+
+    /// The ribbon module (#649), compiled if missing.
+    #[cfg(feature = "ribbon")]
+    pub(crate) fn ribbon(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.ribbon.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy ribbon shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::ribbon::RIBBON_SHADER_BY_SET.of(set).source().into(),
+                    ),
+                },
+            )
+        })
+    }
+
+    /// The genomic ribbon module (#649, #645), compiled if missing.
+    #[cfg(all(feature = "ribbon", feature = "genomic"))]
+    pub(crate) fn ribbon_genomic(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.ribbon_genomic.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy ribbon genomic shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::ribbon::RIBBON_GENOMIC_SHADER_BY_SET
                             .of(set)
                             .source()
                             .into(),

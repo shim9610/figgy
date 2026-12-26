@@ -310,6 +310,13 @@ impl PrepareContext<'_> {
                             &mut selected_bars,
                         )?;
                     }
+                    // A ribbon's link is a bin whose index is its row
+                    // (#649): the highlight rebuilds the same link from the
+                    // same group 3 as the draw.
+                    #[cfg(feature = "ribbon")]
+                    PickedDataRef::HistogramBin { bin_index, .. } if primitives.ribbon => {
+                        self.ribbon_selection(&s, selection_cfg, bin_index, &mut selected_bars)?;
+                    }
                     // A category bar is a bin whose index is its row: the
                     // highlight builds the same bar from the same group 3
                     // and override table as the draw.
