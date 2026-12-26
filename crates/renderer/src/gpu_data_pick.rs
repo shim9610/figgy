@@ -999,6 +999,12 @@ fn oracle_pick_polygon(@builtin(local_invocation_index) local_index: u32) {
         p = p + 64u;
     }
     let folded = polygon_pick_fold(local_index, best);
+    if (local_index == 0u) {
+        data_pick_partials[0] = folded;
+    }
+}
+"#
+            .to_owned(),
             DataPickKernel::Tree => r#"
 @compute @workgroup_size(64)
 fn oracle_pick_tree(@builtin(local_invocation_index) local_index: u32) {
