@@ -76,6 +76,10 @@ pub(super) enum FitExtentParams {
     /// (`[x0, y0, x1, y1]`'s bits, `None` without vertices), so moving a
     /// vertex retires the token as a column edit does.
     Diagram { extent_bits: Option<[u64; 4]> },
+    /// A tile matrix (#648): it sits on its categorical axes and adds no
+    /// data extent, so a series that turns into one (or from one) with the
+    /// same columns changes the fit as a new kind does.
+    TileMatrix,
 }
 
 impl FitExtentParams {
@@ -375,6 +379,7 @@ pub(super) fn build_fit_token_from_state(
                     .map_err(|error| crate::renderer::feynman_error(&item.series_id, error))?
                     .map(|[lo, hi]| [lo[0], lo[1], hi[0], hi[1]].map(f64::to_bits)),
             },
+            DataRenderType::TileMatrix(_) => FitExtentParams::TileMatrix,
             _ => FitExtentParams::Columns,
         };
         series.push(FitSeriesStamp {
