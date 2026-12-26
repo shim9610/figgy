@@ -90,6 +90,7 @@ impl<'a> SelectionLayers<'a> {
             field: None,
             mesh: None,
             mesh_contour: None,
+            polygon: None,
             bar: None,
             violin: None,
             category_bars: None,
@@ -100,6 +101,7 @@ impl<'a> SelectionLayers<'a> {
             stem: None,
             line: None,
             parallel: None,
+            tree: None,
             line_extra: None,
             scatter: None,
             line_3d: None,
@@ -231,12 +233,8 @@ impl PrepareContext<'_> {
     fn highlighted_rows(
         &self,
         s: &SelectionInputs<'_, '_>,
-        mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+        lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     ) -> Result<Option<(ColumnHandle, u32, PointSelectionVisual)>> {
-        let cfg = s.cfg;
-        let Some(id) = cfg.highlight_rows.as_deref() else {
-            return Ok(None);
-        };
         let rows = s.columns.rows;
         if rows.global_start != 0
             || rows.packed_instance.is_some()
@@ -244,10 +242,26 @@ impl PrepareContext<'_> {
         {
             return Ok(None);
         }
+        self.series_highlight_rows(s.chart_config, s.series, lookup)
+    }
+
+    /// [`Self::highlighted_rows`] of a series drawn from its resident
+    /// columns only (a polygon or tree series, which has no streamed
+    /// phase).
+    fn series_highlight_rows(
+        &self,
+        chart_config: &Config,
+        series: &Series<'_>,
+        mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+    ) -> Result<Option<(ColumnHandle, u32, PointSelectionVisual)>> {
+        let cfg = series.config;
+        let Some(id) = cfg.highlight_rows.as_deref() else {
+            return Ok(None);
+        };
         let Some(set_rows) = self.row_set_rows(cfg, id, &mut lookup)? else {
             return Ok(None);
         };
-        let visual = match &s.chart_config.picked_data {
+        let visual = match &chart_config.picked_data {
             Some(look) if !look.visible => return Ok(None),
             Some(look) => PointSelectionVisual {
                 point_index: 0,
@@ -256,7 +270,7 @@ impl PrepareContext<'_> {
                 radius_extra_px: look.point_radius_extra_px,
             },
             None => {
-                let scale = s.series.style.display_scale;
+                let scale = series.style.display_scale;
                 let look = crate::DataSelectionsConfig::new();
                 PointSelectionVisual {
                     point_index: 0,
@@ -286,21 +300,20 @@ impl PrepareContext<'_> {
         s: &SelectionInputs<'_, '_>,
         lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     ) -> Result<Option<(u32, u32, PointSelectionVisual)>> {
-        let Some((rows, count, visual)) = self.highlighted_rows(s, lookup)? else {
-            return Ok(None);
-        };
-        if rows.first() != 0 {
-            return Err(FiggyError::internal(
-                "a resident column starts at its first value",
-            ));
-        }
-        let base =
-            u32::try_from(rows.column_offset() / 4).map_err(|_| FiggyError::GpuResourceLimit {
-                resource: "figgy highlighted rows pool word",
-                requested: rows.column_offset() / 4,
-                limit: u64::from(u32::MAX),
-            })?;
-        Ok(Some((base, count, visual)))
+        let rows = self.highlighted_rows(s, lookup)?;
+        row_lanes(rows)
+    }
+
+    /// [`Self::series_highlight_rows`] as the set's first lane in the pool
+    /// and its length.
+    pub(super) fn series_highlight_lanes(
+        &self,
+        chart_config: &Config,
+        series: &Series<'_>,
+        lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+    ) -> Result<Option<(u32, u32, PointSelectionVisual)>> {
+        let rows = self.series_highlight_rows(chart_config, series, lookup)?;
+        row_lanes(rows)
     }
 
     /// A field's, grid vector's or triangle mesh's highlighted rows (#651):
@@ -357,8 +370,8 @@ impl PrepareContext<'_> {
         }
     }
 
-    /// The outlines of the rows a category bar, box plot, range bar or
-    /// range link series highlights (#651): one draw per layer the picked
+    /// The outlines of the rows a category bar, box plot, range bar, range
+    /// link, ribbon or tile matrix series highlights (#651): one draw per layer the picked
     /// row's highlight has, its instances the rows of the set
     /// (`common/selection_rows.wgsl`).
     #[cfg(feature = "bar")]
@@ -373,7 +386,9 @@ impl PrepareContext<'_> {
             || primitives.range_bars
             || primitives.range_links
             || primitives.category_bars
-            || primitives.bar)
+            || primitives.bar
+            || primitives.ribbon
+            || primitives.tile_matrix)
         {
             return Ok(());
         }
@@ -399,8 +414,38 @@ impl PrepareContext<'_> {
         if primitives.bar {
             self.histogram_highlight_layer(s, &look, base, count, selected_bars)?;
         }
+        #[cfg(feature = "ribbon")]
+        if primitives.ribbon {
+            self.ribbon_selection(s, &look, rows, selected_bars)?;
+        }
+        #[cfg(feature = "tile_matrix")]
+        if primitives.tile_matrix {
+            self.tile_matrix_selection(s, &look, rows, selected_bars)?;
+        }
         Ok(())
     }
+}
+
+/// A highlighted row set as its first `u32` lane in the pool and its
+/// length.
+fn row_lanes(
+    rows: Option<(ColumnHandle, u32, PointSelectionVisual)>,
+) -> Result<Option<(u32, u32, PointSelectionVisual)>> {
+    let Some((rows, count, visual)) = rows else {
+        return Ok(None);
+    };
+    if rows.first() != 0 {
+        return Err(FiggyError::internal(
+            "a resident column starts at its first value",
+        ));
+    }
+    let base =
+        u32::try_from(rows.column_offset() / 4).map_err(|_| FiggyError::GpuResourceLimit {
+            resource: "figgy highlighted rows pool word",
+            requested: rows.column_offset() / 4,
+            limit: u64::from(u32::MAX),
+        })?;
+    Ok(Some((base, count, visual)))
 }
 
 /// One series' inputs to the selection builders: the panel's view, config
@@ -528,6 +573,19 @@ impl PrepareContext<'_> {
                             &mut selected_bars,
                         )?;
                     }
+                    // A tile matrix entry is a point whose index is its
+                    // entry (#648).
+                    #[cfg(feature = "tile_matrix")]
+                    PickedDataRef::Point { point_index, .. } if primitives.tile_matrix => {
+                        if let Some(rows) = bars::BarRows::picked(*point_index) {
+                            self.tile_matrix_selection(
+                                &s,
+                                selection_cfg,
+                                rows,
+                                &mut selected_bars,
+                            )?;
+                        }
+                    }
                     #[cfg(feature = "bar")]
                     PickedDataRef::HistogramBin { bin_index, .. } if primitives.range_bars => {
                         if let Some(rows) = bars::BarRows::picked(*bin_index) {
@@ -541,6 +599,15 @@ impl PrepareContext<'_> {
                     PickedDataRef::HistogramBin { bin_index, .. } if primitives.range_links => {
                         if let Some(rows) = bars::BarRows::picked(*bin_index) {
                             self.range_link_selection(&s, selection_cfg, rows, &mut selected_bars)?;
+                        }
+                    }
+                    // A ribbon's link is a bin whose index is its row
+                    // (#649): the highlight rebuilds the same link from the
+                    // same group 3 as the draw.
+                    #[cfg(feature = "ribbon")]
+                    PickedDataRef::HistogramBin { bin_index, .. } if primitives.ribbon => {
+                        if let Some(rows) = bars::BarRows::picked(*bin_index) {
+                            self.ribbon_selection(&s, selection_cfg, rows, &mut selected_bars)?;
                         }
                     }
                     // A category bar is a bin whose index is its row: the

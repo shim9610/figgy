@@ -7861,6 +7861,19 @@ fn streamed_series_are_rejected_per_family() {
             ),
             RuleKind::StreamedRangeLinks,
         ),
+        // A tile matrix entry reads its columns by their pool lanes (#648).
+        #[cfg(feature = "tile_matrix")]
+        (
+            "tile matrix",
+            base.clone(),
+            streamed_series(
+                DataRenderType::TileMatrix(crate::data_config::TileMatrixSeries::new(vec![
+                    crate::data_config::TileGlyph::new("tile", Color::BLACK),
+                ])),
+                "y",
+            ),
+            RuleKind::StreamedTileMatrix,
+        ),
         // A histogram's columns are the host's bins, one row per bin, so it
         // is resident only (#284), in either orientation and with or without
         // bar style overrides.
@@ -8012,7 +8025,59 @@ fn streamed_series_are_rejected_per_family() {
             line.clone(),
             RuleKind::StreamedExtraTicks,
         ),
+        (
+            "label place (#797)",
+            {
+                let mut config = base.clone();
+                config.bottom_x.cross_at = Some(0.5);
+                config.bottom_x.label_place = crate::config::AxisPlace::Line;
+                config
+            },
+            line.clone(),
+            RuleKind::StreamedAxisPlace,
+        ),
+        (
+            "title place (#797)",
+            {
+                let mut config = base.clone();
+                config.left_y.title_place = crate::config::AxisTitlePlace::End;
+                config
+            },
+            line.clone(),
+            RuleKind::StreamedAxisPlace,
+        ),
+        (
+            "size legend (#798)",
+            {
+                let mut config = base.clone();
+                config.size_legend = Some(crate::size_legend::SizeLegend::new(&*line.series_id));
+                config
+            },
+            line.clone(),
+            RuleKind::StreamedSizeLegend,
+        ),
     ];
+    // Ribbons (#649, rule 8) read every column they name by its pool lane.
+    #[cfg(feature = "ribbon")]
+    let refused = {
+        let mut refused = refused;
+        let end = |start: &str| crate::RibbonEnd::new(start, None, crate::RibbonLane::Fixed(0.0));
+        refused.push((
+            "ribbons",
+            base.clone(),
+            streamed_series(
+                DataRenderType::Ribbon(crate::RibbonSeries::new(
+                    end("x"),
+                    end("y"),
+                    crate::RibbonMode::Stroke,
+                    Color::BLACK,
+                )),
+                "y",
+            ),
+            RuleKind::StreamedRibbon,
+        ));
+        refused
+    };
     for (family, config, series, want) in refused {
         let result = PrepareContext::validate_stream_series(&config, &series);
         assert!(
@@ -16547,8 +16612,9 @@ fn panel_storage_is_parallel_to_its_source_items() {
 
 /// EXPORT_ITEMS_MATCH_PANELS (#152): a document export frame holds one
 /// prepared item per panel, and every data pass `Passes` names over its
-/// panels ends within the items; a panel export frame holds one item and
-/// one panel (it used to keep every expanded panel config). Single-layer
+/// panels ends within the items; a panel export frame holds the base panel
+/// and its line offset members' panels, one item each (it used to keep
+/// every expanded panel config; #681 keeps the members). Single-layer
 /// documents with 0 and 1 series and a layered one (2 overlays, 120 line
 /// offset members, 2 subplots) at 1x and 2x, then the public SVG, PDF and
 /// PNG exports of the layered one.
@@ -16571,7 +16637,7 @@ fn export_frames_hold_one_item_per_panel() {
         let chart = Chart::new(config.clone());
         for scale in [1.0f32, 2.0] {
             let frame = renderer
-                .prepare_export(&chart, series, scale, ExportScope::Document)
+                .prepare_export_frame(&chart, series, scale, ExportScope::Document)
                 .unwrap();
             assert_eq!(frame.items.len(), frame.panels().len());
             assert_eq!(frame.panels().len(), config.panel_layers().len());
@@ -16587,10 +16653,22 @@ fn export_frames_hold_one_item_per_panel() {
             drop(frame);
             renderer.end_gpu_frame();
             let frame = renderer
-                .prepare_export(&chart, series, scale, ExportScope::Panel)
+                .prepare_export_frame(&chart, series, scale, ExportScope::Panel)
                 .unwrap();
-            assert_eq!(frame.items.len(), 1);
-            assert_eq!(frame.panels().len(), 1);
+            let base = config
+                .panel_layers()
+                .iter()
+                .enumerate()
+                .filter(|(index, layer)| *index == 0 || **layer == crate::LayerRef::Base)
+                .count();
+            assert_eq!(frame.items.len(), base);
+            assert_eq!(frame.panels().len(), base);
+            let mut passes = Passes::new();
+            while let Some(pass) = passes.next(frame.chart.config(), frame.panels()) {
+                if let Pass::Data(range) = pass {
+                    assert!(range.start < range.end && range.end <= frame.items.len());
+                }
+            }
             drop(frame);
             renderer.end_gpu_frame();
         }
@@ -17788,6 +17866,96 @@ fn parallel_typed_picks_answer_as_the_single_workgroup_kernels() {
     assert!(picked > 0, "the requests hit bars");
 }
 
+/// #650: the polygon pick spread over `ceil(N / 64)` workgroups answers
+/// exactly what one workgroup striding over every polygon answers, at 1,
+/// 63, 64, 65, 5k and 70k polygons: overlapping squares (the later wins
+/// a tie), a hole, an outline reach and a miss.
+#[cfg(feature = "polygon")]
+#[test]
+fn parallel_polygon_picks_answer_as_the_single_workgroup_kernel() {
+    let Some(mut oracle) = state_test_renderer_with_capacity(16 * 1024 * 1024) else {
+        return;
+    };
+    let mut parallel = state_test_renderer_with_capacity(16 * 1024 * 1024).unwrap();
+    oracle.enable_gpu_picking_now().unwrap();
+    parallel.enable_gpu_picking_now().unwrap();
+    oracle.picker.data_kernels.single_workgroup = true;
+    parallel.picker.data_kernels.max_groups_per_dimension = Some(16);
+    let mut picked = 0;
+    for n in [1usize, 63, 64, 65, 5_000, 70_000] {
+        // Polygon k: the square k..k + 1.5 × 0..10, every third with the
+        // hole k + 0.2..k + 0.8 × 4..6 as a second ring.
+        let (mut xs, mut ys, mut offsets) = (Vec::new(), Vec::new(), vec![0.0]);
+        for k in 0..n {
+            let x = k as f64;
+            xs.extend_from_slice(&[x, x + 1.5, x + 1.5, x]);
+            ys.extend_from_slice(&[0.0, 0.0, 10.0, 10.0]);
+            if k % 3 == 0 {
+                xs.extend_from_slice(&[f64::NAN, x + 0.2, x + 0.8, x + 0.8, x + 0.2]);
+                ys.extend_from_slice(&[f64::NAN, 4.0, 4.0, 6.0, 6.0]);
+            }
+            offsets.push(xs.len() as f64);
+        }
+        for renderer in [&mut oracle, &mut parallel] {
+            renderer
+                .upsert_ragged(
+                    "poly.x",
+                    &crate::RaggedSource {
+                        values: &xs,
+                        offsets: &offsets,
+                    },
+                )
+                .unwrap();
+            renderer.upsert_column("poly.y", &ys).unwrap();
+        }
+        let config = typed_pick_config((-0.5, n as f64 + 1.0), (-1.0, 11.0));
+        for outline in [None, Some(crate::PolygonOutline::new(3.0))] {
+            let series = vec![SeriesConfig::new(
+                "poly",
+                "poly.x",
+                "poly.y",
+                DataRenderType::Polygons(
+                    crate::PolygonSeries::new(Color::BLACK).with_outline(outline),
+                ),
+            )];
+            let a = oracle
+                .register_chart(config.clone(), series.clone())
+                .unwrap();
+            let b = parallel.register_chart(config.clone(), series).unwrap();
+            for (x, y) in [
+                (0.1, 5.0),
+                (0.5, 5.0),
+                ((n / 2) as f64 + 1.2, 2.0),
+                ((n / 2) as f64 + 0.5, 5.0),
+                (n as f64 - 0.5, 8.0),
+                (n as f64 + 0.7, 5.0),
+                (0.5, 10.5),
+            ] {
+                for reach in [0.0, 24.0] {
+                    let mut request =
+                        typed_pick_request(&config, typed_pick_position(&config, x, y));
+                    request.max_distance_px = reach;
+                    let expected = oracle
+                        .pick_chart_data(a, request)
+                        .unwrap()
+                        .resolve_full_blocking()
+                        .unwrap();
+                    let actual = parallel
+                        .pick_chart_data(b, request)
+                        .unwrap()
+                        .resolve_full_blocking()
+                        .unwrap();
+                    assert_eq!(actual, expected, "{n} polygons at {request:?}");
+                    picked += usize::from(expected.data.is_some());
+                }
+            }
+            oracle.remove_chart(a).unwrap();
+            parallel.remove_chart(b).unwrap();
+        }
+    }
+    assert!(picked > 0, "the requests hit polygons");
+}
+
 /// #445: repeated typed picks reuse the prepared work and the readback
 /// ring: after the first two picks no readback buffer is created, a pick
 /// at another cursor keeps the prepared scratch, and an edit of the chart
@@ -18751,4 +18919,169 @@ fn prewarm_compiles_the_variants_an_all_f32_chart_draws() {
         prewarmed,
         "the first frame of an all-f32 chart creates no variant"
     );
+}
+
+/// `remove_columns` (#794) is all or nothing: an id twice, a record member
+/// or a streamed source refuses the whole call before any column, chart or
+/// generation changes, and a missing id is skipped.
+#[test]
+fn remove_columns_refuses_the_whole_batch() {
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    let column = vec![1.0, 2.0, 3.0];
+    for id in ["a", "b", "c"] {
+        renderer.add_column(id, &column).unwrap();
+    }
+    let chart = renderer
+        .register_chart(
+            crate::default::default_config(),
+            vec![
+                state_test_line("ab", "a", "b"),
+                state_test_line("cc", "c", "c"),
+            ],
+        )
+        .unwrap();
+    let columns = composite_test_record(3);
+    let fields: Vec<(&str, &dyn ColumnSource)> = columns
+        .iter()
+        .map(|(name, column)| (*name, column as &dyn ColumnSource))
+        .collect();
+    renderer
+        .upsert_record(
+            "box",
+            &RecordSource {
+                schema: data_render::BOX_PLOT_RECORD,
+                fields: &fields,
+            },
+        )
+        .unwrap();
+    let member = renderer.pool().record("box").unwrap().slot().fields[0]
+        .clone()
+        .unwrap();
+    let generation = renderer.pool().generation();
+    let stamp = renderer.chart_render_stamp(chart).unwrap();
+    let unchanged = |renderer: &Renderer| {
+        for id in ["a", "b", "c"] {
+            assert!(renderer.pool().slot(id).is_some(), "{id} kept");
+        }
+        assert_eq!(renderer.chart_series(chart).unwrap().len(), 2);
+        assert_eq!(renderer.pool().generation(), generation);
+        assert_eq!(renderer.chart_render_stamp(chart).unwrap(), stamp);
+    };
+
+    assert!(matches!(
+        renderer.remove_columns(&["a", "c", "a"]),
+        Err(FiggyError::Pool(data_render::AllocError::DuplicateId(_)))
+    ));
+    unchanged(&renderer);
+    assert!(matches!(
+        renderer.remove_columns(&["a", member.as_str()]),
+        Err(FiggyError::ReservedColumnId { .. })
+    ));
+    unchanged(&renderer);
+    assert_eq!(renderer.remove_columns(&[]).unwrap(), 0);
+    assert_eq!(renderer.remove_columns(&["missing"]).unwrap(), 0);
+    unchanged(&renderer);
+
+    // Removing `a` and `c` drops both series, which read one of them, in
+    // one generation step; `b` stays.
+    assert_eq!(renderer.remove_columns(&["missing", "c", "a"]).unwrap(), 2);
+    assert!(renderer.chart_series(chart).unwrap().is_empty());
+    assert!(renderer.pool().slot("a").is_none());
+    assert!(renderer.pool().slot("c").is_none());
+    assert!(renderer.pool().slot("b").is_some());
+    assert!(renderer.pool().slot(&member).is_some());
+    assert_ne!(renderer.chart_render_stamp(chart).unwrap(), stamp);
+}
+
+/// A streamed source refuses `remove_columns` (rule 8); `remove_column`
+/// still removes it.
+#[cfg(feature = "streaming")]
+#[test]
+fn remove_columns_refuses_a_streamed_source() {
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    renderer.add_column("a", &vec![1.0, 2.0]).unwrap();
+    renderer
+        .register_streamed_columns(vec![state_test_stream("s", 1)])
+        .unwrap();
+    assert!(matches!(
+        renderer.remove_columns(&["a", "s"]),
+        Err(FiggyError::ColumnNotResident { .. })
+    ));
+    assert!(renderer.pool().slot("a").is_some());
+    assert!(renderer.logical_column("s").is_some());
+    assert!(renderer.remove_column("s").unwrap());
+}
+
+/// The export target's pipelines stay with the renderer between exports
+/// (#795): a second export compiles no pipeline, and neither does an export
+/// after `prepare_export`. After `release_export_pipelines` the next export
+/// compiles them again, and draws the same image.
+#[test]
+fn exports_keep_their_target_pipelines_until_released() {
+    use crate::gpu_compile::capture;
+    let session = capture::Session::begin();
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    renderer.add_column("x", &col_f64(vec![2.0])).unwrap();
+    renderer.add_column("y", &col_f64(vec![2.5])).unwrap();
+    renderer.add_column("s", &col_f64(vec![10.0])).unwrap();
+    let chart = basic_errorbar_chart();
+    let series = [value_mapped_scatter_series(
+        "smap",
+        None,
+        Some(("s", SizeScale::Radius)),
+    )];
+    let source = || crate::ExportSource::chart(&chart, &series);
+    let first = renderer
+        .export_rgba(source(), crate::ExportOptions::panel(2.0))
+        .block_on()
+        .unwrap();
+    let after_first = capture::counts();
+    assert!(after_first.1 > 0, "the first export compiled no pipeline");
+    let second = renderer
+        .export_rgba(source(), crate::ExportOptions::panel(2.0))
+        .block_on()
+        .unwrap();
+    assert_eq!(
+        capture::counts().1,
+        after_first.1,
+        "the second export compiled pipelines again"
+    );
+    assert_eq!(first.rgba, second.rgba);
+
+    renderer.release_export_pipelines();
+    let released = capture::counts().1;
+    let third = renderer
+        .export_rgba(source(), crate::ExportOptions::panel(2.0))
+        .block_on()
+        .unwrap();
+    assert!(
+        capture::counts().1 > released,
+        "an export after the release compiled nothing"
+    );
+    assert_eq!(first.rgba, third.rgba);
+
+    renderer.release_export_pipelines();
+    renderer
+        .prepare_export(source(), crate::ExportOptions::panel(1.0))
+        .block_on()
+        .unwrap();
+    let warmed = capture::counts().1;
+    assert!(warmed > released, "prepare_export compiled nothing");
+    let warm = renderer
+        .export_rgba(source(), crate::ExportOptions::panel(1.0))
+        .block_on()
+        .unwrap();
+    assert_eq!(
+        capture::counts().1,
+        warmed,
+        "the export after prepare_export compiled pipelines"
+    );
+    assert!(warm.rgba.iter().any(|&b| b != 0));
+    drop(session.finish());
 }

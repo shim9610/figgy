@@ -481,6 +481,12 @@ impl ChartCtx<'_> {
                 }
                 // A mesh colours by its value column (#210).
                 DataRenderType::TriMesh(mesh) => union(&mesh.values.column)?,
+                // A polygon series coloured by value (#650).
+                DataRenderType::Polygons(polygons) => {
+                    if let renderer::PolygonColor::Value { column } = &polygons.color_by {
+                        union(column)?;
+                    }
+                }
                 // A molecule coloured by value (#560).
                 DataRenderType::Molecule(molecule) => {
                     if let Some(value) = &molecule.value {
@@ -530,9 +536,18 @@ impl ChartCtx<'_> {
                         union(&map.column)?;
                     }
                 }
+                // A tile matrix's colour column maps through the
+                // colourbar (#648).
+                DataRenderType::TileMatrix(tiles) => {
+                    if let Some(map) = &tiles.color_map {
+                        union(&map.column)?;
+                    }
+                }
                 // A Feynman series maps no value (#234), nor does a
                 // monotonic one (#271).
                 DataRenderType::Feynman(_) | DataRenderType::MonotonicLine(_) => {}
+                // Nor does a tree (#646): its colours are its style.
+                DataRenderType::Tree(_) => {}
                 // An energy-level series' mapped transition values are SSOT
                 // (#203): each finite one widens the extent.
                 DataRenderType::EnergyLevels(levels) => {
@@ -563,6 +578,7 @@ impl ChartCtx<'_> {
                 | DataRenderType::BoxPlot(_)
                 | DataRenderType::RangeBars(_)
                 | DataRenderType::RangeLinks(_)
+                | DataRenderType::Ribbon(_)
                 | DataRenderType::Radar(_)
                 | DataRenderType::Ternary(TernarySeries { scatter: None, .. }) => {}
                 _ => {}
@@ -947,7 +963,7 @@ impl ChartCtx<'_> {
     }
 
     pub(crate) fn decoration_bounds(&self, target: &str) -> Result<JsValue, JsValue> {
-        let (config, _, _) = self.display_config()?;
+        let (config, _, scale) = self.display_config()?;
         let annotations = self.c.view.annotation_map();
         if let Some(b) = annotations
             .entries()
@@ -961,8 +977,24 @@ impl ChartCtx<'_> {
             });
             return to_js(&value);
         }
-        let id = self.c.hitmap.find(target);
         let measure = CpuTextMeasure::for_style(&config.draw_style);
+        // The size legend reads its series (#798), drawn at the display's
+        // scale.
+        if let Some(part) = renderer::size_legend::SizeLegendRef::from_element_id(target) {
+            let value = renderer::size_legend::size_legend_selection_box(
+                &config,
+                self.chart_series()?,
+                part,
+                &measure,
+                scale,
+            )
+            .map(|b| {
+                let r = b.rect();
+                serde_json::json!({ "rect": [r.x, r.y, r.width, r.height], "handles": [] })
+            });
+            return to_js(&value);
+        }
+        let id = self.c.hitmap.find(target);
         let value = id
                 .and_then(|id| self.c.hitmap.selection_box(id, &config, &measure))
                 .map(|b| {
@@ -1038,6 +1070,47 @@ impl ChartCtx<'_> {
             .get(index)
             .ok_or_else(|| web_error("not_found", format!("no subplot {index}")))?;
         to_js(&subplot.config.chart_area.0)
+    }
+
+    /// Dock subplot `index` to a side of another panel's plot (#647), or
+    /// undock it with `null`. A dock links the axis the track shares to
+    /// the panel it docks to, as `Subplot::docked` does; undocking keeps
+    /// the links and the frame where it was.
+    pub(crate) fn set_subplot_dock(&mut self, index: usize, dock: JsValue) -> Result<(), JsValue> {
+        let dock: Option<renderer::TrackDock> = if dock.is_null() || dock.is_undefined() {
+            None
+        } else {
+            Some(from_js(&dock, "dock").map_err(|_| {
+                web_error(
+                    "invalid_argument",
+                    "the dock must be { parent, side, gap?, thickness } or null",
+                )
+            })?)
+        };
+        let mut config = self.chart_config()?.clone();
+        check_subplot(index, config.subplots.len())?;
+        let subplot = config
+            .subplots
+            .get_mut(index)
+            .ok_or_else(|| web_error("not_found", format!("no subplot {index}")))?;
+        if let Some(dock) = dock {
+            if dock.side.shares_x() {
+                subplot.link_x = Some(dock.parent);
+            } else {
+                subplot.link_y = Some(dock.parent);
+            }
+        }
+        subplot.dock = dock;
+        self.replace_chart_config(config)
+    }
+
+    pub(crate) fn subplot_dock(&self, index: usize) -> Result<JsValue, JsValue> {
+        let subplots = &self.chart_config()?.subplots;
+        check_subplot(index, subplots.len())?;
+        let subplot = subplots
+            .get(index)
+            .ok_or_else(|| web_error("not_found", format!("no subplot {index}")))?;
+        to_js(&subplot.dock)
     }
 
     pub(crate) fn set_background(&mut self, color: JsValue) -> Result<(), JsValue> {

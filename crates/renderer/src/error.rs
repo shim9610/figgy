@@ -284,8 +284,9 @@ pub enum FiggyError {
 
     /// A vector export with data marks (`VectorData::Marks`, #752) of a
     /// document whose series `series_id` cannot be written as vector marks:
-    /// `reason` names what it draws. Nothing is written; the host exports
-    /// that document with `VectorData::Image`.
+    /// `reason` names what it draws. `series_id` is empty for a radial
+    /// chart, which has no series (#792). Nothing is written; the host
+    /// exports that document with `VectorData::Image`.
     VectorDataUnsupported {
         series_id: String,
         reason: &'static str,
@@ -432,6 +433,9 @@ impl std::fmt::Display for FiggyError {
                 "monotonic series {series_id}: the call would move its x mapping ({change:?}); \
                  the call takes the group's source"
             ),
+            Self::VectorDataUnsupported { series_id, reason } if series_id.is_empty() => {
+                write!(f, "{reason} cannot be exported as vector marks")
+            }
             Self::VectorDataUnsupported { series_id, reason } => write!(
                 f,
                 "series {series_id} cannot be exported as vector marks: {reason}"

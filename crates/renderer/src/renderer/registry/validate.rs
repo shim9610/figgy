@@ -51,6 +51,116 @@ pub(in crate::renderer) fn validate_renderer_series(
             validate_tri_mesh_series(pool, config, item, mesh)?;
             continue;
         }
+        // A ribbon reads only the columns it names (#649): its x and y
+        // columns stay empty.
+        if let Some(ribbon) = item.render_type.ribbon() {
+            for id in ribbon.columns() {
+                validate_registered_column(pool, id)?;
+            }
+            if ribbon.color_map.is_some() && config.series_chart(&item.series_id).colorbar.is_none()
+            {
+                return Err(FiggyError::InvalidSeriesConfig {
+                    series_id: item.series_id.clone(),
+                    kind: crate::RuleKind::RibbonColorbar,
+                });
+            }
+            if let Some(map) = &ribbon.size_map {
+                map.validate()
+                    .map_err(|reason| FiggyError::InvalidSeriesConfig {
+                        series_id: item.series_id.clone(),
+                        kind: reason.into_kind(),
+                    })?;
+            }
+            continue;
+        }
+        if let Some(polygons) = item.render_type.polygons() {
+            validate_polygon_series(pool, config, item, polygons)?;
+            continue;
+        }
+        // A tree reads a resident tree column, its distance column unless
+        // it is a cladogram, and collapses rows of its own tree (#646).
+        if let Some(tree) = item.render_type.tree() {
+            let invalid = |kind| FiggyError::InvalidSeriesConfig {
+                series_id: item.series_id.clone(),
+                kind,
+            };
+            let stats = pool
+                .tree_stats(tree.tree_column(item))
+                .ok_or_else(|| invalid(crate::RuleKind::TreeMissing))?;
+            if tree.depth == model::hierarchy::TreeDepth::Distance
+                && let Some(column) = tree.distance_column(item)
+            {
+                validate_registered_column(pool, column)?;
+            }
+            // On an ordered leaf axis leaf `r` stands in slot `r` (#647).
+            // A track's leaf axis is its link root's, which may not be
+            // copied in yet: this runs before the links are synced.
+            let leaf_x = tree.depth_axis == model::hierarchy::TreeAxis::Y;
+            let cell = match config.layer_of_series(&item.series_id) {
+                model::layer::LayerRef::Subplot(index)
+                | model::layer::LayerRef::SubplotOverlay(index, _) => {
+                    config.subplot_link_root(index, leaf_x)
+                }
+                _ => model::layer::CellRef::Parent,
+            };
+            let chart = match cell {
+                model::layer::CellRef::Subplot(index) => config
+                    .subplots
+                    .get(index)
+                    .map_or(config, |subplot| &subplot.config),
+                _ => config,
+            };
+            let leaf_axis = if leaf_x {
+                &chart.bottom_x
+            } else {
+                &chart.left_y
+            };
+            if let Some(order) = leaf_axis.category_order.as_deref()
+                && order.len() != stats.leaves as usize
+            {
+                return Err(invalid(crate::RuleKind::TreeCategoryOrderLeaves {
+                    leaves: u64::from(stats.leaves),
+                    categories: order.len() as u64,
+                }));
+            }
+            if let Some(&row) = tree.collapsed.as_deref().and_then(<[u32]>::last)
+                && row >= stats.nodes
+            {
+                return Err(invalid(crate::RuleKind::TreeCollapsedRow {
+                    row: u64::from(row),
+                    nodes: u64::from(stats.nodes),
+                }));
+            }
+            continue;
+        }
+        // A tile matrix (#648): its index columns (none in the dense
+        // layout), glyph and value columns, one value per entry each.
+        if let Some(tiles) = item.render_type.tile_matrix() {
+            let mut entries = None;
+            let named = [item.x_column.as_str(), item.y_column.as_str()]
+                .into_iter()
+                .filter(|id| !id.is_empty());
+            for id in named.chain(tiles.extra_columns()) {
+                let len = pool
+                    .column_len(id)
+                    .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_owned() })?;
+                match entries {
+                    None => entries = Some(len),
+                    Some(n) if n != len => {
+                        return Err(FiggyError::InvalidSeriesConfig {
+                            series_id: item.series_id.clone(),
+                            kind: crate::RuleKind::TileMatrixColumnLength {
+                                column: id.to_owned(),
+                                len,
+                                entries: n,
+                            },
+                        });
+                    }
+                    Some(_) => {}
+                }
+            }
+            continue;
+        }
         validate_registered_column(pool, &item.x_column)?;
         if let Some(boxes) = item.render_type.box_plot() {
             // A box plot reads a record and ragged columns, not columns,
@@ -239,6 +349,51 @@ pub(in crate::renderer) fn validate_tri_mesh_series(
             len: len(&mesh.values.column),
             triangles: u64::from(stats.triangles),
         }));
+    }
+    Ok(())
+}
+
+/// A polygon series' registration rules (#650), after the model's: its
+/// vertices are a resident ragged column (`x_column`) and a resident column
+/// with one value per vertex (`y_column`), its value or category column is
+/// resident with one row per polygon, and a value colouring has a
+/// colourbar. A streamed column is refused (rule 8). Only the statistics
+/// and the lengths are read, never a value. A later upload that shortens a
+/// column is not re-checked: the draw reads only the vertices both columns
+/// hold, and a polygon past the colour column's rows takes the colour a
+/// value that cannot be placed takes.
+pub(in crate::renderer) fn validate_polygon_series(
+    pool: &impl ColumnRegistration,
+    config: &Config,
+    item: &SeriesConfig,
+    polygons: &crate::PolygonSeries,
+) -> Result<()> {
+    let fail = |reason: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: item.series_id.clone(),
+        kind: reason,
+    };
+    let column = polygons.polygon_column();
+    for id in std::iter::once(item.y_column.as_str()).chain(column.map(|c| c.as_str())) {
+        if pool.is_streamed(id) {
+            return Err(fail(crate::RuleKind::StreamedPolygons));
+        }
+        validate_registered_column(pool, id)?;
+    }
+    let stats = pool
+        .ragged_stats(&item.x_column)
+        .ok_or_else(|| fail(crate::RuleKind::PolygonVertices))?;
+    if pool.column_len(&item.y_column) != Some(u64::from(stats.total)) {
+        return Err(fail(crate::RuleKind::PolygonVertices));
+    }
+    if let Some(column) = column
+        && pool.column_len(column) != Some(u64::from(stats.groups))
+    {
+        return Err(fail(crate::RuleKind::PolygonColumnLength));
+    }
+    if matches!(polygons.color_by, crate::PolygonColor::Value { .. })
+        && config.series_chart(&item.series_id).colorbar.is_none()
+    {
+        return Err(fail(crate::RuleKind::PolygonNeedsColorbar));
     }
     Ok(())
 }

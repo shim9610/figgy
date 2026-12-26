@@ -53,6 +53,14 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_PARALLEL_REASON.into(),
             });
         }
+        // Nor to trees (rule 8, #646): a node reads its parent's record
+        // and distance anywhere in the resident pool.
+        if series.render_type.tree().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedTree,
+            });
+        }
         // Nor to stems (rule 8, #206), although the error-bar path they
         // reuse streams.
         if matches!(
@@ -86,6 +94,14 @@ impl PrepareContext<'_> {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: streaming_runtime::STREAMED_TRI_MESH_REASON.into(),
+            });
+        }
+        // Nor to polygon series (rule 8, #650): a polygon reads its
+        // vertices anywhere in its resident ragged column.
+        if series.render_type.polygons().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: streaming_runtime::STREAMED_POLYGON_REASON.into(),
             });
         }
         // Nor to energy-level series (rule 8, #203): they are DataLess.
@@ -225,6 +241,39 @@ impl PrepareContext<'_> {
                 kind: crate::RuleKind::StreamedExtraTicks,
             });
         }
+        // Streaming is not extended to ticks, labels and titles on a moved
+        // axis line (#797, rule 8).
+        if [
+            &config.top_x,
+            &config.bottom_x,
+            &config.left_y,
+            &config.right_y,
+        ]
+        .into_iter()
+        .chain(
+            config
+                .overlays
+                .iter()
+                .flat_map(|overlay| [&overlay.y_axis, &overlay.x_axis]),
+        )
+        .any(|axis| {
+            axis.tick_place != crate::config::AxisPlace::Edge
+                || axis.label_place != crate::config::AxisPlace::Edge
+                || axis.title_place != crate::config::AxisTitlePlace::Edge
+                || axis.crossing_label != crate::config::CrossingLabel::Omit
+        }) {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedAxisPlace,
+            });
+        }
+        // Streaming is not extended to the size legend (#798, rule 8).
+        if config.size_legend.is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedSizeLegend,
+            });
+        }
         // A fill between two series needs index-aligned chunks of two streams,
         // which nonresident streaming cannot guarantee, and a stepped line's
         // arc prefix is not part of the streamed canonical scan. Both are
@@ -278,11 +327,27 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_RANGE_BARS_REASON.into(),
             });
         }
+        // Nor to tile matrices (#648, rule 8): an entry reads its index,
+        // glyph and value columns by their pool lanes.
+        if series.render_type.tile_matrix().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedTileMatrix,
+            });
+        }
         // Nor to range links (#357, rule 8): a link reads its bars' rows.
         if series.render_type.range_links().is_some() {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: crate::RuleKind::StreamedRangeLinks,
+            });
+        }
+        // Nor to ribbons (#649, rule 8): a link reads every column it names
+        // by its pool lane.
+        if series.render_type.ribbon().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedRibbon,
             });
         }
         // Nor to 3D charts: a surface and its floor read their grid from the

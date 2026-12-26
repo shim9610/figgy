@@ -125,6 +125,45 @@ fn all_shader_compilation_times_and_entry_coverage() {
                 pass,
             );
         }
+        // The ribbon pipelines (#649), created by the first frame that
+        // draws a ribbon and never prewarmed.
+        #[cfg(feature = "ribbon")]
+        {
+            let layouts = PreciseLayouts {
+                device: &renderer.device,
+                cache: renderer.pipeline_cache.as_ref(),
+                transform_bgl: &renderer.transform_bgl,
+                style_bgl: &renderer.style_bgl,
+                per_point_style_map_bgl: &renderer.per_point_style_map_bgl,
+                point_value_map_bgl: &renderer.point_value_map_bgl,
+                data_selection_bgl: &renderer.data_selection_bgl,
+                field_bgl: &renderer.field_bgl,
+                vector_bgl: &renderer.vector_bgl,
+                category_bar_data_bgl: &renderer.category_bar_data_bgl,
+                parallel_bgl: &renderer.parallel_bgl,
+                star_data_bgl: &renderer.star_data_bgl,
+                label_pipelines: renderer.contour_label_pipelines.as_ref(),
+                surface_format: renderer.surface_format,
+            };
+            for kind in RibbonPipeline::ALL {
+                renderer.pipelines.ensure_ribbon(kind, &layouts);
+            }
+        }
+        // The polygon pipelines (#650), created only when a panel draws a
+        // polygon series (the highlight when one is selected).
+        for pass in data_render::polygon::PolygonPass::ALL {
+            renderer.pipelines.ensure_polygon_pass(
+                &device,
+                renderer.pipeline_cache.as_ref(),
+                [
+                    &renderer.transform_bgl,
+                    &renderer.data_selection_bgl,
+                    &renderer.polygon_bgl,
+                ],
+                wgpu::TextureFormat::Rgba8Unorm,
+                pass,
+            );
+        }
         // The highlighted-row pipelines (#651), created by the first frame
         // that draws a highlight and never prewarmed.
         for kind in crate::renderer::HighlightPipeline::ALL {
@@ -253,6 +292,7 @@ fn all_shader_compilation_times_and_entry_coverage() {
                     | "pick_category_bar"
                     | "pick_box_plot"
                     | "pick_range_bar"
+                    | "pick_ribbon"
                     | "pick_violin"
                     | "pick_value_labels_bars"
                     | "pick_value_labels_boxes"
@@ -264,6 +304,8 @@ fn all_shader_compilation_times_and_entry_coverage() {
                     | "pick_reduce_data"
                     | "pick_reduce_parallel"
                     | "pick_reduce_tri_mesh"
+                    | "pick_tree"
+                    | "pick_reduce_tree"
                     | "scan_block"
             )
         ) {

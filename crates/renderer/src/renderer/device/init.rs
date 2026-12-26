@@ -153,6 +153,7 @@ impl Renderer {
         let surface_bgl = data_render::surface_mesh::create_surface_data_bind_group_layout(&device);
         let region_bgl =
             data_render::ternary_region::create_ternary_region_bind_group_layout(&device);
+        let polygon_bgl = data_render::polygon::create_polygon_bind_group_layout(&device);
         let vector_bgl = data_render::vector::create_vector_data_bind_group_layout(&device);
         let molecule_bgl = data_render::molecule::create_molecule_data_bind_group_layout(&device);
         let category_bar_data_bgl =
@@ -220,6 +221,7 @@ impl Renderer {
             neutral_point_value_map_bg,
             neutral_point_value_map_buffers,
             vector_emit: None,
+            export_pipelines: None,
             _neutral_point_value_map_charge: neutral_point_value_map_charge,
             view3d_value_map_bgl,
             data_selection_bgl,
@@ -227,6 +229,7 @@ impl Renderer {
             field_bgl,
             surface_bgl,
             region_bgl,
+            polygon_bgl,
             vector_bgl,
             molecule_bgl,
             category_bar_data_bgl,
@@ -357,6 +360,7 @@ impl Renderer {
         let surface_bgl = data_render::surface_mesh::create_surface_data_bind_group_layout(&device);
         let region_bgl =
             data_render::ternary_region::create_ternary_region_bind_group_layout(&device);
+        let polygon_bgl = data_render::polygon::create_polygon_bind_group_layout(&device);
         let vector_bgl = data_render::vector::create_vector_data_bind_group_layout(&device);
         let molecule_bgl = data_render::molecule::create_molecule_data_bind_group_layout(&device);
         let category_bar_data_bgl =
@@ -423,6 +427,7 @@ impl Renderer {
             neutral_point_value_map_bg,
             neutral_point_value_map_buffers,
             vector_emit: None,
+            export_pipelines: None,
             _neutral_point_value_map_charge: neutral_point_value_map_charge,
             view3d_value_map_bgl,
             data_selection_bgl,
@@ -430,6 +435,7 @@ impl Renderer {
             field_bgl,
             surface_bgl,
             region_bgl,
+            polygon_bgl,
             vector_bgl,
             molecule_bgl,
             category_bar_data_bgl,

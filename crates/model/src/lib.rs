@@ -24,11 +24,11 @@ pub mod layer;
 pub use annotation::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
     AnnotationKind, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap, AxisSpace, BoxStyle,
-    MeasuredText, NoteAlign, PixelSpace, ShapeStyle,
+    MeasuredText, NoteAlign, PixelSpace, ShapeArea, ShapeStyle,
 };
 pub use layer::{
-    AnnotationLayer, CellRef, InsetAnchor, InsetMarker, LayerRef, OverlayLayer, Subplot,
-    SubplotTextScale,
+    AnnotationLayer, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, OverlayLayer, Subplot,
+    SubplotTextScale, TrackDock,
 };
 pub mod format;
 pub mod genomic;
@@ -49,6 +49,7 @@ pub mod radial;
 pub mod resize;
 pub mod rule;
 pub mod select;
+pub mod size_legend;
 pub mod text;
 pub mod tick;
 pub use rule::RuleKind;
@@ -123,12 +124,15 @@ pub mod boxplot {
 pub mod cartoon;
 pub mod energy_levels;
 pub mod feynman;
+pub mod hierarchy;
 /// The series, selection and style types of the legacy chart documents,
 /// kept as readers for documents written before 0.13 (#496).
 pub mod legacy;
 pub mod molecule;
 pub mod parallel;
 pub mod polar;
+pub mod polygon;
+pub mod ribbon;
 pub mod ternary;
 pub mod tri_mesh;
 pub mod view3d;
@@ -143,6 +147,7 @@ pub use feynman::{
     FeynmanVertex, MomentumArrow, MomentumSide, ParticleLine, Propagator, TimeDirection,
     VertexMarker, VertexRole, Wiggle,
 };
+pub use hierarchy::{TreeAxis, TreeDepth, TreeNodeSet, TreeNodes, TreeSeries, TreeShape};
 pub use molecule::{
     MoleculeBonds, MoleculeColor, MoleculeRepresentation, MoleculeSeries, MoleculeStyle,
 };
@@ -150,6 +155,11 @@ pub use parallel::{ParallelAxis, ParallelOptions};
 pub use polar::{
     AngleMap, AngleUnit, GridShape, MAX_POLAR_ARC_PIECES, PolarGeometry, PolarInterpolation,
     PolarOptions,
+};
+pub use polygon::{PolygonCategory, PolygonColor, PolygonOutline, PolygonSeries};
+pub use ribbon::{
+    ArcSide, MAX_RIBBON_STROKE_WIDTH, RibbonAxis, RibbonEnd, RibbonLane, RibbonMode, RibbonOutline,
+    RibbonSeries,
 };
 pub use tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
 pub mod radar;

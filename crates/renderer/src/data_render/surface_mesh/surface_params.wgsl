@@ -20,7 +20,9 @@ struct SurfaceParams {
     wire_width_px: f32,
     /// What the ID pick writes for this series: its pick slot plus one.
     pick_id: u32,
-    _pad0: u32,
+    /// Output pixels per logical pixel: the material reads its unit in
+    /// logical pixels (#790).
+    display_scale: f32,
     _pad1: u32,
     /// Premultiplied.
     wire_color: vec4<f32>,

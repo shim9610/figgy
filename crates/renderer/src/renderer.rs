@@ -451,6 +451,11 @@ pub struct Renderer {
     /// The vector export's marker emit (#752), compiled on the first export
     /// with data marks.
     vector_emit: Option<vector_marks::VectorEmit>,
+    /// The export target's pipelines (#795): the export format at its
+    /// sample count, of the renderer's shader set, kept after an export so
+    /// the next one compiles only what it adds.
+    /// [`Self::release_export_pipelines`] drops them.
+    export_pipelines: Option<TargetPipelines>,
     _neutral_point_value_map_charge: crate::gpu_memory::SharedCharge,
     /// Group 3 of a 3D chart's mapped scatter entries: the value map and the
     /// camera in one group (#132).
@@ -469,6 +474,9 @@ pub struct Renderer {
     /// A ternary region fill's group 1 (the pool as storage and its
     /// params), group 0 the transform (`data_render::ternary_region`).
     region_bgl: wgpu::BindGroupLayout,
+    /// A polygon series' group 2 (the pool, its params and its colour
+    /// map), group 0 the transform (`data_render::polygon`, #650).
+    polygon_bgl: wgpu::BindGroupLayout,
     /// Vector data layout (pool + grid table + colourmap stops +
     /// `VectorParams`), group 2 of the assembled vector pipelines.
     vector_bgl: wgpu::BindGroupLayout,

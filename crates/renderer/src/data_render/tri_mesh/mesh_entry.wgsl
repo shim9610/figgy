@@ -517,10 +517,10 @@ const DATA_SELECTION_KIND_MESH_TRIANGLE: u32 = 5u;
 
 @group(1) @binding(4) var<uniform> data_selection: DataSelection;
 
-/// A highlighted row set's triangles (#651, SHADER_COMMON.md §5.33):
+/// A highlighted row set's triangles (#651, SHADER_COMMON.md §5.38):
 /// `indices.y` is the set's lane base in the pool, and instance `i` draws
 /// triangle `rows[i]`, outlined as a picked triangle is.
-const DATA_SELECTION_KIND_TRIANGLE_ROWS: u32 = 7u;
+const DATA_SELECTION_KIND_TRIANGLE_ROWS: u32 = 8u;
 
 /// The selection's triangles: the layer's own instances, or for a row set
 /// the triangle each instance's row names.

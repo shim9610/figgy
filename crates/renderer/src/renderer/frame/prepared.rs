@@ -20,6 +20,7 @@ pub(in crate::renderer) struct PreparedSeries {
     pub(in crate::renderer) selected_surface: Option<PreparedSurfaceLayer>,
     pub(in crate::renderer) highlighted_surface: Option<PreparedSurfaceLayer>,
     pub(in crate::renderer) region: Option<PreparedTernaryRegionLayer>,
+    pub(in crate::renderer) polygon: Option<PreparedPolygonLayer>,
     pub(in crate::renderer) bar: Option<PreparedBarLayer>,
     pub(in crate::renderer) violin: Option<PreparedCategoryBarLayer>,
     pub(in crate::renderer) category_bars: Option<PreparedCategoryBarLayer>,
@@ -31,6 +32,7 @@ pub(in crate::renderer) struct PreparedSeries {
     pub(in crate::renderer) stem: Option<PreparedErrorBarLayer>,
     pub(in crate::renderer) line: Option<PreparedLineLayer>,
     pub(in crate::renderer) parallel: Option<PreparedParallelLayer>,
+    pub(in crate::renderer) tree: Option<PreparedTreeLayer>,
     pub(in crate::renderer) line_extra: Option<PreparedStarLayer>,
     pub(in crate::renderer) scatter: Option<PreparedScatterLayer>,
     pub(in crate::renderer) line_3d: Option<PreparedLineLayer>,
@@ -302,6 +304,7 @@ impl PreparedSeries {
             selected_surface: layers.selected_surface.map(PreparedSurfaceLayer::own),
             highlighted_surface: layers.highlighted_surface.map(PreparedSurfaceLayer::own),
             region: layers.region.map(PreparedTernaryRegionLayer::own),
+            polygon: layers.polygon.map(PreparedPolygonLayer::own),
             field: layers.field.map(|layer| PreparedFieldLayer {
                 pipeline: layer.pipeline.clone(),
                 transform_bg: layer.transform_bg.clone(),
@@ -340,6 +343,7 @@ impl PreparedSeries {
             stem: layers.stem.map(PreparedErrorBarLayer::own),
             line: layers.line.map(PreparedLineLayer::own),
             parallel: layers.parallel.map(PreparedParallelLayer::own),
+            tree: layers.tree.map(PreparedTreeLayer::own),
             line_3d: layers.line_3d.map(PreparedLineLayer::own),
             scatter_3d: layers.scatter_3d.map(PreparedScatterLayer::own),
             vector_3d: layers.vector_3d.map(PreparedVectorLayer::own),
@@ -435,8 +439,8 @@ impl PreparedSeries {
 
     /// [`Self::layers`] with `transform` in place of every 2D layer's own
     /// transform bind group when given: the layers a `Panels` piece draws,
-    /// at its moved map (#200). The 3D, ternary region and parallel layers
-    /// keep theirs: those charts have no breaks.
+    /// at its moved map (#200). The 3D, ternary region, parallel and tree
+    /// layers keep theirs: those charts have no breaks.
     pub(in crate::renderer) fn layers_with<'a>(
         &'a self,
         piece: Option<PieceBinding<'a>>,
@@ -475,6 +479,7 @@ impl PreparedSeries {
                 .as_ref()
                 .map(PreparedSurfaceLayer::borrow),
             region: self.region.as_ref().map(PreparedTernaryRegionLayer::borrow),
+            polygon: self.polygon.as_ref().map(|layer| layer.borrow(transform)),
             field: self
                 .field
                 .as_ref()
@@ -534,6 +539,7 @@ impl PreparedSeries {
             stem: self.stem.as_ref().map(|layer| layer.borrow_with(transform)),
             line: self.line.as_ref().map(|layer| layer.borrow_with(piece)),
             parallel: self.parallel.as_ref().map(PreparedParallelLayer::borrow),
+            tree: self.tree.as_ref().map(PreparedTreeLayer::borrow),
             line_3d: self.line_3d.as_ref().map(PreparedLineLayer::borrow),
             scatter_3d: self.scatter_3d.as_ref().map(PreparedScatterLayer::borrow),
             vector_3d: self.vector_3d.as_ref().map(|layer| layer.borrow_with(None)),

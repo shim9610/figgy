@@ -35,6 +35,11 @@ pub(in crate::renderer) struct TargetPipelines {
     /// series. Created by the first frame that draws a highlight; never
     /// prewarmed.
     pub(in crate::renderer) highlight: [Option<wgpu::RenderPipeline>; HIGHLIGHT_PIPELINES],
+    /// A ribbon series' pipelines (#649), indexed by [`RibbonPipeline`]:
+    /// the links and the picked link, plain and genomic. Each is created
+    /// by the first frame that draws it; never prewarmed. Empty without
+    /// the `ribbon` feature.
+    pub(in crate::renderer) ribbon: [Option<wgpu::RenderPipeline>; RIBBON_PIPELINES],
     /// A 3D chart's scatter and line entries (#132), indexed by
     /// [`View3dPipeline`]: the depth-tested draws, their ID picks and the
     /// picked rings, each the plain pipeline with the height's vertex slot
@@ -99,6 +104,12 @@ pub(in crate::renderer) struct TargetPipelines {
     /// same module.
     pub(in crate::renderer) ternary_region_scan:
         Option<data_render::ternary_region::RingScanPipelines>,
+    /// A polygon series' fill and picked highlight (#650): the module and
+    /// its pipelines, indexed by [`data_render::polygon::PolygonPass`].
+    /// Compiled only when a polygon series is drawn.
+    pub(in crate::renderer) polygon_shader: Option<wgpu::ShaderModule>,
+    pub(in crate::renderer) polygon:
+        [Option<wgpu::RenderPipeline>; data_render::polygon::PolygonPass::ALL.len()],
     /// The histogram envelope's fill and scan, created with the first
     /// precise or mapped histogram.
     pub(in crate::renderer) bar_envelope: Option<data_render::bar_envelope::Pipelines>,
@@ -164,6 +175,51 @@ pub(in crate::renderer) fn draws_molecule(item: &PanelDraw<'_>) -> bool {
             .series
             .iter()
             .any(|series| series.config.render_type.molecule().is_some())
+}
+
+/// Whether polygon pass `pass` is drawn for `item` (#650): the fill
+/// wherever the panel draws a polygon series (precise mode only), the
+/// highlight only when the panel's visible selection names one of its
+/// polygons or one of its polygon series highlights a row set (#651).
+pub(in crate::renderer) fn draws_polygon_pass(
+    item: &PanelDraw<'_>,
+    pass: data_render::polygon::PolygonPass,
+) -> bool {
+    let polygons = |series_id: Option<&str>| {
+        item.series.iter().any(|series| {
+            effective_series_primitives(&item.chart_config.draw_style, &series.config.render_type)
+                .polygon
+                && series_id.is_none_or(|id| series.config.series_id == id)
+        })
+    };
+    match pass {
+        data_render::polygon::PolygonPass::Fill => polygons(None),
+        data_render::polygon::PolygonPass::Selection => {
+            let visible = item
+                .chart_config
+                .picked_data
+                .as_ref()
+                .is_none_or(|selection| selection.visible);
+            // A row set's highlight (#651) draws through the same entry.
+            let highlighted = visible
+                && item.series.iter().any(|series| {
+                    series.config.highlight_rows.is_some()
+                        && polygons(Some(series.config.series_id.as_str()))
+                });
+            highlighted
+                || item
+                    .chart_config
+                    .picked_data
+                    .as_ref()
+                    .filter(|selection| selection.visible)
+                    .is_some_and(|selection| {
+                        selection.refs.iter().any(|picked| {
+                            matches!(picked, crate::config::PickedDataRef::Polygon { .. })
+                                && polygons(Some(picked.series_id()))
+                        })
+                    })
+        }
+    }
 }
 
 /// Whether molecule pass `pass` is drawn for `item` (#560): the atoms and
@@ -612,6 +668,28 @@ impl TargetPipelines {
         }
     }
 
+    /// Create the ribbon pipeline `kind` when it is missing (#649);
+    /// nothing without the `ribbon` feature, which draws no ribbon.
+    #[cfg_attr(not(feature = "ribbon"), allow(unused_variables))]
+    pub(in crate::renderer) fn ensure_ribbon(
+        &mut self,
+        kind: RibbonPipeline,
+        layouts: &PreciseLayouts<'_>,
+    ) {
+        #[cfg(feature = "ribbon")]
+        if self.ribbon[kind as usize].is_none() {
+            self.ribbon[kind as usize] = create_ribbon_pipeline(
+                kind,
+                layouts.device,
+                layouts.cache,
+                &mut self.shaders,
+                layouts.ribbon(),
+                layouts.surface_format,
+                self.sample_count,
+            );
+        }
+    }
+
     /// Create the genomic entry `kind` when it is missing (#645); nothing
     /// without the `genomic` feature, which draws no genomic chart.
     #[cfg_attr(not(feature = "genomic"), allow(unused_variables))]
@@ -949,6 +1027,64 @@ impl TargetPipelines {
             pass,
         ));
         self.ternary_region[pass as usize] = pipeline;
+    }
+
+    /// Compile the polygon pipelines a draw of `items` needs (#650): the
+    /// fill for every planar chart with a polygon series, the highlight
+    /// when one of them has a picked polygon.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::renderer) fn ensure_polygon_pipelines(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        transform_bgl: &wgpu::BindGroupLayout,
+        selection_bgl: &wgpu::BindGroupLayout,
+        polygon_bgl: &wgpu::BindGroupLayout,
+        surface_format: wgpu::TextureFormat,
+        items: &[PanelDraw<'_>],
+    ) {
+        for pass in data_render::polygon::PolygonPass::ALL {
+            if items.iter().any(|item| draws_polygon_pass(item, pass)) {
+                self.ensure_polygon_pass(
+                    device,
+                    cache,
+                    [transform_bgl, selection_bgl, polygon_bgl],
+                    surface_format,
+                    pass,
+                );
+            }
+        }
+    }
+
+    /// Compile the polygon module and the one pipeline `pass` when they are
+    /// missing.
+    pub(in crate::renderer) fn ensure_polygon_pass(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        [transform_bgl, selection_bgl, polygon_bgl]: [&wgpu::BindGroupLayout; 3],
+        surface_format: wgpu::TextureFormat,
+        pass: data_render::polygon::PolygonPass,
+    ) {
+        if self.polygon[pass as usize].is_some() {
+            return;
+        }
+        let variant = self.shaders.set;
+        let sample_count = self.sample_count;
+        let shader = self
+            .polygon_shader
+            .get_or_insert_with(|| data_render::polygon::shader_module(device, variant));
+        self.polygon[pass as usize] = Some(data_render::polygon::create_polygon_pipeline(
+            device,
+            cache,
+            shader,
+            transform_bgl,
+            selection_bgl,
+            polygon_bgl,
+            surface_format,
+            sample_count,
+            pass,
+        ));
     }
 
     /// Compile the one 3D point pipeline `kind` when it is missing (#132);

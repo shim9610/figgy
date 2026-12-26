@@ -151,7 +151,9 @@ pub struct SurfaceParamsGpu {
     pub picked_r: u32,
     pub wire_width_px: f32,
     pub pick_id: u32,
-    pub _pad: [u32; 2],
+    /// Output pixels per logical pixel (#790).
+    pub display_scale: f32,
+    pub _pad: u32,
     pub wire_color: [f32; 4],
     pub(crate) material: super::MaterialGpu,
 }
@@ -755,7 +757,8 @@ pub(crate) fn surface_params_gpu(
         picked_r,
         wire_width_px,
         pick_id,
-        _pad: [0; 2],
+        display_scale: scale,
+        _pad: 0,
         wire_color,
         material: super::MaterialGpu::pack(
             style.material,

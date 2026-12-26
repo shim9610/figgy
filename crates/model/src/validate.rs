@@ -252,6 +252,13 @@ impl Config {
                 crate::RuleKind::ColorbarProbabilityAxis,
             ));
         }
+        // The size legend holds its own display rules (#798); the series it
+        // names is read where it is drawn and may be missing.
+        if let Some(legend) = &self.size_legend {
+            legend
+                .validate_rule()
+                .map_err(|kind| ConfigError::chart("size_legend", kind))?;
+        }
         let axes = [
             ("top_x", &self.top_x),
             ("bottom_x", &self.bottom_x),
@@ -575,6 +582,50 @@ impl Config {
                     },
                 });
             }
+            // Without the `hierarchy` feature the renderer draws no tree, so
+            // it refuses one by name (#620, #646).
+            if cfg!(not(feature = "hierarchy")) && item.render_type.is_hierarchy_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "hierarchy".into(),
+                    },
+                });
+            }
+            // Without the `tile_matrix` feature the renderer draws no tile
+            // matrix, so it refuses one by name (#620, #648).
+            if cfg!(not(feature = "tile_matrix")) && item.render_type.is_tile_matrix_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "tile_matrix".into(),
+                    },
+                });
+            }
+            // Without the `polygon` feature the renderer draws no polygon
+            // series, so it refuses one by name (#650).
+            if cfg!(not(feature = "polygon")) && item.render_type.is_polygon_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "polygon".into(),
+                    },
+                });
+            }
+            // Without the `ribbon` feature the renderer draws no ribbon, so
+            // it refuses one by name (#649).
+            if cfg!(not(feature = "ribbon")) && item.render_type.ribbon().is_some() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "ribbon".into(),
+                    },
+                });
+            }
             // A composed kind draws only the combinations it has a form for.
             let composition = match &item.render_type {
                 DataRenderType::Xy(xy) => xy.validate_rule(),
@@ -588,7 +639,7 @@ impl Config {
             })?;
         }
         type Rule = fn(&Config, &[SeriesConfig]) -> Result<(), crate::RuleKind>;
-        let rules: [(&'static str, Rule); 17] = [
+        let rules: [(&'static str, Rule); 22] = [
             ("category_bars", Config::validate_category_bars),
             ("box_plots", Config::validate_box_plots),
             ("range_bars", Config::validate_range_bars),
@@ -596,8 +647,10 @@ impl Config {
             ("radar", Config::validate_radar),
             ("ternary", Config::validate_ternary_series),
             ("parallel", Config::validate_parallel_series),
+            ("tree", Config::validate_tree_series),
             ("energy_levels", Config::validate_energy_levels),
             ("tri_mesh", Config::validate_tri_mesh_series),
+            ("polygons", Config::validate_polygon_series),
             ("molecule", Config::validate_molecule_series),
             ("cartoon", Config::validate_cartoon_series),
             ("feynman", Config::validate_feynman),
@@ -606,6 +659,9 @@ impl Config {
             ("rgb_image", Config::validate_rgb_image_series),
             ("line_offsets", Config::validate_line_offsets),
             ("monotonic", Config::validate_monotonic_series),
+            ("ribbon", Config::validate_ribbon_series),
+            ("tile_matrix", Config::validate_tile_matrix_series),
+            ("category_order", Config::validate_category_order_series),
         ];
         for (field, rule) in rules {
             if let Err(reason) = rule(self, series) {
@@ -665,6 +721,9 @@ impl Config {
         &self,
         item: &SeriesConfig,
     ) -> Result<(), (&'static str, crate::RuleKind)> {
+        if let Some(ribbon) = item.render_type.ribbon() {
+            return self.validate_ribbon_on_genomic(item, ribbon);
+        }
         let [x, y] = self.genomic_axes_of(item);
         for (field, axis, column) in [
             ("x_segment_column", x, &item.x_segment_column),
@@ -784,11 +843,16 @@ impl Config {
             DataRenderType::Parallel(_) => {
                 return Err(crate::RuleKind::PolarParallel);
             }
+            // A circular tree (#646): its rules are `validate_tree_series`'.
+            DataRenderType::Tree(_) => None,
             DataRenderType::EnergyLevels(_) => {
                 return Err(crate::RuleKind::PolarEnergyLevels);
             }
             DataRenderType::TriMesh(_) => {
                 return Err(crate::RuleKind::PolarTriMesh);
+            }
+            DataRenderType::Polygons(_) => {
+                return Err(crate::RuleKind::PolarPolygons);
             }
             DataRenderType::Molecule(_) => {
                 return Err(crate::RuleKind::MoleculeNeedsView3d);
@@ -804,6 +868,12 @@ impl Config {
             }
             DataRenderType::Ternary(_) => {
                 return Err(crate::RuleKind::PolarTernary);
+            }
+            // Ribbons along the angle axis (#649), checked with the
+            // ribbon rules.
+            DataRenderType::Ribbon(_) => None,
+            DataRenderType::TileMatrix(_) => {
+                return Err(crate::RuleKind::TileMatrixChart);
             }
         };
         if line == Some(false)

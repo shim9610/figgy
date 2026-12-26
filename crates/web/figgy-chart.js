@@ -47,8 +47,10 @@ const PAGE_CALLS = new Set([
   "registerFont",
   "registerRagged",
   "registerRecord",
-  "registerTriangles",
+  "registerTree",
   "removeRowSet",
+  "registerTriangles",
+  "removeTree",
   "removeTriangles",
   "requireShaderSet",
   "setPoolAutoGrowth",
@@ -296,6 +298,28 @@ export class FiggyPage {
       () => this.raw._beginExportMonotonic(chart, "pdf", scale, sources));
   }
 
+  // Compile what chart `chart`'s export at `scale` draws with, without
+  // drawing it, and keep it for the next export (#795): for example while
+  // an export dialog is open. Resolves once prepared.
+  async prepareExport(chart, scale) {
+    for (;;) {
+      const step = this.raw._beginPrepareExport(chart, scale);
+      try {
+        if (step.next() !== "wait") {
+          return;
+        }
+        await step.wait();
+      } finally {
+        step.free();
+      }
+    }
+  }
+
+  // Drop the export pipelines the renderer keeps between exports (#795).
+  releaseExportPipelines() {
+    this.raw.releaseExportPipelines();
+  }
+
   // Compact the page's columns and drop the unused pool slab, in steps;
   // resolves to `gpuMemoryStatus()`.
   async releaseUnusedGpuMemory() {
@@ -447,6 +471,8 @@ export class FiggyPage {
       exportPng: (scale) => page.exportPng(id, scale),
       exportSvg: (scale, options) => page.exportSvg(id, scale, options),
       exportPdf: (scale, options) => page.exportPdf(id, scale, options),
+      prepareExport: (scale) => page.prepareExport(id, scale),
+      releaseExportPipelines: () => page.releaseExportPipelines(),
       exportPngWithBackground: (scale, background) =>
         runExport(raw, () => raw._beginRadialExportPng(id, scale, background)),
       firstFrameReady: async () => {
@@ -824,6 +850,9 @@ export class FiggyPage {
         await page.mapLoad(id, archive());
         return runExport(raw, () => raw._beginMapExportPngLinked(id, scale));
       },
+      // A map's export draws with its own pipelines (#795).
+      prepareExport: (scale) => page.prepareExport(id, scale),
+      releaseExportPipelines: () => page.releaseExportPipelines(),
     };
     return new Proxy(own, {
       get(target, name) {
@@ -859,6 +888,8 @@ export class FiggyPage {
       exportPngMonotonic: (scale, sources) => page.exportPngMonotonic(id, scale, sources),
       exportSvgMonotonic: (scale, sources) => page.exportSvgMonotonic(id, scale, sources),
       exportPdfMonotonic: (scale, sources) => page.exportPdfMonotonic(id, scale, sources),
+      prepareExport: (scale) => page.prepareExport(id, scale),
+      releaseExportPipelines: () => page.releaseExportPipelines(),
       releaseUnusedGpuMemory: () => page.releaseUnusedGpuMemory(),
       firstFrameReady: () => page.firstFrameReady(id),
       seriesReady: () => page.seriesReady(id),
@@ -2374,6 +2405,19 @@ export class FiggyChartElement extends HTMLElement {
     return this.#runKernelOperation("export", (kernel) => kernel.exportPdf(scale, options));
   }
 
+  // Compile and keep what `exportPng`, `exportSvg` or `exportPdf` at
+  // `scale` draw with, without drawing (#795), so the export that follows
+  // compiles nothing. Streaming is not extended: a streamed chart rejects.
+  async prepareExport(scale = 1.0) {
+    if (this.#streamReplay) throw figgyError("streamed_source", "prepareExport does not support streamed sources");
+    return this.#runKernelOperation("export", (kernel) => kernel.prepareExport(scale));
+  }
+
+  // Drop the export pipelines kept between exports (#795).
+  releaseExportPipelines() {
+    this.#kernel?.releaseExportPipelines();
+  }
+
   // An export at another scale than the screen's maps a monotonic series'
   // plot to other device pixels: these take each group's whole source,
   // `[{ group, start, interval, data, stride?, columns? }]` (#271).
@@ -3341,6 +3385,7 @@ export class FiggyChartElement extends HTMLElement {
     return this.#mutateChart("updateRegisterColumnF64", id, data);
   }
   removeColumn(id) { return this.#mutateChart("removeColumn", id); }
+  removeColumns(ids) { return this.#mutateChart("removeColumns", ids); }
   setSeriesLabel(seriesId, label) { return this.#mutateChart("setSeriesLabel", seriesId, label); }
   removeSeries(seriesId) { return this.#mutateChart("removeSeries", seriesId); }
   autoFitX(column, padding) { return this.#mutateChart("autoFitX", column, padding); }
@@ -3571,6 +3616,11 @@ export class FiggyChartElement extends HTMLElement {
     return this.#mutateChart("setSubplotArea", index, objectArg(area, "area"));
   }
   subplotArea(index) { return this.#kernelForCall().subplotArea(index); }
+  // `dock`: `{ parent, side, gap?, thickness }` (#647), or null to undock.
+  setSubplotDock(index, dock) {
+    return this.#mutateChart("setSubplotDock", index, dock ?? null);
+  }
+  subplotDock(index) { return this.#kernelForCall().subplotDock(index); }
   setSubplotBackground(index, color) {
     return this.#mutateChart("setSubplotBackground", index, color ?? null);
   }
@@ -3729,6 +3779,13 @@ export class FiggyChartElement extends HTMLElement {
     return this.#mutateChart("selectAnnotation", id ?? undefined);
   }
   selectedAnnotation() { return this.#kernelForCall().selectedAnnotation() ?? null; }
+
+  // Linked selection (#651): a row set column (a Uint32Array of rows) that
+  // a series highlights through `highlight_rows`, and the rows a series has
+  // selected, to pass to another chart's row set.
+  upsertRowSet(id, rows) { return this.#mutateChart("upsertRowSet", id, rows); }
+  removeRowSet(id) { return this.#mutateChart("removeRowSet", id); }
+  selectedRows(seriesId) { return this.#kernelForCall().selectedRows(seriesId); }
   setAnnotationsVisible(visible) {
     return this.#mutateChart("setAnnotationsVisible", visible);
   }
@@ -3777,13 +3834,10 @@ export class FiggyChartElement extends HTMLElement {
     return this.#mutateChart("registerTriangles", id, indices);
   }
   removeTriangles(id) { return this.#mutateChart("removeTriangles", id); }
-
-  // Linked selection (#651): a row set column (a Uint32Array of rows) that
-  // a series highlights through `highlight_rows`, and the rows a series has
-  // selected, to pass to another chart's row set.
-  upsertRowSet(id, rows) { return this.#mutateChart("upsertRowSet", id, rows); }
-  removeRowSet(id) { return this.#mutateChart("removeRowSet", id); }
-  selectedRows(seriesId) { return this.#kernelForCall().selectedRows(seriesId); }
+  // A tree column (#646): `parents`, a Uint32Array of each node's parent
+  // row in pre-order, 0xFFFFFFFF for a root.
+  registerTree(id, parents) { return this.#mutateChart("registerTree", id, parents); }
+  removeTree(id) { return this.#mutateChart("removeTree", id); }
 }
 
 if (!customElements.get("figgy-chart")) {

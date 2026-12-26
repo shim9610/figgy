@@ -1,5 +1,5 @@
 // The highlight entry of a monotonic line (#651, #271, SHADER_COMMON.md
-// §5.32): the rows a series highlights are logical sample indices, and the
+// §5.37): the rows a series highlights are logical sample indices, and the
 // envelope keeps at most 4 points per pixel column, so a highlighted sample
 // is drawn on the pixel column that holds it, over that column's envelope
 // span. One instance per row of the set: the column comes from the sample

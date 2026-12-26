@@ -35,6 +35,11 @@ mod tick_format;
 pub use tick_format::*;
 mod side_tag;
 pub(crate) use side_tag::*;
+mod size_legend;
+pub use size_legend::{
+    MARKER_SHAPE_SCALE, MARKER_STAR_SCALE, emit_size_legend, size_legend_bounds, size_legend_hit,
+    size_legend_markers, size_legend_selection_box,
+};
 mod box3d;
 pub(crate) use box3d::box_label_reach as box3d_label_reach;
 mod parallel;
@@ -43,7 +48,13 @@ pub(crate) use polar::polar_angle_label_ring;
 pub use polar::{PolarBarRow, RadialLabelRay, choose_radial_label_ray};
 pub(crate) use polar::{label_title_gap, polar_title_shift};
 #[cfg(test)]
+mod cross_place_tests;
+#[cfg(test)]
 mod extra_ticks_tests;
+#[cfg(all(test, feature = "genomic"))]
+mod genomic_ticks_tests;
+#[cfg(test)]
+mod size_legend_tests;
 mod ternary;
 pub(crate) use ternary::ternary_label_reach;
 
@@ -66,6 +77,7 @@ pub(crate) use ternary::ternary_label_reach;
 /// ([`timestamp_plan_sides`]); all `false` without a data area.
 pub fn emit_chart_chrome(
     config: &Config,
+    series: &[crate::data_config::SeriesConfig],
     measure: &dyn MeasureText,
     sink: &mut dyn Sink,
     scale: f32,
@@ -84,16 +96,8 @@ pub fn emit_chart_chrome(
     };
     // The Cartesian walks take the plot rectangle.
     let plot = data_area_rect(&da);
-    let (top, right) = (
-        drawn_axis(config, &Side::Top),
-        drawn_axis(config, &Side::Right),
-    );
-    let axis_of = |side: &Side| match side {
-        Side::Top => top.as_ref(),
-        Side::Bottom => &config.bottom_x,
-        Side::Left => &config.left_y,
-        Side::Right => right.as_ref(),
-    };
+    let drawn = CHART_SIDES.map(|side| drawn_axis(config, &side));
+    let axis_of = |side: &Side| drawn[side_index(side)].as_ref();
     // The one plan of each axis in this pass, in `CHART_SIDES` order.
     let plans = CHART_SIDES.map(|side| timestamp_tick_plan(axis_of(&side), side, &plot, measure));
     let plan_of = |side: &Side| plans[side_index(side)].as_ref();
@@ -194,6 +198,8 @@ pub fn emit_chart_chrome(
     }
     emit_element(config, &Element::ChartTitle, measure, sink);
     emit_element(config, &Element::Legend, measure, sink);
+    // The size legend reads its series' size map (#798).
+    emit_size_legend(config, series, None, measure, sink, scale);
     plans.each_ref().map(Option::is_some)
 }
 
@@ -233,18 +239,47 @@ pub fn timestamp_plan_sides(config: &Config, plot: &RectF, measure: &dyn Measure
 /// other axis as it is.
 pub(crate) fn drawn_axis<'a>(config: &'a Config, side: &Side) -> std::borrow::Cow<'a, AxisOptions> {
     let (axis, partner) = match side {
-        Side::Top => (&config.top_x, &config.bottom_x),
-        Side::Bottom => return std::borrow::Cow::Borrowed(&config.bottom_x),
-        Side::Left => return std::borrow::Cow::Borrowed(&config.left_y),
-        Side::Right => (&config.right_y, &config.left_y),
+        Side::Top => (&config.top_x, Some(&config.bottom_x)),
+        Side::Bottom => (&config.bottom_x, None),
+        Side::Left => (&config.left_y, None),
+        Side::Right => (&config.right_y, Some(&config.left_y)),
     };
-    match crate::layout::mirrored_breaks(axis, partner) {
+    let mut drawn = match partner.and_then(|partner| crate::layout::mirrored_breaks(axis, partner))
+    {
         Some(breaks) => {
             let mut mirrored = axis.clone();
             mirrored.breaks = Some(breaks);
             std::borrow::Cow::Owned(mirrored)
         }
         None => std::borrow::Cow::Borrowed(axis),
+    };
+    // Tracks docked to this side (#647): the axis' line, ticks and labels
+    // are drawn past them, a detached-axis translation the document never
+    // stores. An axis crossing the plot (`cross_at`) stays where it
+    // crosses.
+    let band = docked_shift(config, side, axis);
+    if band != 0.0 {
+        drawn.to_mut().line_offset += band;
+    }
+    drawn
+}
+
+/// The translation tracks docked to `side` of a rectangular chart give its
+/// axis there (#647), in the detached-axis sign of `axis_offset`: outward
+/// on every side. Zero without tracks, for an axis crossing the plot and
+/// off the rectangular chart.
+pub(crate) fn docked_shift(config: &Config, side: &Side, axis: &AxisOptions) -> f32 {
+    if !matches!(
+        config.coordinates,
+        crate::coordinates::Coordinates::Cartesian
+    ) || axis.cross_at.is_some()
+    {
+        return 0.0;
+    }
+    let band = config.docked_band(side);
+    match side {
+        Side::Left | Side::Top => -band,
+        Side::Right | Side::Bottom => band,
     }
 }
 
@@ -269,16 +304,8 @@ pub fn emit_part_of(
                 | Element::ColorBarAxis
         );
     };
-    let (top, right) = (
-        drawn_axis(config, &Side::Top),
-        drawn_axis(config, &Side::Right),
-    );
-    let axis_of = |side: &Side| match side {
-        Side::Top => top.as_ref(),
-        Side::Bottom => &config.bottom_x,
-        Side::Left => &config.left_y,
-        Side::Right => right.as_ref(),
-    };
+    let drawn = CHART_SIDES.map(|side| drawn_axis(config, &side));
+    let axis_of = |side: &Side| drawn[side_index(side)].as_ref();
     match element {
         Element::CategoryLabel(index) => {
             if config.polar().is_some() {

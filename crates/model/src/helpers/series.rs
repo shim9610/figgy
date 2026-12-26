@@ -407,6 +407,7 @@ impl SeriesConfig {
                 connector: None,
                 slot_width: None,
                 labels: crate::defaults::category_bar_series_labels(),
+                overrides: None,
             }),
         )
     }
@@ -712,6 +713,7 @@ impl SeriesConfig {
             | DataRenderType::BoxPlot(BoxSeries { color: c, .. })
             | DataRenderType::RangeBars(RangeBarSeries { color: c, .. })
             | DataRenderType::RangeLinks(RangeLinkSeries { color: c, .. })
+            | DataRenderType::Ribbon(crate::ribbon::RibbonSeries { color: c, .. })
             | DataRenderType::Radar(RadarPolygonSeries { color: c, .. }) => *c = color,
             DataRenderType::Ternary(TernarySeries { scatter, line, .. }) => {
                 if let Some(scatter) = scatter {
@@ -725,6 +727,8 @@ impl SeriesConfig {
             | DataRenderType::Parallel(ParallelSeries { line, .. }) => {
                 line.line_color = color;
             }
+            // A tree's edges; its dots follow the line colour unless set.
+            DataRenderType::Tree(tree) => tree.line.line_color = color,
             DataRenderType::MonotonicLine(series) => series.line.line_color = color,
             // A molecule takes one colour for every atom (#560).
             DataRenderType::Molecule(molecule) => {
@@ -742,9 +746,14 @@ impl SeriesConfig {
                     .with_color(crate::cartoon::CartoonColor::Uniform(color));
                 cartoon.style = Some(style);
             }
+            // The series colour: the fill under a single colouring, the
+            // fallback of a category without an entry (#650).
+            DataRenderType::Polygons(polygons) => polygons.color = color,
+            // A tile matrix takes its colours from its glyph table (#648).
             DataRenderType::RgbImage(_)
             | DataRenderType::EnergyLevels(_)
-            | DataRenderType::Feynman(_) => {}
+            | DataRenderType::Feynman(_)
+            | DataRenderType::TileMatrix(_) => {}
         }
         self
     }
@@ -874,6 +883,7 @@ impl SeriesConfig {
             })
             | DataRenderType::Streamlines(StreamlineSeries { line, .. })
             | DataRenderType::Parallel(ParallelSeries { line, .. }) => visit(line),
+            DataRenderType::Tree(tree) => visit(&mut tree.line),
             DataRenderType::MonotonicLine(series) => visit(&mut series.line),
             DataRenderType::Field(FieldSeries {
                 contour: Some(contour),

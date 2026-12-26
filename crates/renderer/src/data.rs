@@ -109,6 +109,12 @@ pub(crate) enum PairDst<'a> {
         /// `dst`'s length in bytes.
         len: usize,
     },
+    /// Nowhere: an observe-only writer's (`ColumnPairWriter::observe_only`)
+    /// destination of `len` bytes, which drops every block. The tree layout
+    /// pass reads a source's values through it (#646).
+    Discard {
+        len: usize,
+    },
 }
 
 impl<'a> From<wgpu::WriteOnly<'a, [u8]>> for PairDst<'a> {
@@ -122,7 +128,7 @@ impl PairDst<'_> {
     pub(crate) fn len(&self) -> usize {
         match self {
             Self::Mapped(dst) => dst.len(),
-            Self::Queued { len, .. } => *len,
+            Self::Queued { len, .. } | Self::Discard { len } => *len,
         }
     }
 
@@ -145,6 +151,7 @@ impl PairDst<'_> {
                     queue.write_buffer(buffer, *offset + at as u64, bytes);
                 }
             }
+            Self::Discard { .. } => {}
         }
     }
 }
@@ -213,6 +220,19 @@ impl<'a> ColumnPairWriter<'a> {
         let mut writer = Self::new(dst, out_of_range);
         writer.observer = Some(observer);
         writer
+    }
+
+    /// A writer of `values` pairs that stores nothing and hands every
+    /// write to `observer`: how the tree layout pass reads the host's parent
+    /// source, which only writes (#646). A write outside `0..values` sets
+    /// `out_of_range` and is not observed.
+    pub(crate) fn observe_only(
+        values: usize,
+        out_of_range: &'a std::cell::Cell<bool>,
+        observer: &'a mut dyn FnMut(usize, f32, f32),
+    ) -> Self {
+        let len = values.saturating_mul(COLUMN_VALUE_BYTES);
+        Self::new_observed(PairDst::Discard { len }, out_of_range, observer)
     }
 
     #[cfg(test)]

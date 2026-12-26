@@ -60,7 +60,7 @@ fn sector_surface(h: Hit,s: Sector) -> vec3<f32> {
     let direction=vec3(-h.p.y*ca-h.p.x*sa,-h.p.y*sa+h.p.x*ca,0.0);
     let tangent=normalize(direction-h.n*dot(h.n,direction)+vec3(0.000001,0.0,0.0));
     return material_surface(s.material,s.color.rgb,h.p,h.n,-rd,normalize(s.light.xyz),tangent,
-        vec2(length(h.p.xy),atan2(turned.y,turned.x)*2.0),s.geometry.z);
+        vec2(length(h.p.xy),atan2(turned.y,turned.x)*2.0),s.geometry.z,s.effects.x);
 }
 // `surface` inked with the outline of sector `s` where the sample at `pixel`
 // hits it at `h`. Taken per sample, so the ink keeps its antialiasing.

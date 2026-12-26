@@ -249,6 +249,125 @@ impl GenomicPipeline {
     }
 }
 
+/// The ribbon pipelines (`TargetPipelines::ribbon`, #649).
+pub(in crate::renderer) const RIBBON_PIPELINES: usize = 4;
+
+/// One of a ribbon series' pipelines (`TargetPipelines::ribbon`, #649):
+/// its links and the picked link's highlight, from the ribbon module, and
+/// the same two from the genomic ribbon module for a series whose
+/// intervals run along a genomic axis (the start table beside the
+/// transform in group 0). Each binds the category bar data layout as group
+/// 3 and has no vertex buffers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::renderer) enum RibbonPipeline {
+    Draw = 0,
+    Selection = 1,
+    GenomicDraw = 2,
+    GenomicSelection = 3,
+}
+
+// `TargetPipelines::ribbon` is indexed by `kind as usize` (#152).
+const _: () = assert!(RibbonPipeline::GenomicSelection as usize + 1 == RIBBON_PIPELINES);
+
+impl RibbonPipeline {
+    pub(in crate::renderer) const ALL: [Self; RIBBON_PIPELINES] = [
+        Self::Draw,
+        Self::Selection,
+        Self::GenomicDraw,
+        Self::GenomicSelection,
+    ];
+
+    /// The draw or highlight of a series on a genomic axis or not.
+    #[cfg_attr(not(feature = "ribbon"), allow(dead_code))]
+    pub(in crate::renderer) fn of(selection: bool, genomic: bool) -> Self {
+        match (selection, genomic) {
+            (false, false) => Self::Draw,
+            (true, false) => Self::Selection,
+            (false, true) => Self::GenomicDraw,
+            (true, true) => Self::GenomicSelection,
+        }
+    }
+
+    /// The label of the pipeline [`create_ribbon_pipeline`] builds, which
+    /// the browser's background compile is keyed by (#299).
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Draw => "figgy ribbon pipeline",
+            Self::Selection => "figgy selected ribbon pipeline",
+            Self::GenomicDraw => "figgy ribbon genomic pipeline",
+            Self::GenomicSelection => "figgy selected ribbon genomic pipeline",
+        }
+    }
+
+    #[cfg(feature = "ribbon")]
+    fn genomic(self) -> bool {
+        matches!(self, Self::GenomicDraw | Self::GenomicSelection)
+    }
+}
+
+/// The ribbon pipeline `kind` over `[transform, style, style map, category
+/// bar data]`, group 0 widened with the start table for a genomic kind.
+#[cfg(feature = "ribbon")]
+pub(super) fn create_ribbon_pipeline(
+    kind: RibbonPipeline,
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shaders: &mut data_render::ShaderModules,
+    [
+        transform_bgl,
+        style_bgl,
+        style_map_bgl,
+        category_bar_data_bgl,
+    ]: [&wgpu::BindGroupLayout; 4],
+    surface_format: wgpu::TextureFormat,
+    sample_count: u32,
+) -> Option<wgpu::RenderPipeline> {
+    let entries = match kind {
+        RibbonPipeline::Draw | RibbonPipeline::GenomicDraw => ("vs_ribbon", "fs_ribbon"),
+        RibbonPipeline::Selection | RibbonPipeline::GenomicSelection => {
+            ("vs_ribbon_selection", "fs_ribbon_selection")
+        }
+    };
+    if kind.genomic() {
+        #[cfg(feature = "genomic")]
+        {
+            // The layout the panels' genomic bind groups were made with
+            // (see `create_genomic_pipeline`).
+            let genomic_bgl = data_render::create_genomic_transform_bind_group_layout(device);
+            return Some(data_render::create_category_axis_pipeline(
+                device,
+                cache,
+                shaders.ribbon_genomic(),
+                [
+                    &genomic_bgl,
+                    style_bgl,
+                    style_map_bgl,
+                    category_bar_data_bgl,
+                ],
+                surface_format,
+                sample_count,
+                (entries.0, entries.1, kind.label()),
+            ));
+        }
+        #[cfg(not(feature = "genomic"))]
+        return None;
+    }
+    Some(data_render::create_category_axis_pipeline(
+        device,
+        cache,
+        shaders.ribbon(),
+        [
+            transform_bgl,
+            style_bgl,
+            style_map_bgl,
+            category_bar_data_bgl,
+        ],
+        surface_format,
+        sample_count,
+        (entries.0, entries.1, kind.label()),
+    ))
+}
+
 /// The genomic pipeline `kind` over the layouts `[transform, style, style
 /// map, value map, category bar data]` (the plain markers read the first
 /// two, the range bars all but the value map), group 0 widened with the
@@ -828,7 +947,7 @@ thread_local! {
 }
 
 /// The precise pipelines (`TargetPipelines::precise`, #341).
-pub(in crate::renderer) const PRECISE_PIPELINES: usize = 45;
+pub(in crate::renderer) const PRECISE_PIPELINES: usize = 51;
 
 /// One of a target's precise (unstyled) pipelines (`TargetPipelines::precise`,
 /// #341): the one table that frame preparation, the prewarm and the format
@@ -900,11 +1019,23 @@ pub(in crate::renderer) enum PrecisePipeline {
     /// The value labels of range bar series (#626).
     ValueLabelRange = 43,
     ValueLabelRangeSelection = 44,
+    /// The cells and glyphs of a tile matrix series (#648).
+    TileMatrix = 45,
+    /// The picked entry's highlight.
+    TileMatrixSelection = 46,
+    /// The edges of a tree series (#646), from the tree module.
+    Tree = 47,
+    /// The picked node's subtree redraw.
+    TreeSelection = 48,
+    /// A tree series' node markers.
+    TreeDot = 49,
+    /// A tree series' collapsed wedges.
+    TreeWedge = 50,
 }
 
 // `TargetPipelines::precise` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(PrecisePipeline::ValueLabelRangeSelection as usize + 1 == PRECISE_PIPELINES);
+const _: () = assert!(PrecisePipeline::TreeWedge as usize + 1 == PRECISE_PIPELINES);
 
 impl PrecisePipeline {
     /// Every kind, in the order the prewarm creates them.
@@ -954,6 +1085,12 @@ impl PrecisePipeline {
         Self::ContourLabel,
         Self::RangeLink,
         Self::RangeLinkSelection,
+        Self::TileMatrix,
+        Self::TileMatrixSelection,
+        Self::Tree,
+        Self::TreeSelection,
+        Self::TreeDot,
+        Self::TreeWedge,
     ];
 
     /// The prewarm's progress stage for this kind (#299).
@@ -1004,6 +1141,12 @@ impl PrecisePipeline {
             Self::ContourLabel => "contour labels",
             Self::RangeLink => "range links",
             Self::RangeLinkSelection => "selected range link",
+            Self::Tree => "tree edges",
+            Self::TreeSelection => "selected tree clade",
+            Self::TreeDot => "tree nodes",
+            Self::TreeWedge => "collapsed tree wedges",
+            Self::TileMatrix => "tile matrix",
+            Self::TileMatrixSelection => "selected tile matrix entry",
         }
     }
 
@@ -1057,6 +1200,12 @@ impl PrecisePipeline {
             Self::ContourLabel => "figgy contour label pipeline",
             Self::RangeLink => "figgy range link columnar pipeline",
             Self::RangeLinkSelection => "figgy selected range link columnar pipeline",
+            Self::Tree => "figgy tree edge pipeline",
+            Self::TreeSelection => "figgy selected tree clade pipeline",
+            Self::TreeDot => "figgy tree node pipeline",
+            Self::TreeWedge => "figgy tree wedge pipeline",
+            Self::TileMatrix => "figgy tile matrix pipeline",
+            Self::TileMatrixSelection => "figgy selected tile matrix entry pipeline",
         }
     }
 
@@ -1116,6 +1265,13 @@ impl PrecisePipeline {
                 || !matches!(self, Self::Errorbar | Self::ErrorbarMapped))
             && (cfg!(feature = "parallel")
                 || !matches!(self, Self::LineParallel | Self::LineParallelSelection))
+            && (cfg!(feature = "hierarchy")
+                || !matches!(
+                    self,
+                    Self::Tree | Self::TreeSelection | Self::TreeDot | Self::TreeWedge
+                ))
+            && (cfg!(feature = "tile_matrix")
+                || !matches!(self, Self::TileMatrix | Self::TileMatrixSelection))
     }
 
     /// The lane mask of this kind's draw when every column it binds is
@@ -1189,6 +1345,8 @@ impl PrecisePipeline {
             Self::FieldSelectionLabelled => "field_selection_labelled",
             Self::ContourLabel => "contour_label",
             Self::RangeLink | Self::RangeLinkSelection => "bar_range_link",
+            Self::Tree | Self::TreeSelection | Self::TreeDot | Self::TreeWedge => "tree",
+            Self::TileMatrix | Self::TileMatrixSelection => "tile_matrix",
         }
     }
 
@@ -1311,6 +1469,17 @@ impl PreciseLayouts<'_> {
             self.style_bgl,
             self.per_point_style_map_bgl,
             self.point_value_map_bgl,
+            self.category_bar_data_bgl,
+        ]
+    }
+
+    /// The four layouts of a ribbon pipeline ([`create_ribbon_pipeline`]).
+    #[cfg(feature = "ribbon")]
+    pub(super) fn ribbon(&self) -> [&wgpu::BindGroupLayout; 4] {
+        [
+            self.transform_bgl,
+            self.style_bgl,
+            self.per_point_style_map_bgl,
             self.category_bar_data_bgl,
         ]
     }
@@ -1496,6 +1665,47 @@ pub(super) fn create_precise_pipeline(
                 lanes,
             )
         }
+        #[cfg(feature = "hierarchy")]
+        K::Tree | K::TreeSelection | K::TreeDot | K::TreeWedge => {
+            let (vs, fs, topology) = match kind {
+                K::Tree => ("vs_tree", "fs_tree", wgpu::PrimitiveTopology::TriangleStrip),
+                K::TreeSelection => (
+                    "vs_tree_selected",
+                    "fs_tree",
+                    wgpu::PrimitiveTopology::TriangleStrip,
+                ),
+                K::TreeDot => (
+                    "vs_tree_dot",
+                    "fs_tree_dot",
+                    wgpu::PrimitiveTopology::TriangleStrip,
+                ),
+                _ => (
+                    "vs_tree_wedge",
+                    "fs_tree_wedge",
+                    wgpu::PrimitiveTopology::TriangleList,
+                ),
+            };
+            // wgpu keeps one layout per set of entries (and WebGPU compares
+            // layouts by their entries), so this layout is the one the
+            // series' tree data groups are made with.
+            let tree_bgl = data_render::create_tree_data_bind_group_layout(device);
+            data_render::create_line_pipeline(
+                device,
+                cache,
+                shaders.tree(),
+                &[Some(transform_bgl), Some(style_bgl), None, Some(&tree_bgl)],
+                0,
+                surface_format,
+                sample_count,
+                (vs, fs, label),
+                premultiplied,
+                topology,
+                None,
+                lanes,
+            )
+        }
+        #[cfg(not(feature = "hierarchy"))]
+        K::Tree | K::TreeSelection | K::TreeDot | K::TreeWedge => return None,
         K::Scatter | K::PickRing => {
             let entries = if kind == K::Scatter {
                 ("vs_main", "fs_main")
@@ -1611,6 +1821,16 @@ pub(super) fn create_precise_pipeline(
             shaders.bar(),
             ("vs_box_point_selection", "fs_box_point_selection"),
         ),
+        #[cfg(feature = "tile_matrix")]
+        K::TileMatrix => category_axis(shaders.tile_matrix(), ("vs_tile_matrix", "fs_tile_matrix")),
+        #[cfg(feature = "tile_matrix")]
+        K::TileMatrixSelection => category_axis(
+            shaders.tile_matrix(),
+            ("vs_tile_matrix_selection", "fs_tile_matrix_selection"),
+        ),
+        // Without the `tile_matrix` feature no series draws these (#648).
+        #[cfg(not(feature = "tile_matrix"))]
+        K::TileMatrix | K::TileMatrixSelection => return None,
         // Without the `bar` feature no series draws these (#620).
         #[cfg(not(feature = "bar"))]
         K::Bar

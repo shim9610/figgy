@@ -1,4 +1,4 @@
-// ── Selection rows (#651, SHADER_COMMON.md §5.33) ───────────────────────────
+// ── Selection rows (#651, SHADER_COMMON.md §5.38) ───────────────────────────
 //
 // A selection entry of the category family (category bars, boxes, range
 // bars, range links, violins and raw points) draws instance `i` at row `i`.
@@ -31,7 +31,7 @@ fn category_selection_row(i: u32) -> u32 {
 /// Whether a highlight's row set holds `row`: a scan of the set, for the
 /// violin outline, whose instances are segments rather than rows. Its cost
 /// grows with the segments times the set's length; the renderer documents
-/// it (`SHADER_COMMON.md` §5.33) and never caps it (rule 10).
+/// it (`SHADER_COMMON.md` §5.38) and never caps it (rule 10).
 fn selection_rows_hold(row: u32) -> bool {
     for (var k = 0u; k < style.dash_len; k = k + 1u) {
         if (selection_rows_at(k) == row) {

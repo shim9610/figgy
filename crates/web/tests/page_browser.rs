@@ -8,7 +8,7 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen_test::*;
 
 mod support;
-use support::{canvas_320x240, run_export, run_export_marks, value};
+use support::{canvas_320x240, prepare_export, run_export, run_export_marks, value};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -147,6 +147,38 @@ async fn an_export_in_flight_holds_no_other_chart() {
         .into();
     assert_eq!(png.to_vec(), again.to_vec());
 }
+/// `prepareExport` compiles what the export draws with ahead (#795): the
+/// export that follows is submitted at once, with no compile to wait for,
+/// and draws the image an unprepared export draws. After
+/// `releaseExportPipelines` the export still draws it.
+#[wasm_bindgen_test(async)]
+async fn a_prepared_export_waits_for_no_compile() {
+    let mut page = page_with(&["a"]).await;
+    page.register_column_f64("x", f64_column(64)).unwrap();
+    page.register_column_f64("y", f64_column(64)).unwrap();
+    page.set_series_json("a", &line_series("s", "x", "y"))
+        .unwrap();
+    page.frame("a").unwrap();
+    prepare_export(&mut page, "a", 2.0).await.unwrap();
+    let mut step = page.begin_export("a", "png", 2.0).unwrap();
+    assert_eq!(step.next(), "wait");
+    step.wait().await.unwrap();
+    assert_eq!(
+        step.next(),
+        "png",
+        "the prepared export waited for compiles"
+    );
+    let prepared = step.take_png().unwrap().to_vec();
+    page.release_export_pipelines();
+    let released: js_sys::Uint8Array = run_export(&mut page, "a", "png", 2.0, None)
+        .await
+        .unwrap()
+        .into();
+    assert_eq!(prepared, released.to_vec());
+    let error = prepare_export(&mut page, "missing", 1.0).await.unwrap_err();
+    assert_eq!(support::code(&error).as_deref(), Some("unknown_chart"));
+}
+
 /// An SVG or PDF export with vector data marks writes a line series as
 /// paths instead of an image of the data (#752); the default still embeds
 /// it, and a PNG export has no vector data.
@@ -224,4 +256,72 @@ async fn a_large_registration_does_not_grow_wasm_memory() {
         grown < column_bytes / 4,
         "wasm memory grew by {grown} bytes for a {column_bytes}-byte column"
     );
+}
+
+/// The series ids an auto-managed legend lists.
+fn legend_series(page: &mut FiggyPage, chart: &str) -> Vec<String> {
+    let config: serde_json::Value =
+        serde_json::from_str(&page.get_config_json(chart).unwrap()).unwrap();
+    let mut ids: Vec<String> = config["legend"]["content"]["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|segment| segment["series_id"].as_str().map(str::to_owned))
+        .collect();
+    ids.dedup();
+    ids
+}
+
+/// `removeColumns` (#794) removes several columns at once with
+/// `removeColumn`'s cascade: the series that read them leave every chart
+/// and the auto-managed legends drop their rows. An id twice refuses the
+/// whole call and nothing changes; an id that is not registered is skipped.
+#[wasm_bindgen_test(async)]
+async fn remove_columns_cascades_once_for_many() {
+    let mut page = page_with(&["a", "b"]).await;
+    for id in ["x", "y1", "y2", "y3"] {
+        page.register_column_f64(id, f64_column(16)).unwrap();
+    }
+    let labelled = |id: &str, y: &str| {
+        let mut series = renderer::SeriesConfig::line(id, "x", y);
+        series.label = Some(renderer::text::RichText::plain(
+            id,
+            renderer::Color::BLACK,
+            12.0,
+            "",
+        ));
+        series
+    };
+    let two = serde_json::to_string(&[labelled("s1", "y1"), labelled("s2", "y2")]).unwrap();
+    page.set_series_json("a", &two).unwrap();
+    page.set_series_json("b", &line_series("s3", "x", "y3"))
+        .unwrap();
+    // An auto-managed legend lists the labelled series.
+    page.reset_legend_from_series_labels("a").unwrap();
+    assert_eq!(legend_series(&mut page, "a"), ["s1", "s2"]);
+
+    let error = page
+        .remove_columns(vec!["y1".into(), "y3".into(), "y1".into()])
+        .unwrap_err();
+    assert!(support::code(&error).is_some(), "{error:?}");
+    assert_eq!(series_ids(&mut page, "a"), ["s1", "s2"]);
+    assert_eq!(series_ids(&mut page, "b"), ["s3"]);
+    assert_eq!(legend_series(&mut page, "a"), ["s1", "s2"]);
+    assert!(page.column_revision("y1").is_some());
+
+    assert_eq!(
+        page.remove_columns(vec!["missing".into(), "y3".into(), "y1".into()])
+            .unwrap(),
+        2
+    );
+    assert_eq!(series_ids(&mut page, "a"), ["s2"]);
+    assert!(series_ids(&mut page, "b").is_empty());
+    assert_eq!(legend_series(&mut page, "a"), ["s2"]);
+    assert!(page.column_revision("y1").is_none());
+    assert!(page.column_revision("y3").is_none());
+    assert!(page.column_revision("y2").is_some());
+    for chart in ["a", "b"] {
+        page.frame(chart).unwrap();
+    }
+    assert_eq!(page.remove_columns(vec!["y1".into()]).unwrap(), 0);
 }

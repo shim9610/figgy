@@ -80,6 +80,13 @@ impl Renderer {
                                 pool.triangles(column)
                                     .map(|triangles| triangles.stats().triangles as usize * 3)
                             })
+                            // A polygon series' ragged vertex column: one
+                            // group per polygon (#650).
+                            .or_else(|| {
+                                pool.ragged_stats(column).map(|stats| stats.groups as usize)
+                            })
+                            // A tree column (#646) holds one row per node.
+                            .or_else(|| pool.tree(column).map(|tree| tree.stats().nodes as usize))
                     })
                     .map_err(|kind| FiggyError::InvalidConfig {
                         field: "picked_data",
@@ -379,6 +386,7 @@ impl Renderer {
                 series,
                 prepared_styles: None,
                 selected: None,
+                size_legend_selected: None,
                 snap_guides: crate::layout::SnapGuides::NONE,
                 stream_auto_fit_padding: None,
                 revisions: ChartRevisions::initial(chart_revision),
@@ -1082,6 +1090,8 @@ pub(crate) enum SelectionRowSpace {
     Triangles,
     /// `PickedDataRef::FeynmanVertex`.
     FeynmanVertices,
+    /// `PickedDataRef::Polygon`.
+    Polygons,
 }
 
 impl SelectionRowSpace {
@@ -1090,12 +1100,14 @@ impl SelectionRowSpace {
             DataRenderType::Histogram(_)
             | DataRenderType::CategoryBars(_)
             | DataRenderType::RangeBars(_)
-            | DataRenderType::EnergyLevels(_) => Self::Bins,
+            | DataRenderType::EnergyLevels(_)
+            | DataRenderType::Ribbon(_) => Self::Bins,
             DataRenderType::BoxPlot(boxes) if boxes.points.is_none() => Self::Bins,
             DataRenderType::Field(_) | DataRenderType::RgbImage(_) => Self::Cells,
             DataRenderType::Vector(vector) if vector.components.grid().is_some() => Self::Cells,
             DataRenderType::TriMesh(_) => Self::Triangles,
             DataRenderType::Feynman(_) => Self::FeynmanVertices,
+            DataRenderType::Polygons(_) => Self::Polygons,
             _ => Self::Points,
         }
     }
@@ -1120,6 +1132,7 @@ impl SelectionRowSpace {
             (Self::FeynmanVertices, PickedDataRef::FeynmanVertex { vertex_index, .. }) => {
                 Some(*vertex_index)
             }
+            (Self::Polygons, PickedDataRef::Polygon { polygon_index, .. }) => Some(*polygon_index),
             _ => None,
         }
     }

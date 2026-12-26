@@ -27,9 +27,12 @@ pub(crate) use health::*;
 pub(super) use pipeline_kinds::*;
 #[cfg(feature = "bar")]
 pub(super) use precise_variants::bar_highlight_kind;
-pub(super) use precise_variants::series_on_genomic_axis;
 #[cfg(target_arch = "wasm32")]
 pub(super) use precise_variants::series_pipeline_labels;
+// Read by the bar layers and the ribbon paths (#649), all behind `bar`.
+#[cfg(feature = "bar")]
+pub(super) use precise_variants::ribbon_on_genomic_axis;
+pub(super) use precise_variants::series_on_genomic_axis;
 pub(super) use prewarm::*;
 pub use target::FrameGuard;
 pub(super) use target::*;

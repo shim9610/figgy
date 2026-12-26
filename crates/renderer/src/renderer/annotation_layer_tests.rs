@@ -632,6 +632,7 @@ fn routed_name(map: &crate::HitMap, hit: Option<crate::LayerHit>) -> Option<Stri
             Some(crate::DecorationId::Annotation(index).element_id())
         }
         crate::LayerHit::Element(id) => map.get(id).map(|e| e.element_id()),
+        crate::LayerHit::SizeLegend(part) => Some(part.element_id().into()),
     }
 }
 
@@ -722,8 +723,9 @@ fn active_layer_routes_pointer_hits_to_annotations_and_lets_others_pass() {
                         )
                         .unwrap(),
                 );
-                let route =
-                    |p: [f32; 2]| routed_name(&map, view.hit_test_active_layer(&config, &map, p));
+                let route = |p: [f32; 2]| {
+                    routed_name(&map, view.hit_test_active_layer(&config, &[], &map, p))
+                };
                 // Registration sets: annotation items never enter the
                 // element map, the base Y axes are registered on `Base`
                 // only and the overlay's axis on its own layer only.
@@ -744,7 +746,8 @@ fn active_layer_routes_pointer_hits_to_annotations_and_lets_others_pass() {
                 );
                 if *layer == LayerRef::Annotations {
                     for (index, bounds) in &items {
-                        let hit = view.hit_test_active_layer(&config, &map, at(centre(*bounds)));
+                        let hit =
+                            view.hit_test_active_layer(&config, &[], &map, at(centre(*bounds)));
                         let Some(crate::LayerHit::Annotation { index: picked, id }) = hit else {
                             panic!("scale {scale}: item {index} centre routed to {hit:?}");
                         };
@@ -766,14 +769,15 @@ fn active_layer_routes_pointer_hits_to_annotations_and_lets_others_pass() {
                     // A hidden layer is out of the route.
                     let mut hidden = config.clone();
                     hidden.annotations.visible = false;
-                    let hit = view.hit_test_active_layer(&hidden, &map, legend);
+                    let hit = view.hit_test_active_layer(&hidden, &[], &map, legend);
                     assert!(
                         !matches!(hit, Some(crate::LayerHit::Annotation { .. })),
                         "{hit:?}"
                     );
                 } else {
                     for (_, bounds) in &items {
-                        let hit = view.hit_test_active_layer(&config, &map, at(centre(*bounds)));
+                        let hit =
+                            view.hit_test_active_layer(&config, &[], &map, at(centre(*bounds)));
                         assert!(
                             !matches!(hit, Some(crate::LayerHit::Annotation { .. })),
                             "scale {scale} {layer:?}: an annotation answered"
@@ -841,7 +845,7 @@ fn layer_switches_and_routed_drags_keep_the_other_caches_and_paint_fresh_bytes()
             .bounds(view.annotation_map().find(2).unwrap())
             .unwrap();
         let Some(crate::LayerHit::Annotation { index: 2, id: hit }) =
-            view.hit_test_active_layer(&active, &map, centre(text_box))
+            view.hit_test_active_layer(&active, &[], &map, centre(text_box))
         else {
             panic!("the text box did not answer");
         };
@@ -872,7 +876,7 @@ fn layer_switches_and_routed_drags_keep_the_other_caches_and_paint_fresh_bytes()
         let Some(crate::LayerHit::Annotation {
             index: 3,
             id: arrow,
-        }) = view.hit_test_active_layer(&active, &map, to_px)
+        }) = view.hit_test_active_layer(&active, &[], &map, to_px)
         else {
             panic!("the arrow tip did not answer");
         };
@@ -969,7 +973,7 @@ fn layer_switches_and_routed_drags_keep_the_other_caches_and_paint_fresh_bytes()
             .bounds(view.annotation_map().find(2).unwrap())
             .unwrap();
         assert!(!matches!(
-            view.hit_test_active_layer(&last, &map, centre(moved)),
+            view.hit_test_active_layer(&last, &[], &map, centre(moved)),
             Some(crate::LayerHit::Annotation { .. })
         ));
     }

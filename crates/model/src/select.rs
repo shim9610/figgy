@@ -34,6 +34,8 @@ use crate::sink::{Border, DrawnPart, Parts, PlacedText, Sink, Slot, TextRef, uni
 use crate::text::MeasureText;
 
 mod category_labels;
+#[cfg(all(test, feature = "tracks"))]
+mod dock_drag_tests;
 mod emit;
 mod hitmap;
 mod subplot_elements;
@@ -159,6 +161,20 @@ impl SelectionBox {
     /// hands them over from its gesture's [`crate::layout::DragSnap`].
     pub fn snap_guides(&self) -> crate::layout::SnapGuides {
         self.guides
+    }
+
+    /// The selection box of a drawn rectangle `bounds`: padded by
+    /// [`SELECTION_PADDING`], without handles.
+    pub(crate) fn of_bounds(bounds: RectF) -> Self {
+        SelectionBox {
+            rect: bounds.expanded(SELECTION_PADDING),
+            color: SELECTION_COLOR,
+            stroke_width: SELECTION_STROKE_WIDTH,
+            handles: Vec::new(),
+            outline: SelectionOutline::Rect,
+            ring: None,
+            guides: crate::layout::SnapGuides::NONE,
+        }
     }
 
     /// This box with the snap guides of the drag in progress.

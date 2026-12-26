@@ -405,6 +405,76 @@ impl Config {
     /// the layout keeps its shape in non-negative coordinates. An edge move
     /// is rejected when the frame would lose its last pixel or the
     /// subplot's plot would not fit in it ([`Self::data_area`]).
+    /// A docked track's frame (#647) is placed by its dock, so a drag edits
+    /// the dock: moving the frame across its side moves the track away from
+    /// the plot or towards it (`gap`, at least 0); its outer edge resizes
+    /// its `thickness`, and its inner edge moves `gap` and `thickness`
+    /// together, so the outer edge stays. Along the side it is locked: a
+    /// move along it, and the two edges across it, are rejected, as is an
+    /// edit that changes nothing or leaves a thickness under
+    /// [`TrackDock::MIN_THICKNESS`](crate::layer::TrackDock::MIN_THICKNESS).
+    /// The caller places the tracks again.
+    fn nudge_docked_frame(
+        &mut self,
+        index: usize,
+        edge: Option<&Side>,
+        at: Option<[f32; 2]>,
+        dx: f32,
+        dy: f32,
+    ) -> NudgeResult {
+        let reject = NudgeResult::Rejected(NudgeReject::OutOfBounds);
+        let Some(mut dock) = self.subplots.get(index).and_then(|s| s.placed_dock()) else {
+            return reject;
+        };
+        let outer = dock.side.side();
+        // The pointer's whole-pixel step outward, away from the plot.
+        let (from, delta, sign) = match outer {
+            Side::Left => (at.map(|p| p[0]), dx, -1.0),
+            Side::Right => (at.map(|p| p[0]), dx, 1.0),
+            Side::Top => (at.map(|p| p[1]), dy, -1.0),
+            Side::Bottom => (at.map(|p| p[1]), dy, 1.0),
+        };
+        let step = match from {
+            Some(from) => (from + delta).round() - from.round(),
+            None => delta.round(),
+        };
+        if !step.is_finite() || step == 0.0 {
+            return reject;
+        }
+        let out = sign * step;
+        let inner = match outer {
+            Side::Left => Side::Right,
+            Side::Right => Side::Left,
+            Side::Top => Side::Bottom,
+            Side::Bottom => Side::Top,
+        };
+        match edge {
+            None => dock.gap = (dock.gap + out).max(0.0),
+            Some(side) if *side == outer => dock.thickness += out,
+            Some(side) if *side == inner => {
+                let moved = out.max(-dock.gap);
+                dock.gap += moved;
+                dock.thickness -= moved;
+            }
+            Some(_) => return reject,
+        }
+        let before = self.subplots[index].dock;
+        if Some(dock) == before
+            || !dock.thickness.is_finite()
+            || dock.thickness < crate::layer::TrackDock::MIN_THICKNESS
+        {
+            return reject;
+        }
+        self.subplots[index].dock = Some(dock);
+        // The placed track must keep a plot and a place on the canvas; one
+        // past the top or left edge shifts the document when it is placed.
+        if self.docked_origin(index).is_none() {
+            self.subplots[index].dock = before;
+            return reject;
+        }
+        NudgeResult::Moved
+    }
+
     fn nudge_subplot_frame(
         &mut self,
         element: &Element,
@@ -421,6 +491,9 @@ impl Config {
         let Some(rect) = self.subplots.get(index).map(|s| s.config.chart_area.0) else {
             return reject;
         };
+        if self.subplots[index].placed_dock().is_some() {
+            return self.nudge_docked_frame(index, edge, at, dx, dy);
+        }
         let step = |from: Option<f32>, delta: f32| -> i64 {
             let moved = match from {
                 Some(from) => (from + delta).round() - from.round(),

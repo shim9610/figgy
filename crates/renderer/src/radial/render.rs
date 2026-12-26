@@ -410,6 +410,7 @@ impl RadialCache {
         options: crate::ExportOptions,
         pdf: bool,
     ) -> crate::Result<(RadialVectorJob, crate::ExportTicket)> {
+        super::vector::check_vector_data(options)?;
         let physical = self.frame_size(chart, size, options.scale)?;
         let out = crate::vector_export::VectorFileOut::new(
             pdf,

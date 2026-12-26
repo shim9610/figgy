@@ -51,6 +51,7 @@ import type {
   FiggyMapDocument,
   FiggyMapLinkOptions,
   FiggyRect,
+  FiggyTrackDock,
   FiggyRenderWarning,
   FiggyRichSegment,
   FiggyRichText,
@@ -184,6 +185,10 @@ export declare class FiggyChartElement extends HTMLElement {
   exportPngMonotonic(scale: number, sources: FiggyMonotonicSource[]): Promise<Uint8Array>;
   exportSvgMonotonic(scale: number, sources: FiggyMonotonicSource[]): Promise<string>;
   exportPdfMonotonic(scale: number, sources: FiggyMonotonicSource[]): Promise<Uint8Array>;
+  /** Compiles and keeps what an export at `scale` draws with, without drawing (#795). */
+  prepareExport(scale?: number): Promise<void>;
+  /** Drops the export pipelines kept between exports (#795). */
+  releaseExportPipelines(): void;
   firstFrameReady(): Promise<void>;
   seriesReady(): Promise<void>;
   pipelinesReady(): Promise<void>;
@@ -224,6 +229,11 @@ export declare class FiggyChartElement extends HTMLElement {
   updateRegisterColumnF32(id: string, data: Float32Array): void;
   updateRegisterColumnF64(id: string, data: Float64Array): void;
   removeColumn(id: string): void;
+  /** Remove several columns in one step (#794); returns how many were registered. */
+  removeColumns(ids: string[]): number;
+  upsertRowSet(id: string, rows: Uint32Array): void;
+  removeRowSet(id: string): boolean;
+  selectedRows(seriesId: string): Uint32Array;
   columnRevision(id: string): number | undefined;
   beginColumnUpload(column: FiggyColumnUpload): FiggyColumnUploadHandle;
   beginColumnsTransaction(maxChunkBytes: number): FiggyColumnTransaction;
@@ -231,9 +241,8 @@ export declare class FiggyChartElement extends HTMLElement {
   registerRagged(id: string, values: Float64Array, offsets: Float64Array): void;
   registerTriangles(id: string, indices: Uint32Array): void;
   removeTriangles(id: string): boolean;
-  upsertRowSet(id: string, rows: Uint32Array): void;
-  removeRowSet(id: string): boolean;
-  selectedRows(seriesId: string): Uint32Array;
+  registerTree(id: string, parents: Uint32Array): void;
+  removeTree(id: string): boolean;
 
   // The document.
   getConfig(): FiggyConfig;
@@ -273,6 +282,8 @@ export declare class FiggyChartElement extends HTMLElement {
   themeWithPalette(name: string, cycle: FiggyColorCycle): FiggyTheme;
   setSubplotArea(index: number, area: FiggyRect): void;
   subplotArea(index: number): FiggyRect;
+  setSubplotDock(index: number, dock: FiggyTrackDock | null): void;
+  subplotDock(index: number): FiggyTrackDock | null;
   setSubplotBackground(index: number, color: FiggyColor | null): void;
   setSubplotTextScale(index: number, mode: "Auto" | "Fixed"): void;
   subplotTextScale(index: number): "Auto" | "Fixed";
@@ -436,6 +447,13 @@ export declare class FiggyPage {
   exportPng(chart: string, scale: number): Promise<Uint8Array>;
   exportSvg(chart: string, scale: number, options?: FiggyExportVectorOptions): Promise<string>;
   exportPdf(chart: string, scale: number, options?: FiggyExportVectorOptions): Promise<Uint8Array>;
+  /**
+   * Compiles and keeps what chart `chart`'s export at `scale` draws with,
+   * without drawing it (#795), so the next export compiles nothing.
+   */
+  prepareExport(chart: string, scale: number): Promise<void>;
+  /** Drops the export pipelines the renderer keeps between exports (#795). */
+  releaseExportPipelines(): void;
   pickPoint(chart: string, x: number, y: number, maxDistancePx: number): Promise<FiggyPointPick | null>;
   pickData(chart: string, x: number, y: number, maxDistancePx: number): Promise<FiggyDataPick | null>;
   selectionDetails(chart: string): Promise<FiggySelectionDetails | null>;

@@ -749,6 +749,123 @@ pub fn range_bar_extents(
     Ok((value, position, groups.direction))
 }
 
+/// The x and y extents of a ribbon series (#649), from the pool's scalar
+/// statistics: the along axis spans every end's bounds, the lane axis its
+/// fixed lanes and lane columns. An arc's rise off its lane is a pixel
+/// amount of the drawn curve, which no column statistic holds. A series
+/// that is not a ribbon gives empty extents.
+#[cfg(feature = "ribbon")]
+pub(crate) fn ribbon_extents(
+    pool: &(impl AsRef<ColumnPool> + ?Sized),
+    item: &SeriesConfig,
+) -> Result<(FitExtent, FitExtent)> {
+    let pool = pool.as_ref();
+    let mut along = FitExtent::EMPTY;
+    let mut lane = FitExtent::EMPTY;
+    let Some(ribbon) = item.render_type.ribbon() else {
+        return Ok((along, lane));
+    };
+    for end in ribbon.ends() {
+        along.union(&Chart::slot_extent(pool, &end.start)?);
+        if let Some(id) = &end.end {
+            along.union(&Chart::slot_extent(pool, id)?);
+        }
+        match &end.lane {
+            model::ribbon::RibbonLane::Fixed(value) if value.is_finite() => {
+                lane.union(&FitExtent {
+                    min: *value,
+                    max: *value,
+                    min_positive: (*value > 0.0).then_some(*value),
+                })
+            }
+            model::ribbon::RibbonLane::Column(id) => lane.union(&Chart::slot_extent(pool, id)?),
+            // A non-finite fixed lane, or a lane kind this renderer does
+            // not know (refused by `validate`), adds nothing.
+            _ => {}
+        }
+    }
+    Ok(match ribbon.along {
+        model::ribbon::RibbonAxis::Y => (lane, along),
+        _ => (along, lane),
+    })
+}
+
+/// The extents a tile matrix series `item` of `config` covers (#648), from
+/// the pool's scalar statistics: on a numeric axis its cells, index `p`
+/// spanning `p - 0.5..p + 0.5`, from the index column's range (in the dense
+/// layout from its column and row counts); a categorical axis, which no
+/// fit moves, gives the empty extent. Nothing per entry is read back.
+#[cfg(feature = "tile_matrix")]
+pub(crate) fn tile_matrix_extents(
+    pool: &(impl AsRef<ColumnPool> + ?Sized),
+    config: &Config,
+    item: &SeriesConfig,
+) -> Result<(FitExtent, FitExtent)> {
+    let pool = pool.as_ref();
+    let Some(tiles) = item.render_type.tile_matrix() else {
+        return Ok((FitExtent::EMPTY, FitExtent::EMPTY));
+    };
+    let overlay = match config.layer_of_series(&item.series_id) {
+        LayerRef::Overlay(index) | LayerRef::SubplotOverlay(_, index) => Some(index),
+        _ => None,
+    };
+    let (x_axis, y_axis) = config.series_chart(&item.series_id).scaling_axes(overlay);
+    let cells = |min: f64, max: f64| {
+        if !(min.is_finite() && max.is_finite() && min <= max) {
+            return FitExtent::EMPTY;
+        }
+        let (min, max) = (min - 0.5, max + 0.5);
+        FitExtent {
+            min,
+            max,
+            min_positive: if min > 0.0 {
+                Some(min)
+            } else {
+                (max > 0.0).then_some(max)
+            },
+        }
+    };
+    let (x, y) = match tiles.dense_columns {
+        Some(columns) => {
+            let len = match tiles.extra_columns().next() {
+                Some(id) => {
+                    pool.slot(id)
+                        .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_string() })?
+                        .len_values
+                }
+                None => 0,
+            };
+            let columns = u64::from(columns.max(1));
+            let rows = (len as u64).div_ceil(columns);
+            if len == 0 {
+                (FitExtent::EMPTY, FitExtent::EMPTY)
+            } else {
+                (
+                    cells(0.0, (columns - 1) as f64),
+                    cells(0.0, (rows - 1) as f64),
+                )
+            }
+        }
+        None => {
+            let x = Chart::slot_extent(pool, &item.x_column)?;
+            let y = Chart::slot_extent(pool, &item.y_column)?;
+            (cells(x.min, x.max), cells(y.min, y.max))
+        }
+    };
+    Ok((
+        if x_axis.categories.is_some() {
+            FitExtent::EMPTY
+        } else {
+            x
+        },
+        if y_axis.categories.is_some() {
+            FitExtent::EMPTY
+        } else {
+            y
+        },
+    ))
+}
+
 /// The value-axis extent of the box plots `layer` of `config` draws, from
 /// the pool's scalar statistics, with their direction.
 ///
@@ -830,6 +947,37 @@ pub fn box_plot_value_extent(
         }
     }
     Ok((extent, groups.direction))
+}
+
+/// The leaf-axis and depth-axis extents a tree series fits (#646): its
+/// leaf slots `0..leaves` and its depths, the distance column's range (0
+/// included, the root's side) or the edge counts `0..=max_depth` of a
+/// cladogram. Display parameters from the columns' statistics (rule 1).
+pub(crate) fn tree_fit_extents(
+    pool: &(impl AsRef<ColumnPool> + ?Sized),
+    series: &SeriesConfig,
+    tree: &model::hierarchy::TreeSeries,
+) -> Result<(FitExtent, FitExtent)> {
+    let pool = pool.as_ref();
+    let id = tree.tree_column(series);
+    let stats = pool
+        .tree_stats(id)
+        .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_string() })?;
+    let span = |lo: f64, hi: f64| FitExtent {
+        min: lo,
+        max: hi,
+        min_positive: [lo, hi].into_iter().filter(|v| *v > 0.0).reduce(f64::min),
+    };
+    let leaf = span(0.0, f64::from(stats.leaves.saturating_sub(1)));
+    let depth = match (tree.depth, tree.distance_column(series)) {
+        (model::hierarchy::TreeDepth::Distance, Some(column)) => {
+            let mut depth = Chart::slot_extent(pool, column)?;
+            depth.union(&FitExtent::point(0.0));
+            depth
+        }
+        _ => span(0.0, f64::from(stats.max_depth)),
+    };
+    Ok((leaf, depth))
 }
 
 /// The x and y extents a Feynman series fits: the bounding box of its
@@ -1087,8 +1235,14 @@ impl Chart {
     /// converted with its `text_sizes`) is fitted here, once, with the
     /// font its draw style renders ([`crate::layout::auto_layout`]): the
     /// chart is created with the layout it draws. A `Fixed` config is kept
-    /// exactly as given. No draw or export fits the layout.
-    pub fn new(config: Config) -> Self {
+    /// exactly as given, except that docked tracks (#647) are placed
+    /// beside their parents as the renderer places a registered chart's
+    /// ([`Config::place_docked_tracks`]): a track that would start past
+    /// the document's top or left edge shifts every chart area by the
+    /// overshoot, which a draw of the unplaced document cannot do. No draw
+    /// or export fits the layout.
+    pub fn new(mut config: Config) -> Self {
+        config.place_docked_tracks();
         let mut chart = Self::stored(config);
         chart.refit_kept_layout();
         chart
@@ -1653,6 +1807,20 @@ impl Chart {
         })
     }
 
+    /// The extent of ragged column `id`'s values (#650), from its values
+    /// member column's statistics, as [`Self::slot_extent`] reads a
+    /// column's.
+    pub(crate) fn ragged_extent(
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
+        id: &str,
+    ) -> Result<FitExtent> {
+        let pool = pool.as_ref();
+        let ragged = pool
+            .ragged(id)
+            .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_string() })?;
+        Self::slot_extent(pool, &ragged.slot().values)
+    }
+
     /// Fit the X axis to a prepared [`FitExtent`] — the shared tail of every
     /// auto-fit path. Hosts with an already-prepared extent, including the
     /// web exact-series reducer, call this directly. An extent with no span
@@ -2009,6 +2177,48 @@ impl Chart {
                 }
                 continue;
             }
+            // A ribbon fits its along axis to its ends' bounds and its lane
+            // axis to its lanes (#649).
+            #[cfg(feature = "ribbon")]
+            if cfg.render_type.ribbon().is_some() {
+                let (own_x, own_y) = ribbon_extents(pool, cfg)?;
+                if fit_x {
+                    x.union(&own_x);
+                }
+                if fit_y {
+                    y.union(&own_y);
+                }
+                continue;
+            }
+            // A tree fits its leaf axis to its leaf slots and its depth axis
+            // to its depths (#646): the tree column's and the distance
+            // column's statistics, read without a rescan.
+            if let Some(tree) = cfg.render_type.tree() {
+                let (leaf, depth) = tree_fit_extents(pool, cfg, tree)?;
+                let (along_x, along_y) = match tree.depth_axis {
+                    model::hierarchy::TreeAxis::Y => (leaf, depth),
+                    _ => (depth, leaf),
+                };
+                if fit_x {
+                    x.union(&along_x);
+                }
+                if fit_y {
+                    y.union(&along_y);
+                }
+                continue;
+            }
+            // A tile matrix fits a numeric axis to its cells (#648).
+            #[cfg(feature = "tile_matrix")]
+            if cfg.render_type.tile_matrix().is_some() {
+                let (own_x, own_y) = tile_matrix_extents(pool, &self.config, cfg)?;
+                if fit_x {
+                    x.union(&own_x);
+                }
+                if fit_y {
+                    y.union(&own_y);
+                }
+                continue;
+            }
             // A box plot series fits its value axis to its records' and
             // outliers' statistics; its positions sit on a categorical axis.
             if cfg!(feature = "bar") && cfg.render_type.box_plot().is_some() {
@@ -2021,6 +2231,17 @@ impl Chart {
                         x.union(&extent)
                     }
                     _ => {}
+                }
+                continue;
+            }
+            // A polygon series' x is a ragged column (#650): its values are
+            // every vertex's x.
+            if cfg.render_type.polygons().is_some() {
+                if fit_x {
+                    x.union(&Self::ragged_extent(pool, &cfg.x_column)?);
+                }
+                if fit_y {
+                    y.union(&Self::slot_extent(pool, &cfg.y_column)?);
                 }
                 continue;
             }

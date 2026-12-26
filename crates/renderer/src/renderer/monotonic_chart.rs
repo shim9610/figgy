@@ -65,6 +65,7 @@ impl Renderer {
         let mut config = config;
         config.layout_state = crate::LayoutState::Fixed;
         let result = super::registry::refuse_feynman_series(&series)
+            .and_then(|()| refuse_docked_tracks(&config))
             .and_then(|()| self.register_chart_unreported(config, series, true, false))
             .map(MonotonicChartId);
         self.reported(result)
@@ -120,6 +121,19 @@ impl Renderer {
     }
 }
 
+/// A monotonic chart has no docked tracks (#647): a track's frame is
+/// derived from its parent's plot, which no call but the chart's own four
+/// may move (M4). Its subplot editor cannot add a dock.
+fn refuse_docked_tracks(config: &Config) -> Result<()> {
+    if config.subplots.iter().any(|subplot| subplot.dock.is_some()) {
+        return Err(FiggyError::InvalidConfig {
+            field: "subplots",
+            kind: crate::RuleKind::SubplotDockMonotonic,
+        });
+    }
+    Ok(())
+}
+
 impl<'r> MonotonicChartRef<'r> {
     /// The chart's handle.
     pub fn id(&self) -> MonotonicChartId {
@@ -139,6 +153,11 @@ impl<'r> MonotonicChartRef<'r> {
     /// The selected element.
     pub fn selection(&self) -> Option<HitId> {
         self.state.selected
+    }
+
+    /// The selected part of the size legend (#798).
+    pub fn size_legend_selection(&self) -> Option<crate::size_legend::SizeLegendRef> {
+        self.state.size_legend_selected
     }
 
     /// The series whose group was never supplied: they draw nothing until
@@ -347,6 +366,15 @@ impl MonotonicChart<'_> {
     /// Selects a chart element ([`ChartMut::set_selection`]).
     pub fn set_selection(&mut self, selected: Option<HitId>) -> Result<()> {
         self.renderer.set_chart_selection(self.id, selected)
+    }
+
+    /// Selects a part of the size legend
+    /// ([`ChartMut::set_size_legend_selection`], #798).
+    pub fn set_size_legend_selection(
+        &mut self,
+        part: Option<crate::size_legend::SizeLegendRef>,
+    ) -> Result<()> {
+        self.renderer.set_chart_size_legend_selection(self.id, part)
     }
 
     /// Shows the snap guides of the decoration drag in progress with the

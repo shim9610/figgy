@@ -106,6 +106,7 @@ pub(crate) fn shape_style() -> ShapeStyle {
         fill: None,
         border: annotation_line_style(),
         below: false,
+        area: crate::annotation::ShapeArea::Plot,
     }
 }
 
@@ -120,7 +121,18 @@ pub(crate) fn subplot() -> Subplot {
         marker: None,
         text_scale: crate::layer::SubplotTextScale::Auto,
         anchor: None,
+        dock: None,
     }
+}
+
+/// The dock a document's partial `dock` object starts from (#647).
+#[cfg(feature = "serde")]
+pub(crate) fn track_dock() -> crate::layer::TrackDock {
+    crate::layer::TrackDock::new(
+        crate::layer::CellRef::Parent,
+        crate::layer::DockSide::Left,
+        crate::layer::TrackDock::MIN_THICKNESS,
+    )
 }
 
 /// [`Annotation::visible`] where a document omits it.

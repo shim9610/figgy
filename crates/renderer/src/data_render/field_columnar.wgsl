@@ -849,10 +849,10 @@ fn pick_field_cell() {
 
 @group(1) @binding(4) var<uniform> data_selection: DataSelection;
 
-/// A highlighted row set's cells (#651, SHADER_COMMON.md §5.33):
+/// A highlighted row set's cells (#651, SHADER_COMMON.md §5.38):
 /// `indices.y` is the set's lane base in the pool, `indices.z` the cells per
 /// matrix row; instance `i` outlines cell `rows[i]`, as `y · x_cells + x`.
-const DATA_SELECTION_KIND_CELL_ROWS: u32 = 6u;
+const DATA_SELECTION_KIND_CELL_ROWS: u32 = 7u;
 
 struct FieldSelectionOut {
     @builtin(position) pos: vec4<f32>,

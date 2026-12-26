@@ -282,6 +282,9 @@ impl Config {
                     return Err(crate::RuleKind::SubplotLink);
                 }
             }
+            if let Some(dock) = subplot.dock {
+                self.validate_dock(index, &dock)?;
+            }
             subplot.config.validate_overlays()?;
             let ids = subplot.series.iter().chain(
                 subplot
@@ -299,6 +302,57 @@ impl Config {
                     return Err(crate::RuleKind::SeriesInManyLayers);
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// The rules of subplot `index`'s dock (#647): it docks to the parent or
+    /// an earlier subplot, both charts are rectangular, the axis it shares is
+    /// linked to that panel, it has no inset anchor and its gap and
+    /// thickness are in range.
+    fn validate_dock(
+        &self,
+        index: usize,
+        dock: &crate::layer::TrackDock,
+    ) -> Result<(), crate::RuleKind> {
+        // Without the `tracks` feature nothing places a track, so a dock is
+        // refused by name (#620, #647).
+        if cfg!(not(feature = "tracks")) {
+            return Err(crate::RuleKind::FeatureDisabled {
+                feature: "tracks".into(),
+            });
+        }
+        let parent = match dock.parent {
+            CellRef::Parent => self,
+            CellRef::Subplot(target) if target < index => &self.subplots[target].config,
+            CellRef::Subplot(_) => return Err(crate::RuleKind::SubplotDockParent),
+        };
+        let subplot = &self.subplots[index];
+        let rectangular = |chart: &Config| {
+            matches!(
+                chart.coordinates,
+                crate::coordinates::Coordinates::Cartesian
+            )
+        };
+        if !rectangular(parent) || !rectangular(&subplot.config) {
+            return Err(crate::RuleKind::SubplotDockChart);
+        }
+        let link = if dock.side.shares_x() {
+            subplot.link_x
+        } else {
+            subplot.link_y
+        };
+        if link != Some(dock.parent) {
+            return Err(crate::RuleKind::SubplotDockLink);
+        }
+        if subplot.anchor.is_some() {
+            return Err(crate::RuleKind::SubplotDockAnchor);
+        }
+        let gap_ok = dock.gap.is_finite() && dock.gap >= 0.0;
+        let thickness_ok =
+            dock.thickness.is_finite() && dock.thickness >= crate::layer::TrackDock::MIN_THICKNESS;
+        if !gap_ok || !thickness_ok {
+            return Err(crate::RuleKind::SubplotDockSize);
         }
         Ok(())
     }
@@ -340,7 +394,16 @@ impl Config {
     /// edit is a change of range, scale or direction; the edited axis' tick
     /// spacing travels with it. Range, scale, direction and tick spacing are
     /// linked; the axis' line, label and title style stay the subplot's own.
+    ///
+    /// Docked tracks (#647) are placed afterwards
+    /// ([`Self::place_docked_tracks`]): their frames follow their parents'
+    /// plots.
     pub fn sync_subplot_links(&mut self, previous: Option<&Config>) {
+        self.sync_subplot_link_ranges(previous);
+        self.place_docked_tracks();
+    }
+
+    fn sync_subplot_link_ranges(&mut self, previous: Option<&Config>) {
         for x in [true, false] {
             if let Some(previous) = previous {
                 self.carry_link_edits(previous, x);
@@ -426,6 +489,10 @@ impl Config {
     /// annotation layer. `None` when the index is out of range.
     pub fn subplot_config(&self, index: usize) -> Option<Config> {
         let mut config = self.subplots.get(index)?.config.clone();
+        // A docked track is drawn where its dock places it (#647).
+        if let Some(frame) = self.docked_frame(index) {
+            config.chart_area.0 = frame;
+        }
         for x in [true, false] {
             let link = if x {
                 self.subplots[index].link_x
@@ -451,6 +518,9 @@ impl Config {
         }
         config.active_layer = LayerRef::Base;
         config.annotations = AnnotationLayer::empty();
+        // The tracks docked to this subplot (#647) move its decorations out.
+        config.docked_bands =
+            crate::layout::DOCK_SIDES.map(|side| self.docked_extent(CellRef::Subplot(index), side));
         let scale = self.subplot_text_factor(index);
         if scale != 1.0 {
             config.scale_text_sizes(None, scale);
@@ -459,7 +529,7 @@ impl Config {
     }
 
     /// The factor subplot `index` draws its text with (#292): `1.0` for
-    /// [`SubplotTextScale::Fixed`], else [`subplot_text_factor`] of the
+    /// [`SubplotTextScale::Fixed`] and a docked track (#647), else [`subplot_text_factor`] of the
     /// smaller of the cell's width and height as a share of the parent
     /// chart's (`chart_area`). `1.0` for an index out of range and while
     /// the parent's chart area is empty.
@@ -474,7 +544,9 @@ impl Config {
         let Some(subplot) = self.subplots.get(index) else {
             return 1.0;
         };
-        if subplot.text_scale == SubplotTextScale::Fixed {
+        // A docked track (#647) is part of its parent's figure, as thin as
+        // a strip: its text keeps the stored sizes, like the parent's.
+        if subplot.text_scale == SubplotTextScale::Fixed || subplot.placed_dock().is_some() {
             return 1.0;
         }
         let (parent, cell) = (&self.chart_area.0, &subplot.config.chart_area.0);
@@ -492,11 +564,7 @@ impl Config {
     /// surface.
     pub fn document_area(&self) -> Rect {
         let mut union = self.chart_area.0;
-        for area in self
-            .subplots
-            .iter()
-            .map(|subplot| subplot.config.chart_area.0)
-        {
+        for area in (0..self.subplots.len()).filter_map(|index| self.subplot_frame(index)) {
             let x0 = union.x.min(area.x);
             let y0 = union.y.min(area.y);
             let x1 = (union.x + union.width).max(area.x + area.width);
@@ -760,6 +828,9 @@ impl Config {
     /// decorations, no data).
     fn unaligned_base_panel(&self) -> Config {
         let mut panel = self.clone();
+        // Before the subplots go: the docks of a document's own tracks
+        // are read from its subplot list (#647).
+        panel.docked_bands = self.resolved_docked_bands();
         panel.overlays.clear();
         panel.subplots.clear();
         // The members are drawn by panels of their own.
@@ -789,6 +860,8 @@ impl Config {
             legend: _,
             picked_data,
             colorbar,
+            // Drawn once, by the base panel (#798).
+            size_legend: _,
             draw_style,
             coordinates,
             overlays,
@@ -808,6 +881,8 @@ impl Config {
             // A panel is drawn as the document's layout places it.
             layout_state: _,
             snap_to_guides: _,
+            // Read through `resolved_docked_bands` below.
+            docked_bands: _,
         } = self;
         let OverlayLayer {
             y_axis,
@@ -845,6 +920,7 @@ impl Config {
                 categories: _,
                 category_groups: _,
                 category_window: _,
+                category_order: _,
                 // The hidden left axis draws no line.
                 cross_at: _,
                 // The hidden left axis draws no ticks.
@@ -861,6 +937,11 @@ impl Config {
                 genomic: _,
                 // The hidden left axis draws no ticks.
                 extra_ticks: _,
+                // Where the ticks, labels and title stand (#797): style.
+                tick_place: _,
+                label_place: _,
+                title_place: _,
+                crossing_label: _,
             } = left_y;
             let mut left = hidden_axis(followed_y, crate::defaults::axis_options_y());
             left.out_margin = *out_margin;
@@ -914,6 +995,7 @@ impl Config {
             legend,
             picked_data: picked_data.clone(),
             colorbar,
+            size_legend: None,
             draw_style: *draw_style,
             coordinates: coordinates.clone(),
             overlays: Vec::new(),
@@ -926,6 +1008,7 @@ impl Config {
             background: None,
             layout_state: LayoutState::Fixed,
             snap_to_guides: None,
+            docked_bands: self.resolved_docked_bands(),
         };
         retain_layer_picks(&mut panel, self, LayerRef::Overlay(index));
         align_margins(&mut panel, align)?;
@@ -957,6 +1040,8 @@ impl Config {
             // The member's references are taken from the document below.
             picked_data: _,
             colorbar,
+            // Drawn once, by the base panel (#798).
+            size_legend: _,
             draw_style,
             coordinates,
             // A panel is a single chart without layers of its own.
@@ -970,6 +1055,9 @@ impl Config {
             background: _,
             layout_state: _,
             snap_to_guides: _,
+            // The owner panel's, resolved: its decorations are hidden, and
+            // a hidden axis keeps the band it moves.
+            docked_bands,
         } = owner;
         let [dx, dy] = self
             .line_offsets
@@ -995,6 +1083,7 @@ impl Config {
             legend,
             picked_data: self.picked_data.clone(),
             colorbar: colorbar.as_ref().map(hidden_colorbar),
+            size_legend: None,
             draw_style: *draw_style,
             coordinates: coordinates.clone(),
             overlays: Vec::new(),
@@ -1007,6 +1096,7 @@ impl Config {
             background: None,
             layout_state: LayoutState::Fixed,
             snap_to_guides: None,
+            docked_bands: *docked_bands,
         };
         retain_picks(&mut panel, |id| id == series_id);
         align_margins(&mut panel, align)?;
@@ -1135,6 +1225,7 @@ fn hidden_colorbar(bar: &ColorBarOptions) -> ColorBarOptions {
         categories: _,
         category_groups: _,
         category_window: _,
+        category_order: _,
         // The hidden colourbar draws no axis line.
         cross_at: _,
         // The hidden colourbar draws no ticks.
@@ -1149,6 +1240,11 @@ fn hidden_colorbar(bar: &ColorBarOptions) -> ColorBarOptions {
         genomic: _,
         // The hidden colourbar draws no ticks.
         extra_ticks: _,
+        // Where the ticks, labels and title stand (#797): style.
+        tick_place: _,
+        label_place: _,
+        title_place: _,
+        crossing_label: _,
     } = axis;
     let mut hidden = crate::defaults::color_bar_options();
     hidden.visible = false;
@@ -1207,6 +1303,7 @@ fn copy_axis_range(from: &AxisOptions, to: &mut AxisOptions) {
         categories,
         category_groups,
         category_window,
+        category_order,
         // Where the line crosses: each chart's own, like the line style.
         cross_at: _,
         // The log tick ladder is tick spacing too.
@@ -1223,6 +1320,11 @@ fn copy_axis_range(from: &AxisOptions, to: &mut AxisOptions) {
         genomic,
         // Chosen ticks are ticks too (#772): linked axes place the same.
         extra_ticks,
+        // Where the ticks, labels and title stand (#797): style.
+        tick_place: _,
+        label_place: _,
+        title_place: _,
+        crossing_label: _,
     } = from;
     to.scale = scale.clone();
     to.min = *min;
@@ -1254,6 +1356,7 @@ fn copy_axis_range(from: &AxisOptions, to: &mut AxisOptions) {
     });
     to.category_groups.clone_from(category_groups);
     to.category_window = *category_window;
+    to.category_order.clone_from(category_order);
     to.breaks.clone_from(breaks);
     to.unit = *unit;
     to.genomic.clone_from(genomic);
@@ -1272,6 +1375,7 @@ fn same_axis_range(a: &AxisOptions, b: &AxisOptions) -> bool {
         Option<[f64; 2]>,
         Option<&'a AxisBreaks>,
         Option<&'a crate::genomic::GenomicAxis>,
+        Option<&'a [u32]>,
     );
     fn range(axis: &AxisOptions) -> Range<'_> {
         let AxisOptions {
@@ -1298,6 +1402,7 @@ fn same_axis_range(a: &AxisOptions, b: &AxisOptions) -> bool {
             categories: _,
             category_groups: _,
             category_window,
+            category_order,
             // Not linked.
             cross_at: _,
             // Tick spacing travels with the edited range (see above).
@@ -1312,6 +1417,11 @@ fn same_axis_range(a: &AxisOptions, b: &AxisOptions) -> bool {
             genomic,
             // Ticks, not the range: they travel with the edited range.
             extra_ticks: _,
+            // Where the ticks, labels and title stand (#797): style.
+            tick_place: _,
+            label_place: _,
+            title_place: _,
+            crossing_label: _,
         } = axis;
         (
             scale.clone(),
@@ -1321,6 +1431,7 @@ fn same_axis_range(a: &AxisOptions, b: &AxisOptions) -> bool {
             *category_window,
             breaks.as_ref(),
             genomic.as_ref(),
+            category_order.as_deref(),
         )
     }
     // The categories are the range; each one's own label offset (#309) is
@@ -1369,6 +1480,7 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         categories,
         category_groups: _,
         category_window,
+        category_order,
         // A hidden axis draws no line.
         cross_at: _,
         // A hidden axis draws no ticks, so its tick policy is the template's.
@@ -1384,6 +1496,11 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         genomic,
         // A hidden axis draws no ticks.
         extra_ticks: _,
+        // Where the ticks, labels and title stand (#797): style.
+        tick_place: _,
+        label_place: _,
+        title_place: _,
+        crossing_label: _,
     } = axis;
     let AxisOptions {
         scale: _,
@@ -1406,6 +1523,7 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         categories: _,
         category_groups: _,
         category_window: _,
+        category_order: _,
         cross_at: _,
         log_ticks,
         breaks: _,
@@ -1413,6 +1531,11 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         category_bands: _,
         genomic: _,
         extra_ticks: _,
+        // Where the ticks, labels and title stand (#797): style.
+        tick_place: _,
+        label_place: _,
+        title_place: _,
+        crossing_label: _,
     } = template;
     let (min, max) = axis.data_range();
     with_hidden_text(AxisOptions {
@@ -1436,6 +1559,7 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         categories: categories.clone(),
         category_groups: None,
         category_window: *category_window,
+        category_order: category_order.clone(),
         cross_at: None,
         log_ticks,
         breaks: breaks.clone(),
@@ -1443,6 +1567,10 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         category_bands: None,
         genomic: genomic.clone(),
         extra_ticks: Vec::new(),
+        tick_place: crate::config::AxisPlace::Edge,
+        label_place: crate::config::AxisPlace::Edge,
+        title_place: crate::config::AxisTitlePlace::Edge,
+        crossing_label: crate::config::CrossingLabel::Omit,
     })
 }
 
@@ -1473,6 +1601,7 @@ impl Config {
             legend: _,
             picked_data,
             colorbar: _,
+            size_legend: _,
             draw_style: _,
             coordinates: _,
             overlays: _,
@@ -1485,6 +1614,7 @@ impl Config {
             background: _,
             layout_state: _,
             snap_to_guides: _,
+            docked_bands: _,
         } = self;
         let owned = |id: &str| {
             matches!(
@@ -1530,6 +1660,7 @@ fn retain_picks(panel: &mut Config, keep: impl Fn(&str) -> bool) {
         legend: _,
         picked_data,
         colorbar: _,
+        size_legend: _,
         draw_style: _,
         coordinates: _,
         overlays: _,
@@ -1542,6 +1673,7 @@ fn retain_picks(panel: &mut Config, keep: impl Fn(&str) -> bool) {
         background: _,
         layout_state: _,
         snap_to_guides: _,
+        docked_bands: _,
     } = panel;
     if let Some(picked) = picked_data.as_mut() {
         picked.refs.retain(|reference| keep(reference.series_id()));
@@ -3096,6 +3228,7 @@ mod tests {
                 connector: None,
                 slot_width: None,
                 labels: crate::defaults::category_bar_series_labels(),
+                overrides: None,
             })),
         ]
     }

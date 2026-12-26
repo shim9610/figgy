@@ -582,6 +582,8 @@ fn takes_palette(series: &SeriesConfig) -> bool {
             | DataRenderType::Feynman(_)
             // Dependency links keep their own accent (#357).
             | DataRenderType::RangeLinks(_)
+            // A tile matrix's colours are its glyph table's (#648).
+            | DataRenderType::TileMatrix(_)
     )
 }
 
@@ -664,7 +666,9 @@ pub(crate) fn recolor_series(series: &mut SeriesConfig, c: Color) {
         }
         DataRenderType::Field(crate::data_config::FieldSeries { contour: None, .. })
         | DataRenderType::TriMesh(crate::tri_mesh::TriMeshSeries { contour: None, .. })
-        | DataRenderType::RgbImage(_) => {}
+        | DataRenderType::RgbImage(_)
+        // A tile matrix's colours are its glyph table's (#648).
+        | DataRenderType::TileMatrix(_) => {}
         // The arrow colour joins the cycle; a colour map, when set, still
         // draws from the colourbar.
         DataRenderType::Vector(VectorSeries { style, .. }) => {
@@ -678,6 +682,11 @@ pub(crate) fn recolor_series(series: &mut SeriesConfig, c: Color) {
         DataRenderType::BoxPlot(BoxSeries { color, .. }) => {
             *color = c;
         }
+        // The series colour joins the cycle; a value or category colouring
+        // still colours its polygons (#650).
+        DataRenderType::Polygons(polygons) => {
+            polygons.color = c;
+        }
         // The series fill joins the cycle; direction and state colours
         // stay, since they carry the bars' meaning.
         DataRenderType::RangeBars(RangeBarSeries { color, .. }) => {
@@ -686,6 +695,11 @@ pub(crate) fn recolor_series(series: &mut SeriesConfig, c: Color) {
         // Dependency links keep their own accent (#357): a cycle colour
         // would read as one more task series.
         DataRenderType::RangeLinks(_) => {}
+        // A ribbon takes the cycle's hue and keeps its own opacity, which
+        // lets overlapping links show through (#649).
+        DataRenderType::Ribbon(crate::ribbon::RibbonSeries { color, .. }) => {
+            *color = Color { a: color.a, ..c };
+        }
         // The outline and markers join the cycle, and the fill follows
         // them unless the style names its own.
         DataRenderType::Radar(RadarPolygonSeries { color, .. }) => {
@@ -708,6 +722,10 @@ pub(crate) fn recolor_series(series: &mut SeriesConfig, c: Color) {
         // draws from the colourbar.
         DataRenderType::Parallel(ParallelSeries { line, .. }) => {
             line.line_color = c;
+        }
+        // A tree's edges join the cycle (#646).
+        DataRenderType::Tree(tree) => {
+            tree.line.line_color = c;
         }
         // Each channel of a monotonic group joins the cycle (#271).
         DataRenderType::MonotonicLine(series) => {

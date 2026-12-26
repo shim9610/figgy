@@ -9,6 +9,8 @@ mod lines;
 mod markers;
 pub(in crate::renderer) use markers::{genomic_group0, genomic_segments};
 mod molecule;
+mod polygon;
+pub(in crate::renderer) use polygon::polygon_params;
 mod surface;
 mod vector;
 
@@ -317,6 +319,29 @@ impl PrepareContext<'_> {
                 });
                 continue;
             }
+            // A tree reads its tree column and distance column through its
+            // own group 3 (#646): no generic handle is looked up, and it
+            // draws nothing but its own layer. Resident and precise only.
+            if let Some(tree) = tree_series(rt) {
+                let layer = if primitives.tree && phase.is_none() {
+                    self.tree_layer(
+                        view,
+                        chart_config,
+                        pipelines,
+                        column_buffer,
+                        *series,
+                        tree,
+                        &mut lookup,
+                    )?
+                } else {
+                    None
+                };
+                out.push(data_render::SeriesLayers {
+                    tree: layer,
+                    ..data_render::SeriesLayers::empty()
+                });
+                continue;
+            }
             // Range links read no column (#357): they route from their
             // bars' group 3, so the generic handles are the bars' own. Bars
             // left out of this pass (their pipelines still compiling, #299)
@@ -335,7 +360,44 @@ impl PrepareContext<'_> {
                 },
                 None => cfg,
             };
-            let x_h = match lookup(&columns.x_column) {
+            // A polygon series' x column is its ragged vertex column
+            // (#650): its layers read the pool through their own group.
+            if rt.polygons().is_some() {
+                if !primitives.polygon {
+                    out.push(data_render::SeriesLayers::empty());
+                    continue;
+                }
+                out.push(self.polygon_layers(
+                    view,
+                    chart_config,
+                    series,
+                    pipelines,
+                    column_buffer,
+                    phase,
+                    &mut lookup,
+                )?);
+                continue;
+            }
+            // A ribbon names no x or y column (#649): its columns are its
+            // ends', read by its own group 3; the generic handles are its
+            // source start's.
+            let (x_id, y_id) = match rt.ribbon() {
+                Some(ribbon) => (&ribbon.source.start, &ribbon.source.start),
+                None => (&columns.x_column, &columns.y_column),
+            };
+            // A dense tile matrix names no index column (#648): its layer
+            // reads its own columns, so the generic handles are its first
+            // value column's.
+            let tile_column = rt
+                .tile_matrix()
+                .filter(|_| cfg!(feature = "tile_matrix"))
+                .and_then(|tiles| {
+                    [columns.x_column.as_str()]
+                        .into_iter()
+                        .chain(tiles.extra_columns())
+                        .find(|id| !id.is_empty())
+                });
+            let x_h = match lookup(tile_column.unwrap_or(x_id)) {
                 // A monotonic series before its group's first full call has
                 // no envelope columns: it draws nothing (#271).
                 Err(FiggyError::UnknownColumn { .. }) if cfg.monotonic().is_some() => {
@@ -361,10 +423,12 @@ impl PrepareContext<'_> {
             };
             // A box plot's `y_column` is its record, not a column: its
             // member columns are looked up with its params below.
-            let y_h = if rt.box_plot().is_some() {
+            let y_h = if rt.box_plot().is_some()
+                || (tile_column.is_some() && columns.y_column.is_empty())
+            {
                 x_h
             } else {
-                lookup(&columns.y_column)?
+                lookup(y_id)?
             };
             // A radar polygon has one vertex per category: its columns are
             // data, so their lengths are checked here against the pool.
@@ -456,6 +520,7 @@ impl PrepareContext<'_> {
                 field,
                 mesh,
                 mesh_contour,
+                polygon: None,
                 bar,
                 violin,
                 category_bars,
@@ -466,6 +531,7 @@ impl PrepareContext<'_> {
                 stem,
                 line,
                 parallel,
+                tree: None,
                 line_extra,
                 scatter,
                 line_3d,

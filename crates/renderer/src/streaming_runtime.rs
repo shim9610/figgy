@@ -81,6 +81,10 @@ pub(crate) const STREAMED_PARALLEL_REASON: crate::RuleKind = crate::RuleKind::St
 /// columns, and its indices are a resident triangle index column.
 pub(crate) const STREAMED_TRI_MESH_REASON: crate::RuleKind = crate::RuleKind::StreamedTriMesh;
 
+/// Why a streamed polygon series is rejected (CLAUDE.md rule 8, #650): a
+/// polygon reads its vertices anywhere in its resident ragged column.
+pub(crate) const STREAMED_POLYGON_REASON: crate::RuleKind = crate::RuleKind::StreamedPolygons;
+
 /// Why a streamed molecule series is rejected (CLAUDE.md rule 8, #560): a
 /// bond reads its two atoms anywhere in the resident columns.
 pub(crate) const STREAMED_MOLECULE_REASON: crate::RuleKind = crate::RuleKind::StreamedMolecule;
@@ -121,6 +125,7 @@ pub(super) fn is_stream_heatmap(rt: &DataRenderType) -> bool {
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
@@ -859,6 +864,15 @@ fn stream_draw_phases(
             .into())
         }
         DataRenderType::RangeLinks(_) => Ok(&[]),
+        // Nor to ribbons (#649, rule 8): a link reads every column it names
+        // by its pool lane. A backstop to the rejection before a cursor
+        // exists.
+        DataRenderType::Ribbon(_) if primitives.ribbon => Err(FiggyError::InvalidSeriesConfig {
+            series_id: series.series_id.clone(),
+            kind: crate::RuleKind::StreamedRibbon,
+        }
+        .into()),
+        DataRenderType::Ribbon(_) => Ok(&[]),
         // Nor to radar series: a polygon closes on its first vertex. Rejected
         // before a cursor exists; this is a backstop.
         DataRenderType::Radar(_) if primitives.line || primitives.scatter => {
@@ -922,6 +936,12 @@ fn stream_draw_phases(
             kind: STREAMED_FEYNMAN_REASON.into(),
         }
         .into()),
+        // Nor to polygons (rule 8, #650); a backstop as for meshes.
+        DataRenderType::Polygons(_) => Err(FiggyError::InvalidSeriesConfig {
+            series_id: series.series_id.clone(),
+            kind: STREAMED_POLYGON_REASON.into(),
+        }
+        .into()),
         // Nor to molecules (rule 8, #560); a backstop as for meshes.
         DataRenderType::Molecule(_) => Err(FiggyError::InvalidSeriesConfig {
             series_id: series.series_id.clone(),
@@ -932,6 +952,12 @@ fn stream_draw_phases(
         DataRenderType::Cartoon(_) => Err(FiggyError::InvalidSeriesConfig {
             series_id: series.series_id.clone(),
             kind: STREAMED_CARTOON_REASON.into(),
+        }
+        .into()),
+        // Nor to tile matrices (#648, rule 8); a backstop as for meshes.
+        DataRenderType::TileMatrix(_) => Err(FiggyError::InvalidSeriesConfig {
+            series_id: series.series_id.clone(),
+            kind: crate::RuleKind::StreamedTileMatrix,
         }
         .into()),
         // Nor to monotonic series (M5, #271): their own calls feed them.

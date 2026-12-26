@@ -110,6 +110,11 @@ impl<'r> ChartRef<'r> {
         self.state.selected
     }
 
+    /// The selected part of the size legend (#798).
+    pub fn size_legend_selection(&self) -> Option<crate::size_legend::SizeLegendRef> {
+        self.state.size_legend_selected
+    }
+
     /// The render stamp: what changed since a host last drew the chart.
     pub fn render_stamp(&self) -> ChartRenderStamp {
         ChartRenderStamp {
@@ -159,8 +164,9 @@ impl<'r> ChartRef<'r> {
     /// (`Config::picked_data.refs`) that names the series, in ref order,
     /// borrowing the config; nothing is allocated. A row is the index the
     /// series highlights by (`SeriesConfig::highlight_rows`): a point's,
-    /// an atom's or a parallel row's index; a bar's, a box's, a bin's or an
-    /// energy level's category; a triangle; a Feynman vertex; a matrix
+    /// an atom's, a parallel row's, a tile matrix entry's or a tree node's
+    /// index; a bar's, a box's, a bin's or an energy level's category; a
+    /// ribbon's link; a polygon; a triangle; a Feynman vertex; a matrix
     /// cell's `y * x_cells + x` in canonical cell order. A selection of
     /// another element (a molecule bond, a Feynman propagator, an
     /// energy-level transition, a contour level or a label) is skipped:
@@ -242,9 +248,22 @@ impl<'r> ChartMut<'r> {
         self.renderer.set_chart_view_state(self.id, view)
     }
 
-    /// Selects a chart element (`None`: nothing).
+    /// Selects a chart element (`None`: nothing). Clears a size legend
+    /// selection.
     pub fn set_selection(&mut self, selected: Option<HitId>) -> Result<()> {
         self.renderer.set_chart_selection(self.id, selected)
+    }
+
+    /// Selects a part of the size legend (#798), which reads its series and
+    /// so has no [`HitId`]: a pointer finds it through
+    /// [`crate::ChartView::hit_test_active_layer`], and a drag moves it
+    /// through [`crate::Config::nudge_size_legend`]. Clears the element
+    /// selection; `None` clears this one.
+    pub fn set_size_legend_selection(
+        &mut self,
+        part: Option<crate::size_legend::SizeLegendRef>,
+    ) -> Result<()> {
+        self.renderer.set_chart_size_legend_selection(self.id, part)
     }
 
     /// Shows `guides`, the snap guides of the decoration drag in progress,
@@ -306,6 +325,7 @@ impl<'r> ChartMut<'r> {
     /// shown, draws its ink masks (#569). A pick does both as well; this
     /// call only moves the work ahead of the first pick.
     pub fn prepare_picking(&mut self) -> Result<()> {
+        self.renderer.ensure_registered_category_orders(self.id)?;
         self.renderer.prepare_gpu_picking_for_chart(self.id)
     }
 
@@ -327,6 +347,7 @@ impl<'r> ChartMut<'r> {
     /// nearest datum.
     pub fn pick(&mut self, request: GpuPickRequest) -> Result<crate::GpuPickTicket> {
         self.renderer.sync_chart_map_links(self.id)?;
+        self.renderer.ensure_registered_category_orders(self.id)?;
         self.renderer.pick_chart(self.id, request)
     }
 
@@ -334,6 +355,7 @@ impl<'r> ChartMut<'r> {
     /// cursor, with no ink test.
     pub fn pick_nearest(&mut self, request: GpuPickRequest) -> Result<crate::NearestPickTicket> {
         self.renderer.sync_chart_map_links(self.id)?;
+        self.renderer.ensure_registered_category_orders(self.id)?;
         self.renderer.pick_chart_nearest(self.id, request)
     }
 
@@ -341,6 +363,7 @@ impl<'r> ChartMut<'r> {
     /// matching the drawn shape (#327).
     pub fn pick_data(&mut self, request: GpuPickRequest) -> Result<crate::GpuDataPickTicket> {
         self.renderer.sync_chart_map_links(self.id)?;
+        self.renderer.ensure_registered_category_orders(self.id)?;
         self.renderer.pick_chart_data(self.id, request)
     }
 

@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 132;
+pub const FRAGMENT_COUNT: usize = 141;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -114,6 +114,7 @@ fragment_table!(
     "data_render/cartoon/cartoon_input.wgsl",
     "data_render/common/arc_pair.wgsl",
     "data_render/common/arc_walk.wgsl",
+    "data_render/common/area_coverage.wgsl",
     "data_render/common/area_piece.wgsl",
     "data_render/common/arrow.wgsl",
     "data_render/common/axis_cuts.wgsl",
@@ -162,6 +163,10 @@ fragment_table!(
     "data_render/common/range_links.wgsl",
     "data_render/common/range_place.wgsl",
     "data_render/common/range_place_genomic.wgsl",
+    "data_render/common/ribbon.wgsl",
+    "data_render/common/ribbon_entry.wgsl",
+    "data_render/common/ribbon_place.wgsl",
+    "data_render/common/ribbon_place_genomic.wgsl",
     "data_render/common/sample_validity.wgsl",
     "data_render/common/selection_rows.wgsl",
     "data_render/common/sketch_noise.wgsl",
@@ -191,6 +196,7 @@ fragment_table!(
     "data_render/molecule/molecule_shared.wgsl",
     "data_render/monotonic_highlight_entry.wgsl",
     "data_render/parallel_columnar.wgsl",
+    "data_render/polygon.wgsl",
     "data_render/scatter_columnar.wgsl",
     "data_render/scatter_emit.wgsl",
     "data_render/scatter_entry.wgsl",
@@ -203,6 +209,9 @@ fragment_table!(
     "data_render/surface_mesh/surface_input_mesh.wgsl",
     "data_render/surface_mesh/surface_params.wgsl",
     "data_render/ternary_region.wgsl",
+    "data_render/tree_columnar.wgsl",
+    "data_render/tile_matrix/tile_entry.wgsl",
+    "data_render/tile_matrix/tile_input.wgsl",
     "data_render/tri_mesh/mesh_entry.wgsl",
     "data_render/tri_mesh/mesh_floor.wgsl",
     "data_render/tri_mesh/mesh_input.wgsl",
@@ -465,6 +474,8 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "line_genomic",
         crate::data_render::LINE_GENOMIC_SHADER_BY_SET.full,
     ),
+    #[cfg(feature = "hierarchy")]
+    ("tree", crate::data_render::TREE_SHADER_BY_SET.full),
     (
         "line_emit",
         crate::data_render::LINE_EMIT_SHADER_BY_SET.full,
@@ -473,6 +484,16 @@ pub const MODULES: &[(&str, Assembled)] = &[
     (
         "bar_range_genomic",
         crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET.full,
+    ),
+    #[cfg(feature = "ribbon")]
+    (
+        "ribbon",
+        crate::data_render::ribbon::RIBBON_SHADER_BY_SET.full,
+    ),
+    #[cfg(all(feature = "ribbon", feature = "genomic"))]
+    (
+        "ribbon_genomic",
+        crate::data_render::ribbon::RIBBON_GENOMIC_SHADER_BY_SET.full,
     ),
     ("errorbar", crate::data_render::ERRORBAR_SHADER),
     (
@@ -483,6 +504,12 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ("bar_emit", crate::data_render::BAR_EMIT_SHADER_BY_SET.full),
     ("field", crate::data_render::FIELD_SHADER),
     ("tri_mesh", crate::data_render::tri_mesh::TRI_MESH_SHADER),
+    ("polygon", crate::data_render::polygon::POLYGON_SHADER),
+    #[cfg(feature = "tile_matrix")]
+    (
+        "tile_matrix",
+        crate::data_render::tile_matrix::TILE_MATRIX_SHADER,
+    ),
     ("surface", crate::data_render::surface_mesh::SURFACE_SHADER),
     (
         "tri_surface",
@@ -586,6 +613,8 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "monotonic_highlight",
         crate::data_render::MONOTONIC_HIGHLIGHT_SHADER_BY_SET,
     ),
+    #[cfg(feature = "hierarchy")]
+    ("tree", crate::data_render::TREE_SHADER_BY_SET),
     ("line", crate::data_render::LINE_SHADER_BY_SET),
     #[cfg(feature = "genomic")]
     (
@@ -597,6 +626,13 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     (
         "bar_range_genomic",
         crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET,
+    ),
+    #[cfg(feature = "ribbon")]
+    ("ribbon", crate::data_render::ribbon::RIBBON_SHADER_BY_SET),
+    #[cfg(all(feature = "ribbon", feature = "genomic"))]
+    (
+        "ribbon_genomic",
+        crate::data_render::ribbon::RIBBON_GENOMIC_SHADER_BY_SET,
     ),
     ("errorbar", crate::data_render::ERRORBAR_SHADER_BY_SET),
     (
@@ -610,6 +646,11 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "tri_mesh",
         crate::data_render::tri_mesh::TRI_MESH_SHADER_BY_SET,
     ),
+    #[cfg(feature = "tile_matrix")]
+    (
+        "tile_matrix",
+        crate::data_render::tile_matrix::TILE_MATRIX_SHADER_BY_SET,
+    ),
     (
         "surface",
         crate::data_render::surface_mesh::SURFACE_SHADER_BY_SET,
@@ -621,6 +662,10 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     (
         "ternary_region",
         crate::data_render::ternary_region::TERNARY_REGION_SHADER_BY_SET,
+    ),
+    (
+        "polygon",
+        crate::data_render::polygon::POLYGON_SHADER_BY_SET,
     ),
     (
         "molecule",
@@ -1612,6 +1657,65 @@ mod tests {
             ("PLANET_QUAD_EXTENT", crate::gpu_pick::PLANET_QUAD_EXTENT),
             ("CATEGORY_BAR_ROUGHNESS", dr::FLAT_BODY_ROUGHNESS),
         ];
+        // The ribbon's lane table and flags (#649): the stops follow the
+        // fixed lanes.
+        #[cfg(feature = "ribbon")]
+        let ribbon_rust: &[(&str, u32)] = {
+            use crate::data_render::ribbon;
+            &[
+                ("RIBBON_LANE_SOURCE", ribbon::RIBBON_LANE_SOURCE as u32),
+                ("RIBBON_LANE_TARGET", ribbon::RIBBON_LANE_TARGET as u32),
+                ("RIBBON_END_START", ribbon::RIBBON_END_START as u32),
+                ("RIBBON_END_END", ribbon::RIBBON_END_END as u32),
+                ("RIBBON_END_SEGMENT", ribbon::RIBBON_END_SEGMENT as u32),
+                ("RIBBON_END_LANE", ribbon::RIBBON_END_LANE as u32),
+                ("RIBBON_LANE_COLOR", ribbon::RIBBON_LANE_COLOR as u32),
+                ("RIBBON_LANE_SIZE", ribbon::RIBBON_LANE_SIZE as u32),
+                ("RIBBON_LANE_FLAGS", ribbon::RIBBON_LANE_FLAGS as u32),
+                ("RIBBON_LANE_PIECES", ribbon::RIBBON_LANE_PIECES as u32),
+                (
+                    "RIBBON_LANE_CURVATURE",
+                    ribbon::RIBBON_LANE_CURVATURE as u32,
+                ),
+                ("RIBBON_LANE_FIXED", ribbon::RIBBON_LANE_FIXED as u32),
+                ("RIBBON_LANE_WIDTH", ribbon::RIBBON_LANE_WIDTH as u32),
+                (
+                    "RIBBON_LANE_OUTLINE_WIDTH",
+                    ribbon::RIBBON_LANE_OUTLINE_WIDTH as u32,
+                ),
+                (
+                    "RIBBON_LANE_OUTLINE_COLOR",
+                    ribbon::RIBBON_LANE_OUTLINE_COLOR as u32,
+                ),
+                ("RIBBON_LANE_Z_MIN", ribbon::RIBBON_LANE_Z_MIN as u32),
+                ("RIBBON_LANE_Z_MAX", ribbon::RIBBON_LANE_Z_MAX as u32),
+                (
+                    "RIBBON_LANE_NAN_COLOR",
+                    ribbon::RIBBON_LANE_NAN_COLOR as u32,
+                ),
+                ("RIBBON_LANE_SIZE_MIN", ribbon::RIBBON_LANE_SIZE_MIN as u32),
+                ("RIBBON_LANE_SIZE_MAX", ribbon::RIBBON_LANE_SIZE_MAX as u32),
+                ("RIBBON_LANE_SIZE_PX", ribbon::RIBBON_LANE_SIZE_PX as u32),
+                (
+                    "RIBBON_LANE_STOP_COUNT",
+                    ribbon::RIBBON_LANE_STOP_COUNT as u32,
+                ),
+                ("RIBBON_LANE_STOPS", ribbon::RIBBON_LANES as u32),
+                ("RIBBON_FLAG_STROKE", ribbon::RIBBON_FLAG_STROKE),
+                ("RIBBON_FLAG_ALONG_Y", ribbon::RIBBON_FLAG_ALONG_Y),
+                ("RIBBON_FLAG_ARC_NEGATIVE", ribbon::RIBBON_FLAG_ARC_NEGATIVE),
+                ("RIBBON_FLAG_COLOR_MAP", ribbon::RIBBON_FLAG_COLOR_MAP),
+                ("RIBBON_FLAG_SIZE_MAP", ribbon::RIBBON_FLAG_SIZE_MAP),
+                ("RIBBON_FLAG_OUTLINE", ribbon::RIBBON_FLAG_OUTLINE),
+                ("RIBBON_FLAG_SIZE_AREA", ribbon::RIBBON_FLAG_SIZE_AREA),
+                ("RIBBON_FLAG_LOG_Z", ribbon::RIBBON_FLAG_LOG_Z),
+                ("RIBBON_FLAG_POLAR", ribbon::RIBBON_FLAG_POLAR),
+                ("RIBBON_LANE_ABSENT", ribbon::RIBBON_LANE_ABSENT),
+                ("RIBBON_CAP_DIVISOR", ribbon::RIBBON_CAP_DIVISOR),
+            ]
+        };
+        #[cfg(not(feature = "ribbon"))]
+        let ribbon_rust: &[(&str, u32)] = &[];
         let mut declared: Vec<(&str, String, u32)> = Vec::new();
         let mut declared_f32: Vec<(&str, String, f32)> = Vec::new();
         for (module_name, assembled) in &every_assembly() {
@@ -1631,7 +1735,7 @@ mod tests {
                 }
             }
         }
-        for (name, value) in rust {
+        for (name, value) in rust.iter().chain(ribbon_rust) {
             let found: Vec<_> = declared.iter().filter(|(_, n, _)| n == name).collect();
             assert!(!found.is_empty(), "no assembled module declares `{name}`");
             for (module, _, wgsl) in found {
@@ -1948,7 +2052,8 @@ mod tests {
                     slot,
                     slots,
                     genomic_segment,
-                }; "_reserved1" = _reserved + 0, "_reserved2" = _reserved + 4
+                    category_order,
+                }; "_reserved2" = _reserved + 0
             ),
             transform("bar", "Transform"),
             mirror!(

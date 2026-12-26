@@ -237,6 +237,15 @@ impl PageChart {
         self.page.remove_triangles(id)
     }
 
+    pub fn register_tree(&mut self, id: &str, parents: &[u32]) -> Result<(), JsValue> {
+        self.page
+            .register_tree(id, js_sys::Uint32Array::from(parents))
+    }
+
+    pub fn remove_tree(&mut self, id: &str) -> Result<bool, JsValue> {
+        self.page.remove_tree(id)
+    }
+
     pub fn remove_column(&mut self, id: &str) -> Result<bool, JsValue> {
         self.page.remove_column(id)
     }
@@ -457,6 +466,14 @@ impl PageChart {
 
     pub fn subplot_area(&mut self, index: usize) -> Result<JsValue, JsValue> {
         self.page.subplot_area(&self.id, index)
+    }
+
+    pub fn set_subplot_dock(&mut self, index: usize, dock: JsValue) -> Result<(), JsValue> {
+        self.page.set_subplot_dock(&self.id, index, dock)
+    }
+
+    pub fn subplot_dock(&mut self, index: usize) -> Result<JsValue, JsValue> {
+        self.page.subplot_dock(&self.id, index)
     }
 
     pub fn set_background(&mut self, color: JsValue) -> Result<(), JsValue> {

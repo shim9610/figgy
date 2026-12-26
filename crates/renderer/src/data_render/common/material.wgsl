@@ -12,6 +12,8 @@ const MATERIAL_TOON: u32 = 7u;
 const MATERIAL_ENAMEL: u32 = 8u;
 const MATERIAL_HATCH: u32 = 9u;
 const MATERIAL_PEARL: u32 = 10u;
+// The luminance below which Hatch's stripes lighten the fill (#790).
+const MATERIAL_HATCH_DARK: f32 = 0.2;
 struct Material {
     params: vec4<f32>, // kind, roughness, texture strength, texture scale
     finish: vec4<f32>, // gloss, seed, texture angle (radians), emphasis brightness
@@ -32,7 +34,8 @@ fn material_band(p: vec3<f32>,frequency: vec3<f32>,pixels: f32) -> f32 {
     return (material_noise(p*frequency)-0.5)*resolved;
 }
 // The lit color of a surface point. `p` is the object-space point (one unit
-// is `pixels` output pixels: the sector radius, or `BAR_UNIT_PX` for a bar),
+// is `pixels` output pixels: the sector radius, or `BAR_UNIT_PX` for a bar;
+// `scale` output pixels are one logical pixel),
 // `n` the unit normal, `view` the unit direction to the viewer and `light`
 // the unit direction to the light. The function turns `p` by the texture
 // angle and scales it by the texture scale. `tangent` is the unit brush
@@ -40,14 +43,14 @@ fn material_band(p: vec3<f32>,frequency: vec3<f32>,pixels: f32) -> f32 {
 // (across, along) brush coordinates: the noise runs at a pixel-limited
 // frequency across the brush and at `brush.y` along it. It is the material's
 // texture (`material_texture`) lit by `material_light`.
-fn material_surface(m: Material,color: vec3<f32>,p: vec3<f32>,n: vec3<f32>,view: vec3<f32>,light: vec3<f32>,tangent: vec3<f32>,brush: vec2<f32>,pixels: f32) -> vec3<f32> {
-    return material_light(m,material_texture(m,color,p,n,view,brush,pixels),n,view,light,tangent);
+fn material_surface(m: Material,color: vec3<f32>,p: vec3<f32>,n: vec3<f32>,view: vec3<f32>,light: vec3<f32>,tangent: vec3<f32>,brush: vec2<f32>,pixels: f32,scale: f32) -> vec3<f32> {
+    return material_light(m,material_texture(m,color,p,n,view,brush,pixels,scale),n,view,light,tangent);
 }
 // The material's texture over `color`: the grain, streaks, fibres and
 // hatching each kind varies the base colour by, at the object-space point
-// `p` (as `material_surface` takes it). Flat and the untextured kinds
-// return `color`.
-fn material_texture(m: Material,color: vec3<f32>,p: vec3<f32>,n: vec3<f32>,view: vec3<f32>,brush: vec2<f32>,pixels: f32) -> vec3<f32> {
+// `p` (as `material_surface` takes it, with `pixels` and `scale`). Flat and
+// the untextured kinds return `color`.
+fn material_texture(m: Material,color: vec3<f32>,p: vec3<f32>,n: vec3<f32>,view: vec3<f32>,brush: vec2<f32>,pixels: f32,scale: f32) -> vec3<f32> {
     let kind=u32(m.params.x);
     if kind==MATERIAL_FLAT { return color; }
     let ca=cos(m.finish.z);let sa=sin(m.finish.z);
@@ -83,9 +86,15 @@ fn material_texture(m: Material,color: vec3<f32>,p: vec3<f32>,n: vec3<f32>,view:
         base*=1.0+m.params.z*(fibres*0.22+fine*0.10+pores*0.04);
     }
     if kind==MATERIAL_HATCH {
-        let frequency=min(45.0*m.params.w,pixels*0.15);
+        // The limit that keeps the stripes apart reads the unit in logical
+        // pixels, so an export at any scale has the screen's stripes (#790).
+        let frequency=min(45.0*m.params.w,pixels/max(scale,0.0001)*0.15);
         let hatch=smoothstep(0.15,0.4,abs(sin((uv.x+uv.y)*frequency)));
-        base*=1.0-(1.0-hatch)*m.params.z*0.35;
+        let amount=(1.0-hatch)*m.params.z*0.35;
+        // A stripe darkens a light fill and lightens a dark one, where
+        // darkening cannot show (#790).
+        let dark=dot(color,vec3(0.2126,0.7152,0.0722))<MATERIAL_HATCH_DARK;
+        base=select(base*(1.0-amount),base+(vec3(1.0)-base)*amount,dark);
     }
     if kind==MATERIAL_MATTE { base*=1.0+(grain-0.5)*m.params.z*0.08; }
     return base;

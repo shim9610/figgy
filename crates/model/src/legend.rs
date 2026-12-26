@@ -519,6 +519,14 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
         }
         // An image's colours are its data: no mark stands for them.
         DataRenderType::RgbImage(_) => blank_symbol(),
+        // A polygon series reads as a filled swatch of its colour, or the
+        // colourbar's ramp when a value colours it (#650).
+        DataRenderType::Polygons(polygons) => match polygons.color_by {
+            crate::polygon::PolygonColor::Value { .. } => {
+                colormap.map_or_else(blank_symbol, colormap_symbol)
+            }
+            _ => scatter_symbol(&ScatterShape::SquareFilled, polygons.color),
+        },
         // A level reads as its stroke (#203).
         DataRenderType::EnergyLevels(levels) => line_symbol(
             levels.style.level.color,
@@ -583,6 +591,13 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
             None,
             Some(line.line_width),
         ),
+        // A tree reads as its edges' line (#646).
+        DataRenderType::Tree(tree) => line_symbol(
+            tree.line.line_color,
+            tree.line.line_style,
+            None,
+            Some(tree.line.line_width),
+        ),
         // A category bar is a filled swatch like a histogram bar.
         DataRenderType::CategoryBars(CategoryBarSeries { color, .. }) => {
             scatter_symbol(&ScatterShape::SquareFilled, *color)
@@ -596,6 +611,28 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
         DataRenderType::RangeBars(RangeBarSeries { color, .. }) => {
             scatter_symbol(&ScatterShape::SquareFilled, *color)
         }
+        // A ribbon band reads as a filled swatch and a ribbon stroke as the
+        // line it is drawn with (#649).
+        DataRenderType::Ribbon(ribbon) => match ribbon.mode {
+            crate::ribbon::RibbonMode::Band => {
+                scatter_symbol(&ScatterShape::SquareFilled, ribbon.color)
+            }
+            crate::ribbon::RibbonMode::Stroke => {
+                line_symbol(ribbon.color, ribbon.line_style, None, Some(ribbon.width))
+            }
+        },
+        // A tile matrix reads as its first glyph (#648): a filled swatch for
+        // a tile, the marker for a marker glyph. A host lists the other
+        // glyphs with `symbol_segments`.
+        DataRenderType::TileMatrix(tiles) => match tiles.glyphs.first() {
+            Some(crate::data_config::TileGlyph {
+                shape: crate::data_config::TileShape::Marker(shape),
+                color,
+                ..
+            }) => scatter_symbol(shape, *color),
+            Some(glyph) => scatter_symbol(&ScatterShape::SquareFilled, glyph.color),
+            None => blank_symbol(),
+        },
         // A dependency link reads as the line it is drawn with (#357).
         DataRenderType::RangeLinks(links) => {
             line_symbol(links.color, LineStylePreset::Solid, None, Some(links.width))

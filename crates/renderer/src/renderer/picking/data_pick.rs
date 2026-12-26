@@ -17,9 +17,18 @@ pub(super) enum DataPickRoute {
     RangeLinks,
     #[cfg(feature = "bar")]
     CategoryBars,
+    /// A ribbon series' links (#649).
+    #[cfg(feature = "ribbon")]
+    Ribbon,
+    #[cfg(feature = "tile_matrix")]
+    TileMatrix,
     Parallel,
+    /// A tree series' nodes (#646).
+    Tree,
     Vector,
     Mesh,
+    /// A polygon series' polygons (#650).
+    Polygon,
     /// A field or contour; a series that draws neither (a line, a
     /// scatter) answers through the point pick only.
     Field,
@@ -40,13 +49,26 @@ impl DataPickRoute {
         } else if primitives.category_bars {
             return Self::CategoryBars;
         }
+        #[cfg(feature = "ribbon")]
+        if primitives.ribbon {
+            return Self::Ribbon;
+        }
+        // Without the `tile_matrix` feature no series is a tile matrix.
+        #[cfg(feature = "tile_matrix")]
+        if primitives.tile_matrix {
+            return Self::TileMatrix;
+        }
         // Without the `parallel` feature no series is a parallel one (#620).
         if cfg!(feature = "parallel") && primitives.parallel {
             Self::Parallel
+        } else if primitives.tree {
+            Self::Tree
         } else if primitives.vector {
             Self::Vector
         } else if primitives.mesh || primitives.mesh_contour {
             Self::Mesh
+        } else if primitives.polygon {
+            Self::Polygon
         } else {
             Self::Field
         }
@@ -71,9 +93,15 @@ impl DataPickRoute {
             Self::RangeLinks => Set::EMPTY.with(K::RangeLink),
             #[cfg(feature = "bar")]
             Self::CategoryBars => Set::EMPTY.with(K::CategoryBar),
+            #[cfg(feature = "ribbon")]
+            Self::Ribbon => Set::EMPTY.with(K::Ribbon),
+            #[cfg(feature = "tile_matrix")]
+            Self::TileMatrix => Set::EMPTY.with(K::TileMatrix),
             Self::Parallel => Set::EMPTY.with(K::Parallel),
+            Self::Tree => Set::EMPTY.with(K::Tree),
             Self::Vector => Set::EMPTY.with(K::VectorCell),
             Self::Mesh => Set::EMPTY.with(K::TriMesh),
+            Self::Polygon => Set::EMPTY.with(K::Polygon),
             Self::Field if primitives.field || primitives.contour => {
                 Set::EMPTY.with(K::FieldContour).with(K::FieldCell)
             }
@@ -116,7 +144,7 @@ impl Renderer {
                 slots,
                 scale,
                 |id| lookup(&self.pool, id),
-                |id| self.pool.slot(id).map(|slot| slot.min),
+                &self.pool,
             )?;
             let style_map = crate::renderer::style::category_bar_style_map(
                 &self.device,
@@ -685,8 +713,28 @@ impl Renderer {
                     paint_order,
                     &mut data_series,
                 )?,
+                #[cfg(feature = "ribbon")]
+                DataPickRoute::Ribbon => self.ribbon_data_pick(
+                    &display_config,
+                    ink_view,
+                    request,
+                    cfg,
+                    paint_order,
+                    &mut data_series,
+                )?,
+                #[cfg(feature = "tile_matrix")]
+                DataPickRoute::TileMatrix => self.tile_matrix_data_pick(
+                    &display_config,
+                    request,
+                    cfg,
+                    paint_order,
+                    &mut data_series,
+                )?,
                 DataPickRoute::Parallel => {
                     self.parallel_data_pick(&display_config, cfg, paint_order, &mut data_series)?;
+                }
+                DataPickRoute::Tree => {
+                    self.tree_data_pick(request, cfg, paint_order, &mut data_series)?;
                 }
                 DataPickRoute::Vector => {
                     self.vector_data_pick(&config, request, cfg, paint_order, &mut data_series)?;
@@ -699,6 +747,9 @@ impl Renderer {
                     primitives,
                     &mut data_series,
                 )?,
+                DataPickRoute::Polygon => {
+                    self.polygon_data_pick(request, cfg, paint_order, &mut data_series)?;
+                }
                 DataPickRoute::Field => self.field_data_pick(
                     &config,
                     &display_config,
@@ -1040,6 +1091,13 @@ fn series_data_pick_kernels(
     if primitives.range_bars && crate::renderer::device::series_on_genomic_axis(cfg) {
         use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
         needed = Set::EMPTY.with(K::RangeBarGenomic);
+    }
+    // A ribbon along a genomic axis picks through its genomic entry
+    // (#649).
+    #[cfg(feature = "ribbon")]
+    if primitives.ribbon && crate::renderer::device::ribbon_on_genomic_axis(cfg) {
+        use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
+        needed = Set::EMPTY.with(K::RibbonGenomic);
     }
     let placed = primitives.category_bars
         || primitives.box_plot

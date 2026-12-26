@@ -1212,6 +1212,13 @@ enum MajorWalk {
         min: f64,
         max: f64,
     },
+    /// Positions inside the one segment a genomic axis' range overlaps
+    /// (#665): the grid walks base pairs from the segment's start.
+    #[cfg(feature = "genomic")]
+    GenomicPositions {
+        grid: LinearGridIter,
+        start: f64,
+    },
 }
 
 /// One piece of a broken linear axis whose pieces have scales of their own
@@ -1356,8 +1363,56 @@ impl MajorWalk {
             } => boundaries
                 .take_while(|value| *value <= *max)
                 .find(|value| *value >= *min),
+            #[cfg(feature = "genomic")]
+            MajorWalk::GenomicPositions { grid, start } => {
+                grid.next().map(|(_, position)| *start + position)
+            }
         }
     }
+}
+
+/// The grid of base pairs a genomic axis walks when its range overlaps one
+/// drawn segment only ([`crate::genomic::GenomicAxis::segment_in_view`],
+/// #665), with that segment: nice steps over the part of the segment in
+/// view, counted from the segment's start, as a linear axis picks its
+/// automatic spacing. `None` on any other axis or range.
+#[cfg(feature = "genomic")]
+pub(crate) fn genomic_position_grid(
+    axis: &AxisOptions,
+) -> Option<(LinearGrid, crate::genomic::DrawnSegment)> {
+    let genomic = axis.genomic.as_ref()?;
+    let (min, max) = axis.data_range();
+    let segment = genomic.segment_in_view(min, max)?;
+    let low = (min.min(max) - segment.start).max(0.0);
+    let high = (min.max(max) - segment.start).min(segment.length);
+    let step = axis_major_spacing(&AxisScale::Linear, low, high);
+    LinearGrid::new(low, high, step, MAX_MAJOR_INTERVALS).map(|grid| (grid, segment))
+}
+
+/// The label of the major tick at drawn coordinate `value` of a genomic
+/// axis that walks positions ([`genomic_position_grid`], #665): its
+/// position in the segment in Mb, kb or bp
+/// ([`crate::genomic::position_text`]), the first tick of the walk led by
+/// the segment's name (`chr7:55.10 Mb`). `None` on any other axis.
+#[cfg(feature = "genomic")]
+pub(crate) fn genomic_position_label(axis: &AxisOptions, value: f64) -> Option<String> {
+    let (grid, segment) = genomic_position_grid(axis)?;
+    let step = grid.step();
+    let position = value - segment.start;
+    let text = crate::genomic::position_text(position, step);
+    // Compared in grid indices: `value` went through the drawn coordinate,
+    // whose rounding past 3 Gbp can exceed any fixed share of a fine step.
+    if (position / step - grid.first_index()).abs() < 0.5 {
+        let name = axis
+            .genomic
+            .as_ref()
+            .and_then(|genomic| genomic.segments.get(segment.index as usize))
+            .map_or("", |segment| segment.name.as_str());
+        if !name.is_empty() {
+            return Some(format!("{name}:{text}"));
+        }
+    }
+    Some(text)
 }
 
 /// The major tick values an axis draws, in increasing order.
@@ -1384,6 +1439,16 @@ pub fn major_ticks(axis: &AxisOptions) -> MajorTicks {
     // walk is bounded by the segment count, which has no cap (rule 10).
     #[cfg(feature = "genomic")]
     if let Some(genomic) = &axis.genomic {
+        // Inside one segment (#665) it walks base pairs in that segment.
+        if let Some((grid, segment)) = genomic_position_grid(axis) {
+            return MajorTicks(
+                MajorWalk::GenomicPositions {
+                    grid: grid.iter(),
+                    start: segment.start,
+                },
+                None,
+            );
+        }
         let (min, max) = axis.data_range();
         return MajorTicks(
             MajorWalk::Genomic {

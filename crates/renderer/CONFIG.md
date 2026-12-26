@@ -65,12 +65,16 @@ pub struct Config {
 | `categories` | `Option<Arc<[Category]>>` | A categorical axis (see the [API guide](API.md)). Shared storage (#442): clones and display placements share the list; build it with `.into()` or `collect()`. A category's `rich_label: Option<RichText>` (#203) is drawn and measured in place of its plain `label`, for scripts and TeX math such as a term symbol `$^3\mathrm{P}^o$`. A category's `label_offset: [f32; 2]` (#309, default zero, omitted from JSON) moves its label alone on a polar angle axis, `[along, across]` its spoke after the axis' shared radial offset; straight axes do not read it. Crowded labels are staggered over rows instead of thinned ([#205](https://github.com/shim9610/figgy/issues/205)): as many rows as the label stride would have thinned them by, each row one label extent (plus a quarter em) further from the axis, so every category keeps its name |
 | `category_window` | `Option<[f64; 2]>` | The slots a categorical axis shows ([#205](https://github.com/shim9610/figgy/issues/205)): `[from, to]` in category coordinates, where category `i` is centred at `i` and its slot runs `i - 0.5..i + 0.5`. `None` (default, omitted from JSON) shows every slot, `-0.5..n - 0.5`. Ignored on a numeric axis, where `min` / `max` are the range. The helpers that move a view (`Chart::set_x_range` / `set_y_range`, the subplot and overlay setters, a view state, zoom and pan) set it, and the full range clears it; the `auto_fit_*` family leaves a categorical axis unchanged. Ticks, labels, grid, data, picks and annotations follow it through `AxisOptions::data_range`; labels and group headers are drawn for the slots inside it |
 | `category_groups` | `Option<CategoryGroups>` | Group headers over runs of a categorical `top_x` or `bottom_x` ([#203](https://github.com/shim9610/figgy/issues/203)): `CategoryGroups { groups: Vec<CategoryGroup { label: RichText, first, last, bracket }>, offset: [f32; 2] }`. Each header is centred past the tick labels (below the outermost staggered row, #205) under (over, on a top axis) the run from category `first` to `last`, with a bracket along the run when `bracket`; runs are in axis order and do not overlap, with no count limit. The headers are one element (`Element::CategoryGroupLabel`), dragged into `offset`. Refused on a numeric axis and on the y axes |
-| `cross_at` | `Option<f64>` | Where the axis line crosses the perpendicular axis, as a value of that axis (`left_y` for the top and bottom axes, `bottom_x` for the left and right ones), clamped to the plot. Only the line and its hit region move; ticks, labels and the title stay at the plot edge. Must be finite; ignored on polar charts. `None` (default, omitted from JSON) keeps the line on its edge |
+| `cross_at` | `Option<f64>` | Where the axis line crosses the perpendicular axis, as a value of that axis (`left_y` for the top and bottom axes, `bottom_x` for the left and right ones), clamped to the plot. Only the line and its hit region move; ticks, labels and the title stay at the plot edge unless `tick_place`, `label_place` and `title_place` move them (#797). Must be finite; ignored on polar charts. `None` (default, omitted from JSON) keeps the line on its edge |
 | `log_ticks` | `LogTickPolicy` | Which major ticks a logarithmic axis draws ([#42](https://github.com/shim9610/figgy/issues/42)). `Decades` (default, omitted from JSON) draws every `major_spacing`-th decade. `Adaptive` ignores `major_spacing` and plans the majors from the range alone (`tick::log_ladder`): every n-th decade over more than six decades (`n` is `tick::axis_major_spacing`), otherwise the first of whole decades, 1, 2 and 5 × 10^k, and 1 to 9 × 10^k that puts at least `tick::LOG_LADDER_MIN_MAJORS` (4) majors inside the range, or 1 to 9 × 10^k when none does. The minors are the multiples 2 to 9 that are not majors. When the labels crowd, they are demoted 1..9 → 1, 2, 5 → decades while at least two remain, then thinned to every 2nd, 5th, 10th… label; ticks and grid lines stay. No `LogDecadeStepAdjusted` warning is raised for it. Ignored on linear and categorical axes. The range helpers and a view state keep it, so a zoom re-plans the ticks; a subplot link copies it with the tick spacing |
 | `breaks` | `Option<AxisBreaks>` | Ranges cut out of the axis ([#200](https://github.com/shim9610/figgy/issues/200)): see [`AxisBreaks`](#axisbreaks). `None` (default, omitted from JSON) draws the axis whole. Allowed on `bottom_x`, `left_y` and an overlay's `x_axis` and `y_axis` of a rectangular chart; `top_x` and `right_y` take their partner's cuts at the same fractions of their own range when drawn (`layout::mirrored_breaks`), and a colourbar axis, a polar, ternary, 3D or parallel chart refuse them. The range helpers and a view state keep it, and a subplot link copies it with the range |
 | `unit` | `Option<AxisUnit>` | The unit the axis prints its values in ([#273](https://github.com/shim9610/figgy/issues/273)): `AxisUnit { scale, offset }`, a tick label reads `scale * value + offset`, so 16-bit ADC counts print as volts (`scale = 5/32768`) or kelvin as degrees Celsius (`offset = -273.15`) while the data stays raw. `min`, `max`, `breaks`, `cross_at`, annotations and picks stay in data units. The ticks are planned in shown units over `[scale·min + offset, scale·max + offset]` (`AxisOptions::shown_range`), so the labels are round numbers after the conversion (`0, 0.5, 1.0 V`), and each tick sits at `(shown − offset) / scale`; a negative scale prints values that decrease along the axis. `major_spacing` is read in shown units, and the range helpers, `auto_ticks` and a view state choose it for the shown range. The label format applies to the shown value; a log axis walks decades of the shown value. `scale` must be finite and non-zero and `offset` finite; a log axis takes only `offset = 0` and `scale > 0`; a probability axis, an axis with `Timestamp` labels and a categorical axis refuse a unit (`RuleKind::AxisUnit*`). A subplot link copies it with the tick spacing. `None` (default, omitted from JSON) prints the data values. `AxisOptions::unit(scale, offset)` (`helpers`) sets it |
 | `category_bands` | `Option<CategoryBands>` | Bands across the plot behind alternate categories (#357), for row striping: `CategoryBands { fill, every }` with `every: CategoryBandEvery::Alternate` (indices 1, 3, 5, …; the first row stays clear). Drawn on a categorical `bottom_x` or `left_y` of a rectangular chart, under the grid and the data; any other axis draws none. A `fill` channel outside `0..=1` is refused (`CategoryBandsFill`). No count limit. `None` (default, omitted from JSON) draws no bands |
 | `extra_ticks` | `Vec<ExtraTick>` | Ticks at chosen values (#772), on top of the walked ones: `ExtraTick { value, text, mark, grid }` (`ExtraTick::new(value)`, `with_text`, `with_mark`, `with_grid`). An extra tick at a walked tick's value (within `1e-9` of the spacing) replaces it; `text: None` prints the value in the axis' format, an empty text draws no label (so it hides one label); `mark` and `grid` (both `true` by default) switch its tick mark and its major grid line. Its label is always kept and a walked label that crowds it is left out; `fit_layout` measures it. A value outside the range, in a cut or not positive on a log axis is not drawn. Linear and logarithmic axes of a rectangular chart only: a categorical, genomic, probability, Web Mercator or timestamp axis, the colourbar and non-Cartesian charts refuse a non-empty list (`ExtraTicksAxis`); a non-finite value is `ExtraTickValue`, a text out of the rich text limits `ExtraTickText`; a streamed series on such a chart is `StreamedExtraTicks`. No count limit. Empty (default, omitted from JSON) adds none |
+| `tick_place` | `AxisPlace` | Where the ticks stand when `cross_at` moves the line (#797): `Edge` (default, omitted from JSON) at the plot edge, `Line` on the moved line, pointing the way `tick` says. Without `cross_at`, or with a crossing clamped to the edge, both draw the same |
+| `label_place` | `AxisPlace` | Where the tick labels stand when `cross_at` moves the line (#797): `Edge` (default, omitted) at the plot edge, `Line` on the moved line's outer side (below an x line, left of a y line). Labels on the line leave out the ones the other axis' moved line runs through (see `crossing_label`); they are hit, selected and dragged where they are drawn. The margins stay what the edge needs, so the data area does not move |
+| `title_place` | `AxisTitlePlace` | Where the title stands when `cross_at` moves the line (#797): `Edge` (default, omitted) in its margin band, `End` at the far end of the moved line, unrotated: an x title right-aligned above the line's right end (below it for a top axis), a y title right of the line's top end (left of it for a right axis). Its offsets drag it from there. Rectangular charts only |
+| `crossing_label` | `CrossingLabel` | With `label_place: Line`, the label where the other axis' moved line crosses (#797): `Omit` (default, omitted) leaves it out, `Keep` draws it past that line on the low side (an x label left of it, a y label below it). Where both axes keep it, the x axis' label stands for both |
 
 <a id="axisbreaks"></a>
 ### `AxisBreaks`
@@ -480,9 +484,9 @@ Overlay elements are addressed as `DecorationId::Overlay { layer, inner }`
 | `Span` | `axis: AnnotationAxis`, `from: f64`, `to: f64`, `fill: Color` | Underlay, below the data, so a translucent fill never tints it. The band between `from` and `to`, clipped to the plot area; a band partly outside is clipped, one entirely outside is skipped |
 | `Text` | `anchor: Anchor`, `text: RichText`, `box_style: Option<BoxStyle>`, `align: NoteAlign` | Overlay. The point of the text block (the frame when boxed) that `align` names sits at the anchor, anywhere in the panel; a block that would leave the panel is skipped. `align` (#258) is `TopLeft` by default (omitted) or `Top`, `TopRight`, `Left`, `Center`, `Right`, `BottomLeft`, `Bottom`, `BottomRight`, so a ratio anchor of `(1, 1)` with `BottomRight` puts the block in the plot's lower-right corner. `AnnotationLayer::add_corner_note(text, corner)` adds such a note at a corner or edge of the plot and returns its index; the note owns its text (for example the unit of the chart's values) and is moved, selected, hidden and edited as any text item |
 | `Arrow` | `from: Anchor`, `to: Anchor`, `style: ArrowStyle`, `text: Option<RichText>` | Overlay. A shaft from `from` to `to` with a filled triangular head at `to`; the label is centred beside the shaft's midpoint, on its upper side |
-| `Rect` | `from: Anchor`, `to: Anchor`, `style: ShapeStyle` | The axis-aligned rectangle between the two anchors, clipped to the plot area; a rectangle with nothing left inside the plot is skipped. Overlay, or the underlay with `style.below` (#138) |
-| `Ellipse` | `from: Anchor`, `to: Anchor`, `style: ShapeStyle` | The ellipse inscribed in that rectangle, drawn as `ELLIPSE_SEGMENTS` (64) chords in the raster and the vector export alike, clipped to the plot area |
-| `Polygon` | `vertices: Vec<Anchor>` (at least three), `style: ShapeStyle` | The closed polygon through the anchors in order, concave or not, clipped to the plot area |
+| `Rect` | `from: Anchor`, `to: Anchor`, `style: ShapeStyle` | The axis-aligned rectangle between the two anchors, clipped to the plot area (or the panel with `style.area = Panel`, #799); a rectangle with nothing left inside is skipped. Overlay, or the underlay with `style.below` (#138) |
+| `Ellipse` | `from: Anchor`, `to: Anchor`, `style: ShapeStyle` | The ellipse inscribed in that rectangle, drawn as `ELLIPSE_SEGMENTS` (64) chords in the raster and the vector export alike, clipped to the plot area or the panel (`style.area`) |
+| `Polygon` | `vertices: Vec<Anchor>` (at least three), `style: ShapeStyle` | The closed polygon through the anchors in order, concave or not, clipped to the plot area or the panel (`style.area`) |
 
 `AnnotationAxis` is `X` (horizontal on screen) or `Y` (vertical) in every
 family. Cartesian charts map them to `bottom_x` / `left_y`, the axes the data
@@ -517,7 +521,7 @@ The styles are `serde(default)` with these defaults:
 | `AnnotationLineStyle` | `color` (dark grey), `width: f32` (1.5), `style: LineStylePreset` (`Solid`) |
 | `BoxStyle` | `fill` (white, alpha 0.9), `border_color` (dark grey), `border_width` (1.0), `padding` (4.0) between border and text |
 | `ArrowStyle` | `line: AnnotationLineStyle`, `head_length` (10.0), `head_width` (8.0) |
-| `ShapeStyle` | `fill: Option<Color>` (`None`: outline only), `border: AnnotationLineStyle` (a zero width or a transparent colour draws none; dash patterns run around the corners), `below: bool` (`false`: the overlay; `true`: the underlay below the data, as a span) |
+| `ShapeStyle` | `fill: Option<Color>` (`None`: outline only), `border: AnnotationLineStyle` (a zero width or a transparent colour draws none; dash patterns run around the corners), `below: bool` (`false`: the overlay; `true`: the underlay below the data, as a span), `area: ShapeArea` (`Plot`, the default and omitted from JSON: clipped to the plot area; `Panel`: clipped to the panel, so a shape can frame an axis label or run into the margin, #799) |
 
 Every pixel dimension (strokes, text sizes, padding, arrow heads) scales with
 `Config::scaled` like the rest of the chart, so a 2× export draws the layer at
@@ -527,7 +531,12 @@ Validation (`AnnotationLayer::validate`, part of config validation): at most
 1024 items, ids of at most 160 characters without control characters, finite
 colours in `0..1`, line widths, box border widths and box padding `0..64`,
 arrow heads `0..256`, texts within the rich-text limits (font size 6..160, 512
-segments, eight lines). Non-finite values and anchors are **not** errors: the
+segments, eight lines). The font size limit is on paper, in the document's
+own pixels: a display scale (`set_display`, `ViewOptions::with_display_scale`)
+or an export scale draws a 9 px text at 2.7 px at 0.3x without refusing it
+(#799). Show a smaller view through those scales; a document scaled by the
+host itself (`Config::scaled`) is a drawing, not a document to register.
+Non-finite values and anchors are **not** errors: the
 raster skips the item, keeps it in the document and reports
 `RenderWarning::AnnotationSkipped { index, reason }` with `NonFinite`,
 `NoValueAxis` (a data anchor, reference line or span on a radial or
@@ -629,6 +638,54 @@ document so its coordinates stay non-negative. See the interaction guide's
 | `marker` | `Option<InsetMarker>` | What this subplot magnifies, marked on the parent ([#205](https://github.com/shim9610/figgy/issues/205)). `window: Option<[[f64; 2]; 2]>` is `[[x0, x1], [y0, y1]]` in the parent's data coordinates; `None` (default, omitted) derives it from the inset (`Config::inset_window`): its `left_y` range, and on a categorical `bottom_x` the parent slots of the categories the inset names by id, cut to the inset's own window, else the inset's `bottom_x` range. `line` (an `AnnotationLineStyle`, default a thin grey line) draws the window's border and the `connectors` (default `true`) from the window's facing corners to the inset's plot. The marker is placed on every draw (`Config::emit_inset_markers`, on the document's annotation overlay above every panel, insets included; the window is projected with the axes of the panel the inset is placed in, its anchor's parent or the panel whose plot holds its frame, and clipped to that panel's plot, #414; a window finer than the parent can show is drawn ten line widths across), so raster, SVG and PDF follow a moved, resized or zoomed inset and a parent view change. Not selectable: the inset itself is. `None` (default, omitted from JSON) marks nothing |
 | `text_scale` | `SubplotTextScale` | How the subplot's text follows its cell ([#292](https://github.com/shim9610/figgy/issues/292)). `Auto` (default, omitted from JSON): the subplot's text is drawn at its stored sizes times `Config::subplot_text_factor(i)`, see "Text scale" below. `Fixed`: at the stored sizes. |
 | `anchor` | `Option<InsetAnchor>` | Where an inset sits in its parent's plot ([#392](https://github.com/shim9610/figgy/issues/392)): `InsetAnchor { parent: CellRef, frame }`, with `frame` the frame's edges as fractions of the parent's data area, `[[left, right], [top, bottom]]`. `Some` owns the placement: `config.chart_area` is derived from it by every call that moves the parent's plot (`Config::follow_parent_areas`), grown to the size the inset's plot needs and kept inside the parent's plot. `None` (default, omitted from JSON): the frame owns the placement. The first call that moves the parent's plot writes the anchor from the frame; a frame drag or resize and `Config::set_subplot_area` write it from the placed frame and clear it for a frame outside every plot. A host that sets an anchored inset's `chart_area` itself goes through `set_subplot_area`, or clears the anchor |
+| `dock` | `Option<TrackDock>` | A track docked beside a panel's plot ([#647](https://github.com/shim9610/figgy/issues/647)): see "Docked tracks" below. `None` (default, omitted from JSON): the frame or the anchor places the subplot. |
+
+**Docked tracks** ([#647](https://github.com/shim9610/figgy/issues/647)). A subplot with `dock: Some(TrackDock { parent, side, gap,
+thickness })` is an annotation track: a strip of bars, tiles or marks
+that stands beside one side of another panel's plot and shares its rows
+or columns, as the side annotations of a heatmap do. `parent` is
+`CellRef::Parent` or `CellRef::Subplot(j)` with `j` below the track's own
+index; `side` is a `DockSide` (`Left`, `Right`, `Top`, `Bottom`); `gap` is
+the logical pixels between the parent's plot (or the previous track on
+that side) and the track's plot (default 0, omitted from JSON while 0);
+`thickness` is the track's plot size across the side, at least
+`TrackDock::MIN_THICKNESS` (8). A track shares its parent's axis along the
+side, so it needs `link_y` on the parent for `Left` and `Right` and `link_x`
+for `Top` and `Bottom` (`Subplot::docked(config, parent, side, thickness)`
+sets both); the link copies the categories and their order, so a track's
+row `r` is the parent's row `r` without a copy of either. On an axis with a
+`category_order` a track draws category bars (each bar in its category's
+slot), a tile matrix strip or a dendrogram (a tree whose leaf axis is
+the ordered one: leaf `r` stands in slot `r`, so the host gives the order
+its clustering produced and the tree one leaf per category; another leaf
+count is refused with `TreeCategoryOrderLeaves`); the renderer keeps one inverse order table
+per order on the GPU, which the parent and every track read, so a reorder
+is one configuration edit that moves them all and uploads no column.
+
+The dock owns the placement: the track's plot runs along the parent's
+plot edge for its full length, and tracks on the same side of one panel
+stack outward in subplot order. `chart_area` is derived from the parent's
+data area by every call that moves the parent's plot
+(`Config::follow_parent_areas`, `sync_subplot_links`), and every path that
+reads a frame (`Config::subplot_frame`, `document_area`, `subplot_at`, the
+draw and the exports) derives it again, so a document that was never
+synced still draws its tracks in place. The parent's ticks, tick labels
+and axis title on a docked side are drawn past the stack, a derived shift
+that is never stored (an axis with `cross_at` keeps its place), and
+`auto_layout` counts the stack in the parent's margin on that side. A
+track's text is never scaled (`subplot_text_factor` is 1). On the base
+layer the track's frame drags only across its side: a move changes `gap`,
+the outer edge changes `thickness`, the inner edge both, and a drag along
+the side or of another edge is refused; with the track's layer active a
+plot-area drag or resize does the same. A track takes no `anchor`
+(`SubplotDockAnchor`); a parent that is not an earlier panel
+(`SubplotDockParent`), a missing link (`SubplotDockLink`), a negative or
+non-finite gap or a thin track (`SubplotDockSize`), and a polar, ternary,
+parallel or 3D parent or track (`SubplotDockChart`) are refused by
+`Config::validate_subplots`, and a monotonic chart refuses docks
+(`SubplotDockMonotonic`). A streamed series cannot be drawn by any subplot,
+tracks included. There is no limit on the number of tracks. Docks need the `tracks` feature (on by default); a build without it
+refuses a dock with `FeatureDisabled { feature: "tracks" }`.
 
 A link group has one value: `Config::subplot_config(i)` resolves subplot `i`
 with its linked axes copied from the root of their chain, and
@@ -738,6 +795,58 @@ edit, and the web wrapper's `renderWarnings()` JSON carries them
 (`kind: "LegendSymbolMismatch"`, `legend`, `entry`, `series_id`, `reason`).
 A view of a held `Chart` (`create_chart_view`) has no series and never
 reports them; such a host calls `Config::legend_warnings` itself.
+
+### `SizeLegend` (`Config::size_legend`)
+
+A legend for marker size (#798): a few sample markers drawn with the radius
+the series `series_id`'s `point_size_map` gives their values, in its marker
+shape, each with its value. The legend stores no copy of the map: every
+draw, hit test and drag reads it from the series, so a series edit redraws
+the legend. A missing series, or one without a size map (only an x/y or
+ternary scatter carries one), draws nothing. `None` (default, omitted from
+JSON) has no size legend.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `visible` | bool | Default `true` |
+| `series_id` | `String` | The series whose `point_size_map` the legend explains |
+| `title` | `RichText` | Drawn above the markers; empty (default) draws none |
+| `values` | `Option<Vec<f64>>` | The values drawn, in order, as given; a value outside the map's domain draws at the size the map clamps it to. `None` (default, omitted) chooses `count` round values (1, 2, 2.5 or 5 times a power of ten) inside the domain |
+| `count` | u8 | How many values the legend chooses, 2 to 5 (default 3) |
+| `direction` | `SizeLegendDirection` | `Vertical` (default): one row per value, label right of the marker; `Horizontal`: markers side by side on one baseline, labels under them |
+| `corner` | `LegendCorner` | The data-area corner (default `BottomRight`). With the ordinary legend shown in the same corner, the box stands right after it (below it in a top corner, above it in a bottom one) |
+| `offset_x, offset_y` | f32 | The box's offset from its place; a drag accumulates here |
+| `title_offset_x, title_offset_y` | f32 | The title's offset inside the box; a title drag accumulates here |
+| `padding` | f32 | Space inside the box (default 8) |
+| `bg_color, border_color` | `Color` | Box background and border (the legend's defaults) |
+| `color` | `Option<Color>` | The markers' colour; `None` (default, omitted) takes the series' point colour |
+| `label_style` | `LabelStyle` | The value labels, formatted as tick labels (default 14 px, automatic format) |
+
+Each sample marker has the radius `PointSizeMap::radius_px` gives its value,
+times the display or export scale, and the marker shaders' shape sizing
+(`size_legend::MARKER_SHAPE_SCALE`, held equal to `visual_shape_radius` by a
+shader consistency test), so it is the size the series draws that value at
+1x and 2x, in PNG and in SVG. The legend is above the chart's own elements
+on the base layer: `ChartView::hit_test_active_layer(config, series, hit_map,
+position)` answers `LayerHit::SizeLegend(SizeLegendRef { subplot, part: Box | Title })`
+(element ids `size_legend`, `size_legend_title`); `ChartMut::set_size_legend_selection`
+draws its selection box; `Config::nudge_size_legend(target, series, measure, dx, dy)`
+drags the box or the title, refused when its centre would leave the chart.
+`size_legend::{emit_size_legend, size_legend_bounds, size_legend_hit,
+size_legend_selection_box}` take the series as `&[SeriesConfig]`. Validation
+refuses a `count` outside 2 to 5 (`SizeLegendCount`), empty or non-finite
+`values` (`SizeLegendValues`) and a negative padding, non-finite offsets or
+a label size that is not positive (`SizeLegendGeometry`). Each subplot is a
+chart of its own and draws its own size legend, in its own corner, for the
+series named in it: a `SizeLegendRef` with `subplot: Some(i)` (element ids
+`subplot_<i>:size_legend`, `subplot_<i>:size_legend_title`) hits on the base
+layer where the subplot takes the pointer (`Config::subplot_at`, before the
+chart's own legend) and on the subplot's layer, and its drag is stored in
+`subplots[i].config.size_legend`, refused when the centre would leave the
+subplot's chart. A streamed series
+on a chart with a size legend is refused (`StreamedSizeLegend`, rule 8). A
+held `Chart`'s view (`create_chart_view`) has no series and draws the legend
+once `prepare` is given them.
 
 ### `DataSelectionsConfig`
 
@@ -1646,7 +1755,7 @@ pub struct Config {
 | `line_visible / line_color / line_width / line_style` | mixed | 축선 모양. `line_visible`은 축선만 제어하며 눈금(`tick`)과 라벨 표시 여부는 독립적이다. CPU 렌더링은 1px보다 가는 선도 사라지지 않도록 최소 두께를 1px로 적용한다. |
 | `line_offset` | f32 | 데이터 영역을 유지한 채 축선·눈금·라벨을 축에 수직인 방향으로 이동한다. 전체 배치에는 영향을 주지 않으며 축 드래그 결과를 이 값에 기록한다. |
 | `major_tick_length / minor_tick_length` | f32 | 눈금 길이(px) |
-| `cross_at` | `Option<f64>` | 축선이 수직인 축과 만나는 위치를 그 축의 값으로 정한다(위·아래 축은 `left_y`, 왼쪽·오른쪽 축은 `bottom_x`의 값). 그리기 영역 안으로 제한하며 축선과 그 히트 영역만 옮기고 눈금·라벨·제목은 그대로 둔다. 유한해야 하며 극좌표 차트에서는 무시한다. `None`(기본값, JSON에서 생략)이면 축선은 가장자리에 있다 |
+| `cross_at` | `Option<f64>` | 축선이 수직인 축과 만나는 위치를 그 축의 값으로 정한다(위·아래 축은 `left_y`, 왼쪽·오른쪽 축은 `bottom_x`의 값). 그리기 영역 안으로 제한하며 축선과 그 히트 영역만 옮기고 눈금·라벨·제목은 `tick_place`·`label_place`·`title_place`가 옮기지 않는 한 그대로 둔다(#797). 유한해야 하며 극좌표 차트에서는 무시한다. `None`(기본값, JSON에서 생략)이면 축선은 가장자리에 있다 |
 | `log_ticks` | `LogTickPolicy` | 로그축의 주 눈금을 정하는 방식([#42](https://github.com/shim9610/figgy/issues/42)). `Decades`(기본값, JSON에서 생략)는 `major_spacing` decade마다 주 눈금을 놓는다. `Adaptive`는 `major_spacing`을 쓰지 않고 범위만 보고 주 눈금을 고른다(`tick::log_ladder`). 범위가 6 decade보다 넓으면 n decade마다 놓고(`n`은 `tick::axis_major_spacing`), 그보다 좁으면 10^k, 1·2·5 × 10^k, 1~9 × 10^k 가운데 범위 안에 주 눈금이 `tick::LOG_LADDER_MIN_MAJORS`(4)개 이상 들어가는 첫 단계를 쓴다. 1~9 × 10^k로도 4개가 되지 않으면 1~9 × 10^k를 그대로 쓴다. 보조 눈금은 2~9배 위치 가운데 주 눈금이 아닌 곳이다. 라벨이 겹치면 1~9 → 1·2·5 → 10^k 순서로 라벨을 줄이되 라벨이 2개 미만이 되는 단계로는 내려가지 않고, 그래도 겹치면 2개, 5개, 10개마다 하나씩 남긴다. 눈금과 격자선은 그대로 두며, 이 방식에는 `LogDecadeStepAdjusted` 경고를 내지 않는다. 선형축과 범주형 축은 이 값을 무시한다. 범위를 바꾸는 편의 함수와 뷰 상태 적용은 이 값을 유지하므로 확대·축소하면 눈금을 새 범위에 맞게 다시 고른다. 연결된 서브플롯 축은 눈금 간격과 함께 이 값을 복사한다 |
 | `breaks` | `Option<AxisBreaks>` | 축에서 잘라낼 구간([#200](https://github.com/shim9610/figgy/issues/200)). 자세한 내용은 아래 [`AxisBreaks`](#axisbreaks-ko)를 참고한다. `None`(기본값, JSON에서 생략)이면 축을 자르지 않는다. 직교 차트의 `bottom_x`, `left_y`, 오버레이의 `y_axis`에만 지정할 수 있다. `top_x`와 `right_y`는 그릴 때 짝이 되는 축의 구간을 자기 범위의 같은 비율 위치로 옮겨 쓴다(`layout::mirrored_breaks`). 색상 막대 축과 극좌표·삼각좌표·3D·평행 좌표 차트는 이 값을 거부한다. 범위를 바꾸는 편의 함수와 뷰 상태 적용은 이 값을 유지하고, 연결된 서브플롯 축은 범위와 함께 복사한다 |
 | `unit` | `Option<AxisUnit>` | 축이 값을 찍는 단위([#273](https://github.com/shim9610/figgy/issues/273)). `AxisUnit { scale, offset }`이면 눈금 라벨이 `scale * value + offset`을 찍으므로, 데이터는 그대로 두고 16비트 ADC 카운트를 볼트(`scale = 5/32768`)로, 켈빈을 섭씨(`offset = -273.15`)로 읽게 한다. `min`, `max`, `breaks`, `cross_at`, 주석, 피킹 결과는 데이터 단위 그대로다. 눈금은 표시 단위로 `[scale·min + offset, scale·max + offset]`(`AxisOptions::shown_range`) 위에서 고르므로 변환한 뒤에도 라벨이 딱 떨어지는 수(`0, 0.5, 1.0 V`)이고, 각 눈금은 `(shown − offset) / scale` 위치에 놓인다. `scale`이 음수이면 축을 따라 값이 줄어든다. `major_spacing`은 표시 단위로 읽으며, 범위 편의 함수, `auto_ticks`, 뷰 상태 적용은 표시 범위에 맞게 이 값을 고른다. 라벨 형식은 표시 값에 적용하고, 로그축은 표시 값의 10배 간격에 눈금을 놓는다. `scale`은 유한하고 0이 아니어야 하며 `offset`은 유한해야 한다. 로그축은 `offset = 0`, `scale > 0`만 받고, 확률 축, `Timestamp` 라벨 축, 범주형 축은 단위를 거부한다(`RuleKind::AxisUnit*`). 서브플롯 연결은 눈금 간격과 함께 이 값을 복사한다. `None`(기본값, JSON에서 생략)이면 데이터 값을 찍는다. `AxisOptions::unit(scale, offset)`(`helpers`)으로 정할 수 있다 |
@@ -1655,6 +1764,10 @@ pub struct Config {
 | `category_window` | `Option<[f64; 2]>` | 범주형 축이 보여 주는 칸의 범위([#205](https://github.com/shim9610/figgy/issues/205)). 범주 좌표의 `[from, to]`이며, 범주 `i`는 `i`에 중심을 두고 그 칸은 `i - 0.5..i + 0.5`다. `None`(기본값, JSON에서 생략)이면 모든 칸(`-0.5..n - 0.5`)을 보여 준다. 수치 축에서는 무시하며 그때는 `min` / `max`가 범위다. 뷰를 움직이는 도우미(`Chart::set_x_range` / `set_y_range`, 서브플롯·오버레이 setter, 뷰 상태, 확대·이동)가 이 값을 쓰고 전체 범위는 지운다. `auto_fit_*` 계열은 범주형 축을 바꾸지 않는다. 눈금·라벨·격자·데이터·피킹·주석은 `AxisOptions::data_range`를 통해 이 범위를 따르고, 라벨과 그룹 머리글은 범위 안의 칸에만 그린다 |
 | `category_bands` | `Option<CategoryBands>` | 하나 건너 하나의 범주 칸 뒤에 플롯을 가로지르는 띠(#357). 행 줄무늬에 쓴다. `CategoryBands { fill, every }`이고 `every`는 `CategoryBandEvery::Alternate`(인덱스 1, 3, 5, …. 첫 행은 비운다)다. 직교 차트의 범주형 `bottom_x`·`left_y`에서만 격자와 데이터 아래에 그리며 다른 축은 그리지 않는다. `fill`의 채널이 `0..=1`을 벗어나면 거부한다(`CategoryBandsFill`). 개수 상한은 없다. `None`(기본값, JSON에서 생략)이면 띠가 없다 |
 | `extra_ticks` | `Vec<ExtraTick>` | 지정한 값의 눈금(#772). 자동 눈금에 더해진다. `ExtraTick { value, text, mark, grid }`(`ExtraTick::new(value)`, `with_text`, `with_mark`, `with_grid`). 자동 눈금과 같은 값(간격의 `1e-9` 이내)이면 그 눈금을 대신한다. `text: None`이면 축 형식으로 값을 쓰고, 빈 텍스트면 라벨을 그리지 않는다(라벨 하나 숨기기). `mark`·`grid`(기본값 `true`)는 눈금 표시와 주 격자선을 켜고 끈다. 지정 눈금의 라벨은 항상 남고, 겹치는 자동 라벨이 빠진다. `fit_layout`이 이 라벨도 잰다. 범위 밖, 잘린 구간 안, 로그 축의 0 이하 값은 그리지 않는다. 직교 차트의 선형·로그 축에서만 쓰며 범주형·유전체·확률·웹 메르카토르·타임스탬프 축, 컬러바, 직교가 아닌 차트는 비어 있지 않은 목록을 거부한다(`ExtraTicksAxis`). 유한하지 않은 값은 `ExtraTickValue`, 한도를 넘는 텍스트는 `ExtraTickText`, 이런 차트의 스트리밍 시리즈는 `StreamedExtraTicks`다. 개수 상한은 없다. 비어 있으면(기본값, JSON에서 생략) 추가하지 않는다 |
+| `tick_place` | `AxisPlace` | `cross_at`이 축선을 옮겼을 때 눈금의 위치(#797). `Edge`(기본값, JSON에서 생략)는 그리기 영역 가장자리, `Line`은 옮긴 축선 위이며 방향은 `tick`을 따른다. `cross_at`이 없거나 가장자리로 제한되면 둘은 같게 그린다 |
+| `label_place` | `AxisPlace` | `cross_at`이 축선을 옮겼을 때 눈금 라벨의 위치(#797). `Edge`(기본값, 생략)는 가장자리, `Line`은 옮긴 축선의 바깥쪽(x축선 아래, y축선 왼쪽)이다. 축선 위의 라벨 가운데 다른 축의 옮긴 축선이 지나가는 라벨은 뺀다(`crossing_label` 참고). 히트, 선택, 끌기는 그려진 자리에서 한다. 여백은 가장자리 기준 그대로라 데이터 영역은 움직이지 않는다 |
+| `title_place` | `AxisTitlePlace` | `cross_at`이 축선을 옮겼을 때 제목의 위치(#797). `Edge`(기본값, 생략)는 여백 띠 안, `End`는 옮긴 축선의 먼 끝에 회전 없이 둔다. x 제목은 축선 오른쪽 끝 위에 오른쪽 정렬(위 축은 아래), y 제목은 축선 위쪽 끝의 오른쪽(오른쪽 축은 왼쪽)이다. 오프셋으로 거기서부터 끈다. 직교 차트만 |
+| `crossing_label` | `CrossingLabel` | `label_place: Line`일 때 다른 축의 옮긴 축선이 지나가는 자리의 라벨(#797). `Omit`(기본값, 생략)은 빼고, `Keep`은 그 축선 너머 낮은 쪽(x 라벨은 왼쪽, y 라벨은 아래)에 그린다. 두 축 모두 `Keep`이면 x축 라벨 하나만 그린다 |
 
 <a id="axisbreaks-ko"></a>
 ### `AxisBreaks`
@@ -1858,7 +1971,10 @@ pub struct Config {
 
 검증(`AnnotationLayer::validate`, 설정 검증에 포함)은 항목 1024개 이하, 제어 문자 없이 160자 이하인
 `id`, `0..1`의 유한한 색, 선 굵기·상자 테두리 굵기·상자 여백 `0..64`, 화살표 머리 `0..256`, 차트
-제목과 같은 리치 텍스트 제한(글자 크기 6..160, 512 세그먼트, 8줄)을 본다. 유한하지 않은 값과 앵커는 오류가 아니다. 래스터가 그 항목을
+제목과 같은 리치 텍스트 제한(글자 크기 6..160, 512 세그먼트, 8줄)을 본다. 글자 크기 한도는 문서 자체의
+픽셀 기준이다. 표시 배율(`set_display`, `ViewOptions::with_display_scale`)이나 내보내기 배율은 9px 글자를
+0.3배에서 2.7px로 거부 없이 그린다(#799). 작게 보여 줄 때는 이 배율을 쓰고, 호스트가 직접 줄인 문서
+(`Config::scaled`)는 그림일 뿐 등록할 문서가 아니다. 유한하지 않은 값과 앵커는 오류가 아니다. 래스터가 그 항목을
 건너뛰고 문서에는 그대로 두며 `RenderWarning::AnnotationSkipped { index, reason }`으로
 알린다. 이유는 `NonFinite`, `NoValueAxis`(원형·극좌표·레이더 차트의 데이터 앵커, 기준선, 구간), `OutOfRange`(축
 범위나 패널 밖), `EmptyText` 중 하나다. 주석은 데이터 영역 여백 계산에 참여하지 않으며(텍스트
@@ -1998,6 +2114,28 @@ pub struct Config {
 점선·도트 패턴은 `rule_dash`에 저장하므로 범례에도 `LineStylePreset`의 선 모양이 반영된다. 선 두께는 `rule_thickness_em`(× 글자 크기)이며, 없으면 `RULE_THICKNESS_EM`(0.09em)으로 그린다. `series_symbol_segments`는 시리즈의 선 두께를 기준 범례 크기 14px에 맞춰(`두께 / 14` em, 최소 0.09em) 저장하므로 3px 시리즈의 견본은 3px로 그려진다. 자동으로 만든 항목은 `심볼 + ' ' + '\t' + 라벨` 형식이며, 탭을 기준으로 라벨이 정렬된다. 히트맵 기호는 차트 컬러맵 견본이다. `colorbar.colormap`에서 뽑은 여섯 색 띠로 같은 구간을 채우며, 색상 막대가 없으면 빈 구간이다. 직접 구성할 때는 `symbol_segments(kind, color)`, `series_symbol_segments(cfg, colormap)`, `append_legend_entry(content, symbol, label)`을 사용한다. `series_symbol_segments`가 만든 기호에는 시리즈 id(`RichSegment.series_id`)가 들어가며, 기호 갱신과 `legend_entry_of_series` / `legend_entry_series_id`는 위치 대신 이 id로 항목과 시리즈를 짝짓는다. id가 없는 기호는 위치로 짝짓는다.
 
 **범례 검사(#483).** 직접 만든 기호는 시리즈 id를 달고 있어도 그 시리즈의 마크와 다르게 그려질 수 있다. `legend_symbol_mismatches(content, series, colormap)`는 이런 항목을 찾는다. 기호가 가리키는 `series_id`를 가진 시리즈가 없으면 `LegendMismatch::UnknownSeries`, 색이 그 시리즈의 마크와 다르면 `ColorDiffers`(구간마다 `color`와 `rule_band`를 `series_symbol_segments`와 비교한다), 색은 같지만 글리프·수평선·점선·선 두께·구간 너비·구간 수가 다르면 `MarkDiffers`로 보고한다. 글꼴, 크기, 굵게 같은 글자 스타일은 마크로 보지 않으며, 시리즈 id가 없는 기호는 자유 형식이라 검사하지 않는다. `Config::legend_warnings(series)`는 기본 범례와 오버레이·서브플롯의 범례(서브플롯의 오버레이 포함)를 모두 검사하고, 각 범례를 `LayerRef`로 알려 준다. 오류가 아니라 경고다. 범례는 적힌 대로 그리고, `validate_series`도 차트를 그대로 받아들이며, 호스트가 일부러 다른 색을 골랐을 수도 있다. 등록 차트의 뷰는 이 경고를 `ChartView::render_warnings`에 `RenderWarning::LegendSymbolMismatch`로 보고하며, 설정이나 시리즈를 바꾼 뒤 `prepare_registered`가 뷰를 다시 그릴 때마다 새로 계산한다. 웹 래퍼의 `render_warnings()` JSON에도 들어간다(`kind: "LegendSymbolMismatch"`, `legend`, `entry`, `series_id`, `reason`). 보유 `Chart`의 뷰(`create_chart_view`)는 시리즈를 모르므로 이 경고를 보고하지 않는다. 그런 호스트는 `Config::legend_warnings`를 직접 호출한다.
+
+### `SizeLegend` (`Config::size_legend`)
+
+마커 크기 범례(#798)다. 시리즈 `series_id`의 `point_size_map`이 값마다 주는 반지름으로 견본 마커 몇 개를 그 시리즈의 마커 모양으로 그리고, 옆에 값을 쓴다. 범례는 크기 규칙을 따로 저장하지 않는다. 그리기, 위치 판정, 끌기마다 시리즈에서 읽으므로 시리즈를 바꾸면 범례도 다시 그린다. 시리즈가 없거나 크기 규칙이 없으면(x/y·삼각 좌표 산점도만 가진다) 아무것도 그리지 않는다. `None`(기본값, JSON에서 생략)이면 크기 범례가 없다.
+
+| 필드 | 타입 | 의미 |
+|---|---|---|
+| `visible` | bool | 기본값 `true` |
+| `series_id` | `String` | 범례가 설명하는 `point_size_map`을 가진 시리즈 |
+| `title` | `RichText` | 마커 위에 쓰는 제목. 비어 있으면(기본값) 쓰지 않는다 |
+| `values` | `Option<Vec<f64>>` | 그릴 값, 준 순서대로. 규칙의 범위 밖 값은 규칙이 자른 크기로 그린다. `None`(기본값, 생략)이면 범위 안에서 둥근 값(10의 거듭제곱의 1, 2, 2.5, 5배 간격) `count`개를 고른다 |
+| `count` | u8 | 범례가 고르는 값의 개수, 2~5(기본값 3) |
+| `direction` | `SizeLegendDirection` | `Vertical`(기본값)은 값마다 한 줄에 마커와 오른쪽 라벨, `Horizontal`은 마커를 한 기준선에 나란히 놓고 아래에 라벨 |
+| `corner` | `LegendCorner` | 데이터 영역의 모서리(기본값 `BottomRight`). 같은 모서리에 일반 범례가 보이면 그 바로 다음(위쪽 모서리면 아래, 아래쪽 모서리면 위)에 선다 |
+| `offset_x, offset_y` | f32 | 상자의 이동량. 끌기 결과가 여기에 쌓인다 |
+| `title_offset_x, title_offset_y` | f32 | 상자 안 제목의 이동량. 제목 끌기 결과가 여기에 쌓인다 |
+| `padding` | f32 | 상자 안 여백(기본값 8) |
+| `bg_color, border_color` | `Color` | 상자 배경과 테두리(범례의 기본값) |
+| `color` | `Option<Color>` | 마커 색. `None`(기본값, 생략)이면 시리즈의 점 색 |
+| `label_style` | `LabelStyle` | 값 라벨. 눈금 라벨처럼 형식을 정한다(기본값 14px, 자동 형식) |
+
+견본 마커의 반지름은 `PointSizeMap::radius_px`가 그 값에 주는 반지름에 화면·내보내기 배율을 곱하고 마커 셰이더의 모양별 크기 계수(`size_legend::MARKER_SHAPE_SCALE`, 셰이더 일관성 테스트가 `visual_shape_radius`와 같음을 확인한다)를 적용한 값이다. 그래서 1x와 2x, PNG와 SVG 모두에서 시리즈가 같은 값을 그리는 크기와 같다. 기본 레이어에서 범례는 차트 요소 위에 있다. `ChartView::hit_test_active_layer(config, series, hit_map, position)`는 `LayerHit::SizeLegend(SizeLegendRef { subplot, part: Box | Title })`(요소 id `size_legend`, `size_legend_title`)를 돌려주고, `ChartMut::set_size_legend_selection`은 선택 상자를 그리며, `Config::nudge_size_legend(target, series, measure, dx, dy)`는 상자나 제목을 옮긴다. 중심이 차트 밖으로 나가면 거부한다. `size_legend::{emit_size_legend, size_legend_bounds, size_legend_hit, size_legend_selection_box}`는 시리즈를 `&[SeriesConfig]`로 빌려 받는다. 검증은 2~5 밖의 `count`(`SizeLegendCount`), 비었거나 유한하지 않은 `values`(`SizeLegendValues`), 음수 여백·유한하지 않은 이동량·양수가 아닌 라벨 크기(`SizeLegendGeometry`)를 거부한다. 서브플롯은 저마다 자기 차트이므로 자기 모서리에 자기 시리즈의 크기 범례를 그린다. `subplot: Some(i)`인 `SizeLegendRef`(요소 id `subplot_<i>:size_legend`, `subplot_<i>:size_legend_title`)는 기본 레이어에서 그 서브플롯이 포인터를 받는 자리(`Config::subplot_at`)에서 부모 범례보다 먼저 답하고, 서브플롯 레이어에서도 답한다. 끌기는 `subplots[i].config.size_legend`에 기록되며, 중심이 서브플롯 차트 밖으로 나가면 거부한다. 크기 범례가 있는 차트의 스트리밍 시리즈는 거부한다(`StreamedSizeLegend`, 규칙 8). 보유 `Chart`의 뷰(`create_chart_view`)는 시리즈를 모르므로, `prepare`가 시리즈를 받을 때 범례를 그린다.
 
 ### `DataSelectionsConfig`
 

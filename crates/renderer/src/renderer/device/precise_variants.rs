@@ -9,6 +9,7 @@ struct PreciseNeeds {
     precise: [bool; PRECISE_PIPELINES],
     ternary: [bool; TERNARY_PIPELINES],
     genomic: [bool; GENOMIC_PIPELINES],
+    ribbon: [bool; RIBBON_PIPELINES],
     view3d: [bool; VIEW3D_PIPELINES],
     highlight: [bool; HIGHLIGHT_PIPELINES],
     tri_mesh: [bool; data_render::tri_mesh::TriMeshPass::ALL.len()],
@@ -36,6 +37,7 @@ impl PreciseNeeds {
             precise: [false; PRECISE_PIPELINES],
             ternary: [false; TERNARY_PIPELINES],
             genomic: [false; GENOMIC_PIPELINES],
+            ribbon: [false; RIBBON_PIPELINES],
             view3d: [false; VIEW3D_PIPELINES],
             highlight: [false; HIGHLIGHT_PIPELINES],
             tri_mesh: [false; TriMeshPass::ALL.len()],
@@ -199,6 +201,15 @@ impl PreciseNeeds {
                     K::LineParallelSelection,
                     primitives.parallel && (typed_point || series.config.highlight_rows.is_some()),
                 );
+                // A tree's edges, markers and wedges, and the picked
+                // subtree's or highlighted nodes' redraw (#646, #651).
+                needs.add(K::Tree, primitives.tree);
+                needs.add(K::TreeDot, primitives.tree);
+                needs.add(K::TreeWedge, primitives.tree);
+                needs.add(
+                    K::TreeSelection,
+                    primitives.tree && (typed_point || series.config.highlight_rows.is_some()),
+                );
                 needs.add(K::Scatter, primitives.scatter && planar_series);
                 needs.add(K::Bar, primitives.bar);
                 needs.add(K::CategoryBar, primitives.category_bars);
@@ -222,6 +233,12 @@ impl PreciseNeeds {
                 needs.add(K::ViolinSelection, primitives.violin && outlined);
                 needs.add(K::BoxPoints, primitives.box_points);
                 needs.add(K::BoxPointSelection, primitives.box_points && typed_point);
+                needs.add(K::TileMatrix, primitives.tile_matrix);
+                needs.add(
+                    K::TileMatrixSelection,
+                    primitives.tile_matrix
+                        && (typed_point || series.config.highlight_rows.is_some()),
+                );
                 // Value labels compile with any label the series can show;
                 // `Emphasized` radar labels with or without a selection.
                 // Each label kind has its own pipelines (#626).
@@ -316,6 +333,15 @@ impl PreciseNeeds {
                     genomic[GenomicPipeline::RangeBarSelection as usize] |=
                         primitives.range_bars && outlined;
                 }
+                // A ribbon draws through its own module (#649), the genomic
+                // one along a genomic axis; its highlight when a link is
+                // picked.
+                if primitives.ribbon {
+                    let genomic = ribbon_on_genomic_axis(series.config);
+                    needs.ribbon[RibbonPipeline::of(false, genomic) as usize] = true;
+                    needs.ribbon[RibbonPipeline::of(true, genomic) as usize] |=
+                        typed_bin || series.config.highlight_rows.is_some();
+                }
                 needs.add(
                     K::ErrorbarMapped,
                     has_errorbar(&series.config.render_type) && series.style.errorbar_map.is_some(),
@@ -407,6 +433,19 @@ pub(in crate::renderer) fn series_on_genomic_axis(
         && (series.x_segment_column.is_some() || series.y_segment_column.is_some())
 }
 
+/// Whether `series` is a ribbon whose intervals run along a genomic axis
+/// (#649, #645): its ends name segment columns, which validation accepts
+/// only for a genomic axis. Always `false` without both features.
+pub(in crate::renderer) fn ribbon_on_genomic_axis(
+    series: &crate::data_config::SeriesConfig,
+) -> bool {
+    cfg!(all(feature = "ribbon", feature = "genomic"))
+        && series
+            .render_type
+            .ribbon()
+            .is_some_and(|ribbon| ribbon.source.segment.is_some())
+}
+
 impl TargetPipelines {
     #[allow(clippy::too_many_arguments)]
     pub(in crate::renderer) fn ensure_precise_variants_for_items(
@@ -491,6 +530,11 @@ impl TargetPipelines {
                     ],
                     surface_format,
                 );
+            }
+        }
+        for kind in RibbonPipeline::ALL {
+            if needs.ribbon[kind as usize] {
+                self.ensure_ribbon(kind, &layouts);
             }
         }
         for kind in View3dPipeline::ALL {
@@ -631,6 +675,11 @@ impl PreciseNeeds {
                 each(kind.label());
             }
         }
+        for kind in RibbonPipeline::ALL {
+            if self.ribbon[kind as usize] {
+                each(kind.label());
+            }
+        }
         for kind in View3dPipeline::ALL {
             if self.view3d[kind as usize] {
                 each(kind.label());
@@ -722,6 +771,21 @@ pub(in crate::renderer) fn items_pipeline_labels(
                 };
                 for pass in data_render::cartoon::CartoonPass::ALL {
                     if super::draws_cartoon_pass(&single, pass) {
+                        each(pass.label());
+                    }
+                }
+            }
+            // A polygon series (#650): the passes `ensure_polygon_pipelines`
+            // creates for it.
+            if render_type.polygons().is_some() {
+                let single = PanelDraw {
+                    view: item.view,
+                    chart_config: config,
+                    series: std::slice::from_ref(series),
+                    bar_slots: BarSlotScope::Panel,
+                };
+                for pass in data_render::polygon::PolygonPass::ALL {
+                    if super::draws_polygon_pass(&single, pass) {
                         each(pass.label());
                     }
                 }

@@ -542,7 +542,9 @@ fn sector(
             if style.shadow { 1.0 } else { 0.0 },
         ],
         effects: [
-            0.0,
+            // Output pixels per logical pixel: the material reads the
+            // radius in logical pixels (#790).
+            scale,
             0.0,
             if c.placement(index, slice) == RadialLabels::Inside
                 && !raster_moves_inside_labels(chart)

@@ -38,7 +38,16 @@
 //! dashed line of 4,096 samples filled to a baseline on a linear x and on a
 //! genomic x of four segments; `genes-linear` and `genes-genomic` 1,000
 //! horizontal range bars with whiskers on four tracks, on the same two x
-//! axes.
+//! axes. `ribbon-bands`, `ribbon-genomic`, `ribbon-chords` and
+//! `ribbon-arcs` (#649) are 1,000 ribbons: bands between two lanes on a
+//! linear and on a genomic x, chords on a polar chart, and dashed arcs
+//! over one lane.
+//! `cells` (#650) is 2,000 hexagonal polygons (every fifth with a
+//! hexagonal hole) coloured by eight categories, with an outline.
+//! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10
+//! genes: 200 entries of three glyphs over grey background cells.
+//! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
+//! drawn as elbow edges.
 
 use test_gpu::BlockOn as _;
 #[path = "support/gpu.rs"]
@@ -272,6 +281,46 @@ fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, vec![series])
 }
 
+/// The `tree` scene's tree (#646): a balanced binary tree of 512 leaves
+/// (1,023 nodes) in pre-order, each node's distance its edge count.
+fn tree_columns() -> (Vec<u32>, Vec<f64>) {
+    fn grow(parent: u32, depth: u32, parents: &mut Vec<u32>, distances: &mut Vec<f64>) {
+        let row = parents.len() as u32;
+        parents.push(parent);
+        distances.push(f64::from(depth));
+        if depth < 9 {
+            grow(row, depth + 1, parents, distances);
+            grow(row, depth + 1, parents, distances);
+        }
+    }
+    let (mut parents, mut distances) = (Vec::new(), Vec::new());
+    grow(renderer::TREE_ROOT, 0, &mut parents, &mut distances);
+    (parents, distances)
+}
+
+/// The `tree` scene (#646): the tree's elbow edges, depth along x.
+fn tree_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    config.bottom_x.min = -0.5;
+    config.bottom_x.max = 10.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = -0.5;
+        axis.max = 511.5;
+    }
+    let line = renderer::data_config::DataLineStyleConfig::new()
+        .with_line_style(renderer::line::LineStylePreset::Solid)
+        .with_line_color(Color::from_rgb8(200, 40, 40))
+        .with_line_width(1.0)
+        .with_fill(None)
+        .with_interpolation(renderer::data_config::LineInterpolation::Linear);
+    let series = SeriesConfig::new(
+        "tree",
+        "tree.distance",
+        "tree.nodes",
+        DataRenderType::Tree(renderer::hierarchy::TreeSeries::new(line)),
+    );
+    (config, vec![series])
+}
+
 /// The `track-*` and `genes-*` scenes' columns (#645): 4,096 samples over
 /// x in 0..10 and 1,000 bars, with their segment of four of 2.5 and their
 /// position in it.
@@ -310,6 +359,90 @@ fn genomic_columns() -> Vec<(&'static str, Vec<f64>)> {
         ("gene.glow", start.iter().map(|s| s - 0.01).collect()),
         ("gene.ghigh", start.iter().map(|s| s + 0.03).collect()),
     ]
+}
+
+/// The ribbon scenes' columns (#649): 1,000 links between intervals of
+/// width 0.05 on 0..10, the target mirrored, with their genomic segments
+/// (four of 2.5) and positions, and their angles in degrees.
+fn ribbon_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let m = 1000;
+    let s0: Vec<f64> = (0..m).map(|i| 9.9 * f64::from(i) / f64::from(m)).collect();
+    let t0: Vec<f64> = s0.iter().map(|s| 9.9 - s).collect();
+    let seg = |x: f64| (x / 2.5).floor().min(3.0);
+    let pos = |v: &[f64], w: f64| v.iter().map(|&x| x - seg(x) * 2.5 + w).collect::<Vec<_>>();
+    let deg = |v: &[f64], w: f64| v.iter().map(|&x| (x + w) * 36.0).collect::<Vec<_>>();
+    vec![
+        ("rib.s1", s0.iter().map(|s| s + 0.05).collect()),
+        ("rib.t1", t0.iter().map(|t| t + 0.05).collect()),
+        ("rib.sseg", s0.iter().map(|&x| seg(x)).collect()),
+        ("rib.tseg", t0.iter().map(|&x| seg(x)).collect()),
+        ("rib.gs0", pos(&s0, 0.0)),
+        ("rib.gs1", pos(&s0, 0.05)),
+        ("rib.gt0", pos(&t0, 0.0)),
+        ("rib.gt1", pos(&t0, 0.05)),
+        ("rib.as0", deg(&s0, 0.0)),
+        ("rib.as1", deg(&s0, 0.05)),
+        ("rib.at0", deg(&t0, 0.0)),
+        ("rib.at1", deg(&t0, 0.05)),
+        ("rib.s0", s0),
+        ("rib.t0", t0),
+    ]
+}
+
+/// Ribbons (#649): `ribbon-bands` 1,000 bands between two lanes on a
+/// linear x over 0..10, `ribbon-genomic` the same on a genomic x of four
+/// segments of 2.5, `ribbon-chords` 1,000 chords on a polar chart, and
+/// `ribbon-arcs` 1,000 dashed arcs over one lane.
+#[cfg(feature = "ribbon")]
+fn ribbon_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::genomic::{GenomicAxis, GenomicSegment};
+    use renderer::{RibbonEnd, RibbonLane, RibbonMode, RibbonSeries};
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 10.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = 5.0;
+    }
+    let (s0, s1, t0, t1) = match name {
+        "ribbon-genomic" => ("rib.gs0", "rib.gs1", "rib.gt0", "rib.gt1"),
+        "ribbon-chords" => ("rib.as0", "rib.as1", "rib.at0", "rib.at1"),
+        _ => ("rib.s0", "rib.s1", "rib.t0", "rib.t1"),
+    };
+    let (source_lane, target_lane) = match name {
+        "ribbon-arcs" => (2.0, 2.0),
+        "ribbon-chords" => (5.0, 5.0),
+        _ => (1.0, 4.0),
+    };
+    let mut source = RibbonEnd::new(s0, Some(s1.into()), RibbonLane::Fixed(source_lane));
+    let mut target = RibbonEnd::new(t0, Some(t1.into()), RibbonLane::Fixed(target_lane));
+    if name == "ribbon-genomic" {
+        let axis = GenomicAxis::new(
+            (1..=4)
+                .map(|i| GenomicSegment::new(format!("chr{i}"), 2.5))
+                .collect::<Vec<_>>(),
+        );
+        (config.bottom_x.min, config.bottom_x.max) = axis.full_range();
+        config.bottom_x.genomic = Some(axis);
+        source = source.with_segment(Some("rib.sseg".into()));
+        target = target.with_segment(Some("rib.tseg".into()));
+    }
+    if name == "ribbon-chords" {
+        config.set_polar(Some(PolarOptions::default()));
+        config.bottom_x.max = 360.0;
+    }
+    let mut ribbon = RibbonSeries::new(
+        source,
+        target,
+        RibbonMode::Band,
+        Color::from_rgba8(40, 80, 200, 64),
+    );
+    if name == "ribbon-arcs" {
+        ribbon = ribbon
+            .with_mode(RibbonMode::Stroke)
+            .with_line_style(renderer::line::LineStylePreset::Dash);
+    }
+    let series = SeriesConfig::of_kind("links", "", "", DataRenderType::Ribbon(ribbon));
+    (config, vec![series])
 }
 
 /// A coverage track or gene models (#645) on a linear x over 0..10 or on a
@@ -520,6 +653,19 @@ fn vector_fit(mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, vec![series])
 }
 
+/// The `tiles` scene's columns (#648): 200 entries over 40 samples and 10
+/// genes, three glyphs.
+fn tile_columns() -> Vec<(&'static str, Vec<f64>)> {
+    vec![
+        ("tile.col", (0..200).map(|i| f64::from(i % 40)).collect()),
+        (
+            "tile.row",
+            (0..200).map(|i| f64::from((i * 7) % 10)).collect(),
+        ),
+        ("tile.glyph", (0..200).map(|i| f64::from(i % 3)).collect()),
+    ]
+}
+
 fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
     let radar = |id: &str, column: &str, values: &[f64], labelled: bool| {
         let mut series = RadarPolygonSeries::new(Color::from_rgb8(200, 40, 40));
@@ -551,6 +697,31 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
                 radar("b", "radar.b", &[0.3, 0.53, 0.7, 0.405], labelled),
             ];
             (config, series)
+        }
+        #[cfg(feature = "tile_matrix")]
+        "tiles" => {
+            use renderer::data_config::{TileGlyph, TileMatrixSeries};
+            let mut config = base_config();
+            config.bottom_x.categories = Some(categories(40));
+            config.left_y.categories = Some(categories(10));
+            let series =
+                SeriesConfig::new(
+                    "tiles",
+                    "tile.col",
+                    "tile.row",
+                    DataRenderType::TileMatrix(
+                        TileMatrixSeries::new(vec![
+                            TileGlyph::new("Amplification", Color::from_rgb8(200, 40, 40)),
+                            TileGlyph::new("Deletion", Color::from_rgb8(40, 40, 200)),
+                            TileGlyph::new("Missense", Color::from_rgb8(40, 160, 40))
+                                .with_bounds([0.0, 1.0 / 3.0, 1.0, 2.0 / 3.0]),
+                        ])
+                        .with_glyph_column(Some("tile.glyph".into()))
+                        .with_background(Some(Color::from_rgb8(220, 220, 220)))
+                        .with_cell_gap([2.0, 2.0]),
+                    ),
+                );
+            (config, vec![series])
         }
         "bars-labels" => {
             let mut config = base_config();
@@ -628,9 +799,15 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
             points(name, base_config())
         }
         "xy-linear" | "xy-probability" => xy(name, base_config()),
+        "cells" => cells(base_config()),
         "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" => {
             genomic_scene(name, base_config())
         }
+        #[cfg(feature = "ribbon")]
+        "ribbon-bands" | "ribbon-genomic" | "ribbon-chords" | "ribbon-arcs" => {
+            ribbon_scene(name, base_config())
+        }
+        "tree" => tree_scene(base_config()),
         // Flat bars without labels, which the SVG export with marks writes
         // (#752): `bars-flat` the `bars-labels` bars with rounded corners
         // and an outline, `histogram-bins` 256 bordered bins.
@@ -774,6 +951,72 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
     }
 }
 
+/// The `cells` scene's polygons (#650): a 50 × 40 grid of hexagons over
+/// `0..50 × 0..40`, every fifth with a hole, and a category per cell.
+fn upload_cells(r: &mut Renderer) {
+    let (mut xs, mut ys, mut offsets, mut cat) = (Vec::new(), Vec::new(), vec![0.0], Vec::new());
+    for k in 0..2000usize {
+        let (cx, cy) = ((k % 50) as f64 + 0.5, (k / 50) as f64 + 0.5);
+        let ring = |xs: &mut Vec<f64>, ys: &mut Vec<f64>, radius: f64| {
+            for v in 0..6 {
+                let a = std::f64::consts::TAU * v as f64 / 6.0;
+                xs.push(cx + radius * a.cos());
+                ys.push(cy + radius * a.sin());
+            }
+        };
+        ring(&mut xs, &mut ys, 0.48);
+        if k % 5 == 0 {
+            xs.push(f64::NAN);
+            ys.push(f64::NAN);
+            ring(&mut xs, &mut ys, 0.2);
+        }
+        offsets.push(xs.len() as f64);
+        cat.push((k * 7 % 8) as f64);
+    }
+    r.upsert_ragged(
+        "cells.x",
+        &RaggedSource {
+            values: &xs,
+            offsets: &offsets,
+        },
+    )
+    .unwrap();
+    r.add_column("cells.y", &ys).unwrap();
+    r.add_column("cells.cat", &cat).unwrap();
+}
+
+fn cells(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 50.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = 40.0;
+    }
+    let categories: std::sync::Arc<[renderer::PolygonCategory]> = (0..8)
+        .map(|k| {
+            renderer::PolygonCategory::new(
+                format!("type {k}"),
+                Color::from_rgb8(40 + 25 * k as u8, 200 - 20 * k as u8, 120),
+            )
+        })
+        .collect();
+    let series = SeriesConfig::new(
+        "cells",
+        "cells.x",
+        "cells.y",
+        DataRenderType::Polygons(
+            renderer::PolygonSeries::new(Color::from_rgb8(90, 90, 90))
+                .with_color_by(renderer::PolygonColor::Category {
+                    column: "cells.cat".into(),
+                    categories,
+                })
+                .with_fill_opacity(0.8)
+                .with_outline(Some(renderer::PolygonOutline::new(1.0))),
+        ),
+    );
+    (config, vec![series])
+}
+
 /// The categories of the `box-plots` and `violins` scenes.
 const BOX_GROUPS: usize = 8;
 
@@ -909,16 +1152,27 @@ fn first_frame_and_first_pick() {
     .chain(histogram_columns())
     .chain(vector_columns())
     .chain(genomic_columns())
+    .chain(ribbon_columns())
+    .chain(tile_columns())
     {
         r.add_column(id, &values).unwrap();
     }
     if name == "box-plots" || name == "violins" {
         upload_box_data(&mut r);
     }
+    if name == "cells" {
+        upload_cells(&mut r);
+    }
     if name == "hexbin" {
         for (id, values) in hex_columns() {
             r.add_column(id.as_str(), &values).unwrap();
         }
+    }
+    if name == "tree" {
+        let (parents, distances) = tree_columns();
+        r.upsert_tree("tree.nodes", &renderer::TreeSource { parent: &parents })
+            .unwrap();
+        r.add_column("tree.distance", &distances).unwrap();
     }
     let (config, series) = scene(&name);
     // The GPU extent of the fit (#712), before the first frame: the first

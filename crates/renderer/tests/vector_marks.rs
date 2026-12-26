@@ -514,3 +514,16 @@ fn a_cancelled_export_keeps_its_chunk_buffer_until_the_chunk_is_dropped() {
     // A whole export still runs.
     svg(&mut r, &chart, &series, marks(1.0));
 }
+
+/// A document without series writes no data image and waits for no
+/// readback (#792), with marks or without; its decorations are written.
+#[test]
+fn a_document_without_series_writes_no_data_image() {
+    let mut r = renderer_with(POOL_BYTES);
+    let chart = chart(420, 300);
+    for options in [ExportOptions::document(1.0), marks(2.0)] {
+        let text = svg(&mut r, &chart, &[], options);
+        assert!(!text.contains("<image"), "{options:?}: {text}");
+        assert!(text.contains("<path"), "the axes are written");
+    }
+}

@@ -76,6 +76,16 @@ pub(super) enum FitExtentParams {
     /// (`[x0, y0, x1, y1]`'s bits, `None` without vertices), so moving a
     /// vertex retires the token as a column edit does.
     Diagram { extent_bits: Option<[u64; 4]> },
+    /// A tile matrix (#648): it fits a numeric axis to its cells and leaves
+    /// a categorical one alone (`chart::tile_matrix_extents`). The stamp
+    /// holds what decides that beyond its columns: the dense column count
+    /// (`None` for sparse entries) and whether its x and y scaling axes are
+    /// categorical, so setting or clearing an axis' categories, or turning
+    /// a series into a tile matrix with the same columns, retires the token.
+    TileMatrix {
+        dense_columns: Option<u32>,
+        categorical: [bool; 2],
+    },
 }
 
 impl FitExtentParams {
@@ -277,6 +287,64 @@ pub(super) fn build_fit_token_from_state(
             for id in read {
                 push_fit_column_stamp(pool, streaming_sources, &mut columns, FIT_ROLE_Y, id)?;
             }
+        } else if let Some(ribbon) = item.render_type.ribbon() {
+            // A ribbon reads only its ends' columns and its weight (#649):
+            // each stamps the token, as a box plot's members do.
+            columns
+                .try_reserve(ribbon.columns().count())
+                .map_err(|error| FiggyError::StateAllocationFailed {
+                    resource: "fit role-column stamps",
+                    reason: error.to_string(),
+                })?;
+            for id in ribbon.columns() {
+                push_fit_column_stamp(pool, streaming_sources, &mut columns, FIT_ROLE_Y, id)?;
+            }
+        } else if let Some(tree) = item.render_type.tree() {
+            // A tree reads its tree column and, unless it is a cladogram,
+            // its distance column (#646): each stamps the token.
+            push_fit_column_stamp(
+                pool,
+                streaming_sources,
+                &mut columns,
+                FIT_ROLE_Y,
+                tree.tree_column(item),
+            )?;
+            if let Some(distance) = tree.distance_column(item) {
+                push_fit_column_stamp(pool, streaming_sources, &mut columns, FIT_ROLE_X, distance)?;
+            }
+        } else if let Some(tiles) = item.render_type.tile_matrix() {
+            // A tile matrix reads its entries' column and row indices, or in
+            // dense form only the length of its first value column, which
+            // stamps under the y role (#648).
+            match tiles.dense_columns {
+                None => {
+                    push_fit_column_stamp(
+                        pool,
+                        streaming_sources,
+                        &mut columns,
+                        FIT_ROLE_X,
+                        &item.x_column,
+                    )?;
+                    push_fit_column_stamp(
+                        pool,
+                        streaming_sources,
+                        &mut columns,
+                        FIT_ROLE_Y,
+                        &item.y_column,
+                    )?;
+                }
+                Some(_) => {
+                    if let Some(id) = tiles.extra_columns().next() {
+                        push_fit_column_stamp(
+                            pool,
+                            streaming_sources,
+                            &mut columns,
+                            FIT_ROLE_Y,
+                            id,
+                        )?;
+                    }
+                }
+            }
         } else if !item.is_dataless() && item.render_type.range_links().is_none() {
             push_fit_column_stamp(
                 pool,
@@ -375,6 +443,22 @@ pub(super) fn build_fit_token_from_state(
                     .map_err(|error| crate::renderer::feynman_error(&item.series_id, error))?
                     .map(|[lo, hi]| [lo[0], lo[1], hi[0], hi[1]].map(f64::to_bits)),
             },
+            DataRenderType::TileMatrix(tiles) => {
+                let overlay = match state.config.layer_of_series(&item.series_id) {
+                    crate::LayerRef::Overlay(index) | crate::LayerRef::SubplotOverlay(_, index) => {
+                        Some(index)
+                    }
+                    _ => None,
+                };
+                let (x_axis, y_axis) = state
+                    .config
+                    .series_chart(&item.series_id)
+                    .scaling_axes(overlay);
+                FitExtentParams::TileMatrix {
+                    dense_columns: tiles.dense_columns,
+                    categorical: [x_axis.categories.is_some(), y_axis.categories.is_some()],
+                }
+            }
             _ => FitExtentParams::Columns,
         };
         series.push(FitSeriesStamp {
@@ -1511,6 +1595,26 @@ impl Renderer {
                         y_extent.union(&along_y);
                     }
                 }
+                // A ribbon fits its along axis to its ends' bounds and its
+                // lane axis to its lanes, as `Chart::auto_fit_layer_union`
+                // fits it (#649).
+                #[cfg(feature = "ribbon")]
+                for item in &state.series {
+                    if item.render_type.ribbon().is_none() {
+                        continue;
+                    }
+                    let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
+                    if !(x || y) {
+                        continue;
+                    }
+                    let (along_x, along_y) = crate::chart::ribbon_extents(&self.pool, item)?;
+                    if x {
+                        x_extent.union(&along_x);
+                    }
+                    if y {
+                        y_extent.union(&along_y);
+                    }
+                }
                 // A box plot fits its value axis to its record's, outliers'
                 // and points' statistics, as `Chart::auto_fit_layer_union`
                 // fits it (#570); its positions sit on a categorical axis.
@@ -1566,6 +1670,27 @@ impl Renderer {
                         y_extent.union(&own_y);
                     }
                 }
+                // A polygon series fits from its vertex columns' statistics
+                // (#650): its ragged column's finite x values and its y
+                // column's, every registered vertex.
+                for item in &state.series {
+                    if item.render_type.polygons().is_none() {
+                        continue;
+                    }
+                    let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
+                    if x {
+                        x_extent.union(&crate::chart::Chart::ragged_extent(
+                            &self.pool,
+                            &item.x_column,
+                        )?);
+                    }
+                    if y {
+                        y_extent.union(&crate::chart::Chart::slot_extent(
+                            &self.pool,
+                            &item.y_column,
+                        )?);
+                    }
+                }
                 // A triangle mesh fits from its vertex columns' statistics
                 // (#210): every registered vertex, referenced or not; so
                 // does a molecule from its atom columns' (#560) and a
@@ -1589,6 +1714,23 @@ impl Renderer {
                             &self.pool,
                             &item.y_column,
                         )?);
+                    }
+                }
+                // A tile matrix fits a numeric axis to its cells (#648), as
+                // `Chart::auto_fit_layer_union` fits it.
+                #[cfg(feature = "tile_matrix")]
+                for item in &state.series {
+                    if item.render_type.tile_matrix().is_none() {
+                        continue;
+                    }
+                    let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
+                    let (own_x, own_y) =
+                        crate::chart::tile_matrix_extents(&self.pool, &state.config, item)?;
+                    if x {
+                        x_extent.union(&own_x);
+                    }
+                    if y {
+                        y_extent.union(&own_y);
                     }
                 }
                 chart.auto_fit_layer_extent(layer, &x_extent, &y_extent, padding);

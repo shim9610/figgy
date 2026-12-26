@@ -54,6 +54,22 @@ impl ChartCtx<'_> {
             {
                 self.box_point_details(known, &series, point_index, &mut result)?;
             }
+            // A tree node (#646) reports its row and, when the series names
+            // one, its distance (from the root, or its merge height), read
+            // back from the GPU column the draw used. Its parent is the
+            // host's own upload; nothing the renderer laid out is reported.
+            PickedDataRef::Point { point_index, .. } if series.render_type.tree().is_some() => {
+                self.tree_node_details(known, &series, point_index, &mut result)?;
+            }
+            // A tile matrix entry (#648) reports its cell, its glyph and the
+            // values its colour and size came from, read back from the GPU
+            // columns the draw used.
+            #[cfg(feature = "tile_matrix")]
+            PickedDataRef::Point { point_index, .. }
+                if series.render_type.tile_matrix().is_some() =>
+            {
+                self.tile_matrix_details(known, &series, point_index, &mut result)?;
+            }
             PickedDataRef::Point { point_index, .. } => {
                 self.point_details(known, series, point_index, &mut result)?;
             }
@@ -88,6 +104,17 @@ impl ChartCtx<'_> {
                 result["from"] = serde_json::json!(link.map(|l| l.from));
                 result["to"] = serde_json::json!(link.map(|l| l.to));
                 result["exit_fraction"] = serde_json::json!(link.and_then(|l| l.exit_fraction));
+            }
+            // A ribbon (#649) reports the values its columns hold for its
+            // link, read back from the GPU columns the draw used: each end's
+            // start, end, segment and lane, its weight and its mapped
+            // colour and size values. Never a flow total: that is the
+            // host's to derive.
+            #[cfg(feature = "ribbon")]
+            PickedDataRef::HistogramBin { bin_index, .. }
+                if series.render_type.ribbon().is_some() =>
+            {
+                self.ribbon_details(known, &series, bin_index, &mut result)?;
             }
             // A category bar reports its category and its value, read back
             // from the GPU column the draw used.
@@ -153,6 +180,14 @@ impl ChartCtx<'_> {
             // the GPU columns the draw used (#210).
             PickedDataRef::MeshTriangle { triangle_index, .. } => {
                 self.mesh_triangle_details(known, &series, triangle_index, &mut result)?;
+            }
+            // A polygon (#650) reports its row and, when the series colours
+            // by value or category, the value or the category (index and
+            // name) its colour column holds, read back from the GPU column
+            // the draw used. Never an area or a centroid: those are the
+            // host's to derive.
+            PickedDataRef::Polygon { polygon_index, .. } => {
+                self.polygon_details(known, &series, polygon_index, &mut result)?;
             }
             // A molecule bond (#560) reports its two atom rows and its
             // order, read back from the bond columns the draw used.
@@ -550,6 +585,72 @@ impl ChartCtx<'_> {
         Ok(())
     }
 
+    /// The pick details of a ribbon link (#649): the columns' values at
+    /// its row, and a fixed lane as it is configured.
+    #[cfg(feature = "ribbon")]
+    fn ribbon_details(
+        &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        bin_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        use renderer::RibbonLane;
+        let Some(ribbon) = series.render_type.ribbon() else {
+            return Err(web_error(
+                "internal",
+                "internal: the guard matched a ribbon series",
+            ));
+        };
+        let [source, target] = ribbon.ends();
+        fn lane<'a>(end: &'static str, lane: &'a RibbonLane) -> Option<(&'static str, &'a str)> {
+            match lane {
+                RibbonLane::Column(id) => Some((end, id.as_str())),
+                _ => None,
+            }
+        }
+        let roles = [
+            Some(("source_start", source.start.as_str())),
+            source.end.as_deref().map(|c| ("source_end", c)),
+            source.segment.as_deref().map(|c| ("source_segment", c)),
+            lane("source_lane", &source.lane),
+            Some(("target_start", target.start.as_str())),
+            target.end.as_deref().map(|c| ("target_end", c)),
+            target.segment.as_deref().map(|c| ("target_segment", c)),
+            lane("target_lane", &target.lane),
+            ribbon.weight.as_deref().map(|c| ("weight", c)),
+            ribbon
+                .color_map
+                .as_ref()
+                .map(|m| ("color_value", m.column.as_str())),
+            ribbon
+                .size_map
+                .as_ref()
+                .map(|m| ("size_value", m.column.as_str())),
+        ];
+        let mut names = [""; 11];
+        let mut samples: [(String, usize); 11] = Default::default();
+        let mut count = 0;
+        for (name, column) in roles.into_iter().flatten() {
+            names[count] = name;
+            samples[count] = (column.to_owned(), *bin_index);
+            count += 1;
+        }
+        let values = self
+            .renderer
+            .web_read_selection_samples(known, &samples[..count])?;
+        result["index"] = serde_json::json!(bin_index);
+        for (name, value) in names.iter().zip(&values) {
+            result[*name] = serde_json::json!(value.is_finite().then_some(*value));
+        }
+        for (name, end) in [("source_lane", source), ("target_lane", target)] {
+            if let RibbonLane::Fixed(value) = end.lane {
+                result[name] = serde_json::json!(value.is_finite().then_some(value));
+            }
+        }
+        Ok(())
+    }
+
     fn range_bar_details(
         &self,
         known: &mut SelectionReads,
@@ -662,6 +763,93 @@ impl ChartCtx<'_> {
                 .and_then(|(axis, v)| axis.segments.get(v as usize))
                 .map(|segment| segment.name.as_str());
             result[name_key] = serde_json::json!(name);
+        }
+        Ok(())
+    }
+
+    /// A tile matrix entry: its index, its cell (`column` and `row`, the
+    /// index columns' values, or the dense layout's place), the category
+    /// each names on a categorical axis, its glyph's index and name, and
+    /// the values of its colour and size columns. Nothing is derived.
+    #[cfg(feature = "tile_matrix")]
+    fn tile_matrix_details(
+        &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let Some(tiles) = series.render_type.tile_matrix() else {
+            return Err(web_error(
+                "internal",
+                "internal: the guard matched a tile matrix series",
+            ));
+        };
+        let dense = tiles.dense_columns;
+        let roles = [
+            Some(("column", series.x_column.as_str())).filter(|_| dense.is_none()),
+            Some(("row", series.y_column.as_str())).filter(|_| dense.is_none()),
+            tiles.glyph_column.as_deref().map(|c| ("glyph", c)),
+            tiles
+                .color_map
+                .as_ref()
+                .map(|m| ("color_value", m.column.as_str())),
+            tiles
+                .size_map
+                .as_ref()
+                .map(|m| ("size_value", m.column.as_str())),
+        ];
+        let mut names = [""; 5];
+        let mut samples: [(String, usize); 5] = Default::default();
+        let mut count = 0;
+        for (name, column) in roles.into_iter().flatten() {
+            names[count] = name;
+            samples[count] = (column.to_owned(), *index);
+            count += 1;
+        }
+        let values = self
+            .renderer
+            .web_read_selection_samples(known, &samples[..count])?;
+        result["index"] = serde_json::json!(index);
+        let mut cell = [None::<f64>; 2];
+        let mut glyph = Some(0.0);
+        for (name, value) in names[..count].iter().zip(&values) {
+            let value = value.is_finite().then_some(*value);
+            match *name {
+                "column" => cell[0] = value,
+                "row" => cell[1] = value,
+                "glyph" => glyph = value,
+                _ => result[*name] = serde_json::json!(value),
+            }
+        }
+        if let Some(n) = dense.map(|n| n as usize) {
+            cell = [Some((index % n) as f64), Some((index / n) as f64)];
+        }
+        result["column"] = serde_json::json!(cell[0]);
+        result["row"] = serde_json::json!(cell[1]);
+        let glyph = glyph.filter(|g| *g >= 0.0 && g.fract() == 0.0);
+        result["glyph"] = serde_json::json!(glyph);
+        if let Some(entry) = glyph.and_then(|g| tiles.glyphs.get(g as usize)) {
+            result["glyph_name"] = serde_json::json!(entry.name);
+        }
+        let config = self.chart_config()?;
+        let (x_axis, y_axis) = config.series_chart(&series.series_id).scaling_axes(
+            match config.layer_of_series(&series.series_id) {
+                renderer::LayerRef::Overlay(index)
+                | renderer::LayerRef::SubplotOverlay(_, index) => Some(index),
+                _ => None,
+            },
+        );
+        for ((key, axis), at) in [("column", x_axis), ("row", y_axis)].into_iter().zip(cell) {
+            if let Some(category) = axis
+                .categories
+                .as_deref()
+                .zip(at.filter(|v| *v >= 0.0))
+                .and_then(|(categories, at)| categories.get(at as usize))
+            {
+                result[format!("{key}_category_id")] = serde_json::json!(category.id);
+                result[format!("{key}_category_label")] = serde_json::json!(category.label);
+            }
         }
         Ok(())
     }
@@ -820,6 +1008,30 @@ impl ChartCtx<'_> {
         Ok(())
     }
 
+    fn tree_node_details(
+        &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        point_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let tree = series
+            .render_type
+            .tree()
+            .ok_or_else(|| web_error("wrong_kind", "selected series is not a tree"))?;
+        result["index"] = serde_json::json!(point_index);
+        result["distance"] = match tree.distance_column(series) {
+            Some(column) => {
+                let values = self
+                    .renderer
+                    .web_read_selection_samples(known, &[(column.clone(), *point_index)])?;
+                serde_json::json!(values[0].is_finite().then_some(values[0]))
+            }
+            None => serde_json::Value::Null,
+        };
+        Ok(())
+    }
+
     fn mesh_triangle_details(
         &self,
         known: &mut SelectionReads,
@@ -892,6 +1104,39 @@ impl ChartCtx<'_> {
             result["z"] = triple(at);
         }
         result["at"] = serde_json::json!(mesh.values.at);
+        Ok(())
+    }
+}
+
+impl ChartCtx<'_> {
+    fn polygon_details(
+        &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        polygon_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let polygons = series
+            .render_type
+            .polygons()
+            .ok_or_else(|| web_error("wrong_kind", "selected series is not a polygon series"))?;
+        result["index"] = serde_json::json!(polygon_index);
+        let Some(column) = polygons.polygon_column() else {
+            return Ok(());
+        };
+        let value = self
+            .renderer
+            .web_read_selection_samples(known, &[(column.to_string(), *polygon_index)])?[0];
+        let finite = value.is_finite().then_some(value);
+        match &polygons.color_by {
+            renderer::PolygonColor::Category { categories, .. } => {
+                let index = finite.map(f64::round).filter(|k| *k >= 0.0);
+                let category = index.and_then(|k| categories.get(k as usize));
+                result["category_index"] = serde_json::json!(index.map(|k| k as u64));
+                result["category"] = serde_json::json!(category.map(|c| c.name.as_str()));
+            }
+            _ => result["value"] = serde_json::json!(finite),
+        }
         Ok(())
     }
 }

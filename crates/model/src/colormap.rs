@@ -58,8 +58,9 @@ pub enum ColorMap {
 }
 
 // Ramp control points, sampled from the reference implementations at even
-// spacing. Eight stops per named ramp: enough that linear interpolation between
-// them stays visually smooth at 256 LUT entries, few enough to read here.
+// spacing. Eight stops per sequential ramp (RdBu keeps ColorBrewer's eleven):
+// enough that linear interpolation between them stays visually smooth at 256
+// LUT entries, few enough to read here.
 
 const VIRIDIS: &[Color] = &[
     rgb8(68, 1, 84),
@@ -96,14 +97,19 @@ const TURBO: &[Color] = &[
 
 const GRAY_SCALE: &[Color] = &[Color::BLACK, Color::WHITE];
 
+// ColorBrewer's eleven-class RdBu. An odd count puts the neutral stop at
+// exactly t = 0.5, so with `min = -max` zero is drawn white (#789).
 const RD_BU: &[Color] = &[
     rgb8(103, 0, 31),
     rgb8(178, 24, 43),
     rgb8(214, 96, 77),
     rgb8(244, 165, 130),
+    rgb8(253, 219, 199),
     rgb8(247, 247, 247),
+    rgb8(209, 229, 240),
     rgb8(146, 197, 222),
     rgb8(67, 147, 195),
+    rgb8(33, 102, 172),
     rgb8(5, 48, 97),
 ];
 
@@ -205,6 +211,14 @@ mod tests {
             assert_eq!(map.sample(0.0), stops[0]);
             assert_eq!(map.sample(1.0), stops[stops.len() - 1]);
         }
+    }
+
+    #[test]
+    fn rdbu_is_neutral_exactly_in_the_middle() {
+        // With `min = -max` the middle of the ramp is zero, so it has to be
+        // the neutral stop itself, not a tint of the red side (#789).
+        assert_eq!(ColorMap::RdBu.sample(0.5), rgb8(247, 247, 247));
+        assert_eq!(ColorMap::RdBu.stops().len() % 2, 1);
     }
 
     #[test]
