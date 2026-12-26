@@ -3496,16 +3496,21 @@ before.
 The `polygon` module gains one compute entry, `polygon_index_build`, one
 pipeline for its three levels (the dispatch's depth names the level), and
 one read binding (4) in its group 2; the build binds its own group 2 (the
-pool, the params and the index it writes at binding 5). The prewarm
-contract goes from 374 to 375 pipelines (95 → 96 compute) and from 74 to
-75 layouts. The screen's target and the exports share the index pipeline;
-the pick bundle creates its own with the first pick of an indexed polygon
-series. Scratch per draw: 32 B per 32, per 1,024 and per 32,768 vertices,
-about one byte per vertex, dropped after the draw.
+pool, the params and the index it writes at binding 5). Each polygon pass
+(fill, highlight, pick) now has two entries: the plain one walks every
+edge and never reaches the index code, the `_indexed` one walks through
+the index. A series gets the indexed pipelines and the build only when one
+of its polygons has more than 33 vertices, so a chart of small polygons
+compiles only the plain ones, as small as before the index. The prewarm
+contract goes from 374 to 380 pipelines (283 render, 95 → 97 compute) and
+from 74 to 75 layouts. The screen's target and the exports share the
+index pipeline; the pick bundle creates its own with the first pick of an
+indexed series. Scratch per draw: 32 B per 32, per 1,024 and per 32,768
+vertices, about one byte per vertex, dropped after the draw.
 
 | Module | Basic before | Basic after | Full before | Full after |
 |---|---:|---:|---:|---:|
-| Polygon, WGSL bytes | 39,929 | 55,281 | 57,320 | 72,672 |
+| Polygon, WGSL bytes | 39,929 | 58,311 | 57,320 | 75,702 |
 
 Pipeline compile times on lavapipe (`all_shader_compilation_times_and_entry_coverage`,
 release, Mesa's cache off, two runs each, both sets of a run shown; for a
@@ -3514,10 +3519,13 @@ axis, as polygons refuse axis breaks and polar coordinates):
 
 | Pipeline | Basic before | Basic after | Full before | Full after |
 |---|---:|---:|---:|---:|
-| Fill | 12 ms | 21–28 ms | 45–46 ms | 96–122 ms |
-| Highlight | 9–12 ms | 17–18 ms | 40–43 ms | 93–96 ms |
-| Pick | 12–13 ms | 22–29 ms | 34–39 ms | 99–137 ms |
-| Index build (new) | – | 5–6 ms | – | 20–22 ms |
+| Fill | 12 ms | 13–14 ms | 45–46 ms | 49–62 ms |
+| Highlight | 9–12 ms | 10 ms | 40–43 ms | 44–49 ms |
+| Pick | 12–13 ms | 12–14 ms | 34–39 ms | 31–34 ms |
+| Fill, indexed (new) | – | 21–23 ms | – | 96–105 ms |
+| Highlight, indexed (new) | – | 18–21 ms | – | 95–111 ms |
+| Pick, indexed (new) | – | 24 ms | – | 109–111 ms |
+| Index build (new) | – | 5 ms | – | 20–25 ms |
 
 Scenes of `crates/renderer/tests/value_label_measure.rs` and
 `crates/web/tests/value_label_timing.rs`: `cells` (2,000 hexagons, as in the
@@ -3532,24 +3540,25 @@ lavapipe:
 
 | Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
 |---|---:|---:|---:|---:|
-| Cells, before | 0.250 s (0.250–0.339) | 0.036 s (0.032–0.038) | 0.162 s (0.156–0.195) | 127 MiB (126–127) |
-| Cells, after | 0.325 s (0.321–0.357) | 0.035 s (0.031–0.039) | 0.239 s (0.235–0.328) | 134 MiB (134–134) |
-| One ring of 5,500 vertices, before | 1.131 s (1.079–1.325) | 0.782 s (0.769–1.003) | 0.163 s (0.160–0.167) | 127 MiB (127–127) |
-| One ring of 5,500 vertices, after | 0.385 s (0.365–0.449) | 0.039 s (0.035–0.042) | 0.279 s (0.272–0.364) | 134 MiB (134–134) |
+| Cells, before | 0.244 s (0.243–0.337) | 0.032 s (0.029–0.033) | 0.163 s (0.163–0.169) | 127 MiB (126–127) |
+| Cells, after | 0.245 s (0.241–0.246) | 0.030 s (0.029–0.030) | 0.176 s (0.159–0.187) | 128 MiB (128–129) |
+| One ring of 5,500 vertices, before | 0.982 s (0.973–1.033) | 0.752 s (0.725–0.818) | 0.160 s (0.159–0.161) | 127 MiB (127–127) |
+| One ring of 5,500 vertices, after | 0.369 s (0.360–0.386) | 0.034 s (0.034–0.039) | 0.278 s (0.275–0.285) | 135 MiB (134–135) |
 | Points, linear, before | 0.258 s (0.234–0.333) | 0.019 s (0.018–0.019) | 0.262 s (0.261–0.272) | 127 MiB (126–127) |
 | Points, linear, after | 0.230 s (0.227–0.326) | 0.019 s (0.018–0.022) | 0.310 s (0.240–0.325) | 125 MiB (125–125) |
 
-The points rows were measured on 33c94f64 (an earlier walk; the scene draws no polygon
-at all); the polygon rows on the final walk.
+The points rows were measured on 33c94f64 (the scene draws no polygon at
+all); the polygon rows on the final code. The ring's first pick adds the
+indexed pick kernel and the index build (+0.12 s), the price of its index.
 
 Chromium + SwiftShader:
 
 | Scene | First frame | Later frame | First pick | GPU process peak |
 |---|---:|---:|---:|---:|
-| Cells, before | 0.87 s (0.85–0.94) | 0.54 s (0.53–0.54) | 0.52 s (0.51–0.55) | 393 MiB (389–394) |
-| Cells, after | 1.20 s (1.19–1.43) | 0.72 s (0.52–0.74) | 0.74 s (0.65–0.76) | 400 MiB (398–401) |
-| One ring of 5,500 vertices, before | device lost (3 of 3) | – | – | 384 MiB (384–385) |
-| One ring of 5,500 vertices, after | 3.43 s (3.02–3.45) | 2.47 s (2.38–2.73) | 2.90 s (2.83–2.97) | 399 MiB (396–399) |
+| Cells, before | 0.97 s (0.85–0.99) | 0.49 s (0.46–0.49) | 0.50 s (0.49–0.62) | 390 MiB (384–396) |
+| Cells, after | 0.91 s (0.90–0.92) | 0.48 s (0.47–0.49) | 0.38 s (0.37–0.50) | 385 MiB (383–399) |
+| One ring of 5,500 vertices, before | device lost (2 of 3); the third 19.8 s | 21.1 s | 28.6 s | 381 MiB (378–383) |
+| One ring of 5,500 vertices, after | 2.71 s (2.55–2.94) | 1.85 s (1.75–1.87) | 2.30 s (2.29–2.68) | 406 MiB (404–407) |
 
 Apple M4 (Metal, `cargo run --release -p figgy-renderer --example
 polygon_bench`, 1200 × 900, medians of three runs, later export at 1x /
@@ -3568,19 +3577,18 @@ circle a few pixels across of a million vertices, which Metal had reset
 the GPU on (an empty frame) before the index and before the chords; its
 walk now takes 127 to 383 steps per pixel.
 
-**Regression, for the maintainer.** A scene of many small polygons pays
-for the larger module without using the index: the hexagons are shorter
-than a run, so they walk the old loop and build no index, but the polygon
-pipelines also hold the indexed walk and compile about twice as long
-(table above). On lavapipe the first frame is 75 ms later and the first
-pick 77 ms later, with 7 MiB more peak memory; later frames are unchanged,
-as exports keep their pipelines since #795. In the browser (SwiftShader)
-the first frame is 0.33 s later, the first pick 0.22 s later and the later
-frame 0.18 s later (one of three after runs matched before), with 7 MiB
-more GPU process memory. In exchange polygons of many vertices draw tens
-to hundreds of times faster (Metal, lavapipe), a ring the browser lost the
-device on draws, and a polygon of a million vertices draws at all. The
-points scene, which draws no polygon, is unchanged.
+**No regression for small polygons.** A first version compiled the
+indexed walk into every polygon pipeline: a chart of 2,000 hexagons, which
+never uses the index, drew its first frame 75 ms later on lavapipe and
+0.33 s later on SwiftShader. Since the plain and indexed entries are apart,
+such a chart compiles only the plain pipelines and its first frame, later
+frame, first pick and memory lie within the before runs' ranges on both.
+A series with a polygon longer than 33 vertices compiles the indexed
+pipelines (about twice the plain ones' compile time, table above) and
+pays the index build per draw and pick; its draws are tens to hundreds of
+times faster (Metal, lavapipe), the ring SwiftShader lost the device on
+draws, and a polygon of a million vertices draws at all. The points scene,
+which draws no polygon, is unchanged.
 
 ## Export fixes (#790, #792, #795)
 

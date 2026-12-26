@@ -3240,7 +3240,11 @@ vertex before it in the run ends a ring) and its placed count. The index
 is created per draw and dropped after; nothing is kept on the CPU. Its
 size is about one byte per vertex (`polygon_index_bytes`). A series whose
 polygons all have at most 33 vertices binds a one-entry buffer, records no
-build, and its pick creates no index pipeline.
+build, and draws and picks with the plain entries (`vs_polygon`,
+`fs_polygon`, `vs_polygon_selection`, `fs_polygon_selection`,
+`pick_polygon`), which walk every edge and never reach the index code, so
+their pipelines compile as small as before the index. A series with a
+longer polygon uses the `_indexed` entries and compiles the index build.
 
 **Draw.** One instance per polygon, six vertices: `polygon_quad` walks the
 polygon in the draw's pixel frame (`data_to_px`) for its box, taking a
