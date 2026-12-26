@@ -309,7 +309,7 @@ pub use streaming_source::{
 pub use text::{MeasureText, TextAlign};
 pub use text_render::{
     CpuTextMeasure, FontPolicy, TextMetrics, font_family_available, measure_plain_text,
-    measure_rich_text, register_font_bytes,
+    measure_rich_text, register_font_bytes, register_font_static,
 };
 
 /// The surface material shared by bars, boxes and sectors.
