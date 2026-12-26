@@ -2618,3 +2618,79 @@ fn baselines_and_gap_fractions_round_trip() {
     .unwrap();
     assert_eq!(released, off);
 }
+
+/// #823: a translucent fill keeps its alpha; where an opaque outline
+/// overlaps its own fill the ring is the outline once; and two translucent
+/// segments of a stack meet with no doubled seam. At 1x and 2x.
+#[test]
+fn translucent_fills_blend_once() {
+    let mut r = renderer(&ONE, &TWO);
+    let direction = CategoryBarDirection::Vertical;
+    let half_red = Color::new(1.0, 0.0, 0.0, 0.5);
+    let half_blue = Color::new(0.0, 0.0, 1.0, 0.5);
+    let translucent = |id: &str, color: Color, outline: bool| {
+        let mut s = bars(id, color, direction);
+        if let DataRenderType::CategoryBars(b) = &mut s.render_type {
+            b.style = flat_style()
+                .with_outline(outline)
+                .with_outline_width(3.0)
+                .with_outline_color(Color::new(1.0, 0.0, 0.0, 1.0));
+        }
+        s
+    };
+    for scale in [1.0f32, 2.0] {
+        // A stack of two half-transparent segments over white.
+        let chart = chart(CategoryBarMode::Stacked, direction, (0.0, 40.0));
+        let series = [
+            translucent("one", half_red, false),
+            translucent("two", half_blue, false),
+        ];
+        let img = export(&mut r, &chart, &series, scale);
+        let region = slot(&chart, direction, 0, scale);
+        let cx = (region.0 + region.2) / 2;
+        let y_of = |v: f64| value_px(&chart, direction, v, scale).round() as u32;
+        let red_mid = pixel(&img, cx, y_of(ONE[0] * 0.5));
+        let blue_mid = pixel(&img, cx, y_of(ONE[0] + TWO[0] * 0.5));
+        // The panel export is transparent: straight colour at the fill's
+        // alpha.
+        let near = |p: &[u8], want: [u8; 4]| p.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 3);
+        assert!(near(red_mid, [255, 0, 0, 128]), "{scale}x red {red_mid:?}");
+        assert!(
+            near(blue_mid, [0, 0, 255, 128]),
+            "{scale}x blue {blue_mid:?}"
+        );
+        // Across the shared edge each pixel belongs to one segment: its
+        // alpha stays the fill's, with no doubled seam.
+        let seam = y_of(ONE[0]);
+        for y in seam.saturating_sub(2)..=seam + 2 {
+            let p = pixel(&img, cx, y);
+            assert!(p[3].abs_diff(128) <= 3, "{scale}x seam row {y}: {p:?}");
+        }
+        // An opaque outline of the fill's own hue over a translucent fill:
+        // the ring is the outline, the inside the blended fill.
+        let grouped = chart_with_outline(&mut r, scale, &[translucent("one", half_red, true)]);
+        let (img, chart) = grouped;
+        let region = slot(&chart, direction, 1, scale);
+        let red = bbox(&img, region, |p| p[0] > 200 && p[3] > 100).expect("bar");
+        let inside = pixel(&img, (red.0 + red.2) / 2, (red.1 + red.3) / 2);
+        assert!(near(inside, [255, 0, 0, 128]), "{scale}x inside {inside:?}");
+        // The ring is the opaque outline once, not the outline over a
+        // second coat of fill.
+        let ring = pixel(&img, red.0 + (scale as u32), (red.1 + red.3) / 2);
+        assert!(near(ring, [255, 0, 0, 255]), "{scale}x ring {ring:?}");
+    }
+}
+
+/// A grouped chart of `series` exported at `scale`, with the chart.
+fn chart_with_outline(
+    r: &mut Renderer,
+    scale: f32,
+    series: &[SeriesConfig],
+) -> (RasterImage, Chart) {
+    let chart = chart(
+        CategoryBarMode::Grouped,
+        CategoryBarDirection::Vertical,
+        (0.0, 25.0),
+    );
+    (export(r, &chart, series, scale), chart)
+}

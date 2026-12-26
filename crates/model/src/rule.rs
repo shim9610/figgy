@@ -433,7 +433,7 @@ rule_kinds! {
         LineOffsetMemberUnknown => "a line offset member names no series of the chart",
         LineOffsetMemberNotLine => "a line offset member must draw a line: Line, ScatterLine or a LineScatterErrorbar kind",
         LineOffsetFill => "a ToSeries fill cannot join series with different line offsets",
-        BarColor => "a bar colour must be opaque with channels in 0..=1",
+        BarColor => "a bar colour needs channels in 0..=1",
         BarLabelFormat => "bar labels need 0..=6 decimals and a one-line suffix of at most 24 characters",
         BarLabelTextCount => "bar label text needs one string per category",
         BarLabel => "a bar label is one line of at most 160 characters",
@@ -447,7 +447,7 @@ rule_kinds! {
         CategoryBarLetter => "a category bar letter is a drawable character the bundled face has, on a rectangular chart",
         BoxMaterial => "material not supported by boxes",
         BoxStyle => "invalid boxplot style",
-        BoxColor => "a box colour must be opaque with channels in 0..=1",
+        BoxColor => "a box colour needs channels in 0..=1",
         BoxLabelFormat => "box labels need 0..=6 decimals and a one-line suffix of at most 24 characters",
         BoxLabelTextCount => "box label text needs one string per category",
         BoxLabel => "a box label is one line of at most 160 characters",
@@ -465,12 +465,12 @@ rule_kinds! {
         HorizontalBoxPlotsOnOverlay => "horizontal box plots cannot sit on an overlay layer: its own axis is a value axis on y",
         BoxPlotsAxis => "box plots need a categorical axis: bottom_x for vertical boxes, left_y for horizontal ones",
         BoxPlotsValueAxis => "box plots need a linear numeric value axis",
-        RangeBarColor => "a range bar colour must be opaque with channels in 0..=1",
+        RangeBarColor => "a range bar colour needs channels in 0..=1",
         RangeBarColumns => "a range bar series names its positions (x_column), its end values (y_column), its start values and every optional column",
         RangeBarColumnsDistinct => "the columns of a range bar series are distinct",
         RangeBarWhiskers => "range bar whiskers are 0..=24 px wide, in an opaque colour",
         RangeBarConnector => "a range bar connector is 0..=24 px wide, its colour channels in 0..=1",
-        RangeBarStateColors => "range bar direction, state and row colours must be opaque",
+        RangeBarStateColors => "range bar direction, state and row colours need channels in 0..=1",
         RangeBarRemainingOpacity => "a range bar's remaining opacity is in 0..=1",
         RangeBarSlotWidth => "a range bar slot width is finite and greater than 0",
         RangeBarLabelFormat => "range bar labels need 0..=6 decimals and a one-line suffix of at most 24 characters",
@@ -2513,10 +2513,7 @@ mod tests {
                 RuleKind::LineOffsetFill,
                 "a ToSeries fill cannot join series with different line offsets",
             ),
-            (
-                RuleKind::BarColor,
-                "a bar colour must be opaque with channels in 0..=1",
-            ),
+            (RuleKind::BarColor, "a bar colour needs channels in 0..=1"),
             (
                 RuleKind::BarLabelFormat,
                 "bar labels need 0..=6 decimals and a one-line suffix of at most 24 characters",
@@ -2563,10 +2560,7 @@ mod tests {
             ),
             (RuleKind::BoxMaterial, "material not supported by boxes"),
             (RuleKind::BoxStyle, "invalid boxplot style"),
-            (
-                RuleKind::BoxColor,
-                "a box colour must be opaque with channels in 0..=1",
-            ),
+            (RuleKind::BoxColor, "a box colour needs channels in 0..=1"),
             (
                 RuleKind::BoxLabelFormat,
                 "box labels need 0..=6 decimals and a one-line suffix of at most 24 characters",
@@ -2637,7 +2631,7 @@ mod tests {
             ),
             (
                 RuleKind::RangeBarColor,
-                "a range bar colour must be opaque with channels in 0..=1",
+                "a range bar colour needs channels in 0..=1",
             ),
             (
                 RuleKind::RangeBarColumns,
@@ -2657,7 +2651,7 @@ mod tests {
             ),
             (
                 RuleKind::RangeBarStateColors,
-                "range bar direction, state and row colours must be opaque",
+                "range bar direction, state and row colours need channels in 0..=1",
             ),
             (
                 RuleKind::RangeBarRemainingOpacity,

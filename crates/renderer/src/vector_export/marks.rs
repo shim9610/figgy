@@ -550,8 +550,9 @@ struct Body {
     /// A box's notch along the value axis in render pixels: `(low CI,
     /// median, high CI, depth)`, depth 0 for none (`box_body`).
     notch: [f32; 4],
-    /// Whether the fill keeps its alpha (a box's, `box_body_color`) rather
-    /// than drawing opaque (a flat bar's).
+    /// Whether the fill keeps its alpha: every body since translucent bar
+    /// fills (#823), as `category_body_color` and `box_body_color` shade
+    /// them. A box's notch record still says so explicitly.
     keeps_alpha: bool,
     /// The fill pattern (#790) from the body's shape record
     /// (`bar_emit_shape`): its kind (0 for none), whether it has a colour,
@@ -596,7 +597,7 @@ impl Body {
             width: meta[0],
             tail: vec4(chunk, at + 5),
             notch: [0.0; 4],
-            keeps_alpha: false,
+            keeps_alpha: true,
             pattern: (0, false, 0.0, 0.0, [0.0; 4]),
         };
         let finite = body
@@ -788,10 +789,9 @@ impl Body {
     }
 
     /// The body as the draw shades a flat one (`fs_category_bars`,
-    /// `range_body_color`): its fill opaque (the coverage is its alpha),
-    /// the outline band in the outline colour mixed over the fill by the
-    /// outline's alpha, and the part past a progress split at the
-    /// remaining opacity.
+    /// `range_body_color`): its fill at its own alpha (#823), the outline
+    /// band in the outline colour over the fill, and the part past a
+    /// progress split at the remaining opacity.
     fn write(&self, out: &mut dyn VectorOut) {
         let (fill, ring) = self.colours(self.paint, self.extra);
         let band = self.width > 0.0 && self.extra[3] > 0.0;

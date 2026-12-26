@@ -785,6 +785,18 @@ fn category_coverage(p: vec2<f32>, bar: CategoryBar, band: f32) -> vec2<f32> {
     return vec2<f32>(coverage, outline);
 }
 
+/// A bar body's premultiplied colour from its lit `surface`, the fill's
+/// alpha, the premultiplied `outline` and the `(body, outline)` coverage of
+/// `category_coverage`: each covered sample is the fill at its alpha, and
+/// a sample of the outline band has the outline over that fill, so a
+/// translucent fill (#823) shows no darker ring where its own outline
+/// overlaps it. An opaque fill gives the former mix of surface and outline.
+fn category_body_color(surface: vec3<f32>, fill_alpha: f32, outline: vec4<f32>, cover: vec2<f32>) -> vec4<f32> {
+    let fill = vec4<f32>(surface * fill_alpha, fill_alpha);
+    let ring = outline + fill * (1.0 - outline.a);
+    return fill * (cover.x - cover.y) + ring * cover.y;
+}
+
 /// `RadialStyle`'s default roughness, which a bar is shaded with
 /// (`style.rs::FLAT_BODY_ROUGHNESS`).
 const CATEGORY_BAR_ROUGHNESS: f32 = 0.35;

@@ -766,7 +766,7 @@ impl BarGroups {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct CategoryBarSeries {
-    /// The fill colour of the series' bars, opaque.
+    /// The fill colour of the series' bars, alpha allowed (#823).
     pub color: Color,
     /// The look of the bars: material, corner radius, outline, texture,
     /// gloss and the brightness of a picked bar.
@@ -884,11 +884,11 @@ impl SeriesConfig {
 }
 
 /// The rules one category bar series is held to against the `categories`
-/// of its axis: an opaque colour, a valid style, label decimals `0..=6`, a
+/// of its axis: a colour (its alpha allowed, #823), a valid style, label decimals `0..=6`, a
 /// one-line value suffix of at most 24 characters, `labels.text` empty or
 /// one one-line string of at most [`MAX_CATEGORY_BAR_LABEL_CHARS`]
 /// characters per category, and overrides that name one of the categories
-/// and this series, at most one per bar, with an opaque colour and a valid
+/// and this series, at most one per bar, with a colour and a valid
 /// style.
 pub(crate) fn validate_category_bar_series(
     series: &SeriesConfig,
@@ -897,7 +897,7 @@ pub(crate) fn validate_category_bar_series(
     let Some(bars) = series.render_type.category_bars() else {
         return Ok(());
     };
-    if !valid_bar_color(bars.color, true) {
+    if !valid_bar_color(bars.color, false) {
         return Err(crate::RuleKind::BarColor);
     }
     bars.style.validate_rule()?;
@@ -927,7 +927,7 @@ pub(crate) fn validate_category_bar_series(
         {
             return Err(crate::RuleKind::BarOverride);
         }
-        if o.color.is_some_and(|c| !valid_bar_color(c, true)) {
+        if o.color.is_some_and(|c| !valid_bar_color(c, false)) {
             return Err(crate::RuleKind::BarColor);
         }
         if let Some(style) = &o.style {
