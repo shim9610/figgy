@@ -1460,6 +1460,12 @@ pub(crate) trait GlyphSink {
         pen: (f32, f32),
         color: &Color,
     );
+    /// The character the next [`Self::glyph`] draws (#793): called by the
+    /// text placements, one character per glyph, so a vector export can
+    /// write the glyph as that text. A math layout's glyphs (stretched
+    /// delimiters, radicals, assembled parts) are drawn without it and stay
+    /// outlines. Only the vector sink keeps it.
+    fn source_char(&mut self, _ch: char) {}
     /// A filled rectangle: rules, dashes, bands, underlines, fraction bars.
     fn rect(&mut self, rect: RectF, color: &Color);
     /// A filled convex polygon through `points`: the lines and dots of a
@@ -1845,6 +1851,7 @@ fn place_cell(
                     let field = f * base;
                     let inset = (field - g.advance) * 0.5;
                     if let Some((font, glyph)) = resolved {
+                        sink.source_char(ch);
                         sink.glyph(font, glyph, size, at_script, (pen_x + inset, y), &color);
                     }
                     if let Some(pattern) = &seg.swatch_pattern
@@ -1865,6 +1872,7 @@ fn place_cell(
                 None => {
                     pen_x += script.kern_before;
                     if let Some((font, glyph)) = resolved {
+                        sink.source_char(ch);
                         sink.glyph(font, glyph, size, at_script, (pen_x, y), &color);
                     }
                     g.advance
@@ -2803,6 +2811,7 @@ pub(crate) fn place_plain_text(
             continue;
         };
         let glyph = font.charmap().map(ch);
+        sink.source_char(ch);
         sink.glyph(font, glyph, size, false, (pen_x, baseline), &color);
         pen_x += glyph_extents_id(font, size, glyph).advance;
     }

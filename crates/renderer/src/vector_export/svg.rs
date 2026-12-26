@@ -626,6 +626,7 @@ impl VectorOut for SvgOut {
         &mut self,
         font: FontRef<'static>,
         glyph: u16,
+        _text: Option<char>,
         size: f32,
         hint: bool,
         pen: [f32; 2],

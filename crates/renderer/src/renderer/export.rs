@@ -186,6 +186,8 @@ pub enum ExportScope {
 ///   export draws it as a rectangle under everything.
 /// - `vector_data` is how an SVG or PDF export writes the data layer
 ///   ([`VectorData`]); the raster exports do not read it.
+/// - `text` is how an SVG or PDF export writes text ([`VectorText`]); the
+///   raster exports do not read it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ExportOptions {
@@ -193,6 +195,29 @@ pub struct ExportOptions {
     pub scale: f32,
     pub clear: crate::color::Color,
     pub vector_data: VectorData,
+    pub text: VectorText,
+}
+
+/// How a vector export writes text (#793).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum VectorText {
+    /// Each glyph as its outline path: the bytes every earlier release
+    /// wrote. The file needs no font, and its text cannot be selected.
+    #[default]
+    Outlines,
+    /// Each glyph of a text label as text in the face it is drawn with, at
+    /// the pen the layout computed, so a reader selects, searches and
+    /// copies it. A PDF embeds each face as a subset of the glyphs it draws
+    /// with a `ToUnicode` map, whatever `embed_fonts` says (a reader has no
+    /// other way to find the face); needs the `vector-text` feature. A
+    /// face whose licence forbids embedding fails the export with
+    /// [`FiggyError::FontEmbeddingRestricted`](crate::FiggyError::FontEmbeddingRestricted).
+    /// Glyphs a formula's math layout assembles (stretched delimiters,
+    /// radicals) stay outlines. The SVG export does not write text yet and
+    /// fails with
+    /// [`FiggyError::VectorTextUnsupported`](crate::FiggyError::VectorTextUnsupported).
+    Text { embed_fonts: bool },
 }
 
 /// How a vector export writes the data the GPU draws (#752).
@@ -225,6 +250,7 @@ impl ExportOptions {
             scale,
             clear: Self::TRANSPARENT,
             vector_data: VectorData::Image,
+            text: VectorText::Outlines,
         }
     }
 
@@ -235,6 +261,7 @@ impl ExportOptions {
             scale,
             clear: Self::TRANSPARENT,
             vector_data: VectorData::Image,
+            text: VectorText::Outlines,
         }
     }
 
@@ -260,6 +287,11 @@ impl ExportOptions {
             vector_data,
             ..self
         }
+    }
+
+    /// These options with text written as `text` says (#793).
+    pub fn with_text(self, text: VectorText) -> Self {
+        Self { text, ..self }
     }
 }
 
@@ -944,7 +976,12 @@ impl Renderer {
                 }
                 false => None,
             };
-            let out = crate::vector_export::VectorFileOut::create(pdf, &frame, options.clear);
+            let out = crate::vector_export::VectorFileOut::create(
+                pdf,
+                &frame,
+                options.clear,
+                options.text,
+            )?;
             Ok((frame, out, buffers))
         };
         #[cfg(target_arch = "wasm32")]
@@ -1278,6 +1315,7 @@ impl Renderer {
                     series,
                     options.clear,
                     marks,
+                    options.text,
                 )
             },
             std::convert::identity,
@@ -1412,8 +1450,15 @@ impl Renderer {
             // After the prepare, which picks the shader set the emit uses.
             self.ensure_vector_emit(super::vector_marks::EmitFamilies::of(&frame))?;
         }
-        crate::vector_export::document_file::<F>(self, &mut frame, series, options.clear, marks)
-            .await
+        crate::vector_export::document_file::<F>(
+            self,
+            &mut frame,
+            series,
+            options.clear,
+            marks,
+            options.text,
+        )
+        .await
     }
 
     pub(super) async fn export_rgba_with_clear_scoped(
