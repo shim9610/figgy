@@ -3264,10 +3264,15 @@ row as an integer (`polygon_left_cross`) and the other edges' areas as
 floats (`polygon_cover`, which is `edge_cover`). So a run of one ring that
 goes on past it, wholly left of the columns the pixel needs but meeting
 its rows, adds its crossing from its first vertex and the vertex after it
-alone: the integer parts telescope. The result is the full walk's, bit for
-bit, and a pixel's cost follows the edges that pass near it, not those in
-its row (a small polygon of a million vertices otherwise walked every
-edge in every pixel, which Metal stopped as a hung GPU). `polygon_even_odd`
+alone: the integer parts telescope. Such a run whose box is at most
+1/16 pixel on each side (`POLYGON_CHORD`) is taken as that one edge too,
+wherever it lies: the area between the run and its chord lies inside the
+box, under 1/256 of a pixel, and the distance moves by less than the box.
+Otherwise the result is the full walk's, bit for bit. A pixel's cost
+follows the runs that pass near it, at most one step per sixteenth of a
+pixel of outline, not the edges in its row (a circle a few pixels across
+of a million vertices walked tens of thousands of edges per pixel, which
+Metal stopped as a hung GPU and returned an empty frame). `polygon_even_odd`
 folds the winding `w` as `f = |w| mod 2`, coverage `1 - |1 - f|`, so
 a ring inside another is a hole, whatever the orientation. The outline is
 a stroke of half width `look.y` centred on every edge (round joins, from

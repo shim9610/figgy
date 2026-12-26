@@ -21,8 +21,8 @@
 // A polygon of many vertices is walked through its edge index (below): a
 // pixel visits only the runs of vertices whose pixel box meets the square
 // around it (a run wholly left of it adds its crossing of the pixel's row
-// from its two ends), so its cost is near the edges that pass the pixel
-// plus one box test per run.
+// from its two ends, and a run under 1/16 pixel is drawn as its chord), so
+// its cost follows the runs that pass the pixel plus one box test per run.
 // The draw's cost is still the host's to budget (rule 10).
 //
 // CPU twin: `data_render/polygon.rs::PolygonParamsGpu` (`#[repr(C)]`, 80 B).
@@ -107,6 +107,8 @@ struct PolygonIndexEntry {
 const POLYGON_CHUNK: u32 = 32u;
 const POLYGON_BLOCK: u32 = 1024u;
 const POLYGON_SPAN: u32 = 32768u;
+/// The largest run box, in pixels on each side, the walk draws as one edge.
+const POLYGON_CHORD: f32 = 0.0625;
 const POLYGON_NO_END: u32 = 0xffffffffu;
 
 @group(2) @binding(4) var<storage, read> polygon_index: array<PolygonIndexEntry>;
@@ -222,34 +224,37 @@ fn polygon_shade_all(t: Transform, range: vec2<u32>, centre: vec2<f32>) -> vec3<
     var first = vec2<f32>(0.0);
     var prev = vec2<f32>(0.0);
     var ring = 0u;
+    // One edge site per step, so the edge's arithmetic compiles once.
     for (var i = range.x; i <= range.y; i = i + 1u) {
         var v = vec3<f32>(0.0);
         if (i < range.y) {
             v = polygon_vertex_px(t, i);
         }
+        var b = v.xy;
+        var edge = false;
         if (v.z == 0.0) {
             // The ring ends: close it from its last vertex to its first.
-            if (ring >= 2u) {
-                let e = vec4<f32>(prev, first);
-                winding = winding + polygon_cover(e, corner);
-                cross = cross + polygon_left_cross(e, corner);
-                nearest = min(nearest, polygon_segment_distance(centre, prev, first));
-            }
+            edge = ring >= 2u;
+            b = first;
             ring = 0u;
-            continue;
-        }
-        let q = v.xy;
-        placed = placed + 1u;
-        if (ring == 0u) {
-            first = q;
         } else {
-            let e = vec4<f32>(prev, q);
+            placed = placed + 1u;
+            if (ring == 0u) {
+                first = b;
+            } else {
+                edge = true;
+            }
+            ring = ring + 1u;
+        }
+        if (edge) {
+            let e = vec4<f32>(prev, b);
             winding = winding + polygon_cover(e, corner);
             cross = cross + polygon_left_cross(e, corner);
-            nearest = min(nearest, polygon_segment_distance(centre, prev, q));
+            nearest = min(nearest, polygon_segment_distance(centre, prev, b));
         }
-        prev = q;
-        ring = ring + 1u;
+        if (v.z != 0.0) {
+            prev = v.xy;
+        }
     }
     return vec3<f32>(winding + f32(cross) / 16777216.0, nearest, f32(placed));
 }
@@ -304,17 +309,23 @@ fn polygon_shade(t: Transform, p: u32, centre: vec2<f32>, reach: f32) -> vec3<f3
         var step = 1u;
         var at = i;
         var closing = false;
-        // A run wholly left of the pixel's columns, of one ring that goes
-        // on past it, crosses the pixel's row as one edge from its first
-        // vertex to the vertex after it (`polygon_left_cross`).
+        // A run of one ring that goes on past it, wholly left of the
+        // pixel's columns, crosses the pixel's row as one edge from its
+        // first vertex to the vertex after it, exactly
+        // (`polygon_left_cross`). A run whose box is at most
+        // `POLYGON_CHORD` pixels on each side is drawn as that one edge
+        // too: the area between it and the run lies inside the box, less
+        // than 1/256 of a pixel.
         var through = false;
         if (run_at.y != 0u) {
             let size = run_at.y;
             let run = polygon_index[run_at.x];
             let rows = run.bounds.w >= row_lo && run.bounds.y <= row_hi;
             let right = run.bounds.x > column_hi;
-            through = rows && run.bounds.z < column_lo && run.links.x == 0u
-                && run.links.y == POLYGON_NO_END;
+            let size_px = run.bounds.zw - run.bounds.xy;
+            let tiny = max(size_px.x, size_px.y) <= POLYGON_CHORD;
+            through = rows && !right && (run.bounds.z < column_lo || tiny)
+                && run.links.x == 0u && run.links.y == POLYGON_NO_END;
             if (rows && !right && !through) {
                 if (size == POLYGON_SPAN) {
                     open.x = i + size;
@@ -379,9 +390,7 @@ fn polygon_shade(t: Transform, p: u32, centre: vec2<f32>, reach: f32) -> vec3<f3
             let e = vec4<f32>(v.xy, b);
             winding = winding + polygon_cover(e, corner);
             cross = cross + polygon_left_cross(e, corner);
-            if (!through) {
-                nearest = min(nearest, polygon_segment_distance(centre, v.xy, b));
-            }
+            nearest = min(nearest, polygon_segment_distance(centre, v.xy, b));
         }
         if (step > 1u) {
             // The skipped run's ring start carries past it.

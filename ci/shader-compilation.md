@@ -3484,9 +3484,12 @@ Apple M4 (Metal) a polygon of 100,000 vertices took 5.5 s to export at 1x
 and 20.9 s at 2x, and one of 1,000,000 was not drawn at all (the GPU
 stopped the draw). Each draw and pick of a polygon longer than one run now
 first builds an edge index on the GPU, in its own pixel frame, and the walk
-skips the runs of vertices whose box misses the pixel's rows (SHADER_COMMON
-§5.35). The image is the full walk's, bit for bit
-(`the_edge_index_draws_the_same_pixels_wherever_the_runs_fall`). A series
+skips the runs of vertices whose box misses the square around the pixel, adds a run wholly left of the
+pixel from its two ends, and draws a run under 1/16 pixel as its chord
+(SHADER_COMMON §5.35). The image is the full walk's, bit for bit
+(`the_edge_index_draws_the_same_pixels_wherever_the_runs_fall`), except
+where runs are drawn as chords, within one level
+(`a_small_circle_of_a_million_vertices_draws_as_a_coarse_one`). A series
 whose polygons all have at most 33 vertices builds no index and walks as
 before.
 

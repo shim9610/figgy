@@ -1274,6 +1274,61 @@ fn a_million_vertex_polygon_and_a_hundred_thousand_categories() {
 
 // ───── Edge index ───────────────────────────────────────────────────────────
 
+/// A circle a few pixels across of a million vertices: every pixel of its
+/// outline lies within reach of tens of thousands of edges, so the walk
+/// draws the runs smaller than a sixteenth of a pixel as their chords (Metal
+/// reset the GPU on the full walk and returned an empty frame). The image
+/// matches the same circle of 200 vertices, whose runs are walked edge by
+/// edge, within one level, fill and outline, at 1x and 2x.
+#[test]
+fn a_small_circle_of_a_million_vertices_draws_as_a_coarse_one() {
+    let draw = |vertices: usize, scale: f32| -> RasterImage {
+        let mut renderer = renderer();
+        let (mut xs, mut ys) = (Vec::with_capacity(vertices), Vec::with_capacity(vertices));
+        for k in 0..vertices {
+            let a = std::f64::consts::TAU * k as f64 / vertices as f64;
+            xs.push(5.0 + 0.15 * a.cos());
+            ys.push(5.0 + 0.15 * a.sin());
+        }
+        renderer
+            .upsert_ragged(
+                "px",
+                &RaggedSource {
+                    values: &xs,
+                    offsets: &vec![0.0, vertices as f64],
+                },
+            )
+            .unwrap();
+        renderer.upsert_column("py", &ys).unwrap();
+        let chart = chart(None);
+        let series = vec![series(
+            PolygonSeries::new(BLUE)
+                .with_outline(Some(PolygonOutline::new(1.0).with_color(Some(RED)))),
+        )];
+        let img = export(&mut renderer, &chart, &series, scale);
+        save_probe(&format!("small-circle-{vertices}-{scale}x"), &img);
+        img
+    };
+    for scale in [1.0, 2.0] {
+        let dense = draw(1_000_000, scale);
+        let coarse = draw(200, scale);
+        assert_eq!((dense.width, dense.height), (coarse.width, coarse.height));
+        let worst = dense
+            .rgba
+            .iter()
+            .zip(&coarse.rgba)
+            .map(|(a, b)| (*a as i32 - *b as i32).abs())
+            .max()
+            .unwrap();
+        assert!(
+            worst <= 1,
+            "{scale}x: the dense circle differs by {worst} levels"
+        );
+        let centre = data_to_px(&chart(None), 5.0, 5.0, scale as f64);
+        assert_colour(&dense, centre, BLUE, 1, "the dense circle's centre");
+    }
+}
+
 /// One polygon of many rings whose ends fall on, before and after the edge
 /// index's runs (32 and 1,024 vertices): an outer star of 3,000 vertices, a
 /// hole of 1,100, an island in the hole, a triangle and a two-vertex ring,
