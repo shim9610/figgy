@@ -575,6 +575,7 @@ rule_kinds! {
         AnnotationBox => "annotation box border width and padding must be 0..64",
         AnnotationArrowHead => "annotation arrow head must be 0..256 logical pixels",
         AnnotationPolygon => "annotation polygon needs at least three vertices",
+        AnnotationPattern => "an annotation shape's fill pattern needs a spacing of 2..64 and a line width of 0.25..spacing logical pixels, and a finite 0..1 colour",
         AnnotationTable => "an annotation table needs a side on its axis (Bottom or Top for X, Left or Right for Y), an offset of 0..4096, a font size of 6..160 and a line gap of 0..1024 logical pixels, finite 0..1 colours, one cell per position in every line, and single-line labels and cells of at most 160 characters",
         AnnotationColor => "annotation colors must be finite 0..1 RGBA",
         AnnotationLineWidth => "annotation line width must be 0..64 logical pixels",
@@ -3057,6 +3058,10 @@ mod tests {
             (
                 RuleKind::AnnotationPolygon,
                 "annotation polygon needs at least three vertices",
+            ),
+            (
+                RuleKind::AnnotationPattern,
+                "an annotation shape's fill pattern needs a spacing of 2..64 and a line width of 0.25..spacing logical pixels, and a finite 0..1 colour",
             ),
             (
                 RuleKind::AnnotationTable,

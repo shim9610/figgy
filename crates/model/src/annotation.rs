@@ -356,6 +356,17 @@ pub struct ShapeStyle {
         serde(default, skip_serializing_if = "ShapeArea::is_plot")
     )]
     pub area: ShapeArea,
+    /// A line or dot pattern over the fill (#830), the patterns of bars
+    /// (#790): drawn inside the shape, over the fill when there is one,
+    /// in the pattern's colour or, without one, in a contrast of the fill
+    /// (dark grey over no fill). The pattern's lines keep their places on
+    /// the chart, so a shape moved by a drag slides over them. `None` (the
+    /// default) is omitted from JSON.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub pattern: Option<crate::FillPattern>,
 }
 
 /// The area a shape annotation is clipped to (#799).
@@ -407,6 +418,12 @@ impl ShapeStyle {
     /// Sets [`Self::area`], for chained construction.
     pub fn with_area(mut self, area: ShapeArea) -> Self {
         self.area = area;
+        self
+    }
+
+    /// Sets [`Self::pattern`], for chained construction.
+    pub fn with_pattern(mut self, pattern: Option<crate::FillPattern>) -> Self {
+        self.pattern = pattern;
         self
     }
 }
@@ -900,7 +917,13 @@ impl Annotation {
             }
             AnnotationKind::Rect { style, .. }
             | AnnotationKind::Ellipse { style, .. }
-            | AnnotationKind::Polygon { style, .. } => style.border.width *= s,
+            | AnnotationKind::Polygon { style, .. } => {
+                style.border.width *= s;
+                if let Some(pattern) = &mut style.pattern {
+                    pattern.spacing *= s;
+                    pattern.line_width *= s;
+                }
+            }
             AnnotationKind::Table(table) => {
                 table.offset *= s;
                 table.style.font_size *= s;
@@ -996,6 +1019,9 @@ fn single_line_within(text: &str, max: usize) -> bool {
 impl ShapeStyle {
     fn validate(&self) -> Result<(), crate::RuleKind> {
         self.border.validate()?;
+        if self.pattern.as_ref().is_some_and(|p| !p.is_valid()) {
+            return Err(crate::RuleKind::AnnotationPattern);
+        }
         match self.fill {
             Some(fill) => validate_color(fill),
             None => Ok(()),
@@ -2519,6 +2545,9 @@ pub fn emit_annotation(
         if let Some(fill) = style.fill.filter(|c| c.a > 0.0) {
             sink.polygon(slot, points, Some(fill), None);
         }
+        if let Some(pattern) = &style.pattern {
+            emit_shape_pattern(points, pattern, style.fill, slot, sink);
+        }
         if style.border.width > 0.0 && style.border.color.a > 0.0 {
             sink.polygon(
                 slot,
@@ -2729,6 +2758,140 @@ impl ArrowEnd {
                 );
             }
             _ => {}
+        }
+    }
+}
+
+/// The ink of a shape's pattern without a colour of its own over no fill.
+const PATTERN_INK_WITHOUT_FILL: Color = Color::from_rgb8(90, 90, 90);
+
+/// A shape's fill pattern (#830) as filled parts inside the shape's outline
+/// `points` (logical pixels): each band of lines, and each dot, is the
+/// outline cut to it, so a pattern never crosses the shape's edge, a
+/// concave notch included. The lines lie on the chart's logical pixel grid,
+/// as a bar's pattern lies on the screen's: line `k` of a direction is
+/// where its normal coordinate is `k × spacing`. The diagonals run as on a
+/// bar and its legend swatch.
+fn emit_shape_pattern(
+    points: &[[f32; 2]],
+    pattern: &crate::FillPattern,
+    fill: Option<Color>,
+    slot: Slot,
+    sink: &mut dyn Sink,
+) {
+    use crate::FillPatternKind as K;
+    // Validation holds the pattern to its rules; a scaled document
+    // (`Config::scaled`) may carry it past them, which only needs a
+    // drawable spacing and width.
+    let drawable = |v: f32| v.is_finite() && v > 0.0;
+    if points.len() < 3 || !drawable(pattern.spacing) || !drawable(pattern.line_width) {
+        return;
+    }
+    let ink = match fill.filter(|c| c.a > 0.0) {
+        Some(fill) => pattern.ink(fill),
+        None => pattern.color.unwrap_or(PATTERN_INK_WITHOUT_FILL),
+    };
+    if ink.a <= 0.0 {
+        return;
+    }
+    let (s, w) = (pattern.spacing, pattern.line_width);
+    let mut lo = [f32::INFINITY; 2];
+    let mut hi = [f32::NEG_INFINITY; 2];
+    for p in points {
+        lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+        hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+    }
+    if !(lo[0].is_finite() && lo[1].is_finite() && hi[0].is_finite() && hi[1].is_finite()) {
+        return;
+    }
+    // Two scratch outlines, reused by every band and dot.
+    let (mut a, mut b): (Vec<[f32; 2]>, Vec<[f32; 2]>) = (Vec::new(), Vec::new());
+    let mut bands = |n: [f32; 2], sink: &mut dyn Sink| {
+        let at = |p: [f32; 2]| n[0] * p[0] + n[1] * p[1];
+        let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
+        let (mut min, mut max) = (f32::INFINITY, f32::NEG_INFINITY);
+        for c in corners {
+            min = min.min(at(c));
+            max = max.max(at(c));
+        }
+        let first = ((min - w) / s).floor() as i64;
+        let last = ((max + w) / s).ceil() as i64;
+        for k in first..=last {
+            let c = k as f32 * s;
+            clip_half_plane(points, &mut b, |p| at(p) - (c - w * 0.5));
+            clip_half_plane(&b, &mut a, |p| (c + w * 0.5) - at(p));
+            if a.len() >= 3 {
+                sink.polygon(slot, &a, Some(ink), None);
+            }
+        }
+    };
+    const H: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    match pattern.kind {
+        K::Vertical => bands([1.0, 0.0], sink),
+        K::Horizontal => bands([0.0, 1.0], sink),
+        K::Cross => {
+            bands([1.0, 0.0], sink);
+            bands([0.0, 1.0], sink);
+        }
+        // The normals of the legend swatch's bands (`place_swatch_pattern`).
+        K::Diagonal => bands([H, -H], sink),
+        K::AntiDiagonal => bands([H, H], sink),
+        K::DiagonalCross => {
+            bands([H, H], sink);
+            bands([H, -H], sink);
+        }
+        K::Dots => {
+            // A dot of diameter `w` at every grid point, an octagon round
+            // its circle, cut to the outline.
+            let r = w * 0.5;
+            let (i0, i1) = (
+                ((lo[0] - r) / s).floor() as i64,
+                ((hi[0] + r) / s).ceil() as i64,
+            );
+            let (j0, j1) = (
+                ((lo[1] - r) / s).floor() as i64,
+                ((hi[1] + r) / s).ceil() as i64,
+            );
+            for j in j0..=j1 {
+                for i in i0..=i1 {
+                    let centre = [i as f32 * s, j as f32 * s];
+                    a.clear();
+                    a.extend_from_slice(points);
+                    for m in 0..8 {
+                        let t = m as f32 * std::f32::consts::FRAC_PI_4;
+                        let n = [t.cos(), t.sin()];
+                        clip_half_plane(&a, &mut b, |p| {
+                            r - (n[0] * (p[0] - centre[0]) + n[1] * (p[1] - centre[1]))
+                        });
+                        std::mem::swap(&mut a, &mut b);
+                        if a.len() < 3 {
+                            break;
+                        }
+                    }
+                    if a.len() >= 3 {
+                        sink.polygon(slot, &a, Some(ink), None);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `from` cut to the half-plane where `inside` is not negative, written to
+/// `to` (Sutherland–Hodgman): exact for any outline against one
+/// half-plane, so a concave shape cut to a band or a dot stays exact.
+fn clip_half_plane(from: &[[f32; 2]], to: &mut Vec<[f32; 2]>, inside: impl Fn([f32; 2]) -> f32) {
+    to.clear();
+    let n = from.len();
+    for i in 0..n {
+        let (p, q) = (from[i], from[(i + 1) % n]);
+        let (dp, dq) = (inside(p), inside(q));
+        if dp >= 0.0 {
+            to.push(p);
+        }
+        if (dp >= 0.0) != (dq >= 0.0) {
+            let t = dp / (dp - dq);
+            to.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
         }
     }
 }
