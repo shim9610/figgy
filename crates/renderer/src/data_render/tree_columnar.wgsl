@@ -79,6 +79,13 @@ const TREE_NODES_INTERNAL: u32 = 32u;
 const TREE_NODE_COLORS: u32 = 64u;
 const TREE_DOTS_BY_NODE: u32 = 128u;
 const TREE_WEDGE_BY_NODE: u32 = 256u;
+// Tip leaders (#664): the leaves' extensions are drawn by the leader pass
+// in the leader's style, not by the edge pass.
+const TREE_LEADERS: u32 = 512u;
+
+// `Style::primitive_flags` of the leader pass's style: each instance is one
+// node's extension.
+const TREE_STYLE_LEADER_PASS: u32 = 1u;
 
 @group(3) @binding(2) var<storage, read> tree_pool: array<f32>;
 @group(3) @binding(3) var<uniform> tree_params: TreeParams;
@@ -247,10 +254,11 @@ fn tree_edge_piece(v: u32, k: u32) -> TreePiece {
         return tree_no_piece();
     }
     if (k == 2u) {
-        // A leaf's extension to the deepest tip; a collapsed leaf has none
-        // to hide, so it extends too.
+        // A leaf's extension to the deepest tip, with `align_tips` or as
+        // its tip leader; a collapsed leaf has none to hide, so it extends
+        // too.
         let leaf = node.end == v;
-        if ((tree_params.flags & TREE_ALIGN_TIPS) == 0u || !leaf) {
+        if ((tree_params.flags & (TREE_ALIGN_TIPS | TREE_LEADERS)) == 0u || !leaf) {
             return tree_no_piece();
         }
         return TreePiece(tree_point(depth, node.y), tree_point(tree_params.tip_depth, node.y), true);
@@ -288,9 +296,19 @@ fn tree_mode() -> u32 {
     return u32(max(transform.polar_extent.z, 0.0)) << LINE_ARC_SHIFT;
 }
 
-// The stroke quad of instance `inst`, `vid` its strip vertex.
+// The stroke quad of instance `inst`, `vid` its strip vertex: piece
+// `inst % 3` of node `inst / 3`, or in the leader pass node `inst`'s
+// extension. With leaders the edge passes leave the extension to that pass.
 fn tree_stroke(inst: u32, vid: u32) -> VsOut {
-    let piece = tree_edge_piece(inst / 3u, inst % 3u);
+    var v = inst / 3u;
+    var k = inst % 3u;
+    if ((style.primitive_flags & TREE_STYLE_LEADER_PASS) != 0u) {
+        v = inst;
+        k = 2u;
+    } else if (k == 2u && (tree_params.flags & TREE_LEADERS) != 0u) {
+        v = tree_params.nodes;
+    }
+    let piece = tree_edge_piece(v, k);
     if (!piece.valid) {
         var masked: VsOut;
         masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
@@ -302,8 +320,9 @@ fn tree_stroke(inst: u32, vid: u32) -> VsOut {
     in.y_a = piece.a.y;
     in.x_b = piece.b.x;
     in.y_b = piece.b.y;
-    // A solid stroke: no arc prefix, the dash phase is zero (validation
-    // refuses a dashed tree).
+    // No arc prefix: the dash phase is zero at the piece's start. Only
+    // the leaders may be dashed (validation refuses a dashed tree line),
+    // and each leader is one piece from its tip.
     var arc: VsArc;
     arc.arc_a = vec2<u32>(0u, 0u);
     arc.arc_b = vec2<u32>(0u, 0u);

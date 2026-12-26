@@ -101,6 +101,18 @@ pub struct TreeSeries {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub node_colors: Option<TreeColors>,
+    /// Leaders to the tip names (#664): each leaf's extension to the
+    /// deepest tip, the piece [`Self::align_tips`] draws, drawn in this
+    /// line's colour, width and dash instead of the edges' (with or
+    /// without `align_tips`). The names themselves are the leaf
+    /// categories on the axis opposite the root, moved to the deepest tip
+    /// with that axis' `cross_at` and `label_place`. `None` (omitted from
+    /// JSON) draws no leaders.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub tip_leaders: Option<DataLineStyleConfig>,
 }
 
 /// Colours by node for a tree series ([`TreeSeries::node_colors`], #664).
@@ -156,6 +168,7 @@ impl TreeSeries {
             collapsed: None,
             wedge_color: None,
             node_colors: None,
+            tip_leaders: None,
         }
     }
 
@@ -210,6 +223,12 @@ impl TreeSeries {
     /// Sets [`Self::node_colors`], for chained construction.
     pub fn with_node_colors(mut self, node_colors: Option<TreeColors>) -> Self {
         self.node_colors = node_colors;
+        self
+    }
+
+    /// Sets [`Self::tip_leaders`], for chained construction.
+    pub fn with_tip_leaders(mut self, tip_leaders: Option<DataLineStyleConfig>) -> Self {
+        self.tip_leaders = tip_leaders;
         self
     }
 
@@ -372,7 +391,9 @@ impl TreeSeries {
     /// - a dot radius is finite and non-negative;
     /// - its collapsed rows are strictly ascending (the renderer checks
     ///   that each names a node);
-    /// - its node colours name their column and have at least one colour.
+    /// - its node colours name their column and have at least one colour;
+    /// - its tip leaders are linear, without a fill, with a finite,
+    ///   non-negative width (they may be dashed).
     pub fn validate(&self, series: &SeriesConfig) -> Result<(), crate::ConfigError> {
         self.validate_rule(series)
             .map_err(|kind| crate::ConfigError::chart("render_type", kind))
@@ -415,6 +436,13 @@ impl TreeSeries {
             if colors.table.is_empty() {
                 return Err(crate::RuleKind::TreeColorTable);
             }
+        }
+        if let Some(leaders) = &self.tip_leaders
+            && (leaders.interpolation != LineInterpolation::Linear
+                || leaders.fill.is_some()
+                || !(leaders.line_width.is_finite() && leaders.line_width >= 0.0))
+        {
+            return Err(crate::RuleKind::TreeLeaderLine);
         }
         Ok(())
     }
@@ -575,6 +603,24 @@ mod tests {
             ),
             Err(crate::RuleKind::TreeColorTable)
         );
+        let mut dashed_leaders = line();
+        dashed_leaders.line_style = LineStylePreset::Dot;
+        assert_eq!(
+            check(TreeSeries::new(line()).with_tip_leaders(Some(dashed_leaders))),
+            Ok(())
+        );
+        let mut stepped_leaders = line();
+        stepped_leaders.interpolation = LineInterpolation::StepPost;
+        assert_eq!(
+            check(TreeSeries::new(line()).with_tip_leaders(Some(stepped_leaders))),
+            Err(crate::RuleKind::TreeLeaderLine)
+        );
+        let mut wide_leaders = line();
+        wide_leaders.line_width = -1.0;
+        assert_eq!(
+            check(TreeSeries::new(line()).with_tip_leaders(Some(wide_leaders))),
+            Err(crate::RuleKind::TreeLeaderLine)
+        );
         let colored = series(
             TreeSeries::new(line())
                 .with_node_colors(Some(TreeColors::new(vec![Color::WHITE], "clade"))),
@@ -638,6 +684,7 @@ mod tests {
         assert!(!json.contains("align_tips"), "{json}");
         assert!(!json.contains("collapsed"), "{json}");
         assert!(!json.contains("node_colors"), "{json}");
+        assert!(!json.contains("tip_leaders"), "{json}");
         let full = TreeSeries::new(line())
             .with_shape(TreeShape::Slanted)
             .with_depth(TreeDepth::Topology)
@@ -651,7 +698,8 @@ mod tests {
             .with_node_colors(Some(TreeColors::new(
                 vec![Color::WHITE, Color::BLACK],
                 "clade",
-            )));
+            )))
+            .with_tip_leaders(Some(line().with_line_style(LineStylePreset::Dot)));
         let item = series(full);
         let json = serde_json::to_string(&item).unwrap();
         let back: SeriesConfig = serde_json::from_str(&json).unwrap();

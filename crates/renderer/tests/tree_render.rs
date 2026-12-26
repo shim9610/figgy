@@ -307,6 +307,61 @@ fn node_colours_paint_each_node_edge_dot_and_wedge() {
     assert!(is_magenta(&pixel_at(&img, at(&picked, 2.0, 0.0, 1.0))[..]));
 }
 
+/// Tip leaders (#664) draw every leaf's extension to the deepest tip in
+/// their own colour, width and dash, with or without `align_tips`, at 1x
+/// and 2x; the edges keep the line's style, and a click on a leader picks
+/// its leaf.
+#[test]
+fn tip_leaders_draw_dashed_in_their_own_style_and_pick_their_leaf() {
+    let mut r = renderer();
+    upload(&mut r, &PARENTS, &DISTANCES);
+    let config = bare_config();
+    let chart = Chart::new(config.clone());
+    let leader = line(BLUE, 2.0).with_line_style(renderer::line::LineStylePreset::Dash);
+    for aligned in [false, true] {
+        let tree = red_tree()
+            .with_align_tips(aligned)
+            .with_tip_leaders(Some(leader.clone()));
+        for scale in [1.0f32, 2.0] {
+            let img = export(&mut r, &chart, &[tree_series(tree.clone())], scale);
+            save(&format!("tree-leaders-{aligned}-{scale}x"), &img);
+            // a2's leg (slot 1, depth 1 to 2) keeps the edges' red.
+            assert!(is_red(&pixel_at(&img, at(&chart, 1.5, 1.0, scale))[..]));
+            // Its leader, depth 2 to 4: blue dashes with gaps, no red.
+            let (from, to) = (at(&chart, 2.1, 1.0, scale), at(&chart, 3.9, 1.0, scale));
+            let (mut ink, mut gap) = (0, 0);
+            let mut x = from.0;
+            while x <= to.0 {
+                let p = pixel_at(&img, (x, from.1));
+                assert!(
+                    !is_red(&p[..]),
+                    "red on the leader at x {x} ({aligned}, {scale}x)"
+                );
+                if is_blue(&p[..]) {
+                    ink += 1;
+                } else {
+                    gap += 1;
+                }
+                x += 1.0;
+            }
+            assert!(
+                ink > 0 && gap > 0,
+                "leader dashes {ink} ink, {gap} gap ({aligned}, {scale}x)"
+            );
+            // b1 is the deepest tip: no leader past it.
+            assert!(!is_blue(&pixel_at(&img, at(&chart, 4.5, 2.0, scale))[..]));
+        }
+    }
+    let series = [tree_series(red_tree().with_tip_leaders(Some(leader)))];
+    for scale in [1.0f32, 2.0] {
+        assert_eq!(
+            pick(&mut r, &config, &series, scale, at(&chart, 3.5, 1.0, scale)),
+            Some(("tree".into(), 3)),
+            "a2's leader at {scale}x"
+        );
+    }
+}
+
 /// The GPU pick at `at` (canvas pixels at `scale`): the series and row hit.
 fn pick(
     r: &mut Renderer,

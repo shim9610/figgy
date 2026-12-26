@@ -98,6 +98,12 @@ pub const TREE_DOTS_BY_NODE: u32 = 128;
 /// `TreeParamsGpu::flags`: a wedge is its node's colour times
 /// `wedge_color`.
 pub const TREE_WEDGE_BY_NODE: u32 = 256;
+/// `TreeParamsGpu::flags`: the leaves' extensions are tip leaders, drawn by
+/// the leader pass and skipped by the edge passes (#664).
+pub const TREE_LEADERS: u32 = 512;
+/// `PrimitiveStyle::primitive_flags` of the leader pass: each instance is
+/// one node's extension.
+pub const TREE_STYLE_LEADER_PASS: u32 = 1;
 
 /// Instances per node of the edge draw: the riser, the depth leg and the
 /// aligned tip's extension.
@@ -275,6 +281,13 @@ pub struct TreeSelection<'a> {
     pub style_bg: wgpu::BindGroup,
 }
 
+/// The tip leaders (#664): every leaf's extension, drawn under the edges in
+/// the leader's style, one instance per node.
+pub struct TreeLeaders<'a> {
+    pub pipeline: &'a wgpu::RenderPipeline,
+    pub style_bg: wgpu::BindGroup,
+}
+
 /// Bundle of handles for drawing one tree series.
 pub struct ColumnTreeLayer<'a> {
     pub pipelines: TreePipelines<'a>,
@@ -286,6 +299,7 @@ pub struct ColumnTreeLayer<'a> {
     /// Triangle vertices per wedge: one triangle per polar arc piece.
     pub wedge_vertices: u32,
     pub selected: Option<TreeSelection<'a>>,
+    pub leaders: Option<TreeLeaders<'a>>,
 }
 
 /// Issue one tree series: its wedges, its edges, then its markers.
@@ -299,6 +313,12 @@ pub(crate) fn draw_tree_layer(pass: &mut wgpu::RenderPass<'_>, l: &ColumnTreeLay
     if l.data.collapsed > 0 {
         pass.set_pipeline(l.pipelines.wedges);
         pass.draw(0..l.wedge_vertices, 0..l.data.collapsed);
+    }
+    if let Some(leaders) = &l.leaders {
+        pass.set_pipeline(leaders.pipeline);
+        pass.set_bind_group(1, &leaders.style_bg, &[]);
+        pass.draw(0..l.vertices, 0..l.data.nodes);
+        pass.set_bind_group(1, l.style_bg, &[]);
     }
     pass.set_pipeline(l.pipelines.edges);
     pass.draw(0..l.vertices, 0..l.data.instances());

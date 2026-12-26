@@ -537,6 +537,7 @@ rule_kinds! {
         TreeCollapsedOrder => "a tree series' collapsed rows are strictly ascending",
         TreeColorColumn => "a tree series' node colour column is named",
         TreeColorTable => "a tree series' node colour table has at least one colour",
+        TreeLeaderLine => "a tree series' tip leaders are linear, without a fill, with a finite, non-negative width",
         TernaryAxisScale => "ternary axes (bottom_x, left_y, right_y) must be linear",
         TernaryAxisInverted => "ternary axes cannot be inverted: each increases clockwise",
         TernaryAxisCategorical => "ternary axes cannot be categorical",
@@ -2890,6 +2891,10 @@ mod tests {
             (
                 RuleKind::TreeColorTable,
                 "a tree series' node colour table has at least one colour",
+            ),
+            (
+                RuleKind::TreeLeaderLine,
+                "a tree series' tip leaders are linear, without a fill, with a finite, non-negative width",
             ),
             (
                 RuleKind::TernaryAxisScale,

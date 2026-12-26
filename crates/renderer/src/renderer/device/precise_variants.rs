@@ -177,14 +177,12 @@ impl PreciseNeeds {
                 needs.add(K::LineParallel, primitives.parallel);
                 needs.add(K::LineParallelSelection, primitives.parallel && typed_point);
                 // A tree's edges (coloured by node from their own entry,
-                // #664), markers and wedges, and the picked subtree's redraw
-                // (#646).
-                let colored = series
-                    .config
-                    .render_type
-                    .tree()
-                    .is_some_and(|tree| tree.node_colors.is_some());
-                needs.add(K::Tree, primitives.tree && !colored);
+                // #664), its tip leaders (the plain entry), markers and
+                // wedges, and the picked subtree's redraw (#646).
+                let tree = series.config.render_type.tree();
+                let colored = tree.is_some_and(|tree| tree.node_colors.is_some());
+                let leaders = tree.is_some_and(|tree| tree.tip_leaders.is_some());
+                needs.add(K::Tree, primitives.tree && (!colored || leaders));
                 needs.add(K::TreeColored, primitives.tree && colored);
                 needs.add(K::TreeDot, primitives.tree);
                 needs.add(K::TreeWedge, primitives.tree);

@@ -112,6 +112,7 @@ pub(in crate::renderer) struct PreparedTreeLayer {
     pub(in crate::renderer) vertices: u32,
     pub(in crate::renderer) wedge_vertices: u32,
     pub(in crate::renderer) selected: Option<(wgpu::RenderPipeline, wgpu::BindGroup)>,
+    pub(in crate::renderer) leaders: Option<(wgpu::RenderPipeline, wgpu::BindGroup)>,
 }
 
 impl PreparedTreeLayer {
@@ -128,6 +129,9 @@ impl PreparedTreeLayer {
             selected: layer
                 .selected
                 .map(|selected| (selected.pipeline.clone(), selected.style_bg)),
+            leaders: layer
+                .leaders
+                .map(|leaders| (leaders.pipeline.clone(), leaders.style_bg)),
         }
     }
 
@@ -149,6 +153,13 @@ impl PreparedTreeLayer {
                     style_bg: style_bg.clone(),
                 }
             }),
+            leaders: self
+                .leaders
+                .as_ref()
+                .map(|(pipeline, style_bg)| data_render::TreeLeaders {
+                    pipeline,
+                    style_bg: style_bg.clone(),
+                }),
         }
     }
 }

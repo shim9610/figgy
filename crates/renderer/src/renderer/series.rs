@@ -1180,6 +1180,9 @@ pub(super) fn build_tree_data(
     if tree.align_tips {
         flags |= data_render::TREE_ALIGN_TIPS;
     }
+    if tree.tip_leaders.is_some() {
+        flags |= data_render::TREE_LEADERS;
+    }
     let line_color = tree.line.line_color;
     let (node_radius_px, node_color) = match &tree.nodes {
         Some(dots) => {
