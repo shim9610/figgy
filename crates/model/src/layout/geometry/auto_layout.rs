@@ -555,6 +555,14 @@ fn fit_once(cfg: &Config, measure: &dyn MeasureText) -> Config {
             .scale_text_sizes(None, cfg.subplot_text_factor(index));
         subplot.text_scale = crate::layer::SubplotTextScale::Fixed;
     }
+    // The bands hold the ticks, labels and titles at the plot edge, also
+    // where they are drawn on a line `cross_at` moved (#797): the working
+    // copy measures them there, so the data area does not move with the
+    // place, and the stored places are put back at the end.
+    set_axis_places(&mut out, None);
+    for subplot in &mut out.subplots {
+        set_axis_places(&mut subplot.config, None);
+    }
     // Laying out each chart and lining up the cells run together until a
     // round changes nothing, so the result is a fixed point of the whole
     // fit (#357): a band raised to line up the plots changes the plot
@@ -578,11 +586,38 @@ fn fit_once(cfg: &Config, measure: &dyn MeasureText) -> Config {
             break;
         }
     }
+    set_axis_places(&mut out, Some(cfg));
     for (subplot, stored) in out.subplots.iter_mut().zip(&cfg.subplots) {
         subplot.config.scale_text_sizes(Some(&stored.config), 1.0);
         subplot.text_scale = stored.text_scale;
+        set_axis_places(&mut subplot.config, Some(&stored.config));
     }
     out
+}
+
+/// Set the places of `cfg`'s four axes' ticks, labels and title (#797) to
+/// `from`'s, or to the edge without it.
+fn set_axis_places(cfg: &mut Config, from: Option<&Config>) {
+    use crate::config::{AxisPlace, AxisTitlePlace, CrossingLabel};
+    for side in SIDES {
+        let (tick, label, title, crossing) = match from {
+            Some(from) => {
+                let a = axis_ref(from, &side);
+                (a.tick_place, a.label_place, a.title_place, a.crossing_label)
+            }
+            None => (
+                AxisPlace::Edge,
+                AxisPlace::Edge,
+                AxisTitlePlace::Edge,
+                CrossingLabel::Omit,
+            ),
+        };
+        let axis = axis_mut(cfg, &side);
+        axis.tick_place = tick;
+        axis.label_place = label;
+        axis.title_place = title;
+        axis.crossing_label = crossing;
+    }
 }
 
 /// Run [`auto_layout`]'s passes on one chart until one changes nothing.

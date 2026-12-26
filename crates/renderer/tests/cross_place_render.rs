@@ -285,3 +285,20 @@ fn moved_labels_and_title_hit_and_drag_where_they_are_drawn() {
         assert!((after.y - at.y - 4.0).abs() < 1e-3, "{side:?}");
     }
 }
+
+/// `fit_layout` measures the bands with the ticks, labels and titles at
+/// the edge, so the places do not move the data area, and the fit keeps
+/// the places it was given.
+#[test]
+fn fit_layout_keeps_the_edge_bands_and_the_places() {
+    let mut edge = origin(false);
+    let mut line = origin(true);
+    edge.fit_layout();
+    line.fit_layout();
+    assert_eq!(
+        edge.config().data_area().unwrap(),
+        line.config().data_area().unwrap()
+    );
+    assert_eq!(line.config().bottom_x.label_place, AxisPlace::Line);
+    assert_eq!(line.config().left_y.title_place, AxisTitlePlace::End);
+}
