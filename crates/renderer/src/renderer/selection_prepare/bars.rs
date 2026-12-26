@@ -78,6 +78,7 @@ impl PrepareContext<'_> {
             instances: 1,
             category: None,
             emit_styles: None,
+            emit_rows: None,
             vertices: data_render::BAR_SELECTION_VERTICES,
         });
         Ok(())
@@ -146,6 +147,17 @@ impl PrepareContext<'_> {
         // A bin at or past the bins the draw has draws nothing.
         params.counts[1] = data_render::bar_instance_count(edges.len_values, values.len_values);
         let params_buf = data_render::create_highlight_params_buffer(&self.device, &params);
+        // The vector export writes the outlines through the picked bin's
+        // emit, which binds the outline's style as a plain style group.
+        let emit_rows = data_render::HighlightEmit {
+            style_bg: data_render::create_style_bind_group(
+                &self.device,
+                &self.style_bgl,
+                &outline_buffer,
+            ),
+            rows,
+            drawn: params.counts[1],
+        };
         selected_bars.push(ColumnBarSelectionLayer {
             kind: data_render::BarLayerKind::Histogram,
             pipeline,
@@ -164,6 +176,7 @@ impl PrepareContext<'_> {
             instances: count,
             category: None,
             emit_styles: None,
+            emit_rows: Some(emit_rows),
             vertices: data_render::BAR_SELECTION_VERTICES,
         });
         Ok(())
@@ -235,6 +248,7 @@ impl PrepareContext<'_> {
                     body: series.style.bar_bg.clone(),
                     ring: buffer,
                 }),
+                emit_rows: None,
                 vertices: data_render::CATEGORY_BAR_VERTICES,
             });
         }
@@ -259,6 +273,7 @@ impl PrepareContext<'_> {
                 body: series.style.bar_bg.clone(),
                 ring: box_buffer,
             }),
+            emit_rows: None,
             vertices: data_render::CATEGORY_BAR_VERTICES,
         });
         Ok(())
@@ -313,6 +328,7 @@ impl PrepareContext<'_> {
             instances: 1,
             category: Some(points),
             emit_styles: None,
+            emit_rows: None,
             vertices: data_render::CATEGORY_BAR_VERTICES,
         });
         Ok(())
@@ -401,6 +417,7 @@ impl PrepareContext<'_> {
                 body: series.style.bar_bg.clone(),
                 ring: buffer,
             }),
+            emit_rows: None,
             vertices: data_render::CATEGORY_BAR_VERTICES,
         });
         Ok(())
@@ -449,6 +466,7 @@ impl PrepareContext<'_> {
             instances: rows.count(),
             category: Some(category),
             emit_styles: None,
+            emit_rows: None,
             vertices: data_render::tile_matrix::TILE_MATRIX_VERTICES,
         });
         Ok(())
@@ -496,6 +514,7 @@ impl PrepareContext<'_> {
             instances: rows.count(),
             category: Some(category),
             emit_styles: None,
+            emit_rows: None,
             vertices: data_render::RANGE_LINK_VERTICES,
         });
         Ok(())
@@ -563,6 +582,7 @@ impl PrepareContext<'_> {
             instances: rows.count(),
             category: Some(category),
             emit_styles: None,
+            emit_rows: None,
             vertices,
         });
         Ok(())
@@ -619,6 +639,7 @@ impl PrepareContext<'_> {
                 body: series.style.bar_bg.clone(),
                 ring: buffer,
             }),
+            emit_rows: None,
             vertices: data_render::CATEGORY_BAR_VERTICES,
         });
         Ok(())

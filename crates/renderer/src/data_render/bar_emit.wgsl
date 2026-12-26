@@ -25,6 +25,41 @@
 
 @group(3) @binding(12) var<uniform> emit_ring: Style;
 
+// A highlight's ring (`emit_ring.shape_id == SELECTION_ROWS_SHAPE`, #651)
+// writes instance `i` at row `rows[i]` of the row set the series
+// highlights, as the draw's selection entries do
+// (`common/selection_rows.wgsl`, which reads the draw's own style there):
+// `emit_ring.cap_half_px` holds the set's lane base, `emit_ring.dash_len`
+// its length.
+
+/// Whether the ring is a highlight's.
+fn emit_ring_rows_on() -> bool {
+    return emit_ring.shape_id == SELECTION_ROWS_SHAPE;
+}
+
+/// Row `k` of the highlighted row set.
+fn emit_ring_rows_at(k: u32) -> u32 {
+    return bitcast<u32>(category_pool[bitcast<u32>(emit_ring.cap_half_px) + k]);
+}
+
+/// The row instance `i` writes: `i`, or a highlight's row `i` of its set.
+fn emit_ring_row(i: u32) -> u32 {
+    if (!emit_ring_rows_on()) {
+        return i;
+    }
+    return emit_ring_rows_at(i);
+}
+
+/// Whether a highlight's row set holds `row` (`selection_rows_hold`).
+fn emit_ring_rows_hold(row: u32) -> bool {
+    for (var k = 0u; k < emit_ring.dash_len; k = k + 1u) {
+        if (emit_ring_rows_at(k) == row) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// A quad record of `rect` (NDC) in its strip order, or one that draws
 /// nothing when the rect has no area.
 fn bar_emit_quad(r: u32, rect: vec4<f32>, color_premul: vec4<f32>) {
@@ -100,12 +135,17 @@ fn vector_emit_bar_selection(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= emit_params.count * 4u) {
         return;
     }
-    let i = emit_params.first + id.x / 4u;
+    // A highlight's bin is its row set's (`emit_row`), keyed by itself.
+    let i = emit_row(emit_params.first + id.x / 4u);
+    if (!emit_row_drawn(i)) {
+        bar_emit_quad(id.x, vec4<f32>(0.0), vec4<f32>(0.0));
+        return;
+    }
     let q = bar_selection_quad(
         emit_read_pair(emit_base(0u), i),
         emit_read_pair(emit_base(0u), i + 1u),
         emit_read_pair(emit_base(1u), i),
-        resolve_bar_style(base_bar_style(), style.dash_len),
+        resolve_bar_style(base_bar_style(), select(style.dash_len, i, emit_rows_on())),
         id.x % 4u,
     );
     bar_emit_quad(id.x, q.rect, q.color);
@@ -154,7 +194,7 @@ fn vector_emit_category_bar_selection(@builtin(global_invocation_id) id: vec3<u3
     if (id.x >= emit_params.count * 3u || id.x % 3u != 0u) {
         return;
     }
-    let row = emit_params.first + id.x / 3u;
+    let row = emit_ring_row(emit_params.first + id.x / 3u);
     let resolved = resolve_bar_style(category_base_style(), row);
     let bar = category_bar(row, resolved);
     bar_emit_highlight(
@@ -222,7 +262,7 @@ fn vector_emit_range_bar_selection(@builtin(global_invocation_id) id: vec3<u32>)
     if (id.x >= emit_params.count * 3u || id.x % 3u != 0u) {
         return;
     }
-    let row = emit_params.first + id.x / 3u;
+    let row = emit_ring_row(emit_params.first + id.x / 3u);
     let resolved = resolve_bar_style(category_base_style(), row);
     let bar = range_bar(row, resolved);
     if (!bar.valid) {
@@ -372,7 +412,7 @@ fn vector_emit_box_plot_selection(@builtin(global_invocation_id) id: vec3<u32>) 
     if (id.x >= emit_params.count * 4u || id.x % 4u != 0u) {
         return;
     }
-    let row = emit_params.first + id.x / 4u;
+    let row = emit_ring_row(emit_params.first + id.x / 4u);
     let z = vec4<f32>(0.0);
     let s = box_stats(row);
     let resolved = box_body_style(category_base_style(), row);
@@ -465,9 +505,13 @@ fn vector_emit_violin_selection(@builtin(global_invocation_id) id: vec3<u32>) {
     seg.valid = false;
     var resolved = category_geometry_style();
     if (at.x < category_lanes[VIOLIN_LANE_HALVES] && (half == 0u || half == violin_lane(at.x, VIOLIN_HALF_SIDE))) {
-        resolved = violin_style(at.x, emit_ring.dash_len);
+        // A highlight's segments are those of every group its row set
+        // holds (`vs_violin_selection`).
+        let on = emit_ring_rows_on();
+        let group = select(emit_ring.dash_len, violin_group(at.x, at.y), on);
+        resolved = violin_style(at.x, group);
         seg = violin_segment(at.x, at.y, resolved);
-        seg.valid = seg.valid && seg.group == emit_ring.dash_len;
+        seg.valid = seg.valid && select(seg.group == group, emit_ring_rows_hold(seg.group), on);
     }
     bar_emit_violin(
         id.x, seg.valid, at.x, seg, emit_ring.color_premul, resolved.fill_color_premul,

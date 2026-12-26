@@ -47,6 +47,11 @@ const EMIT_HAS_STYLE_INDEX: u32 = 1;
 const EMIT_HAS_COLOR: u32 = 2;
 const EMIT_HAS_SIZE: u32 = 4;
 const EMIT_RING: u32 = 8;
+/// `common/vector_emit.wgsl`'s highlighted row set flag and its two lane
+/// base slots (#651).
+const EMIT_ROWS: u32 = 16;
+const EMIT_ROWS_DRAWN: usize = 6;
+const EMIT_ROWS_BASE: usize = 7;
 /// `line_emit.wgsl`'s `LINE_EMIT_HAS_ARC`.
 const LINE_EMIT_HAS_ARC: u32 = 1;
 /// `errorbar_emit.wgsl`'s `ERRORBAR_EMIT_HAS_STYLE_INDEX`.
@@ -708,6 +713,9 @@ struct EmitSource<'a> {
     /// A picked heat map cell's selection, which the field emit's group 3
     /// binds (12).
     cell: Option<data_render::DataSelectionGpu>,
+    /// A highlighted row set's lane base and the rows the draw has
+    /// (`EMIT_ROWS`, #651): instance `i` writes row `rows[i]`.
+    rows: Option<(u32, u32)>,
     /// The columns the entry reads, by its lane base order.
     columns: [Option<ColumnHandle>; 8],
     flags: u32,
@@ -756,6 +764,7 @@ impl<'a> EmitSource<'a> {
             arc: None,
             bar: None,
             cell: None,
+            rows: None,
             columns: [None; 8],
             flags: 0,
             first: 0,
@@ -776,7 +785,13 @@ impl<'a> EmitSource<'a> {
         let mut source = Self::field(field, transform);
         source.entry = EmitEntry::FieldSelection;
         source.cell = Some(cell);
-        source.count = u32::from(layer.drawable);
+        // One picked cell, or each cell of a highlighted row set (#651).
+        source.first = layer.instances.start;
+        source.count = if layer.drawable {
+            layer.instances.end.saturating_sub(layer.instances.start)
+        } else {
+            0
+        };
         source.per = 4;
         Some(source)
     }
@@ -797,6 +812,7 @@ impl<'a> EmitSource<'a> {
             arc: None,
             bar: None,
             cell: None,
+            rows: None,
             columns: [
                 Some(layer.x),
                 Some(layer.y),
@@ -826,6 +842,7 @@ impl<'a> EmitSource<'a> {
             arc,
             bar: None,
             cell: None,
+            rows: None,
             columns: [
                 Some(layer.x),
                 Some(layer.y),
@@ -878,6 +895,7 @@ impl<'a> EmitSource<'a> {
             arc: None,
             bar: None,
             cell: None,
+            rows: None,
             columns: [
                 Some(layer.x),
                 Some(layer.y),
@@ -930,6 +948,13 @@ impl<'a> EmitSource<'a> {
         source.flags |= EMIT_RING;
         source.first = layer.instance;
         source.count = 1;
+        // A highlight's rings: one per row of its set, in the ring's style.
+        if let (Some(count), Some(rows)) = (layer.highlight, layer.emit_rows.as_ref()) {
+            source.style_bg = &rows.style_bg;
+            source.first = 0;
+            source.count = count;
+            source.rows = Some((rows.rows, rows.drawn));
+        }
         source
     }
 
@@ -965,6 +990,7 @@ impl<'a> EmitSource<'a> {
             arc: None,
             bar: None,
             cell: None,
+            rows: None,
             columns: [Some(x), Some(y), style_index, color, size, None, None, None],
             flags,
             first: 0,
@@ -987,6 +1013,7 @@ impl<'a> EmitSource<'a> {
             arc: None,
             bar: Some(BarBuffers::default()),
             cell: None,
+            rows: None,
             columns: [
                 Some(layer.edges),
                 Some(layer.values),
@@ -1081,6 +1108,7 @@ impl<'a> EmitSource<'a> {
                 ring: None,
             }),
             cell: None,
+            rows: None,
             columns: [None; 8],
             flags: 0,
             first,
@@ -1098,16 +1126,20 @@ impl<'a> EmitSource<'a> {
         let transform_bg = transform.unwrap_or(&layer.transform_bg);
         let entry = match layer.kind {
             data_render::BarLayerKind::Histogram => {
+                // A highlight's outlines: one per row of its set, in the
+                // outline's style as a plain style group (#651).
+                let highlight = layer.emit_rows.as_ref();
                 return Some(Self {
                     entry: EmitEntry::BarSelection,
                     transform_bg,
-                    style_bg: &layer.style_bg,
+                    style_bg: highlight.map_or(&layer.style_bg, |rows| &rows.style_bg),
                     style_map_bg: layer.style_map_bg.as_ref(),
                     value_map: None,
                     pool_buffer: &layer.pool_buffer,
                     arc: None,
                     bar: Some(BarBuffers::default()),
                     cell: None,
+                    rows: highlight.map(|rows| (rows.rows, rows.drawn)),
                     columns: [
                         Some(layer.edges),
                         Some(layer.values),
@@ -1120,7 +1152,11 @@ impl<'a> EmitSource<'a> {
                     ],
                     flags: 0,
                     first: layer.instance,
-                    count: 1,
+                    count: if highlight.is_some() {
+                        layer.instances
+                    } else {
+                        1
+                    },
                     per: BAR_SELECTION_QUADS,
                 });
             }
@@ -1540,9 +1576,11 @@ impl Renderer {
                 || s.scatter
                     .as_ref()
                     .is_some_and(|l| l.third.is_some() || l.view3d.is_some())
-                || s.picked
-                    .iter()
-                    .any(|l| l.third.is_some() || l.view3d.is_some() || l.highlight.is_some());
+                || s.picked.iter().any(|l| {
+                    l.third.is_some()
+                        || l.view3d.is_some()
+                        || (l.highlight.is_some() && l.emit_rows.is_none())
+                });
             if other {
                 return Err(FiggyError::internal(
                     "a panel exported with data marks draws a layer the emit does not write",
@@ -1814,10 +1852,16 @@ impl Renderer {
                 *slot = base(column)?;
             }
         }
+        let mut flags = source.flags;
+        if let Some((rows, drawn)) = source.rows {
+            bases[EMIT_ROWS_BASE] = rows;
+            bases[EMIT_ROWS_DRAWN] = drawn;
+            flags |= EMIT_ROWS;
+        }
         let per = source.per.max(1);
         let params = VectorEmitParamsGpu {
             bases,
-            flags: source.flags,
+            flags,
             first,
             count,
             per,

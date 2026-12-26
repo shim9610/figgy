@@ -310,6 +310,46 @@ fn mapped_styles_and_picked_rings_are_written_as_the_png_draws_them() {
     }
 }
 
+/// The mapped series' picked points highlighted through a row set instead
+/// (#651): ringed as the picked points are, in the PNG, the SVG and the
+/// PDF, at 1x and 2x.
+#[test]
+fn highlighted_rows_are_written_as_their_picked_rings() {
+    let mut r = renderer_with(POOL_BYTES);
+    let mut chart = chart(420, 300);
+    let series = mapped_series(&mut r, &mut chart);
+    let (linked, linked_series) =
+        harness::linked_rows(&mut r, &chart, &series, &[("mapped", &[3, 17])]);
+    for scale in SCALES {
+        let drawn = png(&mut r, &linked, &linked_series, scale);
+        assert!(
+            png(&mut r, &chart, &series, scale).rgba == drawn.rgba,
+            "{scale}x: the highlighted points draw as the picked ones"
+        );
+        let text = svg(&mut r, &linked, &linked_series, marks(scale));
+        assert_eq!(
+            data_images(&text, &linked, scale),
+            0,
+            "{scale}x: no data image"
+        );
+        svg_raster::assert_same_picture(
+            &drawn,
+            &svg_raster::rasterize(&text),
+            reach(scale),
+            8,
+            &format!("highlighted at {scale}x"),
+        );
+        let size = (drawn.width, drawn.height);
+        svg_raster::assert_same_picture(
+            &drawn,
+            &pdf_raster::marks_picture(&mut r, &linked, &linked_series, scale, &text, size),
+            reach(scale),
+            8,
+            &format!("highlighted at {scale}x, PDF"),
+        );
+    }
+}
+
 #[test]
 fn the_default_export_is_the_image_export() {
     let mut r = renderer_with(POOL_BYTES);
