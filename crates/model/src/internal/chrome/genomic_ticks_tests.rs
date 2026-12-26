@@ -132,5 +132,8 @@ fn the_first_label_keeps_its_name_far_along_the_genome() {
     let labels = labels(&axis);
     assert!(labels.len() >= 2, "{labels:?}");
     assert!(labels[0].1.starts_with("chr2:123,456.7"), "{labels:?}");
-    assert!(labels[1..].iter().all(|(_, t)| !t.contains(':')), "{labels:?}");
+    assert!(
+        labels[1..].iter().all(|(_, t)| !t.contains(':')),
+        "{labels:?}"
+    );
 }
