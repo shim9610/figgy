@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 135;
+pub const FRAGMENT_COUNT: usize = 137;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -209,11 +209,13 @@ fragment_table!(
     "data_render/tri_mesh/mesh_entry.wgsl",
     "data_render/tri_mesh/mesh_floor.wgsl",
     "data_render/tri_mesh/mesh_input.wgsl",
+    "data_render/vector/edge_entry.wgsl",
     "data_render/vector/project_box3d.wgsl",
     "data_render/vector/project_cartesian2d.wgsl",
     "data_render/vector/vector_entry.wgsl",
     "data_render/vector/vector_entry_3d.wgsl",
     "data_render/vector/vector_input_common.wgsl",
+    "data_render/vector/vector_input_edges.wgsl",
     "data_render/vector/vector_input_grid.wgsl",
     "data_render/vector/vector_input_path.wgsl",
     "data_render/vector/vector_input_points.wgsl",

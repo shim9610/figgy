@@ -2128,6 +2128,11 @@ impl Chart {
             if cfg.render_type.range_links().is_some() {
                 continue;
             }
+            // Edges join their nodes (#669): their columns are node rows,
+            // not coordinates, and the node series fits the axes.
+            if cfg.render_type.edges().is_some() {
+                continue;
+            }
             // A category bar series fits its value axis to its group's bars;
             // its category positions sit on a categorical axis no fit moves.
             // The group's extent is one for all its members, read at the

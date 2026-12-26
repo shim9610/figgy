@@ -167,6 +167,50 @@ pub(super) fn point_selection_visuals(
     point_visuals
 }
 
+/// An edge selection of an edge series (#669): its row and the colour and
+/// width its redraw takes.
+#[cfg(feature = "network")]
+#[derive(Debug)]
+pub(super) struct EdgeSelectionVisual {
+    pub(super) edge_index: usize,
+    pub(super) color: Color,
+    pub(super) width_px: f32,
+}
+
+/// The edge selections of `cfg`, as [`point_selection_visuals`] gives a
+/// series' point selections.
+#[cfg(feature = "network")]
+pub(super) fn edge_selection_visuals(
+    chart_config: &Config,
+    cfg: &SeriesConfig,
+    refs: SelectionRefFilter,
+) -> impl Iterator<Item = EdgeSelectionVisual> {
+    let selection = chart_config
+        .picked_data
+        .as_ref()
+        .filter(|config| config.visible && !config.refs.is_empty());
+    selection.into_iter().flat_map(move |selection_cfg| {
+        selection_cfg
+            .refs
+            .iter()
+            .enumerate()
+            .filter_map(move |(ordinal, picked_ref)| {
+                if !refs.accepts_typed(ordinal) || !picked_data_ref_matches_series(cfg, picked_ref)
+                {
+                    return None;
+                }
+                let PickedDataRef::Edge { edge_index, .. } = picked_ref else {
+                    return None;
+                };
+                Some(EdgeSelectionVisual {
+                    edge_index: *edge_index,
+                    color: selection_cfg.highlight_color,
+                    width_px: selection_cfg.outline_width_px,
+                })
+            })
+    })
+}
+
 /// One series' inputs to the selection builders: the panel's view, config
 /// and pipelines, the series and the columns its draws bind.
 #[derive(Clone, Copy)]

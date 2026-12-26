@@ -72,7 +72,9 @@ impl PrepareContext<'_> {
                     continue;
                 }
                 let scale = scale.unwrap_or(series.style.display_scale);
-                let Some(sources) = self.ensure_vector_scratch(item.chart_config, cfg, scale)?
+                let nodes = edge_nodes(cfg, item.series.iter().map(|series| series.config));
+                let Some(sources) =
+                    self.ensure_vector_scratch(item.chart_config, cfg, nodes, scale)?
                 else {
                     continue;
                 };
@@ -95,10 +97,14 @@ impl PrepareContext<'_> {
     /// before anything is created, so a steady frame uploads nothing, and a
     /// live token holds its own refcounted clones. `scale` is the export DPI
     /// multiplier applied to every pixel size, like `point_radius_px`.
+    ///
+    /// `nodes` is an edge series' node series (#669), found by name in the
+    /// panel's series; other forms read none.
     pub(in crate::renderer) fn ensure_vector_scratch(
         &mut self,
         chart_config: &Config,
         cfg: &SeriesConfig,
+        nodes: Option<&SeriesConfig>,
         scale: f32,
     ) -> Result<Option<Arc<GridSources>>> {
         use crate::data_config::{VectorColorMap, VectorComponents, VectorPivot, VectorScale};
@@ -111,7 +117,8 @@ impl PrepareContext<'_> {
             .render_type
             .streamlines()
             .and_then(|streamlines| streamlines.arrows.map(|arrows| (streamlines, arrows)));
-        if vector.is_none() && streamline.is_none() {
+        let edges = cfg.render_type.edges();
+        if vector.is_none() && streamline.is_none() && edges.is_none() {
             return Ok(None);
         }
         let invalid = |reason: crate::RuleKind| FiggyError::InvalidSeriesConfig {
@@ -125,6 +132,11 @@ impl PrepareContext<'_> {
         }
         if let Some((_, arrows)) = streamline {
             arrows
+                .validate()
+                .map_err(|reason| invalid(reason.into_kind()))?;
+        }
+        if let Some(edges) = edges {
+            edges
                 .validate()
                 .map_err(|reason| invalid(reason.into_kind()))?;
         }
@@ -218,13 +230,31 @@ impl PrepareContext<'_> {
         let color_map = match (vector, streamline) {
             (Some((_, style)), _) => style.color_map.is_some(),
             (None, Some((streamlines, _))) => streamlines.color_map.is_some(),
-            (None, None) => false,
+            (None, None) => edges.is_some_and(|edges| edges.color_map.is_some()),
         };
 
         let mut grid = Vec::new();
         let mut ids = Vec::new();
         let mut epochs = Vec::new();
         let input = match vector {
+            // Edges (#669): the series' x and y columns are the source and
+            // target node rows; the ends are the node series' points.
+            #[cfg(feature = "network")]
+            None if edges.is_some() => {
+                let edges = edges.ok_or(FiggyError::internal("edges were matched"))?;
+                let nodes = nodes.ok_or_else(|| invalid(crate::RuleKind::EdgeNodes))?;
+                let scatter = extract_scatter(&nodes.render_type)
+                    .ok_or_else(|| invalid(crate::RuleKind::EdgeNodes))?;
+                self.edge_params(
+                    (cfg, edges, nodes, &scatter),
+                    (x, y),
+                    scale,
+                    &mut params,
+                    &mut grid,
+                    (&mut ids, &mut epochs),
+                )?;
+                vector_render::VectorInput::Edges
+            }
             // The arrowheads read the coordinates and the colour column
             // index-aligned; the arc slot data (group 3) is the line's arc
             // scan, bound at draw time.
@@ -391,7 +421,7 @@ impl PrepareContext<'_> {
         let color = match (vector, streamline) {
             (Some((_, style)), _) => style.color,
             (None, Some((streamlines, _))) => streamlines.line.line_color,
-            (None, None) => Color::BLACK,
+            (None, None) => edges.map_or(Color::BLACK, |edges| edges.color),
         };
         let signature = VectorSignature {
             pool_layout_generation: self.pool.layout_generation(),
@@ -435,6 +465,165 @@ impl PrepareContext<'_> {
         let receipt = Arc::clone(&scratch.sources);
         self.vector_cache.insert(cfg.series_id.clone(), scratch);
         Ok(Some(receipt))
+    }
+
+    /// An edge series' params and table (#669): `x` and `y` are its source
+    /// and target index columns. The node series lends its coordinate
+    /// columns and its marker size (borrowed from its config, the SSOT); the
+    /// table carries the node count, the size map, the head, the bend and
+    /// the gap (`vector_input_edges.wgsl`).
+    #[cfg(feature = "network")]
+    #[allow(clippy::too_many_arguments)]
+    fn edge_params(
+        &self,
+        (cfg, edges, nodes, scatter): (
+            &SeriesConfig,
+            &model::EdgeSeries,
+            &SeriesConfig,
+            &crate::data_config::DataScatterStyleConfig,
+        ),
+        (source, target): (ColumnHandle, ColumnHandle),
+        scale: f32,
+        params: &mut data_render::vector::VectorParamsGpu,
+        grid: &mut Vec<data_render::GridColumnGpu>,
+        (ids, epochs): (&mut Vec<ColumnId>, &mut Vec<u64>),
+    ) -> Result<()> {
+        use data_render::vector as vector_render;
+        let invalid = |reason: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+            series_id: cfg.series_id.clone(),
+            kind: reason,
+        };
+        let alloc = |error: std::collections::TryReserveError| FiggyError::StateAllocationFailed {
+            resource: "edge source ids",
+            reason: error.to_string(),
+        };
+        let handle = |id: &str| {
+            self.pool
+                .handle_for(id)
+                .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_string() })
+        };
+        let epoch = |id: &str| {
+            self.pool
+                .allocation_epoch(id)
+                .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_string() })
+        };
+        let lane = |handle: &ColumnHandle| {
+            u32::try_from(handle.offset / 4)
+                .map_err(|_| invalid(crate::RuleKind::ColumnOffsetLaneOverflow))
+        };
+        let len32 = |handle: &ColumnHandle| u32::try_from(handle.len_values).unwrap_or(u32::MAX);
+        // The ends: the node series' columns, read on every draw.
+        let node_x = handle(&nodes.x_column)?;
+        let node_y = handle(&nodes.y_column)?;
+        params.u_base = lane(&source)?;
+        params.u_len = len32(&source);
+        params.v_base = lane(&target)?;
+        params.v_len = len32(&target);
+        params.x_base = lane(&node_x)?;
+        params.y_base = lane(&node_y)?;
+        params.x_len = len32(&node_x);
+        params.y_len = len32(&node_y);
+        let mut count = source.len_values.min(target.len_values);
+        ids.try_reserve_exact(7).map_err(alloc)?;
+        epochs.try_reserve_exact(7).map_err(alloc)?;
+        for id in [
+            &cfg.x_column,
+            &cfg.y_column,
+            &nodes.x_column,
+            &nodes.y_column,
+        ] {
+            ids.push(id.clone());
+            epochs.push(epoch(id)?);
+        }
+        let pair = |value: f64| {
+            let (hi, lo) = crate::data::split_f64_to_f32_pair(value);
+            [hi.to_bits(), lo.to_bits()]
+        };
+        let mut words = [0u32; vector_render::EDGE_TABLE_WORDS];
+        words[0] = u32::try_from(node_x.len_values.min(node_y.len_values)).unwrap_or(u32::MAX);
+        words[4] = (scatter.point_size * scale).to_bits();
+        words[5] = (edges.gap_px * scale).to_bits();
+        words[6] = edges.bend.to_bits();
+        let mut flags = 0;
+        if let Some(map) = scatter.point_size_map.as_ref() {
+            let size = handle(&map.column)?;
+            words[1] = lane(&size)?;
+            words[2] = len32(&size);
+            [words[8], words[9]] = pair(map.domain_min);
+            [words[10], words[11]] = pair(map.domain_max);
+            words[12] = (map.min_px * scale).to_bits();
+            words[13] = (map.max_px * scale).to_bits();
+            flags |= vector_render::EDGE_FLAG_SIZE_MAP;
+            if matches!(map.scale, crate::data_config::SizeScale::Area) {
+                flags |= vector_render::EDGE_FLAG_SIZE_AREA;
+            }
+            // A node past its size column is not drawn, so it has no end.
+            words[0] = words[0].min(len32(&size));
+            ids.push(map.column.clone());
+            epochs.push(epoch(&map.column)?);
+        }
+        if let Some(map) = edges.width_map.as_ref() {
+            let width = handle(&map.column)?;
+            params.w_base = lane(&width)?;
+            params.w_len = len32(&width);
+            [words[14], words[15]] = pair(map.domain_min);
+            [words[16], words[17]] = pair(map.domain_max);
+            words[18] = (map.min_px * scale).to_bits();
+            words[19] = (map.max_px * scale).to_bits();
+            flags |= vector_render::EDGE_FLAG_WIDTH_MAP;
+            if matches!(map.scale, crate::data_config::SizeScale::Area) {
+                flags |= vector_render::EDGE_FLAG_WIDTH_AREA;
+            }
+            count = count.min(width.len_values);
+            ids.push(map.column.clone());
+            epochs.push(epoch(&map.column)?);
+        }
+        if let Some(map) = edges.color_map.as_ref() {
+            let color = handle(&map.column)?;
+            params.c_base = lane(&color)?;
+            params.c_len = len32(&color);
+            count = count.min(color.len_values);
+            ids.push(map.column.clone());
+            epochs.push(epoch(&map.column)?);
+        }
+        match edges.head {
+            model::EdgeHead::Arrow => flags |= vector_render::EDGE_FLAG_HEAD_ARROW,
+            model::EdgeHead::Bar => flags |= vector_render::EDGE_FLAG_HEAD_BAR,
+            _ => {}
+        }
+        words[3] = flags;
+        // A straight edge is one instance; a bent one its pieces.
+        let pieces = if edges.bend == 0.0 {
+            1
+        } else {
+            vector_render::EDGE_BEND_PIECES
+        };
+        words[7] = pieces;
+        params.width_px = edges.width_px * scale;
+        params.head_length_px = edges.head_length_px * scale;
+        params.head_width_px = edges.head_width_px * scale;
+        params.count = u32::try_from(count)
+            .ok()
+            .and_then(|count| count.checked_mul(pieces))
+            .ok_or(FiggyError::GpuResourceLimit {
+                resource: "edge instances",
+                requested: (count as u64).saturating_mul(u64::from(pieces)),
+                limit: u64::from(u32::MAX),
+            })?;
+        grid.try_reserve_exact(vector_render::EDGE_TABLE_WORDS / 2)
+            .map_err(|error| FiggyError::StateAllocationFailed {
+                resource: "edge table",
+                reason: error.to_string(),
+            })?;
+        grid.extend(
+            words
+                .chunks_exact(2)
+                .map(|pair| data_render::GridColumnGpu {
+                    base: pair[0],
+                    len: pair[1],
+                }),
+        );
+        Ok(())
     }
 
     /// Build the group-1 and group-2 state a signature describes.
@@ -542,10 +731,21 @@ impl Renderer {
         &mut self,
         chart_config: &Config,
         cfg: &SeriesConfig,
+        nodes: Option<&SeriesConfig>,
         scale: f32,
     ) -> Result<Option<Arc<GridSources>>> {
         self.preparation_parts()
             .1
-            .ensure_vector_scratch(chart_config, cfg, scale)
+            .ensure_vector_scratch(chart_config, cfg, nodes, scale)
     }
+}
+
+/// An edge series' node series (#669): the scatter series of its panel
+/// that its `nodes` names. `None` for any other series.
+pub(in crate::renderer) fn edge_nodes<'a>(
+    cfg: &SeriesConfig,
+    mut series: impl Iterator<Item = &'a SeriesConfig>,
+) -> Option<&'a SeriesConfig> {
+    let edges = cfg.render_type.edges()?;
+    series.find(|s| s.series_id == edges.nodes && extract_scatter(&s.render_type).is_some())
 }

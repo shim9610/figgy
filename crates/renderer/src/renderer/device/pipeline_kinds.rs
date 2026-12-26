@@ -705,7 +705,7 @@ thread_local! {
 }
 
 /// The precise pipelines (`TargetPipelines::precise`, #341).
-pub(in crate::renderer) const PRECISE_PIPELINES: usize = 51;
+pub(in crate::renderer) const PRECISE_PIPELINES: usize = 53;
 
 /// One of a target's precise (unstyled) pipelines (`TargetPipelines::precise`,
 /// #341): the one table that frame preparation, the prewarm and the format
@@ -789,11 +789,15 @@ pub(in crate::renderer) enum PrecisePipeline {
     TreeDot = 49,
     /// A tree series' collapsed wedges.
     TreeWedge = 50,
+    /// The edges of an edge series (#669), the vector module's edge form.
+    VectorEdges = 51,
+    /// The picked edge's redraw.
+    VectorEdgesSelection = 52,
 }
 
 // `TargetPipelines::precise` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(PrecisePipeline::TreeWedge as usize + 1 == PRECISE_PIPELINES);
+const _: () = assert!(PrecisePipeline::VectorEdgesSelection as usize + 1 == PRECISE_PIPELINES);
 
 impl PrecisePipeline {
     /// Every kind, in the order the prewarm creates them.
@@ -849,6 +853,8 @@ impl PrecisePipeline {
         Self::TreeSelection,
         Self::TreeDot,
         Self::TreeWedge,
+        Self::VectorEdges,
+        Self::VectorEdgesSelection,
     ];
 
     /// The prewarm's progress stage for this kind (#299).
@@ -903,6 +909,8 @@ impl PrecisePipeline {
             Self::TreeSelection => "selected tree clade",
             Self::TreeDot => "tree nodes",
             Self::TreeWedge => "collapsed tree wedges",
+            Self::VectorEdges => "network edges",
+            Self::VectorEdgesSelection => "selected network edge",
             Self::TileMatrix => "tile matrix",
             Self::TileMatrixSelection => "selected tile matrix entry",
         }
@@ -962,6 +970,8 @@ impl PrecisePipeline {
             Self::TreeSelection => "figgy selected tree clade pipeline",
             Self::TreeDot => "figgy tree node pipeline",
             Self::TreeWedge => "figgy tree wedge pipeline",
+            Self::VectorEdges => "figgy vector edges pipeline",
+            Self::VectorEdgesSelection => "figgy vector edges selection pipeline",
             Self::TileMatrix => "figgy tile matrix pipeline",
             Self::TileMatrixSelection => "figgy selected tile matrix entry pipeline",
         }
@@ -1030,6 +1040,8 @@ impl PrecisePipeline {
                 ))
             && (cfg!(feature = "tile_matrix")
                 || !matches!(self, Self::TileMatrix | Self::TileMatrixSelection))
+            && (cfg!(feature = "network")
+                || !matches!(self, Self::VectorEdges | Self::VectorEdgesSelection))
     }
 
     /// The lane mask of this kind's draw when every column it binds is
@@ -1104,6 +1116,7 @@ impl PrecisePipeline {
             Self::ContourLabel => "contour_label",
             Self::RangeLink | Self::RangeLinkSelection => "bar_range_link",
             Self::Tree | Self::TreeSelection | Self::TreeDot | Self::TreeWedge => "tree",
+            Self::VectorEdges | Self::VectorEdgesSelection => "vector_edges",
             Self::TileMatrix | Self::TileMatrixSelection => "tile_matrix",
         }
     }
@@ -1702,6 +1715,30 @@ pub(super) fn create_precise_pipeline(
                 input,
             )
         }
+        #[cfg(feature = "network")]
+        K::VectorEdges => data_render::vector::create_vector_pipeline_with_sample_count(
+            device,
+            cache,
+            shaders.vector(data_render::vector::VectorInput::Edges),
+            transform_bgl,
+            style_bgl,
+            vector_bgl,
+            star_data_bgl,
+            surface_format,
+            sample_count,
+            data_render::vector::VectorInput::Edges,
+        ),
+        #[cfg(feature = "network")]
+        K::VectorEdgesSelection => data_render::vector::create_edge_selection_pipeline(
+            device,
+            cache,
+            shaders.vector(data_render::vector::VectorInput::Edges),
+            [transform_bgl, style_bgl, vector_bgl, star_data_bgl],
+            surface_format,
+            sample_count,
+        ),
+        #[cfg(not(feature = "network"))]
+        K::VectorEdges | K::VectorEdgesSelection => return None,
         K::ContourLabel => label_pipelines?.render_pipeline_cached(
             device,
             cache,

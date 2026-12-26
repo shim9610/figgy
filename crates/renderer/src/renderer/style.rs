@@ -1335,6 +1335,7 @@ pub(super) fn constellation_supports(rt: &DataRenderType) -> bool {
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
         | DataRenderType::Polygons(_)
+        | DataRenderType::Edges(_)
         | DataRenderType::Feynman(_)
         // Stylized modes need every sample of a line (#271).
         | DataRenderType::MonotonicLine(_) => false,

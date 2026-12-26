@@ -321,7 +321,7 @@ pub(super) fn extract_vector(
 }
 
 pub(super) fn has_vector(rt: &DataRenderType) -> bool {
-    extract_vector(rt).is_some()
+    extract_vector(rt).is_some() || rt.edges().is_some()
 }
 
 /// `SeriesDrawInfo` for one series against current logical column lengths.
@@ -409,6 +409,21 @@ pub(super) fn series_draw_info_from_pool(
                 cols: None,
                 rows: None,
                 truncated: y < total || short_color,
+            }
+        }
+        // An edge series counts its edges (#669): its source and target
+        // columns and the colour and width columns it maps, index-aligned,
+        // so the shortest decides. An edge naming a node the node series
+        // does not draw is dropped by the draw.
+        DataRenderType::Edges(edges) => {
+            let lengths = || [x, y].into_iter().chain(edges.edge_columns().map(len));
+            let count = lengths().min().unwrap_or(0);
+            let truncated = lengths().any(|value| value > count);
+            SeriesDrawInfo {
+                drawn_count: count,
+                cols: None,
+                rows: None,
+                truncated,
             }
         }
         // A molecule counts its atoms (#560): every per-atom column it
