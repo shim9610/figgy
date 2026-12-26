@@ -159,7 +159,7 @@ GPU 컬럼 풀에 올리지 않는 비상주(스트리밍) 컬럼 등록, 원본
 | `line_style` (LineStylePreset) | `"Solid"` `"Dash"` `"Dot"` `"DashDot"` `"DashDotDot"` `"ShortDash"` `"ShortDot"` `"ShortDashDot"` `"LongDash"` `"LongDashDot"` `"LongDashDotDot"` |
 | `corner` (LegendCorner) | `"TopLeft"` `"TopRight"` `"BottomLeft"` `"BottomRight"` |
 | `point_shape` (ScatterShape) | `"Circle"` `"Square"` `"Triangle"` `"Diamond"` `"Cross"` `"CircleFilled"` `"SquareFilled"` `"TriangleFilled"` `"DiamondFilled"` `"TriangleDown"` `"TriangleLeft"` `"TriangleRight"` `"Plus"` `"Pentagon"` `"Hexagon"` `"Octagon"` `"Star"` `"TriangleDownFilled"` `"TriangleLeftFilled"` `"TriangleRightFilled"` `"PlusFilled"` `"CrossFilled"` `"PentagonFilled"` `"HexagonFilled"` `"OctagonFilled"` `"StarFilled"` |
-| `render_type` (DataRenderType, 태그) | `"Scatter"` `"Line"` `"ScatterLine"` `"ScatterErrorbarX"` `"ScatterErrorbarY"` `"ScatterErrorbarXY"` `"LineScatterErrorbarX"` `"LineScatterErrorbarY"` `"LineScatterErrorbarXY"` `"Histogram"` `"Heatmap"` `"Contour"` `"HeatmapContour"` `"Vector"` `"CategoryBars"` `"BoxPlot"` `"RangeBars"` `"RangeLinks"` `"Radar"` `"Ternary"` `"Streamlines"` `"RgbImage"` `"Parallel"` `"EnergyLevels"` `"TriMesh"` `"Feynman"` `"MonotonicLine"` `"Molecule"` `"Cartoon"` |
+| `render_type` (DataRenderType, 태그) | `"Scatter"` `"Line"` `"ScatterLine"` `"ScatterErrorbarX"` `"ScatterErrorbarY"` `"ScatterErrorbarXY"` `"LineScatterErrorbarX"` `"LineScatterErrorbarY"` `"LineScatterErrorbarXY"` `"Histogram"` `"Heatmap"` `"Contour"` `"HeatmapContour"` `"Vector"` `"CategoryBars"` `"BoxPlot"` `"RangeBars"` `"RangeLinks"` `"Radar"` `"Ternary"` `"Streamlines"` `"RgbImage"` `"Parallel"` `"EnergyLevels"` `"TriMesh"` `"Feynman"` `"MonotonicLine"` `"Molecule"` `"Cartoon"` `"Tree"` |
 | `err_x` / `err_y` (ErrorRef, 태그) | `"Symmetric"` (`{column}`) / `"Asymmetric"` (`{lower, upper}`) |
 | `side` (Side) | `"Top"` `"Bottom"` `"Left"` `"Right"` |
 | `align` (BarAlign, 색상 막대) | `"Start"` `"Center"` `"End"` |
@@ -260,6 +260,7 @@ JavaScript 타임스탬프에는 `"unit": "Milliseconds"`를 사용한다. 한�
 - 범주의 `rich_label`(#203)은 일반 `label` 대신 그리는 서식 있는 텍스트다. 키가 없으면 `label`을 그린다. 예: `{ "id": "3P*", "label": "3P*", "rich_label": { "segments": [...], ... } }`(TeX 수식으로 만든 항 기호 등).
 - 축의 `category_bands`(#357)는 범주형 `bottom_x`·`left_y`의 범주 하나 건너 하나(둘째 범주부터: 1, 3, 5, …)의 칸 뒤에 플롯을 가로지르는 띠를 그린다. 예: `"category_bands": { "fill": { "r": 0.97, "g": 0.97, "b": 0.98, "a": 1.0 }, "every": "Alternate" }`. 격자와 데이터 아래에 그리고, 범주 개수 상한은 없다. `fill`의 각 채널은 0~1이어야 한다(`category_bands_fill`). 수치 축과 `top_x`·`right_y`에서는 아무것도 그리지 않는다. 키가 없으면(기본값, 생략) 띠가 없다.
 - 축의 `extra_ticks`(#772)는 지정한 값의 눈금 목록이다. 예: `"extra_ticks": [{ "value": -10, "text": <RichText> }, { "value": 7.3, "grid": false }]`. `text`가 없으면 축 형식으로 값을 쓰고, 빈 텍스트면 그 라벨을 숨긴다. `mark`·`grid`는 기본값 `true`이며 생략한다. 자동 눈금과 같은 값이면 그 눈금을 대신하고, 지정 눈금의 라벨은 항상 남는다. 선형·로그 축만 받으며 범주형·유전체·확률·웹 메르카토르·타임스탬프 축과 컬러바는 거부한다(`extra_ticks_axis`). 비어 있으면 생략한다.
+- 축의 `tick_place`·`label_place`(값 `"Edge"`, `"Line"`), `title_place`(`"Edge"`, `"End"`), `crossing_label`(`"Omit"`, `"Keep"`)(#797)은 `cross_at`이 옮긴 축선을 눈금, 라벨, 제목이 따라가게 한다. 예: `"bottom_x": { "cross_at": 0, "tick_place": "Line", "label_place": "Line", "title_place": "End" }`. `"Line"`이면 눈금이나 라벨이 옮긴 축선 바깥쪽에 서고, `"End"`이면 제목이 축선의 먼 끝에 회전 없이 선다. 다른 축의 옮긴 축선이 지나가는 라벨은 빠지며, `crossing_label: "Keep"`이면 그 축선 너머 낮은 쪽에 그린다(두 축 모두 `"Keep"`이면 x축 라벨 하나). 여백은 그대로라 데이터 영역은 움직이지 않는다. 기본값(`"Edge"`, `"Omit"`)은 생략하며 `getConfig`도 쓰지 않는다.
 - 축의 `category_groups`(#203)는 범주형 `bottom_x`·`top_x`의 이웃한 범주 묶음에 다는 그룹 머리글이다. 예: `"category_groups": { "groups": [{ "label": { ... }, "first": "1S", "last": "1F*", "bracket": true }] }`. `first`·`last`는 그 축의 범주 id여야 하고, 묶음은 축 순서대로 겹치지 않아야 하며 개수 상한은 없다. `offset`(생략하면 `[0, 0]`)은 머리글을 드래그한 거리다. 수치 축과 y축은 이 키를 거부한다.
 - 축의 `category_window`(#205)는 범주형 축이 보여 주는 칸의 범위 `[from, to]`다(범주 `i`의 칸은 `i - 0.5..i + 0.5`). 키가 없으면 모든 칸을 보여 주고, 그때 `getConfig`도 이 키를 쓰지 않는다. `set_x_range` / `set_y_range`와 뷰 상태는 범주형 축에서 `min` / `max` 대신 이 값을 쓰며, `auto_fit_*`은 범주형 축을 바꾸지 않는다. 수치 축에서는 무시한다. 라벨이 겹치는 범주형 축은 라벨을 숨기지 않고 여러 줄로 엇갈려 그린다(#205).
 - 차트의 `plot_background`(#203)는 데이터 영역과 격자 아래를 채우는 색이다. 키가 없으면 투명하다. 부모 데이터 영역 안에 놓는 인셋 서브플롯에 지정해 부모의 격자와 데이터가 비치지 않게 한다.
@@ -1273,6 +1274,13 @@ and, when its position names a category, `category_id` and
 `category_label`. `stepSelection(dx, dy)` walks the points and the box
 plot series with points.
 
+A box override can carry its own `violin` style (#796), omitted when
+unset: `{ "fill": …, "outline": true, "outline_width": 3.0,
+"outline_color": … }` styles that category's violin, both halves. Its
+outline replaces the box style's outline on the violin, and its `fill`
+(omitted: the override's `color`, then the half's own fill) wins over the
+override's `color`. The box keeps the override's `style`.
+
 <a id="rangebars-render_type"></a>
 
 ## `RangeBars` render_type
@@ -1331,6 +1339,17 @@ past the progress split or the plot background. Only range bar labels take
 `contrast_ink` (a category bar series refuses it with `contrast_ink_series`).
 A timeline's `left_y` names `"category_bands": { "fill": { … }, "every":
 "Alternate" }`, a band behind every other row (see the axis keys).
+
+`overrides` (#796, omitted when unset) restyles single bars by their row:
+`[{ "row": 1, "color": …, "style": { "material": "Hatch", … } }]`. `color`
+sets that bar's fill and needs `color_by` `"Single"` (a direction, state or
+row colour reads as data, so another mode refuses it with
+`range_bar_override_color`); `style` replaces the series' style whole for
+that bar (material, so `"Hatch"` for print, corner radius, outline,
+texture, gloss, emphasis). Later overrides of one row layer over earlier
+ones, a row past the data draws nothing, and any number of them is
+accepted. The bar's position, ends, pick and `selectionDetails()` stay as
+they were.
 
 ## `RangeLinks` render_type
 
@@ -1709,6 +1728,66 @@ the series names its vertex heights in `"z_column"` (rejected when absent),
 box floor. A pick answers the triangle the pixel shows, or a floor contour,
 and the picked triangle's `selectionDetails()` also carries `z` (the three
 vertex heights).
+
+<a id="tree-render_type"></a>
+
+## `Tree` render_type
+
+A tree series ([#646](https://github.com/shim9610/figgy/issues/646)) draws
+a rooted tree or a forest: a phylogram, a cladogram or a clustering
+dendrogram. Register its topology with `registerTree(id, Uint32Array)`: one
+row per node in pre-order (every node before its children), each the row of
+its parent or `0xFFFFFFFF` for a root. The series names that tree column in
+its leaf-axis slot (`y_column` when `depth_axis` is `"X"`, the default;
+`x_column` when it is `"Y"`) and, in the depth-axis slot, an ordinary
+column holding each node's distance from the root or, for a dendrogram,
+its merge height. With `"depth": "Topology"` the depth is the node's edge
+count from its root and the distance slot may be `""`.
+
+The host computes the data (the topology, the distances, the leaf order);
+the renderer only places it: the `r`-th leaf in row order sits at `r` on
+the leaf axis, so a heatmap whose rows follow the same order lines up with
+the leaves, and an internal node sits at the midpoint of its first and
+last child. Nothing is reordered.
+
+```json
+{
+  "series_id": "phylo",
+  "x_column": "distance",
+  "y_column": "nodes",
+  "render_type": {
+    "Tree": {
+      "line": { "line_style": "Solid", "line_color": { "r": 0.1, "g": 0.1, "b": 0.1, "a": 1.0 }, "line_width": 1.5 },
+      "shape": "Elbow",
+      "align_tips": true,
+      "nodes": { "on": "Internal", "radius_px": 3.0 },
+      "collapsed": [4],
+      "wedge_color": { "r": 0.2, "g": 0.4, "b": 0.8, "a": 0.4 }
+    }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `line` | The edges' stroke: solid, linear, no fill. |
+| `shape` | `"Elbow"` (default): along the leaf axis at the parent's depth, then along the depth axis. `"Slanted"`: straight from the parent. |
+| `depth` | `"Distance"` (default): the distance column's value. `"Topology"`: the edge count from the root. |
+| `depth_axis` | `"X"` (default): depth along `bottom_x`. `"Y"`: depth along `left_y` (a dendrogram on its leaves, or a circular tree on a polar chart). |
+| `align_tips` | Extends each leaf to the deepest tip, in the same stroke. |
+| `nodes` | Dots: `on` (`"All"`, `"Leaves"` or `"Internal"`), `radius_px` and an optional `color`. |
+| `collapsed` | Rows of collapsed nodes, strictly ascending: each draws a wedge over its leaves out to its clade's deepest node in place of its clade. Positions do not move. A row past the tree is an error. |
+| `wedge_color` | The wedges' fill; the line colour, faded, when absent. |
+
+On a polar chart with `"depth_axis": "Y"` the leaves run round the angle
+axis (give it one category per leaf) and the depth along the radius; the
+elbows' leaf-axis legs are arcs. A pick answers the node whose edge or dot
+is nearest as a `"point"` (`point_index` the row); the picked node's whole
+subtree is redrawn in the selection's colour. `selectionDetails()` carries
+`index` (the row) and `distance` (the distance column's value, `null` for
+a cladogram without one); `stepSelection(dx, 0)` walks the rows in
+pre-order. Streamed tree columns are refused, and the vector SVG export
+refuses tree series.
 
 <a id="monotonicline-render_type"></a>
 

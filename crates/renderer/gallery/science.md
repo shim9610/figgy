@@ -129,3 +129,63 @@ The same genes' mean log2 expression against log2 fold change, in the same class
 **Theme:** the documented look (`Theme::default()`), with the classes' own colours
 
 **Run:** `cargo run --locked --release -p figgy-renderer --example volcano_ma -- target/volcano-ma`
+
+## Single-cell embedding by cluster
+
+<a href="../examples/single_cell.rs"><img src="../assets/gallery-umap-clusters.png" alt="One million cells of a single-cell embedding coloured by cluster" width="760"></a>
+
+A synthetic single-cell embedding of 1,000,000 cells in 14 clusters (#653), every cell drawn. One scatter series over two `f32` coordinate columns (4 bytes a value in the pool): each cell's colour comes from its cluster code, a column that picks a slot of the series' point style table, and the cluster names sit at medians the host computes.
+
+**Code:** [single_cell.rs](../examples/single_cell.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with the clusters' own colours
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example single_cell -- target/single-cell`
+
+## Single-cell embedding by expression
+
+<a href="../examples/single_cell.rs"><img src="../assets/gallery-umap-expression.png" alt="The same cells coloured by one gene's expression" width="760"></a>
+
+The same coordinate columns coloured by one gene's expression (log of one plus the counts) through the colourbar. Both views read the same registered columns.
+
+**Code:** [single_cell.rs](../examples/single_cell.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with a custom grey-to-red colour map
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example single_cell -- target/single-cell`
+
+## Oncoprint
+
+<a href="../examples/bio_matrices.rs"><img src="../assets/gallery-oncoprint.png" alt="Oncoprint of alterations in 12 genes across 48 tumours" width="760"></a>
+
+Alterations in 12 genes across 48 synthetic tumours as one tile matrix series (#648, #660): amplifications and deep deletions fill the cell, missense and truncating mutations are a bar across its middle third, fusions a triangle, over grey background cells. A cell with two alterations draws both, in entry order. The host sorts the genes by frequency and the samples by their altered genes; the entries keep their indices and both axes' `category_order` places them. The gene labels carry the host's frequencies, and the legend lists each glyph.
+
+**Code:** [bio_matrices.rs](../examples/bio_matrices.rs), `oncoprint`
+
+**Theme:** the documented look (`Theme::default()`), with the glyphs' own colours
+
+**Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`
+
+## UpSet plot
+
+<a href="../examples/bio_matrices.rs"><img src="../assets/gallery-upset.png" alt="UpSet plot of four gene lists" width="760"></a>
+
+The overlap of four synthetic gene lists (#660): the host's intersections, largest first, as category bars, over the membership matrix in a subplot that follows their x. The matrix is a tile matrix with a dot in every cell, dark where the set is a member, and a line series joins each intersection's members. The set labels carry the host's set sizes.
+
+**Code:** [bio_matrices.rs](../examples/bio_matrices.rs), `upset`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`
+
+## Single-cell dot plot
+
+<a href="../examples/bio_matrices.rs"><img src="../assets/gallery-dotplot.png" alt="Dot plot of marker genes by cell type" width="760"></a>
+
+Eight marker genes in six cell types (#654): each dot's area follows the fraction of cells expressing the gene (`TileSizeMap`) and its colour the mean expression through the colourbar, both host values. The size key is a second tile matrix with the same size map, in a subplot.
+
+**Code:** [bio_matrices.rs](../examples/bio_matrices.rs), `dot_plot`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`

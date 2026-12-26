@@ -11,7 +11,8 @@ struct Sector {
     rounding: vec4<f32>, // inner corner, outer corner, vertical lift, reserved (0)
     outline: vec4<f32>, // rim, separators, emphasis amount, physical width
     outline_color: vec4<f32>,
-    // reserved (0), reserved (0), inside-label flag, inside-label lift: how far
+    // display scale (output pixels per logical pixel, #790), reserved (0),
+    // inside-label flag, inside-label lift: how far
     // the lifted top face moves up the screen in physical pixels, computed once
     // on the CPU where the sector is built (radial_layout.rs); the moving
     // inside glyphs are sampled that far below the pixel

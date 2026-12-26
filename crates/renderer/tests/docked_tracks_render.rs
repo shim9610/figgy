@@ -478,3 +478,114 @@ fn a_million_ordered_rows_draw_as_bars_and_a_strip_track() {
         "strip track cells"
     );
 }
+
+/// A dendrogram track on the left of the document, its five leaves in
+/// slots `0..5` of the shared row axis: the clustered order's leaves.
+#[cfg(feature = "hierarchy")]
+fn tree_document(
+    r: &mut Renderer,
+    order: Option<&[u32]>,
+    parents: &[u32],
+) -> (Chart, Vec<SeriesConfig>) {
+    use renderer::hierarchy::{TreeAxis, TreeSeries};
+    let distances: Vec<f64> = parents
+        .iter()
+        .enumerate()
+        .map(|(row, &parent)| match parent {
+            renderer::TREE_ROOT => 0.0,
+            0 => 1.0 + row as f64 * 0.1,
+            _ => 3.0,
+        })
+        .collect();
+    r.upsert_tree(
+        "tree",
+        &renderer::TreeSource {
+            parent: &parents.to_vec(),
+        },
+    )
+    .unwrap();
+    r.upsert_column("distance", &col(distances)).unwrap();
+    let (chart, mut series) = match order {
+        Some(order) => ordered_document(order),
+        None => document(),
+    };
+    let mut config = chart.config().clone();
+    config.subplots[0] = track("tree", DockSide::Left, 60.0, 0.0);
+    if let Some(order) = order {
+        config.left_y.category_order = Some(order.into());
+    }
+    series[1] = SeriesConfig::new(
+        "tree",
+        "distance",
+        "tree",
+        DataRenderType::Tree(
+            TreeSeries::new(
+                renderer::data_config::DataLineStyleConfig::new()
+                    .with_line_style(renderer::line::LineStylePreset::Solid)
+                    .with_line_color(BLUE)
+                    .with_line_width(3.0)
+                    .with_fill(None),
+            )
+            .with_depth_axis(TreeAxis::X),
+        ),
+    );
+    (Chart::new(config), series)
+}
+
+/// A dendrogram docked beside an ordered heatmap keeps leaf `r` in slot `r`
+/// (#647): its pixels are the same with and without the order, while the
+/// parent's bars move into the order's slots, at 1x and 2x. A tree whose
+/// leaf count is not the axis' category count is refused on an ordered
+/// axis.
+#[cfg(feature = "hierarchy")]
+#[test]
+fn a_dendrogram_track_keeps_its_leaves_in_the_ordered_slots() {
+    use renderer::TREE_ROOT;
+    // Root (0); A (1) over leaves 2, 3; B (4) over leaves 5, 6, 7.
+    let five = [TREE_ROOT, 0, 1, 1, 0, 4, 4, 4];
+    let order = [3u32, 0, 4, 1, 2];
+    let mut plain = renderer();
+    let (unordered, unordered_series) = tree_document(&mut plain, None, &five);
+    let mut r = renderer();
+    let (chart, series) = tree_document(&mut r, Some(&order), &five);
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, &series, scale);
+        harness::save_png(&format!("docked_tracks_ordered_tree_{scale}x"), &img);
+        let before = export(&mut plain, &unordered, &unordered_series, scale);
+        let s = |v: u32| (v as f32 * scale) as u32;
+        let track = (0, 0, s(110), s(HEIGHT));
+        let ink = bbox(&img, track, is_blue).expect("the tree draws in its track");
+        assert_eq!(
+            bbox(&before, track, is_blue),
+            Some(ink),
+            "{scale}x: the order moved the tree"
+        );
+        for y in ink.1..=ink.3 {
+            for x in ink.0..=ink.2 {
+                assert_eq!(
+                    is_blue(pixel(&img, x, y)),
+                    is_blue(pixel(&before, x, y)),
+                    "{scale}x: tree pixel ({x}, {y}) moved"
+                );
+            }
+        }
+        let heat = (s(120), 0, s(WIDTH), s(HEIGHT));
+        assert_ne!(
+            bbox(&img, heat, is_red).map(|b| b.1),
+            None,
+            "{scale}x: the parent bars draw"
+        );
+    }
+    // Four leaves for five ordered categories.
+    let four = [TREE_ROOT, 0, 1, 1, 0, 4, 4];
+    let mut short = renderer();
+    let (chart, series) = tree_document(&mut short, Some(&order), &four);
+    let err = short
+        .register_chart(chart.config().clone(), series)
+        .err()
+        .expect("a short tree is refused");
+    assert!(
+        err.to_string().contains("4 leaves for 5 categories"),
+        "{err}"
+    );
+}

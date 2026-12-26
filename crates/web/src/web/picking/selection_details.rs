@@ -54,6 +54,13 @@ impl ChartCtx<'_> {
             {
                 self.box_point_details(known, &series, point_index, &mut result)?;
             }
+            // A tree node (#646) reports its row and, when the series names
+            // one, its distance (from the root, or its merge height), read
+            // back from the GPU column the draw used. Its parent is the
+            // host's own upload; nothing the renderer laid out is reported.
+            PickedDataRef::Point { point_index, .. } if series.render_type.tree().is_some() => {
+                self.tree_node_details(known, &series, point_index, &mut result)?;
+            }
             // A tile matrix entry (#648) reports its cell, its glyph and the
             // values its colour and size came from, read back from the GPU
             // columns the draw used.
@@ -913,6 +920,30 @@ impl ChartCtx<'_> {
             &series.series_id,
             *category_index
         ));
+        Ok(())
+    }
+
+    fn tree_node_details(
+        &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        point_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let tree = series
+            .render_type
+            .tree()
+            .ok_or_else(|| web_error("wrong_kind", "selected series is not a tree"))?;
+        result["index"] = serde_json::json!(point_index);
+        result["distance"] = match tree.distance_column(series) {
+            Some(column) => {
+                let values = self
+                    .renderer
+                    .web_read_selection_samples(known, &[(column.clone(), *point_index)])?;
+                serde_json::json!(values[0].is_finite().then_some(values[0]))
+            }
+            None => serde_json::Value::Null,
+        };
         Ok(())
     }
 

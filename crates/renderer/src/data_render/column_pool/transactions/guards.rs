@@ -137,6 +137,7 @@ impl ColumnBatchCandidate<'_> {
             records: _,
             raggeds: _,
             triangles: _,
+            trees: _,
             order_tables: _,
             free,
             generation,
@@ -328,6 +329,7 @@ impl ColumnSourcesBatch<'_> {
             records,
             raggeds,
             triangles,
+            trees,
             // Order table columns survive a relayout; the live registry stays.
             order_tables: _,
             free,
@@ -346,6 +348,7 @@ impl ColumnSourcesBatch<'_> {
         pool.records = records;
         pool.raggeds = raggeds;
         pool.triangles = triangles;
+        pool.trees = trees;
         pool.free = free;
         pool.generation = generation;
         pool.allocation_epochs = allocation_epochs;

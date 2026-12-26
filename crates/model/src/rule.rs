@@ -229,7 +229,7 @@ rule_kinds! {
         TileMatrixBackground => "a tile matrix background needs categorical x and y axes, or the dense layout",
         TileMatrixColorMap => "a colour-mapped tile matrix needs the chart's colorbar",
         CategoryOrderLength => "a category order names every category of its axis exactly once",
-        CategoryOrderSeries => "only tile matrix and category bar series are drawn on an axis with a category order",
+        CategoryOrderSeries => "only tile matrix, category bar and tree series are drawn on an axis with a category order (a tree's on its leaf axis)",
         CategoryOrderGroups => "an axis with a category order has no category groups",
         StreamedTileMatrix => "tile matrix series require GPU-resident columns; streamed sources are not supported",
         AxisUnitTimestamp => "an axis with timestamp labels cannot have a unit",
@@ -323,6 +323,7 @@ rule_kinds! {
         ExtraTickValue => "an extra tick needs a finite value",
         ExtraTickText => "an extra tick's text is out of the rich text limits",
         StreamedExtraTicks => "extra ticks are not drawn on a streamed chart; streamed sources are not supported",
+        StreamedAxisPlace => "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
         BreakCategorical => "a categorical axis cannot be broken",
         BreakCount => "an axis can cut out at most three ranges",
         BreakRange => "a cut range needs finite bounds with from < to",
@@ -428,6 +429,7 @@ rule_kinds! {
         RangeBarLabelFormat => "range bar labels need 0..=6 decimals and a one-line suffix of at most 24 characters",
         RangeBarLabel => "a range bar label is one line of at most 160 characters",
         RangeBarContrastInk => "a range bar's contrast ink colours must be opaque",
+        RangeBarOverrideColor => "a range bar override's colour needs the series' RangeColor::Single: direction, state and row colours stay the series' own",
         ContrastInkSeries => "only range bar labels take contrast ink",
         CategoryBandsFill => "a category band fill has every channel in 0..=1",
         RangeLinkBars => "a range link series names a range bar series of its own layer",
@@ -487,6 +489,21 @@ rule_kinds! {
         ParallelSeriesColorColumn => "a parallel series' colour column is named",
         ParallelSeriesColorbar => "a parallel series coloured by a column needs Config.colorbar",
         ParallelChartSeriesKind => "a parallel chart draws only parallel series",
+        TreeColumn => "a tree series names its tree column in its leaf-axis column slot",
+        TreeDistanceColumn => "a tree series placed by distance names its distance column in its depth-axis column slot",
+        TreeStepLine => "a tree series' line is linear: no step interpolation",
+        TreeLineFill => "a tree series' line has no area fill",
+        TreeDashed => "a tree series' line is solid",
+        TreeLineWidth => "a tree series' line width is finite and not negative",
+        TreeNodeRadius => "a tree series' node dot radius is finite and not negative",
+        TreeCoordinates => "a tree series is drawn on a flat or polar chart, not a 3D, ternary or parallel one",
+        TreePolarDepthAxis => "a tree series on a polar chart runs its depth along the radius (depth_axis Y)",
+        TreeAxisScale => "a tree series' axes are linear",
+        TreeAxisBreaks => "a tree series' axes have no breaks",
+        TreeGenomicAxis => "a tree series is not placed on a genomic axis",
+        StreamedTree => "tree series require GPU-resident columns; streamed sources are not supported",
+        TreeMissing => "a tree series names a tree column that is registered (Renderer::upsert_tree)",
+        TreeCollapsedOrder => "a tree series' collapsed rows are strictly ascending",
         TernaryAxisScale => "ternary axes (bottom_x, left_y, right_y) must be linear",
         TernaryAxisInverted => "ternary axes cannot be inverted: each increases clockwise",
         TernaryAxisCategorical => "ternary axes cannot be categorical",
@@ -641,6 +658,10 @@ rule_kinds! {
             doc r"ragged offsets must be non-decreasing: group g is values\[offsets\[g\]..offsets\[g + 1\]\]",
         TrianglesEmpty => "a triangle index column needs at least one triangle (three indices)",
         TriangleIndicesOrder => "the triangle index source must write every index once, in row order",
+        TreeEmpty => "a tree column needs at least one node",
+        TreeParentsOrder => "the tree parent source must write every parent once, in row order",
+        TreeFirstNotRoot => "a tree column's first row is a root (parent u32::MAX)",
+        TreeLayoutAllocation => "the tree layout's root path stack could not grow",
         StreamedRangeBars => "range bar series require GPU-resident columns; streamed sources are not supported",
         StreamedHistogram => "histogram series require GPU-resident columns; streamed sources are not supported",
         StreamedStreamlines => "streamline series require GPU-resident columns; streamed sources are not supported",
@@ -799,6 +820,18 @@ rule_kinds! {
         RaggedGroupsOverflow { max: u64 },
         /// A triangle index column has more indices than the GPU index space.
         TriangleIndicesOverflow { max: u64, count: u64 },
+        /// A tree parent is not an integer in `0..=u32::MAX` (#646).
+        TreeParentIndex { row: u64 },
+        /// A tree row names a parent that is not on the current root path:
+        /// the rows are not in pre-order (#646).
+        TreeNotPreOrder { row: u64 },
+        /// A tree column has more nodes than its layout record can index.
+        TreeNodesOverflow { max: u64, count: u64 },
+        /// A collapsed row names no node of the series' tree (#646).
+        TreeCollapsedRow { row: u64, nodes: u64 },
+        /// A tree's leaf axis has a category order, and the tree has not
+        /// one leaf per category of that axis (#647).
+        TreeCategoryOrderLeaves { leaves: u64, categories: u64 },
         /// A record id is not a box plot record.
         NotBoxPlotRecord { id: String },
         /// A box plot record does not hold one row per category.
@@ -1048,6 +1081,26 @@ impl RuleKind {
             Self::RaggedGroupsOverflow { max } => {
                 write!(f, "a ragged column holds at most {max} groups")
             }
+            Self::TreeParentIndex { row } => write!(
+                f,
+                "tree row {row}'s parent is not an integer row index (u32::MAX for a root)"
+            ),
+            Self::TreeNotPreOrder { row } => write!(
+                f,
+                "tree row {row} names a parent that is not on its root path: the rows must be in pre-order"
+            ),
+            Self::TreeNodesOverflow { max, count } => write!(
+                f,
+                "a tree column holds at most {max} nodes; it was given {count}"
+            ),
+            Self::TreeCollapsedRow { row, nodes } => write!(
+                f,
+                "collapsed row {row} names no node of a tree with {nodes} nodes"
+            ),
+            Self::TreeCategoryOrderLeaves { leaves, categories } => write!(
+                f,
+                "a tree on an axis with a category order has one leaf per category: {leaves} leaves for {categories} categories"
+            ),
             Self::TriangleIndicesOverflow { max, count } => write!(
                 f,
                 "a triangle index column holds at most {max} indices, got {count}"
@@ -1744,7 +1797,7 @@ mod tests {
             ),
             (
                 RuleKind::CategoryOrderSeries,
-                "only tile matrix and category bar series are drawn on an axis with a category order",
+                "only tile matrix, category bar and tree series are drawn on an axis with a category order (a tree's on its leaf axis)",
             ),
             (
                 RuleKind::CategoryOrderGroups,
@@ -2025,6 +2078,10 @@ mod tests {
             (
                 RuleKind::StreamedExtraTicks,
                 "extra ticks are not drawn on a streamed chart; streamed sources are not supported",
+            ),
+            (
+                RuleKind::StreamedAxisPlace,
+                "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
             ),
             (
                 RuleKind::BreakCategorical,
@@ -2429,6 +2486,10 @@ mod tests {
                 "a range bar's contrast ink colours must be opaque",
             ),
             (
+                RuleKind::RangeBarOverrideColor,
+                "a range bar override's colour needs the series' RangeColor::Single: direction, state and row colours stay the series' own",
+            ),
+            (
                 RuleKind::ContrastInkSeries,
                 "only range bar labels take contrast ink",
             ),
@@ -2657,6 +2718,60 @@ mod tests {
             (
                 RuleKind::ParallelChartSeriesKind,
                 "a parallel chart draws only parallel series",
+            ),
+            (
+                RuleKind::TreeColumn,
+                "a tree series names its tree column in its leaf-axis column slot",
+            ),
+            (
+                RuleKind::TreeDistanceColumn,
+                "a tree series placed by distance names its distance column in its depth-axis column slot",
+            ),
+            (
+                RuleKind::TreeStepLine,
+                "a tree series' line is linear: no step interpolation",
+            ),
+            (
+                RuleKind::TreeLineFill,
+                "a tree series' line has no area fill",
+            ),
+            (RuleKind::TreeDashed, "a tree series' line is solid"),
+            (
+                RuleKind::TreeLineWidth,
+                "a tree series' line width is finite and not negative",
+            ),
+            (
+                RuleKind::TreeNodeRadius,
+                "a tree series' node dot radius is finite and not negative",
+            ),
+            (
+                RuleKind::TreeCoordinates,
+                "a tree series is drawn on a flat or polar chart, not a 3D, ternary or parallel one",
+            ),
+            (
+                RuleKind::TreePolarDepthAxis,
+                "a tree series on a polar chart runs its depth along the radius (depth_axis Y)",
+            ),
+            (RuleKind::TreeAxisScale, "a tree series' axes are linear"),
+            (
+                RuleKind::TreeAxisBreaks,
+                "a tree series' axes have no breaks",
+            ),
+            (
+                RuleKind::TreeGenomicAxis,
+                "a tree series is not placed on a genomic axis",
+            ),
+            (
+                RuleKind::StreamedTree,
+                "tree series require GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::TreeMissing,
+                "a tree series names a tree column that is registered (Renderer::upsert_tree)",
+            ),
+            (
+                RuleKind::TreeCollapsedOrder,
+                "a tree series' collapsed rows are strictly ascending",
             ),
             (
                 RuleKind::TernaryAxisScale,
@@ -3221,6 +3336,19 @@ mod tests {
                 RuleKind::TrianglesEmpty,
                 "a triangle index column needs at least one triangle (three indices)",
             ),
+            (RuleKind::TreeEmpty, "a tree column needs at least one node"),
+            (
+                RuleKind::TreeParentsOrder,
+                "the tree parent source must write every parent once, in row order",
+            ),
+            (
+                RuleKind::TreeFirstNotRoot,
+                "a tree column's first row is a root (parent u32::MAX)",
+            ),
+            (
+                RuleKind::TreeLayoutAllocation,
+                "the tree layout's root path stack could not grow",
+            ),
             (
                 RuleKind::TriangleIndicesOrder,
                 "the triangle index source must write every index once, in row order",
@@ -3576,6 +3704,29 @@ mod tests {
                     total: 3789,
                 },
                 "the last ragged offset is last_v but there are 3789 values",
+            ),
+            (
+                RuleKind::TreeParentIndex { row: 7 },
+                "tree row 7's parent is not an integer row index (u32::MAX for a root)",
+            ),
+            (
+                RuleKind::TreeNotPreOrder { row: 9 },
+                "tree row 9 names a parent that is not on its root path: the rows must be in pre-order",
+            ),
+            (
+                RuleKind::TreeNodesOverflow { max: 10, count: 11 },
+                "a tree column holds at most 10 nodes; it was given 11",
+            ),
+            (
+                RuleKind::TreeCollapsedRow { row: 12, nodes: 5 },
+                "collapsed row 12 names no node of a tree with 5 nodes",
+            ),
+            (
+                RuleKind::TreeCategoryOrderLeaves {
+                    leaves: 6,
+                    categories: 8,
+                },
+                "a tree on an axis with a category order has one leaf per category: 6 leaves for 8 categories",
             ),
             (
                 RuleKind::TriangleIndexCount { count: 3795 },

@@ -51,6 +51,62 @@ pub(in crate::renderer) fn validate_renderer_series(
             validate_tri_mesh_series(pool, config, item, mesh)?;
             continue;
         }
+        // A tree reads a resident tree column, its distance column unless
+        // it is a cladogram, and collapses rows of its own tree (#646).
+        if let Some(tree) = item.render_type.tree() {
+            let invalid = |kind| FiggyError::InvalidSeriesConfig {
+                series_id: item.series_id.clone(),
+                kind,
+            };
+            let stats = pool
+                .tree_stats(tree.tree_column(item))
+                .ok_or_else(|| invalid(crate::RuleKind::TreeMissing))?;
+            if tree.depth == model::hierarchy::TreeDepth::Distance
+                && let Some(column) = tree.distance_column(item)
+            {
+                validate_registered_column(pool, column)?;
+            }
+            // On an ordered leaf axis leaf `r` stands in slot `r` (#647).
+            // A track's leaf axis is its link root's, which may not be
+            // copied in yet: this runs before the links are synced.
+            let leaf_x = tree.depth_axis == model::hierarchy::TreeAxis::Y;
+            let cell = match config.layer_of_series(&item.series_id) {
+                model::layer::LayerRef::Subplot(index)
+                | model::layer::LayerRef::SubplotOverlay(index, _) => {
+                    config.subplot_link_root(index, leaf_x)
+                }
+                _ => model::layer::CellRef::Parent,
+            };
+            let chart = match cell {
+                model::layer::CellRef::Subplot(index) => config
+                    .subplots
+                    .get(index)
+                    .map_or(config, |subplot| &subplot.config),
+                _ => config,
+            };
+            let leaf_axis = if leaf_x {
+                &chart.bottom_x
+            } else {
+                &chart.left_y
+            };
+            if let Some(order) = leaf_axis.category_order.as_deref()
+                && order.len() != stats.leaves as usize
+            {
+                return Err(invalid(crate::RuleKind::TreeCategoryOrderLeaves {
+                    leaves: u64::from(stats.leaves),
+                    categories: order.len() as u64,
+                }));
+            }
+            if let Some(&row) = tree.collapsed.as_deref().and_then(<[u32]>::last)
+                && row >= stats.nodes
+            {
+                return Err(invalid(crate::RuleKind::TreeCollapsedRow {
+                    row: u64::from(row),
+                    nodes: u64::from(stats.nodes),
+                }));
+            }
+            continue;
+        }
         // A tile matrix (#648): its index columns (none in the dense
         // layout), glyph and value columns, one value per entry each.
         if let Some(tiles) = item.render_type.tile_matrix() {

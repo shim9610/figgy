@@ -445,6 +445,9 @@ pub(crate) struct ShaderModules {
     /// chart's range bars.
     #[cfg(feature = "genomic")]
     range_bar_genomic: Option<wgpu::ShaderModule>,
+    /// The tree module (#646), compiled the first time a tree is drawn.
+    #[cfg(feature = "hierarchy")]
+    tree: Option<wgpu::ShaderModule>,
 }
 
 impl ShaderModules {
@@ -467,6 +470,37 @@ impl ShaderModules {
             line_genomic: None,
             #[cfg(feature = "genomic")]
             range_bar_genomic: None,
+            #[cfg(feature = "hierarchy")]
+            tree: None,
+        }
+    }
+
+    /// Take every module `other` compiled that this set has not, both of
+    /// the same shader set: an export's modules (#795), compiled for its
+    /// own target's pipelines, serve the screen and the next export. A
+    /// module does not depend on a target's format or sample count.
+    pub(crate) fn adopt(&mut self, other: &Self) {
+        if self.set != other.set {
+            return;
+        }
+        let fill = |mine: &mut Option<wgpu::ShaderModule>, theirs: &Option<wgpu::ShaderModule>| {
+            if mine.is_none() {
+                mine.clone_from(theirs);
+            }
+        };
+        fill(&mut self.line, &other.line);
+        fill(&mut self.scatter, &other.scatter);
+        fill(&mut self.errorbar, &other.errorbar);
+        fill(&mut self.bar, &other.bar);
+        fill(&mut self.field, &other.field);
+        for (mine, theirs) in self.vectors.iter_mut().zip(&other.vectors) {
+            fill(mine, theirs);
+        }
+        #[cfg(feature = "genomic")]
+        {
+            fill(&mut self.scatter_genomic, &other.scatter_genomic);
+            fill(&mut self.line_genomic, &other.line_genomic);
+            fill(&mut self.range_bar_genomic, &other.range_bar_genomic);
         }
     }
 
@@ -538,6 +572,23 @@ impl ShaderModules {
                             .of(set)
                             .source()
                             .into(),
+                    ),
+                },
+            )
+        })
+    }
+
+    /// The tree module (#646), compiled if missing.
+    #[cfg(feature = "hierarchy")]
+    pub(crate) fn tree(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.tree.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy tree shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::TREE_SHADER_BY_SET.of(set).source().into(),
                     ),
                 },
             )

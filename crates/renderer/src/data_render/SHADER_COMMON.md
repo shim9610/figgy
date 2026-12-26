@@ -1154,14 +1154,21 @@ One function shades every family:
 ```wgsl
 fn material_surface(m: Material, color: vec3<f32>, p: vec3<f32>, n: vec3<f32>,
     view: vec3<f32>, light: vec3<f32>, tangent: vec3<f32>, brush: vec2<f32>,
-    pixels: f32) -> vec3<f32>
+    pixels: f32, scale: f32) -> vec3<f32>
 ```
 
 - `p` is the object-space surface point. One object unit is `pixels`
   output pixels: the sector radius. The function turns `p` by the texture
   angle and scales it by the texture scale, so grain, paper, wood and hatch
   stay fixed to the object and fade (`material_band`) where the output
-  cannot resolve them.
+  cannot resolve them. `scale` is the output pixels per logical pixel (a
+  bar's and a sector's display scale, a surface's `display_scale`).
+- Hatch's stripes are at most `0.15 * pixels / scale` radians of the sine
+  apart per unit, a limit in logical pixels, so the screen and an export at
+  any scale show the same stripes (#790). A stripe darkens the fill by up
+  to 35 % of the texture strength, or, on a fill whose luminance is below
+  `MATERIAL_HATCH_DARK` (0.2), lightens it by as much towards white, where
+  darkening cannot show.
 - `n`, `view` and `light` are unit vectors: the surface normal, the
   direction to the viewer and the direction to the light. A sector passes
   its raymarched normal, the camera direction and `RadialStyle::light`.
@@ -3138,6 +3145,51 @@ The pick kernel (`pick_tile_matrix`, `pick_reduce_tile_matrix`) measures
 the distance from the cursor to every entry's box, takes the nearest within
 reach and, at equal distance, the later entry, the one drawn on top. It
 reports `PickedData::Point` with the entry's index.
+
+### 5.33 Tree layout record (`data_render/tree_columnar.wgsl`, #646)
+
+A tree column (`Renderer::upsert_tree`) holds one row per node, in
+pre-order, each its parent's row or `TREE_ROOT`. Its one member is the
+layout record, written once at upload by `column_pool/tree_layout.rs`
+while it reads the host's parent source in row order with a stack sized
+by the tree's depth: nothing per node stays on the CPU (rule 2's
+exception for this record, approved on #646). Four `(hi, lo)` pairs per
+node:
+
+| Pair | First word | Second word |
+|---|---|---|
+| 0 | parent row (`TREE_ROOT` for a root) | edge count from its root |
+| 1 | last row of its subtree | leaves before it in pre-order |
+| 2 | `y` hi (f32 bits) | `y` lo (f32 bits) |
+| 3 | deepest edge count in its clade | 0 |
+
+`y` is in leaf slots: the `r`-th leaf in row order at `r`, an internal
+node at the midpoint of its first and last child. Pairs 0, 1 and 3 are
+integers (`u32` bits); pair 2 is a value pair as every column writes one.
+A subtree is the row range `v ..= end[v]`, and its last row is a leaf.
+
+**The readers.** `tree_node(v)` reads the four pairs through the lane
+helpers (`column_header_word`, `column_value_word`), so a record stored
+in one lane or two reads alike. `tree_distance(v)` reads the series'
+distance column (distance from the root or merge height, host data, rule
+1) at row `v`; `tree_depth(v, node)` is that distance or the edge count from
+pair 0, by `TreeParams.flags & TREE_DISTANCE`. `tree_point(depth, y)` places
+`(depth, y)` or `(y, depth)` by `TREE_DEPTH_ON_Y`.
+
+**Collapse.** The collapsed rows (strictly ascending, SSOT configuration
+copied once into a storage buffer) hide every row inside a collapsed
+node's range. `tree_hidden(v)` binary-searches the last entry before `v`
+and walks back while an entry's range could still hold `v`: at most the
+entries before `v`, measured and never capped (rule 10). A collapsed
+node draws a wedge over its leaf span out to its clade's deepest depth;
+on a distance tree that depth is the largest distance in its row range,
+read on every draw.
+
+**The pick.** `pick_tree` / `pick_reduce_tree` are the two-pass
+workgroup reduction of the parallel row pick (§5.23): a candidate is a
+point candidate (kind 0, `index0` the row) at the distance to the
+nearest edge piece (polar arc pieces as chords) or marker. Each
+workgroup zeroes its own `tree_pick_shared` (`figgy_zero_workgroup`).
 
 ## Checklist
 

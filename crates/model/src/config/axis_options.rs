@@ -120,6 +120,75 @@ pub enum LogTickPolicy {
     Adaptive,
 }
 
+/// Where an axis whose line `cross_at` moves draws its ticks or its tick
+/// labels (#797).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum AxisPlace {
+    /// At the plot edge, where the axis stands without `cross_at` (the
+    /// default).
+    #[default]
+    Edge,
+    /// On the line `cross_at` moved, on its outer side: below a bottom
+    /// axis' line, left of a left axis' line.
+    Line,
+}
+
+impl AxisPlace {
+    /// `true` for the default, `Edge`: kept out of serialized JSON.
+    #[cfg(feature = "serde")]
+    fn is_edge(&self) -> bool {
+        *self == AxisPlace::Edge
+    }
+}
+
+/// Where an axis whose line `cross_at` moves draws its title (#797).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum AxisTitlePlace {
+    /// In the axis' margin band at the plot edge (the default).
+    #[default]
+    Edge,
+    /// At the far end of the moved line, not rotated: an x title
+    /// right-aligned above the line's right end (below it for a top axis),
+    /// a y title right of the line's top end (left of it for a right axis).
+    End,
+}
+
+impl AxisTitlePlace {
+    /// `true` for the default, `Edge`: kept out of serialized JSON.
+    #[cfg(feature = "serde")]
+    fn is_edge(&self) -> bool {
+        *self == AxisTitlePlace::Edge
+    }
+}
+
+/// What an axis whose labels stand on its moved line does with the label
+/// where the other axis' line crosses it (#797).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum CrossingLabel {
+    /// Leave it out (the default): the other line runs through it.
+    #[default]
+    Omit,
+    /// Draw it beside the crossing, past the other axis' line on the
+    /// low side: an x label left of the other line, a y label below it.
+    /// Where both axes keep it, the x axis' label stands for both, so the
+    /// crossing's value is drawn once.
+    Keep,
+}
+
+impl CrossingLabel {
+    /// `true` for the default, `Omit`: kept out of serialized JSON.
+    #[cfg(feature = "serde")]
+    fn is_omit(&self) -> bool {
+        *self == CrossingLabel::Omit
+    }
+}
+
 impl LogTickPolicy {
     /// `true` for the default, `Decades`. Used to keep it out of serialized
     /// JSON.
@@ -591,7 +660,8 @@ pub struct AxisOptions {
     /// It names every category exactly once. Data, picks and the tick labels
     /// follow it; `category_window` counts slots. Only tile matrix and
     /// category bar series (#647) are drawn on an axis with an order, and
-    /// it has no category groups. Docked tracks share it through their
+    /// a tree whose leaf axis it is: leaf `r` stands in slot `r`, so the
+    /// tree has one leaf per category. It has no category groups. Docked tracks share it through their
     /// link, and the renderer keeps one GPU table per order.
     /// `None` (the default, omitted from JSON) draws category `i` in slot
     /// `i`. Shared storage, like `categories`.
@@ -616,9 +686,11 @@ pub struct AxisOptions {
     /// on `left_y` it draws the left line at `bottom_x = 0`. `None` (the
     /// default) keeps the line on the plot edge. A value outside the
     /// perpendicular axis' range puts the line on the nearer edge, and the
-    /// line keeps its half-pixel snap. Only the line moves: the ticks, tick
-    /// labels and axis title stay at the edge. A polar chart ignores it; the
-    /// renderer rejects a value that is not finite.
+    /// line keeps its half-pixel snap. The ticks, tick labels and axis
+    /// title stay at the edge unless [`Self::tick_place`],
+    /// [`Self::label_place`] and [`Self::title_place`] move them to the
+    /// line (#797). A polar chart ignores it; the renderer rejects a value
+    /// that is not finite.
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -725,6 +797,45 @@ pub struct AxisOptions {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub extra_ticks: Vec<ExtraTick>,
+
+    /// Where the ticks stand when [`Self::cross_at`] moves the line (#797):
+    /// at the plot edge (the default, omitted from JSON) or on the line,
+    /// their [`TickVisibility`] read from it. Without `cross_at`, or on a
+    /// polar, ternary or 3D chart, the axis stands at its edge and this
+    /// changes nothing.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "AxisPlace::is_edge")
+    )]
+    pub tick_place: AxisPlace,
+    /// Where the tick labels stand when [`Self::cross_at`] moves the line
+    /// (#797): at the plot edge (the default, omitted from JSON) or on the
+    /// line's outer side, as far from it as from the edge. On the line a
+    /// label the other axis' moved line runs through is left out (see
+    /// [`Self::crossing_label`]), and where both axes' labels meet the
+    /// labels of a y axis yield as they do at a corner. The margins still
+    /// hold the edge band, so the data area does not move.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "AxisPlace::is_edge")
+    )]
+    pub label_place: AxisPlace,
+    /// Where the title stands when [`Self::cross_at`] moves the line
+    /// (#797): in the margin band (the default, omitted from JSON) or at
+    /// the line's far end. Its offsets and drag apply either way.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "AxisTitlePlace::is_edge")
+    )]
+    pub title_place: AxisTitlePlace,
+    /// With [`Self::label_place`] `Line`: the label where the other axis'
+    /// moved line crosses this axis, left out (the default, omitted from
+    /// JSON) or kept beside the crossing (#797).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "CrossingLabel::is_omit")
+    )]
+    pub crossing_label: CrossingLabel,
 }
 
 /// A tick at a chosen value of an axis ([`AxisOptions::extra_ticks`],
@@ -973,6 +1084,30 @@ impl AxisOptions {
     /// Sets [`Self::cross_at`], for chained construction.
     pub fn with_cross_at(mut self, cross_at: Option<f64>) -> Self {
         self.cross_at = cross_at;
+        self
+    }
+
+    /// Sets [`Self::tick_place`], for chained construction.
+    pub fn with_tick_place(mut self, tick_place: AxisPlace) -> Self {
+        self.tick_place = tick_place;
+        self
+    }
+
+    /// Sets [`Self::label_place`], for chained construction.
+    pub fn with_label_place(mut self, label_place: AxisPlace) -> Self {
+        self.label_place = label_place;
+        self
+    }
+
+    /// Sets [`Self::title_place`], for chained construction.
+    pub fn with_title_place(mut self, title_place: AxisTitlePlace) -> Self {
+        self.title_place = title_place;
+        self
+    }
+
+    /// Sets [`Self::crossing_label`], for chained construction.
+    pub fn with_crossing_label(mut self, crossing_label: CrossingLabel) -> Self {
+        self.crossing_label = crossing_label;
         self
     }
 
