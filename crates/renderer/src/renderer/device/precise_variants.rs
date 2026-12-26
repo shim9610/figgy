@@ -125,10 +125,15 @@ impl PreciseNeeds {
                 // a height column draws through the 3D entries when the
                 // panel has a camera, and through the planar ones otherwise.
                 let planar_series = !(camera && series.config.z_column.is_some());
-                needs.add(
-                    K::Field,
-                    primitives.field && (planar || !draws_surface(&series.config.render_type)),
-                );
+                // A heat map with a cell style draws through its own entry
+                // (#827); a plain one keeps the plain field pipeline.
+                let field =
+                    primitives.field && (planar || !draws_surface(&series.config.render_type));
+                let cell_style =
+                    crate::renderer::series::extract_field_fill(&series.config.render_type)
+                        .is_some_and(|fill| fill.has_cell_style());
+                needs.add(K::Field, field && !cell_style);
+                needs.add(K::FieldCellStyle, field && cell_style);
                 // A contour is the field quad through a different fragment entry
                 // point, so it needs no line pipeline at all any more.
                 // A series with a label snapshot draws through the labelled

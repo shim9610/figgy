@@ -109,6 +109,10 @@ pub(super) fn packet(
         z_min: [0.0; 2],
         z_max: [0.0; 2],
         image: [0; 4],
+        cell: [0; 4],
+        cell_px: [0.0; 4],
+        border_color: [0.0; 4],
+        outline_color: [0.0; 4],
     };
     let (field_bg, charge, _) = data_render::create_field_data_bind_group(
         context.device,

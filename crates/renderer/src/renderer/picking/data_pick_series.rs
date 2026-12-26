@@ -687,7 +687,7 @@ impl Renderer {
         let has_contour = primitives.contour;
         let mut nan_color_premul = [0.0; 4];
         let (field_bg, charge, drawable) = if has_fill {
-            self.ensure_field_scratch(&config, cfg)?;
+            self.ensure_field_scratch(&config, cfg, request.display_scale)?;
             let scratch = self
                 .field_cache
                 .get(cfg.series_id.as_str())
@@ -744,6 +744,9 @@ impl Renderer {
                 charge,
                 has_fill,
                 has_contour,
+                cell_style: has_fill
+                    && crate::renderer::series::extract_field_fill(&cfg.render_type)
+                        .is_some_and(|fill| fill.has_cell_style()),
                 contour_width_px,
                 nan_color_premul,
                 label,

@@ -4749,3 +4749,83 @@ after; min–max over the variants): polar range bar draw 94–119 ms
 typed pick 52–61 ms (rectangular 77–440); the genomic polar draw
 100–176 ms, its picked bar 59–129 ms, its pick 57–62 ms; each new module
 16–34 ms.
+
+## Heat map cell style (#827)
+
+A heat map's cell border, gaps after listed rows and columns and outlined
+cells are drawn by their own fragment entry `fs_field_cell_style`
+(`PrecisePipeline::FieldCellStyle`) and picked by their own compute entry
+`pick_field_cell_style` (`DataPickKernel::FieldCellStyle`), both in the
+`field` module and both created only when a heat map with a cell style is
+drawn or picked. `fs_main`, `field_cell_sample` and `pick_field_cell`, which
+a plain heat map uses, are unchanged; the cell style locates its cell
+again in `field_cell_box`. `FieldParams` (`common/field_grid.wgsl`) grows
+from 80 to 144 bytes (the list offsets and counts, the three widths and the
+two colours); the lists ride in the grid table after the grid's columns. No
+binding or bind group layout is added. The prewarm contract is
+regenerated.
+
+A first version drew the style in `fs_main` and tested gaps in
+`pick_field_cell`. Plain heat maps then paid for it: lavapipe's first frame
+0.764 → 0.843 s, and on SwiftShader the first pick 1.0 → 4.5 s (part of that
+was a stale contract skipping the field module's prewarm). Both entries
+were split off and `field_cell_sample` restored before the numbers below.
+
+WGSL bytes of the assembled modules that change (the others are
+byte-identical):
+
+| Module | Basic set | Full set |
+|---|---:|---:|
+| `field` | 146,873 → 154,018 | 169,793 → 176,938 |
+| `field_emit` (vector marks) | 146,739 → 147,507 | 169,659 → 170,427 |
+| `contour_anchor` | 72,352 → 73,120 | 95,272 → 96,040 |
+| `surface` | 105,521 → 106,289 | 128,441 → 129,209 |
+| `tri_mesh` | 114,575 → 115,343 | 137,495 → 138,263 |
+| `tri_surface` | 109,537 → 110,305 | 132,457 → 133,225 |
+
+The cell style's functions and entries live in `field_entry.wgsl` (#792),
+which only the `field` module splices; the other modules carry the 768
+bytes of `FieldParams`' new fields and the flag. Sizes are on
+integration/0.20 at bf668cbe; the timings below were taken on a7947e5c,
+before #663, #662 and #792 moved the field entries, with the same code.
+
+Pipelines: one more precise kind (`FieldCellStyle`, 59 in all) and one more data pick kernel (`FieldCellStyle`, 37 in all);
+neither new one is created for a chart without a cell style.
+
+A flat heat map from f64 columns with no cell style (the cost where the
+feature is not used): scene `heatmap` of
+`crates/renderer/tests/column_lanes_measure.rs` (64 × 64 cells) and scene
+`heatmap-cells` of `crates/web/tests/value_label_timing.rs` (200 × 150; it
+was named `heatmap` when measured, before #663 took that name); and in the
+browser `heatmap-styled`
+(the same with a 1 px white border, a 3 px gap after every tenth column and
+row and 50 outlined cells at 2 px). Before is integration/0.20 at a7947e5c,
+after is this change, each with its own contract; each run in a fresh
+process or browser. Measured on 2026-12-26 (lavapipe, Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`, release; headed Chromium with SwiftShader
+under Xvfb, the GPU process's RSS sampled every 0.1 s). Medians (min–max).
+
+lavapipe, `heatmap`, 5 runs a side, alternating:
+
+| | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| before | 0.717 s (0.689–0.737) | 0.042 s (0.041–0.045) | 1.273 s (1.133–1.551) | 162 MiB (162–162) |
+| after | 0.727 s (0.701–0.832) | 0.043 s (0.041–0.049) | 1.231 s (1.120–1.554) | 164 MiB (163–164) |
+
+The first pick is bimodal on both sides (about 1.15 s or 1.5 s). The 2 MiB
+peak is the larger `field` module (+7,144 bytes, 5%; the cell style's helpers were in `field_columnar.wgsl` then).
+
+Chromium + SwiftShader, 3 runs a side:
+
+| Scene | First frame | Later frame | Picker warm-up | First pick | GPU process peak |
+|---|---:|---:|---:|---:|---:|
+| `heatmap-cells`, before | 3308 ms (3051–3469) | 773 ms (624–933) | 4 ms (4–6) | 1120 ms (914–1617) | 471 MiB (471–477) |
+| `heatmap-cells`, after | 2554 ms (2544–3061) | 537 ms (513–664) | 4 ms (3–8) | 871 ms (607–1072) | 470 MiB (470–472) |
+| `heatmap-styled`, after | 4166 ms (3683–4577) | 1210 ms (1107–1268) | 4 ms (3–5) | 1779 ms (1551–2017) | 588 MiB (585–590) |
+
+The plain heat map's medians lie inside the other side's range (earlier
+before runs on the same day: first frame 2.56–3.30 s, first pick
+0.89–1.22 s). A styled heat map compiles its own draw pipeline and pick
+kernel (the first frame and first pick above) and costs about twice the
+plain later frame on SwiftShader: each fragment locates its cell a second
+time and binary-searches the gap and outline lists.

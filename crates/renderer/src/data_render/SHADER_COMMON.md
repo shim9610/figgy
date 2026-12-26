@@ -586,7 +586,7 @@ A compiler that inlines every call (Chromium's SwiftShader, lavapipe) compiles e
 
 `level_colors`(binding 5)는 앵커 셰이더에서 읽지 않지만 바인드 그룹 배치를 맞추기 위해 공통 블록에 둔다. WGSL은 사용하지 않는 전역 선언을 허용한다.
 
-대응하는 CPU 정의는 `field.rs::GridColumnGpu`(8바이트), `field.rs::FieldParamsGpu`(80바이트), `create_field_data_bind_group_layout`이다.
+대응하는 CPU 정의는 `field.rs::GridColumnGpu`(8바이트), `field.rs::FieldParamsGpu`(144바이트), `create_field_data_bind_group_layout`이다.
 
 The fit reduction (`gpu_errorbar.wgsl`) splices the pair arithmetic fragment rather than the whole grid block, so the GPU fit bounds and the drawn field use the same rounding.
 
@@ -678,6 +678,25 @@ stays a rival and never answers, so a border cell is a whole hexagon. The
 selection outline is `width_px` inside the nearest of the six bisectors
 (`hex_edge_distance_px`, the bisector's lattice-metric normal scaled into
 pixels). Nothing per cell is stored; the lookup is O(1) per fragment.
+
+**Cell style** (`FIELD_CELL_STYLE`, #827). A rectangular heat map's
+border, gaps and outlined cells are drawn by their own entries,
+`fs_field_cell_style` (`PrecisePipeline::FieldCellStyle`) and
+`pick_field_cell_style` (`DataPickKernel::FieldCellStyle`), so a plain heat
+map's `fs_main`, `field_cell_sample` and `pick_field_cell` stay as they
+were. `field_cell_box` locates the cell's indices along x and y (`xi`,
+`yi`) and its edges in axis `t` (`edges`, from `CellHit.lo_t` and
+`hi_t`). The lists follow the grid's columns in the same `GridColumn`
+table from entry `FieldParams.cell.x`: the gap indices along x, then along
+y (each in `base`), then the outlined cells (`base` = x, `len` = y), each
+strictly increasing and binary-searched (`field_cell_list_has`,
+`field_cell_outlined`). `field_cell_edge_px` gives the pixel distance to
+the cell's four visible edges, an edge with a gap moved in by half the
+gap's width (`cell_px.y`); a negative distance is in a gap.
+`field_cell_style` leaves a gap clear, lays the border (`cell_px.x`, centred
+on the visible edges) and then the outline (`cell_px.z`, inside them) over
+the fill, premultiplied; the cell style's pick asks `field_cell_in_gap` at
+the same pixel centre, so a gap picks nothing. Nothing per cell is stored.
 
 **Colour images** (`FIELD_RGB`, `DataRenderType::RgbImage`, #139, and
 `DataRenderType::ChannelImage`, #662). The drawn channels' grids share one

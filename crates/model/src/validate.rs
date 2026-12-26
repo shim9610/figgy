@@ -1159,6 +1159,9 @@ mod tests {
                 mode: FillMode::Continuous,
                 shading: Shading::Flat,
                 opacity: 1.0,
+                cell_border: None,
+                cell_gaps: None,
+                outlined_cells: None,
             }),
             contour: contour.then(|| ContourConfig {
                 levels: vec![0.5],

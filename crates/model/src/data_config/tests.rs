@@ -696,6 +696,9 @@ mod serde_tests {
             mode: FillMode::Bands,
             shading: Shading::Interpolated,
             opacity: 0.8,
+            cell_border: None,
+            cell_gaps: None,
+            outlined_cells: None,
         };
         let contour = ContourConfig {
             levels: vec![1.0, 2.0, 4.0],
@@ -3288,6 +3291,9 @@ mod step_selection_tests {
                 mode: FillMode::Continuous,
                 shading: Shading::Flat,
                 opacity: 1.0,
+                cell_border: None,
+                cell_gaps: None,
+                outlined_cells: None,
             }),
             contour: None,
             surface: None,
@@ -4495,6 +4501,9 @@ mod hexagonal_tests {
             mode: FillMode::Continuous,
             shading,
             opacity: 1.0,
+            cell_border: None,
+            cell_gaps: None,
+            outlined_cells: None,
         }
     }
 

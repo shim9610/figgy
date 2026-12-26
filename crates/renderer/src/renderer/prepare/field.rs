@@ -204,7 +204,8 @@ impl PrepareContext<'_> {
                 {
                     continue;
                 }
-                let sources = self.ensure_field_scratch(item.chart_config, cfg)?;
+                let sources =
+                    self.ensure_field_scratch(item.chart_config, cfg, series.style.display_scale)?;
                 receipts
                     .try_reserve(1)
                     .map_err(|error| FiggyError::StateAllocationFailed {
@@ -403,6 +404,10 @@ impl PrepareContext<'_> {
             z_min: colorbar.z_min,
             z_max: colorbar.z_max,
             image: [0; 4],
+            cell: [0; 4],
+            cell_px: [0.0; 4],
+            border_color: [0.0; 4],
+            outline_color: [0.0; 4],
         };
         let nan = bar.nan_color;
         let nan_color = [
@@ -652,10 +657,14 @@ impl PrepareContext<'_> {
     /// of the bind group, so nothing it can still draw with is disturbed. That is
     /// why this needs none of `arc_cache`'s immutable keyed results: the field
     /// buffers themselves are already immutable snapshots.
+    ///
+    /// `scale` is the render scale the cell style's widths (#827) are drawn
+    /// at, as a contour's stroke width.
     pub(in crate::renderer) fn ensure_field_scratch(
         &mut self,
         chart_config: &Config,
         cfg: &SeriesConfig,
+        scale: f32,
     ) -> Result<Arc<GridSources>> {
         let rt = &cfg.render_type;
         let matrix =
@@ -766,7 +775,14 @@ impl PrepareContext<'_> {
             resolved.epochs.extend_from_slice(&colors.epochs);
         }
 
+        // The cell style's lists follow the grid's columns in the table
+        // (#827): SSOT configuration, copied into the table it is drawn from.
+        let cell_style = cell_style_params(chart_config, cfg, fill, &mut resolved.grid, scale)?;
+
         let mut flags = 0u32;
+        if cell_style.is_some() {
+            flags |= data_render::FIELD_FLAG_CELL_STYLE;
+        }
         if resolved.columns_are_y {
             flags |= data_render::FIELD_FLAG_COLUMNS_ARE_Y;
         }
@@ -882,7 +898,18 @@ impl PrepareContext<'_> {
                 image_channels,
                 u32::from(matches!(rt, DataRenderType::RgbImage(_))),
             ],
+            cell: [0; 4],
+            cell_px: [0.0; 4],
+            border_color: [0.0; 4],
+            outline_color: [0.0; 4],
         };
+        let mut params = params;
+        if let Some(style) = cell_style {
+            params.cell = style.cell;
+            params.cell_px = style.cell_px;
+            params.border_color = style.border_color;
+            params.outline_color = style.outline_color;
+        }
         let signature = FieldSignature {
             pool_layout_generation: self.pool.layout_generation(),
             params,
@@ -1108,10 +1135,11 @@ impl Renderer {
         &mut self,
         chart_config: &Config,
         cfg: &SeriesConfig,
+        scale: f32,
     ) -> Result<Arc<GridSources>> {
         self.preparation_parts()
             .1
-            .ensure_field_scratch(chart_config, cfg)
+            .ensure_field_scratch(chart_config, cfg, scale)
     }
 
     /// Build or reuse one triangle mesh series' group 2 at `scale` (#210),
@@ -1127,4 +1155,75 @@ impl Renderer {
             .1
             .ensure_mesh_scratch(chart_config, cfg, scale)
     }
+}
+
+/// A heat map's cell style (#827) as `FieldParams` words.
+struct CellStyleParams {
+    cell: [u32; 4],
+    cell_px: [f32; 4],
+    border_color: [f32; 4],
+    outline_color: [f32; 4],
+}
+
+/// The cell style of `fill` at render `scale`, its lists appended to the
+/// grid table `grid` (gap indices along x and along y in `base`, then the
+/// outlined cells as `(x, y)`), or `None` without one. A cell style draws on
+/// a flat-shaded rectangular heat map of a flat, rectangular chart: the
+/// model refuses the rest of the series' shapes, this the chart's (a polar
+/// or 3D chart).
+fn cell_style_params(
+    chart_config: &Config,
+    cfg: &SeriesConfig,
+    fill: &crate::data_config::FieldFillConfig,
+    grid: &mut Vec<data_render::GridColumnGpu>,
+    scale: f32,
+) -> Result<Option<CellStyleParams>> {
+    if !fill.has_cell_style() {
+        return Ok(None);
+    }
+    if chart_config.polar().is_some() || chart_config.view_3d().is_some() {
+        return Err(FiggyError::InvalidSeriesConfig {
+            series_id: cfg.series_id.clone(),
+            kind: crate::RuleKind::HeatmapCellStyleLattice,
+        });
+    }
+    let premul = |c: &Color| {
+        let a = c.a.clamp(0.0, 1.0);
+        [c.r * a, c.g * a, c.b * a, a]
+    };
+    let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    let (gx, gy, gap) = fill
+        .cell_gaps
+        .as_ref()
+        .map_or((&[][..], &[][..], 0.0), |g| {
+            (g.after_x.as_slice(), g.after_y.as_slice(), g.width)
+        });
+    let outlined = fill.outlined_cells.as_ref();
+    let cells = outlined.map_or(&[][..], |o| o.cells.as_slice());
+    let first = count(grid.len());
+    grid.try_reserve(gx.len() + gy.len() + cells.len())
+        .map_err(|error| FiggyError::StateAllocationFailed {
+            resource: "heat map cell style table",
+            reason: error.to_string(),
+        })?;
+    let index = |base: u32| data_render::GridColumnGpu { base, len: 0 };
+    grid.extend(gx.iter().copied().map(index));
+    grid.extend(gy.iter().copied().map(index));
+    grid.extend(
+        cells
+            .iter()
+            .map(|&[x, y]| data_render::GridColumnGpu { base: x, len: y }),
+    );
+    let border = fill.cell_border.as_ref();
+    Ok(Some(CellStyleParams {
+        cell: [first, count(gx.len()), count(gy.len()), count(cells.len())],
+        cell_px: [
+            border.map_or(0.0, |b| b.width * scale),
+            gap * scale,
+            outlined.map_or(0.0, |o| o.width * scale),
+            0.0,
+        ],
+        border_color: border.map_or([0.0; 4], |b| premul(&b.color)),
+        outline_color: outlined.map_or([0.0; 4], |o| premul(&o.color)),
+    }))
 }

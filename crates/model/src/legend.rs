@@ -1730,6 +1730,9 @@ mod tests {
             mode: crate::data_config::FillMode::Continuous,
             shading: crate::data_config::Shading::Flat,
             opacity: 1.0,
+            cell_border: None,
+            cell_gaps: None,
+            outlined_cells: None,
         }
     }
 

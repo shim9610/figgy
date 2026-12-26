@@ -247,6 +247,15 @@ pub(crate) fn check_marks_series(panel: &Config, series: &SeriesConfig) -> Resul
             if field.contour.is_some() {
                 return refuse("contour lines");
             }
+            // Cell borders, gaps and outlines (#827) are drawn by the cell
+            // style's own fragment entry; the emit writes plain cells.
+            if field
+                .fill
+                .as_ref()
+                .is_some_and(|fill| fill.has_cell_style())
+            {
+                return refuse("cell borders, gaps or outlines");
+            }
             Ok(())
         }
         _ => refuse("a series kind without vector marks"),

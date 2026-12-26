@@ -376,6 +376,15 @@ impl PrepareContext<'_> {
                 kind: crate::RuleKind::StreamedTileMatrix,
             });
         }
+        // Nor to a heat map's cell style (#827, rule 8).
+        if crate::renderer::series::extract_field_fill(&series.render_type)
+            .is_some_and(|fill| fill.has_cell_style())
+        {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedHeatmapCellStyle,
+            });
+        }
         // Nor to range links (#357, rule 8): a link reads its bars' rows.
         if series.render_type.range_links().is_some() {
             return Err(FiggyError::InvalidSeriesConfig {

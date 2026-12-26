@@ -391,11 +391,23 @@ fn heat_maps_without_rectangles_are_refused() {
         GridLayout::Centers,
         flat().with_mode(FillMode::Bands),
     );
+    // Cell borders, gaps and outlines (#827) are drawn by their own entry.
+    let styled = heatmap(
+        "styled",
+        &columns,
+        MatrixOrientation::ColumnsAreX,
+        GridLayout::Centers,
+        flat().with_cell_border(Some(renderer::data_config::CellBorder::new(
+            Color::WHITE,
+            1.0,
+        ))),
+    );
     for (series, reason) in [
         (interpolated, "interpolated shading"),
         (banded, "a banded fill"),
         (hexagonal, "a hexagonal lattice"),
         (contoured, "contour lines"),
+        (styled, "cell borders, gaps or outlines"),
     ] {
         let id = series.series_id.to_string();
         let error = svg(&mut r, &chart, &[series], marks(1.0)).expect_err("refused");

@@ -1513,6 +1513,7 @@ mod tests {
             ("FIELD_MESH", dr::FIELD_FLAG_MESH),
             ("FIELD_FACE_VALUES", dr::FIELD_FLAG_FACE_VALUES),
             ("FIELD_DIAGONAL", dr::FIELD_FLAG_DIAGONAL),
+            ("FIELD_CELL_STYLE", dr::FIELD_FLAG_CELL_STYLE),
             ("MESH_VALUES", dr::tri_mesh::MESH_TABLE_VALUES as u32),
             ("MESH_INDICES", dr::tri_mesh::MESH_TABLE_INDICES as u32),
             ("VECTOR_FLAG_GRID", vector::VECTOR_FLAG_GRID),
@@ -1996,6 +1997,10 @@ mod tests {
                     z_min,
                     z_max,
                     image,
+                    cell,
+                    cell_px,
+                    border_color,
+                    outline_color,
                 }
             ),
             mirror!(
