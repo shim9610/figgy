@@ -249,29 +249,32 @@ impl RegisteredFonts {
     }
 
     /// This snapshot with `bytes` added, and the families the file declares.
-    /// The bytes are leaked only when the file has a usable face.
+    /// Owned bytes are leaked only when the file has a usable face; static
+    /// bytes are read where they are, never copied (#833).
     fn with_font(
         &self,
-        bytes: Vec<u8>,
+        bytes: FontBytes,
     ) -> Result<(Self, Vec<String>, &'static [u8]), crate::FiggyError> {
-        // Probe on a scratch database first, so a file without a usable face
-        // is dropped rather than leaked.
-        let bytes = Arc::new(bytes);
-        let mut probe = fontdb::Database::new();
-        let ids = probe.load_font_source(fontdb::Source::Binary(bytes.clone()));
-        if !ids
-            .iter()
-            .filter_map(|id| probe.face(*id))
-            .any(|face| !face.families.is_empty())
-        {
-            return Err(crate::FiggyError::InvalidFont {
-                reason: "the data contains no usable face",
-            });
-        }
-        drop(probe);
-        let bytes = Arc::try_unwrap(bytes)
-            .map_err(|_| crate::FiggyError::internal("font bytes are not shared after probing"))?;
-        let leaked: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+        let leaked: &'static [u8] = match bytes {
+            FontBytes::Static(bytes) => {
+                if !has_usable_face(Arc::new(bytes)) {
+                    return Err(no_usable_face());
+                }
+                bytes
+            }
+            FontBytes::Owned(bytes) => {
+                // Probe on a scratch database first, so a file without a
+                // usable face is dropped rather than leaked.
+                let bytes = Arc::new(bytes);
+                if !has_usable_face(bytes.clone()) {
+                    return Err(no_usable_face());
+                }
+                let bytes = Arc::try_unwrap(bytes).map_err(|_| {
+                    crate::FiggyError::internal("font bytes are not shared after probing")
+                })?;
+                Box::leak(bytes.into_boxed_slice())
+            }
+        };
 
         let mut next = self.clone();
         let source: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(leaked);
@@ -298,6 +301,39 @@ impl RegisteredFonts {
     }
 }
 
+/// The bytes of a font file to register: a vector the registry keeps (and
+/// leaks once), or a slice that already lives for the whole program, read in
+/// place (#833).
+enum FontBytes {
+    Owned(Vec<u8>),
+    Static(&'static [u8]),
+}
+
+impl FontBytes {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            FontBytes::Owned(bytes) => bytes,
+            FontBytes::Static(bytes) => bytes,
+        }
+    }
+}
+
+/// Whether `bytes` hold a face with a family name, probed on a scratch
+/// database that is dropped afterwards.
+fn has_usable_face(bytes: Arc<dyn AsRef<[u8]> + Send + Sync>) -> bool {
+    let mut probe = fontdb::Database::new();
+    let ids = probe.load_font_source(fontdb::Source::Binary(bytes));
+    ids.iter()
+        .filter_map(|id| probe.face(*id))
+        .any(|face| !face.families.is_empty())
+}
+
+fn no_usable_face() -> crate::FiggyError {
+    crate::FiggyError::InvalidFont {
+        reason: "the data contains no usable face",
+    }
+}
+
 /// The registered fonts and their registration state.
 struct FontRegistry {
     /// The current snapshot; read without a lock.
@@ -307,7 +343,7 @@ struct FontRegistry {
     ///
     /// This lock is the one approved exception to rule 4 (no lock-based
     /// synchronization; maintainer decision in #160, 2026-11-15). It is held
-    /// only inside [`register_font_bytes`]; lookups read the `fonts`
+    /// only inside [`register_font_bytes`] and [`register_font_static`]; lookups read the `fonts`
     /// `ArcSwap` snapshot and never take it. `ci/verify.py static` refuses
     /// every other `Mutex` and `RwLock` in product code.
     #[allow(
@@ -333,7 +369,7 @@ impl FontRegistry {
     /// publish when the bytes were new (`None` for a repeat).
     fn register(
         &self,
-        bytes: Vec<u8>,
+        bytes: FontBytes,
         generation: u64,
     ) -> Result<(Vec<String>, Option<u64>), crate::FiggyError> {
         let mut registered = self
@@ -369,6 +405,20 @@ fn font_registry() -> &'static FontRegistry {
 /// draw (per-character fallback), so registering a font can change text
 /// whose `font` names another family.
 pub fn register_font_bytes(bytes: Vec<u8>) -> crate::Result<Vec<String>> {
+    register_font(FontBytes::Owned(bytes))
+}
+
+/// [`register_font_bytes`] for bytes that live for the whole program, such
+/// as a font built into the binary with `include_bytes!` or one the host
+/// keeps for its own interface: the registry reads the slice where it is,
+/// with no copy (#833). The same rules, errors and idempotence as
+/// [`register_font_bytes`]; the same bytes registered through either call
+/// are one registration.
+pub fn register_font_static(bytes: &'static [u8]) -> crate::Result<Vec<String>> {
+    register_font(FontBytes::Static(bytes))
+}
+
+fn register_font(bytes: FontBytes) -> crate::Result<Vec<String>> {
     let generation = font_generation();
     let (families, successor) = font_registry().register(bytes, generation)?;
     let Some(successor) = successor else {
@@ -3205,7 +3255,7 @@ mod tests {
         let fonts = FontRegistry::new();
 
         let error = fonts
-            .register(EMBEDDED_REGULAR.to_vec(), u64::MAX)
+            .register(FontBytes::Owned(EMBEDDED_REGULAR.to_vec()), u64::MAX)
             .expect_err("exhausted generation must reject registration");
 
         assert!(matches!(
@@ -3222,7 +3272,7 @@ mod tests {
     fn a_file_without_a_usable_face_is_refused_without_publishing() {
         let fonts = FontRegistry::new();
         let error = fonts
-            .register(b"not a font".to_vec(), 0)
+            .register(FontBytes::Owned(b"not a font".to_vec()), 0)
             .expect_err("bytes that are no font must be refused");
         assert!(matches!(error, crate::FiggyError::InvalidFont { .. }));
         assert_eq!(fonts.fonts.load().db.faces().count(), 0);
@@ -3234,9 +3284,11 @@ mod tests {
         let fonts = FontRegistry::new();
         let bytes = EMBEDDED_REGULAR.to_vec();
 
-        let (first_families, first_generation) = fonts.register(bytes.clone(), 41).unwrap();
+        let (first_families, first_generation) =
+            fonts.register(FontBytes::Owned(bytes.clone()), 41).unwrap();
         let face_count = fonts.fonts.load().db.faces().count();
-        let (second_families, second_generation) = fonts.register(bytes, 42).unwrap();
+        let (second_families, second_generation) =
+            fonts.register(FontBytes::Owned(bytes), 42).unwrap();
 
         assert_eq!(first_families, ["Liberation Sans"]);
         assert_eq!(second_families, first_families);
@@ -3271,7 +3323,9 @@ mod tests {
     #[test]
     fn a_registered_face_reads_the_registered_bytes_themselves() {
         let fonts = FontRegistry::new();
-        fonts.register(EMBEDDED_BOLD.to_vec(), 0).unwrap();
+        fonts
+            .register(FontBytes::Owned(EMBEDDED_BOLD.to_vec()), 0)
+            .unwrap();
         let face = fonts
             .fonts
             .load()
@@ -3283,13 +3337,42 @@ mod tests {
         assert_eq!(face.data.len(), bytes.len());
     }
 
+    /// A static registration reads the caller's slice itself: the face's
+    /// data is the slice, nothing is copied or leaked (#833). The same bytes
+    /// registered as a vector afterwards are the same registration, and a
+    /// slice with no usable face is refused.
+    #[test]
+    fn a_static_registration_reads_the_slice_in_place() {
+        let fonts = FontRegistry::new();
+        let (families, generation) = fonts.register(FontBytes::Static(EMBEDDED_BOLD), 0).unwrap();
+        assert_eq!(families, ["Liberation Sans"]);
+        assert_eq!(generation, Some(1));
+        let face = fonts
+            .fonts
+            .load()
+            .lookup("Liberation Sans", true, false)
+            .unwrap();
+        assert_eq!(face.data.as_ptr(), EMBEDDED_BOLD.as_ptr());
+        assert_eq!(face.data.len(), EMBEDDED_BOLD.len());
+        let (again, repeat) = fonts
+            .register(FontBytes::Owned(EMBEDDED_BOLD.to_vec()), 1)
+            .unwrap();
+        assert_eq!((again, repeat), (families, None));
+        assert!(matches!(
+            fonts.register(FontBytes::Static(b"not a font"), 1),
+            Err(crate::FiggyError::InvalidFont { .. })
+        ));
+    }
+
     /// Readers holding the snapshot from before a registration keep it whole,
     /// and the next read sees the new font.
     #[test]
     fn a_registration_publishes_a_new_snapshot_and_keeps_the_old_one_readable() {
         let fonts = FontRegistry::new();
         let before = fonts.fonts.load_full();
-        fonts.register(EMBEDDED_ITALIC.to_vec(), 0).unwrap();
+        fonts
+            .register(FontBytes::Owned(EMBEDDED_ITALIC.to_vec()), 0)
+            .unwrap();
         assert!(before.lookup("Liberation Sans", false, true).is_none());
         assert!(
             fonts

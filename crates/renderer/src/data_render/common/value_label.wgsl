@@ -187,7 +187,8 @@ fn value_label_crosses(centre: vec2<f32>, size: vec2<f32>, dir: vec2<f32>) -> bo
 /// that would cross the data area's edge goes inside the bar's end.
 fn value_label_bar(row: u32, size: vec2<f32>, placement: u32) -> ValueLabelBox {
     let bar = category_bar(row, resolve_bar_style(category_geometry_style(), row));
-    return value_label_bar_at(row, bar, category_params.mode == CATEGORY_BAR_MODE_GROUPED, size, placement);
+    // Superimposed bars (#826) label outside like grouped ones.
+    return value_label_bar_at(row, bar, !category_stacks(), size, placement);
 }
 
 /// A range bar's label: the bar rule of `value_label_bar` at the bar's end,

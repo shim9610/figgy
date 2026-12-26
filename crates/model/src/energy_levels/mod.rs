@@ -2960,7 +2960,7 @@ mod wavelength_label_tests {
         WavelengthLabels {
             format: PlainNumberFormat {
                 decimals,
-                trim_zeros: false,
+                ..PlainNumberFormat::AUTO
             },
             unit: unit.map(Into::into),
             text: RichText::plain("", Color::from_rgb8(150, 90, 0), 11.0, "serif"),
@@ -3023,6 +3023,7 @@ mod wavelength_label_tests {
             format: PlainNumberFormat {
                 decimals: Some(4),
                 trim_zeros: true,
+                ..PlainNumberFormat::AUTO
             },
             ..labels(None, None)
         };
