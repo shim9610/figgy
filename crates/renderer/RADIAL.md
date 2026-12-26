@@ -49,6 +49,7 @@ changed.
 | `radial_chart_ref(id)?.chart()` | The stored document, what a host saves |
 | `RadialChartMut::set_chart()` / `edit_chart()` | Replace or edit the document; validated first, a refusal changes nothing |
 | `RadialChartMut::prepare()` | Reads the model and returns an immutable `Arc<RadialFrame>` |
+| `RadialChartMut::prepare_visible()` / `prepare_frame_annotations()` | A frame, and its annotation layer, that draws only a window of the chart, for a chart past the texture limit (#615) |
 | `RadialFrame::draw()` / `draw_in()` | Draws into a render pass the host opened: the whole target, or a region of it |
 | `RadialFrame::pick()` | A request to pick, on the GPU, the slice visible in that frame. `RadialPickTicket::resolve()` returns the result |
 | `export_rgba()` / `export_png()` / `export_svg()` / `export_pdf()` | Draws the current model and returns it. `ExportOptions` sets the scale and background |
@@ -122,11 +123,32 @@ the colour its samples share, or analytic coverage of the slice edges and
 outline (#41, #454). Bevels, creases and tilted side walls keep the samples.
 `scale` is at least 0.5, and the target's
 actual size follows it. There is no upper limit; if the actual size exceeds
-the device's texture size limit, an error is returned. The host decides the
+the device's texture size limit, `prepare` and every export return
+`RadialError::TextureLimit`, which names the asked size and the limit. The
+host decides the
 clear/load policy of its render pass. Transparent backgrounds are supported.
 The logical size is at least 160 pixels in each of width and height. The
-actual size is `round(logical size × scale)` and cannot exceed the device's
-texture size limit.
+actual size is `round(logical size × scale)`.
+
+A chart larger than the device's texture limit can still be shown in part
+(#615): `renderer.radial_chart(id)?.prepare_visible(size, scale, visible,
+guides)` lays the chart out whole but rasters its labels for `visible`
+alone, a `layout::Rect` in the chart's physical pixels (the part of the
+widget that the host's clip leaves), and only `visible` has to fit the
+limit. The frame keeps the chart's `size()`, its picks, hit map and
+decorations answer for the whole chart, and it is drawn into an area of
+that size as any frame is (`draw_to` with the host's offset and clip); it
+paints only `frame.window()`. Its annotation layer comes from
+`prepare_frame_annotations(&frame, guides)`, which covers the same
+window. The window's pixels are the whole chart's there, byte for byte at
+1x and 2x, except that a stroke of the annotation layer the window cuts may
+round its antialiasing differently at a few pixels. Each new window rasters
+the labels again, so a host that scrolls keeps a window larger than what it
+shows (the egui `PieChart` grows the shown part by half its size on each
+side) and only uses windows for a chart past the limit. A `visible` that is
+empty or reaches past the chart is refused with
+`RuleKind::RadialVisibleWindow`. Exports draw the whole chart and still
+need it to fit.
 
 `draw` places the frame at the target's top-left corner, in a target of
 `frame.size()`. To place the chart in part of a larger target, such as a UI
@@ -829,6 +851,7 @@ skipped, without changing the document or the selection
 | `radial_chart_ref(id)?.chart()` | 저장된 문서. 호스트는 이것을 저장한다 |
 | `RadialChartMut::set_chart()` / `edit_chart()` | 문서를 바꾸거나 고친다. 먼저 검증하며, 거절되면 아무것도 바뀌지 않는다 |
 | `RadialChartMut::prepare()` | 모델을 읽고 불변 `Arc<RadialFrame>` 반환 |
+| `RadialChartMut::prepare_visible()` / `prepare_frame_annotations()` | 차트의 한 창만 그리는 프레임과 그 주석 층. 텍스처 한도를 넘는 차트용(#615) |
 | `RadialFrame::draw()` / `draw_in()` | 호스트가 연 render pass의 타깃 전체 또는 그 일부 영역에 그리기 |
 | `RadialFrame::pick()` | 해당 프레임에서 보이는 조각을 GPU에서 고르는 요청. `RadialPickTicket::resolve()`가 결과를 돌려준다 |
 | `export_rgba()` / `export_png()` / `export_svg()` / `export_pdf()` | 현재 모델을 그려 반환. 배율과 배경은 `ExportOptions`로 정한다 |
@@ -890,8 +913,23 @@ std::fs::write("donut.png", encode_png(&image)?)?;
 그 조각의 외곽선을 찾는다. 표본이 맞은 면(같은 조각, 같은 법선)마다 재질 조명은 픽셀당 한 번 계산하고
 그 면이 덮은 표본 수만큼 반영하며, 부드러운 그림자도 픽셀당 한 번 계산한다(#349). 모든 표본이 같은 색을 낼 픽셀(평평한 윗면 한 곳의 안쪽이나 배경)과, 조각이 평평한 윗면뿐인 차트(깊이가 없거나, 기울지 않고 베벨이 없는 차트)의 가장자리 픽셀은 광선 하나로 그린다. 표본들이 낼 색을 그대로 쓰거나, 조각 경계와 외곽선의 해석적 피복을 쓴다(#41, #454). 베벨, 꺾인 모서리, 기울어진 옆면은 표본을 그대로 쓴다. `scale`은 0.5 이상이며 타깃의 실제 크기도 함께 맞춘다. 상한은 없고, 실제 크기가 장치의 텍스처 크기 한도를 넘으면 오류를 돌려준다.
 호스트 render pass의 clear/load 정책은 호스트가 정한다. 투명 배경도 지원한다.
-논리 크기는 가로·세로 각각 최소 160픽셀이다. 실제 크기는 `round(논리 크기 × scale)`이며
-장치의 텍스처 크기 한도를 넘을 수 없다.
+논리 크기는 가로·세로 각각 최소 160픽셀이다. 실제 크기는 `round(논리 크기 × scale)`이다.
+실제 크기가 텍스처 한도를 넘으면 `prepare`와 모든 내보내기가 요청 크기와 한도를 적은
+`RadialError::TextureLimit`을 돌려준다.
+
+한도보다 큰 차트도 일부는 화면에 그릴 수 있다(#615).
+`renderer.radial_chart(id)?.prepare_visible(size, scale, visible, guides)`는 차트 전체를
+배치하되 라벨은 `visible`(차트의 물리 픽셀 단위 `layout::Rect`, 호스트의 clip이 남긴 위젯
+부분)에만 래스터하며, 한도에 맞아야 하는 것은 `visible`뿐이다. 프레임의 `size()`는 차트
+크기 그대로이고 피킹, 히트맵, 장식은 차트 전체에 대해 답한다. 그리는 방법도 다른 프레임과
+같아서 그 크기의 영역에 그리며(`draw_to`에 호스트의 offset과 clip), 실제로 칠하는 곳은
+`frame.window()`뿐이다. 주석 층은 같은 창을 덮는 `prepare_frame_annotations(&frame, guides)`로
+받는다. 창 안의 픽셀은 1x와 2x에서 전체 차트의 그 자리 픽셀과 바이트 단위로 같다. 다만 창이
+자른 주석 선은 몇 픽셀에서 안티에일리어싱이 다르게 반올림될 수 있다. 창이 바뀔 때마다 라벨을
+다시 래스터하므로, 스크롤하는 호스트는 보이는 부분보다 큰 창을 두고(egui `PieChart`는 보이는
+부분을 양쪽으로 그 크기의 절반씩 늘린다) 한도를 넘는 차트에만 창을 쓴다. 비었거나 차트 밖으로
+나가는 `visible`은 `RuleKind::RadialVisibleWindow`로 거절한다. 내보내기는 차트 전체를 그리므로
+여전히 한도에 맞아야 한다.
 
 `draw`는 `frame.size()` 크기 타깃의 왼쪽 위에 프레임을 그린다. 호스트 pass 안의 UI 영역처럼 더 큰
 타깃의 일부에 넣으려면 `frame.draw_in(&mut pass, target_size, area)`를 호출한다(#572). 직교 좌표

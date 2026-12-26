@@ -66,6 +66,9 @@ impl AxisViewState {
             category_groups: _,
             // The window is the range of a categorical axis (`data_range`).
             category_window: _,
+            // A view moves the window; the slot order stays on the axis,
+            // like the cut ranges (#648).
+            category_order: _,
             // Where the line is drawn, not how data maps.
             cross_at: _,
             // Which ticks a log axis draws, not how data maps.

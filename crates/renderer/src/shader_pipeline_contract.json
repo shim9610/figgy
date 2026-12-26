@@ -5373,6 +5373,18 @@
       "descriptor": {
         "compute": {
           "constants": {},
+          "entryPoint": "pick_reduce_tile_matrix"
+        },
+        "label": "figgy tile matrix data pick reduction pipeline",
+        "layout": 42
+      },
+      "kind": "compute",
+      "source": "bafd87330d199c13"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
           "entryPoint": "pick_reduce_tri_mesh"
         },
         "label": "figgy triangle mesh data pick reduction pipeline",
@@ -5380,6 +5392,18 @@
       },
       "kind": "compute",
       "source": "da588417077022ca"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
+          "entryPoint": "pick_tile_matrix"
+        },
+        "label": "figgy tile matrix data pick pipeline",
+        "layout": 42
+      },
+      "kind": "compute",
+      "source": "bafd87330d199c13"
     },
     {
       "descriptor": {
@@ -8085,7 +8109,7 @@
         }
       },
       "kind": "render",
-      "source": "09b56ec7457ea550"
+      "source": "7fd6dfd43415a4c0"
     },
     {
       "descriptor": {
@@ -8131,7 +8155,7 @@
         }
       },
       "kind": "render",
-      "source": "09b56ec7457ea550"
+      "source": "7fd6dfd43415a4c0"
     },
     {
       "descriptor": {
@@ -22834,6 +22858,190 @@
       },
       "kind": "render",
       "source": "064e1ca3de9050ec"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_tile_matrix",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy tile matrix pipeline",
+        "layout": 35,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_tile_matrix"
+        }
+      },
+      "kind": "render",
+      "source": "bafd87330d199c13"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_tile_matrix",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy tile matrix pipeline",
+        "layout": 35,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_tile_matrix"
+        }
+      },
+      "kind": "render",
+      "source": "bafd87330d199c13"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_tile_matrix_selection",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy selected tile matrix entry pipeline",
+        "layout": 35,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_tile_matrix_selection"
+        }
+      },
+      "kind": "render",
+      "source": "bafd87330d199c13"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_tile_matrix_selection",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy selected tile matrix entry pipeline",
+        "layout": 35,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_tile_matrix_selection"
+        }
+      },
+      "kind": "render",
+      "source": "bafd87330d199c13"
     },
     {
       "descriptor": {

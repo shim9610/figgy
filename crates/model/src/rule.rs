@@ -216,6 +216,22 @@ rule_kinds! {
         GenomicRangeBarPosition => "range bars run along a genomic axis; their position axis is not genomic",
         GenomicRangeBarLabels => "range bars on a genomic axis draw no value labels",
         GenomicDrawStyle => "a chart with a genomic axis is drawn in the Precise style",
+        TileMatrixGlyphs => "a tile matrix series needs at least one glyph",
+        TileGlyphBounds => "a tile glyph's bounds are fractions of its cell in 0..=1, with x0 < x1 and y0 < y1",
+        TileGlyphName => "a tile glyph's name is one line of at most 160 characters",
+        TileGlyphStyle => "a tile glyph's colours have every channel in 0..=1 and its outline a width in 0..=24",
+        TileMatrixDenseColumns => "a dense tile matrix has at least one column",
+        TileMatrixCellGap => "a tile matrix cell gap is in 0..=64 logical pixels",
+        TileMatrixSizeMap => "a tile size map has a finite, non-empty domain and fractions in 0..=1",
+        TileMatrixChart => "a tile matrix series is drawn on a rectangular chart, not a polar, ternary, parallel or 3D one",
+        TileMatrixColumns => "a sparse tile matrix names its column (x_column) and row (y_column) index columns and a dense one names neither and reads a glyph, colour or size column; it reads no z or segment column",
+        TileMatrixAxes => "a tile matrix is drawn on categorical or linear numeric axes, unbroken and not genomic",
+        TileMatrixBackground => "a tile matrix background needs categorical x and y axes, or the dense layout",
+        TileMatrixColorMap => "a colour-mapped tile matrix needs the chart's colorbar",
+        CategoryOrderLength => "a category order names every category of its axis exactly once",
+        CategoryOrderSeries => "only tile matrix series are drawn on an axis with a category order",
+        CategoryOrderGroups => "an axis with a category order has no category groups",
+        StreamedTileMatrix => "tile matrix series require GPU-resident columns; streamed sources are not supported",
         AxisUnitTimestamp => "an axis with timestamp labels cannot have a unit",
         AxisUnitCategorical => "a categorical axis cannot have a unit",
         SeriesIdEmpty => "series_id must not be empty",
@@ -352,6 +368,8 @@ rule_kinds! {
         MonotonicMappingEdit => "a monotonic chart's x range, x scale, breaks, direction and plot area change only through its monotonic calls",
         MonotonicRange => "a monotonic series' x range must be finite and increasing",
         MonotonicGroupRepeated => "a call that takes several monotonic groups names each group once",
+        MonotonicFollowSpan => "a monotonic follow span must be finite and greater than zero",
+        MonotonicFollowMixed => "the series of one monotonic group follow alike: all with the same span or none",
         VectorPixels => "vector width_px, head_length_px, head_width_px and min_length_px must be finite and non-negative",
         VectorScale => "vector scale must be finite and non-zero",
         PointSizeMapDomain => "point size map domain must be finite with domain_min < domain_max",
@@ -586,6 +604,7 @@ rule_kinds! {
         RadialLabelWithoutText => "a shown radial label has no text; call RadialChart::format_labels after editing slices, or normalize_labels on a loaded document",
         RadialCanvasSize => "radial canvas must be at least 160x160; scale must be at least 0.5",
         RadialTextureLimit => "radial output exceeds the device texture limit",
+        RadialVisibleWindow => "a radial chart's visible window must be a non-empty part of the chart",
         RadialReadbackLimit => "radial readback exceeds the device buffer limit",
         TriMeshNeedsColorbar => "a triangle mesh series needs Config.colorbar: it owns the z range and colormap, so without it there is no value to draw",
         StreamlineColorMapNeedsColorbar => "colour-mapped streamlines need Config.colorbar: it owns the z range and colormap, so without it there is no colour to draw",
@@ -692,6 +711,13 @@ rule_kinds! {
             len: u64,
             positions: u64,
             position_column: String,
+        },
+        /// A tile matrix column does not hold one value per entry (#648):
+        /// `entries` is the length of the first column the series reads.
+        TileMatrixColumnLength {
+            column: String,
+            len: u64,
+            entries: u64,
         },
         /// A point value map column (`what`) is shorter than the scatter.
         PointMapColumnShort {
@@ -904,6 +930,14 @@ impl RuleKind {
             } => write!(
                 f,
                 "range bar column {column:?} has {len} values for the {positions} positions of {position_column:?}; it needs one per row"
+            ),
+            Self::TileMatrixColumnLength {
+                column,
+                len,
+                entries,
+            } => write!(
+                f,
+                "tile matrix column {column:?} has {len} values for {entries} entries; every column of the series holds one value per entry"
             ),
             Self::PointMapColumnShort {
                 what,
@@ -1657,6 +1691,70 @@ mod tests {
                 "a chart with a genomic axis is drawn in the Precise style",
             ),
             (
+                RuleKind::TileMatrixGlyphs,
+                "a tile matrix series needs at least one glyph",
+            ),
+            (
+                RuleKind::TileGlyphBounds,
+                "a tile glyph's bounds are fractions of its cell in 0..=1, with x0 < x1 and y0 < y1",
+            ),
+            (
+                RuleKind::TileGlyphName,
+                "a tile glyph's name is one line of at most 160 characters",
+            ),
+            (
+                RuleKind::TileGlyphStyle,
+                "a tile glyph's colours have every channel in 0..=1 and its outline a width in 0..=24",
+            ),
+            (
+                RuleKind::TileMatrixDenseColumns,
+                "a dense tile matrix has at least one column",
+            ),
+            (
+                RuleKind::TileMatrixCellGap,
+                "a tile matrix cell gap is in 0..=64 logical pixels",
+            ),
+            (
+                RuleKind::TileMatrixSizeMap,
+                "a tile size map has a finite, non-empty domain and fractions in 0..=1",
+            ),
+            (
+                RuleKind::TileMatrixChart,
+                "a tile matrix series is drawn on a rectangular chart, not a polar, ternary, parallel or 3D one",
+            ),
+            (
+                RuleKind::TileMatrixColumns,
+                "a sparse tile matrix names its column (x_column) and row (y_column) index columns and a dense one names neither and reads a glyph, colour or size column; it reads no z or segment column",
+            ),
+            (
+                RuleKind::TileMatrixAxes,
+                "a tile matrix is drawn on categorical or linear numeric axes, unbroken and not genomic",
+            ),
+            (
+                RuleKind::TileMatrixBackground,
+                "a tile matrix background needs categorical x and y axes, or the dense layout",
+            ),
+            (
+                RuleKind::TileMatrixColorMap,
+                "a colour-mapped tile matrix needs the chart's colorbar",
+            ),
+            (
+                RuleKind::CategoryOrderLength,
+                "a category order names every category of its axis exactly once",
+            ),
+            (
+                RuleKind::CategoryOrderSeries,
+                "only tile matrix series are drawn on an axis with a category order",
+            ),
+            (
+                RuleKind::CategoryOrderGroups,
+                "an axis with a category order has no category groups",
+            ),
+            (
+                RuleKind::StreamedTileMatrix,
+                "tile matrix series require GPU-resident columns; streamed sources are not supported",
+            ),
+            (
                 RuleKind::AxisUnitTimestamp,
                 "an axis with timestamp labels cannot have a unit",
             ),
@@ -2098,6 +2196,14 @@ mod tests {
             (
                 RuleKind::MonotonicGroupRepeated,
                 "a call that takes several monotonic groups names each group once",
+            ),
+            (
+                RuleKind::MonotonicFollowSpan,
+                "a monotonic follow span must be finite and greater than zero",
+            ),
+            (
+                RuleKind::MonotonicFollowMixed,
+                "the series of one monotonic group follow alike: all with the same span or none",
             ),
             (
                 RuleKind::VectorPixels,
@@ -2985,6 +3091,10 @@ mod tests {
                 "radial output exceeds the device texture limit",
             ),
             (
+                RuleKind::RadialVisibleWindow,
+                "a radial chart's visible window must be a non-empty part of the chart",
+            ),
+            (
                 RuleKind::RadialReadbackLimit,
                 "radial readback exceeds the device buffer limit",
             ),
@@ -3290,6 +3400,14 @@ mod tests {
                     position_column: "position_column_v".into(),
                 },
                 "range bar column \"column_v\" has 3614 values for the 3615 positions of \"position_column_v\"; it needs one per row",
+            ),
+            (
+                RuleKind::TileMatrixColumnLength {
+                    column: "column_v".into(),
+                    len: 3,
+                    entries: 4,
+                },
+                "tile matrix column \"column_v\" has 3 values for 4 entries; every column of the series holds one value per entry",
             ),
             (
                 RuleKind::PointMapColumnShort {

@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 126;
+pub const FRAGMENT_COUNT: usize = 128;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -197,6 +197,8 @@ fragment_table!(
     "data_render/surface_mesh/surface_input_mesh.wgsl",
     "data_render/surface_mesh/surface_params.wgsl",
     "data_render/ternary_region.wgsl",
+    "data_render/tile_matrix/tile_entry.wgsl",
+    "data_render/tile_matrix/tile_input.wgsl",
     "data_render/tri_mesh/mesh_entry.wgsl",
     "data_render/tri_mesh/mesh_floor.wgsl",
     "data_render/tri_mesh/mesh_input.wgsl",
@@ -463,6 +465,11 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ("bar_emit", crate::data_render::BAR_EMIT_SHADER_BY_SET.full),
     ("field", crate::data_render::FIELD_SHADER),
     ("tri_mesh", crate::data_render::tri_mesh::TRI_MESH_SHADER),
+    #[cfg(feature = "tile_matrix")]
+    (
+        "tile_matrix",
+        crate::data_render::tile_matrix::TILE_MATRIX_SHADER,
+    ),
     ("surface", crate::data_render::surface_mesh::SURFACE_SHADER),
     (
         "tri_surface",
@@ -575,6 +582,11 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     (
         "tri_mesh",
         crate::data_render::tri_mesh::TRI_MESH_SHADER_BY_SET,
+    ),
+    #[cfg(feature = "tile_matrix")]
+    (
+        "tile_matrix",
+        crate::data_render::tile_matrix::TILE_MATRIX_SHADER_BY_SET,
     ),
     (
         "surface",

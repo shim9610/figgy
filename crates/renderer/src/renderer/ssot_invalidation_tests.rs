@@ -2315,6 +2315,7 @@ fn config_fields_are_classified() {
         category_bands: _, // category_edits(): bottom Changed, top Unchanged
         genomic: _, // genomic_axis_edits(): segments/order/gap rewrite the start table, no upload
         extra_ticks: _, // extra_tick_edits(): Prefix
+        category_order: _, // ssot_category_order_edits_*: rewrites the lane table, no upload
     } = model::internal::fields::axis_options(top_x);
     let model::internal::fields::LabelStyleFields {
         visible: _,
@@ -4240,6 +4241,129 @@ fn ssot_genomic_axis_edits_rewrite_the_start_table_without_upload() {
         check(
             updated.raster != revisions.raster,
             "axis chrome was not redrawn",
+        );
+        check(
+            updated.series == revisions.series && updated.data == revisions.data,
+            "an axis edit changed the series or data revision",
+        );
+        check(
+            r.gpu_memory_usage()
+                .creations_of(GpuResourceKind::ColumnPool)
+                == memory.creations_of(GpuResourceKind::ColumnPool),
+            "an axis edit allocated column memory",
+        );
+        let (again, _) = frame(&mut r, id, true);
+        check(again == actual, "second frame changed after the first");
+    }
+    drop(_fonts);
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[cfg(feature = "tile_matrix")]
+fn tile_matrix_fixture(config: &Config) -> (Renderer, ChartId) {
+    use crate::data_config::{TileGlyph, TileMatrixSeries};
+    let (device, queue) = data_render::shared_device().unwrap();
+    let mut r = Renderer::try_new_with_sample_count(
+        RendererDevice::new(device, queue).expect("figgy poll thread"),
+        wgpu::TextureFormat::Rgba8Unorm,
+        4096,
+        1,
+    )
+    .unwrap();
+    r.add_column("col", &vec![0u32, 1, 2, 2]).unwrap();
+    r.add_column("row", &vec![0u32, 1, 0, 1]).unwrap();
+    r.add_column("glyph", &vec![0u32, 1, 1, 0]).unwrap();
+    let series = SeriesConfig::new(
+        "tiles",
+        "col",
+        "row",
+        DataRenderType::TileMatrix(
+            TileMatrixSeries::new(vec![
+                TileGlyph::new("a", Color::new(1.0, 0.0, 0.0, 1.0)),
+                TileGlyph::new("b", Color::new(0.0, 0.0, 1.0, 1.0)),
+            ])
+            .with_glyph_column(Some("glyph".into()))
+            .with_background(Some(Color::new(0.5, 0.5, 0.5, 1.0))),
+        ),
+    );
+    let id = r.register_chart(config.clone(), vec![series]).unwrap();
+    (r, id)
+}
+
+/// `AxisOptions::category_order` on either axis of a tile matrix (#648):
+/// a reorder moves cells, so the view revision bumps and the order table is
+/// written again, and no column is uploaded or allocated; the first frame
+/// after the edit equals a fresh render.
+#[cfg(feature = "tile_matrix")]
+#[test]
+fn ssot_category_order_edits_rewrite_the_lane_table_without_upload() {
+    use crate::config::Category;
+    use std::sync::Arc;
+    let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
+        .lock()
+        .unwrap();
+    let mut c = baseline();
+    c.bottom_x.categories = Some(
+        ["s0", "s1", "s2"]
+            .iter()
+            .map(|n| Category::new(*n, *n))
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    c.left_y.categories = Some(
+        ["g0", "g1"]
+            .iter()
+            .map(|n| Category::new(*n, *n))
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    let cases: [(&str, fn(&mut Config)); 3] = [
+        ("bottom_x.category_order", |c| {
+            c.bottom_x.category_order = Some(Arc::from([2u32, 0, 1]))
+        }),
+        ("left_y.category_order", |c| {
+            c.left_y.category_order = Some(Arc::from([1u32, 0]))
+        }),
+        ("bottom_x.category_order (back to identity)", |c| {
+            c.bottom_x.category_order = Some(Arc::from([0u32, 1, 2]))
+        }),
+    ];
+    let mut failures = Vec::new();
+    for (name, apply) in cases {
+        let (mut r, id) = tile_matrix_fixture(&c);
+        let (before, _) = frame(&mut r, id, true);
+        let memory = r.gpu_memory_usage();
+        let revisions = r.chart_states[&id].revisions;
+        let mut next = c.clone();
+        apply(&mut next);
+        assert_ne!(next, c, "{name} must edit the config");
+        r.set_chart_config(id, next.clone()).unwrap();
+        let updated = r.chart_states[&id].revisions;
+        let (actual, _) = frame(&mut r, id, true);
+        let (mut fresh, fresh_id) = tile_matrix_fixture(&next);
+        let (expected, _) = frame(&mut fresh, fresh_id, true);
+        let identity = name.contains("identity");
+        let mut check = |ok: bool, msg: &str| {
+            if !ok {
+                failures.push(format!("{name}: {msg}"));
+            }
+        };
+        check(
+            actual == expected,
+            "first updated frame differs from a fresh render",
+        );
+        check(
+            (actual != before) != identity,
+            "a reorder must change pixels, the identity order must not",
+        );
+        check(
+            updated.view != revisions.view,
+            "the view revision did not bump",
         );
         check(
             updated.series == revisions.series && updated.data == revisions.data,
