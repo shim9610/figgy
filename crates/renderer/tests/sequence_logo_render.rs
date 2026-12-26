@@ -570,3 +570,111 @@ fn a_large_logo_draws_and_picks_without_a_cap() {
         other => panic!("{other:?}"),
     }
 }
+
+/// A registered logo follows its SSOT: editing a letter, the stack order
+/// or the chart area of the registered chart redraws it as a fresh chart
+/// of the edited state draws, at 1x and 2x, and the letters stretch to the
+/// resized bars.
+#[test]
+fn a_registered_logo_follows_letter_order_and_size_edits() {
+    let mut r = renderer();
+    let series = three(&mut r, true);
+    let chart = chart(3, 0.0, 7.0, CategoryBarMode::Stacked, StackOrder::Ascending);
+    let id = r
+        .register_chart(chart.config().clone(), series.clone())
+        .unwrap();
+    let registered = |r: &mut Renderer, scale: f32| {
+        r.export_rgba(
+            renderer::ExportSource::Registered(id),
+            renderer::ExportOptions::panel(scale),
+        )
+        .block_on()
+        .unwrap()
+    };
+    for scale in [1.0f32, 2.0] {
+        let a = registered(&mut r, scale);
+        let b = export(&mut r, &chart, &series, scale);
+        assert!(a.rgba == b.rgba, "registered {scale}x");
+    }
+    // A letter edit: B draws a G, and C draws no letter.
+    let mut edited = series.clone();
+    edited[1] = bars("B", "b", GREEN, Some('G'));
+    edited[2] = bars("C", "c", BLUE, None);
+    let before = registered(&mut r, 1.0);
+    r.chart_mut(id).unwrap().set_series(edited.clone()).unwrap();
+    for scale in [1.0f32, 2.0] {
+        let a = registered(&mut r, scale);
+        let b = export(&mut r, &chart, &edited, scale);
+        assert!(a.rgba == b.rgba, "letter edit {scale}x");
+    }
+    assert!(
+        registered(&mut r, 1.0).rgba != before.rgba,
+        "letter edit drew"
+    );
+    // A stack order edit: series order stands A first in every category,
+    // where ascending stood C (1) first in category 2.
+    let ascending = registered(&mut r, 1.0);
+    let series_order = chart_with(&chart, |c| {
+        c.set_bar_groups(Some(
+            BarGroups::new()
+                .with_mode(CategoryBarMode::Stacked)
+                .with_group_width(0.8)
+                .with_stack_order(StackOrder::Series),
+        ))
+    });
+    r.chart_mut(id)
+        .unwrap()
+        .set_config(series_order.config().clone())
+        .unwrap();
+    for scale in [1.0f32, 2.0] {
+        let a = registered(&mut r, scale);
+        let b = export(&mut r, &series_order, &edited, scale);
+        assert!(a.rgba == b.rgba, "order edit {scale}x");
+    }
+    assert!(
+        registered(&mut r, 1.0).rgba != ascending.rgba,
+        "order edit drew"
+    );
+    // A resize: a wider and taller chart area; the bars and their letters
+    // follow it.
+    let resized = chart_with(&series_order, |c| {
+        c.chart_area = ChartArea(Rect {
+            x: 0,
+            y: 0,
+            width: WIDTH + 160,
+            height: HEIGHT + 90,
+        })
+    });
+    r.chart_mut(id)
+        .unwrap()
+        .set_config(resized.config().clone())
+        .unwrap();
+    for scale in [1.0f32, 2.0] {
+        let a = registered(&mut r, scale);
+        let b = export(&mut r, &resized, &edited, scale);
+        assert_eq!(a.width, ((WIDTH + 160) as f32 * scale) as u32);
+        assert_eq!(a.height, ((HEIGHT + 90) as f32 * scale) as u32);
+        assert!(a.rgba == b.rgba, "resize {scale}x");
+        // A's ink reaches the top of its bar in category 0 (0..3).
+        let (x0, y_top) = to_px(&resized, -0.4, 3.0, scale);
+        let (x1, y_base) = to_px(&resized, 0.4, 0.0, scale);
+        let ink = bbox(
+            &a,
+            (x0 as u32, (y_top - 4.0) as u32, x1 as u32, y_base as u32),
+            is_red,
+        )
+        .expect("A's letter");
+        assert!(
+            (f64::from(ink.1) - y_top).abs() <= 2.0 * f64::from(scale),
+            "{scale}x A top {ink:?} at {y_top}"
+        );
+    }
+    r.chart_mut(id).unwrap().remove().unwrap();
+}
+
+/// `chart`'s config with `edit` applied, as a new chart.
+fn chart_with(chart: &Chart, edit: impl FnOnce(&mut renderer::Config)) -> Chart {
+    let mut config = chart.config().clone();
+    edit(&mut config);
+    Chart::new(config)
+}
