@@ -132,6 +132,9 @@ images are actual native renderer output. GIFs show exported animation frames.
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#pca-biplot"><img src="crates/renderer/assets/thumbs/gallery-biplot.png" alt="PCA biplot of 150 samples with gene loadings" width="160"></a><br><sub>PCA biplot</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#swimmer-plot"><img src="crates/renderer/assets/thumbs/gallery-swimmer.png" alt="Swimmer plot of 28 patients' time on treatment" width="160"></a><br><sub>Swimmer plot</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#spider-plot"><img src="crates/renderer/assets/thumbs/gallery-spider.png" alt="Spider plot of the same patients' change in target lesions" width="160"></a><br><sub>Spider plot</sub></td>
+
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#phylogeny-with-annotation-tracks"><img src="crates/renderer/assets/thumbs/gallery-phylo-tracks.png" alt="Dated phylogeny of 48 genomes with region and mutation tracks" width="160"></a><br><sub>Phylogeny with tracks</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#circular-phylogeny"><img src="crates/renderer/assets/thumbs/gallery-phylo-circular.png" alt="The same tree drawn as a circular tree" width="160"></a><br><sub>Circular phylogeny</sub></td>
 </tr>
 </table>
 
