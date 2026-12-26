@@ -617,7 +617,7 @@ impl Renderer {
     /// A polygon series' polygons for the typed data pick (#650), at the
     /// pick's display scale: the polygon entry walks them over a group 2
     /// built as the draw's, with the neutral colour map (a pick reads no
-    /// colour).
+    /// colour), after the pick builds the edge index in its own frame.
     pub(super) fn polygon_data_pick(
         &mut self,
         request: GpuPickRequest,
@@ -634,13 +634,19 @@ impl Renderer {
         else {
             return Ok(());
         };
-        let (polygon_bg, charge) = data_render::polygon::create_polygon_bind_group(
+        let data_render::polygon::PolygonBindGroups {
+            bind_group: polygon_bg,
+            build_bind_group,
+            charge,
+        } = data_render::polygon::create_polygon_bind_group(
             &self.gpu_ledger,
             &self.device,
             &self.polygon_bgl,
+            &self.polygon_index_bgl,
             pool.buffer(),
             &params,
             &self.neutral_point_value_map_buffers,
+            crate::renderer::prepare::polygon_indexed(pool, cfg),
         )?;
         data_series.push(crate::gpu_data_pick::GpuDataPickSeries {
             source_id: cfg.source_id.clone(),
@@ -648,8 +654,15 @@ impl Renderer {
             paint_order,
             geometry: crate::gpu_data_pick::GpuDataPickGeometry::Polygon {
                 polygon_bg,
+                build_bind_group,
                 charge,
                 polygons: params.bases[3],
+                // A series whose polygons hold no run builds no index.
+                vertices: if crate::renderer::prepare::polygon_indexed(pool, cfg) {
+                    params.color[2]
+                } else {
+                    0
+                },
             },
         });
         Ok(())

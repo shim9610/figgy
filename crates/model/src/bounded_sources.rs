@@ -1023,6 +1023,7 @@ fn legacy_config(chrome: &LegacyChrome<'_>) -> Config {
             visible: !title.is_empty(),
             offset_x: 0.0,
             offset_y: 0.0,
+            angle_degrees: None,
         };
         axis.line_color = chrome.text_color;
         axis.line_width = 1.0;
@@ -1552,6 +1553,7 @@ impl Config {
                 visible: false,
                 offset_x: 0.0,
                 offset_y: 0.0,
+                angle_degrees: None,
             };
             axis.line_width = 1.0;
         };

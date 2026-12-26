@@ -469,6 +469,15 @@ pub enum AnnotationKind {
             )
         )]
         align: NoteAlign,
+        /// The block's angle in degrees, clockwise on screen, `-90..=90`
+        /// (#819). The block, its box included, turns about the anchor;
+        /// picking and dragging follow the turned block. `None` (the
+        /// default, omitted from JSON) keeps it level.
+        #[cfg_attr(
+            feature = "serde",
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
+        angle_degrees: Option<f32>,
     },
     /// A shaft from `from` to `to` with a head at `to`, and an optional
     /// label centred beside the shaft's midpoint. Drawn on the overlay.
@@ -718,6 +727,7 @@ impl AnnotationLayer {
             text,
             box_style: None,
             align: corner,
+            angle_degrees: None,
         }));
         self.items.len() - 1
     }
@@ -839,6 +849,10 @@ impl Annotation {
         match &self.kind {
             AnnotationKind::ReferenceLine { style, .. } => style.validate(),
             AnnotationKind::Span { fill, .. } => validate_color(*fill),
+            AnnotationKind::Text {
+                angle_degrees: Some(angle),
+                ..
+            } if !crate::validate::text_angle_in_range(*angle) => Err(crate::RuleKind::TextAngle),
             AnnotationKind::Text { box_style, .. } => match box_style {
                 Some(b) => {
                     validate_color(b.fill)?;
@@ -2496,6 +2510,26 @@ fn placed_label<'a>(text: &'a RichText, rect: RectF, measured: &MeasuredText) ->
     }
 }
 
+/// The corners of `rect` turned by `degrees` (clockwise on screen) about
+/// `pivot`, in drawing order (#819).
+fn turned_quad(rect: RectF, pivot: [f32; 2], degrees: f32) -> [[f32; 2]; 4] {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let turn = |x: f32, y: f32| {
+        let (dx, dy) = (x - pivot[0], y - pivot[1]);
+        [
+            pivot[0] + cos * dx - sin * dy,
+            pivot[1] + sin * dx + cos * dy,
+        ]
+    };
+    let (x1, y1) = (rect.x + rect.width, rect.y + rect.height);
+    [
+        turn(rect.x, rect.y),
+        turn(x1, rect.y),
+        turn(x1, y1),
+        turn(rect.x, y1),
+    ]
+}
+
 /// Place what the raster paints for `kind` at `geometry` into `sink`,
 /// `text` being the measured label or text block: spans below the data,
 /// everything else above. The raster draws exactly these parts, and the
@@ -2553,6 +2587,60 @@ pub fn emit_annotation(
         }
         (AnnotationKind::Span { fill, .. }, AnnotationGeometry::Span(rect)) => {
             sink.rect(Slot::Below, *rect, Some(*fill), None);
+        }
+        (
+            AnnotationKind::Text {
+                text: content,
+                box_style,
+                align,
+                angle_degrees: Some(angle),
+                ..
+            },
+            AnnotationGeometry::Text(rect),
+        ) if *angle != 0.0 && angle.is_finite() => {
+            // A turned block (#819): the box and the text turn about the
+            // anchor, the point `align` names on the box.
+            let rect = *rect;
+            let [fx, fy] = align.fractions();
+            let pivot = [rect.x + rect.width * fx, rect.y + rect.height * fy];
+            let quad = |r: RectF| turned_quad(r, pivot, *angle);
+            match box_style {
+                Some(b) => {
+                    sink.polygon(
+                        Slot::Above,
+                        &quad(rect),
+                        Some(b.fill).filter(|fill| fill.a > 0.0),
+                        None,
+                    );
+                    if b.border_width > 0.0 && b.border_color.a > 0.0 {
+                        // The border is stroked inside the box.
+                        sink.polygon(
+                            Slot::Above,
+                            &quad(rect.expanded(-b.border_width * 0.5)),
+                            None,
+                            Some(&StrokeStyle {
+                                width: b.border_width,
+                                color: b.border_color,
+                                dash: &[],
+                                tag: "annotation_box",
+                            }),
+                        );
+                    }
+                }
+                None => sink.polygon(Slot::Above, &quad(rect), None, None),
+            }
+            if let Some(t) = text {
+                sink.text(
+                    Slot::Above,
+                    &PlacedText {
+                        text: TextRef::Rich(content),
+                        origin: (rect.x + t.padding, rect.y + t.padding + t.ascent),
+                        extents: t.extents(),
+                        rotation: Some((*angle, (pivot[0], pivot[1]))),
+                        outline: None,
+                    },
+                );
+            }
         }
         (
             AnnotationKind::Text {
@@ -3047,6 +3135,7 @@ impl DragConfig for AnnotationLayer {
                     text,
                     box_style,
                     align,
+                    angle_degrees,
                 },
                 None,
             ) => {
@@ -3061,6 +3150,7 @@ impl DragConfig for AnnotationLayer {
                     text: text.clone(),
                     box_style: box_style.clone(),
                     align: *align,
+                    angle_degrees: *angle_degrees,
                 }
             }
             (
@@ -3626,6 +3716,7 @@ mod tests {
             text: RichText::plain("x", Color::BLACK, 10., ""),
             box_style: None,
             align: NoteAlign::TopLeft,
+            angle_degrees: None,
         });
         assert_eq!(unplaceable.converted_anchors(&s, AnchorKind::Ratio), None);
         let mut none = s;
@@ -3688,6 +3779,7 @@ mod tests {
             text: text("a"),
             box_style: None,
             align: crate::defaults::note_align(),
+            angle_degrees: None,
         };
         assert!(geometry(&text, &s, Some([20., 10.])).is_some());
         assert_eq!(geometry(&text, &s, Some([200., 10.])), None);
@@ -3730,6 +3822,7 @@ mod tests {
                     text: text("note"),
                     box_style: None,
                     align: crate::defaults::note_align(),
+                    angle_degrees: None,
                 }),
                 Annotation::new(AnnotationKind::Arrow {
                     from: Anchor::Ratio { x: 0.1, y: 0.1 },
@@ -3863,6 +3956,7 @@ mod tests {
                     text: text("t"),
                     box_style: None,
                     align: crate::defaults::note_align(),
+                    angle_degrees: None,
                 }),
                 Annotation::new(AnnotationKind::Arrow {
                     from: Anchor::Ratio { x: 0.5, y: 0.5 },
@@ -3926,6 +4020,7 @@ mod tests {
             text: text("inf"),
             box_style: Some(crate::defaults::box_style()),
             align: crate::defaults::note_align(),
+            angle_degrees: None,
         }));
         layer.validate_rule().unwrap();
         assert!(!layer.is_default());
@@ -4347,6 +4442,7 @@ mod tests {
             text: text("λ / nm"),
             box_style: None,
             align,
+            angle_degrees: None,
         }
     }
 
@@ -4441,6 +4537,7 @@ mod tests {
                     align,
                     text,
                     box_style: None,
+                    angle_degrees: _,
                 } => (
                     *anchor,
                     *align,

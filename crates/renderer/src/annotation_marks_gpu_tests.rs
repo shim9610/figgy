@@ -44,6 +44,7 @@ fn document() -> Config {
                     .with_padding(6.0),
             ),
             align: Default::default(),
+            angle_degrees: None,
         }),
         Annotation::new(AnnotationKind::ReferenceLine {
             below: false,
@@ -291,6 +292,7 @@ fn a_pan_rewrites_the_marks_in_place_without_baking_text() {
             text: text("moves with the data", 12.0),
             box_style: None,
             align: Default::default(),
+            angle_degrees: None,
         }));
     let mut marks = LayerMarks::default();
     let place = |config: &Config, marks: &mut LayerMarks, reuse| {

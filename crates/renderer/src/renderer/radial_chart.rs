@@ -219,6 +219,13 @@ impl<'r> RadialChartRef<'r> {
     pub fn cached_frame(&self) -> Option<Arc<RadialFrame>> {
         self.entry.cache.cached_frame()
     }
+    /// Where the chart is drawn at logical `size` (#832): its circle and
+    /// its labels' bounds, as every frame and export at that size draws
+    /// them ([`crate::RadialLayout`]). Computed on the CPU from the stored
+    /// document on each call; nothing is prepared or kept.
+    pub fn layout(&self, size: (u32, u32)) -> Result<crate::RadialLayout> {
+        crate::radial::layout_of(&self.entry.chart, size)
+    }
 }
 
 impl RadialChartMut<'_> {

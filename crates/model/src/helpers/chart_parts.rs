@@ -64,6 +64,7 @@ impl Annotation {
             text,
             box_style: None,
             align: crate::defaults::note_align(),
+            angle_degrees: None,
         })
     }
 

@@ -43,6 +43,8 @@ changed.
 | `RadialChart::format_labels()` | Writes each slice's label string to draw (`RadialSlice::text`) at edit time |
 | `RadialChart::regenerate_labels()` | Rewrites only the generated labels (`text_generated`) and the missing ones, and keeps labels the host wrote (#313) |
 | `RadialTarget`, `RadialInteraction` | Slice identity, and hover and selection state |
+| `RadialSlice::visible` | `false` keeps the slice's place empty: no surface, label, pick or step (#832) |
+| `radial_chart_ref(id)?.layout(size)` | The circle and the drawn labels' bounds at a size, as frames draw them (`RadialLayout`, #832) |
 | `RadialChart::validate()` | Checks values and options. `prepare` checks the actual label layout in addition |
 | `Renderer::register_radial_chart(chart)` | Stores the document, validated, and returns its `RadialChartId`; the first one creates the radial pipelines |
 | `Renderer::radial_chart(id)` | The chart's handle (`RadialChartMut`) for the calls below; each reads the stored document |
@@ -523,6 +525,24 @@ reads a document (`create`, `setDocument`), and
 Documents saved before `text_generated` existed read every stored string as
 the host's.
 
+A slice whose `visible` is `false` (#832) keeps its value, so it keeps its
+angle and every other slice keeps its own, and its place stays empty. It
+draws no surface, label or leader line, is not picked, and
+`step_selection()` passes over it; its value still counts in the circle's
+total, so the percentages do not change. On a sunburst it hides its own
+sector only, and its children draw as before. A split whose parent slice
+is hidden draws its detail circle without the connectors. The field is
+omitted on the wire while `true`, so older documents read unchanged.
+
+`radial_chart_ref(id)?.layout((width, height))` returns where the chart is
+drawn at that logical size, computed on the CPU by the same layout a frame
+uses: `RadialLayout { center, inner_radius, outer_radius, labels }`, the
+main circle at rest (on a sunburst the whole circle) and each drawn slice
+label's bounds, its leader line and drag offset included, with its
+`RadialTarget`. A host places its own marks clear of the circle and the
+labels without repeating the layout. Nothing is prepared or kept. In the
+browser, `radialLayout(chart)` returns the same in physical canvas pixels.
+
 `frame.pick([x, y])` takes **logical pixels** inside the chart, submits a
 request that picks on the GPU the slice actually visible at that position,
 and returns a `RadialPickTicket`. `ticket.resolve().await` returns that
@@ -845,6 +865,8 @@ skipped, without changing the document or the selection
 | `RadialChart::format_labels()` | 각 조각의 그릴 라벨 문자열(`RadialSlice::text`)을 편집 시점에 기록 |
 | `RadialChart::regenerate_labels()` | 자동으로 만든 라벨(`text_generated`)과 빠진 라벨만 다시 기록하고 호스트가 쓴 라벨은 둔다(#313) |
 | `RadialTarget`, `RadialInteraction` | 조각 식별과 호버·선택 상태 |
+| `RadialSlice::visible` | `false`면 조각 자리를 비워 둔다. 면·라벨·선택·단계 이동이 없다(#832) |
+| `radial_chart_ref(id)?.layout(size)` | 주어진 크기에서 프레임이 그리는 원과 라벨 경계(`RadialLayout`, #832) |
 | `RadialChart::validate()` | 값과 옵션 검사. 실제 라벨 배치는 `prepare`에서 추가 검사 |
 | `Renderer::register_radial_chart(chart)` | 문서를 검증해 저장하고 `RadialChartId`를 돌려준다. 첫 등록 때 원형 파이프라인을 만든다 |
 | `Renderer::radial_chart(id)` | 아래 호출에 쓰는 차트 핸들(`RadialChartMut`). 호출마다 저장된 문서를 읽는다 |
@@ -1208,6 +1230,19 @@ chart.interaction.selected = Some(target);
 다시 쓰려면 `format_labels()`를 호출한다. 브라우저 래퍼는 문서를 읽을 때(`create`, `setDocument`)
 `regenerateLabels()`를 실행하고, `regenerateLabels(rewriteUserText)`로 같은 작업을 직접 요청할 수 있다.
 `text_generated`가 생기기 전에 저장한 문서는 저장된 문자열을 모두 호스트의 것으로 읽는다.
+
+`visible`이 `false`인 조각(#832)은 값을 그대로 가지므로 자기 각도와 다른 조각의 각도가 유지되고
+그 자리만 비어 보인다. 면·라벨·지시선을 그리지 않고, 선택되지 않으며, `step_selection()`도 건너뛴다.
+값은 원의 합계에 계속 들어가므로 백분율도 바뀌지 않는다. 선버스트에서는 그 조각의 부채꼴만 숨기고
+자식은 그대로 그린다. 분할의 부모 조각을 숨기면 상세 원은 연결선 없이 그린다. 이 필드는 `true`인
+동안 저장하지 않으므로 이전 문서도 그대로 읽힌다.
+
+`radial_chart_ref(id)?.layout((width, height))`는 그 논리 크기에서 차트가 그려질 자리를, 프레임과
+같은 배치 계산으로 CPU에서 구해 돌려준다. `RadialLayout { center, inner_radius, outer_radius, labels }`는
+멈춰 있는 주 원(선버스트는 원 전체)과, 그려지는 조각 라벨마다 지시선과 끌기 오프셋을 포함한 경계와
+그 `RadialTarget`이다. 호스트는 배치를 다시 계산하지 않고 원과 라벨을 피해 자기 표시를 놓을 수 있다.
+아무것도 준비하거나 보관하지 않는다. 브라우저에서는 `radialLayout(chart)`가 같은 값을 물리 캔버스
+픽셀로 돌려준다.
 
 `frame.pick([x, y])`는 차트 내부의 **논리 픽셀**을 받아 그 위치에 실제로 보이는 조각을
 GPU에서 고르는 요청을 제출하고 `RadialPickTicket`을 돌려준다. `ticket.resolve().await`가

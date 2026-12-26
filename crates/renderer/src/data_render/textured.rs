@@ -1210,9 +1210,14 @@ fn browser_on_demand_sources(
     let lighting_msaa: crate::browser_compile::RenderSource<'static> =
         (LIGHTING_SHADER_MULTI.source().into(), &LIGHTING_MSAA);
     use super::polygon::PolygonPass;
-    const POLYGON: [(&str, &str); 2] = [
+    const POLYGON: [(&str, &str); 4] = [
         ("polygon", PolygonPass::Fill.label()),
         ("selected polygon", PolygonPass::Selection.label()),
+        ("indexed polygon", PolygonPass::Fill.variant_label(true)),
+        (
+            "selected indexed polygon",
+            PolygonPass::Selection.variant_label(true),
+        ),
     ];
     let polygon: crate::browser_compile::RenderSource<'static> = (
         super::polygon::POLYGON_SHADER_BY_SET

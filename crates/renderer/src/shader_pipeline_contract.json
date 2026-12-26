@@ -3535,6 +3535,15 @@
             "type": "read-only-storage"
           },
           "visibility": 7
+        },
+        {
+          "binding": 4,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "read-only-storage"
+          },
+          "visibility": 7
         }
       ]
     ],
@@ -4505,6 +4514,58 @@
             "type": "read-only-storage"
           },
           "visibility": 7
+        },
+        {
+          "binding": 4,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "read-only-storage"
+          },
+          "visibility": 7
+        }
+      ]
+    ],
+    [
+      [
+        {
+          "binding": 0,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "uniform"
+          },
+          "visibility": 7
+        }
+      ],
+      null,
+      [
+        {
+          "binding": 0,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "read-only-storage"
+          },
+          "visibility": 4
+        },
+        {
+          "binding": 1,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "uniform"
+          },
+          "visibility": 4
+        },
+        {
+          "binding": 5,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "storage"
+          },
+          "visibility": 4
         }
       ]
     ],
@@ -4551,6 +4612,15 @@
         },
         {
           "binding": 3,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "read-only-storage"
+          },
+          "visibility": 7
+        },
+        {
+          "binding": 4,
           "buffer": {
             "hasDynamicOffset": false,
             "minBindingSize": 0,
@@ -5407,7 +5477,7 @@
           "entryPoint": "cs_label_gather"
         },
         "label": "map label gather",
-        "layout": 60
+        "layout": 61
       },
       "kind": "compute",
       "source": "2764ff205a4b1200"
@@ -5419,7 +5489,7 @@
           "entryPoint": "cs_label_place"
         },
         "label": "map label place",
-        "layout": 60
+        "layout": 61
       },
       "kind": "compute",
       "source": "2764ff205a4b1200"
@@ -5431,7 +5501,7 @@
           "entryPoint": "cs_label_sort"
         },
         "label": "map label sort",
-        "layout": 60
+        "layout": 61
       },
       "kind": "compute",
       "source": "2764ff205a4b1200"
@@ -5527,7 +5597,7 @@
           "entryPoint": "mask"
         },
         "label": "stream replay mask",
-        "layout": 65
+        "layout": 66
       },
       "kind": "compute",
       "source": "f95a2e6c23dd3d9e"
@@ -5539,7 +5609,7 @@
           "entryPoint": "mask"
         },
         "label": "stream replay mask",
-        "layout": 69
+        "layout": 70
       },
       "kind": "compute",
       "source": "71ff5525f44eb84d"
@@ -5551,7 +5621,7 @@
           "entryPoint": "pick"
         },
         "label": "radial pick",
-        "layout": 57
+        "layout": 58
       },
       "kind": "compute",
       "source": "9adcd29cc0ea0244"
@@ -5710,7 +5780,19 @@
         "layout": 44
       },
       "kind": "compute",
-      "source": "fd911acbb5ee6e99"
+      "source": "9317e8115dd3d597"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
+          "entryPoint": "pick_polygon_indexed"
+        },
+        "label": "figgy indexed polygon data pick pipeline",
+        "layout": 44
+      },
+      "kind": "compute",
+      "source": "9317e8115dd3d597"
     },
     {
       "descriptor": {
@@ -5779,7 +5861,7 @@
           "entryPoint": "pick_reduce_candidates"
         },
         "label": "figgy GPU pick candidate reduction pipeline",
-        "layout": 72
+        "layout": 73
       },
       "kind": "compute",
       "source": "d4f4eb4537d07a74"
@@ -5842,7 +5924,7 @@
         "layout": 44
       },
       "kind": "compute",
-      "source": "fd911acbb5ee6e99"
+      "source": "9317e8115dd3d597"
     },
     {
       "descriptor": {
@@ -6040,6 +6122,18 @@
       "descriptor": {
         "compute": {
           "constants": {},
+          "entryPoint": "polygon_index_build"
+        },
+        "label": "figgy polygon index pipeline",
+        "layout": 55
+      },
+      "kind": "compute",
+      "source": "9317e8115dd3d597"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
           "entryPoint": "reduce_bar_envelope"
         },
         "label": "histogram pixel maxima",
@@ -6055,7 +6149,7 @@
           "entryPoint": "reduce_category_stacks"
         },
         "label": "category stack extent",
-        "layout": 74
+        "layout": 75
       },
       "kind": "compute",
       "source": "8f4ae1b10189c2fe"
@@ -6091,7 +6185,7 @@
           "entryPoint": "ring_apply"
         },
         "label": "figgy ternary ring scan pipeline",
-        "layout": 73
+        "layout": 74
       },
       "kind": "compute",
       "source": "373067975cd33a6b"
@@ -6103,7 +6197,7 @@
           "entryPoint": "ring_init"
         },
         "label": "figgy ternary ring scan pipeline",
-        "layout": 73
+        "layout": 74
       },
       "kind": "compute",
       "source": "373067975cd33a6b"
@@ -6115,7 +6209,7 @@
           "entryPoint": "ring_scan_block"
         },
         "label": "figgy ternary ring scan pipeline",
-        "layout": 73
+        "layout": 74
       },
       "kind": "compute",
       "source": "373067975cd33a6b"
@@ -8637,7 +8731,7 @@
           ]
         },
         "label": "radial surfaces",
-        "layout": 56,
+        "layout": 57,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -8683,7 +8777,7 @@
           ]
         },
         "label": "radial surfaces",
-        "layout": 56,
+        "layout": 57,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -11303,7 +11397,7 @@
           ]
         },
         "label": "map fill",
-        "layout": 59,
+        "layout": 60,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -11349,7 +11443,7 @@
           ]
         },
         "label": "map fill",
-        "layout": 59,
+        "layout": 60,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -11383,7 +11477,7 @@
           ]
         },
         "label": "map fill pick",
-        "layout": 59,
+        "layout": 60,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -12129,7 +12223,7 @@
           ]
         },
         "label": "map label",
-        "layout": 58,
+        "layout": 59,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -12175,7 +12269,7 @@
           ]
         },
         "label": "map label",
-        "layout": 58,
+        "layout": 59,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -12209,7 +12303,7 @@
           ]
         },
         "label": "map label pick",
-        "layout": 58,
+        "layout": 59,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -12255,7 +12349,7 @@
           ]
         },
         "label": "figgy lighting post msaa pipeline",
-        "layout": 66,
+        "layout": 67,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -12301,7 +12395,7 @@
           ]
         },
         "label": "figgy lighting post pipeline",
-        "layout": 61,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -12347,7 +12441,7 @@
           ]
         },
         "label": "map line highlight",
-        "layout": 59,
+        "layout": 60,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -12393,7 +12487,7 @@
           ]
         },
         "label": "map line",
-        "layout": 59,
+        "layout": 60,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -12439,7 +12533,7 @@
           ]
         },
         "label": "map line highlight",
-        "layout": 59,
+        "layout": 60,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -12485,7 +12579,7 @@
           ]
         },
         "label": "map line",
-        "layout": 59,
+        "layout": 60,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -13071,7 +13165,7 @@
           ]
         },
         "label": "map line joined",
-        "layout": 59,
+        "layout": 60,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -13117,7 +13211,7 @@
           ]
         },
         "label": "map line joined",
-        "layout": 59,
+        "layout": 60,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -13151,7 +13245,7 @@
           ]
         },
         "label": "map line pick",
-        "layout": 59,
+        "layout": 60,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -14443,7 +14537,7 @@
           ]
         },
         "label": "figgy fullscreen textured pipeline",
-        "layout": 62,
+        "layout": 63,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -14489,7 +14583,7 @@
           ]
         },
         "label": "figgy fullscreen textured pipeline",
-        "layout": 62,
+        "layout": 63,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -21505,7 +21599,7 @@
           ]
         },
         "label": "map point highlight",
-        "layout": 59,
+        "layout": 60,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -21551,7 +21645,7 @@
           ]
         },
         "label": "map point",
-        "layout": 59,
+        "layout": 60,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -21597,7 +21691,7 @@
           ]
         },
         "label": "map point highlight",
-        "layout": 59,
+        "layout": 60,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -21643,7 +21737,7 @@
           ]
         },
         "label": "map point",
-        "layout": 59,
+        "layout": 60,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -21677,7 +21771,7 @@
           ]
         },
         "label": "map point pick",
-        "layout": 59,
+        "layout": 60,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -21723,7 +21817,7 @@
           ]
         },
         "label": "figgy polygon pipeline",
-        "layout": 55,
+        "layout": 56,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -21742,7 +21836,7 @@
         }
       },
       "kind": "render",
-      "source": "fd911acbb5ee6e99"
+      "source": "9317e8115dd3d597"
     },
     {
       "descriptor": {
@@ -21769,7 +21863,7 @@
           ]
         },
         "label": "figgy polygon pipeline",
-        "layout": 55,
+        "layout": 56,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -21788,7 +21882,99 @@
         }
       },
       "kind": "render",
-      "source": "fd911acbb5ee6e99"
+      "source": "9317e8115dd3d597"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_polygon_indexed",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy indexed polygon pipeline",
+        "layout": 56,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_polygon_indexed"
+        }
+      },
+      "kind": "render",
+      "source": "9317e8115dd3d597"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_polygon_indexed",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy indexed polygon pipeline",
+        "layout": 56,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_polygon_indexed"
+        }
+      },
+      "kind": "render",
+      "source": "9317e8115dd3d597"
     },
     {
       "descriptor": {
@@ -21834,7 +22020,7 @@
         }
       },
       "kind": "render",
-      "source": "fd911acbb5ee6e99"
+      "source": "9317e8115dd3d597"
     },
     {
       "descriptor": {
@@ -21880,7 +22066,99 @@
         }
       },
       "kind": "render",
-      "source": "fd911acbb5ee6e99"
+      "source": "9317e8115dd3d597"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_polygon_selection_indexed",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy selected indexed polygon pipeline",
+        "layout": 54,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_polygon_selection_indexed"
+        }
+      },
+      "kind": "render",
+      "source": "9317e8115dd3d597"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_polygon_selection_indexed",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy selected indexed polygon pipeline",
+        "layout": 54,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_polygon_selection_indexed"
+        }
+      },
+      "kind": "render",
+      "source": "9317e8115dd3d597"
     },
     {
       "descriptor": {
@@ -26547,7 +26825,7 @@
           ]
         },
         "label": "figgy ink mask pipeline",
-        "layout": 64,
+        "layout": 65,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -26581,7 +26859,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 63,
+        "layout": 64,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -26615,7 +26893,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 67,
+        "layout": 68,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -26649,7 +26927,7 @@
           ]
         },
         "label": "stream replay restore",
-        "layout": 70,
+        "layout": 71,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -26683,7 +26961,7 @@
           ]
         },
         "label": "stream replay restore",
-        "layout": 71,
+        "layout": 72,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -26729,7 +27007,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 64,
+        "layout": 65,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -26775,7 +27053,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 68,
+        "layout": 69,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -26809,7 +27087,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 64,
+        "layout": 65,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -26843,7 +27121,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 68,
+        "layout": 69,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
