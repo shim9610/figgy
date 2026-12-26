@@ -445,7 +445,7 @@ const pdf = await chart.exportPdf(1.0);   // Uint8Array
 const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
 ```
 
-`exportSvg(scale, { vectorData: "marks" })`나 `exportPdf(scale, { vectorData: "marks" })`를 주면 데이터도 이미지 대신 벡터 마크로 쓴다([#752](https://github.com/shim9610/figgy/issues/752), Rust의 `ExportOptions::with_vector_data(VectorData::Marks)`). 마크로 쓰는 시리즈와 거부하는 경우는 [USAGE.md](USAGE.md)의 SVG와 PDF 내보내기와 같다. 마크가 다루지 않는 시리즈, 지도와 방사형 차트는 `vector_data_unsupported` 코드로 거부하고, `vectorData`가 `"image"`나 `"marks"`가 아니면 `invalid_argument`로 거부한다. 기본값 `"image"`는 이전과 같은 문서를 쓴다. `FiggyPage.exportSvg(chart, scale, options)`와 `exportPdf(chart, scale, options)`도 같은 옵션을 받는다.
+`exportSvg(scale, { vectorData: "marks" })`나 `exportPdf(scale, { vectorData: "marks" })`를 주면 데이터도 이미지 대신 벡터 마크로 쓴다([#752](https://github.com/shim9610/figgy/issues/752), Rust의 `ExportOptions::with_vector_data(VectorData::Marks)`). 마크로 쓰는 시리즈와 거부하는 경우는 [USAGE.md](USAGE.md)의 SVG와 PDF 내보내기와 같다. 방사형 차트는 평면 조각을 경로로 쓴다(#792). 마크가 다루지 않는 시리즈, 평면이 아닌 방사형 차트, 지도 차트는 `vector_data_unsupported` 코드로 거부하고, `vectorData`가 `"image"`나 `"marks"`가 아니면 `invalid_argument`로 거부한다. 기본값 `"image"`는 이전과 같은 문서를 쓴다. `FiggyPage.exportSvg(chart, scale, options)`와 `exportPdf(chart, scale, options)`도 같은 옵션을 받는다.
 
 ```js
 const svg = await chart.exportSvg(2.0, { vectorData: "marks" });

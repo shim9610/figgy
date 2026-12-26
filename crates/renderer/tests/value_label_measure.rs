@@ -47,7 +47,9 @@
 //! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10
 //! genes: 200 entries of three glyphs over grey background cells.
 //! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
-//! drawn as elbow edges.
+//! drawn as elbow edges. `heatmap` (#792) is the `hexbin` counts as a flat
+//! heat map of 200 × 150 rectangular cells; with `FIGGY_MEASURE_MARKS` it
+//! times the SVG and PDF exports with marks too.
 
 use test_gpu::BlockOn as _;
 #[path = "support/gpu.rs"]
@@ -202,6 +204,18 @@ fn hexbin(mut config: Config) -> (Config, Vec<SeriesConfig>) {
         ),
     );
     (config, vec![series])
+}
+
+/// The `heatmap` scene (#792): the `hexbin` counts as a flat heat map of
+/// rectangular cells centred on uniform coordinates.
+fn heatmap(config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{DataRenderType as D, GridLayout};
+    let (config, mut series) = hexbin(config);
+    if let D::Field(field) = &mut series[0].render_type {
+        field.matrix = field.matrix.clone().with_grid_layout(GridLayout::Centers);
+    }
+    series[0].y_column = "hy.rect".into();
+    (config, series)
 }
 
 /// The `points-*` scenes (#699): a line with markers through 1,000 rows on
@@ -795,6 +809,7 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         "vector-fit" => vector_fit(base_config()),
         "candles" | "candles-inked" => candles(name, base_config()),
         "hexbin" => hexbin(base_config()),
+        "heatmap" => heatmap(base_config()),
         "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
             points(name, base_config())
         }
@@ -1163,10 +1178,12 @@ fn first_frame_and_first_pick() {
     if name == "cells" {
         upload_cells(&mut r);
     }
-    if name == "hexbin" {
+    if name == "hexbin" || name == "heatmap" {
         for (id, values) in hex_columns() {
             r.add_column(id.as_str(), &values).unwrap();
         }
+        let rows: Vec<f64> = (0..HEX_ROWS).map(|r| r as f64).collect();
+        r.add_column("hy.rect", &rows).unwrap();
     }
     if name == "tree" {
         let (parents, distances) = tree_columns();
@@ -1248,7 +1265,7 @@ fn first_frame_and_first_pick() {
     let bar_marks = std::env::var_os("FIGGY_MEASURE_MARKS").is_some()
         && matches!(
             name.as_str(),
-            "bars-flat" | "histogram-bins" | "candles" | "box-plots" | "violins"
+            "bars-flat" | "histogram-bins" | "candles" | "box-plots" | "violins" | "heatmap"
         );
     let marks = if (name.starts_with("points-") && name != "points-genomic")
         || name.starts_with("xy-")

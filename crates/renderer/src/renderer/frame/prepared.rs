@@ -310,6 +310,8 @@ impl PreparedSeries {
                 field_bg: layer.field_bg,
                 charge: layer.charge.into_owned(),
                 drawable: layer.drawable,
+                cells: layer.cells,
+                pool_buffer: layer.pool_buffer.clone(),
             }),
             bar: layers.bar.map(|layer| PreparedBarLayer {
                 envelope: layer.envelope,
@@ -390,6 +392,7 @@ impl PreparedSeries {
                     drawable: layer.drawable,
                     vertices: layer.vertices,
                     instances: layer.instances,
+                    emit_cell: layer.emit_cell,
                 })
                 .collect(),
             picked: layers
@@ -483,6 +486,8 @@ impl PreparedSeries {
                     field_bg: layer.field_bg.clone(),
                     charge: std::borrow::Cow::Borrowed(&layer.charge),
                     drawable: layer.drawable,
+                    cells: layer.cells,
+                    pool_buffer: &layer.pool_buffer,
                 }),
             bar: self.bar.as_ref().map(|layer| data_render::ColumnBarLayer {
                 envelope: layer.envelope.clone(),
@@ -586,6 +591,7 @@ impl PreparedSeries {
                     drawable: layer.drawable,
                     vertices: layer.vertices,
                     instances: layer.instances.clone(),
+                    emit_cell: layer.emit_cell,
                 })
                 .collect(),
             picked: self

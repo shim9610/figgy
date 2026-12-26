@@ -60,6 +60,8 @@ mod pdf;
 mod svg;
 
 pub use marks::VECTOR_MARKS_CHUNK_BYTES;
+#[cfg(feature = "radial")]
+pub(crate) use marks::straight;
 pub(crate) use marks::{
     CHUNK_RECORDS, ChunkKind, HEADER_BYTES, HighlightPart, MarksViewport, RECORD_BYTES,
     check_marks_series, write_chunk,

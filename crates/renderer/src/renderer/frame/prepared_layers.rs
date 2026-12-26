@@ -393,6 +393,8 @@ pub(in crate::renderer) struct PreparedFieldSelectionLayer {
     pub(in crate::renderer) drawable: bool,
     pub(in crate::renderer) vertices: u32,
     pub(in crate::renderer) instances: std::ops::Range<u32>,
+    /// A heat map cell's selection, for the cell emit (#792).
+    pub(in crate::renderer) emit_cell: Option<data_render::DataSelectionGpu>,
 }
 
 pub(in crate::renderer) struct PreparedStarLayer {
@@ -414,6 +416,10 @@ pub(in crate::renderer) struct PreparedFieldLayer {
     pub(in crate::renderer) field_bg: wgpu::BindGroup,
     pub(in crate::renderer) charge: crate::gpu_memory::SharedCharge,
     pub(in crate::renderer) drawable: bool,
+    /// `cols * rows` of the grid (#792).
+    pub(in crate::renderer) cells: u64,
+    /// The column pool the grid reads, for the cell emit (#792).
+    pub(in crate::renderer) pool_buffer: wgpu::Buffer,
 }
 
 /// Owned triangle mesh layer (#210): a refcounted clone of the mesh's group

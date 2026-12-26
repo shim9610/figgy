@@ -601,7 +601,11 @@ of the export. A color with a component outside 0 to 1 is rejected with
 `RadialChartMut::export_svg(size, options)` and `export_pdf(size, options)`
 (native synchronous versions `export_svg_blocking` / `export_pdf_blocking`) export the same
 snapshot as SVG and PDF documents. Size and scale are checked by the same
-rules as `prepare`. The slices and background go in as one raster image. The
+rules as `prepare`. The slices and background go in as one raster image;
+with `ExportOptions::with_vector_data(VectorData::Marks)` flat slices are
+written as paths instead, and slices that are not flat are refused with
+`FiggyError::VectorDataUnsupported` (#792, see
+[USAGE.md](USAGE.md#svg-and-pdf-export)). The
 title, the labels and their leader lines, the lines joining the split circle,
 and the annotations go in as vectors, with text kept as glyph outlines. Two
 things differ from PNG. All inside labels are drawn at their lifted position
@@ -1266,7 +1270,7 @@ renderer가 보관한 문서를 그리므로(#512), 애니메이션 중간 모�
 
 `RadialChartMut::export_svg(size, options)`와 `export_pdf(size, options)`(네이티브 동기 버전 `export_svg_blocking` /
 `export_pdf_blocking`)는 같은 스냅샷을 SVG와 PDF 문서로 내보낸다.
-크기와 배율은 `prepare`와 같은 규칙으로 검사한다. 조각과 배경은 래스터 이미지 한 장으로 들어간다.
+크기와 배율은 `prepare`와 같은 규칙으로 검사한다. 조각과 배경은 래스터 이미지 한 장으로 들어간다. `ExportOptions::with_vector_data(VectorData::Marks)`를 주면 평면 조각은 경로로 쓰고, 평면이 아닌 조각은 `FiggyError::VectorDataUnsupported`로 거부한다(#792, [USAGE.md](USAGE.md#svg-and-pdf-export)).
 제목, 라벨과 그 지시선, 분할 원을 잇는 선, 주석은 벡터로 들어가며 글자는 글리프
 윤곽선으로 남는다. PNG와 다른 점은 두 가지다.
 내부 라벨은 모두 들린 위치에서 모든 조각 위에 그린다(PNG에서는 들린 이웃 조각이 라벨을 가릴 수 있다).

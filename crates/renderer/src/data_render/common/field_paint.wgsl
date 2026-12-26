@@ -316,12 +316,27 @@ fn field_placed_value(z: vec2<f32>) -> FieldFillValue {
 /// banded) at the fill's opacity, or `nan_color` where it is unplaceable.
 /// The heatmap and the triangle mesh colour through this one function.
 fn field_value_color(v: FieldFillValue, nan_color: vec4<f32>) -> vec4<f32> {
+    if (v.placeable && field_flag(FIELD_BANDS)) {
+        return field_ramp_color(band_t(v.z.x + v.z.y));
+    }
+    return field_continuous_color(v, nan_color);
+}
+
+/// [`field_value_color`] without bands: the value's own ramp position. A
+/// compute entry calls this one, as it cannot bind the band lookup table
+/// (see `field_fill_paints`); the vector export's cell emit (#792) refuses
+/// a banded fill.
+fn field_continuous_color(v: FieldFillValue, nan_color: vec4<f32>) -> vec4<f32> {
     if (!v.placeable) {
         // `nan_color`, already premultiplied by the caller. Not multiplied by
         // `opacity` — that multiplies the *ramp*'s alpha.
         return nan_color;
     }
-    let position = select(v.t, band_t(v.z.x + v.z.y), field_flag(FIELD_BANDS));
+    return field_ramp_color(v.t);
+}
+
+/// The ramp's colour at `position`, times the fill's opacity, premultiplied.
+fn field_ramp_color(position: f32) -> vec4<f32> {
     let color = ramp(position);
     let alpha = color.a * field.opacity;
     return vec4<f32>(color.rgb * alpha, alpha);
