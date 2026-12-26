@@ -641,6 +641,24 @@ label frame's chord turns with the isoline's screen tangent. The fragment
 splices `projection.wgsl` and `sample_validity.wgsl` beside it: the field
 and anchor modules do.
 
+**Diagonal lookup** (`FIELD_DIAGONAL`, `FieldProjection::Diagonal`, #663).
+With the flag set, `field_lookup` hands its rectangular answer to
+`field_diagonal_lookup`: the chart point's x is a position and its y a
+distance `d`, both on linear axes (refused otherwise at registration), and
+the lookup `t` is the x axis `t` of `x − d/2` and of `x + d/2`, computed as
+the point's own x `t` moved by `d/2` of the x range in panel units (only `d`
+is unprojected from the y axis). A negative `d` is a miss. The Jacobian is
+`jac_x = (s, s)` and `jac_y = (−k, k)`, one pixel along y moving the two
+coordinates apart. `field_y_axis()` makes `locate` and `boundary_t` read the
+y coordinate column on the x axis (0) instead of the y axis (1), so the fill,
+the cell pick and `selected_cell_coverage` locate the turned cell with the
+grid's own search. The picked outline measures each lookup coordinate's
+distance to the cell's edges in pixels through its gradient's length
+(`length(vec2(jac_x.c, jac_y.c))`), which for the turned cell is the
+distance to the diamond's edges. Contours, the hexagonal lattice and the
+polar lookup are never combined with it (`RuleKind::DiagonalContours`,
+`DiagonalHexagonalGrid`, `DiagonalChart`).
+
 **Hexagonal lattice** (`FIELD_HEXAGONAL`, `GridLayout::Hexagonal`, #134).
 With the flag set, `field_cell_sample`, `field_pick_cell` and
 `selected_cell_coverage` take `hex_cell(t)` instead of the per-axis `locate`:

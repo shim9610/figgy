@@ -227,11 +227,11 @@ pub use data::{
 pub use data_config::{
     BoxSeries, CategoryBarSeries, DataBarBinStyleConfig, DataBarStyleOverride,
     DataErrorBarPointStyleConfig, DataErrorBarPointStyleOverride, DataErrorBarStyleConfig,
-    DataLineStyleConfig, DataRenderType, DataScatterStyleConfig, ErrorBars, ErrorRef, FieldSeries,
-    HistogramSeries, LineFill, LineInterpolation, MAX_CONTOUR_LEVELS, MonotonicFollow,
-    MonotonicLineSeries, ParallelSeries, RadarPolygonSeries, RadarSeriesLabels, RangeBarSeries,
-    RgbImageSeries, ScatterShape, SeriesConfig, SeriesRef, StreamlineArrows, StreamlineSeries,
-    TernarySeries, VectorSeries, XySeries,
+    DataLineStyleConfig, DataRenderType, DataScatterStyleConfig, ErrorBars, ErrorRef,
+    FieldProjection, FieldSeries, HistogramSeries, LineFill, LineInterpolation, MAX_CONTOUR_LEVELS,
+    MonotonicFollow, MonotonicLineSeries, ParallelSeries, RadarPolygonSeries, RadarSeriesLabels,
+    RangeBarSeries, RgbImageSeries, ScatterShape, SeriesConfig, SeriesRef, StreamlineArrows,
+    StreamlineSeries, TernarySeries, VectorSeries, XySeries,
 };
 // The column pool: the sources a host registers, the growth and
 // defragmentation policies, the pool a renderer reads from and its handles

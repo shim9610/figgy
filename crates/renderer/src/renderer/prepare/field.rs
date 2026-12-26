@@ -710,6 +710,9 @@ impl PrepareContext<'_> {
         if resolved.hexagonal {
             flags |= data_render::FIELD_FLAG_HEXAGONAL;
         }
+        if crate::data_render::field_is_diagonal(rt) {
+            flags |= data_render::FIELD_FLAG_DIAGONAL;
+        }
         let interpolated = matches!(fill.shading, crate::data_config::Shading::Interpolated);
         if interpolated {
             flags |= data_render::FIELD_FLAG_INTERPOLATED;

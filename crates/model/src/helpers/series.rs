@@ -219,6 +219,7 @@ impl SeriesConfig {
                 fill: Some(FieldFillConfig::default()),
                 contour: None,
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             },
         )
     }
@@ -247,6 +248,7 @@ impl SeriesConfig {
                     labels: None,
                 }),
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             },
         )
         .color(CONTOUR_INK)

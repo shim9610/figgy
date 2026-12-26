@@ -1082,7 +1082,7 @@ name.
 | `ScatterErrorbarXY { scatter, err_x, err_y, err_style }` | scatter + errorbar | Points + X/Y errorbars |
 | `LineScatterErrorbarX / Y / XY` | line + scatter + errorbar | The above + connecting line |
 | `Histogram { bar }` | bar | Bars from host-binned `(edges, counts)`. `bar.orientation` alone decides which column is which: `Vertical` = `x_column` edges / `y_column` counts, `Horizontal` the reverse. The `edges = counts + 1` length relation is never used to guess |
-| `Heatmap { matrix, fill, surface? }` | fill | Filled field only; a surface on a 3D chart (`surface` its look, see [`View3d`](#view3d-configview_3d)) |
+| `Heatmap { matrix, fill, surface?, projection? }` | fill | Filled field only; a surface on a 3D chart (`surface` its look, see [`View3d`](#view3d-configview_3d)); `projection: "Diagonal"` turns the cells 45° ([Diagonal fields](#diagonal-fields-hi-c-contact-maps)) |
 | `RgbImage { red, green, blue, range, shading, opacity }` | fill | A colour image: three matrices on one lattice, each channel mapped linearly from `range` to 0..1; no colourbar. See [Colour images](#colour-images-imshow) |
 | `Contour { matrix, contour }` | contour | Contour lines only; on a 3D chart's floor |
 | `HeatmapContour { matrix, fill, contour, surface? }` | fill + contour | Filled field with lines over it; on a 3D chart, the surface with the lines on the floor |
@@ -1458,6 +1458,43 @@ y axes are linear, the chart is flat (no `view_3d`), and the columns are
 resident (streamed sources are rejected). Hover, click, `step_selection`
 and the picked outline are the heatmap's; `selectionDetails()` reports the
 raised centre of an odd column.
+
+<a id="diagonal-fields-hi-c-contact-maps"></a>
+
+#### Diagonal fields (Hi-C contact maps)
+
+`FieldSeries::projection` ([#663](https://github.com/shim9610/figgy/issues/663))
+is `FieldProjection::Grid` by default: each cell covers its x cell by its y
+cell. `FieldProjection::Diagonal` reads a matrix whose x and y coordinates are
+positions on one axis, such as the bins of a chromosome region in a Hi-C
+contact map, and draws its upper triangle turned 45°: cell `(i, j)` is the
+diamond whose corners are the cell's corners `(a, b)` drawn at
+`((a + b) / 2, b − a)`, so its centre is at `((x_i + y_j) / 2, y_j − x_i)`.
+The chart's x axis is the position and its y axis the distance between the
+two positions; the diagonal lies along x and cells with a negative distance
+(the mirror half) are not drawn. Genome tracks docked below the plot
+(docked tracks, `Subplot::dock`) share its x axis.
+
+The host uploads the matrix as it is, one column per bin under
+`ColumnsAreX`, with `Edges` or `Centers` coordinates; the renderer maps each
+pixel back to its cell, so nothing is resampled or copied. The fill (flat or
+interpolated shading, continuous or bands), the cell pick, the picked outline
+(the diamond's four edges) and `step_selection` read the same back-mapped
+cell, and the pick reports the matrix indices `(x_index, y_index)`;
+`selectionDetails()` on a web page reports the two bins' coordinates `x_i`
+and `y_j` as `x` and `y`, not the drawn point.
+`step_selection` walks every cell of the matrix as for a grid heatmap,
+including the mirror half, whose highlight is not drawn. The auto-fit covers
+the diamonds: x from `(x_min + y_min) / 2` to `(x_max + y_max) / 2`, y from 0
+to `y_max − x_min`. A distance range below the full span crops the triangle at
+the plot's edge, as browsers do.
+
+The rules: a `Heatmap` only (`RuleKind::DiagonalContours` for contour lines),
+a rectangular lattice (`DiagonalHexagonalGrid`), linear and unbroken x and y
+axes without categories (`DiagonalAxes`), a flat rectangular chart
+(`DiagonalChart` on a 3D or polar chart), and resident columns
+(`StreamedDiagonal`). The JSON key is `"projection": "Diagonal"` on a
+`Heatmap`; it is omitted while `Grid`. See the example `hic_contact_map`.
 
 <a id="colour-images-imshow"></a>
 
@@ -2474,6 +2511,8 @@ pub struct Config {
 
 행렬 기반 세 형식은 등록된 컬럼 ID를 격자 순서대로 나열한 `MatrixRef { columns, orientation, grid_layout }`로 격자를 지정한다. `Heatmap`은 비상주(스트리밍) 컬럼도 쓸 수 있으며, 이때는 등록된 원본을 구간별로 나누어 다시 읽는다.
 `grid_layout`은 좌표가 셀 경계(`Edges`, n+1개)인지, 중심(`Centers`, n개)인지, 육각 격자의 중심(`Hexagonal`, n개)인지 명시하며 배열 길이로 추측하지 않는다. 선언과 데이터의 크기가 다르면 공통으로 사용할 수 있는 범위까지만 그리고 잘림 여부를 알린다.
+
+`FieldSeries::projection`의 기본값은 `Grid`다. `Diagonal`([#663](https://github.com/shim9610/figgy/issues/663))은 x·y 좌표가 같은 축의 위치인 행렬(Hi-C 접촉 지도처럼 염색체 구간의 bin)의 위쪽 삼각형을 45° 돌려 그린다. 셀 `(i, j)`는 중심이 `((x_i + y_j) / 2, y_j − x_i)`인 마름모가 되고, x축은 위치, y축은 두 위치 사이의 거리다. 거리가 음수인 아래쪽 절반은 그리지 않는다. 호스트는 행렬을 그대로 올리고, 렌더러가 픽셀마다 원래 셀을 거꾸로 찾으므로 다시 표본화하거나 복사하지 않는다. 채우기·피킹·선택 외곽선·`step_selection`이 같은 셀을 읽고, 피킹은 행렬 인덱스를 보고한다. 자동 맞춤은 x를 `(x_min + y_min) / 2`부터 `(x_max + y_max) / 2`까지, y를 0부터 `y_max − x_min`까지로 잡는다. `Heatmap`에서만 쓰며, 등고선(`DiagonalContours`), 육각 격자(`DiagonalHexagonalGrid`), 로그·끊긴·범주 축(`DiagonalAxes`), 3D·극좌표 차트(`DiagonalChart`), 스트리밍 소스(`StreamedDiagonal`)는 거부한다. JSON에서는 `Heatmap`의 `"projection": "Diagonal"`이며 `Grid`이면 생략한다.
 
 <!-- contour-contract: scope=config-ko max-levels=1024 -->
 `ContourConfig.levels`에는 데이터 단위의 등고선 값을 명시적으로 나열한다. 렌더링 중 임의로 레벨을 만들지 않는다. `per_level_color: None`이면 모든 선에 `line.line_color`를 적용하며 색상표에서 색을 자동으로 고르지 않는다. 레벨 수는 `0..=1024`개다. 1025개 이상이면 오류를 반환하며 일부를 잘라서 그리지 않는다.

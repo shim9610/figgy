@@ -490,6 +490,7 @@ impl crate::config::Config {
                     fill: Some(fill),
                     contour: None,
                     surface: _,
+                    projection: _,
                 }) => (matrix, Some(&fill.shading)),
                 // An image's three grids share one layout (its own rule).
                 DataRenderType::RgbImage(RgbImageSeries { red, shading, .. }) => {
@@ -544,6 +545,51 @@ impl crate::config::Config {
             };
             if continuous_cut(&self.bottom_x) || continuous_cut(&self.left_y) {
                 return Err(crate::RuleKind::HexagonalBrokenAxis);
+            }
+        }
+        Ok(())
+    }
+
+    /// The rules a diagonal field ([`crate::data_config::FieldProjection::Diagonal`],
+    /// #663) is held to on its chart: a flat rectangular chart whose x and y
+    /// axes (the ones the series is scaled by) are linear and unbroken, so
+    /// the cells turn by 45° exactly. Contours and a hexagonal grid are
+    /// refused by the series itself (`FieldSeries::validate`).
+    pub(crate) fn validate_diagonal_series(
+        &self,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
+        for item in series {
+            let DataRenderType::Field(field) = &item.render_type else {
+                continue;
+            };
+            if field.projection != crate::data_config::FieldProjection::Diagonal {
+                continue;
+            }
+            let chart = self.series_chart(&item.series_id);
+            if !matches!(
+                chart.coordinates,
+                crate::coordinates::Coordinates::Cartesian
+            ) {
+                return Err(crate::RuleKind::DiagonalChart);
+            }
+            let overlay = match self.layer_of_series(&item.series_id) {
+                crate::LayerRef::Overlay(index) | crate::LayerRef::SubplotOverlay(_, index) => {
+                    Some(index)
+                }
+                _ => None,
+            };
+            let (x_axis, y_axis) = chart.scaling_axes(overlay);
+            let straight = |axis: &crate::config::AxisOptions| {
+                axis.scale == AxisScale::Linear
+                    && axis.categories.is_none()
+                    && axis
+                        .breaks
+                        .as_ref()
+                        .is_none_or(|breaks| breaks.ranges.is_empty())
+            };
+            if !straight(x_axis) || !straight(y_axis) {
+                return Err(crate::RuleKind::DiagonalAxes);
             }
         }
         Ok(())

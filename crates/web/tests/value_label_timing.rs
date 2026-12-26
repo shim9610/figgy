@@ -37,7 +37,8 @@
 //! outline, as in `value_label_measure.rs`.
 //! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10 genes.
 //! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
-//! drawn as elbow edges.
+//! drawn as elbow edges. `heatmap` (#663) is a 200 × 200 grid heatmap and
+//! `hic-diagonal` the same matrix turned 45°, as in `value_label_measure.rs`.
 //! With `FIGGY_MEASURE_EXPORTS` set at build time (#795), every scene's
 //! line adds two PNG exports and a PDF export after the first pick, and
 //! with `FIGGY_MEASURE_PREPARE` too, a `prepareExport` before them.
@@ -275,6 +276,8 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "tiles" => tiles(config),
         "candles" | "candles-inked" => candles(name, config),
         "hexbin" => hexbin(config),
+        "heatmap" => hic(config, false),
+        "hic-diagonal" => hic(config, true),
         "cells" => cells(config),
         "xy" => xy(config),
         "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
@@ -416,6 +419,56 @@ fn hex_columns() -> Vec<(String, Vec<f64>)> {
         ));
     }
     columns
+}
+
+/// The `heatmap` and `hic-diagonal` scenes' matrix (#663): `HIC_BINS`
+/// bins of width 1 on centres, read by both coordinate columns.
+const HIC_BINS: usize = 200;
+
+fn hic_columns() -> Vec<(String, Vec<f64>)> {
+    let mut columns = vec![(
+        "hic.bins".to_string(),
+        (0..HIC_BINS).map(|k| k as f64 + 0.5).collect(),
+    )];
+    for i in 0..HIC_BINS {
+        columns.push((
+            format!("hic{i}"),
+            (0..HIC_BINS)
+                .map(|j| 100.0 / (1.0 + i.abs_diff(j) as f64))
+                .collect(),
+        ));
+    }
+    columns
+}
+
+/// A heatmap of the `hic_columns` matrix, on its grid or turned 45°.
+fn hic(mut config: Config, diagonal: bool) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{
+        FieldFillConfig, FieldSeries, FillMode, MatrixOrientation, MatrixRef, Shading,
+    };
+    let mut bar = renderer::default::default_colorbar_options();
+    bar.axis.min = 0.0;
+    bar.axis.max = 100.0;
+    config.colorbar = Some(bar);
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = HIC_BINS as f64;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = HIC_BINS as f64;
+    }
+    let ids = (0..HIC_BINS).map(|i| format!("hic{i}")).collect();
+    let mut field = FieldSeries::new(MatrixRef::new(ids, MatrixOrientation::ColumnsAreX))
+        .with_fill(Some(
+            FieldFillConfig::new()
+                .with_mode(FillMode::Continuous)
+                .with_shading(Shading::Flat)
+                .with_opacity(1.0),
+        ));
+    if diagonal {
+        field = field.with_projection(renderer::data_config::FieldProjection::Diagonal);
+    }
+    let series = SeriesConfig::new("hic", "hic.bins", "hic.bins", DataRenderType::Field(field));
+    (config, vec![series])
 }
 
 /// The `hexbin` series and the config it needs: a colourbar and axes
@@ -929,6 +982,11 @@ async fn first_frame_and_first_pick() {
         chart
             .register_column_f64("tree.distance", &distances)
             .unwrap();
+    }
+    if name == "heatmap" || name == "hic-diagonal" {
+        for (id, values) in hic_columns() {
+            chart.register_column_f64(&id, &values).unwrap();
+        }
     }
     if name == "hexbin" {
         for (k, (id, values)) in hex_columns().into_iter().enumerate() {

@@ -1134,12 +1134,14 @@ mod tests {
                 fill: None,
                 contour: Some(contour()),
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
             DataRenderType::Field(crate::data_config::FieldSeries {
                 matrix: matrix(),
                 fill: Some(fill()),
                 contour: Some(contour()),
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
         ] {
             let mut item = series(render_type);
@@ -1161,6 +1163,7 @@ mod tests {
             fill: Some(fill()),
             contour: None,
             surface: None,
+            projection: crate::data_config::FieldProjection::Grid,
         }));
         let before = heatmap.clone();
         ColorCycle::Classic.apply_to_series(&mut heatmap, 2);

@@ -80,6 +80,20 @@ pub const FIELD_FLAG_MESH: u32 = 128;
 /// With [`FIELD_FLAG_MESH`]: one value per triangle, painted flat.
 pub const FIELD_FLAG_FACE_VALUES: u32 = 256;
 
+/// The cells are turned 45° (`FieldProjection::Diagonal`, #663): the lookup
+/// maps a chart point `(x, d)` to the cell coordinates `(x − d/2, x + d/2)`,
+/// both read on the x axis (`field_diagonal_lookup`).
+pub const FIELD_FLAG_DIAGONAL: u32 = 512;
+
+/// Whether `render_type` is a field drawn turned 45° ([`FIELD_FLAG_DIAGONAL`]).
+pub(crate) fn field_is_diagonal(render_type: &crate::data_config::DataRenderType) -> bool {
+    matches!(
+        render_type,
+        crate::data_config::DataRenderType::Field(field)
+            if field.projection == crate::data_config::FieldProjection::Diagonal
+    )
+}
+
 /// Everything the field shader needs beyond `Transform` and `Style`.
 ///
 /// GPU twin: `common/field_grid.wgsl::FieldParams`, 80 B. `z_min` / `z_max` are the

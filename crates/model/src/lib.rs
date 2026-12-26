@@ -74,12 +74,12 @@ pub use data_config::{
     DataBarBinStyleConfig, DataBarStyleOverride, DataErrorBarPointStyleConfig,
     DataErrorBarPointStyleOverride, DataErrorBarStyleConfig, DataLineStyleConfig, DataRenderType,
     DataScatterPointStyleConfig, DataScatterPointStyleOverride, DataScatterStyleConfig, ErrorBars,
-    ErrorRef, FieldSeries, HistogramSeries, LineFill, LineInterpolation, LineOffsets,
-    MAX_CONTOUR_LABEL_ANCHORS, MAX_CONTOUR_LEVELS, ParallelSeries, PointColorMap, PointSizeMap,
-    RadarPolygonSeries, RadarSeriesLabels, RangeBarSeries, RgbImageSeries, ScatterShape,
-    SeriesConfig, SeriesRef, SizeScale, StreamlineArrows, StreamlineSeries, TernarySeries,
-    VectorColorMap, VectorComponents, VectorPivot, VectorScale, VectorSeries, VectorStyle,
-    XySeries,
+    ErrorRef, FieldProjection, FieldSeries, HistogramSeries, LineFill, LineInterpolation,
+    LineOffsets, MAX_CONTOUR_LABEL_ANCHORS, MAX_CONTOUR_LEVELS, ParallelSeries, PointColorMap,
+    PointSizeMap, RadarPolygonSeries, RadarSeriesLabels, RangeBarSeries, RgbImageSeries,
+    ScatterShape, SeriesConfig, SeriesRef, SizeScale, StreamlineArrows, StreamlineSeries,
+    TernarySeries, VectorColorMap, VectorComponents, VectorPivot, VectorScale, VectorSeries,
+    VectorStyle, XySeries,
 };
 pub use drag::Draggable;
 pub use preset::{AxisPreset, ColorCycle};

@@ -47,7 +47,8 @@
 //! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10
 //! genes: 200 entries of three glyphs over grey background cells.
 //! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
-//! drawn as elbow edges.
+//! drawn as elbow edges. `heatmap` (#663) is a 200 × 200 grid heatmap,
+//! `hic-diagonal` the same matrix turned 45° (`FieldProjection::Diagonal`).
 
 use test_gpu::BlockOn as _;
 #[path = "support/gpu.rs"]
@@ -201,6 +202,55 @@ fn hexbin(mut config: Config) -> (Config, Vec<SeriesConfig>) {
             )),
         ),
     );
+    (config, vec![series])
+}
+
+/// The `heatmap` and `hic-diagonal` scenes' matrix (#663): `HIC_BINS`
+/// bins of width 1 on centres, read by both coordinate columns, with a
+/// contact-like decay from the diagonal.
+const HIC_BINS: usize = 200;
+
+fn hic_columns() -> Vec<(String, Vec<f64>)> {
+    let mut columns = vec![(
+        "hic.bins".to_string(),
+        (0..HIC_BINS).map(|k| k as f64 + 0.5).collect(),
+    )];
+    for i in 0..HIC_BINS {
+        columns.push((
+            format!("hic{i}"),
+            (0..HIC_BINS)
+                .map(|j| 100.0 / (1.0 + i.abs_diff(j) as f64))
+                .collect(),
+        ));
+    }
+    columns
+}
+
+/// A heatmap of the `hic_columns` matrix, on its grid or turned 45°.
+fn hic(mut config: Config, diagonal: bool) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{FieldFillConfig, FieldSeries, FillMode, MatrixRef, Shading};
+    let mut bar = renderer::default::default_colorbar_options();
+    bar.axis.min = 0.0;
+    bar.axis.max = 100.0;
+    config.colorbar = Some(bar);
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = HIC_BINS as f64;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = HIC_BINS as f64;
+    }
+    let ids = (0..HIC_BINS).map(|i| format!("hic{i}")).collect();
+    let matrix = MatrixRef::new(ids, renderer::data_config::MatrixOrientation::ColumnsAreX);
+    let mut field = FieldSeries::new(matrix).with_fill(Some(
+        FieldFillConfig::new()
+            .with_mode(FillMode::Continuous)
+            .with_shading(Shading::Flat)
+            .with_opacity(1.0),
+    ));
+    if diagonal {
+        field = field.with_projection(renderer::data_config::FieldProjection::Diagonal);
+    }
+    let series = SeriesConfig::new("hic", "hic.bins", "hic.bins", DataRenderType::Field(field));
     (config, vec![series])
 }
 
@@ -795,6 +845,8 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         "vector-fit" => vector_fit(base_config()),
         "candles" | "candles-inked" => candles(name, base_config()),
         "hexbin" => hexbin(base_config()),
+        "heatmap" => hic(base_config(), false),
+        "hic-diagonal" => hic(base_config(), true),
         "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
             points(name, base_config())
         }
@@ -1162,6 +1214,11 @@ fn first_frame_and_first_pick() {
     }
     if name == "cells" {
         upload_cells(&mut r);
+    }
+    if name == "heatmap" || name == "hic-diagonal" {
+        for (id, values) in hic_columns() {
+            r.add_column(id.as_str(), &values).unwrap();
+        }
     }
     if name == "hexbin" {
         for (id, values) in hex_columns() {

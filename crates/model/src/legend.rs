@@ -1654,12 +1654,14 @@ mod tests {
                 fill: None,
                 contour: Some(contour(level_color)),
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
             DataRenderType::Field(crate::data_config::FieldSeries {
                 matrix: matrix(),
                 fill: Some(fill()),
                 contour: Some(contour(level_color)),
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
         ] {
             let mark = series_symbol_segments(&field_series(render_type), None);
@@ -1686,6 +1688,7 @@ mod tests {
             }),
             contour: None,
             surface: None,
+            projection: crate::data_config::FieldProjection::Grid,
         }));
         let map = ColorMap::Viridis;
         let mark = series_symbol_segments(&heatmap, Some(&map));
@@ -1736,6 +1739,7 @@ mod tests {
             fill: Some(fill()),
             contour: None,
             surface: None,
+            projection: crate::data_config::FieldProjection::Grid,
         }));
         let mark = series_symbol_segments(&heatmap, None);
         assert_eq!(mark.len(), 1);

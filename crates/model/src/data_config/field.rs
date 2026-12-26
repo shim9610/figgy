@@ -19,6 +19,10 @@ pub struct FieldSeries {
     /// (`Config.view_3d`); kept and unused on a flat chart. `None` draws the
     /// surface with [`SurfaceStyle::default`].
     pub surface: Option<SurfaceStyle>,
+    /// Where the cells are drawn: on the grid they are declared on (the
+    /// default), or turned 45° with the diagonal along x
+    /// ([`FieldProjection::Diagonal`], a Hi-C contact map, #663).
+    pub projection: FieldProjection,
 }
 
 impl FieldSeries {
@@ -30,6 +34,7 @@ impl FieldSeries {
             fill: None,
             contour: None,
             surface: None,
+            projection: FieldProjection::Grid,
         }
     }
 
@@ -56,6 +61,59 @@ impl FieldSeries {
         self.surface = surface;
         self
     }
+
+    /// Sets [`Self::projection`], for chained construction.
+    pub fn with_projection(mut self, projection: FieldProjection) -> Self {
+        self.projection = projection;
+        self
+    }
+}
+
+/// Where a field's cells are drawn (#663).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum FieldProjection {
+    /// Cell `(i, j)` covers its x cell by its y cell, as declared.
+    #[default]
+    Grid,
+    /// The upper triangle of a matrix whose x and y coordinates are positions
+    /// on one axis, turned 45° (a Hi-C contact map, #663): cell `(i, j)` is
+    /// the diamond whose corners are the cell's corners `(a, b)` drawn at
+    /// `((a + b) / 2, b − a)`. The chart's x axis is the position, its y axis
+    /// the distance `y_j − x_i`; cells with a negative distance (the mirror
+    /// half) are not drawn. A `Heatmap` on linear, unbroken x and y axes of
+    /// a flat rectangular chart only: contours, a hexagonal grid, a 3D or
+    /// polar chart and streamed sources are refused. The host uploads the
+    /// matrix as it is; nothing is resampled or copied.
+    Diagonal,
+}
+
+impl FieldProjection {
+    /// Whether this is the default, [`Self::Grid`].
+    pub fn is_grid(&self) -> bool {
+        *self == Self::Grid
+    }
+
+    /// One value of every variant, in declaration order: the list the
+    /// renderer's tests drive through each `match` that takes a wildcard arm
+    /// outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Grid, Self::Diagonal];
+}
+
+/// [`FieldProjection::ALL`] lists every variant once, in declaration order
+/// (#551).
+#[cfg(test)]
+#[test]
+fn field_projection_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &FieldProjection| match value {
+        FieldProjection::Grid => 0,
+        FieldProjection::Diagonal => 1,
+    };
+    let positions: Vec<usize> = FieldProjection::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 impl FieldSeries {
@@ -73,6 +131,14 @@ impl FieldSeries {
         }
         if self.fill.is_none() && self.surface.is_some() {
             return Err(crate::RuleKind::FieldSurfaceWithoutFill);
+        }
+        if self.projection == FieldProjection::Diagonal {
+            if self.contour.is_some() {
+                return Err(crate::RuleKind::DiagonalContours);
+            }
+            if self.matrix.grid_layout == GridLayout::Hexagonal {
+                return Err(crate::RuleKind::DiagonalHexagonalGrid);
+            }
         }
         Ok(())
     }

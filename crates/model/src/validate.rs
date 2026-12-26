@@ -624,7 +624,7 @@ impl Config {
             })?;
         }
         type Rule = fn(&Config, &[SeriesConfig]) -> Result<(), crate::RuleKind>;
-        let rules: [(&'static str, Rule); 22] = [
+        let rules: [(&'static str, Rule); 23] = [
             ("category_bars", Config::validate_category_bars),
             ("box_plots", Config::validate_box_plots),
             ("range_bars", Config::validate_range_bars),
@@ -641,6 +641,7 @@ impl Config {
             ("feynman", Config::validate_feynman),
             ("view_3d", Config::validate_view3d_series),
             ("hexagonal", Config::validate_hexagonal_series),
+            ("diagonal", Config::validate_diagonal_series),
             ("rgb_image", Config::validate_rgb_image_series),
             ("line_offsets", Config::validate_line_offsets),
             ("monotonic", Config::validate_monotonic_series),
@@ -1090,6 +1091,7 @@ mod tests {
                 labels: None,
             }),
             surface: None,
+            projection: crate::data_config::FieldProjection::Grid,
         });
         series
     }

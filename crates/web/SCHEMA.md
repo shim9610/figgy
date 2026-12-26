@@ -168,6 +168,7 @@ GPU 컬럼 풀에 올리지 않는 비상주(스트리밍) 컬럼 등록, 원본
 | `orientation` (BarOrientation) | `"Vertical"` `"Horizontal"` |
 | `orientation` (MatrixOrientation) | `"ColumnsAreX"` `"ColumnsAreY"` |
 | `grid_layout` (GridLayout) | `"Edges"` `"Centers"` `"Hexagonal"` |
+| `projection` (FieldProjection, `Heatmap`) | `"Grid"` (기본, 생략) `"Diagonal"` |
 | `mode` (FillMode) | `"Continuous"` `"Bands"` |
 | `shading` (Shading) | `"Flat"` `"Interpolated"` |
 | `mode` (DrawStyle, 내부 태그) | `"precise"` `"sketch"` `"milkyway"` `"constellation"` |
@@ -881,6 +882,7 @@ figgy-model 0.12.1 and earlier ignore the key.
 - `MatrixRef.columns`는 격자를 구성하는 컬럼 ID 목록이며, 각 컬럼은 미리 등록해야 한다. 등록되지 않은 컬럼이 있으면 시리즈를 거부한다. 행렬 시리즈의 `x_column` / `y_column`은 격자 좌표 컬럼이다. `orientation: "ColumnsAreX"`이면 각 컬럼이 X 좌표 하나에 해당하고 그 위치의 Y 방향 값을 담으며, `"ColumnsAreY"`이면 각 컬럼이 Y 좌표 하나에 해당하고 X 방향 값을 담는다.
 - `RgbImage`([#139](https://github.com/shim9610/figgy/issues/139))는 `red`·`green`·`blue` 세 `MatrixRef`를 같은 격자(시리즈의 좌표 컬럼, 같은 컬럼 수·`orientation`·`grid_layout`) 위의 채널로 읽어 셀마다 `range`(기본 `[0, 1]`, 바이트는 `[0, 255]`)를 0..1로 선형 매핑하고 잘라낸 색을 그린다. 색상 막대를 읽지 않으며 `shading`(기본 `"Flat"`, `"Interpolated"`는 채널별 쌍선형 보간)과 `opacity`(기본 `1`)를 가진다. 어느 채널이든 유한하지 않은 값이 있는 셀은 그리지 않고 피킹도 하지 않는다. 피킹한 셀의 `selectionDetails()`는 `red`·`green`·`blue`를 보고한다. 3D·극좌표 차트와 스트리밍 소스는 거부한다.
 - `MatrixRef.grid_layout`은 좌표가 셀 경계(`"Edges"`, n+1개)인지 중심(`"Centers"`, n개)인지, 또는 평평한 윗변을 가진 육각형 격자의 중심(`"Hexagonal"`, n개, 홀수 열은 행 간격의 절반만큼 위로)인지 지정한다. 길이로 추측하지 않는다. `"Hexagonal"`은 좌표 컬럼이 등간격인 `Heatmap`(`Flat` 음영, 선형 축, 평면 차트)에서만 쓸 수 있으며([#134](https://github.com/shim9610/figgy/issues/134)), 선택 결과의 `y`는 홀수 열에서 올라간 중심을 보고한다.
+- `Heatmap`의 `projection: "Diagonal"`([#663](https://github.com/shim9610/figgy/issues/663))은 x·y 좌표가 같은 축의 위치인 행렬(Hi-C 접촉 지도)의 위쪽 삼각형을 45° 돌려 그린다. 셀 `(i, j)`는 중심이 `((x_i + y_j) / 2, y_j − x_i)`인 마름모이고, x축은 위치, y축은 거리다. 아래쪽 절반은 그리지 않는다. 피킹은 행렬 인덱스를 보고하고, `selectionDetails()`의 `x`·`y`는 화면 위치가 아니라 두 bin의 좌표 `x_i`·`y_j`다. 선형이고 끊기지 않은 축의 평면 직교 차트에서만 쓸 수 있고, 등고선·육각 격자·스트리밍 소스는 거부한다. 생략하면 `"Grid"`다.
 - 선언과 데이터 크기가 다르면 오류 없이 공통으로 사용할 수 있는 범위까지만 그린다. 실제로 그린 개수와 잘림 여부는 `seriesDrawInfo(series_id)`가 반환하는 `drawn_count`, `cols`, `rows`, `truncated`로 확인한다. `cols` / `rows`는 행렬 시리즈와 격자 벡터에서만 값이 있고 다른 종류에서는 `null`이다.
 <!-- contour-contract: scope=schema max-levels=1024 -->
 - `ContourConfig.levels`에는 데이터 단위의 등고선 값을 명시한다. 레벨을 자동으로 고르려면 웹의 `setContourNiceLevels(series_id, target_count, use_colormap_colors)`를 호출한다. 색상 막대 Z축 범위 안에서 눈금 규칙으로 고른 값을 이 배열에 기록하고 레벨 수를 반환하며, `use_colormap_colors`가 `true`이면 `per_level_color`도 색상표의 색으로 채운다. `0..=1024`개를 허용하며 1025개 이상이면 `setSeries`가 실패한다. 이때 배열을 잘라 내지 않고 이전 설정과 시리즈를 그대로 둔다.

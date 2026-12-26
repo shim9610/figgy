@@ -967,7 +967,7 @@ export type FiggyDataRenderType =
     | { LineScatterErrorbarY: { scatter: FiggyDataScatterStyleConfig; line: FiggyDataLineStyleConfig; err_y: FiggyErrorRef; err_style: FiggyDataErrorBarStyleConfig; stem?: FiggyStem | null; } }
     | { LineScatterErrorbarXY: { scatter: FiggyDataScatterStyleConfig; line: FiggyDataLineStyleConfig; err_x: FiggyErrorRef; err_y: FiggyErrorRef; err_style: FiggyDataErrorBarStyleConfig; stem?: FiggyStem | null; } }
     | { Histogram: FiggyHistogramSeries }
-    | { Heatmap: { matrix: FiggyMatrixRef; fill: FiggyFieldFillConfig; surface?: FiggySurfaceStyle | null; } }
+    | { Heatmap: { matrix: FiggyMatrixRef; fill: FiggyFieldFillConfig; surface?: FiggySurfaceStyle | null; projection?: FiggyFieldProjection; } }
     | { RgbImage: FiggyRgbImageSeries }
     | { Contour: { matrix: FiggyMatrixRef; contour: FiggyContourConfig; } }
     | { HeatmapContour: { matrix: FiggyMatrixRef; fill: FiggyFieldFillConfig; contour: FiggyContourConfig; surface?: FiggySurfaceStyle | null; } }
@@ -2550,6 +2550,11 @@ export type FiggyGridLayout =
     | "Edges"
     | "Centers"
     | "Hexagonal";
+
+/** Where a heatmap's cells are drawn (#663): `"Diagonal"` turns the upper triangle 45°. */
+export type FiggyFieldProjection =
+    | "Grid"
+    | "Diagonal";
 
 export type FiggyMatrixOrientation =
     | "ColumnsAreX"

@@ -752,18 +752,21 @@ mod serde_tests {
                 fill: Some(fill.clone()),
                 contour: None,
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
             DataRenderType::Field(crate::data_config::FieldSeries {
                 matrix: matrix.clone(),
                 fill: None,
                 contour: Some(contour.clone()),
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
             DataRenderType::Field(crate::data_config::FieldSeries {
                 matrix,
                 fill: Some(fill),
                 contour: Some(contour),
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
         ];
         for case in cases {
@@ -3222,6 +3225,7 @@ mod step_selection_tests {
             }),
             contour: None,
             surface: None,
+            projection: crate::data_config::FieldProjection::Grid,
         });
         let grid = vector(VectorComponents::Grid {
             u: matrix(
@@ -4433,6 +4437,7 @@ mod hexagonal_tests {
             fill: Some(fill(shading)),
             contour: None,
             surface: None,
+            projection: crate::data_config::FieldProjection::Grid,
         }))
     }
 
@@ -4474,7 +4479,8 @@ mod hexagonal_tests {
                     matrix: matrix(GridLayout::Hexagonal),
                     fill: None,
                     contour: Some(contour()),
-                    surface: None
+                    surface: None,
+                    projection: crate::data_config::FieldProjection::Grid,
                 }
             ))]),
             Err(crate::RuleKind::HexagonalContours)
@@ -4485,7 +4491,8 @@ mod hexagonal_tests {
                     matrix: matrix(GridLayout::Hexagonal),
                     fill: Some(fill(Shading::Flat)),
                     contour: Some(contour()),
-                    surface: None
+                    surface: None,
+                    projection: crate::data_config::FieldProjection::Grid,
                 }
             ))]),
             Err(crate::RuleKind::HexagonalContours)
@@ -4549,6 +4556,130 @@ mod hexagonal_tests {
             three_d.validate_view3d_series(&hex),
             Err(crate::RuleKind::View3dHexagonalGrid),
             "the 3D rules reject it too, whichever runs first"
+        );
+    }
+
+    fn diagonal(layout: GridLayout) -> crate::data_config::FieldSeries {
+        crate::data_config::FieldSeries::new(matrix(layout))
+            .with_fill(Some(fill(Shading::Flat)))
+            .with_projection(crate::data_config::FieldProjection::Diagonal)
+    }
+
+    /// A diagonal field (#663) is a heatmap of a rectangular lattice on
+    /// linear, unbroken axes of a flat rectangular chart; every other
+    /// reading of it is named.
+    #[test]
+    fn a_diagonal_field_names_each_rejection() {
+        use crate::data_config::FieldProjection;
+        assert_eq!(diagonal(GridLayout::Centers).validate_rule(), Ok(()));
+        assert_eq!(diagonal(GridLayout::Edges).validate_rule(), Ok(()));
+        assert_eq!(
+            diagonal(GridLayout::Centers)
+                .with_fill(Some(fill(Shading::Interpolated)))
+                .validate_rule(),
+            Ok(()),
+            "interpolated shading reads the same back-mapped cells"
+        );
+        assert_eq!(
+            diagonal(GridLayout::Hexagonal).validate_rule(),
+            Err(crate::RuleKind::DiagonalHexagonalGrid)
+        );
+        assert_eq!(
+            diagonal(GridLayout::Centers)
+                .with_contour(Some(contour()))
+                .validate_rule(),
+            Err(crate::RuleKind::DiagonalContours)
+        );
+        assert_eq!(
+            diagonal(GridLayout::Centers)
+                .with_fill(None)
+                .with_contour(Some(contour()))
+                .validate_rule(),
+            Err(crate::RuleKind::DiagonalContours)
+        );
+
+        let config = crate::defaults::config();
+        let one = [series(DataRenderType::Field(diagonal(GridLayout::Centers)))];
+        assert_eq!(config.validate_diagonal_series(&one), Ok(()));
+        assert_eq!(config.validate_series(&one), Ok(()));
+        let mut inverted = config.clone();
+        inverted.left_y.inverted = true;
+        inverted.bottom_x.inverted = true;
+        assert_eq!(inverted.validate_diagonal_series(&one), Ok(()));
+        for axis in [0, 1] {
+            let mut log = config.clone();
+            let target = if axis == 0 {
+                &mut log.bottom_x
+            } else {
+                &mut log.left_y
+            };
+            target.scale = AxisScale::Logarithmic;
+            assert_eq!(
+                log.validate_diagonal_series(&one),
+                Err(crate::RuleKind::DiagonalAxes)
+            );
+        }
+        for style in [
+            crate::config::AxisBreakStyle::Continuous,
+            crate::config::AxisBreakStyle::Panels,
+        ] {
+            let mut broken = config.clone();
+            broken.left_y.breaks = Some(crate::config::AxisBreaks {
+                ranges: vec![crate::config::AxisBreak::new(0.2, 0.4)],
+                style,
+                ..crate::defaults::axis_breaks()
+            });
+            assert_eq!(
+                broken.validate_diagonal_series(&one),
+                Err(crate::RuleKind::DiagonalAxes),
+                "{style:?}"
+            );
+        }
+        let mut three_d = config.clone();
+        three_d.set_view_3d(Some(crate::defaults::view3d()));
+        assert_eq!(
+            three_d.validate_diagonal_series(&one),
+            Err(crate::RuleKind::DiagonalChart)
+        );
+        let mut polar = config.clone();
+        polar.set_polar(Some(crate::defaults::polar_options()));
+        assert_eq!(
+            polar.validate_diagonal_series(&one),
+            Err(crate::RuleKind::DiagonalChart)
+        );
+        let grid = [heatmap(GridLayout::Centers, Shading::Flat)];
+        assert_eq!(
+            polar.validate_diagonal_series(&grid),
+            Ok(()),
+            "a grid field keeps its freedoms"
+        );
+        assert!(FieldProjection::default().is_grid());
+    }
+
+    /// A diagonal heatmap writes its projection; a grid one writes nothing
+    /// new, so documents of earlier releases read back unchanged.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_diagonal_heatmap_round_trips() {
+        let grid = heatmap(GridLayout::Centers, Shading::Flat);
+        let json = serde_json::to_value(&grid).unwrap();
+        assert!(json["render_type"]["Heatmap"].get("projection").is_none());
+        assert_eq!(serde_json::from_value::<SeriesConfig>(json).unwrap(), grid);
+
+        let turned = series(DataRenderType::Field(diagonal(GridLayout::Edges)));
+        let json = serde_json::to_value(&turned).unwrap();
+        assert_eq!(json["render_type"]["Heatmap"]["projection"], "Diagonal");
+        assert_eq!(
+            serde_json::from_value::<SeriesConfig>(json).unwrap(),
+            turned
+        );
+
+        let contoured = series(DataRenderType::Field(
+            diagonal(GridLayout::Centers).with_contour(Some(contour())),
+        ));
+        assert!(
+            serde_json::to_value(&contoured).is_err(),
+            "refused, not written as a grid"
         );
     }
 }

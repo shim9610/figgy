@@ -7909,6 +7909,21 @@ fn streamed_series_are_rejected_per_family() {
             streamed_series(streamed_field(&["z0", "z1"], GridLayout::Hexagonal), "y"),
             RuleKind::StreamedHexagonal,
         ),
+        // Streaming is not extended to diagonal fields (#663).
+        (
+            "diagonal field",
+            base.clone(),
+            streamed_series(
+                match streamed_field(&["z0", "z1"], GridLayout::Centers) {
+                    DataRenderType::Field(field) => DataRenderType::Field(
+                        field.with_projection(crate::data_config::FieldProjection::Diagonal),
+                    ),
+                    other => other,
+                },
+                "y",
+            ),
+            RuleKind::StreamedDiagonal,
+        ),
         (
             "ternary",
             base.clone(),

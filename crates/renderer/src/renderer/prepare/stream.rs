@@ -360,6 +360,13 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_HEXAGONAL_REASON.into(),
             });
         }
+        // Nor to diagonal fields (#663): streaming is not extended to them.
+        if crate::data_render::field_is_diagonal(&series.render_type) {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedDiagonal,
+            });
+        }
         // Nor to ternary series: a sample reads its third component from the
         // resident pool.
         if series.render_type.ternary_c_column().is_some() {

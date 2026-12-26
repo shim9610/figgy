@@ -3743,3 +3743,63 @@ cheap; `prepareExport` moves most of the first export's cost ahead of it.
 
 Cost: the kept pipelines stay in driver memory until
 `release_export_pipelines`; the end RSS above does not move.
+
+## Diagonal fields (#663)
+
+`field_lookup` (`common/field_grid.wgsl`) maps a chart point `(x, d)` of a
+diagonal field to the cell coordinates `(x − d/2, x + d/2)` behind a new flag
+bit, `FIELD_DIAGONAL` (512), and the y coordinate column is located on the x
+axis when the bit is set (`field_y_axis`); the picked outline measures its
+distance to the diamond's edges through the lookup's gradients. No binding,
+bind group layout, entry point or pipeline is added or removed; the prewarm
+contract is regenerated (source keys only). Every module that includes the
+field grid grows by 2,119 bytes, and `field`, whose pick and outline change
+too, by 2,798:
+
+| Module | Basic set | Full set |
+|---|---:|---:|
+| `field` | 141,262 → 144,060 | 164,182 → 166,980 |
+| `tri_mesh` | 110,035 → 112,154 | 132,955 → 135,074 |
+| `surface` | 100,981 → 103,100 | 123,901 → 126,020 |
+| `tri_surface` | 104,997 → 107,116 | 127,917 → 130,036 |
+| `contour_anchor` | 69,403 → 71,522 | 92,323 → 94,442 |
+
+Scenes `heatmap` (a 200 × 200 grid heatmap, new), `hic-diagonal` (the same
+matrix turned 45°, new; after only) and `hexbin` of
+`crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`. Before is integration/0.20 at
+a1b3faa7 with the two new scenes added; after is this change. Measured on
+2026-12-26: lavapipe (Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`,
+release, each run in a fresh process); headed Chromium with SwiftShader under
+Xvfb (release wasm, each run in a fresh browser, the GPU process's resident
+memory sampled every 0.1 s). Medians (min–max).
+
+lavapipe, 3 runs a side (`hexbin` 8, in both orders):
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame | Peak RSS at the end |
+|---|---:|---:|---:|---:|---:|
+| Heatmap, before | 0.568 s (0.541–0.605) | 0.484 s (0.484–0.489) | 0.902 s (0.834–0.947) | 152 MiB | 208 MiB |
+| Heatmap, after | 0.584 s (0.544–0.652) | 0.494 s (0.474–0.579) | 0.887 s (0.867–0.921) | 153 MiB (153–154) | 210 MiB |
+| Hexbin, before | 0.517 s (0.460–0.537) | 0.454 s (0.404–0.461) | 0.821 s (0.700–0.851) | 153 MiB | 208 MiB (208–209) |
+| Hexbin, after | 0.545 s (0.481–0.549) | 0.463 s (0.405–0.519) | 0.866 s (0.851–0.897) | 153 MiB (153–154) | 210 MiB (209–210) |
+| Diagonal, after | 0.561 s (0.560–0.575) | 0.491 s (0.416–0.499) | 0.885 s (0.858–0.889) | 153 MiB (153–154) | 210 MiB (209–210) |
+
+Chromium + SwiftShader, 3 runs a side, interleaved:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Heatmap, before | 1895 ms (1835–1923) | 461 ms (433–466) | 538 ms (392–810) | 472 MiB (472–480) |
+| Heatmap, after | 1963 ms (1864–2025) | 420 ms (412–490) | 723 ms (504–795) | 476 MiB (475–477) |
+| Hexbin, before | 1816 ms (1598–1847) | 234 ms (207–248) | 843 ms (733–1148) | 476 MiB (471–478) |
+| Hexbin, after | 1795 ms (1730–1958) | 247 ms (243–256) | 856 ms (688–949) | 480 MiB (477–480) |
+| Diagonal, after | 1868 ms (1780–1938) | 384 ms (361–437) | 805 ms (802–811) | 476 MiB (473–476) |
+
+In the browser every median is inside the other side's range. On lavapipe
+the hexbin's first pick is 45 ms (5 %) slower at the median and its first
+frame 28 ms; the ranges touch (0.851 s) but the after side sits higher in all
+eight runs. The heatmap's first pick does not show it. The likely cause is
+the larger field module: the diagonal lookup is inlined at each
+`field_lookup` call, the pick kernel's two among them. Peak memory is 1–2 MiB
+higher on lavapipe and about 4 MiB in the GPU process, the size of the
+larger modules. The diagonal field itself draws and picks in the time of the
+grid heatmap of the same matrix.
