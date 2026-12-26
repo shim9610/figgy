@@ -262,6 +262,30 @@ The same patients' change in the sum of target lesions at each scan (#683). Each
 
 **Run:** `cargo run --locked -p figgy-renderer --example clinical_trials -- target/clinical-trials`
 
+## Kaplan-Meier survival
+
+<a href="../examples/survival_forest.rs"><img src="../assets/gallery-kaplan-meier.png" alt="Kaplan-Meier survival of two trial arms with a number-at-risk table" width="760"></a>
+
+Two synthetic arms of 120 patients (#655). The host computes each arm's Kaplan-Meier estimate: a `StepPost` line series per arm and a marker series of crosses at the censored patients. The number at risk every six months is one table annotation (`AnnotationKind::Table`) under the time axis: each cell is centred on its month, a cell zoomed out of view is not drawn, and the fitted layout keeps room for the table past the axis title.
+
+**Code:** [survival_forest.rs](../examples/survival_forest.rs), `kaplan_meier`
+
+**Theme:** the documented look (`Theme::default()`), with the arms' colours
+
+**Run:** `cargo run --locked -p figgy-renderer --example survival_forest -- target/survival-forest`
+
+## Forest plot
+
+<a href="../examples/survival_forest.rs"><img src="../assets/gallery-forest.png" alt="Forest plot of nine studies' hazard ratios with estimate and weight columns" width="760"></a>
+
+Nine synthetic studies and their pooled estimate (#676) on a logarithmic hazard-ratio axis with labelled extra ticks. The intervals are one line series broken by NaN, the estimates a square marker series on a categorical study axis, the pooled estimate a polygon annotation and the line of no effect a reference line. The ratios and the weights are a table annotation right of the plot, one column per line, each cell on its study's row.
+
+**Code:** [survival_forest.rs](../examples/survival_forest.rs), `forest`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked -p figgy-renderer --example survival_forest -- target/survival-forest`
+
 ## Clustered heatmap
 
 <a href="../examples/bio_matrices.rs"><img src="../assets/gallery-clustered-heatmap.png" alt="Clustered heatmap of 30 genes in 16 samples with dendrograms and sample strips" width="760"></a>
