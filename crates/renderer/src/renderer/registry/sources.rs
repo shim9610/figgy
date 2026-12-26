@@ -279,7 +279,8 @@ impl Renderer {
     /// the tree out into the column's one member (its layout record), and
     /// rejects parents that are not integers, out of order, not in
     /// pre-order or that do not start with a root (`ColumnPool::upsert_tree`).
-    /// Resident only, as [`Self::upsert_record`]; a streamed id is refused.
+    /// Resident only, as [`Self::upsert_record`]; a streamed id is refused,
+    /// and a build without the `hierarchy` feature refuses every tree.
     pub fn upsert_tree(
         &mut self,
         id: impl Into<crate::data_render::TreeId>,
@@ -296,6 +297,16 @@ impl Renderer {
     ) -> Result<crate::data_render::TreeId> {
         self.health.check()?;
         let id = id.into();
+        // A build without trees draws none, so it holds no tree column
+        // either (#620).
+        if !cfg!(feature = "hierarchy") {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: id,
+                kind: crate::RuleKind::FeatureDisabled {
+                    feature: "hierarchy".into(),
+                },
+            });
+        }
         if self.streaming_sources.contains_key(&id) {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: id.clone(),

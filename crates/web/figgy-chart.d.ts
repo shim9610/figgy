@@ -231,6 +231,8 @@ export declare class FiggyChartElement extends HTMLElement {
   registerRagged(id: string, values: Float64Array, offsets: Float64Array): void;
   registerTriangles(id: string, indices: Uint32Array): void;
   removeTriangles(id: string): boolean;
+  registerTree(id: string, parents: Uint32Array): void;
+  removeTree(id: string): boolean;
 
   // The document.
   getConfig(): FiggyConfig;

@@ -1073,6 +1073,7 @@ fn prepare_demo_declarations(
                 DataRenderType::Streamlines(StreamlineSeries { line, .. })
                 | DataRenderType::Parallel(ParallelSeries { line, .. }) => line.line_color,
                 DataRenderType::MonotonicLine(series) => series.line.line_color,
+                DataRenderType::Tree(tree) => tree.line.line_color,
                 DataRenderType::Ternary(TernarySeries { scatter, line, .. }) => scatter
                     .as_ref()
                     .map(|s| s.point_color)

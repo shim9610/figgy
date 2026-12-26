@@ -237,6 +237,15 @@ impl PageChart {
         self.page.remove_triangles(id)
     }
 
+    pub fn register_tree(&mut self, id: &str, parents: &[u32]) -> Result<(), JsValue> {
+        self.page
+            .register_tree(id, js_sys::Uint32Array::from(parents))
+    }
+
+    pub fn remove_tree(&mut self, id: &str) -> Result<bool, JsValue> {
+        self.page.remove_tree(id)
+    }
+
     pub fn remove_column(&mut self, id: &str) -> Result<bool, JsValue> {
         self.page.remove_column(id)
     }

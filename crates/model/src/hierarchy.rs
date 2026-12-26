@@ -79,7 +79,7 @@ pub struct TreeSeries {
     /// Rows of collapsed nodes: each draws a wedge over its own leaf span
     /// out to its clade's farthest node, and its descendants are not
     /// drawn. Positions do not move. `None` (omitted from JSON) collapses
-    /// nothing; a row past the tree is ignored. Any number of rows.
+    /// nothing; a row past the tree is refused. Any number of rows.
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")

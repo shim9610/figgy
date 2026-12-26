@@ -24,6 +24,7 @@ use renderer::data_config::{DataLineStyleConfig, DataRenderType, LineInterpolati
 use renderer::hierarchy::{TreeAxis, TreeDepth, TreeNodeSet, TreeNodes, TreeSeries, TreeShape};
 use renderer::layout::{ChartArea, Rect};
 use renderer::{Chart, Config, Renderer, SeriesConfig, TREE_ROOT, TreeSource};
+use test_gpu::BlockOn as _;
 
 const WIDTH: u32 = 480;
 const HEIGHT: u32 = 320;
@@ -335,16 +336,30 @@ fn the_picked_subtree_is_highlighted_and_steps() {
         ));
         assert!(is_red(&pixel_at(&img, at(&chart, 2.0, 0.0, scale))[..]));
     }
-    let len = |id: &str| match id {
-        "tree" | "distance" => Some(PARENTS.len()),
-        _ => None,
+    // The registered chart steps through the tree column's rows and stops
+    // at the last node.
+    let id = r.register_chart(config.clone(), vec![series]).unwrap();
+    let selected = |r: &Renderer| match r
+        .chart(id)
+        .unwrap()
+        .config()
+        .picked_data
+        .as_ref()
+        .unwrap()
+        .refs[0]
+    {
+        PickedDataRef::Point { point_index, .. } => point_index,
+        ref other => panic!("selected {other:?}"),
     };
-    let mut stepped = config.clone();
-    assert_eq!(stepped.step_selection(&[series], 1, 0, len), Ok(true));
-    assert!(matches!(
-        stepped.picked_data.as_ref().unwrap().refs[0],
-        PickedDataRef::Point { point_index: 5, .. }
-    ));
+    assert!(r.chart_mut(id).unwrap().step_selection(1, 0).unwrap());
+    assert_eq!(selected(&r), 5);
+    assert!(r.chart_mut(id).unwrap().step_selection(1, 0).unwrap());
+    assert_eq!(selected(&r), 6);
+    assert_eq!(
+        r.chart_mut(id).unwrap().step_selection(1, 0).unwrap(),
+        false
+    );
+    assert_eq!(selected(&r), 6);
 }
 
 /// A circular tree on a polar chart: the leaves round a categorical angle
@@ -408,4 +423,101 @@ fn a_million_node_tree_draws() {
     let img = export(&mut r, &chart, &[tree_series(red_tree())], 1.0);
     save("tree-million", &img);
     assert!(count(&img, is_red) > 1000);
+}
+
+/// Replacing a registered chart's tree column redraws the new layout: the
+/// chart reads the column through the pool, so an upload under the same id
+/// invalidates what it drew. Node 6 moves from B to the root, so its leg
+/// now starts at depth 0.
+#[test]
+fn a_replaced_tree_redraws_its_new_layout() {
+    use harness::screen_rgba;
+    let mut r = renderer();
+    upload(&mut r, &PARENTS, &DISTANCES);
+    let config = bare_config();
+    let chart = Chart::new(config.clone());
+    let id = r
+        .register_chart(config.clone(), vec![tree_series(red_tree())])
+        .unwrap();
+    let request = renderer::GpuPickRequest::new(
+        [0.0, 0.0],
+        Rect {
+            x: 0,
+            y: 0,
+            width: WIDTH,
+            height: HEIGHT,
+        },
+        1.0,
+        6.0,
+    );
+    let moved = at(&chart, 1.0, 3.0, 1.0);
+    let before = screen_rgba(&mut r, id, &request);
+    assert!(!is_red(&pixel_at(&before, moved)[..]));
+    assert!(is_red(&pixel_at(&before, at(&chart, 2.5, 3.0, 1.0))[..]));
+    let parents = vec![TREE_ROOT, 0, 1, 1, 0, 4, 0];
+    r.upsert_tree("tree", &TreeSource { parent: &parents })
+        .unwrap();
+    let after = screen_rgba(&mut r, id, &request);
+    save("tree-replaced", &after);
+    assert!(is_red(&pixel_at(&after, moved)[..]));
+    // B keeps one child, so it sits on it: its old riser above slot 2 is
+    // gone.
+    assert!(!is_red(&pixel_at(&after, at(&chart, 2.0, 2.75, 1.0))[..]));
+}
+
+/// A tree on an overlay that links x and one in a subplot draw on their
+/// own axes, at 1x and 2x.
+#[test]
+fn overlays_and_subplots_draw_their_trees() {
+    let mut r = renderer();
+    upload(&mut r, &PARENTS, &DISTANCES);
+    let base = bare_config();
+    let mut sub = base.clone();
+    sub.chart_area.0.y = HEIGHT;
+    let mut overlay = renderer::OverlayLayer::default();
+    overlay.y_axis.min = -1.0;
+    overlay.y_axis.max = 7.0;
+    overlay.series = vec!["ov".into()];
+    overlay.link_x = true;
+    let mut document = base.clone();
+    document.overlays.push(overlay);
+    document
+        .subplots
+        .push(renderer::Subplot::new(sub.clone(), &["sub"]).with_text_scale(Default::default()));
+    let tree = |id: &str, color| {
+        SeriesConfig::new(
+            id,
+            "distance",
+            "tree",
+            DataRenderType::Tree(TreeSeries::new(line(color, 3.0))),
+        )
+    };
+    let series = [tree("tree", RED), tree("ov", BLUE), tree("sub", GREEN)];
+    let chart = Chart::new(document.clone());
+    let sub_chart = Chart::new(sub);
+    for scale in [1.0f32, 2.0] {
+        let img = r
+            .export_rgba(
+                renderer::ExportSource::chart(&chart, &series),
+                renderer::ExportOptions::document(scale),
+            )
+            .block_on()
+            .unwrap();
+        save(&format!("tree-overlay-subplot-{scale}x"), &img);
+        // b1's leg (slot 2, depth 2..4) on each panel. On the overlay, slot
+        // 2 of −1..7 is the parent's 1.0, where the base tree has no ink
+        // at depth 3.
+        assert!(
+            is_red(&pixel_at(&img, at(&chart, 3.0, 2.0, scale))[..]),
+            "{scale}x"
+        );
+        assert!(
+            is_blue(&pixel_at(&img, at(&chart, 3.0, 1.0, scale))[..]),
+            "{scale}x"
+        );
+        assert!(
+            is_green(&pixel_at(&img, at(&sub_chart, 3.0, 2.0, scale))[..]),
+            "{scale}x"
+        );
+    }
 }

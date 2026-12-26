@@ -13,7 +13,7 @@
 //! (CLAUDE.md rules 2 and 3, the layout record decided on #646).
 //!
 //! The record, [`TREE_RECORD_PAIRS`] `(hi, lo)` pairs per node, as
-//! `SHADER_COMMON.md` §5.32 and `tree/tree_input.wgsl` read it:
+//! `SHADER_COMMON.md` §5.32 and `data_render/tree_columnar.wgsl` read it:
 //!
 //! | pair | first word | second word |
 //! |---|---|---|
