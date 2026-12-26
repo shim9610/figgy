@@ -344,7 +344,10 @@ impl Config {
     /// (#647), else its stored `chart_area`. Equal to the stored frame once
     /// [`Self::place_docked_tracks`] ran, which every edit through the
     /// renderer does; read here so a document a host edited in place draws,
-    /// hits and exports its tracks where they belong. `None` past the list.
+    /// hits and exports its tracks where they belong. A track whose frame
+    /// would start past the document's top or left edge has no frame here
+    /// and draws in its stored one until placement shifts the document
+    /// (`Chart::new` places, as the renderer does). `None` past the list.
     pub fn subplot_frame(&self, index: usize) -> Option<crate::layout::Rect> {
         let subplot = self.subplots.get(index)?;
         Some(

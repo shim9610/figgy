@@ -331,6 +331,37 @@ impl FiggyPage {
         Ok(FiggyExportStep::new(state))
     }
 
+    /// Begin preparing chart `chart`'s export at `scale ×` resolution
+    /// (#795): the step the JS `FiggyPage.prepareExport` runs. The step's
+    /// `next()` is `"wait"` while the browser compiles what the export
+    /// waits for (await it, then begin again), and `"spent"` once the
+    /// renderer keeps the export's pipelines, so the next PNG, SVG or PDF
+    /// export of the chart compiles none. A map or radial chart's export
+    /// draws with its own pipelines: nothing to prepare, `"spent"`.
+    #[wasm_bindgen(js_name = _beginPrepareExport)]
+    pub fn begin_prepare_export(
+        &mut self,
+        chart: &str,
+        scale: f32,
+    ) -> Result<FiggyExportStep, JsValue> {
+        if self
+            .charts
+            .iter()
+            .any(|entry| entry.id == chart && entry.state().is_none())
+        {
+            return Ok(FiggyExportStep::new(ExportState::Spent));
+        }
+        let state = self.chart(chart)?.begin_prepare_export(scale)?;
+        Ok(FiggyExportStep::new(state))
+    }
+
+    /// Drop the export pipelines the renderer keeps between exports
+    /// (#795); the next export compiles them again.
+    #[wasm_bindgen(js_name = releaseExportPipelines)]
+    pub fn release_export_pipelines(&mut self) {
+        self.renderer.release_export_pipelines();
+    }
+
     /// Write the image a vector export's last step read back and take the
     /// next step. An upload or a pool relocation since the export began
     /// fails with `stale`; begin the export again.

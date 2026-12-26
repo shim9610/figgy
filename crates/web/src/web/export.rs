@@ -19,6 +19,23 @@ impl ChartCtx<'_> {
         ExportState::begin(self.renderer, format, source, options)
     }
 
+    /// Begin preparing the shown chart's export at `scale ×` (#795): the
+    /// export target's pipelines, compiled and kept by the renderer for the
+    /// export that follows. `NotReady` while the browser still compiles
+    /// what it waits for; `Spent` once prepared.
+    pub(crate) fn begin_prepare_export(&mut self, scale: f32) -> Result<ExportState, JsValue> {
+        let source = self.export_source();
+        let options = renderer::ExportOptions::document(scale).with_clear(self.c.clear_color);
+        match self
+            .renderer
+            .begin_prepare_export(source, options)
+            .map_err(js_err)?
+        {
+            Some(readiness) => Ok(ExportState::NotReady(readiness)),
+            None => Ok(ExportState::Spent),
+        }
+    }
+
     pub(crate) fn begin_stream_export(
         &mut self,
         scale: f32,

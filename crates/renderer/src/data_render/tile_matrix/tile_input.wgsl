@@ -3,9 +3,11 @@
 // the glyph table in the bar style map's slot buffer, group 3 the column
 // pool, `CategoryBarParams` and the lane table).
 //
-// The lane table starts with `TILE_HEADER` words (`TILE_LANE_*`), then the
-// inverse order tables of the axes that carry a `category_order`: entry `c`
-// of an axis' table is the slot category `c` is drawn in. Slots
+// The lane table is `TILE_HEADER` words (`TILE_LANE_*`). An axis that
+// carries a `category_order` names the pool lane base of its inverse order
+// table (#647): a `u32` index column the pool keeps once per order and every
+// series and track drawn on it shares, entry `c` the slot category `c` is
+// drawn in. Slots
 // `0..glyphs` of group 2 are the glyphs, the next `stops` the colour bar's
 // ramp control points (straight RGBA in `fill`). Nothing per entry is
 // stored: every cell, box and colour is computed here from the columns on
@@ -96,7 +98,7 @@ struct CategoryBarParams {
     slot: u32,
     slots: u32,
     _reserved0: u32,
-    _reserved1: u32,
+    category_order: u32,
     _reserved2: u32,
 };
 
@@ -168,7 +170,8 @@ fn tile_slot(index: u32, categories_word: u32, order_word: u32) -> u32 {
     if (order == TILE_ABSENT) {
         return index;
     }
-    return tile_lanes[order + index];
+    // A `u32` index lane of the pool (one word per value).
+    return bitcast<u32>(tile_pool[order + index]);
 }
 
 /// The entries the series draws.

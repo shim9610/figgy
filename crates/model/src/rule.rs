@@ -229,7 +229,7 @@ rule_kinds! {
         TileMatrixBackground => "a tile matrix background needs categorical x and y axes, or the dense layout",
         TileMatrixColorMap => "a colour-mapped tile matrix needs the chart's colorbar",
         CategoryOrderLength => "a category order names every category of its axis exactly once",
-        CategoryOrderSeries => "only tile matrix series are drawn on an axis with a category order",
+        CategoryOrderSeries => "only tile matrix, category bar and tree series are drawn on an axis with a category order (a tree's on its leaf axis)",
         CategoryOrderGroups => "an axis with a category order has no category groups",
         StreamedTileMatrix => "tile matrix series require GPU-resident columns; streamed sources are not supported",
         AxisUnitTimestamp => "an axis with timestamp labels cannot have a unit",
@@ -350,6 +350,10 @@ rule_kinds! {
         ExtraTickValue => "an extra tick needs a finite value",
         ExtraTickText => "an extra tick's text is out of the rich text limits",
         StreamedExtraTicks => "extra ticks are not drawn on a streamed chart; streamed sources are not supported",
+        SizeLegendCount => "a size legend chooses 2 to 5 values",
+        SizeLegendValues => "a size legend's values must be finite and not empty",
+        SizeLegendGeometry => "a size legend's padding must be finite and not negative, its offsets finite and its label size positive",
+        StreamedSizeLegend => "a size legend is not drawn on a streamed chart; streamed sources are not supported",
         StreamedAxisPlace => "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
         BreakCategorical => "a categorical axis cannot be broken",
         BreakCount => "an axis can cut out at most three ranges",
@@ -857,6 +861,9 @@ rule_kinds! {
         TreeNodesOverflow { max: u64, count: u64 },
         /// A collapsed row names no node of the series' tree (#646).
         TreeCollapsedRow { row: u64, nodes: u64 },
+        /// A tree's leaf axis has a category order, and the tree has not
+        /// one leaf per category of that axis (#647).
+        TreeCategoryOrderLeaves { leaves: u64, categories: u64 },
         /// A record id is not a box plot record.
         NotBoxPlotRecord { id: String },
         /// A box plot record does not hold one row per category.
@@ -1121,6 +1128,10 @@ impl RuleKind {
             Self::TreeCollapsedRow { row, nodes } => write!(
                 f,
                 "collapsed row {row} names no node of a tree with {nodes} nodes"
+            ),
+            Self::TreeCategoryOrderLeaves { leaves, categories } => write!(
+                f,
+                "a tree on an axis with a category order has one leaf per category: {leaves} leaves for {categories} categories"
             ),
             Self::TriangleIndicesOverflow { max, count } => write!(
                 f,
@@ -1818,7 +1829,7 @@ mod tests {
             ),
             (
                 RuleKind::CategoryOrderSeries,
-                "only tile matrix series are drawn on an axis with a category order",
+                "only tile matrix, category bar and tree series are drawn on an axis with a category order (a tree's on its leaf axis)",
             ),
             (
                 RuleKind::CategoryOrderGroups,
@@ -2159,6 +2170,22 @@ mod tests {
             (
                 RuleKind::StreamedExtraTicks,
                 "extra ticks are not drawn on a streamed chart; streamed sources are not supported",
+            ),
+            (
+                RuleKind::SizeLegendCount,
+                "a size legend chooses 2 to 5 values",
+            ),
+            (
+                RuleKind::SizeLegendValues,
+                "a size legend's values must be finite and not empty",
+            ),
+            (
+                RuleKind::SizeLegendGeometry,
+                "a size legend's padding must be finite and not negative, its offsets finite and its label size positive",
+            ),
+            (
+                RuleKind::StreamedSizeLegend,
+                "a size legend is not drawn on a streamed chart; streamed sources are not supported",
             ),
             (
                 RuleKind::StreamedAxisPlace,
@@ -3853,6 +3880,13 @@ mod tests {
             (
                 RuleKind::TreeCollapsedRow { row: 12, nodes: 5 },
                 "collapsed row 12 names no node of a tree with 5 nodes",
+            ),
+            (
+                RuleKind::TreeCategoryOrderLeaves {
+                    leaves: 6,
+                    categories: 8,
+                },
+                "a tree on an axis with a category order has one leaf per category: 6 leaves for 8 categories",
             ),
             (
                 RuleKind::TriangleIndexCount { count: 3795 },

@@ -561,6 +561,8 @@ export interface FiggyConfig {
     grid: FiggyGridOptions;
     legend: FiggyLegend;
     colorbar?: FiggyColorBarOptions | null;
+    /** The marker size legend (#798); omitted when there is none. */
+    size_legend?: FiggySizeLegend | null;
     draw_style?: FiggyDrawStyle;
     overlays?: FiggyOverlayLayer[];
     subplots?: FiggySubplot[];
@@ -890,6 +892,33 @@ export interface FiggyLegend {
     padding: number;
     bg_color: FiggyColor;
     border_color: FiggyColor;
+}
+
+/**
+ * The marker size legend (#798): sample markers drawn with the radius series
+ * `series_id`'s `point_size_map` gives their values. Hit test ids
+ * `size_legend` and `size_legend_title`.
+ */
+export interface FiggySizeLegend {
+    series_id: string;
+    visible?: boolean;
+    title?: FiggyRichText;
+    /** The values drawn; omitted: `count` round values inside the map's domain. */
+    values?: number[] | null;
+    /** 2 to 5 (default 3). */
+    count?: number;
+    direction?: "Vertical" | "Horizontal";
+    corner?: FiggyLegendCorner;
+    offset_x?: number;
+    offset_y?: number;
+    title_offset_x?: number;
+    title_offset_y?: number;
+    padding?: number;
+    bg_color?: FiggyColor;
+    border_color?: FiggyColor;
+    /** Omitted: the series' point colour. */
+    color?: FiggyColor | null;
+    label_style?: FiggyLabelStyle;
 }
 
 export interface FiggyLineOffsets {
@@ -1921,7 +1950,11 @@ export interface FiggyShapeStyle {
     fill?: FiggyColor | null;
     border: FiggyAnnotationLineStyle;
     below: boolean;
+    /** The area the shape is clipped to (#799); omitted while "Plot". */
+    area?: FiggyShapeArea;
 }
+
+export type FiggyShapeArea = "Plot" | "Panel";
 
 export interface FiggyMathNode {
     id: number;
