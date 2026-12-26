@@ -4202,3 +4202,203 @@ longer exists`). The same scene without letters, and without letters in
 series order (the path every stacked chart takes before this change),
 lost it the same way, so the limit is the software device's with this
 many stacked bars, not the letters'.
+
+## Fill patterns (#790)
+
+A fill pattern (`FillPattern`, §5.37 of `SHADER_COMMON.md`) is drawn in the
+fragment stage of category bars, range bars, box plots and radial slices,
+from `common/fill_pattern.wgsl`. The bar style slot and override grow from
+80 to 112 B and from 96 to 128 B, the category bar parameters from 80 to
+112 B and a radial sector from 176 to 208 B. The bar emit module writes one
+more record per category bar and range bar (the pattern of the shape). No
+binding or pipeline is added: the pipeline count stays 773 on both sides.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Bars (`bar`), WGSL bytes | 290,357 | 296,560 | 307,748 | 313,951 |
+| Bar emit (`bar_emit`), WGSL bytes | 224,554 | 231,671 | 241,945 | 249,062 |
+| Genomic range bars, WGSL bytes | 176,988 | 183,056 | 194,379 | 200,447 |
+| Field, WGSL bytes | 141,262 | 141,430 | 164,182 | 164,350 |
+| Tile matrix, WGSL bytes | 54,659 | 54,798 | 72,050 | 72,189 |
+| Radial, WGSL bytes | 40,390 | 44,600 | | |
+| Radial pick, WGSL bytes | 14,257 | 14,377 | | |
+
+Scenes `bars-flat` (`value_label_measure.rs`, with `FIGGY_MEASURE_MARKS`)
+and `pie` (`radial_measure.rs`) on lavapipe, `bars-labels`
+(`value_label_timing.rs`, with `FIGGY_MEASURE_EXPORTS`) and `pie`
+(`radial_timing.rs`) in headed Chromium with SwiftShader under Xvfb. No
+scene sets a pattern, so these are the costs every existing chart pays.
+Before is integration/0.20 at 23d28f8f, after is this change, before and
+after runs interleaved, each in a fresh process or browser. Medians
+(min–max), measured on 2026-12-26.
+
+lavapipe, three runs a side:
+
+| Scene | First frame | Later frame | First pick | RSS at the end |
+|---|---:|---:|---:|---:|
+| Bars, before | 0.444 s (0.439–0.518) | 0.371 s (0.369–0.385) | 0.292 s (0.288–0.352) | 176 MiB (175–176) |
+| Bars, after | 0.467 s (0.461–0.476) | 0.395 s (0.395–0.403) | 0.286 s (0.286–0.293) | 178 MiB (176–178) |
+| Pie, before | 1.690 s (1.646–2.643) | 0.017 s | 0.052 s | 188 MiB |
+| Pie, after | 1.694 s (1.621–1.875) | 0.015 s | 0.053 s | 192 MiB |
+
+The marks exports of the bars scene: first SVG 0.194 → 0.209 s, later SVG
+0.050 → 0.054 s, PDF 0.051 → 0.055 s; the files are byte for byte the
+same (42,701 B SVG, 13,129 B PDF).
+
+**Regression, for the maintainer's approval: the later bar frame on
+lavapipe is 6.5 % slower** (0.371 → 0.395 s), and the first frame 5 %;
+SwiftShader compiles a category bar pipeline 5–10 % longer. Metal shows
+neither (below).
+Removing only the call to the pattern coverage brings the later frame to
+0.381–0.397 s, so about half is the pattern's fragment work, which
+llvmpipe runs masked for every fragment even when the kind is 0; the rest
+is the larger style records and the varyings that carry the pattern. A
+uniform guard around the call (0.386–0.406 s) did not help and would skip
+per-bar override patterns, and a select-based coverage costs the same as
+a switch; the select form is kept because it compiles to straight-line
+code.
+
+Chromium + SwiftShader, every shader (`ci/shader_compile.cjs`, the
+renderer's 91 modules and 773 pipelines), three runs a side, and two more
+a side for the GPU process's peak RSS (sampled every 0.2 s):
+
+| | Before | After |
+|---|---:|---:|
+| All pipelines, total | 315.4 s (298.8–322.3) | 309.7 s (303.9–357.9) |
+| All modules, total | 1.20 s (1.12–1.28) | 1.28 s (1.18–1.33) |
+| GPU process peak RSS | 1476 MiB (1476–1477) | 1476 MiB (1474–1477) |
+| Category bar pipeline, four variants | 1066 ms | 1181 ms |
+| Selected category bar pipeline, four variants | 959 ms | 978 ms |
+| Bar value label pipeline, four variants | 1111 ms | 1095 ms |
+
+The totals hold each other's medians; a category bar pipeline compiles
+5–10 % longer in each run (180–200 ms against 200–214 ms for its first
+variant). On both sides one pipeline passes the 30 s budget, the field
+contour data pick pipeline (45.4–50.0 s), which this change does not
+touch.
+
+lavapipe, the same 773 pipelines (`all_shader_compilation_times_and_entry_coverage`,
+three runs a side): 55.5 s (55.0–57.0) before, 55.5 s (55.2–57.3) after;
+the process's peak RSS 1465 MiB (1464–1475) before, 1468 MiB (1467–1468)
+after.
+
+Chromium + SwiftShader pages, bars 8 runs a side, pie 3:
+
+| Scene | First frame | Later frame | First pick | First PNG export | Later PNG export | PDF export |
+|---|---:|---:|---:|---:|---:|---:|
+| Bars, before | 1298 ms (1176–1353) | 127 ms (105–175) | 955 ms (360–1245) | 1174 ms (1089–1247) | 197 ms (179–227) | 242 ms (218–335) |
+| Bars, after | 1283 ms (1265–1354) | 127 ms (106–165) | 994 ms (330–1612) | 1213 ms (1155–1369) | 203 ms (171–253) | 219 ms (199–339) |
+| Pie, before | 8425 ms (8114–8439) | 1146 ms (1110–1272) | 2.6 ms (2.5–4.3) | | | |
+| Pie, after | 9082 ms (8168–9321) | 1311 ms (1010–1677) | 4.8 ms (2.5–5.6) | | | |
+
+The bar first frames are the last eight interleaved pairs, run on an
+otherwise idle machine with the page's draw steps logged: on both sides
+the first frame takes two draw steps, the second at 545–646 ms, once the
+compiles finish. Earlier batches, run while builds and other browsers
+shared the machine, were bimodal (about 1.3 s or about 2.1 s) on both
+sides and put the after median at 1.91 s against 1.36 s; the slow mode
+does not appear in the quiet runs on either side. The later frame, first
+pick and export columns come from those earlier batches (10 and 6 runs a
+side) and hold each other's medians. The GPU process's peak in the bar
+page was 434 MiB (419–443) before and 432 MiB (424–448) after.
+
+Metal (Mac mini, Apple silicon, 16 GB), release, three runs a side:
+
+| Scene | First frame | Later frame | First pick | Peak RSS |
+|---|---:|---:|---:|---:|
+| Bars, before | 21 ms (18–157) | 7 ms (6–7) | 4 ms (3–168) | 94.0 MiB |
+| Bars, after | 21 ms (20–200) | 7 ms (7–8) | 4 ms (3–145) | 94.0 MiB |
+| Pie, before | 15 ms (15–312) | 2 ms | 1 ms | 94.2 MiB |
+| Pie, after | 20 ms (18–69) | 2 ms | 1 ms | 94.0 MiB |
+
+The largest of each range is the first run, with a cold Metal shader
+cache. Compiling every pipeline peaks at 301.5 MiB (301.3–307.6) before
+and 305.6 MiB (304.7–310.7) after; no pipeline takes more than 526 ms.
+The bar, box, range bar and radial pipelines take 7,486 ms before and
+7,573 ms after on a cold cache (+1.2 %). The Metal binary cache is shared
+by every process and keyed by the shader text, so only the first run of
+each side compiles cold.
+
+## Polar range bars (#666)
+
+Range bars on a polar chart are drawn as annular sectors by a fragment and
+entries of their own (`common/range_bars_polar.wgsl`,
+`common/range_bars_polar_entry.wgsl`), spliced into two new modules,
+`bar_range_polar` and `bar_range_polar_genomic` (the genomic placement),
+which compile only when a chart draws range bars on polar axes. Six
+pipelines are added: `PrecisePipeline::RangeBarPolar` and its selection,
+`GenomicPipeline::RangeBarPolar` and its selection, and the
+`RangeBarPolar` and `RangeBarPolarGenomic` pick kernels. No binding or
+bind group layout is added; the prewarm contract is regenerated. The
+pipelines' preparation key (`polar_range_bar`) is not a `bar` key, so the
+browser's bars preparation does not queue them.
+
+Two earlier forms were measured and dropped. A polar branch inside the
+range bar fragment, never taken by a rectangular chart, made the
+rectangular range bar draw slower on lavapipe (scene `genes-linear`: first
+frame 0.55–0.66 s → 0.74–0.82 s, later frame +0.19 s, peak +6 MiB).
+Polar entries in the bar module, with pipelines of their own, kept
+lavapipe flat but put the polar pipelines into the bar module's contract
+entries, which the browser's background compile builds for every bar
+chart: SwiftShader's first frame of `genes-linear` grew by about 0.3 s.
+
+WGSL bytes of the assembled modules (basic set / full set). The bar,
+bar emit and genomic range bar modules change only by a helper moved out
+of an entry (`range_selection_ring`) and the fragment's header comment:
+
+| Module | Basic set | Full set |
+|---|---:|---:|
+| `bar` | 292,396 → 293,289 | 309,787 → 310,680 |
+| `bar_emit` (vector marks) | 226,593 → 227,610 | 243,984 → 245,001 |
+| `bar_range_genomic` | 179,027 → 179,920 | 196,418 → 197,311 |
+| `bar_range_polar` (new) | 183,181 | 200,572 |
+| `bar_range_polar_genomic` (new) | 187,559 | 204,950 |
+
+Scenes of `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`: `genes-linear` and
+`genes-genomic` (rectangular range bars, the cost of the change where it
+is not used), `rose-labels` (the rose wedges whose sector the polar bars
+share) and the new `genes-polar` (the genes scene's range bars on a polar
+chart with inner radius 0.3, without whiskers, which polar axes refuse).
+Before is the ring dock commit (65580562, integration/0.20 with #803 and
+#814) with its contract regenerated, after is this change; each run in a
+fresh process or browser, before and after alternating and the order
+swapped every other pair. Measured on 2026-12-26 (lavapipe, Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360; headed Chromium
+with SwiftShader under Xvfb, the GPU process's RSS sampled every 0.1 s).
+Medians (min–max).
+
+lavapipe (6 runs a side):
+
+| Scene | First frame | Later frame | First pick | Peak RSS at the end |
+|---|---:|---:|---:|---:|
+| Genes linear, before | 0.653 s (0.64–0.92) | 0.542 s (0.53–0.57) | 0.417 s (0.38–0.48) | 168 MiB (168–169) |
+| Genes linear, after | 0.655 s (0.64–0.71) | 0.552 s (0.46–0.77) | 0.408 s (0.36–0.47) | 170 MiB (169–170) |
+| Genes genomic, before | 0.699 s (0.67–0.76) | 0.615 s (0.53–0.64) | 0.422 s (0.40–0.69) | 179 MiB (177–180) |
+| Genes genomic, after | 0.713 s (0.66–0.79) | 0.636 s (0.60–0.75) | 0.463 s (0.43–0.81) | 180 MiB (179–180) |
+| Rose labels, before | 1.288 s (1.26–1.54) | 1.155 s (1.08–1.52) | 1.196 s (1.14–3.00) | 208 MiB (207–208) |
+| Rose labels, after | 1.300 s (1.25–1.38) | 1.161 s (0.99–1.46) | 1.213 s (1.17–1.28) | 209 MiB (208–210) |
+| Genes polar, after | 0.569 s (0.55–0.74) | 0.475 s (0.44–0.55) | 0.306 s (0.26–0.33) | 173 MiB (173–174) |
+
+Chromium + SwiftShader (`genes-linear` 6 runs a side, `genes-polar` 3):
+
+| Scene | First frame | Later frame | Picker warm-up | First pick | GPU process peak |
+|---|---:|---:|---:|---:|---:|
+| Genes linear, before | 2807 ms (2042–2924) | 239 ms (206–372) | 15 ms (7–20) | 1349 ms (496–1943) | 395 MiB (378–402) |
+| Genes linear, after | 2067 ms (1809–2504) | 236 ms (202–252) | 12 ms (8–20) | 1196 ms (978–1354) | 394 MiB (393–399) |
+| Genes polar, after | 1427 ms (1169–1675) | 210 ms (186–224) | 1150 ms (1080–1729) | 1463 ms (1372–1638) | 476 MiB (472–483) |
+
+Every rectangular median lies inside the other side's range; the peak
+RSS on lavapipe grows by about 1 MiB (the larger contract and the moved
+helper). SwiftShader's `genes-linear` first frame spreads widely on both
+sides: an earlier session's six before runs had a median of 1849 ms
+(1649–2012). The polar scene's picker warm-up compiles the picker's own
+pipelines after a first frame that did not wait for them.
+
+The new pipelines' compile, from the compilation capture
+(`all_shader_compilation_times_and_entry_coverage`, lavapipe, one run,
+after; min–max over the variants): polar range bar draw 94–119 ms
+(rectangular 99–441), its picked bar 53–90 ms (rectangular 78–176), its
+typed pick 52–61 ms (rectangular 77–440); the genomic polar draw
+100–176 ms, its picked bar 59–129 ms, its pick 57–62 ms; each new module
+16–34 ms.

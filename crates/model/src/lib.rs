@@ -23,9 +23,9 @@ pub mod annotation;
 pub mod layer;
 pub use annotation::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
-    AnnotationKind, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap, AxisSpace, BoxStyle,
-    MeasuredText, NoteAlign, PixelSpace, ShapeArea, ShapeStyle, TableAnnotation, TableLine,
-    TableMetrics, TableStyle,
+    AnnotationKind, AnnotationLineStyle, AnnotationSpace, ArrowHead, ArrowStyle, AxisMap,
+    AxisSpace, BoxStyle, MeasuredText, NoteAlign, PixelSpace, ShapeArea, ShapeStyle,
+    TableAnnotation, TableLine, TableMetrics, TableStyle,
 };
 pub use layer::{
     AnnotationLayer, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, OverlayLayer, Subplot,
@@ -95,7 +95,7 @@ pub use select::{
 pub use text::{MeasureText, TextAlign, TextExtents};
 
 pub mod material;
-pub use material::Material;
+pub use material::{FillPattern, FillPatternKind, Material};
 
 pub use categorical::CategoricalChart;
 pub use radial::{

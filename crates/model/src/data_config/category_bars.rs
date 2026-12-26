@@ -180,6 +180,12 @@ pub struct CategoryBarStyle {
     /// The brightness a picked bar gains. A highlight keeps the bar's data
     /// end; it never grows or lifts the bar.
     pub emphasis_brightness: f32,
+    /// A line or dot pattern over the fill and material (#790).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub pattern: Option<crate::FillPattern>,
 }
 
 impl CategoryBarStyle {
@@ -241,6 +247,12 @@ impl CategoryBarStyle {
     /// Sets [`Self::emphasis_brightness`], for chained construction.
     pub fn with_emphasis_brightness(mut self, emphasis_brightness: f32) -> Self {
         self.emphasis_brightness = emphasis_brightness;
+        self
+    }
+
+    /// Sets [`Self::pattern`], for chained construction.
+    pub fn with_pattern(mut self, pattern: Option<crate::FillPattern>) -> Self {
+        self.pattern = pattern;
         self
     }
 }
@@ -408,6 +420,10 @@ impl CategoryBarStyle {
             && finite_in(self.texture_scale, 0.1, 8.0)
             && finite_in(self.gloss, 0.0, 1.0)
             && finite_in(self.emphasis_brightness, 0.0, 0.5)
+            && self
+                .pattern
+                .as_ref()
+                .is_none_or(crate::FillPattern::is_valid)
         {
             Ok(())
         } else {

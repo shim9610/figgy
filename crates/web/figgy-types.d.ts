@@ -951,10 +951,10 @@ export interface FiggySubplot {
     dock?: FiggyTrackDock | null;
 }
 
-/** Where a docked track sits (#647): `gap` and `thickness` in logical pixels. */
+/** Where a docked track sits (#647): `gap` and `thickness` in logical pixels. `"Outer"` and `"Inner"` dock a ring round a polar parent's ring or inside its hole (#666). */
 export interface FiggyTrackDock {
     parent: FiggyCellRef;
-    side: "Left" | "Right" | "Top" | "Bottom";
+    side: "Left" | "Right" | "Top" | "Bottom" | "Outer" | "Inner";
     gap?: number;
     thickness: number;
 }
@@ -1038,6 +1038,7 @@ export interface FiggyRichSegment {
     math_node?: FiggyMathNode | null;
     math_parent?: FiggyMathSlot | null;
     series_id?: string | null;
+    swatch_pattern?: FiggyFillPattern | null;
 }
 
 export type FiggyTextAlign =
@@ -1131,6 +1132,7 @@ export interface FiggyRadialStyle {
     hover_brightness: number;
     gloss: number;
     texture_angle_degrees: number;
+    pattern?: FiggyFillPattern | null;
 }
 
 export type FiggyChartKind =
@@ -1271,6 +1273,7 @@ export interface FiggyCategoryBarStyle {
     texture_scale: number;
     gloss: number;
     emphasis_brightness: number;
+    pattern?: FiggyFillPattern | null;
 }
 
 export interface FiggyCategoryBarTarget {
@@ -1337,6 +1340,7 @@ export interface FiggyBoxPlotStyle {
     texture_scale: number;
     gloss: number;
     emphasis_brightness: number;
+    pattern?: FiggyFillPattern | null;
 }
 
 export interface FiggyBoxPlotTarget {
@@ -1990,7 +1994,14 @@ export interface FiggyArrowStyle {
     line: FiggyAnnotationLineStyle;
     head_length: number;
     head_width: number;
+    /** The end at `to` (#830); `"Filled"` when omitted. */
+    head?: FiggyArrowHead;
+    /** The end at `from` (#830); `"None"` when omitted. */
+    tail?: FiggyArrowHead;
 }
+
+/** An arrow end (#830). */
+export type FiggyArrowHead = "Filled" | "Open" | "Barbed" | "Round" | "Flat" | "None";
 
 export interface FiggyBoxStyle {
     fill: FiggyColor;
@@ -2070,6 +2081,24 @@ export interface FiggyRectF {
     y: number;
     width: number;
     height: number;
+}
+
+export type FiggyFillPatternKind =
+    | "Diagonal"
+    | "AntiDiagonal"
+    | "Horizontal"
+    | "Vertical"
+    | "Cross"
+    | "DiagonalCross"
+    | "Dots";
+
+/** A fill pattern over a bar's, box's or slice's fill (#790): spacing and
+ * line width in logical pixels, `color` absent for the automatic contrast. */
+export interface FiggyFillPattern {
+    kind: FiggyFillPatternKind;
+    spacing?: number;
+    line_width?: number;
+    color?: FiggyColor | null;
 }
 
 export type FiggyMaterial =

@@ -550,7 +550,7 @@ fn box_points_slot() -> BarStyleSlot {
     if (bar_style_meta.style_count > 0u) {
         return bar_style_slots[0];
     }
-    return BarStyleSlot(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    return BarStyleSlot(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
 }
 
 /// Raw point `i`: its marker at its member's middle, jittered.

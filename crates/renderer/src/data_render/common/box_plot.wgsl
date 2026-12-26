@@ -266,7 +266,7 @@ fn box_point(cross: f32, along: f32) -> vec2<f32> {
 // ───── Part styles ─────
 
 fn box_empty_style() -> ResolvedBarStyle {
-    return ResolvedBarStyle(vec4<f32>(0.0), vec4<f32>(0.0), 0.0, 0.0, 0.0, vec4<f32>(0.0), vec4<f32>(0.0));
+    return ResolvedBarStyle(vec4<f32>(0.0), vec4<f32>(0.0), 0.0, 0.0, 0.0, vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
 }
 
 /// `base` with the series' style slot of `part`, then the box's override row
@@ -573,6 +573,9 @@ struct BoxVsOut {
     @location(7) @interpolate(flat) notch: vec4<f32>,
     /// `BOX_DRAW_*`.
     @location(8) @interpolate(flat) draws: u32,
+    /// The body's fill pattern and its colour (#790, §5.37).
+    @location(9) @interpolate(flat) pattern: vec4<f32>,
+    @location(10) @interpolate(flat) pattern_color: vec4<f32>,
 };
 
 fn box_vs_empty() -> BoxVsOut {
@@ -587,6 +590,8 @@ fn box_vs_empty() -> BoxVsOut {
     out.metrics = vec4<f32>(0.0);
     out.notch = vec4<f32>(0.0);
     out.draws = BOX_DRAW_STROKE;
+    out.pattern = vec4<f32>(0.0);
+    out.pattern_color = vec4<f32>(0.0);
     return out;
 }
 
@@ -614,6 +619,8 @@ fn box_body_vertex(vi: u32, row: u32, s: BoxStats, place: BoxLayout, body: BoxBo
     out.fill = resolved.fill_color_premul;
     out.outline_color = resolved.border_color_premul;
     out.material = resolved.material;
+    out.pattern = resolved.pattern;
+    out.pattern_color = resolved.pattern_color;
     let seed = (category_params.seed ^ (row * 2654435761u)) % 4096u;
     out.metrics = vec4<f32>(resolved.border_width_px, resolved.finish.y, f32(seed), 0.0);
     if (!body.valid) {
@@ -671,7 +678,8 @@ fn box_body_color(in: BoxVsOut) -> vec4<f32> {
     // Each covered sample is the premultiplied lit fill; a sample in the
     // outline band has the outline over it, as the former box plot shader
     // composed them.
-    let fill = vec4<f32>(bar_surface(p, shaded) * fill_alpha, fill_alpha);
+    let surface = fill_pattern_apply(bar_surface(p, shaded), p, category_params.scale, in.pattern, in.pattern_color);
+    let fill = vec4<f32>(surface * fill_alpha, fill_alpha);
     let ring = in.outline_color + fill * (1.0 - in.outline_color.a);
     return fill * (cover.x - cover.y) + ring * cover.y;
 }

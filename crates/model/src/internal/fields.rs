@@ -964,6 +964,7 @@ pub struct BoxPlotStyleFields<'a> {
     pub texture_scale: &'a f32,
     pub gloss: &'a f32,
     pub emphasis_brightness: &'a f32,
+    pub pattern: &'a Option<crate::FillPattern>,
 }
 
 /// Borrow every field of `value`.
@@ -994,6 +995,7 @@ pub fn box_plot_style(value: &crate::data_config::BoxPlotStyle) -> BoxPlotStyleF
         texture_scale,
         gloss,
         emphasis_brightness,
+        pattern,
     } = value;
     BoxPlotStyleFields {
         material,
@@ -1021,6 +1023,7 @@ pub fn box_plot_style(value: &crate::data_config::BoxPlotStyle) -> BoxPlotStyleF
         texture_scale,
         gloss,
         emphasis_brightness,
+        pattern,
     }
 }
 
@@ -1052,6 +1055,7 @@ pub struct BoxPlotStyleFieldsMut<'a> {
     pub texture_scale: &'a mut f32,
     pub gloss: &'a mut f32,
     pub emphasis_brightness: &'a mut f32,
+    pub pattern: &'a mut Option<crate::FillPattern>,
 }
 
 /// Mutably borrow every field of `value`.
@@ -1084,6 +1088,7 @@ pub fn box_plot_style_mut(
         texture_scale,
         gloss,
         emphasis_brightness,
+        pattern,
     } = value;
     BoxPlotStyleFieldsMut {
         material,
@@ -1111,6 +1116,7 @@ pub fn box_plot_style_mut(
         texture_scale,
         gloss,
         emphasis_brightness,
+        pattern,
     }
 }
 
@@ -1878,6 +1884,7 @@ pub struct RadialStyleFields<'a> {
     pub hover_brightness: &'a f32,
     pub gloss: &'a f32,
     pub texture_angle_degrees: &'a f32,
+    pub pattern: &'a Option<crate::FillPattern>,
 }
 
 /// Borrow every field of `value`.
@@ -1900,6 +1907,7 @@ pub fn radial_style(value: &crate::radial::RadialStyle) -> RadialStyleFields<'_>
         hover_brightness,
         gloss,
         texture_angle_degrees,
+        pattern,
     } = value;
     RadialStyleFields {
         material,
@@ -1919,6 +1927,7 @@ pub fn radial_style(value: &crate::radial::RadialStyle) -> RadialStyleFields<'_>
         hover_brightness,
         gloss,
         texture_angle_degrees,
+        pattern,
     }
 }
 

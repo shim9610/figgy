@@ -2153,6 +2153,33 @@ category bar rule, a range bar counting as grouped. Nothing per bar is
 stored anywhere; the CPU keeps the lane bases, the part colours of the
 configuration and the columns' scalar statistics (the fit).
 
+On a polar chart (#666) range bars draw through a fragment and entries of
+their own (`range_bars_polar.wgsl`; `range_bars_polar_entry.wgsl`:
+`vs_range_bars_polar`, `vs_range_bar_selection_polar`,
+`pick_range_bar_polar` and their fragments), spliced only into two lazily
+compiled modules, `bar_range_polar` and `bar_range_polar_genomic` (the
+genomic placement), and drawn by pipelines of their own
+(`PrecisePipeline::RangeBarPolar`, `GenomicPipeline::RangeBarPolar`, their
+selections, and the `RangeBarPolar` pick kernels). The bar module and its
+range bar pipelines carry no polar code: on lavapipe even an unreached
+polar branch in them cost the rectangular first frame about 0.17 s, and
+polar pipelines in the bar module were compiled by the browser's
+background prewarm for every bar chart. `range_polar_bar` reads the
+row's ends as `range_bar` does and builds the annular sector of the rose
+wedge (§5.13, `radial_sector.wgsl`'s footprint, `category_wedge_distance`):
+horizontal bars run along the angle (`p.y + p.z · v`, as `polar_ndc`
+places a value) between their ends, their slot across the radius
+(`category_radius_px` of the slot's edges, laid out by `category_member`);
+vertical bars run along the radius in an angular slot, its layout measured
+in pixels at the ring. A span past one turn is drawn as the turn; both ends
+are rounded by the corner radius. `range_sector_bounds` is the sector's
+bounding box without a loop. The polar body vertex carries the arc in
+`radii` and the centre and radii in `progress`, which a polar bar does not
+use (`range_polar_shape` rebuilds the sector for the draw and the
+selection); the shading is the rectangular body's (`range_surface`) with
+no progress fade. Only the body draws: whiskers, connectors, progress and
+labels are refused on a polar chart (`RuleKind::PolarRangeBars`).
+
 #### Dependency links
 
 The links of a `DataRenderType::RangeLinks` series (#357) are drawn by
@@ -3469,6 +3496,26 @@ table as group 0 and rebinds the plain transform before the reduction.
 **Highlight.** `vs_ribbon_selection`/`fs_ribbon_selection` draw the picked
 link's band ring (`DataSelectionsConfig::outline_width_px` wide, outside its
 edges) or its widened stroke in the highlight colour, as one instance.
+
+### 5.37 Fill patterns (`common/fill_pattern.wgsl`, #790)
+
+`fill_pattern_apply(base, p, scale, pattern, color)` draws a model
+`FillPattern` over a shaded fill (straight colour), after the material and
+before the outline mix. `p` is the fragment in render pixels of the chart
+area (so the pattern does not move with the panel's place on the target),
+`scale` render pixels per logical pixel. `pattern` is `(kind, spacing,
+line width, has colour)`: kind 0 is none, then `FillPatternKind` in
+declaration order from 1 (`FILL_PATTERN_*`); spacing and width in logical
+pixels, so every export scale shows the 1x spacing. `color` is the
+premultiplied pattern colour when `pattern.w` is 1; otherwise the pattern
+darkens the fill by up to 45 %, or lightens a fill darker than luminance
+0.2. Coverage is analytic with a one-pixel ramp (antialiased, no texture).
+Appearance only: no fill coverage, extent or pick reads it.
+
+Carried by a bar style slot and override (`BarStyleSlot.pattern`,
+`.pattern_color`, under `BAR_STYLE_MASK_PATTERN`), a category bar series'
+params (`CategoryBarParams.pattern`, `.pattern_color`) and a sector's
+record (§5.9 `Sector.pattern`, `.pattern_color`).
 
 ## Checklist
 

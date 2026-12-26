@@ -1012,7 +1012,7 @@ pub struct Config {
     /// own config reads its docks from its subplot list instead
     /// ([`Config::docked_band`]).
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub(crate) docked_bands: [f32; 4],
+    pub(crate) docked_bands: crate::layout::DockedBands,
 }
 
 impl Config {
@@ -1320,9 +1320,11 @@ impl Config {
             // Pixels.
             docked_bands,
         } = self;
-        for band in docked_bands.iter_mut() {
+        for band in docked_bands.sides.iter_mut() {
             *band *= s;
         }
+        // The annulus is a fraction: not a dimension.
+        docked_bands.ring *= s;
         // A scaled config is a drawing of the layout at another scale (an
         // export, a display): it is drawn as it is, never fitted again at
         // the scaled size (#357), so 2x stays 1x scaled.

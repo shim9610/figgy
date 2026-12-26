@@ -523,7 +523,7 @@ The styles are `serde(default)` with these defaults:
 |---|---|
 | `AnnotationLineStyle` | `color` (dark grey), `width: f32` (1.5), `style: LineStylePreset` (`Solid`) |
 | `BoxStyle` | `fill` (white, alpha 0.9), `border_color` (dark grey), `border_width` (1.0), `padding` (4.0) between border and text |
-| `ArrowStyle` | `line: AnnotationLineStyle`, `head_length` (10.0), `head_width` (8.0) |
+| `ArrowStyle` | `line: AnnotationLineStyle`, `head_length` (10.0), `head_width` (8.0), `head: ArrowHead` at `to` (`Filled`, omitted while default), `tail: ArrowHead` at `from` (`None`, omitted while default). `ArrowHead` is `Filled`, `Open` (two strokes), `Barbed` (notched to 60 % of its depth), `Round` (a disc `head_width` across on the end), `Flat` (a bar across the end, for inhibition) or `None` (#830); with both ends set, each takes at most half the shaft |
 | `TableStyle` | `font: String` (empty: the bundled font), `font_size: f32` (12, 6..160), `color` (dark grey), `line_gap: f32` (6, 0..1024) between rows of an `X` table or columns of a `Y` table |
 | `ShapeStyle` | `fill: Option<Color>` (`None`: outline only), `border: AnnotationLineStyle` (a zero width or a transparent colour draws none; dash patterns run around the corners), `below: bool` (`false`: the overlay; `true`: the underlay below the data, as a span), `area: ShapeArea` (`Plot`, the default and omitted from JSON: clipped to the plot area; `Panel`: clipped to the panel, so a shape can frame an axis label or run into the margin, #799) |
 
@@ -2050,7 +2050,7 @@ pub struct Config {
 |---|---|
 | `AnnotationLineStyle` | `color`(짙은 회색), `width: f32`(1.5), `style: LineStylePreset`(`Solid`) |
 | `BoxStyle` | `fill`(흰색, 알파 0.9), `border_color`(짙은 회색), `border_width`(1.0), 테두리와 글자 사이 `padding`(4.0) |
-| `ArrowStyle` | `line: AnnotationLineStyle`, `head_length`(10.0), `head_width`(8.0) |
+| `ArrowStyle` | `line: AnnotationLineStyle`, `head_length`(10.0), `head_width`(8.0), `to` 끝의 `head: ArrowHead`(기본값 `Filled`, 생략), `from` 끝의 `tail: ArrowHead`(기본값 `None`, 생략). `ArrowHead`는 `Filled`, `Open`(선 두 개), `Barbed`(깊이의 60 %까지 파인 촉), `Round`(끝에 놓인 지름 `head_width`의 원), `Flat`(끝을 가로지르는 막대, 억제 표시), `None` 중 하나다(#830). 양 끝을 모두 쓰면 각 끝은 화살대의 절반까지만 차지한다 |
 
 선 굵기·글자 크기·여백·화살표 머리 같은 픽셀 치수는 `Config::scaled`로 차트의 다른 치수와
 함께 배율이 적용되므로 2배 출력은 1배 히트 맵과 같은 기준으로 2배 크기로 그린다. 값과 앵커는

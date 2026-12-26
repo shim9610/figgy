@@ -242,6 +242,37 @@ fn samples() -> Vec<(String, &'static str, Value)> {
         );
     }
     let mut series = every_series();
+    // Fill patterns (#790): a patterned bar series, a box series with a
+    // coloured pattern, and a legend whose swatch draws the pattern.
+    {
+        use renderer::{DataRenderType, FillPattern, FillPatternKind};
+        let mut bars = SeriesConfig::category_bars("patterned_bars", "positions", "values");
+        let mut boxes = SeriesConfig::box_plot("patterned_boxes", "positions", "records");
+        if let DataRenderType::CategoryBars(b) = &mut bars.render_type {
+            b.style.pattern = Some(FillPattern::new(FillPatternKind::DiagonalCross));
+        }
+        if let DataRenderType::BoxPlot(b) = &mut boxes.render_type {
+            b.style.pattern = Some(
+                FillPattern::new(FillPatternKind::Dots)
+                    .with_spacing(6.0)
+                    .with_color(Some(renderer::Color::BLACK)),
+            );
+        }
+        let mut legend = renderer::default::default_config();
+        legend.legend.content.segments.clear();
+        renderer::config::append_legend_entry(
+            &mut legend.legend.content,
+            renderer::config::series_symbol_segments(&bars, None),
+            "patterned",
+        );
+        push(
+            "config_patterned_legend".into(),
+            "FiggyConfig",
+            serde_json::to_value(&legend).unwrap(),
+        );
+        series.push(bars);
+        series.push(boxes);
+    }
     for (index, item) in document_series().into_iter().enumerate() {
         series.push(serde_json::from_value(item).unwrap_or_else(|e| panic!("series {index}: {e}")));
     }

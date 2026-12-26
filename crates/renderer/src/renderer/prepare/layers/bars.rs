@@ -161,17 +161,27 @@ impl PrepareContext<'_> {
                 &mut lookup,
             )?;
             // On a genomic value axis the genomic entry places each value
-            // at its row's segment start (#645).
+            // at its row's segment start (#645); on a polar chart each bar
+            // is a sector, through entries of its own (#666).
+            let polar = chart_config.polar().is_some();
             let pipeline = if crate::renderer::device::series_on_genomic_axis(cfg) {
                 pipelines
-                    .genomic_lanes(GenomicPipeline::RangeBar)
+                    .genomic_lanes(if polar {
+                        GenomicPipeline::RangeBarPolar
+                    } else {
+                        GenomicPipeline::RangeBar
+                    })
                     .ok_or(FiggyError::internal(
                         "prepare ensured the genomic range bar pipeline",
                     ))?
                     .pairs
             } else {
                 pipelines
-                    .precise(PrecisePipeline::RangeBar)
+                    .precise(if polar {
+                        PrecisePipeline::RangeBarPolar
+                    } else {
+                        PrecisePipeline::RangeBar
+                    })
                     .ok_or(FiggyError::internal("prepare ensured range bar pipeline"))?
             };
             Some((

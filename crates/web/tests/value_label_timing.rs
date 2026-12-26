@@ -30,7 +30,8 @@
 //! adds the first and a later `autoFitAll` (the first compiles the GPU
 //! extent kernel). `track-linear`, `track-genomic`, `genes-linear` and
 //! `genes-genomic` (#645) are a dashed filled line and horizontal range
-//! bars on a linear and on a genomic x, as in `value_label_measure.rs`, as
+//! bars on a linear and on a genomic x, and `genes-polar` (#666) the
+//! genomic bars as annular sectors, as in `value_label_measure.rs`, as
 //! are `ribbon-bands`, `ribbon-genomic`, `ribbon-chords` and `ribbon-arcs`
 //! (#649), 1,000 ribbons each.
 //! `cells` (#650) is 2,000 hexagonal polygons coloured by category with an
@@ -323,7 +324,7 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
             points(name, config)
         }
-        "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" => {
+        "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" | "genes-polar" => {
             genomic_scene(name, config)
         }
         #[cfg(feature = "ribbon")]
@@ -915,7 +916,9 @@ fn genomic_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) 
     use renderer::data_config::{DataLineStyleConfig, RangeBarSeries, XySeries};
     use renderer::genomic::{GenomicAxis, GenomicSegment};
     use renderer::line::LineStylePreset;
-    let genomic = name.ends_with("-genomic");
+    // `genes-polar` (#666): the genomic genes as annular sectors.
+    let polar = name == "genes-polar";
+    let genomic = name.ends_with("-genomic") || polar;
     config.bottom_x.min = 0.0;
     config.bottom_x.max = 10.0;
     if genomic {
@@ -975,9 +978,14 @@ fn genomic_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) 
         DataRenderType::RangeBars(
             RangeBarSeries::new(Color::from_rgb8(40, 80, 200), start)
                 .with_slot_width(Some(1.0))
-                .with_whiskers(Some(RangeWhiskers::new(low, high, 1.0))),
+                .with_whiskers((!polar).then(|| RangeWhiskers::new(low, high, 1.0))),
         ),
     );
+    if polar {
+        config.set_polar(Some(
+            renderer::PolarOptions::default().with_inner_radius_fraction(0.3),
+        ));
+    }
     (config, vec![segment(series, "gene.seg")])
 }
 
@@ -1248,7 +1256,9 @@ async fn first_frame_and_first_pick() {
             points_columns()
         }
         "vector-fit" => vector_columns(),
-        "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" => genomic_columns(),
+        "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" | "genes-polar" => {
+            genomic_columns()
+        }
         "ribbon-bands" | "ribbon-genomic" | "ribbon-chords" | "ribbon-arcs" => ribbon_columns(),
         "tiles" => tile_columns(),
         _ => Vec::new(),

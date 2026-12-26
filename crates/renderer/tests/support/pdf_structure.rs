@@ -40,8 +40,18 @@ pub struct PdfFile {
     pub forms: BTreeMap<String, Vec<u8>>,
     /// The alpha bytes of the page's ExtGStates.
     pub alphas: Vec<u8>,
+    /// The page's fill patterns (#790) by resource name.
+    pub patterns: BTreeMap<String, PdfPattern>,
     /// Bytes of the file outside the image streams.
     pub other_bytes: usize,
+}
+
+/// A coloured tiling pattern (#790): its square cell's size (its BBox, X
+/// and Y step), its matrix and its inflated cell content.
+pub struct PdfPattern {
+    pub size: f32,
+    pub matrix: [f32; 6],
+    pub content: Vec<u8>,
 }
 
 fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
@@ -335,9 +345,52 @@ pub fn read(pdf: &[u8]) -> PdfFile {
             rest = &rest[dict_end + 2..];
         }
     }
+    // The fill patterns (#790): coloured tiling patterns, a square cell
+    // stepped by its size.
+    let mut patterns = BTreeMap::new();
+    if let Some(at) = page.find("/Pattern <<") {
+        let list = &page[at + 11..];
+        let list = &list[..list.find(">>").unwrap()];
+        for entry in list.split('/').filter(|s| !s.trim().is_empty()) {
+            let (name, target) = entry.trim().split_once(' ').unwrap();
+            let object = &objects[&reference(target)];
+            let dict = &object.dict;
+            assert!(
+                dict.contains(
+                    "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 "
+                )
+            );
+            let numbers = |key: &str| -> Vec<f32> {
+                let at = dict.find(key).unwrap() + key.len();
+                let rest = &dict[at..];
+                rest[..rest.find(']').unwrap()]
+                    .split(' ')
+                    .filter(|v| !v.is_empty())
+                    .map(|v| v.parse().unwrap())
+                    .collect()
+            };
+            let bbox = numbers("/BBox [0 0 ");
+            let size = bbox[0];
+            assert_eq!(bbox[1], size, "a square cell");
+            for key in ["/XStep", "/YStep"] {
+                let step: f32 = value(dict, key).unwrap().parse().unwrap();
+                assert_eq!(step, size, "{key}");
+            }
+            let m = numbers("/Matrix [");
+            patterns.insert(
+                name.to_owned(),
+                PdfPattern {
+                    size,
+                    matrix: [m[0], m[1], m[2], m[3], m[4], m[5]],
+                    content: inflate(object.stream.as_ref().unwrap()),
+                },
+            );
+        }
+    }
     PdfFile {
         page: [media[0], media[1]],
         objects,
+        patterns,
         content,
         images,
         forms,

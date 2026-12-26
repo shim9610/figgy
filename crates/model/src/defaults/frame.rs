@@ -279,7 +279,7 @@ pub(crate) fn config() -> Config {
         // Drawn as stored: a chart made by `Chart::sized` asks for its fit.
         layout_state: LayoutState::Fixed,
         snap_to_guides: None,
-        docked_bands: [0.0; 4],
+        docked_bands: crate::layout::DockedBands::default(),
     }
 }
 

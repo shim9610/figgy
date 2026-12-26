@@ -452,7 +452,7 @@ pub(crate) fn ternary_constants(
 /// categorical one puts category `i` at `i / n` of the turn or the sector,
 /// its window `[0, n]`.
 pub(crate) fn transform_constants(config: &Config) -> ([f32; 4], [f32; 4]) {
-    let (Some(polar), Some(map), Some(geometry)) = (
+    let (Some(_), Some(map), Some(geometry)) = (
         config.polar(),
         config.polar_angle_map(),
         config.polar_geometry(),
@@ -465,7 +465,7 @@ pub(crate) fn transform_constants(config: &Config) -> ([f32; 4], [f32; 4]) {
             1.0,
             map.zero_radians as f32,
             map.radians_per_value as f32,
-            polar.inner_radius_fraction,
+            config.polar_inner_fraction(),
         ],
         [
             start as f32,

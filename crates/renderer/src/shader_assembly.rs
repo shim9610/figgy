@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 138;
+pub const FRAGMENT_COUNT: usize = 141;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -137,6 +137,7 @@ fragment_table!(
     "data_render/common/field_paint.wgsl",
     "data_render/common/field_polar.wgsl",
     "data_render/common/field_polar_basic.wgsl",
+    "data_render/common/fill_pattern.wgsl",
     "data_render/common/genomic.wgsl",
     "data_render/common/genomic_draw_binding.wgsl",
     "data_render/common/grid_pair.wgsl",
@@ -160,6 +161,8 @@ fragment_table!(
     "data_render/common/ramp.wgsl",
     "data_render/common/range_bars.wgsl",
     "data_render/common/range_bars_entry.wgsl",
+    "data_render/common/range_bars_polar.wgsl",
+    "data_render/common/range_bars_polar_entry.wgsl",
     "data_render/common/range_links.wgsl",
     "data_render/common/range_place.wgsl",
     "data_render/common/range_place_genomic.wgsl",
@@ -468,6 +471,15 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "bar_range_genomic",
         crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET.full,
     ),
+    (
+        "bar_range_polar",
+        crate::data_render::RANGE_BAR_POLAR_SHADER_BY_SET.full,
+    ),
+    #[cfg(feature = "genomic")]
+    (
+        "bar_range_polar_genomic",
+        crate::data_render::RANGE_BAR_POLAR_GENOMIC_SHADER_BY_SET.full,
+    ),
     #[cfg(feature = "ribbon")]
     (
         "ribbon",
@@ -602,6 +614,15 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     (
         "bar_range_genomic",
         crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET,
+    ),
+    (
+        "bar_range_polar",
+        crate::data_render::RANGE_BAR_POLAR_SHADER_BY_SET,
+    ),
+    #[cfg(feature = "genomic")]
+    (
+        "bar_range_polar_genomic",
+        crate::data_render::RANGE_BAR_POLAR_GENOMIC_SHADER_BY_SET,
     ),
     #[cfg(feature = "ribbon")]
     ("ribbon", crate::data_render::ribbon::RIBBON_SHADER_BY_SET),
@@ -1536,6 +1557,7 @@ mod tests {
             ("MATERIAL_HATCH", dr::MATERIAL_HATCH),
             ("MATERIAL_PEARL", dr::MATERIAL_PEARL),
             ("BAR_STYLE_MASK_MATERIAL", dr::BAR_STYLE_MASK_MATERIAL),
+            ("BAR_STYLE_MASK_PATTERN", dr::BAR_STYLE_MASK_PATTERN),
             ("CATEGORY_BAR_MODE_GROUPED", dr::CATEGORY_BAR_MODE_GROUPED),
             ("CATEGORY_BAR_MODE_STACKED", dr::CATEGORY_BAR_MODE_STACKED),
             ("CATEGORY_BAR_MODE_PERCENT", dr::CATEGORY_BAR_MODE_PERCENT),
@@ -1772,6 +1794,32 @@ mod tests {
         };
     }
 
+    /// A tile matrix reads the bar style map's slots as glyphs (#648): its
+    /// `TileGlyphSlot` keeps the slot's stride, so a slot that grows
+    /// (#790) grows the glyph too.
+    #[cfg(feature = "tile_matrix")]
+    #[test]
+    fn tile_glyph_slots_keep_the_bar_slot_stride() {
+        let source = super::module("tile_matrix").unwrap();
+        let module = parse("tile_matrix", &source);
+        let span = module
+            .types
+            .iter()
+            .find_map(|(_, ty)| match &ty.inner {
+                wgpu::naga::TypeInner::Struct { span, .. }
+                    if ty.name.as_deref() == Some("TileGlyphSlot") =>
+                {
+                    Some(*span as usize)
+                }
+                _ => None,
+            })
+            .expect("TileGlyphSlot");
+        assert_eq!(
+            span,
+            std::mem::size_of::<crate::data_render::BarStyleSlotGpu>()
+        );
+    }
+
     /// Every uniform and storage struct the Rust side mirrors has, in the
     /// WGSL module that declares it, the same member names at the same byte
     /// offsets (as naga lays the struct out) and the same size as the
@@ -1843,6 +1891,8 @@ mod tests {
                     outline_color,
                     effects,
                     light,
+                    pattern,
+                    pattern_color,
                 }
             )
             .with(module, "Sector")
@@ -2015,10 +2065,13 @@ mod tests {
                     params,
                     material,
                     finish,
+                    pattern,
+                    pattern_color,
                 }
             ),
             mirror!("bar", "BarStyleOverride", BarStyleOverrideGpu {
                 bin_index, fill_color_premul, border_color_premul, params, material, finish,
+                pattern, pattern_color,
             }; "_pad0" = _pad + 0, "_pad1" = _pad + 4, "_pad2" = _pad + 8),
             meta("bar", "BarStyleMapMeta"),
             mirror!(
@@ -2044,6 +2097,8 @@ mod tests {
                     genomic_segment,
                     category_order,
                     stack_order,
+                    pattern,
+                    pattern_color,
                 }
             ),
             transform("bar", "Transform"),

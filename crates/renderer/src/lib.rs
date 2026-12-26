@@ -318,6 +318,7 @@ pub use model::categorical::CategoricalChart;
 /// The series, selection and style types of the legacy chart documents,
 /// kept as readers for documents written before 0.13.
 pub use model::legacy;
+pub use model::{FillPattern, FillPatternKind};
 // The current types the legacy document modules also re-export.
 /// The map chart (#699): without the `map` feature the renderer registers
 /// no map chart.
@@ -457,8 +458,8 @@ pub use model::decoration::{DecorationId, DecorationLayout, DecorationOffset};
 pub use model::internal::{ExpandedPanel, Expansion};
 pub use model::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
-    AnnotationKind, AnnotationLayer, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap,
-    AxisSpace, BoxStyle, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, NoteAlign,
+    AnnotationKind, AnnotationLayer, AnnotationLineStyle, AnnotationSpace, ArrowHead, ArrowStyle,
+    AxisMap, AxisSpace, BoxStyle, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, NoteAlign,
     OverlayLayer, PixelSpace, ShapeArea, ShapeStyle, Subplot, SubplotTextScale, TableAnnotation,
     TableLine, TableMetrics, TableStyle, TrackDock,
 };

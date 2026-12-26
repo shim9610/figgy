@@ -312,6 +312,7 @@ fn style(s: &CategoryBarStyle) -> bool {
         && range(s.texture_scale, 0.1, 8.0)
         && range(s.gloss, 0.0, 1.0)
         && range(s.emphasis_brightness, 0.0, 0.5)
+        && s.pattern.as_ref().is_none_or(crate::FillPattern::is_valid)
 }
 impl CategoricalChart {
     /// The layer the document's pointer interaction targeted, as the reader
