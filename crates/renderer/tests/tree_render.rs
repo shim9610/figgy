@@ -535,7 +535,10 @@ fn highlighted_nodes_draw_their_own_edges() {
                 scale,
             )
         };
-        set(&mut r, &[6, 4, 5, 99]);
+        // The clade's rows in the picked draw's order (node order), so the
+        // overlapping antialiased ends blend in the same order: byte equal
+        // on every backend.
+        set(&mut r, &[4, 5, 6, 99]);
         let want = draw(&mut r, &picked, &plain);
         let before = draw(&mut r, &bare_config(), &plain);
         let got = draw(&mut r, &linked, &highlighted);
@@ -543,6 +546,23 @@ fn highlighted_nodes_draw_their_own_edges() {
             got.rgba == want.rgba,
             "{scale}x: the clade's rows draw the picked subtree"
         );
+        // In another order the same pieces draw: where two pieces' edges
+        // overlap, blending them in another order may round a channel
+        // differently (WARP does), so the colours agree within 2 / 255 and
+        // the covered pixels are the same.
+        set(&mut r, &[6, 4, 5, 99]);
+        let got = draw(&mut r, &linked, &highlighted);
+        for (i, (a, b)) in got.rgba.chunks(4).zip(want.rgba.chunks(4)).enumerate() {
+            assert_eq!(
+                a[3] == 0,
+                b[3] == 0,
+                "{scale}x: pixel {i} is covered in either order"
+            );
+            assert!(
+                a.iter().zip(b).all(|(x, y)| x.abs_diff(*y) <= 2),
+                "{scale}x: pixel {i} {a:?} vs {b:?} in another order"
+            );
+        }
         let got = draw(&mut r, &hidden, &highlighted);
         assert!(got.rgba == before.rgba, "{scale}x: a hidden layer hides it");
         set(&mut r, &[5]);
