@@ -271,6 +271,7 @@ async fn a_map_chart_on_a_page_runs_every_call() {
         text: renderer::text::RichText::plain("note", Color::BLACK, 14.0, ""),
         box_style: None,
         align: Default::default(),
+        angle_degrees: None,
     });
     let added = page
         .map_add_annotation("m", js_text(&serde_json::to_string(&item).unwrap()))

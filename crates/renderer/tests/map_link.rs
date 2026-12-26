@@ -588,6 +588,7 @@ fn map_annotations_anchor_at_longitude_and_latitude() {
         text: renderer::text::RichText::plain("x", Color::BLACK, 12.0, ""),
         box_style: None,
         align: Default::default(),
+        angle_degrees: None,
     });
     let config = map_config(MapCamera::new(10.0, 50.0, 8.4))
         .with_annotations(AnnotationLayer::new().with_items(vec![note]));

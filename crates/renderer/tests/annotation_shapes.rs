@@ -382,6 +382,7 @@ fn a_small_text_draws_at_a_small_display_scale() {
         text: renderer::text::RichText::plain("note", Color::BLACK, 9.0, ""),
         box_style: None,
         align: Default::default(),
+        angle_degrees: None,
     })]);
     let bare = chart_without_items(&chart);
     for scale in [0.3f32, 0.5] {

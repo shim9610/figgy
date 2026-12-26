@@ -997,7 +997,7 @@ export type FiggyDataRenderType =
 export type FiggyAnnotationKind =
     | { ReferenceLine: { axis: FiggyAnnotationAxis; value: number; style: FiggyAnnotationLineStyle; label?: FiggyRichText | null; below?: boolean; } }
     | { Span: { axis: FiggyAnnotationAxis; from: number; to: number; fill: FiggyColor; } }
-    | { Text: { anchor: FiggyAnchor; text: FiggyRichText; box_style?: FiggyBoxStyle | null; align?: FiggyNoteAlign; } }
+    | { Text: { anchor: FiggyAnchor; text: FiggyRichText; box_style?: FiggyBoxStyle | null; align?: FiggyNoteAlign; angle_degrees?: number | null; } }
     | { Arrow: { from: FiggyAnchor; to: FiggyAnchor; style: FiggyArrowStyle; text?: FiggyRichText | null; } }
     | { Rect: { from: FiggyAnchor; to: FiggyAnchor; style?: FiggyShapeStyle; } }
     | { Ellipse: { from: FiggyAnchor; to: FiggyAnchor; style?: FiggyShapeStyle; } }
@@ -1405,6 +1405,8 @@ export interface FiggyAxisTitleOptions {
     visible: boolean;
     offset_x: number;
     offset_y: number;
+    /** Clockwise degrees, -90..=90 (#819); omitted keeps the side's angle. */
+    angle_degrees?: number | null;
 }
 
 export interface FiggyAxisUnit {
@@ -1433,6 +1435,8 @@ export interface FiggyLabelStyle {
     format: FiggyLabelFormat;
     significant_digits: number;
     clearance?: FiggyLabelClearanceMode;
+    /** Clockwise degrees, -90..=90 (#819); omitted keeps the labels level. */
+    angle_degrees?: number | null;
 }
 
 export type FiggyLineStylePreset =

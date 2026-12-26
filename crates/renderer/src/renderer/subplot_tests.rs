@@ -414,6 +414,7 @@ fn annotations_stay_in_the_parent_of_a_subplot_document() {
         text: RichText::plain("note", Color::BLACK, 10.0, ""),
         box_style: Some(Default::default()),
         align: Default::default(),
+        angle_degrees: None,
     })];
     let annotated = fresh_frame(&config);
     let pixels = differing(&plain, &annotated);
@@ -519,6 +520,7 @@ fn an_annotation_over_a_subplot_draws_and_selects_over_it() {
         text: RichText::plain("note", Color::BLACK, 10.0, ""),
         box_style: Some(Default::default()),
         align: Default::default(),
+        angle_degrees: None,
     })];
     let view = r
         .create_chart_view(
@@ -726,6 +728,7 @@ fn an_annotation_over_a_sibling_subplot_places_draws_and_drags_there() {
             text: RichText::plain("note", Color::BLACK, 10.0, ""),
             box_style: Some(Default::default()),
             align: model::annotation::NoteAlign::Center,
+            angle_degrees: None,
         }),
         Annotation::new(AnnotationKind::Arrow {
             from: Anchor::Ratio { x: 0.9, y: 0.5 },
@@ -1672,6 +1675,7 @@ fn tiny_inset_document() -> (Config, Rect) {
         text: RichText::plain("note", Color::BLACK, 10.0, ""),
         box_style: Some(Default::default()),
         align: Default::default(),
+        angle_degrees: None,
     })];
     (config, inset_area)
 }

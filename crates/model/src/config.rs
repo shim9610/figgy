@@ -1701,6 +1701,7 @@ fn scale_axis_in_place(axis: &mut AxisOptions, s: f32) {
         format: _,
         significant_digits: _,
         clearance: _,
+        angle_degrees: _,
     } = label_style;
     *font_size *= s;
     *label_offset_x *= s;
@@ -1710,6 +1711,7 @@ fn scale_axis_in_place(axis: &mut AxisOptions, s: f32) {
         visible: _,
         offset_x,
         offset_y,
+        angle_degrees: _,
     } = title_option;
     scale_rich_text(text, s);
     *offset_x *= s;
