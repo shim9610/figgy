@@ -3211,3 +3211,196 @@ compiles from the genomic range bar module, which no other chart has
 compiled, where a linear chart's kernel comes from the bar module already
 in use. Later frames of a genomic chart are within the spread of a linear
 one, and no pipeline of a chart without a genomic axis changes.
+
+## Linked selection across charts (#651)
+
+A series that names a row set (`SeriesConfig::highlight_rows`) draws those
+rows as its picked selection draws them. Families whose picked entry reads
+its row from vertex slots get their own highlight entries under one new bind
+group layout (`highlight_rows.wgsl`: style, pool, `HighlightRows`) and 11
+pipelines (`HighlightPipeline`): the ring kinds plain, mapped, ternary,
+ternary mapped, 3D, 3D mapped, genomic and genomic mapped, the histogram's
+plain and mapped bin outlines, and the monotonic line's column spans. Each
+is created by the first frame that draws a highlight and is never
+prewarmed; the maintainer approved the layout and the pipelines on #651.
+Every other family reuses its selection or picked entry through a style
+flag (`selection_rows.wgsl`), with no new pipeline or binding. Three
+modules are new: the scatter highlight module, the genomic scatter
+highlight module and the monotonic highlight module. The prewarm contract
+goes from 741 to 785 pipelines (11 kinds × 4 shader set and sample count
+combinations).
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Scatter, WGSL bytes | 81,790 | 82,120 | 98,971 | 99,301 |
+| Bar, WGSL bytes | 288,544 | 294,972 | 305,725 | 312,153 |
+| Field, WGSL bytes | 139,827 | 143,916 | 162,494 | 166,583 |
+| Surface, WGSL bytes | 99,202 | 100,616 | 121,869 | 123,283 |
+| Triangle surface, WGSL bytes | 103,173 | 104,349 | 125,840 | 127,016 |
+| Triangle mesh, WGSL bytes | 109,199 | 110,447 | 131,866 | 133,114 |
+| Molecule, WGSL bytes | 60,029 | 61,339 | 77,210 | 78,520 |
+| Cartoon, WGSL bytes | 64,490 | 65,617 | 81,671 | 82,798 |
+| Line, WGSL bytes | 113,443 | 114,478 | 130,624 | 131,659 |
+| Range bar genomic, WGSL bytes | 175,343 | 177,396 | 192,524 | 194,577 |
+| Scatter highlight, WGSL bytes | – | 74,788 | – | 91,969 |
+| Genomic scatter highlight, WGSL bytes | – | 77,451 | – | 94,632 |
+| Monotonic highlight, WGSL bytes | – | 23,545 | – | 40,726 |
+
+Every module that splices `style.wgsl` grows 330 bytes (the
+`SELECTION_ROWS_SHAPE` constant); the others grow by their row set branch.
+
+### Compilation
+
+The compilation capture (`all_shader_compilation_times_and_entry_coverage`,
+lavapipe, Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`) and
+`ci/shader_compile.cjs` on headed Chromium with SwiftShader, every module
+and pipeline. Before is integration/0.20 at 01007e8c, after is this change
+at a6593023; runs alternate before and after, three each, medians
+(min–max), measured on 2026-12-26.
+
+| Total | lavapipe | SwiftShader |
+|---|---:|---:|
+| Before, every pipeline | 65.8 s (65.5–73.3) | 390.3 s (380.3–399.4) |
+| After, the pipelines that existed before | 67.8 s (67.5–68.7) | 394.4 s (383.3–407.5) |
+| After, every pipeline | 70.4 s (70.1–71.3) | 408.5 s (397.5–422.9) |
+
+The families whose entries changed, each the sum of its modules and
+pipelines:
+
+| Family | lavapipe before | lavapipe after | SwiftShader before | SwiftShader after |
+|---|---:|---:|---:|---:|
+| Bar | 2.53 s (2.51–2.74) | 2.60 s (2.59–2.62) | 9.3 s (8.9–9.3) | 9.0 s (8.9–9.4) |
+| Field | 2.71 s (2.61–3.17) | 2.83 s (2.76–2.89) | 68.9 s (68.4–70.1) | 69.6 s (68.1–71.4) |
+| Surface | 2.60 s (2.56–2.76) | 2.68 s (2.63–2.73) | 16.3 s (15.9–16.9) | 16.7 s (16.6–17.3) |
+| Triangle mesh | 1.89 s (1.88–2.15) | 1.93 s (1.89–1.97) | 12.8 s (12.5–13.7) | 13.0 s (12.5–13.5) |
+| Triangle surface | 1.10 s (1.08–1.43) | 1.08 s (1.08–1.11) | 4.6 s (4.5–4.9) | 4.8 s (4.7–5.8) |
+| Molecule | 0.57 s (0.56–0.74) | 0.62 s (0.59–0.64) | 3.2 s (3.1–3.3) | 3.3 s (3.2–3.6) |
+| Cartoon | 0.47 s (0.46–0.52) | 0.50 s (0.48–0.51) | 2.1 s (2.1–2.2) | 2.1 s (2.1–2.3) |
+| Line | 0.84 s (0.84–0.87) | 0.84 s (0.83–0.90) | 3.3 s (3.3–3.7) | 3.3 s (3.3–3.4) |
+| Scatter | 0.46 s (0.45–0.50) | 0.46 s (0.46–0.48) | 1.0 s (1.0–1.1) | 1.0 s (1.0–1.0) |
+| Range bar genomic | 1.35 s (1.34–1.38) | 1.36 s (1.32–1.38) | 6.7 s (6.4–6.7) | 6.7 s (6.4–6.7) |
+| Vector | 1.87 s (1.84–2.06) | 1.90 s (1.87–1.95) | 11.1 s (10.8–11.7) | 11.4 s (10.9–12.3) |
+
+Every after median lies inside the before range. On lavapipe most
+families' medians sit 2–7 % above the before median (the selection entries
+gained a branch), within the before spread; SwiftShader shows no
+direction.
+
+A first version called each selection entry's large vertex function from
+two branches (the picked row and the row set row). The compilers inlined
+it twice, and SwiftShader then compiled the selection pipelines up to
+twice as slowly (molecule picked 664 → 1,406 ms, cartoon 409 → 796 ms,
+triangle surface 714 → 1,910 ms, field 3,479 → 5,143 ms, the full set);
+lavapipe barely showed it. Each entry now picks the row first and calls
+the vertex function once (`c12886b8`), and the field selection's four
+boundary calls run in a loop; the tables above are of that version.
+
+The new pipelines, created only when a chart first draws a highlight of
+their kind (medians of three, ms; basic and full shader sets, 1 and 4
+samples):
+
+| Pipeline | lavapipe basic ×1 / ×4 | lavapipe full ×1 / ×4 | SwiftShader basic ×1 / ×4 | SwiftShader full ×1 / ×4 |
+|---|---:|---:|---:|---:|
+| Ring | 14 / 13 | 35 / 35 | 51 / 54 | 187 / 191 |
+| Mapped ring | 23 / 21 | 44 / 43 | 96 / 87 | 246 / 237 |
+| Ternary ring | 12 / 12 | 17 / 16 | 50 / 46 | 53 / 54 |
+| Ternary mapped ring | 22 / 22 | 25 / 26 | 82 / 82 | 92 / 92 |
+| 3D ring | 15 / 15 | 60 / 62 | 76 / 77 | 435 / 439 |
+| 3D mapped ring | 25 / 24 | 74 / 72 | 116 / 112 | 517 / 521 |
+| Genomic ring | 15 / 15 | 35 / 34 | 65 / 65 | 228 / 214 |
+| Genomic mapped ring | 26 / 23 | 47 / 47 | 105 / 105 | 286 / 291 |
+| Histogram bin | 57 / 56 | 322 / 287 | 182 / 145 | 1,850 / 1,898 |
+| Mapped histogram bin | 63 / 64 | 308 / 316 | 154 / 153 | 1,916 / 1,940 |
+| Monotonic line | 8 / 8 | 33 / 35 | 37 / 38 | 245 / 256 |
+
+The histogram bin outlines are the dearest: their entries carry the bin
+geometry of the histogram's own selection entry.
+
+### Frames in the browser
+
+Scenes `points-linear`, `xy` and the new `points-highlight` (the linear
+points with every eighth of the 1,000 rows highlighted through a row set)
+of `crates/web/tests/value_label_timing.rs`, release builds, headed
+Chromium with SwiftShader under Xvfb, 800 × 500, the GPU process's peak
+RSS sampled every 0.1 s. Before is 01007e8c, after is a6593023; three runs
+each, alternating, each in a fresh browser, medians (min–max), measured on
+2026-12-26.
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Points, linear, before | 0.71 s (0.70–0.72) | 0.12 s (0.10–0.13) | 0.34 s (0.34–0.40) | 402 MiB (388–407) |
+| Points, linear, after | 0.71 s (0.66–0.80) | 0.13 s (0.12–0.17) | 0.33 s (0.33–0.36) | 395 MiB (394–400) |
+| XY, before | 1.57 s (1.56–1.63) | 0.67 s (0.65–0.69) | 0.83 s (0.81–0.87) | 386 MiB (376–388) |
+| XY, after | 1.37 s (1.34–1.52) | 0.68 s (0.59–0.69) | 0.81 s (0.74–0.88) | 391 MiB (390–393) |
+| Points, highlighted | 0.85 s (0.80–0.91) | 0.16 s (0.15–0.19) | 0.31 s (0.29–0.31) | 404 MiB (403–405) |
+
+An existing chart draws and picks as before: each after median lies in
+or near the before range. The highlighted scene's first frame is about
+0.14 s dearer, the ring highlight pipeline it compiles; its later frame
+draws the 125 highlighted rings in one more draw.
+
+### Frames on lavapipe
+
+Scenes of `crates/renderer/tests/column_lanes_measure.rs` (f64 columns;
+`trimesh`, `parallel` and `surface` are new, with their `-highlight`
+twins and `scatter-highlight` and `histogram-highlight`, each highlighting
+every eighth row through row set `hl`), `value_label_measure.rs`,
+`molecule_measure.rs` and `cartoon_measure.rs`; lavapipe, Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`, release, one scene per process. Before
+is 01007e8c, after is a6593023; three runs each, alternating, medians
+(min–max), measured on 2026-12-26.
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Scatter, before | 0.271 s (0.269–0.350) | 0.212 s (0.201–0.213) | 0.289 s (0.285–0.303) | 125 MiB (124–126) |
+| Scatter, after | 0.263 s (0.261–0.270) | 0.212 s (0.205–0.213) | 0.311 s (0.287–0.392) | 126 MiB (126–127) |
+| Histogram, before | 0.379 s (0.353–0.386) | 0.327 s (0.313–0.330) | 0.306 s (0.305–0.310) | 141 MiB (141–141) |
+| Histogram, after | 0.384 s (0.373–0.384) | 0.314 s (0.298–0.326) | 0.301 s (0.295–0.305) | 143 MiB (143–143) |
+| Category bars, before | 0.539 s (0.510–0.552) | 0.461 s (0.450–0.472) | 0.702 s (0.669–0.702) | 149 MiB (149–149) |
+| Category bars, after | 0.530 s (0.518–0.548) | 0.465 s (0.463–0.474) | 0.676 s (0.671–0.680) | 151 MiB (150–151) |
+| Heatmap, before | 0.529 s (0.529–0.544) | 0.458 s (0.456–0.467) | 1.099 s (0.826–1.111) | 162 MiB (162–163) |
+| Heatmap, after | 0.513 s (0.509–0.526) | 0.456 s (0.456–0.459) | 1.090 s (1.079–1.103) | 163 MiB (163–164) |
+| Hexbin, before | 0.510 s (0.498–0.512) | 0.455 s (0.449–0.460) | 1.083 s (1.040–1.155) | 163 MiB (163–163) |
+| Hexbin, after | 0.517 s (0.504–0.526) | 0.448 s (0.442–0.477) | 1.093 s (1.073–1.119) | 164 MiB (164–164) |
+| Triangle mesh, before | 0.295 s (0.290–0.303) | 0.230 s (0.222–0.232) | 0.671 s (0.610–0.690) | 139 MiB (139–139) |
+| Triangle mesh, after | 0.297 s (0.296–0.297) | 0.232 s (0.226–0.233) | 0.677 s (0.601–0.685) | 141 MiB (140–141) |
+| 3D surface, before | 0.947 s (0.941–0.968) | 0.871 s (0.868–0.873) | 0.371 s (0.364–0.373) | 195 MiB (195–195) |
+| 3D surface, after | 0.956 s (0.947–0.981) | 0.836 s (0.818–0.855) | 0.384 s (0.368–0.795) | 197 MiB (196–197) |
+| Molecule, 500 atoms, before | 0.529 s (0.513–0.585) | 0.417 s (0.417–0.422) | 1.222 s (1.201–1.253) | – |
+| Molecule, 500 atoms, after | 0.512 s (0.471–0.535) | 0.414 s (0.375–0.421) | 1.237 s (0.948–1.277) | – |
+| Cartoon, 1URN, before | 0.442 s (0.432–0.477) | 0.331 s (0.331–0.334) | 0.949 s (0.829–0.982) | – |
+| Cartoon, 1URN, after | 0.446 s (0.442–0.450) | 0.337 s (0.296–0.343) | 1.001 s (0.911–1.011) | – |
+| Points, linear, before | 0.270 s (0.264–0.275) | 0.212 s (0.207–0.215) | 0.391 s (0.390–0.427) | 126 MiB (126–126) |
+| Points, linear, after | 0.274 s (0.262–0.328) | 0.208 s (0.207–0.215) | 0.415 s (0.281–0.438) | 125 MiB (125–126) |
+| Bars, flat, before | 0.538 s (0.501–0.563) | 0.480 s (0.449–0.485) | 0.354 s (0.352–0.367) | 138 MiB (138–138) |
+| Bars, flat, after | 0.547 s (0.533–0.589) | 0.481 s (0.475–0.490) | 0.369 s (0.332–0.373) | 138 MiB (138–138) |
+| Box plots, before | 0.700 s (0.686–0.706) | 0.650 s (0.647–0.661) | 0.496 s (0.490–0.514) | 145 MiB (145–145) |
+| Box plots, after | 0.724 s (0.695–0.740) | 0.636 s (0.629–0.645) | 0.496 s (0.488–0.511) | 145 MiB (144–146) |
+| Violins, before | 1.128 s (1.097–1.141) | 1.099 s (1.074–1.180) | 1.037 s (1.033–1.056) | 155 MiB (155–155) |
+| Violins, after | 1.168 s (1.117–1.174) | 1.035 s (1.028–1.082) | 1.028 s (1.010–1.076) | 155 MiB (155–155) |
+| Histogram bins, before | 0.394 s (0.386–0.401) | 0.328 s (0.319–0.328) | 0.278 s (0.268–0.282) | 130 MiB (130–130) |
+| Histogram bins, after | 0.388 s (0.383–0.417) | 0.326 s (0.319–0.330) | 0.272 s (0.272–0.290) | 130 MiB (130–130) |
+| Candles, before | 0.590 s (0.579–0.596) | 0.521 s (0.514–0.560) | 0.337 s (0.336–0.341) | 141 MiB (141–141) |
+| Candles, after | 0.590 s (0.588–0.605) | 0.539 s (0.536–0.550) | 0.339 s (0.339–0.341) | 141 MiB (141–141) |
+| Parallel coordinates, before | 0.365 s (0.354–0.370) | 0.281 s (0.273–0.300) | 0.240 s (0.239–0.392) | 146 MiB (146–146) |
+| Parallel coordinates, after | 0.368 s (0.357–0.374) | 0.292 s (0.291–0.293) | 0.243 s (0.231–0.379) | 148 MiB (148–148) |
+| Scatter, highlighted | 0.389 s (0.372–0.392) | 0.314 s (0.309–0.320) | 0.302 s (0.279–0.308) | 146 MiB (146–146) |
+| Histogram, highlighted | 0.507 s (0.505–0.523) | 0.443 s (0.442–0.444) | 0.310 s (0.307–0.323) | 149 MiB (149–149) |
+| Triangle mesh, highlighted | 0.424 s (0.419–0.457) | 0.351 s (0.337–0.360) | 0.663 s (0.609–0.702) | 146 MiB (146–147) |
+| Parallel coordinates, highlighted | 0.517 s (0.515–0.518) | 0.439 s (0.432–0.448) | 0.233 s (0.231–0.396) | 155 MiB (155–155) |
+| 3D surface, highlighted | 1.531 s (1.526–1.548) | 1.416 s (1.396–1.452) | 0.796 s (0.363–0.826) | 217 MiB (217–217) |
+
+No existing scene is slower: every after median lies inside or near the
+before range. The parallel coordinates' first pick is bimodal on both
+sides (about 0.24 s or 0.38 s). The peak RSS of most column scenes is 1–2
+MiB higher after, the same pool bytes: the larger modules (the
+`SELECTION_ROWS_SHAPE` constant and the row set branches) take more
+compiler memory; the browser's GPU process peak above shows no change.
+
+A highlight costs its first frame the highlight pipeline's compile and
+each later frame one more instanced draw of the set's rows: the scatter
+highlights 512 of 4,096 points in 0.10 s more per later frame on
+lavapipe, a CPU rasterizer drawing 512 rings. The 3D surface highlight
+adds about 0.58 s per later frame whatever the row count; a single picked
+surface sample costs the same before and after this change, so it is the
+selected surface pass's own cost, not the row set's.

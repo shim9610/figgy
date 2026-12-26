@@ -31,6 +31,8 @@
 //! extent kernel). `track-linear`, `track-genomic`, `genes-linear` and
 //! `genes-genomic` (#645) are a dashed filled line and horizontal range
 //! bars on a linear and on a genomic x, as in `value_label_measure.rs`.
+//! `points-highlight` (#651) is `points-linear` with every eighth row
+//! highlighted through a row set.
 
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
@@ -265,9 +267,8 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "candles" | "candles-inked" => candles(name, config),
         "hexbin" => hexbin(config),
         "xy" => xy(config),
-        "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
-            points(name, config)
-        }
+        "points-linear" | "points-probability" | "points-mercator" | "points-genomic"
+        | "points-highlight" => points(name, config),
         "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" => {
             genomic_scene(name, config)
         }
@@ -462,7 +463,9 @@ fn points_columns() -> Vec<(&'static str, Vec<f64>)> {
 fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
     use renderer::config::{AxisScale, ProbabilityScale};
     let (scale, min, max, column) = match name {
-        "points-linear" | "points-genomic" => (AxisScale::Linear, 0.0, 10.0, "plin"),
+        "points-linear" | "points-genomic" | "points-highlight" => {
+            (AxisScale::Linear, 0.0, 10.0, "plin")
+        }
         "points-probability" => (
             AxisScale::Probability(ProbabilityScale::Normal),
             0.01,
@@ -507,6 +510,11 @@ fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
             .with_x_column("pgpos".into())
             .with_x_segment_column(Some("pseg".into()));
         return (config, vec![series]);
+    }
+    // `points-highlight` (#651): the linear points with every eighth row
+    // highlighted through row set `hl`.
+    if name == "points-highlight" {
+        return (config, vec![series.with_highlight_rows(Some("hl".into()))]);
     }
     (config, vec![series])
 }
@@ -636,9 +644,8 @@ async fn first_frame_and_first_pick() {
     let scene_columns = match name {
         "line" => line_columns(),
         "xy" => xy_columns(),
-        "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
-            points_columns()
-        }
+        "points-linear" | "points-probability" | "points-mercator" | "points-genomic"
+        | "points-highlight" => points_columns(),
         "vector-fit" => vector_columns(),
         "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" => genomic_columns(),
         _ => Vec::new(),
@@ -668,6 +675,13 @@ async fn first_frame_and_first_pick() {
     .chain(candle_columns())
     {
         chart.register_column_f64(id, &values).unwrap();
+    }
+    if name == "points-highlight" {
+        let rows: Vec<u32> = (0..1000).step_by(8).collect();
+        chart
+            .page
+            .upsert_row_set("hl", js_sys::Uint32Array::from(&rows[..]))
+            .unwrap();
     }
     if name == "hexbin" {
         for (k, (id, values)) in hex_columns().into_iter().enumerate() {
