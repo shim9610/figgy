@@ -705,7 +705,7 @@ thread_local! {
 }
 
 /// The precise pipelines (`TargetPipelines::precise`, #341).
-pub(in crate::renderer) const PRECISE_PIPELINES: usize = 53;
+pub(in crate::renderer) const PRECISE_PIPELINES: usize = 55;
 
 /// One of a target's precise (unstyled) pipelines (`TargetPipelines::precise`,
 /// #341): the one table that frame preparation, the prewarm and the format
@@ -793,11 +793,15 @@ pub(in crate::renderer) enum PrecisePipeline {
     VectorEdges = 51,
     /// The picked edge's redraw.
     VectorEdgesSelection = 52,
+    /// The edges of a tree series coloured by node (#664).
+    TreeColored = 53,
+    /// A tree series' tip leaders (#664).
+    TreeLeader = 54,
 }
 
 // `TargetPipelines::precise` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(PrecisePipeline::VectorEdgesSelection as usize + 1 == PRECISE_PIPELINES);
+const _: () = assert!(PrecisePipeline::TreeLeader as usize + 1 == PRECISE_PIPELINES);
 
 impl PrecisePipeline {
     /// Every kind, in the order the prewarm creates them.
@@ -855,6 +859,8 @@ impl PrecisePipeline {
         Self::TreeWedge,
         Self::VectorEdges,
         Self::VectorEdgesSelection,
+        Self::TreeColored,
+        Self::TreeLeader,
     ];
 
     /// The prewarm's progress stage for this kind (#299).
@@ -911,6 +917,8 @@ impl PrecisePipeline {
             Self::TreeWedge => "collapsed tree wedges",
             Self::VectorEdges => "network edges",
             Self::VectorEdgesSelection => "selected network edge",
+            Self::TreeColored => "tree edges by node colour",
+            Self::TreeLeader => "tree tip leaders",
             Self::TileMatrix => "tile matrix",
             Self::TileMatrixSelection => "selected tile matrix entry",
         }
@@ -972,6 +980,8 @@ impl PrecisePipeline {
             Self::TreeWedge => "figgy tree wedge pipeline",
             Self::VectorEdges => "figgy vector edges pipeline",
             Self::VectorEdgesSelection => "figgy vector edges selection pipeline",
+            Self::TreeColored => "figgy tree coloured edge pipeline",
+            Self::TreeLeader => "figgy tree tip leader pipeline",
             Self::TileMatrix => "figgy tile matrix pipeline",
             Self::TileMatrixSelection => "figgy selected tile matrix entry pipeline",
         }
@@ -1115,7 +1125,12 @@ impl PrecisePipeline {
             Self::FieldSelectionLabelled => "field_selection_labelled",
             Self::ContourLabel => "contour_label",
             Self::RangeLink | Self::RangeLinkSelection => "bar_range_link",
-            Self::Tree | Self::TreeSelection | Self::TreeDot | Self::TreeWedge => "tree",
+            Self::Tree
+            | Self::TreeSelection
+            | Self::TreeDot
+            | Self::TreeWedge
+            | Self::TreeColored
+            | Self::TreeLeader => "tree",
             Self::VectorEdges | Self::VectorEdgesSelection => "vector_edges",
             Self::TileMatrix | Self::TileMatrixSelection => "tile_matrix",
         }
@@ -1437,9 +1452,19 @@ pub(super) fn create_precise_pipeline(
             )
         }
         #[cfg(feature = "hierarchy")]
-        K::Tree | K::TreeSelection | K::TreeDot | K::TreeWedge => {
+        K::Tree | K::TreeSelection | K::TreeDot | K::TreeWedge | K::TreeColored | K::TreeLeader => {
             let (vs, fs, topology) = match kind {
                 K::Tree => ("vs_tree", "fs_tree", wgpu::PrimitiveTopology::TriangleStrip),
+                K::TreeLeader => (
+                    "vs_tree_leader",
+                    "fs_tree",
+                    wgpu::PrimitiveTopology::TriangleStrip,
+                ),
+                K::TreeColored => (
+                    "vs_tree_colored",
+                    "fs_tree",
+                    wgpu::PrimitiveTopology::TriangleStrip,
+                ),
                 K::TreeSelection => (
                     "vs_tree_selected",
                     "fs_tree",
@@ -1476,7 +1501,9 @@ pub(super) fn create_precise_pipeline(
             )
         }
         #[cfg(not(feature = "hierarchy"))]
-        K::Tree | K::TreeSelection | K::TreeDot | K::TreeWedge => return None,
+        K::Tree | K::TreeSelection | K::TreeDot | K::TreeWedge | K::TreeColored | K::TreeLeader => {
+            return None;
+        }
         K::Scatter | K::PickRing => {
             let entries = if kind == K::Scatter {
                 ("vs_main", "fs_main")

@@ -3019,6 +3019,70 @@ picker's own gate and reduce pipelines, before the timed pick) is 0.27 s
 for the tree and under 0.02 s for the markers; it is not part of the
 first pick above.
 
+## Tree colours by node and tip leaders (#664)
+
+Two opt-in tree features, both in the tree module: colours by node
+(`TreeSeries::node_colors`) and tip leaders (`TreeSeries::tip_leaders`).
+Each draws from its own vertex entry, `vs_tree_colored` and
+`vs_tree_leader`, so a tree without them runs no new code per vertex: the
+first try, the colour lookup inlined into `vs_tree`, slowed every
+uncoloured frame on lavapipe by about 30 ms (0.38 to 0.41 s), even with
+the lookup's flag off. That makes two more render pipelines per shader
+set (`TreeColored`, `TreeLeader`), each at the two sample counts the
+contract lists, compiled only for a series that uses them: four new
+contract entries per set, none removed. No binding or layout changes;
+`TreeParams` grows from 80 to 96 bytes. No other module's source changes.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Tree (`TREE_SHADER_BY_SET`), WGSL bytes | 102,446 | 106,197 | 119,837 | 123,588 |
+| Every other module | unchanged | unchanged | unchanged | unchanged |
+
+Scenes `tree` (as in #646), `tree-colors` (each node's edge in one of
+four colours by a code column) and `tree-leaders` (dotted leaders from
+all 512 tips) of `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`. Before is 01d1a303 (the
+integration/0.20 tree plus the #664 example), "colours only" is c25f8f52,
+after is this change; runs alternate, each in a fresh process or browser
+(lavapipe as for #646, release, 480 × 360; headed Chromium with
+SwiftShader under Xvfb, 800 × 500). Medians (min–max), measured on
+2026-12-26. This container was noisy that day: single runs on lavapipe
+reached twice the median, so the ranges are wide.
+
+lavapipe, ten alternating runs of `tree`, then six runs of each scene of
+the after build:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Tree, before | 0.523 s (0.476–0.740) | 0.438 s (0.390–0.799) | 0.409 s (0.399–0.851) | 132 MiB (132–133) |
+| Tree, after | 0.536 s (0.495–0.755) | 0.411 s (0.399–0.725) | 0.412 s (0.396–0.457) | 134 MiB (133–134) |
+| Tree, after (second set) | 0.554 s (0.519–0.863) | 0.428 s (0.395–0.839) | 0.413 s (0.402–0.489) | 134 MiB (133–134) |
+| Tree colours | 0.531 s (0.508–0.555) | 0.425 s (0.420–0.514) | 0.413 s (0.401–0.472) | 136 MiB (136–137) |
+| Tip leaders | 0.744 s (0.732–0.822) | 0.802 s (0.652–1.216) | 0.423 s (0.408–0.679) | 140 MiB (140–140) |
+
+Chromium + SwiftShader, `tree` 19 runs before and after, seven of the
+colours-only build, four of each opt-in scene:
+
+| Scene | First frame | Later frame | First pick |
+|---|---:|---:|---:|
+| Tree, before | 1.18 s (1.06–1.39) | 0.27 s (0.20–0.37) | 1.50 s (1.19–2.04) |
+| Tree, colours only (c25f8f52) | 1.24 s (1.03–1.48) | 0.30 s (0.26–0.36) | 1.54 s (1.24–1.84) |
+| Tree, after | 1.24 s (1.07–1.49) | 0.27 s (0.21–0.36) | 1.70 s (1.57–1.98) |
+| Tree colours | 1.30 s (1.24–1.97) | 0.30 s (0.25–0.34) | 1.91 s (1.76–2.18) |
+| Tip leaders | 1.86 s (1.71–2.16) | 0.30 s (0.26–0.33) | 1.82 s (1.69–1.91) |
+
+A plain tree's frames are unchanged on both adapters. Its first browser
+pick is about 0.2 s dearer by the median (the ranges overlap), after the
+leaders commit and not after the colours one: the pick kernel compiles
+the tree module, which grew by 3.7 KB (the two new entries, the colour
+lookup and the extension's `skip` argument); the kernel's own work per
+node is the same three pieces. This needs the maintainer's approval. The
+opt-in scenes pay for their own pipelines on first use (the leaders' first
+frame compiles `TreeLeader`) and for their ink: 512 leaders across the
+plot cost about 0.25 s a frame on lavapipe, mostly the same as solid ones
+(a solid-leader run measured 0.64–0.66 s for the later frame), and
+nothing measurable on SwiftShader.
+
 ## Bar slots across layers (#770)
 
 `CategoryBarParams` gains `slot` and `slots` (the uniform grows from 64

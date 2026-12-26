@@ -49,7 +49,10 @@
 //! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10
 //! genes: 200 entries of three glyphs over grey background cells.
 //! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
-//! drawn as elbow edges. `heatmap` (#663) is a 200 × 200 grid heatmap,
+//! drawn as elbow edges; `tree-colors` (#664) draws it with each node's
+//! edge in one of four colours by a code column; `tree-leaders` (#664)
+//! draws it with dotted tip leaders.
+//! `heatmap` (#663) is a 200 × 200 grid heatmap,
 //! `hic-diagonal` the same matrix turned 45° (`FieldProjection::Diagonal`).
 //! `rgb-image` (#662) reads that matrix as each channel of an RGB image and
 //! `channel-image` as four channels of a channel image, each with its own
@@ -459,8 +462,10 @@ fn tree_columns() -> (Vec<u32>, Vec<f64>) {
     (parents, distances)
 }
 
-/// The `tree` scene (#646): the tree's elbow edges, depth along x.
-fn tree_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+/// The `tree` scene (#646): the tree's elbow edges, depth along x; with
+/// `colors` (`tree-colors`, #664) each node's edge in its code's colour;
+/// with `leaders` (`tree-leaders`, #664) dotted leaders from every tip.
+fn tree_scene(mut config: Config, colors: bool, leaders: bool) -> (Config, Vec<SeriesConfig>) {
     config.bottom_x.min = -0.5;
     config.bottom_x.max = 10.0;
     for axis in [&mut config.left_y, &mut config.right_y] {
@@ -473,11 +478,29 @@ fn tree_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
         .with_line_width(1.0)
         .with_fill(None)
         .with_interpolation(renderer::data_config::LineInterpolation::Linear);
+    let leader = line
+        .clone()
+        .with_line_style(renderer::line::LineStylePreset::Dot)
+        .with_line_color(Color::from_rgb8(150, 150, 160));
     let series = SeriesConfig::new(
         "tree",
         "tree.distance",
         "tree.nodes",
-        DataRenderType::Tree(renderer::hierarchy::TreeSeries::new(line)),
+        DataRenderType::Tree(
+            renderer::hierarchy::TreeSeries::new(line)
+                .with_node_colors(colors.then(|| {
+                    renderer::hierarchy::TreeColors::new(
+                        vec![
+                            Color::from_rgb8(200, 40, 40),
+                            Color::from_rgb8(40, 120, 200),
+                            Color::from_rgb8(40, 160, 80),
+                            Color::from_rgb8(200, 140, 20),
+                        ],
+                        "tree.clade",
+                    )
+                }))
+                .with_tip_leaders(leaders.then_some(leader)),
+        ),
     );
     (config, vec![series])
 }
@@ -974,7 +997,9 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         "ribbon-bands" | "ribbon-genomic" | "ribbon-chords" | "ribbon-arcs" => {
             ribbon_scene(name, base_config())
         }
-        "tree" => tree_scene(base_config()),
+        "tree" | "tree-colors" | "tree-leaders" => {
+            tree_scene(base_config(), name == "tree-colors", name == "tree-leaders")
+        }
         // Flat bars without labels, which the SVG export with marks writes
         // (#752): `bars-flat` the `bars-labels` bars with rounded corners
         // and an outline, `histogram-bins` 256 bordered bins.
@@ -1411,11 +1436,16 @@ fn first_frame_and_first_pick() {
             r.add_column(id.as_str(), &values).unwrap();
         }
     }
-    if name == "tree" {
+    if name.starts_with("tree") {
         let (parents, distances) = tree_columns();
         r.upsert_tree("tree.nodes", &renderer::TreeSource { parent: &parents })
             .unwrap();
         r.add_column("tree.distance", &distances).unwrap();
+        // Each node's code: its row's quarter of the tree.
+        let clade: Vec<u32> = (0..parents.len() as u32)
+            .map(|v| v * 4 / parents.len() as u32)
+            .collect();
+        r.add_column("tree.clade", &clade).unwrap();
     }
     let (config, series) = scene(&name);
     // The GPU extent of the fit (#712), before the first frame: the first

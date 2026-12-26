@@ -3242,6 +3242,30 @@ node draws a wedge over its leaf span out to its clade's deepest depth;
 on a distance tree that depth is the largest distance in its row range,
 read on every draw.
 
+**Colours by node (#664).** With `TREE_NODE_COLORS` the table after the
+collapsed rows in the same storage buffer holds four premultiplied colour
+words per entry (`TreeParams.colors` entries, SSOT configuration copied
+once). `tree_node_color(v, fallback)` reads row `v` of the host's code
+column (`color_base`, `color_rows`) through the lane helpers and returns
+the entry it names, or `fallback` for a row past the column or a code that
+is not a whole number inside the table. An edge instance takes its node's
+colour in its own entry, `vs_tree_colored` (pipeline `TreeColored`, used
+only by a series with node colours; inlined into `vs_tree` the lookup
+slowed every uncoloured frame on lavapipe), while `vs_tree` and
+`vs_tree_selected` keep the series' and the selection's colour; a marker its
+node's with `TREE_DOTS_BY_NODE`, and a wedge its collapsed node's times
+`wedge_color` with `TREE_WEDGE_BY_NODE`. The colour is a flat varying, so
+the fragment stages read no table.
+
+**Tip leaders (#664).** With `TREE_LEADERS` the edge entries skip piece
+2 (each leaf's extension to `tip_depth`; `tree_edge_piece`'s `skip`
+argument), and `vs_tree_leader` (pipeline `TreeLeader`, used only by a
+series with leaders), one instance per node, draws it in the leader's
+style (group 1) before the edges. The piece starts at the tip with no arc
+prefix, so a dashed leader's phase is zero there. The pick measures piece
+2 whenever `TREE_ALIGN_TIPS` or `TREE_LEADERS` is set, so a click on a
+leader picks its leaf. The selection pass keeps the subtree's own edges.
+
 **The pick.** `pick_tree` / `pick_reduce_tree` are the two-pass
 workgroup reduction of the parallel row pick (§5.23): a candidate is a
 point candidate (kind 0, `index0` the row) at the distance to the

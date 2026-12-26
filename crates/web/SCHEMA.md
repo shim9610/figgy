@@ -1782,6 +1782,8 @@ last child. Nothing is reordered.
 | `nodes` | Dots: `on` (`"All"`, `"Leaves"` or `"Internal"`), `radius_px` and an optional `color`. |
 | `collapsed` | Rows of collapsed nodes, strictly ascending: each draws a wedge over its leaves out to its clade's deepest node in place of its clade. Positions do not move. A row past the tree is an error. |
 | `wedge_color` | The wedges' fill; the line colour, faded, when absent. |
+| `node_colors` | `{ "table": [Color, ...], "column": "id" }`: colours by node (#664). Row `v` of `column` (registered like any column) is node `v`'s index into `table`; its edge, its dot (unless `nodes.color` is set) and its collapsed wedge (unless `wedge_color` is set, faded) take that colour. A code past the table or not a whole number, and a node past the column, keep the series' colours. The host computes the codes (a clade's nodes share one). |
+| `tip_leaders` | A line style (`DataLineStyleConfig`; linear, no fill; dashes allowed): leaders to the tip names (#664). Each leaf's extension to the deepest tip is drawn in this style instead of the edges' (with or without `align_tips`). The names are the leaf categories on the opposite axis, moved to the deepest tip with its `cross_at` (the host's value) and `"label_place": "Line"`. |
 
 On a polar chart with `"depth_axis": "Y"` the leaves run round the angle
 axis (give it one category per leaf) and the depth along the radius; the

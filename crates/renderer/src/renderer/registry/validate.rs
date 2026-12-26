@@ -117,6 +117,9 @@ pub(in crate::renderer) fn validate_renderer_series(
             {
                 validate_registered_column(pool, column)?;
             }
+            if let Some(colors) = &tree.node_colors {
+                validate_registered_column(pool, &colors.column)?;
+            }
             // On an ordered leaf axis leaf `r` stands in slot `r` (#647).
             // A track's leaf axis is its link root's, which may not be
             // copied in yet: this runs before the links are synced.

@@ -654,11 +654,15 @@ impl SeriesConfig {
             }
             return;
         }
-        // A tree reads its distance column; its tree column is a composite
-        // (#646), visited by `visit_composite_columns`.
+        // A tree reads its distance column and its node colour column; its
+        // tree column is a composite (#646), visited by
+        // `visit_composite_columns`.
         if let DataRenderType::Tree(tree) = &self.render_type {
             if let Some(column) = tree.distance_column(self) {
                 visit(column);
+            }
+            if let Some(colors) = &tree.node_colors {
+                visit(&colors.column);
             }
             return;
         }
