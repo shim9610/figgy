@@ -2083,7 +2083,14 @@ pub(super) fn tile_matrix_data(
     header[TILE_LANE_GAP + 1] = (tiles.cell_gap[1].max(0.0) * display_scale).to_bits();
     // The categorical axes: their category counts, and the inverse order
     // tables after the header.
-    let axes = [&config.bottom_x, &config.left_y];
+    // An overlay's series reads the axes it scales by: its own or, linked,
+    // its chart's; a subplot's series its subplot's.
+    let overlay = match config.layer_of_series(&series.series_id) {
+        crate::LayerRef::Overlay(index) | crate::LayerRef::SubplotOverlay(_, index) => Some(index),
+        _ => None,
+    };
+    let (x_axis, y_axis) = config.series_chart(&series.series_id).scaling_axes(overlay);
+    let axes = [x_axis, y_axis];
     let mut tables = 0usize;
     let mut categories = [0u32; 2];
     for (k, axis) in axes.iter().enumerate() {

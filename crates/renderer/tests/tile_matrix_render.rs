@@ -823,3 +823,179 @@ fn vector_marks_are_refused_and_stylized_draw_styles_draw_no_tile() {
         assert!(bbox(&img, region, pred).is_none(), "a sketched tile drew");
     }
 }
+
+/// An overlay that links x reads its own categorical y axis, and a
+/// subplot its own axes (the annotation tracks of #647 are subplots): each
+/// draws its entries in its cells, picks them by entry and rings the
+/// picked one, at 1x and 2x.
+#[test]
+fn overlays_and_subplots_draw_and_pick_on_their_own_axes() {
+    let mut r = renderer();
+    let base_series = oncoprint(&mut r);
+    r.add_column("ocol", &vec![2u32]).unwrap();
+    r.add_column("orow", &vec![1u32]).unwrap();
+    r.add_column("scol", &vec![0u32, 3]).unwrap();
+    r.add_column("srow", &vec![0u32, 0]).unwrap();
+    let single = |id: &str, x: &str, y: &str, color: Color| {
+        SeriesConfig::new(
+            id,
+            x,
+            y,
+            DataRenderType::TileMatrix(TileMatrixSeries::new(vec![TileGlyph::new("mark", color)])),
+        )
+    };
+    let base = chart(4, 3).config().clone();
+    // The overlay: two categories along its own y over the same plot.
+    let mut overlay = renderer::OverlayLayer::default();
+    overlay.link_x = true;
+    overlay.y_axis.categories = Some(names("o", 2));
+    overlay.series = vec!["ov".into()];
+    // The subplot below: one track row over the same four samples.
+    let mut sub = chart(4, 1).config().clone();
+    sub.chart_area.0.y = HEIGHT;
+    let mut document = base.clone();
+    document.overlays.push(overlay);
+    document
+        .subplots
+        .push(renderer::Subplot::new(sub.clone(), &["sub"]).with_text_scale(Default::default()));
+    let series = [
+        base_series,
+        single("ov", "ocol", "orow", MAGENTA),
+        single("sub", "scol", "srow", YELLOW),
+    ];
+    let chart = Chart::new(document.clone());
+    let sub_chart = Chart::new(sub);
+    for scale in [1.0f32, 2.0] {
+        let img = r
+            .export_rgba(
+                renderer::ExportSource::chart(&chart, &series),
+                renderer::ExportOptions::document(scale),
+            )
+            .block_on()
+            .unwrap();
+        harness::save(&format!("tile_overlay_subplot_{scale}x"), &img);
+        // Overlay row 1 of 2 is the plot's upper half: in the base's three
+        // slots, its centre is at 1.75.
+        let (px, py) = at(&chart, 2.0, 1.75, scale);
+        assert!(is_magenta(pixel(&img, px, py)), "{scale}x overlay cell");
+        let (px, py) = at(&chart, 2.0, 0.25, scale);
+        assert!(
+            is_grey(pixel(&img, px, py)),
+            "{scale}x below the overlay cell"
+        );
+        for x in [0.0, 3.0] {
+            let (px, py) = at(&sub_chart, x, 0.0, scale);
+            assert!(is_yellow(pixel(&img, px, py)), "{scale}x subplot cell {x}");
+        }
+        let (px, py) = at(&sub_chart, 1.0, 0.0, scale);
+        assert!(!is_yellow(pixel(&img, px, py)), "{scale}x empty track cell");
+    }
+    // Picks over the whole document.
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let id = r.register_chart(document.clone(), series.to_vec()).unwrap();
+    let pick_at = |r: &mut Renderer, (x, y): (u32, u32)| {
+        let request = renderer::GpuPickRequest::new(
+            [x as f32, y as f32],
+            Rect {
+                x: 0,
+                y: 0,
+                width: WIDTH,
+                height: 2 * HEIGHT,
+            },
+            1.0,
+            4.0,
+        );
+        match test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap()
+        {
+            Some(renderer::PickedData::Point {
+                series_id,
+                point_index,
+                ..
+            }) => Some((series_id, point_index)),
+            None => None,
+            Some(other) => panic!("picked {other:?}"),
+        }
+    };
+    // A pick reads the active layer, as for every layered chart.
+    r.chart_mut(id)
+        .unwrap()
+        .set_active_layer(renderer::LayerRef::Overlay(0))
+        .unwrap();
+    assert_eq!(
+        pick_at(&mut r, at(&chart, 2.0, 1.75, 1.0)),
+        Some(("ov".into(), 0)),
+        "overlay pick"
+    );
+    r.chart_mut(id)
+        .unwrap()
+        .set_active_layer(renderer::LayerRef::Subplot(0))
+        .unwrap();
+    assert_eq!(
+        pick_at(&mut r, at(&sub_chart, 3.0, 0.0, 1.0)),
+        Some(("sub".into(), 1)),
+        "subplot pick"
+    );
+    // The picked subplot entry is ringed.
+    let mut picked = document.clone();
+    picked.picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "sub".into(),
+                point_index: 0,
+            }])
+            .with_highlight_color(BLUE)
+            .with_outline_width_px(3.0),
+    );
+    let img = r
+        .export_rgba(
+            renderer::ExportSource::chart(&Chart::new(picked), &series),
+            renderer::ExportOptions::document(1.0),
+        )
+        .block_on()
+        .unwrap();
+    let (x0, y0, x1, y1) = cell(&sub_chart, 0.0, 0.0, 1.0);
+    let ring = bbox(&img, (x0, y0.saturating_sub(6), x1 + 6, y1), is_blue);
+    assert!(ring.is_some(), "the picked subplot entry is ringed");
+}
+
+/// The legend shows a tile matrix as its first glyph: a red swatch in the
+/// legend box (over the top right cells, where no entry is red), gone with
+/// the legend hidden.
+#[test]
+fn the_legend_shows_the_first_glyph() {
+    let mut r = renderer();
+    let series = oncoprint(&mut r);
+    let mut chart = chart(4, 3);
+    chart.config_mut().legend.visible = true;
+    // The host builds the legend from the series' symbol.
+    renderer::legend::append_legend_entry(
+        &mut chart.config_mut().legend.content,
+        renderer::legend::series_symbol_segments(&series, None),
+        "Alterations",
+    );
+    let outside = |img: &renderer::RasterImage, chart: &Chart| {
+        // The top right cells: the legend's corner.
+        let (x0, y0, _, _) = cell(chart, 2.0, 2.0, 1.0);
+        let (_, _, x1, y1) = cell(chart, 3.0, 2.0, 1.0);
+        (y0..y1)
+            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+            .filter(|&(x, y)| is_red(pixel(img, x, y)))
+            .count()
+    };
+    let img = export(&mut r, &chart, std::slice::from_ref(&series), 1.0);
+    harness::save("tile_legend_1x", &img);
+    assert!(outside(&img, &chart) > 9, "a red swatch in the legend");
+    chart.config_mut().legend.visible = false;
+    let img = export(&mut r, &chart, std::slice::from_ref(&series), 1.0);
+    assert_eq!(outside(&img, &chart), 0, "no swatch without the legend");
+}
