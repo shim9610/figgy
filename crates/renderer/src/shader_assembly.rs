@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 135;
+pub const FRAGMENT_COUNT: usize = 137;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -159,6 +159,8 @@ fragment_table!(
     "data_render/common/ramp.wgsl",
     "data_render/common/range_bars.wgsl",
     "data_render/common/range_bars_entry.wgsl",
+    "data_render/common/range_bars_polar.wgsl",
+    "data_render/common/range_bars_polar_entry.wgsl",
     "data_render/common/range_links.wgsl",
     "data_render/common/range_place.wgsl",
     "data_render/common/range_place_genomic.wgsl",
@@ -465,6 +467,15 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "bar_range_genomic",
         crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET.full,
     ),
+    (
+        "bar_range_polar",
+        crate::data_render::RANGE_BAR_POLAR_SHADER_BY_SET.full,
+    ),
+    #[cfg(feature = "genomic")]
+    (
+        "bar_range_polar_genomic",
+        crate::data_render::RANGE_BAR_POLAR_GENOMIC_SHADER_BY_SET.full,
+    ),
     #[cfg(feature = "ribbon")]
     (
         "ribbon",
@@ -592,6 +603,15 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     (
         "bar_range_genomic",
         crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET,
+    ),
+    (
+        "bar_range_polar",
+        crate::data_render::RANGE_BAR_POLAR_SHADER_BY_SET,
+    ),
+    #[cfg(feature = "genomic")]
+    (
+        "bar_range_polar_genomic",
+        crate::data_render::RANGE_BAR_POLAR_GENOMIC_SHADER_BY_SET,
     ),
     #[cfg(feature = "ribbon")]
     ("ribbon", crate::data_render::ribbon::RIBBON_SHADER_BY_SET),

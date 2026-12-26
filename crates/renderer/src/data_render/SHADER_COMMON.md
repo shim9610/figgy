@@ -2073,6 +2073,33 @@ category bar rule, a range bar counting as grouped. Nothing per bar is
 stored anywhere; the CPU keeps the lane bases, the part colours of the
 configuration and the columns' scalar statistics (the fit).
 
+On a polar chart (#666) range bars draw through a fragment and entries of
+their own (`range_bars_polar.wgsl`; `range_bars_polar_entry.wgsl`:
+`vs_range_bars_polar`, `vs_range_bar_selection_polar`,
+`pick_range_bar_polar` and their fragments), spliced only into two lazily
+compiled modules, `bar_range_polar` and `bar_range_polar_genomic` (the
+genomic placement), and drawn by pipelines of their own
+(`PrecisePipeline::RangeBarPolar`, `GenomicPipeline::RangeBarPolar`, their
+selections, and the `RangeBarPolar` pick kernels). The bar module and its
+range bar pipelines carry no polar code: on lavapipe even an unreached
+polar branch in them cost the rectangular first frame about 0.17 s, and
+polar pipelines in the bar module were compiled by the browser's
+background prewarm for every bar chart. `range_polar_bar` reads the
+row's ends as `range_bar` does and builds the annular sector of the rose
+wedge (§5.13, `radial_sector.wgsl`'s footprint, `category_wedge_distance`):
+horizontal bars run along the angle (`p.y + p.z · v`, as `polar_ndc`
+places a value) between their ends, their slot across the radius
+(`category_radius_px` of the slot's edges, laid out by `category_member`);
+vertical bars run along the radius in an angular slot, its layout measured
+in pixels at the ring. A span past one turn is drawn as the turn; both ends
+are rounded by the corner radius. `range_sector_bounds` is the sector's
+bounding box without a loop. The polar body vertex carries the arc in
+`radii` and the centre and radii in `progress`, which a polar bar does not
+use (`range_polar_shape` rebuilds the sector for the draw and the
+selection); the shading is the rectangular body's (`range_surface`) with
+no progress fade. Only the body draws: whiskers, connectors, progress and
+labels are refused on a polar chart (`RuleKind::PolarRangeBars`).
+
 #### Dependency links
 
 The links of a `DataRenderType::RangeLinks` series (#357) are drawn by

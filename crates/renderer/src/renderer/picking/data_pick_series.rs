@@ -215,6 +215,7 @@ impl Renderer {
                     data,
                     rows: count,
                     genomic,
+                    polar: display_config.polar().is_some(),
                 },
             });
         }

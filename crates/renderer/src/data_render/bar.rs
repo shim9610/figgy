@@ -79,6 +79,64 @@ pub(crate) const RANGE_BAR_GENOMIC_SHADER_BY_SET: crate::shader_assembly::Assemb
     "data_render/common/range_bars_entry.wgsl",
     "data_render/bar_columnar.wgsl",
 );
+/// The polar range bar module (#666): the range bar fragment and what it
+/// reads, the polar sector (`range_bars_polar.wgsl`, SHADER_COMMON.md
+/// §5.18) and its entries (`range_bars_polar_entry.wgsl`): the draw, the
+/// picked ring and the pick of range bars on a polar chart. Its own
+/// module, so the bar module carries no polar range bar code and a
+/// renderer that draws no polar range bar never compiles it.
+pub(crate) const RANGE_BAR_POLAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    "data_render/common/style.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/data_pick.wgsl",
+    "data_render/common/material.wgsl",
+    "data_render/common/bounded_shading.wgsl",
+    "data_render/common/radial_sector.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/category_bars.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/sketch_noise.wgsl",
+    "data_render/common/category_jitter.wgsl",
+    "data_render/common/marker.wgsl",
+    "data_render/common/errorbar_segment.wgsl",
+    "data_render/common/box_plot.wgsl",
+    "data_render/common/range_bars.wgsl",
+    "data_render/common/range_place.wgsl",
+    "data_render/common/range_bars_polar.wgsl",
+    "data_render/common/range_bars_polar_entry.wgsl",
+    "data_render/bar_columnar.wgsl",
+);
+/// The genomic polar range bar module (#666, #645): the polar range bar
+/// module with the genomic value placement and the start table beside the
+/// transform, for a Circos plot's intervals on a genomic angle axis.
+#[cfg(feature = "genomic")]
+pub(crate) const RANGE_BAR_POLAR_GENOMIC_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    "data_render/common/style.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/data_pick.wgsl",
+    "data_render/common/material.wgsl",
+    "data_render/common/bounded_shading.wgsl",
+    "data_render/common/radial_sector.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/category_bars.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/sketch_noise.wgsl",
+    "data_render/common/category_jitter.wgsl",
+    "data_render/common/marker.wgsl",
+    "data_render/common/errorbar_segment.wgsl",
+    "data_render/common/box_plot.wgsl",
+    "data_render/common/range_bars.wgsl",
+    "data_render/common/genomic.wgsl",
+    "data_render/common/genomic_draw_binding.wgsl",
+    "data_render/common/range_place_genomic.wgsl",
+    "data_render/common/range_bars_polar.wgsl",
+    "data_render/common/range_bars_polar_entry.wgsl",
+    "data_render/bar_columnar.wgsl",
+);
 /// The vector export's bar module (#752): the bar module's histogram,
 /// category bar, box plot, range bar, violin and raw point functions
 /// without their entries (`bar_entry.wgsl`, `category_bars_entry.wgsl`,

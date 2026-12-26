@@ -244,7 +244,7 @@ rule_kinds! {
         PolarImage => "images are not drawn on polar axes",
         PolarVector => "vector series are not drawn on polar axes",
         PolarBoxPlot => "box plots are not drawn on polar axes",
-        PolarRangeBars => "range bars are not drawn on polar axes",
+        PolarRangeBars => "range bars on polar axes draw their bodies only: no whiskers, connectors, progress or labels",
         PolarStreamlines => "streamlines are not drawn on polar axes",
         PolarParallel => "parallel series are drawn on parallel charts, not polar axes",
         PolarEnergyLevels => "energy-level series are not drawn on polar axes",
@@ -1880,7 +1880,7 @@ mod tests {
             ),
             (
                 RuleKind::PolarRangeBars,
-                "range bars are not drawn on polar axes",
+                "range bars on polar axes draw their bodies only: no whiskers, connectors, progress or labels",
             ),
             (
                 RuleKind::PolarStreamlines,

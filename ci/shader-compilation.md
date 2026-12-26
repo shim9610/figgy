@@ -3743,3 +3743,86 @@ cheap; `prepareExport` moves most of the first export's cost ahead of it.
 
 Cost: the kept pipelines stay in driver memory until
 `release_export_pipelines`; the end RSS above does not move.
+## Polar range bars (#666)
+
+Range bars on a polar chart are drawn as annular sectors by a fragment and
+entries of their own (`common/range_bars_polar.wgsl`,
+`common/range_bars_polar_entry.wgsl`), spliced into two new modules,
+`bar_range_polar` and `bar_range_polar_genomic` (the genomic placement),
+which compile only when a chart draws range bars on polar axes. Six
+pipelines are added: `PrecisePipeline::RangeBarPolar` and its selection,
+`GenomicPipeline::RangeBarPolar` and its selection, and the
+`RangeBarPolar` and `RangeBarPolarGenomic` pick kernels. No binding or
+bind group layout is added; the prewarm contract is regenerated. The
+pipelines' preparation key (`polar_range_bar`) is not a `bar` key, so the
+browser's bars preparation does not queue them.
+
+Two earlier forms were measured and dropped. A polar branch inside the
+range bar fragment, never taken by a rectangular chart, made the
+rectangular range bar draw slower on lavapipe (scene `genes-linear`: first
+frame 0.55–0.66 s → 0.74–0.82 s, later frame +0.19 s, peak +6 MiB).
+Polar entries in the bar module, with pipelines of their own, kept
+lavapipe flat but put the polar pipelines into the bar module's contract
+entries, which the browser's background compile builds for every bar
+chart: SwiftShader's first frame of `genes-linear` grew by about 0.3 s.
+
+WGSL bytes of the assembled modules (basic set / full set). The bar,
+bar emit and genomic range bar modules change only by a helper moved out
+of an entry (`range_selection_ring`) and the fragment's header comment:
+
+| Module | Basic set | Full set |
+|---|---:|---:|
+| `bar` | 292,396 → 293,289 | 309,787 → 310,680 |
+| `bar_emit` (vector marks) | 226,593 → 227,610 | 243,984 → 245,001 |
+| `bar_range_genomic` | 179,027 → 179,920 | 196,418 → 197,311 |
+| `bar_range_polar` (new) | 183,181 | 200,572 |
+| `bar_range_polar_genomic` (new) | 187,559 | 204,950 |
+
+Scenes of `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`: `genes-linear` and
+`genes-genomic` (rectangular range bars, the cost of the change where it
+is not used), `rose-labels` (the rose wedges whose sector the polar bars
+share) and the new `genes-polar` (the genes scene's range bars on a polar
+chart with inner radius 0.3, without whiskers, which polar axes refuse).
+Before is the ring dock commit (65580562, integration/0.20 with #803 and
+#814) with its contract regenerated, after is this change; each run in a
+fresh process or browser, before and after alternating and the order
+swapped every other pair. Measured on 2026-12-26 (lavapipe, Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360; headed Chromium
+with SwiftShader under Xvfb, the GPU process's RSS sampled every 0.1 s).
+Medians (min–max).
+
+lavapipe (6 runs a side):
+
+| Scene | First frame | Later frame | First pick | Peak RSS at the end |
+|---|---:|---:|---:|---:|
+| Genes linear, before | 0.653 s (0.64–0.92) | 0.542 s (0.53–0.57) | 0.417 s (0.38–0.48) | 168 MiB (168–169) |
+| Genes linear, after | 0.655 s (0.64–0.71) | 0.552 s (0.46–0.77) | 0.408 s (0.36–0.47) | 170 MiB (169–170) |
+| Genes genomic, before | 0.699 s (0.67–0.76) | 0.615 s (0.53–0.64) | 0.422 s (0.40–0.69) | 179 MiB (177–180) |
+| Genes genomic, after | 0.713 s (0.66–0.79) | 0.636 s (0.60–0.75) | 0.463 s (0.43–0.81) | 180 MiB (179–180) |
+| Rose labels, before | 1.288 s (1.26–1.54) | 1.155 s (1.08–1.52) | 1.196 s (1.14–3.00) | 208 MiB (207–208) |
+| Rose labels, after | 1.300 s (1.25–1.38) | 1.161 s (0.99–1.46) | 1.213 s (1.17–1.28) | 209 MiB (208–210) |
+| Genes polar, after | 0.569 s (0.55–0.74) | 0.475 s (0.44–0.55) | 0.306 s (0.26–0.33) | 173 MiB (173–174) |
+
+Chromium + SwiftShader (`genes-linear` 6 runs a side, `genes-polar` 3):
+
+| Scene | First frame | Later frame | Picker warm-up | First pick | GPU process peak |
+|---|---:|---:|---:|---:|---:|
+| Genes linear, before | 2807 ms (2042–2924) | 239 ms (206–372) | 15 ms (7–20) | 1349 ms (496–1943) | 395 MiB (378–402) |
+| Genes linear, after | 2067 ms (1809–2504) | 236 ms (202–252) | 12 ms (8–20) | 1196 ms (978–1354) | 394 MiB (393–399) |
+| Genes polar, after | 1427 ms (1169–1675) | 210 ms (186–224) | 1150 ms (1080–1729) | 1463 ms (1372–1638) | 476 MiB (472–483) |
+
+Every rectangular median lies inside the other side's range; the peak
+RSS on lavapipe grows by about 1 MiB (the larger contract and the moved
+helper). SwiftShader's `genes-linear` first frame spreads widely on both
+sides: an earlier session's six before runs had a median of 1849 ms
+(1649–2012). The polar scene's picker warm-up compiles the picker's own
+pipelines after a first frame that did not wait for them.
+
+The new pipelines' compile, from the compilation capture
+(`all_shader_compilation_times_and_entry_coverage`, lavapipe, one run,
+after; min–max over the variants): polar range bar draw 94–119 ms
+(rectangular 99–441), its picked bar 53–90 ms (rectangular 78–176), its
+typed pick 52–61 ms (rectangular 77–440); the genomic polar draw
+100–176 ms, its picked bar 59–129 ms, its pick 57–62 ms; each new module
+16–34 ms.

@@ -139,6 +139,7 @@ images are actual native renderer output. GIFs show exported animation frames.
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#clustered-heatmap"><img src="crates/renderer/assets/thumbs/gallery-clustered-heatmap.png" alt="Clustered heatmap of 30 genes in 16 samples with dendrograms and sample strips" width="160"></a><br><sub>Clustered heatmap</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#sbs96-mutational-spectrum"><img src="crates/renderer/assets/thumbs/gallery-sbs96.png" alt="SBS96 mutational spectrum of one tumour" width="160"></a><br><sub>SBS96 spectrum</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#multiple-sequence-alignment"><img src="crates/renderer/assets/thumbs/gallery-msa.png" alt="Multiple sequence alignment of 24 protein sequences coloured by residue with a conservation track" width="160"></a><br><sub>Sequence alignment</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#circos-plot"><img src="crates/renderer/assets/thumbs/gallery-circos.png" alt="Circos plot of a synthetic human genome: cytoband ideogram, copy-number, heatmap and coverage rings, and structural-variant links" width="160"></a><br><sub>Circos plot</sub></td>
 </tr>
 </table>
 

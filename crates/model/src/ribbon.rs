@@ -747,7 +747,7 @@ mod tests {
         // A subplot's ribbon reads its subplot's colour bar, not the
         // parent's (#666).
         let mut ring = config.clone();
-        ring.colorbar = Some(crate::helpers::default::default_colorbar_options());
+        ring.colorbar = Some(crate::defaults::host_color_bar_options());
         let mut parent = no_bar.clone();
         parent
             .subplots

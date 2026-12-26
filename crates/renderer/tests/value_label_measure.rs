@@ -38,7 +38,8 @@
 //! dashed line of 4,096 samples filled to a baseline on a linear x and on a
 //! genomic x of four segments; `genes-linear` and `genes-genomic` 1,000
 //! horizontal range bars with whiskers on four tracks, on the same two x
-//! axes. `ribbon-bands`, `ribbon-genomic`, `ribbon-chords` and
+//! axes; `genes-polar` (#666) the genomic genes without whiskers on a
+//! polar chart, as annular sectors. `ribbon-bands`, `ribbon-genomic`, `ribbon-chords` and
 //! `ribbon-arcs` (#649) are 1,000 ribbons: bands between two lanes on a
 //! linear and on a genomic x, chords on a polar chart, and dashed arcs
 //! over one lane.
@@ -451,7 +452,9 @@ fn genomic_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) 
     use renderer::data_config::{DataLineStyleConfig, RangeBarSeries, XySeries};
     use renderer::genomic::{GenomicAxis, GenomicSegment};
     use renderer::line::LineStylePreset;
-    let genomic = name.ends_with("-genomic");
+    // `genes-polar` (#666): the genomic genes as annular sectors.
+    let polar = name == "genes-polar";
+    let genomic = name.ends_with("-genomic") || polar;
     config.bottom_x.min = 0.0;
     config.bottom_x.max = 10.0;
     if genomic {
@@ -511,9 +514,14 @@ fn genomic_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) 
         DataRenderType::RangeBars(
             RangeBarSeries::new(Color::from_rgb8(40, 80, 200), start)
                 .with_slot_width(Some(1.0))
-                .with_whiskers(Some(RangeWhiskers::new(low, high, 1.0))),
+                .with_whiskers((!polar).then(|| RangeWhiskers::new(low, high, 1.0))),
         ),
     );
+    if polar {
+        config.set_polar(Some(
+            renderer::PolarOptions::default().with_inner_radius_fraction(0.3),
+        ));
+    }
     (config, vec![segment(series, "gene.seg")])
 }
 
@@ -800,7 +808,7 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         }
         "xy-linear" | "xy-probability" => xy(name, base_config()),
         "cells" => cells(base_config()),
-        "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" => {
+        "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" | "genes-polar" => {
             genomic_scene(name, base_config())
         }
         #[cfg(feature = "ribbon")]

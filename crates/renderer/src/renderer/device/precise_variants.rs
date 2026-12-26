@@ -193,9 +193,20 @@ impl PreciseNeeds {
                 needs.add(K::BoxPlotSelection, primitives.box_plot && typed_bin);
                 // Range bars on a genomic value axis draw through their
                 // genomic entries (#645).
+                // On a polar chart they are sectors, through entries of their
+                // own (#666).
+                let polar_range = primitives.range_bars && item.chart_config.polar().is_some();
                 let plain_range = primitives.range_bars && !series_on_genomic_axis(series.config);
-                needs.add(K::RangeBar, plain_range);
-                needs.add(K::RangeBarSelection, plain_range && typed_bin);
+                needs.add(K::RangeBar, plain_range && !polar_range);
+                needs.add(
+                    K::RangeBarSelection,
+                    plain_range && !polar_range && typed_bin,
+                );
+                needs.add(K::RangeBarPolar, plain_range && polar_range);
+                needs.add(
+                    K::RangeBarPolarSelection,
+                    plain_range && polar_range && typed_bin,
+                );
                 needs.add(K::RangeLink, primitives.range_links);
                 needs.add(K::RangeLinkSelection, primitives.range_links && typed_bin);
                 needs.add(K::Violin, primitives.violin);
@@ -296,9 +307,20 @@ impl PreciseNeeds {
                         GenomicPipeline::LineY
                     };
                     genomic[line as usize] |= primitives.line;
-                    genomic[GenomicPipeline::RangeBar as usize] |= primitives.range_bars;
-                    genomic[GenomicPipeline::RangeBarSelection as usize] |=
-                        primitives.range_bars && typed_bin;
+                    let polar = item.chart_config.polar().is_some();
+                    let (bars, selection) = if polar {
+                        (
+                            GenomicPipeline::RangeBarPolar,
+                            GenomicPipeline::RangeBarPolarSelection,
+                        )
+                    } else {
+                        (
+                            GenomicPipeline::RangeBar,
+                            GenomicPipeline::RangeBarSelection,
+                        )
+                    };
+                    genomic[bars as usize] |= primitives.range_bars;
+                    genomic[selection as usize] |= primitives.range_bars && typed_bin;
                 }
                 // A ribbon draws through its own module (#649), the genomic
                 // one along a genomic axis; its highlight when a link is
