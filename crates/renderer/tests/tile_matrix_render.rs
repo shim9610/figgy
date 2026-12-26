@@ -1868,3 +1868,100 @@ fn an_alignment_draws_residues_by_code_and_leaves_gaps_empty() {
         }
     }
 }
+
+/// A letter glyph (#672) draws the bundled face's outline of its character
+/// in its colour, as tall as the glyph box and centred, with its own
+/// proportions where they fit: an
+/// `H` inks its stems and crossbar and leaves the gaps between them, at 1x
+/// and 2x. A box shorter than `letter_min_px` draws nothing, the pick
+/// still reports the entry under a drawn letter, and a character the face
+/// cannot draw or whitespace is refused.
+#[cfg(feature = "sequence")]
+#[test]
+fn a_letter_glyph_draws_its_outline_and_hides_below_the_threshold() {
+    let mut r = renderer();
+    r.add_column("code", &vec![0u32]).unwrap();
+    let letter = |ch: char, min: f32| {
+        SeriesConfig::new(
+            "letters",
+            "",
+            "",
+            DataRenderType::TileMatrix(
+                TileMatrixSeries::new(vec![
+                    TileGlyph::new("H", RED).with_shape(TileShape::Letter(ch)),
+                ])
+                .with_glyph_column(Some("code".into()))
+                .with_dense_columns(Some(1))
+                .with_letter_min_px(min),
+            ),
+        )
+    };
+    let chart = chart(1, 1);
+    let series = letter('H', 8.0);
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, std::slice::from_ref(&series), scale);
+        harness::save(&format!("tile_letter_{scale}x"), &img);
+        let (x0, y0, x1, y1) = cell(&chart, 0.0, 0.0, scale);
+        let ink = bbox(&img, (x0, y0, x1, y1), is_red).expect("the letter draws");
+        // As tall as the cell, narrower than it, centred.
+        let (w, h) = (ink.2 + 1 - ink.0, ink.3 + 1 - ink.1);
+        assert!(
+            (h as i64 - (y1 - y0) as i64).abs() <= 2,
+            "{scale}x height {h} of {}",
+            y1 - y0
+        );
+        assert!(w < x1 - x0 && w * 2 > h, "{scale}x width {w}, height {h}");
+        let cx = (ink.0 + ink.2) / 2;
+        let cy = (ink.1 + ink.3) / 2;
+        assert!(is_red(pixel(&img, cx, cy)), "{scale}x crossbar");
+        assert!(
+            !is_red(pixel(&img, cx, ink.1 + h / 8)),
+            "{scale}x gap above the bar"
+        );
+        assert!(
+            !is_red(pixel(&img, cx, ink.3 - h / 8)),
+            "{scale}x gap below the bar"
+        );
+        assert!(
+            is_red(pixel(&img, ink.0 + w / 16, ink.1 + h / 8)),
+            "{scale}x left stem"
+        );
+        assert!(
+            is_red(pixel(&img, ink.2 - w / 16, ink.3 - h / 8)),
+            "{scale}x right stem"
+        );
+        assert_eq!(
+            pick(
+                &mut r,
+                &chart,
+                std::slice::from_ref(&series),
+                scale,
+                (cx, cy)
+            ),
+            Some(("letters".into(), 0)),
+            "{scale}x pick"
+        );
+    }
+    // Past the threshold: the cell is a few hundred pixels tall.
+    let hidden = letter('H', 256.0);
+    let img = export(&mut r, &chart, std::slice::from_ref(&hidden), 1.0);
+    let (x0, y0, x1, y1) = cell(&chart, 0.0, 0.0, 1.0);
+    assert_eq!(
+        bbox(&img, (x0, y0, x1, y1), is_red),
+        None,
+        "below the threshold"
+    );
+    // A character the bundled face has no outline for is refused when the
+    // series is drawn; whitespace by the model.
+    for ch in ['\u{4e00}', ' '] {
+        let err = r
+            .export_rgba(
+                renderer::ExportSource::chart(&chart, &[letter(ch, 8.0)]),
+                renderer::ExportOptions::panel(1.0),
+            )
+            .block_on()
+            .err()
+            .unwrap_or_else(|| panic!("{ch:?} is refused"));
+        assert!(err.to_string().contains("letter"), "{ch:?}: {err}");
+    }
+}

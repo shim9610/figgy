@@ -219,7 +219,7 @@ rule_kinds! {
         TileMatrixGlyphs => "a tile matrix series needs at least one glyph",
         TileGlyphBounds => "a tile glyph's bounds are fractions of its cell in 0..=1, with x0 < x1 and y0 < y1",
         TileGlyphName => "a tile glyph's name is one line of at most 160 characters",
-        TileGlyphStyle => "a tile glyph's colours have every channel in 0..=1 and its outline a width in 0..=24",
+        TileGlyphStyle => "a tile glyph's colours have every channel in 0..=1, its outline a width in 0..=24 and its letter is a drawable character; the letter threshold is in 0..=256 px",
         TileMatrixDenseColumns => "a dense tile matrix has at least one column",
         TileMatrixCellGap => "a tile matrix cell gap is in 0..=64 logical pixels",
         TileMatrixSizeMap => "a tile size map has a finite, non-empty domain and fractions in 0..=1",

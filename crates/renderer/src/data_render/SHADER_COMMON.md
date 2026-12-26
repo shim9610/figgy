@@ -3101,6 +3101,13 @@ is added.
 | `TILE_LANE_X_ORDER`, `_Y_ORDER` | the pool lane base of each axis' shared inverse order table (#647), or `TILE_ABSENT` |
 | `TILE_LANE_GAP` .. `TILE_LANE_BACKGROUND_COLOR` | the gap, the colour bar's range, the size map's domain and fractions, the NaN and background colours, as `f32` bits |
 | `TILE_LANE_X_CELLS`, `_Y_CELLS` | the background grid's columns and rows |
+| `TILE_LANE_LETTER_MIN` | the shortest letter box that draws its letter, device px, as `f32` bits (#672) |
+
+After the header, each letter glyph's outline (#672), in glyph order: its
+segments, four `f32` words `(x0, y0, x1, y1)` each, in the letter's ink box
+mapped to `0..1` with y up. `text_render::letter_outline` flattens the
+bundled bold face's outline (8 steps per quadratic or cubic curve,
+unhinted, at 1000 px per em) on every write; nothing is kept on the CPU.
 
 Entry `c` of an order table is the slot category `c` is drawn in: the
 inverse of `AxisOptions::category_order`, a `u32` index column (one word
@@ -3116,8 +3123,10 @@ column (`ssot_category_order_edits_*`).
 
 **The glyph table.** Slots `0..glyphs` of the bar style map's slot buffer
 (80 B `BarStyleSlotGpu`, read as `TileGlyphSlot`): the premultiplied fill,
-the outline colour, `params` (outline width in logical px, marker shape id,
-unused, `TILE_KIND_RECT` or `TILE_KIND_MARKER`) and the bounds fractions.
+the outline colour, `params` (outline width in logical px, marker shape id
+or a letter's first outline word, a letter's segment count,
+`TILE_KIND_RECT`, `TILE_KIND_MARKER` or `TILE_KIND_LETTER`), the bounds
+fractions and, for a letter, its ink aspect (width / height) in `finish.x`.
 The next `stops` slots hold the colour bar's ramp stops, straight RGBA in
 `fill`, read by `ramp_t` as a heatmap's are.
 
@@ -3132,7 +3141,12 @@ insets them by half the gap on each side, and applies the glyph's bounds
 fractions (y measured towards the higher data value). A size map scales the
 box about its centre by `size_map_radius` (§5.4), so an area scale is the
 scatter's. A rectangle is the box, filled; a marker is `shape_distance`
-inscribed in the box's smaller half side. The colour map replaces the
+inscribed in the box's smaller half side. A letter is as tall as the box
+and centred, as wide as its aspect makes it unless that is wider than the
+box, which narrows it; a box shorter than `TILE_LANE_LETTER_MIN` draws
+nothing (the pick still finds the entry). `tile_letter_cover` sums
+`edge_cover` (§5.34) over its segments mapped into that rectangle, the
+non-zero rule, so the letter is antialiased exactly at every scale. The colour map replaces the
 glyph's fill with the colour bar's colour for the entry's value, and its
 `nan_color` for a NaN.
 
@@ -3205,7 +3219,8 @@ sign together, so a caller takes the absolute value (non-zero) or folds
 the sum (even-odd, §5.35).
 
 The annotation marks (#603) sum a coverage tile's clipped edges; the
-polygon series (#650) sums every edge of its polygon. The fragment moved
+polygon series (#650) sums every edge of its polygon; a tile matrix letter
+(#672, §5.32) every segment of its outline. The fragment moved
 here from `annotation_marks.wgsl` unchanged, so the annotation layer draws
 the same pixels.
 

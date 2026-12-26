@@ -4067,3 +4067,113 @@ RichText::new(rich_segments_from_text("10³"), Color::BLACK, 18.0, String::new()
         }
     }
 }
+
+/// Quadratic and cubic outline pieces are flattened into this many
+/// straight segments each: at a 64 px letter the chord of a piece's arc
+/// stays well under a tenth of a pixel from it.
+#[cfg(feature = "sequence")]
+const LETTER_CURVE_STEPS: usize = 8;
+
+/// The outline of `ch` in the bundled bold sans face (#671, #672),
+/// flattened to straight segments: each passed to `sink` as
+/// `[x0, y0, x1, y1]` in the letter's ink box mapped to `0..=1` on both
+/// axes, y up. Returns the segment count and the ink box's aspect
+/// (width / height), or `None` when the face has no outline for `ch`.
+/// Nothing is kept: a caller that sizes a buffer first calls it with a sink
+/// that only counts, then again to write.
+#[cfg(feature = "sequence")]
+pub(crate) fn letter_outline(ch: char, sink: &mut dyn FnMut([f32; 4])) -> Option<(usize, f32)> {
+    use swash::zeno::Verb;
+    let font = embedded_font(true, false)?;
+    let glyph = font.charmap().map(ch);
+    if glyph == 0 {
+        return None;
+    }
+    SCALE_CTX.with(|cx| {
+        let mut cx = cx.borrow_mut();
+        let mut scaler = cx.builder(font).size(1000.0).hint(false).build();
+        let outline = scaler.scale_outline(glyph)?;
+        let b = outline.bounds();
+        let (w, h) = (b.max.x - b.min.x, b.max.y - b.min.y);
+        if !(w > 0.0 && h > 0.0) {
+            return None;
+        }
+        let unit = |p: swash::zeno::Point| [(p.x - b.min.x) / w, (p.y - b.min.y) / h];
+        let points = outline.points();
+        let mut count = 0usize;
+        let mut emit = |a: [f32; 2], c: [f32; 2]| {
+            if a != c {
+                sink([a[0], a[1], c[0], c[1]]);
+                count += 1;
+            }
+        };
+        let (mut at, mut start) = ([0.0f32; 2], [0.0f32; 2]);
+        let mut next = 0usize;
+        for verb in outline.verbs() {
+            match verb {
+                Verb::MoveTo => {
+                    if at != start {
+                        emit(at, start);
+                    }
+                    at = unit(*points.get(next)?);
+                    start = at;
+                    next += 1;
+                }
+                Verb::LineTo => {
+                    let p = unit(*points.get(next)?);
+                    emit(at, p);
+                    at = p;
+                    next += 1;
+                }
+                Verb::QuadTo => {
+                    let (c, p) = (unit(*points.get(next)?), unit(*points.get(next + 1)?));
+                    let mut prev = at;
+                    for step in 1..=LETTER_CURVE_STEPS {
+                        let t = step as f32 / LETTER_CURVE_STEPS as f32;
+                        let u = 1.0 - t;
+                        let q = [
+                            u * u * at[0] + 2.0 * u * t * c[0] + t * t * p[0],
+                            u * u * at[1] + 2.0 * u * t * c[1] + t * t * p[1],
+                        ];
+                        emit(prev, q);
+                        prev = q;
+                    }
+                    at = p;
+                    next += 2;
+                }
+                Verb::CurveTo => {
+                    let (c0, c1, p) = (
+                        unit(*points.get(next)?),
+                        unit(*points.get(next + 1)?),
+                        unit(*points.get(next + 2)?),
+                    );
+                    let mut prev = at;
+                    for step in 1..=LETTER_CURVE_STEPS {
+                        let t = step as f32 / LETTER_CURVE_STEPS as f32;
+                        let u = 1.0 - t;
+                        let q = [
+                            u * u * u * at[0]
+                                + 3.0 * u * u * t * c0[0]
+                                + 3.0 * u * t * t * c1[0]
+                                + t * t * t * p[0],
+                            u * u * u * at[1]
+                                + 3.0 * u * u * t * c0[1]
+                                + 3.0 * u * t * t * c1[1]
+                                + t * t * t * p[1],
+                        ];
+                        emit(prev, q);
+                        prev = q;
+                    }
+                    at = p;
+                    next += 3;
+                }
+                Verb::Close => {
+                    emit(at, start);
+                    at = start;
+                }
+            }
+        }
+        emit(at, start);
+        Some((count, w / h))
+    })
+}

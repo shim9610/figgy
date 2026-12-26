@@ -2312,6 +2312,20 @@ pub(super) fn tile_matrix_data(
         }
     }
     header[TILE_LANE_BACKGROUND] = background;
+    header[TILE_LANE_LETTER_MIN] = tiles.letter_min_px.max(0.0).to_bits();
+    // Each letter glyph's outline follows the header, in glyph order, four
+    // words per segment (#672); a letter the bundled face has no outline
+    // for is refused.
+    #[allow(unused_mut)]
+    let mut outline_words = 0usize;
+    #[cfg(feature = "sequence")]
+    for glyph in tiles.glyphs.iter() {
+        if let crate::data_config::TileShape::Letter(letter) = glyph.shape {
+            let (count, _) = crate::text_render::letter_outline(letter, &mut |_| {})
+                .ok_or_else(|| invalid(crate::RuleKind::TileGlyphStyle))?;
+            outline_words = outline_words.saturating_add(count.saturating_mul(4));
+        }
+    }
     let mut params: data_render::CategoryBarParamsGpu = bytemuck::Zeroable::zeroed();
     params.count = count;
     params.scale = display_scale;
@@ -2329,9 +2343,17 @@ pub(super) fn tile_matrix_data(
         data_bgl,
         pool_buffer,
         &params,
-        TILE_HEADER,
+        TILE_HEADER.saturating_add(outline_words),
         |push| {
             header.iter().for_each(|&word| push(word));
+            #[cfg(feature = "sequence")]
+            for glyph in tiles.glyphs.iter() {
+                if let crate::data_config::TileShape::Letter(letter) = glyph.shape {
+                    crate::text_render::letter_outline(letter, &mut |segment| {
+                        segment.iter().for_each(|v| push(v.to_bits()));
+                    });
+                }
+            }
             Ok(())
         },
         style_map,
