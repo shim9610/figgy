@@ -51,6 +51,7 @@ import type {
   FiggyMapDocument,
   FiggyMapLinkOptions,
   FiggyRect,
+  FiggyTrackDock,
   FiggyRenderWarning,
   FiggyRichSegment,
   FiggyRichText,
@@ -270,6 +271,8 @@ export declare class FiggyChartElement extends HTMLElement {
   themeWithPalette(name: string, cycle: FiggyColorCycle): FiggyTheme;
   setSubplotArea(index: number, area: FiggyRect): void;
   subplotArea(index: number): FiggyRect;
+  setSubplotDock(index: number, dock: FiggyTrackDock | null): void;
+  subplotDock(index: number): FiggyTrackDock | null;
   setSubplotBackground(index: number, color: FiggyColor | null): void;
   setSubplotTextScale(index: number, mode: "Auto" | "Fixed"): void;
   subplotTextScale(index: number): "Auto" | "Fixed";

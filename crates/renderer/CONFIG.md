@@ -629,6 +629,47 @@ document so its coordinates stay non-negative. See the interaction guide's
 | `marker` | `Option<InsetMarker>` | What this subplot magnifies, marked on the parent ([#205](https://github.com/shim9610/figgy/issues/205)). `window: Option<[[f64; 2]; 2]>` is `[[x0, x1], [y0, y1]]` in the parent's data coordinates; `None` (default, omitted) derives it from the inset (`Config::inset_window`): its `left_y` range, and on a categorical `bottom_x` the parent slots of the categories the inset names by id, cut to the inset's own window, else the inset's `bottom_x` range. `line` (an `AnnotationLineStyle`, default a thin grey line) draws the window's border and the `connectors` (default `true`) from the window's facing corners to the inset's plot. The marker is placed on every draw (`Config::emit_inset_markers`, on the document's annotation overlay above every panel, insets included; the window is projected with the axes of the panel the inset is placed in, its anchor's parent or the panel whose plot holds its frame, and clipped to that panel's plot, #414; a window finer than the parent can show is drawn ten line widths across), so raster, SVG and PDF follow a moved, resized or zoomed inset and a parent view change. Not selectable: the inset itself is. `None` (default, omitted from JSON) marks nothing |
 | `text_scale` | `SubplotTextScale` | How the subplot's text follows its cell ([#292](https://github.com/shim9610/figgy/issues/292)). `Auto` (default, omitted from JSON): the subplot's text is drawn at its stored sizes times `Config::subplot_text_factor(i)`, see "Text scale" below. `Fixed`: at the stored sizes. |
 | `anchor` | `Option<InsetAnchor>` | Where an inset sits in its parent's plot ([#392](https://github.com/shim9610/figgy/issues/392)): `InsetAnchor { parent: CellRef, frame }`, with `frame` the frame's edges as fractions of the parent's data area, `[[left, right], [top, bottom]]`. `Some` owns the placement: `config.chart_area` is derived from it by every call that moves the parent's plot (`Config::follow_parent_areas`), grown to the size the inset's plot needs and kept inside the parent's plot. `None` (default, omitted from JSON): the frame owns the placement. The first call that moves the parent's plot writes the anchor from the frame; a frame drag or resize and `Config::set_subplot_area` write it from the placed frame and clear it for a frame outside every plot. A host that sets an anchored inset's `chart_area` itself goes through `set_subplot_area`, or clears the anchor |
+| `dock` | `Option<TrackDock>` | A track docked beside a panel's plot ([#647](https://github.com/shim9610/figgy/issues/647)): see "Docked tracks" below. `None` (default, omitted from JSON): the frame or the anchor places the subplot. |
+
+**Docked tracks** ([#647](https://github.com/shim9610/figgy/issues/647)). A subplot with `dock: Some(TrackDock { parent, side, gap,
+thickness })` is an annotation track: a strip of bars, tiles or marks
+that stands beside one side of another panel's plot and shares its rows
+or columns, as the side annotations of a heatmap do. `parent` is
+`CellRef::Parent` or `CellRef::Subplot(j)` with `j` below the track's own
+index; `side` is a `DockSide` (`Left`, `Right`, `Top`, `Bottom`); `gap` is
+the logical pixels between the parent's plot (or the previous track on
+that side) and the track's plot (default 0, omitted from JSON while 0);
+`thickness` is the track's plot size across the side, at least
+`TrackDock::MIN_THICKNESS` (8). A track shares its parent's axis along the
+side, so it needs `link_y` on the parent for `Left` and `Right` and `link_x`
+for `Top` and `Bottom` (`Subplot::docked(config, parent, side, thickness)`
+sets both); the link copies the categories and their order, so a track's
+row `r` is the parent's row `r` without a copy of either.
+
+The dock owns the placement: the track's plot runs along the parent's
+plot edge for its full length, and tracks on the same side of one panel
+stack outward in subplot order. `chart_area` is derived from the parent's
+data area by every call that moves the parent's plot
+(`Config::follow_parent_areas`, `sync_subplot_links`), and every path that
+reads a frame (`Config::subplot_frame`, `document_area`, `subplot_at`, the
+draw and the exports) derives it again, so a document that was never
+synced still draws its tracks in place. The parent's ticks, tick labels
+and axis title on a docked side are drawn past the stack, a derived shift
+that is never stored (an axis with `cross_at` keeps its place), and
+`auto_layout` counts the stack in the parent's margin on that side. A
+track's text is never scaled (`subplot_text_factor` is 1). On the base
+layer the track's frame drags only across its side: a move changes `gap`,
+the outer edge changes `thickness`, the inner edge both, and a drag along
+the side or of another edge is refused; with the track's layer active a
+plot-area drag or resize does the same. A track takes no `anchor`
+(`SubplotDockAnchor`); a parent that is not an earlier panel
+(`SubplotDockParent`), a missing link (`SubplotDockLink`), a negative or
+non-finite gap or a thin track (`SubplotDockSize`), and a polar, ternary,
+parallel or 3D parent or track (`SubplotDockChart`) are refused by
+`Config::validate_subplots`, and a monotonic chart refuses docks
+(`SubplotDockMonotonic`). A streamed series cannot be drawn by any subplot,
+tracks included. There is no limit on the number of tracks. Docks need the `tracks` feature (on by default); a build without it
+refuses a dock with `FeatureDisabled { feature: "tracks" }`.
 
 A link group has one value: `Config::subplot_config(i)` resolves subplot `i`
 with its linked axes copied from the root of their chain, and
