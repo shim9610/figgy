@@ -4473,6 +4473,19 @@ mod web {
                 (config.bottom_x.min, config.bottom_x.max) = axis.full_range();
                 config.bottom_x.genomic = Some(axis);
             }
+            /// Gene models (#645): vertical range bars over three
+            /// categories, their values on a genomic `left_y`.
+            fn genomic_bars(config: &mut renderer::Config) {
+                use renderer::genomic::{GenomicAxis, GenomicSegment};
+                three_categories(config);
+                let axis = GenomicAxis::new(vec![
+                    GenomicSegment::new("chr1", 100.0),
+                    GenomicSegment::new("chr2", 50.0),
+                    GenomicSegment::new("chr3", 80.0),
+                ]);
+                (config.left_y.min, config.left_y.max) = axis.full_range();
+                config.left_y.genomic = Some(axis);
+            }
             fn parallel(config: &mut renderer::Config) {
                 use renderer::{ParallelAxis, ParallelOptions};
                 colorbar(config);
@@ -4921,6 +4934,31 @@ mod web {
                     keys: keys(&["x", "y", "x_segment", "x_segment_name"]),
                 },
                 SelectionScene {
+                    name: "genomic range bars with their segment",
+                    columns: vec![
+                        column("bpos", &[0.0, 1.0, 2.0]),
+                        column("bseg", &[0.0, 1.0, 2.0]),
+                        column("bstart", &[10.0, 20.0, 5.0]),
+                        column("bend", &[40.0, 25.0, 60.0]),
+                    ],
+                    record: None,
+                    ragged: vec![],
+                    edit: genomic_bars,
+                    series: series(
+                        "genes",
+                        "bpos",
+                        "bend",
+                        DataRenderType::RangeBars(
+                            RangeBarSeries::new(Color::from_rgb8(40, 120, 200), "bstart")
+                                .with_style(bar_style())
+                                .with_labels(CategoryBarSeriesLabels::default()),
+                        ),
+                    )
+                    .with_y_segment_column(Some("bseg".into())),
+                    pick: bin("genes", 1),
+                    keys: keys(&["position", "end", "start", "y_segment", "y_segment_name"]),
+                },
+                SelectionScene {
                     name: "rgb image",
                     columns: vec![
                         column("ix", &[0.0, 1.0]),
@@ -5128,10 +5166,17 @@ mod web {
                     }
                 }
                 // Row 1 is on chr2 at position 25 (#645).
-                if scene.name.starts_with("genomic") {
+                if scene.name.starts_with("genomic point") {
                     assert_eq!(details["x"], 25.0, "{}", scene.name);
                     assert_eq!(details["x_segment"], 1.0, "{}", scene.name);
                     assert_eq!(details["x_segment_name"], "chr2", "{}", scene.name);
+                }
+                // Row 1's bar runs from 20 to 25 on chr2 (#645).
+                if scene.name.starts_with("genomic range bars") {
+                    assert_eq!(details["start"], 20.0, "{}", scene.name);
+                    assert_eq!(details["end"], 25.0, "{}", scene.name);
+                    assert_eq!(details["y_segment"], 1.0, "{}", scene.name);
+                    assert_eq!(details["y_segment_name"], "chr2", "{}", scene.name);
                 }
                 if scene.name.starts_with("range bars") {
                     for (role, value) in [

@@ -1773,6 +1773,16 @@ pub(super) fn range_bar_params<'c>(
     params.emphasis = bars.style.emphasis_brightness;
     params.scale = display_scale;
     params.seed = crate::sketch::fnv1a(&series.series_id);
+    // A genomic value axis (#645): the segment column of the axis the
+    // values run along, x for horizontal bars, read beside the values.
+    let segment = if params.horizontal != 0 {
+        &series.x_segment_column
+    } else {
+        &series.y_segment_column
+    };
+    if let Some(segment) = segment {
+        params.genomic_segment = lane(segment)?;
+    }
     params.slot_half = match bars.slot_width {
         Some(width) => {
             // Half the slot as a (hi, lo) pair, so a time axis keeps the

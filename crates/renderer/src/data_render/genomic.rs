@@ -156,6 +156,26 @@ pub struct GenomicStarts {
     buffer: crate::gpu_memory::TrackedBuffer,
     pub(crate) bind_group: wgpu::BindGroup,
     source: [Option<model::genomic::GenomicAxis>; 2],
+    /// The issued number of the table's last write ("Identity and
+    /// staleness checks", `ARCHITECTURE.md`): a dashed genomic line's arc
+    /// scan was measured through the table with this stamp, so its cached
+    /// result outlives no rewrite.
+    stamp: u64,
+}
+
+/// A process-wide issued number for a start table write: never reused,
+/// `CounterExhausted` instead of wrapping.
+fn issue_starts_stamp() -> crate::Result<u64> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.try_update(
+        std::sync::atomic::Ordering::Relaxed,
+        std::sync::atomic::Ordering::Relaxed,
+        |current| current.checked_add(1),
+    )
+    .map(|previous| previous + 1)
+    .map_err(|_| crate::FiggyError::CounterExhausted {
+        counter: "genomic start table stamp",
+    })
 }
 
 /// Whether two axes are the same tables: shared segment and order storage
@@ -251,6 +271,7 @@ impl GenomicStarts {
                 ));
             }
             held.source = source;
+            held.stamp = issue_starts_stamp()?;
             return Ok(());
         }
         let buffer = create_starts_table(device, ledger, axes)?;
@@ -260,6 +281,7 @@ impl GenomicStarts {
             buffer,
             bind_group,
             source,
+            stamp: issue_starts_stamp()?,
         });
         Ok(())
     }
@@ -267,6 +289,11 @@ impl GenomicStarts {
     /// The table buffer, bound beside a `Panels` piece's transform.
     pub fn buffer(&self) -> &wgpu::Buffer {
         &self.buffer
+    }
+
+    /// The issued number of the table's last write.
+    pub fn stamp(&self) -> u64 {
+        self.stamp
     }
 
     /// Whether this table was written from `config`'s genomic axes.

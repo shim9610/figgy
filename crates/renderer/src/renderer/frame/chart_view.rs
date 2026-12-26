@@ -14,11 +14,11 @@ pub struct ChartView {
     pub(in crate::renderer) decoration_texture: TrackedTexture,
     pub(in crate::renderer) decoration_bind_group: wgpu::BindGroup,
     /// The annotation layer: spans below the data, everything else above
-    /// every panel of the document (#414). `None` where the layer drew nothing on that side.
+    /// every panel of the document (#414), as GPU marks (#603). A slot that
+    /// draws nothing holds no layer.
     /// Refreshed by `refresh_axis*` (the anchor space may have moved) and by
     /// `refresh_annotations` (the items changed); never by anything else.
-    pub(in crate::renderer) annotation_underlay: Option<crate::annotation::LayerTexture>,
-    pub(in crate::renderer) annotation_overlay: Option<crate::annotation::LayerTexture>,
+    pub(in crate::renderer) annotation_marks: crate::annotation_marks::LayerMarks,
     pub(in crate::renderer) annotation_map: crate::annotation::AnnotationMap,
     /// The annotation whose selection box the overlay carries.
     pub(in crate::renderer) annotation_selected: Option<usize>,
@@ -263,19 +263,19 @@ impl ChartView {
             .collect();
     }
 
-    /// Bind groups of the annotation textures for the stream display
-    /// composition, which draws underlay and overlay itself.
-    pub(crate) fn annotation_bind_groups(
+    /// The annotation marks' draws for the stream display composition,
+    /// which draws underlay and overlay itself.
+    pub(crate) fn annotation_draws(
         &self,
         visible: bool,
-    ) -> (Option<&wgpu::BindGroup>, Option<&wgpu::BindGroup>) {
+    ) -> (
+        Option<crate::annotation_marks::MarkDraw>,
+        Option<crate::annotation_marks::MarkDraw>,
+    ) {
         if !visible {
             return (None, None);
         }
-        (
-            self.annotation_underlay.as_ref().map(|l| &l.bind_group),
-            self.annotation_overlay.as_ref().map(|l| &l.bind_group),
-        )
+        self.annotation_marks.draws()
     }
 
     /// The tick settings this view's current axis raster drew differently

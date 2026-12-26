@@ -22,10 +22,13 @@ use std::sync::Arc;
 use crate::RendererDevice;
 use crate::config::{AxisOptions, AxisScale, Config};
 use crate::decoration::scaled_rich_text;
-use crate::gpu_memory::TrackedTexture;
 #[cfg(any(feature = "radial", feature = "map"))]
-use crate::gpu_memory::{GpuLedger, GpuResourceKind};
+use crate::gpu_memory::GpuLedger;
+#[cfg(feature = "map")]
+use crate::gpu_memory::GpuResourceKind;
+use crate::gpu_memory::TrackedTexture;
 use crate::layout::RectF;
+#[cfg(test)]
 use crate::raster::Canvas;
 use crate::render_warning::{AnnotationSkip, RenderWarning};
 use crate::text_render::{FontPolicy, measure_rich_text};
@@ -39,7 +42,9 @@ pub(crate) use model::annotation::{
     AxisMap, AxisSpace, MeasuredText, PixelSpace,
 };
 use model::drag::DragConfig;
-use model::internal::sink::{Sink, Slot};
+use model::internal::sink::Sink;
+#[cfg(test)]
+use model::internal::sink::Slot;
 use model::select::SelectionGeometry;
 use model::{AnnotationLayer, LayerRef, layout::NudgeResult};
 
@@ -372,7 +377,9 @@ impl AnnotationMap {
     }
 }
 
-/// One rasterization of an annotation layer.
+/// One rasterization of an annotation layer: the canvas reference the GPU
+/// marks are tested against (#603).
+#[cfg(test)]
 pub(crate) struct AnnotationRaster {
     /// Premultiplied RGBA8, `None` when no span was drawn.
     pub underlay: Option<Vec<u8>>,
@@ -510,7 +517,8 @@ fn skip_reason(
 
 /// The annotation raster's sink: one canvas per slot, each created by the
 /// first part placed into it, so a layer with nothing below (or above) the
-/// data has no texture for that slot.
+/// data has no texture for that slot. Test support (#603).
+#[cfg(test)]
 struct LayerSink {
     underlay: Option<Canvas>,
     overlay: Option<Canvas>,
@@ -522,6 +530,7 @@ struct LayerSink {
     text_error: Option<crate::FiggyError>,
 }
 
+#[cfg(test)]
 impl LayerSink {
     fn ensure(&mut self, slot: Slot) {
         let (w, h) = self.size;
@@ -546,6 +555,7 @@ impl LayerSink {
     }
 }
 
+#[cfg(test)]
 impl Sink for LayerSink {
     fn text(&mut self, slot: Slot, text: &model::internal::sink::PlacedText<'_>) {
         self.ensure(slot);
@@ -632,28 +642,19 @@ impl Sink for LayerSink {
 /// Each item is placed once, through [`AnnotationElement::emit`]: the
 /// canvas sink paints the parts and the hit map's sinks read the same parts.
 /// A text that cannot be drawn (a glyph above `MAX_GLYPH_PX`) is an error.
+/// The canvas reference of [`place_marks`]: test support (#603).
+#[cfg(test)]
 pub(crate) fn rasterize(request: &RasterRequest<'_>) -> crate::Result<AnnotationRaster> {
     let (w, h) = request.size;
     let scale = request.scale;
-    let space = request.space;
     let origin = request.origin;
-    let mut map = AnnotationMap::empty(space);
-    map.state = request.layer.clone();
-    if w > 0 && h > 0 && scale > 0.0 && scale.is_finite() {
-        map.reach = RectF {
-            x: origin[0],
-            y: origin[1],
-            width: w as f32 / scale,
-            height: h as f32 / scale,
-        };
-    }
-    if w == 0 || h == 0 || scale <= 0.0 || !scale.is_finite() {
+    let Some(mut map) = layer_map(request) else {
         return Ok(AnnotationRaster {
             underlay: None,
             overlay: None,
-            map,
+            map: empty_layer_map(request),
         });
-    }
+    };
     let mut sink = LayerSink {
         underlay: None,
         overlay: None,
@@ -663,20 +664,7 @@ pub(crate) fn rasterize(request: &RasterRequest<'_>) -> crate::Result<Annotation
         policy: request.policy,
         text_error: None,
     };
-    let mut registered = Vec::new();
-    emit_annotation_layer(request, &mut sink, &mut |placed| match placed {
-        Ok(element) => registered.push(element),
-        Err(warning) => map.warnings.push(warning),
-    });
-    for element in registered {
-        let id = map.map.register(element.clone());
-        map.entries.push((id, element));
-    }
-    if let Some(index) = request.selected
-        && let Some(id) = map.find(index)
-        && let Some(selection) = map.selection_box(id)
-    {
-        let selection = selection.with_snap_guides(request.guides);
+    if let Some(selection) = place_layer(request, &mut sink, &mut map) {
         sink.ensure(Slot::Above);
         if let Some(c) = sink.overlay.as_mut() {
             crate::decoration_render::draw_selection_box(c, &selection, origin, scale);
@@ -690,6 +678,89 @@ pub(crate) fn rasterize(request: &RasterRequest<'_>) -> crate::Result<Annotation
         overlay: sink.overlay.map(Canvas::into_rgba),
         map,
     })
+}
+
+/// [`rasterize`] for the GPU (#603): the layer placed into `marks`' scenes
+/// and written to the GPU, and its hit map. The same placement, hit map
+/// and selection box as the raster's.
+pub(crate) fn place_marks(
+    request: &RasterRequest<'_>,
+    marks: &mut crate::annotation_marks::LayerMarks,
+    gpu: crate::annotation_marks::MarkGpu<'_>,
+    reuse: bool,
+    admit: &mut dyn FnMut(u64) -> crate::Result<()>,
+) -> crate::Result<AnnotationMap> {
+    let Some(mut map) = layer_map(request) else {
+        marks.below.clear((0, 0));
+        marks.above.clear((0, 0));
+        marks.underlay = None;
+        marks.overlay = None;
+        return Ok(empty_layer_map(request));
+    };
+    let mut sink = crate::annotation_marks::MarkSink::new(
+        &mut marks.below,
+        &mut marks.above,
+        &mut marks.cells,
+        request.size,
+        request.origin,
+        request.scale,
+        request.policy,
+    );
+    if let Some(selection) = place_layer(request, &mut sink, &mut map) {
+        sink.selection(&selection);
+    }
+    sink.finish(gpu, admit)?;
+    marks.upload(gpu, reuse)?;
+    Ok(map)
+}
+
+/// The hit map of a layer drawn at `request`'s size and scale, before its
+/// items are placed; `None` for a layer of no pixels.
+fn layer_map(request: &RasterRequest<'_>) -> Option<AnnotationMap> {
+    let (w, h) = request.size;
+    let scale = request.scale;
+    if w == 0 || h == 0 || scale <= 0.0 || !scale.is_finite() {
+        return None;
+    }
+    let mut map = empty_layer_map(request);
+    map.reach = RectF {
+        x: request.origin[0],
+        y: request.origin[1],
+        width: w as f32 / scale,
+        height: h as f32 / scale,
+    };
+    Some(map)
+}
+
+/// The hit map of a layer that places nothing.
+fn empty_layer_map(request: &RasterRequest<'_>) -> AnnotationMap {
+    let mut map = AnnotationMap::empty(request.space);
+    map.state = request.layer.clone();
+    map
+}
+
+/// Place `request.layer` into `sink` and register the drawn items in
+/// `map`, in index order ([`emit_annotation_layer`]); the selection box of
+/// the selected item, with the drag's snap guides, for the caller to draw
+/// over the layer.
+fn place_layer(
+    request: &RasterRequest<'_>,
+    sink: &mut dyn Sink,
+    map: &mut AnnotationMap,
+) -> Option<crate::SelectionBox> {
+    let mut registered = Vec::new();
+    emit_annotation_layer(request, sink, &mut |placed| match placed {
+        Ok(element) => registered.push(element),
+        Err(warning) => map.warnings.push(warning),
+    });
+    for element in registered {
+        let id = map.map.register(element.clone());
+        map.entries.push((id, element));
+    }
+    let index = request.selected?;
+    let id = map.find(index)?;
+    let selection = map.selection_box(id)?;
+    Some(selection.with_snap_guides(request.guides))
 }
 
 /// Place every item of `request.layer` into `sink`, in index order, through
@@ -810,15 +881,50 @@ pub(crate) fn selected_index(selected: Option<&DecorationId>) -> Option<usize> {
 
 // GPU side of the radial chart's annotation layer.
 
+#[cfg(any(feature = "radial", feature = "map"))]
+/// The marks pipelines of the radial and map charts' annotation layer
+/// (#603), created on the first frame that has an annotation to draw.
+pub(crate) struct AnnotationMarksPipeline {
+    pub bindings: crate::annotation_marks::MarkBindings,
+    /// The single-sample pipeline: exports, and a single-sample host target.
+    pub pipeline: wgpu::RenderPipeline,
+    /// The host target's pipeline when it is multisampled (#572), from the
+    /// same module.
+    pub target: Option<wgpu::RenderPipeline>,
+}
+
+#[cfg(any(feature = "radial", feature = "map"))]
+impl AnnotationMarksPipeline {
+    pub fn new(
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        ledger: &Arc<GpuLedger>,
+        format: wgpu::TextureFormat,
+        sample_count: u32,
+    ) -> Self {
+        let bindings = crate::annotation_marks::MarkBindings::new(device, ledger);
+        let pipeline = |samples| {
+            crate::annotation_marks::create_mark_pipeline(device, cache, &bindings, format, samples)
+        };
+        let target = (sample_count > 1).then(|| pipeline(sample_count));
+        let pipeline = pipeline(1);
+        Self {
+            bindings,
+            pipeline,
+            target,
+        }
+    }
+}
+
 /// One uploaded annotation raster and its bind group.
 pub(crate) struct LayerTexture {
     pub texture: TrackedTexture,
     pub bind_group: wgpu::BindGroup,
 }
 
-#[cfg(any(feature = "radial", feature = "map"))]
-/// The fullscreen textured pipeline of the radial chart's annotation
-/// layer, created on the first frame that has an annotation to draw.
+#[cfg(feature = "map")]
+/// The fullscreen textured pipeline of the map chart's decoration raster
+/// (title, legend, scale bar), created with the map's first frame.
 pub(crate) struct AnnotationPipeline {
     pub layout: wgpu::BindGroupLayout,
     pub sampler: wgpu::Sampler,
@@ -829,9 +935,9 @@ pub(crate) struct AnnotationPipeline {
     pub target: Option<wgpu::RenderPipeline>,
 }
 
-#[cfg(any(feature = "radial", feature = "map"))]
+#[cfg(feature = "map")]
 impl AnnotationPipeline {
-    #[cfg(any(feature = "radial", feature = "map"))]
+    #[cfg(feature = "map")]
     pub fn new(
         device: &wgpu::Device,
         cache: Option<&wgpu::PipelineCache>,
@@ -922,10 +1028,10 @@ impl AnnotationPipeline {
     }
 }
 
-/// The GPU texture of one radial annotation raster, shared between frames
+/// The GPU marks of one radial annotation layer, shared between frames
 /// that differ only in the layer's `visible` flag.
 pub(crate) struct AnnotationRasters {
-    overlay: Option<LayerTexture>,
+    overlay: Option<crate::annotation_marks::MarkLayer>,
     map: AnnotationMap,
 }
 
@@ -1093,9 +1199,7 @@ impl BoundedAnnotationFrame {
         };
         to.set_viewport(pass, area);
         pass.set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &layer.bind_group, &[]);
-        pass.draw(0..3, 0..1);
+        layer.record(pass, pipeline);
     }
 }
 
@@ -1154,11 +1258,14 @@ impl RasterKey {
 
 #[cfg(any(feature = "radial", feature = "map"))]
 /// Per-renderer cache of the radial chart's annotation layer: one GPU
-/// raster per distinct input, one frame per raster and visibility.
+/// layer of marks per distinct input, one frame per layer and visibility.
 pub(crate) struct RadialAnnotationCache {
     format: wgpu::TextureFormat,
     sample_count: u32,
-    pipeline: Option<AnnotationPipeline>,
+    pipeline: Option<AnnotationMarksPipeline>,
+    /// The placement's scenes and text cells, kept to reuse their capacity
+    /// and the baked texts; the GPU layers move into each frame's rasters.
+    marks: crate::annotation_marks::LayerMarks,
     rasters: Option<(RasterKey, Arc<AnnotationRasters>)>,
     frame: Option<(RasterKey, bool, Arc<BoundedAnnotationFrame>)>,
 }
@@ -1171,6 +1278,7 @@ impl RadialAnnotationCache {
             format,
             sample_count,
             pipeline: None,
+            marks: Default::default(),
             rasters: None,
             frame: None,
         }
@@ -1180,15 +1288,6 @@ impl RadialAnnotationCache {
     pub fn clear(&mut self) {
         self.rasters = None;
         self.frame = None;
-    }
-
-    /// Bytes a fresh raster of `layer` at `size` would allocate, for the
-    /// renderer's admission check before any GPU work: one texture when a
-    /// visible item is drawn above the slices. A span is never drawn on the
-    /// radial chart (it has no value axes), so it needs none.
-    pub fn bytes_needed(&self, layer: &AnnotationLayer, size: (u32, u32)) -> u64 {
-        let overlay = layer.items.iter().any(|i| i.visible && !i.is_underlay());
-        u64::from(size.0) * u64::from(size.1) * 4 * u64::from(overlay)
     }
 
     fn key(
@@ -1218,26 +1317,12 @@ impl RadialAnnotationCache {
         }
     }
 
-    /// Whether [`Self::prepare`] with these arguments would rasterize and
-    /// upload new textures rather than reuse the cached ones.
-    pub fn needs_raster(
-        &self,
-        layer: &AnnotationLayer,
-        space: PixelSpace,
-        size: (u32, u32),
-        scale: f32,
-        selected: Option<usize>,
-        guides: crate::layout::SnapGuides,
-    ) -> bool {
-        let key = Self::key(layer, space, size, scale, selected, guides);
-        !self.rasters.as_ref().is_some_and(|(k, _)| *k == key)
-    }
-
     /// The annotation frame for `layer` in `space`. `size` is physical; the
     /// raster is drawn at `scale` physical pixels per logical pixel. With
     /// `keep` false (an export, #469) the cached raster and frame are reused
     /// when they match but never replaced, so the frame drawn on screen
-    /// stays cached.
+    /// stays cached. `admit` is asked for the GPU bytes new marks allocate,
+    /// before any is allocated.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
@@ -1250,6 +1335,7 @@ impl RadialAnnotationCache {
         selected: Option<usize>,
         guides: crate::layout::SnapGuides,
         keep: bool,
+        admit: &mut dyn FnMut(u64) -> crate::Result<()>,
     ) -> crate::Result<Arc<BoundedAnnotationFrame>> {
         let key = Self::key(layer, space, size, scale, selected, guides);
         if let Some((k, visible, frame)) = &self.frame
@@ -1261,29 +1347,35 @@ impl RadialAnnotationCache {
         let rasters = match &self.rasters {
             Some((k, rasters)) if *k == key => Arc::clone(rasters),
             _ => {
-                let raster = rasterize(&key.request())?;
-                // The fullscreen pipeline is compiled on the first frame that
-                // has an annotation to draw, not by the renderer constructor.
-                let mut upload = |rgba: Option<Vec<u8>>, label: &str| {
-                    rgba.map(|rgba| {
-                        self.pipeline
-                            .get_or_insert_with(|| {
-                                AnnotationPipeline::new(
-                                    &gpu.device(),
-                                    gpu.pipeline_cache(),
-                                    self.format,
-                                    self.sample_count,
-                                )
-                            })
-                            .upload(gpu, ledger, label, size, &rgba)
-                    })
+                let device = gpu.device();
+                // The marks pipeline is compiled on the first frame that has
+                // an annotation to draw, not by the renderer constructor.
+                let pipeline = match &mut self.pipeline {
+                    Some(pipeline) => pipeline,
+                    slot => slot.insert(AnnotationMarksPipeline::new(
+                        device,
+                        gpu.pipeline_cache(),
+                        ledger,
+                        self.format,
+                        self.sample_count,
+                    )),
                 };
+                let mark_gpu = crate::annotation_marks::MarkGpu {
+                    device,
+                    queue: gpu.queue(),
+                    ledger,
+                    bindings: &pipeline.bindings,
+                    max_texture_dimension: device.limits().max_texture_dimension_2d,
+                };
+                // Never written in place: a frame still drawn holds the
+                // previous layer.
+                let map = place_marks(&key.request(), &mut self.marks, mark_gpu, false, admit)?;
                 // The radial space has no value axes: a span is skipped
-                // with a warning and the raster has no underlay.
-                let overlay = upload(raster.overlay, "annotation overlay").transpose()?;
+                // with a warning and the layer has no underlay.
+                self.marks.underlay = None;
                 let rasters = Arc::new(AnnotationRasters {
-                    overlay,
-                    map: raster.map,
+                    overlay: self.marks.overlay.take(),
+                    map,
                 });
                 if keep {
                     self.rasters = Some((key.clone(), Arc::clone(&rasters)));

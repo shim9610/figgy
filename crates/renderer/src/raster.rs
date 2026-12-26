@@ -80,6 +80,22 @@ impl Paint {
         self
     }
 
+    /// Whether the paint strokes rather than fills.
+    pub(crate) fn is_stroke(&self) -> bool {
+        matches!(self.style, PaintStyle::Stroke)
+    }
+
+    /// The paint's colour, as tiny-skia paints it.
+    pub(crate) fn color(&self) -> tiny_skia::Color {
+        self.color
+    }
+
+    /// The stroke the canvas strokes a path with (#603: the GPU annotation
+    /// layer outlines its strokes with the same one).
+    pub(crate) fn stroke_spec(&self) -> Stroke {
+        self.stroke_params()
+    }
+
     fn shader_paint(&self) -> tiny_skia::Paint<'static> {
         let mut p = tiny_skia::Paint::default();
         p.set_color(self.color);
@@ -96,6 +112,24 @@ impl Paint {
                 .and_then(|d| StrokeDash::new(d.clone(), 0.0)),
             ..Stroke::default()
         }
+    }
+}
+
+/// The shape calls the selection box is drawn with: the CPU canvas paints
+/// them, the GPU annotation layer (#603) outlines and fills them the way
+/// the canvas would.
+pub(crate) trait Painter {
+    fn draw_rect(&mut self, x: f32, y: f32, w: f32, h: f32, paint: &Paint);
+    fn draw_polyline(&mut self, points: &[(f32, f32)], paint: &Paint);
+}
+
+impl Painter for Canvas {
+    fn draw_rect(&mut self, x: f32, y: f32, w: f32, h: f32, paint: &Paint) {
+        Canvas::draw_rect(self, x, y, w, h, paint);
+    }
+
+    fn draw_polyline(&mut self, points: &[(f32, f32)], paint: &Paint) {
+        Canvas::draw_polyline(self, points, paint);
     }
 }
 
