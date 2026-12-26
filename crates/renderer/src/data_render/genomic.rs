@@ -28,10 +28,23 @@ const RECORD_PAIRS: u64 = 4;
 /// interval), then one per kept interval. Each is `(segment, scale,
 /// start, end, drawn)`: the scale is the squeezed span after it, drawn
 /// width over length.
+///
+/// A filled stacked axis (#668, which takes no compression) has instead
+/// one zero-length record at 0 per segment of a stretched row, its scale
+/// the row's stretch, so the whole segment is drawn through it.
 fn each_kept_record(
     axis: &model::genomic::GenomicAxis,
     mut emit: impl FnMut(u32, f32, f64, f64, f64),
 ) {
+    if axis.fills_rows() {
+        // One stretch per segment while the records are walked, freed
+        // when the walk returns: sized by the segment table.
+        let mut stretches = vec![1.0f64; axis.segments.len()];
+        axis.each_row_stretch(&mut stretches, |segment, stretch| {
+            emit(segment, stretch as f32, 0.0, 0.0, 0.0);
+        });
+        return;
+    }
     let Some(compress) = &axis.compress else {
         return;
     };
@@ -145,12 +158,16 @@ pub fn genomic_axes(config: &Config) -> Option<[Option<&model::genomic::GenomicA
     (axes[0].is_some() || axes[1].is_some()).then_some(axes)
 }
 
-/// Whether a genomic axis of `config` compresses (#670): its genomic
+/// Whether a genomic axis of `config` compresses (#670) or fills its rows
+/// (#668, placed through the same records): its genomic
 /// pipelines are then the compressed ones, created with
 /// [`GENOMIC_COMPRESSED_CONSTANTS`]. A chart without one never creates them.
 pub(crate) fn genomic_compressed(config: &Config) -> bool {
-    genomic_axes(config)
-        .is_some_and(|axes| axes.iter().flatten().any(|axis| axis.compress.is_some()))
+    genomic_axes(config).is_some_and(|axes| {
+        axes.iter()
+            .flatten()
+            .any(|axis| axis.compress.is_some() || axis.fills_rows())
+    })
 }
 
 /// The override constants of a compressed axis' genomic pipelines (#670):
@@ -298,6 +315,8 @@ fn same_axis(
                     (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
                     _ => false,
                 }
+                // Filled rows (#668) stretch each row's segments.
+                && a.row_scale == b.row_scale
                 // A compressed display (#670): the kept intervals' shared
                 // storage and the squeezed fraction.
                 && match (&a.compress, &b.compress) {

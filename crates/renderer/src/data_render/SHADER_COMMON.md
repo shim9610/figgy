@@ -3206,6 +3206,13 @@ on lavapipe by about a tenth).
 The same placement serves every genomic module, so lines, fills, markers,
 range bars, ribbons, picks and the dash arc scan follow the compression.
 CPU twins: `GenomicAxis::compress_position` and `expand_position`.
+
+**Filled rows (#668).** A stacked axis with `GenomicRowScale::Fill`
+(which takes no compression) writes the same records instead: per
+segment of a stretched row, by segment index, one zero-length record at
+0 whose `scale` is the row's stretch, so every position of the segment is
+placed past it at that scale. It goes through the compressed pipeline
+kinds (`genomic_compressed` is true for it): no code of its own.
 The NaN and the 1.0 live in the table
 because a browser refuses a NaN constant in WGSL and because the 1.0 must
 not be known to the compiler (below).
