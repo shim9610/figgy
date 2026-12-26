@@ -10,7 +10,7 @@ use crate::data_config::{
 use crate::layout::NudgeResult;
 use crate::legend::LegendCorner;
 use crate::sink::{Border, PathSegment};
-use crate::size_legend::{SizeLegend, SizeLegendDirection, SizeLegendPart};
+use crate::size_legend::{SizeLegend, SizeLegendDirection, SizeLegendPart, SizeLegendRef};
 use crate::text::{RichText, TextExtents};
 
 /// 8 px per character, 10 px tall.
@@ -175,7 +175,13 @@ fn without_a_sized_series_the_legend_draws_nothing() {
         ));
         assert!(drawn.texts.is_empty() && drawn.boxes.is_empty());
         assert_eq!(
-            size_legend_bounds(&cfg, series, SizeLegendPart::Box, &Fixed, 1.0),
+            size_legend_bounds(
+                &cfg,
+                series,
+                SizeLegendRef::chart(SizeLegendPart::Box),
+                &Fixed,
+                1.0
+            ),
             None
         );
     }
@@ -196,7 +202,14 @@ fn the_legend_stands_in_its_corner_and_beside_the_ordinary_legend() {
     let series = [sized(ScatterShape::CircleFilled, map())];
     let mut cfg = config(SizeLegend::new("s"));
     let da = cfg.data_area().unwrap();
-    let b = size_legend_bounds(&cfg, &series, SizeLegendPart::Box, &Fixed, 1.0).unwrap();
+    let b = size_legend_bounds(
+        &cfg,
+        &series,
+        SizeLegendRef::chart(SizeLegendPart::Box),
+        &Fixed,
+        1.0,
+    )
+    .unwrap();
     // Bottom-right, inside the plot.
     assert!(b.x + b.width <= (da.x + da.width) as f32);
     assert!(b.y + b.height <= (da.y + da.height) as f32);
@@ -206,7 +219,14 @@ fn the_legend_stands_in_its_corner_and_beside_the_ordinary_legend() {
     cfg.legend.visible = true;
     cfg.legend.corner = LegendCorner::BottomRight;
     cfg.legend.content = RichText::plain("a\nb", Color::BLACK, 14.0, "");
-    let beside = size_legend_bounds(&cfg, &series, SizeLegendPart::Box, &Fixed, 1.0).unwrap();
+    let beside = size_legend_bounds(
+        &cfg,
+        &series,
+        SizeLegendRef::chart(SizeLegendPart::Box),
+        &Fixed,
+        1.0,
+    )
+    .unwrap();
     let ordinary = crate::layout::legend_rect(
         &da,
         cfg.legend.corner,
@@ -220,7 +240,14 @@ fn the_legend_stands_in_its_corner_and_beside_the_ordinary_legend() {
     );
     // Horizontal: the markers stand in a row, so the box is wider than tall.
     let row = config(SizeLegend::new("s").with_direction(SizeLegendDirection::Horizontal));
-    let r = size_legend_bounds(&row, &series, SizeLegendPart::Box, &Fixed, 1.0).unwrap();
+    let r = size_legend_bounds(
+        &row,
+        &series,
+        SizeLegendRef::chart(SizeLegendPart::Box),
+        &Fixed,
+        1.0,
+    )
+    .unwrap();
     assert!(r.width > r.height, "{r:?}");
 }
 
@@ -229,12 +256,26 @@ fn the_title_and_box_hit_and_drag_and_a_drag_out_is_refused() {
     let series = [sized(ScatterShape::CircleFilled, map())];
     let mut cfg =
         config(SizeLegend::new("s").with_title(RichText::plain("Mass", Color::BLACK, 14.0, "")));
-    let title = size_legend_bounds(&cfg, &series, SizeLegendPart::Title, &Fixed, 1.0).unwrap();
-    let b = size_legend_bounds(&cfg, &series, SizeLegendPart::Box, &Fixed, 1.0).unwrap();
+    let title = size_legend_bounds(
+        &cfg,
+        &series,
+        SizeLegendRef::chart(SizeLegendPart::Title),
+        &Fixed,
+        1.0,
+    )
+    .unwrap();
+    let b = size_legend_bounds(
+        &cfg,
+        &series,
+        SizeLegendRef::chart(SizeLegendPart::Box),
+        &Fixed,
+        1.0,
+    )
+    .unwrap();
     let (tx, ty) = title.center();
     assert_eq!(
         size_legend_hit(&cfg, &series, &Fixed, 1.0, tx, ty),
-        Some(SizeLegendPart::Title)
+        Some(SizeLegendRef::chart(SizeLegendPart::Title))
     );
     assert_eq!(
         size_legend_hit(
@@ -245,25 +286,50 @@ fn the_title_and_box_hit_and_drag_and_a_drag_out_is_refused() {
             b.x + b.width - 3.0,
             b.y + b.height - 3.0
         ),
-        Some(SizeLegendPart::Box)
+        Some(SizeLegendRef::chart(SizeLegendPart::Box))
     );
     assert_eq!(size_legend_hit(&cfg, &series, &Fixed, 1.0, 1.0, 1.0), None);
     assert_eq!(
-        cfg.nudge_size_legend(SizeLegendPart::Box, &series, &Fixed, -10.0, -5.0),
+        cfg.nudge_size_legend(
+            SizeLegendRef::chart(SizeLegendPart::Box),
+            &series,
+            &Fixed,
+            -10.0,
+            -5.0
+        ),
         NudgeResult::Moved
     );
     assert_eq!(cfg.layout_state, crate::config::LayoutState::Fixed);
-    let moved = size_legend_bounds(&cfg, &series, SizeLegendPart::Box, &Fixed, 1.0).unwrap();
+    let moved = size_legend_bounds(
+        &cfg,
+        &series,
+        SizeLegendRef::chart(SizeLegendPart::Box),
+        &Fixed,
+        1.0,
+    )
+    .unwrap();
     assert_eq!((moved.x, moved.y), (b.x - 10.0, b.y - 5.0));
     let before = cfg.clone();
     assert!(matches!(
-        cfg.nudge_size_legend(SizeLegendPart::Title, &series, &Fixed, 0.0, -5000.0),
+        cfg.nudge_size_legend(
+            SizeLegendRef::chart(SizeLegendPart::Title),
+            &series,
+            &Fixed,
+            0.0,
+            -5000.0
+        ),
         NudgeResult::Rejected(_)
     ));
     assert_eq!(cfg, before);
     // Without its series there is nothing to drag.
     assert!(matches!(
-        cfg.nudge_size_legend(SizeLegendPart::Box, &[], &Fixed, 1.0, 0.0),
+        cfg.nudge_size_legend(
+            SizeLegendRef::chart(SizeLegendPart::Box),
+            &[],
+            &Fixed,
+            1.0,
+            0.0
+        ),
         NudgeResult::Rejected(_)
     ));
 }
@@ -276,8 +342,10 @@ fn a_scaled_config_places_the_legend_doubled() {
     let mut scaled = cfg.clone();
     scaled.scale_in_place(2.0);
     for part in [SizeLegendPart::Box, SizeLegendPart::Title] {
-        let one = size_legend_bounds(&cfg, &series, part, &Fixed, 1.0).unwrap();
-        let two = size_legend_bounds(&scaled, &series, part, &Fixed, 2.0).unwrap();
+        let one =
+            size_legend_bounds(&cfg, &series, SizeLegendRef::chart(part), &Fixed, 1.0).unwrap();
+        let two =
+            size_legend_bounds(&scaled, &series, SizeLegendRef::chart(part), &Fixed, 2.0).unwrap();
         // The fixed-width measure does not scale with the font, so only
         // the corner the box is anchored to is compared.
         let right = |r: RectF| r.x + r.width;
@@ -322,16 +390,130 @@ fn the_legend_validates() {
     let mut negative = SizeLegend::new("s");
     negative.padding = -1.0;
     assert_eq!(bad(negative), Err(crate::RuleKind::SizeLegendGeometry));
-    // A subplot's size legend is refused: the legend is the parent's.
+    // A subplot's own size legend validates like the chart's.
     let mut parent = crate::defaults::config();
     let mut inset = crate::defaults::config();
     inset.size_legend = Some(SizeLegend::new("s"));
     parent
         .subplots
         .push(crate::defaults::subplot().with_config(inset));
+    assert_eq!(parent.validate_chart().map_err(|e| e.kind), Ok(()));
+}
+
+/// A parent 800 x 600 with a subplot below it, 800 x 400, each with a size
+/// legend for its own series.
+fn with_subplot() -> (Config, [SeriesConfig; 2]) {
+    let mut parent = config(SizeLegend::new("s"));
+    parent.chart_area = crate::layout::ChartArea(crate::layout::Rect {
+        x: 0,
+        y: 0,
+        width: 800,
+        height: 600,
+    });
+    let mut chart = config(SizeLegend::new("t"));
+    chart.chart_area = crate::layout::ChartArea(crate::layout::Rect {
+        x: 0,
+        y: 600,
+        width: 800,
+        height: 400,
+    });
+    let mut subplot = crate::defaults::subplot().with_config(chart);
+    subplot.series = vec!["t".into()];
+    parent.subplots.push(subplot);
+    let mut t = sized(ScatterShape::SquareFilled, map());
+    t.series_id = "t".into();
+    (parent, [sized(ScatterShape::CircleFilled, map()), t])
+}
+
+#[test]
+fn a_subplot_draws_hits_and_drags_its_own_legend() {
+    let (mut cfg, series) = with_subplot();
+    assert_eq!(cfg.validate_chart().map_err(|e| e.kind), Ok(()));
+    let own = SizeLegendRef::subplot(0, SizeLegendPart::Box);
+    assert_eq!(own.element_id(), "subplot_0:size_legend");
     assert_eq!(
-        parent.validate_chart().map_err(|e| e.kind),
-        Err(crate::RuleKind::SizeLegendSubplot)
+        SizeLegendRef::from_element_id("subplot_0:size_legend"),
+        Some(own)
+    );
+    assert_eq!(
+        SizeLegendRef::from_element_id("subplot_3:size_legend_title"),
+        Some(SizeLegendRef::subplot(3, SizeLegendPart::Title))
+    );
+    assert_eq!(
+        SizeLegendRef::from_element_id("size_legend"),
+        Some(SizeLegendRef::chart(SizeLegendPart::Box))
+    );
+    assert_eq!(
+        SizeLegendRef::from_element_id("subplot_x:size_legend"),
+        None
+    );
+    // The subplot's legend stands in the subplot's corner, drawn by the
+    // subplot's chart for its own series.
+    let b = size_legend_bounds(&cfg, &series, own, &Fixed, 1.0).unwrap();
+    assert!(b.y >= 600.0, "{b:?}");
+    let chart = cfg.subplot_config(0).unwrap();
+    let mut drawn = Drawn::default();
+    assert!(emit_size_legend(
+        &chart, &series, None, &Fixed, &mut drawn, 1.0
+    ));
+    assert_eq!(drawn.boxes[0], b);
+    let parent = size_legend_bounds(
+        &cfg,
+        &series,
+        SizeLegendRef::chart(SizeLegendPart::Box),
+        &Fixed,
+        1.0,
+    )
+    .unwrap();
+    assert!(parent.y + parent.height <= 600.0, "{parent:?}");
+    // On the base layer the subplot under the pointer answers, then the
+    // chart; on the subplot's layer only the subplot's legend.
+    let (cx, cy) = b.center();
+    assert_eq!(
+        size_legend_hit(&cfg, &series, &Fixed, 1.0, cx, cy),
+        Some(own)
+    );
+    let (px, py) = parent.center();
+    assert_eq!(
+        size_legend_hit(&cfg, &series, &Fixed, 1.0, px, py),
+        Some(SizeLegendRef::chart(SizeLegendPart::Box))
+    );
+    cfg.set_active_layer(crate::layer::LayerRef::Subplot(0));
+    assert_eq!(size_legend_hit(&cfg, &series, &Fixed, 1.0, px, py), None);
+    assert_eq!(
+        size_legend_hit(&cfg, &series, &Fixed, 1.0, cx, cy),
+        Some(own)
+    );
+    // A drag moves the stored subplot's legend and nothing of the parent's.
+    let before = cfg.size_legend.clone();
+    assert_eq!(
+        cfg.nudge_size_legend(own, &series, &Fixed, -10.0, -5.0),
+        NudgeResult::Moved
+    );
+    let legend = cfg.subplots[0].config.size_legend.as_ref().unwrap();
+    assert_eq!((legend.offset_x, legend.offset_y), (-10.0, -5.0));
+    assert_eq!(cfg.size_legend, before);
+    let moved = size_legend_bounds(&cfg, &series, own, &Fixed, 1.0).unwrap();
+    assert_eq!((moved.x, moved.y), (b.x - 10.0, b.y - 5.0));
+    // Out of the subplot's own area: refused.
+    assert_eq!(
+        cfg.nudge_size_legend(own, &series, &Fixed, 0.0, -2000.0),
+        NudgeResult::Rejected(crate::layout::NudgeReject::OutOfBounds)
+    );
+    assert_eq!(
+        size_legend_bounds(&cfg, &series, own, &Fixed, 1.0),
+        Some(moved)
+    );
+    // A missing subplot draws and hits nothing.
+    assert_eq!(
+        size_legend_bounds(
+            &cfg,
+            &series,
+            SizeLegendRef::subplot(4, SizeLegendPart::Box),
+            &Fixed,
+            1.0
+        ),
+        None
     );
 }
 

@@ -1049,7 +1049,7 @@ impl ChartCtx<'_> {
     /// which reads the series the legend explains.
     fn move_size_legend(
         &mut self,
-        part: renderer::size_legend::SizeLegendPart,
+        part: renderer::size_legend::SizeLegendRef,
         dx: f32,
         dy: f32,
     ) -> Result<(), JsValue> {

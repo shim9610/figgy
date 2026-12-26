@@ -816,17 +816,22 @@ times the display or export scale, and the marker shaders' shape sizing
 shader consistency test), so it is the size the series draws that value at
 1x and 2x, in PNG and in SVG. The legend is above the chart's own elements
 on the base layer: `ChartView::hit_test_active_layer(config, series, hit_map,
-position)` answers `LayerHit::SizeLegend(SizeLegendPart::Box | Title)`
+position)` answers `LayerHit::SizeLegend(SizeLegendRef { subplot, part: Box | Title })`
 (element ids `size_legend`, `size_legend_title`); `ChartMut::set_size_legend_selection`
-draws its selection box; `Config::nudge_size_legend(part, series, measure, dx, dy)`
+draws its selection box; `Config::nudge_size_legend(target, series, measure, dx, dy)`
 drags the box or the title, refused when its centre would leave the chart.
 `size_legend::{emit_size_legend, size_legend_bounds, size_legend_hit,
 size_legend_selection_box}` take the series as `&[SeriesConfig]`. Validation
 refuses a `count` outside 2 to 5 (`SizeLegendCount`), empty or non-finite
 `values` (`SizeLegendValues`) and a negative padding, non-finite offsets or
-a label size that is not positive (`SizeLegendGeometry`). The size legend is
-the parent chart's: a subplot config with one is refused (`SizeLegendSubplot`),
-since its pointer route, selection and drag answer on the base layer. A streamed series
+a label size that is not positive (`SizeLegendGeometry`). Each subplot is a
+chart of its own and draws its own size legend, in its own corner, for the
+series named in it: a `SizeLegendRef` with `subplot: Some(i)` (element ids
+`subplot_<i>:size_legend`, `subplot_<i>:size_legend_title`) hits on the base
+layer where the subplot takes the pointer (`Config::subplot_at`, before the
+chart's own legend) and on the subplot's layer, and its drag is stored in
+`subplots[i].config.size_legend`, refused when the centre would leave the
+subplot's chart. A streamed series
 on a chart with a size legend is refused (`StreamedSizeLegend`, rule 8). A
 held `Chart`'s view (`create_chart_view`) has no series and draws the legend
 once `prepare` is given them.
@@ -2115,7 +2120,7 @@ pub struct Config {
 | `color` | `Option<Color>` | 마커 색. `None`(기본값, 생략)이면 시리즈의 점 색 |
 | `label_style` | `LabelStyle` | 값 라벨. 눈금 라벨처럼 형식을 정한다(기본값 14px, 자동 형식) |
 
-견본 마커의 반지름은 `PointSizeMap::radius_px`가 그 값에 주는 반지름에 화면·내보내기 배율을 곱하고 마커 셰이더의 모양별 크기 계수(`size_legend::MARKER_SHAPE_SCALE`, 셰이더 일관성 테스트가 `visual_shape_radius`와 같음을 확인한다)를 적용한 값이다. 그래서 1x와 2x, PNG와 SVG 모두에서 시리즈가 같은 값을 그리는 크기와 같다. 기본 레이어에서 범례는 차트 요소 위에 있다. `ChartView::hit_test_active_layer(config, series, hit_map, position)`는 `LayerHit::SizeLegend(SizeLegendPart::Box | Title)`(요소 id `size_legend`, `size_legend_title`)를 돌려주고, `ChartMut::set_size_legend_selection`은 선택 상자를 그리며, `Config::nudge_size_legend(part, series, measure, dx, dy)`는 상자나 제목을 옮긴다. 중심이 차트 밖으로 나가면 거부한다. `size_legend::{emit_size_legend, size_legend_bounds, size_legend_hit, size_legend_selection_box}`는 시리즈를 `&[SeriesConfig]`로 빌려 받는다. 검증은 2~5 밖의 `count`(`SizeLegendCount`), 비었거나 유한하지 않은 `values`(`SizeLegendValues`), 음수 여백·유한하지 않은 이동량·양수가 아닌 라벨 크기(`SizeLegendGeometry`)를 거부한다. 크기 범례는 부모 차트의 것이다. 위치 판정, 선택, 끌기가 기본 레이어에서만 답하므로 서브플롯 설정의 크기 범례는 거부한다(`SizeLegendSubplot`). 크기 범례가 있는 차트의 스트리밍 시리즈는 거부한다(`StreamedSizeLegend`, 규칙 8). 보유 `Chart`의 뷰(`create_chart_view`)는 시리즈를 모르므로, `prepare`가 시리즈를 받을 때 범례를 그린다.
+견본 마커의 반지름은 `PointSizeMap::radius_px`가 그 값에 주는 반지름에 화면·내보내기 배율을 곱하고 마커 셰이더의 모양별 크기 계수(`size_legend::MARKER_SHAPE_SCALE`, 셰이더 일관성 테스트가 `visual_shape_radius`와 같음을 확인한다)를 적용한 값이다. 그래서 1x와 2x, PNG와 SVG 모두에서 시리즈가 같은 값을 그리는 크기와 같다. 기본 레이어에서 범례는 차트 요소 위에 있다. `ChartView::hit_test_active_layer(config, series, hit_map, position)`는 `LayerHit::SizeLegend(SizeLegendRef { subplot, part: Box | Title })`(요소 id `size_legend`, `size_legend_title`)를 돌려주고, `ChartMut::set_size_legend_selection`은 선택 상자를 그리며, `Config::nudge_size_legend(target, series, measure, dx, dy)`는 상자나 제목을 옮긴다. 중심이 차트 밖으로 나가면 거부한다. `size_legend::{emit_size_legend, size_legend_bounds, size_legend_hit, size_legend_selection_box}`는 시리즈를 `&[SeriesConfig]`로 빌려 받는다. 검증은 2~5 밖의 `count`(`SizeLegendCount`), 비었거나 유한하지 않은 `values`(`SizeLegendValues`), 음수 여백·유한하지 않은 이동량·양수가 아닌 라벨 크기(`SizeLegendGeometry`)를 거부한다. 서브플롯은 저마다 자기 차트이므로 자기 모서리에 자기 시리즈의 크기 범례를 그린다. `subplot: Some(i)`인 `SizeLegendRef`(요소 id `subplot_<i>:size_legend`, `subplot_<i>:size_legend_title`)는 기본 레이어에서 그 서브플롯이 포인터를 받는 자리(`Config::subplot_at`)에서 부모 범례보다 먼저 답하고, 서브플롯 레이어에서도 답한다. 끌기는 `subplots[i].config.size_legend`에 기록되며, 중심이 서브플롯 차트 밖으로 나가면 거부한다. 크기 범례가 있는 차트의 스트리밍 시리즈는 거부한다(`StreamedSizeLegend`, 규칙 8). 보유 `Chart`의 뷰(`create_chart_view`)는 시리즈를 모르므로, `prepare`가 시리즈를 받을 때 범례를 그린다.
 
 ### `DataSelectionsConfig`
 

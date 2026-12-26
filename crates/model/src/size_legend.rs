@@ -61,6 +61,61 @@ impl SizeLegendPart {
     }
 }
 
+/// One size legend's part, in the chart or in one of its subplots: what a
+/// pointer grabs, a host selects and a drag moves. Each subplot is a chart
+/// of its own and draws its own size legend, for its series.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SizeLegendRef {
+    /// The subplot whose size legend it is (`Config::subplots` index), or
+    /// `None` for the chart's own.
+    pub subplot: Option<usize>,
+    /// The part grabbed.
+    pub part: SizeLegendPart,
+}
+
+impl SizeLegendRef {
+    /// The chart's own size legend's `part`.
+    pub fn chart(part: SizeLegendPart) -> Self {
+        Self {
+            subplot: None,
+            part,
+        }
+    }
+
+    /// Subplot `subplot`'s size legend's `part`.
+    pub fn subplot(subplot: usize, part: SizeLegendPart) -> Self {
+        Self {
+            subplot: Some(subplot),
+            part,
+        }
+    }
+
+    /// The stable name hosts key hover and selection on: the part's
+    /// [`SizeLegendPart::element_id`], prefixed with `subplot_<n>:` in a
+    /// subplot, as every subplot element's id is.
+    pub fn element_id(&self) -> String {
+        match self.subplot {
+            Some(index) => format!("subplot_{index}:{}", self.part.element_id()),
+            None => self.part.element_id().to_owned(),
+        }
+    }
+
+    /// The size legend part whose [`Self::element_id`] is `id`.
+    pub fn from_element_id(id: &str) -> Option<Self> {
+        match id
+            .strip_prefix("subplot_")
+            .and_then(|rest| rest.split_once(':'))
+        {
+            Some((index, inner)) => Some(Self::subplot(
+                index.parse().ok()?,
+                SizeLegendPart::from_element_id(inner)?,
+            )),
+            None => SizeLegendPart::from_element_id(id).map(Self::chart),
+        }
+    }
+}
+
 /// The size legend of a chart (#798): sample markers drawn with the radius
 /// the series `series_id`'s `point_size_map` gives their values, in its
 /// marker shape, each with its value. A series that is missing, or has no

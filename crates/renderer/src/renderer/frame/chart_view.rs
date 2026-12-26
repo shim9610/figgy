@@ -242,9 +242,11 @@ impl ChartView {
     /// scaled view) and `hit_map` its [`crate::HitMap::for_active_layer`] map, so
     /// both maps measure in the same pixels.
     ///
-    /// The size legend (#798) lies above the chart's own elements on the
-    /// base layer: `series` are the chart's series, borrowed for it, and it
-    /// is measured at the view's display scale, as it was drawn.
+    /// The size legends (#798) lie above the chart's own elements: the
+    /// chart's and the subplots' on the base layer, a subplot's on its own
+    /// layer ([`crate::chrome::size_legend_hit`]). `series` are the chart's
+    /// series, borrowed for them, and they are measured at the view's
+    /// display scale, as they were drawn.
     pub fn hit_test_active_layer(
         &self,
         config: &Config,
@@ -261,16 +263,14 @@ impl ChartView {
         {
             return Some(hit);
         }
-        if config.active_layer() == crate::LayerRef::Base
-            && let Some(part) = crate::chrome::size_legend_hit(
-                config,
-                series,
-                &measure,
-                self.display_scale,
-                position[0],
-                position[1],
-            )
-        {
+        if let Some(part) = crate::chrome::size_legend_hit(
+            config,
+            series,
+            &measure,
+            self.display_scale,
+            position[0],
+            position[1],
+        ) {
             return Some(crate::annotation::LayerHit::SizeLegend(part));
         }
         hit_map

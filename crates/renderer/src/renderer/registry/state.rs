@@ -293,7 +293,7 @@ pub(in crate::renderer) struct ChartRenderState {
     /// The selected part of the size legend (#798): an element that reads
     /// the series, so not in the config's hit map. At most one of it and
     /// `selected` is set.
-    pub(in crate::renderer) size_legend_selected: Option<crate::size_legend::SizeLegendPart>,
+    pub(in crate::renderer) size_legend_selected: Option<crate::size_legend::SizeLegendRef>,
     /// The snap guides of the decoration drag in progress (#440), drawn
     /// with the selection box only: selection chrome, never the document.
     pub(in crate::renderer) snap_guides: crate::layout::SnapGuides,

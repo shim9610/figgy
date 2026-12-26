@@ -14,7 +14,7 @@ use crate::data_config::{
 use crate::layout::{LEGEND_BORDER_WIDTH, LEGEND_INSET, NudgeResult, RectF, legend_rect};
 use crate::legend::LegendCorner;
 use crate::sink::{Border, PlacedText, Sink, Slot, StrokeStyle, TextRef};
-use crate::size_legend::{SizeLegend, SizeLegendDirection, SizeLegendPart};
+use crate::size_legend::{SizeLegend, SizeLegendDirection, SizeLegendPart, SizeLegendRef};
 use crate::text::{MeasureText, TextExtents};
 use crate::tick::{LooseRange, nice_linear_step};
 
@@ -410,10 +410,8 @@ pub fn emit_size_legend(
     true
 }
 
-/// The box `part` of the size legend takes, as drawn: the legend box with
-/// everything in it for [`SizeLegendPart::Box`], the title's text box for
-/// [`SizeLegendPart::Title`]. `None` where it draws nothing.
-pub fn size_legend_bounds(
+/// The box `part` of `cfg`'s own size legend takes, as drawn.
+fn part_bounds(
     cfg: &Config,
     series: &[SeriesConfig],
     part: SizeLegendPart,
@@ -440,23 +438,45 @@ pub fn size_legend_bounds(
     }
 }
 
-/// The selection box of `part` of the size legend, as drawn at `scale`:
-/// its bounds ([`size_legend_bounds`]) padded as every element's box is.
+/// The box `target` takes, as drawn: the legend box with everything in it
+/// for [`SizeLegendPart::Box`], the title's text box for
+/// [`SizeLegendPart::Title`], in the chart or in the subplot `target`
+/// names (measured on [`Config::subplot_config`], as the subplot is drawn).
+/// `None` where it draws nothing.
+pub fn size_legend_bounds(
+    cfg: &Config,
+    series: &[SeriesConfig],
+    target: SizeLegendRef,
+    measure: &dyn MeasureText,
+    scale: f32,
+) -> Option<RectF> {
+    match target.subplot {
+        None => part_bounds(cfg, series, target.part, measure, scale),
+        Some(index) => part_bounds(
+            &cfg.subplot_config(index)?,
+            series,
+            target.part,
+            measure,
+            scale,
+        ),
+    }
+}
+
+/// The selection box of `target`, as drawn at `scale`: its bounds
+/// ([`size_legend_bounds`]) padded as every element's box is.
 pub fn size_legend_selection_box(
     cfg: &Config,
     series: &[SeriesConfig],
-    part: SizeLegendPart,
+    target: SizeLegendRef,
     measure: &dyn MeasureText,
     scale: f32,
 ) -> Option<crate::select::SelectionBox> {
-    size_legend_bounds(cfg, series, part, measure, scale)
+    size_legend_bounds(cfg, series, target, measure, scale)
         .map(crate::select::SelectionBox::of_bounds)
 }
 
-/// The part of the size legend at `(x, y)`, in `cfg`'s pixels at `scale`:
-/// the title first, where it lies over the box, then the box, each grabbed
-/// within [`crate::select::SELECTION_PADDING`] of its edge.
-pub fn size_legend_hit(
+/// The part of `cfg`'s own size legend at `(x, y)`.
+fn part_hit(
     cfg: &Config,
     series: &[SeriesConfig],
     measure: &dyn MeasureText,
@@ -468,7 +488,7 @@ pub fn size_legend_hit(
     [SizeLegendPart::Title, SizeLegendPart::Box]
         .into_iter()
         .find(|part| {
-            size_legend_bounds(cfg, series, *part, measure, scale).is_some_and(|r| {
+            part_bounds(cfg, series, *part, measure, scale).is_some_and(|r| {
                 x >= r.x - pad
                     && x <= r.x + r.width + pad
                     && y >= r.y - pad
@@ -477,13 +497,61 @@ pub fn size_legend_hit(
         })
 }
 
+/// The size legend part at `(x, y)` on `cfg`'s active layer, in `cfg`'s
+/// pixels at `scale`: the title first, where it lies over the box, then
+/// the box, each grabbed within [`crate::select::SELECTION_PADDING`] of its
+/// edge. On the base layer the subplot under the pointer
+/// ([`Config::subplot_at`]) answers first, as its elements do (#205), then
+/// the chart; on a subplot's layer (or one of its overlays) only that
+/// subplot's legend answers. Other layers have none.
+pub fn size_legend_hit(
+    cfg: &Config,
+    series: &[SeriesConfig],
+    measure: &dyn MeasureText,
+    scale: f32,
+    x: f32,
+    y: f32,
+) -> Option<SizeLegendRef> {
+    use crate::layer::LayerRef;
+    let in_subplot = |index: usize| {
+        let chart = cfg.subplot_config(index)?;
+        part_hit(&chart, series, measure, scale, x, y)
+            .map(|part| SizeLegendRef::subplot(index, part))
+    };
+    match cfg.active_layer() {
+        LayerRef::Base => cfg
+            .subplot_at(x, y)
+            .and_then(in_subplot)
+            .or_else(|| part_hit(cfg, series, measure, scale, x, y).map(SizeLegendRef::chart)),
+        LayerRef::Subplot(index) | LayerRef::SubplotOverlay(index, _) => in_subplot(index),
+        _ => None,
+    }
+}
+
 impl Config {
-    /// Move `part` of the size legend by a screen delta (#798): the box
-    /// through `offset_x` / `offset_y`, the title through
-    /// `title_offset_x` / `title_offset_y`. Rejected, changing nothing,
-    /// when the part draws nothing or its centre would leave the chart
-    /// area. A move fixes the layout, as every drag does.
+    /// Move `target` by a screen delta (#798): the box through `offset_x` /
+    /// `offset_y`, the title through `title_offset_x` / `title_offset_y`,
+    /// of the chart's own size legend or of the subplot's `target` names.
+    /// Rejected, changing nothing, when the part draws nothing or its
+    /// centre would leave its chart's area. A move fixes the layout, as
+    /// every drag does.
     pub fn nudge_size_legend(
+        &mut self,
+        target: SizeLegendRef,
+        series: &[SeriesConfig],
+        measure: &dyn MeasureText,
+        dx: f32,
+        dy: f32,
+    ) -> NudgeResult {
+        match target.subplot {
+            None => self.nudge_own_size_legend(target.part, series, measure, dx, dy),
+            Some(index) => crate::select::edit_subplot(self, index, |chart| {
+                chart.nudge_own_size_legend(target.part, series, measure, dx, dy)
+            }),
+        }
+    }
+
+    fn nudge_own_size_legend(
         &mut self,
         part: SizeLegendPart,
         series: &[SeriesConfig],
@@ -492,7 +560,7 @@ impl Config {
         dy: f32,
     ) -> NudgeResult {
         use crate::layout::NudgeReject;
-        if size_legend_bounds(self, series, part, measure, 1.0).is_none() {
+        if part_bounds(self, series, part, measure, 1.0).is_none() {
             return NudgeResult::Rejected(NudgeReject::OutOfBounds);
         }
         let Some(legend) = self.size_legend.as_mut() else {
@@ -506,7 +574,7 @@ impl Config {
         *field.0 += dx;
         *field.1 += dy;
         let area = RectF::from_rect(&self.chart_area.0);
-        let inside = size_legend_bounds(self, series, part, measure, 1.0).is_some_and(|r| {
+        let inside = part_bounds(self, series, part, measure, 1.0).is_some_and(|r| {
             let (cx, cy) = r.center();
             area.contains(cx, cy)
         });

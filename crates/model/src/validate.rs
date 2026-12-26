@@ -442,19 +442,6 @@ impl Config {
             self.expand()
                 .map_err(|_| ConfigError::chart("overlays", crate::RuleKind::OverlayDataArea))?;
         }
-        // The size legend is the parent chart's (#798): its pointer route,
-        // selection and drag answer on the base layer only, so a subplot's
-        // is refused rather than drawn without them.
-        if self
-            .subplots
-            .iter()
-            .any(|subplot| subplot.config.size_legend.is_some())
-        {
-            return Err(ConfigError::chart(
-                "subplots",
-                crate::RuleKind::SizeLegendSubplot,
-            ));
-        }
         // Every subplot is a chart of its own, held to the same rules with
         // its links applied.
         for index in 0..self.subplots.len() {

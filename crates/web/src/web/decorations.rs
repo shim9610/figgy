@@ -973,7 +973,7 @@ impl ChartCtx<'_> {
         let measure = CpuTextMeasure::for_style(&config.draw_style);
         // The size legend reads its series (#798), drawn at the display's
         // scale.
-        if let Some(part) = renderer::size_legend::SizeLegendPart::from_element_id(target) {
+        if let Some(part) = renderer::size_legend::SizeLegendRef::from_element_id(target) {
             let value = renderer::size_legend::size_legend_selection_box(
                 &config,
                 self.chart_series()?,

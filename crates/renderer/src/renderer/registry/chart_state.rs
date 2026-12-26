@@ -579,7 +579,7 @@ impl Renderer {
     pub(crate) fn set_chart_size_legend_selection(
         &mut self,
         id: ChartId,
-        part: Option<crate::size_legend::SizeLegendPart>,
+        part: Option<crate::size_legend::SizeLegendRef>,
     ) -> Result<()> {
         let result = self.edit_selection_chrome(id, |state| {
             if state.size_legend_selected != part || (part.is_some() && state.selected.is_some()) {

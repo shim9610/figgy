@@ -251,7 +251,7 @@ impl Renderer {
             return Ok(());
         }
         let selected = match state.size_legend_selected {
-            Some(part) => Some(part.element_id().to_owned()),
+            Some(part) => Some(part.element_id()),
             None => state.selected.and_then(|hit| {
                 crate::select::HitMap::for_active_layer(&state.config)
                     .get(hit)

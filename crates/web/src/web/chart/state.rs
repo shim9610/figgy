@@ -52,7 +52,7 @@ impl ChartCtx<'_> {
     /// The selected part of the shown chart's size legend (#798).
     pub(crate) fn chart_size_legend_selection(
         &self,
-    ) -> Result<Option<renderer::size_legend::SizeLegendPart>, JsValue> {
+    ) -> Result<Option<renderer::size_legend::SizeLegendRef>, JsValue> {
         match self.c.monotonic {
             #[cfg(feature = "monotonic")]
             Some(id) => self
@@ -70,7 +70,7 @@ impl ChartCtx<'_> {
     /// Selects a part of the shown chart's size legend (#798).
     pub(crate) fn set_chart_size_legend_selection(
         &mut self,
-        part: Option<renderer::size_legend::SizeLegendPart>,
+        part: Option<renderer::size_legend::SizeLegendRef>,
     ) -> Result<(), JsValue> {
         match self.c.monotonic {
             #[cfg(feature = "monotonic")]

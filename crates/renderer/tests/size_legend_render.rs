@@ -21,7 +21,7 @@ use renderer::data_config::{
 };
 use renderer::layout::{ChartArea, NudgeResult, Rect, RectF};
 use renderer::sink::{Border, PlacedText, Sink, Slot, StrokeStyle, TextRef};
-use renderer::size_legend::{SizeLegend, SizeLegendDirection, SizeLegendPart};
+use renderer::size_legend::{SizeLegend, SizeLegendDirection, SizeLegendPart, SizeLegendRef};
 use renderer::text::RichText;
 use renderer::{
     Chart, Color, Config, CpuTextMeasure, ExportOptions, ExportSource, GpuPickRequest, HitMap,
@@ -156,7 +156,7 @@ fn legend_box(config: &Config, series: &[SeriesConfig], scale: f32) -> RectF {
     renderer::size_legend::size_legend_bounds(
         config,
         series,
-        SizeLegendPart::Box,
+        SizeLegendRef::chart(SizeLegendPart::Box),
         &CpuTextMeasure::for_style(&config.draw_style),
         scale,
     )
@@ -304,7 +304,7 @@ fn a_registered_legend_hits_drags_selects_and_follows_its_series() {
     let title = renderer::size_legend::size_legend_bounds(
         &config,
         &series,
-        SizeLegendPart::Title,
+        SizeLegendRef::chart(SizeLegendPart::Title),
         &measure,
         1.0,
     )
@@ -312,35 +312,53 @@ fn a_registered_legend_hits_drags_selects_and_follows_its_series() {
     let at = |r: RectF| [r.x + r.width * 0.5, r.y + r.height * 0.5];
     assert_eq!(
         view.hit_test_active_layer(&config, &series, &map, at(title)),
-        Some(LayerHit::SizeLegend(SizeLegendPart::Title))
+        Some(LayerHit::SizeLegend(SizeLegendRef::chart(
+            SizeLegendPart::Title
+        )))
     );
     let marker_row = [b.x + b.width - 6.0, b.y + b.height - 6.0];
     assert_eq!(
         view.hit_test_active_layer(&config, &series, &map, marker_row),
-        Some(LayerHit::SizeLegend(SizeLegendPart::Box))
+        Some(LayerHit::SizeLegend(SizeLegendRef::chart(
+            SizeLegendPart::Box
+        )))
     );
     // Without its series the legend is not there to hit.
     assert_ne!(
         view.hit_test_active_layer(&config, &[], &map, marker_row),
-        Some(LayerHit::SizeLegend(SizeLegendPart::Box))
+        Some(LayerHit::SizeLegend(SizeLegendRef::chart(
+            SizeLegendPart::Box
+        )))
     );
 
     // The drag moves the box, then the title alone.
     let mut moved = config.clone();
     assert_eq!(
-        moved.nudge_size_legend(SizeLegendPart::Box, &series, &measure, -30.0, -20.0),
+        moved.nudge_size_legend(
+            SizeLegendRef::chart(SizeLegendPart::Box),
+            &series,
+            &measure,
+            -30.0,
+            -20.0
+        ),
         NudgeResult::Moved
     );
     let after = legend_box(&moved, &series, 1.0);
     assert!((after.x - b.x + 30.0).abs() < 1e-3 && (after.y - b.y + 20.0).abs() < 1e-3);
     assert_eq!(
-        moved.nudge_size_legend(SizeLegendPart::Title, &series, &measure, 0.0, -8.0),
+        moved.nudge_size_legend(
+            SizeLegendRef::chart(SizeLegendPart::Title),
+            &series,
+            &measure,
+            0.0,
+            -8.0
+        ),
         NudgeResult::Moved
     );
     let title_after = renderer::size_legend::size_legend_bounds(
         &moved,
         &series,
-        SizeLegendPart::Title,
+        SizeLegendRef::chart(SizeLegendPart::Title),
         &measure,
         1.0,
     )
@@ -355,7 +373,13 @@ fn a_registered_legend_hits_drags_selects_and_follows_its_series() {
     // Out of the chart: refused, nothing moves.
     let mut out = config.clone();
     assert!(matches!(
-        out.nudge_size_legend(SizeLegendPart::Box, &series, &measure, 4000.0, 0.0),
+        out.nudge_size_legend(
+            SizeLegendRef::chart(SizeLegendPart::Box),
+            &series,
+            &measure,
+            4000.0,
+            0.0
+        ),
         NudgeResult::Rejected(_)
     ));
     assert_eq!(out, config);
@@ -364,11 +388,11 @@ fn a_registered_legend_hits_drags_selects_and_follows_its_series() {
     // clears it.
     r.chart_mut(id)
         .unwrap()
-        .set_size_legend_selection(Some(SizeLegendPart::Box))
+        .set_size_legend_selection(Some(SizeLegendRef::chart(SizeLegendPart::Box)))
         .unwrap();
     assert_eq!(
         r.chart(id).unwrap().size_legend_selection(),
-        Some(SizeLegendPart::Box)
+        Some(SizeLegendRef::chart(SizeLegendPart::Box))
     );
     let selected = harness::screen_rgba(&mut r, id, &request);
     assert_ne!(selected.rgba, before.rgba, "the selection box draws");
@@ -451,4 +475,103 @@ fn a_saved_legend_round_trips() {
             .unwrap()
             .contains("size_legend")
     );
+}
+
+/// A chart whose subplot below it carries the size legend for its own
+/// series, `sub`, drawn in [`DATA`]; the parent draws [`SERIES`] in green.
+fn with_subplot() -> (Config, Vec<SeriesConfig>) {
+    let parent = chart(None);
+    let mut config = parent.config().clone();
+    let mut inner = chart(Some(SizeLegend::new("sub").with_color(Some(LEGEND))));
+    inner.config_mut().chart_area = ChartArea(Rect {
+        x: 0,
+        y: 380,
+        width: 520,
+        height: 380,
+    });
+    config
+        .subplots
+        .push(renderer::Subplot::new(inner.config().clone(), &["sub"]));
+    let mut top = bubbles(ScatterShape::CircleFilled, SizeScale::Area);
+    if let DataRenderType::Xy(xy) = &mut top.render_type {
+        xy.scatter.as_mut().unwrap().point_color = Color::from_rgb8(40, 160, 40);
+    }
+    let mut sub = bubbles(ScatterShape::CircleFilled, SizeScale::Area);
+    sub.series_id = "sub".into();
+    (config, vec![top, sub])
+}
+
+/// A subplot draws its own size legend, in its own corner, for its own
+/// series, at 1x and 2x; it hits, selects and drags as `subplot_0:` parts
+/// on the base layer and on the subplot's layer, and the drag moves the
+/// subplot's stored legend.
+#[test]
+fn a_subplot_draws_hits_and_drags_its_own_legend() {
+    let mut r = renderer_with(POOL_BYTES);
+    upload(&mut r);
+    let (config, series) = with_subplot();
+    let own = SizeLegendRef::subplot(0, SizeLegendPart::Box);
+    let measure = CpuTextMeasure::for_style(&config.draw_style);
+    let b = renderer::size_legend::size_legend_bounds(&config, &series, own, &measure, 1.0)
+        .expect("the subplot's legend draws");
+    assert!(b.y >= 380.0, "in the subplot: {b:?}");
+    let chart = Chart::new(config.clone());
+    for scale in SCALES {
+        let img = png(&mut r, &chart, &series, scale);
+        img.save_png(&format!("/tmp/size_legend_subplot_{scale}x.png"))
+            .ok();
+        let top = (0, 0, img.width, (380.0 * scale) as u32);
+        let bottom = (0, (380.0 * scale) as u32, img.width, img.height);
+        assert_eq!(widest_run(&img, top, LEGEND), 0, "{scale}x: none above");
+        let legend = widest_run(&img, bottom, LEGEND);
+        let data = widest_run(&img, bottom, DATA);
+        assert!(data > 0, "{scale}x: the subplot's bubble draws");
+        assert!(
+            (data as i64 - legend as i64).abs() <= 1,
+            "{scale}x: bubble {data} px, legend {legend} px"
+        );
+    }
+
+    let id = r
+        .register_chart(config.clone(), series.clone())
+        .expect("register");
+    let view = r
+        .create_chart_view(&chart, config.chart_area.0, renderer::ViewOptions::new())
+        .unwrap();
+    let at = [b.x + b.width - 6.0, b.y + b.height - 6.0];
+    let map = HitMap::for_active_layer(&config);
+    assert_eq!(
+        view.hit_test_active_layer(&config, &series, &map, at),
+        Some(LayerHit::SizeLegend(own))
+    );
+    let mut on_subplot = config.clone();
+    on_subplot.set_active_layer(renderer::LayerRef::Subplot(0));
+    let map = HitMap::for_active_layer(&on_subplot);
+    assert_eq!(
+        view.hit_test_active_layer(&on_subplot, &series, &map, at),
+        Some(LayerHit::SizeLegend(own))
+    );
+
+    let document = config.document_area();
+    let request = GpuPickRequest::new([0.0, 0.0], document, 1.0, 4.0);
+    let before = harness::screen_rgba(&mut r, id, &request);
+    r.chart_mut(id)
+        .unwrap()
+        .set_size_legend_selection(Some(own))
+        .unwrap();
+    let selected = harness::screen_rgba(&mut r, id, &request);
+    assert_ne!(selected.rgba, before.rgba, "the selection box draws");
+    assert_eq!(own.element_id(), "subplot_0:size_legend");
+
+    let mut moved = config.clone();
+    assert_eq!(
+        moved.nudge_size_legend(own, &series, &measure, -20.0, -10.0),
+        NudgeResult::Moved
+    );
+    let stored = moved.subplots[0].config.size_legend.as_ref().unwrap();
+    assert_eq!((stored.offset_x, stored.offset_y), (-20.0, -10.0));
+    assert_eq!(moved.size_legend, config.size_legend);
+    let after =
+        renderer::size_legend::size_legend_bounds(&moved, &series, own, &measure, 1.0).unwrap();
+    assert!((after.x - b.x + 20.0).abs() < 1e-3 && (after.y - b.y + 10.0).abs() < 1e-3);
 }

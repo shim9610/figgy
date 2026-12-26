@@ -326,7 +326,6 @@ rule_kinds! {
         SizeLegendCount => "a size legend chooses 2 to 5 values",
         SizeLegendValues => "a size legend's values must be finite and not empty",
         SizeLegendGeometry => "a size legend's padding must be finite and not negative, its offsets finite and its label size positive",
-        SizeLegendSubplot => "a size legend belongs to the parent chart, not to a subplot",
         StreamedSizeLegend => "a size legend is not drawn on a streamed chart; streamed sources are not supported",
         StreamedAxisPlace => "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
         BreakCategorical => "a categorical axis cannot be broken",
@@ -2088,10 +2087,6 @@ mod tests {
             (
                 RuleKind::SizeLegendGeometry,
                 "a size legend's padding must be finite and not negative, its offsets finite and its label size positive",
-            ),
-            (
-                RuleKind::SizeLegendSubplot,
-                "a size legend belongs to the parent chart, not to a subplot",
             ),
             (
                 RuleKind::StreamedSizeLegend,

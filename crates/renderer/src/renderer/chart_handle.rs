@@ -111,7 +111,7 @@ impl<'r> ChartRef<'r> {
     }
 
     /// The selected part of the size legend (#798).
-    pub fn size_legend_selection(&self) -> Option<crate::size_legend::SizeLegendPart> {
+    pub fn size_legend_selection(&self) -> Option<crate::size_legend::SizeLegendRef> {
         self.state.size_legend_selected
     }
 
@@ -244,7 +244,7 @@ impl<'r> ChartMut<'r> {
     /// selection; `None` clears this one.
     pub fn set_size_legend_selection(
         &mut self,
-        part: Option<crate::size_legend::SizeLegendPart>,
+        part: Option<crate::size_legend::SizeLegendRef>,
     ) -> Result<()> {
         self.renderer.set_chart_size_legend_selection(self.id, part)
     }

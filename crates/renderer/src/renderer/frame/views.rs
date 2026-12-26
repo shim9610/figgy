@@ -518,7 +518,7 @@ impl Renderer {
         // The drag in progress shows its snap guides with the box (#440).
         let selection: Vec<crate::select::SelectionBox> = selected
             .and_then(
-                |id| match crate::size_legend::SizeLegendPart::from_element_id(id) {
+                |id| match crate::size_legend::SizeLegendRef::from_element_id(id) {
                     // The size legend reads its series (#798), measured at the
                     // scale the view draws it.
                     Some(part) => crate::chrome::size_legend_selection_box(

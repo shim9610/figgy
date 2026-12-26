@@ -333,7 +333,7 @@ pub enum LayerHit {
     Element(HitId),
     /// A part of the size legend (#798), which reads its series and so is
     /// not an element of the config's hit map.
-    SizeLegend(model::size_legend::SizeLegendPart),
+    SizeLegend(model::size_legend::SizeLegendRef),
 }
 
 impl AnnotationMap {
