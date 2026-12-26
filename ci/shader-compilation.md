@@ -3883,6 +3883,59 @@ lavapipe:
 | RGB image, after | 0.599 s (0.597–0.609) | 0.519 s (0.502–0.539) | 0.945 s (0.918–1.309) | 153 MiB (151–153) | 210 MiB (209–210) |
 | Four channels, after | 0.713 s (0.628–0.773) | 0.537 s (0.519–0.605) | 0.888 s (0.880–1.180) | 154 MiB (153–154) | 210 MiB |
 
+## Field contour pick without column structs (#837)
+
+The full shader set's field contour pick (`pick_field_contour`) compiled
+in about 80 s on Chromium's SwiftShader, past the 30 s budget of
+`ci/shader_compile.cjs`; figgy-renderer 0.19.8 compiled it in 9 s. Since
+#701 (#630, column headers) the contour cell sample
+(`contour_sample_cells`) read its four corners through two
+`GridColumnRef` structs, so each column's header was read once, and the
+pick inlines that sample in every step of its seed, corrections and
+polar foot-point walk. `grid_value_in` now reads its value directly
+(`pool_pair`, which reads the column's header with the value) and the
+cell sample takes four `grid_value` reads: the same values, two more
+header loads per cell. `GridColumnRef` stays for the heatmap fill's
+bilinear cell, the field paint and the triangle mesh, whose pipelines did
+not regress. `the_field_entries_inline_one_axis_transform_per_boundary`
+pins that `pick_field_contour`, `fs_contour` and `fs_floor_contour`
+inline no `grid_column_in` (4 copies before). No binding, layout or
+pipeline changes; the prewarm contract is unchanged in pipelines and is
+regenerated for the new sources.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Field, WGSL bytes | 141,262 | 141,828 | 164,182 | 164,748 |
+| Triangle mesh, WGSL bytes | 110,035 | 110,601 | 132,955 | 133,521 |
+| Surface, WGSL bytes | 100,981 | 101,547 | 123,901 | 124,467 |
+| Triangle surface, WGSL bytes | 104,997 | 105,563 | 127,917 | 128,483 |
+| Contour anchor, WGSL bytes | 69,403 | 69,969 | 92,323 | 92,889 |
+
+Each grows by the comment that explains the direct read.
+
+How the cause was found: the pipeline's assembled module and descriptor
+from the compilation capture, compiled alone by `ci/shader_compile.cjs`,
+with functions of the 0.19.8 module grafted in. Lane reads made constant
+(`field_pool_lanes` returning 2) or the Web Mercator branch removed left
+it at 80 s; the four corners read directly brought it to 10 s.
+
+The pipeline alone (`ci/shader_compile.cjs`, headed Chromium with
+SwiftShader, full set; three runs each, alternating, medians (min–max)):
+
+| | Before | After |
+|---|---:|---:|
+| Field contour data pick, full set | 79.3 s (77.1–80.0) | 9.8 s (8.8–10.5) |
+
+Scenes `contours-mercator` (new: a 64 × 48 grid filled and contoured at
+five levels on a Web Mercator y axis, which the full set draws) and
+`hexbin` (the control) of `crates/renderer/tests/value_label_measure.rs`
+and `crates/web/tests/value_label_timing.rs`. Before is integration/0.20
+at 94fd8b00, after is this change on it; runs alternate, each in a fresh
+process or browser (lavapipe, Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360; headed Chromium with
+SwiftShader under Xvfb, 800 × 500, the GPU process's peak RSS sampled every
+0.1 s). Medians (min–max) of three runs, measured on 2026-12-26.
+
 Chromium + SwiftShader:
 
 | Scene | First frame | Later frame | First pick | GPU process peak |
@@ -3920,3 +3973,80 @@ four-channel image's first frame is 0.1 s slower than the RGB image's on
 lavapipe (the ranges overlap) and its later frame the same. The draw cost
 grows with the number of visible channels and is not capped (rule 10).
 Peak memory moves by at most 2 MiB, inside the spread.
+
+| Contours, Mercator, before | 91.0 s (89.2–96.4) | 4.37 s (4.08–4.47) | 85.3 s (82.2–87.5) | 1,224 MiB (1,218–1,235) |
+| Contours, Mercator, after | 16.6 s (16.2–17.8) | 4.09 s (3.77–4.41) | 8.3 s (6.4–20.5) | 712 MiB (694–713) |
+| Hexbin, before | 2.07 s (1.95–2.07) | 0.26 s (0.25–0.31) | 0.89 s (0.87–0.92) | 439 MiB (436–442) |
+| Hexbin, after | 2.01 s (1.98–2.02) | 0.26 s (0.25–0.29) | 0.89 s (0.88–0.95) | 438 MiB (436–438) |
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Contours, Mercator, before | 4.10 s (3.55–4.61) | 3.46 s (3.43–3.82) | 6.12 s (6.10–6.39) | 264 MiB (263–265) |
+| Contours, Mercator, after | 3.90 s (3.64–4.40) | 3.85 s (3.80–4.60) | 5.67 s (5.41–6.06) | 264 MiB (261–264) |
+| Hexbin, before | 0.630 s (0.585–0.771) | 0.524 s (0.520–0.691) | 0.906 s (0.878–1.186) | 153 MiB (152–153) |
+| Hexbin, after | 0.619 s (0.574–0.627) | 0.519 s (0.499–0.534) | 1.046 s (0.937–1.159) | 152 MiB (152–152) |
+
+The browser's contour scene waited on this pipeline twice: its first
+frame behind the background compile of the picker's kernels, and its
+first pick. lavapipe never showed it; its ranges overlap. The control's
+medians lie inside each other's ranges.
+
+Every captured pipeline (`ci/shader_compile.cjs`, the full capture of
+`all_shader_compilation_times_and_entry_coverage`, one run each; the
+after run shared the machine with a release build, so its times are an
+upper bound):
+
+| | #817 (43f557b9) | This change |
+|---|---:|---:|
+| Pipelines | 805 | 805 |
+| Wall time | 11 min 7 s | 8 min 12 s |
+| Pipelines over 30 s | 1 (contour pick, 86.0 s) | 0 |
+| Slowest pipeline | contour pick, 86.0 s | contour pick, 10.2 s |
+| Next slowest | exact pick candidate, 11.5 s | exact pick candidate, 9.7 s |
+| GPU process peak | 1,353 MiB | 1,051 MiB |
+
+### The 0.20 shader set against 0.19.8
+
+The audit that found this compared figgy-renderer 0.19.8 (594d732f),
+integration/0.20 at 94fd8b00 and #817 (43f557b9) on lavapipe, Chromium
+with SwiftShader and an Apple M4 (Metal, macOS 27.2.1), each in its own
+worktree and target directory, release builds, on 2026-12-26.
+
+Every pipeline, from the compilation capture (one run each; the capture
+keeps every pipeline of four renderers alive, so memory is the worst
+case, never a page):
+
+| | 0.19.8 | integration/0.20 | #817 |
+|---|---:|---:|---:|
+| Modules / pipelines | 113 / 558 | 188 / 805 | 188 / 805 |
+| lavapipe, capture wall time | 51 s | 91 s | 89 s |
+| lavapipe, peak RSS | 998 MiB | 1,558 MiB | 1,560 MiB |
+| SwiftShader, every pipeline (`shader_compile.cjs`) | 6 min 31 s | – | 11 min 7 s |
+| SwiftShader, GPU process peak | 793 MiB | – | 1,353 MiB |
+| SwiftShader, pipelines over 30 s | 0 | – | 1 (this section) |
+
+On the Apple M4 (cold Metal cache) the capture took 28.4 s on 0.19.8 and
+43.6 s on 0.20, the test process's peak footprint grew from 175 MiB to
+299 MiB, and `MTLCompilerService` stayed near 250 MiB on both. The
+slowest single pipeline on the M4 is the old exact pick candidate
+kernel (0.5 s) on every version. Total compile time grows with the
+pipeline count; nothing compiles every pipeline unless the host calls
+`prewarm_all`.
+
+Charts on their own (scenes of `value_label_measure.rs`, export, one per
+process, three runs): on the M4 every scene that exists in 0.19.8 draws
+its first frame and first pick within its spread or a few per cent of
+0.19.8; on lavapipe the same, except `radar-plain`'s first frame (1.76 s
+to 2.17 s). The 0.20 charts (genomic track and range bars, tree, tile
+matrix, polygons, ribbons) draw their first frame in 0.09–0.35 s on the
+M4. A page of eight existing charts drawn through the on-screen path
+(`prepare_registered`, paint, wait) on lavapipe: first page 11.8 s
+(0.19.8) to 14.0 s, the same pipelines compiling 30–60 % slower
+(column header reads, material shading, stroke floors in the shared
+fragments); the M4 shows +3 % for the same eight charts (export path).
+A compile log of that page shows no module of a chart the page does not
+draw (no tree, tile matrix, polygon, ribbon or genomic module), and the
+browser's background compile list (`browser_render_sources`) still names
+only the seven core modules of 0.19.8.

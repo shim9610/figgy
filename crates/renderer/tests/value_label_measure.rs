@@ -54,6 +54,9 @@
 //! `rgb-image` (#662) reads that matrix as each channel of an RGB image and
 //! `channel-image` as four channels of a channel image, each with its own
 //! colour and window.
+//! `contours-mercator` is a 64 x 48 grid filled and contoured at five
+//! levels on a Web Mercator y axis (the full shader set): its first pick
+//! compiles the field contour pick.
 
 use test_gpu::BlockOn as _;
 #[path = "support/gpu.rs"]
@@ -371,6 +374,71 @@ fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
             .with_x_segment_column(Some("pseg".into()));
         return (config, vec![series]);
     }
+    (config, vec![series])
+}
+
+/// The `contours-mercator` scene's columns: a 64 x 48 grid over longitude
+/// and latitude, one column of 48 values per longitude.
+fn contour_columns() -> Vec<(String, Vec<f64>)> {
+    let lon: Vec<f64> = (0..64).map(|c| -180.0 + 360.0 * c as f64 / 63.0).collect();
+    let lat: Vec<f64> = (0..48).map(|r| -60.0 + 135.0 * r as f64 / 47.0).collect();
+    let mut columns = vec![
+        ("cx".to_string(), lon.clone()),
+        ("cy".to_string(), lat.clone()),
+    ];
+    for (c, x) in lon.iter().enumerate() {
+        columns.push((
+            format!("cz{c}"),
+            lat.iter()
+                .map(|y| (x.to_radians() * 2.0).sin() * (y.to_radians() * 3.0).cos())
+                .collect(),
+        ));
+    }
+    columns
+}
+
+/// The `contours-mercator` series: the grid filled and contoured at five
+/// levels on a Web Mercator y axis, which the full shader set draws.
+fn contours(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::config::AxisScale;
+    use renderer::data_config::{
+        ContourConfig, DataLineStyleConfig, FieldFillConfig, FieldSeries, FillMode,
+        MatrixOrientation, MatrixRef, Shading,
+    };
+    config.colorbar = Some(renderer::default::default_colorbar_options());
+    config.bottom_x.min = -180.0;
+    config.bottom_x.max = 180.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.scale = AxisScale::WebMercator;
+        axis.min = -60.0;
+        axis.max = 75.0;
+        axis.major_spacing = 20.0;
+    }
+    let ids = (0..64).map(|c| format!("cz{c}")).collect();
+    let line = DataLineStyleConfig::new()
+        .with_line_style(renderer::line::LineStylePreset::Solid)
+        .with_line_color(Color::from_rgb8(20, 20, 20))
+        .with_line_width(1.5)
+        .with_fill(None)
+        .with_fill_color(None);
+    let series = SeriesConfig::new(
+        "contours",
+        "cx",
+        "cy",
+        DataRenderType::Field(
+            FieldSeries::new(MatrixRef::new(ids, MatrixOrientation::ColumnsAreX))
+                .with_fill(Some(
+                    FieldFillConfig::new()
+                        .with_mode(FillMode::Continuous)
+                        .with_shading(Shading::Flat)
+                        .with_opacity(1.0),
+                ))
+                .with_contour(Some(ContourConfig::new(
+                    vec![-0.6, -0.3, 0.0, 0.3, 0.6],
+                    line,
+                ))),
+        ),
+    );
     (config, vec![series])
 }
 
@@ -892,6 +960,7 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         "hic-diagonal" => hic(base_config(), true),
         "rgb-image" => image_scene(base_config(), false),
         "channel-image" => image_scene(base_config(), true),
+        "contours-mercator" => contours(base_config()),
         "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
             points(name, base_config())
         }
@@ -1334,6 +1403,11 @@ fn first_frame_and_first_pick() {
     }
     if name == "hexbin" {
         for (id, values) in hex_columns() {
+            r.add_column(id.as_str(), &values).unwrap();
+        }
+    }
+    if name == "contours-mercator" {
+        for (id, values) in contour_columns() {
             r.add_column(id.as_str(), &values).unwrap();
         }
     }

@@ -503,8 +503,26 @@ fn grid_value(c: u32, r: u32) -> GridValue {
 /// `grid_value` read from the table `offset` entries on: an image's green
 /// or blue channel (#139). The cell bounds are the lattice's, the table
 /// entry the channel's.
+///
+/// Read directly, each value with its column's header, rather than through
+/// `grid_column_in` and `grid_column_value`: the contour pick inlines its
+/// cell sample in every step of its walks, and Chromium's SwiftShader took
+/// about ten times as long (86 s against 9 s) to compile the full set's
+/// contour pick when that sample built the two `GridColumnRef` structs.
 fn grid_value_in(c: u32, r: u32, offset: u32) -> GridValue {
-    return grid_column_value(grid_column_in(c, offset), r);
+    var out: GridValue;
+    out.pair = vec2<f32>(0.0, 0.0);
+    out.valid = false;
+    if (c >= field.cols) {
+        return out;
+    }
+    let column = grid[c + offset];
+    if (r >= column.len) {
+        return out;
+    }
+    out.pair = pool_pair(column.base, r);
+    out.valid = true;
+    return out;
 }
 
 /// One constituent column of the grid, its header read once (#630): a
@@ -662,12 +680,11 @@ fn contour_sample_cells(x: CellHit, y: CellHit) -> ContourSample {
     }
     let c = select(x.index, y.index, columns_are_y);
     let r = select(y.index, x.index, columns_are_y);
-    let column0 = grid_column_in(c, 0u);
-    let column1 = grid_column_in(c + 1u, 0u);
-    let p00 = grid_column_value(column0, r);
-    let p10 = grid_column_value(column1, r);
-    let p01 = grid_column_value(column0, r + 1u);
-    let p11 = grid_column_value(column1, r + 1u);
+    // Four direct reads, not two `GridColumnRef`s (see `grid_value_in`).
+    let p00 = grid_value(c, r);
+    let p10 = grid_value(c + 1u, r);
+    let p01 = grid_value(c, r + 1u);
+    let p11 = grid_value(c + 1u, r + 1u);
     // One missing corner makes the whole cell unplaceable — a contour through
     // invented data is worse than a gap.
     if (!p00.valid || !p10.valid || !p01.valid || !p11.valid) {

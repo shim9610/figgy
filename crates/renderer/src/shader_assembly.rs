@@ -1259,6 +1259,12 @@ mod tests {
                 "{entry}"
             );
         }
+        // The contour pick's cell sample reads its four corners directly,
+        // not through `GridColumnRef`s: with them Chromium's SwiftShader
+        // compiled the full set's contour pick in 86 s instead of 9 s.
+        for entry in ["pick_field_contour", "fs_contour", "fs_floor_contour"] {
+            assert_eq!(inlined_copies(&full, entry, "grid_column_in"), 0, "{entry}");
+        }
     }
 
     /// Each value label entry reaches only its own label kind's placement
