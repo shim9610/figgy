@@ -36,6 +36,8 @@ pub(crate) fn arrow_style() -> ArrowStyle {
         line: annotation_line_style(),
         head_length: 10.0,
         head_width: 8.0,
+        head: crate::annotation::ArrowHead::Filled,
+        tail: crate::annotation::ArrowHead::None,
     }
 }
 
@@ -107,6 +109,7 @@ pub(crate) fn shape_style() -> ShapeStyle {
         border: annotation_line_style(),
         below: false,
         area: crate::annotation::ShapeArea::Plot,
+        pattern: None,
     }
 }
 

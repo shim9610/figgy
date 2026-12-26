@@ -17,6 +17,7 @@ impl PrepareContext<'_> {
             cfg,
             rt,
             primitives,
+            column_buffer,
             ..
         } = *s;
         let series = &s.series;
@@ -42,6 +43,9 @@ impl PrepareContext<'_> {
                 field_bg: scratch.field_bg.clone(),
                 charge: std::borrow::Cow::Owned(Arc::clone(&scratch.charge)),
                 drawable: scratch.drawable,
+                cells: u64::from(scratch.signature.params.cols)
+                    * u64::from(scratch.signature.params.rows),
+                pool_buffer: column_buffer,
             })
         } else {
             None

@@ -79,6 +79,27 @@ pub struct RadialSlice {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub children: Vec<RadialSlice>,
+    /// Whether the slice is drawn (#832). A hidden slice keeps its value
+    /// and so its angle, and the other slices keep theirs: its place stays
+    /// empty. It draws no surface, label or leader line, is not picked,
+    /// and [`RadialChart::step_selection`] passes over it. On a sunburst
+    /// it hides its own sector only; its children draw as before. `true`
+    /// by default and omitted on the wire while `true`.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default = "visible_default", skip_serializing_if = "is_visible")
+    )]
+    pub visible: bool,
+}
+
+#[cfg(feature = "serde")]
+fn visible_default() -> bool {
+    true
+}
+
+#[cfg(feature = "serde")]
+fn is_visible(visible: &bool) -> bool {
+    *visible
 }
 
 impl RadialSlice {
@@ -147,6 +168,12 @@ impl RadialSlice {
         self.children = children;
         self
     }
+
+    /// Sets [`Self::visible`], for chained construction.
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
 }
 
 impl RadialSlice {
@@ -163,6 +190,7 @@ impl RadialSlice {
             text: None,
             text_generated: false,
             children: Vec::new(),
+            visible: true,
         }
     }
     /// Set the slice's drawn text as the host's own (#313): `Some` is kept
@@ -173,6 +201,12 @@ impl RadialSlice {
     pub fn set_text(&mut self, text: Option<String>) {
         self.text = text;
         self.text_generated = false;
+    }
+
+    /// Whether the slice draws a sector (#832): it is visible and has a
+    /// value. Only such a slice is drawn, picked, labelled or stepped to.
+    pub(crate) fn is_drawn(&self) -> bool {
+        self.visible && self.value != 0.0
     }
 }
 
@@ -514,6 +548,12 @@ pub struct RadialStyle {
     pub gloss: f32,
     /// Finite pattern rotation in degrees, reduced modulo 360 by the renderer.
     pub texture_angle_degrees: f32,
+    /// A line or dot pattern over the fill and material (#790).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub pattern: Option<crate::FillPattern>,
 }
 
 impl RadialStyle {
@@ -626,6 +666,12 @@ impl RadialStyle {
         self.texture_angle_degrees = texture_angle_degrees;
         self
     }
+
+    /// Sets [`Self::pattern`], for chained construction.
+    pub fn with_pattern(mut self, pattern: Option<crate::FillPattern>) -> Self {
+        self.pattern = pattern;
+        self
+    }
 }
 
 impl RadialStyle {
@@ -652,6 +698,7 @@ impl RadialStyle {
             hover_brightness,
             gloss,
             texture_angle_degrees,
+            pattern,
         } = crate::defaults::radial_style();
         Self {
             material: Material::Ceramic,
@@ -671,6 +718,7 @@ impl RadialStyle {
             hover_brightness,
             gloss,
             texture_angle_degrees,
+            pattern,
         }
     }
 
@@ -704,6 +752,7 @@ impl RadialStyle {
             hover_brightness,
             gloss,
             texture_angle_degrees,
+            pattern,
         } = crate::defaults::radial_style();
         let RadialOutline {
             rim: _,
@@ -736,6 +785,7 @@ impl RadialStyle {
             hover_brightness,
             gloss,
             texture_angle_degrees,
+            pattern,
         }
     }
 }
@@ -765,6 +815,7 @@ impl RadialStyle {
             hover_brightness: _,
             gloss: _,
             texture_angle_degrees: _,
+            pattern: _,
         } = self;
         let RadialStyle {
             tilt_degrees: _,
@@ -784,6 +835,7 @@ impl RadialStyle {
             hover_brightness,
             gloss,
             texture_angle_degrees,
+            pattern,
         } = crate::defaults::radial_style();
         Self {
             material,
@@ -803,6 +855,7 @@ impl RadialStyle {
             hover_brightness,
             gloss,
             texture_angle_degrees,
+            pattern,
         }
     }
 }
@@ -1265,6 +1318,7 @@ fn validate_style(s: &RadialStyle) -> Result<(), crate::RuleKind> {
         || !range(s.hover_brightness, 0.0, 0.5)
         || !range(s.gloss, 0.0, 1.0)
         || !s.texture_angle_degrees.is_finite()
+        || !s.pattern.as_ref().is_none_or(crate::FillPattern::is_valid)
         || !range(s.outline.width, 0.0, 8.0)
         || !color(s.outline.color)
         || s.light.iter().map(|x| x * x).sum::<f32>() < 0.0001
@@ -1519,7 +1573,7 @@ impl RadialChart {
     /// and sunburst node with a value whose label is shown has its drawn text.
     pub fn labels_have_text(&self) -> bool {
         let has = |s: &RadialSlice| {
-            s.value == 0.0
+            !s.is_drawn()
                 || s.labels.unwrap_or(self.labels) == RadialLabels::None
                 || s.text.is_some()
         };
@@ -1528,7 +1582,7 @@ impl RadialChart {
     }
 
     /// Move the persistent selection to the next (or, `backwards`, the
-    /// previous) slice with a value: the main circle's slices in order, then
+    /// previous) drawn slice, visible and with a value: the main circle's slices in order, then
     /// the detail circle's children while a split is set (on a sunburst the
     /// centre ring's nodes, then each ring outward), wrapping at either
     /// end. From no selection, or one on a slice without a value, it starts
@@ -1552,13 +1606,13 @@ impl RadialChart {
         self.interaction.selected = next;
     }
     /// The targets [`Self::step_selection`] visits, in its order: group by
-    /// group, the nodes with a value in document order.
+    /// group, the drawn nodes (visible, with a value) in document order.
     fn steppable(&self) -> impl Iterator<Item = RadialTarget> + '_ {
         (0..self.group_count())
             .flat_map(move |group| {
                 (0..self.group_len(group)).map(move |index| RadialTarget { group, index })
             })
-            .filter(move |t| self.slice(*t).is_some_and(|s| s.value > 0.))
+            .filter(move |t| self.slice(*t).is_some_and(RadialSlice::is_drawn))
     }
 
     /// Zero values are retained in the model, but have no geometry or label.
@@ -1771,6 +1825,27 @@ mod tests {
         assert_eq!(serde_json::to_string(&back).unwrap(), json);
     }
 
+    /// A hidden slice (#832) round-trips; a visible one, and a document
+    /// written before the field, omit it and read visible.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_hidden_slice_round_trips_and_visible_is_omitted() {
+        let mut chart = crate::defaults::radial_chart().with_slices(vec![
+            RadialSlice::new("A", 1.0, Color::WHITE),
+            RadialSlice::new("B", 2.0, Color::WHITE),
+        ]);
+        let json = serde_json::to_value(&chart).unwrap();
+        assert!(json["slices"][0].get("visible").is_none());
+        let back: RadialChart = serde_json::from_value(json).unwrap();
+        assert!(back.slices.iter().all(|s| s.visible));
+        chart.slices[1].visible = false;
+        let json = serde_json::to_string(&chart).unwrap();
+        assert_eq!(json.matches(r#""visible":false"#).count(), 1);
+        let back: RadialChart = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, chart);
+        assert_eq!(serde_json::to_string(&back).unwrap(), json);
+    }
+
     #[cfg(feature = "serde")]
     #[test]
     fn a_document_without_an_outline_reads_no_outline() {
@@ -1829,6 +1904,35 @@ mod tests {
         c.interaction.selected = Some(m(2));
         c.step_selection(false);
         assert_eq!(c.interaction.selected, Some(m(2)));
+    }
+    /// A hidden slice (#832) is passed over like one without a value, and
+    /// needs no label text; a chart whose slices are all hidden still
+    /// validates (their angles stand) and has nothing to step to.
+    #[test]
+    fn hidden_slices_are_not_stepped_to_and_need_no_text() {
+        let m = RadialTarget::main;
+        let mut c = RadialChart::new().with_slices(vec![
+            RadialSlice::new("A", 1.0, Color::WHITE),
+            RadialSlice::new("B", 1.0, Color::WHITE).with_visible(false),
+            RadialSlice::new("C", 1.0, Color::WHITE),
+        ]);
+        c.format_labels();
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            c.step_selection(false);
+            seen.push(c.interaction.selected.unwrap());
+        }
+        assert_eq!(seen, [m(0), m(2), m(0)]);
+        c.slices[1].text = None;
+        assert!(c.labels_have_text());
+        c.slices[0].text = None;
+        assert!(!c.labels_have_text());
+        c.format_labels();
+        c.slices.iter_mut().for_each(|s| s.visible = false);
+        assert!(c.validate_rule().is_ok());
+        c.interaction.selected = Some(m(0));
+        c.step_selection(false);
+        assert_eq!(c.interaction.selected, Some(m(0)));
     }
     #[test]
     fn radial_rejects_invalid_values_and_materials() {

@@ -490,8 +490,12 @@ impl FiggyPage {
         background: JsValue,
     ) -> Result<FiggyExportStep, JsValue> {
         let background = export_background(&background)?;
-        self.radial(chart)?
-            .begin_export(ExportFormat::Png, scale, background)
+        self.radial(chart)?.begin_export(
+            ExportFormat::Png,
+            scale,
+            background,
+            renderer::VectorData::Image,
+        )
     }
 }
 
@@ -579,14 +583,16 @@ impl RadialCtx<'_> {
         Ok((Some(key.element_id()), data_area))
     }
 
-    /// Begin the chart's export as `format` at `scale ×` its logical size.
+    /// Begin the chart's export as `format` at `scale ×` its logical size,
+    /// its slices written as `vector_data` in SVG and PDF (#792).
     fn begin_export(
         &mut self,
         format: ExportFormat,
         scale: f32,
         background: RadialExportBackground,
+        vector_data: renderer::VectorData,
     ) -> Result<FiggyExportStep, JsValue> {
-        let options = renderer::ExportOptions::document(scale);
+        let options = renderer::ExportOptions::document(scale).with_vector_data(vector_data);
         let size = self.s.size;
         let mut chart = self.renderer.radial_chart(self.s.radial).map_err(js_err)?;
         let state = match format {
@@ -605,13 +611,15 @@ impl RadialCtx<'_> {
     }
 
     /// [`Self::begin_export`] over the document's own background: what
-    /// the page's `_beginExport` begins for a radial chart.
+    /// the page's `_beginExport` (slices as an image) and
+    /// `_beginExportMarks` (slices as paths) begin for a radial chart.
     pub(super) fn begin_document_export(
         &mut self,
         format: ExportFormat,
         scale: f32,
+        vector_data: renderer::VectorData,
     ) -> Result<FiggyExportStep, JsValue> {
-        self.begin_export(format, scale, RadialExportBackground::Document)
+        self.begin_export(format, scale, RadialExportBackground::Document, vector_data)
     }
 }
 
@@ -669,6 +677,36 @@ impl RadialCtx<'_> {
             .filter_map(|(hit, id)| Some(entry(&id, f.decoration_selection_box(c, hit)?)))
             .collect::<Vec<_>>();
         to_js(&values)
+    }
+
+    /// Where the chart is drawn (#832): the main circle and every drawn
+    /// slice label's bounds, in physical canvas pixels like
+    /// [`Self::decorations`], from the renderer's own layout
+    /// (`RadialChartRef::layout`).
+    pub(crate) fn layout(&self) -> Result<JsValue, JsValue> {
+        let k = self.surface_scale();
+        let l = self
+            .renderer
+            .radial_chart_ref(self.s.radial)
+            .and_then(|radial| radial.layout(self.s.size))
+            .map_err(js_err)?;
+        let labels = l
+            .labels
+            .iter()
+            .map(|(t, r)| {
+                json!({
+                    "group": t.group,
+                    "index": t.index,
+                    "rect": [r.x * k, r.y * k, r.width * k, r.height * k],
+                })
+            })
+            .collect::<Vec<_>>();
+        to_js(&json!({
+            "center": [l.center[0] * k, l.center[1] * k],
+            "inner_radius": l.inner_radius * k,
+            "outer_radius": l.outer_radius * k,
+            "labels": labels,
+        }))
     }
 
     /// Select a decoration by the id `hitTest` reported, or none.
@@ -1434,6 +1472,15 @@ impl FiggyPage {
     #[wasm_bindgen(js_name = radialDecorations, unchecked_return_type = "FiggyDecorationBox[]")]
     pub fn radial_decorations(&mut self, chart: &str) -> Result<JsValue, JsValue> {
         self.radial(chart)?.decorations()
+    }
+
+    /// Where the chart is drawn (#832): `{ center, inner_radius,
+    /// outer_radius, labels: [{ group, index, rect }] }` in physical canvas
+    /// pixels, the circle at rest and each drawn slice label's bounds with
+    /// its leader line, as every frame draws them.
+    #[wasm_bindgen(js_name = radialLayout, unchecked_return_type = "FiggyRadialLayout")]
+    pub fn radial_layout(&mut self, chart: &str) -> Result<JsValue, JsValue> {
+        self.radial(chart)?.layout()
     }
 
     /// Select a decoration by the id `hitTest` reported, or none.

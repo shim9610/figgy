@@ -1083,6 +1083,28 @@ statistics ([details](API.md#entry-points-and-input-contracts)).
 a chart. See the [bar guide](CATEGORICAL.md) or run
 `cargo run -p figgy-renderer --example categorical_gallery -- target/categorical-gallery`.
 
+### Fill patterns
+
+`CategoryBarStyle::pattern`, `BoxPlotStyle::pattern` and
+`RadialStyle::pattern` draw a `FillPattern` over a bar's, range bar's,
+box's or slice's fill, under its outline and over any material
+([#790](https://github.com/shim9610/figgy/issues/790)):
+`FillPattern::new(FillPatternKind::DiagonalCross).with_spacing(6.0)`. The
+kinds are `Diagonal`, `AntiDiagonal`, `Horizontal`, `Vertical`, `Cross`,
+`DiagonalCross` and `Dots`; `spacing` (2 to 64) and `line_width` (0.25 up
+to the spacing, a dot's diameter) are in logical pixels, so a 2x or 3x
+export shows the 1x pattern. `with_color(Some(c))` draws the lines in `c`;
+without a colour they darken the fill, or lighten a fill darker than
+luminance 0.2. A per-bar override's style carries its own pattern. The
+pattern is appearance only: it moves no pick, extent or label. A legend
+swatch built by `series_symbol_segments` draws the series' pattern, scaled
+to three periods across the swatch (`RichSegment::swatch_pattern`); a
+legend written before the series had a pattern is reported by
+`Config::legend_warnings` until `update_legend_symbols_preserving_text`
+refreshes it. Violins draw no pattern. With `VectorData::Marks` a
+patterned fill is written as an SVG `<pattern>` or a PDF tiling pattern,
+one per distinct pattern and colour. `Material::Hatch` stays as it was.
+
 ### Radial charts
 
 A radial chart of a `Renderer` (`register_radial_chart`, then
@@ -1511,6 +1533,8 @@ overlaps blend twice, as they do in the PNG. A fill is one path per chunk
 of pieces, so where a fill to another series crosses itself the overlap
 blends once instead of twice. A bar is written flat: a bar material other
 than `Material::Flat` fails with `FiggyError::VectorDataUnsupported`. A
+fill pattern (#790) is written over the flat fill as an SVG `<pattern>` or
+a PDF tiling pattern, under the outline. A
 picked bar's, box's or violin's emphasis is written by writing what lies
 under its inside again, clipped to it, with every colour brightened by the
 emphasis, so marks drawn over it (a median, a mean, raw points) stay
@@ -1521,12 +1545,29 @@ written flat and without value labels: a box material other than
 `Material::Flat`, or value labels with text, fails with
 `FiggyError::VectorDataUnsupported`. A picked violin's or box's emphasis
 costs one more pass over the panel's layers for each earlier highlight it
-overlaps, doubling with each. The marks are read back in chunks of
+overlaps, doubling with each. A heat map (`Field`) on a rectangular lattice
+with a flat continuous fill is written as rectangles (#792): each cell's
+edges and colour come from the field draw's own functions, neighbours of
+one colour along a row are one rectangle, an opaque cell reaches half an
+output pixel under its right and lower neighbours so viewers show no seam,
+and a picked cell's outline is written as four rectangles inside it.
+Interpolated shading, a banded fill, a hexagonal lattice and contour lines
+fail with `FiggyError::VectorDataUnsupported`. The file grows with the
+distinct runs of cells, about 60 bytes each in SVG; there is no cell
+limit. The marks are read back in chunks of
 `VECTOR_MARKS_CHUNK_BYTES` (4 MiB), so a series of any length is written
 whole. A document with any other series kind, a polar, ternary or 3D chart,
 or a draw style other than `Precise` fails with
-`FiggyError::VectorDataUnsupported`, and so does a radial chart's export,
-whose slices are an image (its `series_id` is empty, #792); the default,
+`FiggyError::VectorDataUnsupported`. A radial chart's export writes flat
+slices as paths (#792): each slice's two arcs and two edges (a ring for a
+whole turn), moved out by its explode, in its colour brightened by its
+emphasis, its fill pattern over it and its outline bands over that, the
+rim's band one outline width wide and the separators' half of it. The
+frame's band narrows towards 1/√2 of its width on diagonals; the file's
+is one width all round, which differs by under a pixel at the usual
+widths. Slices that are not flat (a material other than `Flat`, a tilt,
+depth, a shadow or rounded corners) fail with the same error, its
+`series_id` empty; the default,
 `VectorData::Image`, writes the same bytes as before, except that a panel
 group without series no longer carries an empty data image. The PDF holds the same marks as the SVG: a
 marker is written as its outline's path, and each emphasis pass is a
@@ -2391,6 +2432,22 @@ x에서 픽셀로의 매핑(x 범위, 장치 픽셀 단위 플롯 너비, x 방�
 [API 사용법](CATEGORICAL.md#한국어-사용법)을 참고하거나
 `cargo run -p figgy-renderer --example categorical_gallery -- target/categorical-gallery`로 예제 PNG를 만든다.
 
+### 채우기 무늬
+
+`CategoryBarStyle::pattern`, `BoxPlotStyle::pattern`, `RadialStyle::pattern`은 막대, 범위 막대, 박스,
+조각의 채우기 위에 `FillPattern`을 그린다. 무늬는 외곽선 아래, 재질 위에 놓인다
+([#790](https://github.com/shim9610/figgy/issues/790)). 예:
+`FillPattern::new(FillPatternKind::DiagonalCross).with_spacing(6.0)`. 종류는 `Diagonal`, `AntiDiagonal`,
+`Horizontal`, `Vertical`, `Cross`, `DiagonalCross`, `Dots`이다. `spacing`(2~64)과 `line_width`(0.25부터
+간격까지, 점이면 지름)는 논리 픽셀 단위라서 2배, 3배 내보내기도 1배와 같은 무늬를 그린다.
+`with_color(Some(c))`를 주면 선을 `c`로 그린다. 색이 없으면 채우기를 어둡게 하고, 휘도 0.2보다 어두운
+채우기는 밝게 한다. 막대별 덮어쓰기 스타일은 자기 무늬를 가진다. 무늬는 겉모습일 뿐이라 선택, 범위, 라벨을
+옮기지 않는다. `series_symbol_segments`로 만든 범례 견본은 시리즈의 무늬를 견본 폭에 세 주기가 들어가게
+줄여 그린다(`RichSegment::swatch_pattern`). 시리즈에 무늬를 넣기 전에 만든 범례는
+`Config::legend_warnings`가 알려 주고, `update_legend_symbols_preserving_text`로 새로 고친다. 바이올린에는
+무늬를 그리지 않는다. `VectorData::Marks`로 내보내면 무늬가 있는 채우기는 SVG `<pattern>`이나 PDF 타일링
+패턴으로 쓰고, 무늬와 색이 다를 때마다 하나씩 만든다. `Material::Hatch`는 그대로다.
+
 ### 원형 차트
 
 `Renderer`의 원형 차트(`register_radial_chart`로 등록하고 `radial_chart(id)`로 다룬다)는
@@ -2649,7 +2706,7 @@ std::fs::write("/tmp/out.pdf", pdf)?;
 
 SVG의 `viewBox`는 실제 픽셀 단위이고 `width`·`height`는 PDF 페이지처럼 논리 크기를 포인트로 나타낸다(1 px = 0.75 pt). 따라서 2배 출력은 페이지 크기가 같고 이미지 해상도만 두 배가 된다. `scale`은 PNG 출력과 같은 범위로 제한한다. `ExportOptions::with_clear`로 정한 배경색은 맨 아래에 사각형으로 그린다. 두 출력은 문서 전체를 받으며 `ExportOptions::panel`은 `FiggyError::InvalidConfig`로 거부한다. 출력 함수는 모두 비동기이고, 네이티브 호스트는 `_blocking` 함수도 쓸 수 있다([GPU 결과](#gpu-결과-비동기-동기-확인)). `WindowedRenderer`에도 같은 메서드가 있다. 스트리밍 원본을 쓰는 시리즈는 PNG 출력처럼 `FiggyError::ColumnNotResident`로 거부한다.
 
-`ExportOptions::with_vector_data(VectorData::Marks)`를 주면 SVG와 PDF 출력이 데이터 이미지 대신 데이터 마크를 벡터로 쓴다([#752](https://github.com/shim9610/figgy/issues/752)). 마크의 위치와 스타일은 그리기와 같은 셰이더 코드로 GPU가 정하므로, 파일에는 PNG에 그려지는 모습이 그대로 담긴다. 마크로 쓰는 시리즈는 xy 시리즈의 마커(모든 모양, 스타일 표, 개별 지정, 색·크기 매핑, 선택 링), 선(실선과 점선, 직선과 계단, 빠진 값은 끊김), 기준선이나 다른 시리즈까지의 면적 채우기, 에러바(스타일 표 포함), 줄기(stem), 히스토그램(테두리가 있는 막대와, 한 픽셀보다 좁은 막대의 외곽선), 범주 막대와 범위 막대(둥근 모서리, 테두리, 수염, 연결선, 진행 페이드), 박스 플롯(노치가 있는 몸통, 수염, 캡, 중앙값, 평균, 이상치), 바이올린(대칭과 반쪽, 외곽선 포함)과 원시 점, 그리고 각각의 선택 강조다. 불투명한 실선은 경로 하나로 쓴다. 반투명한 선과 에러바는 조각마다 경로를 따로 써서, PNG처럼 겹친 곳이 두 번 섞인다. 면적 채우기는 청크마다 경로 하나라서, 다른 시리즈까지의 채우기가 서로 교차해 겹치는 곳은 PNG와 달리 한 번만 섞인다. 막대는 평면 재질로 쓰며, `Material::Flat`이 아닌 재질은 `FiggyError::VectorDataUnsupported`로 거부한다. 선택한 막대, 박스, 바이올린의 강조는 그 안쪽 아래에 있는 것을 안쪽으로 잘라 다시 쓰면서 모든 색을 강조 밝기만큼 밝게 해서 쓴다. 그래서 위에 그려진 중앙값, 평균, 원시 점이 가려지지 않고, 겹친 강조는 PNG처럼 밝기가 더해진다. 겹친 이전 강조 하나마다 패널의 레이어를 다시 쓰는 횟수가 두 배가 된다. 박스 플롯은 평면 재질로, 값 라벨 없이 쓰며, `Material::Flat`이 아닌 재질이나 글자가 있는 값 라벨은 `FiggyError::VectorDataUnsupported`로 거부한다. 범위 막대의 진행 분할 너머처럼 배경이 비치는 곳은 강조 밝기를 불투명도로 한 흰색으로 써서, 밝은 색 위에서는 PNG보다 조금 덜 밝다. 마크는 `VECTOR_MARKS_CHUNK_BYTES`(4 MiB) 단위로 나눠 읽으므로 길이와 상관없이 모든 점을 쓴다. 그 밖의 시리즈 종류, 극좌표·삼원·3D 차트, `Precise`가 아닌 그리기 스타일이 있으면 `FiggyError::VectorDataUnsupported`로 실패한다. 원형 차트의 조각은 이미지라서, 원형 차트의 내보내기도 같은 오류로 실패한다(`series_id`는 빈 문자열, #792). 기본값 `VectorData::Image`는 이전과 같은 바이트를 쓰되, 시리즈가 없는 패널 묶음에는 빈 데이터 이미지를 더 이상 넣지 않는다. PDF에는 SVG와 같은 마크가 들어간다. 마커는 윤곽선 경로로 쓰고, 강조를 다시 쓰는 단계 하나하나는 선택한 영역의 클립 안에 그리는 투명 그룹이라서, SVG가 그룹을 자르듯 클립의 안티에일리어싱 가장자리가 그 단계 전체에 한 번만 적용된다. 웹 페이지에서는 `exportSvg(scale, { vectorData: "marks" })`와 `exportPdf(scale, { vectorData: "marks" })`로 같은 출력을 요청한다([WASM.md](WASM.md)).
+`ExportOptions::with_vector_data(VectorData::Marks)`를 주면 SVG와 PDF 출력이 데이터 이미지 대신 데이터 마크를 벡터로 쓴다([#752](https://github.com/shim9610/figgy/issues/752)). 마크의 위치와 스타일은 그리기와 같은 셰이더 코드로 GPU가 정하므로, 파일에는 PNG에 그려지는 모습이 그대로 담긴다. 마크로 쓰는 시리즈는 xy 시리즈의 마커(모든 모양, 스타일 표, 개별 지정, 색·크기 매핑, 선택 링), 선(실선과 점선, 직선과 계단, 빠진 값은 끊김), 기준선이나 다른 시리즈까지의 면적 채우기, 에러바(스타일 표 포함), 줄기(stem), 히스토그램(테두리가 있는 막대와, 한 픽셀보다 좁은 막대의 외곽선), 범주 막대와 범위 막대(둥근 모서리, 테두리, 수염, 연결선, 진행 페이드), 박스 플롯(노치가 있는 몸통, 수염, 캡, 중앙값, 평균, 이상치), 바이올린(대칭과 반쪽, 외곽선 포함)과 원시 점, 그리고 각각의 선택 강조다. 불투명한 실선은 경로 하나로 쓴다. 반투명한 선과 에러바는 조각마다 경로를 따로 써서, PNG처럼 겹친 곳이 두 번 섞인다. 면적 채우기는 청크마다 경로 하나라서, 다른 시리즈까지의 채우기가 서로 교차해 겹치는 곳은 PNG와 달리 한 번만 섞인다. 막대는 평면 재질로 쓰며, `Material::Flat`이 아닌 재질은 `FiggyError::VectorDataUnsupported`로 거부한다. 채우기 무늬(#790)는 평면 채우기 위, 외곽선 아래에 SVG `<pattern>`이나 PDF 타일링 패턴으로 쓴다. 선택한 막대, 박스, 바이올린의 강조는 그 안쪽 아래에 있는 것을 안쪽으로 잘라 다시 쓰면서 모든 색을 강조 밝기만큼 밝게 해서 쓴다. 그래서 위에 그려진 중앙값, 평균, 원시 점이 가려지지 않고, 겹친 강조는 PNG처럼 밝기가 더해진다. 겹친 이전 강조 하나마다 패널의 레이어를 다시 쓰는 횟수가 두 배가 된다. 직사각형 격자에 평면 연속 채우기를 쓰는 히트맵(`Field`)은 사각형으로 쓴다(#792). 칸의 경계와 색은 필드 그리기의 함수로 정하고, 한 행에서 같은 색이 이어지는 칸은 사각형 하나로 합친다. 불투명한 칸은 오른쪽과 아래 이웃 밑으로 출력 픽셀 반만큼 더 뻗어서 뷰어에 이음매가 보이지 않는다. 선택한 칸의 외곽선은 칸 안쪽의 사각형 네 개로 쓴다. 보간 셰이딩, 구간 채우기, 육각 격자, 등고선은 `FiggyError::VectorDataUnsupported`로 거부한다. 파일 크기는 서로 다른 칸 묶음 수에 비례하며(SVG에서 하나에 약 60바이트), 칸 수 제한은 없다. 박스 플롯은 평면 재질로, 값 라벨 없이 쓰며, `Material::Flat`이 아닌 재질이나 글자가 있는 값 라벨은 `FiggyError::VectorDataUnsupported`로 거부한다. 범위 막대의 진행 분할 너머처럼 배경이 비치는 곳은 강조 밝기를 불투명도로 한 흰색으로 써서, 밝은 색 위에서는 PNG보다 조금 덜 밝다. 마크는 `VECTOR_MARKS_CHUNK_BYTES`(4 MiB) 단위로 나눠 읽으므로 길이와 상관없이 모든 점을 쓴다. 그 밖의 시리즈 종류, 극좌표·삼원·3D 차트, `Precise`가 아닌 그리기 스타일이 있으면 `FiggyError::VectorDataUnsupported`로 실패한다. 원형 차트는 평면 조각을 경로로 쓴다(#792). 조각마다 호 두 개와 변 두 개(한 바퀴 전체면 고리)를 explode만큼 옮겨, 강조만큼 밝힌 색으로 채우고, 그 위에 채우기 무늬, 그 위에 외곽선 띠를 쓴다. 테두리 띠는 외곽선 너비, 구분선 띠는 그 절반이다. 화면의 띠는 대각선 방향에서 너비의 1/√2까지 좁아지고 파일의 띠는 어디서나 같은 너비라서, 보통 너비에서는 1픽셀 미만으로 다르다. 평면이 아닌 조각(`Flat`이 아닌 재질, 기울기, 두께, 그림자, 둥근 모서리)은 같은 오류로 실패한다(`series_id`는 빈 문자열). 기본값 `VectorData::Image`는 이전과 같은 바이트를 쓰되, 시리즈가 없는 패널 묶음에는 빈 데이터 이미지를 더 이상 넣지 않는다. PDF에는 SVG와 같은 마크가 들어간다. 마커는 윤곽선 경로로 쓰고, 강조를 다시 쓰는 단계 하나하나는 선택한 영역의 클립 안에 그리는 투명 그룹이라서, SVG가 그룹을 자르듯 클립의 안티에일리어싱 가장자리가 그 단계 전체에 한 번만 적용된다. 웹 페이지에서는 `exportSvg(scale, { vectorData: "marks" })`와 `exportPdf(scale, { vectorData: "marks" })`로 같은 출력을 요청한다([WASM.md](WASM.md)).
 
 원형 차트는 `renderer.radial_chart(id)?.export_svg(size, options)`와 `export_pdf`(동기 버전 `export_svg_blocking` / `export_pdf_blocking`)로 내보낸다. 조각과 배경은 이미지 한 장이고, 제목, 라벨과 그 지시선, 분할 원을 잇는 선, 주석은 벡터로 기록한다. 내부 라벨은 모두 PNG에서와 같은 위치에 모든 조각 위로 그리며, 선택 상자는 그리지 않는다.
 

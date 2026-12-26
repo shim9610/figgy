@@ -568,6 +568,47 @@ mod break_map_tests {
         assert!(crate::tick::piece_ticks(&axis(-0.15, 25.2, &[(0.25, 19.6)], 0.04)).is_none());
     }
 
+    // #831: a cut sets the tick interval of the piece above it; the other
+    // pieces plan their own, and an axis without one keeps one grid.
+    #[test]
+    fn a_cut_sets_the_tick_interval_of_the_piece_above_it() {
+        let mut a = axis(0.0, 1000.0, &[(10.0, 500.0)], 0.04);
+        a.major_spacing = 2.0;
+        assert!(crate::tick::piece_ticks(&a).is_none());
+        a.breaks.as_mut().unwrap().ranges[0].interval_after = Some(100.0);
+        let (pieces, count) = crate::tick::piece_ticks(&a).expect("pieces of their own");
+        assert_eq!(count, 2);
+        assert_eq!(pieces[0].spacing, 2.0, "{:?}", &pieces[..count]);
+        assert_eq!(pieces[1].spacing, 100.0, "{:?}", &pieces[..count]);
+        let majors: Vec<f64> = crate::tick::major_ticks(&a).collect();
+        assert_eq!(
+            majors,
+            vec![
+                0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 500.0, 600.0, 700.0, 800.0, 900.0, 1000.0
+            ]
+        );
+        // An interval the piece cannot walk falls back to a nice step of
+        // its own.
+        a.breaks.as_mut().unwrap().ranges[0].interval_after = Some(-1.0);
+        let (pieces, count) = crate::tick::piece_ticks(&a).expect("pieces of their own");
+        assert!(
+            pieces[1].spacing > 2.0 && pieces[1].spacing <= 500.0,
+            "{:?}",
+            &pieces[..count]
+        );
+        // An inverted axis, and a cut written high to low, pair the interval with the same piece.
+        let mut r = axis(0.0, 1000.0, &[(500.0, 10.0)], 0.04);
+        r.inverted = true;
+        r.major_spacing = 2.0;
+        r.breaks.as_mut().unwrap().ranges[0].interval_after = Some(100.0);
+        let majors: Vec<f64> = crate::tick::major_ticks(&r).collect();
+        assert!(
+            majors.contains(&600.0) && majors.contains(&4.0),
+            "{majors:?}"
+        );
+        assert!(!majors.contains(&502.0), "{majors:?}");
+    }
+
     #[test]
     fn piece_sizing_is_validated() {
         use crate::config::{AxisBreakStyle, PieceSizing};

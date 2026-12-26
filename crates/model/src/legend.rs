@@ -54,21 +54,24 @@ pub enum LegendEntryKind {
 }
 
 /// The compact legend character for a [`ScatterShape`]. Exact geometric
-/// glyphs are used only when the bundled Liberation Sans face covers them;
-/// pentagon/hexagon/octagon fall back to familiar marker-code letters.
+/// glyphs are used where a bundled face covers them: Liberation Sans has the
+/// filled triangles, and the open ones (`△ ▽ ◁ ▷`) draw from the bundled
+/// math face through the per-character fallback (#824), so an open and a
+/// filled triangle differ in the legend as they do in the chart.
+/// Pentagon/hexagon/octagon fall back to familiar marker-code letters.
 pub fn scatter_shape_char(shape: &ScatterShape) -> char {
     match shape {
         ScatterShape::Circle => '○',
         ScatterShape::CircleFilled => '●',
         ScatterShape::Square => '□',
         ScatterShape::SquareFilled => '■',
-        ScatterShape::Triangle => '▲',
+        ScatterShape::Triangle => '△',
         ScatterShape::TriangleFilled => '▲',
-        ScatterShape::TriangleDown => '▼',
+        ScatterShape::TriangleDown => '▽',
         ScatterShape::TriangleDownFilled => '▼',
-        ScatterShape::TriangleLeft => '◄',
+        ScatterShape::TriangleLeft => '◁',
         ScatterShape::TriangleLeftFilled => '◄',
-        ScatterShape::TriangleRight => '►',
+        ScatterShape::TriangleRight => '▷',
         ScatterShape::TriangleRightFilled => '►',
         ScatterShape::Diamond => '◊',
         ScatterShape::DiamondFilled => '♦',
@@ -364,22 +367,35 @@ fn scatter_symbol(shape: &ScatterShape, color: Color) -> Vec<RichSegment> {
     )]
 }
 
+/// A filled swatch: the filled square glyph, with the series' fill pattern
+/// drawn over it (#790).
+fn swatch_symbol(color: Color, pattern: Option<crate::FillPattern>) -> Vec<RichSegment> {
+    scatter_symbol(&ScatterShape::SquareFilled, color)
+        .into_iter()
+        .map(|segment| segment.with_swatch_pattern(pattern))
+        .collect()
+}
+
 /// Line + point sample: rule — glyph — rule, the three fields summing to
 /// exactly [`SYMBOL_FIELD_EM`] so the combined mark is as long as a lone
 /// line mark.
+///
+/// The rules take the line's colour and the glyph the points' colour, so a
+/// series whose line and points differ shows both (#824).
 fn line_scatter_symbol_with_style(
     shape: &ScatterShape,
-    color: Color,
+    line_color: Color,
+    point_color: Color,
     style: LineStylePreset,
     band: Option<Color>,
     width_px: Option<f32>,
 ) -> Vec<RichSegment> {
     let glyph_em = 0.7;
     let rule_em = (SYMBOL_FIELD_EM - glyph_em) * 0.5;
-    let rule = |width_em| styled_rule(width_em, color, style, band, width_px);
+    let rule = |width_em| styled_rule(width_em, line_color, style, band, width_px);
     vec![
         rule(rule_em),
-        RichSegment::fielded(scatter_shape_char(shape), glyph_em, Some(color)),
+        RichSegment::fielded(scatter_shape_char(shape), glyph_em, Some(point_color)),
         rule(rule_em),
     ]
 }
@@ -411,6 +427,7 @@ pub fn symbol_segments(kind: &LegendEntryKind, color: Color) -> Vec<RichSegment>
         LegendEntryKind::Scatter => scatter_symbol(&ScatterShape::CircleFilled, color),
         LegendEntryKind::LineScatter => line_scatter_symbol_with_style(
             &ScatterShape::CircleFilled,
+            color,
             color,
             LineStylePreset::Solid,
             None,
@@ -616,17 +633,17 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
             Some(tree.line.line_width),
         ),
         // A category bar is a filled swatch like a histogram bar.
-        DataRenderType::CategoryBars(CategoryBarSeries { color, .. }) => {
-            scatter_symbol(&ScatterShape::SquareFilled, *color)
+        DataRenderType::CategoryBars(CategoryBarSeries { color, style, .. }) => {
+            swatch_symbol(*color, style.pattern)
         }
         // A box is a filled swatch in the box colour, like a bar.
-        DataRenderType::BoxPlot(BoxSeries { color, .. }) => {
-            scatter_symbol(&ScatterShape::SquareFilled, *color)
+        DataRenderType::BoxPlot(BoxSeries { color, style, .. }) => {
+            swatch_symbol(*color, style.pattern)
         }
         // A range bar is a filled swatch in the series colour, like a bar;
         // direction and state colours are read from the bars.
-        DataRenderType::RangeBars(RangeBarSeries { color, .. }) => {
-            scatter_symbol(&ScatterShape::SquareFilled, *color)
+        DataRenderType::RangeBars(RangeBarSeries { color, style, .. }) => {
+            swatch_symbol(*color, style.pattern)
         }
         // A ribbon band reads as a filled swatch and a ribbon stroke as the
         // line it is drawn with (#649).
@@ -663,6 +680,7 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
                 Some(scatter) => line_scatter_symbol_with_style(
                     &scatter.point_shape,
                     radar.color,
+                    radar.color,
                     LineStylePreset::Solid,
                     band,
                     Some(line.line_width),
@@ -687,6 +705,7 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
         }) => line_scatter_symbol_with_style(
             &scatter.point_shape,
             line.line_color,
+            scatter.point_color,
             line.line_style,
             line_fill_band(line),
             Some(line.line_width),
@@ -712,6 +731,7 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
                 (Some(scatter), Some(line)) => line_scatter_symbol_with_style(
                     &scatter.point_shape,
                     line.line_color,
+                    scatter.point_color,
                     line.line_style,
                     band,
                     Some(line.line_width),
@@ -1052,14 +1072,15 @@ fn colors_within(a: &[RichSegment], b: &[RichSegment]) -> bool {
 }
 
 /// Whether two symbol segments draw the same mark: the same glyph or rule,
-/// dash, thickness and field width. Colours, text style and the series tag
-/// are not part of the mark.
+/// dash, thickness, field width and swatch fill pattern (#790). Colours,
+/// text style and the series tag are not part of the mark.
 fn same_mark_segment(a: &RichSegment, b: &RichSegment) -> bool {
     a.text == b.text
         && a.rule == b.rule
         && a.rule_dash == b.rule_dash
         && a.rule_thickness_em == b.rule_thickness_em
         && a.field_em == b.field_em
+        && a.swatch_pattern == b.swatch_pattern
 }
 
 /// The entries of `content` whose symbol names a series but does not draw
@@ -1307,6 +1328,69 @@ mod tests {
     use crate::data_config::DataLineStyleConfig;
     use crate::line::LineStylePreset;
     use crate::text::TextAlign;
+
+    /// An open triangle's legend sign differs from the filled one's, in
+    /// every direction, as circles, squares and diamonds already did (#824).
+    #[test]
+    fn open_and_filled_shapes_have_their_own_signs() {
+        for (open, filled) in [
+            (ScatterShape::Triangle, ScatterShape::TriangleFilled),
+            (ScatterShape::TriangleDown, ScatterShape::TriangleDownFilled),
+            (ScatterShape::TriangleLeft, ScatterShape::TriangleLeftFilled),
+            (
+                ScatterShape::TriangleRight,
+                ScatterShape::TriangleRightFilled,
+            ),
+            (ScatterShape::Circle, ScatterShape::CircleFilled),
+            (ScatterShape::Square, ScatterShape::SquareFilled),
+            (ScatterShape::Diamond, ScatterShape::DiamondFilled),
+        ] {
+            assert_ne!(
+                scatter_shape_char(&open),
+                scatter_shape_char(&filled),
+                "{open:?} and {filled:?}"
+            );
+        }
+    }
+
+    /// A line with markers shows the line's colour on its rules and the
+    /// points' colour on its glyph, not one colour for both (#824).
+    #[test]
+    fn line_with_markers_keeps_both_colours() {
+        let (line, points) = (
+            Color::new(0.0, 0.0, 1.0, 1.0),
+            Color::new(1.0, 0.0, 0.0, 1.0),
+        );
+        let cfg = SeriesConfig {
+            render_type: DataRenderType::Xy(crate::data_config::XySeries {
+                scatter: Some(crate::data_config::DataScatterStyleConfig {
+                    outline_color: None,
+                    outline_width: None,
+                    ground: None,
+                    point_color: points,
+                    point_shape: ScatterShape::Circle,
+                    point_size: 3.0,
+                    point_style_table: None,
+                    point_style_index_column: None,
+                    point_style_overrides: None,
+                    point_color_map: None,
+                    point_size_map: None,
+                }),
+                line: Some(DataLineStyleConfig {
+                    line_color: line,
+                    ..crate::defaults::data_line_style_config()
+                }),
+                errors: None,
+                stem: None,
+            }),
+            ..line_cfg(line)
+        };
+        let segs = series_symbol_segments(&cfg, None);
+        assert_eq!(segs.len(), 3);
+        assert_eq!(segs[0].color, Some(line), "left rule");
+        assert_eq!(segs[1].color, Some(points), "glyph");
+        assert_eq!(segs[2].color, Some(line), "right rule");
+    }
 
     fn line_cfg(color: Color) -> SeriesConfig {
         line_cfg_style(color, LineStylePreset::Solid)
@@ -2073,6 +2157,47 @@ mod mismatch_tests {
             legend_symbol_mismatches(&text, &series, None)[0].reason,
             LegendMismatch::MarkDiffers
         );
+    }
+
+    /// A patterned bar's, box's or range bar's swatch carries the series'
+    /// fill pattern (#790); a legend built before the pattern was set reads
+    /// as a mark that differs, and a refresh brings the pattern in.
+    #[cfg(feature = "bar")]
+    #[test]
+    fn patterned_swatches_carry_the_series_pattern() {
+        let pattern = crate::FillPattern::new(crate::FillPatternKind::Cross);
+        let plain = SeriesConfig::category_bars("a", "x", "y");
+        let mut patterned = plain.clone();
+        let DataRenderType::CategoryBars(bars) = &mut patterned.render_type else {
+            unreachable!()
+        };
+        bars.style.pattern = Some(pattern);
+        let symbol = series_symbol_segments(&patterned, None);
+        assert!(symbol.iter().all(|s| s.swatch_pattern == Some(pattern)));
+        assert!(
+            series_symbol_segments(&plain, None)
+                .iter()
+                .all(|s| s.swatch_pattern.is_none())
+        );
+        let mut boxes = SeriesConfig::box_plot("b", "x", "r");
+        let DataRenderType::BoxPlot(b) = &mut boxes.render_type else {
+            unreachable!()
+        };
+        b.style.pattern = Some(pattern);
+        assert!(
+            series_symbol_segments(&boxes, None)
+                .iter()
+                .all(|s| s.swatch_pattern == Some(pattern))
+        );
+
+        let mut text = derived(std::slice::from_ref(&plain));
+        let series = [patterned];
+        assert_eq!(
+            legend_symbol_mismatches(&text, &series, None)[0].reason,
+            LegendMismatch::MarkDiffers
+        );
+        update_legend_symbols_preserving_text(&mut text, &series, None);
+        assert!(legend_symbol_mismatches(&text, &series, None).is_empty());
     }
 
     #[test]

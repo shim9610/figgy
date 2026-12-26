@@ -150,8 +150,12 @@ fn all_shader_compilation_times_and_entry_coverage() {
             }
         }
         // The polygon pipelines (#650), created only when a panel draws a
-        // polygon series (the highlight when one is selected).
-        for pass in data_render::polygon::PolygonPass::ALL {
+        // polygon series (the highlight when one is selected), indexed
+        // when a polygon of the series can hold a run.
+        for (pass, indexed) in data_render::polygon::PolygonPass::ALL
+            .into_iter()
+            .flat_map(|pass| [(pass, false), (pass, true)])
+        {
             renderer.pipelines.ensure_polygon_pass(
                 &device,
                 renderer.pipeline_cache.as_ref(),
@@ -162,6 +166,7 @@ fn all_shader_compilation_times_and_entry_coverage() {
                 ],
                 wgpu::TextureFormat::Rgba8Unorm,
                 pass,
+                indexed,
             );
         }
         // The annotation marks (#603), created by the first frame that
@@ -275,6 +280,7 @@ fn all_shader_compilation_times_and_entry_coverage() {
                     | "pick_category_bar"
                     | "pick_box_plot"
                     | "pick_range_bar"
+                    | "pick_range_bar_polar"
                     | "pick_ribbon"
                     | "pick_violin"
                     | "pick_value_labels_bars"

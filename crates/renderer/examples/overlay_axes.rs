@@ -290,6 +290,7 @@ fn shapes(r: &mut Renderer, out: &Path) -> Result {
                     .with_padding(7.),
             ),
             align: Default::default(),
+            angle_degrees: None,
         })
     };
     chart.config_mut().annotations.items = vec![

@@ -571,6 +571,8 @@ pub(super) fn bar_style_slot_gpu(
         params: [border_width_px, gap_px, width_ratio, mask as f32],
         material: [0.0; 4],
         finish: [0.0; 4],
+        pattern: [0.0; 4],
+        pattern_color: [0.0; 4],
     }
 }
 
@@ -632,7 +634,10 @@ fn bar_override_record(
     if let Some(style) = style {
         mask |= BAR_STYLE_MASK_BORDER_COLOR
             | BAR_STYLE_MASK_BORDER_WIDTH
-            | data_render::BAR_STYLE_MASK_MATERIAL;
+            | data_render::BAR_STYLE_MASK_MATERIAL
+            | data_render::BAR_STYLE_MASK_PATTERN;
+        [record.pattern, record.pattern_color] =
+            data_render::fill_pattern_lanes(style.pattern.as_ref());
         record.border_color_premul = premul_rgba(style.outline_color);
         record.params[0] = if style.outline {
             style.outline_width.max(0.0) * scale
@@ -704,7 +709,8 @@ pub(super) fn box_plot_style_map(
                         };
                         slot.params[3] = (data_render::BAR_STYLE_MASK_BORDER_COLOR
                             | data_render::BAR_STYLE_MASK_BORDER_WIDTH
-                            | data_render::BAR_STYLE_MASK_MATERIAL)
+                            | data_render::BAR_STYLE_MASK_MATERIAL
+                            | data_render::BAR_STYLE_MASK_PATTERN)
                             as f32;
                     }
                     if let Some(color) = o.color {
@@ -724,6 +730,8 @@ pub(super) fn box_plot_style_map(
                     params: slot.params,
                     material: slot.material,
                     finish: slot.finish,
+                    pattern: slot.pattern,
+                    pattern_color: slot.pattern_color,
                 });
             }
         }
@@ -799,6 +807,7 @@ pub(super) fn tile_matrix_style_map(
                     params: [width, shape, segments, kind],
                     material: glyph.bounds,
                     finish: [aspect, 0.0, 0.0, 0.0],
+                    ..bytemuck::Zeroable::zeroed()
                 });
             }
             for stop in stops {
@@ -1102,12 +1111,21 @@ pub(super) fn box_plot_part_slots(
         texture_scale,
         gloss,
         emphasis_brightness,
+        pattern,
     } = model::internal::fields::box_plot_style(style);
     let shown = |on: bool, size: f32| if on { size.max(0.0) * scale } else { 0.0 };
+    let [pattern, pattern_color] = data_render::fill_pattern_lanes(pattern.as_ref());
     let body = BarStyleSlotGpu {
         fill_color_premul: [0.0; 4],
         border_color_premul: [0.0; 4],
-        params: [0.0, 0.0, 0.0, BAR_STYLE_MASK_MATERIAL as f32],
+        params: [
+            0.0,
+            0.0,
+            0.0,
+            (BAR_STYLE_MASK_MATERIAL | data_render::BAR_STYLE_MASK_PATTERN) as f32,
+        ],
+        pattern,
+        pattern_color,
         material: data_render::flat_body_material(
             *material,
             *texture_strength,
@@ -1140,6 +1158,8 @@ pub(super) fn box_plot_part_slots(
         ],
         material: [0.0; 4],
         finish: [0.0; 4],
+        pattern: [0.0; 4],
+        pattern_color: [0.0; 4],
     };
     // The border width is an open outlier's stroke at `scale` (#822).
     let markers = BarStyleSlotGpu {
@@ -1167,6 +1187,8 @@ pub(super) fn box_plot_part_slots(
             if *outlier_filled { 1.0 } else { 0.0 },
         ],
         finish: [0.0; 4],
+        pattern: [0.0; 4],
+        pattern_color: [0.0; 4],
     };
     [body, strokes, markers]
 }
@@ -2060,6 +2082,8 @@ impl Renderer {
                     params: slot.params,
                     material: slot.material,
                     finish: slot.finish,
+                    pattern: slot.pattern,
+                    pattern_color: slot.pattern_color,
                 })
             })
             .collect();

@@ -167,6 +167,7 @@ fn annotation(id: &str) -> String {
         text: renderer::text::RichText::plain("note", renderer::Color::BLACK, 14.0, ""),
         box_style: None,
         align: Default::default(),
+        angle_degrees: None,
     });
     item.id = id.into();
     serde_json::to_string(&item).unwrap()

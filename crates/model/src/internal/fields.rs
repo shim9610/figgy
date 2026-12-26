@@ -208,6 +208,7 @@ pub struct AxisOptionsFields<'a> {
     pub category_groups: &'a Option<CategoryGroups>,
     pub cross_at: &'a Option<f64>,
     pub log_ticks: &'a LogTickPolicy,
+    pub log_base: &'a crate::config::LogBase,
     pub breaks: &'a Option<AxisBreaks>,
     pub unit: &'a Option<AxisUnit>,
     pub category_bands: &'a Option<CategoryBands>,
@@ -245,6 +246,7 @@ pub fn axis_options(value: &crate::config::AxisOptions) -> AxisOptionsFields<'_>
         category_groups,
         cross_at,
         log_ticks,
+        log_base,
         breaks,
         unit,
         category_bands,
@@ -279,6 +281,7 @@ pub fn axis_options(value: &crate::config::AxisOptions) -> AxisOptionsFields<'_>
         category_groups,
         cross_at,
         log_ticks,
+        log_base,
         breaks,
         unit,
         category_bands,
@@ -317,6 +320,7 @@ pub struct AxisOptionsFieldsMut<'a> {
     pub category_groups: &'a mut Option<CategoryGroups>,
     pub cross_at: &'a mut Option<f64>,
     pub log_ticks: &'a mut LogTickPolicy,
+    pub log_base: &'a mut crate::config::LogBase,
     pub breaks: &'a mut Option<AxisBreaks>,
     pub unit: &'a mut Option<AxisUnit>,
     pub category_bands: &'a mut Option<CategoryBands>,
@@ -354,6 +358,7 @@ pub fn axis_options_mut(value: &mut crate::config::AxisOptions) -> AxisOptionsFi
         category_groups,
         cross_at,
         log_ticks,
+        log_base,
         breaks,
         unit,
         category_bands,
@@ -388,6 +393,7 @@ pub fn axis_options_mut(value: &mut crate::config::AxisOptions) -> AxisOptionsFi
         category_groups,
         cross_at,
         log_ticks,
+        log_base,
         breaks,
         unit,
         category_bands,
@@ -1000,6 +1006,7 @@ pub struct BoxPlotStyleFields<'a> {
     pub texture_scale: &'a f32,
     pub gloss: &'a f32,
     pub emphasis_brightness: &'a f32,
+    pub pattern: &'a Option<crate::FillPattern>,
 }
 
 /// Borrow every field of `value`.
@@ -1030,6 +1037,7 @@ pub fn box_plot_style(value: &crate::data_config::BoxPlotStyle) -> BoxPlotStyleF
         texture_scale,
         gloss,
         emphasis_brightness,
+        pattern,
     } = value;
     BoxPlotStyleFields {
         material,
@@ -1057,6 +1065,7 @@ pub fn box_plot_style(value: &crate::data_config::BoxPlotStyle) -> BoxPlotStyleF
         texture_scale,
         gloss,
         emphasis_brightness,
+        pattern,
     }
 }
 
@@ -1088,6 +1097,7 @@ pub struct BoxPlotStyleFieldsMut<'a> {
     pub texture_scale: &'a mut f32,
     pub gloss: &'a mut f32,
     pub emphasis_brightness: &'a mut f32,
+    pub pattern: &'a mut Option<crate::FillPattern>,
 }
 
 /// Mutably borrow every field of `value`.
@@ -1120,6 +1130,7 @@ pub fn box_plot_style_mut(
         texture_scale,
         gloss,
         emphasis_brightness,
+        pattern,
     } = value;
     BoxPlotStyleFieldsMut {
         material,
@@ -1147,6 +1158,7 @@ pub fn box_plot_style_mut(
         texture_scale,
         gloss,
         emphasis_brightness,
+        pattern,
     }
 }
 
@@ -1406,6 +1418,7 @@ pub struct LabelStyleFields<'a> {
     pub format: &'a crate::format::LabelFormat,
     pub significant_digits: &'a u8,
     pub clearance: &'a LabelClearanceMode,
+    pub angle_degrees: &'a Option<f32>,
 }
 
 /// Borrow every field of `value`.
@@ -1421,6 +1434,7 @@ pub fn label_style(value: &crate::config::LabelStyle) -> LabelStyleFields<'_> {
         format,
         significant_digits,
         clearance,
+        angle_degrees,
     } = value;
     LabelStyleFields {
         visible,
@@ -1433,6 +1447,7 @@ pub fn label_style(value: &crate::config::LabelStyle) -> LabelStyleFields<'_> {
         format,
         significant_digits,
         clearance,
+        angle_degrees,
     }
 }
 
@@ -1443,6 +1458,7 @@ pub struct AxisTitleOptionsFields<'a> {
     pub visible: &'a bool,
     pub offset_x: &'a f32,
     pub offset_y: &'a f32,
+    pub angle_degrees: &'a Option<f32>,
 }
 
 /// Borrow every field of `value`.
@@ -1452,12 +1468,14 @@ pub fn axis_title_options(value: &crate::config::AxisTitleOptions) -> AxisTitleO
         visible,
         offset_x,
         offset_y,
+        angle_degrees,
     } = value;
     AxisTitleOptionsFields {
         text,
         visible,
         offset_x,
         offset_y,
+        angle_degrees,
     }
 }
 
@@ -1908,6 +1926,7 @@ pub struct RadialStyleFields<'a> {
     pub hover_brightness: &'a f32,
     pub gloss: &'a f32,
     pub texture_angle_degrees: &'a f32,
+    pub pattern: &'a Option<crate::FillPattern>,
 }
 
 /// Borrow every field of `value`.
@@ -1930,6 +1949,7 @@ pub fn radial_style(value: &crate::radial::RadialStyle) -> RadialStyleFields<'_>
         hover_brightness,
         gloss,
         texture_angle_degrees,
+        pattern,
     } = value;
     RadialStyleFields {
         material,
@@ -1949,6 +1969,7 @@ pub fn radial_style(value: &crate::radial::RadialStyle) -> RadialStyleFields<'_>
         hover_brightness,
         gloss,
         texture_angle_degrees,
+        pattern,
     }
 }
 
@@ -1966,6 +1987,7 @@ pub struct RadialSliceFields<'a> {
     pub text: &'a Option<String>,
     pub text_generated: &'a bool,
     pub children: &'a Vec<crate::radial::RadialSlice>,
+    pub visible: &'a bool,
 }
 
 /// Borrow every field of `value`.
@@ -1982,6 +2004,7 @@ pub fn radial_slice(value: &crate::radial::RadialSlice) -> RadialSliceFields<'_>
         text,
         text_generated,
         children,
+        visible,
     } = value;
     RadialSliceFields {
         label,
@@ -1995,6 +2018,7 @@ pub fn radial_slice(value: &crate::radial::RadialSlice) -> RadialSliceFields<'_>
         text,
         text_generated,
         children,
+        visible,
     }
 }
 

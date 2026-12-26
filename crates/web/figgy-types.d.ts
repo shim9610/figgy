@@ -654,6 +654,15 @@ export interface FiggyRadialTarget {
     index: number;
 }
 
+/** `radialLayout`: where a radial chart is drawn (#832), in physical canvas pixels. */
+export interface FiggyRadialLayout {
+    center: [number, number];
+    inner_radius: number;
+    outer_radius: number;
+    /** Each drawn slice label, its leader line included. */
+    labels: { group: number; index: number; rect: FiggyRectTuple }[];
+}
+
 export interface FiggyTheme {
     kind: FiggyChartKind;
     chrome: FiggyChromeTheme;
@@ -781,6 +790,8 @@ export interface FiggyAxisOptions {
     category_groups?: FiggyCategoryGroups | null;
     cross_at?: number | null;
     log_ticks?: FiggyLogTickPolicy;
+    /** The base of a logarithmic axis' ticks and power labels (#820). */
+    log_base?: FiggyLogBase;
     breaks?: FiggyAxisBreaks | null;
     unit?: FiggyAxisUnit | null;
     category_bands?: FiggyCategoryBands | null;
@@ -829,6 +840,10 @@ export interface FiggyBarGroups {
     across_layers?: boolean;
     /** The order of a stack's bars in each category (#671): `"Ascending"` stacks them by size, smallest first. Omitted while `"Series"`. */
     stack_order?: "Series" | "Ascending";
+    /** The value bars start from (#826); 0 when omitted. */
+    baseline?: number;
+    /** The gap as a share of a bar's slot, 0..1 (#826); replaces `bar_gap`. */
+    bar_gap_fraction?: number;
 }
 
 export type FiggyChartArea = FiggyRect;
@@ -951,10 +966,10 @@ export interface FiggySubplot {
     dock?: FiggyTrackDock | null;
 }
 
-/** Where a docked track sits (#647): `gap` and `thickness` in logical pixels. */
+/** Where a docked track sits (#647): `gap` and `thickness` in logical pixels. `"Outer"` and `"Inner"` dock a ring round a polar parent's ring or inside its hole (#666). */
 export interface FiggyTrackDock {
     parent: FiggyCellRef;
-    side: "Left" | "Right" | "Top" | "Bottom";
+    side: "Left" | "Right" | "Top" | "Bottom" | "Outer" | "Inner";
     gap?: number;
     thickness: number;
 }
@@ -997,7 +1012,7 @@ export type FiggyDataRenderType =
 export type FiggyAnnotationKind =
     | { ReferenceLine: { axis: FiggyAnnotationAxis; value: number; style: FiggyAnnotationLineStyle; label?: FiggyRichText | null; below?: boolean; } }
     | { Span: { axis: FiggyAnnotationAxis; from: number; to: number; fill: FiggyColor; } }
-    | { Text: { anchor: FiggyAnchor; text: FiggyRichText; box_style?: FiggyBoxStyle | null; align?: FiggyNoteAlign; } }
+    | { Text: { anchor: FiggyAnchor; text: FiggyRichText; box_style?: FiggyBoxStyle | null; align?: FiggyNoteAlign; angle_degrees?: number | null; } }
     | { Arrow: { from: FiggyAnchor; to: FiggyAnchor; style: FiggyArrowStyle; text?: FiggyRichText | null; } }
     | { Rect: { from: FiggyAnchor; to: FiggyAnchor; style?: FiggyShapeStyle; } }
     | { Ellipse: { from: FiggyAnchor; to: FiggyAnchor; style?: FiggyShapeStyle; } }
@@ -1038,6 +1053,7 @@ export interface FiggyRichSegment {
     math_node?: FiggyMathNode | null;
     math_parent?: FiggyMathSlot | null;
     series_id?: string | null;
+    swatch_pattern?: FiggyFillPattern | null;
 }
 
 export type FiggyTextAlign =
@@ -1105,6 +1121,8 @@ export interface FiggyRadialSlice {
     text?: string | null;
     text_generated?: boolean;
     children?: FiggyRadialSlice[];
+    /** `false` hides the slice and keeps its place empty (#832); omitted while `true`. */
+    visible?: boolean;
 }
 
 export interface FiggyRadialSplit {
@@ -1131,6 +1149,7 @@ export interface FiggyRadialStyle {
     hover_brightness: number;
     gloss: number;
     texture_angle_degrees: number;
+    pattern?: FiggyFillPattern | null;
 }
 
 export type FiggyChartKind =
@@ -1251,7 +1270,8 @@ export type FiggyCategoryBarLabels =
 export type FiggyCategoryBarMode =
     | "Grouped"
     | "Stacked"
-    | "PercentStacked";
+    | "PercentStacked"
+    | "Superimposed";
 
 export interface FiggyCategoryBarOverride {
     target: FiggyCategoryBarTarget;
@@ -1271,6 +1291,7 @@ export interface FiggyCategoryBarStyle {
     texture_scale: number;
     gloss: number;
     emphasis_brightness: number;
+    pattern?: FiggyFillPattern | null;
 }
 
 export interface FiggyCategoryBarTarget {
@@ -1337,6 +1358,7 @@ export interface FiggyBoxPlotStyle {
     texture_scale: number;
     gloss: number;
     emphasis_brightness: number;
+    pattern?: FiggyFillPattern | null;
 }
 
 export interface FiggyBoxPlotTarget {
@@ -1405,6 +1427,8 @@ export interface FiggyAxisTitleOptions {
     visible: boolean;
     offset_x: number;
     offset_y: number;
+    /** Clockwise degrees, -90..=90 (#819); omitted keeps the side's angle. */
+    angle_degrees?: number | null;
 }
 
 export interface FiggyAxisUnit {
@@ -1433,6 +1457,8 @@ export interface FiggyLabelStyle {
     format: FiggyLabelFormat;
     significant_digits: number;
     clearance?: FiggyLabelClearanceMode;
+    /** Clockwise degrees, -90..=90 (#819); omitted keeps the labels level. */
+    angle_degrees?: number | null;
 }
 
 export type FiggyLineStylePreset =
@@ -1994,7 +2020,14 @@ export interface FiggyArrowStyle {
     line: FiggyAnnotationLineStyle;
     head_length: number;
     head_width: number;
+    /** The end at `to` (#830); `"Filled"` when omitted. */
+    head?: FiggyArrowHead;
+    /** The end at `from` (#830); `"None"` when omitted. */
+    tail?: FiggyArrowHead;
 }
+
+/** An arrow end (#830). */
+export type FiggyArrowHead = "Filled" | "Open" | "Barbed" | "Round" | "Flat" | "None";
 
 export interface FiggyBoxStyle {
     fill: FiggyColor;
@@ -2020,6 +2053,8 @@ export interface FiggyShapeStyle {
     below: boolean;
     /** The area the shape is clipped to (#799); omitted while "Plot". */
     area?: FiggyShapeArea;
+    /** A line or dot pattern drawn inside the shape (#830); omitted while unset. */
+    pattern?: FiggyFillPattern | null;
 }
 
 export type FiggyShapeArea = "Plot" | "Panel";
@@ -2074,6 +2109,24 @@ export interface FiggyRectF {
     y: number;
     width: number;
     height: number;
+}
+
+export type FiggyFillPatternKind =
+    | "Diagonal"
+    | "AntiDiagonal"
+    | "Horizontal"
+    | "Vertical"
+    | "Cross"
+    | "DiagonalCross"
+    | "Dots";
+
+/** A fill pattern over a bar's, box's or slice's fill (#790): spacing and
+ * line width in logical pixels, `color` absent for the automatic contrast. */
+export interface FiggyFillPattern {
+    kind: FiggyFillPatternKind;
+    spacing?: number;
+    line_width?: number;
+    color?: FiggyColor | null;
 }
 
 export type FiggyMaterial =
@@ -2304,6 +2357,8 @@ export type FiggyRadarMarker =
 export interface FiggyAxisBreak {
     from: number;
     to: number;
+    /** Major tick interval of the piece above this cut, in shown units (#831). */
+    interval_after?: number;
 }
 
 export type FiggyAxisBreakStyle =
@@ -2748,7 +2803,21 @@ export interface FiggyAutoNumberFormat {
 export interface FiggyPlainNumberFormat {
     decimals?: number | null;
     trim_zeros?: boolean;
+    /** One character between groups of three digits, such as "," (#820). */
+    thousands?: string | null;
+    /** One character in place of ".", such as "," (#820). */
+    decimal?: string | null;
+    /** Text before the number, at most 16 bytes (#820). */
+    prefix?: string | null;
+    /** Text after the number, at most 16 bytes (#820). */
+    suffix?: string | null;
+    /** Write the value as elapsed time in this unit (#820). */
+    duration?: FiggyDurationUnit | null;
 }
+
+export type FiggyDurationUnit = "Seconds" | "Minutes" | "Hours";
+
+export type FiggyLogBase = "Ten" | "Two" | "E";
 
 export interface FiggyTimestampLabelFormat {
     unit: FiggyTimestampUnit;

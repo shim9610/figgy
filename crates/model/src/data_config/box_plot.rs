@@ -106,6 +106,12 @@ pub struct BoxPlotStyle {
     pub gloss: f32,
     /// The brightness a picked box gains.
     pub emphasis_brightness: f32,
+    /// A line or dot pattern over the fill and material (#790).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub pattern: Option<crate::FillPattern>,
 }
 
 impl BoxPlotStyle {
@@ -265,6 +271,12 @@ impl BoxPlotStyle {
         self.emphasis_brightness = emphasis_brightness;
         self
     }
+
+    /// Sets [`Self::pattern`], for chained construction.
+    pub fn with_pattern(mut self, pattern: Option<crate::FillPattern>) -> Self {
+        self.pattern = pattern;
+        self
+    }
 }
 
 impl BoxPlotStyle {
@@ -308,6 +320,7 @@ impl BoxPlotStyle {
             texture_scale,
             gloss,
             emphasis_brightness,
+            pattern,
         } = self;
         if !material.supported_on_flat_body() {
             return Err(crate::RuleKind::BoxMaterial);
@@ -333,6 +346,7 @@ impl BoxPlotStyle {
             ]
             .into_iter()
             .all(|c| valid_bar_color(c, false))
+            && pattern.as_ref().is_none_or(crate::FillPattern::is_valid)
         {
             Ok(())
         } else {
@@ -595,7 +609,7 @@ impl ViolinHalf {
 )]
 #[non_exhaustive]
 pub struct ViolinStyle {
-    /// The fill, opaque; `None` takes the series' colour (or a box
+    /// The fill, alpha allowed (#823); `None` takes the series' colour (or a box
     /// override's, for its category).
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub fill: Option<Color>,
@@ -606,11 +620,11 @@ pub struct ViolinStyle {
 
 impl ViolinStyle {
     /// The outline is 0 to 8 logical pixels wide in an opaque colour, and
-    /// the fill opaque.
+    /// the fill any alpha (#823).
     pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         if !finite_in(self.outline_width, 0.0, 8.0)
             || !valid_bar_color(self.outline_color, false)
-            || self.fill.is_some_and(|c| !valid_bar_color(c, true))
+            || self.fill.is_some_and(|c| !valid_bar_color(c, false))
         {
             return Err(crate::RuleKind::ViolinOutline);
         }
@@ -849,7 +863,7 @@ impl BoxPlotSeriesLabels {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct BoxSeries {
-    /// The fill colour of the series' boxes, opaque.
+    /// The fill colour of the series' boxes, alpha allowed (#823).
     pub color: Color,
     /// The look of the boxes and their parts.
     #[cfg_attr(feature = "serde", serde(default = "crate::defaults::box_plot_style"))]
@@ -1099,12 +1113,12 @@ impl SeriesConfig {
 }
 
 /// The rules one box plot series is held to against the `categories` of its
-/// axis: an opaque colour, a valid style, label decimals `0..=6`, a one-line
+/// axis: a colour (alpha allowed, #823), a valid style, label decimals `0..=6`, a one-line
 /// value suffix of at most 24 characters, `labels.text` empty or one
 /// one-line string of at most [`MAX_BOX_PLOT_LABEL_CHARS`] characters per
 /// category, a record id, an outlier column id that is not empty when set,
 /// and overrides that name one of the categories and this series, at most
-/// one per box, with an opaque colour and a valid style.
+/// one per box, with a colour and a valid style.
 pub(crate) fn validate_box_plot_series(
     series: &SeriesConfig,
     categories: &[Category],
@@ -1112,7 +1126,7 @@ pub(crate) fn validate_box_plot_series(
     let Some(boxes) = series.render_type.box_plot() else {
         return Ok(());
     };
-    if !valid_bar_color(boxes.color, true) {
+    if !valid_bar_color(boxes.color, false) {
         return Err(crate::RuleKind::BoxColor);
     }
     boxes.style.validate_rule()?;
@@ -1179,7 +1193,7 @@ pub(crate) fn validate_box_plot_series(
         {
             return Err(crate::RuleKind::BoxOverride);
         }
-        if o.color.is_some_and(|c| !valid_bar_color(c, true)) {
+        if o.color.is_some_and(|c| !valid_bar_color(c, false)) {
             return Err(crate::RuleKind::BoxColor);
         }
         if let Some(style) = &o.style {

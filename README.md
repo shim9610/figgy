@@ -138,12 +138,18 @@ images are actual native renderer output. GIFs show exported animation frames.
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#circular-phylogeny"><img src="crates/renderer/assets/thumbs/gallery-phylo-circular.png" alt="The same tree drawn as a circular tree" width="160"></a><br><sub>Circular phylogeny</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#clustered-heatmap"><img src="crates/renderer/assets/thumbs/gallery-clustered-heatmap.png" alt="Clustered heatmap of 30 genes in 16 samples with dendrograms and sample strips" width="160"></a><br><sub>Clustered heatmap</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#sbs96-mutational-spectrum"><img src="crates/renderer/assets/thumbs/gallery-sbs96.png" alt="SBS96 mutational spectrum of one tumour" width="160"></a><br><sub>SBS96 spectrum</sub></td>
-<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#multiple-sequence-alignment"><img src="crates/renderer/assets/thumbs/gallery-msa.png" alt="Multiple sequence alignment of 24 protein sequences with residue letters coloured by residue, and a conservation track" width="160"></a><br><sub>Sequence alignment</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#multiple-sequence-alignment"><img src="crates/renderer/assets/thumbs/gallery-msa.png" alt="Multiple sequence alignment of 24 protein sequences coloured by residue with a conservation track" width="160"></a><br><sub>Sequence alignment</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#kaplan-meier-survival"><img src="crates/renderer/assets/thumbs/gallery-kaplan-meier.png" alt="Kaplan-Meier survival of two trial arms with a number-at-risk table" width="160"></a><br><sub>Kaplan-Meier survival</sub></td>
 </tr>
 <tr>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#forest-plot"><img src="crates/renderer/assets/thumbs/gallery-forest.png" alt="Forest plot of nine studies' hazard ratios with estimate and weight columns" width="160"></a><br><sub>Forest plot</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#sequence-logo"><img src="crates/renderer/assets/thumbs/gallery-sequence-logo.png" alt="Sequence logo of a 16-position transcription factor binding motif" width="160"></a><br><sub>Sequence logo</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#circos-plot"><img src="crates/renderer/assets/thumbs/gallery-circos.png" alt="Circos plot of a synthetic human genome: cytoband ideogram, copy-number, heatmap and coverage rings, and structural-variant links" width="160"></a><br><sub>Circos plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#spatial-omics-cells-by-type"><img src="crates/renderer/assets/thumbs/gallery-spatial-cells.png" alt="A synthetic tissue section with segmented cells coloured by cell type" width="160"></a><br><sub>Spatial omics cells</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#spatial-omics-transcripts"><img src="crates/renderer/assets/thumbs/gallery-spatial-transcripts.png" alt="Transcripts coloured by gene over the cell outlines" width="160"></a><br><sub>Spatial omics transcripts</sub></td>
+</tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#karyotype-ideogram"><img src="crates/renderer/assets/thumbs/gallery-karyotype.png" alt="The 24 human chromosomes with their cytogenetic bands" width="160"></a><br><sub>Karyotype ideogram</sub></td>
 </tr>
 </table>
 

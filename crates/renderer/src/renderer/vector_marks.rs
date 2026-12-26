@@ -59,12 +59,14 @@ const ERRORBAR_QUADS: u32 = 6;
 const BAR_QUADS: u32 = 5;
 /// The outline quads of a selected bin (`BAR_SELECTION_VERTICES`).
 const BAR_SELECTION_QUADS: u32 = 4;
-/// The records of one rounded bar body (`bar_emit_body`).
-const BODY_RECORDS: u32 = 2;
+/// The records of one rounded bar body (`bar_emit_body`) and its shape
+/// record (`bar_emit_shape`: its fill pattern, #790).
+const BODY_RECORDS: u32 = 3;
 /// The records of one picked bar's highlight (`bar_emit_highlight`).
 const HIGHLIGHT_RECORDS: u32 = 3;
-/// The records of one range bar: whisker, body and connector.
-const RANGE_RECORDS: u32 = 4;
+/// The records of one range bar: whisker, body, connector and the body's
+/// shape record.
+const RANGE_RECORDS: u32 = 5;
 /// The records of one box beyond its draw's quads: its body's second and
 /// notch records (`vector_emit_box_plots`).
 const BOX_EXTRA_RECORDS: u32 = 2;
@@ -75,8 +77,8 @@ const VIOLIN_RECORDS: u32 = 2;
 /// A series' body layers in draw order (`issue_series_data`): histogram
 /// bins, their envelope, a box plot's violins, category or range bars or
 /// boxes, a box plot's raw points, stems, error bars, the line and the
-/// markers.
-const BODY_LAYERS: usize = 9;
+/// markers, after a heat map's cells, which every other layer covers (#792).
+const BODY_LAYERS: usize = 10;
 
 /// Which emit entry a dispatch runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -118,6 +120,11 @@ enum EmitEntry {
     BoxPoints,
     /// `vector_emit_box_point_selection`: a picked raw point.
     BoxPointSelection,
+    /// `vector_emit_field_cells`: a flat heat map's cells (#792).
+    FieldCells,
+    /// `vector_emit_field_selection`: a picked heat map cell's outline,
+    /// four quads.
+    FieldSelection,
 }
 
 impl EmitEntry {
@@ -141,9 +148,11 @@ impl EmitEntry {
             Self::Markers | Self::BoxPoints => ChunkKind::Markers,
             Self::LinePieces | Self::Stems => ChunkKind::Strokes,
             Self::AreaPieces => ChunkKind::Fills,
-            Self::ErrorBars | Self::Bars | Self::BarEnvelope | Self::BarSelection => {
-                ChunkKind::Quads
-            }
+            Self::ErrorBars
+            | Self::Bars
+            | Self::BarEnvelope
+            | Self::BarSelection
+            | Self::FieldSelection => ChunkKind::Quads,
             Self::CategoryBars => ChunkKind::BarBodies,
             Self::CategoryBarSelection | Self::RangeBarSelection => ChunkKind::BarHighlights(part),
             Self::RangeBars => ChunkKind::RangeBars,
@@ -152,6 +161,7 @@ impl EmitEntry {
             Self::Violins => ChunkKind::Violins,
             Self::ViolinSelection => ChunkKind::ViolinHighlights(part),
             Self::BoxPointSelection => ChunkKind::PointRings,
+            Self::FieldCells => ChunkKind::Cells,
         }
     }
 
@@ -240,6 +250,8 @@ pub(crate) struct EmitFamilies {
     markers: bool,
     lines: bool,
     errorbars: bool,
+    /// The field emit (#792).
+    fields: bool,
     /// The bar emit's entries, bit [`EmitEntry::bar_index`].
     bars: u16,
 }
@@ -251,6 +263,7 @@ impl EmitFamilies {
         markers: true,
         lines: true,
         errorbars: true,
+        fields: true,
         bars: (1 << BAR_EMIT_ENTRIES.len()) - 1,
     };
 
@@ -283,6 +296,7 @@ impl EmitFamilies {
             families.markers |= s.scatter.is_some() || !s.picked.is_empty();
             families.lines |= s.line.is_some() || s.area.is_some();
             families.errorbars |= s.errorbar.is_some() || s.stem.is_some();
+            families.fields |= s.field.is_some();
         }
         families
     }
@@ -309,6 +323,14 @@ pub(in crate::renderer) struct VectorEmit {
     lines: Option<[wgpu::ComputePipeline; 2]>,
     /// `vector_emit_errorbars` and `vector_emit_stems`.
     errorbars: Option<[wgpu::ComputePipeline; 2]>,
+    /// The field emit's layout: the field draw's groups 0 to 2 (its own
+    /// group 2) and the emit's group 3 (#792).
+    field_layout: wgpu::PipelineLayout,
+    /// The field emit's group 3: `group3`'s bindings and a picked cell's
+    /// selection (12).
+    field_group3: wgpu::BindGroupLayout,
+    /// `vector_emit_field_cells` and `vector_emit_field_selection`.
+    fields: Option<[wgpu::ComputePipeline; 2]>,
     /// The bar emit's layout: the draw's groups 0 to 2 (a bar style map at
     /// 2) and its own group 3, `bar_group3`: the envelope's pool, params and
     /// winners (0, 1, 2; 2 the pool for the bins), the output (3), the
@@ -333,6 +355,8 @@ impl VectorEmit {
             EmitEntry::AreaPieces => self.lines.as_ref().map(|p| &p[1]),
             EmitEntry::ErrorBars => self.errorbars.as_ref().map(|p| &p[0]),
             EmitEntry::Stems => self.errorbars.as_ref().map(|p| &p[1]),
+            EmitEntry::FieldCells => self.fields.as_ref().map(|p| &p[0]),
+            EmitEntry::FieldSelection => self.fields.as_ref().map(|p| &p[1]),
             bar => {
                 let index = bar.bar_index()?;
                 self.bars[index].as_ref()
@@ -383,6 +407,16 @@ impl Renderer {
                 "figgy vector marks error bar emit shader",
                 data_render::ERRORBAR_EMIT_SHADER_BY_SET.of(set).source(),
                 ["vector_emit_errorbars", "vector_emit_stems"],
+            ));
+        }
+        if families.fields && emit.fields.is_none() {
+            emit.fields = Some(emit_pipelines(
+                device,
+                cache,
+                &emit.field_layout,
+                "figgy vector marks field emit shader",
+                data_render::FIELD_EMIT_SHADER_BY_SET.of(set).source(),
+                ["vector_emit_field_cells", "vector_emit_field_selection"],
             ));
         }
         for (index, entry) in BAR_EMIT_ENTRIES.into_iter().enumerate() {
@@ -436,6 +470,34 @@ impl Renderer {
                     Some(&self.style_bgl),
                     Some(&self.per_point_style_map_bgl),
                     Some(&group3),
+                ],
+                immediate_size: 0,
+            },
+        );
+        let field_group3 = crate::gpu_compile::bind_group_layout(
+            device,
+            &wgpu::BindGroupLayoutDescriptor {
+                label: Some("figgy vector marks field emit group 3"),
+                entries: &[
+                    uniform(0),
+                    storage(1, true),
+                    storage(2, true),
+                    storage(3, false),
+                    uniform(4),
+                    storage(5, true),
+                    uniform(12),
+                ],
+            },
+        );
+        let field_layout = crate::gpu_compile::pipeline_layout(
+            device,
+            &wgpu::PipelineLayoutDescriptor {
+                label: Some("figgy vector marks field emit layout"),
+                bind_group_layouts: &[
+                    Some(&self.transform_bgl),
+                    Some(&self.style_bgl),
+                    Some(&self.field_bgl),
+                    Some(&field_group3),
                 ],
                 immediate_size: 0,
             },
@@ -499,6 +561,9 @@ impl Renderer {
             markers: None,
             lines: None,
             errorbars: None,
+            field_layout,
+            field_group3,
+            fields: None,
             bar_layout,
             bar_group3,
             neutral_bar_style_map,
@@ -640,6 +705,9 @@ struct EmitSource<'a> {
     arc: Option<&'a wgpu::Buffer>,
     /// A bar emit's group 3 buffers.
     bar: Option<BarBuffers<'a>>,
+    /// A picked heat map cell's selection, which the field emit's group 3
+    /// binds (12).
+    cell: Option<data_render::DataSelectionGpu>,
     /// The columns the entry reads, by its lane base order.
     columns: [Option<ColumnHandle>; 8],
     flags: u32,
@@ -673,6 +741,46 @@ fn strip_pieces(verts_per_instance: u32) -> u32 {
 }
 
 impl<'a> EmitSource<'a> {
+    /// A flat heat map's cells (#792): one record each, read by the field's
+    /// own group 2 (bound where a style map is). `check_marks_panel` refuses
+    /// a grid whose cells a `u32` cannot index.
+    fn field(layer: &'a PreparedFieldLayer, transform: Option<&'a wgpu::BindGroup>) -> Self {
+        let cells = if layer.drawable { layer.cells } else { 0 };
+        Self {
+            entry: EmitEntry::FieldCells,
+            transform_bg: transform.unwrap_or(&layer.transform_bg),
+            style_bg: &layer.style_bg,
+            style_map_bg: Some(&layer.field_bg),
+            value_map: None,
+            pool_buffer: &layer.pool_buffer,
+            arc: None,
+            bar: None,
+            cell: None,
+            columns: [None; 8],
+            flags: 0,
+            first: 0,
+            count: u32::try_from(cells).unwrap_or(0),
+            per: 1,
+        }
+    }
+
+    /// A picked heat map cell's outline: the field's own bindings and the
+    /// selection its highlight draw binds; `None` for a highlight the
+    /// field emit does not write (a vector cell, a contour, a mesh).
+    fn field_selection(
+        field: &'a PreparedFieldLayer,
+        layer: &'a PreparedFieldSelectionLayer,
+        transform: Option<&'a wgpu::BindGroup>,
+    ) -> Option<Self> {
+        let cell = layer.emit_cell?;
+        let mut source = Self::field(field, transform);
+        source.entry = EmitEntry::FieldSelection;
+        source.cell = Some(cell);
+        source.count = u32::from(layer.drawable);
+        source.per = 4;
+        Some(source)
+    }
+
     fn area(layer: &'a PreparedAreaLayer, transform: Option<&'a wgpu::BindGroup>) -> Self {
         let points = layer
             .x
@@ -688,6 +796,7 @@ impl<'a> EmitSource<'a> {
             pool_buffer: &layer.pool_buffer,
             arc: None,
             bar: None,
+            cell: None,
             columns: [
                 Some(layer.x),
                 Some(layer.y),
@@ -716,6 +825,7 @@ impl<'a> EmitSource<'a> {
             pool_buffer: &layer.pool_buffer,
             arc,
             bar: None,
+            cell: None,
             columns: [
                 Some(layer.x),
                 Some(layer.y),
@@ -767,6 +877,7 @@ impl<'a> EmitSource<'a> {
             pool_buffer: &layer.pool_buffer,
             arc: None,
             bar: None,
+            cell: None,
             columns: [
                 Some(layer.x),
                 Some(layer.y),
@@ -853,6 +964,7 @@ impl<'a> EmitSource<'a> {
             pool_buffer,
             arc: None,
             bar: None,
+            cell: None,
             columns: [Some(x), Some(y), style_index, color, size, None, None, None],
             flags,
             first: 0,
@@ -874,6 +986,7 @@ impl<'a> EmitSource<'a> {
             pool_buffer: &layer.pool_buffer,
             arc: None,
             bar: Some(BarBuffers::default()),
+            cell: None,
             columns: [
                 Some(layer.edges),
                 Some(layer.values),
@@ -967,6 +1080,7 @@ impl<'a> EmitSource<'a> {
                 category: Some((&data.params, &data.lanes)),
                 ring: None,
             }),
+            cell: None,
             columns: [None; 8],
             flags: 0,
             first,
@@ -993,6 +1107,7 @@ impl<'a> EmitSource<'a> {
                     pool_buffer: &layer.pool_buffer,
                     arc: None,
                     bar: Some(BarBuffers::default()),
+                    cell: None,
                     columns: [
                         Some(layer.edges),
                         Some(layer.values),
@@ -1061,23 +1176,35 @@ impl<'a> EmitSource<'a> {
 }
 
 /// Picked highlight `ring` of series `series` of a panel piece: its
-/// selected bars, then its pick rings (`issue_series_picked`); `None` past
-/// the series' last.
+/// selected bars, its selected heat map cells, then its pick rings, in the
+/// order the draw issues them; `None` past the series' last.
 fn picked_source<'a>(
     series: &'a PreparedSeries,
     ring: usize,
     transform: Option<&'a wgpu::BindGroup>,
 ) -> Result<Option<EmitSource<'a>>> {
     let bars = series.selected_bars.len();
+    let fields = series.selected_fields.len();
     Ok(match ring.checked_sub(bars) {
         None => Some(
             EmitSource::bar_selection(&series.selected_bars[ring], transform).ok_or(
                 FiggyError::internal("a marks panel's bar highlights are ones the emit writes"),
             )?,
         ),
+        Some(cell) if cell < fields => Some(
+            series
+                .field
+                .as_ref()
+                .and_then(|field| {
+                    EmitSource::field_selection(field, &series.selected_fields[cell], transform)
+                })
+                .ok_or(FiggyError::internal(
+                    "a marks panel's cell highlights are ones the emit writes",
+                ))?,
+        ),
         Some(ring) => series
             .picked
-            .get(ring)
+            .get(ring - fields)
             .map(|layer| EmitSource::ring(layer, transform)),
     })
 }
@@ -1100,33 +1227,34 @@ fn body_source<'a>(
         Some(body) => {
             let s = &series[body / BODY_LAYERS];
             match body % BODY_LAYERS {
-                0 => s.bar.as_ref().map(|l| EmitSource::histogram(l, transform)),
-                1 => s.bar.as_ref().and_then(|l| {
+                0 => s.field.as_ref().map(|l| EmitSource::field(l, transform)),
+                1 => s.bar.as_ref().map(|l| EmitSource::histogram(l, transform)),
+                2 => s.bar.as_ref().and_then(|l| {
                     l.envelope
                         .as_ref()
                         .map(|e| EmitSource::envelope(l, e, transform))
                 }),
-                2 => s
+                3 => s
                     .violin
                     .as_ref()
                     .and_then(|l| EmitSource::category(l, transform)),
-                3 => s
+                4 => s
                     .category_bars
                     .as_ref()
                     .and_then(|l| EmitSource::category(l, transform)),
-                4 => s
+                5 => s
                     .box_points
                     .as_ref()
                     .and_then(|l| EmitSource::category(l, transform)),
-                5 => s
+                6 => s
                     .stem
                     .as_ref()
                     .map(|l| EmitSource::errorbar(l, transform, true)),
-                6 => s
+                7 => s
                     .errorbar
                     .as_ref()
                     .map(|l| EmitSource::errorbar(l, transform, false)),
-                7 => s.line.as_ref().map(|l| EmitSource::line(l, transform)),
+                8 => s.line.as_ref().map(|l| EmitSource::line(l, transform)),
                 _ => s
                     .scatter
                     .as_ref()
@@ -1241,7 +1369,7 @@ impl MarksCursor {
             let count = if s == self.series {
                 self.ring
             } else {
-                item.selected_bars.len() + item.picked.len()
+                item.selected_bars.len() + item.selected_fields.len() + item.picked.len()
             };
             if left < count {
                 return Some((s, left));
@@ -1362,8 +1490,18 @@ impl Renderer {
             .get(panel)
             .ok_or(FiggyError::internal("a marks panel is a prepared panel"))?;
         for s in &item.series {
+            // A heat map's cells are written one record each, indexed by a
+            // `u32` (#792); a grid past that is past every device's pool.
+            if let Some(field) = &s.field
+                && field.cells > u64::from(u32::MAX)
+            {
+                return Err(FiggyError::GpuResourceLimit {
+                    resource: "figgy vector marks field cells",
+                    requested: field.cells,
+                    limit: u64::from(u32::MAX),
+                });
+            }
             let other = s.area.as_ref().is_some_and(|l| l.closed)
-                || s.field.is_some()
                 || s.mesh.is_some()
                 || s.mesh_contour.is_some()
                 || s.surface.is_some()
@@ -1396,7 +1534,8 @@ impl Renderer {
                         data_render::BarLayerKind::RangeLinks | data_render::BarLayerKind::Ribbons
                     )
                 })
-                || !s.selected_fields.is_empty()
+                || (!s.selected_fields.is_empty() && s.field.is_none())
+                || s.selected_fields.iter().any(|l| l.emit_cell.is_none())
                 || s.scatter
                     .as_ref()
                     .is_some_and(|l| l.third.is_some() || l.view3d.is_some())
@@ -1714,7 +1853,7 @@ impl Renderer {
                 &buffers.output,
                 &params_buffer,
             ),
-            None => self.emit_group3(emit, source, &buffers.output, &params_buffer),
+            None => self.emit_group3(emit, source, &buffers.output, &params_buffer)?,
         };
         let neutral_map = if source.bar.is_some() {
             &emit.neutral_bar_style_map.bind_group
@@ -1750,50 +1889,77 @@ impl Renderer {
         ))
     }
 
-    /// The group 3 of a scatter, line or error-bar emit: the value map (0,
-    /// 1), the pool (2), the output (3), the parameters (4) and a line's
-    /// arc pairs (5).
+    /// The group 3 of a scatter, line, error-bar or field emit: the value
+    /// map (0, 1), the pool (2), the output (3), the parameters (4), a
+    /// line's arc pairs (5) and, for the field emit, a picked cell's
+    /// selection (12).
     fn emit_group3(
         &self,
         emit: &VectorEmit,
         source: &EmitSource<'_>,
         output: &wgpu::Buffer,
         params: &wgpu::Buffer,
-    ) -> wgpu::BindGroup {
+    ) -> Result<wgpu::BindGroup> {
         let value_map = source
             .value_map
             .unwrap_or(&self.neutral_point_value_map_buffers);
-        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("figgy vector marks emit group 3"),
-            layout: &emit.group3,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: value_map.params.as_entire_binding(),
+        let field = matches!(
+            source.entry,
+            EmitEntry::FieldCells | EmitEntry::FieldSelection
+        );
+        // gpu-alloc: transient, dropped with the dispatch's bind group
+        let cell = match source.cell {
+            Some(cell) => Some(gpu_checked(
+                &self.device,
+                "vector marks cell selection",
+                || {
+                    use wgpu::util::DeviceExt;
+                    self.device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("figgy vector marks cell selection"),
+                            contents: bytemuck::bytes_of(&cell),
+                            usage: wgpu::BufferUsages::UNIFORM,
+                        })
                 },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: value_map.stops.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: source.pool_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: output.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: params.as_entire_binding(),
-                },
-                // A dispatch without arc pairs binds the pool, unread.
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: source.arc.unwrap_or(source.pool_buffer).as_entire_binding(),
-                },
-            ],
-        })
+            )?),
+            None => None,
+        };
+        fn entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+            wgpu::BindGroupEntry {
+                binding,
+                resource: buffer.as_entire_binding(),
+            }
+        }
+        // A dispatch without arc pairs binds the pool, unread; a field
+        // dispatch without a cell binds the parameters, unread (both are
+        // three vec4).
+        let entries = [
+            entry(0, &value_map.params),
+            entry(1, &value_map.stops),
+            entry(2, source.pool_buffer),
+            entry(3, output),
+            entry(4, params),
+            entry(5, source.arc.unwrap_or(source.pool_buffer)),
+            entry(12, cell.as_ref().unwrap_or(params)),
+        ];
+        let (layout, entries, label) = if field {
+            (
+                &emit.field_group3,
+                &entries[..],
+                "figgy vector marks field emit group 3",
+            )
+        } else {
+            (
+                &emit.group3,
+                &entries[..6],
+                "figgy vector marks emit group 3",
+            )
+        };
+        Ok(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout,
+            entries,
+        }))
     }
 
     /// The group 3 of a bar emit: the pool (0, 2 and 8), the output (3) and

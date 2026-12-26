@@ -60,6 +60,8 @@ mod pdf;
 mod svg;
 
 pub use marks::VECTOR_MARKS_CHUNK_BYTES;
+#[cfg(feature = "radial")]
+pub(crate) use marks::straight;
 pub(crate) use marks::{
     CHUNK_RECORDS, ChunkKind, HEADER_BYTES, HighlightPart, MarksViewport, RECORD_BYTES,
     check_marks_series, write_chunk,
@@ -101,6 +103,161 @@ pub(crate) enum PathPaint<'a> {
         /// Butt caps and miter joins otherwise.
         round: bool,
     },
+    /// A fill pattern's lines or dots over the fill under it (#790): SVG
+    /// `<pattern>`, a PDF tiling pattern.
+    Pattern(FillTile),
+}
+
+/// A fill pattern (#790) as a tiling paint, in export pixels: what
+/// `fill_pattern_apply` (`fill_pattern.wgsl`) draws over a flat fill,
+/// as geometry. Lines run where the shader's coverage peaks: `Diagonal`
+/// along `x - y` constant and `AntiDiagonal` along `x + y` constant, one
+/// every `spacing` across them, through the render pixel origin.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FillTile {
+    /// The pattern's kind: `FillPatternKind` in declaration order from 1
+    /// (`fill_pattern_lanes`).
+    pub(crate) kind: u32,
+    /// The spacing across the lines and the line width (a dot's diameter).
+    pub(crate) spacing: f32,
+    pub(crate) width: f32,
+    /// The export pixel of render pixel 0, where a line and a dot lie.
+    pub(crate) origin: [f32; 2],
+    /// The lines' colour.
+    pub(crate) color: Color,
+}
+
+impl FillTile {
+    /// The tile's width and height: the spacing, or the spacing times √2
+    /// along the axes for diagonal lines.
+    pub(crate) fn size(&self) -> f32 {
+        if matches!(self.kind, 1 | 2 | 6) {
+            self.spacing * std::f32::consts::SQRT_2
+        } else {
+            self.spacing
+        }
+    }
+
+    /// Whether the tile draws anything a viewer can tile.
+    pub(crate) fn is_drawn(&self) -> bool {
+        (1..=7).contains(&self.kind)
+            && self.spacing.is_finite()
+            && self.spacing >= 1.0
+            && self.width.is_finite()
+            && self.width > 0.0
+            && self.origin.iter().all(|v| v.is_finite())
+            && self.color.a > 0.0
+    }
+
+    /// The tile's shapes in tile coordinates (`0..size` both ways, the
+    /// tile's corner on a line), one closed subpath each, filled by the
+    /// non-zero rule: what reaches past the tile is cut by its edge and
+    /// drawn again from the next tile.
+    pub(crate) fn path(&self, sink: &mut dyn FnMut(PathSegment)) {
+        let d = self.size();
+        let h = self.width * 0.5;
+        let quad = |sink: &mut dyn FnMut(PathSegment), q: [(f32, f32); 4]| {
+            sink(PathSegment::Move(q[0]));
+            for p in &q[1..] {
+                sink(PathSegment::Line(*p));
+            }
+            sink(PathSegment::Close);
+        };
+        let vertical = |sink: &mut dyn FnMut(PathSegment)| {
+            for c in [0.0, d] {
+                quad(
+                    sink,
+                    [
+                        (c - h, -1.0),
+                        (c + h, -1.0),
+                        (c + h, d + 1.0),
+                        (c - h, d + 1.0),
+                    ],
+                );
+            }
+        };
+        let horizontal = |sink: &mut dyn FnMut(PathSegment)| {
+            for c in [0.0, d] {
+                quad(
+                    sink,
+                    [
+                        (-1.0, c - h),
+                        (d + 1.0, c - h),
+                        (d + 1.0, c + h),
+                        (-1.0, c + h),
+                    ],
+                );
+            }
+        };
+        // Half the band's width along x: the band's half width over cos 45°.
+        let hx = h * std::f32::consts::SQRT_2;
+        let (lo, hi) = (-1.0, d + 1.0);
+        let diagonal = |sink: &mut dyn FnMut(PathSegment)| {
+            // x - y = c.
+            for c in [-d, 0.0, d] {
+                quad(
+                    sink,
+                    [
+                        (lo + c - hx, lo),
+                        (lo + c + hx, lo),
+                        (hi + c + hx, hi),
+                        (hi + c - hx, hi),
+                    ],
+                );
+            }
+        };
+        let anti = |sink: &mut dyn FnMut(PathSegment)| {
+            // x + y = c.
+            for c in [0.0, d, 2.0 * d] {
+                quad(
+                    sink,
+                    [
+                        (c - lo - hx, lo),
+                        (c - lo + hx, lo),
+                        (c - hi + hx, hi),
+                        (c - hi - hx, hi),
+                    ],
+                );
+            }
+        };
+        match self.kind {
+            1 => diagonal(sink),
+            2 => anti(sink),
+            3 => horizontal(sink),
+            4 => vertical(sink),
+            5 => {
+                vertical(sink);
+                horizontal(sink);
+            }
+            6 => {
+                diagonal(sink);
+                anti(sink);
+            }
+            7 => {
+                for c in [[0.0, 0.0], [d, 0.0], [0.0, d], [d, d]] {
+                    marks::circle_path(c, h, sink);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The tile's identity in a file: its kind, sizes, origin and colour
+    /// as written.
+    pub(crate) fn key(&self) -> [u32; 9] {
+        let c = self.color;
+        [
+            self.kind,
+            self.spacing.to_bits(),
+            self.width.to_bits(),
+            self.origin[0].to_bits(),
+            self.origin[1].to_bits(),
+            c.r.to_bits(),
+            c.g.to_bits(),
+            c.b.to_bits(),
+            c.a.to_bits(),
+        ]
+    }
 }
 
 /// A picked bar's emphasis (#752): the draw adds `add` to every colour
@@ -158,6 +315,10 @@ impl Emphasis {
                 dash_offset,
                 round,
             },
+            PathPaint::Pattern(tile) => PathPaint::Pattern(FillTile {
+                color: self.color(tile.color),
+                ..tile
+            }),
         }
     }
 }
@@ -519,10 +680,109 @@ pub(crate) fn canvas_image(canvas: Canvas) -> RasterImage {
             }
         }
     }
-    RasterImage {
+    let mut image = RasterImage {
         width,
         height,
         rgba,
+    };
+    bleed_transparent(&mut image);
+    image
+}
+
+/// Give every fully transparent pixel of a straight-alpha `image` the
+/// colour of a near opaque one, keeping its alpha at zero (#828). A viewer
+/// that smooths an image with a separate alpha (a PDF `/SMask`, an SVG
+/// `<image>`) mixes a pixel's colour into its neighbours whatever its
+/// alpha: a transparent rim of black showed as a pale hairline beside a
+/// heat map. Nothing visible at the image's own pixels changes.
+///
+/// Each row's transparent runs take the colour of the nearer end of the
+/// run that is not transparent (left or right), then each row with no
+/// such pixel takes the whole of the nearer row that has one (above or
+/// below). Two passes over the pixels, in place, nothing allocated.
+pub(crate) fn bleed_transparent(image: &mut RasterImage) {
+    let (w, h) = (image.width as usize, image.height as usize);
+    if w == 0 || h == 0 {
+        return;
+    }
+    let rgba = &mut image.rgba[..w * h * 4];
+    let clear = |rgba: &[u8], i: usize| rgba[i * 4 + 3] == 0;
+    // Fill pixels `from..to` (indices in pixels), the first half from
+    // pixel `lo` and the rest from `hi`, either of which may be absent.
+    let fill = |rgba: &mut [u8],
+                from: usize,
+                to: usize,
+                lo: Option<usize>,
+                hi: Option<usize>,
+                step: usize| {
+        let n = (to - from) / step;
+        for k in 0..n {
+            let src = match (lo, hi) {
+                (Some(lo), Some(hi)) => {
+                    if k < n.div_ceil(2) {
+                        lo
+                    } else {
+                        hi
+                    }
+                }
+                (Some(lo), None) => lo,
+                (None, Some(hi)) => hi,
+                (None, None) => return,
+            };
+            let dst = from + k * step;
+            rgba.copy_within(src * 4..src * 4 + 3, dst * 4);
+        }
+    };
+    // Rows: transparent runs between kept pixels.
+    let mut empty_rows = 0usize;
+    for y in 0..h {
+        let row = y * w;
+        let mut last: Option<usize> = None;
+        let mut x = 0;
+        while x < w {
+            if !clear(rgba, row + x) {
+                last = Some(row + x);
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < w && clear(rgba, row + x) {
+                x += 1;
+            }
+            let next = (x < w).then_some(row + x);
+            fill(rgba, row + start, row + x, last, next, 1);
+        }
+        empty_rows += usize::from(last.is_none());
+    }
+    if empty_rows == 0 || empty_rows == h {
+        return;
+    }
+    // Columns of whole rows: a row with no kept pixel takes the nearer
+    // row that has one, pixel by pixel.
+    let empty = |rgba: &[u8], y: usize| (0..w).all(|x| clear(rgba, y * w + x));
+    let mut last: Option<usize> = None;
+    let mut y = 0;
+    while y < h {
+        if !empty(rgba, y) {
+            last = Some(y);
+            y += 1;
+            continue;
+        }
+        let start = y;
+        while y < h && empty(rgba, y) {
+            y += 1;
+        }
+        let next = (y < h).then_some(y);
+        for x in 0..w {
+            fill(
+                rgba,
+                start * w + x,
+                y * w + x,
+                last.map(|r| r * w + x),
+                next.map(|r| r * w + x),
+                w,
+            );
+        }
     }
 }
 
@@ -658,13 +918,16 @@ impl<'a> VectorSink<'a> {
     ) {
         // `Paint::stroke` raises a width under one pixel to one.
         let width = (width * self.scale).max(1.0);
+        // The dash is in logical pixels at 1x: it takes the carried scale
+        // too, which the width already holds (#829).
+        let dash_scale = self.scale * self.carried;
         let mut scaled = [0.0f32; 8];
-        let dash = if dash.is_empty() || self.scale == 1.0 {
+        let dash = if dash.is_empty() || dash_scale == 1.0 {
             dash
         } else {
             let n = dash.len().min(scaled.len());
             for (slot, value) in scaled.iter_mut().zip(dash) {
-                *slot = value * self.scale;
+                *slot = value * dash_scale;
             }
             &scaled[..n]
         };
@@ -833,10 +1096,11 @@ impl Sink for VectorSink<'_> {
         // As the canvas: one path, a width under a pixel raised to one, the
         // dash scaled, the shape as placed in every style.
         let width = (style.width * self.scale).max(1.0);
+        let dash_scale = self.scale * self.carried;
         let mut scaled = [0.0f32; 8];
         let n = style.dash.len().min(scaled.len());
         for (slot, value) in scaled.iter_mut().zip(style.dash) {
-            *slot = value * self.scale;
+            *slot = value * dash_scale;
         }
         let dash = valid_dash(&scaled[..n]);
         self.out.begin_path(PathPaint::Stroke {
@@ -969,6 +1233,20 @@ impl GlyphSink for VectorSink<'_> {
         }
         self.out.begin_path(PathPaint::Fill(*color));
         rect_path(self.out, r);
+        self.out.end_path();
+    }
+
+    fn polygon(&mut self, points: &[(f32, f32)], color: &Color) {
+        let Some((first, rest)) = points.split_first() else {
+            return;
+        };
+        let at = |p: &(f32, f32)| (p.0 - self.text_origin[0], p.1 - self.text_origin[1]);
+        self.out.begin_path(PathPaint::Fill(*color));
+        self.out.segment(PathSegment::Move(at(first)));
+        for p in rest {
+            self.out.segment(PathSegment::Line(at(p)));
+        }
+        self.out.segment(PathSegment::Close);
         self.out.end_path();
     }
 
@@ -1646,6 +1924,7 @@ impl DocumentWriter {
         mut image: RasterImage,
     ) -> Result<()> {
         crop_in_place(&mut image, area);
+        bleed_transparent(&mut image);
         out.image([area.x as i32, area.y as i32], &image)
     }
 }
@@ -2148,6 +2427,36 @@ impl GlyphSink for PartsTwin<'_> {
         }
     }
 
+    /// As the reader classifies a closed subpath: four corners read as a
+    /// text rectangle (their bounds), three as a triangle, more as a
+    /// polygon.
+    fn polygon(&mut self, points: &[(f32, f32)], _: &Color) {
+        let at = |p: &(f32, f32)| [p.0 - self.text_origin[0], p.1 - self.text_origin[1]];
+        match points.len() {
+            4 => {
+                let moved: [(f32, f32); 4] = std::array::from_fn(|i| {
+                    (
+                        points[i].0 - self.text_origin[0],
+                        points[i].1 - self.text_origin[1],
+                    )
+                });
+                if let Some(r) = crate::text_render::polygon_bounds(&moved) {
+                    (self.out)(WrittenPart::TextRect(r));
+                }
+            }
+            3 => (self.out)(WrittenPart::Part(crate::sink::DrawnPart::Triangle([
+                at(&points[0]),
+                at(&points[1]),
+                at(&points[2]),
+            ]))),
+            n if n >= 5 => (self.out)(WrittenPart::Part(crate::sink::DrawnPart::Polygon {
+                points: points.iter().map(at).collect(),
+                width: 0.0,
+            })),
+            _ => {}
+        }
+    }
+
     fn no_font(&mut self, _: crate::FontRole) {}
 }
 
@@ -2251,6 +2560,78 @@ pub fn written_document_parts(
 mod tests {
     use super::*;
     use crate::default::default_config;
+
+    /// A transparent rim takes the colour of the image beside it, and its
+    /// alpha stays zero (#828): a heat map's black rim smoothed into a pale
+    /// hairline in a PDF viewer. Rows with no kept pixel take the nearer
+    /// kept row; the kept pixels are untouched.
+    #[test]
+    fn transparent_pixels_take_a_near_kept_colour() {
+        // 6 x 4: row 0 empty, rows 1-2 hold a red run at x 1..3 and a blue
+        // pixel at x 5, row 3 empty.
+        let (w, h) = (6usize, 4usize);
+        let mut rgba = vec![0u8; w * h * 4];
+        let red = [200, 10, 10, 255];
+        let blue = [10, 10, 200, 128];
+        for y in 1..3 {
+            for x in 1..3 {
+                rgba[(y * w + x) * 4..][..4].copy_from_slice(&red);
+            }
+            rgba[(y * w + 5) * 4..][..4].copy_from_slice(&blue);
+        }
+        let kept = rgba.clone();
+        let mut image = RasterImage {
+            width: w as u32,
+            height: h as u32,
+            rgba,
+        };
+        bleed_transparent(&mut image);
+        let px = |x: usize, y: usize| &image.rgba[(y * w + x) * 4..][..4];
+        for i in 0..w * h {
+            assert_eq!(image.rgba[i * 4 + 3], kept[i * 4 + 3], "alpha {i}");
+            if kept[i * 4 + 3] != 0 {
+                assert_eq!(&image.rgba[i * 4..][..4], &kept[i * 4..][..4], "kept {i}");
+            }
+        }
+        // Left of the red run, and the run between red and blue split by
+        // nearness: x 3 is red's, x 4 is blue's.
+        assert_eq!(px(0, 1)[..3], red[..3]);
+        assert_eq!(px(3, 1)[..3], red[..3]);
+        assert_eq!(px(4, 1)[..3], blue[..3]);
+        // The empty rows take the row beside them.
+        for x in 0..w {
+            assert_eq!(px(x, 0)[..3], px(x, 1)[..3], "top x {x}");
+            assert_eq!(px(x, 3)[..3], px(x, 2)[..3], "bottom x {x}");
+        }
+        // A data pass's image reaches the PDF bled (the old writer kept the
+        // black rim): the same file as writing the bled image directly.
+        let size = (w as u32, h as u32);
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: size.0,
+            height: size.1,
+        };
+        let raw = RasterImage {
+            width: size.0,
+            height: size.1,
+            rgba: kept,
+        };
+        let mut written = PdfOut::new(size, page_points(size));
+        DocumentWriter::write_image(&mut written, area, raw).unwrap();
+        let mut direct = PdfOut::new(size, page_points(size));
+        direct.image([0, 0], &image).unwrap();
+        assert_eq!(written.finish().unwrap(), direct.finish().unwrap());
+
+        // An image with no kept pixel is left as it is.
+        let mut clear = RasterImage {
+            width: 3,
+            height: 2,
+            rgba: vec![0; 24],
+        };
+        bleed_transparent(&mut clear);
+        assert!(clear.rgba.iter().all(|&b| b == 0));
+    }
 
     /// A dashed cubic from (10, 40) to (70, 40), bulging up to y 10.
     const ARC: [PathSegment; 2] = [

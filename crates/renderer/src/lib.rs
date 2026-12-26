@@ -309,7 +309,7 @@ pub use streaming_source::{
 pub use text::{MeasureText, TextAlign};
 pub use text_render::{
     CpuTextMeasure, FontPolicy, TextMetrics, font_family_available, measure_plain_text,
-    measure_rich_text, register_font_bytes,
+    measure_rich_text, register_font_bytes, register_font_static,
 };
 
 /// The surface material shared by bars, boxes and sectors.
@@ -318,6 +318,7 @@ pub use model::categorical::CategoricalChart;
 /// The series, selection and style types of the legacy chart documents,
 /// kept as readers for documents written before 0.13.
 pub use model::legacy;
+pub use model::{FillPattern, FillPatternKind};
 // The current types the legacy document modules also re-export.
 /// The map chart (#699): without the `map` feature the renderer registers
 /// no map chart.
@@ -341,7 +342,7 @@ pub use radial::{
 /// The radial chart's frame, pick and handles (#512): without the `radial`
 /// feature (#620) the renderer registers no radial chart.
 #[cfg(feature = "radial")]
-pub use radial::{RadialExportBackground, RadialFrame, RadialPickTicket};
+pub use radial::{RadialExportBackground, RadialFrame, RadialLayout, RadialPickTicket};
 #[cfg(feature = "map")]
 pub use renderer::{LinkOwner, MapArchiveId, MapChartId, MapChartMut, MapChartRef, MapLinkId};
 #[cfg(feature = "radial")]
@@ -457,8 +458,8 @@ pub use model::decoration::{DecorationId, DecorationLayout, DecorationOffset};
 pub use model::internal::{ExpandedPanel, Expansion};
 pub use model::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
-    AnnotationKind, AnnotationLayer, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap,
-    AxisSpace, BoxStyle, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, NoteAlign,
+    AnnotationKind, AnnotationLayer, AnnotationLineStyle, AnnotationSpace, ArrowHead, ArrowStyle,
+    AxisMap, AxisSpace, BoxStyle, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, NoteAlign,
     OverlayLayer, PixelSpace, ShapeArea, ShapeStyle, Subplot, SubplotTextScale, TableAnnotation,
     TableLine, TableMetrics, TableStyle, TrackDock,
 };

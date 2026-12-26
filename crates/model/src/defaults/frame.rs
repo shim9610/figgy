@@ -61,6 +61,7 @@ pub(crate) fn axis_options_colorbar() -> AxisOptions {
         category_order: None,
         cross_at: None,
         log_ticks: LogTickPolicy::Decades,
+        log_base: crate::config::LogBase::Ten,
         breaks: None,
         unit: None,
         category_bands: None,
@@ -100,6 +101,7 @@ pub(crate) fn axis_options_x() -> AxisOptions {
         category_order: None,
         cross_at: None,
         log_ticks: LogTickPolicy::Decades,
+        log_base: crate::config::LogBase::Ten,
         breaks: None,
         unit: None,
         category_bands: None,
@@ -139,6 +141,7 @@ pub(crate) fn axis_options_y() -> AxisOptions {
         category_order: None,
         cross_at: None,
         log_ticks: LogTickPolicy::Decades,
+        log_base: crate::config::LogBase::Ten,
         breaks: None,
         unit: None,
         category_bands: None,
@@ -165,6 +168,7 @@ pub(crate) fn axis_title_options() -> AxisTitleOptions {
         visible: true,
         offset_x: 0.0,
         offset_y: 0.0,
+        angle_degrees: None,
     }
 }
 
@@ -278,7 +282,7 @@ pub(crate) fn config() -> Config {
         // Drawn as stored: a chart made by `Chart::sized` asks for its fit.
         layout_state: LayoutState::Fixed,
         snap_to_guides: None,
-        docked_bands: [0.0; 4],
+        docked_bands: crate::layout::DockedBands::default(),
     }
 }
 
@@ -350,6 +354,7 @@ pub(crate) fn label_style_x() -> LabelStyle {
         format: LabelFormat::Decimal,
         significant_digits: 3,
         clearance: crate::config::LabelClearanceMode::Auto,
+        angle_degrees: None,
     }
 }
 

@@ -402,22 +402,35 @@ impl RadialCache {
     }
 
     /// [`Self::write_vector`] in two steps (#722): the frame image is drawn
-    /// and submitted now; [`Self::finish_vector`] writes it and the rest.
+    /// and submitted now, and [`Self::finish_vector`] writes it and the
+    /// rest; `Err` holds the finished document when the slices are written
+    /// as marks (#792), with no image to wait for.
     pub(crate) fn begin_vector(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
         options: crate::ExportOptions,
         pdf: bool,
-    ) -> crate::Result<(RadialVectorJob, crate::ExportTicket)> {
-        super::vector::check_vector_data(options)?;
+    ) -> crate::Result<Result<(RadialVectorJob, crate::ExportTicket), crate::VectorDocument>> {
         let physical = self.frame_size(chart, size, options.scale)?;
-        let out = crate::vector_export::VectorFileOut::new(
+        let mut out = crate::vector_export::VectorFileOut::new(
             pdf,
             physical,
             crate::vector_export::page_points(size),
         );
-        let frame = self.vector_frame(chart, size, options.scale)?;
+        let frame = self.vector_frame(chart, size, options.scale, options.vector_data)?;
+        if frame.gpu.is_none() {
+            self.write_vector_rest(
+                chart,
+                size,
+                options.scale,
+                &frame,
+                None,
+                options.clear,
+                out.out(),
+            )?;
+            return Ok(Err(out.finish()?));
+        }
         let ticket = self.submitted_ticket(|| {
             self.render_rgba_submit(frame.size, options.clear, |pass| {
                 self.draw_vector_frame(pass, &frame)
@@ -429,8 +442,9 @@ impl RadialCache {
             scale: options.scale,
             frame,
             out,
+            clear: options.clear,
         };
-        Ok((job, ticket))
+        Ok(Ok((job, ticket)))
     }
 
     /// Write a stepped vector export's image and the rest of its document.
@@ -445,8 +459,9 @@ impl RadialCache {
             scale,
             frame,
             mut out,
+            clear,
         } = job;
-        self.write_vector_rest(&chart, size, scale, &frame, image, out.out())?;
+        self.write_vector_rest(&chart, size, scale, &frame, Some(image), clear, out.out())?;
         out.finish()
     }
 

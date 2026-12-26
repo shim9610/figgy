@@ -231,7 +231,10 @@ fn a_track_docks_to_a_subplot_and_its_decorations_move_past_the_tracks() {
     let right = crate::chrome::drawn_axis(&host, &Side::Right);
     assert_eq!(right.line_offset, host.right_y.line_offset + 30.0);
     // The stored subplot keeps no band.
-    assert_eq!(cfg.subplots[0].config.docked_bands, [0.0; 4]);
+    assert_eq!(
+        cfg.subplots[0].config.docked_bands,
+        crate::layout::DockedBands::default()
+    );
 }
 
 #[test]
@@ -487,4 +490,152 @@ fn an_inset_in_a_track_follows_the_placed_track() {
     let placed = cfg.clone();
     cfg.follow_parent_areas(&placed, None);
     assert_eq!(cfg, placed);
+}
+
+/// A polar parent 800x800 at the origin: angle labels on, no hole.
+pub(crate) fn polar_parent() -> Config {
+    let mut cfg = crate::defaults::config();
+    cfg.chart_area = ChartArea(Rect {
+        x: 0,
+        y: 0,
+        width: 800,
+        height: 800,
+    });
+    cfg.set_polar(Some(
+        crate::polar::PolarOptions::default().with_inner_radius_fraction(0.5),
+    ));
+    cfg.bottom_x.min = 0.0;
+    cfg.bottom_x.max = 360.0;
+    cfg
+}
+
+/// A polar ring with no labels of its own.
+pub(crate) fn ring(side: DockSide, thickness: f32, gap: f32) -> Subplot {
+    let mut chart = crate::defaults::config();
+    chart.set_polar(Some(crate::polar::PolarOptions::default()));
+    chart.bottom_x.min = 0.0;
+    chart.bottom_x.max = 360.0;
+    for axis in [&mut chart.bottom_x, &mut chart.left_y] {
+        axis.label_style.visible = false;
+        axis.major_tick_length = 0.0;
+    }
+    Subplot::docked(chart, CellRef::Parent, side, thickness).with_dock(Some(
+        TrackDock::new(CellRef::Parent, side, thickness).with_gap(gap),
+    ))
+}
+
+/// Rings dock round a polar parent's ring and inside its hole (#666): each
+/// ring's drawn annulus is `gap` past the one before, `thickness` thick,
+/// round the parent's centre; the parent's ring shrinks by the outer
+/// stack, and its angle labels stand past it.
+#[test]
+fn rings_stack_round_a_polar_parent_and_inside_its_hole() {
+    let mut cfg = polar_parent();
+    let alone = cfg.polar_geometry().unwrap();
+    cfg.subplots.push(ring(DockSide::Outer, 30.0, 4.0));
+    cfg.subplots.push(ring(DockSide::Outer, 20.0, 6.0));
+    cfg.subplots.push(ring(DockSide::Inner, 40.0, 5.0));
+    cfg.place_docked_tracks();
+    let parent = cfg.polar_geometry().unwrap();
+    assert_eq!(parent.radius, alone.radius - 60.0, "the outer stack");
+    assert_eq!(parent.center, alone.center);
+    let label_ring = crate::internal::chrome::polar_angle_label_ring(&cfg).unwrap();
+    let alone_labels = {
+        let mut bare = polar_parent();
+        bare.subplots.clear();
+        crate::internal::chrome::polar_angle_label_ring(&bare).unwrap()
+    };
+    assert_eq!(label_ring.1, alone_labels.1, "labels stay where they were");
+    let annulus = |index: usize| {
+        let panel = cfg.subplot_config(index).unwrap();
+        let g = panel.polar_geometry().unwrap();
+        assert!(
+            (g.center[0] - parent.center[0]).abs() <= 0.5
+                && (g.center[1] - parent.center[1]).abs() <= 0.5,
+            "ring {index} centre {:?} vs {:?}",
+            g.center,
+            parent.center
+        );
+        (g.inner_radius, g.radius)
+    };
+    let close = |a: f32, b: f32| (a - b).abs() <= 1.0;
+    let (i0, o0) = annulus(0);
+    assert!(
+        close(i0, parent.radius + 4.0) && close(o0, parent.radius + 34.0),
+        "{i0} {o0}"
+    );
+    let (i1, o1) = annulus(1);
+    assert!(
+        close(i1, parent.radius + 40.0) && close(o1, parent.radius + 60.0),
+        "{i1} {o1}"
+    );
+    let (i2, o2) = annulus(2);
+    assert!(
+        close(o2, parent.inner_radius - 5.0) && close(i2, parent.inner_radius - 45.0),
+        "{i2} {o2}"
+    );
+    // A thin outer ring keeps its annulus past `inner_radius_fraction`'s
+    // 0.9: the dock owns it, and the stored chart validates.
+    assert!(i1 / o1 > 0.9);
+    assert_eq!(cfg.validate_subplots(), Ok(()));
+}
+
+/// A pointer belongs to a ring only inside its annulus (#666): the
+/// parent's ring, the gaps and the hole past the last ring stay the
+/// parent's, though the rings' square frames hold them.
+#[test]
+fn a_pointer_belongs_to_a_ring_inside_its_annulus() {
+    let mut cfg = polar_parent();
+    cfg.subplots.push(ring(DockSide::Outer, 30.0, 4.0));
+    cfg.subplots.push(ring(DockSide::Inner, 40.0, 5.0));
+    cfg.place_docked_tracks();
+    let parent = cfg.polar_geometry().unwrap();
+    let at = |r: f32| (parent.center[0] + r * 0.6, parent.center[1] - r * 0.8);
+    let owner = |r: f32| {
+        let (x, y) = at(r);
+        cfg.subplot_at(x, y)
+    };
+    let mid = 0.5 * (parent.inner_radius + parent.radius);
+    assert_eq!(owner(mid), None, "the parent's ring");
+    assert_eq!(owner(parent.radius + 2.0), None, "the gap");
+    assert_eq!(owner(parent.radius + 19.0), Some(0), "the outer ring");
+    assert_eq!(owner(parent.inner_radius - 25.0), Some(1), "the inner ring");
+    assert_eq!(owner(parent.inner_radius - 60.0), None, "the hole");
+}
+
+/// Rings dock only polar to polar, tracks only rectangular to rectangular
+/// (#666), and a ring needs `link_x`.
+#[test]
+fn ring_dock_rules() {
+    let mut cfg = polar_parent();
+    cfg.subplots.push(ring(DockSide::Left, 30.0, 0.0));
+    assert_eq!(
+        cfg.validate_subplots(),
+        Err(crate::RuleKind::SubplotDockChart)
+    );
+    let mut cfg = parent();
+    cfg.subplots.push(ring(DockSide::Outer, 30.0, 0.0));
+    assert_eq!(
+        cfg.validate_subplots(),
+        Err(crate::RuleKind::SubplotDockChart)
+    );
+    let mut cfg = polar_parent();
+    let mut unlinked = ring(DockSide::Outer, 30.0, 0.0);
+    unlinked.link_x = None;
+    cfg.subplots.push(unlinked);
+    assert_eq!(
+        cfg.validate_subplots(),
+        Err(crate::RuleKind::SubplotDockLink)
+    );
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn a_ring_dock_round_trips() {
+    let mut cfg = polar_parent();
+    cfg.subplots.push(ring(DockSide::Inner, 30.0, 2.0));
+    let json = serde_json::to_string(&cfg).unwrap();
+    assert!(json.contains("\"side\":\"Inner\""), "{json}");
+    let back: Config = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, cfg);
 }

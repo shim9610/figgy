@@ -172,6 +172,7 @@ fn text_note(text: &str) -> String {
         text: renderer::text::RichText::plain(text, Color::BLACK, 14.0, ""),
         box_style: None,
         align: Default::default(),
+        angle_degrees: None,
     });
     item.id = text.into();
     to_json!(&item)

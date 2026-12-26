@@ -1394,6 +1394,7 @@ pub(super) fn category_bar_params<'c>(
         CategoryBarMode::Grouped => data_render::CATEGORY_BAR_MODE_GROUPED,
         CategoryBarMode::Stacked => data_render::CATEGORY_BAR_MODE_STACKED,
         CategoryBarMode::PercentStacked => data_render::CATEGORY_BAR_MODE_PERCENT,
+        CategoryBarMode::Superimposed => data_render::CATEGORY_BAR_MODE_SUPERIMPOSED,
         // #551: a variant this renderer does not know; covered by
         // `CategoryBarMode::ALL`.
         _ => {
@@ -1404,9 +1405,17 @@ pub(super) fn category_bar_params<'c>(
     };
     params.horizontal = u32::from(groups.direction == CategoryBarDirection::Horizontal);
     params.gap_px = groups.bar_gap.max(0.0);
+    if let Some(fraction) = groups.bar_gap_fraction {
+        params.gap_fraction = fraction;
+        params.flags |= data_render::CATEGORY_FLAG_GAP_FRACTION;
+    }
+    let (hi, lo) = crate::data::split_f64_to_f32_pair(groups.effective_baseline());
+    params.baseline = [hi, lo];
     params.group_width = groups.group_width.clamp(0.0, 1.0);
     params.corner_radius_px = bars.style.corner_radius.max(0.0) * display_scale;
     params.emphasis = bars.style.emphasis_brightness;
+    [params.pattern, params.pattern_color] =
+        data_render::fill_pattern_lanes(bars.style.pattern.as_ref());
     params.scale = display_scale;
     params.seed = crate::sketch::fnv1a(&series.series_id);
     params.slot_half = data_render::CATEGORY_SLOT_HALF;
@@ -2061,6 +2070,8 @@ pub(super) fn range_bar_params<'c>(
     params.group_width = groups.group_width.clamp(0.0, 1.0);
     params.corner_radius_px = bars.style.corner_radius.max(0.0) * display_scale;
     params.emphasis = bars.style.emphasis_brightness;
+    [params.pattern, params.pattern_color] =
+        data_render::fill_pattern_lanes(bars.style.pattern.as_ref());
     params.scale = display_scale;
     params.seed = crate::sketch::fnv1a(&series.series_id);
     // A genomic value axis (#645): the segment column of the axis the

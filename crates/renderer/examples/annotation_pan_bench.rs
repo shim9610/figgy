@@ -64,6 +64,7 @@ fn items(n: usize) -> Vec<Annotation> {
                             .with_padding(4.0),
                     ),
                     align: Default::default(),
+                    angle_degrees: None,
                 },
                 1 => AnnotationKind::Arrow {
                     from: data(-1.5, -0.3),

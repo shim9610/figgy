@@ -1906,12 +1906,30 @@ impl crate::config::Config {
     /// their own in list order, then insets in
     /// [`crate::layout::inset_paint_order`], the order they are painted in.
     /// A pointer there belongs to that subplot on the base layer, inside the
-    /// parent chart or outside it. `None` when no frame holds it.
+    /// parent chart or outside it. A ring docked round a polar chart holds
+    /// its annulus only (#666). `None` when no frame holds it.
     pub fn subplot_at(&self, x: f32, y: f32) -> Option<usize> {
         use crate::layout::{inset_paint_order, inset_parent};
         // Each panel's frame as drawn: a docked track's derived one (#647).
         let rects = |index: usize| self.panel_rects(index);
         let holds = |index: usize| {
+            // A ring docked round a polar chart (#666) holds its annulus
+            // only: its frame is the square round the whole circle, which
+            // the parent's and the outer rings' annuli cross.
+            let ring = index
+                .checked_sub(1)
+                .and_then(|subplot| self.subplots.get(subplot))
+                .and_then(|subplot| subplot.dock.as_ref())
+                .is_some_and(|dock| dock.side.is_ring());
+            if ring {
+                return self
+                    .subplot_config(index - 1)
+                    .and_then(|config| config.polar_geometry())
+                    .is_some_and(|g| {
+                        let d = (x - g.center[0]).hypot(y - g.center[1]);
+                        d >= g.inner_radius && d <= g.radius
+                    });
+            }
             let area = rects(index).0;
             x >= area.x as f32
                 && y >= area.y as f32
@@ -2186,6 +2204,8 @@ impl crate::config::Config {
                     line: line.clone(),
                     head_length: 0.0,
                     head_width: 0.0,
+                    head: crate::annotation::ArrowHead::Filled,
+                    tail: crate::annotation::ArrowHead::None,
                 },
                 text: None,
             },
@@ -2202,6 +2222,7 @@ impl crate::config::Config {
                         border: line.clone(),
                         below: false,
                         area: crate::annotation::ShapeArea::Plot,
+                        pattern: None,
                     },
                 },
             },
@@ -2939,7 +2960,7 @@ mod wavelength_label_tests {
         WavelengthLabels {
             format: PlainNumberFormat {
                 decimals,
-                trim_zeros: false,
+                ..PlainNumberFormat::AUTO
             },
             unit: unit.map(Into::into),
             text: RichText::plain("", Color::from_rgb8(150, 90, 0), 11.0, "serif"),
@@ -3002,6 +3023,7 @@ mod wavelength_label_tests {
             format: PlainNumberFormat {
                 decimals: Some(4),
                 trim_zeros: true,
+                ..PlainNumberFormat::AUTO
             },
             ..labels(None, None)
         };

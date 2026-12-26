@@ -477,6 +477,9 @@ pub struct Renderer {
     /// A polygon series' group 2 (the pool, its params and its colour
     /// map), group 0 the transform (`data_render::polygon`, #650).
     polygon_bgl: wgpu::BindGroupLayout,
+    /// The polygon edge index build's group 2 (the pool, the params and the
+    /// index it writes), for the pick's build (#650).
+    polygon_index_bgl: wgpu::BindGroupLayout,
     /// Vector data layout (pool + grid table + colourmap stops +
     /// `VectorParams`), group 2 of the assembled vector pipelines.
     vector_bgl: wgpu::BindGroupLayout,

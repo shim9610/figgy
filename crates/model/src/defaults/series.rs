@@ -17,6 +17,8 @@ pub(crate) fn bar_groups() -> BarGroups {
         bar_gap: 3.0,
         across_layers: false,
         stack_order: crate::data_config::StackOrder::Series,
+        baseline: None,
+        bar_gap_fraction: None,
     }
 }
 
@@ -74,6 +76,7 @@ pub(crate) fn box_plot_style() -> BoxPlotStyle {
         texture_scale: 1.0,
         gloss: 0.45,
         emphasis_brightness: 0.08,
+        pattern: None,
     }
 }
 
@@ -140,6 +143,7 @@ pub(crate) fn category_bar_style() -> CategoryBarStyle {
         texture_scale: 1.0,
         gloss: 0.45,
         emphasis_brightness: 0.08,
+        pattern: None,
     }
 }
 

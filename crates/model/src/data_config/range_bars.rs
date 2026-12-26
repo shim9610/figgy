@@ -96,7 +96,7 @@ pub enum RangeColor {
     /// colour. A colour mapping by row index: it reads no column and
     /// computes no value, and the list cycles, so every row draws.
     ByRow {
-        /// The fill colours, opaque.
+        /// The fill colours, alpha allowed (#823).
         colors: Vec<Color>,
     },
 }
@@ -182,7 +182,7 @@ impl RangeTotal {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct RangeStateStyle {
-    /// The fill colour, opaque.
+    /// The fill colour, alpha allowed (#823).
     pub color: Color,
 }
 
@@ -555,8 +555,8 @@ where
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct RangeBarSeries {
-    /// The fill colour of the series' bars under [`RangeColor::Single`],
-    /// opaque, and the legend swatch.
+    /// The fill colour of the series' bars under [`RangeColor::Single`]
+    /// (alpha allowed, #823), and the legend swatch.
     pub color: Color,
     /// The look of the bars: material, corner radius, outline, texture,
     /// gloss and the brightness of a picked bar.
@@ -630,7 +630,7 @@ pub struct RangeBarSeries {
 pub struct RangeBarOverride {
     /// The bar's row in the series' columns.
     pub row: u64,
-    /// The bar's fill, opaque, under [`RangeColor::Single`]; the series is
+    /// The bar's fill, alpha allowed (#823), under [`RangeColor::Single`]; the series is
     /// refused with it under another mode, whose direction, state and row
     /// colours read as data. A whisker without its own colour takes it.
     #[cfg_attr(
@@ -846,10 +846,10 @@ impl RangeBarSeries {
 /// The most a range bar's whisker or connector is wide, in logical pixels.
 pub(crate) const MAX_RANGE_STROKE_WIDTH: f32 = 24.0;
 
-/// The rules one range bar series is held to: an opaque colour and valid
+/// The rules one range bar series is held to: a colour (fills may be translucent, #823) and valid
 /// style, every column id not empty and distinct, whisker and connector
-/// widths in `0..=`[`MAX_RANGE_STROKE_WIDTH`], opaque whisker, direction,
-/// state and row colours, a connector colour with channels in `0..=1`, a
+/// widths in `0..=`[`MAX_RANGE_STROKE_WIDTH`], an opaque whisker colour,
+/// direction, state and row colours (alpha allowed), a connector colour with channels in `0..=1`, a
 /// remaining opacity in `0..=1`, label decimals `0..=6` and a one-line
 /// value suffix of at most 24 characters, `labels.text` of one-line strings
 /// of at most [`MAX_CATEGORY_BAR_LABEL_CHARS`] characters, and
@@ -859,7 +859,8 @@ pub(crate) fn validate_range_bar_series(series: &SeriesConfig) -> Result<(), cra
     let Some(bars) = series.render_type.range_bars() else {
         return Ok(());
     };
-    if !valid_bar_color(bars.color, true) {
+    // Fills may be translucent (#823); strokes and inks stay opaque.
+    if !valid_bar_color(bars.color, false) {
         return Err(crate::RuleKind::RangeBarColor);
     }
     bars.style.validate_rule()?;
@@ -891,14 +892,14 @@ pub(crate) fn validate_range_bar_series(series: &SeriesConfig) -> Result<(), cra
     let opaque = match &bars.color_by {
         RangeColor::Single => true,
         RangeColor::Direction { up, down, total } => {
-            valid_bar_color(*up, true)
-                && valid_bar_color(*down, true)
+            valid_bar_color(*up, false)
+                && valid_bar_color(*down, false)
                 && total
                     .as_ref()
-                    .is_none_or(|t| valid_bar_color(t.color, true))
+                    .is_none_or(|t| valid_bar_color(t.color, false))
         }
-        RangeColor::State { styles, .. } => styles.iter().all(|s| valid_bar_color(s.color, true)),
-        RangeColor::ByRow { colors } => colors.iter().all(|c| valid_bar_color(*c, true)),
+        RangeColor::State { styles, .. } => styles.iter().all(|s| valid_bar_color(s.color, false)),
+        RangeColor::ByRow { colors } => colors.iter().all(|c| valid_bar_color(*c, false)),
     };
     if !opaque {
         return Err(crate::RuleKind::RangeBarStateColors);
@@ -933,7 +934,7 @@ pub(crate) fn validate_range_bar_series(series: &SeriesConfig) -> Result<(), cra
     validate_value_label_offsets(&labels.offsets, labels.text.len())?;
     for o in bars.overrides.as_deref().unwrap_or_default() {
         if let Some(color) = o.color {
-            if !valid_bar_color(color, true) {
+            if !valid_bar_color(color, false) {
                 return Err(crate::RuleKind::RangeBarColor);
             }
             // The other modes' colours read as data (#796).
@@ -980,9 +981,6 @@ impl crate::config::Config {
         // range bar already (#620).
         if !cfg!(feature = "bar") || ranges().next().is_none() {
             return Ok(());
-        }
-        if self.polar().is_some() {
-            return Err(crate::RuleKind::PolarRangeBars);
         }
         for layer in self.panel_layers() {
             let members = || ranges().filter(|s| self.layer_of_series(&s.series_id) == layer);

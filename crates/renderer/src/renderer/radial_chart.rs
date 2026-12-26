@@ -219,6 +219,13 @@ impl<'r> RadialChartRef<'r> {
     pub fn cached_frame(&self) -> Option<Arc<RadialFrame>> {
         self.entry.cache.cached_frame()
     }
+    /// Where the chart is drawn at logical `size` (#832): its circle and
+    /// its labels' bounds, as every frame and export at that size draws
+    /// them ([`crate::RadialLayout`]). Computed on the CPU from the stored
+    /// document on each call; nothing is prepared or kept.
+    pub fn layout(&self, size: (u32, u32)) -> Result<crate::RadialLayout> {
+        crate::radial::layout_of(&self.entry.chart, size)
+    }
 }
 
 impl RadialChartMut<'_> {
@@ -524,11 +531,14 @@ impl RadialChartMut<'_> {
         pdf: bool,
     ) -> Result<crate::VectorExportStep> {
         let (chart, cache) = self.state()?;
-        let (job, ticket) = cache.begin_vector(chart, size, options, pdf)?;
-        Ok(crate::VectorExportStep::Image(
-            crate::VectorExport(crate::renderer::VectorJob::Radial(Box::new(job))),
-            ticket,
-        ))
+        Ok(match cache.begin_vector(chart, size, options, pdf)? {
+            Ok((job, ticket)) => crate::VectorExportStep::Image(
+                crate::VectorExport(crate::renderer::VectorJob::Radial(Box::new(job))),
+                ticket,
+            ),
+            // The slices as marks (#792): nothing to wait for.
+            Err(document) => crate::VectorExportStep::Done(document),
+        })
     }
 
     /// [`Self::export_rgba`], polling the device on this thread until the
@@ -593,8 +603,10 @@ impl RadialChartMut<'_> {
 
     /// The chart at logical `size` as an SVG document: the slices as one
     /// image at `options.scale`, the title, labels, leader lines and
-    /// annotations as text and paths. [`crate::VectorData::Marks`] fails
-    /// with [`FiggyError::VectorDataUnsupported`] (#792).
+    /// annotations as text and paths. With [`crate::VectorData::Marks`]
+    /// flat slices are written as paths, and slices that are not flat (a
+    /// lit material, a tilt, depth, a shadow or rounded corners) fail with
+    /// [`FiggyError::VectorDataUnsupported`] (#792).
     pub async fn export_svg(
         &mut self,
         size: (u32, u32),

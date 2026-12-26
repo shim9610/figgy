@@ -1220,6 +1220,7 @@ fn the_annotation_layer_draws_over_the_map_and_exports() {
                 .with_padding(8.0),
         ),
         align: Default::default(),
+        angle_degrees: None,
     });
     let config = config(0.0).with_annotations(AnnotationLayer::new().with_items(vec![note]));
     let map = renderer.register_map_chart(config.clone()).unwrap();

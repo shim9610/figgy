@@ -347,7 +347,9 @@ fn circle<'a>(chart: &'a RadialChart, area: RectF, g: usize) -> crate::Result<Ci
         let mut margin = 0.0;
         if nodes().any(|(_, t, p)| effective(t, p) == RadialLabels::Outside) {
             let max_label = nodes()
-                .filter(|(s, t, p)| s.value > 0.0 && effective(*t, *p) == RadialLabels::Outside)
+                .filter(|(s, t, p)| {
+                    s.value > 0.0 && s.visible && effective(*t, *p) == RadialLabels::Outside
+                })
                 .flat_map(|(s, _, _)| text_lines(s))
                 .map(|line| width(chart, line, chart.font_size))
                 .fold(0.0, f32::max);
@@ -404,6 +406,7 @@ fn circle<'a>(chart: &'a RadialChart, area: RectF, g: usize) -> crate::Result<Ci
                 // so its effective placement is the one tested.
                 if moved[ring][index]
                     || slice.value <= 0.0
+                    || !slice.visible
                     || placement(chart, target, slice) != RadialLabels::Inside
                 {
                     continue;
@@ -492,7 +495,9 @@ fn sector(
     scale: f32,
 ) -> Option<Sector> {
     let slice = c.node(index)?;
-    if slice.value == 0.0 {
+    // A slice without a value, or a hidden one (#832), keeps its angle and
+    // has no sector: nothing is drawn, picked or labelled there.
+    if slice.value == 0.0 || !slice.visible {
         return None;
     }
     let (a, b) = c.span(index)?;
@@ -506,7 +511,10 @@ fn sector(
     // Computed once here; the inside labels, the shader's moving inside
     // glyphs and their hit regions all read it from `effects[3]`.
     let label_lift = vertical_lift * tilt.sin() * radius_px;
+    let [pattern, pattern_color] = crate::data_render::fill_pattern_lanes(style.pattern.as_ref());
     Some(Sector {
+        pattern,
+        pattern_color,
         geometry: [c.center[0] * scale, c.center[1] * scale, radius_px, c.hole],
         arc: [a, b - a, tilt, style.depth],
         color: [slice.color.r, slice.color.g, slice.color.b, 1.0],
@@ -1143,6 +1151,10 @@ pub(super) fn emit_decoration(
             let Some(slice) = c.node(t.index) else {
                 return true;
             };
+            // A hidden slice (#832) has no label.
+            if !slice.visible {
+                return true;
+            }
             match c.placement(t.index, slice) {
                 RadialLabels::Inside => emit_inside(chart, &f, &c, t.group, t.index, false, sink),
                 RadialLabels::Outside => {
@@ -1332,9 +1344,17 @@ pub(super) fn emit_split_connectors(
     let Some(split) = &chart.split else {
         return;
     };
+    // A hidden parent (#832) has no sector to connect from.
+    if !chart
+        .slices
+        .get(split.slice_index)
+        .is_some_and(|s| s.visible)
+    {
+        return;
+    }
     let parent = chart.slices[..split.slice_index]
         .iter()
-        .filter(|s| s.value > 0.0)
+        .filter(|s| s.value > 0.0 && s.visible)
         .count();
     let Some(sector) = sectors.get(parent) else {
         return;
@@ -1497,6 +1517,7 @@ pub(super) fn layout(
             // A hidden inside label (too small to read, #357) is neither
             // drawn nor hit.
             if slice.value > 0.0
+                && slice.visible
                 && c.placement(index, slice) == RadialLabels::Inside
                 && inside_label(chart, &f, &c, g, index).is_some()
             {
@@ -1548,6 +1569,47 @@ pub(super) fn layout(
         out.annotations = canvas.into_rgba();
     }
     Ok(out)
+}
+
+/// The layout the frames of `chart` draw with at logical `size` (#832),
+/// from the same [`layout`] a frame is prepared with, at scale 1.
+pub(crate) fn query(chart: &RadialChart, size: (u32, u32)) -> crate::Result<RadialLayout> {
+    let l = layout(chart, size, 1.0, Labels::None)?;
+    let f = frame(chart, size, 1.0)?;
+    let (outer_radius, inner_radius, center) = if chart.is_sunburst() {
+        // The outermost ring's band ends at the rim; the hole is the
+        // chart's.
+        let rim = circle(chart, f.area, chart.group_count().saturating_sub(1))?;
+        (
+            rim.radius,
+            rim.radius * chart.kind.inner_radius(),
+            rim.center,
+        )
+    } else {
+        let main = circle(chart, f.area, 0)?;
+        (main.radius, main.radius * main.hole, main.center)
+    };
+    let measure = crate::CpuTextMeasure::default();
+    let mut labels = Vec::new();
+    for group in 0..chart.group_count() {
+        for index in 0..chart.group_len(group) {
+            let target = RadialTarget { group, index };
+            let bounds = l
+                .decorations
+                .find(&DecorationId::RadialLabel(target).element_id())
+                .and_then(|hit| l.decorations.get(hit))
+                .and_then(|label| label.bounds(chart, &measure));
+            if let Some(bounds) = bounds {
+                labels.push((target, bounds));
+            }
+        }
+    }
+    Ok(RadialLayout {
+        center,
+        inner_radius,
+        outer_radius,
+        labels,
+    })
 }
 
 #[cfg(test)]

@@ -1012,7 +1012,7 @@ pub struct Config {
     /// own config reads its docks from its subplot list instead
     /// ([`Config::docked_band`]).
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub(crate) docked_bands: [f32; 4],
+    pub(crate) docked_bands: crate::layout::DockedBands,
 }
 
 impl Config {
@@ -1320,9 +1320,11 @@ impl Config {
             // Pixels.
             docked_bands,
         } = self;
-        for band in docked_bands.iter_mut() {
+        for band in docked_bands.sides.iter_mut() {
             *band *= s;
         }
+        // The annulus is a fraction: not a dimension.
+        docked_bands.ring *= s;
         // A scaled config is a drawing of the layout at another scale (an
         // export, a display): it is drawn as it is, never fitted again at
         // the scaled size (#357), so 2x stays 1x scaled.
@@ -1504,6 +1506,9 @@ impl Config {
             bar_gap,
             // A switch, not a pixel dim.
             across_layers: _,
+            // A value and a share of the slot, not pixel dims (#826).
+            baseline: _,
+            bar_gap_fraction: _,
         }) = bar_groups.as_mut()
         {
             *bar_gap *= s;
@@ -1647,6 +1652,7 @@ fn scale_axis_in_place(axis: &mut AxisOptions, s: f32) {
         cross_at: _,
         // A tick policy, not pixels.
         log_ticks: _,
+        log_base: _,
         // The gap and the mark are in pixels (#249).
         breaks,
         // Shown units, not pixels.
@@ -1701,6 +1707,7 @@ fn scale_axis_in_place(axis: &mut AxisOptions, s: f32) {
         format: _,
         significant_digits: _,
         clearance: _,
+        angle_degrees: _,
     } = label_style;
     *font_size *= s;
     *label_offset_x *= s;
@@ -1710,6 +1717,7 @@ fn scale_axis_in_place(axis: &mut AxisOptions, s: f32) {
         visible: _,
         offset_x,
         offset_y,
+        angle_degrees: _,
     } = title_option;
     scale_rich_text(text, s);
     *offset_x *= s;

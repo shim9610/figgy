@@ -3496,7 +3496,9 @@ impl Renderer {
             return self.begin_radial_label_fit_unreported(config, series, cell + 1);
         }
         let fold = match groups.mode {
-            crate::data_config::CategoryBarMode::Grouped => {
+            // Superimposed wedges reach their own values, as grouped ones.
+            crate::data_config::CategoryBarMode::Grouped
+            | crate::data_config::CategoryBarMode::Superimposed => {
                 crate::gpu_extent::PolarBarFold::Grouped
             }
             crate::data_config::CategoryBarMode::Stacked => {

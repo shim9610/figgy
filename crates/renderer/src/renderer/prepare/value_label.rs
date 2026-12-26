@@ -338,8 +338,12 @@ fn value_label_color(
         return Color::WHITE;
     }
     if let Some(bars) = render_type.category_bars() {
-        let stacked =
-            config.effective_bar_groups().mode != crate::data_config::CategoryBarMode::Grouped;
+        // Superimposed bars (#826) label outside, as grouped ones.
+        let stacked = matches!(
+            config.effective_bar_groups().mode,
+            crate::data_config::CategoryBarMode::Stacked
+                | crate::data_config::CategoryBarMode::PercentStacked
+        );
         let inside = match bars.labels.placement {
             crate::data_config::CategoryBarLabels::Inside => true,
             crate::data_config::CategoryBarLabels::Auto => stacked,

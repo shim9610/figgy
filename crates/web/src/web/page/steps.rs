@@ -265,7 +265,11 @@ impl FiggyPage {
             .iter()
             .any(|entry| entry.id == chart && entry.state().is_none())
         {
-            return self.radial(chart)?.begin_document_export(format, scale);
+            return self.radial(chart)?.begin_document_export(
+                format,
+                scale,
+                renderer::VectorData::Image,
+            );
         }
         let state = self
             .chart(chart)?
@@ -276,10 +280,11 @@ impl FiggyPage {
     /// Begin chart `chart`'s export as `format` (`"svg"` or `"pdf"`) at
     /// `scale ×` resolution with its data marks written as vector content
     /// (`VectorData::Marks`, #752): the step `FiggyPage.exportSvg` and
-    /// `exportPdf` run with `{ vectorData: "marks" }`. A series the marks
-    /// do not cover fails with `vector_data_unsupported`, as do map and
-    /// radial charts and a monotonic chart with sources to lend; `"png"`
-    /// fails with `invalid_argument`.
+    /// `exportPdf` run with `{ vectorData: "marks" }`. A radial chart
+    /// writes flat slices as paths (#792). A series the marks do not cover
+    /// fails with `vector_data_unsupported`, as do a radial chart whose
+    /// slices are not flat, map charts and a monotonic chart with sources
+    /// to lend; `"png"` fails with `invalid_argument`.
     #[wasm_bindgen(js_name = _beginExportMarks)]
     pub fn begin_export_marks(
         &mut self,
@@ -294,6 +299,18 @@ impl FiggyPage {
                 "a PNG export has no vector data: vectorData applies to SVG and PDF",
             ));
         }
+        #[cfg(feature = "radial")]
+        if self
+            .charts
+            .iter()
+            .any(|entry| entry.id == chart && matches!(entry.kind, PageKind::Radial(_)))
+        {
+            return self.radial(chart)?.begin_document_export(
+                format,
+                scale,
+                renderer::VectorData::Marks,
+            );
+        }
         if self
             .charts
             .iter()
@@ -301,9 +318,7 @@ impl FiggyPage {
         {
             return Err(web_error(
                 "vector_data_unsupported",
-                format!(
-                    "chart '{chart}' is a map or radial chart: its vector export writes no data marks"
-                ),
+                format!("chart '{chart}' is a map chart: its vector export writes no data marks"),
             ));
         }
         let state = self

@@ -19,6 +19,10 @@ pub enum CategoryBarMode {
     /// whose value column's minimum is below 0 when it draws or picks the
     /// group (`InvalidSeriesConfig`, naming the series and the mode).
     PercentStacked,
+    /// Every series over the whole of the group's slot, each bar from the
+    /// baseline to its value, in series order: a later series is drawn in
+    /// front of an earlier one and wins a pick where they overlap (#826).
+    Superimposed,
 }
 
 impl CategoryBarMode {
@@ -26,7 +30,12 @@ impl CategoryBarMode {
     /// payloads: the list the renderer's tests drive through each `match`
     /// that takes a wildcard arm outside this crate. Not a host API (#551).
     #[doc(hidden)]
-    pub const ALL: &'static [Self] = &[Self::Grouped, Self::Stacked, Self::PercentStacked];
+    pub const ALL: &'static [Self] = &[
+        Self::Grouped,
+        Self::Stacked,
+        Self::PercentStacked,
+        Self::Superimposed,
+    ];
 }
 
 /// [`CategoryBarMode::ALL`] lists every variant once, in declaration order. A new
@@ -35,11 +44,12 @@ impl CategoryBarMode {
 #[cfg(test)]
 #[test]
 fn category_bar_mode_all_lists_every_variant() {
-    const ARMS: usize = 3;
+    const ARMS: usize = 4;
     let position = |value: &CategoryBarMode| match value {
         CategoryBarMode::Grouped => 0,
         CategoryBarMode::Stacked => 1,
         CategoryBarMode::PercentStacked => 2,
+        CategoryBarMode::Superimposed => 3,
     };
     let positions: Vec<usize> = CategoryBarMode::ALL.iter().map(position).collect();
     assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
@@ -180,6 +190,12 @@ pub struct CategoryBarStyle {
     /// The brightness a picked bar gains. A highlight keeps the bar's data
     /// end; it never grows or lifts the bar.
     pub emphasis_brightness: f32,
+    /// A line or dot pattern over the fill and material (#790).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub pattern: Option<crate::FillPattern>,
 }
 
 impl CategoryBarStyle {
@@ -241,6 +257,12 @@ impl CategoryBarStyle {
     /// Sets [`Self::emphasis_brightness`], for chained construction.
     pub fn with_emphasis_brightness(mut self, emphasis_brightness: f32) -> Self {
         self.emphasis_brightness = emphasis_brightness;
+        self
+    }
+
+    /// Sets [`Self::pattern`], for chained construction.
+    pub fn with_pattern(mut self, pattern: Option<crate::FillPattern>) -> Self {
+        self.pattern = pattern;
         self
     }
 }
@@ -408,6 +430,10 @@ impl CategoryBarStyle {
             && finite_in(self.texture_scale, 0.1, 8.0)
             && finite_in(self.gloss, 0.0, 1.0)
             && finite_in(self.emphasis_brightness, 0.0, 0.5)
+            && self
+                .pattern
+                .as_ref()
+                .is_none_or(crate::FillPattern::is_valid)
         {
             Ok(())
         } else {
@@ -625,6 +651,26 @@ pub struct BarGroups {
         serde(default, skip_serializing_if = "is_series_order")
     )]
     pub stack_order: StackOrder,
+    /// The value the bars start from (#826): a grouped or superimposed bar
+    /// runs from it to its value, up or down, and a stack stacks away from
+    /// it. `None` (the default, omitted from JSON) is 0. Finite; refused on
+    /// a [`CategoryBarMode::PercentStacked`] group and on a polar chart.
+    /// The fitted value range takes it in as it takes in 0 without one.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub baseline: Option<f64>,
+    /// The gap between grouped bars as a share of a bar's slot, `0..1`
+    /// (#826): a slot is the group's width over its bars, and a bar takes
+    /// the slot less the gap, at any plot size. When set it replaces
+    /// [`Self::bar_gap`]. `None` (the default, omitted from JSON) keeps the
+    /// pixel gap.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub bar_gap_fraction: Option<f32>,
 }
 
 impl BarGroups {
@@ -670,6 +716,22 @@ impl BarGroups {
         self.stack_order = stack_order;
         self
     }
+    /// Sets [`Self::baseline`], for chained construction (#826).
+    pub fn with_baseline(mut self, baseline: Option<f64>) -> Self {
+        self.baseline = baseline;
+        self
+    }
+
+    /// Sets [`Self::bar_gap_fraction`], for chained construction (#826).
+    pub fn with_bar_gap_fraction(mut self, fraction: Option<f32>) -> Self {
+        self.bar_gap_fraction = fraction;
+        self
+    }
+
+    /// The value bars start from: [`Self::baseline`], or 0.
+    pub fn effective_baseline(&self) -> f64 {
+        self.baseline.unwrap_or(0.0)
+    }
 }
 
 impl BarGroups {
@@ -680,10 +742,21 @@ impl BarGroups {
 
     /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
     pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
-        if finite_in(self.group_width, 0.1, 0.95) && finite_in(self.bar_gap, 0.0, 24.0) {
-            Ok(())
-        } else {
-            Err(crate::RuleKind::BarGroups)
+        if !(finite_in(self.group_width, 0.1, 0.95) && finite_in(self.bar_gap, 0.0, 24.0)) {
+            return Err(crate::RuleKind::BarGroups);
+        }
+        if self
+            .bar_gap_fraction
+            .is_some_and(|f| !(f.is_finite() && (0.0..1.0).contains(&f)))
+        {
+            return Err(crate::RuleKind::BarGapFraction);
+        }
+        match self.baseline {
+            Some(b) if !b.is_finite() => Err(crate::RuleKind::BarBaseline),
+            Some(_) if self.mode == CategoryBarMode::PercentStacked => {
+                Err(crate::RuleKind::BarBaselinePercent)
+            }
+            _ => Ok(()),
         }
     }
 }
@@ -693,7 +766,7 @@ impl BarGroups {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct CategoryBarSeries {
-    /// The fill colour of the series' bars, opaque.
+    /// The fill colour of the series' bars, alpha allowed (#823).
     pub color: Color,
     /// The look of the bars: material, corner radius, outline, texture,
     /// gloss and the brightness of a picked bar.
@@ -811,11 +884,11 @@ impl SeriesConfig {
 }
 
 /// The rules one category bar series is held to against the `categories`
-/// of its axis: an opaque colour, a valid style, label decimals `0..=6`, a
+/// of its axis: a colour (its alpha allowed, #823), a valid style, label decimals `0..=6`, a
 /// one-line value suffix of at most 24 characters, `labels.text` empty or
 /// one one-line string of at most [`MAX_CATEGORY_BAR_LABEL_CHARS`]
 /// characters per category, and overrides that name one of the categories
-/// and this series, at most one per bar, with an opaque colour and a valid
+/// and this series, at most one per bar, with a colour and a valid
 /// style.
 pub(crate) fn validate_category_bar_series(
     series: &SeriesConfig,
@@ -824,7 +897,7 @@ pub(crate) fn validate_category_bar_series(
     let Some(bars) = series.render_type.category_bars() else {
         return Ok(());
     };
-    if !valid_bar_color(bars.color, true) {
+    if !valid_bar_color(bars.color, false) {
         return Err(crate::RuleKind::BarColor);
     }
     bars.style.validate_rule()?;
@@ -854,7 +927,7 @@ pub(crate) fn validate_category_bar_series(
         {
             return Err(crate::RuleKind::BarOverride);
         }
-        if o.color.is_some_and(|c| !valid_bar_color(c, true)) {
+        if o.color.is_some_and(|c| !valid_bar_color(c, false)) {
             return Err(crate::RuleKind::BarColor);
         }
         if let Some(style) = &o.style {
@@ -1054,6 +1127,9 @@ impl crate::config::Config {
             let chart = subplot.as_ref().unwrap_or(self);
             if horizontal && chart.polar().is_some() {
                 return Err(crate::RuleKind::RoseDirection);
+            }
+            if groups.baseline.is_some() && chart.polar().is_some() {
+                return Err(crate::RuleKind::RoseBaseline);
             }
             // The axes the layer's series are scaled by: an overlay's own
             // or, linked, its chart's.
