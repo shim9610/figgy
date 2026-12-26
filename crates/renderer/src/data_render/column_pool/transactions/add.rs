@@ -388,6 +388,9 @@ impl ColumnPool {
         } else if let Some(triangles) = self.triangles.get(id) {
             held[0] = &triangles.indices;
             count = 1;
+        } else if let Some(tree) = self.trees.get(id) {
+            held[0] = &tree.record;
+            count = 1;
         } else if self.slots.contains_key(id) && !self.is_member_column(id) {
             held[0] = self.slots[id].id.as_str();
             count = 1;
