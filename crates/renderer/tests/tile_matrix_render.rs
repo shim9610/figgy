@@ -999,3 +999,73 @@ fn the_legend_shows_the_first_glyph() {
     let img = export(&mut r, &chart, std::slice::from_ref(&series), 1.0);
     assert_eq!(outside(&img, &chart), 0, "no swatch without the legend");
 }
+
+/// The renderer's whole-chart fit reads a tile matrix as the device-less
+/// fit does (#648): a dense heatmap on numeric axes fits its cells (it has
+/// no index columns to read), and a fit begun over categorical axes is
+/// refused after the host clears their categories.
+#[test]
+fn the_whole_chart_fit_reads_dense_and_categorical_tile_matrices() {
+    let mut r = renderer();
+    r.add_column("v", &vec![0.0f32, 0.5, 1.0, 0.25, 1.0, 0.0])
+        .unwrap();
+    let heat = SeriesConfig::new(
+        "heat",
+        "",
+        "",
+        DataRenderType::TileMatrix(
+            TileMatrixSeries::new(vec![TileGlyph::new("value", GREY)])
+                .with_dense_columns(Some(3))
+                .with_color_map(Some(renderer::data_config::PointColorMap::new("v"))),
+        ),
+    );
+    let mut numeric = chart(0, 0);
+    numeric.config_mut().bottom_x.categories = None;
+    numeric.config_mut().left_y.categories = None;
+    numeric.config_mut().colorbar = Some(colorbar());
+    let id = r
+        .register_chart_as_given(numeric.config().clone(), vec![heat])
+        .unwrap();
+    r.ensure_errorbar_extent_engine_blocking().unwrap();
+    r.chart(id).unwrap().begin_fit_commit().unwrap();
+    let resolved = r
+        .chart(id)
+        .unwrap()
+        .begin_auto_fit_all(0.0)
+        .unwrap()
+        .resolve_blocking()
+        .unwrap();
+    r.commit_auto_fit_all(resolved).unwrap();
+    let cfg = r.chart(id).unwrap().config().clone();
+    assert_eq!((cfg.bottom_x.min, cfg.bottom_x.max), (-0.5, 2.5));
+    assert_eq!((cfg.left_y.min, cfg.left_y.max), (-0.5, 1.5));
+    r.chart_mut(id).unwrap().remove().unwrap();
+
+    // A sparse matrix on numeric axes: giving x categories keeps every
+    // range but changes what the fit measures, so the earlier token is
+    // stale.
+    r.add_column("col", &vec![0u32, 1, 2]).unwrap();
+    r.add_column("row", &vec![0u32, 0, 1]).unwrap();
+    let dots = SeriesConfig::new(
+        "dots",
+        "col",
+        "row",
+        DataRenderType::TileMatrix(TileMatrixSeries::new(vec![TileGlyph::new("hit", RED)])),
+    );
+    let mut config = chart(0, 0).config().clone();
+    config.bottom_x.categories = None;
+    config.left_y.categories = None;
+    let id = r.register_chart_as_given(config, vec![dots]).unwrap();
+    let token = r.chart(id).unwrap().begin_fit_commit().unwrap();
+    let mut config = r.chart(id).unwrap().config().clone();
+    config.bottom_x.categories = chart(3, 0).config().bottom_x.categories.clone();
+    r.chart_mut(id).unwrap().set_config(config).unwrap();
+    let extent = renderer::FitExtent::EMPTY;
+    let stale =
+        r.commit_auto_fit_all_if_current(&token, renderer::AutoFitCommit::new(&extent, &extent));
+    assert!(
+        matches!(stale, Err(renderer::FiggyError::StaleStateToken { .. })),
+        "{stale:?}"
+    );
+    r.chart_mut(id).unwrap().remove().unwrap();
+}
