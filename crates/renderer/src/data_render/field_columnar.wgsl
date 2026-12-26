@@ -968,6 +968,8 @@ fn polar_cell_coverage(chart_t: vec2<f32>, bounds: vec4<f32>, width_px: f32) -> 
         vec4<f32>(0.0),
         vec4<f32>(0.0),
         vec4<f32>(0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
     );
     let offset = polar_clip_offset(transform, chart_t * 2.0 - vec2<f32>(1.0, 1.0));
     let q = vec2<f32>(offset.x, -offset.y) / r_outer;

@@ -35,7 +35,8 @@ fn fs_category_bars(in: CategoryVsOut) -> @location(0) vec4<f32> {
     );
     let outline_alpha = in.outline_color.a;
     let outline_rgb = in.outline_color.rgb / max(outline_alpha, 1e-6);
-    let c = mix(bar_surface(p, shaded), outline_rgb, outline_alpha * cover.y / max(cover.x, 0.001));
+    let surface = fill_pattern_apply(bar_surface(p, shaded), p, category_params.scale, in.pattern, in.pattern_color);
+    let c = mix(surface, outline_rgb, outline_alpha * cover.y / max(cover.x, 0.001));
     return vec4<f32>(c * cover.x, cover.x);
 }
 

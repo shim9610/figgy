@@ -1038,6 +1038,7 @@ export interface FiggyRichSegment {
     math_node?: FiggyMathNode | null;
     math_parent?: FiggyMathSlot | null;
     series_id?: string | null;
+    swatch_pattern?: FiggyFillPattern | null;
 }
 
 export type FiggyTextAlign =
@@ -1131,6 +1132,7 @@ export interface FiggyRadialStyle {
     hover_brightness: number;
     gloss: number;
     texture_angle_degrees: number;
+    pattern?: FiggyFillPattern | null;
 }
 
 export type FiggyChartKind =
@@ -1271,6 +1273,7 @@ export interface FiggyCategoryBarStyle {
     texture_scale: number;
     gloss: number;
     emphasis_brightness: number;
+    pattern?: FiggyFillPattern | null;
 }
 
 export interface FiggyCategoryBarTarget {
@@ -1337,6 +1340,7 @@ export interface FiggyBoxPlotStyle {
     texture_scale: number;
     gloss: number;
     emphasis_brightness: number;
+    pattern?: FiggyFillPattern | null;
 }
 
 export interface FiggyBoxPlotTarget {
@@ -2066,6 +2070,24 @@ export interface FiggyRectF {
     y: number;
     width: number;
     height: number;
+}
+
+export type FiggyFillPatternKind =
+    | "Diagonal"
+    | "AntiDiagonal"
+    | "Horizontal"
+    | "Vertical"
+    | "Cross"
+    | "DiagonalCross"
+    | "Dots";
+
+/** A fill pattern over a bar's, box's or slice's fill (#790): spacing and
+ * line width in logical pixels, `color` absent for the automatic contrast. */
+export interface FiggyFillPattern {
+    kind: FiggyFillPatternKind;
+    spacing?: number;
+    line_width?: number;
+    color?: FiggyColor | null;
 }
 
 export type FiggyMaterial =

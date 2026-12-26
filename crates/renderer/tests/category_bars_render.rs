@@ -2124,3 +2124,277 @@ fn hatch_stripes_keep_their_spacing_at_every_scale_and_show_on_black() {
         }
     }
 }
+
+/// The bar of category b (value 20) at `scale`, and its stripe count across
+/// its middle row (#790).
+fn patterned_bar(
+    r: &mut Renderer,
+    chart: &Chart,
+    series: &[SeriesConfig],
+    direction: CategoryBarDirection,
+    scale: f32,
+) -> (RasterImage, (u32, u32, u32, u32)) {
+    let img = r
+        .export_rgba(
+            renderer::ExportSource::chart(chart, series),
+            renderer::ExportOptions::panel(scale),
+        )
+        .block_on()
+        .unwrap();
+    let region = slot(chart, direction, 1, scale);
+    let bar = bbox(&img, region, |p| p[3] == 255 && p[..3] != [255, 255, 255])
+        .expect("the patterned bar");
+    (img, bar)
+}
+
+/// A fill pattern (#790) keeps its spacing in logical pixels at 1x, 2x and
+/// 3x, shows on a black fill, draws in its own colour when it has one,
+/// and comes from a per-bar override's style; without a pattern the bar is
+/// one flat colour.
+#[test]
+fn fill_patterns_keep_their_spacing_and_colour() {
+    use renderer::{FillPattern, FillPatternKind};
+    let mut r = renderer(&ONE, &TWO);
+    let direction = CategoryBarDirection::Horizontal;
+    let chart = chart(CategoryBarMode::Grouped, direction, (0.0, 25.0));
+    let black = Color::rgb(0.0, 0.0, 0.0);
+    let with = |color: Color, pattern: Option<FillPattern>| {
+        let mut series = [bars("one", color, direction)];
+        let DataRenderType::CategoryBars(CategoryBarSeries { style, .. }) =
+            &mut series[0].render_type
+        else {
+            unreachable!()
+        };
+        style.pattern = pattern;
+        series
+    };
+    // No pattern: one colour across the bar.
+    // (A plain bar may cross a grid line or two.)
+    let (img, bar) = patterned_bar(&mut r, &chart, &with(RED, None), direction, 1.0);
+    let plain = stripes(&img, bar, 24);
+    assert!(plain <= 2, "a plain bar has no pattern: {plain}");
+    for color in [RED, black] {
+        // Vertical lines cross the horizontal bar's middle row.
+        let series = with(
+            color,
+            Some(FillPattern::new(FillPatternKind::Vertical).with_spacing(6.0)),
+        );
+        let mut counts = Vec::new();
+        for scale in [1.0f32, 2.0, 3.0] {
+            let (img, bar) = patterned_bar(&mut r, &chart, &series, direction, scale);
+            harness::save_png(
+                &format!("fill_pattern_vertical_{}_{scale}x", counts.len()),
+                &img,
+            );
+            counts.push(stripes(&img, bar, 24));
+        }
+        assert!(counts[0] >= plain + 8, "{color:?}: lines at 1x: {counts:?}");
+        for &n in &counts[1..] {
+            assert!(
+                n.abs_diff(counts[0]) <= 1,
+                "{color:?}: lines at 1x, 2x and 3x: {counts:?}"
+            );
+        }
+    }
+    // A coloured pattern draws its colour.
+    let green = Color::rgb(0.0, 0.8, 0.0);
+    let series = with(
+        RED,
+        Some(
+            FillPattern::new(FillPatternKind::Cross)
+                .with_spacing(6.0)
+                .with_line_width(2.0)
+                .with_color(Some(green)),
+        ),
+    );
+    let (img, bar) = patterned_bar(&mut r, &chart, &series, direction, 2.0);
+    harness::save_png("fill_pattern_cross_green_2x", &img);
+    let greens = (bar.0 + 2..bar.2 - 2)
+        .flat_map(|x| (bar.1 + 2..bar.3 - 2).map(move |y| (x, y)))
+        .filter(|&(x, y)| {
+            let p = pixel(&img, x, y);
+            p[1] > 150 && p[0] < 60
+        })
+        .count();
+    assert!(greens > 50, "the cross pattern draws green: {greens} px");
+    // A per-bar override's style carries its own pattern.
+    let mut series = with(RED, None);
+    let DataRenderType::CategoryBars(CategoryBarSeries {
+        overrides, style, ..
+    }) = &mut series[0].render_type
+    else {
+        unreachable!()
+    };
+    let patterned = style.clone().with_pattern(Some(
+        FillPattern::new(FillPatternKind::Vertical).with_spacing(6.0),
+    ));
+    let mut item = CategoryBarOverride::new(CategoryBarTarget::new("b", "one"));
+    item.style = Some(patterned);
+    *overrides = Some(vec![item]);
+    let (img, bar) = patterned_bar(&mut r, &chart, &series, direction, 1.0);
+    assert!(
+        stripes(&img, bar, 24) >= plain + 8,
+        "the override's pattern shows"
+    );
+}
+
+/// A patterned series' legend swatch draws the pattern (#790): the swatch
+/// of red bars with a green cross pattern shows green in the legend at 1x
+/// and 2x, and a plain swatch shows none.
+#[test]
+fn legend_swatches_draw_the_fill_pattern() {
+    use renderer::config::{append_legend_entry, series_symbol_segments};
+    use renderer::{FillPattern, FillPatternKind};
+    let mut r = renderer(&ONE, &TWO);
+    let direction = CategoryBarDirection::Vertical;
+    let green = Color::rgb(0.0, 0.8, 0.0);
+    // Green pixels of the whole export, with the legend shown and hidden:
+    // the difference is the swatch's.
+    let legend_greens = |r: &mut Renderer, pattern: Option<FillPattern>, scale: f32| {
+        let mut series = [bars("one", RED, direction)];
+        let DataRenderType::CategoryBars(CategoryBarSeries { style, .. }) =
+            &mut series[0].render_type
+        else {
+            unreachable!()
+        };
+        style.pattern = pattern;
+        let mut shown = None;
+        let mut counts = [0usize; 2];
+        for (k, visible) in [true, false].into_iter().enumerate() {
+            let mut config = chart(CategoryBarMode::Grouped, direction, (0.0, 25.0))
+                .config()
+                .clone();
+            config.legend.visible = visible;
+            config.legend.content.segments.clear();
+            append_legend_entry(
+                &mut config.legend.content,
+                series_symbol_segments(&series[0], None),
+                "patterned",
+            );
+            let chart = Chart::new(config);
+            let img = r
+                .export_rgba(
+                    renderer::ExportSource::chart(&chart, &series),
+                    renderer::ExportOptions::panel(scale),
+                )
+                .block_on()
+                .unwrap();
+            counts[k] = harness::count(&img, |p| p[1] > 100 && p[1] > p[0]);
+            if visible {
+                shown = Some(img);
+            }
+        }
+        (shown.unwrap(), counts[0].saturating_sub(counts[1]))
+    };
+    let (_, plain) = legend_greens(&mut r, None, 1.0);
+    assert_eq!(plain, 0, "a plain swatch has no pattern");
+    let pattern = FillPattern::new(FillPatternKind::Cross)
+        .with_line_width(2.0)
+        .with_color(Some(green));
+    for scale in [1.0f32, 2.0] {
+        let (img, greens) = legend_greens(&mut r, Some(pattern), scale);
+        harness::save_png(&format!("fill_pattern_legend_{scale}x"), &img);
+        assert!(
+            greens >= (4.0 * scale * scale) as usize,
+            "the swatch draws its pattern at {scale}x: {greens} px"
+        );
+    }
+}
+
+/// A fill pattern (#790) changes no coverage: a pick over the pattern's
+/// lines and between them names the same bar as without a pattern, and the
+/// picked highlight outlines the patterned bar.
+#[test]
+fn fill_patterns_change_no_pick() {
+    use renderer::{FillPattern, FillPatternKind};
+    let mut r = renderer(&ONE, &TWO);
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let direction = CategoryBarDirection::Vertical;
+    let mut chart = chart(CategoryBarMode::Grouped, direction, (0.0, 25.0));
+    let plain = [bars("one", RED, direction)];
+    let mut patterned = plain.clone();
+    let DataRenderType::CategoryBars(CategoryBarSeries { style, .. }) =
+        &mut patterned[0].render_type
+    else {
+        unreachable!()
+    };
+    style.pattern = Some(
+        FillPattern::new(FillPatternKind::Vertical)
+            .with_spacing(4.0)
+            .with_line_width(2.0)
+            .with_color(Some(BLUE)),
+    );
+    let img = r
+        .export_rgba(
+            renderer::ExportSource::chart(&chart, &plain),
+            renderer::ExportOptions::panel(1.0),
+        )
+        .block_on()
+        .unwrap();
+    let bar = bbox(&img, slot(&chart, direction, 1, 1.0), is_red).unwrap();
+    let picks = |r: &mut Renderer, series: &[SeriesConfig]| {
+        let id = r
+            .register_chart(chart.config().clone(), series.to_vec())
+            .unwrap();
+        let y = (bar.1 + bar.3) / 2;
+        let hits: Vec<_> = (bar.0..=bar.2)
+            .map(|x| {
+                let request = renderer::GpuPickRequest::new(
+                    [x as f32 + 0.5, y as f32 + 0.5],
+                    Rect {
+                        x: 0,
+                        y: 0,
+                        width: WIDTH,
+                        height: HEIGHT,
+                    },
+                    1.0,
+                    0.0,
+                );
+                test_gpu::block_on(
+                    r.chart_mut(id)
+                        .unwrap()
+                        .pick_data(request)
+                        .unwrap()
+                        .resolve(),
+                )
+                .unwrap()
+            })
+            .collect();
+        hits
+    };
+    let without = picks(&mut r, &plain);
+    let with = picks(&mut r, &patterned);
+    assert!(
+        without.iter().any(|h| h.is_some()),
+        "the row crosses the bar"
+    );
+    assert_eq!(with, without, "the pattern moves no pick");
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: "one".into(),
+                bin_index: 1,
+                half: None,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(3.0)
+            .with_point_radius_extra_px(0.0)
+            .with_contour_width_extra_px(0.0),
+    );
+    let outlined = r
+        .export_rgba(
+            renderer::ExportSource::chart(&chart, &patterned),
+            renderer::ExportOptions::panel(1.0),
+        )
+        .block_on()
+        .unwrap();
+    let ring = bbox(&outlined, slot(&chart, direction, 1, 1.0), is_magenta)
+        .expect("the patterned bar is outlined");
+    assert!(
+        ring.0 <= bar.0 + 1 && ring.2 + 1 >= bar.2,
+        "{ring:?} around {bar:?}"
+    );
+}

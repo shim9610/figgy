@@ -261,6 +261,11 @@ pub struct RichSegment {
     /// no entry. `None` on every other segment, and on symbols written
     /// before the field existed.
     pub series_id: Option<String>,
+    /// The fill pattern a legend swatch draws over its glyph's square
+    /// (#790): a patterned bar's, box's or range bar's mark
+    /// ([`crate::legend::series_symbol_segments`] sets it). `None` on every
+    /// other segment. Ignored on rules.
+    pub swatch_pattern: Option<crate::FillPattern>,
 }
 
 impl RichSegment {
@@ -396,6 +401,8 @@ mod segment_serde {
         math_parent: Option<&'a MathSlot>,
         #[serde(skip_serializing_if = "Option::is_none")]
         series_id: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        swatch_pattern: Option<&'a crate::FillPattern>,
     }
 
     impl<'a> From<&'a RichSegment> for RichSegmentOut<'a> {
@@ -419,6 +426,7 @@ mod segment_serde {
                 math_node: seg.math_node.as_ref(),
                 math_parent: seg.math_parent.as_ref(),
                 series_id: seg.series_id.as_deref(),
+                swatch_pattern: seg.swatch_pattern.as_ref(),
             }
         }
     }
@@ -461,6 +469,10 @@ mod segment_serde {
         /// named their series.
         #[serde(default)]
         series_id: Option<String>,
+        /// Additive: absent in every document written before patterned
+        /// swatches (#790).
+        #[serde(default)]
+        swatch_pattern: Option<crate::FillPattern>,
     }
 
     /// The error for a segment that names two character sets.
@@ -495,6 +507,7 @@ mod segment_serde {
                 math_node: wire.math_node,
                 math_parent: wire.math_parent,
                 series_id: wire.series_id,
+                swatch_pattern: wire.swatch_pattern,
             })
         }
     }
@@ -571,6 +584,7 @@ impl RichSegment {
             math_node: None,
             math_parent: None,
             series_id: None,
+            swatch_pattern: None,
         }
     }
 
@@ -609,6 +623,14 @@ impl RichSegment {
     pub fn with_rule_band(self, band: Option<Color>) -> Self {
         Self {
             rule_band: band,
+            ..self
+        }
+    }
+
+    /// Sets [`Self::swatch_pattern`], for chained construction (#790).
+    pub fn with_swatch_pattern(self, pattern: Option<crate::FillPattern>) -> Self {
+        Self {
+            swatch_pattern: pattern,
             ..self
         }
     }
@@ -656,6 +678,7 @@ impl RichText {
                         .as_ref()
                         .is_some_and(|d| d.len() > 32 || d.iter().any(|v| !range(*v, 0.01, 32.)))
                     || s.rule_thickness_em.is_some_and(|v| !range(v, 0.01, 4.))
+                    || s.swatch_pattern.is_some_and(|p| !p.is_valid())
             })
             && self.negative_fields_are_math_spaces()
     }
@@ -1183,6 +1206,10 @@ mod tests {
             rule_dash: Some(vec![0.5, 0.25]),
             rule_thickness_em: Some(0.25),
             rule_band: Some(Color::BLACK),
+            swatch_pattern: Some(
+                crate::FillPattern::new(crate::FillPatternKind::Dots)
+                    .with_color(Some(Color::new(0.0, 0.5, 0.0, 1.0))),
+            ),
             ..RichSegment::plain('q')
         };
         let json = serde_json::to_string(&seg).unwrap();
@@ -1216,6 +1243,16 @@ mod tests {
         assert!(!text(4.5).within_limits());
         assert!(!text(0.0).within_limits());
         assert!(!text(f32::NAN).within_limits());
+
+        // A swatch pattern (#790) is held to the pattern's own rules.
+        let swatch = |spacing| RichText {
+            segments: vec![RichSegment::plain('■').with_swatch_pattern(Some(
+                crate::FillPattern::new(crate::FillPatternKind::Cross).with_spacing(spacing),
+            ))],
+            ..RichText::plain("", Color::BLACK, 14.0, "")
+        };
+        assert!(swatch(8.0).within_limits());
+        assert!(!swatch(1.0).within_limits());
     }
 
     // `align` is additive schema too: a document written before it existed

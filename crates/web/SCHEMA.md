@@ -1355,6 +1355,18 @@ ones, a row past the data draws nothing, and any number of them is
 accepted. The bar's position, ends, pick and `selectionDetails()` stay as
 they were.
 
+A bar, range bar, box or radial style takes an optional `"pattern"`
+(#790, omitted when unset): `{ "kind": "DiagonalCross", "spacing": 6.0,
+"line_width": 1.5, "color": … }`, drawn over the fill and under the
+outline. `kind` is one of `"Diagonal"`, `"AntiDiagonal"`, `"Horizontal"`,
+`"Vertical"`, `"Cross"`, `"DiagonalCross"`, `"Dots"`; `spacing` (2 to 64,
+default 8) and `line_width` (0.25 to the spacing, default 1.5) are logical
+pixels; without `"color"` the lines darken the fill (lighten a fill darker
+than luminance 0.2). A legend symbol segment of a patterned series carries
+the same object as `"swatch_pattern"`. Picks, extents and labels do not
+change. SVG and PDF exports with `vectorData: "marks"` write it as a
+tiling pattern.
+
 ## `RangeLinks` render_type
 
 Dependency links (#357) join the bars of the range bar series named in

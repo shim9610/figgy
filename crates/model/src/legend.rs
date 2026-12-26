@@ -360,6 +360,15 @@ fn scatter_symbol(shape: &ScatterShape, color: Color) -> Vec<RichSegment> {
     )]
 }
 
+/// A filled swatch: the filled square glyph, with the series' fill pattern
+/// drawn over it (#790).
+fn swatch_symbol(color: Color, pattern: Option<crate::FillPattern>) -> Vec<RichSegment> {
+    scatter_symbol(&ScatterShape::SquareFilled, color)
+        .into_iter()
+        .map(|segment| segment.with_swatch_pattern(pattern))
+        .collect()
+}
+
 /// Line + point sample: rule — glyph — rule, the three fields summing to
 /// exactly [`SYMBOL_FIELD_EM`] so the combined mark is as long as a lone
 /// line mark.
@@ -612,17 +621,17 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
             Some(tree.line.line_width),
         ),
         // A category bar is a filled swatch like a histogram bar.
-        DataRenderType::CategoryBars(CategoryBarSeries { color, .. }) => {
-            scatter_symbol(&ScatterShape::SquareFilled, *color)
+        DataRenderType::CategoryBars(CategoryBarSeries { color, style, .. }) => {
+            swatch_symbol(*color, style.pattern)
         }
         // A box is a filled swatch in the box colour, like a bar.
-        DataRenderType::BoxPlot(BoxSeries { color, .. }) => {
-            scatter_symbol(&ScatterShape::SquareFilled, *color)
+        DataRenderType::BoxPlot(BoxSeries { color, style, .. }) => {
+            swatch_symbol(*color, style.pattern)
         }
         // A range bar is a filled swatch in the series colour, like a bar;
         // direction and state colours are read from the bars.
-        DataRenderType::RangeBars(RangeBarSeries { color, .. }) => {
-            scatter_symbol(&ScatterShape::SquareFilled, *color)
+        DataRenderType::RangeBars(RangeBarSeries { color, style, .. }) => {
+            swatch_symbol(*color, style.pattern)
         }
         // A ribbon band reads as a filled swatch and a ribbon stroke as the
         // line it is drawn with (#649).
@@ -1048,14 +1057,15 @@ fn colors_within(a: &[RichSegment], b: &[RichSegment]) -> bool {
 }
 
 /// Whether two symbol segments draw the same mark: the same glyph or rule,
-/// dash, thickness and field width. Colours, text style and the series tag
-/// are not part of the mark.
+/// dash, thickness, field width and swatch fill pattern (#790). Colours,
+/// text style and the series tag are not part of the mark.
 fn same_mark_segment(a: &RichSegment, b: &RichSegment) -> bool {
     a.text == b.text
         && a.rule == b.rule
         && a.rule_dash == b.rule_dash
         && a.rule_thickness_em == b.rule_thickness_em
         && a.field_em == b.field_em
+        && a.swatch_pattern == b.swatch_pattern
 }
 
 /// The entries of `content` whose symbol names a series but does not draw
@@ -2066,6 +2076,47 @@ mod mismatch_tests {
             legend_symbol_mismatches(&text, &series, None)[0].reason,
             LegendMismatch::MarkDiffers
         );
+    }
+
+    /// A patterned bar's, box's or range bar's swatch carries the series'
+    /// fill pattern (#790); a legend built before the pattern was set reads
+    /// as a mark that differs, and a refresh brings the pattern in.
+    #[cfg(feature = "bar")]
+    #[test]
+    fn patterned_swatches_carry_the_series_pattern() {
+        let pattern = crate::FillPattern::new(crate::FillPatternKind::Cross);
+        let plain = SeriesConfig::category_bars("a", "x", "y");
+        let mut patterned = plain.clone();
+        let DataRenderType::CategoryBars(bars) = &mut patterned.render_type else {
+            unreachable!()
+        };
+        bars.style.pattern = Some(pattern);
+        let symbol = series_symbol_segments(&patterned, None);
+        assert!(symbol.iter().all(|s| s.swatch_pattern == Some(pattern)));
+        assert!(
+            series_symbol_segments(&plain, None)
+                .iter()
+                .all(|s| s.swatch_pattern.is_none())
+        );
+        let mut boxes = SeriesConfig::box_plot("b", "x", "r");
+        let DataRenderType::BoxPlot(b) = &mut boxes.render_type else {
+            unreachable!()
+        };
+        b.style.pattern = Some(pattern);
+        assert!(
+            series_symbol_segments(&boxes, None)
+                .iter()
+                .all(|s| s.swatch_pattern == Some(pattern))
+        );
+
+        let mut text = derived(std::slice::from_ref(&plain));
+        let series = [patterned];
+        assert_eq!(
+            legend_symbol_mismatches(&text, &series, None)[0].reason,
+            LegendMismatch::MarkDiffers
+        );
+        update_legend_symbols_preserving_text(&mut text, &series, None);
+        assert!(legend_symbol_mismatches(&text, &series, None).is_empty());
     }
 
     #[test]

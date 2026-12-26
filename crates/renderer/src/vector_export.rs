@@ -101,6 +101,161 @@ pub(crate) enum PathPaint<'a> {
         /// Butt caps and miter joins otherwise.
         round: bool,
     },
+    /// A fill pattern's lines or dots over the fill under it (#790): SVG
+    /// `<pattern>`, a PDF tiling pattern.
+    Pattern(FillTile),
+}
+
+/// A fill pattern (#790) as a tiling paint, in export pixels: what
+/// `fill_pattern_apply` (`fill_pattern.wgsl`) draws over a flat fill,
+/// as geometry. Lines run where the shader's coverage peaks: `Diagonal`
+/// along `x - y` constant and `AntiDiagonal` along `x + y` constant, one
+/// every `spacing` across them, through the render pixel origin.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FillTile {
+    /// The pattern's kind: `FillPatternKind` in declaration order from 1
+    /// (`fill_pattern_lanes`).
+    pub(crate) kind: u32,
+    /// The spacing across the lines and the line width (a dot's diameter).
+    pub(crate) spacing: f32,
+    pub(crate) width: f32,
+    /// The export pixel of render pixel 0, where a line and a dot lie.
+    pub(crate) origin: [f32; 2],
+    /// The lines' colour.
+    pub(crate) color: Color,
+}
+
+impl FillTile {
+    /// The tile's width and height: the spacing, or the spacing times √2
+    /// along the axes for diagonal lines.
+    pub(crate) fn size(&self) -> f32 {
+        if matches!(self.kind, 1 | 2 | 6) {
+            self.spacing * std::f32::consts::SQRT_2
+        } else {
+            self.spacing
+        }
+    }
+
+    /// Whether the tile draws anything a viewer can tile.
+    pub(crate) fn is_drawn(&self) -> bool {
+        (1..=7).contains(&self.kind)
+            && self.spacing.is_finite()
+            && self.spacing >= 1.0
+            && self.width.is_finite()
+            && self.width > 0.0
+            && self.origin.iter().all(|v| v.is_finite())
+            && self.color.a > 0.0
+    }
+
+    /// The tile's shapes in tile coordinates (`0..size` both ways, the
+    /// tile's corner on a line), one closed subpath each, filled by the
+    /// non-zero rule: what reaches past the tile is cut by its edge and
+    /// drawn again from the next tile.
+    pub(crate) fn path(&self, sink: &mut dyn FnMut(PathSegment)) {
+        let d = self.size();
+        let h = self.width * 0.5;
+        let quad = |sink: &mut dyn FnMut(PathSegment), q: [(f32, f32); 4]| {
+            sink(PathSegment::Move(q[0]));
+            for p in &q[1..] {
+                sink(PathSegment::Line(*p));
+            }
+            sink(PathSegment::Close);
+        };
+        let vertical = |sink: &mut dyn FnMut(PathSegment)| {
+            for c in [0.0, d] {
+                quad(
+                    sink,
+                    [
+                        (c - h, -1.0),
+                        (c + h, -1.0),
+                        (c + h, d + 1.0),
+                        (c - h, d + 1.0),
+                    ],
+                );
+            }
+        };
+        let horizontal = |sink: &mut dyn FnMut(PathSegment)| {
+            for c in [0.0, d] {
+                quad(
+                    sink,
+                    [
+                        (-1.0, c - h),
+                        (d + 1.0, c - h),
+                        (d + 1.0, c + h),
+                        (-1.0, c + h),
+                    ],
+                );
+            }
+        };
+        // Half the band's width along x: the band's half width over cos 45°.
+        let hx = h * std::f32::consts::SQRT_2;
+        let (lo, hi) = (-1.0, d + 1.0);
+        let diagonal = |sink: &mut dyn FnMut(PathSegment)| {
+            // x - y = c.
+            for c in [-d, 0.0, d] {
+                quad(
+                    sink,
+                    [
+                        (lo + c - hx, lo),
+                        (lo + c + hx, lo),
+                        (hi + c + hx, hi),
+                        (hi + c - hx, hi),
+                    ],
+                );
+            }
+        };
+        let anti = |sink: &mut dyn FnMut(PathSegment)| {
+            // x + y = c.
+            for c in [0.0, d, 2.0 * d] {
+                quad(
+                    sink,
+                    [
+                        (c - lo - hx, lo),
+                        (c - lo + hx, lo),
+                        (c - hi + hx, hi),
+                        (c - hi - hx, hi),
+                    ],
+                );
+            }
+        };
+        match self.kind {
+            1 => diagonal(sink),
+            2 => anti(sink),
+            3 => horizontal(sink),
+            4 => vertical(sink),
+            5 => {
+                vertical(sink);
+                horizontal(sink);
+            }
+            6 => {
+                diagonal(sink);
+                anti(sink);
+            }
+            7 => {
+                for c in [[0.0, 0.0], [d, 0.0], [0.0, d], [d, d]] {
+                    marks::circle_path(c, h, sink);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The tile's identity in a file: its kind, sizes, origin and colour
+    /// as written.
+    pub(crate) fn key(&self) -> [u32; 9] {
+        let c = self.color;
+        [
+            self.kind,
+            self.spacing.to_bits(),
+            self.width.to_bits(),
+            self.origin[0].to_bits(),
+            self.origin[1].to_bits(),
+            c.r.to_bits(),
+            c.g.to_bits(),
+            c.b.to_bits(),
+            c.a.to_bits(),
+        ]
+    }
 }
 
 /// A picked bar's emphasis (#752): the draw adds `add` to every colour
@@ -158,6 +313,10 @@ impl Emphasis {
                 dash_offset,
                 round,
             },
+            PathPaint::Pattern(tile) => PathPaint::Pattern(FillTile {
+                color: self.color(tile.color),
+                ..tile
+            }),
         }
     }
 }
@@ -969,6 +1128,20 @@ impl GlyphSink for VectorSink<'_> {
         }
         self.out.begin_path(PathPaint::Fill(*color));
         rect_path(self.out, r);
+        self.out.end_path();
+    }
+
+    fn polygon(&mut self, points: &[(f32, f32)], color: &Color) {
+        let Some((first, rest)) = points.split_first() else {
+            return;
+        };
+        let at = |p: &(f32, f32)| (p.0 - self.text_origin[0], p.1 - self.text_origin[1]);
+        self.out.begin_path(PathPaint::Fill(*color));
+        self.out.segment(PathSegment::Move(at(first)));
+        for p in rest {
+            self.out.segment(PathSegment::Line(at(p)));
+        }
+        self.out.segment(PathSegment::Close);
         self.out.end_path();
     }
 
@@ -2145,6 +2318,36 @@ impl GlyphSink for PartsTwin<'_> {
         };
         if has_area(r) {
             (self.out)(WrittenPart::TextRect(r));
+        }
+    }
+
+    /// As the reader classifies a closed subpath: four corners read as a
+    /// text rectangle (their bounds), three as a triangle, more as a
+    /// polygon.
+    fn polygon(&mut self, points: &[(f32, f32)], _: &Color) {
+        let at = |p: &(f32, f32)| [p.0 - self.text_origin[0], p.1 - self.text_origin[1]];
+        match points.len() {
+            4 => {
+                let moved: [(f32, f32); 4] = std::array::from_fn(|i| {
+                    (
+                        points[i].0 - self.text_origin[0],
+                        points[i].1 - self.text_origin[1],
+                    )
+                });
+                if let Some(r) = crate::text_render::polygon_bounds(&moved) {
+                    (self.out)(WrittenPart::TextRect(r));
+                }
+            }
+            3 => (self.out)(WrittenPart::Part(crate::sink::DrawnPart::Triangle([
+                at(&points[0]),
+                at(&points[1]),
+                at(&points[2]),
+            ]))),
+            n if n >= 5 => (self.out)(WrittenPart::Part(crate::sink::DrawnPart::Polygon {
+                points: points.iter().map(at).collect(),
+                width: 0.0,
+            })),
+            _ => {}
         }
     }
 

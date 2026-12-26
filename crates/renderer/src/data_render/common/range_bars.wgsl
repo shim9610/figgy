@@ -151,7 +151,7 @@ fn range_slot(k: u32) -> BarStyleSlot {
     if (k < bar_style_meta.style_count) {
         return bar_style_slots[k];
     }
-    return BarStyleSlot(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    return BarStyleSlot(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
 }
 
 /// The fill of slot `k`, or `fallback` when the slot sets none.
@@ -281,6 +281,9 @@ struct RangeVsOut {
     @location(7) @interpolate(flat) progress: vec4<f32>,
     /// `RANGE_DRAW_*`.
     @location(8) @interpolate(flat) draws: u32,
+    /// The body's fill pattern and its colour (#790, §5.37).
+    @location(9) @interpolate(flat) pattern: vec4<f32>,
+    @location(10) @interpolate(flat) pattern_color: vec4<f32>,
 };
 
 fn range_vs_empty() -> RangeVsOut {
@@ -295,6 +298,8 @@ fn range_vs_empty() -> RangeVsOut {
     out.metrics = vec4<f32>(0.0);
     out.progress = vec4<f32>(0.0);
     out.draws = RANGE_DRAW_FLAT;
+    out.pattern = vec4<f32>(0.0);
+    out.pattern_color = vec4<f32>(0.0);
     return out;
 }
 
@@ -343,6 +348,8 @@ fn range_body_vertex(vi: u32, row: u32, bar: RangeBar, resolved: ResolvedBarStyl
     out.fill = fill;
     out.outline_color = resolved.border_color_premul;
     out.material = resolved.material;
+    out.pattern = resolved.pattern;
+    out.pattern_color = resolved.pattern_color;
     let seed = (category_params.seed ^ (row * 2654435761u)) % 4096u;
     out.metrics = vec4<f32>(resolved.border_width_px, resolved.finish.y, f32(seed), 0.0);
     out.progress = range_body_progress(row, bar);
@@ -382,7 +389,8 @@ fn range_body_color(in: RangeVsOut) -> vec4<f32> {
     );
     let outline_alpha = in.outline_color.a;
     let outline_rgb = in.outline_color.rgb / max(outline_alpha, 1e-6);
-    let c = mix(bar_surface(p, shaded), outline_rgb, outline_alpha * cover.y / max(cover.x, 0.001));
+    let surface = fill_pattern_apply(bar_surface(p, shaded), p, category_params.scale, in.pattern, in.pattern_color);
+    let c = mix(surface, outline_rgb, outline_alpha * cover.y / max(cover.x, 0.001));
     var color = vec4<f32>(c * cover.x, cover.x);
     if (in.progress.y != 0.0) {
         // Past the split, over one pixel, the bar fades to the remaining

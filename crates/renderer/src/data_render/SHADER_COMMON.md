@@ -3470,6 +3470,26 @@ table as group 0 and rebinds the plain transform before the reduction.
 link's band ring (`DataSelectionsConfig::outline_width_px` wide, outside its
 edges) or its widened stroke in the highlight colour, as one instance.
 
+### 5.37 Fill patterns (`common/fill_pattern.wgsl`, #790)
+
+`fill_pattern_apply(base, p, scale, pattern, color)` draws a model
+`FillPattern` over a shaded fill (straight colour), after the material and
+before the outline mix. `p` is the fragment in render pixels of the chart
+area (so the pattern does not move with the panel's place on the target),
+`scale` render pixels per logical pixel. `pattern` is `(kind, spacing,
+line width, has colour)`: kind 0 is none, then `FillPatternKind` in
+declaration order from 1 (`FILL_PATTERN_*`); spacing and width in logical
+pixels, so every export scale shows the 1x spacing. `color` is the
+premultiplied pattern colour when `pattern.w` is 1; otherwise the pattern
+darkens the fill by up to 45 %, or lightens a fill darker than luminance
+0.2. Coverage is analytic with a one-pixel ramp (antialiased, no texture).
+Appearance only: no fill coverage, extent or pick reads it.
+
+Carried by a bar style slot and override (`BarStyleSlot.pattern`,
+`.pattern_color`, under `BAR_STYLE_MASK_PATTERN`), a category bar series'
+params (`CategoryBarParams.pattern`, `.pattern_color`) and a sector's
+record (§5.9 `Sector.pattern`, `.pattern_color`).
+
 ## Checklist
 
 When shared shader code changes:

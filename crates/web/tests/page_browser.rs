@@ -231,6 +231,67 @@ async fn a_vector_export_writes_vector_data_marks_on_request() {
     assert_eq!(support::code(&error).as_deref(), Some("invalid_argument"));
 }
 
+/// A fill pattern (#790) set through the wrapper's JSON draws in the PNG,
+/// round-trips through the page's series, writes a tiling pattern in the
+/// SVG and PDF data marks, and its legend swatch carries it.
+#[wasm_bindgen_test(async)]
+async fn a_fill_pattern_draws_and_exports_through_the_page() {
+    use renderer::config::{Category, append_legend_entry, series_symbol_segments};
+    use renderer::data_config::BarGroups;
+    use renderer::{DataRenderType, FillPattern, FillPatternKind};
+    let mut page = page_with(&["a"]).await;
+    page.register_column_f64("pos", f64_column(3)).unwrap();
+    page.register_column_f64("v", f64_column(3)).unwrap();
+    let mut bars = renderer::SeriesConfig::category_bars("bars", "pos", "v");
+    if let DataRenderType::CategoryBars(b) = &mut bars.render_type {
+        b.style.material = renderer::Material::Flat;
+        b.style.pattern = Some(FillPattern::new(FillPatternKind::Cross).with_spacing(5.0));
+    }
+    let mut config = renderer::default::default_config();
+    config.bottom_x.categories = Some(
+        vec![
+            Category::new("a", "A"),
+            Category::new("b", "B"),
+            Category::new("c", "C"),
+        ]
+        .into(),
+    );
+    config.set_bar_groups(Some(BarGroups::new()));
+    config.legend.visible = true;
+    config.legend.content.segments.clear();
+    append_legend_entry(
+        &mut config.legend.content,
+        series_symbol_segments(&bars, None),
+        "bars",
+    );
+    page.set_config_json("a", &serde_json::to_string(&config).unwrap())
+        .unwrap();
+    page.set_series_json("a", &serde_json::to_string(&[&bars]).unwrap())
+        .unwrap();
+    let back: serde_json::Value =
+        serde_json::from_str(&page.get_series_json("a").unwrap()).unwrap();
+    assert_eq!(
+        back[0]["render_type"]["CategoryBars"]["style"]["pattern"]["kind"], "Cross",
+        "the pattern round-trips"
+    );
+    run_export(&mut page, "a", "png", 2.0, None)
+        .await
+        .expect("a PNG export");
+    let svg = run_export_marks(&mut page, "a", "svg", 1.0)
+        .await
+        .unwrap()
+        .as_string()
+        .expect("an SVG document");
+    assert!(svg.contains("<pattern id=\"p1\""), "a tiling pattern");
+    assert!(svg.contains("fill=\"url(#p1)\""), "the bars use it");
+    let pdf = js_sys::Uint8Array::new(&run_export_marks(&mut page, "a", "pdf", 1.0).await.unwrap())
+        .to_vec();
+    assert!(
+        pdf.windows(14).any(|w| w == b"/PatternType 1"),
+        "a PDF tiling pattern"
+    );
+}
+
 /// Registering a column reads the typed array in place: wasm memory does
 /// not grow by the column's size.
 #[wasm_bindgen_test(async)]

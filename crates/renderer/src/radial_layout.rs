@@ -506,7 +506,10 @@ fn sector(
     // Computed once here; the inside labels, the shader's moving inside
     // glyphs and their hit regions all read it from `effects[3]`.
     let label_lift = vertical_lift * tilt.sin() * radius_px;
+    let [pattern, pattern_color] = crate::data_render::fill_pattern_lanes(style.pattern.as_ref());
     Some(Sector {
+        pattern,
+        pattern_color,
         geometry: [c.center[0] * scale, c.center[1] * scale, radius_px, c.hole],
         arc: [a, b - a, tilt, style.depth],
         color: [slice.color.r, slice.color.g, slice.color.b, 1.0],
