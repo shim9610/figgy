@@ -208,3 +208,5 @@ export const pick_data_3: FiggyDataPick = {"distance_px":0.5,"kind":"contour_lev
 export const pick_data_4: FiggyDataPick = {"distance_px":0.0,"kind":"mesh_triangle","series_id":"mesh","source_id":null,"triangle_index":4,"vertex_index":1};
 
 export const pick_data_5: FiggyDataPick = {"bond_index":2,"distance_px":0.0,"kind":"molecule_bond","series_id":"molecule","source_id":null};
+
+export const pick_data_6: FiggyDataPick = {"distance_px":0.0,"kind":"polygon","polygon_index":3,"series_id":"cells","source_id":null};
