@@ -538,7 +538,12 @@ pub struct CategoryBarParamsGpu {
     /// Lane base of a genomic range bar series' segment column (#645);
     /// 0 and unread elsewhere.
     pub genomic_segment: u32,
-    pub _reserved: [u32; 2],
+    /// Pool lane base of the category axis' shared inverse order table
+    /// (#647), read by category bars: a bar at category position `c` is
+    /// drawn in slot `table[c]`. 0 for none (a pool column's values never
+    /// start at lane 0, which holds its header).
+    pub category_order: u32,
+    pub _reserved: u32,
 }
 
 const _: () = assert!(std::mem::size_of::<CategoryBarParamsGpu>() == 80);

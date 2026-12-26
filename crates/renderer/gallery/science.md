@@ -158,7 +158,7 @@ The same coordinate columns coloured by one gene's expression (log of one plus t
 
 <a href="../examples/bio_matrices.rs"><img src="../assets/gallery-oncoprint.png" alt="Oncoprint of alterations in 12 genes across 48 tumours" width="760"></a>
 
-Alterations in 12 genes across 48 synthetic tumours as one tile matrix series (#648, #660): amplifications and deep deletions fill the cell, missense and truncating mutations are a bar across its middle third, fusions a triangle, over grey background cells. A cell with two alterations draws both, in entry order. The host sorts the genes by frequency and the samples by their altered genes; the entries keep their indices and both axes' `category_order` places them. The gene labels carry the host's frequencies, and the legend lists each glyph.
+Alterations in 12 genes across 48 synthetic tumours as one tile matrix series (#648, #660): amplifications and deep deletions fill the cell, missense and truncating mutations are a bar across its middle third, fusions a triangle, over grey background cells. A cell with two alterations draws both, in entry order. The host sorts the genes by frequency and the samples by their altered genes; the entries keep their indices and both axes' `category_order` places them. The gene labels carry the host's frequencies. Two tracks docked to the plot (#647) draw the host's counts as category bars: the altered genes of each sample above the matrix and each gene's share of altered samples to its right. The bars keep their sample and gene indices, and the order shared with the matrix places them over their cells. The legend lists each glyph.
 
 **Code:** [bio_matrices.rs](../examples/bio_matrices.rs), `oncoprint`
 
@@ -170,7 +170,7 @@ Alterations in 12 genes across 48 synthetic tumours as one tile matrix series (#
 
 <a href="../examples/bio_matrices.rs"><img src="../assets/gallery-upset.png" alt="UpSet plot of four gene lists" width="760"></a>
 
-The overlap of four synthetic gene lists (#660): the host's intersections, largest first, as category bars, over the membership matrix in a subplot that follows their x. The matrix is a tile matrix with a dot in every cell, dark where the set is a member, and a line series joins each intersection's members. The set labels carry the host's set sizes.
+The overlap of four synthetic gene lists (#660): the host's intersections, largest first, as category bars, over the membership matrix in a subplot that follows their x. The matrix is a tile matrix with a dot in every cell, dark where the set is a member, and a line series joins each intersection's members. A track docked to the matrix's left (#647) draws the host's set sizes as bars that grow to the left on an inverted axis.
 
 **Code:** [bio_matrices.rs](../examples/bio_matrices.rs), `upset`
 
@@ -187,5 +187,41 @@ Eight marker genes in six cell types (#654): each dot's area follows the fractio
 **Code:** [bio_matrices.rs](../examples/bio_matrices.rs), `dot_plot`
 
 **Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`
+
+## Clustered heatmap
+
+<a href="../examples/bio_matrices.rs"><img src="../assets/gallery-clustered-heatmap.png" alt="Clustered heatmap of 30 genes in 16 samples with dendrograms and sample strips" width="760"></a>
+
+The z-scores of 30 synthetic genes in 16 samples (#659) as a dense tile matrix through a blue-to-red colourbar, with the host's average-linkage clusterings of the genes and the samples as dendrograms (#646) in tracks docked to the left and the top (#647), and the samples' tissue and batch as two strips between the sample tree and the matrix. Each tree's leaf order is its axis' `category_order`, so the matrix keeps the host's gene-major value column and the trees, strips and labels line up with its reordered rows and columns.
+
+**Code:** [bio_matrices.rs](../examples/bio_matrices.rs), `clustered_heatmap`
+
+**Theme:** the documented look (`Theme::default()`), with a custom diverging ramp
+
+**Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`
+
+## SBS96 mutational spectrum
+
+<a href="../examples/sbs96.rs"><img src="../assets/gallery-sbs96.png" alt="SBS96 mutational spectrum of one tumour" width="760"></a>
+
+One synthetic tumour's single base substitutions in the 96 trinucleotide contexts (#673), as the host's shares: one category bar series, each substitution class in its conventional colour through per-bar overrides. A track docked above the plot (#647) draws the class bands as a one-row tile matrix (#648). Each context label stacks its three bases top to bottom, and the x axis' `category_groups` name the six classes.
+
+**Code:** [sbs96.rs](../examples/sbs96.rs)
+
+**Theme:** the documented look (`Theme::default()`), with the classes' colours
+
+**Run:** `cargo run --locked -p figgy-renderer --example sbs96 -- target/sbs96`
+
+## Multiple sequence alignment
+
+<a href="../examples/bio_matrices.rs"><img src="../assets/gallery-msa.png" alt="Multiple sequence alignment of 24 protein sequences coloured by residue with a conservation track" width="760"></a>
+
+24 synthetic sequences of a protein family over 120 alignment columns (#672): a dense tile matrix whose glyph column is the host's residue code, one glyph per amino acid coloured by property class in the manner of the ClustalX scheme, and a gap's code past the glyph table, so it leaves the background cell. The host's conservation score (the share of the column's most common residue) is a step line with a fill in a track docked above the alignment (#647). The x axis prints columns from 1 through its unit. Residue letters inside the cells wait for the letter glyphs of #671.
+
+**Code:** [bio_matrices.rs](../examples/bio_matrices.rs), `alignment`
+
+**Theme:** the documented look (`Theme::default()`), with the residue colours
 
 **Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`
