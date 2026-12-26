@@ -1904,6 +1904,9 @@ export interface FiggyFishSeries {
     fill_opacity?: number;
     outline?: FiggyPolygonOutline | null;
     layout?: "Centered" | "Stacked";
+}
+
+/**
  * Network edges (#669): the series' `x_column` and `y_column` hold each
  * edge's source and target node rows (whole numbers, `u32` or `f32`
  * columns) of the scatter series `nodes` in the same layer. Each edge is
