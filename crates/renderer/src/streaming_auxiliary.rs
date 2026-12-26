@@ -1280,13 +1280,10 @@ impl Renderer {
         let transfer = auxiliary.transfer.as_ref().ok_or(FiggyError::internal(
             "a stream export target keeps its transfer (checked above)",
         ))?;
-        let axis = &auxiliary
-            .pipelines
-            .as_ref()
-            .ok_or(FiggyError::internal(
-                "a stream export target keeps its pipelines",
-            ))?
-            .axis;
+        let pipelines = auxiliary.pipelines.as_ref().ok_or(FiggyError::internal(
+            "a stream export target keeps its pipelines",
+        ))?;
+        let (axis, marks) = (&pipelines.axis, pipelines.marks.as_ref());
         let mut encoder = self.device.create_command_encoder(&Default::default());
         surface
             .record_display(transfer, &mut encoder, |pass| {
@@ -1323,10 +1320,10 @@ impl Renderer {
                 if let (_, Some(overlay)) = auxiliary
                     .snapshot
                     .view
-                    .annotation_bind_groups(auxiliary.snapshot.annotations_visible())
+                    .annotation_draws(auxiliary.snapshot.annotations_visible())
+                    && let Some(marks) = marks
                 {
-                    pass.set_bind_group(0, overlay, &[]);
-                    pass.draw(0..3, 0..1);
+                    overlay.record(pass, marks);
                 }
             })
             .map_err(|error| StreamRequestError::from(error).into_figgy())?;

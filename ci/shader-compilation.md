@@ -1866,6 +1866,7 @@ measured.
 The labelled frame is 0.3 ms slower in the median, with overlapping
 ranges; nothing else moved.
 
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
@@ -1994,6 +1995,8 @@ SwiftShader에서 8.3~19.9 ms 걸린다. lavapipe의 1920 × 1080 비행 벤치�
 반투명 선은 연속한 두 선분이 겹치는 이음매 픽셀을 한 선분에만 그린다. 선 파이프라인 컴파일은 SwiftShader에서 약 12 ms(1x)와
 9 ms(4x) 늘었고, lavapipe에서 1~4 ms 늘었다. 지도 차트를 처음 등록할 때 한 번만 든다. 불투명 도로 프레임은 변경 전과 같고, 국가
 외곽선은 lavapipe에서 프레임당 약 22 ms가 든다.
+
+#603에서는 주석 레이어를 CPU 래스터 두 장 대신 GPU 마크로 그린다. 새 모듈 `annotation marks`(4,446바이트)와 대상 형식·샘플 수마다 파이프라인 하나가 생기며, 대상에 주석을 처음 그리는 프레임이 만든다. 컴파일은 대상마다 한 번, lavapipe 모듈 0.7 ms + 파이프라인 2.3 ms, SwiftShader 1.5 + 12.9 ms다. 1920 × 1080, 주석 60개의 팬에서 레이어 비용은 프레임당 26.3 ms에서 7.3 ms로 줄었고(lavapipe), 최대 RSS는 257에서 247 MiB로 줄었다. 주석이 있는 첫 프레임은 약 12 ms 늘었다.
 
 ## Web Mercator low lanes joined last (#699)
 
@@ -3015,3 +3018,54 @@ runs put the after side's first frame at 2226 against 1760 ms with the
 median just past the before side's range; three more runs in the
 opposite order closed the gap. The candles' first frame and first pick
 spread widely on both sides, as in the earlier candle measurements.
+## Annotation marks (#603)
+
+The annotation layer is drawn as GPU marks instead of two uploaded CPU
+rasters (`crates/renderer/ARCHITECTURE.md`, "Annotation marks"). One
+module is new, `annotation marks` (4,446 bytes: `annotation_marks.wgsl`),
+with one render pipeline per target format and sample count: created by
+the first frame that draws an annotation on the target, never with the
+renderer and never prewarmed. A renderer drawing annotations on one
+target compiles one pipeline more than before; the radial and map charts'
+annotation layers use the same pair (single-sample and the target's
+multisampled one) in place of their fullscreen texture pipeline, which the
+map keeps for its decoration raster. No existing module, pipeline or bind
+group layout changed. The Cartesian layer used to draw with the panel's
+fullscreen textured pipeline, so on that path there is no "before" for the
+compile.
+
+Compile times, median of three runs (min–max). Lavapipe (Mesa, shader
+cache off) from `all_shader_compilation_times_and_entry_coverage`, the
+1x and 4x pipelines of both shader sets; SwiftShader from
+`ci/shader_compile.cjs` over the module and its two pipelines alone
+(Chromium, `--use-angle=vulkan --enable-unsafe-swiftshader`):
+
+| Item | lavapipe | SwiftShader |
+|---|---:|---:|
+| Module `annotation marks` | 0.74 ms (0.60–1.29) | 1.5 ms (1.5–10.2) |
+| Marks pipeline, 1x | 2.36 ms (2.26–2.87) | 12.9 ms (12.2–31.0) |
+| Marks pipeline, 4x | 2.25 ms (2.14–2.44) | 10.2 ms (9.9–15.2) |
+
+Frames, from `cargo run --release -p figgy-renderer --example
+annotation_pan_bench` on lavapipe (shader cache off) at 1920 × 1080: a
+line of 2,000 points and 60 data-anchored annotation items (boxed notes,
+labelled arrows, dashed reference lines, ellipses, dotted polygons,
+spans), panned by 0.37 of an x unit per frame through one kept view, 20
+frames after 3 warm-up frames. Before is 718a2c18, after is the same with
+this change, alternating, median of three runs (min–max):
+
+| Measure | before | after |
+|---|---:|---:|
+| Pan frame with the layer | 56.10 ms (54.67–57.10) | 36.25 ms (36.20–38.82) |
+| Pan frame without annotations | 29.82 ms (29.06–30.41) | 30.23 ms (28.92–30.32) |
+| The layer's share of a pan frame | 26.28 ms (25.62–26.69) | 7.29 ms (6.02–8.50) |
+| First annotated frame (view, prepare, paint, compiles) | 282.7 ms (278.5–286.4) | 294.2 ms (282.5–299.8) |
+| Peak RSS of the run | 257 MiB (256–257) | 247 MiB (245–247) |
+
+A pan frame pays the placement on the CPU (outlines and tiles) and one
+instanced draw instead of a full-document canvas paint and texture upload;
+the first annotated frame pays the marks pipeline and the text atlas, about
+12 ms more, once per target. A pick is unchanged: the annotation hit map
+is the same CPU map, and the GPU pick pass draws no annotation. The SwiftShader
+browser frames were not measured; the compile table above is the browser
+side.

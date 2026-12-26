@@ -362,7 +362,7 @@ impl Renderer {
                     // Without the chrome only the data slot is drawn. The
                     // annotation overlay is drawn after every panel (#414).
                     let annotation_underlay = if chrome {
-                        item.view.annotation_layers(&item.axis_pipeline).0
+                        item.view.annotation_layers().0
                     } else {
                         None
                     };
@@ -418,7 +418,7 @@ impl Renderer {
                 if item.stream_display.is_some() {
                     continue;
                 }
-                if let (_, Some(layer)) = item.view.annotation_layers(&item.axis_pipeline) {
+                if let (_, Some(layer)) = item.view.annotation_layers() {
                     super::composite::draw_annotation_overlay(
                         pass,
                         target,

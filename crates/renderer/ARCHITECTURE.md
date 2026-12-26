@@ -30,7 +30,7 @@ JavaScript API for every renderer. [Browser product scope](https://github.com/sh
 - **Resident GPU columnar pool**: columns admitted to the resident path share a single GPU buffer with first-fit allocation. A removal schedules a ping-pong defragmentation that runs when the host calls `process_pending_maintenance()` (or `defragment()`); under `DefragPolicy::OnAllocFailure` an upload that hits `OutOfSpace` also defragments once and retries. The default policy is `Manual`. Logical values are stored as f32 hi/lo pairs when uploaded through `HiLoColumnSource`, preserving timestamp-sized offsets on the GPU. Upload caches scalar stats (min / max / smallest-positive) for auto-fit; per-point geometry such as the dashed-line arc-length prefix is computed on the GPU by a compute scan (`line_arc.wgsl`). Per-point data enters the pool in four kinds, all through `ColumnSource`: columns, records (a box plot's fields), ragged columns (variable-length groups with `u32` offsets) and triangle index columns (#210: three `u32` vertex indices per triangle, checked and summarised in the upload's write observer). Records, ragged and triangle columns own internal member columns and are resident only.
 - **Nonresident rendering**: replayable columns are registered by logical ID, length, encoding, and revision without keeping their complete data in the GPU pool. The renderer requests bounded original ranges and accumulates the exact drawing; the host retains the source for replay after a view or output change. Contours, Milkyway lines, polar charts, histograms (`RuleKind::StreamedHistogram`, #284), line fills and step lines, vector series, point colour and size maps, and documents with overlay layers or subplots reject streamed sources with an explicit error. Admission, supported styles, cancellation, and completed-revision queries are described in the [web streaming contract](WASM.md#exact-streaming-en).
 - **Monotonic-x lines (opt-in)**: a `MonotonicLine` series in a monotonic chart (`register_monotonic_chart`) draws evenly spaced samples the host lends through a `MonotonicSource` on each call, reduced on the CPU to an M4 envelope per pixel column and drawn by the line pipeline; see [Monotonic-x lines](#monotonic-x-lines-m4-envelope) and [MONOTONIC.md](https://github.com/shim9610/figgy/blob/master/crates/model/MONOTONIC.md).
-- **Layered compositing**: grid → annotation underlay → data → axis/label/legend → annotation overlay, so grid never covers the data. A layered document draws the grid and data of every panel before the decoration of any panel, so on every layer the decoration is above the data; insets follow, each as one unit in tree order. The annotation overlay is the document's single top layer (#414): one raster the size of the document area, composited after every panel, subplots and insets included, so annotation items and inset markers draw over them. The annotation underlay keeps its place under the base panel's data, clipped to the base panel. Axis raster can be produced as `Grid` and `Decoration` layers; `AxisLayerKind::All` remains a legacy single-pass helper.
+- **Layered compositing**: grid → annotation underlay → data → axis/label/legend → annotation overlay, so grid never covers the data. A layered document draws the grid and data of every panel before the decoration of any panel, so on every layer the decoration is above the data; insets follow, each as one unit in tree order. The annotation overlay is the document's single top layer (#414): one layer of GPU marks (#603) the size of the document area, composited after every panel, subplots and insets included, so annotation items and inset markers draw over them. The annotation underlay keeps its place under the base panel's data, clipped to the base panel. Axis raster can be produced as `Grid` and `Decoration` layers; `AxisLayerKind::All` remains a legacy single-pass helper.
 - **Data fidelity contract**: renderer/web consume the model contract without silently changing original coordinates, provenance, or axis↔data correspondence. Explicit clipping, log-domain skips, NaN skips, and antialiasing limits are rendering contracts rather than data rewrites.
 - **Headless PNG export**: GPU offscreen raster at `scale` 0.25 and up (24 DPI and up; `clamp_export_scale` raises smaller values, and the scaled target must fit the device texture limit, else `GpuResourceLimit`) → RGBA / PNG bytes in memory (async-first; blocking wrappers on native).
 - **SVG and PDF export**: the same document with its decorations as vector content (glyphs as outlines) and each panel group's data as an image of the PNG export's pixels; a hand-written PDF writer over `flate2`.
@@ -419,7 +419,7 @@ the sole issuer of its checked revisions:
 |---|---|
 | renderer `desired` revision | Any accepted visible chart edit, a referenced column replacement, or synchronized font registration requires a draw |
 | renderer `raster` revision | A config edit that changes the axis chrome (chart area, axes, title, grid, legend, colourbar, draw style, `coordinates`, any `overlays` or `subplots` field, `line_offsets`, `plot_background`, `background`), a series change, or a font registration requires `refresh_axis` before drawing. Selection (`picked_*`), `active_layer`, `annotations` and `bar_groups` edits and identical replacements do not touch it, except that a layer change which clears an element selection advances it; the classification is `raster_config_equal`, tested field by field in [`src/renderer/ssot_invalidation_tests.rs`](src/renderer/ssot_invalidation_tests.rs). `refresh_axis` also redoes the annotation rasters, because the anchor space follows the axes and the data area. A layered view refreshes only the panels whose internal config changed |
-| renderer `annotation` revision | An edit of `annotations.items` or a font registration requires `refresh_annotations` before drawing: it rewrites the annotation underlay and overlay textures and the annotation hit map only, never the grid or decoration texture (`ChartView::layer_stamps` counts each layer's writes). Toggling `annotations.visible` bumps neither this nor `raster`: the draw skips the two composites. Classification `annotation_config_revision`, tested by `annotation_edits` in the same test file |
+| renderer `annotation` revision | An edit of `annotations.items` or a font registration requires `refresh_annotations` before drawing: it rewrites the annotation underlay and overlay marks (#603) and the annotation hit map only, never the grid or decoration texture (`ChartView::layer_stamps` counts each layer's writes). Toggling `annotations.visible` bumps neither this nor `raster`: the draw skips the two composites. Classification `annotation_config_revision`, tested by `annotation_edits` in the same test file |
 | host `view_dirty` | Surface/DPR preview geometry changed; refresh raster and draw |
 | host `redraw_pending` | Host-only surface state such as clear color changed; draw without duplicating chart state |
 
@@ -658,6 +658,36 @@ contract above.
   index of a kept point. An export at another mapping takes the sources
   (`ExportSource::Monotonic`) and reduces each group into columns that live
   for that export only. A streamed display refuses the series.
+
+### Annotation marks (#603)
+
+The annotation layer is placed once per edit or anchor move
+(`annotation::place_marks`), through the same `emit_annotation_layer` and
+hit map as the vector exports, into two scenes of GPU marks
+(`annotation_marks.rs`), one per slot. A stroke becomes its outline on the
+CPU, from tiny-skia's own dasher and stroker, so dashes, caps and joins are
+the canvas's; a fill keeps its path. Every outline is cut into 16 × 16
+pixel tiles: a tile an edge crosses is a coverage piece that lists its edge
+segments and the winding its rows carry in from the left, a run of tiles
+inside the outline is one solid piece. The fragment computes each pixel's
+exact area coverage from its tile's edges (non-zero winding). A text is a
+piece that copies its cell of a text atlas: each distinct text, at its
+scale, font policy and font generation, is baked once by the canvas sink
+with its baseline on a whole pixel, and the atlas is rebuilt only when a
+placed text has no cell. The pieces keep the placement's order, so one
+instanced draw of `annotation_marks.wgsl` blends them as the canvas
+painted them.
+
+What the CPU keeps: the two scenes' pieces, edges and row windings and the
+text cells' keys, reused from edit to edit. They are derived from the
+document's annotation items (SSOT configuration), never from column data.
+The GPU holds three storage buffers and a uniform per slot, rounded up to a
+power of two and rewritten in place while they fit, and the atlas. A
+`ChartView` owns its marks (`LayerMarks`); the radial and map caches own
+theirs and move each new layer into an `Arc` a frame shares, never
+rewriting a layer a frame still holds. The marks pipeline belongs to the
+target (`TargetPipelines::marks`) and is created by the first prepare,
+export or stream display that draws an annotation on it.
 
 ### Export pipeline
 
@@ -1185,6 +1215,12 @@ annotation_selection_dirty = false;
   줄인다. 스트리밍 디스플레이는 이 시리즈를 거부한다.
 
 <a id="export-파이프라인"></a>
+
+### 주석 마크(#603)
+
+주석 레이어는 편집이나 앵커 이동이 있을 때 한 번 배치된다(`annotation::place_marks`). 벡터 내보내기와 같은 `emit_annotation_layer`와 히트 맵을 거쳐, 슬롯마다 하나씩 두 장면의 GPU 마크(`annotation_marks.rs`)가 된다. 선은 CPU에서 tiny-skia의 점선·외곽선 처리로 윤곽이 되므로 점선, 끝 모양, 이음이 캔버스와 같고, 채움은 경로를 그대로 쓴다. 모든 윤곽은 16 × 16 픽셀 타일로 나뉜다. 모서리가 지나는 타일은 그 모서리 조각과 왼쪽에서 들어오는 행별 감김 수를 가진 커버리지 조각이 되고, 윤곽 안쪽의 연속된 타일은 한 개의 단색 조각이 된다. 프래그먼트는 타일의 모서리로 각 픽셀의 정확한 면적 커버리지를 계산한다(non-zero 감김 규칙). 글자는 텍스트 아틀라스의 칸을 그대로 옮기는 조각이다. 서로 다른 글자는 배율, 글꼴 정책, 글꼴 세대별로 한 번만 캔버스 싱크로 굽고, 기준선은 정수 픽셀에 맞춘다. 배치한 글자의 칸이 없을 때만 아틀라스를 다시 만든다. 조각은 배치 순서를 지키므로 `annotation_marks.wgsl`의 인스턴스 그리기 한 번이 캔버스가 칠한 순서대로 섞는다.
+
+CPU에 남는 것은 두 장면의 조각, 모서리, 행 감김 수와 글자 칸의 키이며, 편집 사이에 재사용한다. 이 값은 문서의 주석 항목(SSOT 설정)에서 나오며 컬럼 데이터에서 나오지 않는다. GPU에는 슬롯마다 저장 버퍼 세 개와 유니폼 하나(2의 거듭제곱으로 올림, 맞는 동안 제자리에서 다시 씀)와 아틀라스가 있다. `ChartView`는 자기 마크(`LayerMarks`)를 갖고, radial과 지도 캐시는 새 레이어를 프레임이 함께 쓰는 `Arc`로 옮기며 프레임이 아직 쥔 레이어는 다시 쓰지 않는다. 마크 파이프라인은 대상의 것(`TargetPipelines::marks`)이며, 그 대상에 주석을 처음 그리는 prepare, 내보내기, 스트림 표시가 만든다.
 
 ### 이미지 출력 과정
 
