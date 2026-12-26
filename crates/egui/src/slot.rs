@@ -240,6 +240,13 @@ pub(crate) struct WidgetSlot {
     pub(crate) full_reductions: u64,
     /// The picks the plot asked the renderer for (hover and press).
     pub(crate) picks: u64,
+    /// The rows a lasso or box selected, by series id (#684): the mask
+    /// the renderer read back, one bit per row, the only copy. Each
+    /// non-empty one is also uploaded as the row set the series
+    /// highlights (`region_row_set`).
+    pub(crate) regions: HashMap<String, renderer::RowSelection>,
+    /// The region selection changed this frame: reported once.
+    pub(crate) region_changed: bool,
     /// The viewport and frame the plot was last shown in.
     pub(crate) shown: crate::context::ShownAt,
     /// `.keep_alive(true)`: never evicted to make room.
@@ -305,6 +312,8 @@ impl WidgetSlot {
             fits: 0,
             full_reductions: 0,
             picks: 0,
+            regions: HashMap::new(),
+            region_changed: false,
             shown: crate::context::ShownAt {
                 viewport: egui::ViewportId::ROOT,
                 frame: 0,
@@ -367,6 +376,12 @@ impl WidgetSlot {
                 .and_then(|chart| chart.remove())
                 .map_err(Error::from),
         };
+        for series in self.regions.keys() {
+            let removed = renderer.remove_row_set(&region_row_set(self.target, series));
+            if first.is_ok() {
+                first = removed.map(drop).map_err(Error::from);
+            }
+        }
         for (column, generation) in &self.columns {
             let removed = if generation.record {
                 renderer.remove_record(column)
@@ -379,6 +394,17 @@ impl WidgetSlot {
         }
         first
     }
+}
+
+/// The row set column a lasso or box selection of `series` uploads, which
+/// the series highlights (`SeriesConfig::highlight_rows`): named by the
+/// chart, so it never meets a host column or another plot's set.
+pub(crate) fn region_row_set(target: Target, series: &str) -> String {
+    let chart = match target {
+        Target::Chart(id) => format!("{id:?}"),
+        Target::Monotonic(id) => format!("{id:?}"),
+    };
+    format!("egui_figure/region/{chart}/{series}")
 }
 
 /// The gesture a press started.

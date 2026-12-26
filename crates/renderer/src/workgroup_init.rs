@@ -19,6 +19,7 @@ pub(super) const EXPLICIT_ZERO_ENTRIES: &[&str] = &[
     "pick_exact_candidates",
     "pick_reduce_candidates",
     "pick_nearest_points",
+    "pick_select_region",
     "pick_histogram_bin",
     "pick_category_bar",
     "pick_box_plot",

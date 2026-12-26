@@ -36,6 +36,15 @@ pub enum DragAction {
     ScaleY,
     /// Does nothing: the drag is not the widget's.
     None,
+    /// Draws a free lasso; on release the plot selects the rows of its
+    /// point and line series drawn inside it (#684), and highlights them.
+    /// Shift adds to the selection, Alt subtracts from it, both keep only
+    /// the rows in both; Escape clears it. Read the rows with
+    /// [`FiggyContext::region_selection`](crate::FiggyContext::region_selection).
+    Lasso,
+    /// Draws a box and selects the rows inside it, as
+    /// [`Self::Lasso`] does.
+    BoxSelect,
 }
 
 impl DragAction {
@@ -46,7 +55,22 @@ impl DragAction {
             Self::BoxZoom => Some([true, true]),
             Self::ZoomX => Some([true, false]),
             Self::ZoomY => Some([false, true]),
-            Self::Pan | Self::None | Self::ScaleX | Self::ScaleY => None,
+            Self::Pan
+            | Self::None
+            | Self::ScaleX
+            | Self::ScaleY
+            | Self::Lasso
+            | Self::BoxSelect => None,
+        }
+    }
+
+    /// Whether a drag with this action selects rows: `Some(true)` for a
+    /// lasso, `Some(false)` for a box.
+    pub(crate) fn region_lasso(self) -> Option<bool> {
+        match self {
+            Self::Lasso => Some(true),
+            Self::BoxSelect => Some(false),
+            _ => None,
         }
     }
 
@@ -307,6 +331,10 @@ pub struct Interaction {
     pub tool_changed: bool,
     /// The data selection changed.
     pub picked: bool,
+    /// A lasso or box selection was made or cleared this frame (Escape,
+    /// or the plot's data uploaded again): read the rows with
+    /// [`FiggyContext::region_selection`](crate::FiggyContext::region_selection).
+    pub region_selected: bool,
     /// The inputs the widget took.
     pub consumed: Consumed,
 }
