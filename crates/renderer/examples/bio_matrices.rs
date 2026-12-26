@@ -1,0 +1,506 @@
+//! Bio charts drawn by the tile matrix series (#648): an oncoprint and an
+//! UpSet plot (#660) and a single-cell dot plot (#654).
+//!
+//! - `gallery-oncoprint.png`: 12 genes by 48 tumour samples, one glyph per
+//!   alteration (amplification, deep deletion, missense, truncating,
+//!   fusion), two alterations of one gene and sample drawn in one cell.
+//!   The host orders the genes and the samples: the entries keep their
+//!   gene and sample indices and the axes' `category_order` places them
+//!   (no column is touched).
+//! - `gallery-upset.png`: the overlap of four differential expression gene
+//!   lists, the intersections sorted by size: the intersection sizes as
+//!   category bars over the membership matrix, a dot per set and
+//!   intersection and a connector between the members of each.
+//! - `gallery-dotplot.png`: 8 marker genes in 6 cell types, each dot sized
+//!   by the fraction of cells expressing the gene and coloured by its mean
+//!   expression, with a size key of four dots.
+//!
+//! The host computes every value read as data (CLAUDE.md rule 1): the
+//! alterations, the gene frequencies in the gene labels, the sample order,
+//! the intersection memberships and sizes, the fractions and the means. The
+//! renderer places, sizes and colours the glyphs. The data is synthetic.
+//! The marginal bars of an oncoprint and the set-size bars of an UpSet
+//! plot dock beside the matrix with the annotation tracks of #647.
+//!
+//! cargo run --locked -p figgy-renderer --example bio_matrices -- [out-dir]
+#[allow(dead_code)]
+#[path = "support/gallery.rs"]
+mod gallery;
+#[allow(dead_code)]
+#[path = "support/styled.rs"]
+mod styled;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use renderer::config::Category;
+use renderer::data_config::{
+    BarGroups, PointColorMap, ScatterShape, TileGlyph, TileMatrixSeries, TileShape, TileSizeMap,
+    XySeries,
+};
+use renderer::legend::{SYMBOL_FIELD_EM, append_legend_entry_rich, scatter_shape_char};
+use renderer::text::{RichSegment, RichText};
+use renderer::{
+    CellRef, Chart, Color, ColorMap, DataLineStyleConfig, DataRenderType, ExportOptions,
+    ExportSource, Renderer, SeriesConfig, Subplot,
+};
+
+type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// A small deterministic generator (xorshift64*), so every run draws the
+/// same data.
+struct Rng(u64);
+
+impl Rng {
+    fn unit(&mut self) -> f64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        (self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+/// Categories named by `labels`, in order.
+fn categories<S: AsRef<str>>(labels: &[S]) -> Arc<[Category]> {
+    labels
+        .iter()
+        .enumerate()
+        .map(|(i, label)| Category::new(format!("c{i}"), label.as_ref()))
+        .collect::<Vec<_>>()
+        .into()
+}
+
+/// A legend entry whose symbol is `glyph`'s shape in its colour.
+fn glyph_entry(content: &mut RichText, glyph: &TileGlyph) {
+    let mark = match &glyph.shape {
+        TileShape::Marker(shape) => scatter_shape_char(shape),
+        _ => '■',
+    };
+    let symbol = vec![RichSegment::fielded(
+        mark,
+        SYMBOL_FIELD_EM,
+        Some(glyph.color),
+    )];
+    append_legend_entry_rich(
+        content,
+        symbol,
+        glyph.name.chars().map(RichSegment::plain).collect(),
+    );
+}
+
+const GENES: [(&str, f64); 12] = [
+    ("TP53", 0.42),
+    ("KRAS", 0.30),
+    ("PIK3CA", 0.24),
+    ("CDKN2A", 0.20),
+    ("EGFR", 0.16),
+    ("MYC", 0.14),
+    ("PTEN", 0.12),
+    ("ERBB2", 0.10),
+    ("APC", 0.09),
+    ("SMAD4", 0.08),
+    ("BRAF", 0.06),
+    ("ALK", 0.04),
+];
+
+/// Amplification, deep deletion, missense, truncating, fusion.
+fn alteration_glyphs() -> Vec<TileGlyph> {
+    vec![
+        TileGlyph::new("Amplification", Color::from_rgb8(214, 39, 40)),
+        TileGlyph::new("Deep deletion", Color::from_rgb8(31, 90, 180)),
+        TileGlyph::new("Missense", Color::from_rgb8(44, 160, 44)).with_bounds([
+            0.0,
+            1.0 / 3.0,
+            1.0,
+            2.0 / 3.0,
+        ]),
+        TileGlyph::new("Truncating", Color::from_rgb8(20, 20, 20)).with_bounds([
+            0.0,
+            1.0 / 3.0,
+            1.0,
+            2.0 / 3.0,
+        ]),
+        TileGlyph::new("Fusion", Color::from_rgb8(148, 60, 170))
+            .with_shape(TileShape::Marker(ScatterShape::TriangleFilled))
+            .with_bounds([0.2, 0.2, 0.8, 0.8]),
+    ]
+}
+
+/// The oncoprint's entries: sample, gene row and glyph of each alteration,
+/// by gene index.
+struct Alterations {
+    sample: Vec<u32>,
+    row: Vec<u32>,
+    glyph: Vec<u32>,
+    /// Each gene's share of altered samples, as the host counts it.
+    frequency: [f64; 12],
+    /// The display order of the samples: `order[slot]` is the sample drawn
+    /// in slot `slot`.
+    order: Vec<u32>,
+    /// The display order of the genes, bottom row first.
+    genes: Vec<u32>,
+}
+
+const SAMPLES: usize = 48;
+
+fn alterations() -> Alterations {
+    let mut rng = Rng(0x0c0f_fee0_1234_5678);
+    let (mut sample, mut row, mut glyph) = (Vec::new(), Vec::new(), Vec::new());
+    let mut altered = [[false; SAMPLES]; 12];
+    for s in 0..SAMPLES {
+        for (g, &(name, rate)) in GENES.iter().enumerate() {
+            if rng.unit() >= rate {
+                continue;
+            }
+            // Copy-number genes are amplified or deleted; the others carry
+            // point mutations, a few with a second alteration.
+            let kind = match name {
+                "MYC" | "ERBB2" | "EGFR" => 0,
+                "CDKN2A" | "PTEN" | "SMAD4" => 1,
+                "ALK" => 4,
+                _ if rng.unit() < 0.3 => 3,
+                _ => 2,
+            };
+            sample.push(s as u32);
+            row.push(g as u32);
+            glyph.push(kind);
+            if (2..4).contains(&kind) && rng.unit() < 0.15 {
+                sample.push(s as u32);
+                row.push(g as u32);
+                glyph.push(0);
+            }
+            altered[g][s] = true;
+        }
+    }
+    let mut frequency = [0.0; 12];
+    for (g, f) in frequency.iter_mut().enumerate() {
+        *f = altered[g].iter().filter(|&&a| a).count() as f64 / SAMPLES as f64;
+    }
+    // The host's sorts. Genes by frequency, the most frequent on top: the
+    // entries keep their gene index and the y axis' order places them.
+    let mut genes: Vec<u32> = (0..12).collect();
+    genes.sort_by(|&a, &b| frequency[b as usize].total_cmp(&frequency[a as usize]));
+    // Samples by their altered genes in that order (a memo sort), so the
+    // alterations gather to the left.
+    let mut order: Vec<u32> = (0..SAMPLES as u32).collect();
+    order.sort_by_key(|&s| {
+        std::cmp::Reverse(genes.iter().fold(0u32, |key, &g| {
+            (key << 1) | u32::from(altered[g as usize][s as usize])
+        }))
+    });
+    // Slot 0 is the bottom row.
+    genes.reverse();
+    Alterations {
+        sample,
+        row,
+        glyph,
+        frequency,
+        order,
+        genes,
+    }
+}
+
+/// Registers the oncoprint's columns and returns its chart and series.
+fn oncoprint(r: &mut Renderer) -> Result<(Chart, Vec<SeriesConfig>)> {
+    let data = alterations();
+    r.add_column("onco.sample", &data.sample)?;
+    r.add_column("onco.gene", &data.row)?;
+    r.add_column("onco.glyph", &data.glyph)?;
+    let glyphs = alteration_glyphs();
+    let series = SeriesConfig::new(
+        "alterations",
+        "onco.sample",
+        "onco.gene",
+        DataRenderType::TileMatrix(
+            TileMatrixSeries::new(glyphs.clone())
+                .with_glyph_column(Some("onco.glyph".into()))
+                .with_background(Some(Color::from_rgb8(222, 222, 222)))
+                .with_cell_gap([1.5, 3.0]),
+        ),
+    );
+    // Gene labels carry the host's frequencies, in gene index order.
+    let genes: Vec<String> = GENES
+        .iter()
+        .zip(data.frequency)
+        .map(|(&(name, _), f)| format!("{name}  {:.0}%", f * 100.0))
+        .collect();
+    let samples: Vec<String> = (0..SAMPLES).map(|s| format!("S{:02}", s + 1)).collect();
+    let mut chart = Chart::sized(1200, 520)
+        .with_title("Oncoprint of 48 tumours")
+        .with_x_title("Samples");
+    {
+        let config = chart.config_mut();
+        config.bottom_x.categories = Some(categories(&samples));
+        config.bottom_x.category_order = Some(data.order.into());
+        config.bottom_x.label_style.visible = false;
+        config.bottom_x.tick = renderer::config::TickVisibility::None;
+        config.left_y.categories = Some(categories(&genes));
+        config.left_y.category_order = Some(data.genes.into());
+        config.left_y.tick = renderer::config::TickVisibility::None;
+        config.grid.show_major_x = false;
+        config.grid.show_major_y = false;
+        config.grid.show_minor_x = false;
+        config.grid.show_minor_y = false;
+        config.legend.visible = true;
+        config.legend.content = RichText::plain("", Color::BLACK, 13.0, "");
+        for glyph in &glyphs {
+            glyph_entry(&mut config.legend.content, glyph);
+        }
+    }
+    styled::legend_row_under_x_title(&mut chart, 1.5);
+    Ok((chart, vec![series]))
+}
+
+const SETS: [&str; 4] = ["Liver", "Kidney", "Heart", "Lung"];
+
+/// Registers the UpSet plot's columns and returns its chart and series:
+/// intersection sizes as bars on top, the membership matrix below.
+fn upset(r: &mut Renderer) -> Result<(Chart, Vec<SeriesConfig>)> {
+    // The host's intersections: membership bits (bit k = set k) and the
+    // count of genes in exactly that combination, largest first.
+    let mut intersections: Vec<(u32, u32)> = vec![
+        (0b0001, 412),
+        (0b0010, 268),
+        (0b0100, 197),
+        (0b1000, 155),
+        (0b0011, 121),
+        (0b1001, 64),
+        (0b0101, 48),
+        (0b1111, 37),
+        (0b0110, 22),
+        (0b1011, 15),
+    ];
+    intersections.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
+    let n = intersections.len();
+    let positions: Vec<f32> = (0..n).map(|i| i as f32).collect();
+    let sizes: Vec<f32> = intersections.iter().map(|&(_, n)| n as f32).collect();
+    r.add_column("upset.position", &positions)?;
+    r.add_column("upset.size", &sizes)?;
+    // A dot in every cell: glyph 1 where the set is a member.
+    let (mut column, mut row, mut member) = (Vec::new(), Vec::new(), Vec::new());
+    // The connectors: one segment per intersection from its lowest member
+    // to its highest, NaN between intersections.
+    let (mut lx, mut ly) = (Vec::new(), Vec::new());
+    for (i, &(bits, _)) in intersections.iter().enumerate() {
+        for k in 0..SETS.len() {
+            column.push(i as u32);
+            row.push(k as u32);
+            member.push(bits >> k & 1);
+        }
+        let low = bits.trailing_zeros();
+        let high = 31 - bits.leading_zeros();
+        if high > low {
+            lx.extend([i as f32, i as f32, f32::NAN]);
+            ly.extend([low as f32, high as f32, f32::NAN]);
+        }
+    }
+    r.add_column("upset.column", &column)?;
+    r.add_column("upset.set", &row)?;
+    r.add_column("upset.member", &member)?;
+    r.add_column("upset.link.x", &lx)?;
+    r.add_column("upset.link.y", &ly)?;
+    let ink = Color::from_rgb8(40, 40, 48);
+    let dot = |name: &str, color| {
+        TileGlyph::new(name, color)
+            .with_shape(TileShape::Marker(ScatterShape::CircleFilled))
+            .with_bounds([0.22, 0.22, 0.78, 0.78])
+    };
+    let series = vec![
+        SeriesConfig::category_bars("intersections", "upset.position", "upset.size").color(ink),
+        SeriesConfig::new(
+            "membership",
+            "upset.column",
+            "upset.set",
+            DataRenderType::TileMatrix(
+                TileMatrixSeries::new(vec![
+                    dot("Not in set", Color::from_rgb8(215, 215, 215)),
+                    dot("In set", ink),
+                ])
+                .with_glyph_column(Some("upset.member".into())),
+            ),
+        ),
+        SeriesConfig::new(
+            "connectors",
+            "upset.link.x",
+            "upset.link.y",
+            DataRenderType::Xy(XySeries::line(
+                DataLineStyleConfig::new()
+                    .with_line_color(ink)
+                    .with_line_width(3.0),
+            )),
+        ),
+    ];
+    let labels: Vec<String> = (0..n).map(|i| format!("{}", i + 1)).collect();
+    let mut bars = Chart::placed(0, 0, 900, 360)
+        .with_title("Shared differentially expressed genes")
+        .with_y_title("Intersection size");
+    {
+        let config = bars.config_mut();
+        config.bottom_x.categories = Some(categories(&labels));
+        config.bottom_x.label_style.visible = false;
+        config.legend.visible = false;
+        config.grid.show_major_x = false;
+        config.set_bar_groups(Some(BarGroups::new().with_group_width(0.6)));
+    }
+    bars.set_y_range(0.0, 450.0);
+    // Set sizes as the host counts them, in the set labels.
+    let set_sizes: Vec<String> = (0..SETS.len())
+        .map(|k| {
+            let total: u32 = intersections
+                .iter()
+                .filter(|(bits, _)| bits >> k & 1 == 1)
+                .map(|&(_, n)| n)
+                .sum();
+            format!("{} ({total})", SETS[k])
+        })
+        .collect();
+    let mut matrix = Chart::placed(0, 360, 900, 220).with_x_title("Intersection");
+    {
+        let config = matrix.config_mut();
+        config.bottom_x.categories = Some(categories(&labels));
+        config.left_y.categories = Some(categories(&set_sizes));
+        config.left_y.tick = renderer::config::TickVisibility::None;
+        config.bottom_x.tick = renderer::config::TickVisibility::None;
+        config.legend.visible = false;
+        config.grid.show_major_x = false;
+        config.grid.show_major_y = false;
+        config.grid.show_minor_x = false;
+        config.grid.show_minor_y = false;
+    }
+    let mut cell = Subplot::new(matrix.config().clone(), &["membership", "connectors"]);
+    cell.link_x = Some(CellRef::Parent);
+    bars.config_mut().subplots.push(cell);
+    bars.fit_layout();
+    Ok((bars, series))
+}
+
+const MARKERS: [&str; 8] = [
+    "CD79A", "MS4A1", "CD3E", "IL7R", "CD8A", "NKG7", "LYZ", "FCER1A",
+];
+const CELL_TYPES: [&str; 6] = ["B", "CD4 T", "CD8 T", "NK", "Monocyte", "Dendritic"];
+
+/// Registers the dot plot's columns and returns its chart and series: the
+/// dot plot, and a size key of four dots in a subplot.
+fn dot_plot(r: &mut Renderer) -> Result<(Chart, Vec<SeriesConfig>)> {
+    // Each marker's home cell types, where most cells express it highly.
+    let home: [&[usize]; 8] = [&[0], &[0], &[1, 2], &[1], &[2], &[3, 2], &[4, 5], &[5]];
+    let mut rng = Rng(0x5eed_d07_9107);
+    let (mut gene, mut cell, mut fraction, mut mean) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (g, homes) in home.iter().enumerate() {
+        for c in 0..CELL_TYPES.len() {
+            let at_home = homes.contains(&c);
+            let f = if at_home {
+                0.7 + 0.28 * rng.unit()
+            } else {
+                0.02 + 0.25 * rng.unit()
+            };
+            let m = if at_home {
+                1.8 + 1.0 * rng.unit()
+            } else {
+                0.1 + 0.6 * rng.unit()
+            };
+            gene.push(g as u32);
+            cell.push(c as u32);
+            fraction.push(f as f32);
+            mean.push(m as f32);
+        }
+    }
+    r.add_column("dots.gene", &gene)?;
+    r.add_column("dots.cell", &cell)?;
+    r.add_column("dots.fraction", &fraction)?;
+    r.add_column("dots.mean", &mean)?;
+    // The key: four fractions, one per column.
+    r.add_column("key.column", &vec![0u32, 1, 2, 3])?;
+    r.add_column("key.row", &vec![0u32; 4])?;
+    r.add_column("key.fraction", &vec![0.25f32, 0.5, 0.75, 1.0])?;
+    let circle = |name: &str, color| {
+        TileGlyph::new(name, color)
+            .with_shape(TileShape::Marker(ScatterShape::CircleFilled))
+            .with_bounds([0.06, 0.06, 0.94, 0.94])
+    };
+    let size = |column: &str| TileSizeMap::new(column, 0.0, 1.0, 0.08, 1.0);
+    let series = vec![
+        SeriesConfig::new(
+            "expression",
+            "dots.gene",
+            "dots.cell",
+            DataRenderType::TileMatrix(
+                TileMatrixSeries::new(vec![circle("Gene", Color::from_rgb8(90, 90, 90))])
+                    .with_color_map(Some(PointColorMap::new("dots.mean")))
+                    .with_size_map(Some(size("dots.fraction"))),
+            ),
+        ),
+        SeriesConfig::new(
+            "size key",
+            "key.column",
+            "key.row",
+            DataRenderType::TileMatrix(
+                TileMatrixSeries::new(vec![circle("Fraction", Color::from_rgb8(90, 90, 90))])
+                    .with_size_map(Some(size("key.fraction"))),
+            ),
+        ),
+    ];
+    let mut chart = Chart::placed(0, 0, 820, 470)
+        .with_title("Marker genes by cell type")
+        .with_x_title("Gene");
+    {
+        let config = chart.config_mut();
+        config.bottom_x.categories = Some(categories(&MARKERS));
+        config.left_y.categories = Some(categories(&CELL_TYPES));
+        config.grid.show_minor_x = false;
+        config.grid.show_minor_y = false;
+        config.legend.visible = false;
+        let mut bar = renderer::default::default_colorbar_options();
+        bar.colormap = ColorMap::Viridis;
+        bar.axis.min = 0.0;
+        bar.axis.max = 3.0;
+        config.colorbar = Some(bar);
+    }
+    let mut chart = chart.with_colorbar_title("Mean expression");
+    let mut key = Chart::placed(500, 470, 320, 120).with_x_title("Fraction of cells expressing");
+    {
+        let config = key.config_mut();
+        config.bottom_x.categories = Some(categories(&["25%", "50%", "75%", "100%"]));
+        config.left_y.categories = Some(categories(&[""]));
+        config.left_y.label_style.visible = false;
+        config.left_y.tick = renderer::config::TickVisibility::None;
+        config.bottom_x.tick = renderer::config::TickVisibility::None;
+        config.grid.show_major_x = false;
+        config.grid.show_major_y = false;
+        config.grid.show_minor_x = false;
+        config.grid.show_minor_y = false;
+        config.legend.visible = false;
+    }
+    chart
+        .config_mut()
+        .subplots
+        .push(Subplot::new(key.config().clone(), &["size key"]));
+    chart.fit_layout();
+    Ok((chart, series))
+}
+
+fn save(r: &mut Renderer, chart: &Chart, series: &[SeriesConfig], path: &Path) -> Result {
+    r.save_blocking(
+        ExportSource::chart(chart, series),
+        ExportOptions::document(1.0).with_clear(Color::WHITE),
+        path,
+    )?;
+    println!("{}", path.display());
+    Ok(())
+}
+
+fn main() -> Result {
+    let out = std::env::args()
+        .nth(1)
+        .map_or_else(|| PathBuf::from("."), PathBuf::from);
+    std::fs::create_dir_all(&out)?;
+    let mut r = Renderer::headless_blocking(renderer::HeadlessOptions::new())?;
+    let (chart, series) = oncoprint(&mut r)?;
+    save(&mut r, &chart, &series, &out.join("gallery-oncoprint.png"))?;
+    let (chart, series) = upset(&mut r)?;
+    save(&mut r, &chart, &series, &out.join("gallery-upset.png"))?;
+    let (chart, series) = dot_plot(&mut r)?;
+    save(&mut r, &chart, &series, &out.join("gallery-dotplot.png"))?;
+    Ok(())
+}

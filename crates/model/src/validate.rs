@@ -560,6 +560,17 @@ impl Config {
                     },
                 });
             }
+            // Without the `hierarchy` feature the renderer draws no tree, so
+            // it refuses one by name (#620, #646).
+            if cfg!(not(feature = "hierarchy")) && item.render_type.is_hierarchy_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "hierarchy".into(),
+                    },
+                });
+            }
             // Without the `tile_matrix` feature the renderer draws no tile
             // matrix, so it refuses one by name (#620, #648).
             if cfg!(not(feature = "tile_matrix")) && item.render_type.is_tile_matrix_kind() {
@@ -584,7 +595,7 @@ impl Config {
             })?;
         }
         type Rule = fn(&Config, &[SeriesConfig]) -> Result<(), crate::RuleKind>;
-        let rules: [(&'static str, Rule); 19] = [
+        let rules: [(&'static str, Rule); 20] = [
             ("category_bars", Config::validate_category_bars),
             ("box_plots", Config::validate_box_plots),
             ("range_bars", Config::validate_range_bars),
@@ -592,6 +603,7 @@ impl Config {
             ("radar", Config::validate_radar),
             ("ternary", Config::validate_ternary_series),
             ("parallel", Config::validate_parallel_series),
+            ("tree", Config::validate_tree_series),
             ("energy_levels", Config::validate_energy_levels),
             ("tri_mesh", Config::validate_tri_mesh_series),
             ("molecule", Config::validate_molecule_series),
@@ -782,6 +794,8 @@ impl Config {
             DataRenderType::Parallel(_) => {
                 return Err(crate::RuleKind::PolarParallel);
             }
+            // A circular tree (#646): its rules are `validate_tree_series`'.
+            DataRenderType::Tree(_) => None,
             DataRenderType::EnergyLevels(_) => {
                 return Err(crate::RuleKind::PolarEnergyLevels);
             }

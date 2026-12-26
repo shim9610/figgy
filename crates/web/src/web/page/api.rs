@@ -706,6 +706,28 @@ impl FiggyPage {
         self.renderer.web_remove_triangles(id)
     }
 
+    /// Register or replace the tree column `id` (#646): one row per node,
+    /// in pre-order (every node before its children, a subtree's rows
+    /// contiguous), each the row of its parent or `0xFFFFFFFF` (`u32::MAX`)
+    /// for a root. A tree series names this column in its leaf-axis slot.
+    ///
+    /// Parents out of pre-order, an empty array or a first row that is not
+    /// a root are errors and nothing is registered. wasm-bindgen copies the
+    /// JS array into wasm memory for the call; the renderer reads it once
+    /// while it lays the tree out and drops it when the call returns.
+    /// Resident only, as `registerRecord`.
+    #[wasm_bindgen(js_name = registerTree)]
+    pub fn register_tree(&mut self, id: &str, parents: js_sys::Uint32Array) -> Result<(), JsValue> {
+        self.renderer.web_register_tree(id, parents)
+    }
+
+    /// Unregister the tree column `id` and free its GPU memory. Returns
+    /// `true` when it existed.
+    #[wasm_bindgen(js_name = removeTree)]
+    pub fn remove_tree(&mut self, id: &str) -> Result<bool, JsValue> {
+        self.renderer.web_remove_tree(id)
+    }
+
     /// Unregister a page column (#722). Every series of every chart that
     /// reads it is removed too, so no chart can point at freed data.
     /// Auto-managed legends remove the corresponding rows; freely edited
@@ -717,6 +739,21 @@ impl FiggyPage {
     #[wasm_bindgen(js_name = removeColumn)]
     pub fn remove_column(&mut self, id: &str) -> Result<bool, JsValue> {
         self.remove_page_column(id)
+    }
+
+    /// Unregister several page columns in one step (#794), with
+    /// `removeColumn`'s cascade and legend edits: the renderer plans the
+    /// pool once and visits each chart once, where one `removeColumn` per
+    /// id repeats that work for every id. An id twice, a record member or a
+    /// streamed source refuses the whole call and nothing changes; an id
+    /// that is not registered is skipped. Returns how many were removed.
+    #[wasm_bindgen(js_name = removeColumns)]
+    pub fn remove_columns(&mut self, ids: Vec<String>) -> Result<u32, JsValue> {
+        let mut refs: Vec<&str> = Vec::new();
+        refs.try_reserve_exact(ids.len()).map_err(js_err)?;
+        refs.extend(ids.iter().map(String::as_str));
+        let removed = self.remove_page_columns(&refs)?;
+        u32::try_from(removed).map_err(js_err)
     }
 
     /// Load the bundled demo (sine + RC charge curves) — lets a frontend

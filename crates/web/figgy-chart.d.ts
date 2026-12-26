@@ -225,6 +225,8 @@ export declare class FiggyChartElement extends HTMLElement {
   updateRegisterColumnF32(id: string, data: Float32Array): void;
   updateRegisterColumnF64(id: string, data: Float64Array): void;
   removeColumn(id: string): void;
+  /** Remove several columns in one step (#794); returns how many were registered. */
+  removeColumns(ids: string[]): number;
   columnRevision(id: string): number | undefined;
   beginColumnUpload(column: FiggyColumnUpload): FiggyColumnUploadHandle;
   beginColumnsTransaction(maxChunkBytes: number): FiggyColumnTransaction;
@@ -232,6 +234,8 @@ export declare class FiggyChartElement extends HTMLElement {
   registerRagged(id: string, values: Float64Array, offsets: Float64Array): void;
   registerTriangles(id: string, indices: Uint32Array): void;
   removeTriangles(id: string): boolean;
+  registerTree(id: string, parents: Uint32Array): void;
+  removeTree(id: string): boolean;
 
   // The document.
   getConfig(): FiggyConfig;
