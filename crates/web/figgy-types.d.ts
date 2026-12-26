@@ -907,6 +907,16 @@ export interface FiggySubplot {
     marker?: FiggyInsetMarker | null;
     text_scale?: FiggySubplotTextScale;
     anchor?: FiggyInsetAnchor | null;
+    /** A track docked to a side of another panel's plot (#647). */
+    dock?: FiggyTrackDock | null;
+}
+
+/** Where a docked track sits (#647): `gap` and `thickness` in logical pixels. */
+export interface FiggyTrackDock {
+    parent: FiggyCellRef;
+    side: "Left" | "Right" | "Top" | "Bottom";
+    gap?: number;
+    thickness: number;
 }
 
 export type FiggyDataRenderType =

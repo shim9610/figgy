@@ -543,3 +543,26 @@ mod tests {
         assert_eq!(serde_json::to_string(&back).unwrap(), json);
     }
 }
+
+/// Without the `polygon` feature a polygon series is refused by name (#650).
+#[cfg(all(test, feature = "helpers", not(feature = "polygon")))]
+#[test]
+fn a_polygon_series_is_refused_without_the_feature() {
+    let config = crate::defaults::config();
+    let item = SeriesConfig::new(
+        "cells",
+        "cell_x",
+        "cell_y",
+        DataRenderType::Polygons(PolygonSeries::new(Color::BLACK)),
+    );
+    let error = config
+        .validate_series(std::slice::from_ref(&item))
+        .unwrap_err();
+    assert_eq!(error.series_id.as_deref(), Some("cells"));
+    assert_eq!(
+        error.kind,
+        crate::RuleKind::FeatureDisabled {
+            feature: "polygon".into()
+        }
+    );
+}

@@ -246,6 +246,9 @@ impl ChartViewState {
                 // A mode, not a range or an area.
                 text_scale: _,
                 anchor,
+                // A docked track's frame is derived from its dock when the
+                // links are synchronized after this (#647).
+                dock: _,
             } = model::internal::fields::subplot_mut(subplot);
             // A frame the view state places owns the inset's placement
             // again (#392): the next parent move anchors it from there.
