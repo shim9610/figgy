@@ -25,6 +25,17 @@ pub enum TileShape {
     /// A marker shape inscribed in the box, drawn as a scatter marker of
     /// that shape is: a dot, a triangle, a cross.
     Marker(ScatterShape),
+    /// A letter (a residue of an alignment, #672): the bundled sans
+    /// face's outline of the character, as tall as the box and centred in
+    /// it, with its own proportions unless that makes it wider than the
+    /// box, which narrows it; filled with the glyph's colour.
+    /// Drawn only where the box is at least
+    /// [`TileMatrixSeries::letter_min_px`] tall; a smaller one draws
+    /// nothing, so a zoomed-out alignment shows its colours alone. Needs
+    /// the `sequence` feature; any character but whitespace and control
+    /// characters (one the face cannot draw is refused when the series is
+    /// drawn).
+    Letter(char),
 }
 
 impl TileShape {
@@ -32,17 +43,22 @@ impl TileShape {
     /// payloads: the list the renderer's tests drive through each `match`
     /// that takes a wildcard arm outside this crate. Not a host API (#551).
     #[doc(hidden)]
-    pub const ALL: &'static [Self] = &[Self::Rect, Self::Marker(ScatterShape::CircleFilled)];
+    pub const ALL: &'static [Self] = &[
+        Self::Rect,
+        Self::Marker(ScatterShape::CircleFilled),
+        Self::Letter('A'),
+    ];
 }
 
 /// [`TileShape::ALL`] lists every variant once, in declaration order (#551).
 #[cfg(test)]
 #[test]
 fn tile_shape_all_lists_every_variant() {
-    const ARMS: usize = 2;
+    const ARMS: usize = 3;
     let position = |value: &TileShape| match value {
         TileShape::Rect => 0,
         TileShape::Marker(_) => 1,
+        TileShape::Letter(_) => 2,
     };
     let positions: Vec<usize> = TileShape::ALL.iter().map(position).collect();
     assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
@@ -250,11 +266,37 @@ pub struct TileMatrixSeries {
     /// shrunk by half the gap on each side. Default `[0, 0]`.
     #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_zero_gap"))]
     pub cell_gap: [f32; 2],
+    /// The smallest glyph box height, in device pixels (logical pixels
+    /// times the export scale), at which a [`TileShape::Letter`] glyph
+    /// draws its letter, `0..=256`. A smaller box draws nothing: which
+    /// letters show is appearance, chosen on every draw from the cell size.
+    /// Default 8 (omitted from JSON).
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "default_letter_min_px",
+            skip_serializing_if = "is_default_letter_min_px"
+        )
+    )]
+    pub letter_min_px: f32,
 }
 
 #[cfg(feature = "serde")]
 fn is_zero_gap(gap: &[f32; 2]) -> bool {
     *gap == [0.0, 0.0]
+}
+
+/// [`TileMatrixSeries::letter_min_px`]'s default.
+pub(crate) const DEFAULT_LETTER_MIN_PX: f32 = 8.0;
+
+#[cfg(feature = "serde")]
+fn default_letter_min_px() -> f32 {
+    DEFAULT_LETTER_MIN_PX
+}
+
+#[cfg(feature = "serde")]
+fn is_default_letter_min_px(v: &f32) -> bool {
+    *v == DEFAULT_LETTER_MIN_PX
 }
 
 impl TileMatrixSeries {
@@ -269,6 +311,7 @@ impl TileMatrixSeries {
             size_map: None,
             background: None,
             cell_gap: [0.0, 0.0],
+            letter_min_px: DEFAULT_LETTER_MIN_PX,
         }
     }
 
@@ -314,6 +357,12 @@ impl TileMatrixSeries {
         self
     }
 
+    /// Sets [`Self::letter_min_px`], for chained construction.
+    pub fn with_letter_min_px(mut self, px: f32) -> Self {
+        self.letter_min_px = px;
+        self
+    }
+
     /// Every column the series reads besides `x_column` and `y_column`: the
     /// glyph column and the colour and size maps' value columns, in that
     /// order.
@@ -326,7 +375,8 @@ impl TileMatrixSeries {
     }
 
     /// The rules of the series on its own, as a bare [`crate::RuleKind`]:
-    /// a glyph table of valid glyphs, a positive dense column count, a gap
+    /// a glyph table of valid glyphs (a letter glyph needs the `sequence`
+    /// feature and a drawable character), a letter threshold in range, a positive dense column count, a gap
     /// in range and a size map with a finite domain and fractions in range.
     pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
         use crate::RuleKind;
@@ -342,6 +392,16 @@ impl TileMatrixSeries {
             if glyph.name.chars().count() > 160 || glyph.name.contains(['\n', '\r']) {
                 return Err(RuleKind::TileGlyphName);
             }
+            if let TileShape::Letter(letter) = glyph.shape {
+                if cfg!(not(feature = "sequence")) {
+                    return Err(RuleKind::FeatureDisabled {
+                        feature: "sequence".into(),
+                    });
+                }
+                if letter.is_whitespace() || letter.is_control() {
+                    return Err(RuleKind::TileGlyphStyle);
+                }
+            }
             if !color_ok(glyph.color)
                 || glyph
                     .outline
@@ -355,6 +415,9 @@ impl TileMatrixSeries {
         }
         if !self.cell_gap.iter().all(|g| (0.0..=64.0).contains(g)) {
             return Err(RuleKind::TileMatrixCellGap);
+        }
+        if !(0.0..=256.0).contains(&self.letter_min_px) {
+            return Err(RuleKind::TileGlyphStyle);
         }
         if self.background.is_some_and(|c| !color_ok(c)) {
             return Err(RuleKind::TileGlyphStyle);
@@ -814,5 +877,48 @@ mod tests {
         let back: SeriesConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(back, series);
         assert_eq!(serde_json::to_string(&back).unwrap(), json);
+        assert!(!json.contains("letter_min_px"), "{json}");
+        // A letter glyph and a threshold that is not the default (#672).
+        let mut letters = sparse("letters");
+        if let DataRenderType::TileMatrix(t) = &mut letters.render_type {
+            t.glyphs =
+                vec![TileGlyph::new("Ala", Color::BLACK).with_shape(TileShape::Letter('A'))].into();
+            t.letter_min_px = 12.0;
+        }
+        let json = serde_json::to_string(&letters).unwrap();
+        assert!(
+            json.contains("{\"Letter\":\"A\"}") && json.contains("\"letter_min_px\":12.0"),
+            "{json}"
+        );
+        let back: SeriesConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, letters);
+        assert_eq!(serde_json::to_string(&back).unwrap(), json);
+    }
+
+    /// A letter glyph validates with the `sequence` feature; whitespace, a
+    /// control character and a threshold outside `0..=256` do not (#672).
+    #[cfg(feature = "sequence")]
+    #[test]
+    fn letter_glyphs_and_their_threshold_validate() {
+        let config = chart(3, 4);
+        let with = |ch: char, min: f32| {
+            let mut series = sparse("t");
+            if let DataRenderType::TileMatrix(t) = &mut series.render_type {
+                t.glyphs =
+                    vec![TileGlyph::new("x", Color::BLACK).with_shape(TileShape::Letter(ch))]
+                        .into();
+                t.letter_min_px = min;
+            }
+            reason(&config, &[series])
+        };
+        use crate::RuleKind::TileGlyphStyle;
+        assert_eq!(with('W', 8.0), None);
+        assert_eq!(with('W', 0.0), None);
+        assert_eq!(with('W', 256.0), None);
+        assert_eq!(with(' ', 8.0), Some(TileGlyphStyle));
+        assert_eq!(with('\n', 8.0), Some(TileGlyphStyle));
+        assert_eq!(with('W', -1.0), Some(TileGlyphStyle));
+        assert_eq!(with('W', 300.0), Some(TileGlyphStyle));
+        assert_eq!(with('W', f32::NAN), Some(TileGlyphStyle));
     }
 }

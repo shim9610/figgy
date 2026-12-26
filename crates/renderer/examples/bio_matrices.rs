@@ -1068,7 +1068,7 @@ const MSA_COLUMNS: usize = 120;
 
 /// Registers the alignment's columns and returns its chart and series: a
 /// dense tile matrix of residue codes, one glyph per amino acid and gaps
-/// left empty, with the host's conservation score over it in a docked
+/// left empty, their letters over them, with the host's conservation score over it in a docked
 /// track.
 fn alignment(r: &mut Renderer) -> Result<(Chart, Vec<SeriesConfig>)> {
     let mut rng = Rng(0x0a11_9e0c_0de5);
@@ -1141,6 +1141,28 @@ fn alignment(r: &mut Renderer) -> Result<(Chart, Vec<SeriesConfig>)> {
                 .with_glyph_column(Some("msa.residue".into()))
                 .with_dense_columns(Some(MSA_COLUMNS as u32))
                 .with_background(Some(Color::from_rgb8(245, 245, 245))),
+            ),
+        ),
+        // The residue letters over the colours: a second view of the same
+        // code column, so nothing is copied. Each letter is hidden where
+        // its cell is too small to read.
+        SeriesConfig::new(
+            "residues",
+            "",
+            "",
+            DataRenderType::TileMatrix(
+                TileMatrixSeries::new(
+                    RESIDUES
+                        .iter()
+                        .map(|&(letter, _)| {
+                            TileGlyph::new(letter.to_string(), Color::from_rgb8(25, 25, 35))
+                                .with_shape(TileShape::Letter(letter))
+                                .with_bounds([0.15, 0.2, 0.85, 0.8])
+                        })
+                        .collect::<Vec<_>>(),
+                )
+                .with_glyph_column(Some("msa.residue".into()))
+                .with_dense_columns(Some(MSA_COLUMNS as u32)),
             ),
         ),
         SeriesConfig::new(

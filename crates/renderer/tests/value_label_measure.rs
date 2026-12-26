@@ -907,6 +907,82 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
                 );
             (config, vec![series])
         }
+        // A DNA logo of 16 positions (#671): four letter bar series
+        // stacked by size; `logo-large` 30,000 positions by 20 letters.
+        #[cfg(feature = "sequence")]
+        "logo" | "logo-large" => {
+            use renderer::data_config::StackOrder;
+            let (positions, letters) = if name == "logo" {
+                (16, 4)
+            } else {
+                (30_000, 20)
+            };
+            let mut config = base_config();
+            config.bottom_x.categories = Some(categories(positions));
+            config.bottom_x.label_style.visible = false;
+            config.set_bar_groups(Some(
+                BarGroups::new()
+                    .with_mode(CategoryBarMode::Stacked)
+                    .with_group_width(0.95)
+                    .with_stack_order(StackOrder::Ascending),
+            ));
+            for axis in [&mut config.left_y, &mut config.right_y] {
+                axis.min = 0.0;
+                axis.max = 2.2;
+            }
+            let series = "ACDEFGHIKLMNPQRSTVWY"
+                .chars()
+                .take(letters)
+                .enumerate()
+                .map(|(k, letter)| {
+                    SeriesConfig::new(
+                        letter.to_string(),
+                        "logo.pos",
+                        format!("logo.{k}"),
+                        DataRenderType::CategoryBars(
+                            CategoryBarSeries::new(Color::from_rgb8((k * 12) as u8, 60, 200))
+                                .with_style(
+                                    renderer::CategoryBarStyle::new()
+                                        .with_material(renderer::Material::Flat)
+                                        .with_corner_radius(0.0)
+                                        .with_outline(false),
+                                )
+                                .with_letter(Some(letter)),
+                        ),
+                    )
+                })
+                .collect();
+            (config, series)
+        }
+        // An alignment's residue letters (#672): a dense tile matrix of 60
+        // columns by 12 rows, each cell's letter its residue.
+        #[cfg(all(feature = "tile_matrix", feature = "sequence"))]
+        "tile-letters" => {
+            use renderer::data_config::{TileGlyph, TileMatrixSeries, TileShape};
+            let mut config = base_config();
+            config.bottom_x.categories = Some(categories(60));
+            config.left_y.categories = Some(categories(12));
+            config.bottom_x.label_style.visible = false;
+            let series = SeriesConfig::new(
+                "letters",
+                "",
+                "",
+                DataRenderType::TileMatrix(
+                    TileMatrixSeries::new(
+                        "ACDEFGHIKLMNPQRSTVWY"
+                            .chars()
+                            .map(|c| {
+                                TileGlyph::new(c.to_string(), Color::from_rgb8(30, 30, 40))
+                                    .with_shape(TileShape::Letter(c))
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                    .with_glyph_column(Some("tile.residue".into()))
+                    .with_dense_columns(Some(60)),
+                ),
+            );
+            (config, vec![series])
+        }
         "bars-labels" => {
             let mut config = base_config();
             config.bottom_x.categories = Some(categories(3));
@@ -1003,12 +1079,16 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         // Flat bars without labels, which the SVG export with marks writes
         // (#752): `bars-flat` the `bars-labels` bars with rounded corners
         // and an outline, `histogram-bins` 256 bordered bins.
-        "bars-flat" => {
+        "bars-flat" | "bars-stacked" => {
             let mut config = base_config();
             config.bottom_x.categories = Some(categories(3));
             config.set_bar_groups(Some(
                 BarGroups::new()
-                    .with_mode(CategoryBarMode::Grouped)
+                    .with_mode(if name == "bars-stacked" {
+                        CategoryBarMode::Stacked
+                    } else {
+                        CategoryBarMode::Grouped
+                    })
                     .with_direction(CategoryBarDirection::Vertical)
                     .with_group_width(0.8)
                     .with_bar_gap(4.0),
@@ -1375,7 +1455,7 @@ fn first_frame_and_first_pick() {
     let mut r = Renderer::try_new(
         RendererDevice::new(device, queue).expect("figgy poll thread"),
         wgpu::TextureFormat::Rgba8Unorm,
-        4 * 1024 * 1024,
+        if name == "logo-large" { 64 } else { 4 } * 1024 * 1024,
     )
     .expect("renderer init");
     for (id, values) in [
@@ -1425,6 +1505,34 @@ fn first_frame_and_first_pick() {
         for (id, values) in hic_columns() {
             r.add_column(id.as_str(), &values).unwrap();
         }
+    }
+    // The logos' heights (#671): letter k at position p, a different
+    // order at each position; the alignment's residues (#672).
+    if name == "logo" || name == "logo-large" {
+        let (positions, letters) = if name == "logo" {
+            (16, 4)
+        } else {
+            (30_000, 20)
+        };
+        r.add_column(
+            "logo.pos",
+            &(0..positions).map(|p| p as f32).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        for k in 0..letters {
+            let heights: Vec<f32> = (0..positions)
+                .map(|p| (((p * 7 + k * 13) % letters) + 1) as f32 / (letters * 5) as f32)
+                .collect();
+            r.add_column(format!("logo.{k}").as_str(), &heights)
+                .unwrap();
+        }
+    }
+    if name == "tile-letters" {
+        r.add_column(
+            "tile.residue",
+            &(0..720u32).map(|i| (i * 7) % 20).collect::<Vec<_>>(),
+        )
+        .unwrap();
     }
     if name == "hexbin" {
         for (id, values) in hex_columns() {
@@ -1525,7 +1633,7 @@ fn first_frame_and_first_pick() {
     let bar_marks = std::env::var_os("FIGGY_MEASURE_MARKS").is_some()
         && matches!(
             name.as_str(),
-            "bars-flat" | "histogram-bins" | "candles" | "box-plots" | "violins"
+            "bars-flat" | "bars-stacked" | "histogram-bins" | "candles" | "box-plots" | "violins"
         );
     let marks = if (name.starts_with("points-") && name != "points-genomic")
         || name.starts_with("xy-")

@@ -705,7 +705,7 @@ thread_local! {
 }
 
 /// The precise pipelines (`TargetPipelines::precise`, #341).
-pub(in crate::renderer) const PRECISE_PIPELINES: usize = 55;
+pub(in crate::renderer) const PRECISE_PIPELINES: usize = 56;
 
 /// One of a target's precise (unstyled) pipelines (`TargetPipelines::precise`,
 /// #341): the one table that frame preparation, the prewarm and the format
@@ -797,11 +797,14 @@ pub(in crate::renderer) enum PrecisePipeline {
     TreeColored = 53,
     /// A tree series' tip leaders (#664).
     TreeLeader = 54,
+    /// The bars of a category bar series with a letter (#671), from the
+    /// letter bar module.
+    CategoryBarLetter = 55,
 }
 
 // `TargetPipelines::precise` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(PrecisePipeline::TreeLeader as usize + 1 == PRECISE_PIPELINES);
+const _: () = assert!(PrecisePipeline::CategoryBarLetter as usize + 1 == PRECISE_PIPELINES);
 
 impl PrecisePipeline {
     /// Every kind, in the order the prewarm creates them.
@@ -861,6 +864,7 @@ impl PrecisePipeline {
         Self::VectorEdgesSelection,
         Self::TreeColored,
         Self::TreeLeader,
+        Self::CategoryBarLetter,
     ];
 
     /// The prewarm's progress stage for this kind (#299).
@@ -921,6 +925,7 @@ impl PrecisePipeline {
             Self::TreeLeader => "tree tip leaders",
             Self::TileMatrix => "tile matrix",
             Self::TileMatrixSelection => "selected tile matrix entry",
+            Self::CategoryBarLetter => "letter bars",
         }
     }
 
@@ -984,6 +989,7 @@ impl PrecisePipeline {
             Self::TreeLeader => "figgy tree tip leader pipeline",
             Self::TileMatrix => "figgy tile matrix pipeline",
             Self::TileMatrixSelection => "figgy selected tile matrix entry pipeline",
+            Self::CategoryBarLetter => "figgy letter bar pipeline",
         }
     }
 
@@ -1052,6 +1058,8 @@ impl PrecisePipeline {
                 || !matches!(self, Self::TileMatrix | Self::TileMatrixSelection))
             && (cfg!(feature = "network")
                 || !matches!(self, Self::VectorEdges | Self::VectorEdgesSelection))
+            && (cfg!(all(feature = "bar", feature = "sequence"))
+                || !matches!(self, Self::CategoryBarLetter))
     }
 
     /// The lane mask of this kind's draw when every column it binds is
@@ -1133,6 +1141,7 @@ impl PrecisePipeline {
             | Self::TreeLeader => "tree",
             Self::VectorEdges | Self::VectorEdgesSelection => "vector_edges",
             Self::TileMatrix | Self::TileMatrixSelection => "tile_matrix",
+            Self::CategoryBarLetter => "bar_letter",
         }
     }
 
@@ -1629,6 +1638,15 @@ pub(super) fn create_precise_pipeline(
         // Without the `tile_matrix` feature no series draws these (#648).
         #[cfg(not(feature = "tile_matrix"))]
         K::TileMatrix | K::TileMatrixSelection => return None,
+        #[cfg(all(feature = "bar", feature = "sequence"))]
+        K::CategoryBarLetter => category_axis(
+            shaders.bar_letter(),
+            ("vs_category_bar_letter", "fs_category_bar_letter"),
+        ),
+        // Without the `bar` and `sequence` features no series draws it
+        // (#671).
+        #[cfg(not(all(feature = "bar", feature = "sequence")))]
+        K::CategoryBarLetter => return None,
         // Without the `bar` feature no series draws these (#620).
         #[cfg(not(feature = "bar"))]
         K::Bar

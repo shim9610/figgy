@@ -55,26 +55,35 @@ impl PrepareContext<'_> {
                 bars,
                 series.style.display_scale,
             )?;
+            // A letter's outline follows the group's value lanes (#671).
+            let letter_words = category_bar_letter_words(cfg)?;
             let data = data_render::create_category_bar_data_bind_group(
                 &self.device,
                 self.gpu_ledger,
                 self.category_bar_data_bgl,
                 column_buffer,
                 &params,
-                params.members as usize,
-                |push| category_bar_lanes(chart_config, group, cfg, &mut lookup, push),
+                (params.members as usize).saturating_add(letter_words),
+                |push| {
+                    category_bar_lanes(chart_config, group, cfg, &mut lookup, &mut *push)?;
+                    push_category_bar_letter(cfg, push);
+                    Ok(())
+                },
                 style_map,
             )?;
+            let kind = if letter_words > 0 {
+                PrecisePipeline::CategoryBarLetter
+            } else {
+                PrecisePipeline::CategoryBar
+            };
             Some((
                 data,
                 params.count,
                 data_render::BarLayerKind::CategoryBars,
                 data_render::CATEGORY_BAR_VERTICES,
-                pipelines
-                    .precise(PrecisePipeline::CategoryBar)
-                    .ok_or(FiggyError::internal(
-                        "prepare ensured category bar pipeline",
-                    ))?,
+                pipelines.precise(kind).ok_or(FiggyError::internal(
+                    "prepare ensured category bar pipeline",
+                ))?,
             ))
         } else if primitives.box_plot && phase.is_none() {
             // Box plots: the group is this panel's box plot series; the

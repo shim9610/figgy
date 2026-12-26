@@ -1,6 +1,9 @@
 //! Tile matrix series (#648): the assembled module and the lane table
 //! layout its draw, highlight and pick read.
 //!
+//! A letter glyph's coverage is the exact area coverage of its outline
+//! (`area_coverage.wgsl`), whose segments follow the lane table's header.
+//!
 //! A tile matrix draws over the category bar pipeline layout (transform,
 //! style, the bar style map as its glyph table, the category bar data group
 //! as its pool, params and lane table), through its own module, which a
@@ -19,6 +22,7 @@ pub(crate) const TILE_MATRIX_SHADER_BY_SET: crate::shader_assembly::AssembledByS
     "data_render/common/ramp.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/marker.wgsl",
+    "data_render/common/area_coverage.wgsl",
     "data_render/tile_matrix/tile_input.wgsl",
     "data_render/tile_matrix/tile_entry.wgsl",
 );
@@ -72,9 +76,12 @@ pub(crate) const TILE_LANE_NAN: usize = 26;
 pub(crate) const TILE_LANE_BACKGROUND_COLOR: usize = 30;
 pub(crate) const TILE_LANE_X_CELLS: usize = 34;
 pub(crate) const TILE_LANE_Y_CELLS: usize = 35;
+/// f32 bits: the smallest glyph box height in render pixels at which a
+/// letter glyph draws (#672).
+pub(crate) const TILE_LANE_LETTER_MIN: usize = 36;
 /// Words of the header: the whole lane table. The order words hold the pool
 /// lane bases of the axes' shared inverse order tables (#647).
-pub(crate) const TILE_HEADER: usize = 36;
+pub(crate) const TILE_HEADER: usize = 37;
 
 /// A lane or order table that is not there.
 pub(crate) const TILE_ABSENT: u32 = u32::MAX;
@@ -89,3 +96,8 @@ pub(crate) const TILE_FLAG_DENSE: u32 = 16;
 pub(crate) const TILE_KIND_RECT: f32 = 0.0;
 /// `TileGlyphSlot.params.w` of a marker glyph.
 pub(crate) const TILE_KIND_MARKER: f32 = 1.0;
+/// `TileGlyphSlot.params.w` of a letter glyph (#672): `params.y` is the
+/// lane table word its outline starts at, `params.z` its segment count,
+/// `unused.x` its ink aspect.
+#[cfg(any(test, feature = "sequence"))]
+pub(crate) const TILE_KIND_LETTER: f32 = 2.0;

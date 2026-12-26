@@ -1417,8 +1417,66 @@ pub(super) fn category_bar_params<'c>(
         CategoryBarDirection::Horizontal => &config.left_y,
     };
     params.category_order = category_order_lane(pool, category_axis)?.unwrap_or(0);
+    params.stack_order = match groups.stack_order {
+        crate::data_config::StackOrder::Series => data_render::CATEGORY_STACK_SERIES,
+        crate::data_config::StackOrder::Ascending => data_render::CATEGORY_STACK_ASCENDING,
+        // #551: an order this renderer does not know; covered by
+        // `StackOrder::ALL`.
+        _ => {
+            return Err(FiggyError::internal(
+                "a stack order this renderer does not know",
+            ));
+        }
+    };
     params.place(slots.of(&series.series_id))?;
     Ok(params)
+}
+
+/// The lane table words a category bar series with a letter (#671) adds
+/// after its group's value lanes: its segment count, then four `f32` words
+/// per segment of the letter's outline (`bar_letter_entry.wgsl`). 0 for a
+/// series without a letter. A letter the bundled face has no outline for
+/// is refused.
+#[cfg(feature = "bar")]
+pub(super) fn category_bar_letter_words(series: &SeriesConfig) -> Result<usize> {
+    let Some(_letter) = series.render_type.category_bars().and_then(|b| b.letter) else {
+        return Ok(0);
+    };
+    #[cfg(feature = "sequence")]
+    {
+        let (count, _) =
+            crate::text_render::letter_outline(_letter, &mut |_| {}).ok_or_else(|| {
+                FiggyError::InvalidSeriesConfig {
+                    series_id: series.series_id.clone(),
+                    kind: crate::RuleKind::CategoryBarLetter,
+                }
+            })?;
+        Ok(1 + count.saturating_mul(4))
+    }
+    // The model refuses a letter without the `sequence` feature.
+    #[cfg(not(feature = "sequence"))]
+    Err(FiggyError::InvalidSeriesConfig {
+        series_id: series.series_id.clone(),
+        kind: crate::RuleKind::FeatureDisabled {
+            feature: "sequence".into(),
+        },
+    })
+}
+
+/// Pushes the words [`category_bar_letter_words`] counts.
+#[cfg(feature = "bar")]
+pub(super) fn push_category_bar_letter(series: &SeriesConfig, push: &mut dyn FnMut(u32)) {
+    #[cfg(feature = "sequence")]
+    if let Some(letter) = series.render_type.category_bars().and_then(|b| b.letter) {
+        let mut segments = 0u32;
+        let _ = crate::text_render::letter_outline(letter, &mut |_| segments += 1);
+        push(segments);
+        crate::text_render::letter_outline(letter, &mut |segment| {
+            segment.iter().for_each(|v| push(v.to_bits()));
+        });
+    }
+    #[cfg(not(feature = "sequence"))]
+    let _ = (series, push);
 }
 
 /// The params, the lane table and the vertex count a box plot series of the
@@ -2388,6 +2446,20 @@ pub(super) fn tile_matrix_data(
         }
     }
     header[TILE_LANE_BACKGROUND] = background;
+    header[TILE_LANE_LETTER_MIN] = tiles.letter_min_px.max(0.0).to_bits();
+    // Each letter glyph's outline follows the header, in glyph order, four
+    // words per segment (#672); a letter the bundled face has no outline
+    // for is refused.
+    #[allow(unused_mut)]
+    let mut outline_words = 0usize;
+    #[cfg(feature = "sequence")]
+    for glyph in tiles.glyphs.iter() {
+        if let crate::data_config::TileShape::Letter(letter) = glyph.shape {
+            let (count, _) = crate::text_render::letter_outline(letter, &mut |_| {})
+                .ok_or_else(|| invalid(crate::RuleKind::TileGlyphStyle))?;
+            outline_words = outline_words.saturating_add(count.saturating_mul(4));
+        }
+    }
     let mut params: data_render::CategoryBarParamsGpu = bytemuck::Zeroable::zeroed();
     params.count = count;
     params.scale = display_scale;
@@ -2405,9 +2477,17 @@ pub(super) fn tile_matrix_data(
         data_bgl,
         pool_buffer,
         &params,
-        TILE_HEADER,
+        TILE_HEADER.saturating_add(outline_words),
         |push| {
             header.iter().for_each(|&word| push(word));
+            #[cfg(feature = "sequence")]
+            for glyph in tiles.glyphs.iter() {
+                if let crate::data_config::TileShape::Letter(letter) = glyph.shape {
+                    crate::text_render::letter_outline(letter, &mut |segment| {
+                        segment.iter().for_each(|v| push(v.to_bits()));
+                    });
+                }
+            }
             Ok(())
         },
         style_map,

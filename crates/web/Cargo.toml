@@ -17,7 +17,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "polygon", "ribbon", "network"]
+default = ["feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "polygon", "ribbon", "network", "sequence"]
 # Series kinds (#620), forwarded to the renderer; on by default.
 # Feynman diagrams.
 feynman = ["renderer/feynman"]
@@ -53,6 +53,7 @@ ribbon = ["renderer/ribbon"]
 hierarchy = ["renderer/hierarchy"]
 # Tile matrix series (#648).
 tile_matrix = ["renderer/tile_matrix"]
+sequence = ["renderer/sequence"]
 # Annotation tracks docked beside a plot (#647).
 tracks = ["renderer/tracks"]
 # Polygon series (#650).

@@ -3202,6 +3202,7 @@ mod tests {
         let color = crate::Color::from_rgb8(40, 120, 200);
         [
             series(DataRenderType::CategoryBars(CategoryBarSeries {
+                letter: None,
                 color,
                 style: crate::defaults::category_bar_style(),
                 labels: crate::defaults::category_bar_series_labels(),

@@ -219,7 +219,7 @@ rule_kinds! {
         TileMatrixGlyphs => "a tile matrix series needs at least one glyph",
         TileGlyphBounds => "a tile glyph's bounds are fractions of its cell in 0..=1, with x0 < x1 and y0 < y1",
         TileGlyphName => "a tile glyph's name is one line of at most 160 characters",
-        TileGlyphStyle => "a tile glyph's colours have every channel in 0..=1 and its outline a width in 0..=24",
+        TileGlyphStyle => "a tile glyph's colours have every channel in 0..=1, its outline a width in 0..=24 and its letter is a drawable character; the letter threshold is in 0..=256 px",
         TileMatrixDenseColumns => "a dense tile matrix has at least one column",
         TileMatrixCellGap => "a tile matrix cell gap is in 0..=64 logical pixels",
         TileMatrixSizeMap => "a tile size map has a finite, non-empty domain and fractions in 0..=1",
@@ -439,6 +439,7 @@ rule_kinds! {
         CategoryBarsAxis => "category bars need a categorical axis: bottom_x for vertical bars, left_y for horizontal ones",
         CategoryBarsValueAxis => "category bars need a linear numeric value axis",
         CategoryBarsValueColumns => "the category bar series of a group need distinct value columns",
+        CategoryBarLetter => "a category bar letter is a drawable character the bundled face has, on a rectangular chart",
         BoxMaterial => "material not supported by boxes",
         BoxStyle => "invalid boxplot style",
         BoxColor => "a box colour must be opaque with channels in 0..=1",
@@ -1811,7 +1812,7 @@ mod tests {
             ),
             (
                 RuleKind::TileGlyphStyle,
-                "a tile glyph's colours have every channel in 0..=1 and its outline a width in 0..=24",
+                "a tile glyph's colours have every channel in 0..=1, its outline a width in 0..=24 and its letter is a drawable character; the letter threshold is in 0..=256 px",
             ),
             (
                 RuleKind::TileMatrixDenseColumns,
@@ -2533,6 +2534,10 @@ mod tests {
             (
                 RuleKind::CategoryBarsValueColumns,
                 "the category bar series of a group need distinct value columns",
+            ),
+            (
+                RuleKind::CategoryBarLetter,
+                "a category bar letter is a drawable character the bundled face has, on a rectangular chart",
             ),
             (RuleKind::BoxMaterial, "material not supported by boxes"),
             (RuleKind::BoxStyle, "invalid boxplot style"),

@@ -4043,6 +4043,39 @@ Peak memory moves by at most 2 MiB, inside the spread.
 | Hexbin, before | 2.07 s (1.95–2.07) | 0.26 s (0.25–0.31) | 0.89 s (0.87–0.92) | 439 MiB (436–442) |
 | Hexbin, after | 2.01 s (1.98–2.02) | 0.26 s (0.25–0.29) | 0.89 s (0.88–0.95) | 438 MiB (436–438) |
 
+## Residue letters and sequence logos (#672, #671)
+
+Three modules change and one is added; no binding or bind group layout
+changes. `tile_matrix` gains the letter glyph branch and splices
+`area_coverage.wgsl`; `bar` and `bar_emit` gain the stack order
+(`category_place`, `category_below`), which every stacked category bar
+reads; `bar_letter` is new, compiled only when a letter bar is first drawn
+(the category bar fragments, `area_coverage.wgsl` and
+`bar_letter_entry.wgsl`). The prewarm contract lists 366 pipelines, two
+more than before: the letter bar draw at one and four samples. Every other
+module is byte-identical.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Bar (`BAR_SHADER_BY_SET`), WGSL bytes | 292,396 | 293,950 | 309,787 | 311,341 |
+| Bar emit (`BAR_EMIT_SHADER_BY_SET`) | 226,593 | 228,147 | 243,984 | 245,538 |
+| Tile matrix (`TILE_MATRIX_SHADER_BY_SET`) | 54,837 | 58,824 | 72,228 | 76,215 |
+| Letter bar (`BAR_LETTER_SHADER_BY_SET`) | – | 201,035 | – | 218,426 |
+
+Scenes of `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`: `bars-flat` (lavapipe) and
+`bars-stacked` (new, two flat bar series stacked over three categories),
+`tiles` (#648), and the new after-only scenes `tile-letters` (a dense
+tile matrix of 60 by 12 residue letters), `logo` (16 positions by 4
+letter bar series stacked `Ascending`) and `logo-large` (30,000 positions
+by 20 letters: 600,000 letter bars). Before is f2fa4241, after is this
+change, each run in a fresh process or browser (lavapipe,
+`MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360; headed Chromium
+with SwiftShader under Xvfb, 800 × 500, the GPU process's peak RSS
+sampled every 0.1 s). Three runs each, medians (min–max), measured on
+2026-12-26. This container ran slower than on earlier days: the `tiles`
+before numbers are about twice those recorded for #660.
+
 lavapipe:
 
 | Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
@@ -4114,3 +4147,58 @@ A compile log of that page shows no module of a chart the page does not
 draw (no tree, tile matrix, polygon, ribbon or genomic module), and the
 browser's background compile list (`browser_render_sources`) still names
 only the seven core modules of 0.19.8.
+
+| Flat bars, before | 0.948 s (0.885–1.414) | 0.892 s (0.874–1.003) | 0.577 s (0.550–0.694) | 139 MiB (137–139) |
+| Flat bars, after | 0.906 s (0.814–1.167) | 0.744 s (0.734–0.889) | 0.544 s (0.535–0.657) | 139 MiB (139–139) |
+| Stacked bars, before | 0.809 s (0.804–0.833) | 0.690 s (0.686–0.696) | 0.542 s (0.539–0.562) | 138 MiB (138–139) |
+| Stacked bars, after | 0.845 s (0.833–0.950) | 0.701 s (0.700–0.728) | 0.554 s (0.547–0.567) | 139 MiB (139–139) |
+| Tiles, before | 0.589 s (0.568–0.759) | 0.508 s (0.501–0.617) | 0.331 s (0.316–0.642) | 133 MiB (133–133) |
+| Tiles, after | 0.650 s (0.620–0.652) | 0.561 s (0.560–0.593) | 0.332 s (0.325–0.341) | 135 MiB (135–135) |
+| Tile letters | 0.657 s (0.644–0.849) | 0.575 s (0.559–0.577) | 0.344 s (0.337–0.406) | 135 MiB (135–135) |
+| Logo | 0.648 s (0.582–0.815) | 0.482 s (0.468–0.564) | 0.571 s (0.562–0.794) | 136 MiB (136–137) |
+| Logo, 600,000 letter bars | 7.600 s (7.017–7.646) | 7.100 s (7.073–7.201) | 0.679 s (0.649–0.705) | 487 MiB (486–487) |
+
+The 600,000 bar logo, one run each of two variants: stacked in series
+order 8.080 s first and 7.982 s later (the ascending order costs nothing
+measurable); the same bars without letters 3.267 s and 2.845 s. The
+letters' fragment work (every covered pixel sums its letter's outline
+segments) is the rest. The stacked scene's medians are 4 % (first) and
+2 % (later) above before, at the edge of before's range.
+
+Chromium + SwiftShader, two batches. The first, without memory sampling:
+
+| Scene | First frame | Later frame | Picker warm-up | First pick |
+|---|---:|---:|---:|---:|
+| Stacked bars, before | 1.26 s (1.05–1.32) | 0.20 s (0.18–0.21) | 0.85 s (0.83–1.20) | 1.95 s (1.73–2.31) |
+| Stacked bars, after | 1.16 s (1.11–1.31) | 0.24 s (0.22–0.28) | 0.89 s (0.85–0.95) | 1.76 s (1.68–1.90) |
+| Tiles, before | 0.69 s (0.68–0.73) | 0.07 s (0.06–0.08) | 1.01 s (1.00–1.05) | 1.53 s (1.44–1.62) |
+| Tiles, after | 0.76 s (0.73–0.79) | 0.07 s (0.06–0.08) | 1.03 s (0.94–1.03) | 1.63 s (1.32–1.72) |
+| Tile letters | 1.14 s (1.08–1.22) | 0.07 s (0.07–0.08) | 0.91 s (0.87–0.94) | 1.47 s (1.44–1.52) |
+| Logo | 0.92 s (0.90–1.16) | 0.16 s (0.14–0.16) | 0.97 s (0.96–1.06) | 1.90 s (1.72–1.96) |
+
+The second, each scene built right before its runs, with the GPU
+process's peak:
+
+| Scene | First frame | Later frame | Picker warm-up | First pick | GPU process peak |
+|---|---:|---:|---:|---:|---:|
+| Stacked bars, before | 1.13 s (1.11–1.15) | 0.20 s (0.18–0.23) | 0.86 s (0.83–0.98) | 1.82 s (1.78–2.00) | 393 MiB (389–393) |
+| Stacked bars, after | 1.64 s (1.57–1.94) | 0.33 s (0.22–0.36) | 0.02 s (0.01–0.03) | 1.35 s (0.80–1.36) | 417 MiB (413–417) |
+| Tiles, before | 0.73 s (0.69–0.73) | 0.08 s (0.07–0.09) | 1.07 s (0.94–1.14) | 1.41 s (1.37–1.73) | 379 MiB (378–380) |
+| Tiles, after | 1.15 s (1.00–1.15) | 0.09 s (0.08–0.10) | 0.53 s (0.49–0.54) | 1.32 s (1.24–1.41) | 407 MiB (403–409) |
+| Tile letters | 1.54 s (1.52–1.66) | 0.09 s (0.09–0.10) | 0.53 s (0.49–0.56) | 1.83 s (1.41–1.83) | 407 MiB (403–407) |
+| Logo | 1.06 s (1.06–1.17) | 0.18 s (0.16–0.18) | 0.49 s (0.43–0.50) | 1.66 s (1.58–1.83) | 424 MiB (424–425) |
+
+In the second batch the after builds' picker pipelines compiled during
+the first frame instead of after it: the first frame grows by about what
+the picker warm-up loses (stacked bars 1.99 s → 1.66 s for the two
+together, tiles 1.80 s → 1.68 s), and the GPU process's peak rises by
+24 to 28 MiB with the overlapping compiles. The first batch, the same
+builds, shows no such shift. The `logo` scene's first pick lands above its
+stacks, so it times the pick kernels' compile with no hit.
+
+The 600,000 bar logo lost the WebGPU device in its first frame on
+SwiftShader (`OperationError: A valid external Instance reference no
+longer exists`). The same scene without letters, and without letters in
+series order (the path every stacked chart takes before this change),
+lost it the same way, so the limit is the software device's with this
+many stacked bars, not the letters'.

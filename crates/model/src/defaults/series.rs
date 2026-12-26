@@ -16,6 +16,7 @@ pub(crate) fn bar_groups() -> BarGroups {
         group_width: 0.7,
         bar_gap: 3.0,
         across_layers: false,
+        stack_order: crate::data_config::StackOrder::Series,
     }
 }
 

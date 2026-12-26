@@ -827,6 +827,8 @@ export interface FiggyBarGroups {
     bar_gap: number;
     /** Overlays count their bars into the base layer's slots (#770). Omitted while `false`. */
     across_layers?: boolean;
+    /** The order of a stack's bars in each category (#671): `"Ascending"` stacks them by size, smallest first. Omitted while `"Series"`. */
+    stack_order?: "Series" | "Ascending";
 }
 
 export type FiggyChartArea = FiggyRect;
@@ -1606,6 +1608,8 @@ export interface FiggyCategoryBarSeries {
     labels?: FiggyCategoryBarSeriesLabels;
     label_format?: FiggyCategoryBarLabelFormat;
     overrides?: FiggyCategoryBarOverride[] | null;
+    /** A letter each bar draws, stretched to the bar (#671, a sequence logo). Omitted while unset. */
+    letter?: string | null;
 }
 
 export interface FiggyContourConfig {
