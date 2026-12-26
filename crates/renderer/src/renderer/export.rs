@@ -1197,7 +1197,7 @@ impl Renderer {
             )),
             Ok(None) => {
                 self.end_monotonic_export(&job.transient);
-                self.health.check()?;
+                self.check_device_and_pool()?;
                 let job = *job;
                 Ok(VectorExportStep::Done(job.out.finish()?))
             }
@@ -1481,8 +1481,8 @@ impl Renderer {
     }
 
     /// The checks every export makes before it renders.
-    fn export_begin(&self, series: &[SeriesConfig]) -> Result<()> {
-        self.health.check()?;
+    fn export_begin(&mut self, series: &[SeriesConfig]) -> Result<()> {
+        self.check_device_and_pool()?;
         for item in series {
             self.require_resident_series(item)?;
         }
@@ -1496,7 +1496,7 @@ impl Renderer {
     fn export_end<T>(&mut self, result: Result<T>) -> Result<T> {
         self.retire_outside_frame();
         let value = result?;
-        self.health.check()?;
+        self.check_device_and_pool()?;
         Ok(value)
     }
 

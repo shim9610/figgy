@@ -751,7 +751,7 @@ impl Renderer {
         request: GpuPickRequest,
         data: bool,
     ) -> Result<Option<PickKernels>> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let view3d = self
             .chart_states
             .get(&id)

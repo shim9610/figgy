@@ -159,7 +159,7 @@ impl Renderer {
         &mut self,
         items: &mut [ChartDrawItem<'_>],
     ) -> Result<PreparedFrame> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         // The category order tables the charts draw on (#647).
         for item in items.iter() {
             self.ensure_category_orders(item.chart.config())?;
@@ -309,7 +309,7 @@ impl Renderer {
     }
 
     pub(super) fn prepare_unreported(&mut self, items: &[PanelDraw<'_>]) -> Result<PreparedFrame> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         // The one point where a frame's charts are known before any of its
         // pipelines is compiled (#299): a break, a probability axis or
         // polar coordinates on any layer of any chart move the renderer to
@@ -357,7 +357,7 @@ impl Renderer {
         &mut self,
         items: &mut [RegisteredChartDrawItem<'_>],
     ) -> Result<PreparedFrame> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         // Every id resolves before any view is redrawn: a failed prepare
         // leaves every view as it was.
         for item in items.iter() {
@@ -395,7 +395,7 @@ impl Renderer {
         &mut self,
         items: &[RegisteredPanel<'_>],
     ) -> Result<PreparedFrame> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         for item in items {
             self.admit_chart_shaders(item.chart_id);
         }

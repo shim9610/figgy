@@ -331,7 +331,7 @@ impl Renderer {
         id: ChartId,
         bounds: Option<[i64; 4]>,
     ) -> Result<()> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         // Fonts registered since the last frame move the chart's
         // revisions, as they do before an on-screen prepare.
         self.sync_external_invalidations()?;

@@ -553,7 +553,7 @@ impl Renderer {
         &mut self,
         config: &wgpu::SurfaceConfiguration,
     ) -> Result<Option<MsaaTarget>> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let preferred_sample_count = preferred_msaa_sample_count(self.caps, config.format);
         let (target_sample_count, msaa_target) = match create_msaa_target(
             self.device(),
@@ -588,6 +588,14 @@ impl Renderer {
         convert: fn(FiggyError) -> E,
     ) -> std::result::Result<T, E> {
         let value = result?;
+        // While a browser growth is unconfirmed, errors from writes into its
+        // buffer wait for the next call that settles the pool, which reports
+        // them with their cause (#869).
+        #[cfg(target_arch = "wasm32")]
+        if self.pool.growth_pending() {
+            self.health.check_lost().map_err(convert)?;
+            return Ok(value);
+        }
         self.health.check().map_err(convert)?;
         Ok(value)
     }

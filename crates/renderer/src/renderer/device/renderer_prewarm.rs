@@ -96,7 +96,7 @@ impl Renderer {
         &mut self,
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<()> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         if self.contour_label_pipelines.is_none() {
             #[cfg(target_arch = "wasm32")]
             crate::init::prewarm_compute_entries_js(
@@ -214,7 +214,7 @@ impl Renderer {
         &mut self,
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<()> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         if self.contour_label_pipelines.is_none() {
             self.prewarm_contour_labels(observer);
         }

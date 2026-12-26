@@ -310,11 +310,7 @@ impl DeviceHealth {
     /// uncaptured-error handler since the last check.
     pub(crate) fn check(&self) -> Result<()> {
         use std::sync::atomic::Ordering;
-        if let Some(reason) = self.state.lost.get() {
-            return Err(FiggyError::DeviceLost {
-                reason: reason.clone(),
-            });
-        }
+        self.check_lost()?;
         let errors = self.state.errors.load(Ordering::Acquire);
         let reported = self.state.reported.fetch_max(errors, Ordering::AcqRel);
         if errors > reported {
@@ -333,6 +329,29 @@ impl DeviceHealth {
             });
         }
         Ok(())
+    }
+
+    /// The device-lost part of [`Self::check`]: while a browser growth is
+    /// unconfirmed, errors from writes into its buffer wait for the growth
+    /// to settle, which reports them with their cause (#869).
+    pub(crate) fn check_lost(&self) -> Result<()> {
+        if let Some(reason) = self.state.lost.get() {
+            return Err(FiggyError::DeviceLost {
+                reason: reason.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Count the GPU errors that reached the uncaptured-error handler so far
+    /// as reported, and return how many were not yet: a caller that reports
+    /// their cause itself (a browser growth that failed, #869) takes them.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub(crate) fn take_errors(&self) -> u64 {
+        use std::sync::atomic::Ordering;
+        let errors = self.state.errors.load(Ordering::Acquire);
+        let reported = self.state.reported.fetch_max(errors, Ordering::AcqRel);
+        errors.saturating_sub(reported)
     }
 
     pub(crate) fn is_lost(&self) -> bool {

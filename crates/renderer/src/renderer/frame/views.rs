@@ -121,7 +121,7 @@ impl Renderer {
         panel_rect: Rect,
         scale: f32,
     ) -> Result<ChartView> {
-        self.health.check()?;
+        self.check_device()?;
         let panels = expand_for_render(chart.config())?;
         let places = panel_places(chart.config(), &panels, panel_rect);
         let font_generation = crate::text_render::font_generation();
@@ -356,7 +356,7 @@ impl Renderer {
         selected: Option<usize>,
         guides: crate::layout::SnapGuides,
     ) -> Result<()> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         view.annotation_selected = selected;
         view.annotation_guides = if selected.is_some() {
             guides
@@ -455,7 +455,7 @@ impl Renderer {
         view: &ChartView,
         chart: &Chart,
     ) -> Result<()> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let panels = expand_for_render(chart.config())?;
         let views = layer_views(view, panels.len())?;
         view.advance_stream_revision()?;
@@ -517,7 +517,7 @@ impl Renderer {
         selected: Option<&str>,
         scale: f32,
     ) -> Result<()> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         // Unknown until the raster is drawn: a failure leaves the view stale.
         view.raster_source = None;
         view.display_scale = scale;

@@ -413,7 +413,7 @@ impl Renderer {
         id: ChartId,
         request: GpuPickRequest,
     ) -> Result<crate::GpuDataPickTicket> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         if self
             .chart_states
             .get(&id)
