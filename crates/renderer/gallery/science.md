@@ -106,6 +106,30 @@ A 400 kb window of chromosome 7 on a genomic x axis (#665): gene models from exi
 
 **Run:** `cargo run --locked --release -p figgy-renderer --example genome_tracks -- target/genome-tracks`
 
+## Phylogeny with annotation tracks
+
+<a href="../examples/phylo_tree.rs"><img src="../assets/gallery-phylo-tracks.png" alt="Dated phylogeny of 48 genomes with region and mutation tracks" width="760"></a>
+
+A dated phylogeny of 48 synthetic genomes (#664) from existing parts: a tree series (#646) with each node at its date on a calendar axis, the tip names as the leaf axis' categories, and one clade collapsed into a wedge. Two tracks docked beside the tips (#647) share the leaf axis: the sampling region as a one-column tile matrix and the mutation count from the root as bars. The host gives the nodes in pre-order and the tracks' rows in the same leaf order, so they line up.
+
+**Code:** [phylo_tree.rs](../examples/phylo_tree.rs), `rectangular`
+
+**Theme:** the documented look (`Theme::default()`), with the regions' own colours
+
+**Run:** `cargo run --locked -p figgy-renderer --example phylo_tree -- target/phylo-tree`
+
+## Circular phylogeny
+
+<a href="../examples/phylo_tree.rs"><img src="../assets/gallery-phylo-circular.png" alt="The same tree drawn as a circular tree" width="760"></a>
+
+The same tree on a polar chart: the dates along the radius, the tip names round the rim, the elbows as arcs.
+
+**Code:** [phylo_tree.rs](../examples/phylo_tree.rs), `circular`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked -p figgy-renderer --example phylo_tree -- target/phylo-tree`
+
 ## Volcano plot
 
 <a href="../examples/volcano_ma.rs"><img src="../assets/gallery-volcano.png" alt="Volcano plot of a differential expression study" width="760"></a>

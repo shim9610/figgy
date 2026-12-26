@@ -127,6 +127,10 @@ images are actual native renderer output. GIFs show exported animation frames.
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#upset-plot"><img src="crates/renderer/assets/thumbs/gallery-upset.png" alt="UpSet plot of four gene lists" width="160"></a><br><sub>UpSet plot</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#single-cell-dot-plot"><img src="crates/renderer/assets/thumbs/gallery-dotplot.png" alt="Dot plot of marker genes by cell type" width="160"></a><br><sub>Single-cell dot plot</sub></td>
 </tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#phylogeny-with-annotation-tracks"><img src="crates/renderer/assets/thumbs/gallery-phylo-tracks.png" alt="Dated phylogeny of 48 genomes with region and mutation tracks" width="160"></a><br><sub>Phylogeny with tracks</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#circular-phylogeny"><img src="crates/renderer/assets/thumbs/gallery-phylo-circular.png" alt="The same tree drawn as a circular tree" width="160"></a><br><sub>Circular phylogeny</sub></td>
+</tr>
 </table>
 
 ### [Layouts and annotations](crates/renderer/gallery/layouts.md)
