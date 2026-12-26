@@ -1046,6 +1046,8 @@ pub(in crate::web) trait ColumnsPage {
         indices: js_sys::Uint32Array,
     ) -> Result<(), JsValue>;
     fn web_remove_triangles(&mut self, id: &str) -> Result<bool, JsValue>;
+    fn web_register_tree(&mut self, id: &str, parents: js_sys::Uint32Array) -> Result<(), JsValue>;
+    fn web_remove_tree(&mut self, id: &str) -> Result<bool, JsValue>;
 }
 
 impl ColumnsPage for WindowedRenderer<'static> {
@@ -1351,5 +1353,23 @@ impl ColumnsPage for WindowedRenderer<'static> {
 
     fn web_remove_triangles(&mut self, id: &str) -> Result<bool, JsValue> {
         self.remove_triangles(id).map_err(column_registration_error)
+    }
+
+    fn web_register_tree(&mut self, id: &str, parents: js_sys::Uint32Array) -> Result<(), JsValue> {
+        if self.logical_column(id).is_some() {
+            return Err(web_error(
+                "duplicate_id",
+                format!("tree column '{id}': the id is a registered column"),
+            ));
+        }
+        let parents = JsU32Column::new(parents);
+        let source = renderer::TreeSource { parent: &parents };
+        self.upsert_tree(id, &source)
+            .map_err(column_registration_error)?;
+        Ok(())
+    }
+
+    fn web_remove_tree(&mut self, id: &str) -> Result<bool, JsValue> {
+        self.remove_tree(id).map_err(column_registration_error)
     }
 }

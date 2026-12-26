@@ -104,6 +104,9 @@ pub(super) fn scatter_style(rt: &DataRenderType) -> Option<&renderer::DataScatte
         | DataRenderType::Feynman(_)
         // A monotonic series draws a line, no markers (#271).
         | DataRenderType::MonotonicLine(_)
+        // A tree's node dots are a style of the tree (#646), mapped by
+        // nothing.
+        | DataRenderType::Tree(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
         | DataRenderType::Vector(_) => None,

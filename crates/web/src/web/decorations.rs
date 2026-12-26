@@ -540,6 +540,8 @@ impl ChartCtx<'_> {
                 // A Feynman series maps no value (#234), nor does a
                 // monotonic one (#271).
                 DataRenderType::Feynman(_) | DataRenderType::MonotonicLine(_) => {}
+                // Nor does a tree (#646): its colours are its style.
+                DataRenderType::Tree(_) => {}
                 // An energy-level series' mapped transition values are SSOT
                 // (#203): each finite one widens the extent.
                 DataRenderType::EnergyLevels(levels) => {

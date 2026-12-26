@@ -543,10 +543,20 @@ impl ColumnPool {
                 .iter()
                 .map(|(id, slot)| (id.clone(), slot.clone())),
         );
+        let mut trees = HashMap::new();
+        trees
+            .try_reserve(self.trees.len())
+            .map_err(reserve_failed("batch tree registry"))?;
+        trees.extend(
+            self.trees
+                .iter()
+                .map(|(id, slot)| (id.clone(), slot.clone())),
+        );
         for id in removals {
             records.remove(*id);
             raggeds.remove(*id);
             triangles.remove(*id);
+            trees.remove(*id);
         }
         let mut cursor = 0usize;
         for (id, source) in uploads {
@@ -667,6 +677,7 @@ impl ColumnPool {
             records,
             raggeds,
             triangles,
+            trees,
             free: planned_free,
             generation: next_generation,
             allocation_epochs: planned_allocation_epochs,

@@ -45,6 +45,14 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_PARALLEL_REASON.into(),
             });
         }
+        // Nor to trees (rule 8, #646): a node reads its parent's record
+        // and distance anywhere in the resident pool.
+        if series.render_type.tree().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedTree,
+            });
+        }
         // Nor to stems (rule 8, #206), although the error-bar path they
         // reuse streams.
         if matches!(
