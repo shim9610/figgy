@@ -297,3 +297,26 @@ One synthetic tumour's single base substitutions in the 96 trinucleotide context
 **Theme:** the documented look (`Theme::default()`), with the residue colours
 
 **Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`
+## Mutation lollipop plot
+
+<a href="../examples/mutation_lollipop.rs"><img src="../assets/gallery-mutation-lollipop.png" alt="Mutation lollipop plot of a protein with its domains" width="760"></a>
+
+The somatic mutations of a synthetic 600-residue protein across a cohort (#656): each mutated residue is a stem as tall as the number of samples mutated there, its head in the colour of the class most of them carry (one stem series per class, the host's split), and the hotspots are named by their protein change in text annotations the host places. Under the plot, a subplot that follows the same x draws the protein as a backbone line with its domains as range bars, coloured by row and labelled with their names.
+
+**Code:** [mutation_lollipop.rs](../examples/mutation_lollipop.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with the classes' and domains' own colours
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example mutation_lollipop -- target/mutation-lollipop`
+
+## Annotated MS/MS spectrum
+
+<a href="../examples/msms_spectrum.rs"><img src="../assets/gallery-msms.png" alt="Annotated MS/MS spectrum over a mirrored library spectrum" width="760"></a>
+
+The fragment spectrum of the tryptic peptide LGEYGFQNALIVR (#657): peaks as stems without heads, those the host matched to b ions in blue and to y ions in red, the unmatched peaks in grey, each matched peak named. The m/z of every fragment is the host's, from the residue masses. Below, a library spectrum of the same peptide hangs down from zero: a subplot on the same m/z axis whose intensity axis is inverted, so its values stay positive and read in percent.
+
+**Code:** [msms_spectrum.rs](../examples/msms_spectrum.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with the ion classes' own colours
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example msms_spectrum -- target/msms`
