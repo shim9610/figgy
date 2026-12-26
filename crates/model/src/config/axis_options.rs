@@ -654,6 +654,20 @@ pub struct AxisOptions {
     )]
     pub category_window: Option<[f64; 2]>,
 
+    /// The drawing order of a categorical axis' categories (#648): slot `s`
+    /// draws category `category_order[s]`, so a dendrogram's leaf order or a
+    /// sort by frequency is a configuration edit and re-uploads no column.
+    /// It names every category exactly once. Data, picks and the tick labels
+    /// follow it; `category_window` counts slots. Only tile matrix series
+    /// are drawn on an axis with an order, and it has no category groups.
+    /// `None` (the default, omitted from JSON) draws category `i` in slot
+    /// `i`. Shared storage, like `categories`.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub category_order: Option<std::sync::Arc<[u32]>>,
+
     /// Group headers over runs of this axis' categories (#203). Drawn on a
     /// categorical `bottom_x` or `top_x`; refused on a numeric axis and on
     /// the y axes. `None` (omitted from JSON) draws none.
@@ -1041,6 +1055,21 @@ impl AxisOptions {
     pub fn with_category_window(mut self, category_window: Option<[f64; 2]>) -> Self {
         self.category_window = category_window;
         self
+    }
+
+    /// Sets [`Self::category_order`], for chained construction.
+    pub fn with_category_order(mut self, order: Option<std::sync::Arc<[u32]>>) -> Self {
+        self.category_order = order;
+        self
+    }
+
+    /// The category drawn in slot `slot`: `category_order[slot]`, or `slot`
+    /// without an order.
+    pub fn category_in_slot(&self, slot: usize) -> usize {
+        match &self.category_order {
+            Some(order) => order.get(slot).map_or(slot, |&c| c as usize),
+            None => slot,
+        }
     }
 
     /// Sets [`Self::category_groups`], for chained construction.
@@ -1669,6 +1698,10 @@ impl AxisOptions {
     /// The rule behind [`Self::validate_categories`], as a bare [`crate::RuleKind`].
     pub(crate) fn validate_categories_rule(&self) -> Result<(), crate::RuleKind> {
         let Some(categories) = &self.categories else {
+            // An order needs categories to order (#648).
+            if self.category_order.is_some() {
+                return Err(crate::RuleKind::CategoryOrderLength);
+            }
             return Ok(());
         };
         if categories.is_empty() {
@@ -1694,6 +1727,23 @@ impl AxisOptions {
                 if !rich.within_limits() {
                     return Err(crate::RuleKind::CategoryRichLabel);
                 }
+            }
+        }
+        if let Some(order) = &self.category_order {
+            if order.len() != categories.len() {
+                return Err(crate::RuleKind::CategoryOrderLength);
+            }
+            // Each category once: a transient mark per category (rule 3,
+            // dropped on return).
+            let mut seen = vec![false; categories.len()];
+            for &category in order.iter() {
+                match seen.get_mut(category as usize) {
+                    Some(mark) if !*mark => *mark = true,
+                    _ => return Err(crate::RuleKind::CategoryOrderLength),
+                }
+            }
+            if self.category_groups.is_some() {
+                return Err(crate::RuleKind::CategoryOrderGroups);
             }
         }
         if let Some(groups) = &self.category_groups {

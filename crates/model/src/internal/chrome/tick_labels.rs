@@ -403,10 +403,14 @@ pub(crate) fn each_measured_category_tick_label(
     let end = ((to.floor() + 1.0).max(0.0) as usize).min(categories.len());
     // A category's rich label (#203) is drawn, and measured, in place of
     // its plain one.
+    // Slot `s` names the category the axis' order draws there (#648).
     let labels = || {
-        categories[first..end]
-            .iter()
-            .zip(first..)
+        (first..end)
+            .filter_map(|slot| {
+                categories
+                    .get(axis.category_in_slot(slot))
+                    .map(|c| (c, slot))
+            })
             .map(|(category, index)| {
                 let text = match &category.rich_label {
                     Some(rich) => TickText::Power(rich),
@@ -1152,6 +1156,46 @@ mod category_stagger_tests {
 
     // #205: a category window names only the categories centred in it,
     // places them by the window, and clips a group header to it.
+    /// Slot `s` of an ordered axis names `categories[order[s]]` (#648).
+    #[test]
+    fn an_ordered_axis_names_the_category_in_each_slot() {
+        let mut axis = crate::defaults::config().bottom_x;
+        axis.categories = Some(
+            (0..3)
+                .map(|i| crate::config::Category::new(format!("c{i}"), format!("C{i}")))
+                .collect(),
+        );
+        axis.category_order = Some(vec![2, 0, 1].into());
+        let plot = RectF {
+            x: 0.0,
+            y: 0.0,
+            width: 300.0,
+            height: 200.0,
+        };
+        let categories = axis.categories.clone().unwrap();
+        let mut names = Vec::new();
+        each_category_tick_label(
+            &axis,
+            &categories,
+            Side::Bottom,
+            &Wide,
+            |v| value_to_screen(v, &axis, Side::Bottom, &plot),
+            |text, position| {
+                if let TickText::Plain(text) = text {
+                    names.push((text.to_owned(), position.0.round()));
+                }
+            },
+        );
+        assert_eq!(
+            names,
+            [
+                ("C2".to_owned(), 50.0),
+                ("C0".to_owned(), 150.0),
+                ("C1".to_owned(), 250.0)
+            ]
+        );
+    }
+
     #[test]
     fn a_category_window_names_only_its_slots() {
         let mut axis = crate::defaults::config().bottom_x;

@@ -560,6 +560,17 @@ impl Config {
                     },
                 });
             }
+            // Without the `tile_matrix` feature the renderer draws no tile
+            // matrix, so it refuses one by name (#620, #648).
+            if cfg!(not(feature = "tile_matrix")) && item.render_type.is_tile_matrix_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "tile_matrix".into(),
+                    },
+                });
+            }
             // A composed kind draws only the combinations it has a form for.
             let composition = match &item.render_type {
                 DataRenderType::Xy(xy) => xy.validate_rule(),
@@ -573,7 +584,7 @@ impl Config {
             })?;
         }
         type Rule = fn(&Config, &[SeriesConfig]) -> Result<(), crate::RuleKind>;
-        let rules: [(&'static str, Rule); 17] = [
+        let rules: [(&'static str, Rule); 19] = [
             ("category_bars", Config::validate_category_bars),
             ("box_plots", Config::validate_box_plots),
             ("range_bars", Config::validate_range_bars),
@@ -591,6 +602,8 @@ impl Config {
             ("rgb_image", Config::validate_rgb_image_series),
             ("line_offsets", Config::validate_line_offsets),
             ("monotonic", Config::validate_monotonic_series),
+            ("tile_matrix", Config::validate_tile_matrix_series),
+            ("category_order", Config::validate_category_order_series),
         ];
         for (field, rule) in rules {
             if let Err(reason) = rule(self, series) {
@@ -789,6 +802,9 @@ impl Config {
             }
             DataRenderType::Ternary(_) => {
                 return Err(crate::RuleKind::PolarTernary);
+            }
+            DataRenderType::TileMatrix(_) => {
+                return Err(crate::RuleKind::TileMatrixChart);
             }
         };
         if line == Some(false)
