@@ -13,6 +13,12 @@
 //!   the same pens; with `embed_fonts` each face is an `@font-face` web
 //!   font whose `cmap` maps every character the runs show, without it the
 //!   runs name the face's family.
+//! - A character no face draws is drawn with the primary face's `.notdef`
+//!   glyph: that glyph stays an outline, as in the outlines export, and
+//!   never becomes text the file cannot map (CID 0 in a PDF, a character
+//!   a viewer would draw from another font in an SVG).
+//! - The scene draws every character from a registered or bundled face,
+//!   so the result does not depend on the machine's system fonts.
 //! - Faces that may not be embedded: `vector_text_restricted.rs`.
 #![cfg(not(target_arch = "wasm32"))]
 #![cfg(feature = "vector-text")]
@@ -34,7 +40,7 @@ use harness::{SCALES, fresh_gpu as gpu};
 
 use renderer::{ExportOptions, ExportSource, VectorText, WrittenPart, written_document_parts};
 
-use scene::{TITLE, X_TITLE, chart, pdf, renderer, text};
+use scene::{TITLE, X_TITLE, chart, pdf, renderer, text, titled};
 
 /// A ToUnicode CMap's `bfchar` entries: code to text.
 fn cmap(stream: &[u8]) -> BTreeMap<u16, String> {
@@ -164,6 +170,48 @@ fn labels_are_written_as_text_at_their_pens() {
                 "{shown:?} vs {recorded:?} at scale {scale}"
             );
         }
+    }
+}
+
+/// A noncharacter no face maps: the title's primary face draws its
+/// `.notdef` glyph for it, on every machine.
+const UNDRAWN: char = '\u{10FFFF}';
+
+#[test]
+fn a_character_no_face_draws_stays_an_outline() {
+    let gpu = gpu();
+    let mut r = renderer(&gpu);
+    let title = format!("A{UNDRAWN}B");
+    let chart = titled("", &title);
+    for scale in SCALES {
+        let mut recorded = 0;
+        written_document_parts(&chart, &[], scale, &mut |part| {
+            if let WrittenPart::Glyph(_) = part {
+                recorded += 1;
+            }
+        })
+        .unwrap();
+        let bytes = pdf(&mut r, &chart, text(scale)).unwrap();
+        let file = pdf_structure::read(&bytes);
+        let (shown, pens) = shown_text(&file);
+        assert!(
+            shown.contains("AB") && !shown.contains(UNDRAWN),
+            "{shown:?}"
+        );
+        assert_eq!(pens.len(), recorded - 1, "the .notdef glyph is not text");
+        assert!(!String::from_utf8_lossy(&file.content).contains("<0000> Tj"));
+
+        let svg = r
+            .export_svg(ExportSource::chart(&chart, &[]), text(scale))
+            .block_on()
+            .unwrap();
+        let runs = svg_runs(&svg);
+        let shown: String = runs.iter().map(|(_, c, _)| c.as_str()).collect();
+        assert!(
+            shown.contains("AB") && !shown.contains(UNDRAWN),
+            "{shown:?}"
+        );
+        assert_eq!(shown.chars().count(), recorded - 1);
     }
 }
 

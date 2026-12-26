@@ -12,6 +12,8 @@ mod entry;
 mod nearest;
 mod picker;
 mod plan;
+#[cfg(feature = "region_select")]
+mod region;
 
 pub(super) use descriptors::*;
 pub(super) use energy_levels::*;

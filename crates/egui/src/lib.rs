@@ -116,3 +116,6 @@ pub use renderer::{AngleUnit, GridShape, RadarMarker};
 /// The host data an item takes: implemented for `[f64]`, `[f32]` and
 /// other slices, and implementable for a host type.
 pub use renderer::{ColumnLanes, ColumnPairWriter, ColumnRangeWriteError, ColumnSource};
+/// The rows a lasso or box selected ([`DragAction::Lasso`],
+/// [`FiggyContext::region_selection`]) and how a selection joins another.
+pub use renderer::{RowSelection, SelectionMode};

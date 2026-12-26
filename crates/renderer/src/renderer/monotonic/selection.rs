@@ -14,7 +14,7 @@ impl Renderer {
         &self,
         chart: ChartId,
     ) -> Result<Vec<MonotonicSourceNeed>> {
-        self.health.check()?;
+        self.check_device()?;
         let state = self
             .chart_states
             .get(&chart)

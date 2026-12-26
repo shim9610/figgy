@@ -377,6 +377,27 @@ export class FiggyPage {
     return this.pick(chart, x, y, maxDistancePx, true);
   }
 
+  // The rows of series `series` of `chart` drawn inside a region (#684):
+  // `points` in canvas pixels as [x0, y0, x1, y1, ...], two points a box's
+  // corners, three or more a lasso. `options.mode` ("replace", "add",
+  // "subtract" or "intersect") joins them into `options.base` (an earlier
+  // result); `options.rowSet` receives the result as a row set. Answers the
+  // selected rows, ascending, as a Uint32Array.
+  async selectRegion(chart, series, points, options = {}) {
+    const step = this.raw._beginSelectRegion(
+      chart,
+      series,
+      points instanceof Float32Array ? points : Float32Array.from(points),
+      options.mode ?? "replace",
+      options.base ?? undefined,
+      options.rowSet ?? undefined,
+    );
+    await runSteps(step, (s) => this.raw._continueSelectRegion(s));
+    const result = step.result();
+    step.free();
+    return result;
+  }
+
   // The first typed selection of `chart` as an object, or `null`; its
   // words are read in steps.
   async selectionDetails(chart) {
@@ -913,6 +934,7 @@ export class FiggyPage {
       pipelinesReady: () => page.raw.pipelinesReady(),
       pickPoint: (x, y, maxDistancePx) => page.pickPoint(id, x, y, maxDistancePx),
       pickData: (x, y, maxDistancePx) => page.pickData(id, x, y, maxDistancePx),
+      selectRegion: (series, points, options) => page.selectRegion(id, series, points, options),
       selectionDetails: () => page.selectionDetails(id),
       autoFitAll: (padding) => page.autoFitAll(id, padding),
       ensureExtentEngine: () => page.ensureExtentEngine(id),
@@ -3805,6 +3827,14 @@ export class FiggyChartElement extends HTMLElement {
   upsertRowSet(id, rows) { return this.#mutateChart("upsertRowSet", id, rows); }
   removeRowSet(id) { return this.#mutateChart("removeRowSet", id); }
   selectedRows(seriesId) { return this.#kernelForCall().selectedRows(seriesId); }
+  // Lasso and box selection (#684): the rows of `seriesId` drawn inside a
+  // polygon (or a box, given as two corners) in canvas pixels.
+  async selectRegion(seriesId, points, options) {
+    return this.#runKernelOperation(
+      "pick",
+      (kernel) => kernel.selectRegion(seriesId, points, options),
+    );
+  }
   setAnnotationsVisible(visible) {
     return this.#mutateChart("setAnnotationsVisible", visible);
   }

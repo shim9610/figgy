@@ -23,7 +23,7 @@ impl Renderer {
         id: impl Into<RecordId>,
         source: &RecordSource<'_>,
     ) -> Result<RecordId> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let id = id.into();
         self.reject_streamed_composite(&id, "a record")?;
         let old = self
@@ -82,7 +82,7 @@ impl Renderer {
         id: impl Into<RaggedId>,
         source: &RaggedSource<'_>,
     ) -> Result<RaggedId> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let id = id.into();
         self.reject_streamed_composite(&id, "a ragged column")?;
         let old = self
@@ -126,7 +126,7 @@ impl Renderer {
     }
 
     pub(super) fn remove_record_unreported(&mut self, id: &str) -> Result<bool> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let Some(record) = self.pool.record(id) else {
             return Ok(false);
         };
@@ -163,7 +163,7 @@ impl Renderer {
     }
 
     pub(super) fn remove_ragged_unreported(&mut self, id: &str) -> Result<bool> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let Some(ragged) = self.pool.ragged(id) else {
             return Ok(false);
         };
@@ -206,7 +206,7 @@ impl Renderer {
         id: impl Into<TriangleId>,
         source: &TriangleSource<'_>,
     ) -> Result<TriangleId> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let id = id.into();
         self.reject_streamed_composite(&id, "a triangle index column")?;
         let old = self
@@ -250,7 +250,7 @@ impl Renderer {
     }
 
     pub(super) fn remove_triangles_unreported(&mut self, id: &str) -> Result<bool> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let Some(triangles) = self.pool.triangles(id) else {
             return Ok(false);
         };
@@ -295,7 +295,7 @@ impl Renderer {
         id: impl Into<crate::data_render::TreeId>,
         source: &crate::TreeSource<'_>,
     ) -> Result<crate::data_render::TreeId> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let id = id.into();
         // A build without trees draws none, so it holds no tree column
         // either (#620).
@@ -351,7 +351,7 @@ impl Renderer {
     }
 
     pub(super) fn remove_tree_unreported(&mut self, id: &str) -> Result<bool> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let Some(tree) = self.pool.tree(id) else {
             return Ok(false);
         };
@@ -496,7 +496,7 @@ impl Renderer {
         id: impl Into<crate::data_render::TreeId>,
         source: &crate::FishSource<'_>,
     ) -> Result<crate::data_render::TreeId> {
-        self.health.check()?;
+        self.check_device()?;
         let id = id.into();
         // A build without fish plots draws none, so it holds no fish column
         // either (#620).
@@ -552,7 +552,7 @@ impl Renderer {
     }
 
     pub(super) fn remove_fish_unreported(&mut self, id: &str) -> Result<bool> {
-        self.health.check()?;
+        self.check_device()?;
         let Some(fish) = self.pool.fish(id) else {
             return Ok(false);
         };
@@ -599,7 +599,7 @@ impl Renderer {
         id: impl Into<ColumnId>,
         source: &RowSetSource<'_>,
     ) -> Result<ColumnId> {
-        self.health.check()?;
+        self.check_device()?;
         let id = id.into();
         self.reject_streamed_composite(&id, "a row set column")?;
         let old = self
@@ -644,7 +644,7 @@ impl Renderer {
     }
 
     pub(super) fn remove_row_set_unreported(&mut self, id: &str) -> Result<bool> {
-        self.health.check()?;
+        self.check_device()?;
         let Some(row_set) = self.pool.row_set(id) else {
             return Ok(false);
         };
@@ -720,12 +720,12 @@ impl Renderer {
     }
 
     pub(super) fn remove_columns_unreported(&mut self, ids: &[&str]) -> Result<usize> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         self.remove_columns_impl(ids)
     }
 
     pub(super) fn remove_column_unreported(&mut self, id: &str) -> Result<bool> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         self.remove_column_impl(id, None)
     }
 
@@ -751,7 +751,7 @@ impl Renderer {
         chart_id: ChartId,
         next_config: Config,
     ) -> Result<bool> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         // A config that moves a monotonic series' x mapping needs its
         // group's source, which this call does not lend (#271).
         let monotonic = self

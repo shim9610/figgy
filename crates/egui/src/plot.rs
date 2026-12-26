@@ -828,6 +828,9 @@ impl PlotKind for General<'_> {
             slot.data_generation += 1;
         } else if self.upload(renderer, Some(slot), frame.id)? {
             slot.data_generation += 1;
+            // Rows a lasso selected are rows of the old data: dropped, as a
+            // pick asked of it is.
+            crate::input::clear_region(renderer, slot)?;
             // Other data is under a still pointer: ask the hover again,
             // and drop a pick asked of the old data (B4).
             slot.pointer.hover_stale = true;
@@ -893,7 +896,9 @@ impl PlotKind for General<'_> {
                 shell::out_margins(&shell::default_config(frame.pixels_per_point))
             });
             let shrunk = shell::place(&mut base, frame.panel, Some(start));
-            let (mut config, series) = self.document(base, frame, slot.host_ray);
+            let (mut config, mut series) = self.document(base, frame, slot.host_ray);
+            // The document's series carry the plot's region selection.
+            crate::input::region_highlights(slot.target, &slot.regions, &mut series);
             if !shrunk && natural.is_none() && config.layout_state.is_fitted() {
                 // No margins kept from a roomy size yet (the plot was made
                 // short, or rebuilt from the default document): fit them

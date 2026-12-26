@@ -379,6 +379,8 @@ impl ColumnPool {
             backup: None,
             defrag_policy: self.defrag_policy,
             growth_policy: self.growth_policy,
+            #[cfg(target_arch = "wasm32")]
+            pending_growth: None,
             // The live pool keeps its pipeline; commit moves the layout only.
         };
         // Dropping an uncommitted candidate drops its tracked slab, which

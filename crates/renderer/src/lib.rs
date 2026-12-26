@@ -260,6 +260,10 @@ pub use gpu_memory::{
 pub use gpu_pick::{
     GpuPickError, GpuPickTicket, InkOwner, NearestDatum, NearestPick, NearestPickTicket,
 };
+#[cfg(feature = "region_select")]
+pub use gpu_pick::{
+    RegionSelectRequest, RegionSelectTicket, RowSelection, SelectionMode, SelectionRegion,
+};
 pub use gpu_readback::TryResolve;
 #[cfg(target_arch = "wasm32")]
 pub use init::wait_browser_submitted_work;

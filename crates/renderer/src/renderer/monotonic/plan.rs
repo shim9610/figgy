@@ -53,7 +53,7 @@ impl Renderer {
         autoscale: bool,
         lend: &mut Lender<'_>,
     ) -> Result<()> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let state = self
             .chart_states
             .get(&chart)
@@ -489,7 +489,7 @@ impl Renderer {
             &mut MonotonicEnvelope,
         ) -> std::result::Result<MonotonicUpdate, MonotonicError>,
     ) -> Result<Vec<MonotonicUpdate>> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         refuse_repeated_groups(groups.iter().copied())?;
         let reserve = |resource: &'static str| {
             move |error: std::collections::TryReserveError| FiggyError::StateAllocationFailed {

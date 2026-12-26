@@ -234,7 +234,7 @@ impl Renderer {
         owner: LinkOwner,
         aspect: bool,
     ) -> Result<MapLinkId> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         if !self.map_charts.contains_key(&map.0) {
             return Err(FiggyError::UnknownChart { id: map.0 });
         }

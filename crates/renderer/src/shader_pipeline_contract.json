@@ -6773,6 +6773,18 @@
       "descriptor": {
         "compute": {
           "constants": {},
+          "entryPoint": "pick_select_region"
+        },
+        "label": "figgy GPU region selection pipeline",
+        "layout": 1
+      },
+      "kind": "compute",
+      "source": "6188aa166747b878"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
           "entryPoint": "pick_tile_matrix"
         },
         "label": "figgy tile matrix data pick pipeline",

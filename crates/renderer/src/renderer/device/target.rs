@@ -376,7 +376,7 @@ impl Renderer {
     /// not depend on the final color attachment format, so embedders can call
     /// this instead of tearing down the whole renderer state.
     pub fn ensure_target_format(&mut self, surface_format: wgpu::TextureFormat) -> Result<bool> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         self.ensure_target(surface_format, self.target_sample_count)
     }
 
@@ -657,7 +657,7 @@ impl Renderer {
     /// failed poll or a completion callback that never runs is returned as an
     /// error (#152).
     pub async fn wait_submitted_work(&self) -> Result<()> {
-        self.health.check()?;
+        self.check_device()?;
         let mut done = self.submitted_work_done();
         let waited = done.wait(&self.health).await;
         self.submitted_work_waited(waited)
@@ -667,7 +667,7 @@ impl Renderer {
     /// until the work completes.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn wait_submitted_work_blocking(&self) -> Result<()> {
-        self.health.check()?;
+        self.check_device()?;
         let mut done = self.submitted_work_done();
         let waited = done.wait_blocking(&self.health, &self.device, None);
         self.submitted_work_waited(waited)
@@ -690,13 +690,13 @@ impl Renderer {
             Err(_) => {
                 // wgpu drops the callback without running it when the device
                 // is lost; anything else is a broken completion contract.
-                self.health.check()?;
+                self.check_device()?;
                 return Err(FiggyError::internal(
                     "the submitted-work callback was dropped without running",
                 ));
             }
         }
-        self.health.check()
+        self.check_device()
     }
 }
 

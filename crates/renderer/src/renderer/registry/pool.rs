@@ -3,6 +3,76 @@
 use super::*;
 
 impl Renderer {
+    /// [`DeviceHealth::check`], after settling the pool's browser growths
+    /// (#869): the entry check of every call that reads or changes the
+    /// pool. A growth the browser could not allocate returns the pool to its
+    /// last confirmed buffer and layout, and this call fails with
+    /// [`FiggyError::GpuResourceAllocationFailed`] naming the columns to
+    /// register again. Native growths are checked when made, as before.
+    pub(in crate::renderer) fn check_device_and_pool(&mut self) -> Result<()> {
+        #[cfg(target_arch = "wasm32")]
+        self.settle_pool_growth()?;
+        self.check_device()
+    }
+
+    /// [`DeviceHealth::check`] for a call that cannot settle the pool: while
+    /// a browser growth is unconfirmed, only a lost device is reported, and
+    /// the errors from writes into its buffer wait for the next call that
+    /// settles it (#869).
+    pub(in crate::renderer) fn check_device(&self) -> Result<()> {
+        #[cfg(target_arch = "wasm32")]
+        if self.pool.growth_pending() {
+            return self.health.check_lost();
+        }
+        self.health.check()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn settle_pool_growth(&mut self) -> Result<()> {
+        let Some(failure) = self.pool.settle_growth()? else {
+            return Ok(());
+        };
+        // Every chart that reads a dropped column prepares again; the rest
+        // re-resolve against the restored layout through its generation.
+        let invalidation =
+            self.prepare_columns_invalidation(failure.removed.iter().map(String::as_str))?;
+        invalidation.publish(&mut self.chart_states, &mut self.visual_revision);
+        match prepare_picker_for_pool_mutation(
+            &mut self.picker,
+            &self.pool,
+            &self.chart_states,
+            true,
+            &[],
+        ) {
+            Ok(Some(picker)) => picker.commit(),
+            Ok(None) => {}
+            // A picker that reads a dropped column cannot be rebuilt: it
+            // goes, and the next pick builds one, as after a removal.
+            Err(_) => self.picker.active = None,
+        }
+        self.pending_defrag = false;
+        // The writes into the failed buffer raised errors of their own; this
+        // report is their cause.
+        let errors = self.health.take_errors();
+        let mut names = String::new();
+        for (index, id) in failure.removed.iter().enumerate() {
+            if index > 0 {
+                names.push_str(", ");
+            }
+            names.push_str(id);
+        }
+        Err(FiggyError::GpuResourceAllocationFailed {
+            resource: "column pool growth",
+            reason: format!(
+                "the browser could not allocate a column pool of {} bytes; the pool is back \
+                 to its last confirmed {} bytes, and these columns are no longer resident: \
+                 [{names}]; register them again ({errors} GPU error(s) from writes into \
+                 the failed buffer are part of this report)",
+                failure.requested, failure.restored
+            ),
+        })
+    }
+
     /// Check whether an exact resident working set fits every declared static
     /// resource constraint without allocating or mutating renderer state.
     ///
@@ -177,7 +247,7 @@ impl Renderer {
     }
 
     pub(super) fn defragment_unreported(&mut self) -> Result<bool> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let defragment = self.pool.begin_defragment(pool_alloc_ctx(
             &self.device,
             &self.queue,
@@ -260,7 +330,7 @@ impl Renderer {
         &mut self,
         minimum_capacity: u64,
     ) -> Result<PoolRelease> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         Ok(self.pool_release_step(minimum_capacity, PoolReleaseStage::DropBackup))
     }
 
@@ -416,7 +486,7 @@ impl Renderer {
     }
 
     pub(super) fn process_pending_maintenance_unreported(&mut self) -> Result<bool> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         self.service_stream_requests();
         if !self.pending_defrag {
             return Ok(false);
@@ -606,7 +676,7 @@ impl Renderer {
     /// Check every read before any GPU work, and reserve the result: one
     /// word per read, sized by the request and never by a column (rule 3).
     fn column_words_for(&self, reads: &[(ColumnHandle, usize)]) -> Result<Vec<[u8; 8]>> {
-        self.health.check()?;
+        self.check_device()?;
         for &read in reads {
             self.column_word_offset(read)?;
         }

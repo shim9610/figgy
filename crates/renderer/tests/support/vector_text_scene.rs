@@ -1,5 +1,6 @@
 //! The chart #793's text tests export: a Hangul title in a registered
-//! TrueType face and an x axis title in a CFF face.
+//! TrueType face and an x axis title in a CFF face. Every character is in
+//! a registered or bundled face, so no system font draws any of them.
 #![allow(dead_code)]
 
 use test_gpu::BlockOn as _;
@@ -15,12 +16,19 @@ pub fn renderer(gpu: &renderer::RendererDevice) -> Renderer {
     Renderer::try_new(gpu.clone(), wgpu::TextureFormat::Rgba8Unorm, POOL_BYTES).expect("renderer")
 }
 
-pub const TITLE: &str = "Résumé 한글 Ω";
+/// Hangul the registered subset draws (한, 국); `é` and `Ω` come from the
+/// registered CFF face, the first registered face that has them.
+pub const TITLE: &str = "Résumé 한국 Ω";
 pub const X_TITLE: &str = "Time (s)";
 
 /// A chart whose title is drawn with a TrueType face that has Hangul and
 /// whose x axis title with a CFF face.
 pub fn chart(title_font: &str) -> Chart {
+    titled(title_font, TITLE)
+}
+
+/// [`chart`] with the title `title`.
+pub fn titled(title_font: &str, title_text: &str) -> Chart {
     let korean =
         renderer::register_font_bytes(include_bytes!("../fonts/NotoSansKR-Subset.ttf").to_vec())
             .unwrap();
@@ -35,7 +43,7 @@ pub fn chart(title_font: &str) -> Chart {
         title_font
     };
     let mut title = ChartTitleOptions::new();
-    title.text = RichText::plain(TITLE, Color::BLACK, 20.0, family);
+    title.text = RichText::plain(title_text, Color::BLACK, 20.0, family);
     title.visible = true;
     config.chart_title = title;
     config.bottom_x.title_option.text =

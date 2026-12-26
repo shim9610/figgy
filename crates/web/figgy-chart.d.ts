@@ -247,6 +247,7 @@ export declare class FiggyChartElement extends HTMLElement {
   upsertRowSet(id: string, rows: Uint32Array): void;
   removeRowSet(id: string): boolean;
   selectedRows(seriesId: string): Uint32Array;
+  selectRegion(seriesId: string, points: Float32Array | number[], options?: FiggyRegionOptions): Promise<Uint32Array>;
   columnRevision(id: string): number | undefined;
   beginColumnUpload(column: FiggyColumnUpload): FiggyColumnUploadHandle;
   beginColumnsTransaction(maxChunkBytes: number): FiggyColumnTransaction;
@@ -355,6 +356,8 @@ export declare class FiggyChartElement extends HTMLElement {
   setSnapModifier(held: boolean): void;
   pickPoint(x: number, y: number, maxDistancePx: number): Promise<FiggyPointPick | null>;
   pickData(x: number, y: number, maxDistancePx: number): Promise<FiggyDataPick | null>;
+  /** The rows of `series` drawn inside a box (two points) or lasso (#684). */
+  selectRegion(series: string, points: Float32Array | number[], options?: FiggyRegionOptions): Promise<Uint32Array>;
   nextViewPointIndex(sourceId: string | null, seriesId: string, current: number, forward: boolean): number | null;
   setPickedData(picked: FiggyDataSelectionsConfig | null): void;
   selectionDetails(): Promise<FiggySelectionDetails | null>;
@@ -475,6 +478,13 @@ export declare class FiggyPage {
   releaseExportPipelines(): void;
   pickPoint(chart: string, x: number, y: number, maxDistancePx: number): Promise<FiggyPointPick | null>;
   pickData(chart: string, x: number, y: number, maxDistancePx: number): Promise<FiggyDataPick | null>;
+  /**
+   * The rows of series `series` of chart `chart` drawn inside a region
+   * (#684): `points` in canvas pixels as x, y pairs, two points a box's
+   * corners, three or more a lasso (even-odd rule). Answers the selected
+   * rows, ascending.
+   */
+  selectRegion(chart: string, series: string, points: Float32Array | number[], options?: FiggyRegionOptions): Promise<Uint32Array>;
   selectionDetails(chart: string): Promise<FiggySelectionDetails | null>;
   autoFitAll(chart: string, padding: number): Promise<void>;
   prewarmGpuPicking(chart: string): Promise<void>;
@@ -497,4 +507,14 @@ declare global {
   interface HTMLElementTagNameMap {
     "figgy-chart": FiggyChartElement;
   }
+}
+
+/** How `selectRegion` joins and stores its result (#684). */
+export interface FiggyRegionOptions {
+  /** How the found rows join `base`; "replace" by default. */
+  mode?: "replace" | "add" | "subtract" | "intersect";
+  /** The rows selected before, such as an earlier result. */
+  base?: Uint32Array;
+  /** A row set id that receives the result (`upsertRowSet`). */
+  rowSet?: string;
 }

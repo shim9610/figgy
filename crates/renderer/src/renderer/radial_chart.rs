@@ -109,7 +109,7 @@ impl Renderer {
     ) -> Result<RadialChartId> {
         #[cfg(target_arch = "wasm32")]
         if self.radial_pipelines_stale() {
-            self.health.check()?;
+            self.check_device_and_pool()?;
             validated(&chart)?;
             RadialPipelines::compile_async(
                 &self.device,
@@ -123,7 +123,7 @@ impl Renderer {
 
     fn register_radial_chart_unreported(&mut self, chart: RadialChart) -> Result<RadialChartId> {
         // A lost device refuses here (#469), as every later call would.
-        self.health.check()?;
+        self.check_device_and_pool()?;
         validated(&chart)?;
         self.ensure_radial_pipelines()?;
         let id_value = self

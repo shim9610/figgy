@@ -3119,7 +3119,7 @@ impl Renderer {
                 count as u32,
             )
             .map_err(link_exit_error)?;
-        self.health.check()?;
+        self.check_device()?;
         Ok(Some(LinkExitFitTicket { ends, skip }))
     }
 
@@ -3558,7 +3558,7 @@ impl Renderer {
                 rows,
             )
             .map_err(radial_label_error)?;
-        self.health.check()?;
+        self.check_device()?;
         Ok(Some(RadialLabelFitTicket {
             rows: gathered,
             cell,
@@ -3829,7 +3829,7 @@ impl Renderer {
             &params,
             lanes,
         )?;
-        self.health.check().map_err(GpuExtentError::from_figgy)?;
+        self.check_device().map_err(GpuExtentError::from_figgy)?;
         Ok(Some(ticket))
     }
 

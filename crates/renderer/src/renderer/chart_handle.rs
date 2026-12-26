@@ -351,6 +351,36 @@ impl<'r> ChartMut<'r> {
         self.renderer.pick_chart(self.id, request)
     }
 
+    /// Submits a region selection (#684): the rows of series
+    /// `request.series_id` drawn inside `request.region` (a lasso or a box
+    /// in canvas pixels), each placed as the nearest-datum pick places it
+    /// ([`Self::pick_nearest`]), so a row is selected exactly where the draw
+    /// puts it. A row the draw does not place, or places outside its
+    /// panel's data area (where the draw clips it), is not selected. The region is routed to
+    /// the layer group under its first vertex, as a pick there is.
+    ///
+    /// [`crate::RegionSelectTicket::resolve`] answers a
+    /// [`crate::RowSelection`], a bit mask the host owns; the renderer keeps
+    /// no selection. Upload it with [`Renderer::upsert_row_set`] and name
+    /// the set in `SeriesConfig::highlight_rows` to draw it (#651), and
+    /// combine selections with [`crate::RowSelection::combine`].
+    ///
+    /// Flat xy series only: markers, lines (by their points), stems and
+    /// error bars by their anchors, point vectors, ternary series and a box
+    /// plot's raw points, on rectangular and polar panels. Any other series
+    /// (3D, genomic axes, every family the nearest pick does not place) is
+    /// refused with [`crate::GpuPickError::RegionNotSupported`], a non-finite
+    /// vertex with [`crate::GpuPickError::InvalidRegion`], and a chart that
+    /// reads a streamed source with `ColumnNotResident` (rule 8). The cost
+    /// grows with rows times vertices; nothing is capped (rule 10).
+    #[cfg(feature = "region_select")]
+    pub fn select_region(
+        &mut self,
+        request: crate::RegionSelectRequest<'_>,
+    ) -> Result<crate::RegionSelectTicket> {
+        self.renderer.select_chart_region(self.id, request)
+    }
+
     /// The nearest-datum pick (#381): each series' datum nearest to the
     /// cursor, with no ink test.
     pub fn pick_nearest(&mut self, request: GpuPickRequest) -> Result<crate::NearestPickTicket> {
