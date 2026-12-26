@@ -2111,6 +2111,9 @@ mod tests {
                     stack_order,
                     pattern,
                     pattern_color,
+                    gap_fraction,
+                    flags,
+                    baseline,
                 }
             ),
             transform("bar", "Transform"),
