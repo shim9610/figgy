@@ -3039,12 +3039,12 @@ bar pick). The prewarm contract goes from 326 to 340 pipelines and from
 | Line (`LINE_SHADER_BY_SET`), WGSL bytes | 114,188 | 114,685 | 131,579 | 132,076 |
 | Line emit, WGSL bytes | 86,670 | 88,258 | 104,061 | 105,649 |
 | Line arc (dash scan), WGSL bytes | 45,765 | 51,505 | 63,156 | 68,896 |
-| Bar (`BAR_SHADER_BY_SET`), WGSL bytes | 288,271 | 289,242 | 305,662 | 306,633 |
-| Bar emit, WGSL bytes | 222,468 | 223,439 | 239,859 | 240,830 |
+| Bar (`BAR_SHADER_BY_SET`), WGSL bytes | 288,680 | 289,650 | 306,071 | 307,041 |
+| Bar emit, WGSL bytes | 222,877 | 223,847 | 240,268 | 241,238 |
 | Genomic line, WGSL bytes | – | 86,248 | – | 103,639 |
-| Genomic range bar, WGSL bytes | – | 175,873 | – | 193,264 |
+| Genomic range bar, WGSL bytes | – | 176,281 | – | 193,672 |
 
-Sizes are integration/0.20 at ee8c8307 (with the genomic two-sum of
+Sizes are integration/0.20 at 799ef363 (with the genomic two-sum of
 #776) before and this change after. The line modules grow by the fragment bodies moved, unchanged, into
 `line_fragment`, `area_vertex` and `area_fragment` (the emit splices
 `line_columnar.wgsl` but not the entries); the dash scan by
