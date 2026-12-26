@@ -26,7 +26,7 @@ pub fn emit_element(
         Element::ChartTitle => emit_chart_title(cfg, measure, sink),
         Element::AxisTitle(side) => emit_axis_title(cfg, side, measure, sink),
         Element::Legend => emit_legend(cfg, measure, sink),
-        Element::ColorBar => emit_colorbar_strip(cfg, sink),
+        Element::ColorBar => emit_colorbar_strip(cfg, measure, sink),
         Element::ColorBarTitle => emit_colorbar_title(cfg, measure, sink),
         Element::DataArea => emit_data_area(cfg, sink),
         Element::AxisLabel(_)
@@ -209,8 +209,8 @@ fn emit_legend(cfg: &Config, measure: &dyn MeasureText, sink: &mut dyn Sink) {
 }
 
 /// The colourbar strip: the ramp and its border.
-fn emit_colorbar_strip(cfg: &Config, sink: &mut dyn Sink) {
-    let Some((bar, rect)) = visible_colorbar_rect(cfg) else {
+fn emit_colorbar_strip(cfg: &Config, measure: &dyn MeasureText, sink: &mut dyn Sink) {
+    let Some((bar, rect)) = visible_colorbar_rect(cfg, measure) else {
         return;
     };
     sink.ramp(Slot::Above, rect, bar);
@@ -231,7 +231,7 @@ fn emit_colorbar_strip(cfg: &Config, sink: &mut dyn Sink) {
 /// The colourbar title, anchored on the painted strip so shortening,
 /// aligning, dragging or resizing the bar moves the title with it.
 fn emit_colorbar_title(cfg: &Config, measure: &dyn MeasureText, sink: &mut dyn Sink) {
-    let Some((bar, rect)) = visible_colorbar_rect(cfg) else {
+    let Some((bar, rect)) = visible_colorbar_rect(cfg, measure) else {
         return;
     };
     let to = &bar.axis.title_option;

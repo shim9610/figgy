@@ -5468,3 +5468,195 @@ fn a_live_plot_panned_under_a_still_pointer_picks_the_sample_now_under_it() {
         "the hovered sample follows the pan: before {first:?}, now {now}, under the pointer {expected}"
     );
 }
+
+// ---- scrolling (#586) ----
+
+/// The widget kinds a scroll moves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ScrolledKind {
+    Plot,
+    Monotonic,
+    Polar,
+    Radar,
+    Space,
+}
+
+struct Scrolling {
+    kind: ScrolledKind,
+    /// The scroll area's vertical offset, in points.
+    offset: f32,
+    moving: Moving,
+    window: Vec<f32>,
+}
+
+const SCROLLED_SIZE: egui::Vec2 = egui::vec2(360.0, 300.0);
+
+fn show_scrolling(ui: &mut egui::Ui, s: &mut Scrolling) {
+    let offset = s.offset;
+    egui::ScrollArea::vertical()
+        .auto_shrink(false)
+        .scroll_offset(egui::vec2(0.0, offset))
+        .show(ui, |ui| {
+            ui.add_space(200.0);
+            show_scrolled_widget(ui, s);
+            ui.add_space(800.0);
+        });
+}
+
+fn show_scrolled_widget(ui: &mut egui::Ui, s: &mut Scrolling) {
+    let (w, h) = (SCROLLED_SIZE.x, SCROLLED_SIZE.y);
+    let style = FiggyStyle::from_visuals(&egui::Visuals::dark());
+    let m = &mut s.moving;
+    let response = match s.kind {
+        ScrolledKind::Plot => {
+            Plot::new("scrolled")
+                .width(w)
+                .height(h)
+                .style(style)
+                .show(ui, |plot_ui| {
+                    plot_ui.points(Points::new("data", m.xs.as_slice(), m.ys.as_slice()));
+                })
+        }
+        ScrolledKind::Monotonic => {
+            let channels = [s.window.as_slice()];
+            let source = MonotonicSlices::new(0.0, 1e-3, &channels);
+            MonotonicPlot::new("scrolled")
+                .width(w)
+                .height(h)
+                .style(style)
+                .show(ui, |plot_ui| {
+                    plot_ui.group(
+                        MonotonicGroup::new("daq", &source)
+                            .line(MonotonicLine::new("ch0").color(RED).width(2.0)),
+                    );
+                })
+        }
+        ScrolledKind::Polar => PolarPlot::new("scrolled")
+            .width(w)
+            .height(h)
+            .style(style)
+            .show(ui, |plot_ui| {
+                plot_ui.line(Line::new("data", m.xs.as_slice(), m.ys.as_slice()));
+            }),
+        ScrolledKind::Radar => RadarChart::new("scrolled")
+            .categories(["a", "b", "c", "d", "e", "f"])
+            .width(w)
+            .height(h)
+            .style(style)
+            .show(ui, |radar| {
+                radar.polygon(RadarPolygon::new("data", &m.ys[..6]));
+            }),
+        ScrolledKind::Space => Plot3D::new("scrolled")
+            .width(w)
+            .height(h)
+            .style(style)
+            .show(ui, |plot| {
+                plot.points(Points3D::new(
+                    "data",
+                    m.xs.as_slice(),
+                    m.ys.as_slice(),
+                    m.zs.as_slice(),
+                ));
+            }),
+    };
+    m.seen.record(&response);
+}
+
+fn scrolled_stats(harness: &Harness<'_, Scrolling>) -> egui_figure::PlotStats {
+    let id = harness.state().moving.seen.id.expect("id");
+    FiggyContext::get(&harness.ctx)
+        .expect("installed")
+        .plot_stats(id)
+        .expect("state")
+        .expect("a shown plot")
+}
+
+/// A scroll moves a widget by its paint offset alone (#586): across 60
+/// scrolled frames no widget kind fits, reduces or draws its grid or
+/// decoration again, at 1x and at a fractional display scale, while the
+/// widget's place on the screen follows the scroll and the visible part is
+/// the same image, moved by whole pixels.
+#[test]
+fn a_scroll_moves_the_paint_and_rasters_nothing() {
+    for kind in [
+        ScrolledKind::Plot,
+        ScrolledKind::Monotonic,
+        ScrolledKind::Polar,
+        ScrolledKind::Radar,
+        ScrolledKind::Space,
+    ] {
+        for pixels_per_point in [1.0, 1.5] {
+            let context = format!("{kind:?} at {pixels_per_point}x");
+            let render_state = render_state();
+            let mut harness = harness(
+                &render_state,
+                (480.0, 420.0),
+                pixels_per_point,
+                show_scrolling,
+                Scrolling {
+                    kind,
+                    offset: 0.0,
+                    moving: moving(Updated::Points, AutoFit::Grow),
+                    window: wave(4000, 0),
+                },
+            );
+            harness.run_steps(4);
+            assert!(
+                harness.state().moving.seen.errors.is_empty(),
+                "{context}: {:?}",
+                harness.state().moving.seen.errors
+            );
+            let first = scrolled_stats(&harness);
+            let start = harness.state().moving.seen.rect.expect("rect");
+            let before = harness.render().expect("render");
+            // 60 scrolled frames of 2 points each, then one at rest.
+            for step in 1..=60 {
+                harness.state_mut().offset = 2.0 * step as f32;
+                harness.step();
+            }
+            harness.run_steps(2);
+            let moved = harness.state().moving.seen.rect.expect("rect");
+            assert_eq!(
+                moved.min.y,
+                start.min.y - 120.0,
+                "{context}: the widget follows the scroll"
+            );
+            assert_eq!(
+                scrolled_stats(&harness),
+                first,
+                "{context}: sixty scrolled frames fit, reduce and draw nothing again"
+            );
+
+            // The visible part is the image before the scroll, moved up by
+            // the scroll in whole pixels.
+            let after = harness.render().expect("render");
+            let shift = (120.0 * pixels_per_point).round() as u32;
+            let (x0, x1) = (
+                (start.min.x * pixels_per_point).ceil() as u32 + 1,
+                (start.max.x * pixels_per_point).floor() as u32 - 1,
+            );
+            // Rows of the widget on screen in both frames, clear of the
+            // window's bottom, where egui fades the scrolled content.
+            let (y0, y1) = (
+                (start.min.y * pixels_per_point).ceil() as u32 + 1,
+                ((start.max.y * pixels_per_point).floor() as u32 - 1)
+                    .min(((420.0 - 30.0) * pixels_per_point) as u32),
+            );
+            let mut differing = 0usize;
+            let mut inked = 0usize;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let was = *before.get_pixel(x, y);
+                    let now = *after.get_pixel(x, y - shift);
+                    differing += usize::from(was != now);
+                    inked += usize::from(was.0[3] > 0);
+                }
+            }
+            assert!(inked > 1000, "{context}: the widget draws ({inked} px)");
+            assert_eq!(
+                differing, 0,
+                "{context}: the scrolled image is the same, moved"
+            );
+        }
+    }
+}

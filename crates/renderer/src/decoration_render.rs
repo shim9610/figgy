@@ -19,5 +19,5 @@ mod tick_format_tests;
 pub use sink::draw_selection_boxes;
 pub(crate) use sink::{CanvasSink, output_point, output_rect};
 #[cfg(test)]
-pub(crate) use sink::{DRAW_OFF_CANVAS_TEXT, TEXTS_SKIPPED};
+pub(crate) use sink::{DRAW_OFF_CANVAS_TEXT, LINES_STROKED, STROKE_EACH, TEXTS_SKIPPED};
 pub use sink::{SNAP_GUIDE_COLOR, draw_selection_box};
