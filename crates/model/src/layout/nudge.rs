@@ -466,8 +466,9 @@ impl Config {
             return reject;
         }
         self.subplots[index].dock = Some(dock);
-        // The placed track must keep a plot and a place on the canvas.
-        if self.docked_frame(index).is_none() {
+        // The placed track must keep a plot and a place on the canvas; one
+        // past the top or left edge shifts the document when it is placed.
+        if self.docked_origin(index).is_none() {
             self.subplots[index].dock = before;
             return reject;
         }

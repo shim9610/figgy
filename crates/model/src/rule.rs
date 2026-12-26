@@ -289,7 +289,7 @@ rule_kinds! {
         SubplotDockAnchor => "a docked track has no inset anchor: the dock places it",
         SubplotDockSize => "a docked track's gap is finite and at least 0, and its thickness finite and at least TrackDock::MIN_THICKNESS",
         SubplotDockChart => "tracks dock only to rectangular charts (not polar, ternary, parallel or 3D)",
-        SubplotDockStreamed => "a docked track does not draw streamed series",
+        SubplotDockMonotonic => "a monotonic chart has no docked tracks: a track's frame follows its parent, which the monotonic mapping must not",
         SeriesInManyLayers => "a series id may belong to at most one subplot or overlay layer",
         SeriesInManyOverlays => "a series id may belong to at most one overlay layer",
         LayerSeriesUnknown => "a layer names a series the chart has not registered",
@@ -1860,8 +1860,8 @@ mod tests {
                 "tracks dock only to rectangular charts (not polar, ternary, parallel or 3D)",
             ),
             (
-                RuleKind::SubplotDockStreamed,
-                "a docked track does not draw streamed series",
+                RuleKind::SubplotDockMonotonic,
+                "a monotonic chart has no docked tracks: a track's frame follows its parent, which the monotonic mapping must not",
             ),
             (
                 RuleKind::SeriesInManyLayers,

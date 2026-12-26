@@ -167,6 +167,42 @@ fn tracks_follow_the_parent_plot_when_it_moves() {
     assert_eq!(plot_of(&cfg, 0).x + 40, p.x);
 }
 
+/// A track that would start past the document's top or left edge shifts
+/// every chart area by the overshoot, as a dragged frame does: the layout
+/// keeps its shape in non-negative coordinates, and the track is placed.
+#[test]
+fn a_track_past_the_top_left_edge_shifts_the_document() {
+    let mut cfg = parent();
+    cfg.chart_area.0.x = 0;
+    cfg.chart_area.0.y = 0;
+    cfg.left_y.out_margin = 18.0;
+    cfg.top_x.out_margin = 10.0;
+    cfg.chart_title.top_margin = 0.0;
+    cfg.chart_title.visible = false;
+    cfg.subplots.push(track(DockSide::Left, 40.0));
+    cfg.subplots.push(track(DockSide::Top, 30.0).with_dock(Some(
+        TrackDock::new(CellRef::Parent, DockSide::Top, 30.0).with_gap(4.0),
+    )));
+    let plot_before = cfg.data_area().unwrap().0;
+    cfg.place_docked_tracks();
+    let p = cfg.data_area().unwrap().0;
+    // Both tracks reach past the edge, with their own margins, so the
+    // document moves right and down until their frames start at 0.
+    assert!(p.x > plot_before.x && p.y > plot_before.y);
+    assert_eq!(cfg.subplots[0].config.chart_area.0.x, 0);
+    assert_eq!(cfg.subplots[1].config.chart_area.0.y, 0);
+    assert_eq!(plot_of(&cfg, 0).x + 40, p.x);
+    assert_eq!(plot_of(&cfg, 1).y + 34, p.y);
+    assert_eq!(
+        cfg.subplot_frame(0),
+        Some(cfg.subplots[0].config.chart_area.0)
+    );
+    // Placing again changes nothing.
+    let placed = cfg.clone();
+    cfg.place_docked_tracks();
+    assert_eq!(cfg, placed);
+}
+
 #[test]
 fn a_track_docks_to_a_subplot_and_its_decorations_move_past_the_tracks() {
     let mut cfg = parent();
@@ -283,7 +319,8 @@ fn dock_rules() {
         );
     }
     assert_eq!(
-        check(&|c| c.coordinates = crate::coordinates::Coordinates::Polar(Default::default())),
+        check(&|c| c.coordinates =
+            crate::coordinates::Coordinates::Polar(crate::defaults::polar_options())),
         Err(crate::RuleKind::SubplotDockChart)
     );
     // Many tracks on one side: no limit (rule 10).

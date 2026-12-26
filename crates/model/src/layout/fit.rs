@@ -259,9 +259,11 @@ impl Config {
     /// parent stack outward in subplot order. Along the side, the track's
     /// plot spans the parent's plot exactly; across it, it starts past the
     /// tracks before it and its own `gap`, `thickness` thick. The frame is
-    /// that plot with the track's own margins around it. A track whose
-    /// parent has no plot, or whose frame would leave the `u32` canvas,
-    /// keeps the frame it has. Idempotent: a document whose tracks are in
+    /// that plot with the track's own margins around it. A frame past the
+    /// document's top or left edge shifts every chart area by the
+    /// overshoot ([`Self::translate_areas`]). A track whose parent has no
+    /// plot, or whose frame would leave the `u32` canvas past its far
+    /// edges, keeps the frame it has. Idempotent: a document whose tracks are in
     /// place is not changed.
     ///
     /// Called by every edit that moves a plot (through
@@ -270,6 +272,17 @@ impl Config {
     /// dock sees the track placed by the next call that takes the document.
     pub fn place_docked_tracks(&mut self) {
         for index in 0..self.subplots.len() {
+            // A track that would start past the document's top or left edge
+            // shifts every chart area by the overshoot, as a frame dragged
+            // there does, so the layout keeps its shape in non-negative
+            // coordinates.
+            let Some((x, y)) = self.docked_origin(index) else {
+                continue;
+            };
+            let (shift_x, shift_y) = ((-x).max(0), (-y).max(0));
+            if shift_x > 0 || shift_y > 0 {
+                self.translate_areas(shift_x, shift_y);
+            }
             if let Some(frame) = self.docked_frame(index) {
                 self.subplots[index].config.chart_area.0 = frame;
             }
@@ -334,6 +347,31 @@ impl Config {
     /// or `None` for a subplot without a dock, a parent that is not an
     /// earlier panel or has no plot, and a frame outside the `u32` canvas.
     pub(crate) fn docked_frame(&self, index: usize) -> Option<crate::layout::Rect> {
+        let [x, y, width, height] = self.docked_frame_signed(index)?;
+        let fits = |v: f64| (v >= 0.0 && v <= f64::from(u32::MAX)).then_some(v as u32);
+        let rect = crate::layout::Rect {
+            x: fits(x)?,
+            y: fits(y)?,
+            width: fits(width)?,
+            height: fits(height)?,
+        };
+        rect.x.checked_add(rect.width)?;
+        rect.y.checked_add(rect.height)?;
+        Some(rect)
+    }
+
+    /// The corner of docked track `index`'s frame in whole pixels, which may
+    /// lie past the document's top or left edge.
+    pub(crate) fn docked_origin(&self, index: usize) -> Option<(i64, i64)> {
+        let [x, y, ..] = self.docked_frame_signed(index)?;
+        let whole =
+            |v: f64| (v >= f64::from(i32::MIN) && v <= f64::from(u32::MAX)).then_some(v as i64);
+        Some((whole(x)?, whole(y)?))
+    }
+
+    /// [`Self::docked_frame`] before it is checked against the canvas:
+    /// `[x, y, width, height]` in whole pixels.
+    fn docked_frame_signed(&self, index: usize) -> Option<[f64; 4]> {
         let subplot = self.subplots.get(index)?;
         let dock = subplot.dock?;
         let panel = match dock.parent {
@@ -382,16 +420,7 @@ impl Config {
         let y = plot[1] - top.floor();
         let width = plot[2] + (left + right).ceil();
         let height = plot[3] + (top + bottom).ceil();
-        let fits = |v: f64| (v >= 0.0 && v <= f64::from(u32::MAX)).then_some(v as u32);
-        let rect = crate::layout::Rect {
-            x: fits(x)?,
-            y: fits(y)?,
-            width: fits(width)?,
-            height: fits(height)?,
-        };
-        rect.x.checked_add(rect.width)?;
-        rect.y.checked_add(rect.height)?;
-        Some(rect)
+        Some([x, y, width, height])
     }
 
     /// [`Self::follow_parent_areas`] for the insets whose parent is panel

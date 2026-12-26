@@ -1614,6 +1614,88 @@ fn baseline_with_subplot() -> Config {
     c
 }
 
+/// Docking the subplot (#647) moves its frame beside the parent's plot and
+/// the parent's decorations on that side past it: geometry for both.
+fn dock_edits() -> Vec<Edit> {
+    vec![Edit {
+        name: "subplots[0].dock (None -> Left of Parent)",
+        apply: |c| {
+            c.subplots[0].link_y = Some(crate::CellRef::Parent);
+            c.subplots[0].dock = Some(crate::TrackDock::new(
+                crate::CellRef::Parent,
+                crate::DockSide::Left,
+                30.0,
+            ));
+        },
+        work: Work::Packed,
+        differs: true,
+        raster: true,
+        annotation: false,
+        pixels: Pixels::Changed,
+        streams: false,
+    }]
+}
+
+/// [`baseline_with_subplot`] with the subplot docked left of the parent's
+/// plot (#647).
+fn baseline_with_track() -> Config {
+    let mut c = baseline_with_subplot();
+    c.subplots[0].link_y = Some(crate::CellRef::Parent);
+    c.subplots[0].dock = Some(crate::TrackDock::new(
+        crate::CellRef::Parent,
+        crate::DockSide::Left,
+        30.0,
+    ));
+    // Stored as a registered chart holds it: linked and placed, so an edit
+    // of the dock is not read as an edit of the linked range.
+    c.sync_subplot_links(None);
+    c
+}
+
+/// A docked track's gap and thickness (#647) move its frame and the
+/// parent's decorations on its side, a derived shift that the parent's
+/// stored config never holds; undocking keeps the frame and puts the
+/// parent's decorations back.
+fn track_edits() -> Vec<Edit> {
+    fn case(name: &'static str, apply: fn(&mut Config)) -> Edit {
+        Edit {
+            name,
+            apply,
+            work: Work::Packed,
+            differs: true,
+            raster: true,
+            annotation: false,
+            pixels: Pixels::Changed,
+            streams: false,
+        }
+    }
+    vec![
+        case("subplots[0].dock.thickness", |c| {
+            if let Some(dock) = c.subplots[0].dock.as_mut() {
+                dock.thickness = 50.0;
+            }
+        }),
+        case("subplots[0].dock.gap", |c| {
+            if let Some(dock) = c.subplots[0].dock.as_mut() {
+                dock.gap = 8.0;
+            }
+        }),
+        case("subplots[0].dock.side (Left -> Right)", |c| {
+            if let Some(dock) = c.subplots[0].dock.as_mut() {
+                dock.side = crate::DockSide::Right;
+            }
+        }),
+        // Undocked, the track keeps the frame it was placed in, so no data
+        // moves: only the parent's decorations come back to its plot.
+        Edit {
+            work: Work::Prefix,
+            ..case("subplots[0].dock (Left -> None)", |c| {
+                c.subplots[0].dock = None
+            })
+        },
+    ]
+}
+
 /// [`baseline_with_subplot`] with the subplot's cell half as wide as the
 /// parent chart, so its text is drawn below its stored sizes (#292).
 fn baseline_with_small_subplot() -> Config {
@@ -2002,6 +2084,8 @@ fn matrix(resident: bool, cache: bool) {
         (baseline_with_overlay_x(), overlay_x_edits()),
         (baseline_with_subplot(), subplot_edits()),
         (baseline_with_small_subplot(), subplot_text_scale_edits()),
+        (baseline_with_subplot(), dock_edits()),
+        (baseline_with_track(), track_edits()),
         (baseline_with_annotations(), annotation_edits()),
         (baseline_with_categories(), category_edits()),
         (baseline_with_log_axes(), log_tick_edits()),
@@ -2326,6 +2410,9 @@ fn config_fields_are_classified() {
         // Owns the inset's placement (#392); drawn only through the frame it
         // derives, subplots[0].config.chart_area (geometry Packed).
         anchor: _,
+        // Owns a track's placement (#647): dock_edits() and track_edits(),
+        // geometry Packed for the track and the parent's decorations.
+        dock: _,
     } = model::internal::fields::subplot(&subplots.first().cloned().unwrap_or_default());
     let _ = baseline_with_subplot();
 }
