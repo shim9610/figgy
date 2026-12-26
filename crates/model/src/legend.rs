@@ -605,6 +605,18 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
                 line_symbol(ribbon.color, ribbon.line_style, None, Some(ribbon.width))
             }
         },
+        // A tile matrix reads as its first glyph (#648): a filled swatch for
+        // a tile, the marker for a marker glyph. A host lists the other
+        // glyphs with `symbol_segments`.
+        DataRenderType::TileMatrix(tiles) => match tiles.glyphs.first() {
+            Some(crate::data_config::TileGlyph {
+                shape: crate::data_config::TileShape::Marker(shape),
+                color,
+                ..
+            }) => scatter_symbol(shape, *color),
+            Some(glyph) => scatter_symbol(&ScatterShape::SquareFilled, glyph.color),
+            None => blank_symbol(),
+        },
         // A dependency link reads as the line it is drawn with (#357).
         DataRenderType::RangeLinks(links) => {
             line_symbol(links.color, LineStylePreset::Solid, None, Some(links.width))

@@ -560,6 +560,17 @@ impl Config {
                     },
                 });
             }
+            // Without the `tile_matrix` feature the renderer draws no tile
+            // matrix, so it refuses one by name (#620, #648).
+            if cfg!(not(feature = "tile_matrix")) && item.render_type.is_tile_matrix_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "tile_matrix".into(),
+                    },
+                });
+            }
             // Without the `ribbon` feature the renderer draws no ribbon, so
             // it refuses one by name (#649).
             if cfg!(not(feature = "ribbon")) && item.render_type.ribbon().is_some() {
@@ -584,7 +595,7 @@ impl Config {
             })?;
         }
         type Rule = fn(&Config, &[SeriesConfig]) -> Result<(), crate::RuleKind>;
-        let rules: [(&'static str, Rule); 18] = [
+        let rules: [(&'static str, Rule); 20] = [
             ("category_bars", Config::validate_category_bars),
             ("box_plots", Config::validate_box_plots),
             ("range_bars", Config::validate_range_bars),
@@ -603,6 +614,8 @@ impl Config {
             ("line_offsets", Config::validate_line_offsets),
             ("monotonic", Config::validate_monotonic_series),
             ("ribbon", Config::validate_ribbon_series),
+            ("tile_matrix", Config::validate_tile_matrix_series),
+            ("category_order", Config::validate_category_order_series),
         ];
         for (field, rule) in rules {
             if let Err(reason) = rule(self, series) {
@@ -808,6 +821,9 @@ impl Config {
             // Ribbons along the angle axis (#649), checked with the
             // ribbon rules.
             DataRenderType::Ribbon(_) => None,
+            DataRenderType::TileMatrix(_) => {
+                return Err(crate::RuleKind::TileMatrixChart);
+            }
         };
         if line == Some(false)
             && matches!(

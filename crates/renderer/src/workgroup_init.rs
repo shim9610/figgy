@@ -35,6 +35,8 @@ pub(super) const EXPLICIT_ZERO_ENTRIES: &[&str] = &[
     "pick_reduce_data",
     "pick_reduce_parallel",
     "pick_reduce_tri_mesh",
+    "pick_tile_matrix",
+    "pick_reduce_tile_matrix",
     "scan_block",
     "ring_scan_block",
 ];

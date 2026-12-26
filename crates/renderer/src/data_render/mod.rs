@@ -49,6 +49,8 @@ pub mod molecule;
 pub(crate) mod ribbon;
 pub mod surface_mesh;
 pub mod ternary_region;
+#[cfg(feature = "tile_matrix")]
+pub(crate) mod tile_matrix;
 pub mod tri_mesh;
 pub use contour::*;
 mod value_label;

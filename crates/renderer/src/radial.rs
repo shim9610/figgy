@@ -49,6 +49,8 @@ mod render;
 mod snap_tests;
 #[cfg(feature = "radial")]
 mod vector;
+#[cfg(all(test, feature = "radial", not(target_arch = "wasm32")))]
+mod window_tests;
 
 #[cfg(feature = "radial")]
 pub(crate) use create::RadialPipelines;
@@ -63,7 +65,19 @@ pub use vector::*;
 #[non_exhaustive]
 pub enum RadialError {
     Invalid(crate::RuleKind),
-    Budget { needed: u64, limit: u64 },
+    Budget {
+        needed: u64,
+        limit: u64,
+    },
+    /// A texture the call needs passes the device's
+    /// `max_texture_dimension_2d` (#615): the physical `size` asked for
+    /// and the device's `limit`, both in pixels. An export needs the whole
+    /// chart; a live frame needs only its window
+    /// ([`crate::RadialChartMut::prepare_visible`]).
+    TextureLimit {
+        size: (u32, u32),
+        limit: u32,
+    },
     Gpu(String),
 }
 impl std::fmt::Display for RadialError {
@@ -73,6 +87,13 @@ impl std::fmt::Display for RadialError {
             Self::Budget { needed, limit } => {
                 write!(f, "radial GPU budget: {needed} bytes needed, limit {limit}")
             }
+            Self::TextureLimit { size, limit } => write!(
+                f,
+                "{}: {}x{} px asked, device limit {limit} px",
+                crate::RuleKind::RadialTextureLimit,
+                size.0,
+                size.1
+            ),
             Self::Gpu(s) => f.write_str(s),
         }
     }
@@ -190,6 +211,9 @@ pub struct RadialFrame {
     decorations: crate::HitMap<RadialChart>,
     gpu: RendererDevice,
     size: (u32, u32),
+    /// The part of the chart drawn, in its physical pixels (#615): the
+    /// label texture's extent and the viewport inside the chart's area.
+    window: crate::layout::Rect,
     /// The single-sample pipeline: exports, and a single-sample host target.
     pipeline: wgpu::RenderPipeline,
     /// The host target's pipeline when it is multisampled (#572).
@@ -288,7 +312,7 @@ pub(crate) struct RadialCache {
     /// The label raster with the snap guides it was drawn with (#440).
     annotations_cached: Option<(
         (FrameKey, crate::layout::SnapGuides),
-        (u32, u32),
+        ((u32, u32), crate::layout::Rect),
         f32,
         u64,
         Arc<TrackedTexture>,
@@ -297,7 +321,7 @@ pub(crate) struct RadialCache {
     annotation_layer: crate::annotation::RadialAnnotationCache,
     cached: Option<(
         (FrameKey, crate::layout::SnapGuides),
-        (u32, u32),
+        ((u32, u32), crate::layout::Rect),
         f32,
         u64,
         Arc<RadialFrame>,

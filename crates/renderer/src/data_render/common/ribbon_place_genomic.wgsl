@@ -1,5 +1,5 @@
 // The genomic value placement of the ribbon fragment (`ribbon.wgsl`, #645,
-// SHADER_COMMON.md §5.32): an end's bound is a position in the end's
+// SHADER_COMMON.md §5.33): an end's bound is a position in the end's
 // segment, drawn at that segment's start plus the position
 // (`genomic_axis_value`). Both bounds of an end share its segment; each end
 // names its own segment column.

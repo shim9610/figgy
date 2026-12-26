@@ -158,7 +158,10 @@ if let Some(hovered) = &response.hovered_data {
   need more: their labels, title and legend take a fixed band first and
   the circle or box gets what is left, so give them about 300 × 300 pt. A
   `PieChart` smaller than 160 × 160 pt draws nothing and reports "radial
-  canvas must be at least 160x160".
+  canvas must be at least 160x160". A `PieChart` larger than the device's texture limit
+  (in physical pixels) draws the part egui's clip shows, from a window
+  somewhat larger than it, and answers hovers and clicks over the whole
+  pie (#615); its PNG export still needs the whole pie to fit.
 - **Scrolling**: a plot inside a `ScrollArea` is prepared once and moved
   by its paint offset, so a scroll lays nothing out and rasters no grid or
   labels again ([#586](https://github.com/shim9610/figgy/issues/586)). A

@@ -196,6 +196,11 @@ impl PreciseNeeds {
                 needs.add(K::ViolinSelection, primitives.violin && typed_bin);
                 needs.add(K::BoxPoints, primitives.box_points);
                 needs.add(K::BoxPointSelection, primitives.box_points && typed_point);
+                needs.add(K::TileMatrix, primitives.tile_matrix);
+                needs.add(
+                    K::TileMatrixSelection,
+                    primitives.tile_matrix && typed_point,
+                );
                 // Value labels compile with any label the series can show;
                 // `Emphasized` radar labels with or without a selection.
                 // Each label kind has its own pipelines (#626).

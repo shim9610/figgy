@@ -340,7 +340,19 @@ impl PrepareContext<'_> {
                 Some(ribbon) => (&ribbon.source.start, &ribbon.source.start),
                 None => (&columns.x_column, &columns.y_column),
             };
-            let x_h = match lookup(x_id) {
+            // A dense tile matrix names no index column (#648): its layer
+            // reads its own columns, so the generic handles are its first
+            // value column's.
+            let tile_column = rt
+                .tile_matrix()
+                .filter(|_| cfg!(feature = "tile_matrix"))
+                .and_then(|tiles| {
+                    [columns.x_column.as_str()]
+                        .into_iter()
+                        .chain(tiles.extra_columns())
+                        .find(|id| !id.is_empty())
+                });
+            let x_h = match lookup(tile_column.unwrap_or(x_id)) {
                 // A monotonic series before its group's first full call has
                 // no envelope columns: it draws nothing (#271).
                 Err(FiggyError::UnknownColumn { .. }) if cfg.monotonic().is_some() => {
@@ -366,7 +378,9 @@ impl PrepareContext<'_> {
             };
             // A box plot's `y_column` is its record, not a column: its
             // member columns are looked up with its params below.
-            let y_h = if rt.box_plot().is_some() {
+            let y_h = if rt.box_plot().is_some()
+                || (tile_column.is_some() && columns.y_column.is_empty())
+            {
                 x_h
             } else {
                 lookup(y_id)?

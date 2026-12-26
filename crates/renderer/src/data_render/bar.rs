@@ -288,6 +288,11 @@ pub enum BarLayerKind {
     /// the category bar data layout.
     #[cfg_attr(not(feature = "ribbon"), allow(dead_code))]
     Ribbons,
+    /// A tile matrix series' background cells and glyphs (#648), drawn by
+    /// its own module over the same layout. Matched, never built, without
+    /// the `tile_matrix` feature.
+    #[cfg_attr(not(feature = "tile_matrix"), allow(dead_code))]
+    TileMatrix,
 }
 
 /// Bars drawable from an `(edges, values)` pair.

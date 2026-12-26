@@ -417,7 +417,12 @@ export interface FiggyAppendOptions {
 }
 
 /** `setMonotonic`'s range: the x range, or a fit to the samples. */
-export type FiggyMonotonicRange = [number, number] | "autoscale";
+/**
+ * A monotonic full call's x range: `[min, max]`, `"autoscale"`, or
+ * `{ trailing: span }`, the last `span` x units, after which every append
+ * slides the window until a full call with another range (#587).
+ */
+export type FiggyMonotonicRange = [number, number] | "autoscale" | { trailing: number };
 
 /** `configureStreaming`'s limits; byte limits are safe integers. */
 export interface FiggyStreamingLimits {

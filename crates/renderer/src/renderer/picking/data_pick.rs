@@ -20,6 +20,8 @@ pub(super) enum DataPickRoute {
     /// A ribbon series' links (#649).
     #[cfg(feature = "ribbon")]
     Ribbon,
+    #[cfg(feature = "tile_matrix")]
+    TileMatrix,
     Parallel,
     Vector,
     Mesh,
@@ -46,6 +48,11 @@ impl DataPickRoute {
         #[cfg(feature = "ribbon")]
         if primitives.ribbon {
             return Self::Ribbon;
+        }
+        // Without the `tile_matrix` feature no series is a tile matrix.
+        #[cfg(feature = "tile_matrix")]
+        if primitives.tile_matrix {
+            return Self::TileMatrix;
         }
         // Without the `parallel` feature no series is a parallel one (#620).
         if cfg!(feature = "parallel") && primitives.parallel {
@@ -80,6 +87,8 @@ impl DataPickRoute {
             Self::CategoryBars => Set::EMPTY.with(K::CategoryBar),
             #[cfg(feature = "ribbon")]
             Self::Ribbon => Set::EMPTY.with(K::Ribbon),
+            #[cfg(feature = "tile_matrix")]
+            Self::TileMatrix => Set::EMPTY.with(K::TileMatrix),
             Self::Parallel => Set::EMPTY.with(K::Parallel),
             Self::Vector => Set::EMPTY.with(K::VectorCell),
             Self::Mesh => Set::EMPTY.with(K::TriMesh),
@@ -698,6 +707,14 @@ impl Renderer {
                 DataPickRoute::Ribbon => self.ribbon_data_pick(
                     &display_config,
                     ink_view,
+                    request,
+                    cfg,
+                    paint_order,
+                    &mut data_series,
+                )?,
+                #[cfg(feature = "tile_matrix")]
+                DataPickRoute::TileMatrix => self.tile_matrix_data_pick(
+                    &display_config,
                     request,
                     cfg,
                     paint_order,

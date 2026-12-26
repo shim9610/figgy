@@ -141,7 +141,8 @@ impl DataRenderType {
             // A ternary chart has no line offsets.
             | DataRenderType::Ternary(_)
             // Nor has a parallel chart.
-            | DataRenderType::Parallel(_) => false,
+            | DataRenderType::Parallel(_)
+            | DataRenderType::TileMatrix(_) => false,
         }
     }
 

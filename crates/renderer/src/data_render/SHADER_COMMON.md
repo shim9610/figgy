@@ -57,7 +57,7 @@ To change shared shader code:
 | `material.wgsl` (§5.9) | bar (category bars, box plots, range bars), radial, field (the polar cell outline, §5), surface mesh, triangle surface, the molecule and cartoon modules, the radial pick module |
 | `radial_sector.wgsl` (§5.12) | radial, bar (the rose wedge), field (the polar cell outline, §5), the radial pick module |
 | `bounded_shading.wgsl` (§5.9 bars) | bar (category bars, box plots, range bars) |
-| `category_bars.wgsl` (§2.4, §5.13) | bar (with `category_bars_entry.wgsl`), the bar emit (§5.30), the ribbon modules (§5.32, for its group 3 bindings) |
+| `category_bars.wgsl` (§2.4, §5.13) | bar (with `category_bars_entry.wgsl`), the bar emit (§5.30), the ribbon modules (§5.33, for its group 3 bindings) |
 | `box_plot.wgsl` (§2.5, §5.15) | bar (with `box_plot_entry.wgsl`), the bar emit (§5.30) |
 | `range_bars.wgsl` (§2.6, §5.18) | bar (with `range_bars_entry.wgsl` and `range_place.wgsl`), the bar emit (§5.30, with `range_place.wgsl`), the genomic range bar module (§5.31, with `range_place_genomic.wgsl` and `range_bars_entry.wgsl`) |
 | `range_links.wgsl` (§5.18) | bar |
@@ -74,7 +74,7 @@ To change shared shader code:
 | `cartoon/cartoon_input.wgsl` (§5.27) | the cartoon module (with `cartoon_entry.wgsl`) |
 | `vector_emit.wgsl` (§5.30) | the vector export's emit modules: marker, line, error bar and bar |
 | `genomic.wgsl` (§5.31) | the genomic scatter module (with `genomic_draw_binding.wgsl` and `scatter_genomic_entry.wgsl`), the genomic line module (with `genomic_draw_binding.wgsl` and `line_genomic_entry.wgsl`), the line arc module (with `genomic_draw_binding.wgsl` and `line_arc_genomic.wgsl`), the genomic range bar module (with `genomic_draw_binding.wgsl` and `range_place_genomic.wgsl`), the genomic ribbon module (with `genomic_draw_binding.wgsl` and `ribbon_place_genomic.wgsl`), the genomic nearest-datum pick module (with `gpu_pick/nearest_project_genomic.wgsl`) |
-| `ribbon.wgsl` (§5.32) | the ribbon module (with `ribbon_place.wgsl` and `ribbon_entry.wgsl`) and the genomic ribbon module (with `ribbon_place_genomic.wgsl` and `ribbon_entry.wgsl`) |
+| `ribbon.wgsl` (§5.33) | the ribbon module (with `ribbon_place.wgsl` and `ribbon_entry.wgsl`) and the genomic ribbon module (with `ribbon_place_genomic.wgsl` and `ribbon_entry.wgsl`) |
 
 The module lists are the `assembled!` invocations next to each pipeline
 (`data_render/<kind>.rs`, `gpu_contour.rs`, `gpu_extent.rs`,
@@ -3067,7 +3067,89 @@ binds the pick's transform with the start table as group 0
 (`DataPickKernel::RangeBarGenomic`) and rebinds the plain transform before
 the shared reduction.
 
-### 5.32 Ribbons and arcs (`common/ribbon.wgsl`, #649)
+### 5.32 Tile matrices (`tile_matrix/`, #648)
+
+A tile matrix series draws one instance per entry, and first one per
+background cell when it has a background. Its module (`tile_matrix`, the
+fragments `tile_input.wgsl` and `tile_entry.wgsl` after the shared ones) is
+compiled lazily, the first time a tile matrix is drawn or picked, over the
+category bar pipeline layout: group 2 is the bar style map, group 3 the
+column pool, the `CategoryBarParams` (§5.13) and the lane table. No binding
+is added.
+
+**The lane table.** `TILE_HEADER` words of header, written by
+`renderer/series.rs::tile_matrix_data`, then the inverse order table of each
+axis that carries a `category_order`:
+
+| Word | Contents |
+|---|---|
+| `TILE_LANE_X`, `_Y` | the index columns' pool lanes (`TILE_ABSENT` in the dense layout) |
+| `TILE_LANE_GLYPH`, `_COLOR`, `_SIZE` | the glyph, colour and size columns' lanes, or `TILE_ABSENT` |
+| `TILE_LANE_GLYPHS`, `_STOPS` | the glyph count, then the colour bar's stop count |
+| `TILE_LANE_FLAGS` | `TILE_FLAG_COLOR`, `_LOG_Z`, `_SIZE`, `_SIZE_AREA`, `_DENSE` |
+| `TILE_LANE_DENSE` | the dense layout's column count |
+| `TILE_LANE_BACKGROUND` | the background cell count (instances before the entries) |
+| `TILE_LANE_X_CATEGORIES`, `_Y_CATEGORIES` | each axis' category count, or `TILE_ABSENT` on a numeric axis |
+| `TILE_LANE_X_ORDER`, `_Y_ORDER` | each order table's start in the lane table, or `TILE_ABSENT` |
+| `TILE_LANE_GAP` .. `TILE_LANE_BACKGROUND_COLOR` | the gap, the colour bar's range, the size map's domain and fractions, the NaN and background colours, as `f32` bits |
+| `TILE_LANE_X_CELLS`, `_Y_CELLS` | the background grid's columns and rows |
+
+Entry `c` of an order table is the slot category `c` is drawn in: the
+inverse of `AxisOptions::category_order`, built once per prepare from the
+order (a transient buffer, never per entry). An order edit rewrites the
+table; no column is uploaded (`ssot_category_order_edits_*`).
+
+**The glyph table.** Slots `0..glyphs` of the bar style map's slot buffer
+(80 B `BarStyleSlotGpu`, read as `TileGlyphSlot`): the premultiplied fill,
+the outline colour, `params` (outline width in logical px, marker shape id,
+unused, `TILE_KIND_RECT` or `TILE_KIND_MARKER`) and the bounds fractions.
+The next `stops` slots hold the colour bar's ramp stops, straight RGBA in
+`fill`, read by `ramp_t` as a heatmap's are.
+
+**An entry.** `tile_index` turns an index column's pair into its exact
+`u32`, or `TILE_ABSENT` for a NaN or a value that is not a non-negative
+integer (a `[u32]` column is exact for every index; an `f32` one up to
+2^24). The dense layout places entry `i` at row `i / n`, column `i % n`.
+`tile_slot` maps a category to its slot through the order table, and an
+index past the categories to `TILE_ABSENT`, which draws and picks nothing.
+`tile_box` takes the cell's corners through `data_to_ndc` at `slot ± 0.5`,
+insets them by half the gap on each side, and applies the glyph's bounds
+fractions (y measured towards the higher data value). A size map scales the
+box about its centre by `size_map_radius` (§5.4), so an area scale is the
+scatter's. A rectangle is the box, filled; a marker is `shape_distance`
+inscribed in the box's smaller half side. The colour map replaces the
+glyph's fill with the colour bar's colour for the entry's value, and its
+`nan_color` for a NaN.
+
+**Seams.** A plain rectangle's quad has no margin and no antialiasing, so
+neighbouring tiles share their edges without a gap or an overlap; an
+outline or a marker adds half the outline and one pixel of margin.
+
+**Selection.** The highlight is a ring just outside the picked entry's box
+in the selection colour and outline width (`vs/fs_tile_matrix_selection`).
+The pick kernel (`pick_tile_matrix`, `pick_reduce_tile_matrix`) measures
+the distance from the cursor to every entry's box, takes the nearest within
+reach and, at equal distance, the later entry, the one drawn on top. It
+reports `PickedData::Point` with the entry's index.
+
+## Checklist
+
+When shared shader code changes:
+
+- [ ] The fragment under `data_render/common/` is edited, not a module file.
+- [ ] A changed layout is changed the same way in its Rust struct
+      (`mirrored_struct_layouts_match_their_rust_twins`).
+- [ ] A changed flag or constant that Rust also defines has the same value
+      on both sides (`wgsl_constants_equal_their_rust_constants`).
+- [ ] The CPU twins the behaviour tests compare follow the change.
+- [ ] A new flag that chooses between two values is in the §3.1 table and
+      chooses through a guarded `mix` only
+      (`flag_choices_never_blend_by_arithmetic`).
+- [ ] `cargo test -p figgy-renderer --test shader_consistency` passes.
+- [ ] `cargo test -p figgy-renderer` passes (the shader compile test in
+      `src/shader_compile_tests.rs` needs a GPU adapter).
+
+### 5.33 Ribbons and arcs (`common/ribbon.wgsl`, #649)
 
 A ribbon series (`DataRenderType::Ribbon`) draws one link per row: a band
 between a source and a target interval, or a stroke between their

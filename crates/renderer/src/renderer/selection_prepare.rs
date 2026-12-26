@@ -281,6 +281,17 @@ impl PrepareContext<'_> {
                             &mut selected_bars,
                         )?;
                     }
+                    // A tile matrix entry is a point whose index is its
+                    // entry (#648).
+                    #[cfg(feature = "tile_matrix")]
+                    PickedDataRef::Point { point_index, .. } if primitives.tile_matrix => {
+                        self.tile_matrix_selection(
+                            &s,
+                            selection_cfg,
+                            point_index,
+                            &mut selected_bars,
+                        )?;
+                    }
                     #[cfg(feature = "bar")]
                     PickedDataRef::HistogramBin { bin_index, .. } if primitives.range_bars => {
                         self.range_bar_selection(&s, selection_cfg, bin_index, &mut selected_bars)?;

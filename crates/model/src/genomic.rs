@@ -340,6 +340,26 @@ impl GenomicAxis {
         }
     }
 
+    /// The one drawn segment the range `min..max` overlaps, when it
+    /// overlaps exactly one (the gaps beside it count for nothing): a view
+    /// inside one chromosome, where a genomic axis ticks positions in that
+    /// segment instead of segment boundaries (#665). `None` for a range
+    /// that is not finite and increasing in either order, that overlaps
+    /// two or more segments, or only gaps.
+    #[cfg_attr(not(feature = "genomic"), allow(dead_code))]
+    pub(crate) fn segment_in_view(&self, min: f64, max: f64) -> Option<DrawnSegment> {
+        let (low, high) = (min.min(max), min.max(max));
+        if !(low.is_finite() && high.is_finite() && low < high) {
+            return None;
+        }
+        let mut overlapping = self
+            .starts()
+            .take_while(|drawn| drawn.start < high)
+            .filter(|drawn| drawn.end() > low);
+        let first = overlapping.next()?;
+        overlapping.next().is_none().then_some(first)
+    }
+
     /// The name and the midpoint of each drawn segment, in drawing order:
     /// where a genomic axis labels its segments.
     pub fn labels(&self) -> impl Iterator<Item = (&str, f64)> + '_ {
@@ -348,6 +368,52 @@ impl GenomicAxis {
             Some((segment.name.as_str(), drawn.start + drawn.length * 0.5))
         })
     }
+}
+
+/// `position` base pairs written for a tick walk of `step` base pairs
+/// (#665): in Mb from a 10 kb step, in kb from a 100 bp step, in bp below
+/// that, with the decimals the step needs and the whole part grouped by
+/// thousands (`55.15 Mb`, `1,250 kb`, `12,345,678 bp`).
+#[cfg_attr(not(feature = "genomic"), allow(dead_code))]
+pub(crate) fn position_text(position: f64, step: f64) -> String {
+    let (unit, suffix) = if step >= 1.0e4 {
+        (1.0e6, "Mb")
+    } else if step >= 100.0 {
+        (1.0e3, "kb")
+    } else {
+        (1.0, "bp")
+    };
+    let scaled = step / unit;
+    // A 1, 2 or 5 × 10^k step below 1 needs k decimals.
+    let decimals = if scaled.is_finite() && scaled > 0.0 && scaled < 1.0 {
+        (-scaled.log10() - 1e-9).ceil().clamp(0.0, 9.0) as usize
+    } else {
+        0
+    };
+    let written = format!("{:.*}", decimals, position / unit);
+    let (whole, fraction) = match written.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (written.as_str(), None),
+    };
+    let (sign, digits) = match whole.strip_prefix('-') {
+        Some(digits) => ("-", digits),
+        None => ("", whole),
+    };
+    let mut text = String::with_capacity(written.len() + digits.len() / 3 + 4);
+    text.push_str(sign);
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    if let Some(fraction) = fraction {
+        text.push('.');
+        text.push_str(fraction);
+    }
+    text.push(' ');
+    text.push_str(suffix);
+    text
 }
 
 #[cfg(test)]
@@ -462,5 +528,38 @@ mod tests {
         assert_eq!(ordered.boundaries().collect::<Vec<_>>(), [0.0, 50.0, 150.0]);
         let names: Vec<(&str, f64)> = ordered.labels().collect();
         assert_eq!(names, [("chr3", 25.0), ("chr1", 100.0)]);
+    }
+
+    #[test]
+    fn a_view_inside_one_segment_names_it() {
+        // chr1 0..100, gap 10, chr2 110..160, gap 10, chr3 170..220.
+        let axis = axis().with_gap_fraction(0.15);
+        let one = |min, max| axis.segment_in_view(min, max).map(|d| d.index);
+        assert_eq!(one(20.0, 80.0), Some(0));
+        assert_eq!(one(80.0, 20.0), Some(0), "either order");
+        // The gaps beside a segment count for nothing.
+        assert_eq!(one(-5.0, 105.0), Some(0));
+        assert_eq!(one(105.0, 165.0), Some(1));
+        assert_eq!(one(90.0, 120.0), None, "two segments");
+        assert_eq!(one(-5.0, 225.0), None, "the whole axis");
+        assert_eq!(one(101.0, 109.0), None, "only a gap");
+        assert_eq!(one(20.0, 20.0), None, "an empty range");
+        assert_eq!(one(f64::NAN, 20.0), None);
+        // A table with one drawn segment shows positions over its full range.
+        let alone = axis.clone().with_order(Some(vec![2].into()));
+        let (min, max) = alone.full_range();
+        assert_eq!(alone.segment_in_view(min, max).map(|d| d.index), Some(2));
+    }
+
+    #[test]
+    fn positions_are_written_in_the_unit_of_the_step() {
+        assert_eq!(position_text(55_150_000.0, 50_000.0), "55.15 Mb");
+        assert_eq!(position_text(55_000_000.0, 200_000.0), "55.0 Mb");
+        assert_eq!(position_text(150_000_000.0, 50_000_000.0), "150 Mb");
+        assert_eq!(position_text(1_250_000.0, 5_000.0), "1,250 kb");
+        assert_eq!(position_text(55_100_500.0, 500.0), "55,100.5 kb");
+        assert_eq!(position_text(12_345_670.0, 10.0), "12,345,670 bp");
+        assert_eq!(position_text(0.0, 2.0), "0 bp");
+        assert_eq!(position_text(999.0, 1.0), "999 bp");
     }
 }

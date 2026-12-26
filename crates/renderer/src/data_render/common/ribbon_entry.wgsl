@@ -1,4 +1,4 @@
-// The ribbon module's entry points (#649, SHADER_COMMON.md §5.32): the
+// The ribbon module's entry points (#649, SHADER_COMMON.md §5.33): the
 // draw, the picked link's highlight and the exact pick, all built from
 // `ribbon.wgsl`'s `ribbon_link`.
 

@@ -33,6 +33,7 @@
 //! bars on a linear and on a genomic x, as in `value_label_measure.rs`, as
 //! are `ribbon-bands`, `ribbon-genomic`, `ribbon-chords` and `ribbon-arcs`
 //! (#649), 1,000 ribbons each.
+//! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10 genes.
 
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
@@ -264,6 +265,7 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
             (config, series)
         }
         "vector-fit" => vector_fit(config),
+        "tiles" => tiles(config),
         "candles" | "candles-inked" => candles(name, config),
         "hexbin" => hexbin(config),
         "xy" => xy(config),
@@ -713,6 +715,53 @@ fn genomic_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) 
     (config, vec![segment(series, "gene.seg")])
 }
 
+/// The `tiles` scene's columns (#648): 200 entries over 40 samples and 10
+/// genes, three glyphs.
+fn tile_columns() -> Vec<(&'static str, Vec<f64>)> {
+    vec![
+        ("tile.col", (0..200).map(|i| f64::from(i % 40)).collect()),
+        (
+            "tile.row",
+            (0..200).map(|i| f64::from((i * 7) % 10)).collect(),
+        ),
+        ("tile.glyph", (0..200).map(|i| f64::from(i % 3)).collect()),
+    ]
+}
+
+/// `tiles` (#648): an oncoprint tile matrix of 40 samples by 10 genes, 200
+/// entries of three glyphs over grey background cells.
+fn tiles(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{TileGlyph, TileMatrixSeries};
+    let names = |prefix: &str, n: usize| -> std::sync::Arc<[Category]> {
+        (0..n)
+            .map(|i| Category::new(format!("{prefix}{i}"), format!("{prefix}{i}")))
+            .collect()
+    };
+    config.bottom_x.categories = Some(names("s", 40));
+    config.left_y.categories = Some(names("g", 10));
+    let series = SeriesConfig::new(
+        "tiles",
+        "tile.col",
+        "tile.row",
+        DataRenderType::TileMatrix(
+            TileMatrixSeries::new(vec![
+                TileGlyph::new("Amplification", Color::from_rgb8(200, 40, 40)),
+                TileGlyph::new("Deletion", Color::from_rgb8(40, 40, 200)),
+                TileGlyph::new("Missense", Color::from_rgb8(40, 160, 40)).with_bounds([
+                    0.0,
+                    1.0 / 3.0,
+                    1.0,
+                    2.0 / 3.0,
+                ]),
+            ])
+            .with_glyph_column(Some("tile.glyph".into()))
+            .with_background(Some(Color::from_rgb8(220, 220, 220)))
+            .with_cell_gap([2.0, 2.0]),
+        ),
+    );
+    (config, vec![series])
+}
+
 fn now() -> f64 {
     js_sys::eval("performance.now()").unwrap().as_f64().unwrap()
 }
@@ -732,6 +781,7 @@ async fn first_frame_and_first_pick() {
         "vector-fit" => vector_columns(),
         "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" => genomic_columns(),
         "ribbon-bands" | "ribbon-genomic" | "ribbon-chords" | "ribbon-arcs" => ribbon_columns(),
+        "tiles" => tile_columns(),
         _ => Vec::new(),
     };
     for (k, (id, values)) in scene_columns.into_iter().enumerate() {

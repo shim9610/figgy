@@ -705,7 +705,7 @@ thread_local! {
 }
 
 /// The precise pipelines (`TargetPipelines::precise`, #341).
-pub(in crate::renderer) const PRECISE_PIPELINES: usize = 45;
+pub(in crate::renderer) const PRECISE_PIPELINES: usize = 47;
 
 /// One of a target's precise (unstyled) pipelines (`TargetPipelines::precise`,
 /// #341): the one table that frame preparation, the prewarm and the format
@@ -777,11 +777,15 @@ pub(in crate::renderer) enum PrecisePipeline {
     /// The value labels of range bar series (#626).
     ValueLabelRange = 43,
     ValueLabelRangeSelection = 44,
+    /// The cells and glyphs of a tile matrix series (#648).
+    TileMatrix = 45,
+    /// The picked entry's highlight.
+    TileMatrixSelection = 46,
 }
 
 // `TargetPipelines::precise` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(PrecisePipeline::ValueLabelRangeSelection as usize + 1 == PRECISE_PIPELINES);
+const _: () = assert!(PrecisePipeline::TileMatrixSelection as usize + 1 == PRECISE_PIPELINES);
 
 impl PrecisePipeline {
     /// Every kind, in the order the prewarm creates them.
@@ -831,6 +835,8 @@ impl PrecisePipeline {
         Self::ContourLabel,
         Self::RangeLink,
         Self::RangeLinkSelection,
+        Self::TileMatrix,
+        Self::TileMatrixSelection,
     ];
 
     /// The prewarm's progress stage for this kind (#299).
@@ -881,6 +887,8 @@ impl PrecisePipeline {
             Self::ContourLabel => "contour labels",
             Self::RangeLink => "range links",
             Self::RangeLinkSelection => "selected range link",
+            Self::TileMatrix => "tile matrix",
+            Self::TileMatrixSelection => "selected tile matrix entry",
         }
     }
 
@@ -934,6 +942,8 @@ impl PrecisePipeline {
             Self::ContourLabel => "figgy contour label pipeline",
             Self::RangeLink => "figgy range link columnar pipeline",
             Self::RangeLinkSelection => "figgy selected range link columnar pipeline",
+            Self::TileMatrix => "figgy tile matrix pipeline",
+            Self::TileMatrixSelection => "figgy selected tile matrix entry pipeline",
         }
     }
 
@@ -993,6 +1003,8 @@ impl PrecisePipeline {
                 || !matches!(self, Self::Errorbar | Self::ErrorbarMapped))
             && (cfg!(feature = "parallel")
                 || !matches!(self, Self::LineParallel | Self::LineParallelSelection))
+            && (cfg!(feature = "tile_matrix")
+                || !matches!(self, Self::TileMatrix | Self::TileMatrixSelection))
     }
 
     /// The lane mask of this kind's draw when every column it binds is
@@ -1066,6 +1078,7 @@ impl PrecisePipeline {
             Self::FieldSelectionLabelled => "field_selection_labelled",
             Self::ContourLabel => "contour_label",
             Self::RangeLink | Self::RangeLinkSelection => "bar_range_link",
+            Self::TileMatrix | Self::TileMatrixSelection => "tile_matrix",
         }
     }
 
@@ -1499,6 +1512,16 @@ pub(super) fn create_precise_pipeline(
             shaders.bar(),
             ("vs_box_point_selection", "fs_box_point_selection"),
         ),
+        #[cfg(feature = "tile_matrix")]
+        K::TileMatrix => category_axis(shaders.tile_matrix(), ("vs_tile_matrix", "fs_tile_matrix")),
+        #[cfg(feature = "tile_matrix")]
+        K::TileMatrixSelection => category_axis(
+            shaders.tile_matrix(),
+            ("vs_tile_matrix_selection", "fs_tile_matrix_selection"),
+        ),
+        // Without the `tile_matrix` feature no series draws these (#648).
+        #[cfg(not(feature = "tile_matrix"))]
+        K::TileMatrix | K::TileMatrixSelection => return None,
         // Without the `bar` feature no series draws these (#620).
         #[cfg(not(feature = "bar"))]
         K::Bar

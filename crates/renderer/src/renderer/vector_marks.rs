@@ -845,7 +845,12 @@ impl<'a> EmitSource<'a> {
             ),
             BarLayerKind::Violins => (EmitEntry::Violins, VIOLIN_RECORDS),
             BarLayerKind::BoxPoints => (EmitEntry::BoxPoints, 1),
-            BarLayerKind::Histogram | BarLayerKind::RangeLinks | BarLayerKind::Ribbons => {
+            // A tile matrix has no emit entry (#648): `check_marks_panel`
+            // refuses its panel.
+            BarLayerKind::Histogram
+            | BarLayerKind::RangeLinks
+            | BarLayerKind::TileMatrix
+            | BarLayerKind::Ribbons => {
                 return None;
             }
         };
@@ -949,7 +954,9 @@ impl<'a> EmitSource<'a> {
                 (EmitEntry::BoxPlotSelection, BOX_HIGHLIGHT_RECORDS)
             }
             data_render::BarLayerKind::Violins => (EmitEntry::ViolinSelection, VIOLIN_RECORDS),
-            data_render::BarLayerKind::RangeLinks | data_render::BarLayerKind::Ribbons => {
+            data_render::BarLayerKind::RangeLinks
+            | data_render::BarLayerKind::TileMatrix
+            | data_render::BarLayerKind::Ribbons => {
                 return None;
             }
         };

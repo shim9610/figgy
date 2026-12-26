@@ -17,7 +17,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "ribbon"]
+default = ["feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "tile_matrix", "ribbon"]
 # Series kinds (#620), forwarded to the renderer; on by default.
 # Feynman diagrams.
 feynman = ["renderer/feynman"]
@@ -49,6 +49,8 @@ ternary = ["renderer/ternary"]
 genomic = ["renderer/genomic"]
 # Ribbons and arcs between intervals (#649).
 ribbon = ["renderer/ribbon"]
+# Tile matrix series (#648).
+tile_matrix = ["renderer/tile_matrix"]
 # Streamed sources and streaming charts (#620).
 streaming = ["renderer/streaming"]
 # Map charts on the page (#699): PMTiles archives read over byte ranges.
