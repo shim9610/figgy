@@ -573,6 +573,8 @@ mod serde_tests {
             x_column: "x".into(),
             y_column: "y".into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::Vector(VectorSeries {
                 components: VectorComponents::Points {
                     u: "u".into(),
@@ -1311,6 +1313,8 @@ mod category_bar_tests {
             x_column: "positions".into(),
             y_column: format!("{id}.values"),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::CategoryBars(CategoryBarSeries {
                 color: Color::from_rgb8(40, 120, 200),
                 style: crate::defaults::category_bar_style(),
@@ -1352,6 +1356,82 @@ mod category_bar_tests {
             unreachable!()
         };
         labels
+    }
+
+    /// `chart(3)` with an overlay drawing `overlay` and `bar_groups` in
+    /// `mode` with `across_layers` on.
+    fn across(mode: CategoryBarMode, overlay: &[&str]) -> Config {
+        let mut config = chart(3);
+        config.bar_groups = Some(
+            crate::defaults::bar_groups()
+                .with_mode(mode)
+                .with_across_layers(true),
+        );
+        let mut layer = OverlayLayer::new();
+        layer.series = overlay.iter().map(|s| s.to_string()).collect();
+        config.overlays.push(layer);
+        config
+    }
+
+    #[test]
+    fn bar_slots_follow_the_series_list_across_layers() {
+        let list = [bars("a"), bars("b"), bars("c"), bars("d")];
+        // Grouped: one slot per series, in list order, whichever layer.
+        let config = across(CategoryBarMode::Grouped, &["b", "d"]);
+        let slots: Vec<_> = list
+            .iter()
+            .map(|s| config.bar_slot(&list, &s.series_id))
+            .collect();
+        assert_eq!(slots, [0, 1, 2, 3].map(|k| Some((k, 4))));
+        // Stacked: one slot per layer, by its first bar series; the base
+        // layer's first series comes first here.
+        let config = across(CategoryBarMode::Stacked, &["b", "d"]);
+        for (id, slot) in [("a", 0), ("b", 1), ("c", 0), ("d", 1)] {
+            assert_eq!(config.bar_slot(&list, id), Some((slot, 2)), "{id}");
+        }
+        let config = across(CategoryBarMode::PercentStacked, &["a"]);
+        for (id, slot) in [("a", 0), ("b", 1), ("c", 1), ("d", 1)] {
+            assert_eq!(config.bar_slot(&list, id), Some((slot, 2)), "{id}");
+        }
+        // An overlay without bars takes no slot.
+        let config = across(CategoryBarMode::Stacked, &["x"]);
+        assert_eq!(config.bar_slot(&list, "a"), Some((0, 1)));
+        // Off, or without overlays: each layer places its own.
+        let mut off = across(CategoryBarMode::Grouped, &["b"]);
+        off.bar_groups = Some(crate::defaults::bar_groups());
+        assert_eq!(off.bar_slot(&list, "b"), None);
+        let mut alone = across(CategoryBarMode::Grouped, &[]);
+        alone.overlays.clear();
+        assert_eq!(alone.bar_slot(&list, "a"), None);
+        // Not a bar series, or not in the list.
+        assert_eq!(config.bar_slot(&list, "missing"), None);
+    }
+
+    #[test]
+    fn bar_slots_count_each_kind_on_its_own() {
+        let mut boxes = bars("box");
+        boxes.render_type = DataRenderType::BoxPlot(BoxSeries::new(Color::BLACK));
+        let list = [bars("a"), boxes.clone(), bars("b")];
+        let config = across(CategoryBarMode::Grouped, &["b", "box"]);
+        assert_eq!(config.bar_slot(&list, "a"), Some((0, 2)));
+        assert_eq!(config.bar_slot(&list, "b"), Some((1, 2)));
+        assert_eq!(config.bar_slot(&list, "box"), Some((0, 1)));
+    }
+
+    #[test]
+    fn bars_across_layers_need_the_charts_x_axis() {
+        let list = [bars("a"), bars("b")];
+        let mut config = across(CategoryBarMode::Grouped, &["b"]);
+        assert_eq!(config.validate_category_bars(&list), Ok(()));
+        config.overlays[0].link_x = false;
+        config.overlays[0].x_axis.categories = Some(categories(3).into());
+        assert_eq!(
+            config.validate_category_bars(&list),
+            Err(crate::RuleKind::BarLayersOwnX)
+        );
+        // Off, the overlay is a group of its own as before.
+        config.bar_groups = Some(crate::defaults::bar_groups());
+        assert_eq!(config.validate_category_bars(&list), Ok(()));
     }
 
     #[test]
@@ -1818,6 +1898,7 @@ mod category_bar_tests {
             direction: CategoryBarDirection::Horizontal,
             group_width: 0.5,
             bar_gap: 2.0,
+            across_layers: false,
         });
         edited.bottom_x.cross_at = Some(0.0);
         let text = serde_json::to_string(&edited).unwrap();
@@ -1870,6 +1951,7 @@ mod category_bar_tests {
             direction: CategoryBarDirection::Vertical,
             group_width: 0.6,
             bar_gap: 3.0,
+            across_layers: false,
         });
         config.bottom_x.cross_at = Some(1.5);
         let scaled = config.scaled(2.0);
@@ -1913,6 +1995,8 @@ mod box_plot_tests {
             x_column: "positions".into(),
             y_column: format!("{id}.record"),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::BoxPlot(BoxSeries {
                 color: Color::from_rgb8(40, 120, 200),
                 style: crate::defaults::box_plot_style(),
@@ -2090,6 +2174,7 @@ mod box_plot_tests {
             marker: None,
             text_scale: Default::default(),
             anchor: None,
+            dock: None,
         });
         // The subplot's own groups decide: stacked there is rejected.
         assert!(config.validate_box_plots(&[boxes("a")]).is_ok());
@@ -2528,6 +2613,8 @@ mod radar_tests {
             x_column: "positions".into(),
             y_column: format!("values.{id}"),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::Radar(RadarPolygonSeries {
                 color: Color::from_rgb8(40, 120, 200),
                 style: crate::defaults::radar_series_style(),
@@ -2852,6 +2939,8 @@ mod step_selection_tests {
             x_column: x.into(),
             y_column: y.into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type,
         }
     }
@@ -3367,6 +3456,8 @@ mod streamline_tests {
             x_column: "x".into(),
             y_column: "y".into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::Streamlines(StreamlineSeries {
                 line: DataLineStyleConfig {
                     line_width: 1.5,
@@ -3514,6 +3605,8 @@ mod range_bar_tests {
             x_column: "pos".into(),
             y_column: format!("{id}.end"),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::RangeBars(RangeBarSeries {
                 color: Color::from_rgb8(40, 120, 200),
                 style: crate::defaults::category_bar_style(),
@@ -3524,6 +3617,7 @@ mod range_bar_tests {
                 connector: None,
                 slot_width: None,
                 labels: crate::defaults::category_bar_series_labels(),
+                overrides: None,
             }),
         }
     }
@@ -3935,6 +4029,8 @@ mod range_bar_tests {
             x_column: String::new().into(),
             y_column: String::new().into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::RangeLinks(RangeLinkSeries {
                 bars: "one".into(),
                 color: Color::from_rgb8(212, 162, 76),
@@ -4322,6 +4418,8 @@ mod hexagonal_tests {
             series_id: "hex".into(),
             source_id: None,
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             label: None,
             x_column: "x".into(),
             y_column: "y".into(),
@@ -4475,6 +4573,8 @@ mod image_tests {
             series_id: "img".into(),
             source_id: None,
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             label: None,
             x_column: "x".into(),
             y_column: "y".into(),
@@ -4547,6 +4647,120 @@ mod image_tests {
             three_d.validate_view3d_series(&flat),
             Err(crate::RuleKind::View3dImage),
             "the 3D rules reject it too, whichever runs first"
+        );
+    }
+}
+
+/// A genomic series names its segment columns among the columns it reads,
+/// so removing one removes the series (#645).
+#[test]
+fn segment_columns_are_visited_with_the_series() {
+    let series = SeriesConfig::new(
+        "genes",
+        "pos",
+        "value",
+        DataRenderType::Xy(XySeries::scatter(
+            crate::defaults::data_scatter_style_config(),
+        )),
+    )
+    .with_x_segment_column(Some("chrom".into()))
+    .with_y_segment_column(Some("row".into()));
+    let mut visited = Vec::new();
+    series.visit_columns(&mut |id| visited.push(id));
+    assert_eq!(visited, ["pos", "value", "chrom", "row"]);
+}
+
+/// #796: a box override's violin style and a range bar series' overrides
+/// are omitted from JSON when unset, read back unchanged, and validate.
+#[cfg(all(feature = "serde", feature = "bar"))]
+mod group_style_override_tests {
+    use super::*;
+
+    #[test]
+    fn violin_overrides_are_additive_and_validate() {
+        let plain = BoxPlotOverride::new(BoxPlotTarget::new("a", "s"));
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(json.get("violin").is_none(), "{json}");
+        let styled = plain.clone().with_violin(Some(
+            ViolinStyle::new()
+                .with_outline(true)
+                .with_outline_width(3.0)
+                .with_outline_color(Color::new(0.0, 0.0, 1.0, 1.0)),
+        ));
+        let text = serde_json::to_string(&styled).unwrap();
+        assert_eq!(
+            serde_json::from_str::<BoxPlotOverride>(&text).unwrap(),
+            styled
+        );
+        let older: BoxPlotOverride =
+            serde_json::from_str(r#"{"target":{"category_id":"a","series_id":"s"},"color":null,"style":null,"labels":null}"#)
+                .unwrap();
+        assert_eq!(older, plain);
+
+        let mut wide = ViolinStyle::new();
+        wide.outline_width = 9.0;
+        assert_eq!(wide.validate_rule(), Err(crate::RuleKind::ViolinOutline));
+    }
+
+    #[test]
+    fn range_bar_overrides_are_additive_and_validate() {
+        let series = |overrides, color_by| {
+            SeriesConfig::new(
+                "r",
+                "pos",
+                "end",
+                DataRenderType::RangeBars(
+                    RangeBarSeries::new(Color::new(1.0, 0.0, 0.0, 1.0), "start")
+                        .with_color_by(color_by)
+                        .with_overrides(overrides),
+                ),
+            )
+        };
+        let plain = series(None, RangeColor::Single);
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(
+            json["render_type"]["RangeBars"].get("overrides").is_none(),
+            "{json}"
+        );
+        let one = RangeBarOverride::new(2)
+            .with_color(Some(Color::new(0.0, 1.0, 0.0, 1.0)))
+            .with_style(Some(
+                CategoryBarStyle::new().with_material(crate::Material::Hatch),
+            ));
+        let styled = series(Some(vec![one.clone()]), RangeColor::Single);
+        let text = serde_json::to_string(&styled).unwrap();
+        assert_eq!(serde_json::from_str::<SeriesConfig>(&text).unwrap(), styled);
+        let bare = serde_json::to_value(RangeBarOverride::new(4)).unwrap();
+        assert_eq!(bare, serde_json::json!({ "row": 4 }));
+        assert_eq!(validate_range_bar_series(&styled), Ok(()));
+
+        let by_row = series(
+            Some(vec![one.clone()]),
+            RangeColor::ByRow {
+                colors: vec![Color::new(0.0, 0.0, 1.0, 1.0)],
+            },
+        );
+        assert_eq!(
+            validate_range_bar_series(&by_row),
+            Err(crate::RuleKind::RangeBarOverrideColor)
+        );
+        // A style alone is welcome under any mode.
+        let style_only = series(
+            Some(vec![RangeBarOverride::new(0).with_style(one.style.clone())]),
+            RangeColor::ByRow {
+                colors: vec![Color::new(0.0, 0.0, 1.0, 1.0)],
+            },
+        );
+        assert_eq!(validate_range_bar_series(&style_only), Ok(()));
+        let translucent = series(
+            Some(vec![
+                RangeBarOverride::new(0).with_color(Some(Color::new(0.0, 1.0, 0.0, 0.5))),
+            ]),
+            RangeColor::Single,
+        );
+        assert_eq!(
+            validate_range_bar_series(&translucent),
+            Err(crate::RuleKind::RangeBarColor)
         );
     }
 }

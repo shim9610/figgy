@@ -485,6 +485,8 @@ mod tests {
             x_column: "a".into(),
             y_column: "b".into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type,
         }
     }
@@ -911,4 +913,32 @@ mod tests {
             (at.rotation_center.0 + 5.0, at.rotation_center.1 - 7.0)
         );
     }
+}
+
+/// Without the `ternary` feature a ternary chart and a ternary series are
+/// refused by name (#620).
+#[cfg(all(test, feature = "helpers", not(feature = "ternary")))]
+#[test]
+fn a_ternary_chart_and_series_are_refused_without_the_feature() {
+    let mut config = crate::defaults::config();
+    config.set_ternary(Some(TernaryOptions::new()));
+    let error = config.validate_chart().unwrap_err();
+    assert_eq!(error.field, "ternary");
+    assert_eq!(
+        error.kind,
+        crate::RuleKind::FeatureDisabled {
+            feature: "ternary".into()
+        }
+    );
+    let series = crate::SeriesConfig::ternary("abc", "a", "b", "c");
+    let error = crate::defaults::config()
+        .validate_series(&[series])
+        .unwrap_err();
+    assert_eq!(error.series_id.as_deref(), Some("abc"));
+    assert_eq!(
+        error.kind,
+        crate::RuleKind::FeatureDisabled {
+            feature: "ternary".into()
+        }
+    );
 }

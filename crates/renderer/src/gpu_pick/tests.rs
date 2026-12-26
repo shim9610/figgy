@@ -672,15 +672,21 @@ fn streamed_exact_matches_resident_at_seams_with_global_styles_and_ties() {
                             let owned = chunk_size.min(xs.len() - start);
                             let end = (start + owned + 1).min(xs.len());
                             let len = end - start;
+                            // Each column is `[header][pairs]` (#630).
+                            let header =
+                                [[f32::from_bits(2), 0.0], [f32::from_bits(len as u32), 0.0]];
                             let mut pairs = Vec::new();
+                            pairs.extend_from_slice(&header);
                             for value in &xs[start..end] {
                                 let (hi, lo) = split_f64_to_f32_pair(*value);
                                 pairs.push([hi, lo]);
                             }
+                            pairs.extend_from_slice(&header);
                             for value in &ys[start..end] {
                                 let (hi, lo) = split_f64_to_f32_pair(*value);
                                 pairs.push([hi, lo]);
                             }
+                            pairs.extend_from_slice(&header);
                             for value in &style[start..end] {
                                 pairs.push([*value, 0.0]);
                             }
@@ -696,9 +702,11 @@ fn streamed_exact_matches_resident_at_seams_with_global_styles_and_ties() {
                             .unwrap();
                             let handle = |column| ColumnHandle {
                                 generation: 0,
-                                offset: (column * len * 8) as u64,
+                                offset: (column * (len * 8 + 16) + 16) as u64,
                                 byte_size: (len * 8) as u64,
                                 len_values: len,
+                                lanes: crate::ColumnLanes::Pair,
+                                first: 0,
                             };
                             let mut encoder = device.create_command_encoder(&Default::default());
                             if let Some(charge) = stream
@@ -759,11 +767,19 @@ fn streamed_gates_keep_boundary_segment_and_exclude_unowned_halo() {
         return;
     };
     let count = GPU_PICK_DIRECT_SCAN_POINTS as usize + 2;
-    let mut pairs = vec![[f32::NAN, 0.0]; count * 2];
-    pairs[count - 2] = [1.0, 0.0];
-    pairs[count - 1] = [9.0, 0.0];
-    pairs[2 * count - 2] = [5.0, 0.0];
-    pairs[2 * count - 1] = [5.0, 0.0];
+    // Two columns, each `[header][pairs]` (#630): x values at pair 2, y
+    // values at pair `count + 4`.
+    let header = [
+        [f32::from_bits(2), 0.0],
+        [f32::from_bits(count as u32), 0.0],
+    ];
+    let mut pairs = vec![[f32::NAN, 0.0]; count * 2 + 4];
+    pairs[..2].copy_from_slice(&header);
+    pairs[count + 2..count + 4].copy_from_slice(&header);
+    pairs[count] = [1.0, 0.0];
+    pairs[count + 1] = [9.0, 0.0];
+    pairs[2 * count + 2] = [5.0, 0.0];
+    pairs[2 * count + 3] = [5.0, 0.0];
     let buffer = charged_buffer_init(
         &ChargeTally::new(),
         &device,
@@ -777,15 +793,19 @@ fn streamed_gates_keep_boundary_segment_and_exclude_unowned_halo() {
     let columns = GpuStreamPickColumns {
         x: ColumnHandle {
             generation: 0,
-            offset: 0,
+            offset: 16,
             byte_size: count as u64 * 8,
             len_values: count,
+            lanes: crate::ColumnLanes::Pair,
+            first: 0,
         },
         y: ColumnHandle {
             generation: 0,
-            offset: count as u64 * 8,
+            offset: count as u64 * 8 + 32,
             byte_size: count as u64 * 8,
             len_values: count,
+            lanes: crate::ColumnLanes::Pair,
+            first: 0,
         },
         style_index: None,
         size_value: None,
@@ -3487,9 +3507,14 @@ fn assembled_pick_shaders_start_with_the_core_and_use_every_fragment() {
             assert_eq!(last, "gpu_pick/exact_entry.wgsl", "{shader:?}");
         }
     }
-    // The nearest-datum modules (#381) start with the core too and end with
-    // the kernel.
-    for (label, by_set) in [super::NEAREST_PICK_MODULE, super::NEAREST_PICK_3D_MODULE] {
+    // The nearest-datum modules (#381, the molecule bonds' #560) start with
+    // the core too and end with the kernel.
+    for (label, by_set) in [
+        super::NEAREST_PICK_MODULE,
+        super::NEAREST_PICK_3D_MODULE,
+        super::NEAREST_PICK_BOND_3D_MODULE,
+        super::NEAREST_PICK_GENOMIC_MODULE,
+    ] {
         let fragments = by_set.full.fragments;
         assert_eq!(fragments[0], "gpu_pick/core.wgsl", "{label}");
         assert_eq!(
@@ -3520,9 +3545,10 @@ fn assembled_pick_shaders_start_with_the_core_and_use_every_fragment() {
 /// (its uniform takes the binding the pick's pool holds), `style.wgsl` (the
 /// pick reads its own style rows), `arc_walk.wgsl` (the arc-driven passes'
 /// group 3), `project_3d.wgsl` (the camera of a 3D chart, whose marks
-/// the 1×1 ID pick answers, #132) and `data_pick.wgsl` (the typed data
-/// pick's query, which the line module's parallel row pick reads, #141)
-/// are the draw's alone.
+/// the 1×1 ID pick answers, #132), `data_pick.wgsl` (the typed data
+/// pick's query, which the line module's parallel row pick reads, #141),
+/// and `view_depth.wgsl` and `depth_cue.wgsl` (the 3D composite's depth
+/// cue, #564) are the draw's alone.
 #[test]
 fn pick_modules_splice_their_draw_modules_common_fragments() {
     use std::collections::BTreeSet;
@@ -3532,13 +3558,16 @@ fn pick_modules_splice_their_draw_modules_common_fragments() {
     // markers and strokes are picked by `surface_pick` through the draw's
     // own 3D entries, never by this scan. And `data_pick.wgsl`: the line
     // module's `pick_parallel` is a typed data pick (`gpu_data_pick`), and
-    // a parallel row is never a point of this scan.
-    const DRAW_ONLY: [&str; 5] = [
+    // a parallel row is never a point of this scan. The depth cue and its
+    // linear depth (#564) colour the 3D composite only.
+    const DRAW_ONLY: [&str; 7] = [
         "data_render/common/transform.wgsl",
         "data_render/common/style.wgsl",
         "data_render/common/arc_walk.wgsl",
         "data_render/common/project_3d.wgsl",
         "data_render/common/data_pick.wgsl",
+        "data_render/common/view_depth.wgsl",
+        "data_render/common/depth_cue.wgsl",
     ];
     let common = |fragments: &[&'static str]| -> BTreeSet<&'static str> {
         fragments
@@ -3571,6 +3600,9 @@ fn pick_modules_splice_their_draw_modules_common_fragments() {
             assert!(draw("bar").contains("data_render/common/category_jitter.wgsl"));
             expected.insert("data_render/common/category_jitter.wgsl");
         }
+        // Every pick shader reads its columns from the pool through their
+        // headers (#630); a vertex-buffer draw module binds them instead.
+        expected.insert("data_render/common/column_lanes.wgsl");
         assert!(!expected.is_empty(), "{shader:?}");
         assert_eq!(
             common(shader.fragments()),
@@ -3591,7 +3623,7 @@ fn device_limit_check_covers_the_exact_pass_bindings() {
     assert_eq!(EXACT_LAYOUT.len(), 3);
     for shader in PickShader::EXACT {
         let source = shader.source();
-        let module = wgpu::naga::front::wgsl::parse_str(source).unwrap();
+        let module = wgpu::naga::front::wgsl::parse_str(&source).unwrap();
         let info = Validator::new(ValidationFlags::all(), Capabilities::all())
             .validate(&module)
             .unwrap();

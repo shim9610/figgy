@@ -13,10 +13,13 @@ use std::collections::HashMap;
 
 use swash::FontRef;
 
-use super::{PathPaint, VectorOut, segment_is_finite};
+use super::marks::{Marker, MarkerKind, MarkerOutline};
+use super::{
+    EMPTY_BOUNDS, Emphases, Emphasis, PathPaint, VectorOut, grow_bounds, segment_is_finite,
+};
 use crate::color::Color;
 use crate::error::Result;
-use crate::layout::Rect;
+use crate::layout::{Rect, RectF};
 use crate::renderer::{RasterImage, encode_png};
 use crate::sketch::PathSegment;
 
@@ -134,13 +137,16 @@ fn push_segment(out: &mut String, segment: PathSegment) {
 /// id.
 type GlyphKey = (swash::CacheKey, u32, u16, bool);
 
-/// An opaque stroke's paint: colour, width and dash, compared bit for bit.
+/// An opaque stroke's paint: colour, width, dash and dash offset, compared
+/// bit for bit.
 #[derive(Clone, Copy, PartialEq)]
 struct StrokeKey {
     color: [u32; 3],
     width: u32,
     dash: [u32; 8],
     dash_len: usize,
+    dash_offset: u32,
+    round: bool,
 }
 
 impl StrokeKey {
@@ -148,7 +154,14 @@ impl StrokeKey {
     /// the previous path of the same paint without changing a pixel, since
     /// opaque overlaps cover the same either way.
     fn of(paint: &PathPaint<'_>) -> Option<Self> {
-        let PathPaint::Stroke { color, width, dash } = *paint else {
+        let PathPaint::Stroke {
+            color,
+            width,
+            dash,
+            dash_offset,
+            round,
+        } = *paint
+        else {
             return None;
         };
         if color.a < 1.0 || dash.len() > 8 {
@@ -163,6 +176,8 @@ impl StrokeKey {
             width: width.to_bits(),
             dash: bits,
             dash_len: dash.len(),
+            dash_offset: dash_offset.to_bits(),
+            round,
         })
     }
 }
@@ -189,11 +204,25 @@ pub(crate) struct SvgOut {
     /// The glyph outlines, written once each.
     defs: String,
     glyphs: HashMap<GlyphKey, u32>,
+    /// The data markers' outlines (#752), written once each at unit radius:
+    /// the outline slot and its arm per unit radius (zero for an outline
+    /// without arms) to the `<defs>` id.
+    markers: HashMap<(u32, u32), u32>,
     path: Option<OpenPath>,
     /// The last path's stroke key and where its text ends: a path of the
     /// same opaque stroke right after it joins it as more subpaths.
     last: Option<(StrokeKey, usize)>,
     clips: u32,
+    /// The emphasis paths and markers are written under (#752), and the
+    /// bounds of the open path's points.
+    emphasis: Option<Emphasis>,
+    /// Every emphasis region by its clip's number, and the clips of earlier
+    /// regions the current pass has open.
+    emphases: Emphases<u32>,
+    pass_clips: u32,
+    /// The current emphasis pass.
+    pass: usize,
+    bounds: [f32; 4],
 }
 
 impl SvgOut {
@@ -217,9 +246,15 @@ impl SvgOut {
             defs_at,
             defs: String::new(),
             glyphs: HashMap::new(),
+            markers: HashMap::new(),
             path: None,
             last: None,
             clips: 0,
+            emphasis: None,
+            emphases: Emphases::new(),
+            pass_clips: 0,
+            pass: 0,
+            bounds: EMPTY_BOUNDS,
         }
     }
 
@@ -254,8 +289,172 @@ impl SvgOut {
     }
 }
 
+impl SvgOut {
+    /// The `<defs>` id of `outline` at unit radius with arms `arm` wide,
+    /// written on first use.
+    fn marker_id(&mut self, outline: &MarkerOutline, arm: f32) -> u32 {
+        let key = (outline.slot, arm.to_bits());
+        if let Some(id) = self.markers.get(&key) {
+            return *id;
+        }
+        let id = self.markers.len() as u32 + 1;
+        self.markers.insert(key, id);
+        put(&mut self.defs, format_args!("<path id=\"m{id}\" d=\""));
+        let defs = &mut self.defs;
+        outline.path([0.0, 0.0], 1.0, arm, &mut |segment| {
+            if segment_is_finite(&segment) {
+                push_segment(defs, segment);
+            }
+        });
+        self.defs.push_str("\"/>\n");
+        id
+    }
+
+    /// ` fill="…"` or ` fill="none" stroke="…" stroke-width="…"` for a
+    /// marker of `color`. A stroke has round caps and joins: the draw
+    /// strokes the outline's distance field, whose ends and outer corners
+    /// are round.
+    fn marker_paint(&mut self, color: Color, stroke: Option<f32>) {
+        let svg = &mut self.svg;
+        match stroke {
+            None => {
+                svg.push_str(" fill=\"");
+                push_color(svg, color);
+                svg.push('"');
+                push_opacity(svg, "fill-opacity", color);
+            }
+            Some(width) => {
+                svg.push_str(" fill=\"none\" stroke=\"");
+                push_color(svg, color);
+                svg.push_str("\" stroke-width=\"");
+                push_num(svg, width);
+                svg.push_str("\" stroke-linecap=\"round\" stroke-linejoin=\"round\"");
+                push_opacity(svg, "stroke-opacity", color);
+            }
+        }
+    }
+
+    fn circle(&mut self, center: [f32; 2], radius: f32, color: Color, stroke: Option<f32>) {
+        self.svg.push_str("<circle cx=\"");
+        push_num(&mut self.svg, center[0]);
+        self.svg.push_str("\" cy=\"");
+        push_num(&mut self.svg, center[1]);
+        self.svg.push_str("\" r=\"");
+        push_num(&mut self.svg, radius);
+        self.svg.push('"');
+        self.marker_paint(color, stroke);
+        self.svg.push_str("/>\n");
+    }
+}
+
+impl SvgOut {
+    /// Close the clips of the current emphasis pass.
+    fn close_pass_clips(&mut self) {
+        for _ in 0..std::mem::take(&mut self.pass_clips) {
+            self.svg.push_str("</g>\n");
+        }
+    }
+}
+
 impl VectorOut for SvgOut {
+    /// A circle as `<circle>`; every other shape as a `<use>` of its
+    /// outline at unit radius, scaled to the marker's radius, with the
+    /// stroke width divided by it so an outline keeps its width.
+    fn marker(&mut self, marker: &Marker<'_>) {
+        let [x, y] = marker.center;
+        if !(x.is_finite() && y.is_finite()) {
+            return;
+        }
+        let mut marker = *marker;
+        if let Some(emphasis) = self.emphasis {
+            let reach = match marker.kind {
+                MarkerKind::Ring { radius, width } => radius + width,
+                MarkerKind::Shape {
+                    radius,
+                    arm,
+                    stroke_half,
+                    ..
+                } => 2.0 * radius + arm + stroke_half,
+            };
+            if !emphasis.writes() || !emphasis.meets([x - reach, y - reach, x + reach, y + reach]) {
+                return;
+            }
+            marker.color = emphasis.color(marker.color);
+        }
+        // A marker ends the path run a stroke could join.
+        self.last = None;
+        match marker.kind {
+            MarkerKind::Ring { radius, width } => {
+                if radius.is_finite() && width.is_finite() {
+                    self.circle(marker.center, radius, marker.color, Some(width));
+                }
+            }
+            MarkerKind::Shape {
+                outline,
+                radius,
+                arm,
+                filled,
+                stroke_half,
+            } => {
+                if !(radius.is_finite() && radius >= 0.0 && arm.is_finite()) {
+                    return;
+                }
+                let stroke = (!filled || outline.segments).then_some(2.0 * stroke_half);
+                if radius == 0.0 {
+                    // The stroke of an outline shrunk to its centre is a
+                    // disc of the stroke's half width; a fill covers
+                    // nothing.
+                    if stroke.is_some() {
+                        self.circle(marker.center, stroke_half, marker.color, None);
+                    }
+                    return;
+                }
+                if outline.circle {
+                    self.circle(marker.center, radius, marker.color, stroke);
+                    return;
+                }
+                let unit_arm = if outline.radius_only() {
+                    0.0
+                } else {
+                    arm / radius
+                };
+                let id = self.marker_id(outline, unit_arm);
+                put(
+                    &mut self.svg,
+                    format_args!("<use xlink:href=\"#m{id}\" transform=\"matrix("),
+                );
+                push_num(&mut self.svg, radius);
+                self.svg.push_str(" 0 0 ");
+                push_num(&mut self.svg, radius);
+                self.svg.push(' ');
+                push_num(&mut self.svg, x);
+                self.svg.push(' ');
+                push_num(&mut self.svg, y);
+                self.svg.push_str(")\"");
+                self.marker_paint(marker.color, stroke.map(|w| w / radius));
+                self.svg.push_str("/>\n");
+            }
+        }
+    }
+
     fn begin_path(&mut self, paint: PathPaint<'_>) {
+        self.bounds = EMPTY_BOUNDS;
+        let paint = match self.emphasis {
+            Some(emphasis) if !emphasis.writes() => {
+                // Nothing under an empty emphasis: a path that draws
+                // nothing.
+                self.path = Some(OpenPath {
+                    start: self.svg.len(),
+                    valid: false,
+                    segments: 0,
+                    joined: false,
+                    key: None,
+                });
+                return;
+            }
+            Some(emphasis) => emphasis.paint(paint),
+            None => paint,
+        };
         let key = StrokeKey::of(&paint);
         if let (Some(key), Some((last, end))) = (key, self.last)
             && key == last
@@ -287,13 +486,22 @@ impl VectorOut for SvgOut {
                 svg.push('"');
                 push_opacity(svg, "fill-opacity", color);
             }
-            PathPaint::Stroke { color, width, dash } => {
+            PathPaint::Stroke {
+                color,
+                width,
+                dash,
+                dash_offset,
+                round,
+            } => {
                 svg.push_str(" fill=\"none\" stroke=\"");
                 push_color(svg, color);
                 svg.push_str("\" stroke-width=\"");
                 push_num(svg, width);
                 svg.push('"');
                 push_opacity(svg, "stroke-opacity", color);
+                if round {
+                    svg.push_str(" stroke-linecap=\"round\" stroke-linejoin=\"round\"");
+                }
                 if !dash.is_empty() {
                     svg.push_str(" stroke-dasharray=\"");
                     for (i, d) in dash.iter().enumerate() {
@@ -303,6 +511,11 @@ impl VectorOut for SvgOut {
                         push_num(svg, *d);
                     }
                     svg.push('"');
+                    if dash_offset != 0.0 {
+                        svg.push_str(" stroke-dashoffset=\"");
+                        push_num(svg, dash_offset);
+                        svg.push('"');
+                    }
                 }
             }
         }
@@ -315,6 +528,9 @@ impl VectorOut for SvgOut {
         };
         path.valid &= segment_is_finite(&segment);
         if path.valid {
+            if self.emphasis.is_some() {
+                grow_bounds(&mut self.bounds, &segment);
+            }
             push_segment(&mut self.svg, segment);
             path.segments += 1;
         }
@@ -324,7 +540,8 @@ impl VectorOut for SvgOut {
         let Some(path) = self.path.take() else {
             return;
         };
-        if !path.valid || path.segments == 0 {
+        let outside = self.emphasis.is_some_and(|e| !e.meets(self.bounds));
+        if !path.valid || path.segments == 0 || outside {
             self.svg.truncate(path.start);
             if path.joined {
                 // The previous path, as it was.
@@ -408,8 +625,81 @@ impl VectorOut for SvgOut {
         );
     }
 
+    fn push_clip_rect(&mut self, rect: RectF) {
+        self.clips += 1;
+        let n = self.clips;
+        let svg = &mut self.svg;
+        put(svg, format_args!("<clipPath id=\"c{n}\"><rect x=\""));
+        push_num(svg, rect.x);
+        svg.push_str("\" y=\"");
+        push_num(svg, rect.y);
+        svg.push_str("\" width=\"");
+        push_num(svg, rect.width);
+        svg.push_str("\" height=\"");
+        push_num(svg, rect.height);
+        put(
+            svg,
+            format_args!("\"/></clipPath>\n<g clip-path=\"url(#c{n})\">\n"),
+        );
+    }
+
+    fn push_clip_path(
+        &mut self,
+        even_odd: bool,
+        path: &mut dyn FnMut(&mut dyn FnMut(PathSegment)),
+    ) {
+        self.clips += 1;
+        let n = self.clips;
+        let svg = &mut self.svg;
+        put(svg, format_args!("<clipPath id=\"c{n}\"><path"));
+        if even_odd {
+            svg.push_str(" clip-rule=\"evenodd\"");
+        }
+        svg.push_str(" d=\"");
+        path(&mut |segment| push_segment(svg, segment));
+        put(
+            svg,
+            format_args!("\"/></clipPath>\n<g clip-path=\"url(#c{n})\">\n"),
+        );
+    }
+
     fn pop_clip(&mut self) {
         self.svg.push_str("</g>\n");
+    }
+
+    fn push_emphasis(&mut self, emphasis: Emphasis) {
+        self.pass = 0;
+        // The region is the clip just pushed.
+        self.emphasis = Some(self.emphases.push(emphasis, self.clips));
+        // A path under it is a run of its own.
+        self.last = None;
+    }
+
+    fn emphasis_passes(&self) -> usize {
+        self.emphases.passes()
+    }
+
+    fn emphasis_since(&mut self, latest: usize) {
+        self.emphasis = self.emphases.since(self.pass, latest);
+        self.last = None;
+    }
+
+    fn emphasis_pass(&mut self, pass: usize) {
+        self.pass = pass;
+        self.close_pass_clips();
+        let (svg, opened) = (&mut self.svg, &mut self.pass_clips);
+        self.emphasis = self.emphases.pass(pass, &mut |n| {
+            put(svg, format_args!("<g clip-path=\"url(#c{n})\">\n"));
+            *opened += 1;
+        });
+        self.last = None;
+    }
+
+    fn pop_emphasis(&mut self) {
+        self.close_pass_clips();
+        self.emphases.pop();
+        self.emphasis = None;
+        self.last = None;
     }
 
     fn image(&mut self, origin: [i32; 2], image: &RasterImage) -> Result<()> {

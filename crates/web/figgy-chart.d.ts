@@ -5,8 +5,10 @@
 // `setConfigJson`, `getSeriesJson`, `setSeriesJson`) take and return JSON
 // text. Pointer positions and deltas are physical canvas pixels.
 //
-// The data types are those of `figgy-types.d.ts`; `element.kernel` is the
-// raw `FiggyChart` of the generated `pkg/figgy.d.ts`.
+// The data types are those of `figgy-types.d.ts`. `FiggyPage` (#722) owns
+// the device, the one renderer and the columns of every chart on a page;
+// `element.kernel` is the element's chart object on the shared page
+// (`page.chart(id)`), whose methods are the page calls without the id.
 
 import type {
   FiggyAnchor,
@@ -20,6 +22,7 @@ import type {
   FiggyColumnUpload,
   FiggyConfig,
   FiggyConversionReport,
+  FiggyCreateOptions,
   FiggyDataAreaRect,
   FiggyDataPick,
   FiggyDataSelectionsConfig,
@@ -43,7 +46,12 @@ import type {
   FiggyPipelineFailure,
   FiggyPipelineStatus,
   FiggyPointPick,
+  FiggyRadialDocument,
+  FiggyMapArchiveSource,
+  FiggyMapDocument,
+  FiggyMapLinkOptions,
   FiggyRect,
+  FiggyTrackDock,
   FiggyRenderWarning,
   FiggyRichSegment,
   FiggyRichText,
@@ -54,6 +62,22 @@ import type {
   FiggyTheme,
   FiggyThemeScope,
 } from "./figgy-types";
+
+/** A map link (`linkMap`), an opaque handle of the wasm page. */
+/** Options of an SVG or PDF export (#752). */
+export interface FiggyExportVectorOptions {
+  /**
+   * `"image"` (the default) embeds each panel's data as an image of the
+   * pixels the PNG export draws; `"marks"` writes the data marks as vector
+   * content, placed and styled by the draw's own shader code. A series the
+   * marks do not cover rejects with `vector_data_unsupported`.
+   */
+  vectorData?: "image" | "marks";
+}
+
+export interface FiggyMapLink {
+  free(): void;
+}
 
 /** A palette preset (`applyColorCycle`, `themeWithPalette`). */
 export type FiggyColorCycle =
@@ -134,8 +158,8 @@ export declare class FiggyChartElement extends HTMLElement {
   /** Resolves once the chart drew its first frame. */
   readonly ready: Promise<void>;
   readonly canvas: HTMLCanvasElement;
-  /** The raw kernel (`FiggyChart` of `pkg/figgy.d.ts`), for hosts that own its browser duties. */
-  readonly kernel: import("./pkg/figgy.js").FiggyChart | null;
+  /** The element's chart on the shared page (`page.chart(id)`), for hosts that own its browser duties. */
+  readonly kernel: FiggyPageChart | null;
   /** An operation holds the chart; calls that mutate it throw `code` `"busy"`. */
   readonly busy: boolean;
   shaders: "basic" | "full";
@@ -156,8 +180,8 @@ export declare class FiggyChartElement extends HTMLElement {
   frame(): void;
   free(): void;
   exportPng(scale?: number): Promise<Uint8Array>;
-  exportSvg(scale?: number): Promise<string>;
-  exportPdf(scale?: number): Promise<Uint8Array>;
+  exportSvg(scale?: number, options?: FiggyExportVectorOptions): Promise<string>;
+  exportPdf(scale?: number, options?: FiggyExportVectorOptions): Promise<Uint8Array>;
   exportPngMonotonic(scale: number, sources: FiggyMonotonicSource[]): Promise<Uint8Array>;
   exportSvgMonotonic(scale: number, sources: FiggyMonotonicSource[]): Promise<string>;
   exportPdfMonotonic(scale: number, sources: FiggyMonotonicSource[]): Promise<Uint8Array>;
@@ -201,6 +225,8 @@ export declare class FiggyChartElement extends HTMLElement {
   updateRegisterColumnF32(id: string, data: Float32Array): void;
   updateRegisterColumnF64(id: string, data: Float64Array): void;
   removeColumn(id: string): void;
+  /** Remove several columns in one step (#794); returns how many were registered. */
+  removeColumns(ids: string[]): number;
   columnRevision(id: string): number | undefined;
   beginColumnUpload(column: FiggyColumnUpload): FiggyColumnUploadHandle;
   beginColumnsTransaction(maxChunkBytes: number): FiggyColumnTransaction;
@@ -208,6 +234,8 @@ export declare class FiggyChartElement extends HTMLElement {
   registerRagged(id: string, values: Float64Array, offsets: Float64Array): void;
   registerTriangles(id: string, indices: Uint32Array): void;
   removeTriangles(id: string): boolean;
+  registerTree(id: string, parents: Uint32Array): void;
+  removeTree(id: string): boolean;
 
   // The document.
   getConfig(): FiggyConfig;
@@ -230,6 +258,13 @@ export declare class FiggyChartElement extends HTMLElement {
   setClearColor(color: FiggyColor): void;
   applyAxisPreset(preset: FiggyAxisPreset): void;
   applyColorCycle(cycle: FiggyColorCycle): void;
+  /**
+   * The publication look of a 3D chart (#564): the depth cue, outlines and
+   * ambient occlusion at their defaults on the chart and each 3D subplot,
+   * and a matte material at gloss 0.15 on every surface, molecule and
+   * cartoon series. True when a 3D view was lit.
+   */
+  applyPublication3d(): boolean;
   applyTheme(name: string): void;
   applyThemeTo(name: string, scope?: FiggyThemeScope): void;
   applyCustomTheme(theme: FiggyTheme): void;
@@ -240,6 +275,8 @@ export declare class FiggyChartElement extends HTMLElement {
   themeWithPalette(name: string, cycle: FiggyColorCycle): FiggyTheme;
   setSubplotArea(index: number, area: FiggyRect): void;
   subplotArea(index: number): FiggyRect;
+  setSubplotDock(index: number, dock: FiggyTrackDock | null): void;
+  subplotDock(index: number): FiggyTrackDock | null;
   setSubplotBackground(index: number, color: FiggyColor | null): void;
   setSubplotTextScale(index: number, mode: "Auto" | "Fixed"): void;
   subplotTextScale(index: number): "Auto" | "Fixed";
@@ -273,6 +310,8 @@ export declare class FiggyChartElement extends HTMLElement {
   clearMonotonicDocument(): void;
   setMonotonic(source: FiggyMonotonicSource, range: FiggyMonotonicRange): FiggyMonotonicUpdate;
   appendMonotonic(samples: FiggyMonotonicSamples, options?: FiggyAppendOptions): FiggyMonotonicUpdate;
+  setMonotonicGroups(sources: FiggyMonotonicSource[], range: FiggyMonotonicRange): FiggyMonotonicUpdate[];
+  appendMonotonicGroups(samples: FiggyMonotonicSamples[], options?: FiggyAppendOptions): FiggyMonotonicUpdate[];
   resizeMonotonic(sources: FiggyMonotonicSource[], plotArea?: FiggyRect): void;
   needsSource(): FiggyMonotonicNeed[];
   monotonicGroups(): string[];
@@ -328,8 +367,95 @@ export declare class FiggyChartElement extends HTMLElement {
   pointerToAnchor(x: number, y: number, kind: "Data" | "Ratio"): FiggyAnchor | null;
 }
 
-/** The raw kernel class, re-exported. */
-export { FiggyChart as RawFiggyChart } from "./pkg/figgy.js";
+/**
+ * A chart on a page (`page.chart(id)`, `page.radial(id)`): it holds only
+ * the page and the id. Each method is the page call of the same name
+ * (`radial…` for a radial chart) with the id given; the method set is
+ * documented in `crates/web/README.md` and `WASM.md`.
+ */
+export interface FiggyPageChart {
+  readonly id: string;
+  /** Removes the chart from the page. */
+  free(): void;
+  [method: string]: unknown;
+}
+
+/**
+ * One page: the device, the one renderer, the column pool and every chart
+ * on it, addressed by id (#722). A call this class does not declare goes
+ * to the wasm page (`RawFiggyPage`) unchanged.
+ */
+export declare class FiggyPage {
+  /** The wasm page. */
+  readonly raw: import("./pkg/figgy.js").FiggyPage;
+  /** A streaming wait holds the page; other calls throw `code` `"page_busy"`. */
+  readonly busy: boolean;
+  static create(options?: FiggyCreateOptions): Promise<FiggyPage>;
+  /** The page the document's `<figgy-chart>` elements share. */
+  static shared(options?: FiggyCreateOptions): Promise<FiggyPage>;
+  /** The families `addRadialChart` opens: `["radial"]`. */
+  static radialFamilies(): string[];
+  /** Adds a chart drawn into `canvas`; the id must be new on the page. */
+  addChart(id: string, canvas: HTMLCanvasElement): void;
+  /** Adds a radial chart; `width` and `height` are the document's logical size. */
+  addRadialChart(id: string, canvas: HTMLCanvasElement, family: string,
+    document: FiggyRadialDocument, width: number, height: number): Promise<void>;
+  removeChart(id: string): void;
+  chart(id: string): FiggyPageChart;
+  radial(id: string): FiggyPageChart;
+  /**
+   * Adds a map archive read over byte ranges (#699), fetching its header
+   * and root directory. Its metadata (feature attributes) is fetched after
+   * the first chart on it has its first view; `hover` and `pick` wait for
+   * it. By default a tile's bytes are dropped once a chart has copied it to
+   * the GPU; with `keepTiles` the page keeps them until the archive is
+   * removed.
+   */
+  addMapArchive(id: string, source: FiggyMapArchiveSource,
+    options?: { keepTiles?: boolean }): Promise<void>;
+  /** Removes a map archive; throws `code` `"in_use"` while a map chart reads it. */
+  removeMapArchive(id: string): boolean;
+  /**
+   * Adds a map chart reading `archive`; resolves once its view's tiles are
+   * drawn, then fetches the archive's metadata if it has not come yet.
+   */
+  addMapChart(id: string, canvas: HTMLCanvasElement, archive: string,
+    document: FiggyMapDocument, width: number, height: number): Promise<void>;
+  /**
+   * A map chart: `map…` page calls under their short names, plus `frame()`,
+   * which fetches what the view needs, and `exportPngLinked(scale)`, the map
+   * with its linked charts drawn over it.
+   */
+  map(id: string): FiggyPageChart;
+  /**
+   * Links map chart `map` and chart `chart` so they show one place (#699).
+   * The map must have the chart's document size. Throws `code` `"map_link"`
+   * when the chart's layer cannot follow a map.
+   */
+  linkMap(map: string, chart: string, options?: FiggyMapLinkOptions): FiggyMapLink;
+  /** Ends a link `linkMap` returned; throws `"map_link"` once it has ended. */
+  unlinkMap(link: FiggyMapLink): void;
+  firstFrameReady(chart: string): Promise<void>;
+  seriesReady(chart: string): Promise<void>;
+  exportPng(chart: string, scale: number): Promise<Uint8Array>;
+  exportSvg(chart: string, scale: number, options?: FiggyExportVectorOptions): Promise<string>;
+  exportPdf(chart: string, scale: number, options?: FiggyExportVectorOptions): Promise<Uint8Array>;
+  pickPoint(chart: string, x: number, y: number, maxDistancePx: number): Promise<FiggyPointPick | null>;
+  pickData(chart: string, x: number, y: number, maxDistancePx: number): Promise<FiggyDataPick | null>;
+  selectionDetails(chart: string): Promise<FiggySelectionDetails | null>;
+  autoFitAll(chart: string, padding: number): Promise<void>;
+  prewarmGpuPicking(chart: string): Promise<void>;
+  prewarmAll(chart: string | null): Promise<void>;
+  prewarmAllWithProgress(chart: string | null,
+    onEvent: FiggyInitProgressCallback): Promise<void>;
+  releaseUnusedGpuMemory(): Promise<FiggyGpuMemoryStatus>;
+  /** Frees every chart and the device. */
+  free(): void;
+  [method: string]: unknown;
+}
+
+/** The wasm page class, re-exported. */
+export { FiggyPage as RawFiggyPage } from "./pkg/figgy.js";
 export declare function colorCycleCss(cycle: FiggyColorCycle): string[];
 export declare function drawStyleModes(): string[];
 export declare function drawStyleParamSpecs(mode: string): FiggyDrawStyleParamSpec[];

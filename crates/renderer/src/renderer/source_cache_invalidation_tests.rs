@@ -210,7 +210,9 @@ fn bounded_source_cache_obeys_budget_and_releases_on_cancel() {
         .unwrap();
     let mut c = baseline();
     c.draw_style = DrawStyle::Sketch(Default::default());
-    for cap in [0, 127, 128, 1024] {
+    // Two cached columns: 128 bytes of pairs and a 16-byte header (#630)
+    // each.
+    for cap in [0, 159, 160, 1024] {
         let (mut r, id) = fixture(&c, false, true);
         let _ = r.set_auto_resident_working_set_limit(Some(cap));
         let (mut fresh, fid) = fixture(&c, false, false);
@@ -220,7 +222,7 @@ fn bounded_source_cache_obeys_budget_and_releases_on_cancel() {
             let usage = r.gpu_memory_usage();
             assert_eq!(
                 usage.live_bytes_of(GpuResourceKind::ViewResident),
-                if cap >= 128 { 128 } else { 0 }
+                if cap >= 160 { 160 } else { 0 }
             );
             assert!(usage.total_bytes() <= 128 * 1024 * 1024);
             r.cancel_streaming_chart(id).unwrap();
@@ -256,7 +258,7 @@ fn bounded_source_cache_disabled_policy_releases_completed_cache() {
     assert_eq!(
         r.gpu_memory_usage()
             .live_bytes_of(GpuResourceKind::ViewResident),
-        128
+        160
     );
     let _ = r.set_auto_resident_working_set_limit(Some(0));
     frame(&mut r, id, false);

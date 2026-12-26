@@ -94,6 +94,11 @@ fn y_lower_len() -> u32 { return params.lengths_1.x; }
 fn y_upper_len() -> u32 { return params.lengths_1.y; }
 fn input_len() -> u32 { return params.lengths_1.z; }
 fn tip_factor() -> f32 { return bitcast<f32>(params.offsets_1.w); }
+// The tail's factor of a Data-scaled point vector (#712): the arrow runs
+// from `anchor + tail * (u, v)` to `anchor + tip * (u, v)`, the pivot's
+// shift. Zero for a tail pivot, so the tail is the anchor. The tips mode
+// has no x lower errors, so it borrows that offset word.
+fn tail_factor() -> f32 { return bitcast<f32>(params.offsets_0.z); }
 fn dispatch_groups() -> u32 { return params.lengths_1.w; }
 
 fn maximum_finite_pair() -> vec2<f32> {
@@ -125,9 +130,14 @@ fn pair_is_finite(v: vec2<f32>) -> bool {
     return lane_is_finite(v.x) && lane_is_finite(v.y);
 }
 
+// Value `index` of the column whose values start at pair `offset`, its
+// lane words read from the column's header (#630, `column_lanes.wgsl`).
 fn load_pair(offset: u32, index: u32) -> vec2<f32> {
-    let word = (offset + index) * 2u;
-    return vec2<f32>(
+    let base = offset * 2u;
+    let lanes = input_words[column_header_word(base)];
+    let word = column_value_word(base, lanes, index);
+    return column_value(
+        lanes,
         bitcast<f32>(input_words[word]),
         bitcast<f32>(input_words[word + 1u]),
     );
@@ -453,27 +463,29 @@ fn state_for_series_index(index: u32) -> SeriesState {
     }
 
     if (mode() == MODE_VECTOR_TIPS) {
-        // The tip is a data coordinate, so it joins the extent; a non-finite
-        // component hides the arrow, and only the anchor counts. Same pair
-        // arithmetic as the Data-mode projection (`pair_add`).
+        // The tail and the tip are data coordinates, so they join the
+        // extent; a non-finite component hides the arrow, and only the
+        // anchor counts. The anchor lies on the arrow, so it never widens
+        // the extent past its ends. Same pair arithmetic as the Data-mode
+        // projection (`pair_add`).
         let u = load_pair(x_upper_offset(), index);
         let v = load_pair(y_upper_offset(), index);
         if (pair_is_finite(u) && pair_is_finite(v)) {
-            let factor = tip_factor();
-            state.x = merge_axis_states(
-                state.x,
-                state_for_bound(add_pairs(
-                    load_pair(x_offset(), index),
-                    vec2<f32>(u.x * factor, u.y * factor),
-                )),
-            );
-            state.y = merge_axis_states(
-                state.y,
-                state_for_bound(add_pairs(
-                    load_pair(y_offset(), index),
-                    vec2<f32>(v.x * factor, v.y * factor),
-                )),
-            );
+            let x = load_pair(x_offset(), index);
+            let y = load_pair(y_offset(), index);
+            // One pass per end, so the pair arithmetic is compiled once:
+            // the tail, then the tip.
+            for (var end = 0u; end < 2u; end = end + 1u) {
+                let factor = select(tail_factor(), tip_factor(), end == 1u);
+                state.x = merge_axis_states(
+                    state.x,
+                    state_for_bound(add_pairs(x, vec2<f32>(u.x * factor, u.y * factor))),
+                );
+                state.y = merge_axis_states(
+                    state.y,
+                    state_for_bound(add_pairs(y, vec2<f32>(v.x * factor, v.y * factor))),
+                );
+            }
         }
     }
     return state;

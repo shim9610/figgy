@@ -388,6 +388,41 @@ fn a_streamed_display_refuses_the_diagram() {
     );
 }
 
+/// The panel that owns a diagram decides its X axis (#720): a numeric
+/// subplot under a categorical root registers and draws, and a categorical
+/// subplot under a numeric root is refused.
+#[test]
+fn a_diagram_is_checked_against_the_panel_that_owns_it() {
+    let mut r = renderer();
+    let numeric = chart();
+    let mut categorical = numeric.config().clone();
+    categorical.bottom_x.categories = Some(vec![renderer::config::Category::new("s", "S")].into());
+    let with_subplot = |root: &renderer::Config, child: &renderer::Config| {
+        let mut root = root.clone();
+        root.subplots = vec![renderer::Subplot::new(child.clone(), &["d"])];
+        root
+    };
+    let id = r
+        .register_chart(
+            with_subplot(&categorical, numeric.config()),
+            vec![series("d", s_channel())],
+        )
+        .expect("a numeric subplot holds a diagram under a categorical root");
+    let config = r.chart(id).unwrap().config().clone();
+    let held = Chart::new(config);
+    let list = [series("d", s_channel())];
+    let image = export(&mut r, &held, &list, 1.0);
+    assert!(image.rgba.chunks(4).any(|p| p[3] > 0), "the diagram draws");
+    assert!(
+        r.register_chart(
+            with_subplot(numeric.config(), &categorical),
+            vec![series("d", s_channel())],
+        )
+        .is_err(),
+        "a categorical subplot refuses a diagram under a numeric root"
+    );
+}
+
 /// A ladder of `rungs` rungs between two rails, legs at both ends.
 fn ladder(rungs: usize) -> FeynmanSeries {
     let mut diagram = FeynmanSeries::default();
@@ -1006,6 +1041,7 @@ fn a_diagram_draws_under_the_annotation_layer() {
                     .with_width(3.0)
                     .with_style(renderer::line::LineStylePreset::Solid),
                 label: None,
+                below: false,
             },
         ));
     let list = [series("d", labelled())];

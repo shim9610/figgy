@@ -8,6 +8,8 @@ use super::*;
 struct PreciseNeeds {
     precise: [bool; PRECISE_PIPELINES],
     ternary: [bool; TERNARY_PIPELINES],
+    genomic: [bool; GENOMIC_PIPELINES],
+    ribbon: [bool; RIBBON_PIPELINES],
     view3d: [bool; VIEW3D_PIPELINES],
     tri_mesh: [bool; data_render::tri_mesh::TriMeshPass::ALL.len()],
 }
@@ -33,6 +35,8 @@ impl PreciseNeeds {
         let mut needs = Self {
             precise: [false; PRECISE_PIPELINES],
             ternary: [false; TERNARY_PIPELINES],
+            genomic: [false; GENOMIC_PIPELINES],
+            ribbon: [false; RIBBON_PIPELINES],
             view3d: [false; VIEW3D_PIPELINES],
             tri_mesh: [false; TriMeshPass::ALL.len()],
         };
@@ -70,11 +74,20 @@ impl PreciseNeeds {
             }
             // The area fill is drawn under every style's line with the one
             // precise area pipeline.
+            // A genomic series' fill draws through its genomic entry (#645).
             for series in item.series {
-                needs.add(
-                    K::Area,
-                    series_has_line_fill(&item.chart_config.draw_style, &series.config.render_type),
-                );
+                let fill =
+                    series_has_line_fill(&item.chart_config.draw_style, &series.config.render_type);
+                if series_on_genomic_axis(series.config) {
+                    let kind = if series.config.x_segment_column.is_some() {
+                        GenomicPipeline::AreaX
+                    } else {
+                        GenomicPipeline::AreaY
+                    };
+                    needs.genomic[kind as usize] |= fill;
+                } else {
+                    needs.add(K::Area, fill);
+                }
             }
             if style_variant(&item.chart_config.draw_style).is_some() {
                 continue;
@@ -133,7 +146,10 @@ impl PreciseNeeds {
                             )
                         })
                     });
-                needs.add(K::Line, primitives.line && planar_series);
+                // A genomic series' stroke draws through its genomic entry
+                // (#645).
+                let genomic_series = series_on_genomic_axis(series.config);
+                needs.add(K::Line, primitives.line && planar_series && !genomic_series);
                 // Streamline arrowheads draw through the path vector pipeline.
                 needs.add(
                     K::VectorPath,
@@ -160,6 +176,12 @@ impl PreciseNeeds {
                 // a point is picked (#141).
                 needs.add(K::LineParallel, primitives.parallel);
                 needs.add(K::LineParallelSelection, primitives.parallel && typed_point);
+                // A tree's edges, markers and wedges, and the picked
+                // subtree's redraw (#646).
+                needs.add(K::Tree, primitives.tree);
+                needs.add(K::TreeDot, primitives.tree);
+                needs.add(K::TreeWedge, primitives.tree);
+                needs.add(K::TreeSelection, primitives.tree && typed_point);
                 needs.add(K::Scatter, primitives.scatter && planar_series);
                 needs.add(K::Bar, primitives.bar);
                 needs.add(K::CategoryBar, primitives.category_bars);
@@ -169,14 +191,22 @@ impl PreciseNeeds {
                 );
                 needs.add(K::BoxPlot, primitives.box_plot);
                 needs.add(K::BoxPlotSelection, primitives.box_plot && typed_bin);
-                needs.add(K::RangeBar, primitives.range_bars);
-                needs.add(K::RangeBarSelection, primitives.range_bars && typed_bin);
+                // Range bars on a genomic value axis draw through their
+                // genomic entries (#645).
+                let plain_range = primitives.range_bars && !series_on_genomic_axis(series.config);
+                needs.add(K::RangeBar, plain_range);
+                needs.add(K::RangeBarSelection, plain_range && typed_bin);
                 needs.add(K::RangeLink, primitives.range_links);
                 needs.add(K::RangeLinkSelection, primitives.range_links && typed_bin);
                 needs.add(K::Violin, primitives.violin);
                 needs.add(K::ViolinSelection, primitives.violin && typed_bin);
                 needs.add(K::BoxPoints, primitives.box_points);
                 needs.add(K::BoxPointSelection, primitives.box_points && typed_point);
+                needs.add(K::TileMatrix, primitives.tile_matrix);
+                needs.add(
+                    K::TileMatrixSelection,
+                    primitives.tile_matrix && typed_point,
+                );
                 // Value labels compile with any label the series can show;
                 // `Emphasized` radar labels with or without a selection.
                 // Each label kind has its own pipelines (#626).
@@ -246,6 +276,38 @@ impl PreciseNeeds {
                     ternary[TernaryPipeline::RingMapped as usize] |=
                         primitives.scatter && mapped && ring;
                 }
+                // A series on a genomic axis draws through the genomic
+                // entries (#645).
+                if series_on_genomic_axis(series.config) {
+                    let mapped = series.style.scatter_map.is_some();
+                    let ring = typed_point;
+                    let genomic = &mut needs.genomic;
+                    genomic[GenomicPipeline::Scatter as usize] |= primitives.scatter && !mapped;
+                    genomic[GenomicPipeline::ScatterMapped as usize] |=
+                        primitives.scatter && mapped;
+                    // A line-only series' anchors ring through the same
+                    // entries as markers do.
+                    let anchors = primitives.scatter || primitives.line;
+                    genomic[GenomicPipeline::Ring as usize] |= anchors && !mapped && ring;
+                    genomic[GenomicPipeline::RingMapped as usize] |= anchors && mapped && ring;
+                    let line = if series.config.x_segment_column.is_some() {
+                        GenomicPipeline::LineX
+                    } else {
+                        GenomicPipeline::LineY
+                    };
+                    genomic[line as usize] |= primitives.line;
+                    genomic[GenomicPipeline::RangeBar as usize] |= primitives.range_bars;
+                    genomic[GenomicPipeline::RangeBarSelection as usize] |=
+                        primitives.range_bars && typed_bin;
+                }
+                // A ribbon draws through its own module (#649), the genomic
+                // one along a genomic axis; its highlight when a link is
+                // picked.
+                if primitives.ribbon {
+                    let genomic = ribbon_on_genomic_axis(series.config);
+                    needs.ribbon[RibbonPipeline::of(false, genomic) as usize] = true;
+                    needs.ribbon[RibbonPipeline::of(true, genomic) as usize] |= typed_bin;
+                }
                 needs.add(
                     K::ErrorbarMapped,
                     has_errorbar(&series.config.render_type) && series.style.errorbar_map.is_some(),
@@ -277,6 +339,29 @@ impl PreciseNeeds {
         needs.add(K::ContourLabel, contour_label);
         needs
     }
+}
+
+/// Whether `series` is placed on a genomic axis (#645): it names a segment
+/// column, which validation accepts only for a genomic axis. Always `false`
+/// without the `genomic` feature, whose validation refuses the axis.
+pub(in crate::renderer) fn series_on_genomic_axis(
+    series: &crate::data_config::SeriesConfig,
+) -> bool {
+    cfg!(feature = "genomic")
+        && (series.x_segment_column.is_some() || series.y_segment_column.is_some())
+}
+
+/// Whether `series` is a ribbon whose intervals run along a genomic axis
+/// (#649, #645): its ends name segment columns, which validation accepts
+/// only for a genomic axis. Always `false` without both features.
+pub(in crate::renderer) fn ribbon_on_genomic_axis(
+    series: &crate::data_config::SeriesConfig,
+) -> bool {
+    cfg!(all(feature = "ribbon", feature = "genomic"))
+        && series
+            .render_type
+            .ribbon()
+            .is_some_and(|ribbon| ribbon.source.segment.is_some())
 }
 
 impl TargetPipelines {
@@ -323,6 +408,7 @@ impl TargetPipelines {
                 self.ensure_precise(kind, &layouts);
             }
         }
+        #[cfg(feature = "bar")]
         if needs.has(PrecisePipeline::Bar) || needs.has(PrecisePipeline::BarMapped) {
             self.ensure_bar_envelope(&layouts);
         }
@@ -340,6 +426,16 @@ impl TargetPipelines {
         for kind in TernaryPipeline::ALL {
             if needs.ternary[kind as usize] {
                 self.ensure_ternary(kind, &layouts);
+            }
+        }
+        for kind in GenomicPipeline::ALL {
+            if needs.genomic[kind as usize] {
+                self.ensure_genomic(kind, &layouts);
+            }
+        }
+        for kind in RibbonPipeline::ALL {
+            if needs.ribbon[kind as usize] {
+                self.ensure_ribbon(kind, &layouts);
             }
         }
         for kind in View3dPipeline::ALL {
@@ -360,6 +456,59 @@ impl TargetPipelines {
                 );
             }
         }
+    }
+}
+
+impl TargetPipelines {
+    /// Create the lane variants (#630) the last layer build missed, over
+    /// the layouts [`Self::ensure_precise_variants_for_items`] takes.
+    /// Returns whether it created any.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::renderer) fn ensure_missed_lanes_for_items(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        transform_bgl: &wgpu::BindGroupLayout,
+        style_bgl: &wgpu::BindGroupLayout,
+        per_point_style_map_bgl: &wgpu::BindGroupLayout,
+        point_value_map_bgl: &wgpu::BindGroupLayout,
+        [surface_bgl, view3d_value_map_bgl]: [&wgpu::BindGroupLayout; 2],
+        data_selection_bgl: &wgpu::BindGroupLayout,
+        field_bgl: &wgpu::BindGroupLayout,
+        vector_bgl: &wgpu::BindGroupLayout,
+        star_data_bgl: &wgpu::BindGroupLayout,
+        category_bar_data_bgl: &wgpu::BindGroupLayout,
+        parallel_bgl: &wgpu::BindGroupLayout,
+        label_pipelines: Option<&crate::gpu_contour::ContourLabelPipelines>,
+        surface_format: wgpu::TextureFormat,
+    ) -> bool {
+        let layouts = PreciseLayouts {
+            device,
+            cache,
+            transform_bgl,
+            style_bgl,
+            per_point_style_map_bgl,
+            point_value_map_bgl,
+            data_selection_bgl,
+            field_bgl,
+            vector_bgl,
+            category_bar_data_bgl,
+            parallel_bgl,
+            star_data_bgl,
+            label_pipelines,
+            surface_format,
+        };
+        self.ensure_missed_lanes(
+            &layouts,
+            [
+                transform_bgl,
+                style_bgl,
+                per_point_style_map_bgl,
+                surface_bgl,
+                view3d_value_map_bgl,
+                vector_bgl,
+            ],
+        )
     }
 }
 
@@ -406,6 +555,7 @@ impl PreciseNeeds {
                 each(kind.label());
             }
         }
+        #[cfg(feature = "bar")]
         if self.has(K::Bar) || self.has(K::BarMapped) {
             each("histogram envelope fill");
             // The envelope's compute pass, created with the fill.
@@ -418,6 +568,16 @@ impl PreciseNeeds {
         }
         for kind in TernaryPipeline::ALL {
             if self.ternary[kind as usize] {
+                each(kind.label());
+            }
+        }
+        for kind in GenomicPipeline::ALL {
+            if self.genomic[kind as usize] {
+                each(kind.label());
+            }
+        }
+        for kind in RibbonPipeline::ALL {
+            if self.ribbon[kind as usize] {
                 each(kind.label());
             }
         }
@@ -444,6 +604,7 @@ pub(in crate::renderer) fn series_pipeline_labels(
         view,
         chart_config: config,
         series: std::slice::from_ref(series),
+        bar_slots: BarSlotScope::Panel,
     };
     items_pipeline_labels(std::slice::from_ref(&item), each);
 }
@@ -477,6 +638,51 @@ pub(in crate::renderer) fn items_pipeline_labels(
                 if draws_mesh_surface(render_type) || draws_mesh_floor(render_type) {
                     for pass in SurfacePass::ALL {
                         each(pass.label(SurfaceInput::Mesh));
+                    }
+                }
+            }
+            // A molecule on a 3D panel (#560): the pipelines
+            // `ensure_molecule_pipelines` creates for it.
+            if render_type.molecule().is_some() {
+                let single = PanelDraw {
+                    view: item.view,
+                    chart_config: config,
+                    series: std::slice::from_ref(series),
+                    bar_slots: BarSlotScope::Panel,
+                };
+                for pass in data_render::molecule::MoleculePass::ALL {
+                    if super::draws_molecule_pass(&single, pass) {
+                        each(pass.label());
+                    }
+                }
+            }
+            // A cartoon on a 3D panel (#562): the pipelines
+            // `ensure_cartoon_pipelines` creates for it.
+            if render_type.cartoon().is_some() {
+                let single = PanelDraw {
+                    view: item.view,
+                    chart_config: config,
+                    series: std::slice::from_ref(series),
+                    bar_slots: BarSlotScope::Panel,
+                };
+                for pass in data_render::cartoon::CartoonPass::ALL {
+                    if super::draws_cartoon_pass(&single, pass) {
+                        each(pass.label());
+                    }
+                }
+            }
+            // A polygon series (#650): the passes `ensure_polygon_pipelines`
+            // creates for it.
+            if render_type.polygons().is_some() {
+                let single = PanelDraw {
+                    view: item.view,
+                    chart_config: config,
+                    series: std::slice::from_ref(series),
+                    bar_slots: BarSlotScope::Panel,
+                };
+                for pass in data_render::polygon::PolygonPass::ALL {
+                    if super::draws_polygon_pass(&single, pass) {
+                        each(pass.label());
                     }
                 }
             }
@@ -562,5 +768,51 @@ mod label_tests {
         for label in waited {
             assert!(labels.iter().any(|l| l == label), "{label}");
         }
+    }
+
+    /// The browser's compiler tells a lane variant (#630) by a vertex
+    /// buffer of stride 4 and leaves it out, so a frame that waits on a
+    /// label waits on its pair pipeline only. Each such descriptor is a
+    /// variant: it has a pair twin of the same source, label and sample
+    /// count, whose buffers are all wider.
+    #[test]
+    fn lane_variants_are_the_contract_descriptors_with_four_byte_buffers() {
+        let contract: serde_json::Value =
+            serde_json::from_str(include_str!("../../shader_pipeline_contract.json")).unwrap();
+        let render: Vec<&serde_json::Value> = contract["pipelines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["kind"] == "render")
+            .collect();
+        let variant = |p: &serde_json::Value| {
+            p["descriptor"]["vertex"]["buffers"]
+                .as_array()
+                .is_some_and(|buffers| buffers.iter().any(|b| b["arrayStride"] == 4))
+        };
+        let key = |p: &serde_json::Value| {
+            (
+                p["source"].clone(),
+                p["descriptor"]["label"].clone(),
+                p["descriptor"]["multisample"]["count"].clone(),
+            )
+        };
+        let mut variants = 0;
+        for p in render.iter().copied().filter(|p| variant(p)) {
+            variants += 1;
+            assert!(
+                render
+                    .iter()
+                    .any(|twin| !variant(twin) && key(twin) == key(p)),
+                "{:?}",
+                key(p)
+            );
+        }
+        // The all-single variants of the full prewarm, at sample counts 1 and 4.
+        let all_single = super::PrecisePipeline::ALL
+            .iter()
+            .filter(|kind| kind.all_single_lanes().is_some())
+            .count();
+        assert_eq!(variants, 2 * all_single);
     }
 }

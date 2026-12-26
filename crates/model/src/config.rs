@@ -804,6 +804,8 @@ impl ColorBarOptions {
             }
             // Refused on a colourbar axis (#209): no colour.
             AxisScale::Probability(_) => return None,
+            // Refused on a colourbar axis (#699).
+            AxisScale::WebMercator => return None,
         };
         let span = high - low;
         if span <= 0.0 {
@@ -993,6 +995,16 @@ pub struct Config {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub(crate) snap_to_guides: Option<bool>,
+    /// The tracks docked to this chart's sides when it is drawn as a
+    /// resolved panel (#647): logical pixels its decorations on each side
+    /// are moved out by, `[top, bottom, left, right]`. A display parameter
+    /// derived from the document's docks by [`Config::subplot_config`] and
+    /// the expansion, written only into those derived configs and never into
+    /// the document, which keeps all zero; never serialized. A document's
+    /// own config reads its docks from its subplot list instead
+    /// ([`Config::docked_band`]).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) docked_bands: [f32; 4],
 }
 
 impl Config {
@@ -1291,7 +1303,12 @@ impl Config {
             layout_state,
             // An interaction option: not a dimension.
             snap_to_guides: _,
+            // Pixels.
+            docked_bands,
         } = self;
+        for band in docked_bands.iter_mut() {
+            *band *= s;
+        }
         // A scaled config is a drawing of the layout at another scale (an
         // export, a display): it is drawn as it is, never fitted again at
         // the scaled size (#357), so 2x stays 1x scaled.
@@ -1429,8 +1446,14 @@ impl Config {
                 text_scale: _,
                 // Fractions of the parent's plot: a ratio.
                 anchor: _,
+                // Pixels.
+                dock,
             } = subplot;
             config.scale_in_place(s);
+            if let Some(dock) = dock.as_mut() {
+                dock.gap *= s;
+                dock.thickness *= s;
+            }
             if let Some(marker) = marker.as_mut() {
                 marker.line.width *= s;
             }
@@ -1461,6 +1484,8 @@ impl Config {
             direction: _,
             group_width: _,
             bar_gap,
+            // A switch, not a pixel dim.
+            across_layers: _,
         }) = bar_groups.as_mut()
         {
             *bar_gap *= s;
@@ -1599,6 +1624,7 @@ fn scale_axis_in_place(axis: &mut AxisOptions, s: f32) {
         categories: _,
         category_groups: _,
         category_window: _,
+        category_order: _,
         // A value of the perpendicular axis.
         cross_at: _,
         // A tick policy, not pixels.
@@ -1609,7 +1635,22 @@ fn scale_axis_in_place(axis: &mut AxisOptions, s: f32) {
         unit: _,
         // A colour and a pattern of categories, not pixels.
         category_bands: _,
+        // Lengths in base pairs and a share of the axis, not pixels.
+        genomic: _,
+        // Values in data units; an own text's size is pixels, scaled
+        // below.
+        extra_ticks,
+        // Placements, not pixels (#797).
+        tick_place: _,
+        label_place: _,
+        title_place: _,
+        crossing_label: _,
     } = axis;
+    for tick in extra_ticks.iter_mut() {
+        if let Some(text) = &mut tick.text {
+            scale_rich_text(text, s);
+        }
+    }
     if let Some(AxisBreaks {
         ranges: _,
         style: _,

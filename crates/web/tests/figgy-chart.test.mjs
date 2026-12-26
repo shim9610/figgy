@@ -233,6 +233,8 @@ async function loadFacade({ initImpl, createImpl } = {}) {
     },
     window: { devicePixelRatio: 1 },
     DOMException,
+    // A map archive's `{ url }` source fetches through this.
+    fetch: (...args) => state.fetch(...args),
     console: quietConsole,
     Uint8Array,
     Float32Array,
@@ -277,6 +279,220 @@ async function loadFacade({ initImpl, createImpl } = {}) {
     }
   }
 
+  // The page (#722) as the facade sees it: each chart's calls go to the
+  // fake kernel `createImpl` made for it, the page's own calls to the last
+  // chart's kernel, and the long calls the facade runs in steps wrap the
+  // kernel's awaited call.
+  function awaitedStep(run) {
+    let state = "wait";
+    let value;
+    return {
+      next: () => state,
+      async wait() {
+        value = await run();
+        state = typeof value === "string" || !(value instanceof Uint8Array) && value?.png === undefined
+          ? (typeof value === "string" ? "document" : "png")
+          : "png";
+      },
+      takePng: () => value,
+      takeDocument: () => value,
+      free() {},
+    };
+  }
+  class RawFiggyPage {
+    static async create(options = {}) {
+      return new FakePage(options);
+    }
+  }
+  class FakePage {
+    constructor(options) {
+      this.options = options;
+      this.kernels = new Map();
+      this.last = null;
+      this.framed = null;
+      return new Proxy(this, {
+        get(target, name) {
+          if (name in target) return target[name];
+          if (typeof name !== "string" || name === "then") return undefined;
+          if (typeof target.last?.[name] !== "function") return undefined;
+          return (...args) => {
+            const routed = typeof args[0] === "string" && target.kernels.has(args[0]);
+            const kernel = routed ? target.kernels.get(args.shift()) : target.last;
+            if (typeof kernel?.[name] !== "function") throw new Error(`fake page: no ${name}`);
+            return kernel[name](...args);
+          };
+        },
+      });
+    }
+    async addChart(id, canvas) {
+      const kernel = await RawFiggyChart.createWithOptions(canvas, this.options);
+      this.kernels.set(id, kernel);
+      this.last = kernel;
+    }
+    removeChart(id) {
+      const kernel = this.kernels.get(id);
+      this.kernels.delete(id);
+      kernel?.free();
+      return kernel !== undefined;
+    }
+    shaderSet() {
+      return this.last?.shaderSet?.() ?? this.last?.shaderSetValue ?? this.options.shaders ?? "basic";
+    }
+    _beginExport(id, format, scale) {
+      const kernel = this.kernels.get(id);
+      const call = { png: "exportPng", svg: "exportSvg", pdf: "exportPdf" }[format];
+      return awaitedStep(() => kernel[call](scale));
+    }
+    _beginExportMarks(id, format, scale) {
+      const kernel = this.kernels.get(id);
+      const call = { svg: "exportSvg", pdf: "exportPdf" }[format];
+      return awaitedStep(() => kernel[call](scale, { vectorData: "marks" }));
+    }
+    _beginExportMonotonic(id, format, scale, sources) {
+      const kernel = this.kernels.get(id);
+      const call = { png: "exportPngMonotonic", svg: "exportSvgMonotonic", pdf: "exportPdfMonotonic" }[format];
+      return awaitedStep(() => kernel[call](scale, sources));
+    }
+    _cancelExport() {}
+    _continueExport() {}
+    _beginReleaseUnusedGpuMemory() {
+      const kernel = this.last;
+      let status;
+      let done = false;
+      return {
+        async wait() { status = await kernel.releaseUnusedGpuMemory(); },
+        done: () => done,
+        take() { done = true; return status; },
+        free() {},
+      };
+    }
+    _continueReleaseUnusedGpuMemory(step) {
+      return step.take();
+    }
+    // The page's step calls (#722), each run by the chart kernel's mock
+    // of the call the steps replace.
+    mockStep(id, run) {
+      const kernel = this.kernels.get(id);
+      let value;
+      let done = false;
+      return {
+        async wait() { value = await run(kernel); done = true; },
+        isDone: () => done,
+        needsStream: () => false,
+        result: () => value,
+        details: () => value,
+        free() {},
+      };
+    }
+    _beginPick(id, x, y, max, data) {
+      return this.mockStep(id, (k) => (data ? k.pickData(x, y, max) : k.pickPoint(x, y, max)));
+    }
+    _continuePick() {}
+    _beginSelectionDetails(id) {
+      return this.mockStep(id, (k) => k.selectionDetails());
+    }
+    _continueSelectionDetails() {}
+    _beginAutoFitAll(id, padding) {
+      return this.mockStep(id, (k) => k.autoFitAll(padding));
+    }
+    _continueAutoFitAll() {}
+    _beginPrewarm(id, group, onEvent) {
+      if (group === "radial") {
+        (this.radialCalls ??= []).push(["prewarm", id]);
+        return this.mockStep(id, () => undefined);
+      }
+      return this.mockStep(id, (k) => {
+        if (group === "extent") return k.ensureExtentEngine();
+        if (group === "picking") return k.prewarmGpuPicking();
+        return onEvent === undefined ? k.prewarmAll() : k.prewarmAllWithProgress(onEvent);
+      });
+    }
+    _continuePrewarm() {}
+    // Radial charts (#722): recorded calls only.
+    addRadialChart(...args) {
+      (this.radialCalls ??= []).push(["addRadialChart", ...args]);
+    }
+    radialGetDocument(id) {
+      this.radialCalls.push(["radialGetDocument", id]);
+      return { slices: [] };
+    }
+    _radialHit(id, x, y) {
+      this.radialCalls.push(["_radialHit", id, x, y]);
+      const calls = this.radialCalls;
+      return {
+        point: [x, y],
+        async wait() { calls.push(["wait", x, y]); },
+        free() { calls.push(["free"]); },
+      };
+    }
+    radialPick(id, hit, toggle) {
+      this.radialCalls.push(["radialPick", id, hit.point, toggle]);
+      return { ring: 0, index: 1 };
+    }
+    radialHover(id, hit, dt) {
+      this.radialCalls.push(["radialHover", id, hit?.point, dt]);
+      return true;
+    }
+    // Map charts (#699): recorded calls, a tile behind a leaf directory
+    // pending until both ranges are supplied.
+    _addMapArchive(id, head, keepTiles) {
+      (this.mapCalls ??= []).push(["_addMapArchive", id, head.length, keepTiles]);
+      return [100, 20];
+    }
+    _mapSupplyMetadata(id, bytes) {
+      this.mapCalls.push(["_mapSupplyMetadata", id, bytes.length]);
+    }
+    removeMapArchive(id) {
+      this.mapCalls.push(["removeMapArchive", id]);
+      return true;
+    }
+    _addMapChart(id, canvas, archive, document, width, height) {
+      this.mapCalls.push(["_addMapChart", id, archive, document, width, height]);
+      this.mapArchives = { ...this.mapArchives, [id]: archive };
+      this.mapStage = 0;
+    }
+    _mapArchiveOf(id) {
+      return this.mapArchives[id];
+    }
+    _mapFrame(id) {
+      this.mapCalls.push(["_mapFrame", id]);
+      return this.mapStage >= 2 ? 0 : 2;
+    }
+    _mapPlan(id) {
+      this.mapCalls.push(["_mapPlan", id]);
+      return this.mapStage >= 2 ? 0 : 2;
+    }
+    _mapRequests(id) {
+      this.mapCalls.push(["_mapRequests", id]);
+      // Two tiles behind one leaf directory, then their payloads.
+      if (this.mapStage === 0) return new Float64Array([1, 0, 0, 0, 500, 40, 1, 1, 0, 0, 500, 40]);
+      if (this.mapStage === 1) return new Float64Array([1, 0, 0, 1, 600, 8, 1, 1, 0, 1, 608, 8]);
+      return new Float64Array([]);
+    }
+    _mapSupply(id, z, x, y, kind, offset, bytes) {
+      this.mapCalls.push(["_mapSupply", id, z, x, y, kind, offset, bytes.length]);
+      this.mapSupplied = (this.mapSupplied ?? 0) + 1;
+      if (this.mapStage === 0 && this.mapSupplied === 1) this.mapStage = 1;
+      if (this.mapStage === 1 && this.mapSupplied === 3) this.mapStage = 2;
+    }
+    mapCamera(id) {
+      this.mapCalls.push(["mapCamera", id]);
+      return { lon: 1, lat: 2, zoom: 3 };
+    }
+    _drawStep(id) {
+      this.framed = this.kernels.get(id);
+      return true;
+    }
+    _submittedWork() {
+      return this.framed.firstFrameReady();
+    }
+    readiness() {
+      const kernel = this.framed ?? this.last;
+      if (kernel.readiness) return kernel.readiness();
+      return { seriesReady: () => kernel.seriesReady?.() ?? Promise.resolve() };
+    }
+  }
+
   const init = () => {
     state.initCalls += 1;
     return initImpl?.() ?? Promise.resolve();
@@ -284,14 +500,14 @@ async function loadFacade({ initImpl, createImpl } = {}) {
   const bindings = new vm.SyntheticModule(
     [
       "default",
-      "FiggyChart",
+      "FiggyPage",
       "colorCycleCss",
       "drawStyleModes",
       "drawStyleParamSpecs",
     ],
     function setBindings() {
       this.setExport("default", init);
-      this.setExport("FiggyChart", RawFiggyChart);
+      this.setExport("FiggyPage", RawFiggyPage);
       this.setExport("colorCycleCss", () => []);
       this.setExport("drawStyleModes", () => []);
       this.setExport("drawStyleParamSpecs", () => []);
@@ -312,10 +528,17 @@ async function loadFacade({ initImpl, createImpl } = {}) {
 
   return {
     Element: facade.namespace.FiggyChartElement,
+    Page: facade.namespace.FiggyPage,
     state,
     document,
     browserWindow: context.window,
   };
+}
+
+// The fake kernel behind an element's chart on the page (#722).
+function kernelOf(element) {
+  const chart = element.kernel;
+  return chart ? chart.page.kernels.get(chart.id) : chart;
 }
 
 function connect(element) {
@@ -380,12 +603,12 @@ function makeKernel(name, options = {}) {
       calls.push(["export", scale]);
       return this.exportImpl(scale);
     },
-    exportSvg(scale) {
-      calls.push(["export_svg", scale]);
+    exportSvg(scale, options) {
+      calls.push(options === undefined ? ["export_svg", scale] : ["export_svg", scale, options.vectorData]);
       return Promise.resolve("<svg/>");
     },
-    exportPdf(scale) {
-      calls.push(["export_pdf", scale]);
+    exportPdf(scale, options) {
+      calls.push(options === undefined ? ["export_pdf", scale] : ["export_pdf", scale, options.vectorData]);
       return Promise.resolve(new Uint8Array([37, 80, 68, 70]));
     },
     firstFrameReady() {
@@ -608,6 +831,29 @@ test("SVG and PDF export run as the export operation on a resident chart", async
     kernel.calls.filter(([name]) => name.startsWith("export")),
     [["export_svg", 2], ["export_pdf", 1]],
   );
+});
+
+test("an SVG or PDF export with vector data marks runs the marks export and rejects an unknown kind", async () => {
+  const kernel = makeKernel("vector-marks");
+  const { Element } = await loadFacade({ createImpl: () => Promise.resolve(kernel) });
+  const element = new Element();
+  connect(element);
+  await element.ready;
+  await waitForIdle(element);
+  assert.equal(await element.exportSvg(2, { vectorData: "marks" }), "<svg/>");
+  assert.equal(await element.exportSvg(1, { vectorData: "image" }), "<svg/>");
+  await assert.rejects(element.exportSvg(1, { vectorData: "paths" }), /unknown vectorData 'paths'/);
+  assert.deepEqual(
+    kernel.calls.filter(([name]) => name === "export_svg"),
+    [["export_svg", 2, "marks"], ["export_svg", 1]],
+  );
+  assert.deepEqual(Array.from(await element.exportPdf(2, { vectorData: "marks" })), [37, 80, 68, 70]);
+  await assert.rejects(element.exportPdf(1, { vectorData: "paths" }), /unknown vectorData 'paths'/);
+  assert.deepEqual(
+    kernel.calls.filter(([name]) => name === "export_pdf"),
+    [["export_pdf", 2, "marks"]],
+  );
+  assert.equal(element.busy, false);
 });
 
 test("SVG and PDF export reject a chart shown from a stream without calling the kernel", async () => {
@@ -980,7 +1226,7 @@ test("disconnect during wasm init rejects only the old ready generation", async 
   create.resolve(kernel);
   await nextReady;
   await waitForIdle(element);
-  assert.equal(element.kernel, kernel);
+  assert.equal(kernelOf(element), kernel);
   assert.equal(readyEvents, 1);
   assert.equal(state.observers.filter((observer) => observer.target === element).length, 1);
   assert.equal(state.rafs.size, 1);
@@ -1014,7 +1260,7 @@ test("resize callback generation changes stop stale create before it starts", as
   await reconnectedReady;
   await waitForIdle(element);
   assert.equal(state.createCalls.length, 1, "stale generation must stop after resize callback");
-  assert.equal(element.kernel, kernel);
+  assert.equal(kernelOf(element), kernel);
   assert.equal(state.observers.filter((observer) => observer.target === element).length, 1);
   assert.equal(state.rafs.size, 1);
 });
@@ -1047,7 +1293,7 @@ test("stale create success is freed and stale rejection cannot fail current read
     second.resolve(currentKernel);
     await currentReady;
     await waitForIdle(element);
-    assert.equal(element.kernel, currentKernel);
+    assert.equal(kernelOf(element), currentKernel);
   }
 
   {
@@ -1078,7 +1324,7 @@ test("stale create success is freed and stale rejection cannot fail current read
     const staleError = new Error("stale create failed");
     first.reject(staleError);
     await flushTasks();
-    assert.equal(element.kernel, currentKernel);
+    assert.equal(kernelOf(element), currentKernel);
     assert.equal(errorEvents, 0);
     assert.equal(state.errors.length, 0);
   }
@@ -1107,7 +1353,7 @@ test("stale create success is freed and stale rejection cannot fail current read
     await waitForIdle(element);
     first.resolve(staleKernel);
     await flushTasks();
-    assert.equal(element.kernel, currentKernel);
+    assert.equal(kernelOf(element), currentKernel);
     assert.equal(staleKernel.freeCalls, 1);
     assert.equal(currentKernel.freeCalls, 0);
   }
@@ -1141,7 +1387,7 @@ test("ready-event teardown publishes only the reconnected observer and rAF", asy
   await waitForIdle(element);
   assert.equal(readyEvents, 2);
   assert.equal(firstKernel.freeCalls, 1);
-  assert.equal(element.kernel, currentKernel);
+  assert.equal(kernelOf(element), currentKernel);
   assert.equal(state.observers.filter((observer) => observer.target === element).length, 1);
   assert.equal(state.rafs.size, 1, "stale ready callback must not schedule its own rAF");
 });
@@ -1365,7 +1611,7 @@ test("stale background prewarm settles and frees only its disconnected generatio
   newPrewarm.resolve();
   await flushTasks();
   assert.equal(element.busy, false);
-  assert.equal(element.kernel, newKernel);
+  assert.equal(kernelOf(element), newKernel);
   disconnect(element);
   assert.equal(newKernel.freeCalls, 1);
 });
@@ -2719,7 +2965,7 @@ test("release cleanup cannot strand busy and listener teardown suppresses stale 
     assert.equal(element.busy, false);
     assert.equal(kernel.freeCalls, 1);
     assert.equal(kernel.calls.filter(([name]) => name === "resize").length, 0);
-    assert.equal(element.kernel, currentKernel);
+    assert.equal(kernelOf(element), currentKernel);
     assert.equal(currentKernel.calls.filter(([name]) => name === "resize").length, 0);
   }
 
@@ -3197,7 +3443,8 @@ test("the edit-safety, editor-query and annotation-id calls forward (#311, #312,
     kernel.calls.push(["begin_column_upload", ...args]);
     return {
       push: (offset, chunk) => upload.push(["push", offset, chunk.length]),
-      commit: (target) => { upload.push(["commit", target === kernel]); return "handle"; },
+      // An upload commits on the page (#722), whose columns every chart reads.
+      commit: (target) => { upload.push(["commit", target.kernels?.has("figgy-chart-0") === true]); return "handle"; },
       cancel: () => upload.push(["cancel"]),
       written: () => 3,
       length: () => 4,
@@ -3488,7 +3735,7 @@ test("the element forwards what hosts reached through element.kernel (#499)", as
     addAnnotation: "n", hitAnnotation: undefined, annotationHandle: "Right",
     annotationVertex: undefined, addCornerNote: "annotation-1", selectedAnnotation: undefined,
     dragAnnotation: true, zoomView: true, pressFeynman: true, pressRangeLink: true,
-    pressEnergyLabel: true, setLinkExitOffset: true, removeTriangles: true,
+    pressEnergyLabel: true, setLinkExitOffset: true, removeTriangles: true, removeTree: true,
   };
   const names = [
     "annotations", "addAnnotation", "setAnnotation", "removeAnnotation", "dragAnnotation",
@@ -3496,7 +3743,8 @@ test("the element forwards what hosts reached through element.kernel (#499)", as
     "selectAnnotation", "selectedAnnotation", "setAnnotationsVisible",
     "annotationWarnings", "pointerToAnchor", "setCategoricalDocument",
     "setBoxplotDocument", "setRadarDocument", "registerRecord", "registerRagged",
-    "registerTriangles", "removeTriangles", "setSnapModifier", "decorationBounds",
+    "registerTriangles", "removeTriangles", "registerTree", "removeTree",
+    "setSnapModifier", "decorationBounds",
     "autoFitSubplot", "zoomView", "pressFeynman", "pressRangeLink",
     "pressEnergyLabel", "setLinkExitOffset",
   ];
@@ -3541,6 +3789,9 @@ test("the element forwards what hosts reached through element.kernel (#499)", as
   element.registerRagged("g", values64, offsets);
   element.registerTriangles("t", indices);
   assert.equal(element.removeTriangles("t"), true);
+  const parents = new Uint32Array([0xffffffff, 0, 0]);
+  element.registerTree("p", parents);
+  assert.equal(element.removeTree("p"), true);
   element.setSnapModifier(true);
   assert.deepEqual(plain(element.decorationBounds("title")), { x: 1 });
   element.autoFitSubplot(1, "y", ["a"], 0.05);
@@ -3572,6 +3823,8 @@ test("the element forwards what hosts reached through element.kernel (#499)", as
     ["registerRagged", "g", { 0: 1, 1: 2 }, { 0: 0, 1: 2 }],
     ["registerTriangles", "t", { 0: 0, 1: 1, 2: 2 }],
     ["removeTriangles", "t"],
+    ["registerTree", "p", { 0: 0xffffffff, 1: 0, 2: 0 }],
+    ["removeTree", "p"],
     ["setSnapModifier", true],
     ["decorationBounds", "title"],
     ["autoFitSubplot", 1, "y", ["a"], 0.05],
@@ -3585,6 +3838,7 @@ test("the element forwards what hosts reached through element.kernel (#499)", as
   assert.equal(calls.find(([name]) => name === "registerRecord")[2], fields);
   assert.equal(calls.find(([name]) => name === "registerRagged")[2], values64);
   assert.equal(calls.find(([name]) => name === "registerTriangles")[2], indices);
+  assert.equal(calls.find(([name]) => name === "registerTree")[2], parents);
   // Objects only: JSON text is refused before the kernel is called.
   kernel.calls.length = 0;
   for (const call of [
@@ -3671,6 +3925,7 @@ test("the element takes option objects and keeps text only for the document form
   const names = [
     "setClearColor", "setSubplotArea", "configureStreaming", "getConfigJson", "setConfigJson",
     "getSeriesJson", "setSeriesJson", "applyAxisPreset", "applyColorCycle", "setBackground",
+    "applyPublication3d",
   ];
   for (const name of names) {
     kernel[name] = (...args) => {
@@ -3701,6 +3956,7 @@ test("the element takes option objects and keeps text only for the document form
   element.applyAxisPreset("OpenOutward");
   element.applyColorCycle("Tableau10");
   element.setBackground(null);
+  element.applyPublication3d();
   const calls = kernel.calls.filter(([name]) => names.includes(name));
   assert.deepEqual(plain(calls), [
     ["setClearColor", color],
@@ -3713,6 +3969,7 @@ test("the element takes option objects and keeps text only for the document form
     ["applyAxisPreset", "OpenOutward"],
     ["applyColorCycle", "Tableau10"],
     ["setBackground", null],
+    ["applyPublication3d"],
   ]);
   assert.equal(calls[0][1], color, "the colour object is passed as it is");
 
@@ -3730,4 +3987,410 @@ test("the element takes option objects and keeps text only for the document form
   assert.deepEqual(kernel.calls, []);
   assert.equal(typeof element.addLineSeries, "undefined");
   assert.equal(typeof element.annotationIndex, "undefined");
+});
+
+test("a streaming wait holds the page and every other call refuses with page_busy (#722)", async () => {
+  const cancel = deferred();
+  const kernel = makeKernel("held", { cancelImpl: () => cancel.promise });
+  const other = makeKernel("other");
+  const kernels = [kernel, other];
+  const { Page } = await loadFacade({ createImpl: () => Promise.resolve(kernels.shift()) });
+  const page = await Page.create({});
+  await page.raw.addChart("held", new FakeCanvas());
+  await page.raw.addChart("other", new FakeCanvas());
+  const held = page.chart("held");
+  const elsewhere = page.chart("other");
+
+  const waiting = held._cancelStreamingAndWait();
+  await flushTasks();
+  assert.equal(page.busy, true);
+  for (const call of [
+    () => elsewhere.pickPoint(1, 2, 4),
+    () => elsewhere.exportPng(1),
+    () => page.shaderSet(),
+    () => held._cancelStreamingAndWait(),
+  ]) {
+    assert.throws(call, (error) => error?.code === "page_busy");
+  }
+
+  cancel.resolve();
+  await waiting;
+  assert.equal(page.busy, false);
+  await elsewhere.pickPoint(1, 2, 4);
+});
+
+test("a radial chart's object forwards its calls by id and awaits its picks off the page (#722)", async () => {
+  const { Page } = await loadFacade({ createImpl: () => Promise.resolve(makeKernel("unused")) });
+  const page = await Page.create({});
+  const canvas = new FakeCanvas();
+  await page.addRadialChart("r", canvas, "radial", { slices: [] }, 480, 360);
+  const calls = page.raw.radialCalls;
+  assert.deepEqual(calls.splice(0), [
+    ["prewarm", undefined],
+    ["addRadialChart", "r", canvas, "radial", { slices: [] }, 480, 360],
+  ]);
+  const radial = page.radial("r");
+  assert.deepEqual(plain(radial.getDocument()), { slices: [] });
+  assert.deepEqual(calls.splice(0), [["radialGetDocument", "r"]]);
+  assert.deepEqual(plain(await radial.pick(3, 4, true)), { ring: 0, index: 1 });
+  assert.deepEqual(calls.splice(0), [
+    ["_radialHit", "r", 3, 4],
+    ["wait", 3, 4],
+    ["radialPick", "r", [3, 4], true],
+  ]);
+  assert.equal(await radial.hover(undefined, undefined, 0.05), true);
+  assert.deepEqual(calls.splice(0), [["radialHover", "r", undefined, 0.05]]);
+  assert.equal(radial.notACall, undefined);
+  page.busy = true;
+  assert.throws(() => radial.getDocument(), (error) => error?.code === "page_busy");
+  page.busy = false;
+});
+
+test("a map chart fetches its archive's ranges once each and forwards its calls by id (#699)", async () => {
+  const { Page } = await loadFacade({ createImpl: () => Promise.resolve(makeKernel("unused")) });
+  const page = await Page.create({});
+  const fetched = [];
+  const source = {
+    async fetchRange(offset, length) {
+      fetched.push([offset, length]);
+      return new Uint8Array(length);
+    },
+  };
+  await page.addMapArchive("world", source, { keepTiles: true });
+  const canvas = new FakeCanvas();
+  await page.addMapChart("m", canvas, "world", { layers: [] }, 480, 360);
+  await flushTasks();
+  // The head, the shared leaf directory once, each payload, and only then
+  // the metadata, which draws nothing.
+  assert.deepEqual(fetched, [[0, 16384], [500, 40], [600, 8], [608, 8], [100, 20]]);
+  const calls = page.raw.mapCalls;
+  assert.deepEqual(calls.splice(0, 2), [
+    ["_addMapArchive", "world", 16384, true],
+    ["_addMapChart", "m", "world", { layers: [] }, 480, 360],
+  ]);
+  const supplied = calls.filter((c) => c[0] === "_mapSupply");
+  assert.deepEqual(supplied, [
+    ["_mapSupply", "m", 1, 0, 0, 0, 500, 40],
+    ["_mapSupply", "m", 1, 0, 0, 1, 600, 8],
+    ["_mapSupply", "m", 1, 1, 0, 1, 608, 8],
+  ]);
+  assert.deepEqual(calls.slice(-2), [["_mapFrame", "m"], ["_mapSupplyMetadata", "world", 20]]);
+  calls.splice(0);
+  const map = page.map("m");
+  assert.deepEqual(plain(map.camera()), { lon: 1, lat: 2, zoom: 3 });
+  assert.deepEqual(calls.splice(0), [["mapCamera", "m"]]);
+  // Nothing pending: planned, then drawn (an unchanged view prepares once:
+  // the second call reuses the frame).
+  await map.frame();
+  assert.deepEqual(calls.splice(0), [["_mapPlan", "m"], ["_mapFrame", "m"]]);
+  await assert.rejects(
+    page.addMapChart("n", canvas, "nowhere", { layers: [] }, 480, 360),
+    (error) => error?.code === "unknown_archive",
+  );
+  assert.equal(page.removeMapArchive("world"), true);
+});
+
+// A map page whose wasm side is a small model: each chart's view needs
+// tiles at `ranges` (offset, length); a tile is pending until its range is
+// handed in, and `_mapRequests` names the pending ones of the last frame.
+async function modelMapPage(views, metadataLength = 0) {
+  const { Page } = await loadFacade({ createImpl: () => Promise.resolve(makeKernel("unused")) });
+  const page = await Page.create({});
+  const raw = page.raw;
+  const supplied = new Set();
+  const lastPending = new Map();
+  const view = new Map();
+  raw._addMapArchive = () => [100, metadataLength];
+  raw._mapSupplyMetadata = (id, bytes) => model.events.push(["metadata", id, bytes.length]);
+  raw._mapHit = (id, x, y) => ({
+    point: [x, y],
+    freed: false,
+    async wait() { model.events.push(["hit", id, x, y]); },
+    free() { this.freed = true; model.events.push(["free", id]); },
+  });
+  raw.mapHover = (id, hit) => {
+    model.events.push(["hover", id, ...hit.point]);
+    return { layer: 0, feature: 7 };
+  };
+  raw._addMapChart = (id) => view.set(id, views[id]);
+  raw._mapArchiveOf = () => "world";
+  raw._mapPlan = (id) => {
+    if (!view.has(id)) throw Object.assign(new Error("no chart"), { code: "unknown_chart" });
+    const pending = view.get(id).filter(([offset]) => !supplied.has(offset));
+    lastPending.set(id, pending);
+    return pending.length;
+  };
+  // A drawn frame: planned, then drawn with what it still lacks.
+  raw._mapFrame = (id) => {
+    const pending = raw._mapPlan(id);
+    model.drawn.push([id, pending]);
+    return pending;
+  };
+  raw._mapRequests = (id) => {
+    const out = [];
+    for (const [offset, length] of lastPending.get(id) ?? []) {
+      if (!supplied.has(offset)) out.push(1, offset, 0, 1, offset, length);
+    }
+    return new Float64Array(out);
+  };
+  raw._mapSupply = (id, z, x, y, kind, offset) => supplied.add(offset);
+  const model = {
+    page, view, supplied, fetched: [], fetches: new Map(), fail: new Set(), events: [],
+    drawn: [], instant: false,
+  };
+  // Each fetch waits until the test settles it, or, with `model.instant`,
+  // answers at once (an async source holding the bytes).
+  const source = {
+    fetchRange(offset, length) {
+      model.fetched.push(offset);
+      const wait = deferred();
+      model.fetches.set(offset, wait);
+      if (model.instant) wait.resolve();
+      return wait.promise.then(() => {
+        if (model.fail.has(offset)) {
+          throw Object.assign(new Error(`range ${offset} failed`), { code: "map_fetch" });
+        }
+        return new Uint8Array(length);
+      });
+    },
+  };
+  // The head comes back at once.
+  const head = source.fetchRange;
+  source.fetchRange = (offset, length) =>
+    offset === 0 ? Promise.resolve(new Uint8Array(length)) : head(offset, length);
+  await page.addMapArchive("world", source);
+  model.settle = async (offsets) => {
+    for (const offset of offsets) model.fetches.get(offset).resolve();
+    await flushTasks();
+  };
+  return model;
+}
+
+test("frames asked for while a map chart's tiles are on their way fetch each range once (#699)", async () => {
+  const model = await modelMapPage({ m: [[1000, 10], [2000, 10]] });
+  const { page } = model;
+  const adding = page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360);
+  await flushTasks();
+  assert.deepEqual(model.fetched, [1000, 2000]);
+  // A pan, say, asks for frames while both ranges are still in flight:
+  // each draws now and joins the running load instead of fetching again.
+  const map = page.map("m");
+  const frames = [map.frame(), map.frame(), map.frame()];
+  await flushTasks();
+  assert.deepEqual(model.fetched, [1000, 2000]);
+  // The view moves on to a third tile before the fetches come back: the
+  // load goes round again for it.
+  model.view.set("m", [[1000, 10], [2000, 10], [3000, 10]]);
+  frames.push(map.frame());
+  await model.settle([1000, 2000]);
+  assert.deepEqual(model.fetched, [1000, 2000, 3000]);
+  await model.settle([3000]);
+  await Promise.all([adding, ...frames]);
+  assert.deepEqual([...model.supplied].sort(), [1000, 2000, 3000]);
+  assert.equal(page.raw._mapFrame("m"), 0);
+});
+
+test("map tiles that come at once are drawn in one frame (#699)", async () => {
+  const model = await modelMapPage({ m: [[1000, 10], [2000, 10]] });
+  const { page } = model;
+  model.instant = true;
+  await page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360);
+  // No frame with fallback tiles: the view is drawn once, complete.
+  assert.deepEqual(model.drawn, [["m", 0]]);
+  // A new view whose tiles come at once: again one frame.
+  model.view.set("m", [[1000, 10], [3000, 10]]);
+  model.drawn.splice(0);
+  await page.map("m").frame();
+  assert.deepEqual(model.drawn, [["m", 0]]);
+  assert.deepEqual(model.fetched, [1000, 2000, 3000]);
+});
+
+test("map tiles on their way show the fallback before the page's next task (#699)", async () => {
+  const model = await modelMapPage({ m: [[1000, 10], [2000, 10]] });
+  const { page } = model;
+  model.instant = true;
+  await page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360);
+  model.instant = false;
+  model.drawn.splice(0);
+  // A slow fetch: the frame with fallback tiles is drawn within the
+  // call's own task (microtasks only), so it shows at the same rendering
+  // opportunity as a frame drawn at the call.
+  model.view.set("m", [[1000, 10], [3000, 10]]);
+  const framing = page.map("m").frame();
+  const atNextTask = await new Promise((resolve) => setTimeout(() => resolve([...model.drawn]), 0));
+  assert.deepEqual(atNextTask, [["m", 1]]);
+  await model.settle([3000]);
+  await framing;
+  assert.deepEqual(model.drawn, [["m", 1], ["m", 0]]);
+});
+
+test("map charts on one archive share a range fetch in flight (#699)", async () => {
+  const model = await modelMapPage({ m: [[1000, 10], [2000, 10]], n: [[2000, 10], [3000, 10]] });
+  const { page } = model;
+  const m = page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360);
+  const n = page.addMapChart("n", new FakeCanvas(), "world", { layers: [] }, 480, 360);
+  await flushTasks();
+  assert.deepEqual(model.fetched, [1000, 2000, 3000]);
+  await model.settle([1000, 2000, 3000]);
+  await Promise.all([m, n]);
+  assert.deepEqual(model.fetched, [1000, 2000, 3000]);
+  assert.equal(page.raw._mapFrame("m") + page.raw._mapFrame("n"), 0);
+});
+
+test("a failed map range fetch rejects the frame once and leaves no unhandled rejection (#699)", async () => {
+  const model = await modelMapPage({ m: [[1000, 10], [2000, 10], [3000, 10]] });
+  const { page } = model;
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    model.fail.add(1000);
+    model.fail.add(3000);
+    const adding = assert.rejects(
+      page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360),
+      (error) => error?.code === "map_fetch",
+    );
+    await flushTasks();
+    await model.settle([1000, 2000, 3000]);
+    await adding;
+    await flushTasks();
+    assert.deepEqual(unhandled, []);
+    // The range that came was handed in; the next frame fetches the two
+    // that failed, and recovers.
+    assert.deepEqual([...model.supplied], [2000]);
+    model.fail.clear();
+    const again = page.map("m").frame();
+    await flushTasks();
+    await model.settle([1000, 3000]);
+    await again;
+    assert.equal(page.raw._mapFrame("m"), 0);
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+test("a map archive's metadata is fetched after the first view, and hover waits for it (#699)", async () => {
+  const model = await modelMapPage({ m: [[1000, 10], [2000, 10]] }, 50);
+  const { page } = model;
+  // Adding the archive fetches only its head.
+  assert.deepEqual(model.fetched, []);
+  const adding = page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360);
+  await flushTasks();
+  // The view's tiles go first, alone on the connection.
+  assert.deepEqual(model.fetched, [1000, 2000]);
+  await model.settle([1000, 2000]);
+  await adding;
+  assert.deepEqual(model.fetched, [1000, 2000, 100]);
+  // A hover before the metadata is in picks now and reports once it came.
+  let hovered = null;
+  const hover = page.map("m").hover(3, 4).then((feature) => { hovered = feature; });
+  await flushTasks();
+  assert.deepEqual(model.events, [["hit", "m", 3, 4]]);
+  assert.equal(hovered, null);
+  await model.settle([100]);
+  await hover;
+  assert.deepEqual(model.events, [["hit", "m", 3, 4], ["metadata", "world", 50], ["hover", "m", 3, 4]]);
+  assert.deepEqual(plain(hovered), { layer: 0, feature: 7 });
+  // Once in, the metadata is not fetched again.
+  model.events.splice(0);
+  await page.map("m").hover(5, 6);
+  assert.deepEqual(model.fetched, [1000, 2000, 100]);
+  assert.deepEqual(model.events, [["hit", "m", 5, 6], ["hover", "m", 5, 6]]);
+});
+
+test("a failed map metadata fetch rejects the hover waiting for it and is fetched again (#699)", async () => {
+  const model = await modelMapPage({ m: [[1000, 10]] }, 50);
+  const { page } = model;
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    model.fail.add(100);
+    const adding = page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360);
+    await flushTasks();
+    await model.settle([1000]);
+    await adding;
+    // Nothing waits for the metadata yet: its failure is not unhandled.
+    await model.settle([100]);
+    await flushTasks();
+    assert.deepEqual(unhandled, []);
+    // The next hover fetches it again; a failure rejects that hover and
+    // frees its pick.
+    const failing = assert.rejects(page.map("m").hover(1, 1), (error) => error?.code === "map_fetch");
+    await flushTasks();
+    assert.deepEqual(model.fetched, [1000, 100, 100]);
+    await model.settle([100]);
+    await failing;
+    assert.deepEqual(model.events, [["hit", "m", 1, 1], ["free", "m"]]);
+    model.fail.clear();
+    model.events.splice(0);
+    const hover = page.map("m").hover(2, 2);
+    await flushTasks();
+    await model.settle([100]);
+    await hover;
+    assert.deepEqual(model.events, [["hit", "m", 2, 2], ["metadata", "world", 50], ["hover", "m", 2, 2]]);
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+test("map metadata that arrives after its archive was removed is dropped (#699)", async () => {
+  const model = await modelMapPage({ m: [[1000, 10]] }, 50);
+  const { page } = model;
+  const adding = page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360);
+  await flushTasks();
+  await model.settle([1000]);
+  await adding;
+  assert.deepEqual(model.fetched, [1000, 100]);
+  page.raw.removeChart("m");
+  model.view.delete("m");
+  page.raw.removeMapArchive = () => true;
+  assert.equal(page.removeMapArchive("world"), true);
+  await model.settle([100]);
+  assert.deepEqual(model.events, []);
+});
+
+test("a { url } map archive fetches tile ranges outside the HTTP cache, the head and metadata in it (#699)", async () => {
+  const { Page, state } = await loadFacade({ createImpl: () => Promise.resolve(makeKernel("unused")) });
+  const page = await Page.create({});
+  const requests = [];
+  state.fetch = async (url, init) => {
+    requests.push([url, init.headers.Range, init.cache ?? "default"]);
+    const [start, end] = init.headers.Range.slice(6).split("-").map(Number);
+    return {
+      ok: true,
+      status: 206,
+      arrayBuffer: async () => new ArrayBuffer(end - start + 1),
+    };
+  };
+  await page.addMapArchive("world", { url: "/tiles/world.pmtiles" });
+  await page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360);
+  await flushTasks();
+  assert.deepEqual(requests, [
+    ["/tiles/world.pmtiles", "bytes=0-16383", "default"],
+    ["/tiles/world.pmtiles", "bytes=500-539", "no-store"],
+    ["/tiles/world.pmtiles", "bytes=600-607", "no-store"],
+    ["/tiles/world.pmtiles", "bytes=608-615", "no-store"],
+    ["/tiles/world.pmtiles", "bytes=100-119", "default"],
+  ]);
+});
+
+test("map calls are refused with feature_disabled on a build without the map feature (#699)", async () => {
+  const { Page } = await loadFacade({ createImpl: () => Promise.resolve(makeKernel("unused")) });
+  const page = await Page.create({});
+  // A wasm page built without `map` has none of the map calls.
+  page.raw._addMapArchive = undefined;
+  const disabled = (error) => error?.code === "feature_disabled";
+  await assert.rejects(
+    page.addMapArchive("world", { fetchRange: async () => new Uint8Array(0) }),
+    disabled,
+  );
+  await assert.rejects(
+    page.addMapChart("m", new FakeCanvas(), "world", { layers: [] }, 480, 360),
+    disabled,
+  );
+  assert.throws(() => page.map("m"), disabled);
+  assert.throws(() => page.removeMapArchive("world"), disabled);
 });

@@ -11,44 +11,35 @@
 //! - `defragment` packs survivors into a backup buffer with GPU-internal
 //!   copies (no PCIe traffic) then swaps `primary <-> backup`.
 //!
-//! # Resident upload: pair and compact staging
+//! # Resident upload: pair and single-lane storage
 //!
-//! The pool stores every value as an 8-byte `(hi, lo)` f32 pair, and every
-//! shader reads that layout. How a column reaches it depends on its lanes
-//! (#317):
+//! Every column region starts with a 16-byte header `[lane_words, 0,
+//! count, 0]` and holds its values after it, padded to [`ALIGN`]. How wide
+//! a value is depends on the column's lanes (#317, #630):
 //!
 //! - **Pair** columns (f64 sources, `HiLoColumnSource`, any source that
-//!   keeps the default [`ColumnLanes::Pair`](crate::ColumnLanes)) are staged
-//!   in the region's layout, 8 bytes per value, and copied staging → pool.
+//!   keeps the default [`ColumnLanes::Pair`](crate::ColumnLanes)) hold an
+//!   8-byte `(hi, lo)` f32 pair per value; the header says 2 lane words.
 //! - **Single-lane** columns (a source whose [`ColumnSource::lanes`] is
 //!   `Single`, such as an f32 slice, and the index lanes of ragged offsets
-//!   and triangle indices) are staged compact, 4 bytes per value: the
-//!   writer stores the first lane only, at `index * 4`. The upload copies
-//!   those bytes into one transient `STORAGE | COPY_DST` buffer per upload
-//!   (per staging chunk in a batch). An upload's compact columns are placed
-//!   as one contiguous run after its pair columns and the transient buffer
-//!   holds the run's compact half, so one dispatch of `column_expand.wgsl`
-//!   (split into windows only past one storage binding or one 2D grid, never
-//!   per column) writes `(value, 0)` over the whole run, every column's zero
-//!   padding included. The pool bytes are exactly those of a pair
-//!   upload. A single-lane source that writes a non-zero second lane fails
-//!   its upload ([`AllocError::AllocationFailed`], resource
-//!   `"column source"`).
+//!   and triangle indices) hold 4 bytes per value; the header says 1. The
+//!   writer stores the first lane only. A single-lane source that writes a
+//!   non-zero second lane fails its upload ([`AllocError::AllocationFailed`],
+//!   resource `"column source"`).
 //!
-//! A compact column stages half its padded region instead of all of it; the
-//! transient buffer takes the same half again, and
-//! both are charged to the ledger like any staging. Copies, dispatches and
-//! the submission are one encoder per upload, as before. The expansion
-//! pipeline is created on the first compact upload and cached on the pool.
-//! A device without the compute the expansion needs, or a column whose
-//! region does not fit one storage binding or one 2D dispatch grid, is
-//! staged as pairs: a fallback, never a limit. Every resident upload site
-//! takes this path: `add_column`, the upserts, `add_columns` and the batch
-//! upserts, records, ragged and triangle columns. Relayout, growth and
-//! defragmentation copy pool bytes on the GPU and stage nothing. Streamed
-//! sources and streamed promotion stage pairs as before (streaming is not
-//! extended).
-//!
+//! Either kind is staged exactly as the pool holds it and copied staging →
+//! pool in one plain copy per upload (per staging chunk in a batch); the
+//! staging is charged to the ledger. An f64 column whose values happen to
+//! be f32-exact stays a pair column: only the declared lanes decide. Every
+//! resident upload site takes this path: `add_column`, the upserts,
+//! `add_columns` and the batch upserts, records, ragged and triangle
+//! columns. Relayout, growth and defragmentation copy pool bytes on the GPU
+//! and stage nothing. Ranged (chunked) uploads, streamed sources and
+//! streamed promotion stage pairs as before (streaming is not extended).
+//! Shaders read the lane count from the header once per column
+//! (`common/column_lanes.wgsl`), and the vertex-buffer pipelines bind a
+//! single-lane slot at 4-byte stride through a lane variant.
+
 //! # Source kinds
 //!
 //! Per-point data enters the pool in one of four kinds, all through
@@ -79,10 +70,10 @@
 //!   other than an integer in `0..=u32::MAX` is rejected.
 //!
 //! A ragged column's offsets and a triangle column's indices are indices, so
-//! the pool stores them as `u32`
+//! the pool stores them as single `u32`
 //! lanes: the source writes `(hi, lo)` pairs like every column, and the pool
-//! writes each offset's integer `hi + lo` (summed in f64) as `u32` bits in
-//! the pair's first lane, read with `bitcast<u32>`. Every offset up to
+//! writes each offset's integer `hi + lo` (summed in f64) as one 4-byte
+//! `u32` value, read with `bitcast<u32>`. Every offset up to
 //! `u32::MAX` is exact, so neither has a value cap below the `u32` index
 //! space. A shader reads a record field, a ragged or a triangle column by its pool
 //! lane base (`handle.offset / 4`), as every column (`SHADER_COMMON.md`
@@ -114,7 +105,8 @@ use crate::gpu_memory::{GpuLedger, GpuResourceKind, TrackedBuffer};
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, Queue};
 
 use crate::data::{
-    COLUMN_VALUE_BYTES, ColumnPairWriter, ColumnSource, HiLoColumnSource, StreamColumnSource,
+    COLUMN_VALUE_BYTES, ColumnPairWriter, ColumnSource, HiLoColumnSource, PairDst,
+    StreamColumnSource,
 };
 
 // Defined in the model crate (`model::data`); re-exported here so
@@ -150,26 +142,33 @@ mod alloc;
 mod expand;
 mod monitor;
 mod transactions;
+mod tree_layout;
 
+pub(crate) use alloc::COLUMN_HEADER_BYTES;
+// The map tile arena (#699) allocates with the pool's first-fit allocator.
 #[cfg(feature = "test-internals")]
 pub use alloc::ColumnDefragment;
 pub use alloc::{DefragPolicy, FreeRegion, GrowthPolicy};
 use alloc::{RegionUndo, align_up, alloc_region, alloc_region_from, batch_region_bytes};
-use alloc::{coalesce_regions, column_raw_bytes, column_region_bytes, out_of_space};
+#[cfg(feature = "map")]
+pub(crate) use alloc::{
+    alloc_region_from as map_alloc_region, coalesce_regions as map_coalesce_regions,
+};
+use alloc::{checked_column_raw_bytes, coalesce_regions, column_header, column_raw_bytes};
+use alloc::{column_region_bytes, out_of_space};
 use alloc::{plan_batch_chunks, streamed_batch_region_bytes, try_align_up};
-#[cfg(any(test, feature = "test-internals"))]
-pub(crate) use expand::COLUMN_EXPAND_SHADER;
-pub(crate) use expand::ColumnExpand;
-use expand::{ExpandLimits, StagedLanes};
+use expand::StagedLanes;
 pub use monitor::GpuAllocCtx;
 pub(crate) use monitor::PoolIdentity;
-use monitor::{buffer_ceiling, create_buffer_checked, pool_gpu_error};
+use monitor::{buffer_ceiling, create_buffer_checked};
 #[cfg(feature = "test-internals")]
 pub use transactions::ColumnBatchInsert;
 pub(crate) use transactions::StreamedColumnUpload;
 pub use transactions::{ColumnRemoval, ColumnUpsert};
 pub(crate) use transactions::{ColumnSourcesBatch, ResidentBatchCapacityError};
 pub(crate) use transactions::{ColumnStaging, ColumnStagingError};
+pub(crate) use tree_layout::TREE_RECORD_PAIRS;
+use tree_layout::{TreeLayoutError, TreeLayoutSource};
 
 /// Alignment (in bytes) for every offset and size in the pool.
 pub const ALIGN: u64 = 256;
@@ -181,7 +180,12 @@ pub struct ColumnSlot {
     pub offset: u64,
     pub byte_size: u64,
     pub len_values: usize,
-    pub generation: u32,
+    /// The words one value takes in the pool (#630): `Pair` is the 8-byte
+    /// `(hi, lo)` pair, `Single` one 4-byte word (an f32 value whose `lo`
+    /// reads as 0, or a `u32` index lane): `Single` for a source that
+    /// declares [`ColumnLanes::Single`](crate::ColumnLanes) and for index
+    /// lanes, `Pair` for every other column.
+    pub(crate) lanes: crate::ColumnLanes,
     /// The finite range of the values written, recorded by the upload's
     /// `ColumnPairWriter` while they were written (`+inf` / `-inf` when none
     /// was finite), so auto-fit reads it without rescanning data that lives
@@ -197,12 +201,14 @@ pub struct ColumnSlot {
     /// geometry (dashed-line arc length) is computed on the GPU
     /// (`line_arc.wgsl`).
     pub min_positive: Option<f64>,
-    /// The values' uniform step, measured while they were written
-    /// (`data::UniformStep`, #134): `Some` when the column holds at least
-    /// two finite values written in order with every step equal to the
-    /// first within 1e-6 relative. A hexagonal grid's coordinate columns
-    /// are registered against it. `None` for a promoted streamed column.
-    pub uniform_step: Option<f64>,
+}
+
+impl ColumnSlot {
+    /// The byte offset of the column's first value in the pool: past the
+    /// header at the start of its region (#630). Handles carry this offset.
+    pub(crate) fn values_offset(&self) -> u64 {
+        self.offset + COLUMN_HEADER_BYTES
+    }
 }
 
 /// The most fields one record holds. The box plot's schema has nine;
@@ -226,6 +232,10 @@ pub(crate) type RaggedId = ColumnId;
 /// The id of a triangle index column in the pool (#210). It shares the one id
 /// space of columns, records and ragged columns.
 pub(crate) type TriangleId = ColumnId;
+
+/// The id of a tree column in the pool (#646). It shares the one id space
+/// of columns, records, ragged and triangle columns.
+pub(crate) type TreeId = ColumnId;
 
 /// A record schema: the field names in slot order, each with whether the
 /// field is required. Static per consumer; a record's fields are checked by
@@ -303,6 +313,26 @@ pub struct TriangleSource<'a> {
     pub indices: &'a dyn ColumnSource,
 }
 
+/// A tree column (#646): one row per node, in pre-order (a node comes
+/// before its descendants and every subtree is a contiguous run of rows),
+/// row `i` holding the row of its parent, or [`TREE_ROOT`] for a root.
+/// Several roots make a forest.
+///
+/// The source writes every parent once, in row order, each an integer.
+/// [`crate::Renderer::upsert_tree`] reads it once, while it lays the tree
+/// out, and rejects with an explicit error a source that is empty, out of
+/// order, names a parent that is not on the current root path (the rows are
+/// not in pre-order), or does not start with a root. The pool keeps no
+/// parent on the CPU: the tree column's one member holds, per node, its
+/// parent and the renderer's layout record (`SHADER_COMMON.md` §5.33).
+#[derive(Clone, Copy)]
+pub struct TreeSource<'a> {
+    pub parent: &'a dyn ColumnSource,
+}
+
+/// The parent of a root in a [`TreeSource`]: `u32::MAX`.
+pub const TREE_ROOT: u32 = u32::MAX;
+
 /// One upload of a batch transaction (#311,
 /// `crate::ChartMut::begin_replace_sources`): a plain column, a record or a
 /// ragged column, inserted under its id or replacing what the id holds of
@@ -377,6 +407,20 @@ pub struct TriangleStats {
     pub max_index: u32,
 }
 
+/// The scalar statistics of a tree column (#646), measured while it was
+/// laid out: no node is kept, only these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TreeStats {
+    /// The node count: the tree column's rows.
+    pub nodes: u32,
+    /// The leaves: the slots the leaf axis spans, `0..leaves`.
+    pub leaves: u32,
+    /// The roots: 1 for a tree, more for a forest.
+    pub roots: u32,
+    /// The largest edge count from a node to its root.
+    pub max_depth: u32,
+}
+
 /// A resident record: its member columns in schema order, a fixed array with
 /// no `Vec`. `epoch` is the allocation epoch of its first member column; a
 /// replacement always has a larger one.
@@ -385,6 +429,8 @@ pub(crate) struct RecordSlot {
     pub schema: &'static RecordSchema,
     /// The pool column of schema field `k`, `None` when it was not supplied.
     pub fields: [Option<ColumnId>; MAX_RECORD_FIELDS],
+    /// Read by the box plot draws (`bar` feature, #620).
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     pub len: u32,
     /// The allocation epoch of this upload: a fit's stamp (#570).
     pub epoch: u64,
@@ -396,6 +442,8 @@ pub(crate) struct RecordSlot {
 pub(crate) struct RaggedSlot {
     pub values: ColumnId,
     pub offsets: ColumnId,
+    /// Read by the box plot draws (`bar` feature, #620).
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     pub groups: u32,
     /// Read by the pool's tests.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -415,6 +463,15 @@ pub(crate) struct TriangleSlot {
     /// The allocation epoch of this upload: a fit's stamp (#570).
     pub epoch: u64,
     pub stats: TriangleStats,
+}
+
+/// A resident tree column: its one member column, the layout record.
+#[derive(Debug, Clone)]
+pub(crate) struct TreeSlot {
+    pub record: ColumnId,
+    /// The allocation epoch of this upload: a fit's stamp (#570).
+    pub epoch: u64,
+    pub stats: TreeStats,
 }
 
 /// A record looked up in the pool ([`ColumnPool::record`]).
@@ -479,6 +536,30 @@ impl<'a> RaggedRef<'a> {
     }
 }
 
+/// A tree column looked up in the pool ([`ColumnPool::tree`], #646).
+#[derive(Clone, Copy)]
+pub struct TreeRef<'a> {
+    pool: &'a ColumnPool,
+    slot: &'a TreeSlot,
+}
+
+impl<'a> TreeRef<'a> {
+    pub(crate) fn slot(&self) -> &'a TreeSlot {
+        self.slot
+    }
+
+    pub fn stats(&self) -> TreeStats {
+        self.slot.stats
+    }
+
+    /// The layout record column: [`TREE_RECORD_PAIRS`] pairs per node.
+    /// `None` only if the member was removed from under its tree column,
+    /// which the pool's own remove and upsert reject.
+    pub fn record(&self) -> Option<ColumnHandle> {
+        self.pool.handle_for(&self.slot.record)
+    }
+}
+
 /// A triangle index column looked up in the pool ([`ColumnPool::triangles`]).
 #[derive(Clone, Copy)]
 pub struct TriangleRef<'a> {
@@ -514,6 +595,14 @@ pub struct ColumnHandle {
     pub(crate) offset: u64,
     pub(crate) byte_size: u64,
     pub(crate) len_values: usize,
+    /// The words one value takes in the pool, as the column's slot records
+    /// them (#630). Streamed columns are always `Pair`.
+    pub(crate) lanes: crate::ColumnLanes,
+    /// The index, in its column, of the value at `offset`: 0 for a whole
+    /// column. A streamed view can start inside a column (the source cache
+    /// lends ranges of whole cached columns); its column's header stays at
+    /// the column's start, `first` values before `offset` (#630).
+    pub(crate) first: u64,
 }
 
 /// A pool reads its own column statistics: the fits of [`crate::Chart`]
@@ -537,6 +626,19 @@ impl ColumnHandle {
         self.offset
     }
 
+    /// The byte offset of the first value of the handle's whole column: the
+    /// header (#630) is the `COLUMN_HEADER_BYTES` before it. A storage
+    /// reader takes this lane base and reads value `first() + i`, so it
+    /// finds the header at `base - 4` for every handle.
+    pub(crate) fn column_offset(&self) -> u64 {
+        self.offset - self.first * u64::from(self.lane_words()) * 4
+    }
+
+    /// The handle's first value's index in its column (see `first`).
+    pub(crate) fn first(&self) -> u64 {
+        self.first
+    }
+
     /// The column's size in bytes.
     pub fn byte_size(&self) -> u64 {
         self.byte_size
@@ -545,6 +647,22 @@ impl ColumnHandle {
     /// The number of values the column holds.
     pub fn len_values(&self) -> usize {
         self.len_values
+    }
+
+    /// The f32 words one value takes in the pool: 2 for a pair, 1 for a
+    /// single lane (#630).
+    pub(crate) fn lane_words(&self) -> u32 {
+        match self.lanes {
+            crate::ColumnLanes::Pair => 2,
+            crate::ColumnLanes::Single => 1,
+        }
+    }
+
+    /// The bytes one value takes in the pool: 8 for a pair, 4 for a single
+    /// lane (#630). A vertex binding steps by this, and a draw that starts a
+    /// binding some values into the column shifts by multiples of it.
+    pub(crate) fn value_bytes(&self) -> u64 {
+        u64::from(self.lane_words()) * 4
     }
 
     /// Pass directly into `pool.buffer().slice(byte_range)`.
@@ -675,6 +793,8 @@ pub struct ColumnPool {
     raggeds: HashMap<RaggedId, RaggedSlot>,
     /// Resident triangle index columns; their member columns are in `slots`.
     triangles: HashMap<TriangleId, TriangleSlot>,
+    /// Resident tree columns (#646); their member columns are in `slots`.
+    trees: HashMap<TreeId, TreeSlot>,
     /// Kept sorted by offset (coalesce and first-fit both rely on this).
     free: Vec<FreeRegion>,
     generation: u32,
@@ -689,9 +809,6 @@ pub struct ColumnPool {
     /// Whether an upload that does not fit may enlarge the pool.
     /// Default `OnAllocFailure`: the pool grows to the device's limit.
     pub growth_policy: GrowthPolicy,
-    /// The compact upload's expansion pipeline (#317), created on the first
-    /// upload that stages a single-lane column and kept for the pool's life.
-    expand: Option<ColumnExpand>,
 }
 
 impl ColumnPool {
@@ -747,6 +864,7 @@ impl ColumnPool {
             records: HashMap::new(),
             raggeds: HashMap::new(),
             triangles: HashMap::new(),
+            trees: HashMap::new(),
             free: vec![FreeRegion {
                 offset: 0,
                 size: capacity,
@@ -758,7 +876,6 @@ impl ColumnPool {
             backup: None,
             defrag_policy: DefragPolicy::Manual,
             growth_policy: GrowthPolicy::OnAllocFailure,
-            expand: None,
         })
     }
 
@@ -778,6 +895,12 @@ impl ColumnPool {
 
     pub(crate) fn layout_generation(&self) -> u64 {
         self.layout_generation
+    }
+
+    /// The last allocation epoch issued: it moves on every upload of any
+    /// column, so a reader that saw it unchanged knows no column changed.
+    pub(crate) fn allocation_epoch_counter(&self) -> u64 {
+        self.allocation_epoch_counter
     }
 
     pub(crate) fn allocation_epoch(&self, id: &str) -> Option<u64> {
@@ -833,6 +956,7 @@ impl ColumnPool {
             self.records.clear();
             self.raggeds.clear();
             self.triangles.clear();
+            self.trees.clear();
             self.allocation_epochs.clear();
             self.free.clear();
             self.free.push(FreeRegion {
@@ -847,10 +971,12 @@ impl ColumnPool {
 
     pub fn handle_for(&self, id: &str) -> Option<ColumnHandle> {
         self.slots.get(id).map(|s| ColumnHandle {
-            generation: s.generation,
-            offset: s.offset,
-            byte_size: s.byte_size,
+            generation: self.generation,
+            offset: s.offset + COLUMN_HEADER_BYTES,
+            byte_size: s.byte_size - COLUMN_HEADER_BYTES,
             len_values: s.len_values,
+            lanes: s.lanes,
+            first: 0,
         })
     }
 
@@ -900,11 +1026,9 @@ impl ColumnPool {
             // Rung 2: enlarge and retry. A growth that cannot happen — ceiling,
             // budget, or a failed allocation — leaves the original OutOfSpace as
             // the answer, so what callers read does not change.
-            let needed = try_align_up(
-                (source.len() as u64).saturating_mul(COLUMN_VALUE_BYTES as u64),
-                ALIGN,
-            )
-            .unwrap_or(u64::MAX);
+            let needed = StagedLanes::of(source.lanes(), false)
+                .region_bytes(source.len())
+                .unwrap_or(u64::MAX);
             if self.grow_for_pending_upload(ctx, needed).is_err() {
                 return Err(e);
             }
@@ -976,7 +1100,7 @@ impl ColumnPool {
             // budget, or a failed allocation — leaves the original OutOfSpace as
             // the answer, so what callers read does not change.
             let needed = try_align_up(
-                (source.len() as u64).saturating_mul(COLUMN_VALUE_BYTES as u64),
+                column_raw_bytes(source.len()),
                 ALIGN,
             )
             .unwrap_or(u64::MAX);

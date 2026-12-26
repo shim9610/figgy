@@ -16,3 +16,5 @@ mod upsert;
 pub use guards::*;
 pub(crate) use staging::*;
 use tallies::*;
+#[cfg(test)]
+pub(in crate::data_render::column_pool) use upsert::UPSERT_TABLE_CLONES;

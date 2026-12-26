@@ -26,7 +26,7 @@ pub fn emit_element(
         Element::ChartTitle => emit_chart_title(cfg, measure, sink),
         Element::AxisTitle(side) => emit_axis_title(cfg, side, measure, sink),
         Element::Legend => emit_legend(cfg, measure, sink),
-        Element::ColorBar => emit_colorbar_strip(cfg, sink),
+        Element::ColorBar => emit_colorbar_strip(cfg, measure, sink),
         Element::ColorBarTitle => emit_colorbar_title(cfg, measure, sink),
         Element::DataArea => emit_data_area(cfg, sink),
         Element::AxisLabel(_)
@@ -47,11 +47,11 @@ pub fn emit_element(
         // its selection box and handles lie inside the frame, in the
         // subplot's own panel, wherever the subplot is (#205).
         Element::SubplotFrame(index) => {
-            if let Some(subplot) = cfg.subplots.get(*index) {
+            if let Some(frame) = cfg.subplot_frame(*index) {
                 let inset = SELECTION_PADDING + crate::resize::HANDLE_SIZE / 2.0;
                 sink.rect(
                     Slot::Above,
-                    RectF::from_rect(&subplot.config.chart_area.0).expanded(-inset),
+                    RectF::from_rect(&frame).expanded(-inset),
                     None,
                     None,
                 );
@@ -134,6 +134,21 @@ fn emit_axis_title(cfg: &Config, side: &Side, measure: &dyn MeasureText, sink: &
         return;
     }
     let ternary = slanted;
+    // At the far end of the moved line (#797), not rotated; the offsets
+    // keep the band title's frame, so a drag moves both alike.
+    if let Some(placement) = axis_title_at_line_end(cfg, side, &da, m) {
+        sink.text(
+            Slot::Above,
+            &PlacedText {
+                text: TextRef::Rich(&to.text),
+                origin: placement,
+                extents: m,
+                rotation: None,
+                outline: None,
+            },
+        );
+        return;
+    }
     let placement = ternary.unwrap_or_else(|| {
         let at = |offset| {
             axis_title_placement(
@@ -173,6 +188,45 @@ fn emit_axis_title(cfg: &Config, side: &Side, measure: &dyn MeasureText, sink: &
     );
 }
 
+/// The origin of the axis title on `side` at the far end of its moved line
+/// (#797): with [`AxisTitlePlace::End`](crate::config::AxisTitlePlace) on
+/// a rectangular chart whose `cross_at` moves the line. An x title is
+/// right-aligned to the line's right end, above the line (below it on the
+/// top axis); a y title stands right of the line's top end (left of it on
+/// the right axis), its top at the line's end. The title's offsets, read
+/// in the band title's frame ([`axis_title_offset_to_screen`]), move it.
+/// `None` where the title stays in its band.
+fn axis_title_at_line_end(
+    cfg: &Config,
+    side: &Side,
+    da: &crate::layout::DataArea,
+    m: crate::text::TextExtents,
+) -> Option<(f32, f32)> {
+    let axis = crate::layout::axis_ref(cfg, side);
+    if axis.title_place != crate::config::AxisTitlePlace::End
+        || cfg.ternary().is_some()
+        || cfg.view_3d().is_some()
+        || cfg.parallel().is_some()
+    {
+        return None;
+    }
+    let cross = crate::layout::axis_cross(cfg, side)?;
+    let plot = crate::layout::RectF::from_rect(&da.0);
+    let ((x0, y0), (x1, _)) = crate::layout::axis_anchor(side.clone(), &plot, Some(cross));
+    let gap = crate::layout::LABEL_GAP;
+    let origin = match side {
+        Side::Bottom => (x1 - m.width, y0 - gap - m.descent),
+        Side::Top => (x1 - m.width, y0 + gap + m.ascent),
+        Side::Left => (x0 + gap, y0 + m.ascent),
+        Side::Right => (x0 - gap - m.width, y0 + m.ascent),
+    };
+    let (dx, dy) = crate::layout::axis_title_offset_to_screen(
+        side.clone(),
+        (axis.title_option.offset_x, axis.title_option.offset_y),
+    );
+    Some((origin.0 + dx, origin.1 + dy))
+}
+
 /// The legend box in one corner of the data area: the box with its fill and
 /// border, then the content, whose first baseline sits `ascent` below the
 /// padded top-left corner.
@@ -209,8 +263,8 @@ fn emit_legend(cfg: &Config, measure: &dyn MeasureText, sink: &mut dyn Sink) {
 }
 
 /// The colourbar strip: the ramp and its border.
-fn emit_colorbar_strip(cfg: &Config, sink: &mut dyn Sink) {
-    let Some((bar, rect)) = visible_colorbar_rect(cfg) else {
+fn emit_colorbar_strip(cfg: &Config, measure: &dyn MeasureText, sink: &mut dyn Sink) {
+    let Some((bar, rect)) = visible_colorbar_rect(cfg, measure) else {
         return;
     };
     sink.ramp(Slot::Above, rect, bar);
@@ -231,7 +285,7 @@ fn emit_colorbar_strip(cfg: &Config, sink: &mut dyn Sink) {
 /// The colourbar title, anchored on the painted strip so shortening,
 /// aligning, dragging or resizing the bar moves the title with it.
 fn emit_colorbar_title(cfg: &Config, measure: &dyn MeasureText, sink: &mut dyn Sink) {
-    let Some((bar, rect)) = visible_colorbar_rect(cfg) else {
+    let Some((bar, rect)) = visible_colorbar_rect(cfg, measure) else {
         return;
     };
     let to = &bar.axis.title_option;

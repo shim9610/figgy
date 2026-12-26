@@ -174,3 +174,9 @@ fn arrow_clip(corner: vec2<f32>, arrow: ArrowPx) -> vec4<f32> {
     }
     return vec4<f32>(corner * transform.pixel_to_ndc, clamp(depth, 0.0, 1.0), 1.0);
 }
+
+/// An arrow fragment's colour at window depth `z`, faded by the panel's
+/// depth cue (#564, `common/depth_cue.wgsl`).
+fn arrow_fade(color: vec4<f32>, z: f32) -> vec4<f32> {
+    return depth_cue(color, z);
+}

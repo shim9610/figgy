@@ -142,38 +142,32 @@ impl<'a> PlotUi<'a> {
     }
 
     /// Adds text at a data position.
-    #[allow(dead_code)] // Annotations return with #603's renderer path.
-    pub(crate) fn text(&mut self, text: Text) {
+    pub fn text(&mut self, text: Text) {
         self.marks.push(Mark::Text(text));
     }
 
     /// Adds a boxed note.
-    #[allow(dead_code)] // Annotations return with #603's renderer path.
-    pub(crate) fn note(&mut self, note: Note) {
+    pub fn note(&mut self, note: Note) {
         self.marks.push(Mark::Note(note));
     }
 
     /// Adds a horizontal line.
-    #[allow(dead_code)] // Annotations return with #603's renderer path.
-    pub(crate) fn hline(&mut self, line: HLine) {
+    pub fn hline(&mut self, line: HLine) {
         self.marks.push(Mark::HLine(line));
     }
 
     /// Adds a vertical line.
-    #[allow(dead_code)] // Annotations return with #603's renderer path.
-    pub(crate) fn vline(&mut self, line: VLine) {
+    pub fn vline(&mut self, line: VLine) {
         self.marks.push(Mark::VLine(line));
     }
 
     /// Adds a shaded span.
-    #[allow(dead_code)] // Annotations return with #603's renderer path.
-    pub(crate) fn span(&mut self, span: Span) {
+    pub fn span(&mut self, span: Span) {
         self.marks.push(Mark::Span(span));
     }
 
     /// Adds arrows.
-    #[allow(dead_code)] // Annotations return with #603's renderer path.
-    pub(crate) fn arrows(&mut self, arrows: Arrows<'a>) {
+    pub fn arrows(&mut self, arrows: Arrows<'a>) {
         self.marks.push(Mark::Arrows(arrows));
     }
 }
@@ -507,6 +501,9 @@ impl General<'_> {
         // visuals' ink, as the chrome does (`shell::write_ink`).
         if frame.options.style.is_none() {
             frame.ink.write_series_ink(&mut series);
+        }
+        if self.view_3d.as_ref().is_some_and(|view| view.publication) {
+            config.apply_publication_3d(&mut series);
         }
         (config, series)
     }
@@ -905,13 +902,6 @@ impl PlotKind for General<'_> {
                 let fitted = renderer::Chart::new(config.clone());
                 shell::set_out_margins(&mut config, shell::out_margins(fitted.config()));
             }
-            if config.colorbar.is_none() {
-                // A bar shown again is placed afresh, not where a drag of
-                // the old one left it.
-                slot.bar_offset = None;
-                slot.box_inset = 0.0;
-                slot.box_camera = None;
-            }
             renderer.chart_mut(id)?.set_state(config, series)?;
             if !shrunk {
                 slot.natural_margins = Some(shell::out_margins(renderer.chart(id)?.config()));
@@ -1017,12 +1007,6 @@ impl PlotKind for General<'_> {
                 }
             }
         }
-        // A 3D plot's colour bar sits next to its box, measured again when
-        // the document, the style or the camera shown changed.
-        if self.view_3d.is_some() {
-            let force = rewritten || restyled || camera_written;
-            crate::plot3d::fit_box_inset(renderer, id, slot, force)?;
-        }
         // The annotations, written after the style so they take its text
         // colour and font. A user's drag stays until the host changes them.
         let marks = shell::fingerprint(|hasher| {
@@ -1092,8 +1076,7 @@ impl PlotKind for General<'_> {
             renderer.commit_auto_fit_all(resolved)?;
             // The renderer's fit leaves an axis alone when the data has no
             // span (one point, equal values) or a magnitude its GPU
-            // reduction cannot hold (beyond f32, such as 1e300 or 1e-300).
-            // The pool's statistics name the extent: the axis is fitted to
+            // reduction cannot hold. The pool's statistics name the extent: the axis is fitted to
             // them so the data is in view.
             if self.polar.is_none()
                 && self.view_3d.is_none()
@@ -1118,14 +1101,13 @@ impl PlotKind for General<'_> {
         if let Some(extents) = self.extents(renderer, &self.hidden) {
             Self::write_colorbar(renderer, id, extents.color)?;
         }
-        // The host's tick spacing on a 3D plot's axes outlasts the fit, and
-        // the colour bar follows the fitted layout.
+        // The host's tick spacing on a 3D plot's axes outlasts the fit. The
+        // renderer places the colour bar next to the box (#578).
         if let Some(view) = &self.view_3d {
             let mut config = renderer.chart(id)?.config().clone();
             if view.write_spacing(&mut config) {
                 renderer.chart_mut(id)?.set_config(config)?;
             }
-            crate::plot3d::fit_box_inset(renderer, id, slot, true)?;
         }
         if let Some(polar) = &self.polar {
             fit_polar(renderer, id, polar)?;

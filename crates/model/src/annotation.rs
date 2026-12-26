@@ -295,19 +295,35 @@ impl ShapeStyle {
     }
 }
 
+/// `skip_serializing_if` of a `false`-by-default flag.
+#[cfg(feature = "serde")]
+pub(crate) fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// The geometry and content of one annotation.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum AnnotationKind {
     /// A line across the whole plot area at `value` on `axis`: a vertical
-    /// line for `X`, a horizontal line for `Y`. Drawn on the overlay. The
-    /// optional label sits at the line's top (`X`) or left (`Y`) end.
+    /// line for `X`, a horizontal line for `Y`. Drawn on the overlay, or
+    /// below the data with `below`. The optional label sits at the line's
+    /// top (`X`) or left (`Y`) end, always above the data.
     ReferenceLine {
         axis: AnnotationAxis,
         value: f64,
         style: AnnotationLineStyle,
         label: Option<RichText>,
+        /// Draw the line below the data, on the underlay a span is drawn
+        /// on, instead of above every decoration (#771). The label stays
+        /// above the data, so it stays readable over a bar or a symbol.
+        /// `false` (the default) is omitted from JSON.
+        #[cfg_attr(
+            feature = "serde",
+            serde(default, skip_serializing_if = "crate::annotation::is_false")
+        )]
+        below: bool,
     },
     /// A filled band between `from` and `to` on `axis`, spanning the whole
     /// plot area in the other direction. Drawn on the underlay, below the
@@ -505,11 +521,16 @@ impl Annotation {
         }
     }
 
-    /// Whether this item is drawn below the data (`Span`, a shape with
-    /// `style.below`) or above every decoration (everything else).
+    /// Whether this item is drawn wholly below the data (`Span`, a shape
+    /// with `style.below`, a reference line with `below` and no label) or
+    /// has a part above every decoration (everything else: a below
+    /// reference line's label is drawn above, #771).
     pub fn is_underlay(&self) -> bool {
-        matches!(self.kind, AnnotationKind::Span { .. })
-            || self.kind.shape_style().is_some_and(|s| s.below)
+        match &self.kind {
+            AnnotationKind::Span { .. } => true,
+            AnnotationKind::ReferenceLine { below, label, .. } => *below && label.is_none(),
+            kind => kind.shape_style().is_some_and(|s| s.below),
+        }
     }
 
     fn texts(&self) -> impl Iterator<Item = &RichText> {
@@ -748,6 +769,9 @@ pub enum AxisMap {
         min: f64,
         max: f64,
     },
+    /// A Web Mercator axis over `min..max`, latitudes in degrees (#699),
+    /// placed at `atanh(sin φ)`. Values at or past a pole have no position.
+    Mercator { min: f64, max: f64 },
     /// The category axis of a bar or box chart: category `i` is centred at
     /// coordinate `i`, so `-0.5..0.5` is the first category's slot.
     Index { count: usize },
@@ -811,6 +835,9 @@ impl AxisSpace {
             AxisMap::Probability { scale, min, max } => {
                 span_fraction(value, min, max, &AxisScale::Probability(scale))?
             }
+            AxisMap::Mercator { min, max } => {
+                span_fraction(value, min, max, &AxisScale::WebMercator)?
+            }
             AxisMap::Index { count } => {
                 if count == 0 {
                     return None;
@@ -866,6 +893,11 @@ impl AxisSpace {
             }
             AxisMap::Probability { scale, min, max } => {
                 let scale = AxisScale::Probability(scale);
+                let (low, high) = (scale.forward(min)?, scale.forward(max)?);
+                scale.inverse(low + t * (high - low))?
+            }
+            AxisMap::Mercator { min, max } => {
+                let scale = AxisScale::WebMercator;
                 let (low, high) = (scale.forward(min)?, scale.forward(max)?);
                 scale.inverse(low + t * (high - low))?
             }
@@ -1777,10 +1809,21 @@ pub fn emit_annotation(
         return;
     }
     match (kind, geometry) {
-        (AnnotationKind::ReferenceLine { style, label, .. }, AnnotationGeometry::Line { a, b }) => {
+        (
+            AnnotationKind::ReferenceLine {
+                style,
+                label,
+                below,
+                ..
+            },
+            AnnotationGeometry::Line { a, b },
+        ) => {
             let (a, b) = (*a, *b);
+            // A below line is drawn on the underlay (#771); its label stays
+            // above the data, where a bar or a symbol cannot hide it.
+            let slot = if *below { Slot::Below } else { Slot::Above };
             if style.width > 0.0 && style.color.a > 0.0 {
-                sink.stroke(Slot::Above, a, b, &stroke_style(style, "annotation_line"));
+                sink.stroke(slot, a, b, &stroke_style(style, "annotation_line"));
             }
             if let (Some(label), Some(t)) = (label, text) {
                 let rect = line_label_rect(a, b, t.size, LINE_LABEL_INSET_EM * t.em);
@@ -2120,6 +2163,7 @@ impl DragConfig for AnnotationLayer {
                     value,
                     style,
                     label,
+                    below,
                 },
                 _,
             ) => {
@@ -2131,6 +2175,7 @@ impl DragConfig for AnnotationLayer {
                     value: v,
                     style: style.clone(),
                     label: label.clone(),
+                    below: *below,
                 }
             }
             (
@@ -2444,6 +2489,7 @@ mod tests {
                 value,
                 style: crate::defaults::annotation_line_style(),
                 label: None,
+                below: false,
             };
             clipped(&line(AnnotationAxis::Y, 10.0), &mut parts);
             assert_eq!(parts.len(), 2, "a Y line across the x gap: {parts:?}");
@@ -2595,6 +2641,7 @@ mod tests {
             value: 2.,
             style: crate::defaults::annotation_line_style(),
             label: None,
+            below: false,
         };
         assert_eq!(
             geometry(&line, &s, None),
@@ -2608,6 +2655,7 @@ mod tests {
             value: 12.,
             style: crate::defaults::annotation_line_style(),
             label: None,
+            below: false,
         };
         assert_eq!(geometry(&outside, &s, None), None);
         let span = AnnotationKind::Span {
@@ -2667,6 +2715,7 @@ mod tests {
                     value: 2.,
                     style: crate::defaults::annotation_line_style(),
                     label: None,
+                    below: false,
                 }),
                 Annotation::new(AnnotationKind::Span {
                     axis: AnnotationAxis::X,
@@ -2865,6 +2914,7 @@ mod tests {
                 value: f64::NAN,
                 style: crate::defaults::annotation_line_style(),
                 label: Some(text("nan")),
+                below: false,
             }));
         layer.items.push(Annotation::new(AnnotationKind::Text {
             anchor: Anchor::Data {

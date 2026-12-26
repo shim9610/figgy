@@ -362,6 +362,7 @@ impl<'w> WindowedRenderer<'w> {
     }
 
     /// [`Self::draw_registered`] for monotonic charts (#271).
+    #[cfg(feature = "monotonic")]
     pub fn draw_monotonic(
         &mut self,
         clear: crate::color::Color,

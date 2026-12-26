@@ -12,11 +12,14 @@
 // sized by the group) in a loop over the members. Nothing per bar is stored
 // anywhere else. The draw, the pick and the selection all build the rect
 // through `category_bar`.
+//
+// The entry points are in `category_bars_entry.wgsl` (#752), so the vector export's bar emit
+// (`bar_emit.wgsl`) assembles these functions without them.
 
 /// The group a series' bars belong to and how they are laid out.
 ///
 /// CPU twin: `data_render/bar.rs::CategoryBarParamsGpu`
-/// (`#[repr(C)]`, 64 B).
+/// (`#[repr(C)]`, 80 B).
 struct CategoryBarParams {
     /// f32 lane base of this series' category position column.
     positions: u32,
@@ -49,7 +52,19 @@ struct CategoryBarParams {
     /// 1 on a polar chart: the bars are wedges of the angle axis along the
     /// radius, a rose (#133), built by `category_wedge`.
     wedge: u32,
-    _reserved: u32,
+    /// The series' slot across a category, of `slots` (#770): `member` in
+    /// a grouped layer, 0 in a stack, or its place among the chart's layers
+    /// with `BarGroups::across_layers`. Only the geometry reads it;
+    /// `member` / `members` index the lane table and the stack.
+    slot: u32,
+    /// Slots across a category: `members` in a grouped layer, 1 in a stack,
+    /// or the chart's with `BarGroups::across_layers`.
+    slots: u32,
+    /// f32 lane base of a genomic range bar series' segment column (#645,
+    /// `range_place_genomic.wgsl`); 0 and unread elsewhere.
+    genomic_segment: u32,
+    _reserved1: u32,
+    _reserved2: u32,
 };
 
 const CATEGORY_BAR_MODE_GROUPED: u32 = 0u;
@@ -73,8 +88,9 @@ const CATEGORY_EDGE_BOTTOM: u32 = 8u;
 
 /// The `(hi, lo)` pair of row `row` in the column at lane `base`.
 fn category_pair(base: u32, row: u32) -> vec2<f32> {
-    let lane = base + row * 2u;
-    return vec2<f32>(category_pool[lane], category_pool[lane + 1u]);
+    let lanes = bitcast<u32>(category_pool[column_header_word(base)]);
+    let lane = column_value_word(base, lanes, row);
+    return column_value(lanes, category_pool[lane], category_pool[lane + 1u]);
 }
 
 fn category_value(member: u32, row: u32) -> vec2<f32> {
@@ -218,7 +234,7 @@ fn category_wedge(resolved: ResolvedBarStyle, position: vec2<f32>, start: vec2<f
         return category_invalid();
     }
     let grouped = category_params.mode == CATEGORY_BAR_MODE_GROUPED;
-    let per_slot = select(1.0, f32(category_params.members), grouped);
+    let per_slot = f32(category_params.slots);
     let span = slot_span * clamp(resolved.width_ratio, 0.0, 1.0);
     let gap = max(resolved.gap_px, 0.0) / ring;
     let thickness = (span - gap * (per_slot - 1.0)) / per_slot;
@@ -228,7 +244,7 @@ fn category_wedge(resolved: ResolvedBarStyle, position: vec2<f32>, start: vec2<f
         return category_invalid();
     }
     let first = a_low + dir * ((slot_span - span) * 0.5
-        + select(0.0, f32(category_params.member) * (thickness + gap), grouped));
+        + f32(category_params.slot) * (thickness + gap));
     let centre = category_px((transform.data_to_panel_offset + transform.data_to_panel_scale * 0.5) * 2.0 - 1.0);
     // The pixel frame has y down: the polar arc [θ, θ + thickness] is the
     // sector arc from −(θ + thickness), brought into [0, 2π).
@@ -439,7 +455,7 @@ fn category_bar(row: u32, resolved: ResolvedBarStyle) -> CategoryBar {
     // `group_width`, grouped bars side by side `gap_px` apart in series
     // order from the slot's left (or top) edge.
     let grouped = mode == CATEGORY_BAR_MODE_GROUPED;
-    let per_slot = select(1.0, f32(category_params.members), grouped);
+    let per_slot = f32(category_params.slots);
     let slot = abs(slot_b - slot_a);
     let span = slot * clamp(resolved.width_ratio, 0.0, 1.0);
     let gap = max(resolved.gap_px, 0.0);
@@ -448,7 +464,7 @@ fn category_bar(row: u32, resolved: ResolvedBarStyle) -> CategoryBar {
         return category_invalid();
     }
     let across = (slot_a + slot_b) * 0.5 - span * 0.5
-        + select(0.0, f32(member) * (thickness + gap), grouped);
+        + f32(category_params.slot) * (thickness + gap);
     var rect: vec4<f32>;
     if (horizontal) {
         rect = vec4<f32>(min(a, b), across, max(a, b), across + thickness);
@@ -600,11 +616,6 @@ fn category_vertex(vi: u32, row: u32, resolved: ResolvedBarStyle) -> CategoryVsO
     return out;
 }
 
-@vertex
-fn vs_category_bars(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> CategoryVsOut {
-    return category_vertex(vi, row, resolve_bar_style(category_base_style(), row));
-}
-
 /// The flat body `bounded_shading.wgsl`'s `sdf` and `bar_surface` read
 /// (SHADER_COMMON.md §5.9 bars): each module that splices that fragment
 /// declares it. Here it lives in registers only: `rect` and `radii` the
@@ -641,38 +652,6 @@ fn category_coverage(p: vec2<f32>, bar: CategoryBar, band: f32) -> vec2<f32> {
     return vec2<f32>(coverage, outline);
 }
 
-@fragment
-fn fs_category_bars(in: CategoryVsOut) -> @location(0) vec4<f32> {
-    let bar = category_fragment_bar(in);
-    let p = in.local;
-    if (category_bar_unowned(p, bar)) {
-        discard;
-    }
-    let cover = category_coverage(p, bar, in.metrics.x);
-    if (cover.x <= 0.0) {
-        discard;
-    }
-    let fill_alpha = max(in.fill.a, 1e-6);
-    // The main draw never brightens: the picked bar's emphasis is the
-    // selection pass's.
-    let shaded = Bar(
-        in.rect,
-        in.radii,
-        vec4<f32>(in.fill.rgb / fill_alpha, in.fill.a),
-        Material(
-            vec4<f32>(in.material.x, CATEGORY_BAR_ROUGHNESS, in.material.y, in.material.z),
-            vec4<f32>(in.material.w, in.metrics.z, 0.0, 0.0),
-        ),
-        vec4<f32>(select(0.0, 1.0, in.metrics.x > 0.0), in.metrics.x, f32(category_params.horizontal), 0.0),
-        in.outline_color,
-        vec4<f32>(0.0, category_params.scale, in.metrics.w, 0.0),
-    );
-    let outline_alpha = in.outline_color.a;
-    let outline_rgb = in.outline_color.rgb / max(outline_alpha, 1e-6);
-    let c = mix(bar_surface(p, shaded), outline_rgb, outline_alpha * cover.y / max(cover.x, 0.001));
-    return vec4<f32>(c * cover.x, cover.x);
-}
-
 /// `RadialStyle`'s default roughness, which a bar is shaded with
 /// (`style.rs::FLAT_BODY_ROUGHNESS`).
 const CATEGORY_BAR_ROUGHNESS: f32 = 0.35;
@@ -683,31 +662,8 @@ const CATEGORY_BAR_ROUGHNESS: f32 = 0.35;
 // (`style.color_premul`) and width (`style.line_width_px`), over the bar's
 // own emphasis brightness added to what is drawn under it. The bar is the
 // instance the caller draws; its overrides resolve by its row like the draw.
-
-@vertex
-fn vs_category_bar_selection(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> CategoryVsOut {
-    let resolved = resolve_bar_style(category_base_style(), row);
-    var out = category_vertex(vi, row, resolved);
-    out.fill = style.color_premul;
-    out.metrics.x = max(style.line_width_px, 0.0);
-    return out;
-}
-
-@fragment
-fn fs_category_bar_selection(in: CategoryVsOut) -> @location(0) vec4<f32> {
-    let bar = category_fragment_bar(in);
-    let p = in.local;
-    if (category_bar_unowned(p, bar)) {
-        discard;
-    }
-    let cover = category_coverage(p, bar, in.metrics.x);
-    if (cover.x <= 0.0) {
-        discard;
-    }
-    let ring = in.fill * cover.y;
-    let brighten = vec3<f32>(max(in.metrics.y, 0.0) * max(cover.x - cover.y, 0.0));
-    return vec4<f32>(ring.rgb + brighten, ring.a);
-}
+//
+// The entries are in `category_bars_entry.wgsl` (#752).
 
 // ───── Exact data pick (compute entry) ─────
 //
@@ -738,23 +694,4 @@ fn category_pick_bar(row: u32) -> DataPickCandidate {
         distance_px,
         row,
     );
-}
-
-@compute @workgroup_size(DATA_PICK_WORKGROUP_SIZE)
-fn pick_category_bar(
-    @builtin(local_invocation_index) local_index: u32,
-    @builtin(workgroup_id) workgroup_id: vec3<u32>,
-    @builtin(num_workgroups) groups: vec3<u32>,
-) {
-    figgy_zero_workgroup(local_index);
-    let group = data_pick_group(workgroup_id, groups);
-    let row = data_pick_row(group, local_index);
-    var best = data_pick_invalid();
-    if (row < category_params.count) {
-        let candidate = category_pick_bar(row);
-        if (data_pick_better(candidate, best)) {
-            best = candidate;
-        }
-    }
-    data_pick_store(local_index, group, best);
 }

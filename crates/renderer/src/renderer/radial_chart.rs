@@ -343,6 +343,57 @@ impl RadialChartMut<'_> {
         Ok(cache.prepare_with_guides(chart, size, scale, guides)?)
     }
 
+    /// [`Self::prepare_with_guides`] for the part `visible` of the chart
+    /// (#615): `visible` is a rectangle in the chart's physical pixels
+    /// (logical `size` times `scale`, rounded), such as the part of a
+    /// widget's rectangle that the host's clip leaves. The frame is laid
+    /// out for the whole chart: [`RadialFrame::size`] is the chart's size,
+    /// it is drawn into an area of that size as any frame is
+    /// ([`RadialFrame::draw_to`]), and its picks, hit map and decorations
+    /// answer for the whole chart. Its label raster covers only `visible`
+    /// ([`RadialFrame::window`]), and a draw paints only that part, so only
+    /// `visible` has to fit the device's texture limit, not the chart.
+    ///
+    /// The window's pixels are the same pixels [`Self::prepare_with_guides`]
+    /// draws there, byte for byte at a scale of 1 or 2 (at other scales the
+    /// glyphs may differ by rounding). Each new window rasters the labels
+    /// again: a host that scrolls keeps a window larger than what it shows
+    /// and prepares a new one when the shown part leaves it. A `visible`
+    /// that is empty or reaches past the chart is refused with
+    /// [`crate::RuleKind::RadialVisibleWindow`]; one past the texture
+    /// limit with [`RadialError::TextureLimit`]. Exports draw the whole
+    /// chart and still need it to fit.
+    ///
+    /// # See also
+    ///
+    /// [`Self::prepare_frame_annotations`], the annotation layer for the
+    /// same window.
+    pub fn prepare_visible(
+        &mut self,
+        size: (u32, u32),
+        scale: f32,
+        visible: crate::layout::Rect,
+        guides: crate::layout::SnapGuides,
+    ) -> Result<Arc<RadialFrame>> {
+        let (chart, cache) = self.begin_prepare()?;
+        Ok(cache.prepare_visible(chart, size, scale, visible, guides)?)
+    }
+
+    /// The annotation layer of the chart over `frame`, a frame this chart
+    /// prepared, covering the frame's window ([`RadialFrame::window`],
+    /// #615), with `guides` drawn with the selected annotation's selection
+    /// box as [`Self::prepare_annotations_with_guides`] draws them. Draw it
+    /// after the frame, into the same area. For a frame of the whole chart
+    /// it is the layer [`Self::prepare_annotations_with_guides`] returns.
+    pub fn prepare_frame_annotations(
+        &mut self,
+        frame: &RadialFrame,
+        guides: crate::layout::SnapGuides,
+    ) -> Result<Arc<crate::annotation::BoundedAnnotationFrame>> {
+        let (chart, cache) = self.begin_prepare()?;
+        Ok(cache.prepare_frame_annotations(frame, chart, guides)?)
+    }
+
     /// The annotation layer of the chart for the frame [`Self::prepare`]
     /// returns for the same arguments: its texture and its hit map, cached
     /// like the frame. Draw it over the frame (the frame, then
@@ -413,6 +464,73 @@ impl RadialChartMut<'_> {
             .await?)
     }
 
+    /// [`Self::export_rgba_with_background`] in two halves (#722): draw and
+    /// submit the export now, and return a ticket that reads it back
+    /// without borrowing the renderer. A radial chart waits for no
+    /// background compile, so this never returns [`crate::ExportStep::NotReady`].
+    pub fn begin_export_rgba(
+        &mut self,
+        size: (u32, u32),
+        options: crate::ExportOptions,
+        background: RadialExportBackground,
+    ) -> Result<crate::ExportStep> {
+        let (chart, cache) = self.state()?;
+        let ticket = cache.begin_export_rgba(chart, size, options, background)?;
+        Ok(crate::ExportStep::Submitted(ticket))
+    }
+
+    /// [`Self::export_svg`] in steps (#722): the slices are drawn and
+    /// submitted now as the one image; resolve the ticket and hand the
+    /// image to [`Self::continue_vector_export`], which writes the rest.
+    pub fn begin_export_svg(
+        &mut self,
+        size: (u32, u32),
+        options: crate::ExportOptions,
+    ) -> Result<crate::VectorExportStep> {
+        self.begin_vector_export(size, options, false)
+    }
+
+    /// [`Self::begin_export_svg`] for [`Self::export_pdf`]'s document.
+    pub fn begin_export_pdf(
+        &mut self,
+        size: (u32, u32),
+        options: crate::ExportOptions,
+    ) -> Result<crate::VectorExportStep> {
+        self.begin_vector_export(size, options, true)
+    }
+
+    /// Write the image of a stepped vector export of this chart and the
+    /// rest of its document (#722).
+    pub fn continue_vector_export(
+        &mut self,
+        export: crate::VectorExport,
+        image: RasterImage,
+    ) -> Result<crate::VectorExportStep> {
+        let crate::renderer::VectorJob::Radial(job) = export.0 else {
+            return Err(FiggyError::StaleStateToken {
+                reason: "a chart's vector export continues on the renderer".into(),
+            });
+        };
+        let (_, cache) = self.state()?;
+        Ok(crate::VectorExportStep::Done(
+            cache.finish_vector(*job, image)?,
+        ))
+    }
+
+    fn begin_vector_export(
+        &mut self,
+        size: (u32, u32),
+        options: crate::ExportOptions,
+        pdf: bool,
+    ) -> Result<crate::VectorExportStep> {
+        let (chart, cache) = self.state()?;
+        let (job, ticket) = cache.begin_vector(chart, size, options, pdf)?;
+        Ok(crate::VectorExportStep::Image(
+            crate::VectorExport(crate::renderer::VectorJob::Radial(Box::new(job))),
+            ticket,
+        ))
+    }
+
     /// [`Self::export_rgba`], polling the device on this thread until the
     /// readback completes.
     #[cfg(not(target_arch = "wasm32"))]
@@ -475,7 +593,8 @@ impl RadialChartMut<'_> {
 
     /// The chart at logical `size` as an SVG document: the slices as one
     /// image at `options.scale`, the title, labels, leader lines and
-    /// annotations as text and paths.
+    /// annotations as text and paths. [`crate::VectorData::Marks`] fails
+    /// with [`FiggyError::VectorDataUnsupported`] (#792).
     pub async fn export_svg(
         &mut self,
         size: (u32, u32),

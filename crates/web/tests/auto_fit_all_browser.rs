@@ -1,6 +1,6 @@
 #![cfg(target_arch = "wasm32")]
 
-use figgy::FiggyChart;
+use support::PageChart;
 use wasm_bindgen_test::*;
 
 mod support;
@@ -17,9 +17,7 @@ fn assert_close(actual: f64, expected: f64, field: &str) {
 
 #[wasm_bindgen_test(async)]
 async fn auto_fit_all_commits_ranges_without_a_pending_frame() {
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
     chart
         .register_column_f32("x", &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
         .expect("register x");
@@ -56,10 +54,8 @@ async fn auto_fit_all_commits_ranges_without_a_pending_frame() {
 // engine, and the next frame draws the new ranges.
 #[wasm_bindgen_test(async)]
 async fn fit_ranges_fits_the_axes_from_the_registered_columns() {
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
-    let ranges = |chart: &FiggyChart| -> [f64; 4] {
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
+    let ranges = |chart: &mut PageChart| -> [f64; 4] {
         let cfg: serde_json::Value =
             serde_json::from_str(&chart.get_config_json().expect("get_config"))
                 .expect("config json");
@@ -70,10 +66,10 @@ async fn fit_ranges_fits_the_axes_from_the_registered_columns() {
             cfg["left_y"]["max"].as_f64().unwrap(),
         ]
     };
-    let placeholder = ranges(&chart);
+    let placeholder = ranges(&mut chart);
     // A new chart has no series: nothing to fit, nothing changes.
     chart.fit_ranges().expect("fit_ranges without series");
-    assert_eq!(ranges(&chart), placeholder);
+    assert_eq!(ranges(&mut chart), placeholder);
 
     chart
         .register_column_f32("x", &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
@@ -83,7 +79,7 @@ async fn fit_ranges_fits_the_axes_from_the_registered_columns() {
         .expect("register y");
     support::add_line(&mut chart, "s", "x", "y", 2.0, "").expect("add line series");
     chart.fit_ranges().expect("fit_ranges");
-    let fitted = ranges(&chart);
+    let fitted = ranges(&mut chart);
     for (actual, expected, field) in [
         (fitted[0], -0.25, "bottom_x.min"),
         (fitted[1], 5.25, "bottom_x.max"),
@@ -95,14 +91,12 @@ async fn fit_ranges_fits_the_axes_from_the_registered_columns() {
     chart.frame().expect("frame after fit_ranges");
     // A second fit moves nothing.
     chart.fit_ranges().expect("fit_ranges again");
-    assert_eq!(ranges(&chart), fitted);
+    assert_eq!(ranges(&mut chart), fitted);
 }
 
 #[wasm_bindgen_test(async)]
 async fn contour_auto_fit_uses_the_exact_rendered_sample_lattice() {
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
     chart
         .register_column_f64("gx", &[-3.1, -2.9, 2.9, 3.1])
         .expect("register gx edges");
@@ -202,9 +196,7 @@ fn range(axis: &serde_json::Value) -> (f64, f64) {
 
 #[wasm_bindgen_test(async)]
 async fn auto_fit_all_fits_only_the_active_layer() {
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
     for (id, values) in [
         ("x", [0.0, 1.0, 2.0, 3.0, 4.0]),
         ("small", [0.0, 1.0, 2.0, 3.0, 4.0]),
@@ -230,13 +222,13 @@ async fn auto_fit_all_fits_only_the_active_layer() {
         .ensure_extent_engine()
         .await
         .expect("ensure_extent_engine");
-    let fitted = |chart: &FiggyChart| -> serde_json::Value {
+    let fitted = |chart: &mut PageChart| -> serde_json::Value {
         serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json")
     };
 
     // Base: the overlay's and the subplot's series do not widen the base axes.
     chart.auto_fit_all(0.0).await.expect("fit the base layer");
-    let base = fitted(&chart);
+    let base = fitted(&mut chart);
     assert_eq!(range(&base["bottom_x"]), (0.0, 4.0));
     assert_eq!(range(&base["left_y"]), (0.0, 4.0));
     let overlay_before = range(&base["overlays"][0]["y_axis"]);
@@ -253,7 +245,7 @@ async fn auto_fit_all_fits_only_the_active_layer() {
         .auto_fit_all(0.0)
         .await
         .expect("fit the overlay layer");
-    let overlay = fitted(&chart);
+    let overlay = fitted(&mut chart);
     assert_eq!(range(&overlay["overlays"][0]["y_axis"]), (0.0, 400.0));
     assert_eq!(range(&overlay["left_y"]), (0.0, 4.0));
     assert_eq!(range(&overlay["bottom_x"]), (0.0, 4.0));
@@ -272,7 +264,7 @@ async fn auto_fit_all_fits_only_the_active_layer() {
         .auto_fit_all(0.0)
         .await
         .expect("fit the subplot layer");
-    let subplot = fitted(&chart);
+    let subplot = fitted(&mut chart);
     assert_eq!(
         range(&subplot["subplots"][0]["config"]["bottom_x"]),
         (10.0, 14.0)
@@ -288,9 +280,7 @@ async fn auto_fit_all_fits_only_the_active_layer() {
 
 #[wasm_bindgen_test(async)]
 async fn auto_fit_all_fits_a_linked_axis_to_its_whole_link_group() {
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
     for (id, values) in [
         ("x", [0.0, 1.0, 2.0, 3.0, 4.0]),
         ("small", [0.0, 1.0, 2.0, 3.0, 4.0]),
@@ -316,7 +306,7 @@ async fn auto_fit_all_fits_a_linked_axis_to_its_whole_link_group() {
         .ensure_extent_engine()
         .await
         .expect("ensure_extent_engine");
-    let fitted = |chart: &FiggyChart| -> serde_json::Value {
+    let fitted = |chart: &mut PageChart| -> serde_json::Value {
         serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json")
     };
 
@@ -328,7 +318,7 @@ async fn auto_fit_all_fits_a_linked_axis_to_its_whole_link_group() {
             .set_active_layer(support::js_text(&layer.to_string()))
             .expect("activate the layer");
         chart.auto_fit_all(0.0).await.expect("fit the layer");
-        let config = fitted(&chart);
+        let config = fitted(&mut chart);
         // Whichever member is active, the shared X axis spans both charts'
         // series and both charts carry it.
         assert_eq!(range(&config["bottom_x"]), (0.0, 14.0), "{layer}");
@@ -339,7 +329,7 @@ async fn auto_fit_all_fits_a_linked_axis_to_its_whole_link_group() {
         );
     }
     // The unlinked Y axes were each fitted from their own chart's series.
-    let config = fitted(&chart);
+    let config = fitted(&mut chart);
     assert_eq!(range(&config["left_y"]), (0.0, 4.0));
     assert_eq!(
         range(&config["subplots"][0]["config"]["left_y"]),
@@ -365,13 +355,11 @@ async fn auto_fit_all_fits_stacked_bars_to_their_actual_stacks() {
         ],
         "mode": "Stacked"
     }"#;
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
     chart
         .set_categorical_document(support::js_text(DOCUMENT), None)
         .expect("set_categorical_document");
-    let value_axis = |chart: &FiggyChart| -> (f64, f64) {
+    let value_axis = |chart: &mut PageChart| -> (f64, f64) {
         let cfg: serde_json::Value =
             serde_json::from_str(&chart.get_config_json().expect("get_config"))
                 .expect("config json");
@@ -380,17 +368,17 @@ async fn auto_fit_all_fits_stacked_bars_to_their_actual_stacks() {
             cfg["left_y"]["max"].as_f64().unwrap(),
         )
     };
-    let (_, bound) = value_axis(&chart);
+    let (_, bound) = value_axis(&mut chart);
     assert!(bound >= 200.0, "the statistics bound, {bound}");
     // A draw compiles no reduction; the fit does.
     chart.frame().expect("frame before the fit");
     chart.auto_fit_all(0.0).await.expect("auto_fit_all");
-    let (min, max) = value_axis(&chart);
+    let (min, max) = value_axis(&mut chart);
     assert_close(min, 0.0, "left_y.min");
     assert_close(max, 101.0, "left_y.max");
     // A second fit reuses the reduction.
     chart.auto_fit_all(0.0).await.expect("second auto_fit_all");
-    assert_close(value_axis(&chart).1, 101.0, "left_y.max again");
+    assert_close(value_axis(&mut chart).1, 101.0, "left_y.max again");
     chart.frame().expect("frame after auto_fit_all");
     for scale in [1.0, 2.0] {
         let png = chart.export_png(scale).await.expect("export_png");
@@ -404,7 +392,7 @@ async fn auto_fit_all_fits_stacked_bars_to_their_actual_stacks() {
 #[wasm_bindgen_test(async)]
 async fn energy_levels_fit_their_drawn_levels_and_keep_the_break() {
     use renderer::config::{AxisBreak, AxisBreakStyle, AxisBreaks, BreakMark};
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let mut config: serde_json::Value =
         serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config["bottom_x"]["categories"] = serde_json::json!([

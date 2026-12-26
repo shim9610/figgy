@@ -542,7 +542,9 @@ fn sector(
             if style.shadow { 1.0 } else { 0.0 },
         ],
         effects: [
-            0.0,
+            // Output pixels per logical pixel: the material reads the
+            // radius in logical pixels (#790).
+            scale,
             0.0,
             if c.placement(index, slice) == RadialLabels::Inside
                 && !raster_moves_inside_labels(chart)
@@ -1366,7 +1368,12 @@ pub(super) enum Labels<'a> {
     /// Into the frame's label raster, inside labels at rest while the shader
     /// lifts them, with the selected decoration's selection box and the
     /// snap guides of the drag in progress (#440, #465).
+    #[cfg_attr(not(test), allow(dead_code))]
     Raster(crate::layout::SnapGuides),
+    /// [`Self::Raster`] into a raster of the window `.1` of the chart, a
+    /// rectangle in its physical pixels (#615): the raster's pixel (0, 0)
+    /// is the window's corner.
+    Window(crate::layout::SnapGuides, crate::layout::Rect),
     /// Into `sink` in logical pixels, inside labels at their lifted place,
     /// without a selection box: the vector export.
     Into(&'a mut dyn Sink),
@@ -1378,26 +1385,37 @@ pub(super) fn layout(
     scale: f32,
     labels: Labels<'_>,
 ) -> crate::Result<Layout> {
-    let guides = match labels {
-        Labels::Raster(guides) => Some(guides),
-        _ => None,
-    };
-    let annotate = guides.is_some();
     let w = size.0 as f32;
     let h = size.1 as f32;
-    let mut canvas = Canvas::new(
-        if annotate {
-            (w * scale).round() as u32
-        } else {
-            1
-        },
-        if annotate {
-            (h * scale).round() as u32
-        } else {
-            1
-        },
-    )
-    .ok_or(RadialError::Invalid(crate::RuleKind::RadialLabelCanvas))?;
+    let whole = || crate::layout::Rect {
+        x: 0,
+        y: 0,
+        width: (w * scale).round() as u32,
+        height: (h * scale).round() as u32,
+    };
+    let (guides, window) = match labels {
+        Labels::Raster(guides) => (Some(guides), whole()),
+        Labels::Window(guides, window) => (Some(guides), window),
+        _ => (
+            None,
+            crate::layout::Rect {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            },
+        ),
+    };
+    let annotate = guides.is_some();
+    // The window's corner in logical pixels: the raster's origin. At 1x and
+    // 2x it is exact, so the window's pixels are the whole raster's.
+    let origin = if annotate {
+        [window.x as f32 / scale, window.y as f32 / scale]
+    } else {
+        [0.0, 0.0]
+    };
+    let mut canvas = Canvas::new(window.width, window.height)
+        .ok_or(RadialError::Invalid(crate::RuleKind::RadialLabelCanvas))?;
     let f = frame(chart, size, scale)?;
     let mut out = Layout {
         sectors: Vec::new(),
@@ -1433,13 +1451,13 @@ pub(super) fn layout(
     let mut raster = None;
     let mut paint: Option<&mut dyn Sink> = match labels {
         Labels::None => None,
-        Labels::Raster(_) => {
+        Labels::Raster(_) | Labels::Window(..) => {
             let sink: &mut dyn Sink = raster.insert(CanvasSink::placed(
                 None,
                 Some(&mut canvas),
                 DecoStroker::Precise,
                 FontPolicy::Standard,
-                [0.0, 0.0],
+                origin,
                 scale,
             ));
             Some(sink)
@@ -1525,12 +1543,7 @@ pub(super) fn layout(
             // The guides of the drag in progress go with the selection box
             // (#440); an export lays out without them (`Labels::Into`).
             let selection = selection.with_snap_guides(guides.unwrap_or_default());
-            crate::decoration_render::draw_selection_box(
-                &mut canvas,
-                &selection,
-                [0.0, 0.0],
-                scale,
-            );
+            crate::decoration_render::draw_selection_box(&mut canvas, &selection, origin, scale);
         }
         out.annotations = canvas.into_rgba();
     }

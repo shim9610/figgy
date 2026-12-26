@@ -326,6 +326,16 @@ impl BandMeasure {
     /// title, and the edge padding alone for a band with neither. A legend
     /// past the data area moves the title past it, and the band holds the
     /// legend and its padding too.
+    /// Hold the tracks docked to this side (#647), which reach `reach` past
+    /// the band's inner edge: the labels and the title are placed past them
+    /// already, and a side with no labels still keeps them clear of the
+    /// chart edge.
+    fn hold_tracks(&mut self, reach: f32) {
+        if reach > 0.0 {
+            self.reach = Some(self.reach.map_or(reach, |labels| labels.max(reach)));
+        }
+    }
+
     fn required(&self) -> f32 {
         let reach = self.reach.unwrap_or(0.0);
         let held = match self.title {
@@ -555,6 +565,14 @@ fn fit_once(cfg: &Config, measure: &dyn MeasureText) -> Config {
             .scale_text_sizes(None, cfg.subplot_text_factor(index));
         subplot.text_scale = crate::layer::SubplotTextScale::Fixed;
     }
+    // The bands hold the ticks, labels and titles at the plot edge, also
+    // where they are drawn on a line `cross_at` moved (#797): the working
+    // copy measures them there, so the data area does not move with the
+    // place, and the stored places are put back at the end.
+    set_axis_places(&mut out, None);
+    for subplot in &mut out.subplots {
+        set_axis_places(&mut subplot.config, None);
+    }
     // Laying out each chart and lining up the cells run together until a
     // round changes nothing, so the result is a fixed point of the whole
     // fit (#357): a band raised to line up the plots changes the plot
@@ -578,11 +596,38 @@ fn fit_once(cfg: &Config, measure: &dyn MeasureText) -> Config {
             break;
         }
     }
+    set_axis_places(&mut out, Some(cfg));
     for (subplot, stored) in out.subplots.iter_mut().zip(&cfg.subplots) {
         subplot.config.scale_text_sizes(Some(&stored.config), 1.0);
         subplot.text_scale = stored.text_scale;
+        set_axis_places(&mut subplot.config, Some(&stored.config));
     }
     out
+}
+
+/// Set the places of `cfg`'s four axes' ticks, labels and title (#797) to
+/// `from`'s, or to the edge without it.
+fn set_axis_places(cfg: &mut Config, from: Option<&Config>) {
+    use crate::config::{AxisPlace, AxisTitlePlace, CrossingLabel};
+    for side in SIDES {
+        let (tick, label, title, crossing) = match from {
+            Some(from) => {
+                let a = axis_ref(from, &side);
+                (a.tick_place, a.label_place, a.title_place, a.crossing_label)
+            }
+            None => (
+                AxisPlace::Edge,
+                AxisPlace::Edge,
+                AxisTitlePlace::Edge,
+                CrossingLabel::Omit,
+            ),
+        };
+        let axis = axis_mut(cfg, &side);
+        axis.tick_place = tick;
+        axis.label_place = label;
+        axis.title_place = title;
+        axis.crossing_label = crossing;
+    }
 }
 
 /// Run [`auto_layout`]'s passes on one chart until one changes nothing.
@@ -648,6 +693,7 @@ fn auto_layout_pass(cfg: &mut Config, measure: &dyn MeasureText) -> bool {
 /// for its format: see [`auto_layout`].
 fn labels_too_long(axis: &AxisOptions, labels: &Probe) -> bool {
     axis.categories.is_none()
+        && axis.genomic.is_none()
         && matches!(
             axis.label_style.format,
             LabelFormat::Decimal | LabelFormat::Plain(_)
@@ -791,6 +837,7 @@ fn axis_band_measure(
     };
     let label_size = axis.label_style.font_size;
     let mut band = BandMeasure::of(side, inner, held, &title, label_size, bare);
+    band.hold_tracks(panel.docked_band(side) - tick);
     if let Some(doc) = doc {
         let legend = Probe::of(panel, &Element::Legend, measure);
         band.hold_legend(side, inner, tick, &legend, &title);
@@ -812,7 +859,7 @@ fn colorbar_band_measure(
     panel: &Config,
     measure: &dyn MeasureText,
 ) -> Option<(Side, BandMeasure, f32)> {
-    let (bar, strip) = visible_colorbar_rect(panel)?;
+    let (bar, strip) = visible_colorbar_rect(panel, measure)?;
     let inner = band_inner_edge(&bar.side, strip, bar.axis.major_tick_length.max(0.0));
     let labels = Probe::of(panel, &Element::ColorBarLabel, measure);
     let title = Probe::of(panel, &Element::ColorBarTitle, measure);

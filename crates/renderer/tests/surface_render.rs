@@ -2183,7 +2183,8 @@ fn a_3d_arrow_reads_its_height_and_z_component() {
 
 /// The z fit spans a 3D arrow's anchor heights and, in `Data` mode, the
 /// bound `[z_min + f·w_min, z_max + f·w_max]` of its tips (D7), ordered
-/// for a negative factor; `Pixels` arrows fit their anchors only.
+/// for a negative factor, both ends shifted by the pivot (#712); `Pixels`
+/// arrows fit their anchors only.
 #[test]
 fn the_z_fit_spans_the_arrow_tips() {
     use renderer::data_config::{VectorPivot, VectorScale};
@@ -2191,20 +2192,31 @@ fn the_z_fit_spans_the_arrow_tips() {
     let anchors = [[0.5, 0.5, 0.2], [0.5, 0.5, 0.6], [0.5, 0.5, 0.4]];
     let vectors = [[0.0, 0.0, -1.0], [0.0, 0.0, 2.0], [0.0, 0.0, 0.5]];
     upload_arrows(&mut r, &anchors, &vectors);
-    for (scale, want) in [
-        (VectorScale::Data { factor: 0.125 }, (0.075, 0.85)),
-        (VectorScale::Data { factor: -0.125 }, (-0.05, 0.725)),
-        (VectorScale::Pixels { px_per_unit: 40.0 }, (0.2, 0.6)),
+    let data = VectorScale::Data { factor: 0.125 };
+    let pixels = VectorScale::Pixels { px_per_unit: 40.0 };
+    for (scale, pivot, want) in [
+        (data.clone(), VectorPivot::Tail, (0.075, 0.85)),
+        (
+            VectorScale::Data { factor: -0.125 },
+            VectorPivot::Tail,
+            (-0.05, 0.725),
+        ),
+        (pixels.clone(), VectorPivot::Tail, (0.2, 0.6)),
+        // A middle pivot centres each arrow on its anchor and a tip pivot
+        // ends it there (#712); a pixel-scaled arrow still fits its anchors.
+        (data.clone(), VectorPivot::Middle, (0.075, 0.725)),
+        (data, VectorPivot::Tip, (-0.05, 0.725)),
+        (pixels, VectorPivot::Tip, (0.2, 0.6)),
     ] {
         let mut chart = Chart::new(chart_3d());
-        let series = [arrows_3d(scale.clone(), VectorPivot::Tail)];
+        let series = [arrows_3d(scale.clone(), pivot)];
         chart
             .auto_fit_view_3d_z(&r, renderer::LayerRef::Base, &series, 0.0)
             .unwrap();
         let z = &chart.config().right_y;
         assert!(
             (z.min - want.0).abs() < 1e-9 && (z.max - want.1).abs() < 1e-9,
-            "{scale:?}: {} {}",
+            "{scale:?} {pivot:?}: {} {}",
             z.min,
             z.max
         );
@@ -3101,4 +3113,66 @@ fn box_axis_tick_labels_do_not_overlap_on_short_edges() {
         crowded.len(),
         crowded.first()
     );
+}
+
+/// #578: on a 3D chart wider than its box, the colour bar is drawn next to
+/// the box's ink, not at the data area's far edge, in the PNG export at 1x
+/// and 2x, at rest and after an orbit. The bar is the right-most coloured
+/// ink on the row through the data area's middle; the box's right-most
+/// projected corner is left of it, and the bar is far left of where the 2D
+/// layout puts it.
+#[test]
+fn a_wide_3d_chart_draws_its_colour_bar_next_to_the_box() {
+    let mut r = renderer();
+    upload_grid(&mut r, 21, 17, ridge);
+    let mut config = chart_3d();
+    config.chart_area = ChartArea(Rect {
+        x: 0,
+        y: 0,
+        width: 760,
+        height: 360,
+    });
+    let series = [surface_series(21, Shading::Interpolated, None)];
+    for orbit in [0.0f32, 70.0] {
+        let mut config = config.clone();
+        config.orbit_view(orbit, 0.0);
+        let da = config.data_area().unwrap();
+        let bar = config.colorbar.as_ref().unwrap();
+        let layout = renderer::layout::colorbar_rect(
+            &config.chart_area,
+            &da,
+            config.chart_title.top_margin,
+            bar,
+        );
+        let box_right = renderer::View3d::corners()
+            .into_iter()
+            .map(|corner| config.project_3d(corner).unwrap()[0])
+            .fold(f64::MIN, f64::max) as f32;
+        for scale in [1.0f32, 2.0] {
+            let img = export(&mut r, &config, &series, scale);
+            save(&format!("surface-colorbar-wide-{orbit}-{scale}x"), &img);
+            let row = ((layout.y + layout.height / 2.0) * scale) as u32;
+            // The right-most saturated pixel on the row is the strip's
+            // right edge.
+            let strip_right = (0..img.width)
+                .rev()
+                .find(|&x| {
+                    let p = pixel(&img, (f64::from(x), f64::from(row)));
+                    let (hi, lo) = (p[0].max(p[1]).max(p[2]), p[0].min(p[1]).min(p[2]));
+                    p[3] > 200 && hi - lo > 60
+                })
+                .expect("a drawn strip") as f32
+                / scale;
+            let strip_left = strip_right - bar.thickness_px;
+            assert!(
+                strip_left > box_right,
+                "orbit {orbit}, {scale}x: the strip ({strip_left}) is right of the box ({box_right})"
+            );
+            assert!(
+                strip_right < layout.x - 50.0,
+                "orbit {orbit}, {scale}x: the strip ({strip_right}) moved from the layout's place ({})",
+                layout.x
+            );
+        }
+    }
 }

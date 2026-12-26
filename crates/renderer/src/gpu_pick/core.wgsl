@@ -264,9 +264,16 @@ fn pick_is_finite(v: f32) -> bool {
     return (v == v) & (abs(v) <= PICK_F32_MAX);
 }
 
+// Value `point_index` of the column at lane base `base`, its lane words
+// read from the column's header (#630, `column_lanes.wgsl`).
 fn pick_read_pair(base: u32, point_index: u32) -> vec2<f32> {
-    let word = base + point_index * 2u;
-    return vec2<f32>(bitcast<f32>(pick_pool_words[word]), bitcast<f32>(pick_pool_words[word + 1u]));
+    let lanes = pick_pool_words[column_header_word(base)];
+    let word = column_value_word(base, lanes, point_index);
+    return column_value(
+        lanes,
+        bitcast<f32>(pick_pool_words[word]),
+        bitcast<f32>(pick_pool_words[word + 1u]),
+    );
 }
 
 fn pick_source_row(local_index: u32) -> u32 {
@@ -283,7 +290,7 @@ fn pick_pair_is_valid(v: vec2<f32>) -> bool {
 fn pick_coordinate_is_valid(v: vec2<f32>, axis: u32) -> bool {
     return pick_pair_is_valid(v)
         & ((pick_query_params.transform.scale_log[axis] == 0.0) | (v.x + v.y > 0.0))
-        & ((pick_query_params.transform.scale_prob[axis] < 0.5) | prob_in_domain(v));
+        & ((pick_query_params.transform.scale_prob[axis] < 0.5) | prob_in_domain(v, pick_query_params.transform.scale_prob[axis]));
 }
 
 fn pick_project_axis_pair(v: vec2<f32>, axis: u32) -> f32 {

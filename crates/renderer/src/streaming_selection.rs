@@ -249,10 +249,9 @@ impl Renderer {
     }
 
     pub(super) fn discard_pending_selection(&mut self, job: StreamJob) -> StreamResult<()> {
-        let runtime = self
-            .stream_runtime
-            .as_mut()
-            .ok_or(StreamError::WrongState)?;
+        let runtime =
+            crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+                .ok_or(StreamError::WrongState)?;
         let pending = runtime
             .draws
             .iter_mut()
@@ -340,7 +339,7 @@ impl Renderer {
                 {
                     return Err(StreamError::InvalidRange.into());
                 }
-                work += columns.rows[index] * 8;
+                work += crate::streaming_upload::checked_column_bytes(columns.rows[index])?;
                 input += columns.rows[index] * source.encoding.bytes_per_value();
             }
             if columns.count > limits.max_columns_per_request
@@ -565,6 +564,7 @@ impl Renderer {
                     config: series_config,
                     style,
                 }],
+                bar_slots: BarSlotScope::Panel,
             }],
             // Streaming keeps its plain contour pass (rule 8).
             None,
@@ -794,6 +794,7 @@ impl Renderer {
                         config: series_config,
                         style,
                     }],
+                    bar_slots: BarSlotScope::Panel,
                 }],
                 // Streaming keeps its plain contour pass (rule 8).
                 None,
@@ -966,10 +967,9 @@ impl Renderer {
     }
 
     fn clear_selection_pending(&mut self, ticket: StreamTicket) {
-        if let Some(draw) = self
-            .stream_runtime
-            .as_mut()
-            .and_then(|runtime| runtime.draws.iter_mut().find(|draw| draw.job == ticket.job))
+        if let Some(draw) =
+            crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+                .and_then(|runtime| runtime.draws.iter_mut().find(|draw| draw.job == ticket.job))
         {
             draw.selection.pending = None;
             draw.selection.entry = None;

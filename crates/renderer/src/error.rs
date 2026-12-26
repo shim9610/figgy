@@ -52,6 +52,10 @@ pub enum FiggyError {
     /// A radial chart call failed.
     Radial(crate::radial::RadialError),
 
+    /// A map chart call failed (#699).
+    #[cfg(feature = "map")]
+    Map(crate::map::MapError),
+
     /// A background pipeline compile that a readiness wait covers
     /// (`Renderer::series_ready`, `Renderer::pipelines_ready`) ended other
     /// than compiled.
@@ -166,9 +170,10 @@ pub enum FiggyError {
     },
 
     /// A pick that reads the drawn ink came before the chart's first
-    /// on-screen prepare (#498): the ink masks it reads are drawn by
-    /// [`crate::Renderer::prepare_registered`] (and the windowed draws), so
-    /// the host prepares or draws the chart once, then picks.
+    /// on-screen prepare (#498): the ink masks it reads are those of a
+    /// chart that has been shown by [`crate::Renderer::prepare_registered`]
+    /// (or a windowed draw), so the host prepares or draws the chart once,
+    /// then picks. The pick itself draws the masks (#569).
     NotPrepared {
         id: crate::renderer::ChartId,
     },
@@ -277,6 +282,16 @@ pub enum FiggyError {
         change: crate::monotonic::MappingChange,
     },
 
+    /// A vector export with data marks (`VectorData::Marks`, #752) of a
+    /// document whose series `series_id` cannot be written as vector marks:
+    /// `reason` names what it draws. `series_id` is empty for a radial
+    /// chart, which has no series (#792). Nothing is written; the host
+    /// exports that document with `VectorData::Image`.
+    VectorDataUnsupported {
+        series_id: String,
+        reason: &'static str,
+    },
+
     /// A monotonic call (#271) on group `group` was refused by the
     /// envelope core: an invalid grid or mapping, an x axis that is not
     /// linear and unbroken, an append before a full call or with another
@@ -305,6 +320,8 @@ impl std::fmt::Display for FiggyError {
             Self::GpuPick(e) => write!(f, "GPU pick: {e}"),
             Self::GpuExtent(e) => write!(f, "GPU extent: {e}"),
             Self::Radial(e) => write!(f, "radial chart: {e}"),
+            #[cfg(feature = "map")]
+            Self::Map(e) => write!(f, "map chart: {e}"),
             Self::PipelineFailed(failure) => write!(f, "pipeline compile failed: {failure}"),
             Self::UnknownExportFormat { path } => write!(
                 f,
@@ -416,6 +433,13 @@ impl std::fmt::Display for FiggyError {
                 "monotonic series {series_id}: the call would move its x mapping ({change:?}); \
                  the call takes the group's source"
             ),
+            Self::VectorDataUnsupported { series_id, reason } if series_id.is_empty() => {
+                write!(f, "{reason} cannot be exported as vector marks")
+            }
+            Self::VectorDataUnsupported { series_id, reason } => write!(
+                f,
+                "series {series_id} cannot be exported as vector marks: {reason}"
+            ),
             Self::Monotonic { group, error } => write!(f, "monotonic group {group}: {error}"),
             Self::UnknownMonotonicGroup { group } => {
                 write!(f, "no series of the chart names monotonic group {group}")
@@ -435,6 +459,8 @@ impl std::error::Error for FiggyError {
             Self::GpuPick(e) => Some(e),
             Self::GpuExtent(e) => Some(e),
             Self::Radial(e) => Some(e),
+            #[cfg(feature = "map")]
+            Self::Map(e) => Some(e),
             Self::PipelineFailed(failure) => Some(failure),
             Self::WriteFailed { source, .. } => Some(source),
             Self::Monotonic { error, .. } => Some(error),
@@ -458,6 +484,13 @@ impl From<crate::gpu_extent::GpuExtentError> for FiggyError {
 impl From<crate::radial::RadialError> for FiggyError {
     fn from(error: crate::radial::RadialError) -> Self {
         Self::Radial(error)
+    }
+}
+
+#[cfg(feature = "map")]
+impl From<crate::map::MapError> for FiggyError {
+    fn from(error: crate::map::MapError) -> Self {
+        Self::Map(error)
     }
 }
 

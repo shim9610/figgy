@@ -20,10 +20,10 @@
 //!   non-array `columns` is refused, and a press ends a Feynman drag whose
 //!   release never came (suspicions confirmed in #468).
 
-use figgy::FiggyChart;
 use renderer::layout::{ChartArea, Rect};
 use renderer::{Chart, Color, DataRenderType, SeriesConfig};
 use renderer::{FeynmanSeries, FeynmanVertex, ParticleLine, Propagator, VertexRole};
+use support::PageChart;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::*;
 use web_sys::HtmlCanvasElement;
@@ -73,11 +73,11 @@ macro_rules! to_json {
     };
 }
 
-fn series_of(chart: &FiggyChart) -> Vec<SeriesConfig> {
+fn series_of(chart: &mut PageChart) -> Vec<SeriesConfig> {
     serde_json::from_str(&chart.get_series_json().unwrap()).unwrap()
 }
 
-fn config_of(chart: &FiggyChart) -> renderer::Config {
+fn config_of(chart: &mut PageChart) -> renderer::Config {
     serde_json::from_str(&chart.get_config_json().unwrap()).unwrap()
 }
 
@@ -90,7 +90,7 @@ fn message(error: &JsValue) -> String {
 }
 
 /// The shown document as JSON, without its legend.
-fn without_legend(chart: &FiggyChart) -> serde_json::Value {
+fn without_legend(chart: &mut PageChart) -> serde_json::Value {
     let mut value: serde_json::Value =
         serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     value.as_object_mut().unwrap().remove("legend");
@@ -107,7 +107,7 @@ fn legend_names(config: &renderer::Config, id: &str) -> bool {
         .any(|segment| segment.series_id.as_deref() == Some(id))
 }
 
-fn register_xy(chart: &mut FiggyChart) {
+fn register_xy(chart: &mut PageChart) {
     let xs: Vec<f64> = (0..16).map(|i| i as f64 / 15.0).collect();
     let ys: Vec<f64> = xs.iter().map(|x| x * x).collect();
     chart.register_column_f64("x", &xs).unwrap();
@@ -181,14 +181,14 @@ fn text_note(text: &str) -> String {
 
 #[wasm_bindgen_test(async)]
 async fn remove_column_edits_the_shown_monotonic_chart_and_keeps_the_general_document() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     register_xy(&mut chart);
     chart.set_config_json(&to_json!(&config())).unwrap();
     chart.set_title("GENERAL").unwrap();
     support::add_line(&mut chart, "g", "x", "y", 1.0, "general").unwrap();
-    let general = config_of(&chart);
+    let general = config_of(&mut chart);
     assert!(legend_names(&general, "g"));
-    let general_doc = without_legend(&chart);
+    let general_doc = without_legend(&mut chart);
 
     let series = vec![
         SeriesConfig::monotonic_line("m", "daq", 0),
@@ -202,23 +202,23 @@ async fn remove_column_edits_the_shown_monotonic_chart_and_keeps_the_general_doc
         .unwrap();
     chart.set_title("MONO").unwrap();
     assert!(chart.set_series_label("l", "line").unwrap());
-    assert!(legend_names(&config_of(&chart), "l"));
-    let shown_doc = without_legend(&chart);
+    assert!(legend_names(&config_of(&mut chart), "l"));
+    let shown_doc = without_legend(&mut chart);
     assert_ne!(shown_doc, general_doc);
 
     // The demo draws on the general chart: refused while it is hidden.
     assert!(message(&chart.load_demo().unwrap_err()).contains("clear_monotonic_document"));
 
     assert!(chart.remove_column("y").unwrap());
-    let shown = config_of(&chart);
+    let shown = config_of(&mut chart);
     assert!(!legend_names(&shown, "l"), "the removed series' row goes");
     assert_eq!(
-        without_legend(&chart),
+        without_legend(&mut chart),
         shown_doc,
         "the shown document is kept"
     );
     assert_eq!(
-        series_of(&chart)
+        series_of(&mut chart)
             .iter()
             .map(|s| s.series_id.as_str())
             .collect::<Vec<_>>(),
@@ -226,14 +226,14 @@ async fn remove_column_edits_the_shown_monotonic_chart_and_keeps_the_general_doc
     );
 
     chart.clear_monotonic_document().unwrap();
-    let back = config_of(&chart);
+    let back = config_of(&mut chart);
     assert_eq!(
-        without_legend(&chart),
+        without_legend(&mut chart),
         general_doc,
         "the general document is its own"
     );
     assert!(!legend_names(&back, "g"), "its legend followed its cascade");
-    assert!(series_of(&chart).is_empty());
+    assert!(series_of(&mut chart).is_empty());
     chart.frame().unwrap();
     chart.load_demo().unwrap();
 }
@@ -242,7 +242,7 @@ async fn remove_column_edits_the_shown_monotonic_chart_and_keeps_the_general_doc
 
 #[wasm_bindgen_test(async)]
 async fn every_streamed_call_refuses_a_monotonic_chart() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart
         .set_monotonic_document(
             support::js_text(&to_json!(&config())),
@@ -321,7 +321,7 @@ async fn every_streamed_call_refuses_a_monotonic_chart() {
 
 #[wasm_bindgen_test(async)]
 async fn the_general_chart_is_placed_again_after_a_monotonic_resize() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     register_xy(&mut chart);
     chart.set_config_json(&to_json!(&config())).unwrap();
     support::add_line(&mut chart, "g", "x", "y", 1.0, "").unwrap();
@@ -372,7 +372,7 @@ async fn the_general_chart_is_placed_again_after_a_monotonic_resize() {
 
 #[wasm_bindgen_test(async)]
 async fn set_series_takes_monotonic_series_before_their_first_reduction() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let one = vec![SeriesConfig::monotonic_line("a", "daq", 0)];
     // The general chart names the rule.
     let error = chart.set_series_json(&to_json!(&one)).unwrap_err();
@@ -389,7 +389,7 @@ async fn set_series_takes_monotonic_series_before_their_first_reduction() {
         SeriesConfig::monotonic_line("b", "daq", 1),
     ];
     chart.set_series_json(&to_json!(&two)).unwrap();
-    assert_eq!(series_of(&chart).len(), 2);
+    assert_eq!(series_of(&mut chart).len(), 2);
     let needs: serde_json::Value =
         serde_json::from_str(&support::text_of(&chart.needs_source().unwrap())).unwrap();
     assert_eq!(needs.as_array().unwrap().len(), 2, "{needs}");
@@ -400,7 +400,7 @@ async fn set_series_takes_monotonic_series_before_their_first_reduction() {
 
 #[wasm_bindgen_test(async)]
 async fn a_monotonic_chart_refuses_a_feynman_series() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let with_diagram = vec![SeriesConfig::monotonic_line("m", "daq", 0), s_channel()];
     let error = chart
         .set_monotonic_document(
@@ -422,7 +422,7 @@ async fn a_monotonic_chart_refuses_a_feynman_series() {
         .unwrap();
     let error = chart.set_series_json(&to_json!(&with_diagram)).unwrap_err();
     assert_eq!(code(&error).as_deref(), Some("monotonic_feynman"));
-    assert_eq!(series_of(&chart).len(), 1, "the chart keeps its series");
+    assert_eq!(series_of(&mut chart).len(), 1, "the chart keeps its series");
     chart.frame().unwrap();
 
     // The general chart takes the diagram.
@@ -436,24 +436,25 @@ async fn a_monotonic_chart_refuses_a_feynman_series() {
 
 #[wasm_bindgen_test(async)]
 async fn a_press_ends_a_feynman_drag_whose_release_never_came() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart.set_config_json(&to_json!(&config())).unwrap();
     chart
         .set_series_json(&to_json!(&vec![s_channel()]))
         .unwrap();
     chart.frame().unwrap();
-    let diagram = |chart: &FiggyChart| series_of(chart)[0].render_type.feynman().unwrap().clone();
+    let diagram =
+        |chart: &mut PageChart| series_of(chart)[0].render_type.feynman().unwrap().clone();
     // A drag moves the vertex.
-    let before = diagram(&chart).vertices[2].at;
+    let before = diagram(&mut chart).vertices[2].at;
     assert!(chart.press_feynman("d", "feynman_vertex", 2, None).unwrap());
     chart.on_move(0.0, -20.0).unwrap();
     chart.on_release().unwrap();
-    assert_ne!(diagram(&chart).vertices[2].at, before);
+    assert_ne!(diagram(&mut chart).vertices[2].at, before);
 
     // A press without a release, then a press on the plot: the next move
     // belongs to the new gesture.
     assert!(chart.press_feynman("d", "feynman_vertex", 3, None).unwrap());
-    let held = diagram(&chart).vertices[3].at;
+    let held = diagram(&mut chart).vertices[3].at;
     let plot = config().data_area().unwrap().0;
     chart
         .on_press(
@@ -463,7 +464,7 @@ async fn a_press_ends_a_feynman_drag_whose_release_never_came() {
         .unwrap();
     chart.on_move(0.0, -10.0).unwrap();
     chart.on_release().unwrap();
-    assert_eq!(diagram(&chart).vertices[3].at, held);
+    assert_eq!(diagram(&mut chart).vertices[3].at, held);
     chart.frame().unwrap();
 }
 
@@ -471,7 +472,7 @@ async fn a_press_ends_a_feynman_drag_whose_release_never_came() {
 
 #[wasm_bindgen_test(async)]
 async fn the_annotation_selection_ends_with_the_list_it_indexed() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart.set_config_json(&to_json!(&config())).unwrap();
     let ids: Vec<String> = ["a", "b", "c"]
         .into_iter()
@@ -485,13 +486,12 @@ async fn the_annotation_selection_ends_with_the_list_it_indexed() {
 
     // The same list keeps the selection.
     chart.select_annotation(Some(ids[2].clone())).unwrap();
-    chart
-        .set_config_json(&chart.get_config_json().unwrap())
-        .unwrap();
+    let config = chart.get_config_json().unwrap();
+    chart.set_config_json(&config).unwrap();
     assert_eq!(chart.selected_annotation().unwrap(), Some(ids[2].clone()));
 
     // Another item at an index ends it.
-    let mut swapped = config_of(&chart);
+    let mut swapped = config_of(&mut chart);
     assert_ne!(
         swapped.annotations.items[1].id,
         swapped.annotations.items[2].id
@@ -502,7 +502,7 @@ async fn the_annotation_selection_ends_with_the_list_it_indexed() {
     chart.select_annotation(Some(ids[2].clone())).unwrap();
 
     // Another list ends it.
-    let mut one = config_of(&chart);
+    let mut one = config_of(&mut chart);
     one.annotations.items.truncate(1);
     chart.set_config_json(&to_json!(&one)).unwrap();
     assert_eq!(chart.selected_annotation().unwrap(), None);
@@ -530,24 +530,24 @@ async fn the_annotation_selection_ends_with_the_list_it_indexed() {
 
 #[wasm_bindgen_test(async)]
 async fn an_upload_committed_on_another_chart_is_closed() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    let mut other = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
+    let mut other = PageChart::create(canvas()).await.unwrap();
     let mut upload = chart
         .begin_column_upload(support::upload_spec("n", 1.0, "f64", None, 64.0))
         .unwrap();
     upload
         .push(0.0, js_sys::Float64Array::from(&[1.0][..]).into())
         .unwrap();
-    let error = upload.commit(&mut other).unwrap_err();
+    let error = upload.commit(&mut other.page).unwrap_err();
     assert_eq!(code(&error).as_deref(), Some("stale"));
     assert!(!upload.is_open(), "the handle is closed either way");
-    let error = upload.commit(&mut chart).unwrap_err();
+    let error = upload.commit(&mut chart.page).unwrap_err();
     assert_eq!(code(&error).as_deref(), Some("upload_closed"));
 }
 
 #[wasm_bindgen_test(async)]
 async fn a_non_finite_clear_colour_component_reads_as_zero() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart.set_config_json(&to_json!(&config())).unwrap();
     chart
         .set_clear_color(support::color(0.0, 0.0, 0.0, 1.0))
@@ -570,7 +570,7 @@ async fn a_non_finite_clear_colour_component_reads_as_zero() {
 
 #[wasm_bindgen_test(async)]
 async fn monotonic_sources_that_cannot_be_read_refuse_the_call() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart
         .set_monotonic_document(
             support::js_text(&to_json!(&config())),
@@ -624,7 +624,7 @@ async fn monotonic_sources_that_cannot_be_read_refuse_the_call() {
 
 #[wasm_bindgen_test(async)]
 async fn a_surface_past_the_device_limit_is_refused_and_changes_nothing() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart.set_config_json(&to_json!(&config())).unwrap();
     let before = support::text_of(&chart.data_area_rect().unwrap());
     assert!(chart.resize(100_000, 100).is_err());
@@ -668,7 +668,7 @@ fn is_snake_case(code: &str) -> bool {
 /// bare string, and a rule's code is its variant name in snake case.
 #[wasm_bindgen_test(async)]
 async fn every_refusal_throws_an_error_with_a_snake_case_code() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     register_xy(&mut chart);
     chart.set_config_json(&to_json!(&config())).unwrap();
     let mut inverted = config();

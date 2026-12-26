@@ -4,7 +4,7 @@ struct Globals {
     size: vec4<f32>, // width, height, slice count, AA grid side (2 or 3)
     background: vec4<f32>,
     light: vec4<f32>,
-    shadow: vec4<f32>,
+    shadow: vec4<f32>, // floor shadow on, the window's origin in the chart (#615)
     groups: array<vec4<f32>, 2>, // center.xy, radius, cos(tilt)
     group_info: vec4<f32>, // group count, output sRGB, inner radii
 };
@@ -60,7 +60,7 @@ fn sector_surface(h: Hit,s: Sector) -> vec3<f32> {
     let direction=vec3(-h.p.y*ca-h.p.x*sa,-h.p.y*sa+h.p.x*ca,0.0);
     let tangent=normalize(direction-h.n*dot(h.n,direction)+vec3(0.000001,0.0,0.0));
     return material_surface(s.material,s.color.rgb,h.p,h.n,-rd,normalize(s.light.xyz),tangent,
-        vec2(length(h.p.xy),atan2(turned.y,turned.x)*2.0),s.geometry.z);
+        vec2(length(h.p.xy),atan2(turned.y,turned.x)*2.0),s.geometry.z,s.effects.x);
 }
 // `surface` inked with the outline of sector `s` where the sample at `pixel`
 // hits it at `h`. Taken per sample, so the ink keeps its antialiasing.
@@ -394,9 +394,12 @@ fn material_pixel(pixel: vec2<f32>,margin: f32) -> FlatPixel {
     return FlatPixel(false,color);
 }
 // Outside labels stay fixed during interaction. Inside glyphs translate with
-// their slice by sampling the unchanged full-resolution annotation texture.
+// their slice by sampling the unchanged full-resolution annotation texture,
+// which covers the frame's window: chart pixel `pixel` is its texel
+// `pixel - window` (#615).
 fn label_pixel(pixel: vec2<f32>) -> vec4<f32> {
-    var text=textureLoad(annotations,vec2<i32>(pixel),0);
+    let window=vec2<i32>(globals.shadow.yz);
+    var text=textureLoad(annotations,vec2<i32>(pixel)-window,0);
     var moving=false;
     for(var i=0u;i<u32(globals.size.z);i++) {
         var s=sectors[i];
@@ -419,7 +422,7 @@ fn label_pixel(pixel: vec2<f32>) -> vec4<f32> {
         if s.effects.z>0.0 && s.rounding.z>0.0 {
             let offset=vec2(0.0,s.effects.w);
             let location=pixel+offset;
-            let lo=vec2<i32>(floor(location-0.5));let f=fract(location-0.5);
+            let lo=vec2<i32>(floor(location-0.5))-window;let f=fract(location-0.5);
             // Subpixel translation only, no rescaling or repeated texture feedback.
             text=mix(mix(textureLoad(annotations,lo,0),textureLoad(annotations,lo+vec2(1,0),0),f.x),
                      mix(textureLoad(annotations,lo+vec2(0,1),0),textureLoad(annotations,lo+vec2(1,1),0),f.x),f.y);
@@ -437,12 +440,14 @@ struct RegionVertex {
     let p=array<vec2<f32>,3>(vec2(-1.0,-1.0),vec2(3.0,-1.0),vec2(-1.0,3.0));
     return RegionVertex(vec4(p[i],0.0,1.0),vec2(p[i].x+1.0,1.0-p[i].y)*0.5);
 }
-// The frame pixel of attachment pixel `at`: the region's integer origin,
+// The chart pixel of attachment pixel `at`: the region's integer origin,
 // recovered from the interpolated fraction (its error is far below half a
-// pixel), subtracted exactly. At origin 0 this is `at` itself.
+// pixel), subtracted exactly, and the window's integer origin in the chart
+// added (#615). The region is the window, `globals.size.xy` its size. At
+// origin 0 and the whole chart this is `at` itself.
 fn frame_pixel(at:vec4<f32>,region:vec2<f32>)->vec4<f32> {
     let origin=round(at.xy-region*globals.size.xy);
-    return vec4(at.xy-origin,at.zw);
+    return vec4(at.xy-origin+globals.shadow.yz,at.zw);
 }
 @fragment fn fs(@builtin(position) at:vec4<f32>,@location(0) region:vec2<f32>)->@location(0) vec4<f32> {
     let p=frame_pixel(at,region);

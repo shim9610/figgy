@@ -160,6 +160,8 @@ source:
 |---|---|---|
 | `set_monotonic(group, &source, range)` | the whole data | Reduces the group from scratch and sets its x range. |
 | `append_monotonic(group, &new, MonotonicAppend::new(sliding))` | the new samples only | Adds samples; with `sliding`, scrolls the window. |
+| `set_monotonic_groups(&[MonotonicGroupRef], range)` | each group's whole data | `set_monotonic` for several groups on one x axis at once (#618); autoscale fits the union of their spans. |
+| `append_monotonic_groups(&[MonotonicGroupRef], MonotonicAppend::new(sliding))` | each group's new samples | `append_monotonic` for several groups; a slide moves every group by one x distance, the largest span of new samples. |
 | `resize(chart_area, plot_area, surface, &[MonotonicGroupRef])` | each moved group's | Resizes the chart, the plot or the display. |
 | `fit_layout(&[MonotonicGroupRef])` | each moved group's | Fits the layout to the labels and titles. |
 
@@ -193,6 +195,23 @@ call that sets the x range. `range` is one of:
   axis through the root of its link chain). An extent with no width, such as one sample or a
   constant channel, leaves its axis as it is. The general auto-fit calls do
   not reach a monotonic chart, so this is how you fit one.
+- `MonotonicRange::Trailing { span }`: the last `span` x units of the
+  samples, `[newest − span, newest]` with `newest = start + (len − 1) ×
+  interval` (with several groups, the latest of their newest samples),
+  written as `X` writes a range; the y range stays. The group then
+  **follows** its newest samples ([#587](https://github.com/shim9610/figgy/issues/587)):
+  every later append slides the window by the new samples' span, whatever
+  its `sliding` option says, so a live view keeps showing the last `span`
+  units without bookkeeping in the host. A full call with `X` or
+  `Autoscale` stops the follow (a zoom or a pan into the history pauses
+  it), and a full call with `Trailing` again resumes it at the newest
+  samples. `span` must be finite and positive (`MonotonicFollowSpan`); a
+  span longer than the samples shows them all, at the right. The follow is
+  stored in the document, on every series of the group
+  (`MonotonicLineSeries::follow`, `{"follow": {"span": ..}}` in JSON,
+  absent while the group does not follow), so a document saved while
+  following reopens following; the series of one group follow alike
+  (`MonotonicFollowMixed`).
 
 The call reads only the samples in view, 64 pixel columns' worth beyond
 each edge of the plot, and one sample on each side of that, so zooming into
@@ -214,6 +233,8 @@ source reduces from whatever source you lend it.
 - Without `sliding`, the window stays where it is. New samples inside it
   are drawn. Samples beyond its right edge are counted but not kept, except
   the first one, which the line runs to.
+- A group that follows (a full call with `Trailing`) slides on every
+  append, as with `sliding: true`.
 - With `sliding: true`, the window keeps its length and the x range moves
   by exactly `new.len() × interval`, which the call writes to the x axis
   (the panel's `bottom_x`, the overlay's own `x_axis` for a group on an
@@ -747,6 +768,17 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
   서브플롯 시리즈는 서브플롯의 축(x 축은 연결의 맨 처음 축)을 맞춘다. 샘플이 하나뿐이거나 채널
   값이 일정해 폭이 없으면 그 축은 그대로 둔다. 일반 자동 맞춤 호출은 단조 차트에 닿지 않으므로
   단조 차트는 이 방법으로 맞춘다.
+- `MonotonicRange::Trailing { span }`: 샘플의 마지막 `span` x 단위, 곧 `[newest − span, newest]`를
+  `X`처럼 쓴다. `newest = start + (len − 1) × interval`이며, 묶음이 여럿이면 그중 가장 늦은
+  샘플이다. y 범위는 그대로 둔다. 그 뒤로 묶음은 가장 새 샘플을 **따라간다**
+  ([#587](https://github.com/shim9610/figgy/issues/587)). 이후 덧붙이기는 `sliding` 옵션과 상관없이
+  새 샘플의 폭만큼 창을 밀어, 호스트가 따로 계산하지 않아도 실시간 화면이 마지막 `span` 단위를
+  계속 보여 준다. `X`나 `Autoscale`로 전체 호출을 하면 따라가기를 멈추고(과거 구간을 확대하거나
+  옮기면 멈춘다), 다시 `Trailing`으로 전체 호출을 하면 가장 새 샘플에서 이어 간다. `span`은 유한한
+  양수여야 하고(`MonotonicFollowSpan`), 샘플보다 길면 샘플 전체를 오른쪽에 맞춰 보여 준다.
+  따라가기는 문서에 묶음의 모든 시리즈마다 저장된다(`MonotonicLineSeries::follow`, JSON에서는
+  `{"follow": {"span": ..}}`, 따라가지 않으면 키가 없다). 그래서 따라가는 중에 저장한 문서는 다시
+  열어도 따라간다. 한 묶음의 시리즈는 모두 같게 따라가야 한다(`MonotonicFollowMixed`).
 
 이 호출은 화면에 보이는 샘플, 플롯 양쪽 바깥 64픽셀 열에 해당하는 샘플, 그리고 그 양 끝의
 샘플 하나씩만 읽는다. 그래서 긴 기록의 작은 부분을 확대해도 보이는 만큼만 비용이 든다. 차트가
@@ -763,6 +795,7 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
 
 - `sliding`이 아니면 창은 그대로다. 창 안에 들어오는 새 샘플은 그리고, 창 오른쪽 끝을 넘는
   샘플은 세기만 하고 남기지 않는다. 다만 선이 이어지는 첫 샘플 하나는 남긴다.
+- 따라가는 묶음(`Trailing`으로 전체 호출한 묶음)은 덧붙일 때마다 `sliding: true`처럼 민다.
 - `sliding: true`이면 창 길이를 유지한 채 x 범위를 정확히 `new.len() × interval`만큼 옮기고, 그
   범위를 x 축(패널의 `bottom_x`, `link_x`를 끈 오버레이의 묶음이면 그 오버레이 자기 `x_axis`, 서브플롯 자신의 축이면 연결의 맨 처음 축)에 쓴다. 픽셀 열은
   마지막 전체 호출의 격자에 고정된다. 창 왼쪽으로 벗어난 열은 버리고 새 샘플은 오른쪽에 합친다.

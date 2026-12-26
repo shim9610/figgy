@@ -1,13 +1,13 @@
 #![cfg(target_arch = "wasm32")]
 
 //! A legacy categorical document opens in the Cartesian wrapper
-//! (`FiggyChart::set_categorical_document`): its bars are `CategoryBars`
+//! (`PageChart::set_categorical_document`): its bars are `CategoryBars`
 //! series over a categorical axis, a selected bar reports its category and
 //! value read back from the GPU column, `step_selection` walks the
 //! categories and the series of the bar group, and the chart exports.
 
-use figgy::FiggyChart;
 use renderer::{Config, DataRenderType, SeriesConfig};
+use support::PageChart;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
 use web_sys::HtmlCanvasElement;
@@ -49,7 +49,7 @@ fn canvas() -> HtmlCanvasElement {
 
 #[wasm_bindgen_test(async)]
 async fn a_categorical_document_opens_as_category_bars() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart
         .set_categorical_document(support::js_text(DOCUMENT), None)
         .unwrap();
@@ -73,19 +73,19 @@ async fn a_categorical_document_opens_as_category_bars() {
     chart.frame().unwrap();
 
     select(&mut chart, "south", 0);
-    let selected = details(&chart).await;
+    let selected = details(&mut chart).await;
     assert_eq!(selected["category_id"], "q1");
     assert_eq!(selected["value"], 18.0);
     assert_eq!(selected["mode"], "Stacked");
     // Along the categories, then across the bar group.
     assert!(chart.step_selection(1, 0).unwrap());
-    let selected = details(&chart).await;
+    let selected = details(&mut chart).await;
     assert_eq!(selected["category_id"], "q2");
     assert!(selected["value"].is_null() || selected["value"].as_f64().unwrap().is_nan());
     assert!(chart.step_selection(1, 0).unwrap());
     assert!(!chart.step_selection(1, 0).unwrap());
     assert!(chart.step_selection(0, -1).unwrap());
-    let selected = details(&chart).await;
+    let selected = details(&mut chart).await;
     assert_eq!(selected["series_id"], "north");
     assert_eq!(selected["value"], 9.0);
 
@@ -108,7 +108,7 @@ async fn a_categorical_document_opens_as_category_bars() {
 /// category.
 #[wasm_bindgen_test(async)]
 async fn a_value_label_picks_selects_and_drags() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart
         .set_categorical_document(support::js_text(DOCUMENT), None)
         .unwrap();
@@ -121,7 +121,7 @@ async fn a_value_label_picks_selects_and_drags() {
     assert!(!chart.press_value_label("axis_left").unwrap());
     assert!(!chart.press_value_label("series:north:label:9").unwrap());
     assert!(chart.press_value_label("series:north:label:1").unwrap());
-    let selected = details(&chart).await;
+    let selected = details(&mut chart).await;
     assert_eq!(selected["category_id"], "q2");
     assert_eq!(selected["label_id"], "series:north:label:1");
     assert!(!chart.step_selection(1, 0).unwrap());
@@ -144,7 +144,7 @@ async fn a_value_label_picks_selects_and_drags() {
 // chart changes: the previous document stays committed (#152).
 #[wasm_bindgen_test(async)]
 async fn a_rejected_categorical_document_keeps_the_previous_one() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart
         .set_categorical_document(support::js_text(DOCUMENT), None)
         .unwrap();

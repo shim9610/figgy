@@ -150,6 +150,10 @@ pub(super) fn stream_config_equal(left: &Config, right: &Config, series: &[Serie
         && AxisViewState::from_axis(&left.left_y) == AxisViewState::from_axis(&right.left_y)
         && super::registry::break_geometry_equal(&left.bottom_x, &right.bottom_x)
         && super::registry::break_geometry_equal(&left.left_y, &right.left_y)
+        && super::registry::genomic_geometry_equal(&left.bottom_x, &right.bottom_x)
+        && super::registry::genomic_geometry_equal(&left.left_y, &right.left_y)
+        && left.bottom_x.category_order == right.bottom_x.category_order
+        && left.left_y.category_order == right.left_y.category_order
         && left.data_area().ok().map(|area| area.0)
             == right.data_area().ok().map(|area| area.0)
         && overlay_geometry_equal(left, right)
@@ -171,6 +175,7 @@ pub(super) fn stream_config_equal(left: &Config, right: &Config, series: &[Serie
             | DataRenderType::BoxPlot(_)
             | DataRenderType::RangeBars(_)
             | DataRenderType::RangeLinks(_)
+            | DataRenderType::Ribbon(_)
             | DataRenderType::Radar(_)
             // Never streamed: a streamed streamline or ternary series is
             // rejected.
@@ -519,6 +524,10 @@ impl Renderer {
         columns: Vec<crate::StreamColumn>,
         replace: bool,
     ) -> Result<()> {
+        // Without the `streaming` feature no source is streamed (#620).
+        if !cfg!(feature = "streaming") {
+            return Err(crate::renderer::streaming_runtime::streaming_disabled());
+        }
         for (index, source) in columns.iter().enumerate() {
             source.validate()?;
             if let Some(kind) = self.pool.composite_kind(&source.id) {
@@ -966,6 +975,10 @@ impl Renderer {
         columns: Vec<crate::StreamColumn>,
         sources: &[crate::StreamSourceBinding<'_>],
     ) -> Result<()> {
+        // Without the `streaming` feature no column is streamed (#620).
+        if !cfg!(feature = "streaming") {
+            return Err(crate::renderer::streaming_runtime::streaming_disabled());
+        }
         if changed_ids.is_empty() && columns.is_empty() && sources.is_empty() {
             return Ok(());
         }

@@ -2,7 +2,77 @@
 
 use super::*;
 
-mod selection_details;
+/// The column words one selection-details read has fetched so far (#722).
+/// The details are worked out synchronously against these words; a word
+/// they need and do not have is listed in `missing` and the pass ends, so
+/// the page submits those words with `begin_read_column_words`, lets the
+/// read resolve without the renderer, and works the details out again.
+/// Kept for one `selectionDetails` call and dropped with it; the two `Vec`s
+/// hold the selected samples only (#722 PR list).
+#[derive(Default)]
+pub(crate) struct SelectionReads {
+    known: Vec<(ReadKey, [u8; 8])>,
+    missing: Vec<(renderer::ColumnHandle, usize)>,
+}
+
+/// A read's identity: its handle's allocation (generation, offset and
+/// length) and the value index. A handle the pool issued since is another
+/// key, so a column that moved between two passes is read again.
+type ReadKey = (u32, u64, usize, usize);
+
+fn read_key(handle: renderer::ColumnHandle, index: usize) -> ReadKey {
+    (
+        handle.generation(),
+        handle.offset(),
+        handle.len_values(),
+        index,
+    )
+}
+
+impl SelectionReads {
+    /// The words of `reads`, decoded, when every one was fetched; else
+    /// the ones not fetched are listed and `Err` ends the pass.
+    fn lanes<T>(
+        &mut self,
+        reads: &[(renderer::ColumnHandle, usize)],
+        decode: fn([u8; 8]) -> T,
+    ) -> Result<Vec<T>, JsValue> {
+        let mut out = Vec::with_capacity(reads.len());
+        for &(handle, index) in reads {
+            let key = read_key(handle, index);
+            match self.known.iter().find(|(known, _)| *known == key) {
+                Some((_, word)) => out.push(decode(*word)),
+                None => {
+                    if !self.missing.iter().any(|&(h, i)| read_key(h, i) == key) {
+                        self.missing.push((handle, index));
+                    }
+                }
+            }
+        }
+        if out.len() == reads.len() {
+            Ok(out)
+        } else {
+            Err(web_error("pending", "the selection's words are being read"))
+        }
+    }
+
+    /// The reads the last pass needed and did not have, now submitted.
+    pub(crate) fn take_missing(&mut self) -> Vec<(renderer::ColumnHandle, usize)> {
+        std::mem::take(&mut self.missing)
+    }
+
+    /// Record the words a read of `reads` returned, in order.
+    pub(crate) fn add(&mut self, reads: &[(renderer::ColumnHandle, usize)], words: &[[u8; 8]]) {
+        self.known.extend(
+            reads
+                .iter()
+                .zip(words)
+                .map(|(&(handle, index), &word)| (read_key(handle, index), word)),
+        );
+    }
+}
+
+pub(in crate::web) mod selection_details;
 
 /// The point style of a series that draws markers, whichever variant
 /// carries it.
@@ -17,6 +87,7 @@ pub(super) fn scatter_style(rt: &DataRenderType) -> Option<&renderer::DataScatte
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         // A radar vertex maps no value to its marker.
         | DataRenderType::Radar(_)
         // A streamline has no markers; its colour column colours the line.
@@ -27,9 +98,18 @@ pub(super) fn scatter_style(rt: &DataRenderType) -> Option<&renderer::DataScatte
         | DataRenderType::EnergyLevels(_)
         // A mesh is a field over triangles (#210): no markers.
         | DataRenderType::TriMesh(_)
+        // A polygon is a filled area (#650): no markers.
+        | DataRenderType::Polygons(_)
+        // A molecule's colours are computed per atom (#560): no markers.
+        | DataRenderType::Molecule(_)
+        // A cartoon's sections are computed per residue (#562): no markers.
+        | DataRenderType::Cartoon(_)
         | DataRenderType::Feynman(_)
         // A monotonic series draws a line, no markers (#271).
         | DataRenderType::MonotonicLine(_)
+        // A tree's node dots are a style of the tree (#646), mapped by
+        // nothing.
+        | DataRenderType::Tree(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
         | DataRenderType::Vector(_) => None,
@@ -37,24 +117,12 @@ pub(super) fn scatter_style(rt: &DataRenderType) -> Option<&renderer::DataScatte
     }
 }
 
-#[wasm_bindgen]
-impl FiggyChart {
-    /// Set the layer that receives pointer interaction: `"Base"`,
-    /// `{ "Overlay": index }`, `"Annotations"`, `{ "Subplot": index }` or
-    /// `{ "SubplotOverlay": [subplot, overlay] }`. The hit map is
-    /// rebuilt for that layer (`HitMap::for_active_layer`) and the
-    /// element selection is cleared when the layer changes. An overlay
-    /// index past the overlay list is stored as `"Base"`; the stored
-    /// layer is returned. Drawn pixels never depend on it.
-    /// JS: `chart.setActiveLayer({ Overlay: 0 })`
-    #[wasm_bindgen(js_name = setActiveLayer, unchecked_return_type = "FiggyLayerRef")]
-    pub fn set_active_layer(
-        &mut self,
-        #[wasm_bindgen(unchecked_param_type = "FiggyLayerRef")] layer: JsValue,
-    ) -> Result<JsValue, JsValue> {
+impl ChartCtx<'_> {
+    pub(crate) fn set_active_layer(&mut self, layer: JsValue) -> Result<JsValue, JsValue> {
         let layer: renderer::LayerRef =
             serde_json::from_str(&value_text(&layer, "layer")?).map_err(js_err)?;
-        let stored = match self.monotonic {
+        let stored = match self.c.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => {
                 self.renderer
                     .monotonic_chart(id)
@@ -64,9 +132,9 @@ impl FiggyChart {
                     .map_err(js_err)?;
                 self.chart_config()?.active_layer()
             }
-            None => self
+            _ => self
                 .renderer
-                .chart_mut(self.chart_id)
+                .chart_mut(self.c.chart_id)
                 .and_then(|mut chart| chart.set_active_layer(layer))
                 .map_err(js_err)?,
         };
@@ -74,16 +142,12 @@ impl FiggyChart {
         to_js(&stored)
     }
 
-    /// The layer that receives pointer interaction, with the out-of-range
-    /// fallback applied.
-    /// JS: `chart.activeLayer()`
-    #[wasm_bindgen(js_name = activeLayer, unchecked_return_type = "FiggyLayerRef")]
-    pub fn active_layer(&self) -> Result<JsValue, JsValue> {
-        let layer = match self.monotonic {
+    pub(crate) fn active_layer(&self) -> Result<JsValue, JsValue> {
+        let layer = match self.c.monotonic {
             Some(_) => self.chart_config()?.active_layer(),
             None => self
                 .renderer
-                .chart(self.chart_id)
+                .chart(self.c.chart_id)
                 .and_then(|chart| chart.active_layer())
                 .map_err(js_err)?,
         };
@@ -92,141 +156,33 @@ impl FiggyChart {
 
     // ---- pointer interaction (coordinates in canvas pixels) ----
 
-    /// Hit-test the chart chrome at canvas pixel `(x, y)` — returns the
-    /// stable id of the element under the point (where padded hit regions
-    /// overlap, the one the pointer is visually on, #272) (`"data_area"`, `"axis_bottom"`,
-    /// `"tick_labels_left"`, `"axis_title_left"`, `"colorbar"`,
-    /// `"colorbar_axis"`, `"colorbar_tick_labels"`,
-    /// `"colorbar_title"`, …) or `null`. Pure geometry, no selection state
-    /// change: the renderer's own layout answers, so hosts don't have to
-    /// re-derive box positions for hover cursors / context UI. The set of
-    /// registered elements follows the active layer: while an overlay is
-    /// active its own Y axis answers as `"overlay_<n>:axis_right"`,
-    /// `"overlay_<n>:tick_labels_right"` and `"overlay_<n>:axis_title_right"`
-    /// (with `link_y` on, the parent's left axis, labels and title answer
-    /// instead), its own X axis, while `link_x` is off, as
-    /// `"overlay_<n>:axis_top"`, `"overlay_<n>:tick_labels_top"` and
-    /// `"overlay_<n>:axis_title_top"` in place of the parent's top axis, and
-    /// its legend as `"overlay_<n>:legend"`.
-    /// While the annotation layer is active (and shown) its drawn items
-    /// sit on top and answer as `"annotation_<n>"`; on every other layer
-    /// they are not registered and clicks pass through them.
-    ///
-    /// `x`, `y` are physical canvas pixels (the canvas's `width`/`height`
-    /// space, not CSS pixels). Returns the plain id string, not JSON.
-    #[wasm_bindgen(js_name = hitTest)]
-    pub fn hit_test(&self, x: f32, y: f32) -> Result<Option<String>, JsValue> {
+    pub(crate) fn hit_test(&self, x: f32, y: f32) -> Result<Option<String>, JsValue> {
         let (display_config, _, _) = self.display_config()?;
         Ok(
             match self
+                .c
                 .view
-                .hit_test_active_layer(&display_config, &self.hitmap, [x, y])
+                .hit_test_active_layer(&display_config, &self.c.hitmap, [x, y])
             {
                 None => None,
                 Some(LayerHit::Annotation { index, .. }) => {
                     Some(renderer::DecorationId::Annotation(index).element_id())
                 }
-                Some(LayerHit::Element(id)) => self.hitmap.get(id).map(|el| el.element_id()),
+                Some(LayerHit::Element(id)) => self.c.hitmap.get(id).map(|el| el.element_id()),
             },
         )
     }
 
-    // Copy only the selected scalar pairs out of the resident GPU pool.
-    // Registered source arrays are not retained or reconstructed on CPU.
-    pub(super) async fn read_selection_samples(
-        &self,
-        samples: &[(String, usize)],
-    ) -> Result<Vec<f64>, JsValue> {
-        self.read_selection_lanes(samples, |[h0, h1, h2, h3, l0, l1, l2, l3]| {
-            f32::from_le_bytes([h0, h1, h2, h3]) as f64
-                + f32::from_le_bytes([l0, l1, l2, l3]) as f64
-        })
-        .await
-    }
-
-    // Copy the selected 8-byte pairs out of the resident GPU pool and decode
-    // each with `decode`.
-    async fn read_selection_lanes<T>(
-        &self,
-        samples: &[(String, usize)],
-        decode: fn([u8; 8]) -> T,
-    ) -> Result<Vec<T>, JsValue> {
-        let reads = samples
-            .iter()
-            .map(|(column, index)| {
-                let handle = self
-                    .renderer
-                    .pool()
-                    .handle_for(column)
-                    .ok_or_else(|| web_error("stale", "selected column no longer exists"))?;
-                Ok((handle, *index))
-            })
-            .collect::<Result<Vec<_>, JsValue>>()?;
-        self.read_handle_lanes(&reads, decode).await
-    }
-
-    // The selected values of columns named by their handles, as
-    // [`Self::read_selection_samples`] decodes them.
-    pub(super) async fn read_handle_samples(
-        &self,
-        reads: &[(renderer::ColumnHandle, usize)],
-    ) -> Result<Vec<f64>, JsValue> {
-        self.read_handle_lanes(reads, |[h0, h1, h2, h3, l0, l1, l2, l3]| {
-            f32::from_le_bytes([h0, h1, h2, h3]) as f64
-                + f32::from_le_bytes([l0, l1, l2, l3]) as f64
-        })
-        .await
-    }
-
-    // The selected entries of a triangle index column named by its handle
-    // (#210): each index is the first `u32` lane of its pair
-    // (SHADER_COMMON.md §5.14).
-    pub(super) async fn read_handle_indices(
-        &self,
-        reads: &[(renderer::ColumnHandle, usize)],
-    ) -> Result<Vec<u32>, JsValue> {
-        self.read_handle_lanes(reads, |[i0, i1, i2, i3, ..]| {
-            u32::from_le_bytes([i0, i1, i2, i3])
-        })
-        .await
-    }
-
-    // Read the selected value words through the renderer (#497), which
-    // copies only them out of the resident pool, and decode each with
-    // `decode`. An index outside its column is the selection gone stale.
-    async fn read_handle_lanes<T>(
-        &self,
-        reads: &[(renderer::ColumnHandle, usize)],
-        decode: fn([u8; 8]) -> T,
-    ) -> Result<Vec<T>, JsValue> {
-        if reads
-            .iter()
-            .any(|(handle, index)| *index >= handle.len_values())
-        {
-            return Err(web_error("stale", "selected index is outside the column"));
-        }
-        let words = self
-            .renderer
-            .read_column_words(reads)
-            .await
-            .map_err(js_err)?;
-        Ok(words.into_iter().map(decode).collect())
-    }
-
-    /// Move the resident typed data selection using source indices
-    /// (`ChartMut::step_selection`): `Config::step_selection` over
-    /// the chart's series and the registered column lengths, and a
-    /// monotonic series' point over the points its envelope keeps (#271).
-    #[wasm_bindgen(js_name = stepSelection)]
-    pub fn step_selection(&mut self, dx: i32, dy: i32) -> Result<bool, JsValue> {
-        let stepped = match self.monotonic {
+    pub(crate) fn step_selection(&mut self, dx: i32, dy: i32) -> Result<bool, JsValue> {
+        let stepped = match self.c.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => self
                 .renderer
                 .monotonic_chart(id)
                 .and_then(|mut chart| chart.step_selection(dx, dy)),
-            None => self
+            _ => self
                 .renderer
-                .chart_mut(self.chart_id)
+                .chart_mut(self.c.chart_id)
                 .and_then(|mut chart| chart.step_selection(dx, dy)),
         };
         if !stepped.map_err(js_err)? {
@@ -236,11 +192,7 @@ impl FiggyChart {
         Ok(true)
     }
 
-    /// Zoom a 3D chart's camera (`Config.view_3d`): the eye distance is
-    /// divided by `factor` and clamped (`Config::zoom_view`). Returns whether
-    /// the view changed; a flat chart never does.
-    #[wasm_bindgen(js_name = zoomView)]
-    pub fn zoom_view(&mut self, factor: f64) -> Result<bool, JsValue> {
+    pub(crate) fn zoom_view(&mut self, factor: f64) -> Result<bool, JsValue> {
         let mut cfg = self.chart_config()?.clone();
         if !cfg.zoom_view(factor) {
             return Ok(false);
@@ -249,73 +201,76 @@ impl FiggyChart {
         Ok(true)
     }
 
-    pub(super) async fn prepare_gpu_picking(&mut self) -> Result<(), JsValue> {
+    /// The preparation a pick of the shown chart at `at` needs (#722): the
+    /// picker's pipelines and, with `data`, the typed data pick kernels a
+    /// data pick dispatches, otherwise the nearest-datum kernels; compiled
+    /// through the browser's async API by the job, so the pick compiles
+    /// nothing on the page's thread (#299, #327, #381). A monotonic chart
+    /// picks through its own query and needs only the picker. `None` when
+    /// the pick needs nothing more.
+    pub(crate) fn begin_pick_preparation(
+        &mut self,
+        at: [f32; 2],
+        max_distance_px: f32,
+        data: bool,
+    ) -> Result<Option<renderer::PipelinePreparation>, JsValue> {
+        if self.c.monotonic.is_some() {
+            return Ok(self
+                .renderer
+                .begin_preparation(renderer::PreparationFeature::Picking));
+        }
+        let request = self.window_pick_request(at, max_distance_px)?;
         self.renderer
-            .enable_gpu_picking(renderer::PickingOptions::new())
-            .await
-            .map_err(js_err)?;
-        match self.monotonic {
+            .begin_pick_preparation(self.c.chart_id, request, data)
+            .map_err(js_err)
+    }
+
+    /// The request of a window pick at `at`: the chart's document as the
+    /// page draws it on its canvas ([`renderer::ChartRef::display_config`]).
+    fn window_pick_request(
+        &self,
+        at: [f32; 2],
+        max_distance_px: f32,
+    ) -> Result<renderer::GpuPickRequest, JsValue> {
+        let chart = self.renderer.chart(self.c.chart_id).map_err(js_err)?;
+        let (placed, _, display_scale) = chart.display_config();
+        Ok(renderer::GpuPickRequest::new(
+            at,
+            placed.document_area(),
+            display_scale,
+            max_distance_px,
+        ))
+    }
+
+    /// The chart's picker cache, once the picker is enabled: what each pick
+    /// prepares before it submits.
+    pub(crate) fn prepare_chart_picking(&mut self) -> Result<(), JsValue> {
+        match self.c.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => self
                 .renderer
                 .monotonic_chart(id)
                 .map_err(js_err)?
                 .prepare_picking()
                 .map_err(js_err),
-            None => self
+            _ => self
                 .renderer
-                .chart_mut(self.chart_id)
+                .chart_mut(self.c.chart_id)
                 .and_then(|mut chart| chart.prepare_picking())
                 .map_err(js_err),
         }
     }
 
-    /// Compile the pick pipelines the shown chart's pick needs (the
-    /// nearest-datum kernel, and its 3D projection on a 3D chart) through
-    /// the browser's async API before the pick submits (#299, #381), so
-    /// the first pick does not compile them on the page's thread. One
-    /// pipeline serves every cursor. A monotonic chart picks through its
-    /// own query and needs none.
-    async fn compile_pick_pipelines(
-        &mut self,
-        at: [f32; 2],
-        max_distance_px: f32,
-    ) -> Result<(), JsValue> {
-        if self.monotonic.is_some() {
-            return Ok(());
-        }
-        self.renderer
-            .compile_window_pick_pipelines(self.chart_id, at, max_distance_px)
-            .await
-            .map_err(js_err)
-    }
-
-    /// Compile the typed data pick kernels a data pick at `at` dispatches
-    /// through the browser's async API before it submits (#327); kernels
-    /// other charts need wait for their own first pick. A monotonic chart
-    /// draws a line, which the point query answers, and needs none.
-    async fn compile_data_pick_pipelines(
-        &mut self,
-        at: [f32; 2],
-        max_distance_px: f32,
-    ) -> Result<(), JsValue> {
-        if self.monotonic.is_some() {
-            return Ok(());
-        }
-        self.renderer
-            .compile_window_data_pick_pipelines(self.chart_id, at, max_distance_px)
-            .await
-            .map_err(js_err)
-    }
-
     /// Whether the shown chart draws from a stream: a monotonic chart
     /// never does (#271).
-    fn shows_stream(&self) -> bool {
-        self.monotonic.is_none() && self.renderer.is_streaming_chart(self.chart_id)
+    pub(crate) fn shows_stream(&self) -> bool {
+        self.c.monotonic.is_none() && self.renderer.is_streaming_chart(self.c.chart_id)
     }
 
     /// The request of a pick at canvas pixel `at` on a monotonic chart, as
     /// the window builds it for a general one: the document fitted to the
     /// surface.
+    #[cfg(feature = "monotonic")]
     fn monotonic_pick_request(
         &self,
         id: renderer::MonotonicChartId,
@@ -329,7 +284,7 @@ impl FiggyChart {
             .map_err(js_err)?
             .document_area();
         let (display_scale, display_panel_px) =
-            renderer::fit_display_panel((document.width, document.height), self.surface_size);
+            renderer::fit_display_panel((document.width, document.height), self.c.surface_size);
         Ok(renderer::GpuPickRequest::new(
             at,
             display_panel_px,
@@ -339,12 +294,13 @@ impl FiggyChart {
     }
 
     /// A typed data pick on the shown chart.
-    fn data_pick_ticket(
+    pub(crate) fn data_pick_ticket(
         &mut self,
         at: [f32; 2],
         max_distance_px: f32,
     ) -> Result<renderer::GpuDataPickTicket, JsValue> {
-        match self.monotonic {
+        match self.c.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => {
                 let request = self.monotonic_pick_request(id, at, max_distance_px)?;
                 self.renderer
@@ -352,144 +308,105 @@ impl FiggyChart {
                     .and_then(|mut chart| chart.pick_data(request))
                     .map_err(js_err)
             }
-            None => self
+            _ => self
                 .renderer
-                .pick_window_data(self.chart_id, at, max_distance_px)
+                .pick_window_data(self.c.chart_id, at, max_distance_px)
                 .map_err(js_err),
         }
     }
 
-    /// Compile the GPU picker and prepare it for the current chart.
-    /// Repeated calls, including retries, reuse renderer-owned state.
-    #[wasm_bindgen(js_name = prewarmGpuPicking)]
-    pub async fn prewarm_gpu_picking(&mut self) -> Result<(), JsValue> {
-        self.prepare_gpu_picking().await
-    }
-
-    /// Pick at canvas pixel `(x, y)` (#381): a hit when the chart's drawn
-    /// data has ink within `max_distance_px` of it and the topmost series
-    /// that drew the nearest inked pixel has point data, naming that
-    /// series' datum nearest to the cursor. Ink of a body series (bars,
-    /// bins, cells) answers no point hit; `pickData` answers its typed hit.
-    /// Resolves to an object
-    /// `{ source_id, series_id, point_index, distance_px, nearest }`:
-    /// `nearest` lists every pickable series' datum nearest to the cursor
-    /// (`{ layer, source_id, series_id, point_index, distance_px }`), and
-    /// when no drawn ink is within `max_distance_px` the point fields are
-    /// `null` and `nearest` is still filled (#381). A streamed display's
-    /// pick resolves to `{ source_id, series_id, point_index, distance_px }`
-    /// or `undefined` on a miss, as before.
-    /// On a chart that draws value labels a label under the pointer wins
-    /// (it is drawn over the data): the hit then names the label's series,
-    /// its category as `point_index`, and its `label_id`
-    /// (`"series:<series_id>:label:<index>"`), which `pressValueLabel`
-    /// takes to drag it.
-    /// The `<figgy-chart>` facade normalizes `undefined` to `null`.
-    ///
-    /// `x`, `y` and `max_distance_px` are physical canvas pixels.
-    #[wasm_bindgen(js_name = pickPoint, unchecked_return_type = "FiggyPointPick | undefined")]
-    pub async fn pick_point(
+    /// A point pick on a streamed chart, through the stream's view cache
+    /// (rule 8): the page holds every other call while it runs.
+    pub(crate) async fn pick_stream_point(
         &mut self,
         x: f32,
         y: f32,
-        #[wasm_bindgen(js_name = maxDistancePx)] max_distance_px: f32,
+        max_distance_px: f32,
     ) -> Result<JsValue, JsValue> {
-        if self.shows_stream() {
-            let Some(picked) = self
-                .renderer
-                .pick_chart_view_cache_at(self.chart_id, [x, y], max_distance_px)
-                .await
-                .map_err(js_err)?
-            else {
-                return Ok(JsValue::UNDEFINED);
-            };
-            let json = crate::picked_point_json_string(&picked).map_err(js_err)?;
-            return parse_text(&json);
-        }
-        self.prepare_gpu_picking().await?;
-        self.compile_pick_pipelines([x, y], max_distance_px).await?;
-        // A drawn value label is a typed pick target; the point pick does
-        // not see it.
-        // An energy-level series (#203) is picked on the CPU through the
-        // same typed query: its levels, arrows and labels.
-        // So is a Feynman diagram (#234): its vertices, lines and labels.
-        let labelled = self.chart_series()?.iter().any(|series| {
+        let Some(picked) = self
+            .renderer
+            .pick_chart_view_cache_at(self.c.chart_id, [x, y], max_distance_px)
+            .await
+            .map_err(js_err)?
+        else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        let json = crate::picked_point_json_string(&picked).map_err(js_err)?;
+        parse_text(&json)
+    }
+
+    /// Whether a point pick asks the typed data pick first: a drawn value
+    /// label is a typed pick target the point pick does not see, and an
+    /// energy-level (#203) or Feynman (#234) series is picked on the CPU
+    /// through the same typed query.
+    pub(crate) fn point_pick_asks_data(&self) -> Result<bool, JsValue> {
+        Ok(self.chart_series()?.iter().any(|series| {
             series.is_dataless()
                 || series
                     .value_label_text()
                     .is_some_and(|text| text.iter().any(|t| !t.is_empty()))
-        });
-        if labelled {
-            self.compile_data_pick_pipelines([x, y], max_distance_px)
-                .await?;
-            let ticket = self.data_pick_ticket([x, y], max_distance_px)?;
-            // The typed hit itself, not the selected element: a label or a
-            // DataLess element under the cursor answers even where a point
-            // series is drawn (#381).
-            match ticket.resolve_full().await.map_err(js_err)?.data {
-                Some(renderer::PickedData::ValueLabel {
-                    source_id,
-                    series_id,
+        }))
+    }
+
+    /// A point pick's answer from its typed data pick, if that pick hit a
+    /// label or a DataLess element: the typed hit itself, not the selected
+    /// element, so a label under the cursor answers even where a point
+    /// series is drawn (#381). `None` hands the pick to the point query.
+    pub(crate) fn point_pick_data_answer(
+        &self,
+        data: Option<renderer::PickedData>,
+    ) -> Result<Option<JsValue>, JsValue> {
+        match data {
+            Some(renderer::PickedData::ValueLabel {
+                source_id,
+                series_id,
+                category_index,
+                part: None,
+                distance_px,
+            }) => {
+                let json = crate::picked_label_json_string(
+                    source_id.as_deref(),
+                    &series_id,
                     category_index,
-                    part: None,
                     distance_px,
-                }) => {
-                    let json = crate::picked_label_json_string(
-                        source_id.as_deref(),
-                        &series_id,
-                        category_index,
-                        distance_px,
-                    )
-                    .map_err(js_err)?;
-                    return parse_text(&json);
-                }
-                // An energy-level hit is answered whole: its kind, row and
-                // (for a label) part, for `press_energy_label`.
-                Some(picked) if self.is_dataless_series(picked.series_id())? => {
-                    let json = crate::picked_data_json_string(&picked).map_err(js_err)?;
-                    return parse_text(&json);
-                }
-                _ => {}
+                )
+                .map_err(js_err)?;
+                parse_text(&json).map(Some)
             }
+            // An energy-level hit is answered whole: its kind, row and (for
+            // a label) part, for `press_energy_label`.
+            Some(picked) if self.is_dataless_series(picked.series_id())? => {
+                let json = crate::picked_data_json_string(&picked).map_err(js_err)?;
+                parse_text(&json).map(Some)
+            }
+            _ => Ok(None),
         }
-        let ticket = match self.monotonic {
+    }
+
+    /// The point pick of the shown chart at `at`.
+    pub(crate) fn point_pick_ticket(
+        &mut self,
+        at: [f32; 2],
+        max_distance_px: f32,
+    ) -> Result<renderer::GpuPickTicket, JsValue> {
+        match self.c.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => {
-                let request = self.monotonic_pick_request(id, [x, y], max_distance_px)?;
+                let request = self.monotonic_pick_request(id, at, max_distance_px)?;
                 self.renderer
                     .monotonic_chart(id)
                     .map_err(js_err)?
                     .pick(request)
-                    .map_err(js_err)?
+                    .map_err(js_err)
             }
-            None => self
+            _ => self
                 .renderer
-                .pick_window_point(self.chart_id, [x, y], max_distance_px)
-                .map_err(js_err)?,
-        };
-        // The hit, with every series' nearest datum (#381).
-        let result = ticket.resolve_full().await.map_err(js_err)?;
-        // A miss still answers every series' nearest datum (#381).
-        let json =
-            crate::picked_point_with_nearest_json_string(result.hit.as_ref(), &result.nearest)
-                .map_err(js_err)?;
-        parse_text(&json)
+                .pick_window_point(self.c.chart_id, at, max_distance_px)
+                .map_err(js_err),
+        }
     }
 
-    /// Press on a value label: the label a `pickPoint` or `pickData` hit
-    /// names under the pointer, by its `label_id`
-    /// (`"series:<series_id>:label:<index>"`). The label becomes the typed
-    /// data selection (`picked_data`, outlined by its frame), any element
-    /// or annotation selection is cleared, and the drag starts: `onMove`
-    /// moves the label (writing the series' `labels.offsets`) and
-    /// `onRelease` ends it. Returns `false` and changes nothing for an id
-    /// that names no value label of the chart's series.
-    /// JS: `const hit = await chart.pickPoint(x, y, 8);`
-    /// `if (hit?.label_id) chart.pressValueLabel(hit.label_id);`
-    #[wasm_bindgen(js_name = pressValueLabel)]
-    pub fn press_value_label(
-        &mut self,
-        #[wasm_bindgen(js_name = labelId)] label_id: &str,
-    ) -> Result<bool, JsValue> {
+    pub(crate) fn press_value_label(&mut self, label_id: &str) -> Result<bool, JsValue> {
         let Some((series_id, index)) = renderer::data_config::parse_value_label_id(label_id) else {
             return Ok(false);
         };
@@ -521,32 +438,18 @@ impl FiggyChart {
         picked.refs = vec![reference];
         config.picked_data = Some(picked);
         self.replace_chart_config(config)?;
-        self.annotation_pointer = false;
-        self.resizing = None;
-        self.dragging = true;
-        self.value_label_pointer = true;
+        self.c.annotation_pointer = false;
+        self.c.resizing = None;
+        self.c.dragging = true;
+        self.c.value_label_pointer = true;
         Ok(true)
     }
 
-    /// Press on a dependency link (#357): link `index` of the range link
-    /// series `series_id`, as a `pickData` hit names it (a histogram bin of
-    /// that series). The link becomes the data selection and the drag
-    /// starts: `onMove` moves its exit along the predecessor's edge
-    /// (`drag_link_exit`, moving a shared trunk as one and snapping back to
-    /// unset within 3 px of `inset`) and `onRelease` ends it. `extent_px`
-    /// is the hit's `extent_px`, the link's predecessor's drawn length in
-    /// canvas pixels: the exit is stored as a fraction of it (#357), between
-    /// the bar's start and end, so the drag needs it; without it the drag
-    /// moves nothing. Returns `false`
-    /// and changes nothing for an id or index that names no link.
-    /// JS: `const hit = await chart.pickData(x, y, 6);`
-    /// `if (hit?.kind === "histogram_bin") chart.pressRangeLink(hit.series_id, hit.bin_index, hit.extent_px);`
-    #[wasm_bindgen(js_name = pressRangeLink)]
-    pub fn press_range_link(
+    pub(crate) fn press_range_link(
         &mut self,
-        #[wasm_bindgen(js_name = seriesId)] series_id: &str,
+        series_id: &str,
         index: usize,
-        #[wasm_bindgen(js_name = extentPx)] extent_px: Option<f32>,
+        extent_px: Option<f32>,
     ) -> Result<bool, JsValue> {
         let Some(series) = self
             .chart_series()?
@@ -577,26 +480,20 @@ impl FiggyChart {
         picked.refs = vec![reference];
         config.picked_data = Some(picked);
         self.replace_chart_config(config)?;
-        self.link_exit_limit = match extent_px.filter(|e| e.is_finite() && *e > 0.0) {
+        self.c.link_exit_limit = match extent_px.filter(|e| e.is_finite() && *e > 0.0) {
             Some(extent) => Some(self.display_delta_to_document(extent, 0.0)?.0),
             None => None,
         };
-        self.annotation_pointer = false;
-        self.resizing = None;
-        self.dragging = true;
-        self.value_label_pointer = true;
+        self.c.annotation_pointer = false;
+        self.c.resizing = None;
+        self.c.dragging = true;
+        self.c.value_label_pointer = true;
         Ok(true)
     }
 
-    /// Set the exit of link `index` of the range link series `series_id`
-    /// (#357), a fraction `0..=1` of its predecessor's drawn length from
-    /// the start; `undefined` or a non-finite value clears it, so the next
-    /// layout chooses. Returns `false` and changes nothing for an unknown
-    /// series, an index past its links or a fraction outside `0..=1`.
-    #[wasm_bindgen(js_name = setLinkExitOffset)]
-    pub fn set_link_exit_offset(
+    pub(crate) fn set_link_exit_offset(
         &mut self,
-        #[wasm_bindgen(js_name = seriesId)] series_id: &str,
+        series_id: &str,
         index: usize,
         offset: Option<f32>,
     ) -> Result<bool, JsValue> {
@@ -625,20 +522,9 @@ impl FiggyChart {
             .any(|s| s.series_id == series_id && s.is_dataless()))
     }
 
-    /// Press on a part of a Feynman series (#234), as a `pickPoint` hit
-    /// names it: `kind` is `"feynman_vertex"`, `"feynman_propagator"` or
-    /// `"feynman_label"` (with `part` `"vertex"`, `"propagator"` or
-    /// `"momentum"`), `index` its row. The part becomes the typed selection
-    /// and the drag starts: `onMove` moves a vertex (the first drag commits
-    /// the layout) or bends a propagator through `ChartMut::drag_feynman`,
-    /// and moves a label through the value-label drag, as
-    /// `pressValueLabel` does. Returns `false` and changes nothing for a
-    /// row that does not exist.
-    /// JS: `if (hit?.kind?.startsWith("feynman_")) chart.pressFeynman(hit.series_id, hit.kind, hit.index, hit.part);`
-    #[wasm_bindgen(js_name = pressFeynman)]
-    pub fn press_feynman(
+    pub(crate) fn press_feynman(
         &mut self,
-        #[wasm_bindgen(js_name = seriesId)] series_id: &str,
+        series_id: &str,
         kind: &str,
         index: usize,
         part: Option<String>,
@@ -704,34 +590,25 @@ impl FiggyChart {
         picked.refs = vec![reference];
         config.picked_data = Some(picked);
         self.replace_chart_config(config)?;
-        self.annotation_pointer = false;
-        self.resizing = None;
-        self.dragging = true;
+        self.c.annotation_pointer = false;
+        self.c.resizing = None;
+        self.c.dragging = true;
         // A label moves through the value-label drag (`move_value_label`);
         // a vertex or a line through the panel's axes.
         if let FeynmanHit::Label(..) = drag {
-            self.value_label_pointer = true;
-            self.feynman_pointer = None;
+            self.c.value_label_pointer = true;
+            self.c.feynman_pointer = None;
         } else {
-            self.value_label_pointer = false;
-            self.feynman_pointer = Some((series_id, drag));
+            self.c.value_label_pointer = false;
+            self.c.feynman_pointer = Some((series_id, drag));
         }
         Ok(true)
     }
 
-    /// Commit the automatic layout of the Feynman series `series_id`
-    /// (#234): every unplaced vertex gets the place it is drawn at.
-    /// Returns whether anything was written. The wrapper commits it on
-    /// registration already; a host that edits the series in place calls
-    /// this to fix the new vertices.
-    #[wasm_bindgen(js_name = placeFeynmanVertices)]
-    pub fn place_feynman_vertices(
-        &mut self,
-        #[wasm_bindgen(js_name = seriesId)] series_id: &str,
-    ) -> Result<bool, JsValue> {
+    pub(crate) fn place_feynman_vertices(&mut self, series_id: &str) -> Result<bool, JsValue> {
         let laid_out = self
             .renderer
-            .chart_mut(self.chart_id)
+            .chart_mut(self.c.chart_id)
             .and_then(|mut chart| chart.place_feynman_vertices(series_id))
             .map_err(js_err)?;
         if laid_out {
@@ -740,17 +617,9 @@ impl FiggyChart {
         Ok(laid_out)
     }
 
-    /// Press on an energy-level label (#203): row `index` of the list `part`
-    /// (`"level"`, `"transition"`, `"limit"` or `"band"`) of series `series_id`, as a
-    /// `pickPoint` hit names it. The label becomes the typed selection and
-    /// the drag starts, as `pressValueLabel` does; `onMove` writes the
-    /// row's `label_offset`. Returns `false` and changes nothing for a row
-    /// without a label.
-    /// JS: `if (hit?.kind === "value_label" && hit.part) chart.pressEnergyLabel(hit.series_id, hit.part, hit.category_index);`
-    #[wasm_bindgen(js_name = pressEnergyLabel)]
-    pub fn press_energy_label(
+    pub(crate) fn press_energy_label(
         &mut self,
-        #[wasm_bindgen(js_name = seriesId)] series_id: &str,
+        series_id: &str,
         part: &str,
         index: usize,
     ) -> Result<bool, JsValue> {
@@ -790,10 +659,10 @@ impl FiggyChart {
         picked.refs = vec![reference];
         config.picked_data = Some(picked);
         self.replace_chart_config(config)?;
-        self.annotation_pointer = false;
-        self.resizing = None;
-        self.dragging = true;
-        self.value_label_pointer = true;
+        self.c.annotation_pointer = false;
+        self.c.resizing = None;
+        self.c.dragging = true;
+        self.c.value_label_pointer = true;
         Ok(true)
     }
 
@@ -852,7 +721,7 @@ impl FiggyChart {
                 .iter_mut()
                 .find(|s| s.series_id == series_id)
                 .and_then(|s| s.render_type.range_links_mut())
-                && links.drag_link_exit(bin_index, along, self.link_exit_limit)
+                && links.drag_link_exit(bin_index, along, self.c.link_exit_limit)
                     == NudgeResult::Moved
             {
                 self.replace_chart_series(series)?;
@@ -892,15 +761,10 @@ impl FiggyChart {
         Ok(())
     }
 
-    /// Move among source rows represented in the completed packed view.
-    /// Returns only the original source index; no source or GPU readback.
-    ///
-    /// Returns a number, or `undefined`.
-    #[wasm_bindgen(js_name = nextViewPointIndex, unchecked_return_type = "number | undefined")]
-    pub fn next_view_point_index(
+    pub(crate) fn next_view_point_index(
         &self,
-        #[wasm_bindgen(js_name = sourceId)] source_id: Option<String>,
-        #[wasm_bindgen(js_name = seriesId)] series_id: String,
+        source_id: Option<String>,
+        series_id: String,
         current: f64,
         forward: bool,
     ) -> Result<JsValue, JsValue> {
@@ -910,7 +774,7 @@ impl FiggyChart {
         Ok(self
             .renderer
             .next_view_point_index(
-                self.chart_id,
+                self.c.chart_id,
                 source_id.as_deref(),
                 &series_id,
                 current,
@@ -923,96 +787,56 @@ impl FiggyChart {
             .map_or(JsValue::UNDEFINED, |index| JsValue::from_f64(index as f64)))
     }
 
-    /// Pick at canvas pixel `(x, y)` (#381, #399): the series that owns
-    /// the drawn ink nearest to the cursor decides. A point-data owner
-    /// answers its datum nearest to the cursor, a body or fill owner its
-    /// typed hit; value labels and DataLess series, which draw no ink
-    /// mask, answer by their typed hit. Unlike `pickPoint`, this includes
-    /// histogram bins, canonical heatmap cells and contour levels.
-    /// `distance_px` is the distance to the picked datum and can exceed
-    /// `max_distance_px`. Before the chart's first drawn frame nothing is
-    /// picked. The tagged result contains only stable
-    /// source/series indices plus `distance_px`; values and geometry stay
-    /// in the renderer's GPU-backed SSoT. Resolves to `undefined` on miss.
-    ///
-    /// `x`, `y` and `max_distance_px` are physical canvas pixels.
-    #[wasm_bindgen(js_name = pickData, unchecked_return_type = "FiggyDataPick | undefined")]
-    pub async fn pick_data(
+    /// A data pick on a streamed chart: its point, through the stream's
+    /// view cache (rule 8).
+    pub(crate) async fn pick_stream_data(
         &mut self,
         x: f32,
         y: f32,
-        #[wasm_bindgen(js_name = maxDistancePx)] max_distance_px: f32,
+        max_distance_px: f32,
     ) -> Result<JsValue, JsValue> {
-        if self.shows_stream() {
-            let Some(picked) = self
-                .renderer
-                .pick_chart_view_cache_at(self.chart_id, [x, y], max_distance_px)
-                .await
-                .map_err(js_err)?
-            else {
-                return Ok(JsValue::UNDEFINED);
-            };
-            let tagged = renderer::PickedData::Point {
-                source_id: picked.source_id,
-                series_id: picked.series_id,
-                point_index: picked.point_index,
-                distance_px: picked.distance_px,
-            };
-            let json = crate::picked_data_json_string(&tagged).map_err(js_err)?;
-            return parse_text(&json);
-        }
-        self.prepare_gpu_picking().await?;
-        self.compile_pick_pipelines([x, y], max_distance_px).await?;
-        self.compile_data_pick_pipelines([x, y], max_distance_px)
-            .await?;
-        let ticket = self.data_pick_ticket([x, y], max_distance_px)?;
-        let Some(picked) = ticket.resolve().await.map_err(js_err)? else {
+        let Some(picked) = self
+            .renderer
+            .pick_chart_view_cache_at(self.c.chart_id, [x, y], max_distance_px)
+            .await
+            .map_err(js_err)?
+        else {
             return Ok(JsValue::UNDEFINED);
         };
-        let json = crate::picked_data_json_string(&picked).map_err(js_err)?;
+        let tagged = renderer::PickedData::Point {
+            source_id: picked.source_id,
+            series_id: picked.series_id,
+            point_index: picked.point_index,
+            distance_px: picked.distance_px,
+        };
+        let json = crate::picked_data_json_string(&tagged).map_err(js_err)?;
         parse_text(&json)
     }
 
-    /// Replace the chart's selection (`picked_data`). Passing `null` clears
-    /// it.
-    #[wasm_bindgen(js_name = setPickedData)]
-    pub fn set_picked_data(
-        &mut self,
-        #[wasm_bindgen(unchecked_param_type = "FiggyDataSelectionsConfig | null")] picked: JsValue,
-    ) -> Result<(), JsValue> {
+    pub(crate) fn set_picked_data(&mut self, picked: JsValue) -> Result<(), JsValue> {
         let picked: Option<renderer::DataSelectionsConfig> = from_js(&picked, "picked")?;
         let mut config = self.chart_config()?.clone();
         config.picked_data = picked;
         self.replace_chart_config(config)
     }
 
-    /// Pointer press. Returns `true` while something is selected.
-    /// The host can mirror that state in its own UI.
-    ///
-    /// The press follows the active layer's route: while the annotation
-    /// layer is active (and shown), the selected annotation's handles win
-    /// first, then a drawn item under the point is selected (clearing
-    /// the element selection) and dragged by `onMove`; a press that
-    /// misses every item falls through to the shared elements below and
-    /// clears the annotation selection. On every other layer the items
-    /// are not part of the route.
-    #[wasm_bindgen(js_name = onPress)]
-    pub fn on_press(&mut self, x: f32, y: f32) -> Result<bool, JsValue> {
-        self.value_label_pointer = false;
+    pub(crate) fn on_press(&mut self, x: f32, y: f32) -> Result<bool, JsValue> {
+        self.c.value_label_pointer = false;
         // A Feynman part drag ends with its press: a release that never
         // came does not carry it into this gesture.
-        self.feynman_pointer = None;
-        self.plot_resize = None;
+        self.c.feynman_pointer = None;
+        self.c.plot_resize = None;
         // Borrow the renderer field alone, so the pointer state below stays
         // assignable while the placed config is in use.
-        let (display_config, _, _) = match self.monotonic {
+        let (display_config, _, _) = match self.c.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => self
                 .renderer
                 .monotonic_chart_ref(id)
                 .map(|chart| chart.display_config()),
-            None => self
+            _ => self
                 .renderer
-                .chart(self.chart_id)
+                .chart(self.c.chart_id)
                 .map(|chart| chart.display_config()),
         }
         .map_err(js_err)?;
@@ -1021,35 +845,36 @@ impl FiggyChart {
             &display_config.annotations,
         );
         if routes_annotations
-            && let Some(index) = self.selected_annotation
+            && let Some(index) = self.c.selected_annotation
             && let Ok(id) = self.annotation_hit_id(index)
-            && let Some(handle) = self.view.annotation_map().hit_resize_handle(id, [x, y])
+            && let Some(handle) = self.c.view.annotation_map().hit_resize_handle(id, [x, y])
         {
-            self.resizing = Some(handle);
-            self.dragging = false;
-            self.annotation_pointer = true;
+            self.c.resizing = Some(handle);
+            self.c.dragging = false;
+            self.c.annotation_pointer = true;
             return Ok(true);
         }
         if let Some(LayerHit::Annotation { index, .. }) =
-            self.view
-                .hit_test_active_layer(&display_config, &self.hitmap, [x, y])
+            self.c
+                .view
+                .hit_test_active_layer(&display_config, &self.c.hitmap, [x, y])
         {
             if self.chart_selection()?.is_some() {
                 self.set_chart_selection(None)?;
             }
             self.set_selected_annotation(Some(index));
-            self.resizing = None;
-            self.dragging = true;
-            self.annotation_pointer = true;
+            self.c.resizing = None;
+            self.c.dragging = true;
+            self.c.annotation_pointer = true;
             // The annotation map's frame is the display's canvas pixels.
-            self.drag_snap = self.new_drag_snap(1.0)?;
+            self.c.drag_snap = self.new_drag_snap(1.0)?;
             return Ok(true);
         }
-        self.annotation_pointer = false;
+        self.c.annotation_pointer = false;
         let selected = self.chart_selection()?;
         // Resize handles on the selected element win over hit-testing.
         if let Some(id) = selected
-            && let Some(rz) = self.hitmap.get(id).and_then(|el| el.as_resizable())
+            && let Some(rz) = self.c.hitmap.get(id).and_then(|el| el.as_resizable())
             && let Some(handle) = rz.hit_resize_handle(
                 &display_config,
                 &CpuTextMeasure::for_style(&display_config.draw_style),
@@ -1057,9 +882,9 @@ impl FiggyChart {
                 y,
             )
         {
-            self.resizing = Some(handle);
-            self.dragging = false;
-            self.drag_pointer = self.display_point_to_document(x, y)?;
+            self.c.resizing = Some(handle);
+            self.c.dragging = false;
+            self.c.drag_pointer = self.display_point_to_document(x, y)?;
             let (horizontal, vertical) = rz.resize_targets(handle);
             if moves_subplot_frame(horizontal.as_ref()) || moves_subplot_frame(vertical.as_ref()) {
                 self.hold_display()?;
@@ -1067,14 +892,15 @@ impl FiggyChart {
             return Ok(true);
         }
 
-        let new_sel = self.hitmap.hit_test(
+        let new_sel = self.c.hitmap.hit_test(
             &display_config,
             &CpuTextMeasure::for_style(&display_config.draw_style),
             x,
             y,
         );
         let dragging = new_sel.is_some_and(|id| {
-            self.hitmap
+            self.c
+                .hitmap
                 .get(id)
                 .is_some_and(|el| el.as_draggable().is_some())
         });
@@ -1084,15 +910,15 @@ impl FiggyChart {
         if new_sel.is_some() || routes_annotations {
             self.set_selected_annotation(None);
         }
-        self.resizing = None;
-        self.dragging = dragging;
-        self.drag_pointer = self.display_point_to_document(x, y)?;
+        self.c.resizing = None;
+        self.c.dragging = dragging;
+        self.c.drag_pointer = self.display_point_to_document(x, y)?;
         // Decorations drag in document pixels, the display shows them at
         // its scale: the reach is the same on screen at every zoom (#440).
         let (scale, _) = self.display_scale_and_panel()?;
-        self.drag_snap = self.new_drag_snap(scale)?;
+        self.c.drag_snap = self.new_drag_snap(scale)?;
         let frame = new_sel
-            .and_then(|id| self.hitmap.get(id))
+            .and_then(|id| self.c.hitmap.get(id))
             .and_then(|el| el.as_draggable())
             .map(|drag| drag.nudge_element());
         if moves_subplot_frame(frame.as_ref()) {
@@ -1101,17 +927,13 @@ impl FiggyChart {
         Ok(new_sel.is_some())
     }
 
-    /// Pointer move with frame delta — drags or resizes the selection.
-    /// After a press on an annotation the delta moves that item (or the
-    /// pressed handle) through the frame's anchor space.
-    #[wasm_bindgen(js_name = onMove)]
-    pub fn on_move(&mut self, dx: f32, dy: f32) -> Result<(), JsValue> {
-        if let Some((series_id, drag)) = &self.feynman_pointer {
-            if self.dragging && dx.is_finite() && dy.is_finite() {
+    pub(crate) fn on_move(&mut self, dx: f32, dy: f32) -> Result<(), JsValue> {
+        if let Some((series_id, drag)) = &self.c.feynman_pointer {
+            if self.c.dragging && dx.is_finite() && dy.is_finite() {
                 let (dx, dy) = self.display_delta_to_document(dx, dy)?;
                 let moved = self
                     .renderer
-                    .chart_mut(self.chart_id)
+                    .chart_mut(self.c.chart_id)
                     .and_then(|mut chart| chart.drag_feynman(series_id, *drag, dx, dy))
                     .map_err(js_err)?;
                 if moved == NudgeResult::Moved {
@@ -1120,19 +942,19 @@ impl FiggyChart {
             }
             return Ok(());
         }
-        if self.value_label_pointer {
-            if self.dragging && dx.is_finite() && dy.is_finite() {
+        if self.c.value_label_pointer {
+            if self.c.dragging && dx.is_finite() && dy.is_finite() {
                 self.move_value_label(dx, dy)?;
             }
             return Ok(());
         }
-        if self.annotation_pointer {
-            if let Some(index) = self.selected_annotation
-                && (self.dragging || self.resizing.is_some())
+        if self.c.annotation_pointer {
+            if let Some(index) = self.c.selected_annotation
+                && (self.c.dragging || self.c.resizing.is_some())
                 && dx.is_finite()
                 && dy.is_finite()
             {
-                self.move_annotation(index, dx, dy, self.resizing)?;
+                self.move_annotation(index, dx, dy, self.c.resizing)?;
             }
             return Ok(());
         }
@@ -1144,10 +966,10 @@ impl FiggyChart {
         // document draws with. The document is copied only by a gesture
         // that edits it.
         let measure = CpuTextMeasure::for_style(&self.chart_config()?.draw_style);
-        if let Some(handle) = self.resizing {
-            let at = self.drag_pointer;
-            self.drag_pointer = [at[0] + dx, at[1] + dy];
-            let Some(rz) = self.hitmap.get(id).and_then(|el| el.as_resizable()) else {
+        if let Some(handle) = self.c.resizing {
+            let at = self.c.drag_pointer;
+            self.c.drag_pointer = [at[0] + dx, at[1] + dy];
+            let Some(rz) = self.c.hitmap.get(id).and_then(|el| el.as_resizable()) else {
                 return Ok(());
             };
             let plot_edge = |edge: &Option<renderer::layout::Element>| {
@@ -1159,12 +981,12 @@ impl FiggyChart {
                 // takes the groups' sources (#271): the gesture proposes the
                 // plot rect and the host applies it on release
                 // (`take_plot_resize_request`, `resize_monotonic`).
-                let mut proposed = match self.plot_resize.take() {
+                let mut proposed = match self.c.plot_resize.take() {
                     Some(proposed) => proposed,
                     None => self.chart_config()?.clone(),
                 };
                 let _ = rz.resize_from(&mut proposed, &measure, handle, at, dx, dy);
-                self.plot_resize = Some(proposed);
+                self.c.plot_resize = Some(proposed);
             } else {
                 let mut config = self.chart_config()?.clone();
                 if rz.resize_from(&mut config, &measure, handle, at, dx, dy) == NudgeResult::Moved {
@@ -1173,19 +995,20 @@ impl FiggyChart {
             }
             return Ok(());
         }
-        if self.dragging
+        if self.c.dragging
             && self
+                .c
                 .hitmap
                 .get(id)
                 .is_some_and(|el| el.as_draggable().is_some())
         {
-            let at = self.drag_pointer;
-            self.drag_pointer = [at[0] + dx, at[1] + dy];
+            let at = self.c.drag_pointer;
+            self.c.drag_pointer = [at[0] + dx, at[1] + dy];
             let mut config = self.chart_config()?.clone();
             // The move snaps to guides (#440) and goes through the
             // element's own drag policy, as before.
             let areas = config.snap_areas();
-            let moved = self.hitmap.drag_snapped(
+            let moved = self.c.hitmap.drag_snapped(
                 id,
                 &mut config,
                 &measure,
@@ -1193,30 +1016,23 @@ impl FiggyChart {
                 dx,
                 dy,
                 areas,
-                &mut self.drag_snap,
+                &mut self.c.drag_snap,
             );
             if moved == Some(NudgeResult::Moved) {
                 self.drag_chart_config(config)?;
             }
-            self.show_snap_guides(self.drag_snap.guides())?;
+            self.show_snap_guides(self.c.drag_snap.guides())?;
         }
         Ok(())
     }
 
-    /// Hold or release the snap modifier (Alt / Option, #440): while it is
-    /// held, a decoration or annotation drag follows the pointer exactly
-    /// and shows no guide; released, the drag snaps again. A host calls
-    /// it from its key or pointer events (`event.altKey`).
-    ///
-    /// JS: `chart.setSnapModifier(event.altKey);`
-    #[wasm_bindgen(js_name = setSnapModifier)]
-    pub fn set_snap_modifier(&mut self, held: bool) -> Result<(), JsValue> {
-        if self.snap_modifier == held {
+    pub(crate) fn set_snap_modifier(&mut self, held: bool) -> Result<(), JsValue> {
+        if self.c.snap_modifier == held {
             return Ok(());
         }
-        self.snap_modifier = held;
+        self.c.snap_modifier = held;
         let enabled = !held && self.chart_config()?.snaps_while_dragging();
-        self.drag_snap.set_enabled(enabled);
+        self.c.drag_snap.set_enabled(enabled);
         if !enabled {
             self.show_snap_guides(renderer::layout::SnapGuides::NONE)?;
             self.show_annotation_guides(renderer::layout::SnapGuides::NONE);
@@ -1229,7 +1045,7 @@ impl FiggyChart {
     /// snapping off (`snap_to_guides: false`) or the modifier is held.
     fn new_drag_snap(&self, display_scale: f32) -> Result<renderer::layout::DragSnap, JsValue> {
         Ok(
-            if self.snap_modifier || !self.chart_config()?.snaps_while_dragging() {
+            if self.c.snap_modifier || !self.chart_config()?.snaps_while_dragging() {
                 renderer::layout::DragSnap::off()
             } else {
                 renderer::layout::DragSnap::new(display_scale)
@@ -1239,14 +1055,15 @@ impl FiggyChart {
 
     /// Show `guides` with the chart element's selection box (#440).
     fn show_snap_guides(&mut self, guides: renderer::layout::SnapGuides) -> Result<(), JsValue> {
-        match self.monotonic {
+        match self.c.monotonic {
+            #[cfg(feature = "monotonic")]
             Some(id) => self
                 .renderer
                 .monotonic_chart(id)
                 .and_then(|mut chart| chart.set_snap_guides(guides)),
-            None => self
+            _ => self
                 .renderer
-                .chart_mut(self.chart_id)
+                .chart_mut(self.c.chart_id)
                 .and_then(|mut chart| chart.set_snap_guides(guides)),
         }
         .map_err(js_err)
@@ -1254,40 +1071,36 @@ impl FiggyChart {
 
     /// Show `guides` with the selected annotation's box (#440): the next
     /// frame redraws the annotation overlay.
-    pub(super) fn show_annotation_guides(&mut self, guides: renderer::layout::SnapGuides) {
-        if self.annotation_guides != guides {
-            self.annotation_guides = guides;
-            self.annotation_selection_dirty = true;
-            self.redraw_pending = true;
+    pub(crate) fn show_annotation_guides(&mut self, guides: renderer::layout::SnapGuides) {
+        if self.c.annotation_guides != guides {
+            self.c.annotation_guides = guides;
+            self.c.annotation_selection_dirty = true;
+            self.c.redraw_pending = true;
         }
     }
 
-    /// Pointer release: ends the drag or handle drag, and releases a held
-    /// display placement so a document a subplot drag grew fits the canvas
-    /// again (#205).
-    #[wasm_bindgen(js_name = onRelease)]
-    pub fn on_release(&mut self) -> Result<(), JsValue> {
-        if let Some(proposed) = self.plot_resize.take() {
+    pub(crate) fn on_release(&mut self) -> Result<(), JsValue> {
+        if let Some(proposed) = self.c.plot_resize.take() {
             let current = self.chart_config()?.data_area().ok().map(|area| area.0);
-            self.plot_resize_request = proposed
+            self.c.plot_resize_request = proposed
                 .data_area()
                 .ok()
                 .map(|area| area.0)
                 .filter(|&area| Some(area) != current);
         }
-        self.dragging = false;
-        self.resizing = None;
-        self.annotation_pointer = false;
-        self.value_label_pointer = false;
-        self.feynman_pointer = None;
+        self.c.dragging = false;
+        self.c.resizing = None;
+        self.c.annotation_pointer = false;
+        self.c.value_label_pointer = false;
+        self.c.feynman_pointer = None;
         // The guides go with the drag (#440).
-        self.drag_snap.release();
+        self.c.drag_snap.release();
         self.show_snap_guides(renderer::layout::SnapGuides::NONE)?;
         self.show_annotation_guides(renderer::layout::SnapGuides::NONE);
-        if self.display_held {
-            self.display_held = false;
+        if self.c.display_held {
+            self.c.display_held = false;
             self.renderer
-                .chart_mut(self.chart_id)
+                .chart_mut(self.c.chart_id)
                 .and_then(|mut chart| chart.hold_display(renderer::DisplayHold::Released))
                 .map_err(js_err)?;
         }
@@ -1301,9 +1114,12 @@ impl FiggyChart {
     /// host instead (`takePlotResizeRequest`). Every other drag applies
     /// as on any chart.
     fn drag_chart_config(&mut self, config: renderer::Config) -> Result<(), JsValue> {
-        let Some(id) = self.monotonic else {
+        let Some(id) = self.c.monotonic else {
             return self.replace_chart_config(config);
         };
+        #[cfg(not(feature = "monotonic"))]
+        match id {}
+        #[cfg(feature = "monotonic")]
         match self
             .renderer
             .monotonic_chart(id)
@@ -1321,45 +1137,34 @@ impl FiggyChart {
     /// fit the document to the canvas again and move a series' mapping
     /// without its source.
     fn hold_display(&mut self) -> Result<(), JsValue> {
-        if !self.display_held && !self.has_monotonic()? {
+        if !self.c.display_held && !self.has_monotonic()? {
             self.renderer
-                .chart_mut(self.chart_id)
+                .chart_mut(self.c.chart_id)
                 .and_then(|mut chart| chart.hold_display(renderer::DisplayHold::Held))
                 .map_err(js_err)?;
-            self.display_held = true;
+            self.c.display_held = true;
         }
         Ok(())
     }
 
-    /// End every element selection and pointer gesture (#311): the
-    /// decoration selection (`HitId`), the annotation selection, a value
-    /// label or Feynman part drag, an element drag or handle resize, a
-    /// pending plot-area resize proposal and a held subplot display
-    /// placement. The chart redraws. The active layer, the config, the
-    /// series and the columns stay as they are, and so does the data
-    /// highlight (`picked_data`, a value label's typed selection included):
-    /// clear that with `setPickedData("null")`.
-    ///
-    /// JS: `chart.clearSelection();`
-    #[wasm_bindgen(js_name = clearSelection)]
-    pub fn clear_selection(&mut self) -> Result<(), JsValue> {
+    pub(crate) fn clear_selection(&mut self) -> Result<(), JsValue> {
         if self.chart_selection()?.is_some() {
             self.set_chart_selection(None)?;
         }
         self.set_selected_annotation(None);
-        self.dragging = false;
-        self.resizing = None;
-        self.annotation_pointer = false;
-        self.value_label_pointer = false;
-        self.feynman_pointer = None;
-        self.plot_resize = None;
-        self.drag_snap.release();
+        self.c.dragging = false;
+        self.c.resizing = None;
+        self.c.annotation_pointer = false;
+        self.c.value_label_pointer = false;
+        self.c.feynman_pointer = None;
+        self.c.plot_resize = None;
+        self.c.drag_snap.release();
         self.show_snap_guides(renderer::layout::SnapGuides::NONE)?;
         self.show_annotation_guides(renderer::layout::SnapGuides::NONE);
-        if self.display_held {
-            self.display_held = false;
+        if self.c.display_held {
+            self.c.display_held = false;
             self.renderer
-                .chart_mut(self.chart_id)
+                .chart_mut(self.c.chart_id)
                 .and_then(|mut chart| chart.hold_display(renderer::DisplayHold::Released))
                 .map_err(js_err)?;
         }
@@ -1367,10 +1172,8 @@ impl FiggyChart {
         Ok(())
     }
 
-    /// `true` while a chart element or an annotation is selected.
-    #[wasm_bindgen(js_name = hasSelection)]
-    pub fn has_selection(&self) -> Result<bool, JsValue> {
-        Ok(self.chart_selection()?.is_some() || self.selected_annotation.is_some())
+    pub(crate) fn has_selection(&self) -> Result<bool, JsValue> {
+        Ok(self.chart_selection()?.is_some() || self.c.selected_annotation.is_some())
     }
 }
 
@@ -1385,7 +1188,7 @@ fn moves_subplot_frame(element: Option<&renderer::layout::Element>) -> bool {
     )
 }
 
-impl FiggyChart {
+impl ChartCtx<'_> {
     /// The records the energy-level `series` draws, its own or its
     /// source's among the chart's series (`renderer::energy_level_records`).
     fn energy_records<'s>(
@@ -1404,5 +1207,105 @@ impl FiggyChart {
                 "the energy-level source names no series with records",
             )
         })
+    }
+}
+
+/// The page-level calls of this file (#722): they read and write the
+/// renderer only, never a chart's state.
+pub(in crate::web) trait PickingPage {
+    fn web_read_selection_samples(
+        &self,
+        known: &mut SelectionReads,
+        samples: &[(String, usize)],
+    ) -> Result<Vec<f64>, JsValue>;
+    fn web_read_selection_lanes<T>(
+        &self,
+        known: &mut SelectionReads,
+        samples: &[(String, usize)],
+        decode: fn([u8; 8]) -> T,
+    ) -> Result<Vec<T>, JsValue>;
+    fn web_read_handle_samples(
+        &self,
+        known: &mut SelectionReads,
+        reads: &[(renderer::ColumnHandle, usize)],
+    ) -> Result<Vec<f64>, JsValue>;
+    fn web_read_handle_indices(
+        &self,
+        known: &mut SelectionReads,
+        reads: &[(renderer::ColumnHandle, usize)],
+    ) -> Result<Vec<u32>, JsValue>;
+    fn web_read_handle_lanes<T>(
+        &self,
+        known: &mut SelectionReads,
+        reads: &[(renderer::ColumnHandle, usize)],
+        decode: fn([u8; 8]) -> T,
+    ) -> Result<Vec<T>, JsValue>;
+}
+
+impl PickingPage for WindowedRenderer<'static> {
+    fn web_read_selection_samples(
+        &self,
+        known: &mut SelectionReads,
+        samples: &[(String, usize)],
+    ) -> Result<Vec<f64>, JsValue> {
+        self.web_read_selection_lanes(known, samples, |[h0, h1, h2, h3, l0, l1, l2, l3]| {
+            f32::from_le_bytes([h0, h1, h2, h3]) as f64
+                + f32::from_le_bytes([l0, l1, l2, l3]) as f64
+        })
+    }
+
+    fn web_read_selection_lanes<T>(
+        &self,
+        known: &mut SelectionReads,
+        samples: &[(String, usize)],
+        decode: fn([u8; 8]) -> T,
+    ) -> Result<Vec<T>, JsValue> {
+        let reads = samples
+            .iter()
+            .map(|(column, index)| {
+                let handle = self
+                    .pool()
+                    .handle_for(column)
+                    .ok_or_else(|| web_error("stale", "selected column no longer exists"))?;
+                Ok((handle, *index))
+            })
+            .collect::<Result<Vec<_>, JsValue>>()?;
+        self.web_read_handle_lanes(known, &reads, decode)
+    }
+
+    fn web_read_handle_samples(
+        &self,
+        known: &mut SelectionReads,
+        reads: &[(renderer::ColumnHandle, usize)],
+    ) -> Result<Vec<f64>, JsValue> {
+        self.web_read_handle_lanes(known, reads, |[h0, h1, h2, h3, l0, l1, l2, l3]| {
+            f32::from_le_bytes([h0, h1, h2, h3]) as f64
+                + f32::from_le_bytes([l0, l1, l2, l3]) as f64
+        })
+    }
+
+    fn web_read_handle_indices(
+        &self,
+        known: &mut SelectionReads,
+        reads: &[(renderer::ColumnHandle, usize)],
+    ) -> Result<Vec<u32>, JsValue> {
+        self.web_read_handle_lanes(known, reads, |[i0, i1, i2, i3, ..]| {
+            u32::from_le_bytes([i0, i1, i2, i3])
+        })
+    }
+
+    fn web_read_handle_lanes<T>(
+        &self,
+        known: &mut SelectionReads,
+        reads: &[(renderer::ColumnHandle, usize)],
+        decode: fn([u8; 8]) -> T,
+    ) -> Result<Vec<T>, JsValue> {
+        if reads
+            .iter()
+            .any(|(handle, index)| *index >= handle.len_values())
+        {
+            return Err(web_error("stale", "selected index is outside the column"));
+        }
+        known.lanes(reads, decode)
     }
 }

@@ -72,7 +72,8 @@ fn surface_color(in: SurfaceOut, emphasis: f32) -> vec4<f32> {
         let p = box_space_point(in.t);
         let tangent = normalize(vec3<f32>(1.0, 0.0, 0.0) - n * n.x + vec3<f32>(0.0, 1e-6, 0.0));
         rgb = material_surface(surface.material, rgb, p, n, view3d.eye.xyz,
-            view3d.light.xyz, tangent, vec2<f32>(p.y, p.x), view3d.flags.z);
+            view3d.light.xyz, tangent, vec2<f32>(p.y, p.x), view3d.flags.z,
+            surface.display_scale);
     }
     rgb = min(rgb + vec3<f32>(emphasis), vec3<f32>(1.0));
     var color = vec4<f32>(rgb * alpha, alpha);
@@ -92,7 +93,7 @@ fn fs_main(in: SurfaceOut) -> @location(0) vec4<f32> {
     if (!box_visible(in.t)) {
         discard;
     }
-    return surface_color(in, 0.0);
+    return depth_cue(surface_color(in, 0.0), in.pos.z);
 }
 
 /// The ID pick: what the input names for the pixel's fragment (the series,

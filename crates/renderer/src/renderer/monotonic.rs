@@ -27,20 +27,45 @@
 //! interval` in data units, so the projection places every kept point
 //! exactly where a full draw places it, slide offset or not.
 
+//!
+//! # Without the `monotonic` feature
+//!
+//! A build without the feature (#620) compiles none of this and refuses a
+//! monotonic series at validation, so no chart holds one. [`off`] keeps the
+//! few names the general registry, frame, pick and export paths reach
+//! through, each with the behaviour of a chart that has no monotonic
+//! series.
+
+#[cfg(feature = "monotonic")]
 use std::sync::Arc;
 
+#[cfg(feature = "monotonic")]
 use super::*;
+#[cfg(feature = "monotonic")]
 use crate::data::ColumnPairWriter;
+#[cfg(feature = "monotonic")]
 use crate::monotonic::{
     MappingChange, MonotonicAppend, MonotonicError, MonotonicSource, MonotonicSourceRef,
     MonotonicUpdate,
 };
+#[cfg(feature = "monotonic")]
 use model::internal::monotonic::{CELL_POINTS, EnvelopeCell, MonotonicEnvelope, MonotonicMapping};
 
+#[cfg(feature = "monotonic")]
 mod export;
+#[cfg(feature = "monotonic")]
 mod plan;
+#[cfg(feature = "monotonic")]
 mod resize;
+#[cfg(feature = "monotonic")]
 mod selection;
+#[cfg(feature = "monotonic")]
 mod state;
 
+#[cfg(feature = "monotonic")]
 pub use state::*;
+
+#[cfg(not(feature = "monotonic"))]
+mod off;
+#[cfg(not(feature = "monotonic"))]
+pub(crate) use off::*;

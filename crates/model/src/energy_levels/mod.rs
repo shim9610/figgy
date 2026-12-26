@@ -38,8 +38,10 @@ use crate::data_config::{MAX_CATEGORY_BAR_LABEL_CHARS, MAX_VALUE_LABEL_OFFSET, S
 use crate::layout::{NudgeReject, NudgeResult};
 use crate::text::RichText;
 
+#[cfg(feature = "energy_levels")]
 pub(crate) mod placement;
 
+#[cfg(feature = "energy_levels")]
 pub use placement::{LevelHit, LevelLayout};
 
 /// The most characters of one text field of a level, limit or transition
@@ -1827,6 +1829,13 @@ impl crate::config::Config {
             let Some(levels) = item.render_type.energy_levels() else {
                 continue;
             };
+            // A build without the `energy_levels` feature places and draws
+            // no levels, so it refuses them by name (#620).
+            if cfg!(not(feature = "energy_levels")) {
+                return Err(crate::RuleKind::FeatureDisabled {
+                    feature: "energy_levels".into(),
+                });
+            }
             levels.validate_rule()?;
             if !item.x_column.is_empty() || !item.y_column.is_empty() || item.z_column.is_some() {
                 return Err(crate::RuleKind::EnergyLevelsColumns);
@@ -1866,24 +1875,10 @@ impl crate::config::Config {
     /// (#205). A pointer there belongs to that subplot, whatever the active
     /// layer. `None` when no inset holds it.
     pub fn nested_subplot_at(&self, x: f32, y: f32) -> Option<usize> {
-        use crate::layout::{Rect, inset_paint_order, inset_parent};
-        let empty = Rect {
-            x: 0,
-            y: 0,
-            width: 0,
-            height: 0,
-        };
-        // Panel 0 is this chart, panel `i + 1` subplot `i`.
-        let rects = |index: usize| {
-            let config = match index {
-                0 => self,
-                _ => &self.subplots[index - 1].config,
-            };
-            (
-                config.chart_area.0,
-                config.data_area().map_or(empty, |d| d.0),
-            )
-        };
+        use crate::layout::{inset_paint_order, inset_parent};
+        // Panel 0 is this chart, panel `i + 1` subplot `i`, each with its
+        // frame as drawn: a docked track's derived one (#647).
+        let rects = |index: usize| self.panel_rects(index);
         let count = self.subplots.len() + 1;
         let root = |mut index: usize| {
             while let Some(parent) = inset_parent(count, rects, index) {
@@ -1913,23 +1908,9 @@ impl crate::config::Config {
     /// A pointer there belongs to that subplot on the base layer, inside the
     /// parent chart or outside it. `None` when no frame holds it.
     pub fn subplot_at(&self, x: f32, y: f32) -> Option<usize> {
-        use crate::layout::{Rect, inset_paint_order, inset_parent};
-        let empty = Rect {
-            x: 0,
-            y: 0,
-            width: 0,
-            height: 0,
-        };
-        let rects = |index: usize| {
-            let config = match index {
-                0 => self,
-                _ => &self.subplots[index - 1].config,
-            };
-            (
-                config.chart_area.0,
-                config.data_area().map_or(empty, |d| d.0),
-            )
-        };
+        use crate::layout::{inset_paint_order, inset_parent};
+        // Each panel's frame as drawn: a docked track's derived one (#647).
+        let rects = |index: usize| self.panel_rects(index);
         let holds = |index: usize| {
             let area = rects(index).0;
             x >= area.x as f32
@@ -1960,23 +1941,8 @@ impl crate::config::Config {
     /// panel of its own and is not listed; it still takes the pointer on the
     /// base layer ([`Self::subplot_at`]).
     pub fn insets(&self) -> impl Iterator<Item = usize> + '_ {
-        use crate::layout::{Rect, inset_paint_order};
-        let empty = Rect {
-            x: 0,
-            y: 0,
-            width: 0,
-            height: 0,
-        };
-        let rects = move |index: usize| {
-            let config = match index {
-                0 => self,
-                _ => &self.subplots[index - 1].config,
-            };
-            (
-                config.chart_area.0,
-                config.data_area().map_or(empty, |d| d.0),
-            )
-        };
+        use crate::layout::inset_paint_order;
+        let rects = move |index: usize| self.panel_rects(index);
         inset_paint_order(self.subplots.len() + 1, rects)
             .filter(|&index| index != 0)
             .map(|index| index - 1)
@@ -2381,7 +2347,7 @@ pub(crate) fn stepped_selection(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "energy_levels"))]
 mod tests {
     use super::*;
     use crate::config::{Category, Config, DataSelectionsConfig, PickedDataRef};
@@ -2497,6 +2463,8 @@ mod tests {
             x_column: String::new(),
             y_column: String::new(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::EnergyLevels(levels),
         }
     }
@@ -2898,7 +2866,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "energy_levels"))]
 mod wavelength_label_tests {
     use super::*;
     use crate::annotation::{AnnotationSpace, AxisMap, AxisSpace, PixelSpace};
@@ -3275,7 +3243,7 @@ mod wavelength_label_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "energy_levels"))]
 mod band_tests {
     use super::*;
 
@@ -3375,7 +3343,7 @@ mod band_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "energy_levels"))]
 mod category_group_tests {
     use crate::config::{Category, CategoryGroup, CategoryGroups, Config};
     use crate::layout::{Element, NudgeResult};
@@ -3490,14 +3458,14 @@ mod category_group_tests {
             width: 400.0,
             height: 300.0,
         };
-        crate::chrome::each_axis_tick_label(
+        crate::chrome::each_placed_axis_tick_label(
             &config.bottom_x,
             crate::layout::Side::Bottom,
             &plot,
             &Fixed,
             &[],
             None,
-            |text, _| {
+            |text, _, _| {
                 texts.push(matches!(text, crate::chrome::TickText::Power(_)));
             },
         );
@@ -3563,7 +3531,7 @@ mod category_group_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "energy_levels"))]
 mod inset_marker_tests {
     use crate::config::{Category, Config};
     use crate::layer::Subplot;
@@ -3816,7 +3784,7 @@ mod inset_marker_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "energy_levels"))]
 mod spectral_tests {
     use super::*;
 
@@ -3859,4 +3827,25 @@ mod spectral_tests {
         );
         assert_eq!(colors(WavelengthUnit::Um).color(0.58756), nm.color(587.56));
     }
+}
+
+/// Without the `energy_levels` feature an energy-level series is refused
+/// by name (#620).
+#[cfg(all(test, not(feature = "energy_levels")))]
+#[test]
+fn an_energy_level_series_is_refused_without_the_feature() {
+    let config = crate::defaults::config();
+    let series = vec![SeriesConfig::new(
+        "e",
+        "",
+        "",
+        crate::data_config::DataRenderType::EnergyLevels(EnergyLevelSeries::new()),
+    )];
+    let error = config.validate_series(&series).unwrap_err();
+    assert_eq!(
+        error.kind,
+        crate::RuleKind::FeatureDisabled {
+            feature: "energy_levels".into()
+        }
+    );
 }

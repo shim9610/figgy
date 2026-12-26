@@ -11,7 +11,7 @@ use crate::color::Color;
 use crate::config::ColorBarOptions;
 use crate::decoration_render::draw_colorbar_strip;
 use crate::layout::RectF;
-use crate::raster::{Canvas, Paint};
+use crate::raster::{Canvas, Paint, Painter};
 use crate::select::{SelectionBox, SelectionOutline, part_outline};
 use crate::sink::{Border, PlacedText, Sink, Slot, StrokeStyle, TextRef};
 use crate::sketch::DecoStroker;
@@ -43,6 +43,135 @@ pub(crate) struct CanvasSink<'a> {
     /// `MAX_GLYPH_PX`); [`Self::finish`] returns it. Later parts still
     /// paint, later text does not.
     text_error: Option<crate::FiggyError>,
+    /// The run of strokes closer together than a device pixel that is not
+    /// drawn yet (#589): one group, fixed size.
+    pending: Option<StrokeGroup>,
+}
+
+/// How close, in output pixels along each axis, a stroke's ends must lie
+/// to the first stroke's ends of a group to join it (#589). Half a pixel:
+/// strokes a pixel or more apart are drawn on their own, byte for byte, and
+/// strokes half a pixel to a pixel apart too, where a merged line's
+/// antialiasing differs most from the overlapping lines' (a 1 280 px axis
+/// of 1 500 categories). Below it a group has at least two members.
+const MERGE_REACH_PX: f32 = 0.5;
+
+/// Consecutive strokes of one slot and style whose ends both lie within
+/// half a device pixel of the first stroke's ends (#589): the grid lines or tick
+/// marks of a category axis crowded below a pixel apart. The group is
+/// drawn as one line covering what its members cover: across the first
+/// stroke's direction it spans the members' offsets plus the stroke width,
+/// and its alpha is what the members' mean overlap `m` of lines of alpha
+/// `a` composites to, `1 - (1 - a)^m`. The raster strokes at most about
+/// one line per pixel of the run, whatever the category count. A group of
+/// one is drawn exactly as the stroke was emitted.
+#[derive(Clone, Copy)]
+struct StrokeGroup {
+    slot: Slot,
+    color: Color,
+    width: f32,
+    /// The dash pattern, as emitted; a pattern has at most eight entries.
+    dash: [f32; 8],
+    dash_len: usize,
+    /// The first stroke's ends, output pixels.
+    first: [(f32, f32); 2],
+    /// The sum of the members' ends, output pixels.
+    sum: [f64; 4],
+    /// The least and greatest offset of a member across the first
+    /// stroke's direction, output pixels.
+    across: [f32; 2],
+    count: u32,
+}
+
+impl StrokeGroup {
+    fn dash(&self) -> &[f32] {
+        &self.dash[..self.dash_len]
+    }
+
+    /// Whether a stroke from `p0` to `p1` in `style` on `slot` joins.
+    fn joins(&self, slot: Slot, p0: (f32, f32), p1: (f32, f32), style: &StrokeStyle<'_>) -> bool {
+        let near = |a: (f32, f32), b: (f32, f32)| {
+            (a.0 - b.0).abs() < MERGE_REACH_PX && (a.1 - b.1).abs() < MERGE_REACH_PX
+        };
+        self.slot == slot
+            && self.width == style.width
+            && self.color == style.color
+            && self.dash() == style.dash
+            && near(self.first[0], p0)
+            && near(self.first[1], p1)
+    }
+
+    /// The unit normal of the first stroke, or `None` for a stroke too
+    /// short to have a direction.
+    fn normal(&self) -> Option<(f32, f32)> {
+        let [a, b] = self.first;
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let length = dx.hypot(dy);
+        (length > 1e-3).then(|| (-dy / length, dx / length))
+    }
+
+    /// Add a stroke from `p0` to `p1` to the group.
+    fn add(&mut self, p0: (f32, f32), p1: (f32, f32)) {
+        self.sum[0] += f64::from(p0.0);
+        self.sum[1] += f64::from(p0.1);
+        self.sum[2] += f64::from(p1.0);
+        self.sum[3] += f64::from(p1.1);
+        self.count += 1;
+        if let Some(n) = self.normal() {
+            let a = self.first[0];
+            let middle = ((p0.0 + p1.0) / 2.0 - a.0, (p0.1 + p1.1) / 2.0 - a.1);
+            let offset = middle.0 * n.0 + middle.1 * n.1;
+            self.across = [self.across[0].min(offset), self.across[1].max(offset)];
+        }
+    }
+
+    /// The line the group is drawn as: its ends, its width in output
+    /// pixels when `width_px` is one member's, and its colour.
+    fn line(&self, width_px: f32) -> ((f32, f32), (f32, f32), f32, Color) {
+        if self.count == 1 {
+            return (self.first[0], self.first[1], width_px, self.color);
+        }
+        let k = f64::from(self.count);
+        let mean = |i: usize| (self.sum[i] / k) as f32;
+        let (mut p0, mut p1) = ((mean(0), mean(1)), (mean(2), mean(3)));
+        let span = self.across[1] - self.across[0];
+        if let Some(n) = self.normal() {
+            // Centre the line on the members' span across the direction.
+            let a = self.first[0];
+            let middle = ((p0.0 + p1.0) / 2.0 - a.0, (p0.1 + p1.1) / 2.0 - a.1);
+            let shift = (self.across[0] + self.across[1]) / 2.0 - (middle.0 * n.0 + middle.1 * n.1);
+            p0 = (p0.0 + shift * n.0, p0.1 + shift * n.1);
+            p1 = (p1.0 + shift * n.0, p1.1 + shift * n.1);
+        }
+        let width = width_px + span;
+        // The mean number of members over a point of the drawn line.
+        let overlap = k * f64::from(width_px) / f64::from(width.max(f32::MIN_POSITIVE));
+        let alpha = 1.0 - (1.0 - f64::from(self.color.a.clamp(0.0, 1.0))).powf(overlap.max(1.0));
+        (
+            p0,
+            p1,
+            width,
+            Color {
+                a: alpha as f32,
+                ..self.color
+            },
+        )
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test support (#589): stroke every emitted segment on its own, as
+    /// before strokes closer than a pixel were merged.
+    pub(crate) static STROKE_EACH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Test support (#589): how many lines the precise stroker drew.
+    pub(crate) static LINES_STROKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test support (#589): draw a text whose box is outside the canvas, as
+    /// before the skip.
+    pub(crate) static DRAW_OFF_CANVAS_TEXT: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+    /// Test support (#589): how many texts the sink skipped as off canvas.
+    pub(crate) static TEXTS_SKIPPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl<'a> CanvasSink<'a> {
@@ -75,6 +204,7 @@ impl<'a> CanvasSink<'a> {
             scale,
             carried: 1.0,
             text_error: None,
+            pending: None,
         }
     }
 
@@ -89,10 +219,34 @@ impl<'a> CanvasSink<'a> {
     }
 
     /// The end of a placement: the first text error, if any part failed.
-    pub(crate) fn finish(self) -> crate::Result<()> {
-        match self.text_error {
+    /// A stroke group still pending is drawn first: every placement ends
+    /// here, or its last strokes are not painted.
+    pub(crate) fn finish(mut self) -> crate::Result<()> {
+        self.flush_strokes();
+        match self.text_error.take() {
             Some(error) => Err(error),
             None => Ok(()),
+        }
+    }
+
+    /// Draw the pending stroke group, if any (#589). Every part other than
+    /// a stroke that joins it calls this first, so the draw order is kept.
+    fn flush_strokes(&mut self) {
+        let Some(group) = self.pending.take() else {
+            return;
+        };
+        let (p0, p1, width, color) = group.line(group.width * self.scale);
+        // A group of one keeps the emitted width exactly.
+        let width = if group.count == 1 {
+            group.width
+        } else {
+            width / self.scale
+        };
+        let paint = self.stroke_paint(&color, width, group.dash());
+        if let Some(canvas) = self.canvas(group.slot) {
+            #[cfg(test)]
+            LINES_STROKED.with(|count| count.set(count.get() + 1));
+            canvas.draw_line(p0, p1, &paint);
         }
     }
 
@@ -109,6 +263,38 @@ impl<'a> CanvasSink<'a> {
 
     fn place_rect(&self, r: RectF) -> RectF {
         output_rect(self.origin, self.scale, r)
+    }
+
+    /// Whether `text` paints nothing on the canvas of `slot` and its draw
+    /// cannot fail, so the draw is skipped (#589): a plain text whose box,
+    /// grown by two ems and its outline, lies outside the canvas, at a size
+    /// and in a face that draw. A crowded categorical axis places most of
+    /// its staggered labels below the chart area. A rich text is always
+    /// drawn.
+    fn text_off_canvas(&mut self, slot: Slot, text: &PlacedText<'_>) -> bool {
+        let TextRef::Plain { family, size, .. } = text.text else {
+            return false;
+        };
+        let (scale, policy) = (self.scale, self.policy);
+        let rect = self.place_rect(text.rect());
+        let Some(canvas) = self.canvas(slot) else {
+            return false;
+        };
+        let size = size * scale;
+        let reach = 2.0 * size + 2.0 + text.outline.map_or(0.0, |o| o.width.max(0.0) * scale);
+        let (w, h) = canvas.size();
+        let outside = rect.x - reach > w as f32
+            || rect.x + rect.width + reach < 0.0
+            || rect.y - reach > h as f32
+            || rect.y + rect.height + reach < 0.0;
+        let skip = outside && crate::text_render::plain_text_draws(family, size, policy);
+        #[cfg(test)]
+        let skip = skip && !DRAW_OFF_CANVAS_TEXT.with(std::cell::Cell::get);
+        #[cfg(test)]
+        if skip {
+            TEXTS_SKIPPED.with(|count| count.set(count.get() + 1));
+        }
+        skip
     }
 
     /// A stroke paint at the sink's scale. Dash patterns have at most eight
@@ -132,6 +318,10 @@ impl<'a> CanvasSink<'a> {
 
 impl Sink for CanvasSink<'_> {
     fn text(&mut self, slot: Slot, text: &PlacedText<'_>) {
+        self.flush_strokes();
+        if self.text_off_canvas(slot, text) {
+            return;
+        }
         let origin = self.point([text.origin.0, text.origin.1]);
         let rotation = text
             .rotation
@@ -225,15 +415,50 @@ impl Sink for CanvasSink<'_> {
         if style.color.a <= 0.0 {
             return;
         }
-        let paint = self.stroke_paint(&style.color, style.width, style.dash);
         let (p0, p1) = (self.point(a), self.point(b));
-        let stroker = self.stroker;
-        if let Some(canvas) = self.canvas(slot) {
-            stroker.stroke_segment(canvas, p0, p1, &paint, style.tag);
+        let merge = matches!(self.stroker, DecoStroker::Precise) && style.dash.len() <= 8;
+        #[cfg(test)]
+        let merge = merge && !STROKE_EACH.with(std::cell::Cell::get);
+        if !merge {
+            self.flush_strokes();
+            let paint = self.stroke_paint(&style.color, style.width, style.dash);
+            let stroker = self.stroker;
+            if let Some(canvas) = self.canvas(slot) {
+                #[cfg(test)]
+                if matches!(stroker, DecoStroker::Precise) {
+                    LINES_STROKED.with(|count| count.set(count.get() + 1));
+                }
+                stroker.stroke_segment(canvas, p0, p1, &paint, style.tag);
+            }
+            return;
         }
+        // Strokes closer than a device pixel are drawn as one (#589).
+        if let Some(group) = self.pending.as_mut()
+            && group.joins(slot, p0, p1, style)
+        {
+            group.add(p0, p1);
+            return;
+        }
+        self.flush_strokes();
+        let mut dash = [0.0f32; 8];
+        dash[..style.dash.len()].copy_from_slice(style.dash);
+        let mut group = StrokeGroup {
+            slot,
+            color: style.color,
+            width: style.width,
+            dash,
+            dash_len: style.dash.len(),
+            first: [p0, p1],
+            sum: [0.0; 4],
+            across: [0.0; 2],
+            count: 0,
+        };
+        group.add(p0, p1);
+        self.pending = Some(group);
     }
 
     fn path(&mut self, slot: Slot, segments: &[crate::sink::PathSegment], style: &StrokeStyle<'_>) {
+        self.flush_strokes();
         if style.color.a <= 0.0 {
             return;
         }
@@ -247,6 +472,7 @@ impl Sink for CanvasSink<'_> {
     }
 
     fn rect(&mut self, slot: Slot, rect: RectF, fill: Option<Color>, border: Option<Border<'_>>) {
+        self.flush_strokes();
         let r = self.place_rect(rect);
         let border_paint = border.map(|b| (self.stroke_paint(&b.color, b.width, &[]), b.tag));
         let stroker = self.stroker;
@@ -262,6 +488,7 @@ impl Sink for CanvasSink<'_> {
     }
 
     fn triangle(&mut self, slot: Slot, points: [[f32; 2]; 3], color: Color) {
+        self.flush_strokes();
         if color.a <= 0.0 {
             return;
         }
@@ -282,6 +509,7 @@ impl Sink for CanvasSink<'_> {
         fill: Option<Color>,
         border: Option<&StrokeStyle<'_>>,
     ) {
+        self.flush_strokes();
         // The placed points, one list per shape drawn.
         let pts: Vec<(f32, f32)> = points.iter().map(|p| self.point(*p)).collect();
         let border_paint = border
@@ -300,6 +528,7 @@ impl Sink for CanvasSink<'_> {
     }
 
     fn ramp(&mut self, slot: Slot, rect: RectF, bar: &ColorBarOptions) {
+        self.flush_strokes();
         let r = self.place_rect(rect);
         if let Some(canvas) = self.canvas(slot) {
             draw_colorbar_strip(canvas, bar, &r);
@@ -342,6 +571,17 @@ pub const SNAP_GUIDE_COLOR: Color = Color {
 /// every scale). Resize handles (when present) are drawn as white squares
 /// with the selection color as border, slide-editor style.
 pub fn draw_selection_box(canvas: &mut Canvas, b: &SelectionBox, origin: [f32; 2], scale: f32) {
+    paint_selection_box(canvas, b, origin, scale);
+}
+
+/// [`draw_selection_box`] onto any [`Painter`]: the canvas, or the GPU
+/// annotation layer (#603), which outline the same shapes.
+pub(crate) fn paint_selection_box(
+    canvas: &mut dyn Painter,
+    b: &SelectionBox,
+    origin: [f32; 2],
+    scale: f32,
+) {
     let map = |p: [f32; 2]| output_point(origin, scale, p);
     let rect = |r: RectF| {
         let (x, y) = map([r.x, r.y]);

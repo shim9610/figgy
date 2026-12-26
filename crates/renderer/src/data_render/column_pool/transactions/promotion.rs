@@ -196,11 +196,10 @@ impl ColumnPool {
                         offset: region_offset + staged.offset,
                         byte_size: staged.byte_size,
                         len_values: staged.len_values,
-                        generation: self.generation,
+                        lanes: crate::ColumnLanes::Pair,
                         min: staged.min,
                         max: staged.max,
                         min_positive: staged.min_positive,
-                        uniform_step: None,
                     },
                 );
             }
@@ -265,7 +264,6 @@ impl ColumnPool {
             let old = &self.slots[id];
             let mut slot = old.clone();
             slot.offset = next_offset;
-            slot.generation = next_generation;
             next_offset =
                 next_offset
                     .checked_add(slot.byte_size)
@@ -296,11 +294,10 @@ impl ColumnPool {
                     offset,
                     byte_size: staged.byte_size,
                     len_values: staged.len_values,
-                    generation: next_generation,
+                    lanes: crate::ColumnLanes::Pair,
                     min: staged.min,
                     max: staged.max,
                     min_positive: staged.min_positive,
-                    uniform_step: None,
                 },
             );
         }
@@ -369,6 +366,7 @@ impl ColumnPool {
             records: HashMap::new(),
             raggeds: HashMap::new(),
             triangles: HashMap::new(),
+            trees: HashMap::new(),
             free: planned_free,
             generation: next_generation,
             allocation_epochs: planned_epochs,
@@ -378,7 +376,6 @@ impl ColumnPool {
             defrag_policy: self.defrag_policy,
             growth_policy: self.growth_policy,
             // The live pool keeps its pipeline; commit moves the layout only.
-            expand: None,
         };
         // Dropping an uncommitted candidate drops its tracked slab, which
         // retires the bytes in the device ledger.

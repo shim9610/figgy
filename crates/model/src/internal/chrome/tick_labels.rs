@@ -74,8 +74,42 @@ pub fn prune_numeric_labels(
     bounds: impl Fn((f32, f32), TextExtents) -> RectF,
 ) -> Vec<NumericTickLabel> {
     let ls = &axis.label_style;
+    // The chosen ticks' labels (#772) are placed apart from the walk: they
+    // are always kept, and the walked labels make way for them below.
+    let mut extras: Vec<NumericTickLabel> = Vec::new();
+    if !axis.extra_ticks.is_empty() {
+        for &value in majors {
+            let Some(tick) = super::extra_tick_at(axis, value) else {
+                continue;
+            };
+            if tick.hides_label() {
+                continue;
+            }
+            let (text, metrics) = match &tick.text {
+                Some(text) => (
+                    NumericTickText::Power(text.clone()),
+                    measure.measure_rich(text),
+                ),
+                None => super::polar::tick_text(axis, value, measure),
+            };
+            let position = position(value);
+            let bounds = bounds(position, metrics);
+            if [bounds.x, bounds.y, bounds.width, bounds.height]
+                .into_iter()
+                .all(f32::is_finite)
+            {
+                extras.push(NumericTickLabel {
+                    value,
+                    position,
+                    bounds,
+                    text,
+                });
+            }
+        }
+    }
     let labels: Vec<_> = majors
         .iter()
+        .filter(|&&value| super::extra_tick_at(axis, value).is_none())
         .filter_map(|&value| {
             // The one numeric label text (shown units with a unit, #273).
             let (text, metrics) = super::polar::tick_text(axis, value, measure);
@@ -163,14 +197,183 @@ pub fn prune_numeric_labels(
         })
         .unwrap_or(index)
     };
-    labels
+    // On the unbroken walk the stride is tested on the labels it keeps,
+    // which the cut leaves out of the list (#769): grid neighbours must
+    // stand apart, and a pair that meets only across a cut keeps the
+    // stride and loses the label after the cut instead, so one label
+    // beside the gap goes rather than every other label of the axis.
+    let stride = match grid {
+        None => stride,
+        Some(_) => grid_label_stride(
+            labels.len(),
+            ls.font_size,
+            |index| grid_index(index, labels[index].value),
+            |index| labels[index].bounds,
+        ),
+    };
+    let gap = ls.font_size * 0.5;
+    let on_stride =
+        |index: usize, label: &NumericTickLabel| grid_index(index, label.value) % stride == 0;
+    let mut walked: Vec<NumericTickLabel> = match grid {
+        None => labels
+            .into_iter()
+            .filter(|label| kept(ladder, label))
+            .enumerate()
+            .filter_map(|(index, label)| on_stride(index, &label).then_some(label))
+            .collect(),
+        // The grid is only set without a ladder, so every label is kept
+        // and `labels`' indices are the walk's.
+        Some(_) => broken_walk(labels, gap, on_stride, |value| cut_piece(axis, value)),
+    };
+    if extras.is_empty() {
+        return walked;
+    }
+    // A walked label that comes within the visual gap of a chosen tick's
+    // label is left out; the chosen ones all stay, in value order with
+    // the rest.
+    let font = |label: &NumericTickLabel| match &label.text {
+        NumericTickText::Power(text) => text.font_size,
+        NumericTickText::Plain(_) => ls.font_size,
+    };
+    walked.retain(|label| {
+        !extras
+            .iter()
+            .any(|extra| boxes_touch((&label.bounds, font(label)), (&extra.bounds, font(extra))))
+    });
+    walked.append(&mut extras);
+    walked.sort_by(|a, b| a.value.total_cmp(&b.value));
+    walked
+}
+
+/// The piece of a broken linear axis `value` lies in: how many of the
+/// axis' cuts lie below it, at most [`crate::config::MAX_AXIS_BREAKS`].
+fn cut_piece(axis: &AxisOptions, value: f64) -> usize {
+    axis.breaks.as_ref().map_or(0, |breaks| {
+        breaks
+            .ranges
+            .iter()
+            .filter(|cut| value >= cut.from.max(cut.to))
+            .count()
+            .min(crate::config::MAX_AXIS_BREAKS)
+    })
+}
+
+/// The labels a broken axis keeps on its unbroken walk (#769, #791):
+/// those on the stride (`on_stride(index, label)`), and in a piece with
+/// none on the stride its middle label, so that every piece is numbered.
+/// Two kept neighbours that do not stand `gap` clear lose the label of the
+/// piece (`piece(value)`) with more kept labels, the later one on a tie,
+/// until every two neighbours stand clear.
+fn broken_walk(
+    labels: Vec<NumericTickLabel>,
+    gap: f32,
+    on_stride: impl Fn(usize, &NumericTickLabel) -> bool,
+    piece: impl Fn(f64) -> usize,
+) -> Vec<NumericTickLabel> {
+    const PIECES: usize = crate::config::MAX_AXIS_BREAKS + 1;
+    // Each piece's first and last label and whether one is on the stride.
+    let mut first = [usize::MAX; PIECES];
+    let mut last = [0usize; PIECES];
+    let mut stride = [false; PIECES];
+    for (index, label) in labels.iter().enumerate() {
+        let p = piece(label.value);
+        first[p] = first[p].min(index);
+        last[p] = index;
+        stride[p] |= on_stride(index, label);
+    }
+    let mut kept: Vec<NumericTickLabel> = labels
         .into_iter()
-        .filter(|label| kept(ladder, label))
         .enumerate()
         .filter_map(|(index, label)| {
-            (grid_index(index, label.value) % stride == 0).then_some(label)
+            let p = piece(label.value);
+            let middle = !stride[p] && index == (first[p] + last[p]) / 2;
+            (on_stride(index, &label) || middle).then_some(label)
         })
-        .collect()
+        .collect();
+    let mut index = 1;
+    while index < kept.len() {
+        let (a, b) = (&kept[index - 1], &kept[index]);
+        if boxes_clear(a.bounds, b.bounds, gap) {
+            index += 1;
+            continue;
+        }
+        let (pa, pb) = (piece(a.value), piece(b.value));
+        let count = |p: usize| kept.iter().filter(|label| piece(label.value) == p).count();
+        if pa != pb && count(pa) > count(pb) {
+            kept.remove(index - 1);
+            index = (index - 1).max(1);
+        } else {
+            kept.remove(index);
+        }
+    }
+    kept
+}
+
+/// Whether boxes `a` and `b` stand `gap` clear of each other, either
+/// across or along the screen.
+fn boxes_clear(a: RectF, b: RectF, gap: f32) -> bool {
+    let apart = |a: (f32, f32), b: (f32, f32)| b.0 >= a.1 + gap || a.0 >= b.1 + gap;
+    apart((a.x, a.x + a.width), (b.x, b.x + b.width))
+        || apart((a.y, a.y + a.height), (b.y, b.y + b.height))
+}
+
+/// The stride after `stride` in the 1, 2, 5, 10, 20, 50... progression:
+/// regular multiples avoid alternating crowded and sparse labels.
+fn next_stride(stride: usize) -> usize {
+    let decade = 10usize.pow(stride.ilog10());
+    match stride / decade {
+        1 => 2 * decade,
+        2 => 5 * decade,
+        _ => 10 * decade,
+    }
+}
+
+/// [`label_stride`] on a broken axis's unbroken walk (#769): of `count`
+/// labels, the ones whose step on the walk (`step(index)`, ascending) is a
+/// multiple of the stride are kept, and every two kept labels that are
+/// neighbours on the walk, with every step between them drawn, keep half
+/// an em of `font_size` clear. Two kept labels with a cut between them
+/// are not tested: the caller drops the later one when they meet. A
+/// stride that would keep no label is never chosen.
+fn grid_label_stride(
+    count: usize,
+    font_size: f32,
+    step: impl Fn(usize) -> usize,
+    bounds: impl Fn(usize) -> RectF,
+) -> usize {
+    let gap = font_size * 0.5;
+    let mut stride = 1;
+    loop {
+        // (index, step, box) of the previous kept label.
+        let mut previous: Option<(usize, usize, RectF)> = None;
+        let mut kept = 0usize;
+        let fits = (0..count)
+            .filter(|&index| step(index) % stride == 0)
+            .all(|index| {
+                kept += 1;
+                let (k, b) = (step(index), bounds(index));
+                // Neighbours on the walk with every step between them
+                // drawn: no cut lies between.
+                let fits = previous.is_none_or(|(i, j, a)| {
+                    k.checked_sub(j) != Some(stride)
+                        || index - i != stride
+                        || boxes_clear(a, b, gap)
+                });
+                previous = Some((index, k, b));
+                fits
+            });
+        if fits || kept <= 1 {
+            return stride;
+        }
+        // A cut can take the walk's first step, so a coarser stride may
+        // keep no label at all: stay at this one, whose meeting pairs the
+        // caller thins, rather than leave the axis bare.
+        let next = next_stride(stride);
+        if !(0..count).any(|index| step(index) % next == 0) {
+            return stride;
+        }
+        stride = next;
+    }
 }
 
 /// The stride an axis keeps every `stride`-th of its `count` labels by:
@@ -196,13 +399,7 @@ pub fn label_stride(count: usize, font_size: f32, bounds: impl Fn(usize) -> Rect
         if fits {
             return stride;
         }
-        // Regular 1/2/5 multiples avoid alternating crowded and sparse labels.
-        let decade = 10usize.pow(stride.ilog10());
-        stride = match stride / decade {
-            1 => 2 * decade,
-            2 => 5 * decade,
-            _ => 10 * decade,
-        };
+        stride = next_stride(stride);
     }
 }
 
@@ -243,20 +440,97 @@ pub fn each_category_tick_label(
     position: impl Fn(f64) -> (f32, f32),
     mut each: impl FnMut(TickText<'_>, (f32, f32)),
 ) {
+    each_measured_category_tick_label(axis, categories, side, measure, position, |text, at, _| {
+        each(text, at)
+    });
+}
+
+/// [`each_category_tick_label`] with the extents each label was measured
+/// with (#589): its own, and the tick row's ([`tick_row_extents`]), which
+/// its origin is placed from. A walk that places or boxes the labels reads
+/// them instead of measuring every label again.
+pub(crate) fn each_measured_category_tick_label(
+    axis: &AxisOptions,
+    categories: &[crate::config::Category],
+    side: Side,
+    measure: &dyn MeasureText,
+    position: impl Fn(f64) -> (f32, f32),
+    each: impl FnMut(TickText<'_>, (f32, f32), MeasuredTick),
+) {
+    // Only the categories centred in the axis' window are named (#205).
+    let (from, to) = axis.data_range();
+    let first = (from.ceil().max(0.0) as usize).min(categories.len());
+    let end = ((to.floor() + 1.0).max(0.0) as usize).min(categories.len());
+    // A category's rich label (#203) is drawn, and measured, in place of
+    // its plain one.
+    // Slot `s` names the category the axis' order draws there (#648).
+    let labels = || {
+        (first..end)
+            .filter_map(|slot| {
+                categories
+                    .get(axis.category_in_slot(slot))
+                    .map(|c| (c, slot))
+            })
+            .map(|(category, index)| {
+                let text = match &category.rich_label {
+                    Some(rich) => TickText::Power(rich),
+                    None => TickText::Plain(category.label.as_str()),
+                };
+                (text, index as f64)
+            })
+    };
+    each_measured_staggered_label(axis, side, measure, position, labels, each);
+}
+
+/// Every segment name of a genomic axis (#645) with its position, at the
+/// segment's midpoint, in drawing order, measured, placed and staggered as
+/// [`each_measured_category_tick_label`] names categories: every drawn
+/// segment whose midpoint lies in the axis' range is named.
+#[cfg(feature = "genomic")]
+pub(crate) fn each_measured_genomic_tick_label(
+    axis: &AxisOptions,
+    genomic: &crate::genomic::GenomicAxis,
+    side: Side,
+    measure: &dyn MeasureText,
+    position: impl Fn(f64) -> (f32, f32),
+    each: impl FnMut(TickText<'_>, (f32, f32), MeasuredTick),
+) {
+    let (from, to) = axis.data_range();
+    let (low, high) = (from.min(to), from.max(to));
+    let labels = || {
+        genomic
+            .labels()
+            .filter(move |&(_, middle)| (low..=high).contains(&middle))
+            .map(|(name, middle)| (TickText::Plain(name), middle))
+    };
+    each_measured_staggered_label(axis, side, measure, position, labels, each);
+}
+
+/// The labels `labels` hands out (each time it is called, the same labels
+/// in the same order), measured and placed at their values like plain
+/// numeric labels in the axis' label style, and staggered over the fewest
+/// rows that keep each row clear (`stagger_rows`), each row one label's
+/// extent (plus a quarter em) further from the axis. An empty label keeps
+/// its slot and draws nothing. Each label is measured once per call
+/// (#450): its box goes into a scratch list the row count, the row step
+/// and the walk read, dropped when the call returns.
+fn each_measured_staggered_label<'t, I>(
+    axis: &AxisOptions,
+    side: Side,
+    measure: &dyn MeasureText,
+    position: impl Fn(f64) -> (f32, f32),
+    labels: impl Fn() -> I,
+    mut each: impl FnMut(TickText<'_>, (f32, f32), MeasuredTick),
+) where
+    I: Iterator<Item = (TickText<'t>, f64)>,
+{
     let ls = &axis.label_style;
     if !(ls.visible && ls.label_visible) {
         return;
     }
-    // A category's rich label (#203) is drawn, and measured, in place of
-    // its plain one.
-    let text_of = |index: usize| match &categories[index].rich_label {
-        Some(rich) => TickText::Power(rich),
-        None => TickText::Plain(categories[index].label.as_str()),
-    };
     let row = tick_row_extents(axis, measure);
-    let placed = |index: usize| {
-        let text = text_of(index);
-        let position = position(index as f64);
+    let placed = |(text, value): (TickText<'_>, f64)| {
+        let position = position(value);
         let metrics = match &text {
             TickText::Plain(plain) => measure.measure_plain(plain, &ls.label_font, ls.font_size),
             TickText::Power(rich) => measure.measure_rich(rich),
@@ -273,26 +547,23 @@ pub fn each_category_tick_label(
             TickText::Plain(plain) => plain.is_empty(),
             TickText::Power(rich) => rich.segments.is_empty(),
         };
-        (empty, position, label_rect(origin, metrics))
+        (empty, position, label_rect(origin, metrics), metrics)
     };
-    // Only the categories centred in the axis' window are named (#205).
-    let (from, to) = axis.data_range();
-    let first = (from.ceil().max(0.0) as usize).min(categories.len());
-    let end = ((to.floor() + 1.0).max(0.0) as usize).min(categories.len());
-    if first >= end {
-        return;
-    }
     // Each named label's box, measured once (#450): the row search
     // compares a label with the one `rows` on for every candidate row
     // count, which measured both again each time.
-    let boxes: Vec<(bool, (f32, f32), RectF)> = (first..end).map(placed).collect();
-    let rows = stagger_rows(end - first, ls.font_size, |k| boxes[k].2);
+    let boxes: Vec<(bool, (f32, f32), RectF, crate::text::TextExtents)> =
+        labels().map(placed).collect();
+    if boxes.is_empty() {
+        return;
+    }
+    let rows = stagger_rows(boxes.len(), ls.font_size, |k| boxes[k].2);
     // One row's step away from the axis: the largest extent across it.
     let horizontal = matches!(side, Side::Top | Side::Bottom);
     let step = if rows > 1 {
         boxes
             .iter()
-            .map(|&(_, _, bounds)| {
+            .map(|&(_, _, bounds, _)| {
                 if horizontal {
                     bounds.height
                 } else {
@@ -305,20 +576,50 @@ pub fn each_category_tick_label(
     } else {
         0.0
     };
-    for (index, &(empty, position, bounds)) in (first..end).zip(&boxes) {
+    for (k, ((text, _), &(empty, position, bounds, extents))) in labels().zip(&boxes).enumerate() {
         let finite = [bounds.x, bounds.y, bounds.width, bounds.height]
             .into_iter()
             .all(f32::is_finite);
         if !empty && finite {
-            let away = ((index - first) % rows) as f32 * step;
+            let away = (k % rows) as f32 * step;
             let position = match side {
                 Side::Bottom => (position.0, position.1 + away),
                 Side::Top => (position.0, position.1 - away),
                 Side::Left => (position.0 - away, position.1),
                 Side::Right => (position.0 + away, position.1),
             };
-            each(text_of(index), position);
+            each(text, position, MeasuredTick { extents, row });
         }
+    }
+}
+
+/// The extents one tick label was measured with: its own, and the tick
+/// row's ([`tick_row_extents`]).
+#[derive(Clone, Copy)]
+pub(crate) struct MeasuredTick {
+    pub extents: crate::text::TextExtents,
+    pub row: crate::text::TextExtents,
+}
+
+impl MeasuredTick {
+    /// Where the label at `tick_pos` is drawn, as [`tick_label_placement`]
+    /// finds it from the same extents.
+    pub(crate) fn placement(
+        &self,
+        tick_pos: (f32, f32),
+        side: Side,
+        axis: &AxisOptions,
+    ) -> ((f32, f32), crate::text::TextExtents) {
+        let ls: &LabelStyle = &axis.label_style;
+        let origin = label_origin(
+            side,
+            tick_pos,
+            axis.major_tick_length,
+            (ls.label_offset_x, ls.label_offset_y),
+            self.extents,
+            self.row,
+        );
+        (origin, self.extents)
     }
 }
 
@@ -488,7 +789,19 @@ pub(crate) fn place_tick_text(
     offset: (f32, f32),
     sink: &mut dyn Sink,
 ) {
-    let (origin, extents) = tick_label_placement(text, tick_pos, side, axis, measure);
+    let placement = tick_label_placement(text, tick_pos, side, axis, measure);
+    place_tick_text_at(text, placement, axis, offset, sink);
+}
+
+/// [`place_tick_text`] of a label whose placement (its origin and extents,
+/// [`tick_label_placement`]) the caller already has.
+pub(crate) fn place_tick_text_at(
+    text: &TickText<'_>,
+    (origin, extents): ((f32, f32), crate::text::TextExtents),
+    axis: &AxisOptions,
+    offset: (f32, f32),
+    sink: &mut dyn Sink,
+) {
     let ls: &LabelStyle = &axis.label_style;
     let placed = PlacedText {
         text: match text {
@@ -551,34 +864,59 @@ pub(crate) fn colorbar_labels_reach(
     reach
 }
 
-/// Every tick label the axis on `side` draws, with its tick position, in
+/// Every tick label the axis on `side` draws, with its tick position and
+/// its placement ([`tick_label_placement`]: its origin and extents), in
 /// draw order, before the detached-axis translation. `majors` and `plan`
-/// are the axis' major ticks and timestamp plan in this pass (#444).
-pub(crate) fn each_axis_tick_label(
+/// are the axis' major ticks and timestamp plan in this pass (#444). A
+/// categorical axis hands out the extents its walk measured (#589); every
+/// other label is measured here, once.
+pub(crate) fn each_placed_axis_tick_label(
     axis: &AxisOptions,
     side: Side,
     plot: &RectF,
     measure: &dyn MeasureText,
     majors: &[f64],
     plan: Option<&crate::chrome::time::TimestampTickPlan>,
-    mut each: impl FnMut(TickText<'_>, (f32, f32)),
+    mut each: impl FnMut(TickText<'_>, (f32, f32), ((f32, f32), crate::text::TextExtents)),
 ) {
     let ls = &axis.label_style;
     if !(ls.visible && ls.label_visible) {
         return;
     }
     if let Some(categories) = &axis.categories {
-        each_category_tick_label(
+        each_measured_category_tick_label(
             axis,
             categories,
             side.clone(),
             measure,
             |value| value_to_screen(value, axis, side.clone(), plot),
-            each,
+            |text, at, measured| each(text, at, measured.placement(at, side.clone(), axis)),
         );
         return;
     }
-    if let LabelFormat::Timestamp(_) = &ls.format {
+    // A genomic axis names its segments at their midpoints (#645); inside
+    // one segment its positions are labelled as numbers are (#665).
+    #[cfg(feature = "genomic")]
+    if let Some(genomic) = &axis.genomic
+        && crate::tick::genomic_position_grid(axis).is_none()
+    {
+        each_measured_genomic_tick_label(
+            axis,
+            genomic,
+            side.clone(),
+            measure,
+            |value| value_to_screen(value, axis, side.clone(), plot),
+            |text, at, measured| each(text, at, measured.placement(at, side.clone(), axis)),
+        );
+        return;
+    }
+    let mut each = |text: TickText<'_>, at: (f32, f32)| {
+        let placement = tick_label_placement(&text, at, side.clone(), axis, measure);
+        each(text, at, placement);
+    };
+    if let LabelFormat::Timestamp(_) = &ls.format
+        && axis.genomic.is_none()
+    {
         for label in visible_timestamp_labels(axis, side.clone(), plot, measure, majors, plan) {
             let pos = value_to_screen(label.value, axis, side.clone(), plot);
             each(TickText::Plain(&label.text), pos);
@@ -814,11 +1152,12 @@ mod category_stagger_tests {
         fn ramp(&mut self, _: crate::sink::Slot, _: RectF, _: &crate::config::ColorBarOptions) {}
     }
 
-    /// #450: placing a crowded categorical axis measures each label a
-    /// constant number of times, at 5 000 and 50 000 categories: the
-    /// staggered rows are searched on boxes measured once. Its own labels
-    /// (the bottom axis) and the corner a numeric left axis yields to
-    /// (which walks the bottom labels again) are each one placement.
+    /// #450, #589: placing a crowded categorical axis measures each label
+    /// once, at 5 000 and 50 000 categories: the staggered rows are
+    /// searched on boxes measured once, and the placement reads the same
+    /// extents. Its own labels (the bottom axis) and the corner a numeric
+    /// left axis yields to (which walks the bottom labels again) are each
+    /// one placement.
     #[test]
     fn a_crowded_axis_measures_each_label_a_constant_number_of_times() {
         let plot = RectF {
@@ -867,15 +1206,56 @@ mod category_stagger_tests {
                 &mut Nothing,
             );
             let across = measure.0.get();
-            // One measure for the row search, one where the label is placed.
-            assert!(own <= 2 * n, "{n} categories: {own} measures of the labels");
-            // One for the row search, one for the resting box.
-            assert!(across <= 2 * n, "{n} categories: {across} measures across");
+            // One measure per label (#589): the row search, the placement
+            // and the resting box read the extents measured once. Before,
+            // each walk measured every label twice.
+            assert_eq!(own, n, "{n} categories: measures of the labels");
+            assert_eq!(across, n, "{n} categories: measures across");
         }
     }
 
     // #205: a category window names only the categories centred in it,
     // places them by the window, and clips a group header to it.
+    /// Slot `s` of an ordered axis names `categories[order[s]]` (#648).
+    #[test]
+    fn an_ordered_axis_names_the_category_in_each_slot() {
+        let mut axis = crate::defaults::config().bottom_x;
+        axis.categories = Some(
+            (0..3)
+                .map(|i| crate::config::Category::new(format!("c{i}"), format!("C{i}")))
+                .collect(),
+        );
+        axis.category_order = Some(vec![2, 0, 1].into());
+        let plot = RectF {
+            x: 0.0,
+            y: 0.0,
+            width: 300.0,
+            height: 200.0,
+        };
+        let categories = axis.categories.clone().unwrap();
+        let mut names = Vec::new();
+        each_category_tick_label(
+            &axis,
+            &categories,
+            Side::Bottom,
+            &Wide,
+            |v| value_to_screen(v, &axis, Side::Bottom, &plot),
+            |text, position| {
+                if let TickText::Plain(text) = text {
+                    names.push((text.to_owned(), position.0.round()));
+                }
+            },
+        );
+        assert_eq!(
+            names,
+            [
+                ("C2".to_owned(), 50.0),
+                ("C0".to_owned(), 150.0),
+                ("C1".to_owned(), 250.0)
+            ]
+        );
+    }
+
     #[test]
     fn a_category_window_names_only_its_slots() {
         let mut axis = crate::defaults::config().bottom_x;

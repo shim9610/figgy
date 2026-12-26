@@ -3,15 +3,8 @@
 
 use super::*;
 
-#[wasm_bindgen]
-impl FiggyChart {
-    /// Inspect the first resident typed selection as an object, or `null`
-    /// when none is selected. Only selected GPU samples are read back. Histograms
-    /// expose `bin_start`, `bin_end`, `value`, and `orientation`; the value
-    /// is the stored height (also valid for weighted/density histograms).
-    /// Point and matrix selections expose their coordinates and cell value.
-    #[wasm_bindgen(js_name = selectionDetails, unchecked_return_type = "FiggySelectionDetails | null")]
-    pub async fn selection_details(&self) -> Result<JsValue, JsValue> {
+impl ChartCtx<'_> {
+    pub(crate) fn selection_details(&self, known: &mut SelectionReads) -> Result<JsValue, JsValue> {
         use renderer::config::PickedDataRef;
         let Some(reference) = self
             .chart_config()?
@@ -46,6 +39,7 @@ impl FiggyChart {
             }
             // A monotonic series' point is a kept point of its envelope
             // (#271): its x and y are read from the envelope, not the GPU.
+            #[cfg(feature = "monotonic")]
             PickedDataRef::Point { point_index, .. } if series.monotonic().is_some() => {
                 self.monotonic_point_details(&series, point_index, &mut result)?;
             }
@@ -58,19 +52,33 @@ impl FiggyChart {
                     .box_plot()
                     .is_some_and(|b| b.points.is_some()) =>
             {
-                self.box_point_details(&series, point_index, &mut result)
-                    .await?;
+                self.box_point_details(known, &series, point_index, &mut result)?;
+            }
+            // A tree node (#646) reports its row and, when the series names
+            // one, its distance (from the root, or its merge height), read
+            // back from the GPU column the draw used. Its parent is the
+            // host's own upload; nothing the renderer laid out is reported.
+            PickedDataRef::Point { point_index, .. } if series.render_type.tree().is_some() => {
+                self.tree_node_details(known, &series, point_index, &mut result)?;
+            }
+            // A tile matrix entry (#648) reports its cell, its glyph and the
+            // values its colour and size came from, read back from the GPU
+            // columns the draw used.
+            #[cfg(feature = "tile_matrix")]
+            PickedDataRef::Point { point_index, .. }
+                if series.render_type.tile_matrix().is_some() =>
+            {
+                self.tile_matrix_details(known, &series, point_index, &mut result)?;
             }
             PickedDataRef::Point { point_index, .. } => {
-                self.point_details(series, point_index, &mut result).await?;
+                self.point_details(known, series, point_index, &mut result)?;
             }
             // A box reports its category and its statistics, read back from
             // the record's GPU columns the draw used.
             PickedDataRef::HistogramBin {
                 bin_index, half, ..
             } if series.render_type.box_plot().is_some() => {
-                self.box_details(&series, bin_index, half, &mut result)
-                    .await?;
+                self.box_details(known, &series, bin_index, half, &mut result)?;
             }
             // A range bar reports the values its columns hold for its row,
             // read back from the GPU columns the draw used: its position
@@ -81,8 +89,7 @@ impl FiggyChart {
             PickedDataRef::HistogramBin { bin_index, .. }
                 if series.render_type.range_bars().is_some() =>
             {
-                self.range_bar_details(&series, bin_index, &mut result)
-                    .await?;
+                self.range_bar_details(known, &series, bin_index, &mut result)?;
             }
             // A dependency link (#357) reports its index, the two rows it
             // joins and its exit offset, from its SSOT entry.
@@ -98,23 +105,38 @@ impl FiggyChart {
                 result["to"] = serde_json::json!(link.map(|l| l.to));
                 result["exit_fraction"] = serde_json::json!(link.and_then(|l| l.exit_fraction));
             }
+            // A ribbon (#649) reports the values its columns hold for its
+            // link, read back from the GPU columns the draw used: each end's
+            // start, end, segment and lane, its weight and its mapped
+            // colour and size values. Never a flow total: that is the
+            // host's to derive.
+            #[cfg(feature = "ribbon")]
+            PickedDataRef::HistogramBin { bin_index, .. }
+                if series.render_type.ribbon().is_some() =>
+            {
+                self.ribbon_details(known, &series, bin_index, &mut result)?;
+            }
             // A category bar reports its category and its value, read back
             // from the GPU column the draw used.
             PickedDataRef::HistogramBin { bin_index, .. }
                 if series.render_type.category_bars().is_some() =>
             {
-                self.category_bar_details(&series, bin_index, &mut result)
-                    .await?;
+                self.category_bar_details(known, &series, bin_index, &mut result)?;
             }
             PickedDataRef::HistogramBin { bin_index, .. } => {
-                self.histogram_bin_details(&series, bin_index, &mut result)
-                    .await?;
+                self.renderer
+                    .web_histogram_bin_details(known, &series, bin_index, &mut result)?;
             }
             PickedDataRef::MatrixCell {
                 x_index, y_index, ..
             } => {
-                self.matrix_cell_details(&series, x_index, y_index, &mut result)
-                    .await?;
+                self.renderer.web_matrix_cell_details(
+                    known,
+                    &series,
+                    x_index,
+                    y_index,
+                    &mut result,
+                )?;
             }
             // A value label reports its category, its drawn string and its
             // drag offset: configuration, nothing is read back.
@@ -136,23 +158,42 @@ impl FiggyChart {
             // is read back. A vertex reports where it is drawn: its `at`, or
             // the layout's place while it has none (`placed: false`).
             PickedDataRef::FeynmanVertex { vertex_index, .. } => {
-                self.feynman_vertex_details(&series, vertex_index, &mut result)?;
+                self.renderer
+                    .web_feynman_vertex_details(&series, vertex_index, &mut result)?;
             }
             PickedDataRef::FeynmanPropagator {
                 propagator_index, ..
             } => {
-                self.feynman_propagator_details(&series, propagator_index, &mut result)?;
+                self.renderer.web_feynman_propagator_details(
+                    &series,
+                    propagator_index,
+                    &mut result,
+                )?;
             }
             PickedDataRef::FeynmanLabel { part, index, .. } => {
-                self.feynman_label_details(&series, part, index, &mut result)?;
+                self.renderer
+                    .web_feynman_label_details(&series, part, index, &mut result)?;
             }
             // A mesh triangle reports its three vertex indices, read from
             // its index column's `u32` lanes, then their coordinates and its
             // values (one per vertex, or its face value), read back from
             // the GPU columns the draw used (#210).
             PickedDataRef::MeshTriangle { triangle_index, .. } => {
-                self.mesh_triangle_details(&series, triangle_index, &mut result)
-                    .await?;
+                self.mesh_triangle_details(known, &series, triangle_index, &mut result)?;
+            }
+            // A polygon (#650) reports its row and, when the series colours
+            // by value or category, the value or the category (index and
+            // name) its colour column holds, read back from the GPU column
+            // the draw used. Never an area or a centroid: those are the
+            // host's to derive.
+            PickedDataRef::Polygon { polygon_index, .. } => {
+                self.polygon_details(known, &series, polygon_index, &mut result)?;
+            }
+            // A molecule bond (#560) reports its two atom rows and its
+            // order, read back from the bond columns the draw used.
+            PickedDataRef::MoleculeBond { bond_index, .. } => {
+                self.renderer
+                    .web_molecule_bond_details(known, &series, bond_index, &mut result)?;
             }
             _ => return Ok("null".into()),
         }
@@ -160,7 +201,7 @@ impl FiggyChart {
     }
 }
 
-impl FiggyChart {
+impl ChartCtx<'_> {
     fn energy_level_details(
         &self,
         series: &SeriesConfig,
@@ -197,6 +238,7 @@ impl FiggyChart {
         Ok(())
     }
 
+    #[cfg(feature = "monotonic")]
     fn monotonic_point_details(
         &self,
         series: &SeriesConfig,
@@ -214,8 +256,9 @@ impl FiggyChart {
         Ok(())
     }
 
-    async fn box_point_details(
+    fn box_point_details(
         &self,
+        known: &mut SelectionReads,
         series: &SeriesConfig,
         point_index: &usize,
         result: &mut serde_json::Value,
@@ -234,7 +277,7 @@ impl FiggyChart {
             (points.positions.clone(), *point_index),
             (points.values.clone(), *point_index),
         ];
-        let values = self.read_selection_samples(&samples).await?;
+        let values = self.renderer.web_read_selection_samples(known, &samples)?;
         result["index"] = serde_json::json!(point_index);
         result["position"] = serde_json::json!(values[0].is_finite().then_some(values[0]));
         result["value"] = serde_json::json!(values[1].is_finite().then_some(values[1]));
@@ -278,8 +321,9 @@ impl FiggyChart {
         Ok(())
     }
 
-    async fn point_details(
+    fn point_details(
         &self,
+        known: &mut SelectionReads,
         series: SeriesConfig,
         point_index: &usize,
         result: &mut serde_json::Value,
@@ -296,6 +340,12 @@ impl FiggyChart {
             .cloned();
         let size_column = size_map.as_ref().map(|map| map.column.clone());
         let three_d = self.chart_config()?.drawn_z_column(&series).is_some();
+        // The segment tables a genomic point's names come from (#645): the
+        // `Arc`s of the document's tables, not their segments.
+        let genomic_axes = self
+            .chart_config()?
+            .genomic_axes_of(&series)
+            .map(|axis| axis.cloned());
         let mut samples = vec![
             (series.x_column, *point_index),
             (series.y_column, *point_index),
@@ -334,8 +384,33 @@ impl FiggyChart {
         if let Some(z) = &height {
             samples.push((z.clone(), *point_index));
         }
-        let values = self.read_selection_samples(&samples).await?;
-        let mut last = values.len();
+        // A point on a genomic axis (#645) reports the segment each of its
+        // axes names: its index and, from the axis' table, its name.
+        let segments = [&series.x_segment_column, &series.y_segment_column].map(|column| {
+            column.as_ref().map(|column| {
+                samples.push((column.clone(), *point_index));
+                samples.len() - 1
+            })
+        });
+        let segments_read = segments.iter().flatten().count();
+        let values = self.renderer.web_read_selection_samples(known, &samples)?;
+        for ((at, axis), (index_key, name_key)) in segments.into_iter().zip(genomic_axes).zip([
+            ("x_segment", "x_segment_name"),
+            ("y_segment", "y_segment_name"),
+        ]) {
+            let Some(at) = at else {
+                continue;
+            };
+            result[index_key] = serde_json::json!(values[at]);
+            let name = axis
+                .as_ref()
+                .zip(Some(values[at]))
+                .filter(|(_, v)| *v >= 0.0 && v.fract() == 0.0)
+                .and_then(|(axis, v)| axis.segments.get(v as usize))
+                .map(|segment| segment.name.as_str());
+            result[name_key] = serde_json::json!(name);
+        }
+        let mut last = values.len() - segments_read;
         if height.is_some() {
             last -= 1;
             result["z"] = serde_json::json!(values[last]);
@@ -413,7 +488,7 @@ impl FiggyChart {
             if let Some(column) = &parallel.color_column {
                 samples.push((column.to_owned(), *point_index));
             }
-            let read = self.read_selection_samples(&samples).await?;
+            let read = self.renderer.web_read_selection_samples(known, &samples)?;
             let axes = parallel.columns.len();
             result["values"] = serde_json::json!(read[..axes]);
             if parallel.color_column.is_some() {
@@ -423,8 +498,9 @@ impl FiggyChart {
         Ok(())
     }
 
-    async fn box_details(
+    fn box_details(
         &self,
+        known: &mut SelectionReads,
         series: &SeriesConfig,
         bin_index: &usize,
         half: &Option<renderer::data_config::ViolinSide>,
@@ -495,7 +571,9 @@ impl FiggyChart {
             }
         }
         let values = match &reads {
-            Some(reads) => self.read_handle_samples(&reads[..count]).await?,
+            Some(reads) => self
+                .renderer
+                .web_read_handle_samples(known, &reads[..count])?,
             None => Vec::new(),
         };
         result["index"] = serde_json::json!(bin_index);
@@ -507,8 +585,75 @@ impl FiggyChart {
         Ok(())
     }
 
-    async fn range_bar_details(
+    /// The pick details of a ribbon link (#649): the columns' values at
+    /// its row, and a fixed lane as it is configured.
+    #[cfg(feature = "ribbon")]
+    fn ribbon_details(
         &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        bin_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        use renderer::RibbonLane;
+        let Some(ribbon) = series.render_type.ribbon() else {
+            return Err(web_error(
+                "internal",
+                "internal: the guard matched a ribbon series",
+            ));
+        };
+        let [source, target] = ribbon.ends();
+        fn lane<'a>(end: &'static str, lane: &'a RibbonLane) -> Option<(&'static str, &'a str)> {
+            match lane {
+                RibbonLane::Column(id) => Some((end, id.as_str())),
+                _ => None,
+            }
+        }
+        let roles = [
+            Some(("source_start", source.start.as_str())),
+            source.end.as_deref().map(|c| ("source_end", c)),
+            source.segment.as_deref().map(|c| ("source_segment", c)),
+            lane("source_lane", &source.lane),
+            Some(("target_start", target.start.as_str())),
+            target.end.as_deref().map(|c| ("target_end", c)),
+            target.segment.as_deref().map(|c| ("target_segment", c)),
+            lane("target_lane", &target.lane),
+            ribbon.weight.as_deref().map(|c| ("weight", c)),
+            ribbon
+                .color_map
+                .as_ref()
+                .map(|m| ("color_value", m.column.as_str())),
+            ribbon
+                .size_map
+                .as_ref()
+                .map(|m| ("size_value", m.column.as_str())),
+        ];
+        let mut names = [""; 11];
+        let mut samples: [(String, usize); 11] = Default::default();
+        let mut count = 0;
+        for (name, column) in roles.into_iter().flatten() {
+            names[count] = name;
+            samples[count] = (column.to_owned(), *bin_index);
+            count += 1;
+        }
+        let values = self
+            .renderer
+            .web_read_selection_samples(known, &samples[..count])?;
+        result["index"] = serde_json::json!(bin_index);
+        for (name, value) in names.iter().zip(&values) {
+            result[*name] = serde_json::json!(value.is_finite().then_some(*value));
+        }
+        for (name, end) in [("source_lane", source), ("target_lane", target)] {
+            if let RibbonLane::Fixed(value) = end.lane {
+                result[name] = serde_json::json!(value.is_finite().then_some(value));
+            }
+        }
+        Ok(())
+    }
+
+    fn range_bar_details(
+        &self,
+        known: &mut SelectionReads,
         series: &SeriesConfig,
         bin_index: &usize,
         result: &mut serde_json::Value,
@@ -541,16 +686,22 @@ impl FiggyChart {
             bars.progress
                 .as_ref()
                 .map(|p| ("progress", p.column.as_str())),
+            // On a genomic value axis (#645), the row's segment: its index
+            // here, its name from the axis' table below.
+            series.x_segment_column.as_deref().map(|c| ("x_segment", c)),
+            series.y_segment_column.as_deref().map(|c| ("y_segment", c)),
         ];
-        let mut names = [""; 7];
-        let mut samples: [(String, usize); 7] = Default::default();
+        let mut names = [""; 9];
+        let mut samples: [(String, usize); 9] = Default::default();
         let mut count = 0;
         for (name, column) in roles.into_iter().flatten() {
             names[count] = name;
             samples[count] = (column.to_owned(), *bin_index);
             count += 1;
         }
-        let values = self.read_selection_samples(&samples[..count]).await?;
+        let values = self
+            .renderer
+            .web_read_selection_samples(known, &samples[..count])?;
         result["index"] = serde_json::json!(bin_index);
         for (name, value) in names.iter().zip(&values) {
             result[*name] = serde_json::json!(value.is_finite().then_some(*value));
@@ -597,11 +748,115 @@ impl FiggyChart {
             result["category_label"] = serde_json::json!(category.label);
         }
         result["direction"] = serde_json::json!(groups.direction);
+        let genomic_axes = config.genomic_axes_of(series);
+        for ((axis, index_key), name_key) in genomic_axes
+            .into_iter()
+            .zip(["x_segment", "y_segment"])
+            .zip(["x_segment_name", "y_segment_name"])
+        {
+            let Some(at) = names.iter().position(|name| *name == index_key) else {
+                continue;
+            };
+            let name = axis
+                .zip(values.get(at).copied())
+                .filter(|(_, v)| *v >= 0.0 && v.fract() == 0.0)
+                .and_then(|(axis, v)| axis.segments.get(v as usize))
+                .map(|segment| segment.name.as_str());
+            result[name_key] = serde_json::json!(name);
+        }
         Ok(())
     }
 
-    async fn category_bar_details(
+    /// A tile matrix entry: its index, its cell (`column` and `row`, the
+    /// index columns' values, or the dense layout's place), the category
+    /// each names on a categorical axis, its glyph's index and name, and
+    /// the values of its colour and size columns. Nothing is derived.
+    #[cfg(feature = "tile_matrix")]
+    fn tile_matrix_details(
         &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let Some(tiles) = series.render_type.tile_matrix() else {
+            return Err(web_error(
+                "internal",
+                "internal: the guard matched a tile matrix series",
+            ));
+        };
+        let dense = tiles.dense_columns;
+        let roles = [
+            Some(("column", series.x_column.as_str())).filter(|_| dense.is_none()),
+            Some(("row", series.y_column.as_str())).filter(|_| dense.is_none()),
+            tiles.glyph_column.as_deref().map(|c| ("glyph", c)),
+            tiles
+                .color_map
+                .as_ref()
+                .map(|m| ("color_value", m.column.as_str())),
+            tiles
+                .size_map
+                .as_ref()
+                .map(|m| ("size_value", m.column.as_str())),
+        ];
+        let mut names = [""; 5];
+        let mut samples: [(String, usize); 5] = Default::default();
+        let mut count = 0;
+        for (name, column) in roles.into_iter().flatten() {
+            names[count] = name;
+            samples[count] = (column.to_owned(), *index);
+            count += 1;
+        }
+        let values = self
+            .renderer
+            .web_read_selection_samples(known, &samples[..count])?;
+        result["index"] = serde_json::json!(index);
+        let mut cell = [None::<f64>; 2];
+        let mut glyph = Some(0.0);
+        for (name, value) in names[..count].iter().zip(&values) {
+            let value = value.is_finite().then_some(*value);
+            match *name {
+                "column" => cell[0] = value,
+                "row" => cell[1] = value,
+                "glyph" => glyph = value,
+                _ => result[*name] = serde_json::json!(value),
+            }
+        }
+        if let Some(n) = dense.map(|n| n as usize) {
+            cell = [Some((index % n) as f64), Some((index / n) as f64)];
+        }
+        result["column"] = serde_json::json!(cell[0]);
+        result["row"] = serde_json::json!(cell[1]);
+        let glyph = glyph.filter(|g| *g >= 0.0 && g.fract() == 0.0);
+        result["glyph"] = serde_json::json!(glyph);
+        if let Some(entry) = glyph.and_then(|g| tiles.glyphs.get(g as usize)) {
+            result["glyph_name"] = serde_json::json!(entry.name);
+        }
+        let config = self.chart_config()?;
+        let (x_axis, y_axis) = config.series_chart(&series.series_id).scaling_axes(
+            match config.layer_of_series(&series.series_id) {
+                renderer::LayerRef::Overlay(index)
+                | renderer::LayerRef::SubplotOverlay(_, index) => Some(index),
+                _ => None,
+            },
+        );
+        for ((key, axis), at) in [("column", x_axis), ("row", y_axis)].into_iter().zip(cell) {
+            if let Some(category) = axis
+                .categories
+                .as_deref()
+                .zip(at.filter(|v| *v >= 0.0))
+                .and_then(|(categories, at)| categories.get(at as usize))
+            {
+                result[format!("{key}_category_id")] = serde_json::json!(category.id);
+                result[format!("{key}_category_label")] = serde_json::json!(category.label);
+            }
+        }
+        Ok(())
+    }
+
+    fn category_bar_details(
+        &self,
+        known: &mut SelectionReads,
         series: &SeriesConfig,
         bin_index: &usize,
         result: &mut serde_json::Value,
@@ -643,157 +898,12 @@ impl FiggyChart {
         result["category_label"] = serde_json::json!(category.label);
         let (_, values) = series.category_bar_columns(groups.direction);
         let values = self
-            .read_selection_samples(&[(values.to_owned(), *bin_index)])
-            .await?;
+            .renderer
+            .web_read_selection_samples(known, &[(values.to_owned(), *bin_index)])?;
         result["index"] = serde_json::json!(bin_index);
         result["value"] = serde_json::json!(values[0]);
         result["direction"] = serde_json::json!(groups.direction);
         result["mode"] = serde_json::json!(groups.mode);
-        Ok(())
-    }
-
-    async fn histogram_bin_details(
-        &self,
-        series: &SeriesConfig,
-        bin_index: &usize,
-        result: &mut serde_json::Value,
-    ) -> Result<(), JsValue> {
-        let renderer::DataRenderType::Histogram(renderer::HistogramSeries { bar, .. }) =
-            &series.render_type
-        else {
-            return Err(web_error(
-                "wrong_kind",
-                "selected series is not a histogram",
-            ));
-        };
-        let (edges, heights) = match bar.orientation {
-            renderer::data_config::BarOrientation::Vertical => (&series.x_column, &series.y_column),
-            renderer::data_config::BarOrientation::Horizontal => {
-                (&series.y_column, &series.x_column)
-            }
-        };
-        let values = self
-            .read_selection_samples(&[
-                (edges.clone(), *bin_index),
-                (edges.clone(), bin_index + 1),
-                (heights.clone(), *bin_index),
-            ])
-            .await?;
-        result["index"] = serde_json::json!(bin_index);
-        result["bin_start"] = serde_json::json!(values[0]);
-        result["bin_end"] = serde_json::json!(values[1]);
-        result["value"] = serde_json::json!(values[2]);
-        result["orientation"] = serde_json::json!(bar.orientation);
-        Ok(())
-    }
-
-    async fn matrix_cell_details(
-        &self,
-        series: &SeriesConfig,
-        x_index: &usize,
-        y_index: &usize,
-        result: &mut serde_json::Value,
-    ) -> Result<(), JsValue> {
-        use renderer::data_config::{GridLayout, MatrixOrientation};
-        // A field's matrix, or a grid vector's `u` grid with its `v`
-        // grid and colour grid beside it.
-        let image = series.render_type.rgb_image();
-        let (matrix, vector) = match &series.render_type {
-            DataRenderType::Field(renderer::data_config::FieldSeries { matrix, .. }) => {
-                (matrix, None)
-            }
-            // An image's lattice is its red grid's; the green and
-            // blue values are read beside it (#139).
-            DataRenderType::RgbImage(RgbImageSeries { red, .. }) => (red, None),
-            rt => match vector_columns(rt) {
-                Some(VectorColumns::Grid { u, v, color }) => (u, Some((v, color))),
-                _ => return Err(web_error("wrong_kind", "selected series is not a grid")),
-            },
-        };
-        let across_x = matches!(matrix.orientation, MatrixOrientation::ColumnsAreY);
-        let column_index = if across_x { *y_index } else { *x_index };
-        let sample_index = if across_x { *x_index } else { *y_index };
-        let grid_column = |grid: &renderer::data_config::MatrixRef| {
-            grid.columns
-                .get(column_index)
-                .cloned()
-                .ok_or_else(|| web_error("stale", "selected cell no longer exists"))
-        };
-        let mut samples = vec![
-            (series.x_column.clone(), *x_index),
-            (series.y_column.clone(), *y_index),
-            (grid_column(matrix)?, sample_index),
-        ];
-        let edges = matches!(matrix.grid_layout, GridLayout::Edges);
-        if edges {
-            samples.extend([
-                (series.x_column.clone(), x_index + 1),
-                (series.y_column.clone(), y_index + 1),
-            ]);
-        }
-        // A hexagonal grid's odd columns are raised by half the row
-        // pitch (#134): the centre reported is the raised one.
-        let hexagonal = matches!(matrix.grid_layout, GridLayout::Hexagonal);
-        if hexagonal {
-            samples.extend([(series.y_column.clone(), 0), (series.y_column.clone(), 1)]);
-        }
-        if let Some((v, color)) = vector {
-            samples.push((grid_column(v)?, sample_index));
-            if let Some(color) = color {
-                samples.push((grid_column(color)?, sample_index));
-            }
-        }
-        if let Some([_, green, blue]) = image {
-            samples.push((grid_column(green)?, sample_index));
-            samples.push((grid_column(blue)?, sample_index));
-        }
-        // A surface coloured by a second grid also reports the value
-        // its colour came from.
-        let surface_color = series
-            .render_type
-            .surface_style()
-            .and_then(|style| style.color_matrix.as_ref())
-            .filter(|_| vector.is_none());
-        if let Some(color) = surface_color {
-            samples.push((grid_column(color)?, sample_index));
-        }
-        let values = self.read_selection_samples(&samples).await?;
-        result["x_index"] = serde_json::json!(x_index);
-        result["y_index"] = serde_json::json!(y_index);
-        result["x"] = serde_json::json!(if edges {
-            (values[0] + values[3]) * 0.5
-        } else {
-            values[0]
-        });
-        result["y"] = serde_json::json!(if edges {
-            (values[1] + values[4]) * 0.5
-        } else if hexagonal {
-            values[1] + (x_index % 2) as f64 * (values[4] - values[3]) * 0.5
-        } else {
-            values[1]
-        });
-        let mut next = if edges || hexagonal { 5 } else { 3 };
-        match vector {
-            None if image.is_some() => {
-                result["red"] = serde_json::json!(values[2]);
-                result["green"] = serde_json::json!(values[next]);
-                result["blue"] = serde_json::json!(values[next + 1]);
-            }
-            None => {
-                result["value"] = serde_json::json!(values[2]);
-                if surface_color.is_some() {
-                    result["color_value"] = serde_json::json!(values[next]);
-                }
-            }
-            Some((_, color)) => {
-                result["u"] = serde_json::json!(values[2]);
-                result["v"] = serde_json::json!(values[next]);
-                next += 1;
-                if color.is_some() {
-                    result["color_value"] = serde_json::json!(values[next]);
-                }
-            }
-        }
         Ok(())
     }
 
@@ -898,80 +1008,33 @@ impl FiggyChart {
         Ok(())
     }
 
-    fn feynman_vertex_details(
+    fn tree_node_details(
         &self,
+        known: &mut SelectionReads,
         series: &SeriesConfig,
-        vertex_index: &usize,
+        point_index: &usize,
         result: &mut serde_json::Value,
     ) -> Result<(), JsValue> {
-        let diagram = series
+        let tree = series
             .render_type
-            .feynman()
-            .ok_or_else(|| web_error("wrong_kind", "selected series is not a Feynman diagram"))?;
-        let vertex = diagram
-            .vertices
-            .get(*vertex_index)
-            .ok_or_else(|| web_error("stale", "selected vertex no longer exists"))?;
-        // The wrapper commits every layout on registration, so this
-        // reads `at` without allocating; a host-built document
-        // without it lays the diagram out once.
-        let position = match vertex.at {
-            Some(at) => at,
-            None => diagram.positions().map_err(js_err)?[*vertex_index],
+            .tree()
+            .ok_or_else(|| web_error("wrong_kind", "selected series is not a tree"))?;
+        result["index"] = serde_json::json!(point_index);
+        result["distance"] = match tree.distance_column(series) {
+            Some(column) => {
+                let values = self
+                    .renderer
+                    .web_read_selection_samples(known, &[(column.clone(), *point_index)])?;
+                serde_json::json!(values[0].is_finite().then_some(values[0]))
+            }
+            None => serde_json::Value::Null,
         };
-        result["index"] = serde_json::json!(vertex_index);
-        result["id"] = serde_json::json!(vertex.id);
-        result["role"] = serde_json::to_value(vertex.role).map_err(js_err)?;
-        result["position"] = serde_json::json!(position);
-        result["placed"] = serde_json::json!(vertex.at.is_some());
         Ok(())
     }
 
-    fn feynman_propagator_details(
+    fn mesh_triangle_details(
         &self,
-        series: &SeriesConfig,
-        propagator_index: &usize,
-        result: &mut serde_json::Value,
-    ) -> Result<(), JsValue> {
-        let diagram = series
-            .render_type
-            .feynman()
-            .ok_or_else(|| web_error("wrong_kind", "selected series is not a Feynman diagram"))?;
-        let propagator = diagram
-            .propagators
-            .get(*propagator_index)
-            .ok_or_else(|| web_error("stale", "selected propagator no longer exists"))?;
-        result["index"] = serde_json::json!(propagator_index);
-        result["id"] = serde_json::json!(propagator.id);
-        result["from"] = serde_json::json!(propagator.from);
-        result["to"] = serde_json::json!(propagator.to);
-        result["particle"] = serde_json::to_value(propagator.particle).map_err(js_err)?;
-        result["bend"] = serde_json::json!(propagator.bend);
-        Ok(())
-    }
-
-    fn feynman_label_details(
-        &self,
-        series: &SeriesConfig,
-        part: &renderer::FeynmanLabelPart,
-        index: &usize,
-        result: &mut serde_json::Value,
-    ) -> Result<(), JsValue> {
-        let diagram = series
-            .render_type
-            .feynman()
-            .ok_or_else(|| web_error("wrong_kind", "selected series is not a Feynman diagram"))?;
-        let offset = diagram
-            .label_offset(*part, *index)
-            .ok_or_else(|| web_error("stale", "selected label no longer exists"))?;
-        result["index"] = serde_json::json!(index);
-        result["part"] = serde_json::to_value(part).map_err(js_err)?;
-        result["offset"] = serde_json::json!(offset);
-        Ok(())
-    }
-
-    async fn mesh_triangle_details(
-        &self,
+        known: &mut SelectionReads,
         series: &SeriesConfig,
         triangle_index: &usize,
         result: &mut serde_json::Value,
@@ -987,9 +1050,10 @@ impl FiggyChart {
         let first = triangle_index
             .checked_mul(3)
             .ok_or_else(|| web_error("stale", "selected triangle is outside the mesh"))?;
-        let corners = self
-            .read_handle_indices(&[(indices, first), (indices, first + 1), (indices, first + 2)])
-            .await?;
+        let corners = self.renderer.web_read_handle_indices(
+            known,
+            &[(indices, first), (indices, first + 1), (indices, first + 2)],
+        )?;
         let faces = mesh.values.at == renderer::MeshValueLocation::Faces;
         // On a 3D chart the triangle's heights too (#210), read last.
         let height = self
@@ -1016,7 +1080,9 @@ impl FiggyChart {
             count += 3;
             count - 3
         });
-        let values = self.read_selection_samples(&samples[..count]).await?;
+        let values = self
+            .renderer
+            .web_read_selection_samples(known, &samples[..count])?;
         let finite = |v: f64| v.is_finite().then_some(v);
         result["index"] = serde_json::json!(triangle_index);
         result["vertices"] = serde_json::json!(corners);
@@ -1038,6 +1104,347 @@ impl FiggyChart {
             result["z"] = triple(at);
         }
         result["at"] = serde_json::json!(mesh.values.at);
+        Ok(())
+    }
+}
+
+impl ChartCtx<'_> {
+    fn polygon_details(
+        &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        polygon_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let polygons = series
+            .render_type
+            .polygons()
+            .ok_or_else(|| web_error("wrong_kind", "selected series is not a polygon series"))?;
+        result["index"] = serde_json::json!(polygon_index);
+        let Some(column) = polygons.polygon_column() else {
+            return Ok(());
+        };
+        let value = self
+            .renderer
+            .web_read_selection_samples(known, &[(column.to_string(), *polygon_index)])?[0];
+        let finite = value.is_finite().then_some(value);
+        match &polygons.color_by {
+            renderer::PolygonColor::Category { categories, .. } => {
+                let index = finite.map(f64::round).filter(|k| *k >= 0.0);
+                let category = index.and_then(|k| categories.get(k as usize));
+                result["category_index"] = serde_json::json!(index.map(|k| k as u64));
+                result["category"] = serde_json::json!(category.map(|c| c.name.as_str()));
+            }
+            _ => result["value"] = serde_json::json!(finite),
+        }
+        Ok(())
+    }
+}
+
+/// The page-level calls of this file (#722): they read and write the
+/// renderer only, never a chart's state.
+pub(in crate::web) trait SelectionDetailsPage {
+    fn web_histogram_bin_details(
+        &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        bin_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue>;
+    fn web_matrix_cell_details(
+        &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        x_index: &usize,
+        y_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue>;
+    fn web_feynman_vertex_details(
+        &self,
+        series: &SeriesConfig,
+        vertex_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue>;
+    fn web_feynman_propagator_details(
+        &self,
+        series: &SeriesConfig,
+        propagator_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue>;
+    fn web_feynman_label_details(
+        &self,
+        series: &SeriesConfig,
+        part: &renderer::FeynmanLabelPart,
+        index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue>;
+    fn web_molecule_bond_details(
+        &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        bond_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue>;
+}
+
+impl SelectionDetailsPage for WindowedRenderer<'static> {
+    fn web_histogram_bin_details(
+        &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        bin_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let renderer::DataRenderType::Histogram(renderer::HistogramSeries { bar, .. }) =
+            &series.render_type
+        else {
+            return Err(web_error(
+                "wrong_kind",
+                "selected series is not a histogram",
+            ));
+        };
+        let (edges, heights) = match bar.orientation {
+            renderer::data_config::BarOrientation::Vertical => (&series.x_column, &series.y_column),
+            renderer::data_config::BarOrientation::Horizontal => {
+                (&series.y_column, &series.x_column)
+            }
+        };
+        let values = self.web_read_selection_samples(
+            known,
+            &[
+                (edges.clone(), *bin_index),
+                (edges.clone(), bin_index + 1),
+                (heights.clone(), *bin_index),
+            ],
+        )?;
+        result["index"] = serde_json::json!(bin_index);
+        result["bin_start"] = serde_json::json!(values[0]);
+        result["bin_end"] = serde_json::json!(values[1]);
+        result["value"] = serde_json::json!(values[2]);
+        result["orientation"] = serde_json::json!(bar.orientation);
+        Ok(())
+    }
+
+    fn web_matrix_cell_details(
+        &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        x_index: &usize,
+        y_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        use renderer::data_config::{GridLayout, MatrixOrientation};
+        // A field's matrix, or a grid vector's `u` grid with its `v`
+        // grid and colour grid beside it.
+        let image = series.render_type.rgb_image();
+        let (matrix, vector) = match &series.render_type {
+            DataRenderType::Field(renderer::data_config::FieldSeries { matrix, .. }) => {
+                (matrix, None)
+            }
+            // An image's lattice is its red grid's; the green and
+            // blue values are read beside it (#139).
+            DataRenderType::RgbImage(RgbImageSeries { red, .. }) => (red, None),
+            rt => match vector_columns(rt) {
+                Some(VectorColumns::Grid { u, v, color }) => (u, Some((v, color))),
+                _ => return Err(web_error("wrong_kind", "selected series is not a grid")),
+            },
+        };
+        let across_x = matches!(matrix.orientation, MatrixOrientation::ColumnsAreY);
+        let column_index = if across_x { *y_index } else { *x_index };
+        let sample_index = if across_x { *x_index } else { *y_index };
+        let grid_column = |grid: &renderer::data_config::MatrixRef| {
+            grid.columns
+                .get(column_index)
+                .cloned()
+                .ok_or_else(|| web_error("stale", "selected cell no longer exists"))
+        };
+        let mut samples = vec![
+            (series.x_column.clone(), *x_index),
+            (series.y_column.clone(), *y_index),
+            (grid_column(matrix)?, sample_index),
+        ];
+        let edges = matches!(matrix.grid_layout, GridLayout::Edges);
+        if edges {
+            samples.extend([
+                (series.x_column.clone(), x_index + 1),
+                (series.y_column.clone(), y_index + 1),
+            ]);
+        }
+        // A hexagonal grid's odd columns are raised by half the row
+        // pitch (#134): the centre reported is the raised one.
+        let hexagonal = matches!(matrix.grid_layout, GridLayout::Hexagonal);
+        if hexagonal {
+            samples.extend([(series.y_column.clone(), 0), (series.y_column.clone(), 1)]);
+        }
+        if let Some((v, color)) = vector {
+            samples.push((grid_column(v)?, sample_index));
+            if let Some(color) = color {
+                samples.push((grid_column(color)?, sample_index));
+            }
+        }
+        if let Some([_, green, blue]) = image {
+            samples.push((grid_column(green)?, sample_index));
+            samples.push((grid_column(blue)?, sample_index));
+        }
+        // A surface coloured by a second grid also reports the value
+        // its colour came from.
+        let surface_color = series
+            .render_type
+            .surface_style()
+            .and_then(|style| style.color_matrix.as_ref())
+            .filter(|_| vector.is_none());
+        if let Some(color) = surface_color {
+            samples.push((grid_column(color)?, sample_index));
+        }
+        let values = self.web_read_selection_samples(known, &samples)?;
+        result["x_index"] = serde_json::json!(x_index);
+        result["y_index"] = serde_json::json!(y_index);
+        result["x"] = serde_json::json!(if edges {
+            (values[0] + values[3]) * 0.5
+        } else {
+            values[0]
+        });
+        result["y"] = serde_json::json!(if edges {
+            (values[1] + values[4]) * 0.5
+        } else if hexagonal {
+            values[1] + (x_index % 2) as f64 * (values[4] - values[3]) * 0.5
+        } else {
+            values[1]
+        });
+        let mut next = if edges || hexagonal { 5 } else { 3 };
+        match vector {
+            None if image.is_some() => {
+                result["red"] = serde_json::json!(values[2]);
+                result["green"] = serde_json::json!(values[next]);
+                result["blue"] = serde_json::json!(values[next + 1]);
+            }
+            None => {
+                result["value"] = serde_json::json!(values[2]);
+                if surface_color.is_some() {
+                    result["color_value"] = serde_json::json!(values[next]);
+                }
+            }
+            Some((_, color)) => {
+                result["u"] = serde_json::json!(values[2]);
+                result["v"] = serde_json::json!(values[next]);
+                next += 1;
+                if color.is_some() {
+                    result["color_value"] = serde_json::json!(values[next]);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn web_feynman_vertex_details(
+        &self,
+        series: &SeriesConfig,
+        vertex_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let diagram = series
+            .render_type
+            .feynman()
+            .ok_or_else(|| web_error("wrong_kind", "selected series is not a Feynman diagram"))?;
+        let vertex = diagram
+            .vertices
+            .get(*vertex_index)
+            .ok_or_else(|| web_error("stale", "selected vertex no longer exists"))?;
+        // The wrapper commits every layout on registration, so this
+        // reads `at` without allocating; a host-built document
+        // without it lays the diagram out once.
+        let position = match vertex.at {
+            Some(at) => at,
+            #[cfg(feature = "feynman")]
+            None => diagram.positions().map_err(js_err)?[*vertex_index],
+            #[cfg(not(feature = "feynman"))]
+            None => {
+                return Err(web_error(
+                    "unsupported",
+                    "Feynman diagrams need the `feynman` feature",
+                ));
+            }
+        };
+        result["index"] = serde_json::json!(vertex_index);
+        result["id"] = serde_json::json!(vertex.id);
+        result["role"] = serde_json::to_value(vertex.role).map_err(js_err)?;
+        result["position"] = serde_json::json!(position);
+        result["placed"] = serde_json::json!(vertex.at.is_some());
+        Ok(())
+    }
+
+    fn web_feynman_propagator_details(
+        &self,
+        series: &SeriesConfig,
+        propagator_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let diagram = series
+            .render_type
+            .feynman()
+            .ok_or_else(|| web_error("wrong_kind", "selected series is not a Feynman diagram"))?;
+        let propagator = diagram
+            .propagators
+            .get(*propagator_index)
+            .ok_or_else(|| web_error("stale", "selected propagator no longer exists"))?;
+        result["index"] = serde_json::json!(propagator_index);
+        result["id"] = serde_json::json!(propagator.id);
+        result["from"] = serde_json::json!(propagator.from);
+        result["to"] = serde_json::json!(propagator.to);
+        result["particle"] = serde_json::to_value(propagator.particle).map_err(js_err)?;
+        result["bend"] = serde_json::json!(propagator.bend);
+        Ok(())
+    }
+
+    fn web_feynman_label_details(
+        &self,
+        series: &SeriesConfig,
+        part: &renderer::FeynmanLabelPart,
+        index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let diagram = series
+            .render_type
+            .feynman()
+            .ok_or_else(|| web_error("wrong_kind", "selected series is not a Feynman diagram"))?;
+        let offset = diagram
+            .label_offset(*part, *index)
+            .ok_or_else(|| web_error("stale", "selected label no longer exists"))?;
+        result["index"] = serde_json::json!(index);
+        result["part"] = serde_json::to_value(part).map_err(js_err)?;
+        result["offset"] = serde_json::json!(offset);
+        Ok(())
+    }
+
+    fn web_molecule_bond_details(
+        &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        bond_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let bonds = series
+            .render_type
+            .molecule()
+            .and_then(|molecule| molecule.bonds.as_ref())
+            .ok_or_else(|| web_error("wrong_kind", "selected series has no molecule bonds"))?;
+        let mut samples: [(String, usize); 3] = Default::default();
+        samples[0] = (bonds.from.clone(), *bond_index);
+        samples[1] = (bonds.to.clone(), *bond_index);
+        let count = match &bonds.order {
+            Some(order) => {
+                samples[2] = (order.clone(), *bond_index);
+                3
+            }
+            None => 2,
+        };
+        let values = self.web_read_selection_samples(known, &samples[..count])?;
+        let atom = |v: f64| (v.is_finite() && v >= 0.0 && v.fract() == 0.0).then_some(v as u64);
+        result["index"] = serde_json::json!(bond_index);
+        result["atoms"] = serde_json::json!([atom(values[0]), atom(values[1])]);
+        if count == 3 {
+            result["order"] = serde_json::json!(values[2].is_finite().then_some(values[2]));
+        }
         Ok(())
     }
 }

@@ -10,30 +10,29 @@ use super::*;
 /// [`Self::owners`] plus one, and 0 where no series inks it. Ownership only,
 /// no colour.
 ///
-/// It is drawn series by series in the frame's order, every series'
+/// It is recorded series by series in the frame's order, every series'
 /// fill and then every series' body, each drawn on its own with its own
 /// pipelines; the resolve pass then writes its slot where it inked, so a
 /// later pass overwrites an earlier one and a marker over a later series'
 /// fill keeps the marker's series. A 3D panel keeps its depth
 /// between the series, so a surface behind an earlier one leaves it the
-/// owner. It costs 4 bytes per panel pixel, and drawing it one panel
+/// owner. It costs 4 bytes per panel pixel, and recording it one panel
 /// pass and one resolve pass per series (one more of each for a series
-/// with a fill), once per display key, when a pick first reads it.
+/// with a fill), at the first pick after a display key change.
 ///
-/// Every panel of a registered chart has one, whatever its draw style:
-/// each layer of a layered document (overlays, subplots, line offset
-/// members) is its own panel. The on-screen prepare checks it against its
-/// [`ResidentDisplayKey`], which is the resident display's invalidation,
-/// and on a change keeps the frame's series as a [`PendingInk`] instead of
-/// drawing (#692): a host that never picks never pays for the draw, and a
-/// drag that changes the key every frame pays for it once, at the pick.
-/// An export never touches it.
+/// Every panel of a registered chart that has been picked has one, whatever
+/// its draw style: each layer of a layered document (overlays, subplots,
+/// line offset members) is its own panel. It is drawn on demand (#569): the
+/// on-screen prepare never draws it, and the pick that reads it
+/// ([`Renderer::refresh_ink_masks`]) first draws each panel whose
+/// [`ResidentDisplayKey`] changed since its mask was drawn, which is the
+/// resident display's invalidation. A frame nothing picks draws no mask; an
+/// export never touches one.
 ///
-/// A mask is keyed by its chart and panel, not by the view the chart is
-/// drawn into: a chart shown in several views at once has the mask of its
-/// most recent on-screen prepare. It goes with its chart
-/// ([`ChartMut::remove`]) or a panel the chart no longer draws as; a
-/// live chart's mask is in use, so
+/// A mask is keyed by its chart and panel, not by a view: it is drawn at
+/// the chart's display placement, as the on-screen prepare draws the chart.
+/// It goes with its chart ([`ChartMut::remove`]) or a panel the chart no
+/// longer draws as; a live chart's mask is in use, so
 /// [`Renderer::release_unused_pool_memory`] keeps it.
 pub(in crate::renderer) struct InkMask {
     pub(in crate::renderer) chart: ChartId,
@@ -50,16 +49,10 @@ pub(in crate::renderer) struct InkMask {
     /// `owners[k - 1]`. One entry per series the panel draws, shared with
     /// the picks that read the mask.
     pub(in crate::renderer) owners: Arc<[crate::gpu_pick::InkSeries]>,
-    /// What the mask is drawn from: the series of the last on-screen
-    /// prepare that checked it (#692). Kept after a pick draws part of the
-    /// mask, so a later pick elsewhere can draw its own part. `None` once
-    /// the pool was laid out again or the target pipelines rebuilt, until
-    /// the next on-screen prepare.
-    pub(in crate::renderer) pending: Option<PendingInk>,
     /// The box of the mask, in mask texels, that holds this key's ink
-    /// (#692): `None` while nothing is drawn. A pick draws only around its
-    /// own read window, which is all it reads; outside the box the mask is
-    /// 0 and is never read.
+    /// (#692): `None` while nothing of this key is drawn. A pick draws only
+    /// around its own read window, which is all it reads; outside the box
+    /// the mask is 0 and is never read.
     pub(in crate::renderer) drawn: Option<Rect>,
 }
 
@@ -68,14 +61,25 @@ pub(in crate::renderer) struct InkMask {
 /// before drew. Not a cap; a wider read window draws a wider box.
 const INK_BOX_MIN: u32 = 256;
 
-/// The texels of a `(w, h)` mask that a pick's read window `bounds`
-/// (canvas texels, as [`crate::gpu_pick::InkRead::bounds`]) covers, the
-/// mask placed at `origin`; `None` when they do not meet.
-fn ink_window(bounds: [i64; 4], origin: [i64; 2], (w, h): (u32, u32)) -> Option<Rect> {
-    let x0 = (bounds[0] - origin[0]).max(0);
-    let y0 = (bounds[1] - origin[1]).max(0);
-    let x1 = (bounds[2] - origin[0]).min(i64::from(w));
-    let y1 = (bounds[3] - origin[1]).min(i64::from(h));
+/// The texels of a `(w, h)` mask placed at `origin` that a pick's read
+/// window `bounds` (canvas texels, [`crate::gpu_pick::InkRead::bounds`])
+/// covers: the whole mask for `None` (a warm-up that reads no window yet),
+/// and `None` when they do not meet.
+pub(in crate::renderer) fn ink_window(
+    bounds: Option<[i64; 4]>,
+    origin: [i64; 2],
+    (w, h): (u32, u32),
+) -> Option<Rect> {
+    let [bx0, by0, bx1, by1] = bounds.unwrap_or([
+        origin[0],
+        origin[1],
+        origin[0] + i64::from(w),
+        origin[1] + i64::from(h),
+    ]);
+    let x0 = (bx0 - origin[0]).max(0);
+    let y0 = (by0 - origin[1]).max(0);
+    let x1 = (bx1 - origin[0]).min(i64::from(w));
+    let y1 = (by1 - origin[1]).min(i64::from(h));
     if x0 >= x1 || y0 >= y1 {
         return None;
     }
@@ -89,7 +93,7 @@ fn ink_window(bounds: [i64; 4], origin: [i64; 2], (w, h): (u32, u32)) -> Option<
 }
 
 /// Whether `outer` holds every texel of `inner`.
-fn ink_box_holds(outer: &Rect, inner: &Rect) -> bool {
+pub(in crate::renderer) fn ink_box_holds(outer: &Rect, inner: &Rect) -> bool {
     let end = |a: u32, b: u32| u64::from(a) + u64::from(b);
     outer.x <= inner.x
         && outer.y <= inner.y
@@ -100,7 +104,7 @@ fn ink_box_holds(outer: &Rect, inner: &Rect) -> bool {
 /// The box drawn for read window `window` of a `(w, h)` mask: the window
 /// widened about its centre to [`INK_BOX_MIN`] on each axis, inside the
 /// mask.
-fn ink_box(window: Rect, (w, h): (u32, u32)) -> Rect {
+pub(in crate::renderer) fn ink_box(window: Rect, (w, h): (u32, u32)) -> Rect {
     let axis = |start: u32, len: u32, size: u32| {
         // The window lies inside the mask, so `len <= size`.
         let want = len.max(INK_BOX_MIN).min(size);
@@ -116,204 +120,6 @@ fn ink_box(window: Rect, (w, h): (u32, u32)) -> Rect {
         y,
         width,
         height,
-    }
-}
-
-/// A panel's ink mask draw, deferred from the on-screen prepare to the first
-/// pick that reads the mask (#692). It shares the frame's prepared series and
-/// piece transforms (refcounted GPU handles, no value copied, rule 2), so a
-/// later edit of the chart does not change what it draws; the next prepare
-/// that changes the key replaces it. Recorded only while the pool layout and
-/// the target pipelines it was prepared against are current (the mask's
-/// [`ResidentDisplayKey`] holds both generations): a relayout retires the
-/// pool buffer its layers bind.
-pub(in crate::renderer) struct PendingInk {
-    pub(in crate::renderer) series: Arc<Vec<PreparedSeries>>,
-    pub(in crate::renderer) piece_transforms: Arc<PieceTransforms>,
-    /// The panel's data pieces, relative to the panel.
-    pub(in crate::renderer) pieces: super::composite::DataPieces,
-    /// Whether the panel draws with depth and stencil (a 3D camera or a
-    /// stencil clip).
-    pub(in crate::renderer) depth: bool,
-    /// Keeps the view's transform uniform, which the series bind, alive
-    /// until the draw is recorded: the host may drop the view between the
-    /// prepare and the first pick (#692).
-    pub(in crate::renderer) _transform_charge: crate::gpu_memory::SharedCharge,
-}
-
-impl Renderer {
-    /// Draw the parts of chart `id`'s ink masks that a pick reading the
-    /// canvas texels `bounds` ([`crate::gpu_pick::InkRead::bounds`]) needs
-    /// (#692), all in one submission batched by
-    /// [`INK_MASK_PASSES_PER_SUBMIT`] passes: each series of a panel on its
-    /// own into a transient transparent target, as the resident display
-    /// draws it, and after each the resolve pass that writes its slot where
-    /// it inked, so the topmost owner is left. Every pass is scissored to
-    /// the mask's box ([`ink_box`]) around the read window, so a pick
-    /// shades only the texels it can read. A mask whose box already holds
-    /// the window is not drawn again. A mask that cannot be drawn (the pool
-    /// was laid out again, or the target pipelines rebuilt, since its
-    /// prepare) keeps the box it holds; one whose box misses the window is
-    /// dropped: that panel has no ink until the chart's next on-screen
-    /// prepare.
-    pub(in crate::renderer) fn record_pending_ink(&mut self, id: ChartId, bounds: [i64; 4]) {
-        let (pool_layout, target_pipelines) = (
-            self.pool.layout_generation(),
-            self.target_pipeline_generation,
-        );
-        let window = |mask: &InkMask| {
-            ink_window(
-                bounds,
-                [i64::from(mask.panel_rect.x), i64::from(mask.panel_rect.y)],
-                mask.key.size,
-            )
-        };
-        let held = |mask: &InkMask, window: &Rect| {
-            mask.drawn
-                .as_ref()
-                .is_some_and(|box_| ink_box_holds(box_, window))
-        };
-        self.ink_masks.retain_mut(|mask| {
-            if mask.chart != id {
-                return true;
-            }
-            if mask.key.pool_layout_generation != pool_layout
-                || mask.key.target_pipeline_generation != target_pipelines
-            {
-                mask.pending = None;
-            }
-            mask.pending.is_some() || window(mask).is_none_or(|window| held(mask, &window))
-        });
-        if !self.ink_masks.iter().any(|mask| {
-            mask.chart == id
-                && mask.pending.is_some()
-                && window(mask).is_some_and(|window| !held(mask, &window))
-        }) {
-            return;
-        }
-        let pipeline = self.ink_mask_pipeline.get_or_insert_with(|| {
-            InkMaskPipeline::new(&self.device, self.pipeline_cache.as_ref())
-        });
-        let new_encoder = |device: &wgpu::Device| {
-            device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("panel ink masks"),
-            })
-        };
-        let mut encoder: Option<wgpu::CommandEncoder> = None;
-        // Series passes recorded into the current command buffer.
-        let mut batched = 0usize;
-        for mask in self.ink_masks.iter_mut().filter(|mask| mask.chart == id) {
-            let Some(window) = window(mask).filter(|window| !held(mask, window)) else {
-                continue;
-            };
-            let Some(pending) = mask.pending.as_ref() else {
-                continue;
-            };
-            let clip = ink_box(window, mask.key.size);
-            mask.drawn = Some(clip);
-            #[cfg(test)]
-            {
-                self.ink_mask_draws += 1;
-            }
-            let (w, h) = mask.key.size;
-            // The data layer, drawn as the resident display draws it, into
-            // targets that live until the submission completes.
-            let layer = super::prepare::panel_texture(
-                &self.device,
-                &self.gpu_ledger,
-                "panel ink layer",
-                (w, h),
-                1,
-                self.surface_format,
-                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            );
-            let msaa = (self.target_sample_count > 1).then(|| {
-                super::prepare::panel_texture(
-                    &self.device,
-                    &self.gpu_ledger,
-                    "panel ink layer",
-                    (w, h),
-                    self.target_sample_count,
-                    self.surface_format,
-                    wgpu::TextureUsages::RENDER_ATTACHMENT,
-                )
-            });
-            let depth = pending.depth.then(|| {
-                super::prepare::create_composite_depth(
-                    &self.device,
-                    &self.gpu_ledger,
-                    (w, h),
-                    self.target_sample_count,
-                )
-            });
-            let layer_view = layer.create_view(&Default::default());
-            let msaa_view = msaa
-                .as_ref()
-                .map(|texture| texture.create_view(&Default::default()));
-            let depth_view = depth
-                .as_ref()
-                .map(|texture| texture.create_view(&Default::default()));
-            let encoder = encoder.get_or_insert_with(|| new_encoder(&self.device));
-            let series_list: Vec<_> = pending.series.iter().map(PreparedSeries::layers).collect();
-            let own = own_piece_layers(&pending.series, &pending.piece_transforms);
-            let all = super::composite::PieceSeries::of(&series_list, &own);
-            let source = pipeline.source(&self.device, &layer_view);
-            let mask_view = mask.texture.create_view(&Default::default());
-            // A panel without series is cleared to no ink.
-            if series_list.is_empty() {
-                pipeline.record(encoder, &source, &mask_view, 0, true, clip);
-            }
-            // Each series alone, in the frame's order: every series' fills,
-            // then every series' bodies. Its slot overwrites what was
-            // recorded before wherever it inks, so a marker over a later
-            // series' fill stays the owner. A 3D panel keeps its depth from
-            // pass to pass. A series with no fill skips the fill step.
-            let mut first = true;
-            for steps in [
-                super::prepare::CompositeSteps::Fills,
-                super::prepare::CompositeSteps::Bodies,
-            ] {
-                for (index, slot) in (0..series_list.len()).zip(1u32..) {
-                    let layers = &series_list[index];
-                    if steps == super::prepare::CompositeSteps::Fills
-                        && layers.area.is_none()
-                        && layers.region.is_none()
-                    {
-                        continue;
-                    }
-                    super::prepare::draw_panel_composite(
-                        encoder,
-                        super::prepare::PanelCompositeTargets {
-                            color: msaa_view.as_ref().unwrap_or(&layer_view),
-                            resolve: msaa_view.as_ref().map(|_| &layer_view),
-                            depth: depth_view.as_ref(),
-                            depth_carried: Some(!first),
-                            clip: Some(clip),
-                        },
-                        (w, h),
-                        &pending.pieces,
-                        all.series(index),
-                        steps,
-                    );
-                    pipeline.record(encoder, &source, &mask_view, slot, first, clip);
-                    first = false;
-                    // The passes go out in batches, so no command buffer
-                    // grows with the series count: a long one can trip a
-                    // driver's per-command-buffer time limit (Metal's
-                    // watchdog lost the device at 5,000 series in one). The
-                    // batch size is not a cap; every series is recorded.
-                    batched += 1;
-                    if batched == super::prepare::INK_MASK_PASSES_PER_SUBMIT {
-                        let full = std::mem::replace(encoder, new_encoder(&self.device));
-                        self.queue.submit([full.finish()]);
-                        batched = 0;
-                    }
-                }
-            }
-        }
-        if let Some(encoder) = encoder {
-            self.queue.submit([encoder.finish()]);
-        }
     }
 }
 
@@ -434,6 +240,278 @@ impl InkMaskPipeline {
         pass.set_bind_group(0, source, &[]);
         // The slot is the instance index, so the pass needs no buffer.
         pass.draw(0..3, slot..slot + 1);
+    }
+}
+
+/// What the resident preparation of registered charts is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::renderer) enum ResidentPrepare {
+    /// A frame the host paints: resident displays, the frame's own state,
+    /// and no ink mask.
+    Screen,
+    /// The ink masks a pick is about to read (#569): the stale masks, and
+    /// nothing a frame owns. Each is drawn around the canvas texels the
+    /// pick reads (#692, [`crate::gpu_pick::InkRead::bounds`]); `None`
+    /// draws whole masks (the pick warm-up).
+    Ink(Option<[i64; 4]>),
+}
+
+/// The generations a chart's ink masks were last brought up to date at
+/// (#569). While none has moved, nothing a mask is drawn from has changed,
+/// and a pick reads the masks without preparing the chart again. It is a
+/// staleness check only ("Identity and staleness checks" in
+/// `ARCHITECTURE.md`, the generation row): a mask is found by its chart and
+/// panel. It is conservative: an upload of a column the chart does not read
+/// moves it, and the preparation that follows finds every
+/// [`ResidentDisplayKey`] unchanged and draws nothing.
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::renderer) struct InkStamp {
+    /// The chart's document, series, display placement and selection.
+    desired: RenderRevision,
+    data: RenderRevision,
+    /// The pool's allocation epoch counter: one per upload of any column.
+    uploads: u64,
+    pool_layout_generation: u64,
+    target_pipeline_generation: u64,
+    font_generation: u64,
+    shader_set: ShaderSet,
+    /// Whether a 3D panel's lighting pass may be drawn (#564).
+    lighting_ready: bool,
+    /// A browser's compile queue: a series is drawn once its pipelines
+    /// compiled (#299), so an ended compile can add one to a mask.
+    settled: u64,
+}
+
+impl Renderer {
+    /// How many panels' ink masks have been drawn. Test support.
+    #[cfg(any(test, feature = "test-internals"))]
+    #[doc(hidden)]
+    pub fn ink_mask_draw_count(&self) -> u64 {
+        self.ink_mask_draws
+    }
+
+    fn ink_stamp(&self, state: &ChartRenderState) -> InkStamp {
+        InkStamp {
+            desired: state.revisions.desired,
+            data: state.revisions.data,
+            uploads: self.pool.allocation_epoch_counter(),
+            pool_layout_generation: self.pool.layout_generation(),
+            target_pipeline_generation: self.target_pipeline_generation,
+            font_generation: crate::text_render::font_generation(),
+            shader_set: self.pipelines.shaders.set,
+            lighting_ready: self.lighting_ready(),
+            #[cfg(target_arch = "wasm32")]
+            settled: self
+                .compile_queue
+                .as_ref()
+                .map_or(0, |queue| queue.settled()),
+            #[cfg(not(target_arch = "wasm32"))]
+            settled: 0,
+        }
+    }
+
+    /// Bring the ink masks of registered chart `id` up to date for the
+    /// pick that is about to read them (#381, #569): the one point where a
+    /// mask is drawn.
+    ///
+    /// While the chart's [`InkStamp`] has not moved the masks are current
+    /// and nothing is done. Otherwise the chart is prepared as the
+    /// on-screen prepare prepares it ([`Self::prepare_resident`]: the same
+    /// state, display placement and series), into the chart's ink view, and
+    /// each panel whose [`ResidentDisplayKey`] changed is drawn again. The
+    /// passes are submitted here, so the read the pick submits next sees
+    /// them.
+    ///
+    /// A chart that was never shown has no masks (the pick is refused with
+    /// [`FiggyError::NotPrepared`], #498), and a chart drawn from a
+    /// streamed display keeps its own pick (rule 8): both are left alone,
+    /// as an unknown chart is, which the pick reports.
+    pub(in crate::renderer) fn refresh_ink_masks(
+        &mut self,
+        id: ChartId,
+        bounds: Option<[i64; 4]>,
+    ) -> Result<()> {
+        self.health.check()?;
+        // Fonts registered since the last frame move the chart's
+        // revisions, as they do before an on-screen prepare.
+        self.sync_external_invalidations()?;
+        let Some(state) = self.chart_states.get(&id) else {
+            return Ok(());
+        };
+        if !state.inked || self.chart_has_stream_surface(id) {
+            return Ok(());
+        }
+        // Current masks whose boxes hold the window this pick reads
+        // (#692).
+        let held = self
+            .ink_masks
+            .iter()
+            .filter(|mask| mask.chart == id)
+            .all(|mask| {
+                let origin = [i64::from(mask.panel_rect.x), i64::from(mask.panel_rect.y)];
+                ink_window(bounds, origin, mask.key.size).is_none_or(|window| {
+                    mask.drawn
+                        .as_ref()
+                        .is_some_and(|drawn| ink_box_holds(drawn, &window))
+                })
+            });
+        if held && state.ink_stamp == Some(self.ink_stamp(state)) {
+            return Ok(());
+        }
+        let kept = self
+            .chart_states
+            .get_mut(&id)
+            .and_then(|state| state.ink_view.take());
+        let view = self.ink_view(id, kept)?;
+        let prepared = self.prepare_resident(
+            &[RegisteredPanel {
+                chart_id: id,
+                view: &view,
+            }],
+            ResidentPrepare::Ink(bounds),
+        );
+        // The stamp is read after the preparation, which may itself have
+        // created pipelines; a failed one leaves the masks stale.
+        let stamp = self
+            .chart_states
+            .get(&id)
+            .filter(|_| prepared.is_ok())
+            .map(|state| self.ink_stamp(state));
+        if let Some(state) = self.chart_states.get_mut(&id) {
+            state.ink_view = Some(view);
+            state.ink_stamp = stamp;
+        }
+        prepared.map(|_| ())
+    }
+
+    /// The view chart `id`'s ink masks are prepared into (#569): `kept`
+    /// when it still has the chart's panels where the chart's display
+    /// placement puts them, a new one otherwise. It holds what a data
+    /// layer's draw reads, one transform uniform per panel laid out as
+    /// [`Self::create_chart_view`] lays them out, and no raster: its grid
+    /// and decoration textures are single transparent texels, and it is
+    /// never painted.
+    fn ink_view(&self, id: ChartId, kept: Option<ChartView>) -> Result<ChartView> {
+        let (config, panel_rect, scale) = self.chart_display_config(id)?;
+        let panels = expand_for_render(&config)?;
+        let places = panel_places(&config, &panels, panel_rect);
+        if let Some(view) = kept
+            && view.display_scale.to_bits() == scale.to_bits()
+            && view.overlay_views.len() + 1 == places.len()
+            && std::iter::once(&view)
+                .chain(&view.overlay_views)
+                .zip(&places)
+                .all(|(view, place)| view.panel_rect == place.rect)
+        {
+            // Each panel's start table follows the document (#645).
+            #[cfg(feature = "genomic")]
+            let mut view = view;
+            #[cfg(feature = "genomic")]
+            for (index, panel) in panels.iter().enumerate() {
+                let layer = if index == 0 {
+                    &mut view
+                } else {
+                    &mut view.overlay_views[index - 1]
+                };
+                data_render::GenomicStarts::refresh(
+                    &mut layer.genomic,
+                    &self.device,
+                    &self.queue,
+                    &self.gpu_ledger,
+                    &layer.transform_buffer,
+                    panel,
+                )?;
+            }
+            return Ok(view);
+        }
+        let mut places = panels.iter().zip(&places);
+        let (base, place) = places
+            .next()
+            .ok_or(FiggyError::internal("a document draws a base panel"))?;
+        let mut view = self.create_ink_panel_view(base, place.rect, scale)?;
+        view.overlay_views
+            .try_reserve_exact(panels.len() - 1)
+            .map_err(|error| FiggyError::StateAllocationFailed {
+                resource: "ink view panels",
+                reason: error.to_string(),
+            })?;
+        for (panel, place) in places {
+            view.overlay_views
+                .push(self.create_ink_panel_view(panel, place.rect, scale)?);
+        }
+        Ok(view)
+    }
+
+    /// One panel of an ink view: its transform uniform, and placeholders
+    /// for the rasters [`Self::create_panel_view`] draws.
+    fn create_ink_panel_view(
+        &self,
+        config: &Config,
+        panel_rect: Rect,
+        scale: f32,
+    ) -> Result<ChartView> {
+        let grid = self.create_layer_texture(&[0; 4], 1, 1)?;
+        let decoration = self.create_layer_texture(&[0; 4], 1, 1)?;
+        let transform = data_render::scatter_transform_from_config(config);
+        let transform_buffer = TrackedBuffer::new(
+            &self.gpu_ledger,
+            GpuResourceKind::Uniform,
+            data_render::create_scatter_transform_uniform_buffer(&self.device, &transform),
+        );
+        let transform_bg = data_render::create_scatter_transform_bind_group(
+            &self.device,
+            &self.transform_bgl,
+            &transform_buffer,
+        );
+        // The ink pass draws a genomic series through its genomic entry,
+        // so the panel has its start table (#645).
+        #[cfg(feature = "genomic")]
+        let mut genomic = None;
+        #[cfg(feature = "genomic")]
+        data_render::GenomicStarts::refresh(
+            &mut genomic,
+            &self.device,
+            &self.queue,
+            &self.gpu_ledger,
+            &transform_buffer,
+            config,
+        )?;
+        Ok(ChartView {
+            grid_texture: grid.texture,
+            grid_bind_group: grid.bind_group,
+            decoration_texture: decoration.texture,
+            decoration_bind_group: decoration.bind_group,
+            annotation_marks: Default::default(),
+            annotation_map: crate::annotation::AnnotationMap::empty(
+                crate::annotation::pixel_space_for_config(config),
+            ),
+            annotation_selected: None,
+            annotation_guides: crate::layout::SnapGuides::NONE,
+            annotation_rect: panel_rect,
+            layer_stamps: ChartViewLayerStamps {
+                grid: 1,
+                decoration: 1,
+                annotations: 1,
+            },
+            transform_buffer,
+            transform_bg,
+            #[cfg(feature = "genomic")]
+            genomic,
+            content_revision: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+            stream_revision: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+            panel_rect,
+            display_scale: scale,
+            grid_space_gen: None,
+            tick_warnings: Vec::new(),
+            legend_warnings: Vec::new(),
+            lattice_warnings: Vec::new(),
+            render_warnings: Vec::new(),
+            overlay_views: Vec::new(),
+            raster_key: None,
+            raster_generation: 1,
+            raster_source: None,
+            annotation_key: None,
+        })
     }
 }
 

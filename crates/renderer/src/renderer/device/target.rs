@@ -349,6 +349,14 @@ impl Renderer {
         self.surface_format
     }
 
+    /// The MSAA sample count the render pipelines target, beside
+    /// [`Self::surface_format`] (#722). A host that draws into its own
+    /// surfaces through [`Self::paint_prepared_to`] makes each colour
+    /// target, or its multisampled twin, at this count.
+    pub fn target_sample_count(&self) -> u32 {
+        self.target_sample_count
+    }
+
     /// Rebuild render-target pipelines if the host swap-chain format changed.
     ///
     /// Column data, chart views, textures, bind groups, styles, and buffers do
@@ -381,6 +389,8 @@ impl Renderer {
         // change does not re-eager unused data/mapped/ring pipelines.
         let had_precise = self.pipelines.precise.each_ref().map(Option::is_some);
         let had_ternary = self.pipelines.ternary.each_ref().map(Option::is_some);
+        let had_genomic = self.pipelines.genomic.each_ref().map(Option::is_some);
+        let had_ribbon = self.pipelines.ribbon.each_ref().map(Option::is_some);
         let had_view3d = self.pipelines.view3d.each_ref().map(Option::is_some);
         // The new set keeps the old one's shader set (#299).
         let set = self.pipelines.shaders.set;
@@ -419,6 +429,16 @@ impl Renderer {
         for kind in TernaryPipeline::ALL {
             if had_ternary[kind as usize] {
                 self.pipelines.ensure_ternary(kind, &layouts);
+            }
+        }
+        for kind in GenomicPipeline::ALL {
+            if had_genomic[kind as usize] {
+                self.pipelines.ensure_genomic(kind, &layouts);
+            }
+        }
+        for kind in RibbonPipeline::ALL {
+            if had_ribbon[kind as usize] {
+                self.pipelines.ensure_ribbon(kind, &layouts);
             }
         }
         for kind in View3dPipeline::ALL {
@@ -623,13 +643,13 @@ impl Renderer {
     }
 
     /// The completion of the work submitted so far.
-    pub(super) fn submitted_work_done(&self) -> crate::gpu_readback::Completion<()> {
+    pub(in crate::renderer) fn submitted_work_done(&self) -> crate::gpu_readback::Completion<()> {
         let (callback, done) = crate::gpu_readback::completion(&self.health);
         self.queue.on_submitted_work_done(move || callback(()));
         done
     }
 
-    pub(super) fn submitted_work_waited(
+    pub(in crate::renderer) fn submitted_work_waited(
         &self,
         waited: std::result::Result<(), crate::gpu_readback::ReadbackError>,
     ) -> Result<()> {
@@ -651,12 +671,16 @@ impl Renderer {
 
 /// Whether an axis needs the full shaders (#299): its breaks cut it (the
 /// axes whose transform holds a break table, `data_render::break_constants`)
-/// or it has a probability scale (`data_render::probability_code`).
+/// or it has a probability or Web Mercator scale
+/// (`data_render::probability_code`).
 fn axis_needs_full_shaders(axis: &AxisOptions) -> bool {
     axis.breaks
         .as_ref()
         .is_some_and(|breaks| !breaks.ranges.is_empty())
-        || matches!(axis.scale, crate::config::AxisScale::Probability(_))
+        || matches!(
+            axis.scale,
+            crate::config::AxisScale::Probability(_) | crate::config::AxisScale::WebMercator
+        )
 }
 
 /// Whether any layer of `config` uses a feature only the full shaders

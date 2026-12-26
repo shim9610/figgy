@@ -3,7 +3,7 @@ use crate::sink::Parts;
 use crate::text::MeasureText;
 
 use super::{
-    Config, RectF, Side, axis_anchor, axis_mut, axis_ref, colorbar_rect, point_on_rect_side,
+    Config, RectF, Side, axis_anchor, axis_mut, axis_ref, placed_colorbar_rect, point_on_rect_side,
     screen_offset_to_axis_title,
 };
 
@@ -359,7 +359,7 @@ impl Config {
             return self.nudge_axis(side, dx, dy);
         }
         if let Element::ColorBarAxis = element {
-            return self.nudge_colorbar_axis(dx, dy);
+            return self.nudge_colorbar_axis(measure, dx, dy);
         }
         if let Element::DataAreaEdge(side) = element {
             return self.nudge_data_area_edge(side, dx, dy);
@@ -379,7 +379,7 @@ impl Config {
             return self.nudge_data_area(dx, dy);
         }
         if let Element::ColorBarEdge(side) = element {
-            return self.nudge_colorbar_edge(side, dx, dy);
+            return self.nudge_colorbar_edge(side, measure, dx, dy);
         }
         let reject = NudgeResult::Rejected(NudgeReject::OutOfBounds);
         let (Some(previous), Some((local_dx, local_dy))) =
@@ -405,6 +405,76 @@ impl Config {
     /// the layout keeps its shape in non-negative coordinates. An edge move
     /// is rejected when the frame would lose its last pixel or the
     /// subplot's plot would not fit in it ([`Self::data_area`]).
+    /// A docked track's frame (#647) is placed by its dock, so a drag edits
+    /// the dock: moving the frame across its side moves the track away from
+    /// the plot or towards it (`gap`, at least 0); its outer edge resizes
+    /// its `thickness`, and its inner edge moves `gap` and `thickness`
+    /// together, so the outer edge stays. Along the side it is locked: a
+    /// move along it, and the two edges across it, are rejected, as is an
+    /// edit that changes nothing or leaves a thickness under
+    /// [`TrackDock::MIN_THICKNESS`](crate::layer::TrackDock::MIN_THICKNESS).
+    /// The caller places the tracks again.
+    fn nudge_docked_frame(
+        &mut self,
+        index: usize,
+        edge: Option<&Side>,
+        at: Option<[f32; 2]>,
+        dx: f32,
+        dy: f32,
+    ) -> NudgeResult {
+        let reject = NudgeResult::Rejected(NudgeReject::OutOfBounds);
+        let Some(mut dock) = self.subplots.get(index).and_then(|s| s.placed_dock()) else {
+            return reject;
+        };
+        let outer = dock.side.side();
+        // The pointer's whole-pixel step outward, away from the plot.
+        let (from, delta, sign) = match outer {
+            Side::Left => (at.map(|p| p[0]), dx, -1.0),
+            Side::Right => (at.map(|p| p[0]), dx, 1.0),
+            Side::Top => (at.map(|p| p[1]), dy, -1.0),
+            Side::Bottom => (at.map(|p| p[1]), dy, 1.0),
+        };
+        let step = match from {
+            Some(from) => (from + delta).round() - from.round(),
+            None => delta.round(),
+        };
+        if !step.is_finite() || step == 0.0 {
+            return reject;
+        }
+        let out = sign * step;
+        let inner = match outer {
+            Side::Left => Side::Right,
+            Side::Right => Side::Left,
+            Side::Top => Side::Bottom,
+            Side::Bottom => Side::Top,
+        };
+        match edge {
+            None => dock.gap = (dock.gap + out).max(0.0),
+            Some(side) if *side == outer => dock.thickness += out,
+            Some(side) if *side == inner => {
+                let moved = out.max(-dock.gap);
+                dock.gap += moved;
+                dock.thickness -= moved;
+            }
+            Some(_) => return reject,
+        }
+        let before = self.subplots[index].dock;
+        if Some(dock) == before
+            || !dock.thickness.is_finite()
+            || dock.thickness < crate::layer::TrackDock::MIN_THICKNESS
+        {
+            return reject;
+        }
+        self.subplots[index].dock = Some(dock);
+        // The placed track must keep a plot and a place on the canvas; one
+        // past the top or left edge shifts the document when it is placed.
+        if self.docked_origin(index).is_none() {
+            self.subplots[index].dock = before;
+            return reject;
+        }
+        NudgeResult::Moved
+    }
+
     fn nudge_subplot_frame(
         &mut self,
         element: &Element,
@@ -421,6 +491,9 @@ impl Config {
         let Some(rect) = self.subplots.get(index).map(|s| s.config.chart_area.0) else {
             return reject;
         };
+        if self.subplots[index].placed_dock().is_some() {
+            return self.nudge_docked_frame(index, edge, at, dx, dy);
+        }
         let step = |from: Option<f32>, delta: f32| -> i64 {
             let moved = match from {
                 Some(from) => (from + delta).round() - from.round(),
@@ -855,7 +928,7 @@ impl Config {
     /// strip without moving the strip, its title, the data area, or the z
     /// transform. Labels follow the line/ticks because they share
     /// `colorbar.axis.line_offset` in the renderer.
-    fn nudge_colorbar_axis(&mut self, dx: f32, dy: f32) -> NudgeResult {
+    fn nudge_colorbar_axis(&mut self, measure: &dyn MeasureText, dx: f32, dy: f32) -> NudgeResult {
         let Some(bar) = self.colorbar.as_ref() else {
             return NudgeResult::Rejected(NudgeReject::OutOfBounds);
         };
@@ -870,7 +943,7 @@ impl Config {
         let Ok(da) = self.data_area() else {
             return NudgeResult::Rejected(NudgeReject::OutOfBounds);
         };
-        let rect = colorbar_rect(&self.chart_area, &da, self.chart_title.top_margin, bar);
+        let rect = placed_colorbar_rect(self, &da, bar, measure);
         let new_offset = bar.axis.line_offset + d;
         // The axis runs along the strip's outer long edge, where
         // `point_on_rect_side` puts it.
@@ -917,7 +990,13 @@ impl Config {
     /// dragged, the strip is translated by the same pointer delta as the size
     /// change. That keeps the opposite edge fixed and puts the grabbed edge
     /// under the pointer instead of leaving it behind at the band anchor.
-    fn nudge_colorbar_edge(&mut self, side: Side, dx: f32, dy: f32) -> NudgeResult {
+    fn nudge_colorbar_edge(
+        &mut self,
+        side: Side,
+        measure: &dyn MeasureText,
+        dx: f32,
+        dy: f32,
+    ) -> NudgeResult {
         let Some(bar) = self.colorbar.as_ref() else {
             return NudgeResult::Rejected(NudgeReject::OutOfBounds);
         };
@@ -946,23 +1025,28 @@ impl Config {
             if new < 0.0 {
                 return NudgeResult::Rejected(NudgeReject::OutOfBounds);
             }
-            let dragged_outer_edge = bar.side == side;
-            let new_offset_x = if dragged_outer_edge && bar_vertical {
-                old_offset_x + dx
-            } else {
-                old_offset_x
+            // The edge across from the grabbed one stays where it is drawn.
+            // The layout pins a strip's outer edge to its band and a 3D
+            // chart's strip may be pinned by its inner edge next to the box
+            // instead (#578), so the offset that holds it is read from the
+            // strip as placed before and after the new thickness: an offset
+            // only translates the placed strip.
+            let held = |rect: RectF| match side {
+                Side::Left => rect.x + rect.width,
+                Side::Right => rect.x,
+                Side::Top => rect.y + rect.height,
+                Side::Bottom => rect.y,
             };
-            let new_offset_y = if dragged_outer_edge && !bar_vertical {
-                old_offset_y + dy
-            } else {
-                old_offset_y
+            let Ok(da) = self.data_area() else {
+                return NudgeResult::Rejected(NudgeReject::OutOfBounds);
             };
+            let before = held(placed_colorbar_rect(self, &da, bar, measure));
             // Growing the strip grows its band, which shrinks the data area —
             // so the same check `nudge_data_area_edge` makes applies, by the
             // same write-then-revert (no Config clone on a pointer-move path
             // beyond the base-panel expansion of a layered document).
-            // Thickness and the outer-handle offset are one transaction: a
-            // rejected resize must not leave the strip translated.
+            // Thickness and the offset are one transaction: a rejected
+            // resize must not leave the strip translated.
             // The bar was read above; a document without one rejects the
             // nudge, the same answer the rule gives at its start.
             {
@@ -970,17 +1054,28 @@ impl Config {
                     return NudgeResult::Rejected(NudgeReject::OutOfBounds);
                 };
                 bar.thickness_px = new;
-                bar.offset_x = new_offset_x;
-                bar.offset_y = new_offset_y;
             }
-            if self.data_area().is_err() {
-                let Some(bar) = self.colorbar.as_mut() else {
-                    return NudgeResult::Rejected(NudgeReject::OutOfBounds);
-                };
-                bar.thickness_px = old_thickness;
-                bar.offset_x = old_offset_x;
-                bar.offset_y = old_offset_y;
-                return NudgeResult::Rejected(NudgeReject::OutOfBounds);
+            let revert = |cfg: &mut Self| {
+                if let Some(bar) = cfg.colorbar.as_mut() {
+                    bar.thickness_px = old_thickness;
+                    bar.offset_x = old_offset_x;
+                    bar.offset_y = old_offset_y;
+                }
+                NudgeResult::Rejected(NudgeReject::OutOfBounds)
+            };
+            let (Ok(da), Some(bar)) = (self.data_area(), self.colorbar.as_ref()) else {
+                return revert(self);
+            };
+            let shift = before - held(placed_colorbar_rect(self, &da, bar, measure));
+            if !shift.is_finite() {
+                return revert(self);
+            }
+            if let Some(bar) = self.colorbar.as_mut() {
+                if bar_vertical {
+                    bar.offset_x = old_offset_x + shift;
+                } else {
+                    bar.offset_y = old_offset_y + shift;
+                }
             }
             return NudgeResult::Moved;
         }

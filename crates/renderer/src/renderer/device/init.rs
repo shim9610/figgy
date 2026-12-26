@@ -127,6 +127,7 @@ impl Renderer {
         })?;
 
         let texture_bgl = data_render::create_texture_bind_group_layout(&device);
+        let mark_bindings = crate::annotation_marks::MarkBindings::new(&device, &gpu_ledger);
         let transform_bgl = data_render::create_scatter_transform_bind_group_layout(&device);
         let style_bgl = data_render::create_style_bind_group_layout(&device);
         let per_point_style_map_bgl =
@@ -152,7 +153,9 @@ impl Renderer {
         let surface_bgl = data_render::surface_mesh::create_surface_data_bind_group_layout(&device);
         let region_bgl =
             data_render::ternary_region::create_ternary_region_bind_group_layout(&device);
+        let polygon_bgl = data_render::polygon::create_polygon_bind_group_layout(&device);
         let vector_bgl = data_render::vector::create_vector_data_bind_group_layout(&device);
+        let molecule_bgl = data_render::molecule::create_molecule_data_bind_group_layout(&device);
         let category_bar_data_bgl =
             data_render::create_category_bar_data_bind_group_layout(&device);
         let parallel_bgl = data_render::create_parallel_data_bind_group_layout(&device);
@@ -209,6 +212,7 @@ impl Renderer {
             errorbar_extent_engine: None,
             target_sample_count,
             target_pipeline_generation: 1,
+            mark_bindings,
             texture_bgl,
             transform_bgl,
             style_bgl,
@@ -216,6 +220,7 @@ impl Renderer {
             point_value_map_bgl,
             neutral_point_value_map_bg,
             neutral_point_value_map_buffers,
+            vector_emit: None,
             _neutral_point_value_map_charge: neutral_point_value_map_charge,
             view3d_value_map_bgl,
             data_selection_bgl,
@@ -223,7 +228,9 @@ impl Renderer {
             field_bgl,
             surface_bgl,
             region_bgl,
+            polygon_bgl,
             vector_bgl,
+            molecule_bgl,
             category_bar_data_bgl,
             parallel_bgl,
             value_label_bgl,
@@ -236,12 +243,15 @@ impl Renderer {
             resident_display_serial: 0,
             ink_masks: Vec::new(),
             ink_mask_pipeline: None,
-            #[cfg(test)]
+            hex_lattice_pipeline: None,
+            #[cfg(any(test, feature = "test-internals"))]
             ink_mask_draws: 0,
             monotonic: super::monotonic::MonotonicState::new(),
             field_cache: HashMap::new(),
             value_map_cache: HashMap::new(),
             vector_cache: HashMap::new(),
+            molecule_cache: HashMap::new(),
+            cartoon_cache: HashMap::new(),
             contour_label_pipelines: None,
             contour_cache: HashMap::new(),
             arc_pipelines: None,
@@ -262,7 +272,14 @@ impl Renderer {
             gpu_ledger,
             auto_resident_working_set_limit: None,
             frame: FrameState::default(),
+            #[cfg(feature = "radial")]
             radial_charts: HashMap::new(),
+            #[cfg(feature = "map")]
+            map_charts: HashMap::new(),
+            #[cfg(feature = "map")]
+            map_arena: None,
+            #[cfg(feature = "map")]
+            map_links: Vec::new(),
         })
     }
 
@@ -316,6 +333,7 @@ impl Renderer {
         .await?;
 
         let texture_bgl = data_render::create_texture_bind_group_layout(&device);
+        let mark_bindings = crate::annotation_marks::MarkBindings::new(&device, &gpu_ledger);
         let transform_bgl = data_render::create_scatter_transform_bind_group_layout(&device);
         let style_bgl = data_render::create_style_bind_group_layout(&device);
         let per_point_style_map_bgl =
@@ -341,7 +359,9 @@ impl Renderer {
         let surface_bgl = data_render::surface_mesh::create_surface_data_bind_group_layout(&device);
         let region_bgl =
             data_render::ternary_region::create_ternary_region_bind_group_layout(&device);
+        let polygon_bgl = data_render::polygon::create_polygon_bind_group_layout(&device);
         let vector_bgl = data_render::vector::create_vector_data_bind_group_layout(&device);
+        let molecule_bgl = data_render::molecule::create_molecule_data_bind_group_layout(&device);
         let category_bar_data_bgl =
             data_render::create_category_bar_data_bind_group_layout(&device);
         let parallel_bgl = data_render::create_parallel_data_bind_group_layout(&device);
@@ -397,6 +417,7 @@ impl Renderer {
             errorbar_extent_engine: None,
             target_sample_count,
             target_pipeline_generation: 1,
+            mark_bindings,
             texture_bgl,
             transform_bgl,
             style_bgl,
@@ -404,6 +425,7 @@ impl Renderer {
             point_value_map_bgl,
             neutral_point_value_map_bg,
             neutral_point_value_map_buffers,
+            vector_emit: None,
             _neutral_point_value_map_charge: neutral_point_value_map_charge,
             view3d_value_map_bgl,
             data_selection_bgl,
@@ -411,7 +433,9 @@ impl Renderer {
             field_bgl,
             surface_bgl,
             region_bgl,
+            polygon_bgl,
             vector_bgl,
+            molecule_bgl,
             category_bar_data_bgl,
             parallel_bgl,
             value_label_bgl,
@@ -424,12 +448,15 @@ impl Renderer {
             resident_display_serial: 0,
             ink_masks: Vec::new(),
             ink_mask_pipeline: None,
-            #[cfg(test)]
+            hex_lattice_pipeline: None,
+            #[cfg(any(test, feature = "test-internals"))]
             ink_mask_draws: 0,
             monotonic: super::monotonic::MonotonicState::new(),
             field_cache: HashMap::new(),
             value_map_cache: HashMap::new(),
             vector_cache: HashMap::new(),
+            molecule_cache: HashMap::new(),
+            cartoon_cache: HashMap::new(),
             contour_label_pipelines: None,
             contour_cache: HashMap::new(),
             arc_pipelines: None,
@@ -450,7 +477,14 @@ impl Renderer {
             gpu_ledger,
             auto_resident_working_set_limit: None,
             frame: FrameState::default(),
+            #[cfg(feature = "radial")]
             radial_charts: HashMap::new(),
+            #[cfg(feature = "map")]
+            map_charts: HashMap::new(),
+            #[cfg(feature = "map")]
+            map_arena: None,
+            #[cfg(feature = "map")]
+            map_links: Vec::new(),
         })
     }
 }

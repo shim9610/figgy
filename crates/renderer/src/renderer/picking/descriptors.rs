@@ -99,6 +99,10 @@ pub(in crate::renderer) struct PickSeriesResource {
     pub(in crate::renderer) ternary_c: Option<ColumnId>,
     /// Whether the ternary series fills the regions its samples outline.
     pub(in crate::renderer) ternary_region: bool,
+    /// A molecule's bond slot (#560): `x_column` and `y_column` are the
+    /// bond endpoint columns, placed by the bond kernel; or a cartoon's
+    /// trace slot (#562), placed by its trace mode.
+    pub(in crate::renderer) molecule_bonds: bool,
 }
 
 /// A series' error bars in the plan (`GpuPickErrorBar` without its rows,
@@ -134,6 +138,7 @@ impl PartialEq for PickSeriesResource {
             category_jitter,
             ternary_c,
             ternary_region,
+            molecule_bonds,
         } = self;
         let Self {
             x_column: other_x_column,
@@ -151,6 +156,7 @@ impl PartialEq for PickSeriesResource {
             category_jitter: other_category_jitter,
             ternary_c: other_ternary_c,
             ternary_region: other_ternary_region,
+            molecule_bonds: other_molecule_bonds,
         } = other;
         let jitter_bits = |jitter: &Option<crate::gpu_pick::GpuPickCategoryJitter>| {
             jitter.map(|j| {
@@ -191,6 +197,7 @@ impl PartialEq for PickSeriesResource {
             && jitter_bits(category_jitter) == jitter_bits(other_category_jitter)
             && ternary_c == other_ternary_c
             && ternary_region == other_ternary_region
+            && molecule_bonds == other_molecule_bonds
             && x_column == other_x_column
             && y_column == other_y_column
             && scatter == other_scatter
@@ -233,6 +240,7 @@ impl PickSeriesResource {
             category_jitter: _,
             ternary_c,
             ternary_region: _,
+            molecule_bonds: _,
         } = self;
         x_column == id
             || ternary_c.as_deref() == Some(id)
@@ -505,6 +513,7 @@ impl OwnedGpuPickSeriesDescriptor {
             category_jitter,
             ternary_c,
             ternary_region,
+            molecule_bonds: _,
         } = resource;
         crate::gpu_pick::GpuPickSeriesDescriptor {
             source_id: source_id.clone(),
@@ -565,10 +574,12 @@ impl OwnedGpuPickSeriesDescriptor {
 /// The pick slot of a box plot series' raw points (`vs_box_points`): its
 /// points' columns as the descriptor's x and y (the category positions on
 /// the category axis' side), its markers and its place in the box group of
-/// `config`'s `series`, as `box_plot_params` places its boxes.
+/// `config`'s `series` (or across the chart `slots` names), as
+/// `box_plot_params` places its boxes.
 pub(super) fn box_points_pick_descriptor(
     config: &Config,
     series: &[SeriesConfig],
+    slots: BarSlotScope<'_>,
     item: &SeriesConfig,
     points: &crate::data_config::BoxPoints,
 ) -> OwnedGpuPickSeriesDescriptor {
@@ -580,6 +591,9 @@ pub(super) fn box_points_pick_descriptor(
         .position(|s| s.series_id == item.series_id)
         .unwrap_or(0);
     let members = boxes().count();
+    // The slot the boxes take (#770): across the chart's layers when it
+    // counts them there.
+    let (member, members) = slots.of(&item.series_id).unwrap_or((member, members));
     let style = &points.style;
     let shape = match (style.shape, style.filled) {
         (BoxOutlierShape::Circle, false) => ScatterShape::Circle,
@@ -633,6 +647,7 @@ pub(super) fn box_points_pick_descriptor(
             }),
             ternary_c: None,
             ternary_region: false,
+            molecule_bonds: false,
         },
     }
 }

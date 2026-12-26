@@ -39,9 +39,10 @@ fn vs_tri_floor(@builtin(vertex_index) vid: u32, @builtin(instance_index) tri: u
     if (!m.valid) {
         return out;
     }
-    let i0 = mesh_index(tri, 0u);
-    let i1 = mesh_index(tri, 1u);
-    let i2 = mesh_index(tri, 2u);
+    let corners = mesh_corners(tri);
+    let i0 = corners.x;
+    let i1 = corners.y;
+    let i2 = corners.z;
     let f0 = mesh_floor_point(i0);
     let f1 = mesh_floor_point(i1);
     let f2 = mesh_floor_point(i2);

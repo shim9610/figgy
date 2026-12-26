@@ -145,7 +145,9 @@ fn parity_with_samples(
             max_in_flight_chunks: 2,
             max_columns_per_chunk: 2,
             max_chunk_input_bytes: io * if hilo { 16 } else { 8 },
-            max_in_flight_gpu_bytes: io * 64,
+            // Two chunks of two columns, each in staging and work: pairs
+            // and a 16-byte header per column (#630).
+            max_in_flight_gpu_bytes: io * 64 + 128,
         })
         .unwrap();
     let mut view = streamed

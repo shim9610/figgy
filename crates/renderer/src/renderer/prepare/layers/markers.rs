@@ -2,6 +2,49 @@
 
 use super::*;
 
+/// A genomic series' segment columns (#645): the x and y segment columns
+/// it names, `x` as filler for an axis that is not genomic. `None` for a
+/// series that names none.
+pub(in crate::renderer) fn genomic_segments(
+    cfg: &SeriesConfig,
+    x: ColumnHandle,
+    mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+) -> Result<Option<[ColumnHandle; 2]>> {
+    if !crate::renderer::device::series_on_genomic_axis(cfg) {
+        return Ok(None);
+    }
+    let mut column = |id: &Option<crate::data::ColumnId>| match id {
+        Some(id) => lookup(id),
+        None => Ok(x),
+    };
+    Ok(Some([
+        column(&cfg.x_segment_column)?,
+        column(&cfg.y_segment_column)?,
+    ]))
+}
+
+/// The genomic group 0 of `view` for `config` (#645): its transform and
+/// the start table written from `config`'s genomic axes. A view whose
+/// table was written from other axes was not refreshed from `config`.
+#[cfg_attr(not(feature = "genomic"), allow(unused_variables))]
+pub(in crate::renderer) fn genomic_group0<'a>(
+    view: &'a ChartView,
+    config: &Config,
+) -> Result<&'a wgpu::BindGroup> {
+    #[cfg(feature = "genomic")]
+    if let Some(genomic) = view
+        .genomic
+        .as_ref()
+        .filter(|genomic| genomic.matches(config))
+    {
+        return Ok(&genomic.bind_group);
+    }
+    Err(FiggyError::StalePreparedFrame {
+        reason: "the view's genomic axes were not refreshed from this chart; call refresh_axis"
+            .into(),
+    })
+}
+
 impl PrepareContext<'_> {
     /// A series' markers: precise, mapped, styled, ternary or 3D.
     pub(super) fn scatter_layer<'a>(
@@ -69,48 +112,62 @@ impl PrepareContext<'_> {
             // third component.
             let ternary_c = rt.ternary_c_column().map(&mut lookup).transpose()?;
             let ternary = |kind: TernaryPipeline| {
-                pipelines.ternary[kind as usize]
-                    .as_ref()
-                    .ok_or(FiggyError::internal(
-                        "prepare ensured the ternary scatter pipeline",
-                    ))
+                pipelines.ternary_lanes(kind).ok_or(FiggyError::internal(
+                    "prepare ensured the ternary scatter pipeline",
+                ))
             };
             // A 3D series' markers: the 3D entries with its height and
             // the panel's camera, beside the value map when mapped
             // (#132).
             let view3d = |kind: View3dPipeline| {
-                pipelines.view3d[kind as usize]
-                    .as_ref()
-                    .ok_or(FiggyError::internal(
-                        "prepare ensured the 3D scatter pipeline",
-                    ))
+                pipelines.view3d_lanes(kind).ok_or(FiggyError::internal(
+                    "prepare ensured the 3D scatter pipeline",
+                ))
             };
             let scatter_3d = z_3d
                 .map(|z| camera_binding(precise_style_map.is_some()).map(|binding| (z, binding)))
                 .transpose()?;
-            Some(ColumnScatterLayer {
-                pipeline: match (precise_style_map, ternary_c, scatter_3d.is_some()) {
-                    (Some(_), _, true) => view3d(View3dPipeline::ScatterMapped)?,
-                    (None, _, true) => view3d(View3dPipeline::Scatter)?,
-                    (Some(_), Some(_), false) => ternary(TernaryPipeline::ScatterMapped)?,
-                    (None, Some(_), false) => ternary(TernaryPipeline::Scatter)?,
-                    (Some(_), None, false) => {
-                        pipelines.precise(PrecisePipeline::ScatterMapped).ok_or(
-                            FiggyError::internal("prepare ensured mapped scatter pipeline"),
-                        )?
-                    }
-                    (None, None, false) => {
-                        scatter_pick
-                            .ok_or(FiggyError::internal("prepare ensured scatter pipeline"))?
-                            .pipeline
-                    }
-                },
+            // A genomic series' markers: the genomic entries with its
+            // segment columns and the panel's start table (#645).
+            let segments = genomic_segments(cfg, x_h, &mut lookup)?;
+            let genomic = |kind: GenomicPipeline| {
+                pipelines.genomic_lanes(kind).ok_or(FiggyError::internal(
+                    "prepare ensured the genomic scatter pipeline",
+                ))
+            };
+            let pipeline = match (precise_style_map, ternary_c, scatter_3d.is_some()) {
+                _ if segments.is_some() && precise_style_map.is_some() => {
+                    genomic(GenomicPipeline::ScatterMapped)?
+                }
+                _ if segments.is_some() => genomic(GenomicPipeline::Scatter)?,
+                (Some(_), _, true) => view3d(View3dPipeline::ScatterMapped)?,
+                (None, _, true) => view3d(View3dPipeline::Scatter)?,
+                (Some(_), Some(_), false) => ternary(TernaryPipeline::ScatterMapped)?,
+                (None, Some(_), false) => ternary(TernaryPipeline::Scatter)?,
+                (Some(_), None, false) => pipelines
+                    .precise_lanes(PrecisePipeline::ScatterMapped)
+                    .ok_or(FiggyError::internal(
+                    "prepare ensured mapped scatter pipeline",
+                ))?,
+                (None, None, false) => {
+                    scatter_pick
+                        .ok_or(FiggyError::internal("prepare ensured scatter pipeline"))?
+                        .pipeline
+                }
+            };
+            let layer = ColumnScatterLayer {
+                pipeline: pipeline.pairs,
                 third: scatter_3d.as_ref().map(|(z, _)| *z).or(ternary_c),
                 view3d: scatter_3d.map(|(_, binding)| binding),
-                transform_bg: &view.transform_bg,
+                transform_bg: match segments {
+                    Some(_) => genomic_group0(view, s.chart_config)?,
+                    None => &view.transform_bg,
+                },
+                segments,
                 style_bg: &series.style.scatter_bg,
                 style_map_bg: precise_style_map.map(|m| &m.bind_group),
                 value_map_bg,
+                value_map: self.scatter_value_map_buffers(cfg, precise_style_map.is_some()),
                 quad_vb: &self.quad_vb,
                 pool_buffer: column_buffer,
                 x: x_h,
@@ -121,6 +178,9 @@ impl PrepareContext<'_> {
                 // A 3D marker draws through its 3D entry only, so a 3D chart
                 // compiles no planar scatter pipeline (#453).
                 texture_bg: scatter_pick.and_then(|pick| pick.texture_bg),
+            };
+            with_lanes(layer, pipeline, ColumnScatterLayer::lanes, |l, p| {
+                l.pipeline = p;
             })
         } else {
             None
@@ -235,14 +295,17 @@ impl PrepareContext<'_> {
                             }
                             _ => None,
                         };
-                    Some(ColumnErrorBarDraw {
-                        pipeline: match precise_errorbar_style_map {
-                            None => errorbar_pipe
-                                .ok_or(FiggyError::internal("prepare ensured errorbar pipeline"))?,
-                            Some(_) => pipelines.precise(PrecisePipeline::ErrorbarMapped).ok_or(
-                                FiggyError::internal("prepare ensured mapped errorbar pipeline"),
-                            )?,
-                        },
+                    let pipeline = match precise_errorbar_style_map {
+                        None => errorbar_pipe
+                            .ok_or(FiggyError::internal("prepare ensured errorbar pipeline"))?,
+                        Some(_) => pipelines
+                            .precise_lanes(PrecisePipeline::ErrorbarMapped)
+                            .ok_or(FiggyError::internal(
+                                "prepare ensured mapped errorbar pipeline",
+                            ))?,
+                    };
+                    let layer = ColumnErrorBarDraw {
+                        pipeline: pipeline.pairs,
                         transform_bg: &view.transform_bg,
                         style_bg: &series.style.errorbar_bg,
                         style_map_bg: precise_errorbar_style_map.map(|m| &m.bind_group),
@@ -254,6 +317,9 @@ impl PrepareContext<'_> {
                         err_x_lo: ex_lo,
                         err_x_hi: ex_hi,
                         style_index: errorbar_style_index,
+                    };
+                    with_lanes(layer, pipeline, ColumnErrorBarDraw::lanes, |l, p| {
+                        l.pipeline = p;
                     })
                 }
             }
@@ -285,9 +351,10 @@ impl PrepareContext<'_> {
         // phase never draws one (rule 8: refused before a cursor).
         let stem = match (series.style.stem_bg.as_ref(), phase) {
             (Some(stem_bg), None) if !constellation_only && primitives.scatter => {
-                Some(ColumnErrorBarDraw {
-                    pipeline: stem_pipe
-                        .ok_or(FiggyError::internal("prepare ensured stem pipeline"))?,
+                let pipeline =
+                    stem_pipe.ok_or(FiggyError::internal("prepare ensured stem pipeline"))?;
+                let layer = ColumnErrorBarDraw {
+                    pipeline: pipeline.pairs,
                     transform_bg: &view.transform_bg,
                     style_bg: stem_bg,
                     style_map_bg: None,
@@ -299,6 +366,9 @@ impl PrepareContext<'_> {
                     err_x_lo: x_h,
                     err_x_hi: x_h,
                     style_index: None,
+                };
+                with_lanes(layer, pipeline, ColumnErrorBarDraw::lanes, |l, p| {
+                    l.pipeline = p;
                 })
             }
             _ => None,

@@ -86,6 +86,8 @@ pub(crate) struct PanelDraw<'a> {
     pub(crate) view: &'a ChartView,
     pub(crate) chart_config: &'a crate::config::Config,
     pub(crate) series: &'a [Series<'a>],
+    /// The chart the panel was split from, for its bar slots (#770).
+    pub(crate) bar_slots: BarSlotScope<'a>,
 }
 
 /// Prepare-only resources for an explicitly identified renderer-owned chart.

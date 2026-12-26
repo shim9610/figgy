@@ -37,7 +37,7 @@ fn pick_resolve_errorbar_style(point_index: u32) -> ResolvedErrorBarStyle {
     let px = pick_query_params.errorbar_px;
     var out = ResolvedErrorBarStyle(vec4<f32>(0.0, 0.0, 0.0, px.w), px.x, px.y, px.z);
     if point_index < eb.w {
-        let style_index = bitcast<f32>(pick_pool_words[eb.z + point_index * 2u]);
+        let style_index = pick_read_pair(eb.z, point_index).x;
         if valid_errorbar_style_index(style_index) {
             let slot_index = u32(round(style_index));
             if slot_index < rows.y {

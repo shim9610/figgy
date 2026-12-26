@@ -4,24 +4,26 @@ use super::*;
 
 /// Whether a series draws a surface on a 3D chart: a heatmap kind.
 pub(in crate::renderer) fn draws_surface(rt: &crate::data_config::DataRenderType) -> bool {
-    matches!(
-        rt,
-        crate::data_config::DataRenderType::Field(crate::data_config::FieldSeries {
-            fill: Some(_),
-            ..
-        })
-    )
+    cfg!(feature = "field")
+        && matches!(
+            rt,
+            crate::data_config::DataRenderType::Field(crate::data_config::FieldSeries {
+                fill: Some(_),
+                ..
+            })
+        )
 }
 
 /// Whether a series draws contours on a 3D chart's floor.
 pub(in crate::renderer) fn draws_floor(rt: &crate::data_config::DataRenderType) -> bool {
-    matches!(
-        rt,
-        crate::data_config::DataRenderType::Field(crate::data_config::FieldSeries {
-            contour: Some(_),
-            ..
-        })
-    )
+    cfg!(feature = "field")
+        && matches!(
+            rt,
+            crate::data_config::DataRenderType::Field(crate::data_config::FieldSeries {
+                contour: Some(_),
+                ..
+            })
+        )
 }
 
 /// Whether a series draws as a mesh surface on a 3D chart (#210): a
@@ -105,6 +107,7 @@ pub(super) fn create_ternary_pipeline(
     [transform_bgl, style_bgl, style_map_bgl, value_map_bgl]: [&wgpu::BindGroupLayout; 4],
     surface_format: wgpu::TextureFormat,
     sample_count: u32,
+    lanes: data_render::SlotLanes,
 ) -> wgpu::RenderPipeline {
     let label = kind.label();
     match kind {
@@ -120,6 +123,7 @@ pub(super) fn create_ternary_pipeline(
             wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
             wgpu::PrimitiveTopology::TriangleStrip,
             None,
+            lanes,
         ),
         TernaryPipeline::Scatter | TernaryPipeline::Ring => {
             let (vs, fs) = if kind == TernaryPipeline::Scatter {
@@ -138,6 +142,7 @@ pub(super) fn create_ternary_pipeline(
                 None,
                 true,
                 None,
+                lanes,
             )
         }
         TernaryPipeline::ScatterMapped | TernaryPipeline::RingMapped => {
@@ -156,9 +161,324 @@ pub(super) fn create_ternary_pipeline(
                 (vs, fs, label),
                 true,
                 None,
+                lanes,
             )
         }
     }
+}
+
+/// The genomic pipelines (`TargetPipelines::genomic`, #645).
+pub(in crate::renderer) const GENOMIC_PIPELINES: usize = 10;
+
+/// One of the pipelines of a series on a genomic axis
+/// (`TargetPipelines::genomic`, #645): the markers and the picked ring,
+/// plain and mapped, the stroke and area fill on a genomic x or y, each
+/// the plain pipeline with the segment columns' vertex slots and the start
+/// table beside the transform in group 0, and range bars and their picked
+/// bar on a genomic value axis (the segment column's lane base in their
+/// params).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::renderer) enum GenomicPipeline {
+    Scatter = 0,
+    ScatterMapped = 1,
+    Ring = 2,
+    RingMapped = 3,
+    LineX = 4,
+    LineY = 5,
+    AreaX = 6,
+    AreaY = 7,
+    RangeBar = 8,
+    RangeBarSelection = 9,
+}
+
+// `TargetPipelines::genomic` is indexed by `kind as usize`: the last
+// discriminant is the last slot (#152).
+const _: () = assert!(GenomicPipeline::RangeBarSelection as usize + 1 == GENOMIC_PIPELINES);
+
+impl GenomicPipeline {
+    pub(in crate::renderer) const ALL: [Self; GENOMIC_PIPELINES] = [
+        Self::Scatter,
+        Self::ScatterMapped,
+        Self::Ring,
+        Self::RingMapped,
+        Self::LineX,
+        Self::LineY,
+        Self::AreaX,
+        Self::AreaY,
+        Self::RangeBar,
+        Self::RangeBarSelection,
+    ];
+
+    #[cfg_attr(not(feature = "genomic"), allow(dead_code))]
+    pub(super) fn stage(self) -> &'static str {
+        match self {
+            Self::Scatter => "genomic scatter",
+            Self::ScatterMapped => "mapped genomic scatter",
+            Self::Ring => "genomic picked point ring",
+            Self::RingMapped => "mapped genomic picked point ring",
+            Self::LineX => "genomic x line",
+            Self::LineY => "genomic y line",
+            Self::AreaX => "genomic x line area fill",
+            Self::AreaY => "genomic y line area fill",
+            Self::RangeBar => "genomic range bars",
+            Self::RangeBarSelection => "selected genomic range bar",
+        }
+    }
+
+    /// The label of the pipeline [`create_genomic_pipeline`] builds, which
+    /// the browser's background compile is keyed by (#299).
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Scatter => "figgy scatter genomic pipeline",
+            Self::ScatterMapped => "figgy scatter genomic mapped pipeline",
+            Self::Ring => "figgy picked point genomic ring pipeline",
+            Self::RingMapped => "figgy picked point genomic mapped ring pipeline",
+            Self::LineX => "figgy line genomic x pipeline",
+            Self::LineY => "figgy line genomic y pipeline",
+            Self::AreaX => "figgy line area genomic x pipeline",
+            Self::AreaY => "figgy line area genomic y pipeline",
+            Self::RangeBar => "figgy range bar genomic pipeline",
+            Self::RangeBarSelection => "figgy selected range bar genomic pipeline",
+        }
+    }
+
+    /// Whether the kind reads the mapped layouts and slots.
+    #[cfg_attr(not(feature = "genomic"), allow(dead_code))]
+    pub(in crate::renderer) fn mapped(self) -> bool {
+        matches!(self, Self::ScatterMapped | Self::RingMapped)
+    }
+}
+
+/// The ribbon pipelines (`TargetPipelines::ribbon`, #649).
+pub(in crate::renderer) const RIBBON_PIPELINES: usize = 4;
+
+/// One of a ribbon series' pipelines (`TargetPipelines::ribbon`, #649):
+/// its links and the picked link's highlight, from the ribbon module, and
+/// the same two from the genomic ribbon module for a series whose
+/// intervals run along a genomic axis (the start table beside the
+/// transform in group 0). Each binds the category bar data layout as group
+/// 3 and has no vertex buffers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::renderer) enum RibbonPipeline {
+    Draw = 0,
+    Selection = 1,
+    GenomicDraw = 2,
+    GenomicSelection = 3,
+}
+
+// `TargetPipelines::ribbon` is indexed by `kind as usize` (#152).
+const _: () = assert!(RibbonPipeline::GenomicSelection as usize + 1 == RIBBON_PIPELINES);
+
+impl RibbonPipeline {
+    pub(in crate::renderer) const ALL: [Self; RIBBON_PIPELINES] = [
+        Self::Draw,
+        Self::Selection,
+        Self::GenomicDraw,
+        Self::GenomicSelection,
+    ];
+
+    /// The draw or highlight of a series on a genomic axis or not.
+    #[cfg_attr(not(feature = "ribbon"), allow(dead_code))]
+    pub(in crate::renderer) fn of(selection: bool, genomic: bool) -> Self {
+        match (selection, genomic) {
+            (false, false) => Self::Draw,
+            (true, false) => Self::Selection,
+            (false, true) => Self::GenomicDraw,
+            (true, true) => Self::GenomicSelection,
+        }
+    }
+
+    /// The label of the pipeline [`create_ribbon_pipeline`] builds, which
+    /// the browser's background compile is keyed by (#299).
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Draw => "figgy ribbon pipeline",
+            Self::Selection => "figgy selected ribbon pipeline",
+            Self::GenomicDraw => "figgy ribbon genomic pipeline",
+            Self::GenomicSelection => "figgy selected ribbon genomic pipeline",
+        }
+    }
+
+    #[cfg(feature = "ribbon")]
+    fn genomic(self) -> bool {
+        matches!(self, Self::GenomicDraw | Self::GenomicSelection)
+    }
+}
+
+/// The ribbon pipeline `kind` over `[transform, style, style map, category
+/// bar data]`, group 0 widened with the start table for a genomic kind.
+#[cfg(feature = "ribbon")]
+pub(super) fn create_ribbon_pipeline(
+    kind: RibbonPipeline,
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shaders: &mut data_render::ShaderModules,
+    [
+        transform_bgl,
+        style_bgl,
+        style_map_bgl,
+        category_bar_data_bgl,
+    ]: [&wgpu::BindGroupLayout; 4],
+    surface_format: wgpu::TextureFormat,
+    sample_count: u32,
+) -> Option<wgpu::RenderPipeline> {
+    let entries = match kind {
+        RibbonPipeline::Draw | RibbonPipeline::GenomicDraw => ("vs_ribbon", "fs_ribbon"),
+        RibbonPipeline::Selection | RibbonPipeline::GenomicSelection => {
+            ("vs_ribbon_selection", "fs_ribbon_selection")
+        }
+    };
+    if kind.genomic() {
+        #[cfg(feature = "genomic")]
+        {
+            // The layout the panels' genomic bind groups were made with
+            // (see `create_genomic_pipeline`).
+            let genomic_bgl = data_render::create_genomic_transform_bind_group_layout(device);
+            return Some(data_render::create_category_axis_pipeline(
+                device,
+                cache,
+                shaders.ribbon_genomic(),
+                [
+                    &genomic_bgl,
+                    style_bgl,
+                    style_map_bgl,
+                    category_bar_data_bgl,
+                ],
+                surface_format,
+                sample_count,
+                (entries.0, entries.1, kind.label()),
+            ));
+        }
+        #[cfg(not(feature = "genomic"))]
+        return None;
+    }
+    Some(data_render::create_category_axis_pipeline(
+        device,
+        cache,
+        shaders.ribbon(),
+        [
+            transform_bgl,
+            style_bgl,
+            style_map_bgl,
+            category_bar_data_bgl,
+        ],
+        surface_format,
+        sample_count,
+        (entries.0, entries.1, kind.label()),
+    ))
+}
+
+/// The genomic pipeline `kind` over the layouts `[transform, style, style
+/// map, value map, category bar data]` (the plain markers read the first
+/// two, the range bars all but the value map), group 0 widened with the
+/// start table.
+#[cfg(feature = "genomic")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn create_genomic_pipeline(
+    kind: GenomicPipeline,
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shaders: &mut data_render::ShaderModules,
+    [
+        _,
+        style_bgl,
+        style_map_bgl,
+        value_map_bgl,
+        category_bar_data_bgl,
+    ]: [&wgpu::BindGroupLayout; 5],
+    surface_format: wgpu::TextureFormat,
+    sample_count: u32,
+    lanes: data_render::SlotLanes,
+) -> wgpu::RenderPipeline {
+    // Group 0 is the transform with the start table. wgpu keeps one layout
+    // per set of entries (and WebGPU compares layouts by their entries), so
+    // this layout is the one the panels' genomic bind groups were made with.
+    let transform_bgl = data_render::create_genomic_transform_bind_group_layout(device);
+    let bgls = [&transform_bgl, style_bgl, style_map_bgl, value_map_bgl];
+    let label = kind.label();
+    let line = |vs: &'static str| (vs, "fs_line_genomic", label);
+    let area = |vs: &'static str| (vs, "fs_area_genomic", label);
+    let (vs, fs) = match kind {
+        GenomicPipeline::Scatter => ("vs_genomic", "fs_genomic"),
+        GenomicPipeline::ScatterMapped => ("vs_genomic_mapped", "fs_genomic_mapped"),
+        GenomicPipeline::Ring => ("vs_pick_ring_genomic", "fs_pick_ring_genomic"),
+        GenomicPipeline::RingMapped => ("vs_pick_ring_genomic_mapped", "fs_pick_ring_genomic"),
+        GenomicPipeline::LineX | GenomicPipeline::LineY => {
+            let vs = if kind == GenomicPipeline::LineX {
+                "vs_line_genomic_x"
+            } else {
+                "vs_line_genomic_y"
+            };
+            // The precise stroke's slots with the segment column at 6/7,
+            // as the ternary stroke reads its third component there.
+            return data_render::create_line_pipeline(
+                device,
+                cache,
+                shaders.line_genomic(),
+                &[Some(&transform_bgl), Some(style_bgl)],
+                data_render::LINE_MAPPED_SLOTS,
+                surface_format,
+                sample_count,
+                line(vs),
+                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+                wgpu::PrimitiveTopology::TriangleStrip,
+                None,
+                lanes,
+            );
+        }
+        GenomicPipeline::RangeBar | GenomicPipeline::RangeBarSelection => {
+            let entries = if kind == GenomicPipeline::RangeBar {
+                ("vs_range_bars", "fs_range_bars")
+            } else {
+                ("vs_range_bar_selection", "fs_range_bar_selection")
+            };
+            // No vertex buffers: the plain range bar pipeline's layouts with
+            // the genomic group 0.
+            return data_render::create_category_axis_pipeline(
+                device,
+                cache,
+                shaders.range_bar_genomic(),
+                [
+                    &transform_bgl,
+                    style_bgl,
+                    style_map_bgl,
+                    category_bar_data_bgl,
+                ],
+                surface_format,
+                sample_count,
+                (entries.0, entries.1, label),
+            );
+        }
+        GenomicPipeline::AreaX | GenomicPipeline::AreaY => {
+            let vs = if kind == GenomicPipeline::AreaX {
+                "vs_area_genomic_x"
+            } else {
+                "vs_area_genomic_y"
+            };
+            return data_render::create_line_area_genomic_pipeline(
+                device,
+                cache,
+                shaders.line_genomic(),
+                [&transform_bgl, style_bgl],
+                surface_format,
+                sample_count,
+                area(vs),
+                lanes,
+            );
+        }
+    };
+    let groups = if kind.mapped() { 4 } else { 2 };
+    data_render::create_scatter_genomic_pipeline(
+        device,
+        cache,
+        shaders.scatter_genomic(),
+        &bgls[..groups],
+        kind.mapped(),
+        surface_format,
+        sample_count,
+        (vs, fs, label),
+        lanes,
+    )
 }
 
 /// The 3D point pipelines (`TargetPipelines::view3d`, #132).
@@ -278,6 +598,7 @@ pub(super) fn create_view3d_pipeline(
     ]: [&wgpu::BindGroupLayout; 6],
     surface_format: wgpu::TextureFormat,
     sample_count: u32,
+    lanes: data_render::SlotLanes,
 ) -> wgpu::RenderPipeline {
     let pass = kind.pass();
     let sample_count = if pass == data_render::View3dPass::Pick {
@@ -303,7 +624,8 @@ pub(super) fn create_view3d_pipeline(
         View3dPipeline::Line | View3dPipeline::LinePick => {
             let (vs, fs) = match pass {
                 data_render::View3dPass::Pick => ("vs_3d_pick", "fs_3d_pick"),
-                _ => ("vs_3d", "fs_main"),
+                // The depth-cued entry (#564).
+                _ => ("vs_3d", "fs_3d"),
             };
             data_render::create_line_pipeline(
                 device,
@@ -322,13 +644,15 @@ pub(super) fn create_view3d_pipeline(
                 wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
                 wgpu::PrimitiveTopology::TriangleStrip,
                 Some(pass),
+                lanes,
             )
         }
         _ if !kind.mapped() => {
             let (vs, fs) = match kind {
                 View3dPipeline::ScatterPick => ("vs_3d_pick", "fs_3d_pick"),
                 View3dPipeline::Ring => ("vs_pick_ring_3d", "fs_pick_ring"),
-                _ => ("vs_3d", "fs_main"),
+                // The depth-cued entry (#564).
+                _ => ("vs_3d", "fs_3d"),
             };
             data_render::create_scatter_pipeline(
                 device,
@@ -341,13 +665,14 @@ pub(super) fn create_view3d_pipeline(
                 None,
                 true,
                 Some((surface_bgl, pass)),
+                lanes,
             )
         }
         _ => {
             let (vs, fs) = match kind {
                 View3dPipeline::ScatterMappedPick => ("vs_3d_mapped_pick", "fs_3d_mapped_pick"),
                 View3dPipeline::RingMapped => ("vs_pick_ring_3d_mapped", "fs_pick_ring"),
-                _ => ("vs_3d_mapped", "fs_mapped"),
+                _ => ("vs_3d_mapped", "fs_3d_mapped"),
             };
             data_render::create_scatter_mapped_pipeline(
                 device,
@@ -364,6 +689,7 @@ pub(super) fn create_view3d_pipeline(
                 (vs, fs, kind.label()),
                 true,
                 Some(pass),
+                lanes,
             )
         }
     }
@@ -379,7 +705,7 @@ thread_local! {
 }
 
 /// The precise pipelines (`TargetPipelines::precise`, #341).
-pub(in crate::renderer) const PRECISE_PIPELINES: usize = 45;
+pub(in crate::renderer) const PRECISE_PIPELINES: usize = 51;
 
 /// One of a target's precise (unstyled) pipelines (`TargetPipelines::precise`,
 /// #341): the one table that frame preparation, the prewarm and the format
@@ -451,11 +777,23 @@ pub(in crate::renderer) enum PrecisePipeline {
     /// The value labels of range bar series (#626).
     ValueLabelRange = 43,
     ValueLabelRangeSelection = 44,
+    /// The cells and glyphs of a tile matrix series (#648).
+    TileMatrix = 45,
+    /// The picked entry's highlight.
+    TileMatrixSelection = 46,
+    /// The edges of a tree series (#646), from the tree module.
+    Tree = 47,
+    /// The picked node's subtree redraw.
+    TreeSelection = 48,
+    /// A tree series' node markers.
+    TreeDot = 49,
+    /// A tree series' collapsed wedges.
+    TreeWedge = 50,
 }
 
 // `TargetPipelines::precise` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(PrecisePipeline::ValueLabelRangeSelection as usize + 1 == PRECISE_PIPELINES);
+const _: () = assert!(PrecisePipeline::TreeWedge as usize + 1 == PRECISE_PIPELINES);
 
 impl PrecisePipeline {
     /// Every kind, in the order the prewarm creates them.
@@ -505,6 +843,12 @@ impl PrecisePipeline {
         Self::ContourLabel,
         Self::RangeLink,
         Self::RangeLinkSelection,
+        Self::TileMatrix,
+        Self::TileMatrixSelection,
+        Self::Tree,
+        Self::TreeSelection,
+        Self::TreeDot,
+        Self::TreeWedge,
     ];
 
     /// The prewarm's progress stage for this kind (#299).
@@ -555,6 +899,12 @@ impl PrecisePipeline {
             Self::ContourLabel => "contour labels",
             Self::RangeLink => "range links",
             Self::RangeLinkSelection => "selected range link",
+            Self::Tree => "tree edges",
+            Self::TreeSelection => "selected tree clade",
+            Self::TreeDot => "tree nodes",
+            Self::TreeWedge => "collapsed tree wedges",
+            Self::TileMatrix => "tile matrix",
+            Self::TileMatrixSelection => "selected tile matrix entry",
         }
     }
 
@@ -608,6 +958,106 @@ impl PrecisePipeline {
             Self::ContourLabel => "figgy contour label pipeline",
             Self::RangeLink => "figgy range link columnar pipeline",
             Self::RangeLinkSelection => "figgy selected range link columnar pipeline",
+            Self::Tree => "figgy tree edge pipeline",
+            Self::TreeSelection => "figgy selected tree clade pipeline",
+            Self::TreeDot => "figgy tree node pipeline",
+            Self::TreeWedge => "figgy tree wedge pipeline",
+            Self::TileMatrix => "figgy tile matrix pipeline",
+            Self::TileMatrixSelection => "figgy selected tile matrix entry pipeline",
+        }
+    }
+
+    /// Whether this build can create the kind: without the `bar` feature
+    /// (#620) no series draws a histogram, category bar, box plot, violin,
+    /// range bar or range link, or their value labels, and without `field`
+    /// no field, contour or contour label, and without `radial` no radar
+    /// value label, without `vector` no vector arrow, without
+    /// `errorbar` no error bar, and without `parallel` no parallel row, so
+    /// their kinds are neither
+    /// created, prewarmed nor waited for.
+    pub(in crate::renderer) fn compiled(self) -> bool {
+        (cfg!(feature = "bar")
+            || !matches!(
+                self,
+                Self::Bar
+                    | Self::BarMapped
+                    | Self::BarSelection
+                    | Self::BarSelectionMapped
+                    | Self::CategoryBar
+                    | Self::CategoryBarSelection
+                    | Self::BoxPlot
+                    | Self::BoxPlotSelection
+                    | Self::RangeBar
+                    | Self::RangeBarSelection
+                    | Self::RangeLink
+                    | Self::RangeLinkSelection
+                    | Self::Violin
+                    | Self::ViolinSelection
+                    | Self::BoxPoints
+                    | Self::BoxPointSelection
+                    | Self::ValueLabelBars
+                    | Self::ValueLabelBarsSelection
+                    | Self::ValueLabelBoxes
+                    | Self::ValueLabelBoxesSelection
+                    | Self::ValueLabelRange
+                    | Self::ValueLabelRangeSelection
+            ))
+            && (cfg!(feature = "field")
+                || !matches!(
+                    self,
+                    Self::Field
+                        | Self::Contour
+                        | Self::ContourLabelled
+                        | Self::FieldSelection
+                        | Self::FieldSelectionLabelled
+                        | Self::ContourLabel
+                ))
+            && (cfg!(feature = "radial")
+                || !matches!(self, Self::ValueLabelRadar | Self::ValueLabelRadarSelection))
+            && (cfg!(feature = "vector")
+                || !matches!(
+                    self,
+                    Self::VectorPoints | Self::VectorGrid | Self::VectorPath
+                ))
+            && (cfg!(feature = "errorbar")
+                || !matches!(self, Self::Errorbar | Self::ErrorbarMapped))
+            && (cfg!(feature = "parallel")
+                || !matches!(self, Self::LineParallel | Self::LineParallelSelection))
+            && (cfg!(feature = "hierarchy")
+                || !matches!(
+                    self,
+                    Self::Tree | Self::TreeSelection | Self::TreeDot | Self::TreeWedge
+                ))
+            && (cfg!(feature = "tile_matrix")
+                || !matches!(self, Self::TileMatrix | Self::TileMatrixSelection))
+    }
+
+    /// The lane mask of this kind's draw when every column it binds is
+    /// single-lane (#630): the variant an all-f32 chart draws, which the
+    /// prewarm compiles beside the pair pipeline so an f32 chart's first
+    /// frame compiles no more than an f64 chart's. The masks are the
+    /// layers' own (`line_lanes`, `scatter_lanes`, `bar_lanes`,
+    /// `ColumnErrorBarDraw::lanes`) for all-single columns: a solid line
+    /// sets its filler slots 4 and 5 with x. `None` for a kind that binds no
+    /// pool column as a vertex buffer, and for the colour-mapped stroke,
+    /// whose all-single mask depends on the stroke's arc. Mixed masks
+    /// compile at first use.
+    pub(in crate::renderer) fn all_single_lanes(self) -> Option<data_render::SlotLanes> {
+        let slots = |count: usize, from: usize| {
+            (from..from + count).fold(data_render::SlotLanes::PAIRS, |lanes, slot| {
+                lanes.with(slot, true)
+            })
+        };
+        match self {
+            Self::Line | Self::Area => Some(slots(6, 0)),
+            Self::Scatter | Self::PickRing => Some(slots(2, 1)),
+            Self::ScatterMapped | Self::PickRingMapped => Some(slots(5, 1)),
+            Self::Errorbar | Self::ErrorbarStem => Some(slots(6, 0)),
+            Self::ErrorbarMapped => Some(slots(7, 0)),
+            Self::Bar | Self::BarMapped | Self::BarSelection | Self::BarSelectionMapped => {
+                Some(slots(3, 0))
+            }
+            _ => None,
         }
     }
 
@@ -653,6 +1103,8 @@ impl PrecisePipeline {
             Self::FieldSelectionLabelled => "field_selection_labelled",
             Self::ContourLabel => "contour_label",
             Self::RangeLink | Self::RangeLinkSelection => "bar_range_link",
+            Self::Tree | Self::TreeSelection | Self::TreeDot | Self::TreeWedge => "tree",
+            Self::TileMatrix | Self::TileMatrixSelection => "tile_matrix",
         }
     }
 
@@ -754,7 +1206,7 @@ impl PreciseLayouts<'_> {
     /// Whether [`create_precise_pipeline`] can build `kind` from these
     /// layouts: every kind but those that need a missing label engine.
     pub(super) fn can_create(&self, kind: PrecisePipeline) -> bool {
-        !kind.needs_label_engine() || self.label_pipelines.is_some()
+        kind.compiled() && (!kind.needs_label_engine() || self.label_pipelines.is_some())
     }
 
     /// The four layouts of a ternary entry ([`create_ternary_pipeline`]).
@@ -764,6 +1216,29 @@ impl PreciseLayouts<'_> {
             self.style_bgl,
             self.per_point_style_map_bgl,
             self.point_value_map_bgl,
+        ]
+    }
+
+    /// The five layouts of a genomic entry ([`create_genomic_pipeline`]).
+    #[cfg(feature = "genomic")]
+    pub(super) fn genomic(&self) -> [&wgpu::BindGroupLayout; 5] {
+        [
+            self.transform_bgl,
+            self.style_bgl,
+            self.per_point_style_map_bgl,
+            self.point_value_map_bgl,
+            self.category_bar_data_bgl,
+        ]
+    }
+
+    /// The four layouts of a ribbon pipeline ([`create_ribbon_pipeline`]).
+    #[cfg(feature = "ribbon")]
+    pub(super) fn ribbon(&self) -> [&wgpu::BindGroupLayout; 4] {
+        [
+            self.transform_bgl,
+            self.style_bgl,
+            self.per_point_style_map_bgl,
+            self.category_bar_data_bgl,
         ]
     }
 
@@ -790,8 +1265,12 @@ pub(super) fn create_precise_pipeline(
     layouts: &PreciseLayouts<'_>,
     shaders: &mut data_render::ShaderModules,
     sample_count: u32,
+    lanes: data_render::SlotLanes,
 ) -> Option<wgpu::RenderPipeline> {
     use PrecisePipeline as K;
+    if !kind.compiled() {
+        return None;
+    }
     let PreciseLayouts {
         device,
         cache,
@@ -810,6 +1289,7 @@ pub(super) fn create_precise_pipeline(
     } = *layouts;
     let label = kind.label();
     let premultiplied = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
+    #[cfg(feature = "bar")]
     let category_axis = |module: &wgpu::ShaderModule, entries: (&str, &str)| {
         data_render::create_category_axis_pipeline(
             device,
@@ -843,6 +1323,7 @@ pub(super) fn create_precise_pipeline(
             label,
         )
     };
+    #[cfg(feature = "bar")]
     let bar = |module: &wgpu::ShaderModule,
                group2: Option<&wgpu::BindGroupLayout>,
                vertex_entry: &str| {
@@ -856,6 +1337,7 @@ pub(super) fn create_precise_pipeline(
             surface_format,
             sample_count,
             (vertex_entry, label),
+            lanes,
         )
     };
     let errorbar = |module: &wgpu::ShaderModule, entries: (&str, &str)| {
@@ -868,6 +1350,7 @@ pub(super) fn create_precise_pipeline(
             sample_count,
             (entries.0, entries.1, label),
             premultiplied,
+            lanes,
         )
     };
     Some(match kind {
@@ -883,6 +1366,7 @@ pub(super) fn create_precise_pipeline(
             premultiplied,
             wgpu::PrimitiveTopology::TriangleStrip,
             None,
+            lanes,
         ),
         K::LineMapped => data_render::create_line_pipeline(
             device,
@@ -901,6 +1385,7 @@ pub(super) fn create_precise_pipeline(
             premultiplied,
             wgpu::PrimitiveTopology::TriangleStrip,
             None,
+            lanes,
         ),
         K::Area => data_render::create_line_area_pipeline_with_sample_count(
             device,
@@ -910,6 +1395,7 @@ pub(super) fn create_precise_pipeline(
             style_bgl,
             surface_format,
             sample_count,
+            lanes,
         ),
         K::LineParallel | K::LineParallelSelection => {
             let vs = if kind == K::LineParallel {
@@ -934,8 +1420,50 @@ pub(super) fn create_precise_pipeline(
                 premultiplied,
                 wgpu::PrimitiveTopology::TriangleStrip,
                 None,
+                lanes,
             )
         }
+        #[cfg(feature = "hierarchy")]
+        K::Tree | K::TreeSelection | K::TreeDot | K::TreeWedge => {
+            let (vs, fs, topology) = match kind {
+                K::Tree => ("vs_tree", "fs_tree", wgpu::PrimitiveTopology::TriangleStrip),
+                K::TreeSelection => (
+                    "vs_tree_selected",
+                    "fs_tree",
+                    wgpu::PrimitiveTopology::TriangleStrip,
+                ),
+                K::TreeDot => (
+                    "vs_tree_dot",
+                    "fs_tree_dot",
+                    wgpu::PrimitiveTopology::TriangleStrip,
+                ),
+                _ => (
+                    "vs_tree_wedge",
+                    "fs_tree_wedge",
+                    wgpu::PrimitiveTopology::TriangleList,
+                ),
+            };
+            // wgpu keeps one layout per set of entries (and WebGPU compares
+            // layouts by their entries), so this layout is the one the
+            // series' tree data groups are made with.
+            let tree_bgl = data_render::create_tree_data_bind_group_layout(device);
+            data_render::create_line_pipeline(
+                device,
+                cache,
+                shaders.tree(),
+                &[Some(transform_bgl), Some(style_bgl), None, Some(&tree_bgl)],
+                0,
+                surface_format,
+                sample_count,
+                (vs, fs, label),
+                premultiplied,
+                topology,
+                None,
+                lanes,
+            )
+        }
+        #[cfg(not(feature = "hierarchy"))]
+        K::Tree | K::TreeSelection | K::TreeDot | K::TreeWedge => return None,
         K::Scatter | K::PickRing => {
             let entries = if kind == K::Scatter {
                 ("vs_main", "fs_main")
@@ -953,6 +1481,7 @@ pub(super) fn create_precise_pipeline(
                 None,
                 false,
                 None,
+                lanes,
             )
         }
         K::ScatterMapped | K::PickRingMapped => {
@@ -976,6 +1505,7 @@ pub(super) fn create_precise_pipeline(
                 (vs, fs, label),
                 false,
                 None,
+                lanes,
             )
         }
         K::Errorbar => errorbar(shaders.errorbar(), ("vs_main", "fs_main")),
@@ -989,49 +1519,94 @@ pub(super) fn create_precise_pipeline(
             per_point_style_map_bgl,
             surface_format,
             sample_count,
+            lanes,
         ),
+        #[cfg(feature = "bar")]
         K::Bar => bar(shaders.bar(), None, "vs_envelope_bars"),
+        #[cfg(feature = "bar")]
         K::BarMapped => bar(
             shaders.bar(),
             Some(per_point_style_map_bgl),
             "vs_envelope_mapped_bars",
         ),
+        #[cfg(feature = "bar")]
         K::BarSelection => bar(shaders.bar(), None, "vs_bar_selection"),
+        #[cfg(feature = "bar")]
         K::BarSelectionMapped => bar(
             shaders.bar(),
             Some(per_point_style_map_bgl),
             "vs_bar_selection_mapped",
         ),
+        #[cfg(feature = "bar")]
         K::CategoryBar => category_axis(shaders.bar(), ("vs_category_bars", "fs_category_bars")),
+        #[cfg(feature = "bar")]
         K::CategoryBarSelection => category_axis(
             shaders.bar(),
             ("vs_category_bar_selection", "fs_category_bar_selection"),
         ),
+        #[cfg(feature = "bar")]
         K::BoxPlot => category_axis(shaders.bar(), ("vs_box_plot", "fs_box_plot")),
+        #[cfg(feature = "bar")]
         K::BoxPlotSelection => category_axis(
             shaders.bar(),
             ("vs_box_plot_selection", "fs_box_plot_selection"),
         ),
+        #[cfg(feature = "bar")]
         K::RangeBar => category_axis(shaders.bar(), ("vs_range_bars", "fs_range_bars")),
+        #[cfg(feature = "bar")]
         K::RangeBarSelection => category_axis(
             shaders.bar(),
             ("vs_range_bar_selection", "fs_range_bar_selection"),
         ),
+        #[cfg(feature = "bar")]
         K::RangeLink => category_axis(shaders.bar(), ("vs_range_links", "fs_range_links")),
+        #[cfg(feature = "bar")]
         K::RangeLinkSelection => category_axis(
             shaders.bar(),
             ("vs_range_link_selection", "fs_range_link_selection"),
         ),
+        #[cfg(feature = "bar")]
         K::Violin => category_axis(shaders.bar(), ("vs_violin", "fs_violin")),
+        #[cfg(feature = "bar")]
         K::ViolinSelection => category_axis(
             shaders.bar(),
             ("vs_violin_selection", "fs_violin_selection"),
         ),
+        #[cfg(feature = "bar")]
         K::BoxPoints => category_axis(shaders.bar(), ("vs_box_points", "fs_box_points")),
+        #[cfg(feature = "bar")]
         K::BoxPointSelection => category_axis(
             shaders.bar(),
             ("vs_box_point_selection", "fs_box_point_selection"),
         ),
+        #[cfg(feature = "tile_matrix")]
+        K::TileMatrix => category_axis(shaders.tile_matrix(), ("vs_tile_matrix", "fs_tile_matrix")),
+        #[cfg(feature = "tile_matrix")]
+        K::TileMatrixSelection => category_axis(
+            shaders.tile_matrix(),
+            ("vs_tile_matrix_selection", "fs_tile_matrix_selection"),
+        ),
+        // Without the `tile_matrix` feature no series draws these (#648).
+        #[cfg(not(feature = "tile_matrix"))]
+        K::TileMatrix | K::TileMatrixSelection => return None,
+        // Without the `bar` feature no series draws these (#620).
+        #[cfg(not(feature = "bar"))]
+        K::Bar
+        | K::BarMapped
+        | K::BarSelection
+        | K::BarSelectionMapped
+        | K::CategoryBar
+        | K::CategoryBarSelection
+        | K::BoxPlot
+        | K::BoxPlotSelection
+        | K::RangeBar
+        | K::RangeBarSelection
+        | K::RangeLink
+        | K::RangeLinkSelection
+        | K::Violin
+        | K::ViolinSelection
+        | K::BoxPoints
+        | K::BoxPointSelection => return None,
         K::ValueLabelBars
         | K::ValueLabelBarsSelection
         | K::ValueLabelBoxes

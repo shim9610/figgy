@@ -67,51 +67,7 @@ pub(super) enum ColumnUploadSource<'a> {
     HiLo(&'a dyn HiLoColumnSource),
 }
 
-impl FiggyChart {
-    pub(super) fn upsert_column_atomic(
-        &mut self,
-        id: &str,
-        source: ColumnUploadSource<'_>,
-    ) -> Result<(), JsValue> {
-        let guard = match source {
-            ColumnUploadSource::Scalar(source) => self.renderer.begin_upsert_column(id, source),
-            ColumnUploadSource::HiLo(source) => self.renderer.begin_upsert_hilo_column(id, source),
-        }
-        .map_err(column_registration_error)?;
-        guard.commit();
-        Ok(())
-    }
-
-    /// Upload a validated batch.
-    ///
-    /// Generic over the adapter so f32 and f64 share one commit without boxing
-    /// a source per column — the only per-column allocations on this path are
-    /// the two `Vec`s, all proportional to the *column*
-    /// count and independent of `values_per_column`.
-    ///
-    /// **No series-extent refresh**, for the reason `Renderer::add_columns`
-    /// gives for skipping its picker rebuild: every id in a batch is new to the
-    /// pool, and `validate_renderer_series` refuses a series that reads a
-    /// column the pool does not have — so no existing series can reference one
-    /// of these ids, and there is no extent to recompute.
-    pub(super) fn commit_column_batch<S: ColumnSource>(
-        &mut self,
-        ids: &[String],
-        adapters: &[S],
-    ) -> Result<(), JsValue> {
-        let mut refs: Vec<(&str, &dyn ColumnSource)> = Vec::new();
-        refs.try_reserve_exact(ids.len()).map_err(js_err)?;
-        refs.extend(
-            ids.iter()
-                .zip(adapters)
-                .map(|(id, adapter)| (id.as_str(), adapter as &dyn ColumnSource)),
-        );
-        self.renderer
-            .add_columns(&refs)
-            .map_err(column_registration_error)?;
-        Ok(())
-    }
-}
+impl ChartCtx<'_> {}
 
 /// An open chunked column upload (#311), returned by
 /// `FiggyChart.beginColumnUpload`. It owns a mapped GPU staging buffer the
@@ -124,8 +80,6 @@ impl FiggyChart {
 #[wasm_bindgen]
 pub struct ColumnUploadHandle {
     upload: Option<renderer::ColumnUpload>,
-    /// The chart that began the upload: only it commits it.
-    chart_id: ChartId,
     max_chunk_bytes: u64,
 }
 
@@ -160,15 +114,16 @@ impl ColumnUploadHandle {
         push_chunk(self.open()?, max_chunk_bytes, offset, &values)
     }
 
-    /// Install the column on `chart`, the chart that began the upload, as
-    /// one atomic insert or replacement: the series that read it redraw with
-    /// the new values. Refused, changing nothing, when a value was not
-    /// written (`"invalid_chunk"`), when `chart` is not the chart that began
-    /// the upload or the column changed since (`"stale"`), or when the GPU
+    /// Install the column on `page`, the page that began the upload, as
+    /// one atomic insert or replacement: the series of every chart that
+    /// reads it redraw with the new values. Refused, changing nothing, when
+    /// a value was not written (`"invalid_chunk"`), when `page` is not the
+    /// page that began the upload or the column changed since (`"stale"`),
+    /// or when the GPU
     /// cannot hold the column (the codes of `registerColumnF32`:
     /// `"budget_exceeded"`, `"pool_space"`, `"device_limit"`,
     /// `"allocation_failed"`). The handle is closed either way.
-    pub fn commit(&mut self, chart: &mut FiggyChart) -> Result<(), JsValue> {
+    pub fn commit(&mut self, page: &mut FiggyPage) -> Result<(), JsValue> {
         self.open()?;
         // Closed from here on, whatever the outcome.
         let Some(upload) = self.upload.take() else {
@@ -177,15 +132,7 @@ impl ColumnUploadHandle {
                 "internal: an open column upload holds its upload",
             ));
         };
-        if chart.chart_id != self.chart_id {
-            return Err(coded_error(
-                "the column upload was begun on another chart",
-                "stale",
-                [],
-            ));
-        }
-        chart
-            .renderer
+        page.renderer
             .commit_column_upload(upload)
             .map_err(column_upload_error)?;
         Ok(())
@@ -285,41 +232,7 @@ fn positive_chunk_bytes(max_chunk_bytes: f64) -> Result<u64, JsValue> {
     Ok(max_chunk_bytes)
 }
 
-impl FiggyChart {
-    /// Begin the chunked upload of column `id` (#311): the arguments of
-    /// `beginColumnUpload`, read and handed to the renderer. A column
-    /// transaction's `stage` begins its uploads here too (#334).
-    fn begin_upload(
-        &self,
-        id: &str,
-        length: f64,
-        encoding: &str,
-        source_revision: Option<f64>,
-    ) -> Result<renderer::ColumnUpload, JsValue> {
-        let encoding = match encoding {
-            "f32" => StreamEncoding::ScalarF32,
-            "f64" => StreamEncoding::HiLoF32,
-            other => {
-                return Err(web_error(
-                    "invalid_argument",
-                    format!("column upload {id}: encoding {other:?} is not \"f32\" or \"f64\""),
-                ));
-            }
-        };
-        let length = usize::try_from(js_safe_u64(length, "length")?).map_err(|_| {
-            web_error(
-                "invalid_argument",
-                format!("column upload {id}: length is too large"),
-            )
-        })?;
-        let expected_revision = source_revision
-            .map(|revision| js_safe_u64(revision, "source_revision"))
-            .transpose()?;
-        self.renderer
-            .begin_column_upload(id, length, encoding, expected_revision)
-            .map_err(column_upload_error)
-    }
-}
+impl ChartCtx<'_> {}
 
 /// The column a chunked upload or a transaction stage writes (#499):
 /// `{ id, length, encoding, sourceRevision?, maxChunkBytes? }`.
@@ -354,376 +267,43 @@ impl ColumnUploadSpec {
     }
 }
 
-#[wasm_bindgen]
-impl FiggyChart {
+impl ChartCtx<'_> {
     // ---- chunked column upload (#311) ----
-
-    /// Begin a chunked upload of a resident column (#499: one object
-    /// `{ id, length, encoding, sourceRevision?, maxChunkBytes }`): `length`
-    /// values of column `id`, `encoding` `"f32"` (chunks are
-    /// `Float32Array`s) or `"f64"` (`Float64Array`s, kept as GPU `(hi, lo)`
-    /// pairs). The returned handle takes the chunks (`push`) and installs
-    /// the column (`commit(chart)`).
-    ///
-    /// `sourceRevision` is the revision of the column the upload replaces,
-    /// as `columnRevision(id)` reports it, or `null` / absent for an id
-    /// that is not registered; anything else throws with `code` `"stale"`,
-    /// and so does a commit after the column changed. `maxChunkBytes`
-    /// bounds the bytes of each pushed chunk.
-    ///
-    /// One GPU staging buffer of the column's size (8 bytes per value) is
-    /// created here and held until the commit or the cancel; it counts
-    /// against the memory budget, and a budget or device that cannot hold
-    /// it throws with the codes of `registerColumnF32`. A streamed id or a
-    /// reserved id is refused.
-    ///
-    /// JS: `const up = chart.beginColumnUpload({ id: "x", length: n, encoding: "f64", sourceRevision: chart.columnRevision("x"), maxChunkBytes: 1 << 20 });`
-    #[wasm_bindgen(js_name = beginColumnUpload)]
-    pub fn begin_column_upload(
-        &mut self,
-        #[wasm_bindgen(unchecked_param_type = "FiggyColumnUpload")] column: JsValue,
-    ) -> Result<ColumnUploadHandle, JsValue> {
-        let spec = ColumnUploadSpec::read(&column)?;
-        let max_chunk_bytes = spec.max_chunk_bytes.ok_or_else(|| {
-            web_error("invalid_argument", "beginColumnUpload needs maxChunkBytes")
-        })?;
-        let max_chunk_bytes = positive_chunk_bytes(max_chunk_bytes)?;
-        let upload =
-            self.begin_upload(&spec.id, spec.length, &spec.encoding, spec.source_revision)?;
-        Ok(ColumnUploadHandle {
-            upload: Some(upload),
-            chart_id: self.chart_id,
-            max_chunk_bytes,
-        })
-    }
-
-    /// The revision of column `id`: what `beginColumnUpload` takes as
-    /// `source_revision`. Every upload of a resident column renews it.
-    /// `undefined` for an id that is not registered.
-    #[wasm_bindgen(js_name = columnRevision)]
-    pub fn column_revision(&self, id: &str) -> Option<f64> {
-        self.renderer
-            .column_revision(id)
-            .map(|revision| revision as f64)
-    }
 }
 
-#[wasm_bindgen]
-impl FiggyChart {
+impl ChartCtx<'_> {
     // ---- column registry (explicit register / update / unregister) ----
 
-    /// Register a new `Float32Array` column. Existing ids are rejected.
-    #[wasm_bindgen(js_name = registerColumnF32)]
-    pub fn register_column_f32(&mut self, id: &str, data: &[f32]) -> Result<(), JsValue> {
-        validate_column_registry_action(
-            self.renderer.logical_column(id).is_some(),
-            ColumnRegistryAction::Register,
-        )
-        .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
-        validate_column_data_len(data.len())
-            .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
-        let column = BorrowedF32Column::new(data);
-        self.upsert_column_atomic(id, ColumnUploadSource::Scalar(&column))
-    }
-
-    /// Register a new `Float64Array` column as GPU `(hi, lo)` pairs.
-    /// Existing ids are rejected.
-    #[wasm_bindgen(js_name = registerColumnF64)]
-    pub fn register_column_f64(&mut self, id: &str, data: &[f64]) -> Result<(), JsValue> {
-        validate_column_registry_action(
-            self.renderer.logical_column(id).is_some(),
-            ColumnRegistryAction::Register,
-        )
-        .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
-        validate_column_data_len(data.len())
-            .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
-        let column = BorrowedF64Column::new(data);
-        self.upsert_column_atomic(id, ColumnUploadSource::HiLo(&column))
-    }
-
-    /// Register many new columns from **one** flat `Float32Array`.
-    ///
-    /// `data` holds `ids.len()` columns of `values_per_column` values each, in
-    /// id order — the memory layout a matrix already has. This is the wasm
-    /// counterpart of `Renderer::add_columns`: one staging buffer and one
-    /// submit for the whole batch, so a 5000-column grid costs one upload
-    /// rather than 5000 (design B.8).
-    ///
-    /// Nothing is copied: each column is a borrowed slice of `data` written
-    /// straight into the staging buffer.
-    ///
-    /// All-or-nothing. A rejected batch registers no ids and uploads nothing.
-    /// Ragged batches are not supported — a matrix is rectangular by
-    /// definition, and unequal lengths still work through
-    /// `registerColumnF32` one at a time.
-    #[wasm_bindgen(js_name = registerColumnsF32)]
-    pub fn register_columns_f32(
+    /// This chart's legend edits before column `id` is removed (#722): the
+    /// general chart's next config, if its legend changes, and the shown
+    /// monotonic chart's legend, written now through its editor (#468,
+    /// #271), with the config it replaced. The renderer removes the series
+    /// that read the column with the column.
+    fn legend_before_removal(
         &mut self,
-        ids: Vec<String>,
-        data: &[f32],
-        #[wasm_bindgen(js_name = valuesPerColumn)] values_per_column: usize,
-    ) -> Result<(), JsValue> {
-        validate_column_batch(
-            |id| self.renderer.logical_column(id).is_some(),
-            &ids,
-            values_per_column,
-            data.len(),
-        )
-        .map_err(|error| web_error("invalid_argument", error))?;
-        let mut adapters = Vec::new();
-        adapters.try_reserve_exact(ids.len()).map_err(js_err)?;
-        adapters.extend(
-            data.chunks_exact(values_per_column)
-                .map(BorrowedF32Column::new),
-        );
-        self.commit_column_batch(&ids, &adapters)
-    }
-
-    /// Register many new columns from **one** flat `Float64Array`.
-    ///
-    /// The f64 counterpart of [`Self::register_columns_f32`], and it keeps the
-    /// same precision the single-column `registerColumnF64` does: values are
-    /// uploaded as the `(hi, lo)` f32 pair, not cast to f32.
-    #[wasm_bindgen(js_name = registerColumnsF64)]
-    pub fn register_columns_f64(
-        &mut self,
-        ids: Vec<String>,
-        data: &[f64],
-        #[wasm_bindgen(js_name = valuesPerColumn)] values_per_column: usize,
-    ) -> Result<(), JsValue> {
-        validate_column_batch(
-            |id| self.renderer.logical_column(id).is_some(),
-            &ids,
-            values_per_column,
-            data.len(),
-        )
-        .map_err(|error| web_error("invalid_argument", error))?;
-        let mut adapters = Vec::new();
-        adapters.try_reserve_exact(ids.len()).map_err(js_err)?;
-        adapters.extend(
-            data.chunks_exact(values_per_column)
-                .map(BorrowedF64Column::new),
-        );
-        self.commit_column_batch(&ids, &adapters)
-    }
-
-    /// Atomically replace an existing column from a `Float32Array`.
-    /// Missing ids are rejected; every accepted call performs an upload.
-    #[wasm_bindgen(js_name = updateRegisterColumnF32)]
-    pub fn update_register_column_f32(&mut self, id: &str, data: &[f32]) -> Result<(), JsValue> {
-        validate_column_registry_action(
-            self.renderer.logical_column(id).is_some(),
-            ColumnRegistryAction::Update,
-        )
-        .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
-        validate_column_data_len(data.len())
-            .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
-        let column = BorrowedF32Column::new(data);
-        self.upsert_column_atomic(id, ColumnUploadSource::Scalar(&column))
-    }
-
-    /// Atomically replace an existing column from a `Float64Array` as
-    /// GPU `(hi, lo)` pairs. Every accepted call performs an upload.
-    #[wasm_bindgen(js_name = updateRegisterColumnF64)]
-    pub fn update_register_column_f64(&mut self, id: &str, data: &[f64]) -> Result<(), JsValue> {
-        validate_column_registry_action(
-            self.renderer.logical_column(id).is_some(),
-            ColumnRegistryAction::Update,
-        )
-        .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
-        validate_column_data_len(data.len())
-            .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
-        let column = BorrowedF64Column::new(data);
-        self.upsert_column_atomic(id, ColumnUploadSource::HiLo(&column))
-    }
-
-    /// Register or replace the box plot record `id` (the schema
-    /// `renderer::BOX_PLOT_RECORD`).
-    ///
-    /// `fields` is an object whose keys are field names and whose values are
-    /// `Float32Array`s or `Float64Array`s of one length, one row per box:
-    /// `median`, `q1`, `q3`, `whisker_low` and `whisker_high` are required;
-    /// `mean`, `sample_count`, `ci_low` and `ci_high` are optional and read as
-    /// NaN when absent. A missing box is a row of NaN. The arrays are read in
-    /// place and written straight into one batch upload; nothing is copied.
-    /// An unknown field, a missing required field or unequal lengths are
-    /// errors, and nothing is registered. Records are resident only: a
-    /// streamed id, or an id that is a column or a ragged column, is
-    /// rejected.
-    #[wasm_bindgen(js_name = registerRecord)]
-    pub fn register_record(
-        &mut self,
-        id: &str,
-        #[wasm_bindgen(unchecked_param_type = "Record<string, ArrayLike<number>>")] fields: JsValue,
-    ) -> Result<(), JsValue> {
-        use renderer::{BOX_PLOT_RECORD, MAX_RECORD_FIELDS};
-        use wasm_bindgen::JsCast;
-
-        if self.renderer.logical_column(id).is_some() {
-            return Err(web_error(
-                "duplicate_id",
-                format!("record '{id}': the id is a registered column"),
-            ));
-        }
-        let object: &js_sys::Object = fields.dyn_ref().ok_or_else(|| {
-            web_error(
-                "invalid_argument",
-                format!(
-                    "record '{id}': fields must be an object of typed arrays keyed by field name"
-                ),
-            )
-        })?;
-        for key in js_sys::Object::keys(object).iter() {
-            let name = key.as_string().unwrap_or_default();
-            if !BOX_PLOT_RECORD.iter().any(|(field, _)| *field == name) {
-                return Err(web_error(
-                    "wrong_kind",
-                    format!("record '{id}': '{name}' is not a field of the box plot record"),
-                ));
-            }
-        }
-        let mut columns: [Option<JsStreamColumn>; MAX_RECORD_FIELDS] = Default::default();
-        let mut names = [""; MAX_RECORD_FIELDS];
-        let mut count = 0usize;
-        for &(name, _) in BOX_PLOT_RECORD {
-            let value = js_sys::Reflect::get(object, &JsValue::from_str(name))?;
-            if value.is_undefined() || value.is_null() {
-                continue;
-            }
-            let column = JsStreamColumn::from_js(&value).map_err(|_| {
-                web_error(
-                    "invalid_argument",
-                    format!("record '{id}': field '{name}' must be a Float32Array or Float64Array"),
-                )
-            })?;
-            columns[count] = Some(column);
-            names[count] = name;
-            count += 1;
-        }
-        let Some(placeholder) = columns[0].as_ref() else {
-            return Err(web_error(
-                "invalid_argument",
-                format!("record '{id}': a record needs at least one field"),
-            ));
-        };
-        let placeholder = placeholder.column_source();
-        let sources: [(&str, &dyn ColumnSource); MAX_RECORD_FIELDS] = std::array::from_fn(|i| {
-            (
-                names[i],
-                columns[i]
-                    .as_ref()
-                    .map_or(placeholder, JsStreamColumn::column_source),
-            )
-        });
-        let source = renderer::RecordSource {
-            schema: BOX_PLOT_RECORD,
-            fields: &sources[..count],
-        };
-        self.renderer
-            .upsert_record(id, &source)
-            .map_err(column_registration_error)?;
-        Ok(())
-    }
-
-    /// Register or replace the ragged column `id`: `offsets.len() - 1`
-    /// groups, group `g` being `values[offsets[g]..offsets[g + 1]]`.
-    ///
-    /// `offsets` starts at 0, never decreases, holds integers and ends at
-    /// `values.len()`; anything else is an error and nothing is registered.
-    /// Both arrays upload as `(hi, lo)` pairs in one batch, through the same
-    /// borrowed adapters as `registerColumnsF64`. Resident only, as
-    /// `registerRecord`.
-    #[wasm_bindgen(js_name = registerRagged)]
-    pub fn register_ragged(
-        &mut self,
-        id: &str,
-        values: &[f64],
-        offsets: &[f64],
-    ) -> Result<(), JsValue> {
-        if self.renderer.logical_column(id).is_some() {
-            return Err(web_error(
-                "duplicate_id",
-                format!("ragged column '{id}': the id is a registered column"),
-            ));
-        }
-        let values = BorrowedF64Column::new(values);
-        let offsets = BorrowedF64Column::new(offsets);
-        let source = renderer::RaggedSource {
-            values: &values,
-            offsets: &offsets,
-        };
-        self.renderer
-            .upsert_ragged(id, &source)
-            .map_err(column_registration_error)?;
-        Ok(())
-    }
-
-    /// Register or replace the triangle index column `id` (#210): three
-    /// vertex indices per triangle, triangle `t` being the vertices
-    /// `indices[3t]`, `indices[3t + 1]` and `indices[3t + 2]`.
-    ///
-    /// `indices` is a `Uint32Array` whose length is a non-zero multiple of 3;
-    /// anything else is an error and nothing is registered. wasm-bindgen
-    /// copies the JS array into wasm memory for the call; that call-scoped
-    /// copy is uploaded and dropped when the call returns, and every index up
-    /// to `u32::MAX` reaches the GPU exactly. Resident only, as
-    /// `registerRecord`.
-    #[wasm_bindgen(js_name = registerTriangles)]
-    pub fn register_triangles(&mut self, id: &str, indices: &[u32]) -> Result<(), JsValue> {
-        if self.renderer.logical_column(id).is_some() {
-            return Err(web_error(
-                "duplicate_id",
-                format!("triangle index column '{id}': the id is a registered column"),
-            ));
-        }
-        let indices = BorrowedU32Column::new(indices);
-        let source = renderer::TriangleSource { indices: &indices };
-        self.renderer
-            .upsert_triangles(id, &source)
-            .map_err(column_registration_error)?;
-        Ok(())
-    }
-
-    /// Unregister the triangle index column `id` and free its GPU memory.
-    /// Returns `true` when it existed.
-    #[wasm_bindgen(js_name = removeTriangles)]
-    pub fn remove_triangles(&mut self, id: &str) -> Result<bool, JsValue> {
-        self.renderer
-            .remove_triangles(id)
-            .map_err(column_registration_error)
-    }
-
-    /// Unregister a column. Series referencing it are removed too so the
-    /// chart can never point at freed data. Auto-managed legends remove
-    /// the corresponding rows; freely edited legends preserve their text
-    /// and only synchronize recognized series symbols. The shown chart's
-    /// document is edited, a monotonic chart's through its editor (#468);
-    /// the hidden general chart's legend follows its own cascade.
-    /// Returns `true` when the column existed.
-    #[wasm_bindgen(js_name = removeColumn)]
-    pub fn remove_column(&mut self, id: &str) -> Result<bool, JsValue> {
-        if self.renderer.logical_column(id).is_none() {
-            return Ok(false);
-        }
+        removed: &dyn Fn(&str) -> bool,
+    ) -> Result<LegendEdit, JsValue> {
         // The general chart's legend follows its cascade whether or not it
         // is shown, so it is current when a monotonic chart ends.
+        let config = self
+            .renderer
+            .chart(self.c.chart_id)
+            .map(|chart| chart.config())
+            .map_err(js_err)?;
         let general = legend_after_removal(
+            config,
             self.renderer
-                .chart(self.chart_id)
-                .map(|chart| chart.config())
-                .map_err(js_err)?,
-            self.renderer
-                .chart(self.chart_id)
+                .chart(self.c.chart_id)
                 .map(|chart| chart.series())
                 .map_err(js_err)?,
-            id,
-            self.legend_auto_managed,
-        )?;
-        // A monotonic chart the kernel shows (#271) takes its document
-        // through its editor, before the cascade: the renderer removes its
-        // series that read the column with the column.
+            removed,
+            self.c.legend_auto_managed,
+        )?
+        .map(|next| (config.clone(), next));
+        #[cfg_attr(not(feature = "monotonic"), allow(unused_mut))]
         let mut shown = None;
-        if let Some(monotonic) = self.monotonic {
+        #[cfg(feature = "monotonic")]
+        if let Some(monotonic) = self.c.monotonic {
             let previous = self
                 .renderer
                 .monotonic_chart_ref(monotonic)
@@ -735,36 +315,55 @@ impl FiggyChart {
                     .monotonic_chart_ref(monotonic)
                     .map(|chart| chart.series())
                     .map_err(js_err)?,
-                id,
-                self.legend_auto_managed,
+                removed,
+                self.c.legend_auto_managed,
             )? {
                 let previous = previous.clone();
                 self.write_chart_config(next)?;
                 shown = Some(previous);
             }
         }
+        Ok(LegendEdit { general, shown })
+    }
 
-        let removed = match general {
-            None => self.renderer.remove_column(id),
-            Some(next_config) => self
-                .renderer
-                .chart_mut(self.chart_id)
-                .and_then(|mut chart| chart.remove_column_with_config(id, next_config)),
-        };
-        let removed_from_renderer = match removed {
-            Ok(removed) => removed,
-            Err(error) => {
-                // The shown document goes back as it was.
-                if let Some(previous) = shown {
-                    self.write_chart_config(previous)?;
-                }
-                return Err(js_err(error));
-            }
-        };
-        if !removed_from_renderer {
+    /// Put back what [`Self::legend_before_removal`] wrote.
+    fn undo_legend_edit(&mut self, edit: LegendEdit) -> Result<(), JsValue> {
+        if let Some((previous, _)) = edit.general {
+            self.renderer
+                .chart_mut(self.c.chart_id)
+                .and_then(|mut chart| chart.set_config(previous))
+                .map_err(js_err)?;
+        }
+        if let Some(previous) = edit.shown {
+            self.write_chart_config(previous)?;
+        }
+        Ok(())
+    }
+}
+
+/// One chart's legend edits around a column removal.
+struct LegendEdit {
+    /// The general chart's (previous, next) config.
+    general: Option<(renderer::Config, renderer::Config)>,
+    /// The shown monotonic chart's previous config, its next one written.
+    shown: Option<renderer::Config>,
+}
+
+impl FiggyPage {
+    /// Remove column `id` from the page (#722): every series of every chart
+    /// that reads it goes with it, and every chart's auto-managed legend
+    /// drops their rows (a freely edited legend keeps its text). Nothing
+    /// changes when the removal fails. Returns whether the column existed.
+    pub(crate) fn remove_page_column(&mut self, id: &str) -> Result<bool, JsValue> {
+        if self.renderer.logical_column(id).is_none() {
             return Ok(false);
         }
-
+        let removed = self.remove_page_columns_with(&|column| column == id, |renderer| {
+            renderer.remove_column(id).map(usize::from)
+        })?;
+        if removed == 0 {
+            return Ok(false);
+        }
         if self.renderer.pool().slot(id).is_some() {
             return Err(web_error(
                 "internal",
@@ -773,20 +372,105 @@ impl FiggyChart {
         }
         Ok(true)
     }
+
+    /// Remove columns `ids` from the page in one renderer transaction
+    /// (#794), with [`Self::remove_page_column`]'s cascade and legend
+    /// edits, each chart's legend edited once. All or nothing: an id twice,
+    /// a reserved column or a streamed source refuses the call. Returns how
+    /// many of the ids were registered and removed.
+    pub(crate) fn remove_page_columns(&mut self, ids: &[&str]) -> Result<usize, JsValue> {
+        if !ids
+            .iter()
+            .any(|id| self.renderer.logical_column(id).is_some())
+        {
+            // Nothing registered: the renderer still refuses an id twice.
+            return self.renderer.remove_columns(ids).map_err(js_err);
+        }
+        let removed = self
+            .remove_page_columns_with(&|column| ids.contains(&column), |renderer| {
+                renderer.remove_columns(ids)
+            })?;
+        if ids.iter().any(|id| self.renderer.pool().slot(id).is_some()) {
+            return Err(web_error(
+                "internal",
+                "internal: the renderer reported a removed column that is still in the pool",
+            ));
+        }
+        Ok(removed)
+    }
+
+    /// The legend edits of every chart for the columns `removed`
+    /// recognizes, then `remove`; every edit is undone when either fails.
+    fn remove_page_columns_with(
+        &mut self,
+        removed: &dyn Fn(&str) -> bool,
+        remove: impl FnOnce(&mut renderer::Renderer) -> renderer::Result<usize>,
+    ) -> Result<usize, JsValue> {
+        // One edit per chart: the one `Vec` this call names, sized by the
+        // charts on the page.
+        let mut edits = Vec::new();
+        edits.try_reserve_exact(self.charts.len()).map_err(js_err)?;
+        let mut failed = None;
+        for index in 0..self.charts.len() {
+            // A radial chart draws no column: its edit changes nothing.
+            let edit = match self.chart_at(index) {
+                Some(mut chart) => chart.legend_before_removal(removed),
+                None => Ok(LegendEdit {
+                    general: None,
+                    shown: None,
+                }),
+            };
+            match edit {
+                Ok(edit) => edits.push(edit),
+                Err(error) => {
+                    failed = Some(error);
+                    break;
+                }
+            }
+        }
+        if failed.is_none() {
+            for (index, edit) in edits.iter().enumerate() {
+                if let Some((_, next)) = &edit.general {
+                    let Some(chart_id) = self.charts[index].state().map(|state| state.chart_id)
+                    else {
+                        continue;
+                    };
+                    if let Err(error) = self
+                        .renderer
+                        .chart_mut(chart_id)
+                        .and_then(|mut chart| chart.set_config(next.clone()))
+                    {
+                        failed = Some(js_err(error));
+                        break;
+                    }
+                }
+            }
+        }
+        let result = match failed {
+            Some(error) => Err(error),
+            None => remove(&mut self.renderer).map_err(js_err),
+        };
+        match result {
+            Ok(count) => Ok(count),
+            Err(error) => {
+                // Every chart's document goes back as it was.
+                for (index, edit) in edits.into_iter().enumerate() {
+                    if let Some(mut chart) = self.chart_at(index) {
+                        chart.undo_legend_edit(edit)?;
+                    }
+                }
+                Err(error)
+            }
+        }
+    }
 }
 
 #[cfg(feature = "debug-api")]
-#[wasm_bindgen]
-impl FiggyChart {
-    /// Load the bundled demo (sine + RC charge curves) — lets a frontend
-    /// see a real chart without wiring data first. Repeated calls replace
-    /// the demo registrations and keep the same series declarations. A
-    /// diagnostic: built with the `debug-api` feature only (#499).
-    #[wasm_bindgen(js_name = loadDemo)]
-    pub fn load_demo(&mut self) -> Result<(), JsValue> {
+impl ChartCtx<'_> {
+    pub(crate) fn load_demo(&mut self) -> Result<(), JsValue> {
         // The demo's line series live on the general chart; a monotonic
         // chart shown instead takes its series through its own calls.
-        if self.monotonic.is_some() {
+        if self.c.monotonic.is_some() {
             return Err(web_error(
                 "monotonic_chart",
                 "load_demo draws on the general chart: call clear_monotonic_document first",
@@ -802,15 +486,15 @@ impl FiggyChart {
         let declarations = prepare_demo_declarations(
             self.chart_config()?,
             self.chart_series()?,
-            self.cycle,
-            self.color_seq,
+            self.c.cycle,
+            self.c.color_seq,
         )
         .map_err(|error| web_error("allocation_failed", error))?;
         for item in &declarations.series {
             for id in referenced_columns(item) {
                 // Every column a demo series reads is either one of the
                 // demo's own or already registered.
-                if !DEMO_COLUMN_IDS.contains(&id) && !self.column_registered(id) {
+                if !DEMO_COLUMN_IDS.contains(&id) && !self.renderer.web_column_registered(id) {
                     return Err(web_error(
                         "unknown_column",
                         format!(
@@ -831,7 +515,7 @@ impl FiggyChart {
         } = declarations;
         let guard = self
             .renderer
-            .chart_mut(self.chart_id)
+            .chart_mut(self.c.chart_id)
             .and_then(|chart| {
                 chart.begin_replace_columns(
                     [
@@ -859,7 +543,7 @@ impl FiggyChart {
         }
 
         guard.commit();
-        self.color_seq = color_seq;
+        self.c.color_seq = color_seq;
         Ok(())
     }
 }
@@ -873,7 +557,7 @@ impl FiggyChart {
 fn legend_after_removal(
     config: &renderer::Config,
     series: &[SeriesConfig],
-    id: &str,
+    removed: &dyn Fn(&str) -> bool,
     auto_managed: bool,
 ) -> Result<Option<renderer::Config>, JsValue> {
     let mut keep = Vec::new();
@@ -881,7 +565,7 @@ fn legend_after_removal(
     keep.extend(
         series
             .iter()
-            .map(|cfg| !referenced_columns(cfg).contains(&id)),
+            .map(|cfg| !referenced_columns(cfg).into_iter().any(removed)),
     );
     if keep.iter().all(|keep| *keep) {
         return Ok(None);
@@ -1008,9 +692,10 @@ impl ColumnTransaction {
         ))
     }
 
-    fn check_chart(&self, chart: &FiggyChart, stage: &str) -> Result<(), JsValue> {
-        if chart.chart_id == self.chart_id {
-            return Ok(());
+    /// The chart that began the transaction, on `page`.
+    fn chart<'p>(&self, page: &'p mut FiggyPage, stage: &str) -> Result<ChartCtx<'p>, JsValue> {
+        if let Some(chart) = page.chart_by_id(self.chart_id) {
+            return Ok(chart);
         }
         Err(transaction_error(
             stage,
@@ -1044,7 +729,7 @@ impl ColumnTransaction {
     /// chart itself: there it is `stage(column)`.
     pub fn stage(
         &mut self,
-        chart: &FiggyChart,
+        page: &mut FiggyPage,
         #[wasm_bindgen(unchecked_param_type = "FiggyColumnStage")] column: JsValue,
     ) -> Result<(), JsValue> {
         let spec = ColumnUploadSpec::read(&column)?;
@@ -1062,7 +747,7 @@ impl ColumnTransaction {
         );
         let fail = |error| transaction_error("stage", Some(id), error);
         self.check_open("stage", Some(id))?;
-        self.check_chart(chart, "stage")?;
+        let chart = self.chart(page, "stage")?;
         if self.staged(id).is_some() {
             return Err(fail(column_registration_error(renderer::FiggyError::Pool(
                 AllocError::DuplicateId(id.to_owned()),
@@ -1072,7 +757,8 @@ impl ColumnTransaction {
             .try_reserve(1)
             .map_err(|error| fail(js_err(error)))?;
         let upload = chart
-            .begin_upload(id, length, encoding, source_revision)
+            .renderer
+            .web_begin_upload(id, length, encoding, source_revision)
             .map_err(fail)?;
         self.uploads.push(upload);
         Ok(())
@@ -1143,15 +829,15 @@ impl ColumnTransaction {
     /// columns (`stage` `"state"`, with the code the setters give). A
     /// monotonic chart takes no state here (`"monotonic_chart"`). The
     /// transaction is closed either way.
-    pub fn commit(&mut self, chart: &mut FiggyChart) -> Result<(), JsValue> {
+    pub fn commit(&mut self, page: &mut FiggyPage) -> Result<(), JsValue> {
         self.check_open("commit", None)?;
         // Closed whatever the commit does; dropping the uploads releases
         // their staging.
         self.open = false;
         let uploads = std::mem::take(&mut self.uploads);
         let state = self.state.take();
-        self.check_chart(chart, "commit")?;
-        chart.commit_column_transaction(uploads, state)
+        self.chart(page, "commit")?
+            .commit_column_transaction(uploads, state)
     }
 
     /// Abandon the transaction and release every staging buffer. Nothing
@@ -1193,7 +879,7 @@ impl ColumnTransaction {
     }
 }
 
-impl FiggyChart {
+impl ChartCtx<'_> {
     /// The commit of a column transaction (#334): name the column a
     /// refused upload is, prepare the state as `setConfig` and
     /// `setSeries` would, then install the uploads and the state in one
@@ -1215,7 +901,7 @@ impl FiggyChart {
         let mut new_series_len = None;
         let state = match state {
             None => None,
-            Some(_) if self.monotonic.is_some() => {
+            Some(_) if self.c.monotonic.is_some() => {
                 return Err(state_error(coded_error(
                     "a monotonic chart takes its config and series through its own calls; \
                      commit the columns without a state",
@@ -1232,7 +918,7 @@ impl FiggyChart {
                     .map_err(state_error)?;
                 let mut series = match series {
                     Some(series) => {
-                        if self.legend_auto_managed && !legend_written {
+                        if self.c.legend_auto_managed && !legend_written {
                             super::chart::follow_series_legend(&mut config, &series);
                         }
                         new_series_len = Some(series.len());
@@ -1255,7 +941,7 @@ impl FiggyChart {
             None => false,
         };
         self.renderer
-            .chart_mut(self.chart_id)
+            .chart_mut(self.c.chart_id)
             .and_then(|mut chart| chart.commit_column_uploads(uploads, state))
             .map_err(|error| match error {
                 renderer::FiggyError::InvalidConfig { .. }
@@ -1265,10 +951,10 @@ impl FiggyChart {
                 _ => transaction_error("commit", None, column_upload_error(error)),
             })?;
         if legend_written {
-            self.legend_auto_managed = false;
+            self.c.legend_auto_managed = false;
         }
         if let Some(len) = new_series_len {
-            self.color_seq = len.max(self.color_seq);
+            self.c.color_seq = len.max(self.c.color_seq);
         }
         if annotations_replaced {
             self.set_selected_annotation(None);
@@ -1277,36 +963,413 @@ impl FiggyChart {
     }
 }
 
-#[wasm_bindgen]
-impl FiggyChart {
-    /// Begin a column transaction (#334): several columns uploaded in
-    /// chunks and, optionally, the chart's next Config and Series, installed
-    /// together by one `commit(chart)` or not at all. `max_chunk_bytes`
-    /// bounds the bytes of each pushed chunk. Nothing is allocated until a
-    /// column is staged. See `ColumnTransaction`.
-    ///
-    /// JS:
-    /// ```js
-    /// const tx = chart.beginColumnsTransaction(1 << 20);
-    /// tx.stage(chart, { id: "x", length: n, encoding: "f64", sourceRevision: chart.columnRevision("x") });
-    /// tx.stage(chart, { id: "y", length: n, encoding: "f64", sourceRevision: chart.columnRevision("y") });
-    /// tx.push("x", 0, xs);
-    /// tx.push("y", 0, ys);
-    /// tx.setState(config, series);
-    /// tx.commit(chart);
-    /// ```
-    #[wasm_bindgen(js_name = beginColumnsTransaction)]
-    pub fn begin_columns_transaction(
+impl ChartCtx<'_> {
+    pub(crate) fn begin_columns_transaction(
         &self,
-        #[wasm_bindgen(js_name = maxChunkBytes)] max_chunk_bytes: f64,
+        max_chunk_bytes: f64,
     ) -> Result<ColumnTransaction, JsValue> {
         let max_chunk_bytes = positive_chunk_bytes(max_chunk_bytes)?;
         Ok(ColumnTransaction {
             uploads: Vec::new(),
             state: None,
-            chart_id: self.chart_id,
+            chart_id: self.c.chart_id,
             max_chunk_bytes,
             open: true,
         })
+    }
+}
+
+/// The page-level calls of this file (#722): they read and write the
+/// renderer only, never a chart's state.
+pub(in crate::web) trait ColumnsPage {
+    fn web_upsert_column_atomic(
+        &mut self,
+        id: &str,
+        source: ColumnUploadSource<'_>,
+    ) -> Result<(), JsValue>;
+    fn web_commit_column_batch<S: ColumnSource>(
+        &mut self,
+        ids: &[String],
+        adapters: &[S],
+    ) -> Result<(), JsValue>;
+    fn web_begin_upload(
+        &self,
+        id: &str,
+        length: f64,
+        encoding: &str,
+        source_revision: Option<f64>,
+    ) -> Result<renderer::ColumnUpload, JsValue>;
+    fn web_begin_column_upload(&mut self, column: JsValue) -> Result<ColumnUploadHandle, JsValue>;
+    fn web_column_revision(&self, id: &str) -> Option<f64>;
+    fn web_register_column_f32(
+        &mut self,
+        id: &str,
+        data: js_sys::Float32Array,
+    ) -> Result<(), JsValue>;
+    fn web_register_column_f64(
+        &mut self,
+        id: &str,
+        data: js_sys::Float64Array,
+    ) -> Result<(), JsValue>;
+    fn web_register_columns_f32(
+        &mut self,
+        ids: Vec<String>,
+        data: js_sys::Float32Array,
+        values_per_column: usize,
+    ) -> Result<(), JsValue>;
+    fn web_register_columns_f64(
+        &mut self,
+        ids: Vec<String>,
+        data: js_sys::Float64Array,
+        values_per_column: usize,
+    ) -> Result<(), JsValue>;
+    fn web_update_register_column_f32(
+        &mut self,
+        id: &str,
+        data: js_sys::Float32Array,
+    ) -> Result<(), JsValue>;
+    fn web_update_register_column_f64(
+        &mut self,
+        id: &str,
+        data: js_sys::Float64Array,
+    ) -> Result<(), JsValue>;
+    fn web_register_record(&mut self, id: &str, fields: JsValue) -> Result<(), JsValue>;
+    fn web_register_ragged(
+        &mut self,
+        id: &str,
+        values: js_sys::Float64Array,
+        offsets: js_sys::Float64Array,
+    ) -> Result<(), JsValue>;
+    fn web_register_triangles(
+        &mut self,
+        id: &str,
+        indices: js_sys::Uint32Array,
+    ) -> Result<(), JsValue>;
+    fn web_remove_triangles(&mut self, id: &str) -> Result<bool, JsValue>;
+    fn web_register_tree(&mut self, id: &str, parents: js_sys::Uint32Array) -> Result<(), JsValue>;
+    fn web_remove_tree(&mut self, id: &str) -> Result<bool, JsValue>;
+}
+
+impl ColumnsPage for WindowedRenderer<'static> {
+    fn web_upsert_column_atomic(
+        &mut self,
+        id: &str,
+        source: ColumnUploadSource<'_>,
+    ) -> Result<(), JsValue> {
+        let guard = match source {
+            ColumnUploadSource::Scalar(source) => self.begin_upsert_column(id, source),
+            ColumnUploadSource::HiLo(source) => self.begin_upsert_hilo_column(id, source),
+        }
+        .map_err(column_registration_error)?;
+        guard.commit();
+        Ok(())
+    }
+
+    fn web_commit_column_batch<S: ColumnSource>(
+        &mut self,
+        ids: &[String],
+        adapters: &[S],
+    ) -> Result<(), JsValue> {
+        let mut refs: Vec<(&str, &dyn ColumnSource)> = Vec::new();
+        refs.try_reserve_exact(ids.len()).map_err(js_err)?;
+        refs.extend(
+            ids.iter()
+                .zip(adapters)
+                .map(|(id, adapter)| (id.as_str(), adapter as &dyn ColumnSource)),
+        );
+        self.add_columns(&refs).map_err(column_registration_error)?;
+        Ok(())
+    }
+
+    fn web_begin_upload(
+        &self,
+        id: &str,
+        length: f64,
+        encoding: &str,
+        source_revision: Option<f64>,
+    ) -> Result<renderer::ColumnUpload, JsValue> {
+        let encoding = match encoding {
+            "f32" => StreamEncoding::ScalarF32,
+            "f64" => StreamEncoding::HiLoF32,
+            other => {
+                return Err(web_error(
+                    "invalid_argument",
+                    format!("column upload {id}: encoding {other:?} is not \"f32\" or \"f64\""),
+                ));
+            }
+        };
+        let length = usize::try_from(js_safe_u64(length, "length")?).map_err(|_| {
+            web_error(
+                "invalid_argument",
+                format!("column upload {id}: length is too large"),
+            )
+        })?;
+        let expected_revision = source_revision
+            .map(|revision| js_safe_u64(revision, "source_revision"))
+            .transpose()?;
+        self.begin_column_upload(id, length, encoding, expected_revision)
+            .map_err(column_upload_error)
+    }
+
+    fn web_begin_column_upload(&mut self, column: JsValue) -> Result<ColumnUploadHandle, JsValue> {
+        let spec = ColumnUploadSpec::read(&column)?;
+        let max_chunk_bytes = spec.max_chunk_bytes.ok_or_else(|| {
+            web_error("invalid_argument", "beginColumnUpload needs maxChunkBytes")
+        })?;
+        let max_chunk_bytes = positive_chunk_bytes(max_chunk_bytes)?;
+        let upload =
+            self.web_begin_upload(&spec.id, spec.length, &spec.encoding, spec.source_revision)?;
+        Ok(ColumnUploadHandle {
+            upload: Some(upload),
+            max_chunk_bytes,
+        })
+    }
+
+    fn web_column_revision(&self, id: &str) -> Option<f64> {
+        self.column_revision(id).map(|revision| revision as f64)
+    }
+
+    fn web_register_column_f32(
+        &mut self,
+        id: &str,
+        data: js_sys::Float32Array,
+    ) -> Result<(), JsValue> {
+        validate_column_registry_action(
+            self.logical_column(id).is_some(),
+            ColumnRegistryAction::Register,
+        )
+        .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
+        validate_column_data_len(data.length() as usize)
+            .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
+        let column = JsF32StreamSource::new(data);
+        self.web_upsert_column_atomic(id, ColumnUploadSource::Scalar(&column))
+    }
+
+    fn web_register_column_f64(
+        &mut self,
+        id: &str,
+        data: js_sys::Float64Array,
+    ) -> Result<(), JsValue> {
+        validate_column_registry_action(
+            self.logical_column(id).is_some(),
+            ColumnRegistryAction::Register,
+        )
+        .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
+        validate_column_data_len(data.length() as usize)
+            .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
+        let column = JsF64StreamSource::new(data);
+        self.web_upsert_column_atomic(id, ColumnUploadSource::HiLo(&column))
+    }
+
+    fn web_register_columns_f32(
+        &mut self,
+        ids: Vec<String>,
+        data: js_sys::Float32Array,
+        values_per_column: usize,
+    ) -> Result<(), JsValue> {
+        validate_column_batch(
+            |id| self.logical_column(id).is_some(),
+            &ids,
+            values_per_column,
+            data.length() as usize,
+        )
+        .map_err(|error| web_error("invalid_argument", error))?;
+        // Each column is a view of `data` (`subarray`), read in place.
+        let mut adapters = Vec::new();
+        adapters.try_reserve_exact(ids.len()).map_err(js_err)?;
+        let per = values_per_column as u32;
+        adapters.extend(
+            (0..ids.len() as u32)
+                .map(|i| JsF32StreamSource::new(data.subarray(i * per, (i + 1) * per))),
+        );
+        self.web_commit_column_batch(&ids, &adapters)
+    }
+
+    fn web_register_columns_f64(
+        &mut self,
+        ids: Vec<String>,
+        data: js_sys::Float64Array,
+        values_per_column: usize,
+    ) -> Result<(), JsValue> {
+        validate_column_batch(
+            |id| self.logical_column(id).is_some(),
+            &ids,
+            values_per_column,
+            data.length() as usize,
+        )
+        .map_err(|error| web_error("invalid_argument", error))?;
+        // Each column is a view of `data` (`subarray`), read in place.
+        let mut adapters = Vec::new();
+        adapters.try_reserve_exact(ids.len()).map_err(js_err)?;
+        let per = values_per_column as u32;
+        adapters.extend(
+            (0..ids.len() as u32)
+                .map(|i| JsF64StreamSource::new(data.subarray(i * per, (i + 1) * per))),
+        );
+        self.web_commit_column_batch(&ids, &adapters)
+    }
+
+    fn web_update_register_column_f32(
+        &mut self,
+        id: &str,
+        data: js_sys::Float32Array,
+    ) -> Result<(), JsValue> {
+        validate_column_registry_action(
+            self.logical_column(id).is_some(),
+            ColumnRegistryAction::Update,
+        )
+        .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
+        validate_column_data_len(data.length() as usize)
+            .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
+        let column = JsF32StreamSource::new(data);
+        self.web_upsert_column_atomic(id, ColumnUploadSource::Scalar(&column))
+    }
+
+    fn web_update_register_column_f64(
+        &mut self,
+        id: &str,
+        data: js_sys::Float64Array,
+    ) -> Result<(), JsValue> {
+        validate_column_registry_action(
+            self.logical_column(id).is_some(),
+            ColumnRegistryAction::Update,
+        )
+        .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
+        validate_column_data_len(data.length() as usize)
+            .map_err(|reason| web_error("invalid_argument", format!("column '{id}' {reason}")))?;
+        let column = JsF64StreamSource::new(data);
+        self.web_upsert_column_atomic(id, ColumnUploadSource::HiLo(&column))
+    }
+
+    fn web_register_record(&mut self, id: &str, fields: JsValue) -> Result<(), JsValue> {
+        use renderer::{BOX_PLOT_RECORD, MAX_RECORD_FIELDS};
+        use wasm_bindgen::JsCast;
+
+        if self.logical_column(id).is_some() {
+            return Err(web_error(
+                "duplicate_id",
+                format!("record '{id}': the id is a registered column"),
+            ));
+        }
+        let object: &js_sys::Object = fields.dyn_ref().ok_or_else(|| {
+            web_error(
+                "invalid_argument",
+                format!(
+                    "record '{id}': fields must be an object of typed arrays keyed by field name"
+                ),
+            )
+        })?;
+        for key in js_sys::Object::keys(object).iter() {
+            let name = key.as_string().unwrap_or_default();
+            if !BOX_PLOT_RECORD.iter().any(|(field, _)| *field == name) {
+                return Err(web_error(
+                    "wrong_kind",
+                    format!("record '{id}': '{name}' is not a field of the box plot record"),
+                ));
+            }
+        }
+        let mut columns: [Option<JsStreamColumn>; MAX_RECORD_FIELDS] = Default::default();
+        let mut names = [""; MAX_RECORD_FIELDS];
+        let mut count = 0usize;
+        for &(name, _) in BOX_PLOT_RECORD {
+            let value = js_sys::Reflect::get(object, &JsValue::from_str(name))?;
+            if value.is_undefined() || value.is_null() {
+                continue;
+            }
+            let column = JsStreamColumn::from_js(&value).map_err(|_| {
+                web_error(
+                    "invalid_argument",
+                    format!("record '{id}': field '{name}' must be a Float32Array or Float64Array"),
+                )
+            })?;
+            columns[count] = Some(column);
+            names[count] = name;
+            count += 1;
+        }
+        let Some(placeholder) = columns[0].as_ref() else {
+            return Err(web_error(
+                "invalid_argument",
+                format!("record '{id}': a record needs at least one field"),
+            ));
+        };
+        let placeholder = placeholder.column_source();
+        let sources: [(&str, &dyn ColumnSource); MAX_RECORD_FIELDS] = std::array::from_fn(|i| {
+            (
+                names[i],
+                columns[i]
+                    .as_ref()
+                    .map_or(placeholder, JsStreamColumn::column_source),
+            )
+        });
+        let source = renderer::RecordSource {
+            schema: BOX_PLOT_RECORD,
+            fields: &sources[..count],
+        };
+        self.upsert_record(id, &source)
+            .map_err(column_registration_error)?;
+        Ok(())
+    }
+
+    fn web_register_ragged(
+        &mut self,
+        id: &str,
+        values: js_sys::Float64Array,
+        offsets: js_sys::Float64Array,
+    ) -> Result<(), JsValue> {
+        if self.logical_column(id).is_some() {
+            return Err(web_error(
+                "duplicate_id",
+                format!("ragged column '{id}': the id is a registered column"),
+            ));
+        }
+        let values = JsF64StreamSource::new(values);
+        let offsets = JsF64StreamSource::new(offsets);
+        let source = renderer::RaggedSource {
+            values: &values,
+            offsets: &offsets,
+        };
+        self.upsert_ragged(id, &source)
+            .map_err(column_registration_error)?;
+        Ok(())
+    }
+
+    fn web_register_triangles(
+        &mut self,
+        id: &str,
+        indices: js_sys::Uint32Array,
+    ) -> Result<(), JsValue> {
+        if self.logical_column(id).is_some() {
+            return Err(web_error(
+                "duplicate_id",
+                format!("triangle index column '{id}': the id is a registered column"),
+            ));
+        }
+        let indices = JsU32Column::new(indices);
+        let source = renderer::TriangleSource { indices: &indices };
+        self.upsert_triangles(id, &source)
+            .map_err(column_registration_error)?;
+        Ok(())
+    }
+
+    fn web_remove_triangles(&mut self, id: &str) -> Result<bool, JsValue> {
+        self.remove_triangles(id).map_err(column_registration_error)
+    }
+
+    fn web_register_tree(&mut self, id: &str, parents: js_sys::Uint32Array) -> Result<(), JsValue> {
+        if self.logical_column(id).is_some() {
+            return Err(web_error(
+                "duplicate_id",
+                format!("tree column '{id}': the id is a registered column"),
+            ));
+        }
+        let parents = JsU32Column::new(parents);
+        let source = renderer::TreeSource { parent: &parents };
+        self.upsert_tree(id, &source)
+            .map_err(column_registration_error)?;
+        Ok(())
+    }
+
+    fn web_remove_tree(&mut self, id: &str) -> Result<bool, JsValue> {
+        self.remove_tree(id).map_err(column_registration_error)
     }
 }

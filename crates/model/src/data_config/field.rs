@@ -476,9 +476,10 @@ impl ContourConfig {
                     }
                 }
             }
-            // The probability axis's own majors (#209); a colourbar refuses
-            // the scale, so this serves another caller's axis.
-            AxisScale::Probability(_) => {
+            // The probability (#209) or Web Mercator (#699) axis's own
+            // majors; a colourbar refuses both scales, so this serves
+            // another caller's axis.
+            AxisScale::Probability(_) | AxisScale::WebMercator => {
                 for value in crate::tick::major_ticks(axis) {
                     if inside(value) {
                         push_contour_level(&mut out, value)?;
@@ -784,5 +785,31 @@ impl RgbImageSeries {
     pub fn with_opacity(mut self, opacity: f32) -> Self {
         self.opacity = opacity;
         self
+    }
+}
+
+/// Without the `field` feature a heatmap, contours, a hexbin and an RGB
+/// image are refused by name (#620).
+#[cfg(all(test, feature = "helpers", not(feature = "field")))]
+#[test]
+fn a_field_series_is_refused_without_the_feature() {
+    let grid = |prefix: &str| MatrixRef::columns_are_x((0..3).map(|i| format!("{prefix}{i}")));
+    let config = crate::defaults::config();
+    for item in [
+        SeriesConfig::heatmap("h", "x", "y", grid("z")),
+        SeriesConfig::contours("c", "x", "y", grid("z"), vec![0.5]),
+        SeriesConfig::hexbin("b", "x", "y", grid("z")),
+        SeriesConfig::rgb_image("i", "x", "y", grid("r"), grid("g"), grid("b")),
+    ] {
+        let error = config
+            .validate_series(std::slice::from_ref(&item))
+            .unwrap_err();
+        assert_eq!(error.series_id.as_deref(), Some(item.series_id.as_str()));
+        assert_eq!(
+            error.kind,
+            crate::RuleKind::FeatureDisabled {
+                feature: "field".into()
+            }
+        );
     }
 }

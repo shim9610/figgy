@@ -1,13 +1,14 @@
-//! Compile-time assembly of WGSL modules from fragment files.
+//! Assembly of WGSL modules from fragment files.
 //!
 //! WGSL has no `import`. A block of WGSL that several shaders need lives in
 //! one fragment file under `src/data_render/common/` (or, for the layered
 //! vector and pick shaders, next to them), and every module that needs it is
-//! declared with `assembled!`: the fragments' text spliced in order, one
-//! newline between two fragments, as a `&'static str` built by `concat!` at
-//! compile time, next to the list of fragment names it was built from. There
-//! is no runtime templating and no allocation; the fragment list is the
-//! module's identity.
+//! declared with `assembled!`: the fragments' texts in order, each an
+//! `include_str!` of its file, next to the list of fragment names. The
+//! binary holds each fragment's text once, however many modules splice it
+//! (#620); `Assembled::source` joins the parts with one newline when a
+//! module is created, which happens once per shader module, lazily. There is
+//! no other templating; the fragment list is the module's identity.
 //!
 //! `MODULES` names every assembled module with its source and fragments, so
 //! a test can parse and validate each one without a GPU, compare the
@@ -18,10 +19,11 @@
 //! (#299): basic, without the code only some charts need, and full
 //! (`ShaderSet`). `MODULES_BY_SET` names those.
 
-/// One WGSL module assembled from fragment files at compile time.
-///
-/// Each argument is a path relative to the renderer's `src/` directory. The
-/// result is the files' contents joined with one newline, a `&'static str`.
+/// The files' contents joined with one newline, a `&'static str` built by
+/// `concat!`: the form every module took before #620, kept for the tests
+/// that compare with it. Each argument is a path relative to the renderer's
+/// `src/` directory.
+#[cfg(test)]
 macro_rules! wgsl_module {
     ($first:literal $(, $rest:literal)* $(,)?) => {
         concat!(
@@ -30,28 +32,267 @@ macro_rules! wgsl_module {
         )
     };
 }
+#[cfg(test)]
 pub(crate) use wgsl_module;
 
 /// One assembled module: the WGSL source a pipeline compiles and the fragment
 /// files it is spliced from, in order, relative to the renderer's `src/`.
 #[derive(Clone, Copy, Debug)]
 pub struct Assembled {
-    /// The fragments' contents joined with one newline.
-    pub source: &'static str,
     /// The fragment files, in assembly order. Read by the renderer's
     /// tests, which check each module's fragment list.
     #[cfg_attr(not(any(test, feature = "test-internals")), allow(dead_code))]
     pub fragments: &'static [&'static str],
+    /// Each fragment's index in `FRAGMENTS`, in the same order, found at
+    /// compile time: a file missing from the table fails the build.
+    pub indices: &'static [usize],
+}
+
+impl Assembled {
+    /// The WGSL source a pipeline compiles: the fragments' texts
+    /// (`FRAGMENTS`) joined with one newline, as `concat!` joined them
+    /// before #620.
+    pub fn source(&self) -> String {
+        let mut source = String::new();
+        for (i, &index) in self.indices.iter().enumerate() {
+            if i > 0 {
+                source.push('\n');
+            }
+            source.push_str(fragment_text(index));
+        }
+        source
+    }
+
+    /// Whether `text` is this module's [`Self::source`], compared fragment
+    /// by fragment without joining.
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub fn is_source(&self, text: &str) -> bool {
+        let mut rest = text;
+        for (i, &index) in self.indices.iter().enumerate() {
+            if i > 0 {
+                match rest.strip_prefix('\n') {
+                    Some(after) => rest = after,
+                    None => return false,
+                }
+            }
+            match rest.strip_prefix(fragment_text(index)) {
+                Some(after) => rest = after,
+                None => return false,
+            }
+        }
+        rest.is_empty()
+    }
+}
+
+/// `FRAGMENTS` from a list of fragment files, each read once with
+/// `include_str!`.
+macro_rules! fragment_table {
+    ($($path:literal),+ $(,)?) => {
+        /// The files of `FRAGMENTS`, in its order, for [`fragment_index`].
+        const FRAGMENT_PATHS: [&str; FRAGMENT_COUNT] = [$($path),+];
+
+        static FRAGMENTS: [(&str, &str); FRAGMENT_COUNT] =
+            [$(($path, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/", $path)))),+];
+    };
+}
+
+/// How many fragment files `FRAGMENTS` lists.
+pub const FRAGMENT_COUNT: usize = 135;
+
+// `FRAGMENTS`: every fragment file a module can splice, with its text. A
+// `static`, so the binary holds each fragment's text once, however many
+// modules splice it and however many codegen units name them (#620). A
+// test checks that every listed file is spliced by some module.
+fragment_table!(
+    "annotation_marks.wgsl",
+    "contour_anchor.wgsl",
+    "contour_label.wgsl",
+    "data_render/bar_columnar.wgsl",
+    "data_render/bar_emit.wgsl",
+    "data_render/bar_entry.wgsl",
+    "data_render/cartoon/cartoon_entry.wgsl",
+    "data_render/cartoon/cartoon_input.wgsl",
+    "data_render/common/arc_pair.wgsl",
+    "data_render/common/arc_walk.wgsl",
+    "data_render/common/area_coverage.wgsl",
+    "data_render/common/area_piece.wgsl",
+    "data_render/common/arrow.wgsl",
+    "data_render/common/axis_cuts.wgsl",
+    "data_render/common/axis_cuts_basic.wgsl",
+    "data_render/common/axis_scale.wgsl",
+    "data_render/common/axis_scale_basic.wgsl",
+    "data_render/common/bounded_shading.wgsl",
+    "data_render/common/box_plot.wgsl",
+    "data_render/common/box_plot_entry.wgsl",
+    "data_render/common/category_bars.wgsl",
+    "data_render/common/category_bars_entry.wgsl",
+    "data_render/common/category_jitter.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/contour_label_box.wgsl",
+    "data_render/common/data_pick.wgsl",
+    "data_render/common/depth_cue.wgsl",
+    "data_render/common/errorbar_segment.wgsl",
+    "data_render/common/field_grid.wgsl",
+    "data_render/common/field_paint.wgsl",
+    "data_render/common/field_polar.wgsl",
+    "data_render/common/field_polar_basic.wgsl",
+    "data_render/common/genomic.wgsl",
+    "data_render/common/genomic_draw_binding.wgsl",
+    "data_render/common/grid_pair.wgsl",
+    "data_render/common/hex_lattice_check.wgsl",
+    "data_render/common/label_quad.wgsl",
+    "data_render/common/line_step.wgsl",
+    "data_render/common/line_stroke.wgsl",
+    "data_render/common/map_label_types.wgsl",
+    "data_render/common/map_tile.wgsl",
+    "data_render/common/marker.wgsl",
+    "data_render/common/marker_emit.wgsl",
+    "data_render/common/material.wgsl",
+    "data_render/common/path_arrow.wgsl",
+    "data_render/common/polar.wgsl",
+    "data_render/common/polar_basic.wgsl",
+    "data_render/common/probability.wgsl",
+    "data_render/common/probability_basic.wgsl",
+    "data_render/common/project_3d.wgsl",
+    "data_render/common/projection.wgsl",
+    "data_render/common/radial_sector.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/range_bars.wgsl",
+    "data_render/common/range_bars_entry.wgsl",
+    "data_render/common/range_links.wgsl",
+    "data_render/common/range_place.wgsl",
+    "data_render/common/range_place_genomic.wgsl",
+    "data_render/common/ribbon.wgsl",
+    "data_render/common/ribbon_entry.wgsl",
+    "data_render/common/ribbon_place.wgsl",
+    "data_render/common/ribbon_place_genomic.wgsl",
+    "data_render/common/sample_validity.wgsl",
+    "data_render/common/sketch_noise.wgsl",
+    "data_render/common/style.wgsl",
+    "data_render/common/transform.wgsl",
+    "data_render/common/value_label.wgsl",
+    "data_render/common/vector_emit.wgsl",
+    "data_render/common/view_depth.wgsl",
+    "data_render/common/violin.wgsl",
+    "data_render/common/violin_entry.wgsl",
+    "data_render/errorbar_columnar.wgsl",
+    "data_render/errorbar_emit.wgsl",
+    "data_render/errorbar_entry.wgsl",
+    "data_render/field_columnar.wgsl",
+    "data_render/lighting/lighting_depth_multi.wgsl",
+    "data_render/lighting/lighting_depth_single.wgsl",
+    "data_render/lighting/lighting_post.wgsl",
+    "data_render/line_arc.wgsl",
+    "data_render/line_arc_genomic.wgsl",
+    "data_render/line_columnar.wgsl",
+    "data_render/line_emit.wgsl",
+    "data_render/line_entry.wgsl",
+    "data_render/line_genomic_entry.wgsl",
+    "data_render/molecule/molecule_element.wgsl",
+    "data_render/molecule/molecule_entry.wgsl",
+    "data_render/molecule/molecule_input.wgsl",
+    "data_render/molecule/molecule_shared.wgsl",
+    "data_render/parallel_columnar.wgsl",
+    "data_render/polygon.wgsl",
+    "data_render/scatter_columnar.wgsl",
+    "data_render/scatter_emit.wgsl",
+    "data_render/scatter_entry.wgsl",
+    "data_render/scatter_genomic_entry.wgsl",
+    "data_render/surface_mesh/surface_entry.wgsl",
+    "data_render/surface_mesh/surface_input_grid.wgsl",
+    "data_render/surface_mesh/surface_input_mesh.wgsl",
+    "data_render/surface_mesh/surface_params.wgsl",
+    "data_render/ternary_region.wgsl",
+    "data_render/tree_columnar.wgsl",
+    "data_render/tile_matrix/tile_entry.wgsl",
+    "data_render/tile_matrix/tile_input.wgsl",
+    "data_render/tri_mesh/mesh_entry.wgsl",
+    "data_render/tri_mesh/mesh_floor.wgsl",
+    "data_render/tri_mesh/mesh_input.wgsl",
+    "data_render/vector/project_box3d.wgsl",
+    "data_render/vector/project_cartesian2d.wgsl",
+    "data_render/vector/vector_entry.wgsl",
+    "data_render/vector/vector_entry_3d.wgsl",
+    "data_render/vector/vector_input_common.wgsl",
+    "data_render/vector/vector_input_grid.wgsl",
+    "data_render/vector/vector_input_path.wgsl",
+    "data_render/vector/vector_input_points.wgsl",
+    "gpu_errorbar.wgsl",
+    "gpu_pick/area.wgsl",
+    "gpu_pick/category_place.wgsl",
+    "gpu_pick/core.wgsl",
+    "gpu_pick/errorbar.wgsl",
+    "gpu_pick/exact_entry.wgsl",
+    "gpu_pick/gate_entries.wgsl",
+    "gpu_pick/line.wgsl",
+    "gpu_pick/marker.wgsl",
+    "gpu_pick/nearest_entry.wgsl",
+    "gpu_pick/nearest_project_2d.wgsl",
+    "gpu_pick/nearest_project_3d.wgsl",
+    "gpu_pick/nearest_project_bond_3d.wgsl",
+    "gpu_pick/nearest_project_genomic.wgsl",
+    "gpu_pick/no_line.wgsl",
+    "gpu_pick/no_scatter.wgsl",
+    "gpu_pick/vector.wgsl",
+    "map.wgsl",
+    "map_label.wgsl",
+    "map_label_place.wgsl",
+    "radial.wgsl",
+    "radial_pick.wgsl",
+);
+
+/// The text of `FRAGMENTS` entry `index`. `assembled!` finds every index
+/// at compile time ([`fragment_index`]) and checks it against the table, so
+/// an index past the table does not reach here; it would read as empty.
+fn fragment_text(index: usize) -> &'static str {
+    FRAGMENTS.get(index).map_or("", |(_, text)| *text)
+}
+
+/// The index of the fragment file `path` in `FRAGMENTS`, or the table's
+/// length when it is not listed. Evaluated at compile time by `assembled!`,
+/// which fails the build for a path that is not listed.
+pub const fn fragment_index(path: &str) -> usize {
+    let mut i = 0;
+    while i < FRAGMENT_COUNT {
+        if str_eq(FRAGMENT_PATHS[i], path) {
+            return i;
+        }
+        i += 1;
+    }
+    FRAGMENT_COUNT
+}
+
+/// `a == b`, usable in a constant.
+const fn str_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// An [`Assembled`] module from one literal list of fragment files: the
-/// source is `wgsl_module!` over the list, so the source and the names it is
-/// built from cannot disagree.
+/// source is the listed fragments joined ([`Assembled::source`]), so the
+/// source and the names it is built from cannot disagree.
 macro_rules! assembled {
     ($($fragment:literal),+ $(,)?) => {
         $crate::shader_assembly::Assembled {
-            source: $crate::shader_assembly::wgsl_module!($($fragment),+),
             fragments: &[$($fragment),+],
+            indices: &[$({
+                const INDEX: usize = $crate::shader_assembly::fragment_index($fragment);
+                const _: () = assert!(
+                    INDEX < $crate::shader_assembly::FRAGMENT_COUNT,
+                    "a WGSL fragment of this module is not in FRAGMENTS"
+                );
+                INDEX
+            }),+],
         }
     };
 }
@@ -198,23 +439,86 @@ pub(crate) use assembled_by_set_step;
 #[cfg(any(test, feature = "test-internals"))]
 pub const MODULES: &[(&str, Assembled)] = &[
     ("scatter", crate::data_render::SCATTER_SHADER),
+    #[cfg(feature = "genomic")]
+    (
+        "scatter_genomic",
+        crate::data_render::SCATTER_GENOMIC_SHADER_BY_SET.full,
+    ),
+    (
+        "scatter_emit",
+        crate::data_render::SCATTER_EMIT_SHADER_BY_SET.full,
+    ),
     ("line", crate::data_render::LINE_SHADER),
+    #[cfg(feature = "genomic")]
+    (
+        "line_genomic",
+        crate::data_render::LINE_GENOMIC_SHADER_BY_SET.full,
+    ),
+    #[cfg(feature = "hierarchy")]
+    ("tree", crate::data_render::TREE_SHADER_BY_SET.full),
+    (
+        "line_emit",
+        crate::data_render::LINE_EMIT_SHADER_BY_SET.full,
+    ),
+    #[cfg(feature = "genomic")]
+    (
+        "bar_range_genomic",
+        crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET.full,
+    ),
+    #[cfg(feature = "ribbon")]
+    (
+        "ribbon",
+        crate::data_render::ribbon::RIBBON_SHADER_BY_SET.full,
+    ),
+    #[cfg(all(feature = "ribbon", feature = "genomic"))]
+    (
+        "ribbon_genomic",
+        crate::data_render::ribbon::RIBBON_GENOMIC_SHADER_BY_SET.full,
+    ),
     ("errorbar", crate::data_render::ERRORBAR_SHADER),
+    (
+        "errorbar_emit",
+        crate::data_render::ERRORBAR_EMIT_SHADER_BY_SET.full,
+    ),
     ("bar", crate::data_render::BAR_SHADER),
+    ("bar_emit", crate::data_render::BAR_EMIT_SHADER_BY_SET.full),
     ("field", crate::data_render::FIELD_SHADER),
     ("tri_mesh", crate::data_render::tri_mesh::TRI_MESH_SHADER),
+    ("polygon", crate::data_render::polygon::POLYGON_SHADER),
+    #[cfg(feature = "tile_matrix")]
+    (
+        "tile_matrix",
+        crate::data_render::tile_matrix::TILE_MATRIX_SHADER,
+    ),
     ("surface", crate::data_render::surface_mesh::SURFACE_SHADER),
     (
         "tri_surface",
         crate::data_render::surface_mesh::TRI_SURFACE_SHADER,
+    ),
+    ("molecule", crate::data_render::molecule::MOLECULE_SHADER),
+    ("cartoon", crate::data_render::cartoon::CARTOON_SHADER),
+    (
+        "lighting",
+        crate::data_render::lighting::LIGHTING_SHADER_SINGLE,
+    ),
+    (
+        "lighting_msaa",
+        crate::data_render::lighting::LIGHTING_SHADER_MULTI,
     ),
     ("line_arc", crate::data_render::line_arc::LINE_ARC_SHADER),
     ("contour_anchor", crate::gpu_contour::CONTOUR_ANCHOR_SHADER),
     ("contour_label", crate::gpu_contour::CONTOUR_LABEL_SHADER),
     ("errorbar_fit", crate::gpu_extent::ERRORBAR_FIT_SHADER),
     (
-        "column_expand",
-        crate::data_render::column_pool::COLUMN_EXPAND_SHADER,
+        "hex_lattice",
+        crate::data_render::hex_lattice::HEX_LATTICE_SHADER,
+    ),
+    ("map", crate::map::MAP_SHADER),
+    ("map_label", crate::map::MAP_LABEL_SHADER),
+    ("map_label_place", crate::map::MAP_LABEL_PLACE_SHADER),
+    (
+        "annotation_marks",
+        crate::annotation_marks::ANNOTATION_MARKS_SHADER,
     ),
     ("radial", crate::radial::RADIAL_SHADER),
     ("radial_pick", crate::radial::RADIAL_PICK_SHADER),
@@ -249,6 +553,15 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "pick_nearest_3d",
         crate::gpu_pick::NEAREST_PICK_3D_MODULE.1.full,
     ),
+    (
+        "pick_nearest_bond_3d",
+        crate::gpu_pick::NEAREST_PICK_BOND_3D_MODULE.1.full,
+    ),
+    #[cfg(feature = "genomic")]
+    (
+        "pick_nearest_genomic",
+        crate::gpu_pick::NEAREST_PICK_GENOMIC_MODULE.1.full,
+    ),
 ];
 
 /// Every module assembled by variant ([`AssembledBySet`], #299), by
@@ -257,13 +570,52 @@ pub const MODULES: &[(&str, Assembled)] = &[
 #[cfg(any(test, feature = "test-internals", target_arch = "wasm32"))]
 pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     ("scatter", crate::data_render::SCATTER_SHADER_BY_SET),
+    #[cfg(feature = "genomic")]
+    (
+        "scatter_genomic",
+        crate::data_render::SCATTER_GENOMIC_SHADER_BY_SET,
+    ),
+    (
+        "scatter_emit",
+        crate::data_render::SCATTER_EMIT_SHADER_BY_SET,
+    ),
+    #[cfg(feature = "hierarchy")]
+    ("tree", crate::data_render::TREE_SHADER_BY_SET),
     ("line", crate::data_render::LINE_SHADER_BY_SET),
+    #[cfg(feature = "genomic")]
+    (
+        "line_genomic",
+        crate::data_render::LINE_GENOMIC_SHADER_BY_SET,
+    ),
+    ("line_emit", crate::data_render::LINE_EMIT_SHADER_BY_SET),
+    #[cfg(feature = "genomic")]
+    (
+        "bar_range_genomic",
+        crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET,
+    ),
+    #[cfg(feature = "ribbon")]
+    ("ribbon", crate::data_render::ribbon::RIBBON_SHADER_BY_SET),
+    #[cfg(all(feature = "ribbon", feature = "genomic"))]
+    (
+        "ribbon_genomic",
+        crate::data_render::ribbon::RIBBON_GENOMIC_SHADER_BY_SET,
+    ),
     ("errorbar", crate::data_render::ERRORBAR_SHADER_BY_SET),
+    (
+        "errorbar_emit",
+        crate::data_render::ERRORBAR_EMIT_SHADER_BY_SET,
+    ),
     ("bar", crate::data_render::BAR_SHADER_BY_SET),
+    ("bar_emit", crate::data_render::BAR_EMIT_SHADER_BY_SET),
     ("field", crate::data_render::FIELD_SHADER_BY_SET),
     (
         "tri_mesh",
         crate::data_render::tri_mesh::TRI_MESH_SHADER_BY_SET,
+    ),
+    #[cfg(feature = "tile_matrix")]
+    (
+        "tile_matrix",
+        crate::data_render::tile_matrix::TILE_MATRIX_SHADER_BY_SET,
     ),
     (
         "surface",
@@ -276,6 +628,18 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     (
         "ternary_region",
         crate::data_render::ternary_region::TERNARY_REGION_SHADER_BY_SET,
+    ),
+    (
+        "polygon",
+        crate::data_render::polygon::POLYGON_SHADER_BY_SET,
+    ),
+    (
+        "molecule",
+        crate::data_render::molecule::MOLECULE_SHADER_BY_SET,
+    ),
+    (
+        "cartoon",
+        crate::data_render::cartoon::CARTOON_SHADER_BY_SET,
     ),
     (
         "line_arc",
@@ -315,16 +679,25 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     ("pick_vector", crate::gpu_pick::PickShader::Vector.by_set()),
     ("pick_nearest", crate::gpu_pick::NEAREST_PICK_MODULE.1),
     ("pick_nearest_3d", crate::gpu_pick::NEAREST_PICK_3D_MODULE.1),
+    (
+        "pick_nearest_bond_3d",
+        crate::gpu_pick::NEAREST_PICK_BOND_3D_MODULE.1,
+    ),
+    #[cfg(feature = "genomic")]
+    (
+        "pick_nearest_genomic",
+        crate::gpu_pick::NEAREST_PICK_GENOMIC_MODULE.1,
+    ),
 ];
 
 /// The source of the module called `name` in [`MODULES_BY_SET`] assembled
 /// for `set`, or `None` when no module there has that name.
 #[cfg(any(test, feature = "test-internals"))]
-pub fn module_by_set(name: &str, set: ShaderSet) -> Option<&'static str> {
+pub fn module_by_set(name: &str, set: ShaderSet) -> Option<String> {
     MODULES_BY_SET
         .iter()
         .find(|(n, _)| *n == name)
-        .map(|(_, by_set)| by_set.of(set).source)
+        .map(|(_, by_set)| by_set.of(set).source())
 }
 
 /// The basic assembly's source for a full assembly's `source`, and `source`
@@ -333,21 +706,23 @@ pub fn module_by_set(name: &str, set: ShaderSet) -> Option<&'static str> {
 /// (`shader_pipeline_contract.json`) stores each pipeline once, under the
 /// basic source.
 #[cfg(any(test, target_arch = "wasm32"))]
-pub(crate) fn contract_source(source: &str) -> &str {
+pub(crate) fn contract_source(source: &str) -> std::borrow::Cow<'_, str> {
     MODULES_BY_SET
         .iter()
-        .find(|(_, by_set)| by_set.full.source == source)
-        .map_or(source, |(_, by_set)| by_set.basic.source)
+        .find(|(_, by_set)| by_set.full.is_source(source))
+        .map_or(std::borrow::Cow::Borrowed(source), |(_, by_set)| {
+            std::borrow::Cow::Owned(by_set.basic.source())
+        })
 }
 
 /// The source of the assembled module called `name` in [`MODULES`], or
 /// `None` when no module has that name.
 #[cfg(any(test, feature = "test-internals"))]
-pub fn module(name: &str) -> Option<&'static str> {
+pub fn module(name: &str) -> Option<String> {
     MODULES
         .iter()
         .find(|(n, _)| *n == name)
-        .map(|(_, assembled)| assembled.source)
+        .map(|(_, assembled)| assembled.source())
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -407,26 +782,26 @@ mod tests {
             };
             assert_eq!(pairs, expected, "{name}");
             assert!(basic.contains(&PROJECTION), "{name}");
-            assert_eq!(by_set.of(ShaderSet::Basic).source, by_set.basic.source);
-            assert_eq!(by_set.of(ShaderSet::Full).source, by_set.full.source);
-            assert_ne!(by_set.basic.source, by_set.full.source, "{name}");
+            assert_eq!(by_set.of(ShaderSet::Basic).source(), by_set.basic.source());
+            assert_eq!(by_set.of(ShaderSet::Full).source(), by_set.full.source());
+            assert_ne!(by_set.basic.source(), by_set.full.source(), "{name}");
             assert_eq!(
-                super::contract_source(by_set.full.source),
-                by_set.basic.source,
+                super::contract_source(&by_set.full.source()),
+                by_set.basic.source(),
                 "{name}"
             );
             assert_eq!(
-                super::contract_source(by_set.basic.source),
-                by_set.basic.source,
+                super::contract_source(&by_set.basic.source()),
+                by_set.basic.source(),
                 "{name}"
             );
             assert_eq!(
                 super::module_by_set(name, ShaderSet::Basic),
-                Some(by_set.basic.source)
+                Some(by_set.basic.source())
             );
             // The plain name is the full assembly: the full contract.
             if let Some(plain) = super::module(name) {
-                assert_eq!(plain, by_set.full.source, "{name}");
+                assert_eq!(plain, by_set.full.source(), "{name}");
             }
         }
         // No module outside the table splices a variant fragment, the
@@ -475,8 +850,8 @@ mod tests {
         let read = |fragment: &str| std::fs::read_to_string(src.join(fragment)).unwrap();
         // The field module splices every pair.
         let field = crate::data_render::FIELD_SHADER_BY_SET;
-        let basic_module = parse("field (basic)", field.basic.source);
-        let full_module = parse("field (full)", field.full.source);
+        let basic_module = parse("field (basic)", &field.basic.source());
+        let full_module = parse("field (full)", &field.full.source());
         // A type as text: a struct by its name, anything else by its shape.
         fn type_text(module: &Module, handle: wgpu::naga::Handle<wgpu::naga::Type>) -> String {
             let ty = &module.types[handle];
@@ -570,7 +945,7 @@ mod tests {
             }
         }
         // The count the docs give (SHADER_COMMON.md §4).
-        assert_eq!(shared_total, 5 + 4 + 2 + 4 + 3);
+        assert_eq!(shared_total, 5 + 6 + 2 + 4 + 3);
         // No other fragment reads a member of `AxisCuts` or builds one.
         let cut_fragments = super::SET_FRAGMENTS[0];
         for file in &files {
@@ -637,12 +1012,12 @@ mod tests {
     #[test]
     fn every_assembled_module_parses_and_validates() {
         for (name, assembled) in &every_assembly() {
-            let source = assembled.source;
-            let module = wgpu::naga::front::wgsl::parse_str(source)
-                .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(source)));
+            let source = assembled.source();
+            let module = wgpu::naga::front::wgsl::parse_str(&source)
+                .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(&source)));
             Validator::new(ValidationFlags::all(), Capabilities::all())
                 .validate(&module)
-                .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(source)));
+                .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(&source)));
         }
     }
 
@@ -713,7 +1088,7 @@ mod tests {
     fn no_assembled_module_holds_a_constant_a_browser_refuses() {
         let mut found = Vec::new();
         for (name, assembled) in &every_assembly() {
-            for hit in browser_rejected_constants(assembled.source) {
+            for hit in browser_rejected_constants(&assembled.source()) {
                 found.push(format!("{name} {hit}"));
             }
         }
@@ -791,8 +1166,8 @@ mod tests {
     #[test]
     fn the_basic_contour_entries_compile_no_polar_walk() {
         let field = crate::data_render::FIELD_SHADER_BY_SET;
-        let basic = parse("field (basic)", field.basic.source);
-        let full = parse("field (full)", field.full.source);
+        let basic = parse("field (basic)", &field.basic.source());
+        let full = parse("field (full)", &field.full.source());
         for entry in [
             "fs_contour",
             "fs_contour_labelled",
@@ -816,7 +1191,7 @@ mod tests {
         for searched in ["field_lookup", "locate_step", "contour_sample_cells"] {
             assert!(walk.iter().any(|f| f == searched), "{searched}");
         }
-        assert!(!field.basic.source.contains("CONTOUR_POLAR_FOOT_STEPS"));
+        assert!(!field.basic.source().contains("CONTOUR_POLAR_FOOT_STEPS"));
     }
 
     /// The field shaders place each boundary through one call site of the
@@ -828,8 +1203,11 @@ mod tests {
     #[test]
     fn the_field_entries_inline_one_axis_transform_per_boundary() {
         let field = crate::data_render::FIELD_SHADER_BY_SET;
-        for (set, source) in [("basic", field.basic.source), ("full", field.full.source)] {
-            let module = parse(set, source);
+        for (set, source) in [
+            ("basic", field.basic.source()),
+            ("full", field.full.source()),
+        ] {
+            let module = parse(set, &source);
             for (caller, callee) in [
                 ("axis_t", "axis_pair_to_t"),
                 ("boundary_t", "axis_t"),
@@ -856,7 +1234,7 @@ mod tests {
         }
         // The full set's contour entries, in inlined copies of the
         // transform. Before #465: 56, 60, 56 and 84.
-        let full = parse("field (full)", field.full.source);
+        let full = parse("field (full)", &field.full.source());
         for (entry, copies) in [
             ("fs_contour", 12),
             ("fs_contour_labelled", 16),
@@ -888,8 +1266,8 @@ mod tests {
             ("radar", "value_label_radar"),
             ("range", "value_label_range_bar"),
         ];
-        for (set, source) in [("basic", bar.basic.source), ("full", bar.full.source)] {
-            let module = parse(set, source);
+        for (set, source) in [("basic", bar.basic.source()), ("full", bar.full.source())] {
+            let module = parse(set, &source);
             for (kind, _) in kinds {
                 for entry in [
                     format!("vs_value_label_{kind}"),
@@ -915,7 +1293,7 @@ mod tests {
         // The full set's projection, in inlined copies per entry, against
         // the single entries they replaced (the oracle of the draw and pick
         // equality tests).
-        let full = parse("bar (full)", bar.full.source);
+        let full = parse("bar (full)", &bar.full.source());
         for (kind, draw, selection, pick) in [
             ("bars", 1, 1, 1),
             ("boxes", 4, 4, 4),
@@ -1245,10 +1623,69 @@ mod tests {
             ("PLANET_QUAD_EXTENT", crate::gpu_pick::PLANET_QUAD_EXTENT),
             ("CATEGORY_BAR_ROUGHNESS", dr::FLAT_BODY_ROUGHNESS),
         ];
+        // The ribbon's lane table and flags (#649): the stops follow the
+        // fixed lanes.
+        #[cfg(feature = "ribbon")]
+        let ribbon_rust: &[(&str, u32)] = {
+            use crate::data_render::ribbon;
+            &[
+                ("RIBBON_LANE_SOURCE", ribbon::RIBBON_LANE_SOURCE as u32),
+                ("RIBBON_LANE_TARGET", ribbon::RIBBON_LANE_TARGET as u32),
+                ("RIBBON_END_START", ribbon::RIBBON_END_START as u32),
+                ("RIBBON_END_END", ribbon::RIBBON_END_END as u32),
+                ("RIBBON_END_SEGMENT", ribbon::RIBBON_END_SEGMENT as u32),
+                ("RIBBON_END_LANE", ribbon::RIBBON_END_LANE as u32),
+                ("RIBBON_LANE_COLOR", ribbon::RIBBON_LANE_COLOR as u32),
+                ("RIBBON_LANE_SIZE", ribbon::RIBBON_LANE_SIZE as u32),
+                ("RIBBON_LANE_FLAGS", ribbon::RIBBON_LANE_FLAGS as u32),
+                ("RIBBON_LANE_PIECES", ribbon::RIBBON_LANE_PIECES as u32),
+                (
+                    "RIBBON_LANE_CURVATURE",
+                    ribbon::RIBBON_LANE_CURVATURE as u32,
+                ),
+                ("RIBBON_LANE_FIXED", ribbon::RIBBON_LANE_FIXED as u32),
+                ("RIBBON_LANE_WIDTH", ribbon::RIBBON_LANE_WIDTH as u32),
+                (
+                    "RIBBON_LANE_OUTLINE_WIDTH",
+                    ribbon::RIBBON_LANE_OUTLINE_WIDTH as u32,
+                ),
+                (
+                    "RIBBON_LANE_OUTLINE_COLOR",
+                    ribbon::RIBBON_LANE_OUTLINE_COLOR as u32,
+                ),
+                ("RIBBON_LANE_Z_MIN", ribbon::RIBBON_LANE_Z_MIN as u32),
+                ("RIBBON_LANE_Z_MAX", ribbon::RIBBON_LANE_Z_MAX as u32),
+                (
+                    "RIBBON_LANE_NAN_COLOR",
+                    ribbon::RIBBON_LANE_NAN_COLOR as u32,
+                ),
+                ("RIBBON_LANE_SIZE_MIN", ribbon::RIBBON_LANE_SIZE_MIN as u32),
+                ("RIBBON_LANE_SIZE_MAX", ribbon::RIBBON_LANE_SIZE_MAX as u32),
+                ("RIBBON_LANE_SIZE_PX", ribbon::RIBBON_LANE_SIZE_PX as u32),
+                (
+                    "RIBBON_LANE_STOP_COUNT",
+                    ribbon::RIBBON_LANE_STOP_COUNT as u32,
+                ),
+                ("RIBBON_LANE_STOPS", ribbon::RIBBON_LANES as u32),
+                ("RIBBON_FLAG_STROKE", ribbon::RIBBON_FLAG_STROKE),
+                ("RIBBON_FLAG_ALONG_Y", ribbon::RIBBON_FLAG_ALONG_Y),
+                ("RIBBON_FLAG_ARC_NEGATIVE", ribbon::RIBBON_FLAG_ARC_NEGATIVE),
+                ("RIBBON_FLAG_COLOR_MAP", ribbon::RIBBON_FLAG_COLOR_MAP),
+                ("RIBBON_FLAG_SIZE_MAP", ribbon::RIBBON_FLAG_SIZE_MAP),
+                ("RIBBON_FLAG_OUTLINE", ribbon::RIBBON_FLAG_OUTLINE),
+                ("RIBBON_FLAG_SIZE_AREA", ribbon::RIBBON_FLAG_SIZE_AREA),
+                ("RIBBON_FLAG_LOG_Z", ribbon::RIBBON_FLAG_LOG_Z),
+                ("RIBBON_FLAG_POLAR", ribbon::RIBBON_FLAG_POLAR),
+                ("RIBBON_LANE_ABSENT", ribbon::RIBBON_LANE_ABSENT),
+                ("RIBBON_CAP_DIVISOR", ribbon::RIBBON_CAP_DIVISOR),
+            ]
+        };
+        #[cfg(not(feature = "ribbon"))]
+        let ribbon_rust: &[(&str, u32)] = &[];
         let mut declared: Vec<(&str, String, u32)> = Vec::new();
         let mut declared_f32: Vec<(&str, String, f32)> = Vec::new();
         for (module_name, assembled) in &every_assembly() {
-            let module = parse(module_name, assembled.source);
+            let module = parse(module_name, &assembled.source());
             for (_, constant) in module.constants.iter() {
                 let Some(name) = &constant.name else {
                     continue;
@@ -1264,7 +1701,7 @@ mod tests {
                 }
             }
         }
-        for (name, value) in rust {
+        for (name, value) in rust.iter().chain(ribbon_rust) {
             let found: Vec<_> = declared.iter().filter(|(_, n, _)| n == name).collect();
             assert!(!found.is_empty(), "no assembled module declares `{name}`");
             for (module, _, wgsl) in found {
@@ -1578,8 +2015,10 @@ mod tests {
                     seed,
                     slot_half,
                     wedge,
-                    _reserved,
-                }
+                    slot,
+                    slots,
+                    genomic_segment,
+                }; "_reserved1" = _reserved + 0, "_reserved2" = _reserved + 4
             ),
             transform("bar", "Transform"),
             mirror!(
@@ -1738,7 +2177,7 @@ mod tests {
         ];
         for mirror in mirrors {
             let source = super::module(mirror.module).unwrap();
-            let module = parse(mirror.module, source);
+            let module = parse(mirror.module, &source);
             let (members, span) = module
                 .types
                 .iter()
@@ -1793,7 +2232,28 @@ mod tests {
                 .iter()
                 .map(|fragment| std::fs::read_to_string(src.join(fragment)).unwrap())
                 .collect();
-            assert_eq!(assembled.source, parts.join("\n"), "{name}");
+            assert_eq!(assembled.source(), parts.join("\n"), "{name}");
+        }
+    }
+
+    /// Every fragment a module splices is the [`super::FRAGMENTS`] entry its
+    /// index names, and every file listed there is spliced by some module
+    /// (#620).
+    #[test]
+    fn every_fragment_is_in_the_table() {
+        let all = every_assembly();
+        for (name, assembled) in &all {
+            assert_eq!(assembled.fragments.len(), assembled.indices.len(), "{name}");
+            for (fragment, &index) in assembled.fragments.iter().zip(assembled.indices) {
+                assert_eq!(super::FRAGMENTS[index].0, *fragment, "{name}");
+            }
+        }
+        for (path, _) in &super::FRAGMENTS {
+            assert!(
+                all.iter()
+                    .any(|(_, assembled)| assembled.fragments.contains(path)),
+                "{path} is listed but no module splices it"
+            );
         }
     }
 

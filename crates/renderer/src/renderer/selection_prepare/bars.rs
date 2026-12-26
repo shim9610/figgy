@@ -48,21 +48,26 @@ impl PrepareContext<'_> {
         let style_bg =
             data_render::create_style_bind_group(&self.device, &self.style_bgl, &outline_buffer);
         let style_map = series.style.bar_map.as_ref();
+        let pipeline = match style_map {
+            Some(_) => pipelines
+                .precise_lanes(PrecisePipeline::BarSelectionMapped)
+                .ok_or(FiggyError::internal(
+                    "prepare ensured mapped histogram selection pipeline",
+                ))?,
+            None => pipelines
+                .precise_lanes(PrecisePipeline::BarSelection)
+                .ok_or(FiggyError::internal(
+                    "prepare ensured histogram selection pipeline",
+                ))?,
+        };
+        // The variant the bin's slots need (#630); a miss leaves the
+        // highlight out until the frame builds it again.
+        let Some(pipeline) = pipeline.get(data_render::bar_lanes(&edges, &values)) else {
+            return Ok(());
+        };
         selected_bars.push(ColumnBarSelectionLayer {
-            pipeline: match style_map {
-                Some(_) => pipelines
-                    .precise(PrecisePipeline::BarSelectionMapped)
-                    .ok_or(FiggyError::internal(
-                        "prepare ensured mapped histogram selection pipeline",
-                    ))?,
-                None => {
-                    pipelines
-                        .precise(PrecisePipeline::BarSelection)
-                        .ok_or(FiggyError::internal(
-                            "prepare ensured histogram selection pipeline",
-                        ))?
-                }
-            },
+            kind: data_render::BarLayerKind::Histogram,
+            pipeline,
             transform_bg: &view.transform_bg,
             style_bg,
             style_map_bg: style_map.map(|map| &map.bind_group),
@@ -72,6 +77,7 @@ impl PrepareContext<'_> {
             instance,
             instances: 1,
             category: None,
+            emit_styles: None,
             vertices: data_render::BAR_SELECTION_VERTICES,
         });
         Ok(())
@@ -110,8 +116,9 @@ impl PrepareContext<'_> {
             PrimitiveStyle::from_color(selection_cfg.highlight_color).color_premul;
         highlight.line_width_px = selection_cfg.outline_width_px;
         highlight.dash_len = row;
-        let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
-        let style_bg = data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer);
+        let box_buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
+        let style_bg =
+            data_render::create_style_bind_group(&self.device, &self.style_bgl, &box_buffer);
         // The violin's outline first, under the box's ring:
         // every segment, the vertex stage keeping the row's
         // (and the selected half's: a selected half rings
@@ -124,6 +131,7 @@ impl PrepareContext<'_> {
             };
             let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
             selected_bars.push(ColumnBarSelectionLayer {
+                kind: data_render::BarLayerKind::Violins,
                 pipeline: pipelines.precise(PrecisePipeline::ViolinSelection).ok_or(
                     FiggyError::internal("prepare ensured violin selection pipeline"),
                 )?,
@@ -140,6 +148,10 @@ impl PrepareContext<'_> {
                 instance: 0,
                 instances: segments,
                 category: Some(violin),
+                emit_styles: Some(data_render::BarHighlightStyles {
+                    body: series.style.bar_bg.clone(),
+                    ring: buffer,
+                }),
                 vertices: data_render::CATEGORY_BAR_VERTICES,
             });
         }
@@ -147,6 +159,7 @@ impl PrepareContext<'_> {
             return Ok(());
         }
         selected_bars.push(ColumnBarSelectionLayer {
+            kind: data_render::BarLayerKind::BoxPlot,
             pipeline: pipelines.precise(PrecisePipeline::BoxPlotSelection).ok_or(
                 FiggyError::internal("prepare ensured box plot selection pipeline"),
             )?,
@@ -159,6 +172,10 @@ impl PrepareContext<'_> {
             instance: row,
             instances: 1,
             category: Some(category),
+            emit_styles: Some(data_render::BarHighlightStyles {
+                body: series.style.bar_bg.clone(),
+                ring: box_buffer,
+            }),
             vertices: data_render::CATEGORY_BAR_VERTICES,
         });
         Ok(())
@@ -197,6 +214,7 @@ impl PrepareContext<'_> {
         highlight.line_width_px = selection_cfg.outline_width_px;
         let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
         selected_bars.push(ColumnBarSelectionLayer {
+            kind: data_render::BarLayerKind::BoxPoints,
             pipeline: pipelines
                 .precise(PrecisePipeline::BoxPointSelection)
                 .ok_or(FiggyError::internal(
@@ -211,6 +229,7 @@ impl PrepareContext<'_> {
             instance: index,
             instances: 1,
             category: Some(points),
+            emit_styles: None,
             vertices: data_render::CATEGORY_BAR_VERTICES,
         });
         Ok(())
@@ -226,9 +245,11 @@ impl PrepareContext<'_> {
     ) -> Result<()> {
         let SelectionInputs {
             view,
+            chart_config,
             series,
             pipelines,
             columns,
+            cfg,
             rt,
             column_buffer,
             ..
@@ -253,11 +274,82 @@ impl PrepareContext<'_> {
         highlight.dash_len = row;
         let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
         let style_bg = data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer);
+        // On a genomic value axis, the genomic entry and group 0 (#645).
+        let (pipeline, transform_bg) = if crate::renderer::device::series_on_genomic_axis(cfg) {
+            (
+                pipelines
+                    .genomic_lanes(GenomicPipeline::RangeBarSelection)
+                    .ok_or(FiggyError::internal(
+                        "prepare ensured the genomic range bar selection pipeline",
+                    ))?
+                    .pairs,
+                crate::renderer::prepare::genomic_group0(view, chart_config)?,
+            )
+        } else {
+            (
+                pipelines
+                    .precise(PrecisePipeline::RangeBarSelection)
+                    .ok_or(FiggyError::internal(
+                        "prepare ensured range bar selection pipeline",
+                    ))?,
+                &view.transform_bg,
+            )
+        };
         selected_bars.push(ColumnBarSelectionLayer {
+            kind: data_render::BarLayerKind::RangeBars,
+            pipeline,
+            transform_bg,
+            style_bg,
+            style_map_bg: None,
+            pool_buffer: column_buffer,
+            edges: columns.x,
+            values: columns.y,
+            instance: row,
+            instances: 1,
+            category: Some(category),
+            emit_styles: Some(data_render::BarHighlightStyles {
+                body: series.style.bar_bg.clone(),
+                ring: buffer,
+            }),
+            vertices: data_render::CATEGORY_BAR_VERTICES,
+        });
+        Ok(())
+    }
+
+    /// A tile matrix entry (#648): a ring around its glyph box, built from
+    /// the same group 3 and glyph table as the draw; the entry is the
+    /// instance.
+    #[cfg(feature = "tile_matrix")]
+    pub(super) fn tile_matrix_selection<'a>(
+        &'a self,
+        s: &SelectionInputs<'a, '_>,
+        selection_cfg: &crate::config::DataSelectionsConfig,
+        point_index: &usize,
+        selected_bars: &mut Vec<ColumnBarSelectionLayer<'a>>,
+    ) -> Result<()> {
+        let SelectionInputs {
+            view,
+            pipelines,
+            columns,
+            column_buffer,
+            ..
+        } = *s;
+        let Some(category) = columns.category.clone() else {
+            return Ok(());
+        };
+        let Ok(row) = u32::try_from(*point_index) else {
+            return Ok(());
+        };
+        let mut highlight = PrimitiveStyle::from_color(selection_cfg.highlight_color);
+        highlight.line_width_px = selection_cfg.outline_width_px;
+        let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
+        let style_bg = data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer);
+        selected_bars.push(ColumnBarSelectionLayer {
+            kind: data_render::BarLayerKind::TileMatrix,
             pipeline: pipelines
-                .precise(PrecisePipeline::RangeBarSelection)
+                .precise(PrecisePipeline::TileMatrixSelection)
                 .ok_or(FiggyError::internal(
-                    "prepare ensured range bar selection pipeline",
+                    "prepare ensured tile matrix selection pipeline",
                 ))?,
             transform_bg: &view.transform_bg,
             style_bg,
@@ -268,7 +360,8 @@ impl PrepareContext<'_> {
             instance: row,
             instances: 1,
             category: Some(category),
-            vertices: data_render::CATEGORY_BAR_VERTICES,
+            emit_styles: None,
+            vertices: data_render::tile_matrix::TILE_MATRIX_VERTICES,
         });
         Ok(())
     }
@@ -301,6 +394,7 @@ impl PrepareContext<'_> {
         let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
         let style_bg = data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer);
         selected_bars.push(ColumnBarSelectionLayer {
+            kind: data_render::BarLayerKind::RangeLinks,
             pipeline: pipelines
                 .precise(PrecisePipeline::RangeLinkSelection)
                 .ok_or(FiggyError::internal(
@@ -315,7 +409,76 @@ impl PrepareContext<'_> {
             instance: row,
             instances: 1,
             category: Some(category),
+            emit_styles: None,
             vertices: data_render::RANGE_LINK_VERTICES,
+        });
+        Ok(())
+    }
+
+    /// A ribbon's link (#649): the picked link again from the same group 3
+    /// as the draw, ringed (a band) or widened (a stroke) by the
+    /// selection's outline width in its colour.
+    #[cfg(feature = "ribbon")]
+    pub(super) fn ribbon_selection<'a>(
+        &'a self,
+        s: &SelectionInputs<'a, '_>,
+        selection_cfg: &crate::config::DataSelectionsConfig,
+        bin_index: &usize,
+        selected_bars: &mut Vec<ColumnBarSelectionLayer<'a>>,
+    ) -> Result<()> {
+        let SelectionInputs {
+            view,
+            chart_config,
+            series,
+            pipelines,
+            columns,
+            column_buffer,
+            cfg,
+            rt,
+            ..
+        } = *s;
+        let Some(category) = columns.category.clone() else {
+            return Ok(());
+        };
+        let Some(ribbon) = rt.ribbon() else {
+            return Ok(());
+        };
+        let Ok(row) = u32::try_from(*bin_index) else {
+            return Ok(());
+        };
+        let genomic = crate::renderer::device::ribbon_on_genomic_axis(cfg);
+        let (_, vertices) = crate::renderer::series::ribbon_tessellation(
+            chart_config,
+            ribbon,
+            series.style.display_scale,
+        );
+        let mut highlight = PrimitiveStyle::from_color(selection_cfg.highlight_color);
+        highlight.line_width_px = selection_cfg.outline_width_px;
+        let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
+        let style_bg = data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer);
+        let kind = crate::renderer::device::RibbonPipeline::of(true, genomic);
+        selected_bars.push(ColumnBarSelectionLayer {
+            kind: data_render::BarLayerKind::Ribbons,
+            pipeline: pipelines.ribbon[kind as usize]
+                .as_ref()
+                .ok_or(FiggyError::internal(
+                    "prepare ensured ribbon selection pipeline",
+                ))?,
+            transform_bg: if genomic {
+                crate::renderer::prepare::genomic_group0(view, chart_config)?
+            } else {
+                &view.transform_bg
+            },
+            style_bg,
+            style_map_bg: None,
+            pool_buffer: column_buffer,
+            edges: columns.x,
+            values: columns.y,
+            instance: row,
+            instances: 1,
+            category: Some(category),
+            emit_styles: None,
+            vertices,
         });
         Ok(())
     }
@@ -355,6 +518,7 @@ impl PrepareContext<'_> {
         let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
         let style_bg = data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer);
         selected_bars.push(ColumnBarSelectionLayer {
+            kind: data_render::BarLayerKind::CategoryBars,
             pipeline: pipelines
                 .precise(PrecisePipeline::CategoryBarSelection)
                 .ok_or(FiggyError::internal(
@@ -369,6 +533,10 @@ impl PrepareContext<'_> {
             instance: row,
             instances: 1,
             category: Some(category),
+            emit_styles: Some(data_render::BarHighlightStyles {
+                body: series.style.bar_bg.clone(),
+                ring: buffer,
+            }),
             vertices: data_render::CATEGORY_BAR_VERTICES,
         });
         Ok(())

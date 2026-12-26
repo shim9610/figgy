@@ -22,6 +22,7 @@ pub const TERNARY_REGION_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
     set,
     "data_render/common/projection.wgsl",
     "data_render/common/sample_validity.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/ternary_region.wgsl",
 );
 /// The full assembly of [`TERNARY_REGION_SHADER_BY_SET`]: the module a chart with an axis
@@ -566,17 +567,25 @@ mod tests {
             for flag in invalid.iter_mut().skip(30_000).take(10) {
                 *flag = true;
             }
-            let mut lanes = vec![0f32; n * 6];
+            // Three pair columns, each behind its 16-byte header
+            // `[lane words, 0, value count, 0]` (#630), as the pool holds
+            // them: the scan reads each column's lanes at its base - 4.
+            let column_words = 4 + n * 2;
+            let mut lanes = vec![0u32; column_words * 3];
+            for column in 0..3 {
+                lanes[column * column_words] = 2;
+                lanes[column * column_words + 2] = n as u32;
+            }
             for (i, &bad) in invalid.iter().enumerate() {
                 let (x, y, c) = match (bad, i % 3) {
-                    (false, _) => (30.0, 30.0, 40.0),
+                    (false, _) => (30.0f32, 30.0f32, 40.0f32),
                     (true, 0) => (f32::NAN, 30.0, 40.0),
                     (true, 1) => (30.0, -1.0, 40.0),
                     (true, _) => (0.0, 0.0, 0.0),
                 };
-                lanes[i * 2] = x;
-                lanes[n * 2 + i * 2] = y;
-                lanes[n * 4 + i * 2] = c;
+                for (column, value) in [x, y, c].into_iter().enumerate() {
+                    lanes[column * column_words + 4 + i * 2] = value.to_bits();
+                }
             }
             use wgpu::util::DeviceExt;
             let pool = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -586,15 +595,15 @@ mod tests {
             });
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("ring scan test"),
-                source: wgpu::ShaderSource::Wgsl(TERNARY_REGION_SHADER.source.into()),
+                source: wgpu::ShaderSource::Wgsl(TERNARY_REGION_SHADER.source().into()),
             });
             let pipelines = create_ring_scan_pipelines(&device, None, &module);
             let ledger = std::sync::Arc::new(crate::gpu_memory::GpuLedger::new());
             let params = TernaryRegionParamsGpu {
                 color_premul: [0.0; 4],
-                x_base: 0,
-                y_base: (n * 2) as u32,
-                c_base: (n * 4) as u32,
+                x_base: 4,
+                y_base: (column_words + 4) as u32,
+                c_base: (column_words * 2 + 4) as u32,
                 count: n as u32,
             };
             let expected = expected_starts(&invalid);

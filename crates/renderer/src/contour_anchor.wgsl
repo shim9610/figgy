@@ -121,6 +121,10 @@ fn t_to_px(t: vec2<f32>) -> vec2<f32> {
 /// On a probability axis (`prob`, #209) the inverse is `prob_inverse`, whose
 /// pair keeps the upper tail.
 fn t_to_pair(t: f32, min_hi: f32, max_hi: f32, min_lo: f32, max_lo: f32, is_log: f32, prob: f32) -> vec2<f32> {
+    // Web Mercator (code 4, #699): the latitude pair from the lower bound.
+    if (prob > 3.5) {
+        return merc_inverse(t, min_hi, max_hi, min_lo, max_lo);
+    }
     if (prob > 0.5) {
         let lo_v = min_hi + min_lo;
         let hi_v = max_hi + max_lo;

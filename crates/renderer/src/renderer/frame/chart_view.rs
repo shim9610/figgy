@@ -14,11 +14,11 @@ pub struct ChartView {
     pub(in crate::renderer) decoration_texture: TrackedTexture,
     pub(in crate::renderer) decoration_bind_group: wgpu::BindGroup,
     /// The annotation layer: spans below the data, everything else above
-    /// every panel of the document (#414). `None` where the layer drew nothing on that side.
+    /// every panel of the document (#414), as GPU marks (#603). A slot that
+    /// draws nothing holds no layer.
     /// Refreshed by `refresh_axis*` (the anchor space may have moved) and by
     /// `refresh_annotations` (the items changed); never by anything else.
-    pub(in crate::renderer) annotation_underlay: Option<crate::annotation::LayerTexture>,
-    pub(in crate::renderer) annotation_overlay: Option<crate::annotation::LayerTexture>,
+    pub(in crate::renderer) annotation_marks: crate::annotation_marks::LayerMarks,
     pub(in crate::renderer) annotation_map: crate::annotation::AnnotationMap,
     /// The annotation whose selection box the overlay carries.
     pub(in crate::renderer) annotation_selected: Option<usize>,
@@ -31,6 +31,11 @@ pub struct ChartView {
     pub(in crate::renderer) layer_stamps: ChartViewLayerStamps,
     pub(in crate::renderer) transform_buffer: TrackedBuffer,
     pub(in crate::renderer) transform_bg: wgpu::BindGroup,
+    /// The panel's genomic start table and the group 0 of its genomic
+    /// entries (#645), present only while the panel has a genomic axis.
+    /// Kept to the configuration by every raster refresh.
+    #[cfg(feature = "genomic")]
+    pub(in crate::renderer) genomic: Option<data_render::GenomicStarts>,
     /// Moves on every content change, so a prepared token can tell it is
     /// stale. The cell's allocation is also the panel's identity (the
     /// resident display cache keys on it), so it is created once and never
@@ -61,8 +66,11 @@ pub struct ChartView {
     /// chart's view, when it is redrawn from the chart. Always empty on a
     /// view of a held `Chart`.
     pub(in crate::renderer) legend_warnings: Vec<crate::RenderWarning>,
+    /// Hexagonal grids whose coordinates the GPU check found not uniform
+    /// (#692), refreshed by every prepare once the check has been read back.
+    pub(in crate::renderer) lattice_warnings: Vec<crate::RenderWarning>,
     /// `tick_warnings`, then the annotation layer's skipped items, then
-    /// `legend_warnings`.
+    /// `legend_warnings`, then `lattice_warnings`.
     pub(in crate::renderer) render_warnings: Vec<crate::RenderWarning>,
     /// One nested single-panel view per overlay layer, in `Config::overlays`
     /// order. Each holds its own grid and decoration textures and transform
@@ -163,7 +171,9 @@ impl PanelRasterKey {
 
 /// How many times each raster layer of a [`ChartView`] has been written,
 /// starting at 1 for the view's creation. Lets a host or a test prove that a
-/// refresh touched only the layer it was asked for.
+/// refresh touched only the layer it was asked for. A refresh that writes
+/// no texture leaves its layer's count alone: an annotation layer that
+/// draws nothing before and after a refresh keeps `annotations` (#569).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ChartViewLayerStamps {
     pub grid: u64,
@@ -248,23 +258,24 @@ impl ChartView {
             .iter()
             .chain(self.annotation_map.warnings())
             .chain(&self.legend_warnings)
+            .chain(&self.lattice_warnings)
             .cloned()
             .collect();
     }
 
-    /// Bind groups of the annotation textures for the stream display
-    /// composition, which draws underlay and overlay itself.
-    pub(crate) fn annotation_bind_groups(
+    /// The annotation marks' draws for the stream display composition,
+    /// which draws underlay and overlay itself.
+    pub(crate) fn annotation_draws(
         &self,
         visible: bool,
-    ) -> (Option<&wgpu::BindGroup>, Option<&wgpu::BindGroup>) {
+    ) -> (
+        Option<crate::annotation_marks::MarkDraw>,
+        Option<crate::annotation_marks::MarkDraw>,
+    ) {
         if !visible {
             return (None, None);
         }
-        (
-            self.annotation_underlay.as_ref().map(|l| &l.bind_group),
-            self.annotation_overlay.as_ref().map(|l| &l.bind_group),
-        )
+        self.annotation_marks.draws()
     }
 
     /// The tick settings this view's current axis raster drew differently

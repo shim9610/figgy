@@ -32,19 +32,95 @@ impl Renderer {
         source: &S,
         range: MonotonicRange,
     ) -> Result<MonotonicUpdate> {
-        let x = match range {
-            MonotonicRange::X { min, max } => (min, max),
-            MonotonicRange::Autoscale => (
+        let result = range
+            .x_range(
                 source.start(),
                 source.start() + source.len().saturating_sub(1) as f64 * source.interval(),
-            ),
-        };
-        let autoscale = range == MonotonicRange::Autoscale;
-        let result =
-            self.set_monotonic_unreported(chart, group, x, autoscale, &mut |envelope, mapping| {
-                envelope.set_monotonic(source, mapping)
+            )
+            .and_then(|x| {
+                self.with_monotonic_follow(chart, &|name| name == group, range.follow(), |r| {
+                    r.set_monotonic_unreported(
+                        chart,
+                        group,
+                        x,
+                        range == MonotonicRange::Autoscale,
+                        &mut |envelope, mapping| envelope.set_monotonic(source, mapping),
+                    )
+                })
             });
         self.reported(result)
+    }
+
+    /// The full call of several groups at once (#618): every group in
+    /// `sources` is reduced in full from its source at the mapping each of
+    /// its series is drawn at, in one plan, as [`Self::set_monotonic`]
+    /// reduces one. [`MonotonicRange::Autoscale`] fits the x range to the
+    /// union of the sources' spans and each y axis the groups draw on to
+    /// the values every monotonic series on it keeps. Atomic: a group on a
+    /// moved axis that `sources` leaves out refuses the call with
+    /// [`FiggyError::MonotonicSourceRequired`], and nothing changes. A
+    /// group named twice is refused (`RuleKind::MonotonicGroupRepeated`), a
+    /// group no series names with [`FiggyError::UnknownMonotonicGroup`].
+    /// Returns each group's update, in `sources`' order.
+    pub(in crate::renderer) fn set_monotonic_groups(
+        &mut self,
+        chart: ChartId,
+        sources: &[MonotonicGroupRef<'_>],
+        range: MonotonicRange,
+    ) -> Result<Vec<MonotonicUpdate>> {
+        let result = self.set_monotonic_groups_checked(chart, sources, range);
+        self.reported(result)
+    }
+
+    fn set_monotonic_groups_checked(
+        &mut self,
+        chart: ChartId,
+        sources: &[MonotonicGroupRef<'_>],
+        range: MonotonicRange,
+    ) -> Result<Vec<MonotonicUpdate>> {
+        let Some(first) = sources.first() else {
+            return Ok(Vec::new());
+        };
+        super::plan::refuse_repeated_groups(sources.iter().map(|data| data.group))?;
+        for data in sources {
+            self.monotonic_members(chart, data.group)?;
+        }
+        let (oldest, newest) =
+            sources
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), data| {
+                    let source = data.source;
+                    let start = source.start();
+                    let end = start + source.len().saturating_sub(1) as f64 * source.interval();
+                    (min.min(start), max.max(end))
+                });
+        let x = range.x_range(oldest, newest)?;
+        let autoscale = range == MonotonicRange::Autoscale;
+        let mut updates = Vec::new();
+        updates.try_reserve_exact(sources.len()).map_err(|error| {
+            FiggyError::StateAllocationFailed {
+                resource: "monotonic group updates",
+                reason: error.to_string(),
+            }
+        })?;
+        updates.resize(sources.len(), None);
+        let mut lend =
+            |name: &str, envelope: &mut MonotonicEnvelope, mapping: &MonotonicMapping| {
+                let index = sources.iter().position(|data| data.group == name)?;
+                let built = envelope.set_monotonic_ref(sources[index].source, mapping);
+                if let Ok(built) = &built {
+                    updates[index].get_or_insert(*built);
+                }
+                Some(built)
+            };
+        let lent = |name: &str| sources.iter().any(|data| data.group == name);
+        self.with_monotonic_follow(chart, &lent, range.follow(), |r| {
+            r.set_monotonic_groups_unreported(chart, &lent, first.group, x, autoscale, &mut lend)
+        })?;
+        updates
+            .into_iter()
+            .map(|update| update.ok_or(FiggyError::internal("a monotonic group has a member")))
+            .collect()
     }
 
     /// Resizes chart `chart` (#271): its document's chart area to
@@ -222,10 +298,107 @@ impl Renderer {
         new: &S,
         options: MonotonicAppend,
     ) -> Result<MonotonicUpdate> {
+        // A following group slides whatever the options say (#587).
+        let options = options.with_sliding(options.sliding || self.monotonic_follows(chart, group));
         let result =
             self.append_monotonic_unreported(chart, group, options.sliding, &mut |envelope| {
                 envelope.append_monotonic(new, options)
             });
         self.reported(result)
+    }
+
+    /// The append call of several groups at once (#618): each entry of
+    /// `new` lends only that group's new samples, which continue its own
+    /// grid (an entry with no new sample is allowed). With
+    /// [`MonotonicAppend::sliding`] every group's window moves by the same
+    /// distance, the largest span among the entries (`new samples ×
+    /// interval`), so groups sampled at other rates and appended for the
+    /// same time move together; each drops the columns that left. A group
+    /// on a moved axis that `new` leaves out refuses the call, and nothing
+    /// changes. A group named twice is refused
+    /// (`RuleKind::MonotonicGroupRepeated`). Returns each group's update,
+    /// in `new`'s order.
+    pub(in crate::renderer) fn append_monotonic_groups(
+        &mut self,
+        chart: ChartId,
+        new: &[MonotonicGroupRef<'_>],
+        options: MonotonicAppend,
+    ) -> Result<Vec<MonotonicUpdate>> {
+        let result = self.append_monotonic_groups_checked(chart, new, options);
+        self.reported(result)
+    }
+
+    fn append_monotonic_groups_checked(
+        &mut self,
+        chart: ChartId,
+        new: &[MonotonicGroupRef<'_>],
+        options: MonotonicAppend,
+    ) -> Result<Vec<MonotonicUpdate>> {
+        let mut groups = Vec::new();
+        groups
+            .try_reserve_exact(new.len())
+            .map_err(|error| FiggyError::StateAllocationFailed {
+                resource: "monotonic append groups",
+                reason: error.to_string(),
+            })?;
+        groups.extend(new.iter().map(|data| data.group));
+        // A following group slides whatever the options say (#587), and the
+        // groups of one call slide together.
+        let follows = groups
+            .iter()
+            .any(|group| self.monotonic_follows(chart, group));
+        let options = options.with_sliding(options.sliding || follows);
+        // Each entry's grid and logical length before the append, each on
+        // its own group's grid (the new samples' `start` and `interval`
+        // are not read). A group not built yet is refused by the append
+        // itself.
+        let grid = |data: &MonotonicGroupRef<'_>| {
+            let envelope = self
+                .monotonic
+                .groups
+                .get(&chart)?
+                .get(data.group)?
+                .panels
+                .first()?;
+            Some((*envelope.grid()?, envelope.len()))
+        };
+        let by = if follows {
+            // Following, the window ends at the newest sample of the groups
+            // (#587): it moves by how far that newest sample moves, which
+            // is less than the largest span when a lagging group appends
+            // more without passing the others.
+            let newest = |extra: bool| {
+                new.iter()
+                    .filter_map(|data| {
+                        let (grid, len) = grid(data)?;
+                        let added = if extra { data.source.len() } else { 0 };
+                        (len + added).checked_sub(1).map(|last| grid.x(last))
+                    })
+                    .fold(f64::NEG_INFINITY, f64::max)
+            };
+            let moved = newest(true) - newest(false);
+            if moved.is_finite() {
+                moved.max(0.0)
+            } else {
+                0.0
+            }
+        } else {
+            // The distance every group slides: the largest span among the
+            // entries.
+            new.iter()
+                .filter_map(|data| {
+                    let (grid, _) = grid(data)?;
+                    Some(data.source.len() as f64 * grid.interval())
+                })
+                .fold(0.0, f64::max)
+        };
+        self.append_groups_unreported(chart, &groups, options.sliding, &mut |index, envelope| {
+            let source = new[index].source;
+            if options.sliding {
+                envelope.append_monotonic_by_ref(source, by)
+            } else {
+                envelope.append_monotonic_ref(source, options)
+            }
+        })
     }
 }

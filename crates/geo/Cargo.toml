@@ -1,0 +1,77 @@
+[package]
+name = "figgy-geo"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Imports standard geo files (GeoJSON, Shapefile, FlatGeobuf, MVT) into figgy map tiles: GPU-ready FGM payloads in a PMTiles archive."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/shim9610/figgy"
+readme = "README.md"
+keywords = ["map", "geojson", "pmtiles", "tiles", "gis"]
+categories = ["science::geo", "graphics"]
+include = ["/Cargo.toml", "/LICENSE-*", "/*.md", "/src/**", "/tests/**"]
+
+[lib]
+name = "figgy_geo"
+
+# Host-side importer (#699): projection, simplification per level,
+# clipping, triangulation and quantization happen here, never in the
+# renderer (rule G2).
+[dependencies]
+model = { package = "figgy-model", path = "../model", version = "=0.14.0", default-features = false, features = ["map"] }
+# Polygon triangulation, once per tile at import.
+earcut = "0.4"
+# One reader interface for every input format.
+geozero = { version = "0.15", default-features = false }
+# The standard tile container (directory, byte ranges); FGM payloads inside.
+pmtiles = { version = "0.28", default-features = false, features = ["write"] }
+# The archive metadata (layer table).
+serde_json = "1"
+# The archive held in memory, lent tile by tile (`PmTilesSource`).
+bytes = { version = "1.10", optional = true }
+# Gzip directories and metadata of an archive read over byte ranges
+# (`PmTilesRanges`); the `pmtiles` crate already links it.
+flate2 = { version = "1.1", optional = true }
+flatgeobuf = { version = "7.1", default-features = false, optional = true }
+# GeoParquet: the file's geo metadata and its geometry column, WKB or
+# native GeoArrow, read one record batch at a time.
+geoparquet = { version = "0.10", optional = true }
+geoarrow-array = { version = "0.10", optional = true }
+geo-traits = { version = "0.3", optional = true }
+arrow-array = { version = "60", optional = true }
+arrow-schema = { version = "60", optional = true }
+arrow-cast = { version = "60", default-features = false, optional = true }
+# Parquet pages compressed with Snappy, Gzip, Brotli or LZ4 decode in
+# pure Rust everywhere; Zstandard (C) is added below for native targets.
+parquet = { version = "60", default-features = false, optional = true, features = ["arrow", "snap", "flate2-zlib-rs", "brotli", "lz4"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+parquet = { version = "60", default-features = false, optional = true, features = ["zstd"] }
+
+[features]
+default = ["geojson", "shapefile", "flatgeobuf", "mvt", "source"]
+# GeoJSON feature collections, read one feature at a time.
+geojson = ["geozero/with-geojson"]
+# Shapefiles (.shp with .dbf; .prj decides the coordinate system).
+shapefile = ["geozero/with-shp"]
+# FlatGeobuf files.
+flatgeobuf = ["dep:flatgeobuf"]
+# Mapbox Vector Tiles, alone or as a PMTiles archive of them.
+mvt = ["geozero/with-mvt", "pmtiles/iter"]
+# GeoParquet files (WKB or native GeoArrow geometry). Off by default: it
+# brings the Arrow and Parquet crates.
+geoparquet = ["dep:geoparquet", "dep:geoarrow-array", "dep:geo-traits", "dep:arrow-array", "dep:arrow-schema", "dep:arrow-cast", "dep:parquet"]
+# `PmTilesSource`: a figgy map archive served to the renderer's map chart.
+source = ["dep:bytes", "dep:flate2", "pmtiles/iter"]
+
+[dev-dependencies]
+flatgeobuf = { version = "7.1", default-features = false }
+geozero = { version = "0.15", default-features = false, features = ["with-geojson", "with-mvt"] }
+pmtiles = { version = "0.28", default-features = false }
+# The map benchmark (`examples/map_bench.rs`) draws an archive with the
+# renderer's map chart.
+renderer = { package = "figgy-renderer", path = "../renderer", default-features = false, features = ["map", "helpers"] }
+wgpu = "30"
+# GeoParquet fixtures written in the tests (`tests/geoparquet.rs`).
+geoarrow-schema = "0.10"
+geo-types = "0.7"

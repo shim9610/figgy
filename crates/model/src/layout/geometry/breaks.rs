@@ -9,6 +9,24 @@ pub(crate) const LOG_RANGE_FALLBACK_MIN: f64 = 1.0e-12;
 /// a probability range (#209): 0.1 % to 99.9 %.
 pub(crate) const PROBABILITY_RANGE_FALLBACK: (f64, f64) = (0.001, 0.999);
 
+/// The range a Web Mercator axis falls back to where its stored range is
+/// not a latitude range inside the square world (#699): ±85°.
+pub(crate) const MERCATOR_RANGE_FALLBACK: (f64, f64) = (-85.0, 85.0);
+
+/// A Web Mercator axis range the renderer, the ticks and the annotation
+/// space can place values in (#699): both ends within
+/// ±[`AxisScale::MERCATOR_MAX_LATITUDE`] and ordered, else
+/// `MERCATOR_RANGE_FALLBACK`. Validation refuses such a range on a drawn
+/// chart; this keeps the paths that read an unvalidated range finite.
+pub fn guarded_mercator_range(min: f64, max: f64) -> (f64, f64) {
+    let inside = |v: f64| v.is_finite() && v.abs() <= AxisScale::MERCATOR_MAX_LATITUDE;
+    if inside(min) && inside(max) && min < max {
+        (min, max)
+    } else {
+        MERCATOR_RANGE_FALLBACK
+    }
+}
+
 /// A probability axis range the renderer, the ticks and the annotation space
 /// can place values in: both ends strictly inside `(0, 1)` and ordered, else
 /// `PROBABILITY_RANGE_FALLBACK`. Validation refuses such a range on a drawn
@@ -23,13 +41,15 @@ pub fn guarded_probability_range(min: f64, max: f64) -> (f64, f64) {
 }
 
 /// The range of `axis` its scale can place values in: as stored on a linear
-/// axis, [`guarded_log_range`] on a logarithmic one and
-/// [`guarded_probability_range`] on a probability one.
+/// axis, [`guarded_log_range`] on a logarithmic one,
+/// [`guarded_probability_range`] on a probability one and
+/// [`guarded_mercator_range`] on a Web Mercator one.
 fn guarded_axis_range(axis: &AxisOptions) -> (f64, f64) {
     match axis.scale {
         AxisScale::Linear => (axis.min, axis.max),
         AxisScale::Logarithmic => guarded_log_range(axis.min, axis.max),
         AxisScale::Probability(_) => guarded_probability_range(axis.min, axis.max),
+        AxisScale::WebMercator => guarded_mercator_range(axis.min, axis.max),
     }
 }
 
@@ -98,7 +118,7 @@ pub(super) fn raw_axis_t(value: f64, axis: &AxisOptions) -> Option<f64> {
 fn value_at_raw_t(t: f64, axis: &AxisOptions) -> Option<f64> {
     let v = match axis.scale {
         AxisScale::Linear => axis.min + t * (axis.max - axis.min),
-        AxisScale::Logarithmic | AxisScale::Probability(_) => {
+        AxisScale::Logarithmic | AxisScale::Probability(_) | AxisScale::WebMercator => {
             let (min, max) = guarded_axis_range(axis);
             let (low, high) = (axis.scale.forward(min)?, axis.scale.forward(max)?);
             axis.scale.inverse(low + t * (high - low))?

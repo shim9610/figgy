@@ -139,6 +139,8 @@ mod legend_update_tests {
             x_column: "x".into(),
             y_column: "y".into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: None,
                 line: Some(DataLineStyleConfig {
@@ -516,6 +518,14 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
         }
         // An image's colours are its data: no mark stands for them.
         DataRenderType::RgbImage(_) => blank_symbol(),
+        // A polygon series reads as a filled swatch of its colour, or the
+        // colourbar's ramp when a value colours it (#650).
+        DataRenderType::Polygons(polygons) => match polygons.color_by {
+            crate::polygon::PolygonColor::Value { .. } => {
+                colormap.map_or_else(blank_symbol, colormap_symbol)
+            }
+            _ => scatter_symbol(&ScatterShape::SquareFilled, polygons.color),
+        },
         // A level reads as its stroke (#203).
         DataRenderType::EnergyLevels(levels) => line_symbol(
             levels.style.level.color,
@@ -530,6 +540,24 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
             None,
             Some(diagram.style.width),
         ),
+        // A molecule reads as a ball (#560): its uniform colour, or the
+        // carbon grey its element colours start from.
+        DataRenderType::Molecule(molecule) => {
+            let color = match molecule.resolved_style().color {
+                crate::molecule::MoleculeColor::Uniform(color) => color,
+                _ => Color::from_rgb8(144, 144, 144),
+            };
+            scatter_symbol(&ScatterShape::CircleFilled, color)
+        }
+        // A cartoon reads as its tube (#562): its uniform colour, or the
+        // helix red of its structure colours.
+        DataRenderType::Cartoon(cartoon) => {
+            let color = match cartoon.resolved_style().color {
+                crate::cartoon::CartoonColor::Uniform(color) => color,
+                _ => Color::from_rgb8(230, 64, 82),
+            };
+            line_symbol(color, LineStylePreset::Solid, None, Some(4.0))
+        }
         // A monotonic channel reads as its line (#271), with the band of
         // its fill to a baseline under it (#532).
         DataRenderType::MonotonicLine(series) => line_symbol(
@@ -562,6 +590,13 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
             None,
             Some(line.line_width),
         ),
+        // A tree reads as its edges' line (#646).
+        DataRenderType::Tree(tree) => line_symbol(
+            tree.line.line_color,
+            tree.line.line_style,
+            None,
+            Some(tree.line.line_width),
+        ),
         // A category bar is a filled swatch like a histogram bar.
         DataRenderType::CategoryBars(CategoryBarSeries { color, .. }) => {
             scatter_symbol(&ScatterShape::SquareFilled, *color)
@@ -575,6 +610,28 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
         DataRenderType::RangeBars(RangeBarSeries { color, .. }) => {
             scatter_symbol(&ScatterShape::SquareFilled, *color)
         }
+        // A ribbon band reads as a filled swatch and a ribbon stroke as the
+        // line it is drawn with (#649).
+        DataRenderType::Ribbon(ribbon) => match ribbon.mode {
+            crate::ribbon::RibbonMode::Band => {
+                scatter_symbol(&ScatterShape::SquareFilled, ribbon.color)
+            }
+            crate::ribbon::RibbonMode::Stroke => {
+                line_symbol(ribbon.color, ribbon.line_style, None, Some(ribbon.width))
+            }
+        },
+        // A tile matrix reads as its first glyph (#648): a filled swatch for
+        // a tile, the marker for a marker glyph. A host lists the other
+        // glyphs with `symbol_segments`.
+        DataRenderType::TileMatrix(tiles) => match tiles.glyphs.first() {
+            Some(crate::data_config::TileGlyph {
+                shape: crate::data_config::TileShape::Marker(shape),
+                color,
+                ..
+            }) => scatter_symbol(shape, *color),
+            Some(glyph) => scatter_symbol(&ScatterShape::SquareFilled, glyph.color),
+            None => blank_symbol(),
+        },
         // A dependency link reads as the line it is drawn with (#357).
         DataRenderType::RangeLinks(links) => {
             line_symbol(links.color, LineStylePreset::Solid, None, Some(links.width))
@@ -1245,6 +1302,8 @@ mod tests {
             x_column: "x".into(),
             y_column: "y".into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: None,
                 line: Some(DataLineStyleConfig {
@@ -1523,6 +1582,8 @@ mod tests {
             x_column: "x".into(),
             y_column: "y".into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type,
         }
     }
@@ -1870,6 +1931,8 @@ mod mismatch_tests {
             x_column: "x".into(),
             y_column: "y".into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::Xy(XySeries {
                 scatter: None,
                 line: Some(DataLineStyleConfig {

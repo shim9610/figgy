@@ -62,15 +62,23 @@ pub(in crate::gpu_pick) fn lane_base(
     handle: ColumnHandle,
     series_id: &str,
 ) -> Result<u32, GpuPickError> {
+    // A pick kernel reads a column's header at `base - 4` (#630), so it
+    // takes whole columns only: a streamed pick reads its own chunk.
+    if handle.first() != 0 {
+        return Err(GpuPickError::InvalidStyleMap {
+            series_id: series_id.to_owned(),
+            reason: "a pick column must start at its column's first value",
+        });
+    }
     if !handle.offset.is_multiple_of(4) {
         return Err(GpuPickError::InvalidStyleMap {
             series_id: series_id.to_owned(),
             reason: "column byte offset is not f32-aligned",
         });
     }
-    u32::try_from(handle.offset / 4).map_err(|_| GpuPickError::DeviceLimit {
+    u32::try_from(handle.column_offset() / 4).map_err(|_| GpuPickError::DeviceLimit {
         resource: "column word offset",
-        requested: handle.offset / 4,
+        requested: handle.column_offset() / 4,
         limit: u64::from(u32::MAX),
     })
 }

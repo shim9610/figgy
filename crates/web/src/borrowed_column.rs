@@ -1,12 +1,15 @@
 //! Borrowed adapters for streaming web column inputs into renderer staging
 //! buffers without constructing an owned per-value mirror. Each adapter only
-//! writes values; the renderer's writer records their statistics.
+//! writes values; the renderer's writer records their statistics. The page
+//! reads JS typed arrays in place (#722); the slice adapters write the same
+//! values from Rust slices for the native tests.
 
 use renderer::{
     ColumnLanes, ColumnPairWriter, ColumnRangeWriteError, ColumnSource, HiLoColumnSource,
 };
 
 /// The slice range a streamed chunk of `len` values from `start` reads.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 fn chunk_range(
     total: usize,
     start: u64,
@@ -21,17 +24,20 @@ fn chunk_range(
 }
 
 /// Borrowed `f32` column.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BorrowedF32Column<'a> {
     data: &'a [f32],
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl<'a> BorrowedF32Column<'a> {
     pub(crate) fn new(data: &'a [f32]) -> Self {
         Self { data }
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl ColumnSource for BorrowedF32Column<'_> {
     fn len(&self) -> usize {
         self.data.len()
@@ -59,6 +65,7 @@ impl ColumnSource for BorrowedF32Column<'_> {
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl HiLoColumnSource for BorrowedF32Column<'_> {
     fn len(&self) -> usize {
         self.data.len()
@@ -111,17 +118,20 @@ impl ColumnSource for BorrowedCastF32Column<'_> {
 /// JavaScript as a `Uint32Array`. Every value is written as the f64
 /// `(hi, lo)` split, which holds every `u32` exactly, so the pool's `u32`
 /// index lanes receive every index up to `u32::MAX` unchanged.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BorrowedU32Column<'a> {
     data: &'a [u32],
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl<'a> BorrowedU32Column<'a> {
     pub(crate) fn new(data: &'a [u32]) -> Self {
         Self { data }
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl ColumnSource for BorrowedU32Column<'_> {
     fn len(&self) -> usize {
         self.data.len()
@@ -137,17 +147,20 @@ impl ColumnSource for BorrowedU32Column<'_> {
 /// Borrowed f64 column. Both traits write the `(hi, lo)` split (#107), so a
 /// batch upload, which takes `&dyn ColumnSource`, keeps the same precision as
 /// a single `HiLoColumnSource` upload.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BorrowedF64Column<'a> {
     data: &'a [f64],
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl<'a> BorrowedF64Column<'a> {
     pub(crate) fn new(data: &'a [f64]) -> Self {
         Self { data }
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl ColumnSource for BorrowedF64Column<'_> {
     fn len(&self) -> usize {
         self.data.len()
@@ -158,6 +171,7 @@ impl ColumnSource for BorrowedF64Column<'_> {
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 impl HiLoColumnSource for BorrowedF64Column<'_> {
     fn len(&self) -> usize {
         self.data.len()
@@ -192,7 +206,50 @@ pub(crate) enum JsStreamColumn {
 pub(crate) struct JsF32StreamSource(js_sys::Float32Array);
 
 #[cfg(target_arch = "wasm32")]
+impl JsF32StreamSource {
+    /// `values`, read in place: the typed array is never copied into
+    /// wasm memory (#722).
+    pub(crate) fn new(values: js_sys::Float32Array) -> Self {
+        Self(values)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 pub(crate) struct JsF64StreamSource(js_sys::Float64Array);
+
+#[cfg(target_arch = "wasm32")]
+impl JsF64StreamSource {
+    /// `values`, read in place (#722).
+    pub(crate) fn new(values: js_sys::Float64Array) -> Self {
+        Self(values)
+    }
+}
+
+/// A `Uint32Array` triangle index column (#210), read in place (#722).
+/// Every value is written as the f64 `(hi, lo)` split, as
+/// [`BorrowedU32Column`] writes a slice.
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct JsU32Column(js_sys::Uint32Array);
+
+#[cfg(target_arch = "wasm32")]
+impl JsU32Column {
+    pub(crate) fn new(values: js_sys::Uint32Array) -> Self {
+        Self(values)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl ColumnSource for JsU32Column {
+    fn len(&self) -> usize {
+        self.0.length() as usize
+    }
+
+    fn write_pairs(&self, dst: &mut ColumnPairWriter<'_>) {
+        for index in 0..dst.len() {
+            dst.write_value(index, f64::from(self.0.get_index(index as u32)));
+        }
+    }
+}
 
 #[cfg(target_arch = "wasm32")]
 impl JsStreamColumn {
@@ -333,7 +390,7 @@ mod tests {
     use renderer::COLUMN_VALUE_BYTES;
     use renderer::data_render::column_pool::ALIGN;
     use renderer::gpu::{create_instance, request_adapter_blocking, request_device_blocking};
-    use renderer::{AllocError, ColumnHandle, ColumnPool};
+    use renderer::{AllocError, ColumnHandle, ColumnLanes, ColumnPool};
     use wgpu::{BufferDescriptor, BufferUsages};
 
     fn shared_device() -> Option<(wgpu::Device, wgpu::Queue)> {
@@ -354,6 +411,7 @@ mod tests {
         queue: &wgpu::Queue,
         pool: &ColumnPool,
         handle: ColumnHandle,
+        value_bytes: usize,
     ) -> Vec<u8> {
         let readback = device.create_buffer(&BufferDescriptor {
             label: Some("web borrowed column test readback"),
@@ -395,7 +453,7 @@ mod tests {
             .slice(..handle.byte_size())
             .get_mapped_range()
             .expect("borrowed column readback is mapped");
-        let bytes = mapped[..handle.len_values() * COLUMN_VALUE_BYTES].to_vec();
+        let bytes = mapped[..handle.len_values() * value_bytes].to_vec();
         drop(mapped);
         readback.unmap();
         bytes
@@ -410,9 +468,18 @@ mod tests {
         min_positive: Option<f64>,
     }
 
+    /// The bytes one value takes in the pool for `lanes` (#630).
+    fn value_bytes(lanes: ColumnLanes) -> usize {
+        match lanes {
+            ColumnLanes::Pair => COLUMN_VALUE_BYTES,
+            ColumnLanes::Single => COLUMN_VALUE_BYTES / 2,
+        }
+    }
+
     fn uploaded(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        lanes: ColumnLanes,
         add: impl FnOnce(&mut ColumnPool, renderer::data_render::GpuAllocCtx<'_>) -> ColumnHandle,
     ) -> Uploaded {
         let ledger = std::sync::Arc::new(renderer::GpuLedger::new());
@@ -428,7 +495,7 @@ mod tests {
         let slot = pool.slot("column").unwrap();
         let (min, max, min_positive) = (slot.min, slot.max, slot.min_positive);
         Uploaded {
-            bytes: read_uploaded_bytes(device, queue, &pool, handle),
+            bytes: read_uploaded_bytes(device, queue, &pool, handle, value_bytes(lanes)),
             min,
             max,
             min_positive,
@@ -440,7 +507,7 @@ mod tests {
         queue: &wgpu::Queue,
         source: &T,
     ) -> Uploaded {
-        uploaded(device, queue, |pool, ctx| {
+        uploaded(device, queue, source.lanes(), |pool, ctx| {
             pool.add_column("column".into(), source, ctx).unwrap()
         })
     }
@@ -450,9 +517,14 @@ mod tests {
         queue: &wgpu::Queue,
         source: &T,
     ) -> Uploaded {
-        uploaded(device, queue, |pool, ctx| {
+        uploaded(device, queue, ColumnLanes::Pair, |pool, ctx| {
             pool.add_hilo_column("column".into(), source, ctx).unwrap()
         })
+    }
+
+    /// A single-lane column's bytes: one f32 per value (#630).
+    fn singles(values: impl Iterator<Item = f32>) -> Vec<u8> {
+        values.flat_map(f32::to_le_bytes).collect()
     }
 
     fn pairs(values: impl Iterator<Item = (f32, f32)>) -> Vec<u8> {
@@ -476,10 +548,17 @@ mod tests {
             eprintln!("no GPU adapter; skipping borrowed upload assertions");
             return;
         };
-        let expected = pairs(values.iter().map(|&value| (value, 0.0)));
-        for upload in [
-            scalar_upload(&device, &queue, &source),
-            hilo_upload(&device, &queue, &source),
+        // The scalar path stores one lane per value (#630); the hi/lo path
+        // keeps pairs.
+        for (upload, expected) in [
+            (
+                scalar_upload(&device, &queue, &source),
+                singles(values.iter().copied()),
+            ),
+            (
+                hilo_upload(&device, &queue, &source),
+                pairs(values.iter().map(|&value| (value, 0.0))),
+            ),
         ] {
             assert_eq!(upload.bytes, expected);
             assert_eq!((upload.min, upload.max), (-2.25, 4.5));
@@ -540,7 +619,7 @@ mod tests {
         let upload = scalar_upload(&device, &queue, &source);
         assert_eq!(
             upload.bytes,
-            pairs(values.iter().map(|&value| (value as f32, 0.0)))
+            singles(values.iter().map(|&value| value as f32))
         );
         let cast = (1_700_000_000_000.125_f64 as f32) as f64;
         assert_eq!(upload.min_positive, Some(cast));
@@ -604,10 +683,7 @@ mod tests {
             return;
         };
         let upload = scalar_upload(&device, &queue, &BorrowedF32Column::new(&f32_values));
-        assert_eq!(
-            upload.bytes,
-            pairs(f32_values.iter().map(|&value| (value, 0.0)))
-        );
+        assert_eq!(upload.bytes, singles(f32_values.iter().copied()));
         assert_eq!(upload.min_positive, Some(min_subnormal as f64));
         assert_eq!(
             (upload.min, upload.max),
@@ -629,11 +705,22 @@ mod tests {
         let cast = scalar_upload(&device, &queue, &BorrowedCastF32Column::new(&f64_values));
         assert_eq!(
             cast.bytes,
-            pairs(f64_values.iter().map(|&value| (value as f32, 0.0)))
+            singles(f64_values.iter().map(|&value| value as f32))
         );
         assert_eq!(cast.min_positive, Some(min_subnormal as f64));
         assert_eq!((cast.min, cast.max), (0.0, min_subnormal as f64));
 
+        // The split refuses values outside f32's range (#609): f32's own
+        // edges are held.
+        let f64_values = [
+            -(f32::MAX as f64),
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            0.0,
+            -0.0,
+            min_subnormal as f64,
+        ];
         let split = hilo_upload(&device, &queue, &BorrowedF64Column::new(&f64_values));
         assert_eq!(
             split.bytes,
@@ -686,16 +773,18 @@ mod tests {
             }
         );
         let handle = triangles.indices().unwrap();
-        let bytes = read_uploaded_bytes(&device, &queue, &pool, handle);
+        // Index lanes take 4 bytes per index (#630).
+        let bytes = read_uploaded_bytes(&device, &queue, &pool, handle, 4);
         let expected: Vec<u8> = indices
             .iter()
-            .flat_map(|index| [index.to_le_bytes(), [0; 4]].concat())
+            .flat_map(|index| index.to_le_bytes())
             .collect();
         assert_eq!(bytes, expected);
     }
 
     /// PAIR_CHUNK_8 (#152): every adapter writes one `(hi, lo)` pair per value
-    /// for 1 and 1000 values.
+    /// for 1 and 1000 values; a single-lane source keeps its first lane
+    /// only (#630).
     #[test]
     fn every_adapter_writes_one_pair_per_value() {
         let Some((device, queue)) = shared_device() else {
@@ -708,12 +797,13 @@ mod tests {
                 .collect();
             let f32s: Vec<f32> = f64s.iter().map(|&v| v as f32).collect();
             let split = pairs(f64s.iter().map(|&v| split_f64_to_f32_pair(v)));
-            let cast = pairs(f64s.iter().map(|&v| (v as f32, 0.0)));
-            let narrow = pairs(f32s.iter().map(|&v| (v, 0.0)));
+            let cast = singles(f64s.iter().map(|&v| v as f32));
+            let narrow = singles(f32s.iter().copied());
+            let narrow_pairs = pairs(f32s.iter().map(|&v| (v, 0.0)));
 
             let column = BorrowedF32Column::new(&f32s);
             assert_eq!(scalar_upload(&device, &queue, &column).bytes, narrow);
-            assert_eq!(hilo_upload(&device, &queue, &column).bytes, narrow);
+            assert_eq!(hilo_upload(&device, &queue, &column).bytes, narrow_pairs);
             let column = BorrowedCastF32Column::new(&f64s);
             assert_eq!(scalar_upload(&device, &queue, &column).bytes, cast);
             let column = BorrowedF64Column::new(&f64s);

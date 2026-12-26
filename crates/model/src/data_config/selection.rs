@@ -18,7 +18,15 @@ impl DataRenderType {
             // Its vertices, NaN separators included, as a line's (D4).
             | DataRenderType::Streamlines(_)
             // Its rows (#141).
-            | DataRenderType::Parallel(_) => true,
+            | DataRenderType::Parallel(_)
+            // Its atoms (#560); its bonds step by their own rule.
+            | DataRenderType::Molecule(_)
+            // Its residues (#562).
+            | DataRenderType::Cartoon(_)
+            // Its nodes, in pre-order: the row order (#646).
+            | DataRenderType::Tree(_) => true,
+            // Its entries, in entry order (#648).
+            | DataRenderType::TileMatrix(_) => true,
             DataRenderType::Vector(VectorSeries { components, .. }) => {
                 matches!(components, VectorComponents::Points { .. })
             }
@@ -30,10 +38,14 @@ impl DataRenderType {
             | DataRenderType::CategoryBars(_)
             | DataRenderType::RangeBars(_)
             | DataRenderType::RangeLinks(_)
+            // Its links step as bins, like range links (#649).
+            | DataRenderType::Ribbon(_)
             // Its transitions step as points by their own rule (#203).
             | DataRenderType::EnergyLevels(_)
             // Its triangles step by their own rule (#210).
             | DataRenderType::TriMesh(_)
+            // Its polygons step by their own rule (#650).
+            | DataRenderType::Polygons(_)
             // Its vertices and propagators step by their own rule (#234).
             | DataRenderType::Feynman(_)
             // Its kept points step through the renderer, which holds its
@@ -77,6 +89,9 @@ impl crate::config::Config {
     ///   series and `dy` moves across the triangle mesh series, in series
     ///   order. For a triangle index column `column_len` answers its index
     ///   count, three per triangle.
+    /// - A polygon (#650) steps by `dx` over the polygons of its series and
+    ///   `dy` moves across the polygon series, in series order. For a ragged
+    ///   column `column_len` answers its group count, one per polygon.
     ///
     /// A contour level and a value label do not step. An error names a
     /// matrix cell selection whose series draws no matrix any more.
@@ -150,10 +165,27 @@ impl crate::config::Config {
                 let Some(next) = points().nth(shift(index, dy, points().count())) else {
                     return Ok(None);
                 };
-                let mut count = match next.render_type.box_plot().and_then(|b| b.points.as_ref()) {
-                    Some(points) => len(&points.positions).min(len(&points.values)),
-                    None => len(&next.x_column).min(len(&next.y_column)),
+                let mut count = match (
+                    next.render_type.box_plot().and_then(|b| b.points.as_ref()),
+                    &next.render_type,
+                ) {
+                    (Some(points), _) => len(&points.positions).min(len(&points.values)),
+                    // A tree's nodes: its tree column's rows, and its
+                    // distance column's when it names one (#646).
+                    (None, DataRenderType::Tree(tree)) => {
+                        let nodes = len(tree.tree_column(next));
+                        tree.distance_column(next)
+                            .map_or(nodes, |column| nodes.min(len(column)))
+                    }
+                    (None, _) => len(&next.x_column).min(len(&next.y_column)),
                 };
+                // A dense tile matrix names no index column: its entries
+                // are the rows of its glyph, colour and size columns (#648).
+                if let Some(tiles) = next.render_type.tile_matrix()
+                    && tiles.dense_columns.is_some()
+                {
+                    count = tiles.extra_columns().map(len).min().unwrap_or(0);
+                }
                 // A point vector draws only where all four columns have a value.
                 if let DataRenderType::Vector(VectorSeries {
                     components: VectorComponents::Points { u, v, w },
@@ -173,6 +205,13 @@ impl crate::config::Config {
                 // A ternary sample needs its third component too.
                 if let DataRenderType::Ternary(TernarySeries { c_column, .. }) = &next.render_type {
                     count = count.min(len(c_column));
+                }
+                // A cartoon residue needs its structure code and every
+                // per-residue column it names (#562).
+                if let DataRenderType::Cartoon(cartoon) = &next.render_type {
+                    for column in cartoon.columns() {
+                        count = count.min(len(column));
+                    }
                 }
                 // A parallel row needs every axis column (#141).
                 if let DataRenderType::Parallel(ParallelSeries { columns, .. }) = &next.render_type {
@@ -194,7 +233,22 @@ impl crate::config::Config {
                 let selected = &series[position].render_type;
                 let boxes = selected.box_plot().is_some();
                 let ranges = selected.range_bars().is_some();
-                if let Some(links) = selected.range_links() {
+                if let Some(ribbon) = selected.ribbon() {
+                    // A ribbon link (#649) steps along the series' rows by
+                    // either pointer axis; it stays in its series. The rows
+                    // drawn are bounded by the shortest column it reads.
+                    let next = &series[position];
+                    let count = ribbon.columns().map(|c| len(c)).min().unwrap_or(0);
+                    if count == 0 {
+                        return Ok(None);
+                    }
+                    Some(PickedDataRef::HistogramBin {
+                        series_id: next.series_id.clone(),
+                        source_id: next.source_id.clone(),
+                        bin_index: shift(*bin_index, dx + dy, count),
+                        half: None,
+                    })
+                } else if let Some(links) = selected.range_links() {
                     // A dependency link (#357) steps along the series' links
                     // by either pointer axis; it stays in its series.
                     let next = &series[position];
@@ -363,6 +417,63 @@ impl crate::config::Config {
                     series_id: next.series_id.clone(),
                     source_id: next.source_id.clone(),
                     triangle_index: shift(*triangle_index, dx, count),
+                })
+            }
+            PickedDataRef::Polygon {
+                series_id,
+                polygon_index,
+                ..
+            } => {
+                let polygons = || series.iter().filter(|s| s.render_type.polygons().is_some());
+                let Some(index) = polygons().position(|s| s.series_id == *series_id) else {
+                    return Ok(None);
+                };
+                let Some(next) = polygons().nth(shift(index, dy, polygons().count())) else {
+                    return Ok(None);
+                };
+                let count = len(&next.x_column);
+                if count == 0 {
+                    return Ok(None);
+                }
+                Some(PickedDataRef::Polygon {
+                    series_id: next.series_id.clone(),
+                    source_id: next.source_id.clone(),
+                    polygon_index: shift(*polygon_index, dx, count),
+                })
+            }
+            PickedDataRef::MoleculeBond {
+                series_id,
+                bond_index,
+                ..
+            } => {
+                let bonded = || {
+                    series.iter().filter(|s| {
+                        s.render_type
+                            .molecule()
+                            .is_some_and(|molecule| molecule.bonds.is_some())
+                    })
+                };
+                let Some(index) = bonded().position(|s| s.series_id == *series_id) else {
+                    return Ok(None);
+                };
+                let Some(next) = bonded().nth(shift(index, dy, bonded().count())) else {
+                    return Ok(None);
+                };
+                let Some(bonds) = next
+                    .render_type
+                    .molecule()
+                    .and_then(|molecule| molecule.bonds.as_ref())
+                else {
+                    return Ok(None);
+                };
+                let count = bonds.columns().map(|id| len(id)).min().unwrap_or(0);
+                if count == 0 {
+                    return Ok(None);
+                }
+                Some(PickedDataRef::MoleculeBond {
+                    series_id: next.series_id.clone(),
+                    source_id: next.source_id.clone(),
+                    bond_index: shift(*bond_index, dx, count),
                 })
             }
             PickedDataRef::ContourLevel { .. }

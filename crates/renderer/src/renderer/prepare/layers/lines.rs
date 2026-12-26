@@ -2,6 +2,27 @@
 
 use super::*;
 
+/// A genomic line's or fill's segment column and its axis (0 = x, 1 = y,
+/// #645): the column of the one genomic axis it is drawn on. `None` for a
+/// series on no genomic axis.
+fn genomic_line_segment(
+    cfg: &SeriesConfig,
+    mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+) -> Result<Option<(ColumnHandle, u8)>> {
+    if !crate::renderer::device::series_on_genomic_axis(cfg) {
+        return Ok(None);
+    }
+    match (&cfg.x_segment_column, &cfg.y_segment_column) {
+        (Some(x), None) => Ok(Some((lookup(x)?, 0))),
+        (None, Some(y)) => Ok(Some((lookup(y)?, 1))),
+        // Validation refuses a line or fill on two genomic axes.
+        _ => Err(FiggyError::InvalidSeriesConfig {
+            series_id: cfg.series_id.clone(),
+            kind: crate::RuleKind::GenomicLineTwoAxes,
+        }),
+    }
+}
+
 impl PrepareContext<'_> {
     /// A series' stroke: the precise or styled strip, a streamline's
     /// mapped stroke, a ternary or 3D stroke.
@@ -75,34 +96,57 @@ impl PrepareContext<'_> {
             // A 3D stroke draws through its 3D entry only, so a 3D chart
             // compiles no planar line pipeline (#453); every other stroke
             // takes the planar pick's vertex count and texture.
-            let (verts, texture_bg) = match (line_pick, line_3d.is_some()) {
-                (Some(pick), _) => (pick.verts, pick.texture_bg),
-                (None, true) => (PRECISE_LINE_VERTICES, None),
-                (None, false) => return Err(FiggyError::internal("prepare ensured line pipeline")),
+            // A genomic series' stroke: the genomic entry for its axis with
+            // its segment column at the third slots and the panel's start
+            // table (#645). It is precise, so it takes the precise strip.
+            let segment = genomic_line_segment(cfg, &mut lookup)?;
+            let (verts, texture_bg) = match (line_pick, line_3d.is_some() || segment.is_some()) {
+                (Some(pick), _) if segment.is_none() => (pick.verts, pick.texture_bg),
+                (_, true) => (PRECISE_LINE_VERTICES, None),
+                (_, false) => return Err(FiggyError::internal("prepare ensured line pipeline")),
             };
-            Some(ColumnLineLayer {
-                pipeline: if line_3d.is_some() {
-                    pipelines.view3d[View3dPipeline::Line as usize]
-                        .as_ref()
-                        .ok_or(FiggyError::internal("prepare ensured the 3D line pipeline"))?
-                } else if value_map.is_some() {
-                    pipelines
-                        .precise(PrecisePipeline::LineMapped)
-                        .ok_or(FiggyError::internal("prepare ensured mapped line pipeline"))?
-                } else if ternary_c.is_some() {
-                    pipelines.ternary[TernaryPipeline::Line as usize]
-                        .as_ref()
-                        .ok_or(FiggyError::internal(
-                            "prepare ensured the ternary line pipeline",
-                        ))?
-                } else {
-                    line_pick
-                        .ok_or(FiggyError::internal("prepare ensured line pipeline"))?
-                        .pipeline
-                },
-                third: line_3d.as_ref().map(|(z, _)| *z).or(ternary_c),
+            let pipeline = if let Some((_, axis)) = segment {
+                pipelines
+                    .genomic_lanes(if axis == 0 {
+                        GenomicPipeline::LineX
+                    } else {
+                        GenomicPipeline::LineY
+                    })
+                    .ok_or(FiggyError::internal(
+                        "prepare ensured the genomic line pipeline",
+                    ))?
+            } else if line_3d.is_some() {
+                pipelines
+                    .view3d_lanes(View3dPipeline::Line)
+                    .ok_or(FiggyError::internal("prepare ensured the 3D line pipeline"))?
+            } else if value_map.is_some() {
+                pipelines
+                    .precise_lanes(PrecisePipeline::LineMapped)
+                    .ok_or(FiggyError::internal("prepare ensured mapped line pipeline"))?
+            } else if ternary_c.is_some() {
+                pipelines
+                    .ternary_lanes(TernaryPipeline::Line)
+                    .ok_or(FiggyError::internal(
+                        "prepare ensured the ternary line pipeline",
+                    ))?
+            } else {
+                line_pick
+                    .ok_or(FiggyError::internal("prepare ensured line pipeline"))?
+                    .pipeline
+            };
+            let layer = ColumnLineLayer {
+                pipeline: pipeline.pairs,
+                third: line_3d
+                    .as_ref()
+                    .map(|(z, _)| *z)
+                    .or(ternary_c)
+                    .or(segment.map(|(column, _)| column)),
                 view3d: line_3d.map(|(_, binding)| binding),
-                transform_bg: &view.transform_bg,
+                genomic: segment.is_some(),
+                transform_bg: match segment {
+                    Some(_) => genomic_group0(view, chart_config)?,
+                    None => &view.transform_bg,
+                },
                 style_bg: &series.style.line_bg,
                 pool_buffer: column_buffer,
                 x: x_h,
@@ -120,6 +164,9 @@ impl PrepareContext<'_> {
                 texture_bg,
                 closed,
                 value_map,
+            };
+            with_lanes(layer, pipeline, ColumnLineLayer::lanes, |l, p| {
+                l.pipeline = p
             })
         } else {
             None
@@ -196,11 +243,29 @@ impl PrepareContext<'_> {
                     ));
                 }
             };
-            Some(data_render::ColumnAreaLayer {
-                pipeline: pipelines
-                    .precise(PrecisePipeline::Area)
+            // A genomic fill: the genomic entry for its axis with its
+            // segment column and the panel's start table (#645).
+            let segment = genomic_line_segment(cfg, &mut lookup)?;
+            let pipeline = match segment {
+                Some((_, axis)) => pipelines
+                    .genomic_lanes(if axis == 0 {
+                        GenomicPipeline::AreaX
+                    } else {
+                        GenomicPipeline::AreaY
+                    })
+                    .ok_or(FiggyError::internal(
+                        "prepare ensured the genomic line area pipeline",
+                    ))?,
+                None => pipelines
+                    .precise_lanes(PrecisePipeline::Area)
                     .ok_or(FiggyError::internal("prepare ensured line area pipeline"))?,
-                transform_bg: &view.transform_bg,
+            };
+            let layer = data_render::ColumnAreaLayer {
+                pipeline: pipeline.pairs,
+                transform_bg: match segment {
+                    Some(_) => genomic_group0(view, chart_config)?,
+                    None => &view.transform_bg,
+                },
                 style_bg: series.style.area_bg.as_ref().ok_or_else(|| {
                     FiggyError::InvalidSeriesConfig {
                         series_id: cfg.series_id.clone(),
@@ -219,7 +284,14 @@ impl PrepareContext<'_> {
                     ),
                 ),
                 closed: closed_fill,
-            })
+                segment: segment.map(|(column, _)| column),
+            };
+            with_lanes(
+                layer,
+                pipeline,
+                data_render::ColumnAreaLayer::lanes,
+                |l, p| l.pipeline = p,
+            )
         } else {
             None
         };

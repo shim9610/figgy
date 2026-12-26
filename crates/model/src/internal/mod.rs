@@ -12,6 +12,7 @@ pub mod fields;
 /// The monotonic chart's CPU cache (#271): the M4 envelope, its pixel grid
 /// and the mapping it is built for. Reached only through the renderer's
 /// `MonotonicChartId` handle (rule M4).
+#[cfg(feature = "monotonic")]
 pub mod monotonic {
     pub use crate::monotonic::config::same_mapping;
     pub use crate::monotonic::envelope::{MonotonicEnvelope, MonotonicView};
@@ -22,6 +23,7 @@ pub mod monotonic {
 /// The argument bundle an energy-level series is placed with each draw
 /// ([`energy_levels::LevelPlacement`]): built by the renderer, not a host API.
 pub mod energy_levels {
+    #[cfg(feature = "energy_levels")]
     pub use crate::energy_levels::placement::LevelPlacement;
 }
 pub mod sink;

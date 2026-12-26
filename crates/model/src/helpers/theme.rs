@@ -2936,6 +2936,9 @@ impl Theme {
                     }
                 }
             }
+            // A theme has no polygon look of its own yet: the palette's
+            // colour (above) is the series colour (#650).
+            DataRenderType::Polygons(_) => {}
             DataRenderType::Feynman(diagram) => {
                 let feynman = &theme.feynman;
                 let style = &mut diagram.style;
@@ -2987,7 +2990,17 @@ impl Theme {
             DataRenderType::Streamlines(_)
             | DataRenderType::MonotonicLine(_)
             | DataRenderType::RgbImage(_)
-            | DataRenderType::RangeLinks(_) => {}
+            // A molecule's colours come from its elements, ids or values.
+            | DataRenderType::Molecule(_)
+            // A cartoon's colours come from its structure, ids or values.
+            | DataRenderType::Cartoon(_)
+            // A tree's edges take the line theme through its line (#646).
+            | DataRenderType::Tree(_)
+            // A tile matrix's colours are its glyph table's (#648).
+            | DataRenderType::TileMatrix(_)
+            | DataRenderType::RangeLinks(_)
+            // A ribbon keeps its own colour and width (#649).
+            | DataRenderType::Ribbon(_) => {}
         }
         if let DataRenderType::RangeBars(RangeBarSeries {
             whiskers,

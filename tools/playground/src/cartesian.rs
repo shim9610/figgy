@@ -1424,6 +1424,7 @@ impl CartesianHost {
                                 .with_width(1.5)
                                 .with_style(renderer::line::LineStylePreset::Solid),
                             label: Some(RichText::plain("x ref", accent, 13.0, "")),
+                            below: false,
                         });
                     }
                     if ui.button("+ H line").clicked() {
@@ -1435,6 +1436,7 @@ impl CartesianHost {
                                 .with_width(1.5)
                                 .with_style(renderer::line::LineStylePreset::Dash),
                             label: None,
+                            below: false,
                         });
                     }
                     if ui.button("+ Span").clicked() {

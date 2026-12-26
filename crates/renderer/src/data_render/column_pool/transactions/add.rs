@@ -64,7 +64,7 @@ impl ColumnPool {
 
         // 2) Total region size. Each column is `ALIGN`-padded, so the region's
         //    per-column offsets are aligned by construction.
-        let total = batch_region_bytes(columns, ceiling)?;
+        let total = batch_region_bytes(columns, ceiling, index_column)?;
 
         // 3) Room, decided before the guard exists. The guard borrows the pool
         //    for its whole lifetime, so — exactly as in
@@ -104,18 +104,10 @@ impl ColumnPool {
         let region_offset = reservation.offset();
 
         // 7) Staging. One buffer for the batch, split into chunks only when the
-        //    device cannot hold it in one. Pair columns are staged in the
-        //    region's layout and compact single-lane columns at half their
-        //    region (#317); each chunk with a compact column has one transient
-        //    storage buffer, and the expansion pipeline is ready before the
-        //    sources run.
-        let limits = ExpandLimits::of(device);
-        let chunks = plan_batch_chunks(columns, ceiling, limits, index_column)?;
-        let expand = if chunks.iter().any(|chunk| chunk.transient_bytes > 0) {
-            Some(ColumnExpand::ensure(&mut self.expand, device)?.clone())
-        } else {
-            None
-        };
+        //    device cannot hold it in one. Every column is staged exactly as
+        //    the region holds it: its header and its 4- or 8-byte values
+        //    (#630).
+        let chunks = plan_batch_chunks(columns, ceiling, index_column)?;
         let mut staging = Vec::new();
         staging
             .try_reserve_exact(chunks.len())
@@ -124,85 +116,55 @@ impl ColumnPool {
                 reason: error.to_string(),
             })?;
         for chunk in &chunks {
-            // Compact staging is half a region at most: never above the
-            // chunk's share of the region, which the ceiling bounds.
-            if chunk.staging_bytes > chunk.byte_size {
-                return Err(AllocError::AllocationFailed {
-                    resource: "batch staging",
-                    reason: "internal: staging larger than its region".into(),
-                });
-            }
-            let buffer = create_buffer_checked(
+            staging.push(create_buffer_checked(
                 device,
                 ctx.ledger,
-                &BufferDescriptor {
-                    label: Some("figgy batch column staging"),
-                    size: chunk.staging_bytes,
-                    usage: BufferUsages::COPY_SRC,
-                    mapped_at_creation: true,
-                },
+                &staging_descriptor("figgy batch column staging", chunk.byte_size),
                 "batch column staging buffer",
-            )?;
-            let transient = if chunk.transient_bytes > 0 {
-                Some(super::expand::create_transient(
-                    device,
-                    ctx.ledger,
-                    chunk.transient_bytes,
-                )?)
-            } else {
-                None
-            };
-            staging.push((buffer, transient));
+            )?);
         }
 
         // ── Staging writes. A failure here un-inserts every id of the batch
         //    (each was new to the pool, step 1) and the reservation un-reserves.
         let mut epoch = first_epoch;
         let written = (|| {
-            for (chunk, (buffer, _)) in chunks.iter().zip(&staging) {
-                let mut view = buffer
-                    .slice(0..chunk.staging_bytes)
-                    .get_mapped_range_mut()
-                    .map_err(|error| AllocError::Gpu {
-                        resource: "batch column staging buffer",
-                        reason: error.to_string(),
+            for (chunk, buffer) in chunks.iter().zip(&staging) {
+                let mut view =
+                    StagingView::open(buffer, 0..chunk.byte_size, ctx.queue).map_err(|reason| {
+                        AllocError::Gpu {
+                            resource: "batch column staging buffer",
+                            reason,
+                        }
                     })?;
                 for index in chunk.columns.clone() {
                     let (id, source) = columns[index];
-                    let byte_size =
-                        column_region_bytes(source.len()).ok_or(AllocError::Internal {
-                            invariant: "every batch column was sized in step 2",
-                        })?;
                     let placement = chunk.placements[index - chunk.columns.start];
+                    let byte_size = placement.bytes;
                     let lanes = placement.lanes;
                     let raw_bytes = lanes.raw_bytes(source.len());
-                    let local = placement.staging;
-                    let dst = view.slice(local..local + raw_bytes as usize);
+                    let local = placement.region;
+                    let values = local + COLUMN_HEADER_BYTES as usize;
+                    write_header(view.slice(local..values), lanes, source.len());
+                    let dst = view.slice(values..local + raw_bytes as usize);
                     let index_lanes = index_column == Some(index);
-                    let mut step = crate::data::UniformStep::new();
                     let out_of_range = std::cell::Cell::new(false);
                     let second_lane = std::cell::Cell::new(false);
                     let second_lane_check = lanes.single.then_some(&second_lane);
-                    let bounds = if let Some(observe) = observe.as_mut() {
-                        let mut per_column = |row: usize, hi: f32, lo: f32| {
-                            step.record(row, hi, lo);
-                            (*observe)(index, row, hi, lo);
-                        };
-                        let mut writer =
-                            ColumnPairWriter::new_observed(dst, &out_of_range, &mut per_column)
-                                .with_index_lanes(index_lanes)
-                                .with_single_lane(lanes.compact, second_lane_check);
-                        source.write_pairs(&mut writer);
-                        writer.bounds()
-                    } else {
+                    let (bounds, unrepresentable) = if let Some(observe) = observe.as_mut() {
                         let mut per_column =
-                            |row: usize, hi: f32, lo: f32| step.record(row, hi, lo);
+                            |row: usize, hi: f32, lo: f32| (*observe)(index, row, hi, lo);
                         let mut writer =
                             ColumnPairWriter::new_observed(dst, &out_of_range, &mut per_column)
                                 .with_index_lanes(index_lanes)
                                 .with_single_lane(lanes.compact, second_lane_check);
                         source.write_pairs(&mut writer);
-                        writer.bounds()
+                        (writer.bounds(), writer.unrepresentable())
+                    } else {
+                        let mut writer = ColumnPairWriter::new(dst, &out_of_range)
+                            .with_index_lanes(index_lanes)
+                            .with_single_lane(lanes.compact, second_lane_check);
+                        source.write_pairs(&mut writer);
+                        (writer.bounds(), writer.unrepresentable())
                     };
                     let (min, max, min_positive) = slot_statistics(bounds);
                     if out_of_range.get() {
@@ -210,6 +172,9 @@ impl ColumnPool {
                     }
                     if second_lane.get() {
                         return Err(source_wrote_second_lane());
+                    }
+                    if let Some((row, value)) = unrepresentable {
+                        return Err(source_wrote_outside_f32(id, row, value));
                     }
                     epoch += 1;
                     self.allocation_epochs.insert(id.to_string(), epoch);
@@ -220,16 +185,15 @@ impl ColumnPool {
                             offset: region_offset + chunk.region_offset + placement.region as u64,
                             byte_size,
                             len_values: source.len(),
-                            generation: self.generation,
+                            lanes: lanes.stored(),
                             min,
                             max,
                             min_positive,
-                            uniform_step: step.finish(),
                         },
                     );
                 }
                 drop(view);
-                buffer.unmap();
+                finish_staging(buffer);
             }
             Ok(())
         })();
@@ -246,53 +210,16 @@ impl ColumnPool {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("figgy batch column upload"),
         });
-        // Per chunk: its pair columns are one contiguous run in the staging
-        // and the region, so one copy, as before for an all-pair chunk; its
-        // compact columns' halves are one contiguous run in the staging, laid
-        // out as the transient buffer wants them, so one more copy (#317).
-        for (chunk, (buffer, transient)) in chunks.iter().zip(&staging) {
-            let chunk_base = region_offset + chunk.region_offset;
-            if chunk.pair_bytes > 0 {
-                encoder.copy_buffer_to_buffer(
-                    buffer,
-                    0,
-                    &self.primary,
-                    chunk_base,
-                    chunk.pair_bytes,
-                );
-            }
-            if let Some(transient) = transient {
-                encoder.copy_buffer_to_buffer(
-                    buffer,
-                    chunk.pair_bytes,
-                    transient,
-                    0,
-                    chunk.transient_bytes,
-                );
-            }
-        }
-        // One expansion per chunk's compact run, whatever its column count.
-        // The run lies after the chunk's pair columns, so the pair copy and
-        // the expansion write disjoint bytes.
-        if let (Some(expand), Some(limits)) = (expand.as_ref(), limits) {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("figgy batch column expand"),
-                timestamp_writes: None,
-            });
-            for (chunk, (_, transient)) in chunks.iter().zip(&staging) {
-                let Some(transient) = transient else {
-                    continue;
-                };
-                expand.dispatch_run(
-                    device,
-                    &mut pass,
-                    limits,
-                    transient,
-                    &self.primary,
-                    region_offset + chunk.region_offset + chunk.pair_bytes,
-                    chunk.compact_bytes(),
-                );
-            }
+        // Per chunk: its columns are one contiguous run in the staging and
+        // the region, so one copy.
+        for (chunk, buffer) in chunks.iter().zip(&staging) {
+            encoder.copy_buffer_to_buffer(
+                buffer,
+                0,
+                &self.primary,
+                region_offset + chunk.region_offset,
+                chunk.byte_size,
+            );
         }
         queue.submit(std::iter::once(encoder.finish()));
 
@@ -383,12 +310,7 @@ impl ColumnPool {
                     create_buffer_checked(
                         device,
                         ctx.ledger,
-                        &BufferDescriptor {
-                            label: Some("figgy column upsert staging"),
-                            size: byte_size,
-                            usage: BufferUsages::COPY_SRC,
-                            mapped_at_creation: true,
-                        },
+                        &staging_descriptor("figgy column upsert staging", byte_size),
                         "column staging buffer",
                     )
                 },
@@ -417,12 +339,7 @@ impl ColumnPool {
                     create_buffer_checked(
                         device,
                         ctx.ledger,
-                        &BufferDescriptor {
-                            label: Some("figgy column upsert staging"),
-                            size: byte_size,
-                            usage: BufferUsages::COPY_SRC,
-                            mapped_at_creation: true,
-                        },
+                        &staging_descriptor("figgy column upsert staging", byte_size),
                         "column staging buffer",
                     )
                 },
@@ -470,6 +387,9 @@ impl ColumnPool {
             count = 2;
         } else if let Some(triangles) = self.triangles.get(id) {
             held[0] = &triangles.indices;
+            count = 1;
+        } else if let Some(tree) = self.trees.get(id) {
+            held[0] = &tree.record;
             count = 1;
         } else if self.slots.contains_key(id) && !self.is_member_column(id) {
             held[0] = self.slots[id].id.as_str();

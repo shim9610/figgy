@@ -10,9 +10,9 @@ pub use ::model::data::*;
 
 pub const COLUMN_VALUE_F32S: usize = 2;
 pub const COLUMN_VALUE_BYTES: usize = std::mem::size_of::<f32>() * COLUMN_VALUE_F32S;
-/// Bytes one value takes in compact single-lane staging (#317): the first
-/// lane only. The pool still stores [`COLUMN_VALUE_BYTES`] per value; the
-/// upload expands the compact values on the GPU.
+/// Bytes one value of a single-lane column takes in staging and in the pool
+/// (#317, #630): the first lane only. A pair column takes
+/// [`COLUMN_VALUE_BYTES`].
 pub(crate) const COLUMN_SINGLE_LANE_BYTES: usize = std::mem::size_of::<f32>();
 
 /// Values the writer encodes into its stack block before one copy into
@@ -22,17 +22,17 @@ pub(crate) const COLUMN_SINGLE_LANE_BYTES: usize = std::mem::size_of::<f32>();
 const WRITE_BLOCK_VALUES: usize = 512;
 
 /// Which lanes of the pool's `(hi, lo)` pair a [`ColumnSource`] writes
-/// (#317). The pool stores every value as the pair either way; the lanes
-/// only decide how much the resident upload stages and transfers.
+/// (#317), and so how wide the pool stores each value (#630).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColumnLanes {
-    /// Every value is written as `(value, 0)`: an f32 source. The resident
-    /// upload stages and transfers the first lane only, 4 bytes per value,
-    /// and the GPU writes the zero second lane. A single-lane source that
-    /// writes a non-zero second lane fails its upload with an error.
+    /// Every value is written as `(value, 0)`: an f32 source. A resident
+    /// column stores the first lane only, 4 bytes per value, and shaders
+    /// read its second lane as 0. A single-lane source that writes a
+    /// non-zero second lane fails its upload with an error.
     Single,
     /// Values are written as `(hi, lo)` splits: an f64 source, or any source
-    /// that does not declare otherwise. Staged at 8 bytes per value.
+    /// that does not declare otherwise. Stored at 8 bytes per value, even
+    /// when every value happens to be exact in f32.
     Pair,
 }
 /// Safe write-only access to a column's logical `(hi, lo)` f32 pairs.
@@ -44,7 +44,7 @@ pub enum ColumnLanes {
 /// f64 itself for [`Self::write_value`] and from `hi + lo` for
 /// [`Self::write_pair`]. A source supplies values, never statistics.
 pub struct ColumnPairWriter<'a> {
-    dst: wgpu::WriteOnly<'a, [u8]>,
+    dst: PairDst<'a>,
     observer: Option<&'a mut dyn FnMut(usize, f32, f32)>,
     /// Store each pair as a `u32` index lane instead of the f32 pair: a
     /// ragged column's offsets (`SHADER_COMMON.md` §5.14).
@@ -64,10 +64,12 @@ pub struct ColumnPairWriter<'a> {
     /// not performed, and the caller that built the writer rejects the
     /// upload once the source returns (#152).
     out_of_range: &'a std::cell::Cell<bool>,
+    /// The first written value that f32 cannot hold (#609): a finite f64
+    /// whose split reads as infinite or as zero. The caller that built the
+    /// writer refuses the upload once the source returns.
+    unrepresentable: Option<(usize, f64)>,
     /// The statistics of the pairs written so far.
     bounds: EncodedBounds,
-    /// The column's uniform step, measured as the pairs are written (#134).
-    step: Option<&'a mut UniformStep>,
     /// `dst`'s length in values, counted once.
     len: usize,
     /// The per-value writes not yet in `dst` (#692): a run of consecutive
@@ -75,8 +77,8 @@ pub struct ColumnPairWriter<'a> {
     /// statistics record (NaN for none). A write only stores here; a write
     /// that does not continue the run, a full block and the end of the
     /// write ([`Self::flush`]) encode the run into `dst`'s layout, copy it
-    /// once, and fold its statistics, uniform step and second-lane check
-    /// over the block, so no check or update is made per value.
+    /// once, and fold its statistics and second-lane check over the
+    /// block, so no check or update is made per value.
     block_pairs: [[f32; 2]; WRITE_BLOCK_VALUES],
     block_recorded: [f64; WRITE_BLOCK_VALUES],
     block_start: usize,
@@ -89,23 +91,88 @@ impl Drop for ColumnPairWriter<'_> {
     }
 }
 
+/// Where a [`ColumnPairWriter`] puts its encoded blocks.
+///
+/// `Mapped` writes into a mapped staging view. `Queued` hands each block to
+/// [`wgpu::Queue::write_buffer`] at its offset in an unmapped staging
+/// buffer: on `wasm32`, wgpu's WebGPU backend copies a whole mapped range
+/// into the wasm heap and back (`WebBufferMappedRange::temporary_mapping`),
+/// so a column staged through a mapping leaves a column-sized wasm
+/// allocation behind, and the queued form holds only the writer's block.
+pub(crate) enum PairDst<'a> {
+    Mapped(wgpu::WriteOnly<'a, [u8]>),
+    Queued {
+        queue: &'a wgpu::Queue,
+        buffer: &'a wgpu::Buffer,
+        /// The byte offset of `dst`'s first byte in `buffer`.
+        offset: u64,
+        /// `dst`'s length in bytes.
+        len: usize,
+    },
+    /// Nowhere: an observe-only writer's (`ColumnPairWriter::observe_only`)
+    /// destination of `len` bytes, which drops every block. The tree layout
+    /// pass reads a source's values through it (#646).
+    Discard {
+        len: usize,
+    },
+}
+
+impl<'a> From<wgpu::WriteOnly<'a, [u8]>> for PairDst<'a> {
+    fn from(dst: wgpu::WriteOnly<'a, [u8]>) -> Self {
+        Self::Mapped(dst)
+    }
+}
+
+impl PairDst<'_> {
+    /// The destination's length in bytes.
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Mapped(dst) => dst.len(),
+            Self::Queued { len, .. } | Self::Discard { len } => *len,
+        }
+    }
+
+    /// Copy `bytes` to byte `at` of the destination. Every caller writes
+    /// whole 4-byte values at 4-byte offsets of a 4-byte aligned
+    /// destination, as `write_buffer` requires.
+    pub(crate) fn write(&mut self, at: usize, bytes: &[u8]) {
+        match self {
+            Self::Mapped(dst) => dst.slice(at..at + bytes.len()).copy_from_slice(bytes),
+            Self::Queued {
+                queue,
+                buffer,
+                offset,
+                len,
+            } => {
+                // The writer counts its values from `len`, so every block
+                // lies inside it; a block that did not would write past
+                // the column's range, and is dropped instead.
+                if at.checked_add(bytes.len()).is_some_and(|end| end <= *len) {
+                    queue.write_buffer(buffer, *offset + at as u64, bytes);
+                }
+            }
+            Self::Discard { .. } => {}
+        }
+    }
+}
+
 impl<'a> ColumnPairWriter<'a> {
     /// A writer over `dst`. `len()` counts complete pairs only, so a write
     /// never reaches past `dst`; a write outside `0..len()` sets
     /// `out_of_range`, which the caller checks after the source returns.
     pub(crate) fn new(
-        dst: wgpu::WriteOnly<'a, [u8]>,
+        dst: impl Into<PairDst<'a>>,
         out_of_range: &'a std::cell::Cell<bool>,
     ) -> Self {
         Self {
-            dst,
+            dst: dst.into(),
             observer: None,
             index_lanes: false,
             value_bytes: COLUMN_VALUE_BYTES,
             second_lane_written: None,
             out_of_range,
+            unrepresentable: None,
             bounds: EncodedBounds::default(),
-            step: None,
             len: 0,
             block_pairs: [[0.0; 2]; WRITE_BLOCK_VALUES],
             block_recorded: [0.0; WRITE_BLOCK_VALUES],
@@ -115,11 +182,6 @@ impl<'a> ColumnPairWriter<'a> {
         .counted()
     }
 
-    /// Measure the uniform step of the pairs written into `step` (#134).
-    pub(crate) fn with_uniform_step(mut self, step: &'a mut UniformStep) -> Self {
-        self.step = Some(step);
-        self
-    }
     /// Store every pair as an index: the integer `hi + lo`, summed in f64,
     /// as `u32` bits in the first lane and 0 in the second, so a shader reads
     /// it as `bitcast<u32>` and every index up to `u32::MAX` is exact. The
@@ -151,13 +213,26 @@ impl<'a> ColumnPairWriter<'a> {
     }
 
     pub(crate) fn new_observed(
-        dst: wgpu::WriteOnly<'a, [u8]>,
+        dst: impl Into<PairDst<'a>>,
         out_of_range: &'a std::cell::Cell<bool>,
         observer: &'a mut dyn FnMut(usize, f32, f32),
     ) -> Self {
         let mut writer = Self::new(dst, out_of_range);
         writer.observer = Some(observer);
         writer
+    }
+
+    /// A writer of `values` pairs that stores nothing and hands every
+    /// write to `observer`: how the tree layout pass reads the host's parent
+    /// source, which only writes (#646). A write outside `0..values` sets
+    /// `out_of_range` and is not observed.
+    pub(crate) fn observe_only(
+        values: usize,
+        out_of_range: &'a std::cell::Cell<bool>,
+        observer: &'a mut dyn FnMut(usize, f32, f32),
+    ) -> Self {
+        let len = values.saturating_mul(COLUMN_VALUE_BYTES);
+        Self::new_observed(PairDst::Discard { len }, out_of_range, observer)
     }
 
     #[cfg(test)]
@@ -197,20 +272,55 @@ impl<'a> ColumnPairWriter<'a> {
 
     /// Write one f64 value as its `(hi, lo)` split (about 48 bits).
     /// The statistics record the value itself, so a host's `0.3` stays `0.3`
-    /// rather than the few-ulp-off sum of its split; a value the GPU reads
-    /// as zero (below f32 range) or as infinite (past it) is recorded as
-    /// the GPU reads it.
+    /// rather than the few-ulp-off sum of its split.
+    ///
+    /// A finite value outside f32's range, one the GPU would read as
+    /// infinite (past about 3.4e38) or as zero (below about 1.4e-45), fails
+    /// the upload this writer belongs to with an error naming the column,
+    /// the index and the value (#609); NaN and the infinities keep their
+    /// meaning as gaps.
     #[inline]
     pub fn write_value(&mut self, index: usize, value: f64) {
         let (hi, lo) = split_f64_to_f32_pair(value);
         // The value itself, or what the GPU reads when it underflows or
         // overflows f32.
-        let recorded = if hi == 0.0 || !hi.is_finite() {
-            EncodedBounds::pair_value(hi, lo)
-        } else {
-            value
-        };
+        let (recorded, outside) = recorded_value(value, hi, lo);
+        if outside {
+            self.mark_outside(index, value);
+        }
         self.store(index, hi, lo, recorded);
+    }
+
+    /// Record `value` at `index` as the first value outside f32's range,
+    /// unless one is recorded already or `index` is not the writer's.
+    #[cold]
+    #[inline(never)]
+    fn mark_outside(&mut self, index: usize, value: f64) {
+        if self.unrepresentable.is_none() && index < self.len {
+            self.unrepresentable = Some((index, value));
+        }
+    }
+
+    /// Record the first value of `chunk`, written from index `first`, that
+    /// `encode` finds outside f32's range, as [`Self::mark_outside`] does.
+    #[cold]
+    #[inline(never)]
+    fn mark_first_outside<T: Copy>(
+        &mut self,
+        first: usize,
+        chunk: &[T],
+        encode: &impl Fn(T) -> (f32, f32, f64, bool),
+        original: &impl Fn(T) -> f64,
+    ) {
+        if let Some(k) = chunk.iter().position(|&v| encode(v).3) {
+            self.mark_outside(first + k, original(chunk[k]));
+        }
+    }
+
+    /// The first written value outside f32's range ([`Self::write_value`],
+    /// #609), with its index: the upload is refused when there is one.
+    pub(crate) fn unrepresentable(&self) -> Option<(usize, f64)> {
+        self.unrepresentable
     }
 
     /// Store a pair; `false` when `index` is out of range and nothing was
@@ -246,15 +356,11 @@ impl<'a> ColumnPairWriter<'a> {
             |v| {
                 let v = value(v);
                 let (hi, lo) = split_f64_to_f32_pair(v);
-                // As `write_value` records it: the value itself, or what the
-                // GPU reads when it underflows or overflows f32.
-                let recorded = if hi == 0.0 || !hi.is_finite() {
-                    EncodedBounds::pair_value(hi, lo)
-                } else {
-                    v
-                };
-                (hi, lo, recorded)
+                // As `write_value` records it (#609).
+                let (recorded, outside) = recorded_value(v, hi, lo);
+                (hi, lo, recorded, outside)
             },
+            &value,
             |writer, index, v| writer.write_value(index, value(v)),
         );
     }
@@ -271,8 +377,9 @@ impl<'a> ColumnPairWriter<'a> {
             values,
             |v| {
                 let (hi, lo) = pair(v);
-                (hi, lo, EncodedBounds::pair_value(hi, lo))
+                (hi, lo, EncodedBounds::pair_value(hi, lo), false)
             },
+            |_| f64::NAN,
             |writer, index, v| {
                 let (hi, lo) = pair(v);
                 writer.write_pair(index, hi, lo);
@@ -280,8 +387,9 @@ impl<'a> ColumnPairWriter<'a> {
         );
     }
 
-    /// Write `values` at indices from 0, `encode` giving each one's pair and
-    /// the value its statistics record (NaN for none). The range, lane and
+    /// Write `values` at indices from 0, `encode` giving each one's pair,
+    /// the value its statistics record (NaN for none) and, for a value
+    /// outside f32's range, the value itself (#609). The range, lane and
     /// layout checks are made once per call, not per value; the pairs are
     /// encoded into a stack block and copied into staging once per block,
     /// and the bounds and the second-lane bits are folded over the block.
@@ -290,7 +398,8 @@ impl<'a> ColumnPairWriter<'a> {
     fn write_block_from<T: Copy>(
         &mut self,
         values: &[T],
-        encode: impl Fn(T) -> (f32, f32, f64),
+        encode: impl Fn(T) -> (f32, f32, f64, bool),
+        original: impl Fn(T) -> f64,
         each: impl Fn(&mut Self, usize, T),
     ) {
         // Earlier per-value writes reach `dst` first, so a later write of
@@ -315,10 +424,13 @@ impl<'a> ColumnPairWriter<'a> {
         let mut lo_bits = 0u32;
         for (number, chunk) in values[..count].chunks(WRITE_BLOCK_VALUES).enumerate() {
             let first = number * WRITE_BLOCK_VALUES;
-            let tracking = self.step.as_deref().is_some_and(|step| step.uniform);
-            let mut sums = [0.0f64; WRITE_BLOCK_VALUES];
+            // Folded without a branch, so the loop stays as fast as
+            // without the check (#609); a block that holds a value outside
+            // f32's range is searched once for the first one.
+            let mut any_outside = false;
             for (k, &v) in chunk.iter().enumerate() {
-                let (hi, lo, recorded) = encode(v);
+                let (hi, lo, recorded, outside) = encode(v);
+                any_outside |= outside;
                 if pair {
                     block[k * 8..k * 8 + 4].copy_from_slice(&hi.to_le_bytes());
                     block[k * 8 + 4..k * 8 + 8].copy_from_slice(&lo.to_le_bytes());
@@ -336,14 +448,11 @@ impl<'a> ColumnPairWriter<'a> {
                 } else {
                     f64::INFINITY
                 });
-                sums[k] = hi as f64 + lo as f64;
             }
-            if tracking && let Some(step) = self.step.as_deref_mut() {
-                step.record_run(first, &sums[..chunk.len()]);
+            self.dst.write(first * bytes, &block[..chunk.len() * bytes]);
+            if any_outside {
+                self.mark_first_outside(first, chunk, &encode, &original);
             }
-            self.dst
-                .slice(first * bytes..(first + chunk.len()) * bytes)
-                .copy_from_slice(&block[..chunk.len() * bytes]);
         }
         if min <= max {
             self.bounds.record_value(min);
@@ -360,7 +469,7 @@ impl<'a> ColumnPairWriter<'a> {
     }
 
     /// Encode the block of per-value writes into `dst`'s layout, copy it
-    /// once, and fold its statistics, uniform step and second-lane check
+    /// once, and fold its statistics and second-lane check
     /// over it (#692).
     fn flush(&mut self) {
         let count = self.block_len;
@@ -390,9 +499,7 @@ impl<'a> ColumnPairWriter<'a> {
             }
         }
         let start = self.block_start * bytes;
-        self.dst
-            .slice(start..start + count * bytes)
-            .copy_from_slice(&block[..count * bytes]);
+        self.dst.write(start, &block[..count * bytes]);
         // `recorded` is finite or NaN; NaN leaves every bound, and `+ 0.0`
         // makes a negative zero positive, as `record_value`.
         let (mut min, mut max, mut min_positive) =
@@ -413,15 +520,6 @@ impl<'a> ColumnPairWriter<'a> {
             if min_positive.is_finite() {
                 self.bounds.record_value(min_positive);
             }
-        }
-        if let Some(step) = self.step.as_deref_mut()
-            && step.uniform
-        {
-            let pairs = &self.block_pairs[..count];
-            step.record_run_with(self.block_start, count, |k| {
-                let [hi, lo] = pairs[k];
-                hi as f64 + lo as f64
-            });
         }
         if lo_bits != 0
             && let Some(flag) = self.second_lane_written
@@ -462,117 +560,6 @@ impl ColumnRangeWriteError {
             Self::InvalidRange => "requested source range is invalid",
             Self::SourceFailed => "source failed while writing the requested range",
         }
-    }
-}
-
-/// The uniform step of a column's values, measured while they are written
-/// (#134): `Some(step)` when at least two values were written in index
-/// order, every one finite, and every consecutive difference equals the
-/// first within 1e-6 relative; `None` otherwise, including a zero step. A
-/// hexagonal grid's coordinate columns are held to it at registration; the
-/// pool keeps the one scalar, never the values (rule 2).
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct UniformStep {
-    next: usize,
-    prev: f64,
-    step: f64,
-    count: usize,
-    uniform: bool,
-}
-
-impl UniformStep {
-    pub(crate) fn new() -> Self {
-        Self {
-            next: 0,
-            prev: 0.0,
-            step: 0.0,
-            count: 0,
-            uniform: true,
-        }
-    }
-
-    pub(crate) fn record(&mut self, index: usize, hi: f32, lo: f32) {
-        self.record_value(index, hi as f64 + lo as f64);
-    }
-
-    /// [`Self::record`] of a run of values from `start`, each `hi + lo`
-    /// summed in f64, with the same result: the first two values set the
-    /// step, and the rest are checked against it in one loop with no
-    /// branch per value (#692), so a uniform column of millions of values
-    /// costs a subtraction and a comparison each.
-    pub(crate) fn record_run(&mut self, start: usize, values: &[f64]) {
-        self.record_run_with(start, values.len(), |k| values[k]);
-    }
-
-    /// [`Self::record_run`] of `count` values from `start`, `value(k)` giving
-    /// the `k`th, so a caller needs no array of the sums.
-    #[inline]
-    pub(crate) fn record_run_with(
-        &mut self,
-        start: usize,
-        count: usize,
-        value: impl Fn(usize) -> f64,
-    ) {
-        let mut lead = 0;
-        while self.uniform && self.count < 2 && lead < count {
-            self.record_value(start + lead, value(lead));
-            lead += 1;
-        }
-        if !self.uniform || lead == count {
-            return;
-        }
-        if start + lead != self.next {
-            self.uniform = false;
-            return;
-        }
-        let (step, tolerance) = (self.step, 1e-6 * self.step.abs());
-        let mut prev = self.prev;
-        let mut bad = false;
-        for k in lead..count {
-            let value = value(k);
-            bad |= !value.is_finite() | ((value - prev - step).abs() > tolerance);
-            prev = value;
-        }
-        if bad {
-            self.uniform = false;
-            return;
-        }
-        self.prev = prev;
-        self.count += count - lead;
-        self.next += count - lead;
-    }
-
-    /// [`Self::record`] of a value already summed.
-    fn record_value(&mut self, index: usize, value: f64) {
-        if !self.uniform {
-            return;
-        }
-        if index != self.next || !value.is_finite() {
-            self.uniform = false;
-            return;
-        }
-        match self.count {
-            0 => {}
-            1 => {
-                self.step = value - self.prev;
-                if self.step == 0.0 || !self.step.is_finite() {
-                    self.uniform = false;
-                }
-            }
-            _ => {
-                let step = value - self.prev;
-                if (step - self.step).abs() > 1e-6 * self.step.abs() {
-                    self.uniform = false;
-                }
-            }
-        }
-        self.prev = value;
-        self.count += 1;
-        self.next += 1;
-    }
-
-    pub(crate) fn finish(self) -> Option<f64> {
-        (self.uniform && self.count >= 2).then_some(self.step)
     }
 }
 
@@ -634,6 +621,37 @@ fn checked_source_range(
     Ok(start..end)
 }
 
+/// The value the statistics record for f64 `value` written as `(hi, lo)`:
+/// the value itself, or what the GPU reads when it underflows or overflows
+/// f32. And whether `value` is a finite, non-zero f64 the GPU would read as
+/// zero or infinite: a value outside f32's range (#609). Computed without a
+/// branch.
+#[inline(always)]
+fn recorded_value(value: f64, hi: f32, lo: f32) -> (f64, bool) {
+    let changed = (hi == 0.0) | !hi.is_finite();
+    let outside = changed & value.is_finite() & (value != 0.0);
+    let recorded = if changed {
+        EncodedBounds::pair_value(hi, lo)
+    } else {
+        value
+    };
+    (recorded, outside)
+}
+
+/// Why an upload with a value outside f32's range is refused (#609): the
+/// column, the first such index the source wrote and the value.
+pub(crate) fn unrepresentable_reason(column: &str, index: usize, value: f64) -> String {
+    let reads_as = if value.abs() > 1.0 {
+        "infinite"
+    } else {
+        "zero"
+    };
+    format!(
+        "column {column:?}: value {value:e} at index {index} is outside the f32 range the column \
+         pool stores (magnitudes from about 1.4e-45 to 3.4e38) and would read as {reads_as}"
+    )
+}
+
 pub fn split_f64_to_f32_pair(v: f64) -> (f32, f32) {
     let hi = v as f32;
     if !v.is_finite() || !hi.is_finite() {
@@ -664,12 +682,12 @@ pub trait ColumnSource {
     fn write_pairs(&self, dst: &mut ColumnPairWriter<'_>);
 
     /// Which lanes [`Self::write_pairs`] writes (#317). The default,
-    /// [`ColumnLanes::Pair`], stages 8 bytes per value. A source that writes
-    /// every value as `(value, 0)` returns [`ColumnLanes::Single`] so the
-    /// resident upload stages and transfers 4 bytes per value; the pool's
-    /// layout and the values the GPU reads are the same. A single-lane
+    /// [`ColumnLanes::Pair`], stores 8 bytes per value. A source that writes
+    /// every value as `(value, 0)` returns [`ColumnLanes::Single`] so a
+    /// resident column stages, transfers and keeps in the pool 4 bytes per
+    /// value (#630); the values the GPU reads are the same. A single-lane
     /// source that writes a non-zero second lane fails its upload. Streamed
-    /// uploads ignore it.
+    /// and ranged uploads ignore it and store pairs.
     fn lanes(&self) -> ColumnLanes {
         ColumnLanes::Pair
     }
@@ -1187,17 +1205,102 @@ mod tests {
 
     #[test]
     fn built_in_scalar_stats_follow_recorded_f32_values() {
+        // The smallest subnormal is the smallest magnitude f32 holds: it is
+        // kept, and so is f32's largest value (#609).
         let min_subnormal = f32::from_bits(1);
-        let source = vec![f64::from_bits(1), f64::MAX, min_subnormal as f64];
+        let source = vec![min_subnormal as f64, f32::MAX as f64, 0.0];
         let (pairs, bounds) = scalar_upload(&source);
 
-        assert_eq!(pairs[0], (0.0, 0.0));
-        assert_eq!(pairs[1], (f32::INFINITY, 0.0));
-        // The value the GPU reads: a magnitude below f32 range is 0 there,
-        // and a value past it is infinite and left out.
+        assert_eq!(pairs[0], (min_subnormal, 0.0));
+        assert_eq!(pairs[1], (f32::MAX, 0.0));
         let bounds = bounds.unwrap();
         assert_eq!(bounds.min_positive, Some(min_subnormal as f64));
-        assert_eq!((bounds.min, bounds.max), (0.0, min_subnormal as f64));
+        assert_eq!((bounds.min, bounds.max), (0.0, f32::MAX as f64));
+    }
+
+    /// The first value outside f32's range a write recorded (#609), by the
+    /// block write, the per-value write and the observed per-value write.
+    fn outside(values: &[f64]) -> [Option<(usize, f64)>; 3] {
+        let run = |write: &dyn Fn(&mut ColumnPairWriter<'_>), observed: bool| {
+            let mut bytes = vec![0; values.len() * COLUMN_VALUE_BYTES];
+            let out_of_range = std::cell::Cell::new(false);
+            let mut observer = |_: usize, _: f32, _: f32| {};
+            let mut writer = if observed {
+                ColumnPairWriter::new_observed(
+                    wgpu::WriteOnly::from_mut(bytes.as_mut_slice()),
+                    &out_of_range,
+                    &mut observer,
+                )
+            } else {
+                ColumnPairWriter::from_bytes_for_test(&mut bytes, &out_of_range)
+            };
+            write(&mut writer);
+            assert!(!out_of_range.get());
+            writer.unrepresentable()
+        };
+        [
+            run(&|dst| ColumnSource::write_pairs(values, dst), false),
+            run(
+                &|dst| {
+                    for (index, &value) in values.iter().enumerate() {
+                        dst.write_value(index, value);
+                    }
+                },
+                false,
+            ),
+            run(&|dst| ColumnSource::write_pairs(values, dst), true),
+        ]
+    }
+
+    // A finite value that f32 reads as infinite or zero is reported with
+    // its index, the first one written (#609); the block write finds it in
+    // a later block too.
+    #[test]
+    fn values_outside_f32_are_reported_with_their_index() {
+        for value in [1e300, -1e300, 1e-300, -1e-300, f64::MAX, f64::from_bits(1)] {
+            let mut values = vec![1.0; 2 * WRITE_BLOCK_VALUES + 7];
+            values[WRITE_BLOCK_VALUES + 3] = value;
+            values[2 * WRITE_BLOCK_VALUES + 1] = 1e300;
+            assert_eq!(
+                outside(&values),
+                [Some((WRITE_BLOCK_VALUES + 3, value)); 3],
+                "{value:e}"
+            );
+        }
+        let optional = [Some(1.0), None, Some(1e-300)];
+        let (_, bounds) = scalar_upload(&optional.as_slice());
+        assert!(bounds.is_some());
+        let mut bytes = vec![0; optional.len() * COLUMN_VALUE_BYTES];
+        let out_of_range = std::cell::Cell::new(false);
+        let mut writer = ColumnPairWriter::from_bytes_for_test(&mut bytes, &out_of_range);
+        ColumnSource::write_pairs(optional.as_slice(), &mut writer);
+        assert_eq!(writer.unrepresentable(), Some((2, 1e-300)));
+    }
+
+    // Values at f32's edges, zeros, NaN and the infinities are held: NaN
+    // and the infinities keep their meaning as gaps (#609).
+    #[test]
+    fn values_inside_f32_and_gaps_are_not_reported() {
+        let values = [
+            f32::MAX as f64,
+            -(f32::MAX as f64),
+            f32::MIN_POSITIVE as f64,
+            f32::from_bits(1) as f64,
+            -(f32::from_bits(1) as f64),
+            0.0,
+            -0.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            1e38,
+            1e-38,
+        ];
+        assert_eq!(outside(&values), [None; 3]);
+        let (pairs, _) = hilo_upload(&values.as_slice());
+        let expected: Vec<_> = values.iter().map(|&v| split_f64_to_f32_pair(v)).collect();
+        assert_eq!(format!("{pairs:?}"), format!("{expected:?}"));
+        assert_eq!(pairs[0], (f32::MAX, 0.0));
+        assert_eq!(pairs[2], (f32::MIN_POSITIVE, 0.0));
     }
 
     #[test]
@@ -1274,10 +1377,6 @@ mod tests {
         assert!((split_delta as f64 - 0.75).abs() < 1.0e-3);
     }
 
-    /// The bulk write of the built-in slice sources (#692) writes the same
-    /// bytes, statistics, uniform step, second-lane and out-of-range flags
-    /// as the per-value write, for f64 values and f32 pairs, in the pair and
-    /// the compact single-lane layouts, across several blocks.
     /// #692: the per-value writes go through the writer's block, which
     /// reaches staging when a run of consecutive indices ends, the block
     /// fills or the writer is dropped. Whatever the order (runs, gaps,
@@ -1287,50 +1386,6 @@ mod tests {
     /// flags are as each write sets them (a pair with a non-zero second
     /// lane breaks the single-lane contract; index lanes are never held to
     /// it).
-    /// #692: a run of values measures the same uniform step as the values
-    /// recorded one by one, whatever the run boundaries: uniform columns,
-    /// a break at any position, a non-finite value, a zero step and a run
-    /// that does not start where the last one ended.
-    #[test]
-    fn a_uniform_step_run_matches_the_values_one_by_one() {
-        let uniform: Vec<f64> = (0..2000).map(|i| 0.5 + i as f64 * 0.25).collect();
-        let mut cases: Vec<Vec<f64>> = vec![uniform.clone(), vec![3.0; 50], vec![1.0], vec![]];
-        for at in [1, 2, 3, 700, 1999] {
-            let mut broken = uniform.clone();
-            broken[at] += 0.01;
-            cases.push(broken.clone());
-            broken[at] = f64::NAN;
-            cases.push(broken.clone());
-            broken[at] = f64::INFINITY;
-            cases.push(broken);
-        }
-        for values in &cases {
-            let mut one = UniformStep::new();
-            for (index, &v) in values.iter().enumerate() {
-                one.record_value(index, v);
-            }
-            for split in [1usize, 2, 3, 7, 512, 1000, 5000] {
-                let mut run = UniformStep::new();
-                let mut start = 0;
-                for chunk in values.chunks(split) {
-                    run.record_run(start, chunk);
-                    start += chunk.len();
-                }
-                assert_eq!(
-                    run.finish().map(f64::to_bits),
-                    one.finish().map(f64::to_bits),
-                    "{} values in runs of {split}",
-                    values.len()
-                );
-            }
-        }
-        // A run that skips an index is not uniform.
-        let mut gap = UniformStep::new();
-        gap.record_run(0, &uniform[..10]);
-        gap.record_run(11, &uniform[11..20]);
-        assert_eq!(gap.finish(), None);
-    }
-
     #[test]
     fn per_value_writes_land_in_any_order_through_the_block() {
         let len = 3 * WRITE_BLOCK_VALUES + 17;
@@ -1389,12 +1444,15 @@ mod tests {
         }
     }
 
+    /// The bulk write of the built-in slice sources (#692) writes the same
+    /// bytes, statistics, second-lane and out-of-range flags as the
+    /// per-value write, for f64 values and f32 pairs, in the pair and the
+    /// compact single-lane layouts, across several blocks.
     #[test]
     fn the_bulk_write_matches_the_per_value_write() {
         struct Outcome {
             bytes: Vec<u8>,
             bounds: Bounds,
-            step: Option<f64>,
             second_lane: bool,
             out_of_range: bool,
         }
@@ -1411,10 +1469,8 @@ mod tests {
             let mut bytes = vec![0xAB; len * bytes_per];
             let out_of_range = std::cell::Cell::new(false);
             let second_lane = std::cell::Cell::new(false);
-            let mut step = UniformStep::new();
             let bounds = {
                 let mut writer = ColumnPairWriter::from_bytes_for_test(&mut bytes, &out_of_range)
-                    .with_uniform_step(&mut step)
                     .with_single_lane(compact, Some(&second_lane));
                 write(&mut writer);
                 writer.bounds()
@@ -1422,7 +1478,6 @@ mod tests {
             Outcome {
                 bytes,
                 bounds,
-                step: step.finish(),
                 second_lane: second_lane.get(),
                 out_of_range: out_of_range.get(),
             }
@@ -1441,11 +1496,6 @@ mod tests {
                     b.min_positive.map(f64::to_bits)
                 )),
                 "{what}: bounds"
-            );
-            assert_eq!(
-                a.step.map(f64::to_bits),
-                b.step.map(f64::to_bits),
-                "{what}: step"
             );
             assert_eq!(a.second_lane, b.second_lane, "{what}: second lane");
             assert_eq!(a.out_of_range, b.out_of_range, "{what}: out of range");

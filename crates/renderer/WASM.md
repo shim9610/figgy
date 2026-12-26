@@ -84,7 +84,7 @@ GPU 결과를 기다리는 방법은 세 가지이고 결과는 같다. 기다�
 
 | API·상태 | 초기화와 수명 관리 |
 |---|---|
-| 저수준 `FiggyChart` | `create` / `createWithProgress`는 파이프라인 컴파일을 기다리지 않고 빈 차트의 첫 프레임 완료만 기다린다. 렌더러는 모든 상주 렌더링용 WGSL 진입점을 컴파일 대기열에 넣고 같은 GPUDevice에서 `createRenderPipelineAsync`로 컴파일한다. 한 번에 진행하는 컴파일은 `navigator.hardwareConcurrency`개까지(알려 주지 않으면 4개)이고 화면에 필요한 파이프라인부터 보내며(#299), 브라우저는 차트가 화면에 나온 뒤에도 이 컴파일을 계속한다. 임시 JS 파이프라인은 해제한다. 선택적인 렌더링·스타일 자원과 경로 길이·범위 계산·피킹·등고선 컴퓨트 캐시는 처음 필요할 때 만든다. `prewarmAllWithProgress(callback)` / `prewarmAll()`로 이 캐시들을 미리 생성할 수 있다. 사전 준비 메서드와 피킹 준비 순서는 [3.1 캔버스와 장치 초기화](#31-그리기-표면--데스크톱과-같은-두-경로)를 참고한다. |
+| 저수준 `FiggyPage` | `FiggyPage.create`는 장치와 렌더러 하나를 만들고, `addChart`는 파이프라인 컴파일을 기다리지 않고 빈 차트의 첫 프레임을 낸다(#722). 렌더러는 모든 상주 렌더링용 WGSL 진입점을 컴파일 대기열에 넣고 같은 GPUDevice에서 `createRenderPipelineAsync`로 컴파일한다. 한 번에 진행하는 컴파일은 `navigator.hardwareConcurrency`개까지(알려 주지 않으면 4개)이고 화면에 필요한 파이프라인부터 보내며(#299), 브라우저는 차트가 화면에 나온 뒤에도 이 컴파일을 계속한다. 임시 JS 파이프라인은 해제한다. 선택적인 렌더링·스타일 자원과 경로 길이·범위 계산·피킹·등고선 컴퓨트 캐시는 처음 필요할 때 만든다. `prewarmAllWithProgress(callback)` / `prewarmAll()`로 이 캐시들을 미리 생성할 수 있다. 사전 준비 메서드와 피킹 준비 순서는 [3.1 캔버스와 장치 초기화](#31-그리기-표면--데스크톱과-같은-두-경로)를 참고한다. |
 | 래퍼의 준비 완료 | `web.create / first frame / finished` 진행 알림과 `figgy-ready`를 보낸 뒤 백그라운드에서 피킹을 준비한다. 실패하면 복구 가능한 `figgy-error`로 알린다. 이미 완료된 `ready`와 렌더링 루프는 유지한다. |
 | 래퍼의 작업 중 상태 | 연결 세대와 커널을 함께 확인하는 작업 토큰으로 초기화와 상태를 바꾸는 비동기 WASM 호출을 직렬화한다. 두 전체 사전 준비 메서드도 이 경로를 따른다. 작업 중에는 프레임과 입력이 WASM에 접근하지 않고, `getConfig` 같은 `<figgy-chart>`의 동기 메서드는 `"figgy chart is busy"` 오류를 던진다. 마지막 크기 변경과 포인터 해제만 보관했다가 작업 종료 후 적용한다. |
 | 연결 종료·재연결 | 이전 연결 세대의 토큰을 무효화한다. 실행 중인 작업이 사용하는 커널은 작업이 끝난 뒤 해제한다. 이전 작업의 완료 처리는 새 세대의 토큰이나 커널을 변경하지 않는다. |
@@ -106,56 +106,59 @@ JS / 웹 프레임워크                      wasm (figgy)
 
 ### 3.1 캔버스와 장치 초기화
 
-- **웹 래퍼 사용(권장)**: `<figgy-chart>`를 배치하면 래퍼가 shadow DOM 안에 캔버스를 만들고 `FiggyChart.createWithProgress(canvas, callback)`을 비동기로 호출한다. `await element.ready` 또는 `figgy-ready` 이후 `registerColumnF32`, `updateRegisterColumnF32`, `setSeries`, `exportPng` 등의 메서드를 사용할 수 있다.
+- **웹 래퍼 사용(권장)**: `<figgy-chart>`를 배치하면 래퍼가 shadow DOM 안에 캔버스를 만들고 문서가 함께 쓰는 페이지(`FiggyPage.shared()`)에 그 캔버스를 차트로 더한다(`addChart`). 페이지 하나가 장치·렌더러 하나·컬럼 풀·모든 차트를 가진다([#722](https://github.com/shim9610/figgy/issues/722)). 이 문서에서 `FiggyChart`는 `page.chart(id)`가 돌려주는 차트 객체를, `FiggyBoundedChart`는 `page.radial(id)`가 돌려주는 원형 차트 객체를 가리킨다. 두 객체는 페이지와 차트 id만 들고 모든 호출을 페이지로 보내며, 데이터나 GPU 자원을 따로 갖지 않는다. `await element.ready` 또는 `figgy-ready` 이후 `registerColumnF32`, `updateRegisterColumnF32`, `setSeries`, `exportPng` 등의 메서드를 사용할 수 있다.
 - **저수준 커널 직접 사용**: `wgpu::SurfaceTarget`은 `HtmlCanvasElement`와 `OffscreenCanvas`를 받는다. 캔버스를 전달하면 `for_window`가 surface·adapter·device를 구성한다. 이 경우 rAF 루프, DPR과 크기 변경, 포인터 좌표 변환, 비동기 호출 중 접근 제한은 호스트가 직접 관리해야 한다.
 - **기존 렌더러에 통합**: eframe 웹 빌드처럼 호스트가 장치와 큐를 가지고 있다면 `RendererDevice`로 전달한다. `try_new`는 동기 함수로 사용할 수 있다.
 
 저수준 커널 초기화는 JavaScript 이벤트 루프에서 비동기로 실행한다.
 
 ```rust
-// wasm-bindgen 스케치 — 저장소에 포함된 코드는 아니고 배선 형태만 보여준다.
+// wasm-bindgen 스케치 — 저장소의 `crates/web/src/web/page.rs`를 줄여 배선 형태만 보여준다.
 #[wasm_bindgen]
-pub struct FiggyChart {
-    renderer: WindowedRenderer<'static>,
-    chart_id: ChartId,
-    /* view, derived caches, hitmap, … */
+pub struct FiggyPage {
+    renderer: WindowedRenderer<'static>, // 페이지의 렌더러 하나와 그 컬럼 풀
+    charts: Vec<PageChart>,              // id, 캔버스 surface, 차트 상태
 }
 
 #[wasm_bindgen]
-impl FiggyChart {
-    /// JS: `const chart = await FiggyChart.create(canvas);`
-    pub async fn create(canvas: web_sys::HtmlCanvasElement) -> Result<FiggyChart, JsValue> {
-        let (w, h) = (canvas.width(), canvas.height());
-        let mut renderer = Renderer::for_window(
-            wgpu::SurfaceTarget::Canvas(canvas),
-            (w, h),
+impl FiggyPage {
+    /// JS: `const page = await FiggyPage.create({ shaders: "full" });`
+    pub async fn create(options: JsValue) -> Result<FiggyPage, JsValue> {
+        // 그리지 않는 1x1 OffscreenCanvas로 렌더러를 만든다. 차트마다 자기 캔버스의
+        // surface를 이 렌더러의 형식과 샘플 수로 따로 만든다.
+        let anchor = web_sys::OffscreenCanvas::new(1, 1)?;
+        let renderer = Renderer::for_window(
+            wgpu::SurfaceTarget::OffscreenCanvas(anchor),
+            (1, 1),
             WindowOptions::new().with_first_frame(FirstFrame::Immediately),
-        ).await.map_err(|e| JsValue::from_str(&e.to_string()))?;
-        // 피킹은 첫 픽이 켠다. 미리 켜려면 `enable_gpu_picking(PickingOptions::new()).await`.
-        // … 컬럼 등록 …
-        let chart_id = renderer.register_chart(config, series).map_err(js_err)?;
-        // … ChartView / HitMap::standard_chart() …
+        ).await.map_err(js_err)?;
+        Ok(FiggyPage { renderer, charts: Vec::new() })
+    }
+
+    /// JS: `page.addChart("a", canvas);` 차트 호출은 차트 id를 첫 인자로 받는다.
+    pub fn add_chart(&mut self, id: String, canvas: HtmlCanvasElement) -> Result<(), JsValue> {
+        // … CanvasSurface::new(&self.renderer, canvas, size), register_chart, 첫 프레임 …
     }
 }
 ```
 
-`for_window`는 기본값(`FirstFrame::AfterWarmup`)이면 어댑터·장치 생성 이후 모든 상주 렌더링 파이프라인의 비동기 컴파일이 끝날 때까지 기다리고, 그동안 브라우저에 실행을 넘긴다. `WindowOptions::with_first_frame(FirstFrame::Immediately)`를 주면 이 컴파일을 시작만 하고 바로 반환한다. `FiggyChart.create`는 후자를 사용한다. `InitEvent`와 WASM의 `requestAnimationFrame`을 사용하므로 초기화 중에도 로딩 표시가 갱신된다. `<figgy-chart>`는 `createWithProgress`의 진행 상황을 `figgy-init-progress` 이벤트의 `{ scope, stage, phase }`로 전달한다. 이 콜백에서는 커널 메서드를 호출하지 않아야 한다. 객체가 아직 없거나 wasm-bindgen이 변경 가능한 참조를 사용 중일 수 있기 때문이다.
+`for_window`는 기본값(`FirstFrame::AfterWarmup`)이면 어댑터·장치 생성 이후 모든 상주 렌더링 파이프라인의 비동기 컴파일이 끝날 때까지 기다리고, 그동안 브라우저에 실행을 넘긴다. `WindowOptions::with_first_frame(FirstFrame::Immediately)`를 주면 이 컴파일을 시작만 하고 바로 반환한다. `FiggyPage.create`는 후자를 사용한다. `InitEvent`와 WASM의 `requestAnimationFrame`을 사용하므로 초기화 중에도 로딩 표시가 갱신된다. `<figgy-chart>`는 `FiggyPage.create({ onProgress })`의 진행 상황을 `figgy-init-progress` 이벤트의 `{ scope, stage, phase }`로 전달한다. 이 콜백에서는 커널 메서드를 호출하지 않아야 한다. 객체가 아직 없거나 wasm-bindgen이 변경 가능한 참조를 사용 중일 수 있기 때문이다.
 
-`FiggyChart.create` / `createWithProgress`는 빈 차트의 첫 프레임을 제출한 뒤 실제 `GPUQueue.onSubmittedWorkDone()` Promise를 기다린다(`firstFrameReady`). 큐 요청 거부나 장치 소멸은 생성·준비 오류로 전달하며 첫 프레임의 `finished` 이벤트를 보내지 않는다. 성공·실패 모두에서 호출될 수 있는 wgpu 완료 콜백만으로 준비 성공을 판단하지 않는다.
+`page.addChart(id, canvas)`는 빈 차트의 첫 프레임을 제출하고, JS 페이지의 `firstFrameReady(id)`가 실제 `GPUQueue.onSubmittedWorkDone()` Promise를 기다린다. 큐 요청 거부나 장치 소멸은 생성·준비 오류로 전달하며 첫 프레임의 `finished` 이벤트를 보내지 않는다. 성공·실패 모두에서 호출될 수 있는 wgpu 완료 콜백만으로 준비 성공을 판단하지 않는다.
 
-첫 프레임은 어떤 파이프라인 컴파일도 기다리지 않는다. 빈 차트는 fullscreen 파이프라인 하나로 그리며, 렌더러는 이 파이프라인을 직접 만든다. 선·점·오차 막대·막대·행렬, 모든 스타일·매핑, 선택 테두리·데이터 선택 표시·등고선 라벨의 렌더링 진입점은 렌더러의 컴파일 대기열에 넣고 `createRenderPipelineAsync`로 컴파일한다([#299](https://github.com/shim9610/figgy/issues/299)). 한 번에 진행하는 컴파일은 브라우저가 알려 주는 논리 코어 수(`navigator.hardwareConcurrency`)까지이며, 알려 주지 않으면 4개다. 화면에 필요한 파이프라인은 아직 보내지 않은 나머지보다 먼저 보내고, 나머지는 자리가 날 때마다 보낸다. 이미 보낸 컴파일은 취소하지 않는다. 브라우저는 이 컴파일을 프레임 제출과 따로 처리하므로 컴파일 중에도 프레임이 화면에 나온다. 임시 JS 파이프라인은 해제하며 같은 GPUDevice의 셰이더·드라이버 캐시만 준비한다. 화면 프레임은 파이프라인 컴파일이 끝나지 않은 시리즈를 빼고 그린다. 축·눈금·제목·범례와 준비된 시리즈는 그대로 그리며, 기다리던 컴파일이 끝나면 다음 프레임이 그 시리즈를 더 그린다. 프레임 준비가 돌리는 컴퓨트 패스(점선·유선 화살촉·스케치·은하수 선의 경로 길이 스캔, 삼각 영역의 링 시작 스캔, 등고선 라벨 앵커, 히스토그램 외곽선)도 시리즈가 처음 필요로 할 때 같은 대기열에서 `createComputePipelineAsync`로 컴파일하며, 시리즈는 렌더링 파이프라인처럼 이 컴파일을 기다린다. 이때 렌더러는 캐시에서 파이프라인을 바로 만든다. `FiggyChart.frame()`은 그런 컴파일이 끝났을 때 다시 그리므로 `<figgy-chart>`는 호스트 호출 없이 채워진다. `chart.frameComplete()`는 마지막 프레임이 모든 시리즈를 그렸는지 알려 주고, `firstFrameReady()`는 모든 시리즈를 그린 프레임까지 기다린다. `pipelineStatus()`는 지금 화면에 필요한 컴파일(`screen`)과 전체 컴파일(`all`)의 현황을 따로 돌려주고, `pipelineFailures()`는 실패한 컴파일을 이름·종류·메시지로 알려 준다. `seriesReady()`는 화면에 필요한 컴파일이, `pipelinesReady()`는 모든 컴파일이 끝나면 풀리고, 하나라도 실패하면 그 실패로 거부된다. 모든 컴파일은 성공, 거부, 장치 손실, 업그레이드로 인한 대체, 렌더러 해제로 인한 취소 중 하나로 반드시 끝나며, 기다리는 쪽은 프레임을 돌며 확인하지 않고 이 끝남에 맞춰 깨어난다. 이미지 출력은 늘 차트 전체를 그린다. 피킹은 마지막 화면 프레임이 그린 잉크를 읽으므로, 그 프레임이 컴파일 중이라 빼고 그린 시리즈는 잡히지 않는다. 모든 시리즈를 잡아야 하는 피킹은 먼저 `seriesReady()`(또는 `firstFrameReady()`)를 기다린다. 이미지 출력은 마지막 화면 프레임에 필요했던 파이프라인을 출력 형식(`Rgba16Float`)에 맞춰 두 번째 대기열에서 비동기로 컴파일하고 기다린 뒤 준비하며, `pickPoint` / `pickData`는 그 위치의 피킹에 필요한 피커 파이프라인·최근접 데이터 커널·유형별 데이터 피킹 커널을 `createComputePipelineAsync`로 먼저 컴파일한다. 화면 프레임이 그린 차트는 첫 피킹에 필요한 이 파이프라인들을 그리기 컴파일보다 앞에 미리 대기열에 넣으며(#363, #381), 피킹은 이미 넣은 컴파일을 다시 하지 않고 기다린다. 그래서 둘 다 페이지 스레드에서 컴파일하지 않고 브라우저 캐시에서 파이프라인을 만든다. 범위 맞춤은 따로 할 일이 없다. `fitRanges`는 컬럼 통계만 읽고, GPU 자동 맞춤은 이미 컴퓨트 파이프라인을 `createComputePipelineAsync`로 기다린다. 네이티브 동작은 바뀌지 않는다. 대기열이 없는 렌더러(`FirstFrame::AfterWarmup`으로 만든 `for_window`처럼 생성 중에 모든 컴파일을 기다리는 렌더러)는 파이프라인을 처음 그릴 때 만든다. 선택적 렌더링·스타일 캐시와 경로 길이·범위 계산·피킹·등고선 컴퓨트 캐시는 이 단계에서 만들지 않는다.
+첫 프레임은 어떤 파이프라인 컴파일도 기다리지 않는다. 빈 차트는 fullscreen 파이프라인 하나로 그리며, 렌더러는 이 파이프라인을 직접 만든다. 선·점·오차 막대·막대·행렬, 모든 스타일·매핑, 선택 테두리·데이터 선택 표시·등고선 라벨의 렌더링 진입점은 렌더러의 컴파일 대기열에 넣고 `createRenderPipelineAsync`로 컴파일한다([#299](https://github.com/shim9610/figgy/issues/299)). 한 번에 진행하는 컴파일은 브라우저가 알려 주는 논리 코어 수(`navigator.hardwareConcurrency`)까지이며, 알려 주지 않으면 4개다. 화면에 필요한 파이프라인은 아직 보내지 않은 나머지보다 먼저 보내고, 나머지는 자리가 날 때마다 보낸다. 이미 보낸 컴파일은 취소하지 않는다. 브라우저는 이 컴파일을 프레임 제출과 따로 처리하므로 컴파일 중에도 프레임이 화면에 나온다. 임시 JS 파이프라인은 해제하며 같은 GPUDevice의 셰이더·드라이버 캐시만 준비한다. 화면 프레임은 파이프라인 컴파일이 끝나지 않은 시리즈를 빼고 그린다. 축·눈금·제목·범례와 준비된 시리즈는 그대로 그리며, 기다리던 컴파일이 끝나면 다음 프레임이 그 시리즈를 더 그린다. 프레임 준비가 돌리는 컴퓨트 패스(점선·유선 화살촉·스케치·은하수 선의 경로 길이 스캔, 삼각 영역의 링 시작 스캔, 등고선 라벨 앵커, 히스토그램 외곽선)도 시리즈가 처음 필요로 할 때 같은 대기열에서 `createComputePipelineAsync`로 컴파일하며, 시리즈는 렌더링 파이프라인처럼 이 컴파일을 기다린다. 이때 렌더러는 캐시에서 파이프라인을 바로 만든다. 차트의 `frame()`은 그런 컴파일이 끝났을 때 다시 그리므로 `<figgy-chart>`는 호스트 호출 없이 채워진다. `chart.frameComplete()`는 마지막 프레임이 모든 시리즈를 그렸는지 알려 주고, `firstFrameReady()`는 모든 시리즈를 그린 프레임까지 기다린다. `pipelineStatus()`는 지금 화면에 필요한 컴파일(`screen`)과 전체 컴파일(`all`)의 현황을 따로 돌려주고, `pipelineFailures()`는 실패한 컴파일을 이름·종류·메시지로 알려 준다. `seriesReady()`는 화면에 필요한 컴파일이, `pipelinesReady()`는 모든 컴파일이 끝나면 풀리고, 하나라도 실패하면 그 실패로 거부된다. 모든 컴파일은 성공, 거부, 장치 손실, 업그레이드로 인한 대체, 렌더러 해제로 인한 취소 중 하나로 반드시 끝나며, 기다리는 쪽은 프레임을 돌며 확인하지 않고 이 끝남에 맞춰 깨어난다. 이미지 출력은 늘 차트 전체를 그린다. 피킹은 마지막 화면 프레임이 그린 잉크를 읽으므로, 그 프레임이 컴파일 중이라 빼고 그린 시리즈는 잡히지 않는다. 모든 시리즈를 잡아야 하는 피킹은 먼저 `seriesReady()`(또는 `firstFrameReady()`)를 기다린다. 이미지 출력은 마지막 화면 프레임에 필요했던 파이프라인을 출력 형식(`Rgba16Float`)에 맞춰 두 번째 대기열에서 비동기로 컴파일하고 기다린 뒤 준비하며, `pickPoint` / `pickData`는 그 위치의 피킹에 필요한 피커 파이프라인·최근접 데이터 커널·유형별 데이터 피킹 커널을 `createComputePipelineAsync`로 먼저 컴파일한다. 화면 프레임이 그린 차트는 첫 피킹에 필요한 이 파이프라인들을 그리기 컴파일보다 앞에 미리 대기열에 넣으며(#363, #381), 피킹은 이미 넣은 컴파일을 다시 하지 않고 기다린다. 그래서 둘 다 페이지 스레드에서 컴파일하지 않고 브라우저 캐시에서 파이프라인을 만든다. 범위 맞춤은 따로 할 일이 없다. `fitRanges`는 컬럼 통계만 읽고, GPU 자동 맞춤은 이미 컴퓨트 파이프라인을 `createComputePipelineAsync`로 기다린다. 네이티브 동작은 바뀌지 않는다. 대기열이 없는 렌더러(`FirstFrame::AfterWarmup`으로 만든 `for_window`처럼 생성 중에 모든 컴파일을 기다리는 렌더러)는 파이프라인을 처음 그릴 때 만든다. 선택적 렌더링·스타일 캐시와 경로 길이·범위 계산·피킹·등고선 컴퓨트 캐시는 이 단계에서 만들지 않는다.
 
-차트는 기본 셰이더 세트(`"basic"`)로 시작한다([#299](https://github.com/shim9610/figgy/issues/299)). 기본 세트는 선형·로그 축의 직교 차트를 그리며 전체 세트보다 컴파일이 빠르다. 전체 세트(`"full"`)에는 끊긴 축의 재배치, 확률 눈금, 극좌표 코드가 더 들어 있다. 설정에 끊긴 축, 확률 축, 극좌표 중 하나가 처음 들어오면 차트가 스스로 전체 세트로 올라가며, 이때 `create`가 기본 세트에 했던 것처럼 전체 세트의 렌더링 파이프라인을 `createRenderPipelineAsync`로 한꺼번에 보낸다. 한번 올라가면 되돌아가지 않는다. 처음부터 전체 세트가 필요한 호스트는 `FiggyChart.createWithOptions(canvas, { shaders: "full" })`로 만들면 기본 세트를 컴파일했다가 버리지 않는다. 옵션은 `shaders`(`"basic"` 또는 `"full"`, 기본값 `"basic"`)와 `onProgress`(`createWithProgress`의 콜백) 두 가지이고 모두 생략할 수 있다. 다른 `shaders` 값이나 모르는 옵션은 아무것도 만들기 전에 그 값을 알려 주는 `Error`로 거부한다. `chart.shaderSet()`은 현재 세트를 `"basic"` 또는 `"full"`로 돌려주고, `chart.requireShaderSet("full")`은 그런 차트가 오기 전에 미리 올린다(올리기만 하며 여러 번 불러도 같다). `<figgy-chart shaders="full">`은 연결할 때 이 속성을 읽어 같은 옵션으로 차트를 만든다. `element.shaders`로 현재 세트를 읽고, `element.shaders = "full"`로 속성을 바꾸면서 준비된 차트를 바로 올린다. 잘못된 속성값은 `ready`를 그 오류로 거부하고, 잘못된 값을 프로퍼티에 넣으면 `TypeError`가 난다.
+차트는 기본 셰이더 세트(`"basic"`)로 시작한다([#299](https://github.com/shim9610/figgy/issues/299)). 기본 세트는 선형·로그 축의 직교 차트를 그리며 전체 세트보다 컴파일이 빠르다. 전체 세트(`"full"`)에는 끊긴 축의 재배치, 확률 눈금, 극좌표 코드가 더 들어 있다. 셰이더 세트는 페이지에 속한다. 페이지의 어느 차트 설정에 끊긴 축, 확률 축, 극좌표 중 하나가 처음 들어오면 페이지가 스스로 전체 세트로 올라가며, 이때 `create`가 기본 세트에 했던 것처럼 전체 세트의 렌더링 파이프라인을 `createRenderPipelineAsync`로 한꺼번에 보낸다. 한번 올라가면 되돌아가지 않는다. 처음부터 전체 세트가 필요한 호스트는 페이지를 `FiggyPage.create({ shaders: "full" })`로 만들면 기본 세트를 컴파일했다가 버리지 않는다. 옵션은 `shaders`(`"basic"` 또는 `"full"`, 기본값 `"basic"`)와 `onProgress`(진행 콜백) 두 가지이고 모두 생략할 수 있다. 다른 `shaders` 값이나 모르는 옵션은 아무것도 만들기 전에 그 값을 알려 주는 `Error`로 거부한다. `chart.shaderSet()`은 현재 세트를 `"basic"` 또는 `"full"`로 돌려주고, `chart.requireShaderSet("full")`은 그런 차트가 오기 전에 미리 올린다(올리기만 하며 여러 번 불러도 같다). `<figgy-chart shaders="full">`은 연결할 때 이 속성을 읽어 같은 옵션으로 페이지를 만들거나 페이지를 전체 세트로 올린다. `element.shaders`로 현재 세트를 읽고, `element.shaders = "full"`로 속성을 바꾸면서 준비된 차트를 바로 올린다. 잘못된 속성값은 `ready`를 그 오류로 거부하고, 잘못된 값을 프로퍼티에 넣으면 `TypeError`가 난다.
 
 `prewarmAllWithProgress(callback)`은 상주 렌더링에 필요한 자원을 실제 렌더러 캐시에 미리 생성하고 끝날 때까지 기다린다. 아직 설치하지 않은 그룹은 먼저 `createRenderPipelineAsync`로 컴파일하며, 이때 `renderer.prewarm.async` 범위의 진행 알림이 그룹별로 나온다. 정밀 모드의 선·점·오차 막대와 스타일 매핑, 점 선택 테두리, 막대·셀·등고선 선택 표시, 히스토그램·히트맵·등고선, 스케치·은하수·별자리, 등고선 라벨, 경로 길이 스캔, 시리즈 범위 계산과 GPU 피킹이 대상이다. 진행 상황은 `{ scope, stage, phase }`로 전달한다. `prewarmAll()`은 콜백 없이 같은 작업을 한다.
 
-준비 중에는 wasm-bindgen이 객체의 변경 가능한 참조를 사용한다. 호스트는 해당 차트 호출을 대기시켜야 하지만 다른 앱 작업까지 막을 필요는 없다. 웹 래퍼의 두 메서드는 연결 세대를 확인하는 작업 직렬화 장치를 사용한다. 사전 준비가 끝나면 같은 출력 형식·샘플 수의 상주 경로는 파이프라인을 다시 만들지 않는다. 출력 형식이나 샘플 수가 바뀌면 새 파이프라인이 필요할 수 있다. 비상주 스트리밍의 행렬·타일 전용 파이프라인은 범위에 포함되지 않으며 스트리밍 준비 시 생성한다.
+준비는 페이지를 빌리지 않는다(#722). wasm 페이지의 `_beginPrewarm`이 준비 작업(`PipelinePreparation`)을 시작하고, 단계 객체 `FiggyPrewarm`의 `wait()`가 페이지 없이 컴파일을 기다리며, `_continuePrewarm`이 설치하고 다음 그룹을 시작한다. JS 페이지가 이 단계를 돌리므로 그동안 다른 차트도 그리고 편집할 수 있다. 웹 래퍼의 두 메서드는 연결 세대를 확인하는 작업 직렬화 장치를 사용한다. 사전 준비가 끝나면 같은 출력 형식·샘플 수의 상주 경로는 파이프라인을 다시 만들지 않는다. 출력 형식이나 샘플 수가 바뀌면 새 파이프라인이 필요할 수 있다. 비상주 스트리밍의 행렬·타일 전용 파이프라인은 범위에 포함되지 않으며 스트리밍 준비 시 생성한다.
 
-초기화 시간은 호스트에서 `performance.now()` 같은 단조 시계로 측정한다. 별도 WASM 함수나 커널 내부 타임스탬프는 필요하지 않다. `FiggyChart.createWithProgress`의 시작·완료 시각과 진행 콜백 수신 시각을 기록하면 된다. 일반 생성은 창·렌더러 준비, `web.create / chart resources`, `web.create / first frame` 순서로 started/finished 알림을 보낸다. 생성 단계에는 `renderer.prewarm.async` 알림이 없다. 파이프라인별 첫 제출을 비교하려면 표준 등록·설정·프레임 API로 선·점·오차 막대 작업을 각각 구성하고 같은 외부 시계로 측정한다.
+초기화 시간은 호스트에서 `performance.now()` 같은 단조 시계로 측정한다. 별도 WASM 함수나 커널 내부 타임스탬프는 필요하지 않다. `FiggyPage.create({ onProgress })`와 `addChart`의 시작·완료 시각과 진행 콜백 수신 시각을 기록하면 된다. 페이지 생성은 창·렌더러 준비 알림을, `addChart`는 차트마다 `web.create / chart resources`, `web.create / first frame` 순서로 started/finished 알림을 보낸다. 생성 단계에는 `renderer.prewarm.async` 알림이 없다. 파이프라인별 첫 제출을 비교하려면 표준 등록·설정·프레임 API로 선·점·오차 막대 작업을 각각 구성하고 같은 외부 시계로 측정한다.
 
 피킹 사용 여부를 비교할 때는 비활성 조건에서 `prewarmGpuPicking()`을 호출하지 않는다. 활성 조건에서는 `web.create / first frame / finished` 콜백 이후 이 메서드를 직접 호출하고 소요 시간을 따로 기록한다.
 
-`FiggyChart.create`는 피킹을 켜지 않는다. 첫 선택 전에 준비하려면 `await chart.prewarmGpuPicking()`을 호출한다. 이 메서드와 `pickPoint` / `pickData`는 렌더러의 `enable_gpu_picking`를 거친 뒤 현재 차트의 피킹 캐시를 준비한다. `pickPoint` / `pickData`는 제출 전에 그 위치의 피킹에 필요한 최근접 데이터 커널과 유형별 데이터 피킹 커널도 비동기로 컴파일한다(`WindowedRenderer::compile_window_pick_pipelines`, `compile_window_data_pick_pipelines`). 차트를 그린 프레임이 이미 대기열에 넣은 컴파일은 기다리기만 한다. 파이프라인·캐시·리비전은 렌더러가 관리하므로 반복 호출과 재시도도 저장된 활성화 오류를 포함한 같은 상태를 사용한다.
+페이지와 차트를 만들어도 피킹은 켜지 않는다. 첫 선택 전에 준비하려면 `await chart.prewarmGpuPicking()`을 호출한다. 이 메서드와 `pickPoint` / `pickData`는 피킹 준비 작업(`PreparationFeature::Picking`, `Renderer::begin_pick_preparation`)으로 피커를 켠 뒤 현재 차트의 피킹 캐시를 준비한다. `pickPoint` / `pickData`는 제출 전에 그 위치의 피킹에 필요한 최근접 데이터 커널과 유형별 데이터 피킹 커널도 같은 준비 작업으로 비동기 컴파일한다. 준비 작업은 렌더러를 빌리지 않으므로 기다리는 동안에도 페이지의 다른 차트를 그린다. 차트를 그린 프레임이 이미 대기열에 넣은 컴파일은 기다리기만 한다. 파이프라인·캐시·리비전은 렌더러가 관리하므로 반복 호출과 재시도도 저장된 활성화 오류를 포함한 같은 상태를 사용한다.
 
 네이티브·임베드 호스트는 차트를 화면용으로 한 번 그린 뒤 `chart_mut(chart_id).pick(GpuPickRequest)`로 픽한다. 첫 픽이 피킹을 켜고(#498), 필요하면 `chart_mut(chart_id).prepare_picking()`으로 미리 준비한다. 그리기 전의 픽은 `FiggyError::NotPrepared`로 거부된다. `WindowedRenderer::pick_window_point`은 그리기와 같은 배치로 surface 픽셀을 판정한다(#469). `ChartMut::set_display`로 정한 표시(`ChartMut::hold_display`로 고정한 표시 포함)를 쓰고, 표시가 없으면 저장된 문서를 1배로 쓴다. surface 크기에 맞춘 배치는 쓰지 않으므로 커서 아래에 그린 잉크를 고른다. 호스트가 축 변환이나 데이터 영역 자르기 계산을 중복할 필요는 없다.
 
@@ -311,6 +314,18 @@ chart.removeTriangles("mesh"); // 있었으면 true
 ```
 
 - `registerTriangles`는 `u32::MAX`까지 모든 인덱스를 GPU에 정확히 올린다. 빈 배열이나 길이가 3의 배수가 아닌 배열은 오류이고 아무것도 등록하지 않는다. 같은 ID로 다시 호출하면 교체하며, 실패하면 기존 상태를 유지한다. 상주 데이터만 지원하며 스트리밍 ID는 거부한다.
+
+트리와 덴드로그램(#646)의 구조는 트리 컬럼 하나로 등록한다. 노드마다 한 행이고 전위 순서(부모가 자식보다 먼저)로 놓으며, 각 값은 부모의 행 번호다. 루트는 `0xFFFFFFFF`로 적는다.
+
+```js
+// 루트(0), A(1)와 그 잎 2·3, B(4)와 그 잎 5·6
+chart.registerTree("nodes", new Uint32Array([0xffffffff, 0, 1, 1, 0, 4, 4]));
+chart.registerColumnF64("distance", new Float64Array([0, 1, 3, 2, 2, 4, 3]));
+chart.removeTree("nodes"); // 있었으면 true
+```
+
+- `Tree` 시리즈는 잎 축 자리(`depth_axis`가 `"X"`면 `y_column`)에 트리 컬럼을, 깊이 축 자리에 루트로부터의 거리(덴드로그램이면 병합 높이) 컬럼을 가리킨다. 거리와 잎 순서는 호스트가 정하고, 렌더러는 `r`번째 잎을 잎 축의 `r`에, 내부 노드를 첫 자식과 마지막 자식의 가운데에 놓기만 한다. [SCHEMA.md](https://github.com/shim9610/figgy/blob/master/crates/web/SCHEMA.md#tree-render_type)를 참고한다.
+- 전위 순서가 아니거나 첫 행이 루트가 아니거나 빈 배열이면 오류이고 아무것도 등록하지 않는다. 같은 ID로 다시 호출하면 교체하며, 실패하면 기존 상태를 유지한다. 상주 데이터만 지원하며 스트리밍 ID는 거부한다.
 - `RangeBars` 시리즈는 `x_column`(위치), `y_column`(끝값), `start`와 선택 컬럼(`whiskers`의 `low`·`high`, `color_by`의 합계 표시 또는 상태 컬럼, `progress`)을 일반 컬럼으로 읽는다. 모든 컬럼은 위치 컬럼과 길이가 같아야 한다. [SCHEMA.md](https://github.com/shim9610/figgy/blob/master/crates/web/SCHEMA.md#rangebars-render_type)를 참고한다.
 - `BoxPlot` 시리즈는 `y_column`으로 레코드를, `outliers`로 ragged 컬럼을, `x_column`으로 범주 위치 컬럼(`0..n-1`)을 가리킨다. [박스플롯 문서](#box-plot-documents)를 참고한다.
 - 박스플롯의 `violin`은 반쪽마다 곡선 ragged 컬럼과 밀도 컬럼을, `points`는 원시 점의 범주 위치 컬럼과 값 컬럼을 가리킨다. 밀도는 호스트가 계산해 올리고, 점의 흔들림(jitter)은 렌더러가 정하므로 따로 컬럼을 올리지 않는다. 상자 없이 바이올린만 그리려면 `y_column`을 비운다.
@@ -430,7 +445,14 @@ const pdf = await chart.exportPdf(1.0);   // Uint8Array
 const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
 ```
 
-`<figgy-chart>` 래퍼의 `exportSvg(scale)` / `exportPdf(scale)`도 `exportPng`처럼 `"export"` 작업 게이트를 거친다. 스트리밍으로 표시 중인 차트에서는 커널을 호출하기 전에 거부한다.
+`exportSvg(scale, { vectorData: "marks" })`나 `exportPdf(scale, { vectorData: "marks" })`를 주면 데이터도 이미지 대신 벡터 마크로 쓴다([#752](https://github.com/shim9610/figgy/issues/752), Rust의 `ExportOptions::with_vector_data(VectorData::Marks)`). 마크로 쓰는 시리즈와 거부하는 경우는 [USAGE.md](USAGE.md)의 SVG와 PDF 내보내기와 같다. 마크가 다루지 않는 시리즈, 지도와 방사형 차트는 `vector_data_unsupported` 코드로 거부하고, `vectorData`가 `"image"`나 `"marks"`가 아니면 `invalid_argument`로 거부한다. 기본값 `"image"`는 이전과 같은 문서를 쓴다. `FiggyPage.exportSvg(chart, scale, options)`와 `exportPdf(chart, scale, options)`도 같은 옵션을 받는다.
+
+```js
+const svg = await chart.exportSvg(2.0, { vectorData: "marks" });
+const pdf = await chart.exportPdf(2.0, { vectorData: "marks" });
+```
+
+`<figgy-chart>` 래퍼의 `exportSvg(scale, options)` / `exportPdf(scale, options)`도 `exportPng`처럼 `"export"` 작업 게이트를 거친다. 스트리밍으로 표시 중인 차트에서는 커널을 호출하기 전에 거부한다.
 
 #### Layout fit when the chart is made and edited (#357)
 
@@ -583,13 +605,13 @@ chart.autoFitY("adc", 0.05);                     // 표시 범위에 맞는 간�
 - 웹 래퍼의 스트리밍 `autoFitAll()`은 위 저수준 비동기 메서드를 호출하지 않는다. 렌더러에 범위 계산을 요청하고 스트리밍 작업의 `done`을 기다린다. 청크 공급과 커널 호출을 계속해야 하므로 일반 `busy` 토큰을 잡지 않으며, 작업 중 `busy`가 `false`일 수 있다. 스트리밍 실행기가 변경 요청을 최신 상태에 맞춰 반영한다.
 - 작업 중 들어온 크기 변경과 포인터 해제는 마지막 것만 보관했다가, 작업이 끝나면 WASM에 적용한 뒤 토큰을 해제한다. 연결이 끊겨도 작업이 사용 중인 커널은 작업이 끝난 뒤 해제한다. 이전 연결 세대의 작업이 끝났다고 새 세대의 토큰을 해제하지 않는다.
 
-차트의 `seriesReady()` / `pipelinesReady()` / `firstFrameReady()`는 끝날 때까지 차트를 빌린다. 기다리는 동안 `pipelineStatus()`를 읽거나 크기를 바꾸거나 차트를 해제해야 하면 `chart.readiness()`가 돌려주는 `FiggyReadiness`를 쓴다([#315](https://github.com/shim9610/figgy/issues/315)). 이 핸들은 차트를 빌리지 않고 렌더러의 컴파일 대기열만 약하게 참조한다. `seriesReady()`와 `pipelinesReady()`는 차트의 같은 이름 메서드처럼 풀리거나 거부되지만 그리지는 않는다. `status()`는 `{ screen, all, disposed }` 객체를 돌려주며 기다리는 중에도 읽을 수 있다. 차트를 `free()`하면 기다리던 호출과 그 뒤의 호출이 `"chart disposed"`로 시작하는 `Error`로 거부되고 `status().disposed`가 `true`가 된다. 자세한 내용은 [Readiness without borrowing the chart](#readiness-handle)에 있다.
+JS 페이지의 `seriesReady()` / `pipelinesReady()` / `firstFrameReady()`는 페이지를 빌린 채 기다리지 않는다(#722). 컴파일을 기다리는 동안 `pipelineStatus()`를 읽거나 크기를 바꾸거나 차트를 빼려면 페이지의 `readiness()`가 돌려주는 `FiggyReadiness`로 기다려도 된다([#315](https://github.com/shim9610/figgy/issues/315)). 이 핸들은 페이지를 빌리지 않고 렌더러의 컴파일 대기열만 약하게 참조한다. `seriesReady()`와 `pipelinesReady()`는 차트의 같은 이름 메서드처럼 풀리거나 거부되지만 그리지는 않는다. `status()`는 `{ screen, all, disposed }` 객체를 돌려주며 기다리는 중에도 읽을 수 있다. 페이지를 `free()`하면 기다리던 호출과 그 뒤의 호출이 `"chart disposed"`로 시작하는 `Error`로 거부되고 `status().disposed`가 `true`가 된다. 자세한 내용은 [Readiness without borrowing the chart](#readiness-handle)에 있다.
 
 웹 래퍼 사용 예제는 `crates/web/index.html`에 있다. 저수준 커널은 위 규칙을 직접 구현해야 하는 경우에 사용한다.
 
 ## 4. 제약과 주의사항
 
-- **메인 스레드 사용**: 축·장식의 CPU 렌더링은 메인 스레드에서 실행한다. 이 래스터는 축·라벨·장식이나 캔버스 크기가 바뀐 프레임에서만 다시 실행하며, 비용은 캔버스 크기·글자 수·환경에 따라 달라진다. `FiggyChart.create`와 `FiggyBoundedChart.create`는 `HtmlCanvasElement`만 받으므로 이 패키지는 Web Worker에서 실행할 수 없다. Worker에서 그리려면 `OffscreenCanvas`를 `wgpu::SurfaceTarget`으로 넘기는 래퍼를 Rust로 직접 작성한다. SharedArrayBuffer를 쓰는 WASM 스레드를 사용하려면 서버의 COOP/COEP 헤더로 교차 출처 격리를 설정해야 한다.
+- **메인 스레드 사용**: 축·장식의 CPU 렌더링은 메인 스레드에서 실행한다. 이 래스터는 축·라벨·장식이나 캔버스 크기가 바뀐 프레임에서만 다시 실행하며, 비용은 캔버스 크기·글자 수·환경에 따라 달라진다. `addChart`와 `addRadialChart`는 `HtmlCanvasElement`만 받으므로 이 패키지는 Web Worker에서 실행할 수 없다. Worker에서 그리려면 `OffscreenCanvas`를 `wgpu::SurfaceTarget`으로 넘기는 래퍼를 Rust로 직접 작성한다. SharedArrayBuffer를 쓰는 WASM 스레드를 사용하려면 서버의 COOP/COEP 헤더로 교차 출처 격리를 설정해야 한다.
 - **WebGPU 지원**: HTTPS나 루프백 주소에서 `navigator.gpu` 존재 여부와 어댑터·장치 요청 성공을 확인한다. 지원 여부는 브라우저 버전뿐 아니라 OS·GPU·드라이버·브라우저 정책에 따라 다르다. 이 렌더러는 컴퓨트·스토리지 버퍼와 WebGPU 초기화를 사용하므로 wgpu의 `webgl` 기능만 켜서 WebGL2로 대체할 수 없다. 일반 환경에서는 브라우저의 기본 GPU 선택을 따른다. 실제 GPU가 없는 Linux 검증 환경에서만 별도 실행 설정으로 SwiftShader Vulkan을 사용할 수 있다.
 - **폰트**: 내장 Liberation Sans에는 한중일 문자가 없다. 한글을 표시하려면 `registerFont(Uint8Array)`로 TTF/OTF/TTC 파일을 등록한다. 반환된 글꼴 이름을 `font`에 지정하면 그 폰트로 그린다. 지정하지 않아도 선택한 폰트에 없는 한글은 글자마다 등록 폰트에서 찾아 그린다. fontdb는 WOFF2를 읽지 못한다. 스케치 모드는 내장 Dewdrop Pen v0.105(MIT)를 사용하며, 세그먼트의 굵게·기울임 조합마다 그 스타일의 글꼴(보통, 굵게, 기울임, 굵은 기울임)로 그린다. 이 폰트에 없는 한중일·키릴 문자 등은 글자마다 `font`의 폰트로 그리고, 그 폰트에도 없으면 등록 폰트와 Liberation Sans에서 찾는다. 따라서 등록한 한글 폰트는 스케치 모드에서도 사용할 수 있다. 어떤 글꼴로도 그릴 수 없는 텍스트는 빈 상자 대신 `code`가 `no_font`인 오류가 된다. 브라우저 래퍼는 기본 기능을 켜 두므로 내장 글꼴이 항상 들어 있어 이 오류가 나지 않는다.
 - **동기 대기 금지**: WASM에서는 스레드를 막고 기다리면 교착 상태가 발생할 수 있다. `_blocking` 함수는 `#[cfg(not(target_arch = "wasm32"))]`로 네이티브에서만 빌드한다.
@@ -630,7 +652,7 @@ cd crates/web && python3 -m http.server 8137   # wasm은 file://로 열 수 없�
 | 폰트 | `registerFont(Uint8Array)`는 TTF/OTF/TTC를 등록하고 글꼴 이름 배열을 반환한다. 반환된 이름을 `font`에 사용할 수 있다. 등록 폰트가 시스템 폰트보다 우선한다. 내용이 같은 파일을 다시 등록하면 새로 저장하지 않고 화면도 다시 그리지 않는다. 찾을 수 없는 글꼴은 내장 Liberation Sans로 대체한다. 브라우저에서는 설치된 시스템 폰트를 찾지 않으므로 한글을 표시하려면 한글 폰트를 등록해야 한다. 수식은 내장 수식 글꼴로 그리므로 등록이 필요 없고, `richTextFromTex(tex, { fontSize, font?, color? })`가 TeX에서 `RichText` 객체를 만든다(#499). |
 | 자동 배치 | `pkg/figgy.js`의 독립 함수 `autoLayout(config)`은 `layout::auto_layout`(#44)을 적용한 설정 객체를 반환한다. 라벨·제목·범례·색상 막대가 겹치지 않도록 여백, 축 제목 오프셋, 라벨 형식을 정하며 차트는 바꾸지 않는다. `chart.setConfig(autoLayout(chart.getConfig()))`로 적용하고, 자동 맞춤이나 확대·축소 뒤에 다시 호출한다. |
 | 스타일 옵션 | 독립 함수 `drawStyleModes()`는 모드 이름의 JSON 배열을, `drawStyleParamSpecs(mode)`는 `{key, min, max, default, integer}`의 JSON 배열을 반환한다. UI 슬라이더를 만들 때 이 값을 사용한다. 최소·최대는 권장 범위이며 설정은 바깥 값도 허용하고 렌더러가 안전상 필요한 제한만 적용한다. 기본값은 모델의 `Default`와 같다. |
-| 컬럼 등록·교체·제거 | `registerColumnF32/F64(id, TypedArray)`는 새 ID를 등록한다. `registerColumnsF32/F64(ids, TypedArray, valuesPerColumn)`은 연속된 배열로 새 컬럼을 한 번에 등록하며 전체 성공 또는 전체 실패한다. `updateRegisterColumnF32/F64(id, TypedArray)`는 기존 ID를 매번 업로드해 교체한다. `removeColumn(id)`로 제거한다. `registerRecord(id, fields)`와 `registerRagged(id, values, offsets)`는 레코드와 ragged 컬럼을, `registerTriangles(id, Uint32Array)`는 삼각형 인덱스 컬럼을 등록하거나 교체한다. `removeTriangles(id)`는 삼각형 인덱스 컬럼을 제거한다. |
+| 컬럼 등록·교체·제거 | `registerColumnF32/F64(id, TypedArray)`는 새 ID를 등록한다. `registerColumnsF32/F64(ids, TypedArray, valuesPerColumn)`은 연속된 배열로 새 컬럼을 한 번에 등록하며 전체 성공 또는 전체 실패한다. `updateRegisterColumnF32/F64(id, TypedArray)`는 기존 ID를 매번 업로드해 교체한다. `removeColumn(id)`로 제거한다. `registerRecord(id, fields)`와 `registerRagged(id, values, offsets)`는 레코드와 ragged 컬럼을, `registerTriangles(id, Uint32Array)`는 삼각형 인덱스 컬럼을, `registerTree(id, Uint32Array)`는 트리 컬럼을 등록하거나 교체한다. `removeTriangles(id)`와 `removeTree(id)`는 각각을 제거한다. |
 | 시리즈 | `setSeries(series)`로 시리즈 목록 전체를 정하고, `removeSeries(id)`로 하나를 제거한다. 선 시리즈 하나를 더하던 `add_line_series`는 없어졌다(#499): `getSeries()`의 배열에 시리즈를 넣어 `setSeries`로 돌려준다. |
 | 범례 | `setSeriesLabel(id, label)`로 텍스트를 바꾼다. 줄바꿈, 유니코드 첨자와 `$…$` 수식(3.8절 「라벨 속 수식」)을 지원하며 빈 문자열이면 해당 행을 지운다. `setSeries` / `applyColorCycle`은 인식 가능한 자동 기호만 갱신하고 사용자 텍스트는 보존한다. 전체 재생성은 `resetLegendFromSeriesLabels()`를 호출한다. 직접 편집할 때는 `legend.content`의 줄바꿈·탭·고정 너비 기호·구간별 색을 사용한다. 기호의 `field_em`은 2.0em이며 선은 `rule:true`, 점선 패턴은 `rule_dash`로 지정한다. `content.font` / `font_size`와 구간별 설정은 그리기 시 적용한다. |
 | 위치 판정 | `hitTest(x, y)`는 요소 ID 또는 `null`을 반환한다. 데이터 영역·축·눈금 라벨·제목·색상 막대와 그 세부 요소를 구분한다. 선택 상태 자체는 바꾸지 않는다. 위치는 렌더러의 레이아웃에서 계산하므로 호스트가 별도로 상자를 관리할 필요가 없다. 등록 요소는 활성 레이어를 따른다. 오버레이가 활성이면 그 오버레이의 `overlay_<n>:axis_right`, `overlay_<n>:tick_labels_right`, `overlay_<n>:axis_title_right`, `overlay_<n>:legend`가 답하고 기본 Y 축은 답하지 않는다. 오버레이의 `link_x`가 꺼져 있으면 위쪽 자기 X 축이 `overlay_<n>:axis_top`, `overlay_<n>:tick_labels_top`, `overlay_<n>:axis_title_top`으로 부모의 위쪽 축 대신 답하고, `link_y`가 켜져 있으면 오버레이 Y 축 대신 부모의 왼쪽 축(`axis_left` 등)이 답한다. 연결을 바꾸면 히트 맵을 다시 만들고 요소 선택을 지운다. `"Annotations"`가 활성이고 주석 층이 보이면 그려진 주석 항목이 공유 요소 위에서 `annotation_<n>`으로 답하고, 다른 레이어에서는 클릭이 주석을 통과한다. `decorationBounds(id)`(#499부터 `<figgy-chart>`도 전달한다)는 `annotation_<n>`도 받아 그 항목의 선택 상자를 돌려준다. 서브플롯(`{ "Subplot": i }`)이나 그 오버레이(`{ "SubplotOverlay": [i, j] }`)가 활성이면 그 서브플롯 차트의 요소가 `subplot_<i>:` 접두사를 붙인 id(`subplot_0:data_area`, `subplot_0:axis_left`, `subplot_0:overlay_0:axis_right` 등)로 답하고 부모 요소는 답하지 않는다. 드래그·리사이즈는 그 서브플롯의 `config`에 기록된다. `"Base"`가 활성이면 모든 서브플롯의 테두리(`subplot_<i>:frame`)와 그 서브플롯 자신의 장식 요소(`subplot_<i>:axis_left` 등, 플롯은 제외)도 부모 요소 위에 답한다(#205). 서브플롯의 플롯 안을 누르면 테두리가 답하고, 패널이 겹친 자리에서는 위에 그려진 패널이 포인터를 받는다(`Config::subplot_at`). |
@@ -641,7 +663,7 @@ cd crates/web && python3 -m http.server 8137   # wasm은 file://로 열 수 없�
 | 범위 맞춤 | `fitRanges()`는 시리즈가 쓰는 모든 축(기본 차트, 오버레이, 서브플롯과 그 오버레이의 X·Y 축, 3D 차트의 z 축)을 등록된 컬럼의 통계로 한 번에 맞춘다(`Renderer::fit_ranges`, 여백 5%). 새 차트의 범위는 0..1 자리표시자이므로 첫 그림에는 이 호출을 쓴다. 동기 호출이며 활성 레이어와 무관하다. 시리즈가 없는 레이어는 그대로 두고, 스트리밍 소스와 단조 차트는 오류로 거부하며 거부하면 아무것도 바꾸지 않는다. 오차 막대 끝은 컬럼 통계에 없으므로 그려진 범위까지 정확히 맞추려면 `autoFitAll`을 쓴다. `autoFitAll(pad)`는 활성 레이어의 축만 맞추며, 각 축은 그 축에 그려지는 시리즈(`Config::layer_of_series`)로 맞춘다. `"Base"`와 `"Annotations"`(주석은 기본 축에 그린다)는 부모의 `bottom_x`·`left_y`를, `{ "Subplot": i }`는 서브플롯 `i`의 `bottom_x`·`left_y`를, `{ "Overlay": n }`과 `{ "SubplotOverlay": [i, n] }`은 그 오버레이 자기 축을 맞춘다. Y 축(`link_y`가 켜져 있으면 따르는 부모 Y 축)과, `link_x`가 꺼져 있으면 X 축도 맞춘다. 기본 설정의 오버레이는 자기 차트의 X 축을 함께 쓰고 Y 축은 따로 가지므로, 오버레이 시리즈는 그 차트의 X 축 범위에는 들어가고 `left_y` 범위에는 들어가지 않는다. `link_x`를 끈 오버레이의 시리즈는 부모 X 축에서 빠지고, `link_y`를 켠 오버레이의 시리즈는 `left_y`에 들어간다. 링크된 축(서브플롯과 오버레이의 `link_x`, `link_y`)은 링크 묶음이 함께 쓰는 하나의 축이다. 그래서 묶음에 속한 모든 차트(루트가 부모이면 부모 포함)의 시리즈로 범위를 정하고, 어느 차트가 활성이든 묶음 전체가 그 범위로 움직인다. X 링크와 Y 링크는 따로 따진다. 예를 들어 서브플롯 1의 `link_y`만 서브플롯 0을 가리키면, 둘 중 어느 쪽을 맞춰도 Y 축은 두 서브플롯 시리즈를 합친 범위가 되고 X 축은 각자 자기 시리즈로 맞춘다. 링크되지 않은 축은 자기 차트의 시리즈로만 맞춘다. 모든 레이어를 맞추려면 레이어마다 `setActiveLayer`로 바꾼 뒤 `autoFitAll`을 호출하거나, 컬럼을 지정해 `autoFitOverlayY` / `autoFitOverlayX` / `autoFitSubplot`을 호출한다. 범위는 대상 시리즈의 원본 도형을 모두 포함하며 비율 여백을 더한다(0은 여백 없음, 0.05는 5%). 상주 선·점·오차 막대·행렬·벡터는 GPU로 범위를 계산하며 히스토그램은 경계·빈도 메타데이터와 기준선을 사용한다. 쌓은(`Stacked`) 범주형 막대 묶음의 값 축은 범주마다 실제로 쌓은 양수 합의 최댓값과 음수 합의 최솟값으로 맞춘다(#466). 이 두 값은 GPU에서 재고 비동기로 읽으며, 파이프라인은 처음 쌓은 묶음을 맞출 때 `createComputePipelineAsync`로 컴파일한다. 나란히 놓은 막대와 백분율 막대는 전처럼 맞춘다. 동기 호출인 `fitRanges`, `fitConfig`와 범주형 문서 읽기는 결과를 기다릴 수 없으므로 컬럼 통계로 정한 경계(시리즈마다 최댓값·최솟값의 합)를 쓴다. 예를 들어 A = (100, 1), B = (1, 100)이면 `autoFitAll`은 0~101, `fitRanges`는 0~200에 맞춘다. 상주 경로는 GPU 결과를 읽어 설정에 반영할 때까지 다른 커널 호출을 막는다. 스트리밍 문서에는 오버레이와 서브플롯이 없으므로 스트리밍 경로는 모든 시리즈로 기본 축을 맞춘다. 래퍼의 스트리밍 경로는 일반 busy 토큰 없이 축 반영과 렌더링 완료를 기다린다. 저수준 스트리밍 호출은 요청만 등록하므로 호스트가 작업을 계속 실행해야 한다. 범위 끝은 반올림하지 않는다. 눈금은 범위 안에서 읽기 좋은 값으로 배치한다. `autoFitColorbar(pad)`는 색상 막대가 매핑하는 모든 컬럼(행렬 값, 산점도 `point_color_map`, 점 벡터의 색상 컬럼과 격자 벡터 색상 격자의 모든 컬럼)의 통계로 색상 막대를 맞춘다. 색상 막대가 없는 차트는 바꾸지 않는다. `autoFitX(col, pad)`·`autoFitY(col, pad)`는 단일 컬럼 통계를 사용하며 오차 막대를 반영하지 않는다. `fitConfig(config, pad)`는 설치하지 않은 후보 설정을 받아, `fitRanges`와 같은 코드로 모든 레이어의 범위를 상주 컬럼 통계에 맞춘 설정 JSON을 돌려준다([#312](https://github.com/shim9610/figgy/issues/312)). 여백은 `pad`(유한한 0 이상의 값)를 쓰고, 설치된 차트는 바꾸지 않는다. `fitYAxesConfig(config, pad)`는 모든 X 축을 받은 그대로 돌려주고 Y 축만 맞춘다. 설정에는 수동 범위 표시가 없으므로 손으로 고정한 Y 범위는 호스트가 결과에 다시 넣는다. 등록되지 않은 시리즈를 이름으로 가리키는 레이어(`layer_series_unknown`), 잘못된 여백(`fit_padding`), 스트리밍 소스, 단조 차트는 오류로 거부한다. `fitPointSizeDomain(id)`는 그 시리즈의 크기 컬럼 범위로 `point_size_map`의 범위를, `fitVectorScale(id, target)`은 U/V 컬럼 범위로 가능한 가장 긴 벡터가 `target`이 되도록 벡터 배율을 정한다. 둘 다 컬럼을 읽어 오지 않고 풀의 통계만 쓰며, 그 시리즈의 스타일만 바꾼다. 범위가 비었거나 유한하지 않거나 한 값뿐이면 스타일을 그대로 두고 오류로 거부한다. 진단용 `loadDemo()`는 저수준 `FiggyChart`에만 있고 `debug-api` 기능으로 빌드할 때만 있다(#499). |
 | 행렬·막대 정보 | `setContourNiceLevels(series_id, target_count, use_colormap_colors)`는 색상 막대 눈금 규칙으로 등고선 값을 만들고 시리즈 설정에 기록한 뒤 레벨 수를 반환한다. `seriesDrawInfo(series_id)`는 `{ drawn_count, cols, rows, truncated }`를 반환한다. 저수준 WASM과 래퍼 모두 객체를 반환한다(#499). |
 | 피킹 기준 | 최종 장식 픽셀 대신 원본 점·선분을 기준으로 한다. 산점도는 지정한 기호 반지름을, 선은 인접 원본 점 사이의 직선을 사용한다. 점선의 공백, 사각 끝 모양, 스케치의 흔들림은 판정 경로에 영향을 주지 않는다. |
-| 설정 읽기·쓰기 | `getConfig()` / `setConfig(config)`, `getSeries()` / `setSeries(series)`, 저장용 텍스트 형식 `getConfigJson()` / `setConfigJson(text)`, `getSeriesJson()` / `setSeriesJson(text)`(#499). `setColorbarAxis(axis)`는 색상 막대의 전체 `AxisOptions`를 교체한다. `setSubplotArea(i, { x, y, width, height })`는 서브플롯 `i`의 테두리를 문서 픽셀 좌표(`getConfig`의 `chart_area`와 같은 좌표)에 놓는다(#205). 부모 차트 안(인셋)이든 다른 패널 위든 바깥이든 어디든 둘 수 있고, 서브플롯의 플롯이 들어가지 않는 크기는 오류이며 문서는 바뀌지 않는다. `subplotArea(i)`는 그 테두리를 같은 `{ x, y, width, height }` 객체로 돌려주고, `setSubplotBackground(i, color)`는 서브플롯의 `plot_background`(색 JSON 또는 `null`)를 바꾸고, `setSubplotTextScale(i, mode)`는 서브플롯의 글자가 셀 크기를 따를지(`"Auto"`, 기본값) 저장된 크기 그대로 그릴지(`"Fixed"`)를 정하며(#292), `subplotTextScale(i)`는 그 모드(`"Auto"` 또는 `"Fixed"`)를 돌려주고, `subplotTextFactor(i)`는 지금 그 서브플롯의 글자에 곱하는 배율(0.5~1)을 돌려준다(#295). 배율은 `setSubplotArea`, 테두리 드래그, 부모 차트 크기 변경을 따라 바뀌고 저장된 글자 크기는 바뀌지 않는다. `insets()`는 지금 다른 패널의 플롯 안에 놓인 서브플롯의 인덱스를 그려지는 순서(아래부터)로 담은 배열을 돌려준다. `setBackground(color)`는 차트 영역 전체를 채우는 `background`(색 JSON 또는 `null`, #265)를 바꾼다. `applyTheme(name)`은 테마 `name`을 문서 전체(차트와 오버레이, 모든 서브플롯, 그 위의 시리즈)에, `applyThemeTo(name, scope)`는 `scope`가 고른 차트에 적용한다(#265, #291, #295). 맞춘 레이아웃(`layout_state: "fitted"`)은 바뀐 글자 크기에 다시 맞추고, 고정된 레이아웃(`"fixed"`)은 다른 편집처럼 그대로 둔다(#469). 이름은 테마 계열(`gallery`, `cool-slate`, `midnight`, `warm-paper`, `dashboard`, `dashboard-dark`)이다. 차트와 범위 안의 서브플롯이 각자 자기 종류의 구성원을 받으므로 종류가 다른 서브플롯도 한 번에 꾸민다. `themeNames()`는 이 이름들을 문자열 배열로 돌려준다. 계열과 종류는 [테마](USAGE.md#테마)에 있고, 그 밖의 모양은 아래의 직접 만든 테마로 적용한다. `scope`는 `"all"`(기본 차트와 모든 서브플롯), `"base"`(기본 차트만), 인덱스 배열(그 서브플롯만, `[0, 2]`), `"base"`가 든 배열(기본 차트와 그 서브플롯, `["base", 0]`) 중 하나다(Rust의 `ThemeScope`). 축 범위, 텍스트, 주석, 레이어 구조, 선택은 그대로 둔다. 계열이 아닌 이름이나 잘못된 목록이면 아무것도 바꾸지 않고 `code`가 붙은 오류를 던진다(아래 오류 코드 참고). 모르는 이름의 오류에는 계열 이름이 적힌다. `theme(name)`은 계열 `name`에서 이 차트가 받는 구성원을, `subplotTheme(i, name)`은 서브플롯 `i`가 받는 구성원을 일반 객체(색은 `{r, g, b, a}`)로 돌려준다. 그 객체를 고쳐서 `applyCustomTheme(theme)`에 넘기면 차트와 서브플롯 가운데 테마의 종류인 것(과 아직 시리즈가 없는 것)에 적용하고 다른 종류는 그대로 두며, `applyCustomThemeTo(theme, scope)`는 `applyThemeTo`와 같은 `scope` 값으로 범위를 정하되 범위 안의 차트가 모두 테마의 종류여야 한다(#295). `[0]`은 기본 차트의 종류와 관계없이 서브플롯 0만 꾸민다. 직접 만든 테마는 그 그리기 스타일이 범위 안의 시리즈를 모두 그릴 수 있어야 한다. `FiggyBoundedChart.applyTheme(name)`은 원형 차트에 계열의 원형 구성원을 적용하고, `FiggyBoundedChart.themeNames()`는 계열 이름을 돌려준다. `FiggyChart`의 이 메서드들은 `<figgy-chart>`에도 있다. |
+| 설정 읽기·쓰기 | `getConfig()` / `setConfig(config)`, `getSeries()` / `setSeries(series)`, 저장용 텍스트 형식 `getConfigJson()` / `setConfigJson(text)`, `getSeriesJson()` / `setSeriesJson(text)`(#499). `setColorbarAxis(axis)`는 색상 막대의 전체 `AxisOptions`를 교체한다. `setSubplotArea(i, { x, y, width, height })`는 서브플롯 `i`의 테두리를 문서 픽셀 좌표(`getConfig`의 `chart_area`와 같은 좌표)에 놓는다(#205). 부모 차트 안(인셋)이든 다른 패널 위든 바깥이든 어디든 둘 수 있고, 서브플롯의 플롯이 들어가지 않는 크기는 오류이며 문서는 바뀌지 않는다. `subplotArea(i)`는 그 테두리를 같은 `{ x, y, width, height }` 객체로 돌려주고, `setSubplotBackground(i, color)`는 서브플롯의 `plot_background`(색 JSON 또는 `null`)를 바꾸고, `setSubplotTextScale(i, mode)`는 서브플롯의 글자가 셀 크기를 따를지(`"Auto"`, 기본값) 저장된 크기 그대로 그릴지(`"Fixed"`)를 정하며(#292), `subplotTextScale(i)`는 그 모드(`"Auto"` 또는 `"Fixed"`)를 돌려주고, `subplotTextFactor(i)`는 지금 그 서브플롯의 글자에 곱하는 배율(0.5~1)을 돌려준다(#295). 배율은 `setSubplotArea`, 테두리 드래그, 부모 차트 크기 변경을 따라 바뀌고 저장된 글자 크기는 바뀌지 않는다. `insets()`는 지금 다른 패널의 플롯 안에 놓인 서브플롯의 인덱스를 그려지는 순서(아래부터)로 담은 배열을 돌려준다. `setSubplotDock(i, { parent, side, gap?, thickness })`는 서브플롯 `i`를 다른 패널의 플롯 한쪽 변에 붙은 주석 트랙으로 만들고 그 변에 맞는 축 연결(`Left`·`Right`는 `link_y`, `Top`·`Bottom`은 `link_x`)도 함께 켠다(#647). `parent`는 `"Parent"` 또는 `{ "Subplot": j }`(`j`는 `i`보다 작다), `side`는 `"Left"`, `"Right"`, `"Top"`, `"Bottom"`, `gap`과 `thickness`는 논리 픽셀이다. `null`을 주면 트랙을 떼고 축 연결은 그대로 둔다. 규칙에 맞지 않는 값은 오류이며 문서는 바뀌지 않는다. `subplotDock(i)`는 그 값을 같은 객체나 `null`로 돌려준다. `setBackground(color)`는 차트 영역 전체를 채우는 `background`(색 JSON 또는 `null`, #265)를 바꾼다. `applyTheme(name)`은 테마 `name`을 문서 전체(차트와 오버레이, 모든 서브플롯, 그 위의 시리즈)에, `applyThemeTo(name, scope)`는 `scope`가 고른 차트에 적용한다(#265, #291, #295). 맞춘 레이아웃(`layout_state: "fitted"`)은 바뀐 글자 크기에 다시 맞추고, 고정된 레이아웃(`"fixed"`)은 다른 편집처럼 그대로 둔다(#469). 이름은 테마 계열(`gallery`, `cool-slate`, `midnight`, `warm-paper`, `dashboard`, `dashboard-dark`)이다. 차트와 범위 안의 서브플롯이 각자 자기 종류의 구성원을 받으므로 종류가 다른 서브플롯도 한 번에 꾸민다. `themeNames()`는 이 이름들을 문자열 배열로 돌려준다. 계열과 종류는 [테마](USAGE.md#테마)에 있고, 그 밖의 모양은 아래의 직접 만든 테마로 적용한다. `scope`는 `"all"`(기본 차트와 모든 서브플롯), `"base"`(기본 차트만), 인덱스 배열(그 서브플롯만, `[0, 2]`), `"base"`가 든 배열(기본 차트와 그 서브플롯, `["base", 0]`) 중 하나다(Rust의 `ThemeScope`). 축 범위, 텍스트, 주석, 레이어 구조, 선택은 그대로 둔다. 계열이 아닌 이름이나 잘못된 목록이면 아무것도 바꾸지 않고 `code`가 붙은 오류를 던진다(아래 오류 코드 참고). 모르는 이름의 오류에는 계열 이름이 적힌다. `theme(name)`은 계열 `name`에서 이 차트가 받는 구성원을, `subplotTheme(i, name)`은 서브플롯 `i`가 받는 구성원을 일반 객체(색은 `{r, g, b, a}`)로 돌려준다. 그 객체를 고쳐서 `applyCustomTheme(theme)`에 넘기면 차트와 서브플롯 가운데 테마의 종류인 것(과 아직 시리즈가 없는 것)에 적용하고 다른 종류는 그대로 두며, `applyCustomThemeTo(theme, scope)`는 `applyThemeTo`와 같은 `scope` 값으로 범위를 정하되 범위 안의 차트가 모두 테마의 종류여야 한다(#295). `[0]`은 기본 차트의 종류와 관계없이 서브플롯 0만 꾸민다. 직접 만든 테마는 그 그리기 스타일이 범위 안의 시리즈를 모두 그릴 수 있어야 한다. `FiggyBoundedChart.applyTheme(name)`은 원형 차트에 계열의 원형 구성원을 적용하고, `FiggyBoundedChart.themeNames()`는 계열 이름을 돌려준다. `FiggyChart`의 이 메서드들은 `<figgy-chart>`에도 있다. |
 | 프리셋 | `applyAxisPreset(preset)`, `applyColorCycle(cycle)`, `colorCycleCss(cycle)`: 프리셋 이름 문자열(`"OpenOutward"`, `"Balanced"`)을 받는다(#499). `themeWithPalette(name, cycle)`은 `theme(name)`과 같은 구성원을 팔레트만 프리셋 `cycle`로 바꿔 돌려주고(`applyCustomTheme`에 넘긴다), `FiggyBoundedChart.applyThemeWithPalette(name, cycle)`은 원형 차트에 계열의 원형 구성원을 프리셋 팔레트로 적용한다(#357). 프리셋의 출처와 라이선스는 [Palette presets](USAGE.md#palette-presets)에 있다. |
 | 포인터 입력 | 웹 래퍼가 포인터 이벤트를 처리한다. 직접 전달할 때는 `onPress(x, y)`, `onMove(dx, dy)`, `onRelease()`, `hasSelection()`을 사용한다. 이 경로는 활성 레이어를 따른다. `"Annotations"`가 활성이면 선택된 주석의 핸들이 먼저 답하고, 그다음 위치의 주석 항목을 선택해(요소 선택은 지움) `onMove`로 끌며, 주석이 없는 곳을 누르면 아래 공유 요소로 넘어가고 주석 선택을 지운다. `hasSelection()`은 요소나 주석이 선택돼 있으면 `true`다. 값 라벨은 CPU 히트 맵에 없으므로, 피킹이 돌려준 `label_id`로 `pressValueLabel(label_id)`를 호출해 선택하고 끌기를 시작한다. 이후 `onMove`가 그 시리즈의 `labels.offsets`를 바꾸고 `onRelease`가 끝낸다. 파인만 도표(#234)의 꼭짓점·전파자·라벨은 `pickPoint`가 `kind`(`"feynman_vertex"`·`"feynman_propagator"`·`"feynman_label"`)와 `index`, 라벨이면 `part`로 돌려준다. 이 값으로 `pressFeynman(series_id, kind, index, part)`를 호출하면 선택과 끌기가 시작되고, `onMove`가 꼭짓점을 옮기거나(첫 끌기가 배치를 확정한다) 전파자를 휜다. 라벨은 값 라벨 끌기와 같은 경로로 오프셋을 옮긴다. 래퍼는 시리즈를 등록할 때 도표의 자동 배치를 확정하며, 시리즈를 직접 고친 뒤에는 `placeFeynmanVertices(series_id)`로 다시 확정한다. `onMove`로 끄는 장식이나 주석은 6 캔버스 픽셀 안에서 차트와 플롯의 중심, 자기 축의 중심선, 다른 움직일 수 있는 요소의 가장자리와 중심에 붙고, 끄는 동안 가이드 선을 그린다(#440). `onRelease`와 `clearSelection`이 가이드를 지운다. 저수준 `FiggyChart`의 호스트는 Alt / Option을 누르는 동안 `setSnapModifier(held)`로 붙기를 끈다. `<figgy-chart>`는 포인터 이벤트의 `altKey`로 이를 직접 처리하며, 호스트가 `setSnapModifier(true)`를 부르면 `false`를 줄 때까지 키와 관계없이 누른 상태로 둔다(#499). 문서의 `snap_to_guides`가 `false`이면 붙지 않는다. 가이드는 문서에 저장하지 않고 출력에도 그리지 않는다. `onPress`의 반환값과 `hasSelection()`의 차이는 [3.4절](#34-이벤트-입력--포인터를-모델-정책으로-그대로-전달)을 참고한다. `"Base"`가 활성이면 서브플롯의 플롯이나 테두리를 눌러 끌면 서브플롯 전체가 정수 픽셀 단위로 움직이고, 선택된 테두리의 조절점은 크기를 바꾼다. 부모 차트 밖으로도 나갈 수 있다(#205). 끄는 동안 래퍼는 문서 배치를 고정하고(`ChartMut::hold_display`) `onRelease()`가 고정을 풀어 문서를 다시 캔버스에 맞춘다. 그래서 `onRelease()`는 `Result<(), JsValue>`를 돌려주며 실패하면 throw한다. |
 | 선택 표시 | `setPickedData(picked)`는 `DataSelectionsConfig` 또는 `null`로 `Config.picked_data`만 교체한다(저수준 `FiggyChart`도 같은 객체를 받는다). 점·막대·셀·등고선·값 라벨 선택이 모두 여기에 들어간다. `null`은 표시를 지운다. |
@@ -653,7 +675,7 @@ cd crates/web && python3 -m http.server 8137   # wasm은 file://로 열 수 없�
 
 <a id="figgy-chart-kernel"></a>
 
-`element.kernel`로 저수준 WASM `FiggyChart`에 직접 접근할 수 있다. 이 getter는 작업 중이면 `code`가 `"busy"`인 오류를, 준비 전이면 `"not_ready"`인 오류를 던진다. 받은 객체로 하는 호출은 웹 래퍼의 작업 중 접근 제한과 수명 관리를 거치지 않는다. 예전에 이 경로로만 쓰던 [주석 레이어 메서드](#annotation-layer)(`annotations`, `addAnnotation`, `setAnnotation`, `removeAnnotation`, `dragAnnotation`, `hitAnnotation`, `annotationHandle`, `annotationVertex`, `addCornerNote`, `selectAnnotation`, `selectedAnnotation`, `setAnnotationsVisible`, `annotationWarnings`, `pointerToAnchor`), `setCategoricalDocument`·`setBoxplotDocument`·`setRadarDocument`, `registerRecord`·`registerRagged`·`registerTriangles`·`removeTriangles`, `decorationBounds`, `autoFitSubplot`, `zoomView`, `pressFeynman`·`pressRangeLink`·`pressEnergyLabel`·`setLinkExitOffset`, `setSnapModifier`는 #499부터 요소가 바쁨 게이트와 변경 경로를 거쳐 전달한다. `selectionDetails()`와 `stepSelection(dx, dy)`도 요소의 전달 메서드로 호출한다(#468). `selectionDetails()`는 작업 게이트를 잡으므로 읽기가 끝날 때까지 프레임과 포인터 편집이 기다린다. 이 경로로 비동기 호출을 하면 끝날 때까지 같은 요소의 다른 호출을 막는다. 연결이 끊기거나 `free()`를 호출하면 커널이 해제되므로 받은 객체를 보관하지 말고 호출할 때마다 `element.kernel`로 다시 얻는다.
+`element.kernel`로 저수준 WASM `FiggyChart`에 직접 접근할 수 있다. 이 getter는 작업 중이면 `code`가 `"busy"`인 오류를, 준비 전이면 `"not_ready"`인 오류를 던진다. 받은 객체로 하는 호출은 웹 래퍼의 작업 중 접근 제한과 수명 관리를 거치지 않는다. 예전에 이 경로로만 쓰던 [주석 레이어 메서드](#annotation-layer)(`annotations`, `addAnnotation`, `setAnnotation`, `removeAnnotation`, `dragAnnotation`, `hitAnnotation`, `annotationHandle`, `annotationVertex`, `addCornerNote`, `selectAnnotation`, `selectedAnnotation`, `setAnnotationsVisible`, `annotationWarnings`, `pointerToAnchor`), `setCategoricalDocument`·`setBoxplotDocument`·`setRadarDocument`, `registerRecord`·`registerRagged`·`registerTriangles`·`removeTriangles`·`registerTree`·`removeTree`, `decorationBounds`, `autoFitSubplot`, `zoomView`, `pressFeynman`·`pressRangeLink`·`pressEnergyLabel`·`setLinkExitOffset`, `setSnapModifier`는 #499부터 요소가 바쁨 게이트와 변경 경로를 거쳐 전달한다. `selectionDetails()`와 `stepSelection(dx, dy)`도 요소의 전달 메서드로 호출한다(#468). `selectionDetails()`는 작업 게이트를 잡으므로 읽기가 끝날 때까지 프레임과 포인터 편집이 기다린다. 이 경로로 비동기 호출을 하면 끝날 때까지 같은 요소의 다른 호출을 막는다. 연결이 끊기거나 `free()`를 호출하면 커널이 해제되므로 받은 객체를 보관하지 말고 호출할 때마다 `element.kernel`로 다시 얻는다.
 
 <a id="exact-streaming"></a>
 
@@ -1395,8 +1417,9 @@ stay on the general chart.
 | `FiggyChart` / `<figgy-chart>` | Takes |
 | --- | --- |
 | `setMonotonicDocument(config, series)`, `clearMonotonicDocument()` | Shows a monotonic chart (a document and series as `setConfig` and `setSeries` take them), or the general one again. |
-| `setMonotonic(source, range)` | The full call with the group's whole source (#499: `{ group, start, interval, data, stride?, columns? }`, the entry `resizeMonotonic` takes), its samples at `start + i × interval`: `data` is an `Array` of typed arrays, one per channel, or one interleaved typed array with `stride` values per frame and the frame `columns` its channels read (an array or typed array of indices; every column by default; any other value is refused). A transfer chunk that cannot be allocated refuses the call; nothing is reduced from part of the data. `Float64Array`, `Float32Array`, `Int32Array`, `Int16Array`, `Uint16Array` or `Uint8Array`. `range` sets the x range, the only call that does: `[xMin, xMax]`, or `"autoscale"` to fit the x range to the samples' span and each y axis the group draws on to the values every monotonic series on that axis keeps, this group's and any other's (the general auto-fit refuses a chart with monotonic series). |
+| `setMonotonic(source, range)` | The full call with the group's whole source (#499: `{ group, start, interval, data, stride?, columns? }`, the entry `resizeMonotonic` takes), its samples at `start + i × interval`: `data` is an `Array` of typed arrays, one per channel, or one interleaved typed array with `stride` values per frame and the frame `columns` its channels read (an array or typed array of indices; every column by default; any other value is refused). A transfer chunk that cannot be allocated refuses the call; nothing is reduced from part of the data. `Float64Array`, `Float32Array`, `Int32Array`, `Int16Array`, `Uint16Array` or `Uint8Array`. `range` sets the x range, the only call that does: `[xMin, xMax]`, `"autoscale"` to fit the x range to the samples' span and each y axis the group draws on to the values every monotonic series on that axis keeps, this group's and any other's (the general auto-fit refuses a chart with monotonic series), or `{ trailing: span }` for the last `span` x units, after which every append slides the window until a full call with another range (#587). |
 | `appendMonotonic(samples, options?)` | Only the new samples (`{ group, data, stride?, columns? }`), in either layout; they continue the full call's grid, so they carry no `start` or `interval`. With `options.sliding` the window keeps its length and the x range moves by their span. |
+| `setMonotonicGroups(sources, range)`, `appendMonotonicGroups(samples, options?)` | The same two calls for several groups on one x axis (#618): an array of the entries `setMonotonic` and `appendMonotonic` take, each group once. A slide moves every group by the largest span of new samples; a group with nothing new is given with empty `data`. They return one update per entry, in order, and a refusal changes no group. |
 | `resizeMonotonic(sources, plotArea?)` (element), `resizeMonotonic(width, height, sources, plotArea)` (kernel) | The resize of a monotonic chart: the canvas to its measured size (the element) or to `width` × `height` device pixels, and the plot to `plotArea` (`{ x, y, width, height }` in document pixels, as `figgy-plot-resize` proposes it; omitted keeps the margins), each group whose series move to other device pixels reduced again from `sources`, `[{ group, start, interval, data, stride?, columns? }]`. Atomic: a refusal changes nothing. |
 | `takePlotResizeRequest()` (kernel) | The plot rect the last plot-area resize gesture proposed, as `{ x, y, width, height }`, once; the element emits it as `figgy-plot-resize`. |
 | `fitLayout(sources)` | Fits the layout to the labels and titles and applies it; it can move the plot's edges, so it takes the groups' sources as `resizeMonotonic` does. A chart without monotonic series takes no argument: `fitLayout()`. |
@@ -1459,10 +1482,13 @@ const png = await chart.exportPngMonotonic(2, sources);
 
 ## 8. Radial chart host
 
-`FiggyBoundedChart.create(canvas, family, document, width, height)` exposes
-`radial` documents, the DataLess radial chart, to browser hosts; `family` is
-`"radial"`. The `"categorical"`, `"boxplot"` and `"radar"` families are
-rejected with an error naming the `FiggyChart` method that opens those documents
+`page.addRadialChart(id, canvas, family, document, width, height)` (#722)
+adds a `radial` document, the DataLess radial chart, to the page; `family`
+is `"radial"`, and `FiggyPage.radialFamilies()` returns `["radial"]`.
+`page.radial(id)` returns the chart's object, called `FiggyBoundedChart` in
+this guide: it holds only the page and the id and sends every call to the
+page. The `"categorical"`, `"boxplot"` and `"radar"` families are rejected
+with an error naming the `FiggyChart` method that opens those documents
 (`setCategoricalDocument`, `setBoxplotDocument`, `setRadarDocument`; see
 [Radar documents](#radar-documents) and the sections above it). It
 uses the same native renderer, decoration hit map, slice picking,
@@ -1473,45 +1499,40 @@ The chart is drawn
 at the scale that fits this size into the canvas's pixel size (the smaller of
 the two ratios, clamped to 0.5 to 4). After the canvas size changes, pass its
 new pixel size to `resize(width, height)`.
-Creation asynchronously precompiles the radial rendering pipeline
-and prepares its document. It does not submit the first visible frame: call
+Adding the chart first prepares the radial pipelines on the page's renderer
+(`PreparationFeature::Radial`, once per page) and then registers the
+document. It does not submit the first visible frame: call
 `await view.firstFrameReady()` before reporting Ready. That method submits a
 frame and awaits the actual GPU completion Promise; rejection/device loss is
 returned to the host. `frame()` alone only submits work.
 
-### One device with a Cartesian chart
+### On the page with Cartesian charts
 
-`FiggyBoundedChart.createOn(parent, canvas, family, document, width, height)`
-(#313) returns a Promise of a radial chart that draws on the `FiggyChart`
-`parent`'s device and queue instead of requesting its own: its own surface on
-its own canvas, the parent's device-loss record, and the parent's GPU ledger
-and memory budget. It validates the document and rejects the other families
-as `create` does. Switching a page between Cartesian and radial charts this
-way keeps one device and one budget: the parent's `gpuMemoryStatus()`
-counts the radial chart's allocations.
+A radial chart is one more chart on the page (#722, replacing the
+`createOn` pairing of #313): its own surface on its own canvas, drawn by the
+page's one `Renderer` on the page's device and queue.
 
-- **Lifetime.** Each chart holds its own references to the device. Disposing
-  the radial chart (`free()`) never destroys the parent's device, and
-  disposing the parent leaves the radial chart drawing; the device lives
-  while either holds it. Disposing the last of them destroys the device,
-  which figgy requested, once the work submitted on it completes (#322).
-- **Async calls and dispose.** An async call (`exportPng`, `pick`, `hover`,
-  `firstFrameReady`) borrows only the object it is called on: await it
-  before `free()` on that object, as on every wasm-bindgen object. Disposing
-  the other chart meanwhile does not cancel it.
-- **Queue completion.** Both charts submit to the one queue in call order, so
-  a wait on either (`firstFrameReady`, an export's readback) completes after
-  the work submitted before it, the other chart's included.
+- **Lifetime.** `page.removeChart(id)` frees the radial chart's own GPU
+  resources and leaves the other charts drawing. The device lives while the
+  page does; `page.free()` destroys it, which figgy requested, once the work
+  submitted on it completes (#322).
+- **Async calls and removal.** An async call (`exportPng`, `pick`, `hover`,
+  `hitTest`, `onPress`, `firstFrameReady`) never holds the page across its
+  wait: the page starts a step, the step waits, and the page finishes it.
+  Removing the chart meanwhile makes the waiting call reject with `code`
+  `"unknown_chart"`; other charts keep drawing and editing.
+- **Queue completion.** Every chart submits to the one queue in call order,
+  so a wait on one (`firstFrameReady`, an export's readback) completes after
+  the work submitted before it, the other charts' included.
 - **Device loss.** One loss record: a lost device fails the next frame,
-  export or pick of both charts with the loss.
-- **Budget.** One ledger and one budget for both; the parent's renderer owns
-  them, and each chart's allocations count against them.
-- **Renderers.** The radial chart draws through a `Renderer` of its own on
-  the parent's device bundle, with its radial chart registered on it
-  (#512). That renderer owns the document: `getDocument` reads it from the
-  renderer, and every edit (`setDocument`, a drag, a selection) replaces it
-  there, validated first; the wrapper keeps no copy. The bundle owns the open frame, so neither chart's frame boundary
-  retires what the other's frame still uses.
+  export or pick of every chart with the loss.
+- **Budget.** One ledger and one budget for the page;
+  `page.gpuMemoryStatus()` counts the radial charts' allocations.
+- **Document.** The page's renderer owns the document: `getDocument` reads
+  it from the renderer, and every edit (`setDocument`, a drag, a selection)
+  replaces it there, validated first; the wrapper keeps no copy. The
+  renderer owns the open frame, so no chart's frame boundary retires what
+  another chart's frame still uses.
 
 ### Documents and labels
 
@@ -1615,11 +1636,12 @@ Canvas resize does not change export size. Keep the object alive until all
 async calls finish; `free()` releases its GPU resources.
 
 ```js
-import init, { FiggyBoundedChart, FiggyChart } from "./pkg/figgy.js"; // figgy-chart.js does not export FiggyBoundedChart
-await init(); // load the WASM module before the first create
+import { FiggyPage } from "./figgy-chart.js";
+const page = await FiggyPage.create();
 // radialDoc is a validated RadialChart value, e.g. serialized by its model.
-const view = await FiggyBoundedChart.create(canvas, "radial", radialDoc, 960, 600);
-// Categorical, box plot and radar documents open in FiggyChart
+await page.addRadialChart("pie", canvas, "radial", radialDoc, 960, 600);
+const view = page.radial("pie");
+// Categorical, box plot and radar documents open in a Cartesian chart
 // (setCategoricalDocument, setBoxplotDocument, setRadarDocument).
 await view.firstFrameReady(); // only now report Ready and enable interactions
 const point = [320, 240]; // physical canvas pixels, as FiggyChart takes them
@@ -1632,22 +1654,20 @@ view.frame();
 const png = await view.exportPng(1);
 const cutout = await view.exportPngWithBackground(2, "transparent");
 view.resetDecorationPosition("chart_title"); // the title back in its place
-view.free();
 
-// On a Cartesian chart's device: one device and one budget for both.
-const cartesian = await FiggyChart.create(otherCanvas);
-const pie = await FiggyBoundedChart.createOn(cartesian, pieCanvas, "radial", radialDoc, 960, 600);
-await pie.firstFrameReady();
-pie.free(); // the Cartesian chart keeps its device
+// A Cartesian chart on the same page: one device, one renderer, one budget.
+await page.addChart("trend", otherCanvas);
+page.removeChart("pie"); // the Cartesian chart keeps drawing
+page.free();
 ```
 
 <a id="bounded-family-migration"></a>
 
 ### Migrating the bounded families to `FiggyChart`
 
-`FiggyBoundedChart.supportedFamilies()` returns `["radial"]`
-([#315](https://github.com/shim9610/figgy/issues/315)): `create` opens only
-radial documents. The categorical bar chart, the box plot and the radar chart
+`FiggyPage.radialFamilies()` returns `["radial"]`
+([#315](https://github.com/shim9610/figgy/issues/315), #722):
+`addRadialChart` opens only radial documents. The categorical bar chart, the box plot and the radar chart
 moved to `FiggyChart` setters, which read the same document JSON into the
 Cartesian (or polar) chart. Each document's values become registered
 columns, so the chart is then edited, picked and exported like any other
@@ -1659,10 +1679,11 @@ is no `width` / `height` argument.
 Categorical bar chart:
 
 ```js
-// Before
+// Before (0.19)
 const view = await FiggyBoundedChart.create(canvas, "categorical", categoricalDoc, 960, 600);
 // After
-const chart = await FiggyChart.create(canvas);
+await page.addChart("categorical", canvas);
+const chart = page.chart("categorical");
 chart.setCategoricalDocument(categoricalDoc);
 await chart.firstFrameReady();
 ```
@@ -1670,32 +1691,35 @@ await chart.firstFrameReady();
 Box plot:
 
 ```js
-// Before
+// Before (0.19)
 const view = await FiggyBoundedChart.create(canvas, "boxplot", boxPlotDoc, 960, 600);
 // After
-const chart = await FiggyChart.create(canvas);
+await page.addChart("boxplot", canvas);
+const chart = page.chart("boxplot");
 chart.setBoxplotDocument(boxPlotDoc);
 await chart.firstFrameReady();
 ```
 
-Radar chart (a polar chart, so create it on the full shader set to skip the
-basic one):
+Radar chart (a polar chart, so create the page on the full shader set to
+skip the basic one):
 
 ```js
-// Before
+// Before (0.19)
 const view = await FiggyBoundedChart.create(canvas, "radar", radarDoc, 960, 600);
 // After
-const chart = await FiggyChart.createWithOptions(canvas, { shaders: "full" });
+const page = await FiggyPage.create({ shaders: "full" });
+await page.addChart("radar", canvas);
+const chart = page.chart("radar");
 chart.setRadarDocument(radarDoc);
 await chart.firstFrameReady();
 ```
 
-Passing `"categorical"`, `"boxplot"` or `"radar"` to `FiggyBoundedChart.create`
-rejects with an error that names the setter. A host that picks the class from
-the family can ask the class itself:
+Passing `"categorical"`, `"boxplot"` or `"radar"` to `addRadialChart`
+rejects with an error that names the setter. A host that picks the call from
+the family can ask the page class:
 
 ```js
-const bounded = FiggyBoundedChart.supportedFamilies().includes(family);
+const radial = FiggyPage.radialFamilies().includes(family);
 ```
 
 What changes for code that used the bounded view: `getDocument()` becomes
@@ -1857,10 +1881,206 @@ try {
 
 <a id="error-codes"></a>
 
+## 9. Map charts
+
+A page draws map charts (#699) from PMTiles archives of FGM tiles
+(`figgy-geo`'s importer writes them; see
+[`crates/model/MAP.md`](https://github.com/shim9610/figgy/blob/master/crates/model/MAP.md)). Map charts are the web package's
+`map` feature, off by default so a page that draws no maps carries none of
+their code (about 372 KB of wasm). Build with it on:
+
+```sh
+wasm-pack build crates/web --target web -- --features map
+```
+
+Without it, every map call on the JS page is refused with
+`feature_disabled`.
+
+```js
+const page = await FiggyPage.create();
+await page.addMapArchive("world", { url: "/tiles/world.pmtiles" });
+await page.addMapChart("m", canvas, "world", document, 800, 500);
+const map = page.map("m");
+map.pan(dx, dy);
+await map.frame();
+const feature = await map.pick(x, y); // { layer, feature, layerName, attributes }
+const png = await map.exportPng(2);
+```
+
+- **Archives belong to the page.** `addMapArchive(id, source, options)`
+  reads an archive over byte ranges: `source` is `{ url }` (HTTP range
+  requests; a server that answers the whole file is sliced) or
+  `{ fetchRange(offset, length) }`, the host's own reader, which resolves
+  to a `Uint8Array`. `addMapArchive` fetches only the first 16 KiB (the
+  header and root directory). The metadata, the layer table with every
+  feature's attributes (megabytes on a large archive, and nothing a frame
+  draws), is fetched once the first chart on the archive has its first
+  view, so on a slow connection the view's tiles do not wait behind it.
+  `hover` and `pick` wait for it before they report a feature; a call to
+  `selection()` or `stepSelection()` made before it is in asks for it and
+  reports the feature without its layer name and attributes (`layerName`
+  `null`, `attributes` empty) and does not wrap at a layer's last feature.
+  The selection call made last wins, whichever finishes first: a `pick`
+  selects only if, since it was begun, no later `pick` was begun and no
+  selection call (`selectDecoration`, `selectAnnotation`, every press,
+  `clearSelection`, `stepSelection`, `setDocument`, whether or
+  not it changed anything) or other document change but a camera move
+  came, and only on the chart it was begun on (not a new chart under the
+  same id). Otherwise it changes nothing and resolves to the selection as
+  it stands.
+  A failed metadata fetch rejects the `hover` or `pick` that waits for it
+  (`map_fetch`), and the next one fetches it again. With `{ url }`, tile
+  and leaf directory ranges are fetched with `cache: "no-store"`: Chrome
+  lets one request at a time fill a URL's cache entry, so the ranges of one
+  view would otherwise come one round trip after another. They come in
+  parallel, at the cost of the browser's HTTP cache for tiles on a later
+  visit; the head and the metadata stay cacheable. Every chart added on
+  that archive id
+  (`addMapChart(id, canvas, archive, document, width, height)`) shares the
+  archive's reader and its tiles on the GPU. `removeMapArchive(id)` is
+  refused with `in_use` while a chart reads it.
+- **Each range is fetched once, and copied once.** A frame lists the tiles
+  it shows that the archive does not hold; the JS page fetches exactly
+  those ranges (a leaf directory first when a tile is behind one, each
+  distinct range once), hands them in and draws again until none is
+  pending. Frames asked for while a chart's ranges are on their way draw
+  at once and join that chart's load, which goes round again for their
+  view, and the charts on one archive share a range in flight, so a pan
+  or several charts on one view do not fetch a range twice. When a range
+  fails, the ones that came are handed in and the frame rejects with the
+  failure (`map_fetch` for `{ url }`); the next frame fetches what is still
+  pending. A fetched tile's bytes are copied once from the JS buffer into
+  the wasm heap and once from there into the page's GPU tile arena.
+  Without `{ keepTiles: true }` the wasm copy is released as soon as a
+  frame has made the tile resident: the arena's copy is then the only one,
+  and every chart on the archive draws from it. A tile evicted from the
+  arena is fetched again when a frame needs it, and its ancestor draws
+  meanwhile. With `keepTiles` the archive keeps every payload until it is
+  removed, and an evicted tile is copied back without a fetch.
+  `mapArchiveHeldBytes(id)` reports the bytes the archive holds.
+- **The chart object.** `page.map(id)` returns the chart's object: its
+  calls without the id. `frame()` draws, fetching what the view needs;
+  `hover(x, y)` and `pick(x, y, toggle)` resolve to the feature under a
+  canvas point (`hover` changes nothing), with its layer name and its
+  attributes from the archive's layer table. `camera()`, `setCamera(lon,
+  lat, zoom)`, `pan(dx, dy)` and `zoomAt(x, y, factor)` move the view;
+  `selection()`, `stepSelection(dx, dy)`, `clearSelection()` and
+  `hasSelection()` read and walk the selection; `decorations()`,
+  `hitTest`, `selectDecoration`, `dragDecoration`,
+  `resetDecorationPosition` and `resizeHandle` edit the title, legend,
+  scale bar and data area; `onPress`, `onMove`, `onRelease` and
+  `setSnapModifier` drive a pointer gesture (a press on the map pans it,
+  on a decoration drags it; within 8 pixels of the data area's edges,
+  inside it, a press selects the data area, which then drags and resizes
+  like a chart's plot area); the annotation calls (`annotations`,
+  `addAnnotation`, `dragAnnotation`, ...) are those of the radial chart.
+  `getDocument`, `setDocument(document, width, height)` and their `Json`
+  forms read and replace the map document (`MapConfig`), atomically.
+  `exportPng(scale)` fetches what the view needs, then exports. `free()`
+  removes the chart. On the wasm page these calls are named `map…` and
+  take the chart id first (`page.mapCamera(id)`); `page.exportPng(id,
+  scale)` exports a map chart, and `exportSvg` or `exportPdf` is refused
+  with `unsupported_export`.
+- **Labels.** A layer's `label` (`FiggyMapLabelStyle`: `font_family`,
+  `font_size`, `color`, `halo`, `halo_width`, `hide_unplaced_points`,
+  `offsets`) draws the names the importer wrote into the archive's label
+  sections, placed on the GPU without overlap ([`MAP.md`](https://github.com/shim9610/figgy/blob/master/crates/model/MAP.md#labels)).
+  The browser has no system fonts: a page that labels in a script the
+  default face lacks (Hangul, for example) registers a face with
+  `registerFont(bytes)` and names its family in `font_family`. Register it
+  before the first frame. A face registered later bakes the names again
+  from the tiles, so a released tile in view is fetched once more (one
+  range per labelled tile; `map_labels_browser` checks it); with
+  `keepTiles` nothing is fetched. A pick on a label's text or marker
+  answers its feature, and the selected feature's label draws its halo in
+  the highlight colour. On the text, `hover` and `pick` also answer
+  `label: true` (`false` elsewhere); `dragLabel(layer, feature, dx, dy)`
+  then moves that label by a canvas delta and returns `false` when no
+  style of the layer draws labels. A press with `onPress` still pans the
+  map: a host that drags labels hovers on press and calls `dragLabel` on
+  move while the answer had `label: true`. The offsets are in the
+  document (`offsets` of the layer's `label`).
+- **Measured** in Chromium with SwiftShader (`map_browser`, a 480 × 360
+  canvas, median of three runs): the first map chart on a page takes
+  959 ms to its first finished frame, most of it the map pipelines'
+  compile; a second and a third chart on the same archive take about 30 ms
+  each and fetch nothing (1017 ms for all three). The `map` feature adds
+  372 KB of wasm code to the default release build (10 234 667 → 10 606 312
+  bytes of code section).
+- **Interaction**, measured by `map_timing` (Chromium with SwiftShader, an
+  800 × 500 canvas, an 18 MB archive of 1 152 polygons of 768 vertices and
+  600 lines, median of three runs; from the input call to the GPU's
+  finished frame). The wrapper's CPU part (input, prepare, encode, fetch
+  bookkeeping) is about 2–3 ms a canvas a frame; the rest is SwiftShader's
+  rasterization, which a hardware GPU does in a fraction of it.
+
+  | Gesture | 1 canvas: median / worst | 3 canvases: median / worst | CPU part, median |
+  |---|---|---|---|
+  | Drag-pan, warm tiles | 53 / 74 ms | 96 / 109 ms | 2.2 / 5.0 ms |
+  | Drag-pan, new tiles | 51 / 212 ms | 137 / 334 ms | 2.4 / 5.9 ms |
+  | Wheel zoom, levels 2–6 and back, warm | 39 / 136 ms | 116 / 277 ms | 1.9 / 4.9 ms |
+  | Wheel zoom, new tiles (16 fetched) | 65 / 236 ms | 112 / 318 ms | 2.5 / 5.4 ms |
+  | Hover (pick only, no redraw) | 3.2 / 68 ms (first) | 3.2 / 68 ms (first) | |
+  | Click selection (pick and redraw) | 41 / 90 ms | 38 / 86 ms | |
+  | Title drag | 33 / 55 ms | 32 / 55 ms | 2.1 / 2.0 ms |
+
+  A pick in flight does not hold the page: another chart's frame takes the
+  same time with one waiting (52 against 53 ms, median). Twenty hovers
+  begun at once all resolve within 26 ms, against 3.4 ms for one. A view
+  whose tiles were evicted and released fetches them again: three tiles
+  took 4 ms of CPU and drew in 134 ms against 22 ms warm, since the page
+  draws a frame for each fetch round (the ancestor first). Network latency
+  is not in these numbers: the test reads the archive from memory.
+
+### Linking a map and a chart
+
+A Cartesian chart on the page can show the same place as a map chart
+(#699 phase 4; `Renderer::link_map`, described in
+[`MAP.md`](https://github.com/shim9610/figgy/blob/master/crates/model/MAP.md#linking-a-map-and-a-chart)):
+its x axis is longitude in degrees and its y axis `"WebMercator"`.
+
+```js
+await page.addMapChart("m", mapCanvas, "world", mapDocument, 480, 360);
+page.addChart("c", chartCanvas); // a 480 x 360 document, transparent background
+const link = page.linkMap("m", "c", { owner: "map", layer: "Base", aspect: true });
+page.map("m").pan(dx, dy);      // the chart's ranges follow at once
+await page.map("m").frame();
+page.frame("c");                // draw the chart over the map, in the same place
+const png = await page.map("m").exportPngLinked(2);
+page.unlinkMap(link);
+```
+
+- `linkMap(map, chart, options)` links the map and one plot of the chart:
+  `layer` is `"Base"` (the default), `{ Overlay: n }` or `{ Subplot: i }`,
+  as for `setActiveLayer`. `owner` (`"map"`, the default, or `"chart"`)
+  sets the view now and whenever both sides were edited; otherwise the
+  side edited last leads, and the other follows within the same call
+  (`pan`, `setCamera`, a decoration drag, `setConfig`, ...). With `aspect`
+  (the default) map pixels stay square; with `aspect: false` a
+  chart-owned link stretches the map to the chart's ranges.
+- The map must have the chart's document size (its `addMapChart` width
+  and height), so both canvases show the same region: stack the chart's
+  canvas over the map's and draw both after an edit of either.
+- `exportPngLinked(scale)` exports the map with every linked chart drawn
+  over it, each chart at the same scale on a transparent background.
+- A link is page state, not part of either document. Removing either
+  chart ends it; `unlinkMap` of an ended link, a second link of the same
+  plot, a map of another size and a plot whose axes cannot follow a map
+  are refused with `map_link`.
+- **Measured** by `map_timing` (Chromium with SwiftShader, 800 × 500, one
+  run): a drag-pan tick of the map alone takes 36 ms; with 100,000 scatter
+  points linked over it, the tick that pans the map and draws the
+  following chart takes 1.47 s, against 3.85 s for a tick that shifts
+  the same chart's range and draws it with no map. The link adds about
+  1.5 ms of CPU to the tick (7.5 ms against 2.8 ms for the map and the
+  chart's own share); the rest is SwiftShader rasterizing 100,000
+  markers.
+
 ### Error codes
 
-Every value `FiggyChart`, `FiggyBoundedChart`, the column upload handles,
-the free functions and `<figgy-chart>` throw or reject with is an `Error`
+Every value `FiggyPage`, the chart objects `page.chart(id)` (`FiggyChart`)
+and `page.radial(id)` (`FiggyBoundedChart`) return, the column upload
+handles, the free functions and `<figgy-chart>` throw or reject with is an `Error`
 with a stable snake_case `code` ([#499](https://github.com/shim9610/figgy/issues/499)).
 Branch on `error.code`; the `message` is for people and may change. Extra
 fields on an `Error` are snake_case as well.
@@ -1871,7 +2091,7 @@ fields on an `Error` are snake_case as well.
 | `json` | A value that does not read as the expected document value, or text that does not parse as JSON. | |
 | `config_json`, `layout`, `invalid_size` | A layout query (`inspectDocumentLayout`, `inspectConfigLayout`) refused a candidate that is not a config, one whose overlays, subplots or line offset members cannot be laid out, or a surface size that is not a whole number of pixels from 1. | |
 | `invalid_argument` | A malformed argument: a non-finite drag, an unknown handle, corner or anchor kind, mismatched lengths, an unknown draw style mode, JSON text passed where an object belongs. | |
-| `invalid_options` | An options object a call refuses (`createWithOptions`, a document call's loss policy, a conversion's options). | |
+| `invalid_options` | An options object a call refuses (`FiggyPage.create`, a document call's loss policy, a conversion's options). | |
 | `invalid_tex` | `richTextFromTex` text that does not parse. | |
 | `invalid_chunk` | A column upload chunk of the wrong type, size or offset, or a commit with values not written. | |
 | `out_of_range` | An index past the platform's size, or a `<figgy-chart>` source range past its source. | |
@@ -1886,9 +2106,12 @@ fields on an `Error` are snake_case as well.
 | `anchor_unplaceable` | `convertAnnotationAnchor` for an anchor with no position on the chart as drawn. | |
 | `background`, `subplot_background`, `clear_color`, `export_background` | A colour argument that is not `{ r, g, b, a }` (or `null` where the call takes it), or a radial export background that is not `"document"`, `"transparent"` or such a colour. | |
 | `unknown_column`, `column_not_resident`, `empty_column` | A column that is not registered, not resident, or a source with no values. | |
-| `duplicate_id` | An id already taken: a record, ragged or triangle id that is a registered column, a column id the pool already holds, or an annotation id that another item has. | |
+| `duplicate_id` | An id already taken: a record, ragged or triangle id that is a registered column, a column id the pool already holds, an annotation id that another item has, or a chart id the page already holds (#722). | |
+| `unknown_chart` | No chart with that id on the page, including a chart removed while a call on it waited (#722). | |
+| `invalid_step` | A step continued out of order, twice, or on another page (#722). | |
+| `page_busy` | The JS page refuses a call while a streaming wait (`cancelStreamingAndWait`, a stream operation cancel, `finishStreamExport`, a streamed chart's pick) holds the page (#722). | |
 | `stale` | A selection or source whose target is gone or no longer matches. | |
-| `wrong_kind`, `wrong_family`, `monotonic_chart`, `no_colorbar` | The call does not apply to this series, chart family or chart. | |
+| `wrong_kind`, `wrong_family`, `monotonic_chart`, `no_colorbar` | The call does not apply to this series, chart family or chart (`wrong_kind` also: a chart call on a radial chart's id, or the reverse). | |
 | `monotonic`, `monotonic_source_required`, `unknown_monotonic_group` | A monotonic call refused by the envelope core (an invalid grid or mapping, an append that does not continue the full call), a call that moves the x-to-pixel mapping without the sources, or a group no series names. | |
 | `pool_space`, `budget_exceeded`, `device_limit`, `allocation_failed` | A memory refusal. | `requested_bytes`, `limit_bytes`, `largest_free_bytes`, `total_free_bytes` where they apply |
 | `registration_failed` | Any other column registration refusal. | |
@@ -1905,6 +2128,13 @@ fields on an `Error` are snake_case as well.
 | `invalid_font`, `no_font` | Font bytes with no usable face, or text no face can draw (#525; the wrapper bundles its fonts, so `no_font` appears only in a build without them). | `role` on `no_font`: `"sans"`, `"math"` or `"handwritten"` |
 | `invalid_chart_area`, `not_prepared`, `unknown_chart`, `counter_exhausted`, `stale_handle`, `stale_state_token`, `stale_prepared_frame`, `column_index_out_of_range`, `invalid_stream_source`, `invalid_column_upload`, `reserved_column_id`, `unknown_export_format`, `write_failed`, `raster_wrap_failed`, `poll_thread_start_failed`, `async_wait_unavailable` | The other renderer errors, one code per `FiggyError` variant. | |
 | `theme_error`, `radial_error`, `pool_error`, `renderer_error`, `readiness` | A theme, radial, column pool, renderer or readiness-wait error of a kind this wrapper does not name yet. | |
+| `unknown_archive` | No map archive with that id on the page (#699). | |
+| `in_use` | `removeMapArchive` on an archive a map chart on the page reads. | |
+| `map_archive` | A map archive's bytes did not parse: the head, the metadata, a leaf directory or a tile. | |
+| `map_fetch` | The JS page's range fetch of a `{ url }` archive failed. | |
+| `feature_disabled` | A map call on a wasm build without the `map` feature, which is off by default. | |
+| `map_link` | `linkMap` refused: the map is not the chart's document size, the plot's axes cannot follow a map, the plot already follows one, or the view cannot be shown; or `unlinkMap` of a link that has ended. | |
+| `unsupported_export` | An SVG or PDF export of a map chart, which exports PNG only. | |
 | `internal` | An internal invariant did not hold: a figgy bug. | |
 
 A code is never a Rust variant name in its original case. The table may gain
@@ -1931,8 +2161,8 @@ that keeps every old value valid.
 
 The web API's shape (#499):
 
-- **Objects in and out.** Every method of `FiggyChart`, `FiggyBoundedChart`
-  and `<figgy-chart>` takes and returns objects: a config, a series list, an
+- **Objects in and out.** Every method of `FiggyPage`, `FiggyChart`,
+  `FiggyBoundedChart` and `<figgy-chart>` takes and returns objects: a config, a series list, an
   annotation, a layer, a colour, a theme, a pick, a report. A string where an
   object belongs throws `code` `"invalid_argument"`. JSON text stays only in
   the document text forms a host uses to store a document:
@@ -1960,8 +2190,9 @@ The web API's shape (#499):
   maxActiveCharts, maxInFlightChunks, maxColumnsPerChunk, maxChunkInputBytes,
   maxInFlightGpuBytes })`, `richTextFromTex(tex, { fontSize, font?, color?
   })`, `setMonotonic(source, range)`, `appendMonotonic(samples, { sliding?
-  })`, `setSubplotArea(index, { x, y, width, height })` and `setClearColor({
-  r, g, b, a })`.
+  })`, `setSubplotArea(index, { x, y, width, height })`, `setSubplotDock(index,
+  { parent, side, gap?, thickness })` (#647; `null` undocks) and
+  `setClearColor({ r, g, b, a })`.
 - **Presets** are names: `applyAxisPreset("OpenOutward")`,
   `applyColorCycle("Tableau10")`, `colorCycleCss("Balanced")`.
 - **Versioned documents.** A config and each series carry a top-level
@@ -2082,6 +2313,13 @@ and a size-mapped point also adds `mapped_radius_px`, the marker radius
 marker ([#312](https://github.com/shim9610/figgy/issues/312)),
 and a vector selection adds `u` / `v` (plus `color_value` with a colour map).
 A point of a ternary series adds `c`, its third component as uploaded.
+A tile matrix entry ([#648](https://github.com/shim9610/figgy/issues/648))
+reports `index`, its cell as `column` and `row` (its index columns' values,
+or its place in the dense layout), `column_category_id` /
+`column_category_label` and `row_category_id` / `row_category_label` on a
+categorical axis, `glyph` and `glyph_name`, and `color_value` / `size_value`
+when the series maps them; `stepSelection(dx, dy)` steps its entries in
+entry order by `dx`.
 A sample of a 3D surface coloured by a second grid adds `color_value`, and
 a point of a series with a `z_column` (a 3D chart's) adds `z`.
 `zoomView(factor)` zooms a 3D chart's camera (`Config.view_3d`): the eye

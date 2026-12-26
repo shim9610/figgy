@@ -9,14 +9,12 @@
 //!
 //! ```text
 //! Slot::Below   the grid texture (space background, grid, polar rings and spokes)
-//!               → the annotation underlay (spans)
+//!               → the annotation underlay (spans), as GPU marks (#603)
 //! Data          every fill → every body → every picked highlight
 //!               → every value label, in SSOT series order
 //!               (`data_render::composite`), scissored to the data area
 //! Slot::Above   the decoration texture (axis lines and ticks, tick labels,
 //!               titles, legend, colourbar, selection boxes)
-//!               → the annotation overlay (lines, arrows, text) of a
-//!                 single-panel host draw (`draw_chart_panel_columnar`)
 //! ```
 //!
 //! A frame of several panels (the base, overlay and subplot panels of a
@@ -27,14 +25,14 @@
 //! the base panel's axes and labels. The selection boxes are inside the
 //! decoration texture of the topmost panel. Insets follow, each drawn as one
 //! unit in their tree order. The document's annotation overlay is drawn last
-//! ([`draw_annotation_overlay`], #414): one texture the size of the
-//! document, over every panel, subplots and insets included, so its items
+//! ([`draw_annotation_overlay`], #414): one layer of GPU marks the size of
+//! the document (#603), over every panel, subplots and insets included, so its items
 //! and the inset markers stay above every layer. Its underlay keeps its
 //! place under the base panel's data, clipped to the base panel.
 //!
 //! The textures stay per layer so SSOT invalidation keeps refreshing one
 //! layer at a time: the raster of the two chrome slots is one placement pass
-//! (`axis_render::raster_panel_layers`), the annotation raster another, and
+//! (`axis_render::raster_panel_layers`), the annotation marks another, and
 //! the data slot is issued from the series layers or blitted from the
 //! resident composite that caches exactly its fills and bodies.
 
@@ -243,6 +241,20 @@ impl DataSteps {
     };
 }
 
+/// One slot of the annotation layer (#603): its marks and the target's
+/// marks pipeline. Drawn at the layer's viewport, like a texture blit.
+#[derive(Clone, Copy)]
+pub(crate) struct MarkLayerDraw<'a> {
+    pub pipeline: &'a wgpu::RenderPipeline,
+    pub marks: &'a crate::annotation_marks::MarkDraw,
+}
+
+impl MarkLayerDraw<'_> {
+    pub(crate) fn record(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.marks.record(pass, self.pipeline);
+    }
+}
+
 /// A full-screen textured layer of one slot: the pipeline that blits a
 /// panel-sized texture and the texture's bind group.
 pub(crate) struct PanelChrome<'a> {
@@ -251,7 +263,7 @@ pub(crate) struct PanelChrome<'a> {
     /// image).
     pub below: Option<AxisLayer<'a>>,
     /// The annotation spans, when the layer draws any.
-    pub annotation_underlay: Option<AxisLayer<'a>>,
+    pub annotation_underlay: Option<MarkLayerDraw<'a>>,
     /// Where the annotation textures are drawn, in target pixels: the
     /// document's area (#414), which the underlay is blitted over, clipped
     /// to the panel. The panel rect for a panel without subplots.
@@ -260,7 +272,7 @@ pub(crate) struct PanelChrome<'a> {
     /// [`crate::sink::Slot::Above`]; `None` when the chrome is not drawn.
     pub above: Option<AxisLayer<'a>>,
     /// The annotation lines, arrows and text, when the layer draws any.
-    pub annotation_overlay: Option<AxisLayer<'a>>,
+    pub annotation_overlay: Option<MarkLayerDraw<'a>>,
 }
 
 /// Draw one chart panel's `slot`: [`Slot::Below`] draws the grid, the
@@ -334,10 +346,10 @@ pub(crate) fn draw_chart_panel(
                 blit(pass, layer);
             }
             if let Some(layer) = &chrome.annotation_underlay {
-                // The underlay texture covers the document (#414): placed
-                // over it, clipped to this panel as before.
+                // The underlay covers the document (#414): placed over it,
+                // clipped to this panel as before.
                 target.set_viewport(pass, chrome.annotation_rect);
-                blit(pass, layer);
+                layer.record(pass);
                 target.set_viewport(pass, panel_rect);
             }
 
@@ -396,7 +408,9 @@ pub(crate) fn draw_chart_panel(
                 blit(pass, layer);
             }
             if let Some(layer) = &chrome.annotation_overlay {
-                blit(pass, layer);
+                target.set_viewport(pass, chrome.annotation_rect);
+                layer.record(pass);
+                target.set_viewport(pass, panel_rect);
             }
         }
     }
@@ -411,16 +425,14 @@ pub(crate) fn draw_annotation_overlay(
     pass: &mut wgpu::RenderPass<'_>,
     target: PaintTarget,
     rect: Rect,
-    layer: &AxisLayer<'_>,
+    layer: &MarkLayerDraw<'_>,
 ) {
     let Some(clip) = target.clamp(rect) else {
         return;
     };
     target.set_viewport(pass, rect);
     pass.set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
-    pass.set_pipeline(layer.pipeline);
-    pass.set_bind_group(0, layer.bind_group, &[]);
-    pass.draw(0..3, 0..1);
+    layer.record(pass);
 }
 
 /// The panel draw in slot order without a cached data slot: the panel draw of a
@@ -433,18 +445,18 @@ pub fn draw_chart_panel_columnar(
     panel_rect: Rect,
     data_area: Rect,
     grid: AxisLayer<'_>,
-    annotation_underlay: Option<AxisLayer<'_>>,
     series_list: &[SeriesLayers<'_>],
     decoration: AxisLayer<'_>,
-    annotation_overlay: Option<AxisLayer<'_>>,
 ) {
     let target = PaintTarget::new(target_size);
+    // A host-issued panel draws no annotation layer: the layer is the
+    // document's (#414), drawn by the renderer's own paint.
     let chrome = PanelChrome {
         below: Some(grid),
-        annotation_underlay,
+        annotation_underlay: None,
         annotation_rect: panel_rect,
         above: Some(decoration),
-        annotation_overlay,
+        annotation_overlay: None,
     };
     for slot in FRAME_SLOTS {
         draw_chart_panel(

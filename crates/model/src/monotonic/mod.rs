@@ -23,29 +23,44 @@
 //!
 //! See `MONOTONIC.md` in this crate for the rules (M1–M7).
 
+// Without the `monotonic` feature (#620) only the error types below are
+// compiled: the renderer's error enum names them. The sources, the
+// reduction and the envelope are the feature's.
+#[cfg(feature = "monotonic")]
 pub(crate) mod config;
+#[cfg(feature = "monotonic")]
 mod element;
+#[cfg(feature = "monotonic")]
 pub(crate) mod envelope;
+#[cfg(feature = "monotonic")]
 pub(crate) mod grid;
+#[cfg(feature = "monotonic")]
 pub(crate) mod mapping;
+#[cfg(feature = "monotonic")]
 pub(crate) mod reduce;
+#[cfg(feature = "monotonic")]
 mod source;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "monotonic"))]
 mod bench;
-#[cfg(test)]
+#[cfg(all(test, feature = "monotonic"))]
 mod tests;
 
+#[cfg(feature = "monotonic")]
 pub use config::{MonotonicAxis, MonotonicConfig};
+#[cfg(feature = "monotonic")]
 pub use element::MonotonicElement;
+#[cfg(feature = "monotonic")]
 pub use envelope::{MonotonicAppend, MonotonicUpdate};
 // The cache behind the monotonic chart handle (rule M4): the renderer
 // reaches it through `crate::internal::monotonic`, a host never does.
-#[cfg(test)]
+#[cfg(all(test, feature = "monotonic"))]
 use crate::internal::monotonic::{
     EnvelopeCell, MonotonicEnvelope, MonotonicGrid, MonotonicView, same_mapping,
 };
+#[cfg(feature = "monotonic")]
 pub(crate) use mapping::MonotonicMapping;
+#[cfg(feature = "monotonic")]
 pub use source::{
     DynMonotonicSource, MonotonicInterleaved, MonotonicRun, MonotonicSlices, MonotonicSource,
     MonotonicSourceRef,

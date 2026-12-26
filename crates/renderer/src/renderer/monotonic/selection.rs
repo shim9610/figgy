@@ -1,4 +1,5 @@
-//! Source needs, kept points and `step_chart_selection` over the kept points.
+//! Source needs, kept points, and the step of a selection over the kept
+//! points (`Renderer::step_chart_selection`).
 
 use super::*;
 
@@ -62,97 +63,8 @@ impl Renderer {
             .and_then(|cfg| self.monotonic.kept_point(cfg, index)))
     }
 
-    /// Move chart `chart`'s first typed data selection by `dx` along its
-    /// series and `dy` across series, and return whether it moved
-    /// ([`Config::step_selection`]). A point of a monotonic series (#271)
-    /// steps over the points its envelope keeps, in x order; `dy` moves it
-    /// to the previous or next monotonic series of the chart, at the kept
-    /// point nearest its index. Every other selection steps as
-    /// `Config::step_selection` steps it, over the registered column
-    /// lengths.
-    pub(crate) fn step_chart_selection(
-        &mut self,
-        chart: ChartId,
-        dx: i32,
-        dy: i32,
-    ) -> Result<bool> {
-        let result = self.step_chart_selection_unreported(chart, dx, dy);
-        self.reported(result)
-    }
-
-    fn step_chart_selection_unreported(
-        &mut self,
-        chart: ChartId,
-        dx: i32,
-        dy: i32,
-    ) -> Result<bool> {
-        self.health.check()?;
-        let state = self
-            .chart_states
-            .get(&chart)
-            .ok_or(FiggyError::UnknownChart { id: chart })?;
-        let mut config = state.config.clone();
-        let selected = config
-            .picked_data
-            .as_ref()
-            .and_then(|s| s.refs.first())
-            .cloned();
-        let moved = match selected {
-            Some(PickedDataRef::Point {
-                series_id,
-                point_index,
-                ..
-            }) if state
-                .series
-                .iter()
-                .any(|s| s.series_id == series_id && s.monotonic().is_some()) =>
-            {
-                let Some(next) =
-                    self.stepped_monotonic(&state.series, &series_id, point_index, dx, dy)
-                else {
-                    return Ok(false);
-                };
-                let Some(current) = config.picked_data.as_mut().and_then(|s| s.refs.first_mut())
-                else {
-                    return Ok(false);
-                };
-                if *current == next {
-                    return Ok(false);
-                }
-                *current = next;
-                true
-            }
-            _ => {
-                let pool = &self.pool;
-                let sources = &self.streaming_sources;
-                config
-                    .step_selection(&state.series, dx, dy, |column| {
-                        pool.slot(column)
-                            .map(|slot| slot.len_values)
-                            .or_else(|| {
-                                sources
-                                    .get(column)
-                                    .and_then(|source| usize::try_from(source.len).ok())
-                            })
-                            .or_else(|| {
-                                pool.triangles(column)
-                                    .map(|triangles| triangles.stats().triangles as usize * 3)
-                            })
-                    })
-                    .map_err(|kind| FiggyError::InvalidConfig {
-                        field: "picked_data",
-                        kind,
-                    })?
-            }
-        };
-        if moved {
-            self.set_chart_config_unreported(chart, config)?;
-        }
-        Ok(moved)
-    }
-
     /// The selection a monotonic point steps to.
-    fn stepped_monotonic(
+    pub(in crate::renderer) fn stepped_monotonic(
         &self,
         series: &[SeriesConfig],
         series_id: &str,

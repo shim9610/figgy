@@ -81,6 +81,7 @@ pub const VECTOR_POINTS_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = 
     "data_render/common/grid_pair.wgsl",
     "data_render/common/arrow.wgsl",
     "data_render/vector/project_cartesian2d.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/vector/vector_input_common.wgsl",
     "data_render/vector/vector_input_points.wgsl",
     "data_render/vector/vector_entry.wgsl",
@@ -103,6 +104,7 @@ pub const VECTOR_GRID_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cr
     "data_render/common/arrow.wgsl",
     "data_render/common/data_pick.wgsl",
     "data_render/vector/project_cartesian2d.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/vector/vector_input_common.wgsl",
     "data_render/vector/vector_input_grid.wgsl",
     "data_render/vector/vector_entry.wgsl",
@@ -124,6 +126,7 @@ pub const VECTOR_PATH_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cr
     "data_render/common/grid_pair.wgsl",
     "data_render/common/arrow.wgsl",
     "data_render/common/arc_pair.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/common/arc_walk.wgsl",
     "data_render/common/path_arrow.wgsl",
     "data_render/vector/project_cartesian2d.wgsl",
@@ -151,7 +154,10 @@ pub const VECTOR_POINTS_3D_SHADER_BY_SET: crate::shader_assembly::AssembledBySet
     "data_render/common/grid_pair.wgsl",
     "data_render/common/arrow.wgsl",
     "data_render/common/project_3d.wgsl",
+    "data_render/common/view_depth.wgsl",
+    "data_render/common/depth_cue.wgsl",
     "data_render/vector/project_box3d.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/vector/vector_input_common.wgsl",
     "data_render/vector/vector_input_points.wgsl",
     "data_render/vector/vector_entry.wgsl",
@@ -168,20 +174,17 @@ pub const VECTOR_POINTS_3D_SHADER: crate::shader_assembly::Assembled =
 /// `every_module_is_its_fragments_concatenated` holds it to its fragment
 /// list.
 #[cfg(any(test, feature = "test-internals"))]
-pub const fn assemble(input: VectorInput) -> &'static str {
+pub fn assemble(input: VectorInput) -> String {
     assemble_by_set(input, crate::shader_assembly::ShaderSet::Full)
 }
 
 /// [`assemble`] for either shader set (#299).
-pub const fn assemble_by_set(
-    input: VectorInput,
-    set: crate::shader_assembly::ShaderSet,
-) -> &'static str {
+pub fn assemble_by_set(input: VectorInput, set: crate::shader_assembly::ShaderSet) -> String {
     match input {
-        VectorInput::Points => VECTOR_POINTS_SHADER_BY_SET.of(set).source,
-        VectorInput::Grid => VECTOR_GRID_SHADER_BY_SET.of(set).source,
-        VectorInput::Path => VECTOR_PATH_SHADER_BY_SET.of(set).source,
-        VectorInput::Points3d => VECTOR_POINTS_3D_SHADER_BY_SET.of(set).source,
+        VectorInput::Points => VECTOR_POINTS_SHADER_BY_SET.of(set).source(),
+        VectorInput::Grid => VECTOR_GRID_SHADER_BY_SET.of(set).source(),
+        VectorInput::Path => VECTOR_PATH_SHADER_BY_SET.of(set).source(),
+        VectorInput::Points3d => VECTOR_POINTS_3D_SHADER_BY_SET.of(set).source(),
     }
 }
 
@@ -651,6 +654,8 @@ mod tests {
             extra,
             [
                 &"data_render/common/project_3d.wgsl",
+                &"data_render/common/view_depth.wgsl",
+                &"data_render/common/depth_cue.wgsl",
                 &"data_render/vector/project_box3d.wgsl",
                 &"data_render/vector/vector_entry_3d.wgsl",
             ]
@@ -661,8 +666,8 @@ mod tests {
     fn assembled_vector_shaders_parse() {
         for input in VectorInput::ALL {
             let source = assemble(input);
-            if let Err(error) = wgpu::naga::front::wgsl::parse_str(source) {
-                panic!("{input:?}: {}", error.emit_to_string(source));
+            if let Err(error) = wgpu::naga::front::wgsl::parse_str(&source) {
+                panic!("{input:?}: {}", error.emit_to_string(&source));
             }
         }
     }

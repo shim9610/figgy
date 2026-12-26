@@ -57,8 +57,10 @@ pub(super) struct FitSubplotStamp {
 pub(super) enum FitExtentParams {
     /// The extent is the columns' values alone.
     Columns,
-    /// A `Data`-scaled point vector: the tips are `anchor + factor * (u, v)`.
-    VectorTips { factor_bits: u64 },
+    /// A `Data`-scaled point vector: each arrow runs from
+    /// `anchor + tail * (u, v)` to `anchor + tip * (u, v)`, the factors of
+    /// its scale and pivot (`vector_arrow_factors`, #712).
+    VectorTips { tail_bits: u64, tip_bits: u64 },
     /// A histogram: the counts' extent includes the baseline, and the
     /// orientation decides which column is edges and which is counts.
     Histogram { baseline_bits: u64, orientation: u8 },
@@ -74,6 +76,16 @@ pub(super) enum FitExtentParams {
     /// (`[x0, y0, x1, y1]`'s bits, `None` without vertices), so moving a
     /// vertex retires the token as a column edit does.
     Diagram { extent_bits: Option<[u64; 4]> },
+    /// A tile matrix (#648): it fits a numeric axis to its cells and leaves
+    /// a categorical one alone (`chart::tile_matrix_extents`). The stamp
+    /// holds what decides that beyond its columns: the dense column count
+    /// (`None` for sparse entries) and whether its x and y scaling axes are
+    /// categorical, so setting or clearing an axis' categories, or turning
+    /// a series into a tile matrix with the same columns, retires the token.
+    TileMatrix {
+        dense_columns: Option<u32>,
+        categorical: [bool; 2],
+    },
 }
 
 impl FitExtentParams {
@@ -162,6 +174,7 @@ pub(super) fn axis_fit_stamp(axis: &AxisOptions) -> (u8, u64, u64) {
         AxisScale::Probability(crate::config::ProbabilityScale::Normal) => 2,
         AxisScale::Probability(crate::config::ProbabilityScale::Weibull) => 3,
         AxisScale::Probability(crate::config::ProbabilityScale::Logistic) => 4,
+        AxisScale::WebMercator => 5,
         // #551: a variant this renderer does not know; covered by
         // `AxisScale::ALL`. Its own stamp, so it never
         // matches a known scale's.
@@ -229,6 +242,7 @@ pub(super) fn push_fit_error_stamps(
     }
 }
 
+#[cfg_attr(not(feature = "feynman"), allow(unused_variables))]
 pub(super) fn build_fit_token_from_state(
     pool: &ColumnPool,
     streaming_sources: &HashMap<ColumnId, RegisteredStreamColumn>,
@@ -272,6 +286,64 @@ pub(super) fn build_fit_token_from_state(
                 .chain(boxes.plain_columns());
             for id in read {
                 push_fit_column_stamp(pool, streaming_sources, &mut columns, FIT_ROLE_Y, id)?;
+            }
+        } else if let Some(ribbon) = item.render_type.ribbon() {
+            // A ribbon reads only its ends' columns and its weight (#649):
+            // each stamps the token, as a box plot's members do.
+            columns
+                .try_reserve(ribbon.columns().count())
+                .map_err(|error| FiggyError::StateAllocationFailed {
+                    resource: "fit role-column stamps",
+                    reason: error.to_string(),
+                })?;
+            for id in ribbon.columns() {
+                push_fit_column_stamp(pool, streaming_sources, &mut columns, FIT_ROLE_Y, id)?;
+            }
+        } else if let Some(tree) = item.render_type.tree() {
+            // A tree reads its tree column and, unless it is a cladogram,
+            // its distance column (#646): each stamps the token.
+            push_fit_column_stamp(
+                pool,
+                streaming_sources,
+                &mut columns,
+                FIT_ROLE_Y,
+                tree.tree_column(item),
+            )?;
+            if let Some(distance) = tree.distance_column(item) {
+                push_fit_column_stamp(pool, streaming_sources, &mut columns, FIT_ROLE_X, distance)?;
+            }
+        } else if let Some(tiles) = item.render_type.tile_matrix() {
+            // A tile matrix reads its entries' column and row indices, or in
+            // dense form only the length of its first value column, which
+            // stamps under the y role (#648).
+            match tiles.dense_columns {
+                None => {
+                    push_fit_column_stamp(
+                        pool,
+                        streaming_sources,
+                        &mut columns,
+                        FIT_ROLE_X,
+                        &item.x_column,
+                    )?;
+                    push_fit_column_stamp(
+                        pool,
+                        streaming_sources,
+                        &mut columns,
+                        FIT_ROLE_Y,
+                        &item.y_column,
+                    )?;
+                }
+                Some(_) => {
+                    if let Some(id) = tiles.extra_columns().next() {
+                        push_fit_column_stamp(
+                            pool,
+                            streaming_sources,
+                            &mut columns,
+                            FIT_ROLE_Y,
+                            id,
+                        )?;
+                    }
+                }
             }
         } else if !item.is_dataless() && item.render_type.range_links().is_none() {
             push_fit_column_stamp(
@@ -341,9 +413,13 @@ pub(super) fn build_fit_token_from_state(
                 style,
                 ..
             }) => match style.scale {
-                crate::data_config::VectorScale::Data { factor } => FitExtentParams::VectorTips {
-                    factor_bits: factor.to_bits(),
-                },
+                crate::data_config::VectorScale::Data { factor } => {
+                    let (tail, tip) = vector_arrow_factors(factor, style.pivot);
+                    FitExtentParams::VectorTips {
+                        tail_bits: tail.to_bits(),
+                        tip_bits: tip.to_bits(),
+                    }
+                }
                 crate::data_config::VectorScale::Pixels { .. } => FitExtentParams::Columns,
                 // #551: a variant this renderer does not know; covered by
                 // `VectorScale::ALL`. The extent is the columns'.
@@ -363,11 +439,26 @@ pub(super) fn build_fit_token_from_state(
                 horizontal: stem.direction == crate::data_config::CategoryBarDirection::Horizontal,
             },
             DataRenderType::Feynman(diagram) => FitExtentParams::Diagram {
-                extent_bits: diagram
-                    .extent()
+                extent_bits: crate::kind_call!("feynman", Option<[[f64; 2]; 2]>, diagram.extent())
                     .map_err(|error| crate::renderer::feynman_error(&item.series_id, error))?
                     .map(|[lo, hi]| [lo[0], lo[1], hi[0], hi[1]].map(f64::to_bits)),
             },
+            DataRenderType::TileMatrix(tiles) => {
+                let overlay = match state.config.layer_of_series(&item.series_id) {
+                    crate::LayerRef::Overlay(index) | crate::LayerRef::SubplotOverlay(_, index) => {
+                        Some(index)
+                    }
+                    _ => None,
+                };
+                let (x_axis, y_axis) = state
+                    .config
+                    .series_chart(&item.series_id)
+                    .scaling_axes(overlay);
+                FitExtentParams::TileMatrix {
+                    dense_columns: tiles.dense_columns,
+                    categorical: [x_axis.categories.is_some(), y_axis.categories.is_some()],
+                }
+            }
             _ => FitExtentParams::Columns,
         };
         series.push(FitSeriesStamp {
@@ -559,7 +650,10 @@ pub(super) fn begin_series_fit_extent_from_pool(
                         current_extent_handle(pool, "vector u", u)?,
                         current_extent_handle(pool, "vector v", v)?,
                     ],
-                    factor as f32,
+                    {
+                        let (tail, tip) = vector_arrow_factors(factor, style.pivot);
+                        (tail as f32, tip as f32)
+                    },
                 )
                 .map(Some)
         }
@@ -617,19 +711,12 @@ pub(super) fn begin_series_fit_extent_from_pool(
                     crate::gpu_extent::GpuExtentError::ValueCountTooLarge { role, len: cells }
                 })
             };
-            // A hexagonal grid's coordinates were registered with uniform
-            // steps; its hexagons reach past the centres-cells bounds (#134).
+            // A hexagonal grid's hexagons reach past the centres-cells
+            // bounds (#134); the ticket reads its steps with the extent.
             let hexagonal = matches!(
                 matrix.grid_layout,
                 crate::data_config::GridLayout::Hexagonal
-            )
-            .then(|| {
-                Some((
-                    pool.slot(&series.x_column)?.uniform_step?,
-                    pool.slot(&series.y_column)?.uniform_step?,
-                ))
-            })
-            .flatten();
+            );
             engine
                 .begin_field(
                     device,
@@ -642,11 +729,8 @@ pub(super) fn begin_series_fit_extent_from_pool(
                         x_cells: checked_cells("field x cells", x_cells)?,
                         y_cells: checked_cells("field y cells", y_cells)?,
                     },
+                    hexagonal,
                 )
-                .map(|ticket| match hexagonal {
-                    Some((x_step, y_step)) => ticket.with_hexagonal_overhang(x_step, y_step),
-                    None => ticket,
-                })
                 .map(Some)
         }
     }
@@ -916,9 +1000,9 @@ impl Renderer {
                 crate::init::prewarm_compute_entries_js(
                     &self.device,
                     "renderer.category_stack",
-                    data_render::BAR_SHADER_BY_SET
+                    &data_render::BAR_SHADER_BY_SET
                         .of(self.pipelines.shaders.set)
-                        .source,
+                        .source(),
                     &[(
                         data_render::CATEGORY_STACK_FIT_LABEL,
                         data_render::CategoryStackFit::ENTRY,
@@ -936,7 +1020,7 @@ impl Renderer {
 
     /// Whether a registered chart's fit needs the stacked category-bar
     /// reduction and it is not created yet (#466).
-    fn category_stack_fit_missing(&self) -> bool {
+    pub(in crate::renderer) fn category_stack_fit_missing(&self) -> bool {
         self.pipelines.category_stack_fit.is_none() && self.any_chart_draws_stacked_bars()
     }
 
@@ -1417,6 +1501,9 @@ impl Renderer {
                     else {
                         continue;
                     };
+                    if !cfg!(feature = "bar") {
+                        continue;
+                    }
                     let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
                     if !(x || y) {
                         continue;
@@ -1488,7 +1575,7 @@ impl Renderer {
                 // its columns' statistics, as `Chart::auto_fit_layer_union`
                 // fits it.
                 for item in &state.series {
-                    if item.render_type.range_bars().is_none() {
+                    if !cfg!(feature = "bar") || item.render_type.range_bars().is_none() {
                         continue;
                     }
                     let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
@@ -1508,11 +1595,31 @@ impl Renderer {
                         y_extent.union(&along_y);
                     }
                 }
+                // A ribbon fits its along axis to its ends' bounds and its
+                // lane axis to its lanes, as `Chart::auto_fit_layer_union`
+                // fits it (#649).
+                #[cfg(feature = "ribbon")]
+                for item in &state.series {
+                    if item.render_type.ribbon().is_none() {
+                        continue;
+                    }
+                    let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
+                    if !(x || y) {
+                        continue;
+                    }
+                    let (along_x, along_y) = crate::chart::ribbon_extents(&self.pool, item)?;
+                    if x {
+                        x_extent.union(&along_x);
+                    }
+                    if y {
+                        y_extent.union(&along_y);
+                    }
+                }
                 // A box plot fits its value axis to its record's, outliers'
                 // and points' statistics, as `Chart::auto_fit_layer_union`
                 // fits it (#570); its positions sit on a categorical axis.
                 for item in &state.series {
-                    if item.render_type.box_plot().is_none() {
+                    if !cfg!(feature = "bar") || item.render_type.box_plot().is_none() {
                         continue;
                     }
                     let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
@@ -1563,10 +1670,36 @@ impl Renderer {
                         y_extent.union(&own_y);
                     }
                 }
-                // A triangle mesh fits from its vertex columns' statistics
-                // (#210): every registered vertex, referenced or not.
+                // A polygon series fits from its vertex columns' statistics
+                // (#650): its ragged column's finite x values and its y
+                // column's, every registered vertex.
                 for item in &state.series {
-                    if item.render_type.tri_mesh().is_none() {
+                    if item.render_type.polygons().is_none() {
+                        continue;
+                    }
+                    let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
+                    if x {
+                        x_extent.union(&crate::chart::Chart::ragged_extent(
+                            &self.pool,
+                            &item.x_column,
+                        )?);
+                    }
+                    if y {
+                        y_extent.union(&crate::chart::Chart::slot_extent(
+                            &self.pool,
+                            &item.y_column,
+                        )?);
+                    }
+                }
+                // A triangle mesh fits from its vertex columns' statistics
+                // (#210): every registered vertex, referenced or not; so
+                // does a molecule from its atom columns' (#560) and a
+                // cartoon from its trace columns' (#562).
+                for item in &state.series {
+                    if item.render_type.tri_mesh().is_none()
+                        && item.render_type.molecule().is_none()
+                        && item.render_type.cartoon().is_none()
+                    {
                         continue;
                     }
                     let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
@@ -1581,6 +1714,23 @@ impl Renderer {
                             &self.pool,
                             &item.y_column,
                         )?);
+                    }
+                }
+                // A tile matrix fits a numeric axis to its cells (#648), as
+                // `Chart::auto_fit_layer_union` fits it.
+                #[cfg(feature = "tile_matrix")]
+                for item in &state.series {
+                    if item.render_type.tile_matrix().is_none() {
+                        continue;
+                    }
+                    let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
+                    let (own_x, own_y) =
+                        crate::chart::tile_matrix_extents(&self.pool, &state.config, item)?;
+                    if x {
+                        x_extent.union(&own_x);
+                    }
+                    if y {
+                        y_extent.union(&own_y);
                     }
                 }
                 chart.auto_fit_layer_extent(layer, &x_extent, &y_extent, padding);
@@ -2253,6 +2403,12 @@ impl Renderer {
 /// the fit and written to the SSOT (`style.level.slot_fraction`). A second
 /// fit over the same document keeps the value. A series whose records or
 /// panel cannot be placed keeps its own.
+/// Without the `energy_levels` feature there are no levels to fit: the
+/// model refuses such a series (#620).
+#[cfg(not(feature = "energy_levels"))]
+fn fit_level_slots(_config: &crate::Config, _series: &mut [SeriesConfig]) {}
+
+#[cfg(feature = "energy_levels")]
 fn fit_level_slots(config: &crate::Config, series: &mut [SeriesConfig]) {
     if !series
         .iter()
@@ -2543,6 +2699,7 @@ fn unset_link_exits(series: &[SeriesConfig]) -> impl Iterator<Item = (usize, usi
     series.iter().enumerate().flat_map(|(k, item)| {
         item.render_type
             .range_links()
+            .filter(|_| cfg!(feature = "bar"))
             .into_iter()
             .flat_map(move |links| {
                 links
@@ -3134,6 +3291,9 @@ fn radial_label_unset(config: &Config, series: &[SeriesConfig], cell: usize) -> 
     let Some(polar) = polar else {
         return false;
     };
+    if !cfg!(feature = "bar") {
+        return false;
+    }
     if polar.radial_label_angle_degrees.is_some() && polar.radius_labels_skipped.is_some() {
         return false;
     }
@@ -3523,7 +3683,8 @@ pub(super) fn draws_stacked_bars(
     layer: crate::LayerRef,
     series: &[SeriesConfig],
 ) -> bool {
-    config.bar_groups_of(layer).mode == crate::data_config::CategoryBarMode::Stacked
+    cfg!(feature = "bar")
+        && config.bar_groups_of(layer).mode == crate::data_config::CategoryBarMode::Stacked
         && series.iter().any(|item| {
             item.render_type.category_bars().is_some()
                 && config.layer_of_series(&item.series_id) == layer
@@ -3716,6 +3877,9 @@ fn leads_category_bar_group(
     series: &[SeriesConfig],
     item: &SeriesConfig,
 ) -> Option<crate::LayerRef> {
+    if !cfg!(feature = "bar") {
+        return None;
+    }
     item.render_type.category_bars()?;
     let own = config.layer_of_series(&item.series_id);
     let leader = series.iter().find(|other| {
@@ -3723,4 +3887,20 @@ fn leads_category_bar_group(
             && config.layer_of_series(&other.series_id) == own
     })?;
     std::ptr::eq(leader, item).then_some(own)
+}
+
+/// The factors of a `Data`-scaled point vector's tail and tip along its
+/// components (#712): the arrow `factor * (u, v)` long, shifted by its
+/// pivot so the tail, the middle or the tip sits on the anchor, as the
+/// arrow fragment places it (`arrow.wgsl`).
+pub(crate) fn vector_arrow_factors(
+    factor: f64,
+    pivot: crate::data_config::VectorPivot,
+) -> (f64, f64) {
+    use crate::data_config::VectorPivot;
+    match pivot {
+        VectorPivot::Tail => (0.0, factor),
+        VectorPivot::Middle => (-0.5 * factor, 0.5 * factor),
+        VectorPivot::Tip => (-factor, 0.0),
+    }
 }

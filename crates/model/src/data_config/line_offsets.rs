@@ -126,8 +126,12 @@ impl DataRenderType {
             | DataRenderType::BoxPlot(_)
             | DataRenderType::RangeBars(_)
             | DataRenderType::RangeLinks(_)
+            | DataRenderType::Ribbon(_)
             | DataRenderType::EnergyLevels(_)
             | DataRenderType::TriMesh(_)
+            | DataRenderType::Polygons(_)
+            | DataRenderType::Molecule(_)
+            | DataRenderType::Cartoon(_)
             | DataRenderType::Feynman(_)
             // A monotonic group's channels share its x grid, not offsets
             // (#271).
@@ -138,7 +142,10 @@ impl DataRenderType {
             // A ternary chart has no line offsets.
             | DataRenderType::Ternary(_)
             // Nor has a parallel chart.
-            | DataRenderType::Parallel(_) => false,
+            | DataRenderType::Parallel(_)
+            // A tree's edges join its nodes, not samples in order (#646).
+            | DataRenderType::Tree(_) => false,
+            | DataRenderType::TileMatrix(_) => false,
         }
     }
 

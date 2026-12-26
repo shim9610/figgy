@@ -14,13 +14,27 @@ pub(in crate::renderer) trait ColumnRegistration {
         self.column_len(id).is_some()
     }
 
-    /// The uniform step of resident column `id`'s values
-    /// (`ColumnSlot::uniform_step`, #134); `None` for a streamed column.
-    fn uniform_step(&self, id: &str) -> Option<f64>;
-
     /// The statistics of resident triangle index column `id` (#210); `None`
     /// when `id` is not one. Triangle columns are resident only.
     fn triangle_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TriangleStats>;
+
+    /// The statistics of resident tree column `id` (#646); `None` when
+    /// `id` is not one. Tree columns are resident only.
+    fn tree_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TreeStats>;
+
+    /// The smallest and largest finite value of resident column `id` (its
+    /// scalar statistics); `None` for a streamed or unknown column.
+    fn value_range(&self, id: &str) -> Option<(f64, f64)>;
+
+    /// The statistics of resident ragged column `id` (#650); `None` when
+    /// `id` is not one. Ragged columns are resident only.
+    fn ragged_stats(&self, id: &str) -> Option<crate::data_render::column_pool::RaggedStats>;
+
+    /// Whether `id` names a streamed column (rule 8: new features refuse
+    /// them).
+    fn is_streamed(&self, _id: &str) -> bool {
+        false
+    }
 }
 
 impl ColumnRegistration for ColumnPool {
@@ -37,14 +51,22 @@ impl ColumnRegistration for ColumnPool {
         self.record(id).is_some() || self.ragged(id).is_some()
     }
 
-    fn uniform_step(&self, id: &str) -> Option<f64> {
-        self.slot(id)
-            .filter(|_| !self.is_member_column(id))
-            .and_then(|slot| slot.uniform_step)
-    }
-
     fn triangle_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TriangleStats> {
         ColumnPool::triangle_stats(self, id)
+    }
+
+    fn tree_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TreeStats> {
+        ColumnPool::tree_stats(self, id)
+    }
+
+    fn value_range(&self, id: &str) -> Option<(f64, f64)> {
+        self.slot(id)
+            .filter(|_| !self.is_member_column(id))
+            .map(|slot| (slot.min, slot.max))
+    }
+
+    fn ragged_stats(&self, id: &str) -> Option<crate::data_render::column_pool::RaggedStats> {
+        ColumnPool::ragged_stats(self, id)
     }
 }
 
@@ -60,15 +82,27 @@ impl ColumnRegistration for (&ColumnPool, &HashMap<ColumnId, RegisteredStreamCol
         self.0.contains_composite(id)
     }
 
-    fn uniform_step(&self, id: &str) -> Option<f64> {
+    fn triangle_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TriangleStats> {
+        self.0.triangle_stats(id)
+    }
+
+    fn tree_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TreeStats> {
+        self.0.tree_stats(id)
+    }
+
+    fn value_range(&self, id: &str) -> Option<(f64, f64)> {
         if self.1.contains_key(id) {
             return None;
         }
-        self.0.uniform_step(id)
+        self.0.value_range(id)
     }
 
-    fn triangle_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TriangleStats> {
-        self.0.triangle_stats(id)
+    fn ragged_stats(&self, id: &str) -> Option<crate::data_render::column_pool::RaggedStats> {
+        self.0.ragged_stats(id)
+    }
+
+    fn is_streamed(&self, id: &str) -> bool {
+        self.1.contains_key(id)
     }
 }
 
@@ -109,6 +143,15 @@ pub(in crate::renderer) fn validate_axis_view_state(
         return Err(FiggyError::InvalidConfig {
             field,
             kind: crate::RuleKind::ProbabilityAxisBounds,
+        });
+    }
+    if matches!(axis.scale, AxisScale::WebMercator)
+        && !(axis.min >= -AxisScale::MERCATOR_MAX_LATITUDE
+            && axis.max <= AxisScale::MERCATOR_MAX_LATITUDE)
+    {
+        return Err(FiggyError::InvalidConfig {
+            field,
+            kind: crate::RuleKind::WebMercatorAxisBounds,
         });
     }
     Ok(())

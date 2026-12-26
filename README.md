@@ -113,6 +113,20 @@ images are actual native renderer output. GIFs show exported animation frames.
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#probability-paper"><img src="crates/renderer/assets/thumbs/gallery-probability.png" alt="Probability paper" width="160"></a><br><sub>Probability paper</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#parallel-coordinates"><img src="crates/renderer/assets/thumbs/gallery-parallel.png" alt="Parallel coordinates of a hyperparameter sweep" width="160"></a><br><sub>Parallel coordinates</sub></td>
 </tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#manhattan-plot"><img src="crates/renderer/assets/thumbs/gallery-manhattan.png" alt="Manhattan plot of a genome-wide association study" width="160"></a><br><sub>Manhattan plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#qq-plot"><img src="crates/renderer/assets/thumbs/gallery-qq.png" alt="QQ plot of the association p-values" width="160"></a><br><sub>QQ plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#genome-browser-tracks"><img src="crates/renderer/assets/thumbs/gallery-genome-tracks.png" alt="Gene models over RNA-seq coverage in a 400 kb window of chromosome 7" width="160"></a><br><sub>Genome browser tracks</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#volcano-plot"><img src="crates/renderer/assets/thumbs/gallery-volcano.png" alt="Volcano plot of a differential expression study" width="160"></a><br><sub>Volcano plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#ma-plot"><img src="crates/renderer/assets/thumbs/gallery-ma.png" alt="MA plot of the same study" width="160"></a><br><sub>MA plot</sub></td>
+</tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#single-cell-embedding-by-cluster"><img src="crates/renderer/assets/thumbs/gallery-umap-clusters.png" alt="One million cells of a single-cell embedding coloured by cluster" width="160"></a><br><sub>Single-cell clusters</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#single-cell-embedding-by-expression"><img src="crates/renderer/assets/thumbs/gallery-umap-expression.png" alt="The same cells coloured by one gene's expression" width="160"></a><br><sub>Single-cell expression</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#oncoprint"><img src="crates/renderer/assets/thumbs/gallery-oncoprint.png" alt="Oncoprint of alterations in 12 genes across 48 tumours" width="160"></a><br><sub>Oncoprint</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#upset-plot"><img src="crates/renderer/assets/thumbs/gallery-upset.png" alt="UpSet plot of four gene lists" width="160"></a><br><sub>UpSet plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#single-cell-dot-plot"><img src="crates/renderer/assets/thumbs/gallery-dotplot.png" alt="Dot plot of marker genes by cell type" width="160"></a><br><sub>Single-cell dot plot</sub></td>
+</tr>
 </table>
 
 ### [Layouts and annotations](crates/renderer/gallery/layouts.md)
@@ -174,7 +188,10 @@ give the reproduction commands.
 | Polar plots | (angle, radius) columns and `Config.polar`; heatmaps and contours draw as annular cells | [Polar](crates/renderer/POLAR.md) · [Heatmaps](crates/renderer/POLAR.md#heatmaps-and-contours) |
 | Ternary plots | Three component columns per `Ternary` series and `Config.ternary`; region fills of the polygons a series outlines | [Ternary](crates/renderer/TERNARY.md) |
 | Triangle meshes (tripcolor, tricontour, trisurf) | Vertex coordinate and value columns and a triangle index column (`TriMesh`, `Renderer::upsert_triangles`): the host's triangulation, a colour field and contour lines over it; with `Config.view_3d` and a `z_column` a surface in the box | [Triangle meshes](crates/renderer/TRIMESH.md) |
+| Filled polygons (cell boundaries, regions) | A ragged vertex x column and a y column (`Polygons`, `Renderer::upsert_ragged`): many polygons with holes (even-odd), in painter's order, coloured singly, by value through the colourbar or by category, with an optional outline | [Polygon series](crates/model/src/polygon.rs) |
 | 3D surfaces | A heatmap's grid or a triangle mesh drawn as a surface in a box with `Config.view_3d`, with points and trajectories from a `z_column`, and vector fields as arrows along `(u, v, w)` | [Surface](crates/renderer/SURFACE.md) |
+| Molecules (ball-and-stick, spacefill, licorice) | Atom coordinate, element and optional radius, chain, residue and value columns, and the host's bonds as two atom index columns (`Molecule`), in the box of a 3D chart; atoms and bonds are ray-cast sphere and cylinder impostors | [Molecules](crates/renderer/MOLECULE.md) · [molecule_dna.rs](crates/renderer/examples/molecule_dna.rs) |
+| Cartoons (coil, helices, strands, nucleic acids) | One trace atom per residue, the host's secondary-structure codes and an optional chain column (`Cartoon`), in the box of a 3D chart; tubes, ribbons, cylinders and arrows built in the vertex shader from the trace | [Cartoons](crates/renderer/MOLECULE.md#cartoon) · [cartoon_complex.rs](crates/renderer/examples/cartoon_complex.rs) |
 | Categorical bars | A categorical axis, category positions and one value column per bar series (`CategoryBars`); legacy `CategoricalChart` documents open through `Config::from_categorical`; on a polar chart the bars are a rose | [Bars](crates/renderer/CATEGORICAL.md) · [Roses](crates/renderer/POLAR.md#roses-polar-bars) |
 | Box plots, violins, rainclouds | A categorical axis, category positions, one record of supplied box statistics and one ragged outlier column per box series (`BoxPlot`), with the host's density curves as ragged columns for violins and two point columns for raw points; legacy `BoxPlotChart` documents open through `Config::from_boxplot` | [Boxes](crates/renderer/BOXPLOT.md) |
 | Waterfalls, candlesticks, Gantt charts | A position column and start and end columns per range bar series (`RangeBars`), with optional low/high, total-flag or state and progress columns | [Range bars](crates/renderer/RANGEBARS.md) |
@@ -386,7 +403,7 @@ animations and interactive examples.
 |---|---|
 | Draw in a native window | [winit_simple.rs](crates/renderer/examples/winit_simple.rs) |
 | Draw in a window and pick what is clicked | [winit_pick.rs](crates/renderer/examples/winit_pick.rs) |
-| Embed in egui | [egui_embed.rs](examples/egui/examples/egui_embed.rs) in the [egui example crate](examples/egui/README.md) |
+| Embed in egui | The [egui_figure](crates/egui/README.md) widgets: live monotonic plots, line, scatter, bar, box, candle and heatmap charts with annotations, polar plots, radar charts, pies and 3D plots, styles from `egui::Visuals`; [egui_embed.rs](examples/egui/examples/egui_embed.rs) in the [egui example crate](examples/egui/README.md) |
 | Edit pies or donuts | [Native editors](crates/renderer/examples/README.md#interactive-examples) |
 | Connect picking, dragging and plot-area resizing | [Interaction guide](crates/renderer/INTERACTION.md) |
 | Fit margins, title offsets and label formats so labels and titles do not overlap | `layout::auto_layout` in the [convenience helpers](crates/renderer/API.md#direct-ssot-edits-and-convenience-helpers); `autoLayout(config)` in the browser |
@@ -403,10 +420,11 @@ WebGPU. [`crates/web`](crates/web/README.md) is figgy's **browser product**: the
 wasm-bindgen wrapper and the `<figgy-chart>` custom element, which connect a
 canvas, events and async calls. It is developed alongside the renderer and has
 wrapper methods for every renderer feature. Its JavaScript API is its own,
-separate from the Rust library's API. The `FiggyChart` export and the
-`<figgy-chart>` element cover Cartesian charts (categorical bars and box plots
+separate from the Rust library's API. One `FiggyPage` owns the device, the
+renderer and the columns of every chart on a page (#722). Its charts
+(`page.chart(id)`) and the `<figgy-chart>` element cover Cartesian charts (categorical bars and box plots
 included) and polar charts (radar charts included, through
-`setRadarDocument`). `FiggyBoundedChart`, the radial chart host, covers pies
+`setRadarDocument`). Its radial charts (`page.radial(id)`) cover pies
 and donuts; your page handles their canvas events. Every export uses
 camelCase names, takes and returns objects, and ships TypeScript
 declarations. The wrapper is the Cargo package `figgy`, built from
@@ -424,7 +442,7 @@ part of the `figgy-renderer` crate or the browser product.
 | Native setup, data adapters, embedding and export | [Usage](crates/renderer/USAGE.md) |
 | Axes, labels, legends, series and color maps | [Configuration reference](crates/renderer/CONFIG.md) |
 | Pies/donuts · categorical bars · box plots · range bars · radar · polar · histograms | [Radial](crates/renderer/RADIAL.md) · [Bars](crates/renderer/CATEGORICAL.md) · [Boxes](crates/renderer/BOXPLOT.md) · [Range bars](crates/renderer/RANGEBARS.md) · [Radar](crates/renderer/RADAR.md) · [Polar](crates/renderer/POLAR.md) · [Histograms](crates/renderer/HISTOGRAM.md) |
-| Ternary plots · 3D surfaces · triangle meshes · Feynman diagrams · monotonic-x lines | [Ternary](crates/renderer/TERNARY.md) · [Surface](crates/renderer/SURFACE.md) · [Triangle meshes](crates/renderer/TRIMESH.md) · [Feynman](crates/renderer/FEYNMAN.md) · [Monotonic-x lines](crates/model/MONOTONIC.md) |
+| Ternary plots · 3D surfaces · triangle meshes · molecules · Feynman diagrams · monotonic-x lines | [Ternary](crates/renderer/TERNARY.md) · [Surface](crates/renderer/SURFACE.md) · [Triangle meshes](crates/renderer/TRIMESH.md) · [Molecules and cartoons](crates/renderer/MOLECULE.md) · [Feynman](crates/renderer/FEYNMAN.md) · [Monotonic-x lines](crates/model/MONOTONIC.md) |
 | Ownership, prepared frames and API compatibility | [API contracts](crates/renderer/API.md) |
 | Memory flow, caching, streaming and shader details | [Architecture](crates/renderer/ARCHITECTURE.md) |
 | Source versions and migration notes | [Changelog](CHANGELOG.md) |

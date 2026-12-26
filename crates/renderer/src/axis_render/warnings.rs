@@ -8,7 +8,7 @@ use super::*;
 // it without bound. `tick_warnings` reports those substitutions by asking the
 // walkers' own guards (`major_spacing_rejection`, `drawn_minor_count`,
 // `effective_log_decade_step`) and the draw path's own gates
-// (`timestamp_tick_plan`, `drawn_colorbar`, the adaptive log policy) rather
+// (`timestamp_tick_plan`, `drawn_colorbar_options`, the adaptive log policy) rather
 // than restating them.
 
 /// The tick settings the axis raster of `config` replaces with ones it can
@@ -38,9 +38,9 @@ pub(crate) fn tick_warnings(config: &Config) -> Vec<RenderWarning> {
 /// has a plan does not depend on the measure ([`timestamp_plan_sides`]).
 pub(crate) fn raster_tick_warnings(config: &Config, planned: [bool; 4]) -> Vec<RenderWarning> {
     let mut out = Vec::new();
-    let Ok(da) = config.data_area() else {
+    if config.data_area().is_err() {
         return out;
-    };
+    }
     for (which, axis, side) in [
         (WarningAxis::BottomX, &config.bottom_x, Side::Bottom),
         (WarningAxis::TopX, &config.top_x, Side::Top),
@@ -55,7 +55,7 @@ pub(crate) fn raster_tick_warnings(config: &Config, planned: [bool; 4]) -> Vec<R
         push_walker_warnings(&mut out, which, axis);
     }
     // The colourbar walks the numeric walkers directly (no calendar plan).
-    if let Some((bar, _)) = drawn_colorbar(config, &da) {
+    if let Some(bar) = drawn_colorbar_options(config) {
         push_walker_warnings(&mut out, WarningAxis::ColorBar, &bar.axis);
     }
     out
@@ -74,7 +74,8 @@ pub(super) fn push_walker_warnings(
         return;
     }
     match axis.scale {
-        AxisScale::Linear => {
+        // A Web Mercator axis walks degrees on the linear grid (#699).
+        AxisScale::Linear | AxisScale::WebMercator => {
             // Both linear walkers draw nothing on any other range.
             if !walkable_range(axis) {
                 return;

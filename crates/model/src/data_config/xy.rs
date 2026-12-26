@@ -980,3 +980,20 @@ pub enum ScatterShape {
     OctagonFilled,
     StarFilled,
 }
+
+/// Without the `errorbar` feature a series with error bars is refused by
+/// name (#620).
+#[cfg(all(test, feature = "helpers", not(feature = "errorbar")))]
+#[test]
+fn an_error_bar_series_is_refused_without_the_feature() {
+    let config = crate::defaults::config();
+    let series = vec![SeriesConfig::scatter("e", "x", "y").y_errors("dy")];
+    let error = config.validate_series(&series).unwrap_err();
+    assert_eq!(error.series_id.as_deref(), Some("e"));
+    assert_eq!(
+        error.kind,
+        crate::RuleKind::FeatureDisabled {
+            feature: "errorbar".into()
+        }
+    );
+}

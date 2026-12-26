@@ -35,6 +35,9 @@ pub struct PdfFile {
     pub content: Vec<u8>,
     /// The page's images by resource name.
     pub images: BTreeMap<String, PdfImage>,
+    /// The page's forms (#752: an emphasis pass's transparency group) by
+    /// resource name: their inflated content streams.
+    pub forms: BTreeMap<String, Vec<u8>>,
     /// The alpha bytes of the page's ExtGStates.
     pub alphas: Vec<u8>,
     /// Bytes of the file outside the image streams.
@@ -264,11 +267,18 @@ pub fn read(pdf: &[u8]) -> PdfFile {
     let xobjects = &page[page.find("/XObject <<").unwrap() + 11..];
     let xobjects = &xobjects[..xobjects.find(">>").unwrap()];
     let mut images = BTreeMap::new();
+    let mut forms = BTreeMap::new();
     let mut image_bytes = 0;
     let mut names = xobjects.split('/').filter(|s| !s.trim().is_empty());
     for entry in names.by_ref() {
         let (name, target) = entry.trim().split_once(' ').unwrap();
         let image = &objects[&reference(target)];
+        if image.dict.contains("/Subtype /Form") {
+            assert!(image.dict.contains("/Group << /S /Transparency /I true >>"));
+            assert!(image.dict.contains("/Filter /FlateDecode"));
+            forms.insert(name.to_owned(), inflate(image.stream.as_ref().unwrap()));
+            continue;
+        }
         let mask_number = reference(value(&image.dict, "/SMask").expect("a soft mask"));
         let mask = &objects[&mask_number];
         let int = |dict: &str, key: &str| value(dict, key).unwrap().parse::<u32>().unwrap();
@@ -330,6 +340,7 @@ pub fn read(pdf: &[u8]) -> PdfFile {
         objects,
         content,
         images,
+        forms,
         alphas,
         other_bytes: pdf.len() - image_bytes,
     }

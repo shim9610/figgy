@@ -1,16 +1,17 @@
 #![cfg(target_arch = "wasm32")]
 
-//! The radial chart's editor calls in a real browser (#313): a radial chart
-//! on a `FiggyChart`'s device (one device, one ledger, the parent's and the
-//! child's disposal and a device loss), the export background override at
+//! The radial chart's editor calls in a real browser (#313): radial charts
+//! on a chart's page (#722: one device, one renderer, one ledger, a chart
+//! removed during an export and a device loss), the export background override at
 //! DPR 1 and 2 and two export scales, the generated slice labels after a
 //! value or format edit with a save and reopen, the decoration position
 //! reset, the read-only annotation preview at DPR 1 and 2 (#334), and the
 //! `dashboard-dark` theme drawn and exported (#530).
 
-use figgy::{FiggyChart, FiggyRadialChart};
 use renderer::Color;
 use renderer::{RadialChart, RadialLabelFormat, RadialLabels, RadialSlice};
+use support::PageChart;
+use support::PageRadial;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
@@ -58,8 +59,8 @@ fn document() -> String {
     serde_json::to_string(&chart()).unwrap()
 }
 
-async fn radial(dpr: u32) -> FiggyRadialChart {
-    FiggyRadialChart::create(
+async fn radial(dpr: u32) -> PageRadial {
+    PageRadial::create(
         canvas(dpr),
         "radial",
         support::js_text(&document()),
@@ -70,7 +71,7 @@ async fn radial(dpr: u32) -> FiggyRadialChart {
     .unwrap()
 }
 
-fn read(chart: &FiggyRadialChart) -> RadialChart {
+fn read(chart: &mut PageRadial) -> RadialChart {
     serde_json::from_str(&chart.get_document_json().unwrap()).unwrap()
 }
 
@@ -100,22 +101,10 @@ fn devices_requested() -> u32 {
         .unwrap() as u32
 }
 
-fn total_bytes(parent: &FiggyChart) -> u64 {
+fn total_bytes(parent: &mut PageChart) -> u64 {
     let status: serde_json::Value =
         serde_json::from_str(&support::text_of(&parent.gpu_memory_status().unwrap())).unwrap();
     status["total_bytes"].as_u64().unwrap()
-}
-
-/// Poll `future` once, so the work it starts is submitted before the test
-/// goes on, and hand it back to be awaited (or dropped) later.
-fn started<F: std::future::Future>(future: F) -> std::pin::Pin<Box<F>> {
-    let mut future = Box::pin(future);
-    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-    assert!(
-        future.as_mut().poll(&mut context).is_pending(),
-        "the export waits for the GPU"
-    );
-    future
 }
 
 /// The PNG's size and its straight-alpha RGBA at physical pixels `points`,
@@ -156,154 +145,188 @@ fn message(error: &JsValue) -> String {
         .unwrap_or_default()
 }
 
-// --- 1. One device with the Cartesian chart ---
+// --- 1. Radial charts on a chart's page ---
 
-/// Switching between a Cartesian chart and radial charts on its device
-/// requests one device, and each radial chart charges the parent's ledger;
-/// disposing a radial chart, from Rust or from JS (`free()`), leaves the
-/// parent drawing and exporting.
+/// Radial charts added to a page beside a Cartesian chart (#722) draw
+/// through the page's one renderer: no second device, the radial pipelines
+/// compiled once for the page, each radial chart on the page's ledger.
+/// Removing a radial chart leaves the Cartesian chart drawing and
+/// exporting; chart calls and radial calls refuse each other's ids.
 #[wasm_bindgen_test(async)]
-async fn radial_charts_on_a_cartesian_device_share_one_device_and_ledger() {
+async fn radial_charts_on_a_chart_page_share_its_renderer_and_ledger() {
     count_devices();
-    let mut parent = FiggyChart::create(canvas(1)).await.unwrap();
+    let mut parent = PageChart::create(canvas(1)).await.unwrap();
     assert_eq!(devices_requested(), 1);
-    let alone = total_bytes(&parent);
+    let alone = total_bytes(&mut parent);
     for round in 0..3 {
-        let mut child = FiggyRadialChart::create_on_device_of(
-            &parent,
+        support::add_radial(
+            &mut parent.page,
+            "child",
             canvas(1),
-            "radial".into(),
-            document(),
+            "radial",
+            support::js_text(&document()),
             SIZE.0,
             SIZE.1,
         )
         .await
         .unwrap();
-        child.first_frame_ready().await.unwrap();
+        support::radial_first_frame_ready(&mut parent.page, "child")
+            .await
+            .unwrap();
         assert_eq!(devices_requested(), 1, "round {round}: no second device");
         assert!(
-            total_bytes(&parent) > alone,
-            "round {round}: the radial frame is on the parent's ledger"
+            parent
+                .page
+                .begin_prewarm(None, "radial", None)
+                .unwrap()
+                .is_done(),
+            "round {round}: the radial pipelines stay compiled on the page"
         );
-        let png = child.export_png(1.0).await.unwrap();
+        assert!(
+            total_bytes(&mut parent) > alone,
+            "round {round}: the radial frame is on the page's ledger"
+        );
+        let png: js_sys::Uint8Array = support::export_chart(&mut parent.page, "child", "png", 1.0)
+            .await
+            .unwrap()
+            .into();
         assert!(png.length() > 0);
-        drop(child);
+        let error = parent.page.frame("child").err().unwrap();
+        assert_eq!(code(&error).as_deref(), Some("wrong_kind"), "{error:?}");
+        let error = parent.page.radial_frame(&parent.id).err().unwrap();
+        assert_eq!(code(&error).as_deref(), Some("wrong_kind"), "{error:?}");
+        assert!(parent.page.remove_chart("child").unwrap());
         parent.frame().unwrap();
         parent.first_frame_ready().await.unwrap();
         assert!(parent.export_png(1.0).await.unwrap().length() > 0);
     }
-    // The JS form: a promise of the chart, disposed with `free()`.
-    let promise = FiggyRadialChart::create_on(
-        &parent,
-        canvas(2),
-        "radial".into(),
-        support::js_text(&document()),
-        SIZE.0,
-        SIZE.1,
-    );
-    let child = JsFuture::from(promise.unwrap()).await.unwrap();
-    assert!(child.is_object());
-    assert_eq!(devices_requested(), 1);
-    let free: js_sys::Function = js_sys::Reflect::get(&child, &"free".into())
-        .unwrap()
-        .dyn_into()
+    // An id on the page, a family that is not radial and an invalid
+    // document are refused.
+    let id = parent.id.clone();
+    let error = parent
+        .page
+        .add_radial_chart(
+            id,
+            canvas(1),
+            "radial",
+            support::js_text(&document()),
+            SIZE.0,
+            SIZE.1,
+        )
+        .err()
         .unwrap();
-    free.call0(&child).unwrap();
-    parent.frame().unwrap();
-    parent.first_frame_ready().await.unwrap();
-    // A family that is not radial, and an invalid document, reject.
-    let promise = FiggyRadialChart::create_on(
-        &parent,
-        canvas(1),
-        "radar".into(),
-        support::js_text(&document()),
-        SIZE.0,
-        SIZE.1,
-    );
-    let error = JsFuture::from(promise.unwrap()).await.unwrap_err();
+    assert_eq!(code(&error).as_deref(), Some("duplicate_id"), "{error:?}");
+    let error = parent
+        .page
+        .add_radial_chart(
+            "child".into(),
+            canvas(1),
+            "radar",
+            support::js_text(&document()),
+            SIZE.0,
+            SIZE.1,
+        )
+        .err()
+        .unwrap();
     assert!(message(&error).contains("setRadarDocument"), "{error:?}");
-    let error = FiggyRadialChart::create_on_device_of(
-        &parent,
-        canvas(1),
-        "radial".into(),
-        document(),
-        100,
-        100,
-    )
-    .await
-    .err()
-    .unwrap();
+    let error = parent
+        .page
+        .add_radial_chart(
+            "child".into(),
+            canvas(1),
+            "radial",
+            support::js_text(&document()),
+            100,
+            100,
+        )
+        .err()
+        .unwrap();
     assert!(message(&error).contains("160x160"), "{error:?}");
+    assert_eq!(parent.page.chart_ids(), vec![parent.id.clone()]);
     assert_eq!(devices_requested(), 1);
 }
 
-/// Disposing the parent while a child's export is pending does not cancel
-/// it; dropping a child's pending export and the child leaves the parent
-/// working.
+/// An export step holds no chart (#722): removing the Cartesian chart while
+/// a radial export is in flight leaves the export whole, and an export
+/// dropped between its steps leaves the page working.
 #[wasm_bindgen_test(async)]
-async fn disposing_either_chart_during_a_pending_export() {
-    let parent = FiggyChart::create(canvas(1)).await.unwrap();
-    let mut child = FiggyRadialChart::create_on_device_of(
-        &parent,
+async fn removing_a_chart_during_a_pending_export() {
+    let mut parent = PageChart::create(canvas(1)).await.unwrap();
+    let page = &mut parent.page;
+    support::add_radial(
+        page,
+        "child",
         canvas(1),
-        "radial".into(),
-        document(),
+        "radial",
+        support::js_text(&document()),
         SIZE.0,
         SIZE.1,
     )
     .await
     .unwrap();
-    let expected = child.export_png(1.0).await.unwrap().to_vec();
-    let pending = started(child.export_png(1.0));
-    drop(parent);
-    let bytes = pending.await.unwrap().to_vec();
+    let expected: js_sys::Uint8Array = support::export_chart(page, "child", "png", 1.0)
+        .await
+        .unwrap()
+        .into();
+    let mut step = page.begin_export("child", "png", 1.0).unwrap();
+    assert_eq!(step.next(), "wait", "the export waits for the GPU");
+    assert!(page.remove_chart(&parent.id).unwrap());
+    step.wait().await.unwrap();
+    assert_eq!(step.next(), "png");
     assert_eq!(
-        bytes, expected,
-        "the parent's disposal left the export whole"
+        step.take_png().unwrap().to_vec(),
+        expected.to_vec(),
+        "the removal left the export whole"
     );
-    child.frame().unwrap();
-    child.first_frame_ready().await.unwrap();
+    support::radial_first_frame_ready(page, "child")
+        .await
+        .unwrap();
 
-    let mut parent = FiggyChart::create(canvas(1)).await.unwrap();
-    let mut child = FiggyRadialChart::create_on_device_of(
-        &parent,
+    let mut parent = PageChart::create(canvas(1)).await.unwrap();
+    support::add_radial(
+        &mut parent.page,
+        "child",
         canvas(1),
-        "radial".into(),
-        document(),
+        "radial",
+        support::js_text(&document()),
         SIZE.0,
         SIZE.1,
     )
     .await
     .unwrap();
-    let pending = started(child.export_png(2.0));
-    drop(pending);
-    drop(child);
+    let step = parent.page.begin_export("child", "png", 2.0).unwrap();
+    drop(step);
+    assert!(parent.page.remove_chart("child").unwrap());
     parent.frame().unwrap();
     parent.first_frame_ready().await.unwrap();
     assert!(parent.export_png(1.0).await.unwrap().length() > 0);
 }
 
-/// A lost device fails the radial child and the Cartesian parent alike.
+/// A lost device fails the radial chart and the Cartesian chart on the
+/// page alike.
 #[wasm_bindgen_test(async)]
-async fn a_device_loss_reaches_the_radial_child_and_the_parent() {
+async fn a_device_loss_reaches_the_radial_chart_and_the_chart() {
     count_devices();
-    let mut parent = FiggyChart::create(canvas(1)).await.unwrap();
-    let mut child = FiggyRadialChart::create_on_device_of(
-        &parent,
+    let mut parent = PageChart::create(canvas(1)).await.unwrap();
+    support::add_radial(
+        &mut parent.page,
+        "child",
         canvas(1),
-        "radial".into(),
-        document(),
+        "radial",
+        support::js_text(&document()),
         SIZE.0,
         SIZE.1,
     )
     .await
     .unwrap();
-    child.first_frame_ready().await.unwrap();
+    support::radial_first_frame_ready(&mut parent.page, "child")
+        .await
+        .unwrap();
     js_sys::eval("globalThis.__devices.last.destroy()").unwrap();
     // The browser reports the loss asynchronously.
     let start = js_sys::Date::now();
     let error = loop {
-        match child.export_png(1.0).await {
+        match support::export_chart(&mut parent.page, "child", "png", 1.0).await {
             Err(error) => break error,
             Ok(_) => {
                 assert!(
@@ -317,7 +340,7 @@ async fn a_device_loss_reaches_the_radial_child_and_the_parent() {
     assert!(!message(&error).is_empty(), "{error:?}");
     assert!(
         parent.export_png(1.0).await.is_err(),
-        "the parent's export fails on the lost device too"
+        "the chart's export fails on the lost device too"
     );
 }
 
@@ -333,7 +356,7 @@ async fn an_export_background_override_changes_only_the_export() {
         chart.step_selection(1, 0).unwrap();
         chart.frame().unwrap();
         let before = chart.get_document_json().unwrap();
-        assert!(read(&chart).interaction.selected.is_some());
+        assert!(read(&mut chart).interaction.selected.is_some());
         let corner = (0.005, 0.005);
         let slice = (0.5, 0.62);
         for scale in [1.0, 2.0] {
@@ -410,7 +433,7 @@ fn texts(chart: &RadialChart) -> Vec<Option<String>> {
 #[wasm_bindgen_test(async)]
 async fn generated_labels_follow_an_edit_and_user_text_stays() {
     let mut chart = radial(1).await;
-    let opened = read(&chart);
+    let opened = read(&mut chart);
     assert_eq!(
         texts(&opened),
         [Some("A\n25%".into()), Some("B\n75%".into())]
@@ -429,12 +452,12 @@ async fn generated_labels_follow_an_edit_and_user_text_stays() {
         )
         .unwrap();
     assert_eq!(
-        texts(&read(&chart)),
+        texts(&read(&mut chart)),
         [Some("A\n50%".into()), Some("B\n50%".into())]
     );
 
     // A host's own text on A, then a format, precision and suffix edit.
-    let mut edited = read(&chart);
+    let mut edited = read(&mut chart);
     edited.slices[0].set_text(Some("Mine".into()));
     edited.label_format = RadialLabelFormat::ValuePercent;
     edited.label_decimals = 1;
@@ -446,7 +469,7 @@ async fn generated_labels_follow_an_edit_and_user_text_stays() {
             size.1,
         )
         .unwrap();
-    let read_back = read(&chart);
+    let read_back = read(&mut chart);
     assert_eq!(
         texts(&read_back),
         [Some("Mine".into()), Some("25 kg (50%)".into())]
@@ -457,7 +480,7 @@ async fn generated_labels_follow_an_edit_and_user_text_stays() {
     // Save and reopen: the marker survives, so a later edit still
     // regenerates B and keeps A.
     let saved = chart.get_document_json().unwrap();
-    let mut reopened = FiggyRadialChart::create(
+    let mut reopened = PageRadial::create(
         canvas(1),
         "radial",
         support::js_text(&saved),
@@ -467,7 +490,7 @@ async fn generated_labels_follow_an_edit_and_user_text_stays() {
     .await
     .unwrap();
     assert_eq!(reopened.get_document_json().unwrap(), saved);
-    let mut edited = read(&reopened);
+    let mut edited = read(&mut reopened);
     edited.slices[0].value = 75.0;
     reopened
         .set_document(
@@ -477,15 +500,15 @@ async fn generated_labels_follow_an_edit_and_user_text_stays() {
         )
         .unwrap();
     assert_eq!(
-        texts(&read(&reopened)),
+        texts(&read(&mut reopened)),
         [Some("Mine".into()), Some("25 kg (25%)".into())]
     );
 
     // The explicit rewrite replaces the host's text.
     reopened.regenerate_labels(false).unwrap();
-    assert_eq!(texts(&read(&reopened))[0].as_deref(), Some("Mine"));
+    assert_eq!(texts(&read(&mut reopened))[0].as_deref(), Some("Mine"));
     reopened.regenerate_labels(true).unwrap();
-    let rewritten = read(&reopened);
+    let rewritten = read(&mut reopened);
     assert_eq!(
         texts(&rewritten),
         [Some("75 kg (75%)".into()), Some("25 kg (25%)".into())]
@@ -514,9 +537,9 @@ async fn a_decoration_position_resets_to_the_layout() {
             .drag_decoration("radial_label_0_1", -6.0, 4.0, None)
             .unwrap()
     );
-    assert_eq!(read(&chart).decorations.offsets.len(), 2);
+    assert_eq!(read(&mut chart).decorations.offsets.len(), 2);
     assert!(chart.reset_decoration_position("chart_title").unwrap());
-    let offsets = read(&chart).decorations.offsets;
+    let offsets = read(&mut chart).decorations.offsets;
     assert_eq!(
         offsets.len(),
         1,
@@ -549,7 +572,7 @@ async fn a_decoration_position_resets_to_the_layout() {
 }
 
 /// The drawn box of decoration `id`, in physical canvas pixels.
-fn decoration_rect(chart: &FiggyRadialChart, id: &str) -> [f64; 4] {
+fn decoration_rect(chart: &mut PageRadial, id: &str) -> [f64; 4] {
     let list = json(&support::text_of(&chart.decorations().unwrap()));
     let entry = list
         .as_array()
@@ -578,7 +601,7 @@ async fn a_radial_decoration_drag_snaps_inside_a_gesture() {
                 .unwrap()
         );
         let centre = SIZE.0 as f64 * k / 2.0;
-        let start = decoration_rect(&chart, "chart_title");
+        let start = decoration_rect(&mut chart, "chart_title");
         let dx = (centre - (start[0] + start[2] / 2.0) - 3.0 * k) as f32;
         let press = (
             (start[0] + start[2] / 2.0) as f32,
@@ -589,7 +612,7 @@ async fn a_radial_decoration_drag_snaps_inside_a_gesture() {
         let before = chart.get_document_json().unwrap();
         assert!(chart.drag_decoration("chart_title", dx, 0.0, None).unwrap());
         let plain = chart.get_document_json().unwrap();
-        let r = decoration_rect(&chart, "chart_title");
+        let r = decoration_rect(&mut chart, "chart_title");
         assert!(
             ((r[0] + r[2] / 2.0) - (centre - 3.0 * k)).abs() < 1e-2 * k,
             "{r:?}"
@@ -601,7 +624,7 @@ async fn a_radial_decoration_drag_snaps_inside_a_gesture() {
         chart.set_snap_modifier(true).unwrap();
         assert!(chart.on_press(press.0, press.1).await.unwrap());
         assert_eq!(
-            read(&chart).decorations.selected,
+            read(&mut chart).decorations.selected,
             Some(renderer::DecorationId::ChartTitle)
         );
         chart.on_move(dx, 0.0).unwrap();
@@ -614,7 +637,7 @@ async fn a_radial_decoration_drag_snaps_inside_a_gesture() {
         chart.frame().unwrap();
         assert!(chart.on_press(press.0, press.1).await.unwrap());
         chart.on_move(dx, 0.0).unwrap();
-        let r = decoration_rect(&chart, "chart_title");
+        let r = decoration_rect(&mut chart, "chart_title");
         assert!(((r[0] + r[2] / 2.0) - centre).abs() < 1e-2 * k, "{r:?}");
         chart.frame().unwrap();
         let snapped = chart.get_document_json().unwrap();
@@ -634,12 +657,31 @@ async fn a_radial_decoration_drag_snaps_inside_a_gesture() {
         chart.set_document_json(&snapped, SIZE.0, SIZE.1).unwrap();
         assert_eq!(chart.get_document_json().unwrap(), snapped);
 
+        // The reach is 6 px on screen at every DPR, as on a Cartesian
+        // chart: 4 screen px off the centre the title snaps, 8 px off it
+        // stays where the pointer puts it (it snapped within 12 px at DPR
+        // 2 before).
+        for (off, snaps) in [(4.0, true), (8.0, false)] {
+            chart.set_document_json(&before, SIZE.0, SIZE.1).unwrap();
+            chart.frame().unwrap();
+            assert!(chart.on_press(press.0, press.1).await.unwrap());
+            let dx = (centre - (start[0] + start[2] / 2.0) - off) as f32;
+            chart.on_move(dx, 0.0).unwrap();
+            let r = decoration_rect(&mut chart, "chart_title");
+            chart.on_release().unwrap();
+            let want = if snaps { centre } else { centre - off };
+            assert!(
+                ((r[0] + r[2] / 2.0) - want).abs() < 1e-2 * k,
+                "dpr {dpr}, {off} px off: {r:?}"
+            );
+        }
+
         // A press on nothing selects nothing and starts no gesture.
         assert!(!chart.on_press(1.0, 1.0).await.unwrap());
         chart.on_move(40.0, 0.0).unwrap();
         chart.on_release().unwrap();
         assert_eq!(chart.get_document_json().unwrap(), {
-            let mut unselected = read(&chart);
+            let mut unselected = read(&mut chart);
             unselected.decorations.selected = None;
             serde_json::to_string(&unselected).unwrap()
         });
@@ -763,6 +805,7 @@ async fn an_annotation_preview_is_where_the_layer_draws_the_item() {
                 value: 1.0,
                 style: Default::default(),
                 label: None,
+                below: false,
             }))
             .unwrap();
         let skipped = json(&support::text_of(
@@ -824,7 +867,7 @@ async fn an_annotation_preview_is_where_the_layer_draws_the_item() {
 #[wasm_bindgen_test(async)]
 async fn palette_presets_reach_the_browser() {
     use figgy::ColorCycle;
-    let mut parent = FiggyChart::create(canvas(1)).await.unwrap();
+    let mut parent = PageChart::create(canvas(1)).await.unwrap();
     parent.register_column_f64("px", &[0.0, 1.0, 2.0]).unwrap();
     parent.register_column_f64("py", &[1.0, 2.0, 3.0]).unwrap();
     for id in ["a", "b", "c"] {
@@ -850,13 +893,10 @@ async fn palette_presets_reach_the_browser() {
         theme["series"]["palette"].as_array().unwrap().len(),
         renderer::ColorCycle::Set2.len()
     );
-    parent
-        .apply_custom_theme(
-            parent
-                .theme_with_palette("gallery", ColorCycle::Set2)
-                .unwrap(),
-        )
+    let theme = parent
+        .theme_with_palette("gallery", ColorCycle::Set2)
         .unwrap();
+    parent.apply_custom_theme(theme).unwrap();
     let themed: Vec<renderer::SeriesConfig> =
         serde_json::from_str(&parent.get_series_json().unwrap()).unwrap();
     let renderer::DataRenderType::Xy(xy) = &themed[2].render_type else {
@@ -870,7 +910,7 @@ async fn palette_presets_reach_the_browser() {
     let mut pie = radial(1).await;
     pie.apply_theme_with_palette("gallery", ColorCycle::Dark2)
         .unwrap();
-    let document = read(&pie);
+    let document = read(&mut pie);
     assert_eq!(
         document.slices[0].color,
         renderer::ColorCycle::Dark2.color(0)
@@ -883,7 +923,7 @@ async fn palette_presets_reach_the_browser() {
         pie.apply_theme_with_palette("nope", ColorCycle::Dark2)
             .is_err()
     );
-    assert_eq!(read(&pie), document, "a refusal changes nothing");
+    assert_eq!(read(&mut pie), document, "a refusal changes nothing");
 }
 
 /// The browser's `ColorCycle` mirrors every model cycle in order (#357),
@@ -921,7 +961,7 @@ fn color_cycle_mirrors_every_model_cycle() {
 #[wasm_bindgen_test(async)]
 async fn a_radial_document_without_annotation_ids_stays_editable() {
     let mut chart = radial(1).await;
-    let mut doc = read(&chart);
+    let mut doc = read(&mut chart);
     let item = renderer::Annotation::new(renderer::AnnotationKind::Text {
         anchor: renderer::Anchor::Ratio { x: 0.2, y: 0.8 },
         text: renderer::text::RichText::plain("note", Color::BLACK, 14.0, ""),
@@ -943,7 +983,7 @@ async fn a_radial_document_without_annotation_ids_stays_editable() {
         .select_annotation(Some("annotation-2".into()))
         .unwrap();
     chart.remove_annotation("annotation-1").unwrap();
-    assert_eq!(read(&chart).annotations.items.len(), 1);
+    assert_eq!(read(&mut chart).annotations.items.len(), 1);
     chart.frame().unwrap();
 }
 
@@ -972,7 +1012,7 @@ async fn the_dashboard_dark_theme_draws_and_exports_a_radial_chart() {
         .typeface
         .clone()
         .expect("the dashboard families name their faces");
-    let document = read(&pie);
+    let document = read(&mut pie);
     assert_eq!(document.background, theme.background);
     assert_eq!(document.label_color, theme.label_color);
     assert_eq!(document.font_family, face.text);
@@ -990,8 +1030,8 @@ async fn the_dashboard_dark_theme_draws_and_exports_a_radial_chart() {
     // The light family is another look on the same document.
     pie.apply_theme("dashboard").unwrap();
     assert_eq!(
-        read(&pie).background,
+        read(&mut pie).background,
         ThemeFamily::Dashboard.radial().background
     );
-    assert_ne!(read(&pie).background, document.background);
+    assert_ne!(read(&mut pie).background, document.background);
 }

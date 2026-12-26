@@ -119,6 +119,40 @@ For a `DataRenderType::MonotonicLine` series fed through `MonotonicSource`
 - **M7. No count limits.** Rule 10 applies: no cap on samples, channels,
   series, columns or stride.
 
+## Map charts: rules G1–G9
+
+For the map chart (`MapChartId`, the renderer's `map` feature, #699) only;
+`crates/model/MAP.md` describes the format and the renderer side. Every
+other chart keeps rules 1–11.
+
+- **G1. Input.** Tile data enters only through `MapSource`, lent to each
+  call that reads tiles (`prepare`, the exports) and never retained. No
+  `ColumnSource` upload of map geometry. A map chart reads one archive.
+- **G2. Import computes geometry.** Projection, simplification per level,
+  feature dropping, triangulation and quantization are host work
+  (`figgy-geo`). The renderer does none of them (rule 1 holds).
+- **G3. One copy.** A tile's payload is copied once, unchanged, into the
+  GPU tile arena. On the CPU the renderer keeps only the resident-tile
+  table (id, offset, length, last use), sized by the arena, never by the
+  data; a frame's draw list is sized by the tiles and sections in view.
+  Eviction never touches a tile a live frame may draw.
+- **G4. Lossy by design, for maps only.** Quantization and LOD are declared
+  in the format; the data fidelity contract of the scientific series does
+  not apply to map layers. Overlay series keep that contract.
+- **G5. Not streaming.** `MapSource` does not use or extend the streaming
+  runtime (rule 8).
+- **G6. Own handle.** A map chart is reached only through `MapChartId`;
+  no general chart call takes it.
+- **G7. Interactions.** Rule 6 applies in full (the table in #699).
+- **G8. No count limits.** No cap on features, vertices, layers, tiles or
+  attributes (rule 10). The only format limits: level ≤ 30 drawn (64-bit
+  tile ids) and the per-section index width; a section draws in one call,
+  so its vertex count times six fits 32 bits.
+- **G9. Performance is measured.** A map change that touches WGSL,
+  pipelines or the arena reports the shader table
+  (`ci/shader-compilation.md`) and the map benchmark
+  (`cargo run --release -p figgy-geo --example map_bench`).
+
 ## Working rules
 
 - **Language.** Everything committed is in English: code, comments, docs,

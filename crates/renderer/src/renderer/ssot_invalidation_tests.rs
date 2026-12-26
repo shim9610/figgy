@@ -1075,6 +1075,100 @@ fn log_tick_edits() -> Vec<Edit> {
     cases
 }
 
+/// Chosen ticks (#772): axis chrome only, redrawn from the prefix. The
+/// stream pass refuses them (rule 8), so they are no stream case.
+fn extra_tick_edits() -> Vec<Edit> {
+    fn mid(axis: &crate::config::AxisOptions) -> f64 {
+        (axis.min + axis.max) * 0.5 + (axis.max - axis.min) * 0.013
+    }
+    let mut cases = Vec::new();
+    for (name, apply) in [
+        (
+            "bottom_x.extra_ticks",
+            (|c: &mut Config| {
+                let v = mid(&c.bottom_x);
+                c.bottom_x.extra_ticks = vec![crate::config::ExtraTick::new(v).with_text(Some(
+                    crate::text::RichText::plain("LOD", crate::Color::BLACK, 14.0, ""),
+                ))];
+            }) as fn(&mut Config),
+        ),
+        ("left_y.extra_ticks", |c| {
+            let v = mid(&c.left_y);
+            c.left_y.extra_ticks = vec![crate::config::ExtraTick::new(v).with_grid(false)];
+        }),
+        ("top_x.extra_ticks", |c| {
+            let v = mid(&c.top_x);
+            c.top_x.extra_ticks = vec![crate::config::ExtraTick::new(v)];
+        }),
+    ] {
+        cases.push(Edit {
+            name,
+            apply,
+            work: Work::Prefix,
+            differs: true,
+            raster: true,
+            annotation: false,
+            pixels: Pixels::Changed,
+            streams: false,
+        });
+    }
+    cases
+}
+
+/// `baseline` with the bottom and left lines moved into the plot by
+/// `cross_at` (#797), so the places of their ticks, labels and titles can
+/// move with them.
+fn baseline_with_crossed_axes() -> Config {
+    let mut c = baseline();
+    let mid = |a: &crate::config::AxisOptions| (a.min + a.max) * 0.5;
+    c.bottom_x.cross_at = Some(mid(&c.left_y));
+    c.left_y.cross_at = Some(mid(&c.bottom_x));
+    c
+}
+
+/// Where a moved line's ticks, labels and title stand (#797): chrome only,
+/// the data area stays where the margins put it.
+fn cross_place_edits() -> Vec<Edit> {
+    use crate::config::{AxisPlace, AxisTitlePlace, CrossingLabel};
+    let mut cases = Vec::new();
+    for (name, apply, pixels) in [
+        (
+            "bottom_x.tick_place",
+            (|c: &mut Config| c.bottom_x.tick_place = AxisPlace::Line) as fn(&mut Config),
+            Pixels::Changed,
+        ),
+        (
+            "left_y.label_place",
+            |c| c.left_y.label_place = AxisPlace::Line,
+            Pixels::Changed,
+        ),
+        (
+            "bottom_x.title_place",
+            |c| c.bottom_x.title_place = AxisTitlePlace::End,
+            Pixels::Changed,
+        ),
+        // Labels at the edge have no crossing label to keep: the raster is
+        // redone (the axis changed) and draws the same pixels.
+        (
+            "left_y.crossing_label",
+            |c| c.left_y.crossing_label = CrossingLabel::Keep,
+            Pixels::Unchanged,
+        ),
+    ] {
+        cases.push(Edit {
+            name,
+            apply,
+            work: Work::Prefix,
+            differs: true,
+            raster: true,
+            annotation: false,
+            pixels,
+            streams: false,
+        });
+    }
+    cases
+}
+
 /// `c` with every axis bounded inside `(0, 1)`, so any of them can take a
 /// probability scale (#209): `max` 1.0 is outside the domain.
 fn in_unit_interval(mut c: Config) -> Config {
@@ -1099,7 +1193,8 @@ fn in_unit_interval(mut c: Config) -> Config {
 }
 
 /// Probability scale edits (#209), each scale on each of the four axes, the
-/// overlay axis and a subplot axis. A scale moves every sample on its axis
+/// overlay axis and a subplot axis, and the Web Mercator scale (#699) on the
+/// y axes. A scale moves every sample on its axis
 /// as the logarithmic edit does, so the base axes replay, the partner axes
 /// redraw chrome only, and the overlay and subplot pack. The stream pass
 /// refuses a probability base axis, so these are resident only.
@@ -1140,6 +1235,26 @@ fn probability_edits() -> Vec<Edit> {
     scale!(right_y, Normal, Prefix);
     scale!(right_y, Weibull, Prefix);
     scale!(right_y, Logistic, Prefix);
+    // Web Mercator (#699): a y axis only, so `left_y` replays and `right_y`
+    // redraws chrome, as a probability scale does.
+    push(
+        "left_y.scale (WebMercator)",
+        |c: &mut Config| c.left_y.scale = AxisScale::WebMercator,
+        Work::Replay,
+    );
+    // Over the baseline's 0.1..0.9 degrees the Mercator ticks sit within a
+    // small part of a pixel of the linear ones, so `right_y` redraws its
+    // chrome to the same pixels.
+    cases.push(Edit {
+        name: "right_y.scale (WebMercator)",
+        apply: |c: &mut Config| c.right_y.scale = AxisScale::WebMercator,
+        work: Work::Prefix,
+        differs: true,
+        raster: true,
+        annotation: false,
+        pixels: Pixels::Unchanged,
+        streams: false,
+    });
     cases
 }
 
@@ -1170,6 +1285,9 @@ fn probability_overlay_edits() -> Vec<Edit> {
         packed_probability_edit("overlays[0].y_axis.scale (Probability Logistic)", |c| {
             c.overlays[0].y_axis.scale = AxisScale::Probability(Logistic)
         }),
+        packed_probability_edit("overlays[0].y_axis.scale (WebMercator)", |c| {
+            c.overlays[0].y_axis.scale = AxisScale::WebMercator
+        }),
     ]
 }
 
@@ -1188,6 +1306,9 @@ fn probability_subplot_edits() -> Vec<Edit> {
             "subplots[0].config.left_y.scale (Probability Logistic)",
             |c| c.subplots[0].config.left_y.scale = AxisScale::Probability(Logistic),
         ),
+        packed_probability_edit("subplots[0].config.left_y.scale (WebMercator)", |c| {
+            c.subplots[0].config.left_y.scale = AxisScale::WebMercator
+        }),
     ]
 }
 
@@ -1547,6 +1668,95 @@ fn baseline_with_subplot() -> Config {
     c
 }
 
+/// Docking the subplot (#647) moves its frame beside the parent's plot and
+/// the parent's decorations on that side past it: geometry for both.
+fn dock_edits() -> Vec<Edit> {
+    // A build without tracks refuses a dock (FeatureDisabled).
+    if cfg!(not(feature = "tracks")) {
+        return Vec::new();
+    }
+    vec![Edit {
+        name: "subplots[0].dock (None -> Left of Parent)",
+        apply: |c| {
+            c.subplots[0].link_y = Some(crate::CellRef::Parent);
+            c.subplots[0].dock = Some(crate::TrackDock::new(
+                crate::CellRef::Parent,
+                crate::DockSide::Left,
+                30.0,
+            ));
+        },
+        work: Work::Packed,
+        differs: true,
+        raster: true,
+        annotation: false,
+        pixels: Pixels::Changed,
+        streams: false,
+    }]
+}
+
+/// [`baseline_with_subplot`] with the subplot docked left of the parent's
+/// plot (#647).
+fn baseline_with_track() -> Config {
+    let mut c = baseline_with_subplot();
+    c.subplots[0].link_y = Some(crate::CellRef::Parent);
+    c.subplots[0].dock = Some(crate::TrackDock::new(
+        crate::CellRef::Parent,
+        crate::DockSide::Left,
+        30.0,
+    ));
+    // Stored as a registered chart holds it: linked and placed, so an edit
+    // of the dock is not read as an edit of the linked range.
+    c.sync_subplot_links(None);
+    c
+}
+
+/// A docked track's gap and thickness (#647) move its frame and the
+/// parent's decorations on its side, a derived shift that the parent's
+/// stored config never holds; undocking keeps the frame and puts the
+/// parent's decorations back.
+fn track_edits() -> Vec<Edit> {
+    if cfg!(not(feature = "tracks")) {
+        return Vec::new();
+    }
+    fn case(name: &'static str, apply: fn(&mut Config)) -> Edit {
+        Edit {
+            name,
+            apply,
+            work: Work::Packed,
+            differs: true,
+            raster: true,
+            annotation: false,
+            pixels: Pixels::Changed,
+            streams: false,
+        }
+    }
+    vec![
+        case("subplots[0].dock.thickness", |c| {
+            if let Some(dock) = c.subplots[0].dock.as_mut() {
+                dock.thickness = 50.0;
+            }
+        }),
+        case("subplots[0].dock.gap", |c| {
+            if let Some(dock) = c.subplots[0].dock.as_mut() {
+                dock.gap = 8.0;
+            }
+        }),
+        case("subplots[0].dock.side (Left -> Right)", |c| {
+            if let Some(dock) = c.subplots[0].dock.as_mut() {
+                dock.side = crate::DockSide::Right;
+            }
+        }),
+        // Undocked, the track keeps the frame it was placed in, so no data
+        // moves: only the parent's decorations come back to its plot.
+        Edit {
+            work: Work::Prefix,
+            ..case("subplots[0].dock (Left -> None)", |c| {
+                c.subplots[0].dock = None
+            })
+        },
+    ]
+}
+
 /// [`baseline_with_subplot`] with the subplot's cell half as wide as the
 /// parent chart, so its text is drawn below its stored sizes (#292).
 fn baseline_with_small_subplot() -> Config {
@@ -1691,6 +1901,7 @@ fn annotation_edits() -> Vec<Edit> {
                         value: f64::NAN,
                         style: Default::default(),
                         label: None,
+                        below: false,
                     }))
             },
             true,
@@ -1715,6 +1926,7 @@ fn baseline_with_annotations() -> Config {
             value: 0.5,
             style: Default::default(),
             label: Some(text.clone()),
+            below: false,
         }),
         Annotation::new(AnnotationKind::Text {
             anchor: Anchor::Ratio { x: 0.1, y: 0.1 },
@@ -1933,9 +2145,13 @@ fn matrix(resident: bool, cache: bool) {
         (baseline_with_overlay_x(), overlay_x_edits()),
         (baseline_with_subplot(), subplot_edits()),
         (baseline_with_small_subplot(), subplot_text_scale_edits()),
+        (baseline_with_subplot(), dock_edits()),
+        (baseline_with_track(), track_edits()),
         (baseline_with_annotations(), annotation_edits()),
         (baseline_with_categories(), category_edits()),
         (baseline_with_log_axes(), log_tick_edits()),
+        (baseline(), extra_tick_edits()),
+        (baseline_with_crossed_axes(), cross_place_edits()),
         (baseline_with_log_axes(), log_unit_edits()),
         (baseline_with_crowded_corner(), label_clearance_edits()),
         (baseline_with_breaks(), break_edits()),
@@ -2152,6 +2368,13 @@ fn config_fields_are_classified() {
         breaks: _, // breaks (None -> Some) + break_edits(): ranges/style/gap Packed, mark/frames Prefix
         unit: _,   // axis!(...).unit + bar!/overlay! + log_unit_edits(): Prefix
         category_bands: _, // category_edits(): bottom Changed, top Unchanged
+        genomic: _, // genomic_axis_edits(): segments/order/gap rewrite the start table, no upload
+        extra_ticks: _, // extra_tick_edits(): Prefix
+        tick_place: _, // cross_place_edits(): Prefix
+        label_place: _, // cross_place_edits(): Prefix
+        title_place: _, // cross_place_edits(): Prefix
+        crossing_label: _, // cross_place_edits(): Prefix, same pixels at the edge
+        category_order: _, // ssot_category_order_edits_*: rewrites the lane table, no upload
     } = model::internal::fields::axis_options(top_x);
     let model::internal::fields::LabelStyleFields {
         visible: _,
@@ -2254,6 +2477,9 @@ fn config_fields_are_classified() {
         // Owns the inset's placement (#392); drawn only through the frame it
         // derives, subplots[0].config.chart_area (geometry Packed).
         anchor: _,
+        // Owns a track's placement (#647): dock_edits() and track_edits(),
+        // geometry Packed for the track and the parent's decorations.
+        dock: _,
     } = model::internal::fields::subplot(&subplots.first().cloned().unwrap_or_default());
     let _ = baseline_with_subplot();
 }
@@ -3118,11 +3344,15 @@ fn vector_3d_edits_refresh_first_frame_without_reupload() {
         ("orbit_view", |c| {
             c.orbit_view(40.0, 15.0);
         }),
-        ("zoom_view", |c| {
-            c.zoom_view(1.4);
-        }),
+        // A zoom below the reference distance keeps an orthographic box at
+        // its fitted size, so it moves nothing; only rounding could change
+        // a pixel, and Metal and DX12 draw the same image: perspective
+        // first, as for the cartoon.
         ("projection", |c| {
             c.view_3d_mut().unwrap().projection = crate::view3d::Projection3d::Perspective;
+        }),
+        ("zoom_view", |c| {
+            c.zoom_view(1.4);
         }),
         ("box_aspect", |c| {
             c.view_3d_mut().unwrap().box_aspect = Some([1.0, 0.7, 0.5]);
@@ -3162,6 +3392,417 @@ fn vector_3d_edits_refresh_first_frame_without_reupload() {
             Arc::ptr_eq(&sources, &r.vector_cache["s"].sources),
             "{name}: the vector scratch is reused"
         );
+        assert_eq!(r.pool.generation(), generation, "{name}: no re-upload");
+        assert_eq!(r.pool.used_bytes(), used_bytes, "{name}");
+    }
+}
+
+/// A molecule on a 3D chart (#560): each style, column and bond edit is a
+/// data declaration change with no view replay whose first frame matches a
+/// fresh renderer's, is visible and re-uploads nothing; each camera and
+/// `picked_data` edit (an atom, then a bond) is a config change whose first
+/// frame matches a fresh renderer's, is visible and keeps the series'
+/// scratch.
+#[test]
+fn molecule_edits_refresh_first_frame_without_reupload() {
+    use crate::{
+        MoleculeBonds, MoleculeColor, MoleculeRepresentation, MoleculeSeries, MoleculeStyle,
+    };
+    let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
+        .lock()
+        .unwrap();
+    let mut config = baseline_with_colorbar();
+    config.legend.visible = false;
+    config.set_view_3d(Some(crate::View3d::default()));
+    let mut series = declaration("s", "mx", "my");
+    series.z_column = Some("mz".into());
+    series.render_type = DataRenderType::Molecule(
+        MoleculeSeries::new("el")
+            .with_radius(Some("mr".into()))
+            .with_value(Some("mv".into()))
+            .with_bonds(Some(MoleculeBonds::new("b0", "b1")))
+            .with_style(Some(MoleculeStyle::new().with_bond_radius(0.015))),
+    );
+    let add_columns = |r: &mut Renderer| {
+        for (id, data) in [
+            ("mx", vec![0.3, 0.4, 0.5, 0.6, 0.7, 0.45, 0.55]),
+            ("my", vec![0.5, 0.6, 0.5, 0.6, 0.5, 0.35, 0.35]),
+            ("mz", vec![0.5, 0.55, 0.5, 0.45, 0.5, 0.6, 0.4]),
+            ("mz2", vec![0.4, 0.45, 0.6, 0.55, 0.4, 0.5, 0.5]),
+            ("el", vec![6.0, 6.0, 8.0, 6.0, 7.0, 1.0, 1.0]),
+            ("el2", vec![8.0, 7.0, 6.0, 16.0, 6.0, 1.0, 1.0]),
+            ("mr", vec![0.04; 7]),
+            ("mv", vec![0.1, 0.3, 0.5, 0.7, 0.9, 0.2, 0.8]),
+            ("b0", vec![0.0, 1.0, 2.0, 3.0, 1.0, 3.0]),
+            ("b1", vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+            ("b1x", vec![1.0, 2.0, 3.0, 4.0, 6.0, 5.0]),
+        ] {
+            r.add_column(id, &data).unwrap();
+        }
+    };
+    // The fixture registers a flat line series, which a 3D chart refuses:
+    // register flat, declare the molecule, then turn the chart 3D.
+    let fixture_with_molecule = |c: &Config, s: &SeriesConfig| {
+        let mut flat = c.clone();
+        flat.set_view_3d(None);
+        let (mut r, id) = fixture(&flat, true, false);
+        add_columns(&mut r);
+        r.set_chart_series(id, vec![]).unwrap();
+        r.set_chart_config(id, c.clone()).unwrap();
+        r.set_chart_series(id, vec![s.clone()]).unwrap();
+        (r, id)
+    };
+    let (mut r, id) = fixture_with_molecule(&config, &series);
+    let (mut previous, _) = frame(&mut r, id, true);
+    let generation = r.pool.generation();
+    let used_bytes = r.pool.used_bytes();
+
+    type SeriesEdit = fn(&mut SeriesConfig);
+    fn molecule(series: &mut SeriesConfig) -> &mut MoleculeSeries {
+        match &mut series.render_type {
+            DataRenderType::Molecule(molecule) => molecule,
+            _ => unreachable!(),
+        }
+    }
+    fn style(series: &mut SeriesConfig) -> &mut MoleculeStyle {
+        molecule(series).style.as_mut().unwrap()
+    }
+    let series_edits: [(&str, SeriesEdit); 11] = [
+        ("representation", |s| {
+            style(s).representation = MoleculeRepresentation::Licorice
+        }),
+        ("bond radius", |s| style(s).bond_radius = 0.03),
+        ("ball and stick", |s| {
+            style(s).representation = MoleculeRepresentation::BallAndStick
+        }),
+        ("atom scale", |s| style(s).atom_scale = 0.6),
+        ("uniform colour", |s| {
+            style(s).color = MoleculeColor::Uniform(Color::new(0.1, 0.6, 0.2, 1.0))
+        }),
+        ("value colour", |s| style(s).color = MoleculeColor::Value),
+        ("material", |s| style(s).material = crate::Material::Flat),
+        ("elements", |s| {
+            style(s).color = MoleculeColor::Element;
+            molecule(s).elements = "el2".into();
+        }),
+        ("z_column", |s| s.z_column = Some("mz2".into())),
+        ("bond column", |s| {
+            molecule(s).bonds = Some(MoleculeBonds::new("b0", "b1x"))
+        }),
+        ("no bonds", |s| molecule(s).bonds = None),
+    ];
+    for (name, apply) in series_edits {
+        apply(&mut series);
+        let revisions = r.chart_states[&id].revisions;
+        r.set_chart_series(id, vec![series.clone()]).unwrap();
+        let updated = r.chart_states[&id].revisions;
+        assert_ne!(
+            updated.data, revisions.data,
+            "{name}: a render_type edit is a data declaration change"
+        );
+        assert_eq!(updated.view, revisions.view, "{name}: no view replay");
+        let (actual, _) = frame(&mut r, id, true);
+        let (mut fresh, fresh_id) = fixture_with_molecule(&config, &series);
+        let (expected, _) = frame(&mut fresh, fresh_id, true);
+        assert_eq!(
+            actual, expected,
+            "{name}: first frame must match a fresh renderer"
+        );
+        assert_ne!(actual, previous, "{name}: the edit must be visible");
+        previous = actual;
+        assert_eq!(r.pool.generation(), generation, "{name}: no re-upload");
+        assert_eq!(r.pool.used_bytes(), used_bytes, "{name}");
+        let revisions = r.chart_states[&id].revisions;
+        r.set_chart_series(id, vec![series.clone()]).unwrap();
+        assert_eq!(r.chart_states[&id].revisions.data, revisions.data, "{name}");
+        assert_eq!(frame(&mut r, id, true).0, expected, "{name}: stable");
+    }
+    // Bonds back for the bond selection below.
+    molecule(&mut series).bonds = Some(MoleculeBonds::new("b0", "b1"));
+    r.set_chart_series(id, vec![series.clone()]).unwrap();
+    previous = frame(&mut r, id, true).0;
+
+    let config_edits: [(&str, fn(&mut Config)); 11] = [
+        ("orbit_view", |c| {
+            c.orbit_view(40.0, 15.0);
+        }),
+        // A zoom below the reference distance keeps an orthographic box at
+        // its fitted size, so it moves nothing; only rounding could change
+        // a pixel, and Metal and DX12 draw the same image: perspective
+        // first, as for the cartoon.
+        ("projection", |c| {
+            c.view_3d_mut().unwrap().projection = crate::view3d::Projection3d::Perspective;
+        }),
+        ("zoom_view", |c| {
+            c.zoom_view(1.4);
+        }),
+        // The lighting of the panel (#564): each effect on, a parameter
+        // edit, and off again, redraw the cached composite.
+        ("depth_cue", |c| {
+            c.view_3d_mut().unwrap().depth_cue = Some(
+                crate::view3d::DepthCue::new()
+                    .with_start(0.0)
+                    .with_strength(0.9),
+            );
+        }),
+        ("depth_cue colour", |c| {
+            c.view_3d_mut().unwrap().depth_cue = Some(
+                crate::view3d::DepthCue::new()
+                    .with_start(0.0)
+                    .with_strength(0.9)
+                    .with_color(Some(crate::Color::rgb(0.0, 0.0, 0.0))),
+            );
+        }),
+        ("outline", |c| {
+            c.view_3d_mut().unwrap().outline = Some(crate::view3d::Outline3d::new());
+        }),
+        ("outline width", |c| {
+            c.view_3d_mut().unwrap().outline =
+                Some(crate::view3d::Outline3d::new().with_width(3.0));
+        }),
+        ("ambient_occlusion", |c| {
+            c.view_3d_mut().unwrap().ambient_occlusion = Some(
+                crate::view3d::AmbientOcclusion::new()
+                    .with_radius(30.0)
+                    .with_strength(1.0),
+            );
+        }),
+        ("lighting off", |c| {
+            let view = c.view_3d_mut().unwrap();
+            view.depth_cue = None;
+            view.outline = None;
+            view.ambient_occlusion = None;
+        }),
+        ("picked atom", |c| {
+            c.picked_data = Some(crate::DataSelectionsConfig::new().with_refs(vec![
+                crate::PickedDataRef::Point {
+                    source_id: None,
+                    series_id: "s".into(),
+                    point_index: 2,
+                },
+            ]));
+        }),
+        ("picked bond", |c| {
+            c.picked_data = Some(crate::DataSelectionsConfig::new().with_refs(vec![
+                crate::PickedDataRef::MoleculeBond {
+                    source_id: None,
+                    series_id: "s".into(),
+                    bond_index: 4,
+                },
+            ]));
+        }),
+    ];
+    for (name, apply) in config_edits {
+        let sources = Arc::clone(&r.molecule_cache["s"].sources);
+        apply(&mut config);
+        r.set_chart_config(id, config.clone()).unwrap();
+        let (actual, _) = frame(&mut r, id, true);
+        let (mut fresh, fresh_id) = fixture_with_molecule(&config, &series);
+        let (expected, _) = frame(&mut fresh, fresh_id, true);
+        assert_eq!(
+            actual, expected,
+            "{name}: first frame must match a fresh renderer"
+        );
+        // The fixture's atoms stand apart, with no crease or pocket to
+        // occlude: its occlusion edit draws the same pixels, and
+        // `lighting_render.rs` shows it on a packed scene.
+        if name != "ambient_occlusion" {
+            assert_ne!(actual, previous, "{name}: the edit must be visible");
+        }
+        previous = actual;
+        if !matches!(name, "orbit_view" | "zoom_view" | "projection") {
+            assert!(
+                Arc::ptr_eq(&sources, &r.molecule_cache["s"].sources),
+                "{name}: the molecule scratch is reused"
+            );
+        }
+        assert_eq!(r.pool.generation(), generation, "{name}: no re-upload");
+        assert_eq!(r.pool.used_bytes(), used_bytes, "{name}");
+    }
+}
+
+/// A cartoon on a 3D chart (#562): each style and column edit is a data
+/// declaration change with no view replay whose first frame matches a
+/// fresh renderer's, is visible and re-uploads nothing; each camera and
+/// `picked_data` edit is a config change whose first frame matches a fresh
+/// renderer's, is visible and keeps the series' scratch.
+#[test]
+fn cartoon_edits_refresh_first_frame_without_reupload() {
+    use crate::{CartoonColor, CartoonHelix, CartoonSeries, CartoonStyle};
+    let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
+        .lock()
+        .unwrap();
+    let mut config = baseline_with_colorbar();
+    config.legend.visible = false;
+    config.set_view_3d(Some(crate::View3d::default()));
+    let mut series = declaration("s", "cx", "cy");
+    series.z_column = Some("cz".into());
+    let small = CartoonStyle::new()
+        .with_tube_radius(0.008)
+        .with_ribbon_width(0.04)
+        .with_ribbon_thickness(0.01)
+        .with_arrow_width(0.065)
+        .with_cylinder_radius(0.04)
+        .with_nucleic_radius(0.02);
+    series.render_type = DataRenderType::Cartoon(
+        CartoonSeries::new("ss")
+            .with_chain(Some("ch".into()))
+            .with_value(Some("cv".into()))
+            .with_style(Some(small)),
+    );
+    let add_columns = |r: &mut Renderer| {
+        // A helix of six residues and a strand of four, one chain.
+        let n = 12;
+        let mut x = Vec::new();
+        let mut y = Vec::new();
+        let mut z = Vec::new();
+        for k in 0..n {
+            if k < 6 {
+                let a = (100.0 * k as f64).to_radians();
+                x.push(0.25 + 0.04 * k as f64);
+                y.push(0.4 + 0.06 * a.cos());
+                z.push(0.5 + 0.06 * a.sin());
+            } else {
+                x.push(0.75 - 0.08 * (k - 6) as f64);
+                y.push(0.65);
+                z.push(0.45 + if k % 2 == 0 { 0.02 } else { -0.02 });
+            }
+        }
+        let z2: Vec<f64> = z.iter().map(|v| v + 0.1).collect();
+        let ss = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 2.0, 2.0, 2.0, 2.0, 0.0];
+        let ss2 = [0.0; 12];
+        let ch = [0.0; 12];
+        let ch2 = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+        let cv: Vec<f64> = (0..n).map(|k| k as f64 / n as f64).collect();
+        for (id, data) in [
+            ("cx", x),
+            ("cy", y),
+            ("cz", z),
+            ("cz2", z2),
+            ("ss", ss.to_vec()),
+            ("ss2", ss2.to_vec()),
+            ("ch", ch.to_vec()),
+            ("ch2", ch2.to_vec()),
+            ("cv", cv),
+        ] {
+            r.add_column(id, &data).unwrap();
+        }
+    };
+    let fixture_with_cartoon = |c: &Config, s: &SeriesConfig| {
+        let mut flat = c.clone();
+        flat.set_view_3d(None);
+        let (mut r, id) = fixture(&flat, true, false);
+        add_columns(&mut r);
+        r.set_chart_series(id, vec![]).unwrap();
+        r.set_chart_config(id, c.clone()).unwrap();
+        r.set_chart_series(id, vec![s.clone()]).unwrap();
+        (r, id)
+    };
+    let (mut r, id) = fixture_with_cartoon(&config, &series);
+    let (mut previous, _) = frame(&mut r, id, true);
+    let generation = r.pool.generation();
+    let used_bytes = r.pool.used_bytes();
+
+    type SeriesEdit = fn(&mut SeriesConfig);
+    fn cartoon(series: &mut SeriesConfig) -> &mut CartoonSeries {
+        match &mut series.render_type {
+            DataRenderType::Cartoon(cartoon) => cartoon,
+            _ => unreachable!(),
+        }
+    }
+    fn style(series: &mut SeriesConfig) -> &mut CartoonStyle {
+        cartoon(series).style.as_mut().unwrap()
+    }
+    let series_edits: [(&str, SeriesEdit); 10] = [
+        ("helix cylinder", |s| {
+            style(s).helix = CartoonHelix::Cylinder
+        }),
+        ("tube radius", |s| style(s).tube_radius = 0.016),
+        ("ribbon width", |s| {
+            style(s).helix = CartoonHelix::Ribbon;
+            style(s).ribbon_width = 0.06;
+        }),
+        ("arrow width", |s| style(s).arrow_width = 0.1),
+        ("uniform colour", |s| {
+            style(s).color = CartoonColor::Uniform(Color::new(0.1, 0.6, 0.2, 1.0))
+        }),
+        ("value colour", |s| style(s).color = CartoonColor::Value),
+        ("material", |s| style(s).material = crate::Material::Flat),
+        ("structure column", |s| {
+            style(s).color = CartoonColor::Structure;
+            cartoon(s).structure = "ss2".into();
+        }),
+        ("chain column", |s| cartoon(s).chain = Some("ch2".into())),
+        ("z_column", |s| s.z_column = Some("cz2".into())),
+    ];
+    for (name, apply) in series_edits {
+        apply(&mut series);
+        let revisions = r.chart_states[&id].revisions;
+        r.set_chart_series(id, vec![series.clone()]).unwrap();
+        let updated = r.chart_states[&id].revisions;
+        assert_ne!(
+            updated.data, revisions.data,
+            "{name}: a render_type edit is a data declaration change"
+        );
+        assert_eq!(updated.view, revisions.view, "{name}: no view replay");
+        let (actual, _) = frame(&mut r, id, true);
+        let (mut fresh, fresh_id) = fixture_with_cartoon(&config, &series);
+        let (expected, _) = frame(&mut fresh, fresh_id, true);
+        assert_eq!(
+            actual, expected,
+            "{name}: first frame must match a fresh renderer"
+        );
+        assert_ne!(actual, previous, "{name}: the edit must be visible");
+        previous = actual;
+        assert_eq!(r.pool.generation(), generation, "{name}: no re-upload");
+        assert_eq!(r.pool.used_bytes(), used_bytes, "{name}");
+        let revisions = r.chart_states[&id].revisions;
+        r.set_chart_series(id, vec![series.clone()]).unwrap();
+        assert_eq!(r.chart_states[&id].revisions.data, revisions.data, "{name}");
+        assert_eq!(frame(&mut r, id, true).0, expected, "{name}: stable");
+    }
+
+    let config_edits: [(&str, fn(&mut Config)); 4] = [
+        ("orbit_view", |c| {
+            c.orbit_view(40.0, 15.0);
+        }),
+        // A zoom moves an orthographic cartoon nowhere (its triangles have
+        // no pixel-sized antialiasing width): perspective first.
+        ("projection", |c| {
+            c.view_3d_mut().unwrap().projection = crate::view3d::Projection3d::Perspective;
+        }),
+        ("zoom_view", |c| {
+            c.zoom_view(1.4);
+        }),
+        ("picked residue", |c| {
+            c.picked_data = Some(crate::DataSelectionsConfig::new().with_refs(vec![
+                crate::PickedDataRef::Point {
+                    source_id: None,
+                    series_id: "s".into(),
+                    point_index: 2,
+                },
+            ]));
+        }),
+    ];
+    for (name, apply) in config_edits {
+        let sources = Arc::clone(&r.cartoon_cache["s"].sources);
+        apply(&mut config);
+        r.set_chart_config(id, config.clone()).unwrap();
+        let (actual, _) = frame(&mut r, id, true);
+        let (mut fresh, fresh_id) = fixture_with_cartoon(&config, &series);
+        let (expected, _) = frame(&mut fresh, fresh_id, true);
+        assert_eq!(
+            actual, expected,
+            "{name}: first frame must match a fresh renderer"
+        );
+        assert_ne!(actual, previous, "{name}: the edit must be visible");
+        previous = actual;
+        if !matches!(name, "orbit_view" | "zoom_view" | "projection") {
+            assert!(
+                Arc::ptr_eq(&sources, &r.cartoon_cache["s"].sources),
+                "{name}: the cartoon scratch is reused"
+            );
+        }
         assert_eq!(r.pool.generation(), generation, "{name}: no re-upload");
         assert_eq!(r.pool.used_bytes(), used_bytes, "{name}");
     }
@@ -3371,6 +4012,7 @@ mod mutation;
 /// data, so it needs no source; a group without data draws nothing until
 /// its full call. The y range is not mapping. No frame ever fails for a
 /// missing source.
+#[cfg(feature = "monotonic")]
 #[test]
 fn monotonic_edits_refresh_first_frame_or_go_through_the_full_call() {
     use crate::monotonic::{MappingChange, MonotonicSlices};
@@ -3531,5 +4173,275 @@ fn monotonic_edits_refresh_first_frame_or_go_through_the_full_call() {
         frame(&mut r, id, true).0,
         fresh_frame(&edited, &series, "h"),
         "x range"
+    );
+}
+
+/// A resident scatter series on a genomic `bottom_x` (#645): segment
+/// lengths 1.0, 0.5 and 0.8, the axis over the full drawn range.
+#[cfg(feature = "genomic")]
+fn baseline_with_genomic() -> Config {
+    use crate::genomic::{GenomicAxis, GenomicSegment};
+    let mut c = baseline();
+    let genomic = GenomicAxis::new(vec![
+        GenomicSegment::new("chr1", 1.0),
+        GenomicSegment::new("chr2", 0.5),
+        GenomicSegment::new("chr3", 0.8),
+    ]);
+    let (min, max) = genomic.full_range();
+    c.bottom_x.min = min;
+    c.bottom_x.max = max;
+    c.bottom_x.genomic = Some(genomic);
+    c
+}
+
+#[cfg(feature = "genomic")]
+fn genomic_fixture(config: &Config) -> (Renderer, ChartId) {
+    use crate::data_config::{DataScatterStyleConfig, ScatterShape, XySeries};
+    let (device, queue) = data_render::shared_device().unwrap();
+    let mut r = Renderer::try_new_with_sample_count(
+        RendererDevice::new(device, queue).expect("figgy poll thread"),
+        wgpu::TextureFormat::Rgba8Unorm,
+        4096,
+        1,
+    )
+    .unwrap();
+    let segments: Vec<u32> = vec![0, 0, 1, 1, 2, 2, 2, 0];
+    let positions: Vec<f32> = vec![0.1, 0.6, 0.1, 0.4, 0.05, 0.3, 0.7, 0.9];
+    let (_, y) = values();
+    r.add_column("seg", &segments).unwrap();
+    r.add_column("x", &positions).unwrap();
+    r.add_column("a", &y).unwrap();
+    let series = SeriesConfig::new(
+        "s",
+        "x",
+        "a",
+        DataRenderType::Xy(XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::new(1.0, 0.0, 0.0, 1.0))
+                .with_point_shape(ScatterShape::SquareFilled)
+                .with_point_size(6.0),
+        )),
+    )
+    .with_x_segment_column(Some("seg".into()));
+    let id = r.register_chart(config.clone(), vec![series]).unwrap();
+    (r, id)
+}
+
+/// Every field of `GenomicAxis`, one edit each (#645). The segment lengths,
+/// the order (a reorder, a hidden segment) and the gap move the data: the
+/// start table is written again, and no column is uploaded or allocated. A
+/// segment name is tick text only.
+#[cfg(feature = "genomic")]
+#[test]
+fn ssot_genomic_axis_edits_rewrite_the_start_table_without_upload() {
+    use std::sync::Arc;
+    let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
+        .lock()
+        .unwrap();
+    fn genomic(c: &mut Config) -> &mut crate::genomic::GenomicAxis {
+        c.bottom_x.genomic.as_mut().unwrap()
+    }
+    let cases: [(&str, fn(&mut Config), bool); 5] = [
+        (
+            "genomic.order (reverse)",
+            |c| genomic(c).order = Some(Arc::from([2u32, 1, 0])),
+            true,
+        ),
+        (
+            "genomic.order (hide chr2)",
+            |c| genomic(c).order = Some(Arc::from([0u32, 2])),
+            true,
+        ),
+        (
+            "genomic.gap_fraction",
+            |c| genomic(c).gap_fraction = 0.1,
+            true,
+        ),
+        (
+            "genomic.segments[1].length",
+            |c| Arc::make_mut(&mut genomic(c).segments)[1].length = 0.9,
+            true,
+        ),
+        (
+            "genomic.segments[0].name",
+            |c| Arc::make_mut(&mut genomic(c).segments)[0].name = "chrX".into(),
+            false,
+        ),
+    ];
+    let c = baseline_with_genomic();
+    let mut failures = Vec::new();
+    for (name, apply, moves_data) in cases {
+        let (mut r, id) = genomic_fixture(&c);
+        let (before, _) = frame(&mut r, id, true);
+        let memory = r.gpu_memory_usage();
+        let revisions = r.chart_states[&id].revisions;
+        let mut next = c.clone();
+        apply(&mut next);
+        assert_ne!(next, c, "{name} must edit the config");
+        r.set_chart_config(id, next.clone()).unwrap();
+        let updated = r.chart_states[&id].revisions;
+        let (actual, _) = frame(&mut r, id, true);
+        let (mut fresh, fresh_id) = genomic_fixture(&next);
+        let (expected, _) = frame(&mut fresh, fresh_id, true);
+        let mut check = |ok: bool, msg: &str| {
+            if !ok {
+                failures.push(format!("{name}: {msg}"));
+            }
+        };
+        check(
+            actual == expected,
+            "first updated frame differs from a fresh render",
+        );
+        check(actual != before, "edit did not change visible pixels");
+        check(
+            (updated.view != revisions.view) == moves_data,
+            "view revision does not follow whether the data moved",
+        );
+        check(
+            updated.raster != revisions.raster,
+            "axis chrome was not redrawn",
+        );
+        check(
+            updated.series == revisions.series && updated.data == revisions.data,
+            "an axis edit changed the series or data revision",
+        );
+        check(
+            r.gpu_memory_usage()
+                .creations_of(GpuResourceKind::ColumnPool)
+                == memory.creations_of(GpuResourceKind::ColumnPool),
+            "an axis edit allocated column memory",
+        );
+        let (again, _) = frame(&mut r, id, true);
+        check(again == actual, "second frame changed after the first");
+    }
+    drop(_fonts);
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[cfg(feature = "tile_matrix")]
+fn tile_matrix_fixture(config: &Config) -> (Renderer, ChartId) {
+    use crate::data_config::{TileGlyph, TileMatrixSeries};
+    let (device, queue) = data_render::shared_device().unwrap();
+    let mut r = Renderer::try_new_with_sample_count(
+        RendererDevice::new(device, queue).expect("figgy poll thread"),
+        wgpu::TextureFormat::Rgba8Unorm,
+        4096,
+        1,
+    )
+    .unwrap();
+    r.add_column("col", &vec![0u32, 1, 2, 2]).unwrap();
+    r.add_column("row", &vec![0u32, 1, 0, 1]).unwrap();
+    r.add_column("glyph", &vec![0u32, 1, 1, 0]).unwrap();
+    let series = SeriesConfig::new(
+        "tiles",
+        "col",
+        "row",
+        DataRenderType::TileMatrix(
+            TileMatrixSeries::new(vec![
+                TileGlyph::new("a", Color::new(1.0, 0.0, 0.0, 1.0)),
+                TileGlyph::new("b", Color::new(0.0, 0.0, 1.0, 1.0)),
+            ])
+            .with_glyph_column(Some("glyph".into()))
+            .with_background(Some(Color::new(0.5, 0.5, 0.5, 1.0))),
+        ),
+    );
+    let id = r.register_chart(config.clone(), vec![series]).unwrap();
+    (r, id)
+}
+
+/// `AxisOptions::category_order` on either axis of a tile matrix (#648):
+/// a reorder moves cells, so the view revision bumps and the order table is
+/// written again, and no column is uploaded or allocated; the first frame
+/// after the edit equals a fresh render.
+#[cfg(feature = "tile_matrix")]
+#[test]
+fn ssot_category_order_edits_rewrite_the_lane_table_without_upload() {
+    use crate::config::Category;
+    use std::sync::Arc;
+    let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
+        .lock()
+        .unwrap();
+    let mut c = baseline();
+    c.bottom_x.categories = Some(
+        ["s0", "s1", "s2"]
+            .iter()
+            .map(|n| Category::new(*n, *n))
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    c.left_y.categories = Some(
+        ["g0", "g1"]
+            .iter()
+            .map(|n| Category::new(*n, *n))
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    let cases: [(&str, fn(&mut Config)); 3] = [
+        ("bottom_x.category_order", |c| {
+            c.bottom_x.category_order = Some(Arc::from([2u32, 0, 1]))
+        }),
+        ("left_y.category_order", |c| {
+            c.left_y.category_order = Some(Arc::from([1u32, 0]))
+        }),
+        ("bottom_x.category_order (back to identity)", |c| {
+            c.bottom_x.category_order = Some(Arc::from([0u32, 1, 2]))
+        }),
+    ];
+    let mut failures = Vec::new();
+    for (name, apply) in cases {
+        let (mut r, id) = tile_matrix_fixture(&c);
+        let (before, _) = frame(&mut r, id, true);
+        let memory = r.gpu_memory_usage();
+        let revisions = r.chart_states[&id].revisions;
+        let mut next = c.clone();
+        apply(&mut next);
+        assert_ne!(next, c, "{name} must edit the config");
+        r.set_chart_config(id, next.clone()).unwrap();
+        let updated = r.chart_states[&id].revisions;
+        let (actual, _) = frame(&mut r, id, true);
+        let (mut fresh, fresh_id) = tile_matrix_fixture(&next);
+        let (expected, _) = frame(&mut fresh, fresh_id, true);
+        let identity = name.contains("identity");
+        let mut check = |ok: bool, msg: &str| {
+            if !ok {
+                failures.push(format!("{name}: {msg}"));
+            }
+        };
+        check(
+            actual == expected,
+            "first updated frame differs from a fresh render",
+        );
+        check(
+            (actual != before) != identity,
+            "a reorder must change pixels, the identity order must not",
+        );
+        check(
+            updated.view != revisions.view,
+            "the view revision did not bump",
+        );
+        check(
+            updated.series == revisions.series && updated.data == revisions.data,
+            "an axis edit changed the series or data revision",
+        );
+        check(
+            r.gpu_memory_usage()
+                .creations_of(GpuResourceKind::ColumnPool)
+                == memory.creations_of(GpuResourceKind::ColumnPool),
+            "an axis edit allocated column memory",
+        );
+        let (again, _) = frame(&mut r, id, true);
+        check(again == actual, "second frame changed after the first");
+    }
+    drop(_fonts);
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
     );
 }

@@ -105,7 +105,20 @@ pub fn screen_rgba(r: &mut Renderer, id: ChartId, request: &GpuPickRequest) -> R
             view: &mut view,
         }])
         .unwrap();
-    let (w, h) = (panel.x + panel.width, panel.y + panel.height);
+    capture_prepared(
+        r,
+        &prepared,
+        (panel.x + panel.width, panel.y + panel.height),
+    )
+}
+
+/// `prepared` painted into a `w × h` target cleared to transparent, read
+/// back as straight RGBA: what the screen shows of an on-screen prepare.
+pub fn capture_prepared(
+    r: &mut Renderer,
+    prepared: &renderer::PreparedFrame,
+    (w, h): (u32, u32),
+) -> RasterImage {
     let (device, queue) = test_gpu::shared_device();
     let format = r.surface_format();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -138,7 +151,7 @@ pub fn screen_rgba(r: &mut Renderer, id: ChartId, request: &GpuPickRequest) -> R
             })],
             ..Default::default()
         });
-        r.paint_prepared(&mut pass, (w, h), &prepared).unwrap();
+        r.paint_prepared(&mut pass, (w, h), prepared).unwrap();
     }
     let bpr = (w * 4).div_ceil(256) * 256;
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {

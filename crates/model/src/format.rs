@@ -710,6 +710,8 @@ impl LabelStyle {
             AxisScale::Logarithmic => auto_sig_log(min, max, major_spacing),
             // The decimals follow each value's tail (#209); one digit of it.
             AxisScale::Probability(_) => 1,
+            // Degrees of latitude, read like a linear axis (#699).
+            AxisScale::WebMercator => auto_sig_linear(min, max, major_spacing),
         }
     }
 }

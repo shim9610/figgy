@@ -46,7 +46,7 @@ impl RadialCache {
 
     /// The vector export's frame: laid out without labels, bound to a
     /// zeroed label texture.
-    fn vector_frame(
+    pub(super) fn vector_frame(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
@@ -85,7 +85,13 @@ impl RadialCache {
             "radial export label texture",
         )?;
         let labels = TrackedTexture::new(self.gpu.ledger(), GpuResourceKind::PanelTexture, labels);
-        let globals = frame_globals(chart, &l, (width, height), self.pipelines.format);
+        let whole = crate::layout::Rect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        let globals = frame_globals(chart, &l, whole, self.pipelines.format);
         let (uniform, sectors, bind_group) = self.bind_frame(&globals, &l, &labels)?;
         Ok(RadialVectorFrame {
             size: (width, height),
@@ -97,7 +103,11 @@ impl RadialCache {
         })
     }
 
-    fn draw_vector_frame(&self, pass: &mut wgpu::RenderPass<'_>, frame: &RadialVectorFrame) {
+    pub(super) fn draw_vector_frame(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &RadialVectorFrame,
+    ) {
         let (width, height) = frame.size;
         pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
         pass.set_scissor_rect(0, 0, width, height);
@@ -108,7 +118,7 @@ impl RadialCache {
 
     /// After the frame image: write it, then the title, labels, leader
     /// lines, split connectors and annotation overlay as vector content.
-    fn write_vector_rest(
+    pub(super) fn write_vector_rest(
         &self,
         chart: &RadialChart,
         size: (u32, u32),
@@ -232,6 +242,7 @@ impl RadialCache {
         size: (u32, u32),
         options: crate::ExportOptions,
     ) -> crate::Result<F::Output> {
+        check_vector_data(options)?;
         let physical = self.frame_size(chart, size, options.scale)?;
         let mut out = F::create(physical, crate::vector_export::page_points(size));
         self.write_vector_blocking(chart, size, options.scale, options.clear, &mut out)?;
@@ -244,12 +255,27 @@ impl RadialCache {
         size: (u32, u32),
         options: crate::ExportOptions,
     ) -> crate::Result<F::Output> {
+        check_vector_data(options)?;
         let physical = self.frame_size(chart, size, options.scale)?;
         let mut out = F::create(physical, crate::vector_export::page_points(size));
         self.write_vector(chart, size, options.scale, options.clear, &mut out)
             .await?;
         out.finish_file()
     }
+}
+
+/// A radial chart's slices are written as one image (#792): with
+/// [`crate::VectorData::Marks`] the export is refused, as for a chart's
+/// series that cannot be written as marks, instead of falling back to the
+/// image. The error's series id is empty: a radial chart has no series.
+pub(crate) fn check_vector_data(options: crate::ExportOptions) -> crate::Result<()> {
+    if options.vector_data == crate::VectorData::Marks {
+        return Err(crate::FiggyError::VectorDataUnsupported {
+            series_id: String::new(),
+            reason: "a radial chart's slices",
+        });
+    }
+    Ok(())
 }
 
 /// Every part [`crate::RadialChartMut::export_svg`] and

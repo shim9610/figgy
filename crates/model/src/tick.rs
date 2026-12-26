@@ -169,7 +169,8 @@ pub(crate) fn nice_log_step(decades: f64, target: usize) -> Option<f64> {
 /// the rule cannot measure gets 1.0.
 pub fn axis_major_spacing(scale: &AxisScale, min: f64, max: f64) -> f64 {
     match scale {
-        AxisScale::Linear => {
+        // Degrees of latitude step like a linear axis (#699).
+        AxisScale::Linear | AxisScale::WebMercator => {
             nice_linear_step(max - min, AXIS_LINEAR_TARGET, LooseRange::Above).unwrap_or(1.0)
         }
         AxisScale::Logarithmic => {
@@ -232,6 +233,20 @@ fn compute_linear(
         data_max
     };
     checked_plan(nice_min, nice_max, step, 4, data_min, data_max, false)
+}
+
+/// [`compute_linear`] in degrees of latitude (#699), the widened range kept
+/// inside the square world: an end the widening would carry past
+/// ±[`AxisScale::MERCATOR_MAX_LATITUDE`] stays at that latitude.
+fn compute_mercator(
+    data_min: f64,
+    data_max: f64,
+    target_count: usize,
+) -> Result<TickPlan, TickError> {
+    let mut plan = compute_linear(data_min, data_max, target_count)?;
+    plan.min = plan.min.max(-AxisScale::MERCATOR_MAX_LATITUDE);
+    plan.max = plan.max.min(AxisScale::MERCATOR_MAX_LATITUDE);
+    Ok(plan)
 }
 
 /// `p` widened to the next tail decade below it (#209): `10^⌊log₁₀ p⌋` in
@@ -311,8 +326,15 @@ impl AxisOptions {
         if matches!(scale, AxisScale::Probability(_)) && !(data_min > 0.0 && data_max < 1.0) {
             return Err(TickError::OutsideProbability);
         }
+        if matches!(scale, AxisScale::WebMercator)
+            && !(data_min >= -AxisScale::MERCATOR_MAX_LATITUDE
+                && data_max <= AxisScale::MERCATOR_MAX_LATITUDE)
+        {
+            return Err(TickError::InvalidRange);
+        }
         match scale {
             AxisScale::Linear => compute_linear(data_min, data_max, target_count),
+            AxisScale::WebMercator => compute_mercator(data_min, data_max, target_count),
             AxisScale::Logarithmic => compute_log(data_min, data_max, target_count),
             AxisScale::Probability(_) => compute_probability(data_min, data_max),
         }
@@ -1013,7 +1035,7 @@ pub fn log_multiple(value: f64) -> Option<u8> {
 /// `None` on a linear axis.
 pub(crate) fn ladder_multiple(value: f64, scale: &AxisScale) -> Option<u8> {
     match scale {
-        AxisScale::Linear => None,
+        AxisScale::Linear | AxisScale::WebMercator => None,
         AxisScale::Logarithmic => log_multiple(value),
         AxisScale::Probability(_) => {
             if !(value.is_finite() && value > 0.0 && value < 1.0) {
@@ -1183,6 +1205,20 @@ enum MajorWalk {
     },
     LogMultiples(LogMultiples),
     Probability(ProbabilityTicks),
+    /// A genomic axis' segment boundaries inside the range (#645).
+    #[cfg(feature = "genomic")]
+    Genomic {
+        boundaries: crate::genomic::GenomicBoundaries,
+        min: f64,
+        max: f64,
+    },
+    /// Positions inside the one segment a genomic axis' range overlaps
+    /// (#665): the grid walks base pairs from the segment's start.
+    #[cfg(feature = "genomic")]
+    GenomicPositions {
+        grid: LinearGridIter,
+        start: f64,
+    },
 }
 
 /// One piece of a broken linear axis whose pieces have scales of their own
@@ -1319,14 +1355,72 @@ impl MajorWalk {
             },
             MajorWalk::LogMultiples(multiples) => multiples.next(),
             MajorWalk::Probability(ticks) => ticks.next(),
+            #[cfg(feature = "genomic")]
+            MajorWalk::Genomic {
+                boundaries,
+                min,
+                max,
+            } => boundaries
+                .take_while(|value| *value <= *max)
+                .find(|value| *value >= *min),
+            #[cfg(feature = "genomic")]
+            MajorWalk::GenomicPositions { grid, start } => {
+                grid.next().map(|(_, position)| *start + position)
+            }
         }
     }
+}
+
+/// The grid of base pairs a genomic axis walks when its range overlaps one
+/// drawn segment only ([`crate::genomic::GenomicAxis::segment_in_view`],
+/// #665), with that segment: nice steps over the part of the segment in
+/// view, counted from the segment's start, as a linear axis picks its
+/// automatic spacing. `None` on any other axis or range.
+#[cfg(feature = "genomic")]
+pub(crate) fn genomic_position_grid(
+    axis: &AxisOptions,
+) -> Option<(LinearGrid, crate::genomic::DrawnSegment)> {
+    let genomic = axis.genomic.as_ref()?;
+    let (min, max) = axis.data_range();
+    let segment = genomic.segment_in_view(min, max)?;
+    let low = (min.min(max) - segment.start).max(0.0);
+    let high = (min.max(max) - segment.start).min(segment.length);
+    let step = axis_major_spacing(&AxisScale::Linear, low, high);
+    LinearGrid::new(low, high, step, MAX_MAJOR_INTERVALS).map(|grid| (grid, segment))
+}
+
+/// The label of the major tick at drawn coordinate `value` of a genomic
+/// axis that walks positions ([`genomic_position_grid`], #665): its
+/// position in the segment in Mb, kb or bp
+/// ([`crate::genomic::position_text`]), the first tick of the walk led by
+/// the segment's name (`chr7:55.10 Mb`). `None` on any other axis.
+#[cfg(feature = "genomic")]
+pub(crate) fn genomic_position_label(axis: &AxisOptions, value: f64) -> Option<String> {
+    let (grid, segment) = genomic_position_grid(axis)?;
+    let step = grid.step();
+    let position = value - segment.start;
+    let text = crate::genomic::position_text(position, step);
+    // Compared in grid indices: `value` went through the drawn coordinate,
+    // whose rounding past 3 Gbp can exceed any fixed share of a fine step.
+    if (position / step - grid.first_index()).abs() < 0.5 {
+        let name = axis
+            .genomic
+            .as_ref()
+            .and_then(|genomic| genomic.segments.get(segment.index as usize))
+            .map_or("", |segment| segment.name.as_str());
+        if !name.is_empty() {
+            return Some(format!("{name}:{text}"));
+        }
+    }
+    Some(text)
 }
 
 /// The major tick values an axis draws, in increasing order.
 ///
 /// Categorical ([`AxisOptions::categories`]): every category position
-/// `0, 1, …, n - 1`, whatever the scale and spacing. Linear: absolute multiples of [`effective_major_spacing`] inside the
+/// `0, 1, …, n - 1`, whatever the scale and spacing. Genomic
+/// ([`AxisOptions::genomic`], #645): the start and end of each drawn
+/// segment inside the range, one tick where two meet. Linear: absolute multiples of [`effective_major_spacing`] inside the
 /// range, at most [`MAX_MAJOR_INTERVALS`] + 1, none on a range that is not
 /// [`walkable_range`]. Logarithmic: the [`log_ladder`] inside the
 /// [`crate::layout::guarded_log_range`] of the axis range, over at most
@@ -1341,6 +1435,30 @@ impl MajorWalk {
 /// scale walks the shown grid downward). [`shown_tick_value`] gives back
 /// the walked shown value a label prints.
 pub fn major_ticks(axis: &AxisOptions) -> MajorTicks {
+    // A genomic axis (#645) ticks the boundaries of its drawn segments: the
+    // walk is bounded by the segment count, which has no cap (rule 10).
+    #[cfg(feature = "genomic")]
+    if let Some(genomic) = &axis.genomic {
+        // Inside one segment (#665) it walks base pairs in that segment.
+        if let Some((grid, segment)) = genomic_position_grid(axis) {
+            return MajorTicks(
+                MajorWalk::GenomicPositions {
+                    grid: grid.iter(),
+                    start: segment.start,
+                },
+                None,
+            );
+        }
+        let (min, max) = axis.data_range();
+        return MajorTicks(
+            MajorWalk::Genomic {
+                boundaries: genomic.boundaries(),
+                min,
+                max,
+            },
+            None,
+        );
+    }
     if let Some(categories) = &axis.categories {
         // One tick per category: the walk is bounded by the category count,
         // which has no cap (#107), not by the numeric tick budget.
@@ -1364,7 +1482,8 @@ pub fn major_ticks(axis: &AxisOptions) -> MajorTicks {
         return MajorTicks(MajorWalk::Pieces { grids, at: 0 }, unit);
     }
     let walk = match axis.scale {
-        AxisScale::Linear => {
+        // Degrees of latitude, placed by the scale (#699).
+        AxisScale::Linear | AxisScale::WebMercator => {
             if !walkable_range(axis) {
                 MajorWalk::Empty
             } else {
@@ -1549,7 +1668,7 @@ impl MinorWalk {
 /// [`LogLadder::Decades`], 3, 4, 6, 7, 8 and 9 × 10^k for
 /// [`LogLadder::OneTwoFive`], none for [`LogLadder::AllMantissas`].
 pub(crate) fn minor_ticks(axis: &AxisOptions) -> MinorTicks {
-    if axis.minor_count == 0 || axis.categories.is_some() {
+    if axis.minor_count == 0 || axis.categories.is_some() || axis.genomic.is_some() {
         return MinorTicks(MinorWalk::Empty, None);
     }
     let unit = axis.effective_unit();
@@ -1580,7 +1699,7 @@ pub(crate) fn minor_ticks(axis: &AxisOptions) -> MinorTicks {
         );
     }
     let walk = match axis.scale {
-        AxisScale::Linear => {
+        AxisScale::Linear | AxisScale::WebMercator => {
             if !walkable_range(axis) {
                 MinorWalk::Empty
             } else {

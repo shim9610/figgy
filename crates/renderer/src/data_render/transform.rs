@@ -71,9 +71,10 @@ pub struct ScatterTransform {
     /// the identity.
     pub break_info: [f32; 4], // offset 272
     /// Probability axes (#209): `(code x, code y, 0, 0)`, 0 for a linear or
-    /// logarithmic axis, 1 normal, 2 Weibull, 3 logistic
-    /// (`probability_code`). On a probability axis `scale_log` is 0 and
-    /// `data_min` / `data_max` hold `F⁻¹` of the axis bounds.
+    /// logarithmic axis, 1 normal, 2 Weibull, 3 logistic, 4 Web Mercator
+    /// (#699, `probability_code`). On a probability axis `scale_log` is 0
+    /// and `data_min` / `data_max` hold `F⁻¹` of the axis bounds; on a Web
+    /// Mercator axis they hold the bounds' latitudes.
     pub scale_prob: [f32; 4], // offset 288 → 304 byte
 }
 
@@ -81,8 +82,13 @@ pub struct ScatterTransform {
 #[cfg(any(test, feature = "test-internals"))]
 pub const NO_PROBABILITY: [f32; 4] = [0.0; 4];
 
+/// The shader's scale code of a Web Mercator axis (#699): `data_min` /
+/// `data_max` hold the latitudes of the axis bounds in degrees, and the
+/// shader places a value relative to the lower bound.
+pub(crate) const MERCATOR_CODE: f32 = 4.0;
+
 /// The shader's code for `scale` (`Transform.scale_prob`): 0 for a linear
-/// or logarithmic axis, 1 normal, 2 Weibull, 3 logistic.
+/// or logarithmic axis, 1 normal, 2 Weibull, 3 logistic, 4 Web Mercator.
 pub(crate) fn probability_code(scale: &crate::config::AxisScale) -> f32 {
     use crate::config::{AxisScale, ProbabilityScale};
     match scale {
@@ -90,6 +96,7 @@ pub(crate) fn probability_code(scale: &crate::config::AxisScale) -> f32 {
         AxisScale::Probability(ProbabilityScale::Normal) => 1.0,
         AxisScale::Probability(ProbabilityScale::Weibull) => 2.0,
         AxisScale::Probability(ProbabilityScale::Logistic) => 3.0,
+        AxisScale::WebMercator => MERCATOR_CODE,
         // #551: a variant this renderer does not know; covered by
         // `AxisScale::ALL`. No probability transform.
         _ => 0.0,
@@ -307,6 +314,8 @@ pub fn scatter_transform_from_config(config: &Config) -> ScatterTransform {
         if log {
             let (min, max) = crate::chart::guarded_log_range(axis.min, axis.max);
             (to_log(min), to_log(max))
+        } else if prob == MERCATOR_CODE {
+            crate::layout::guarded_mercator_range(axis.min, axis.max)
         } else if prob > 0.0 {
             let (min, max) = crate::layout::guarded_probability_range(axis.min, axis.max);
             let forward = |p: f64| axis.scale.forward(p).unwrap_or(0.0);
@@ -359,6 +368,23 @@ pub fn scatter_transform_from_config(config: &Config) -> ScatterTransform {
 
     let (data_min_x, data_max_x) = orient_axis(data_min_x, data_max_x, config.bottom_x.inverted);
     let (data_min_y, data_max_y) = orient_axis(data_min_y, data_max_y, config.left_y.inverted);
+    // A Web Mercator axis (#699) holds its first bound's latitude and that
+    // plus the Mercator span between the bounds in degrees, computed here
+    // in f64: the shader places a value relative to the first bound, and
+    // the span is the `range` its callers form (`probability.wgsl`).
+    let mercator_span = |min: f64, max: f64, prob: f32| {
+        if prob != MERCATOR_CODE {
+            return max;
+        }
+        let forward = |v: f64| {
+            crate::config::AxisScale::WebMercator
+                .forward(v)
+                .unwrap_or(0.0)
+        };
+        min + (forward(max) - forward(min)).to_degrees()
+    };
+    let data_max_x = mercator_span(data_min_x, data_max_x, prob_x);
+    let data_max_y = mercator_span(data_min_y, data_max_y, prob_y);
     // A `Panels` axis maps at its first piece's linear map: `t` times the
     // piece scale, a range shortened by that factor from its start.
     // The axes' drawn lengths (#249): the data area's width and height.

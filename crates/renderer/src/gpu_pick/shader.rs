@@ -68,6 +68,7 @@ const PICK_MODULES: [(&str, AssembledBySet); 5] = [
         "figgy GPU pick gate shader",
         assembled_by_set!(
             "gpu_pick/core.wgsl",
+            "data_render/common/column_lanes.wgsl",
             set,
             "data_render/common/projection.wgsl",
             "data_render/common/sample_validity.wgsl",
@@ -78,6 +79,7 @@ const PICK_MODULES: [(&str, AssembledBySet); 5] = [
         "figgy GPU pick exact marker shader",
         assembled_by_set!(
             "gpu_pick/core.wgsl",
+            "data_render/common/column_lanes.wgsl",
             set,
             "data_render/common/projection.wgsl",
             "data_render/common/sample_validity.wgsl",
@@ -100,6 +102,7 @@ const PICK_MODULES: [(&str, AssembledBySet); 5] = [
         "figgy GPU pick exact marker-line shader",
         assembled_by_set!(
             "gpu_pick/core.wgsl",
+            "data_render/common/column_lanes.wgsl",
             set,
             "data_render/common/projection.wgsl",
             "data_render/common/sample_validity.wgsl",
@@ -127,6 +130,7 @@ const PICK_MODULES: [(&str, AssembledBySet); 5] = [
         "figgy GPU pick exact line shader",
         assembled_by_set!(
             "gpu_pick/core.wgsl",
+            "data_render/common/column_lanes.wgsl",
             set,
             "data_render/common/projection.wgsl",
             "data_render/common/sample_validity.wgsl",
@@ -149,6 +153,7 @@ const PICK_MODULES: [(&str, AssembledBySet); 5] = [
         "figgy GPU pick exact vector shader",
         assembled_by_set!(
             "gpu_pick/core.wgsl",
+            "data_render/common/column_lanes.wgsl",
             set,
             "data_render/common/projection.wgsl",
             "data_render/common/sample_validity.wgsl",
@@ -201,8 +206,8 @@ impl PickShader {
 
     /// The assembled source: [`Self::fragments`] joined with one newline.
     #[cfg(test)]
-    pub(crate) const fn source(self) -> &'static str {
-        self.assembled().source
+    pub(crate) fn source(self) -> String {
+        self.assembled().source()
     }
 
     pub(super) fn label(self) -> &'static str {
@@ -295,7 +300,7 @@ impl PickExactPipelines {
                         wgpu::ShaderModuleDescriptor {
                             label: Some(shader.label()),
                             source: wgpu::ShaderSource::Wgsl(
-                                shader.assembled_for(bundle.set).source.into(),
+                                shader.assembled_for(bundle.set).source().into(),
                             ),
                         },
                     )
@@ -438,7 +443,7 @@ pub(super) fn create_pipeline_bundle_observed(
         &device,
         wgpu::ShaderModuleDescriptor {
             label: Some(PickShader::Gate.label()),
-            source: wgpu::ShaderSource::Wgsl(PickShader::Gate.assembled_for(set).source.into()),
+            source: wgpu::ShaderSource::Wgsl(PickShader::Gate.assembled_for(set).source().into()),
         },
     );
 
@@ -648,7 +653,7 @@ pub(super) async fn create_pipeline_bundle_observed_async(
     crate::init::prewarm_compute_entries_js(
         &device,
         "gpu.pick.async",
-        PickShader::Gate.assembled_for(set).source,
+        &PickShader::Gate.assembled_for(set).source(),
         &[
             ("pick_gate_x", "pick_gate_x"),
             ("pick_gate_y", "pick_gate_y"),
@@ -665,7 +670,7 @@ pub(super) async fn create_pipeline_bundle_observed_async(
         &device,
         wgpu::ShaderModuleDescriptor {
             label: Some(PickShader::Gate.label()),
-            source: wgpu::ShaderSource::Wgsl(PickShader::Gate.assembled_for(set).source.into()),
+            source: wgpu::ShaderSource::Wgsl(PickShader::Gate.assembled_for(set).source().into()),
         },
     );
 

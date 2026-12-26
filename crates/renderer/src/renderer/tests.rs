@@ -134,6 +134,53 @@ fn state_test_stream(id: &str, revision: u64) -> crate::StreamColumn {
     }
 }
 
+/// Without the `streaming` feature the streaming calls are refused by name
+/// and nothing is registered (#620).
+#[cfg(not(feature = "streaming"))]
+#[test]
+fn streaming_is_refused_without_the_feature() {
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    let refused = |error: crate::FiggyError| {
+        assert!(
+            matches!(
+                &error,
+                crate::FiggyError::InvalidConfig {
+                    field: "streaming",
+                    kind: crate::RuleKind::FeatureDisabled { feature },
+                } if feature == "streaming"
+            ),
+            "{error:?}"
+        );
+    };
+    let limits = crate::StreamingLimits {
+        max_active_charts: 1,
+        max_in_flight_chunks: 2,
+        max_columns_per_chunk: 2,
+        max_chunk_input_bytes: 4096,
+        max_in_flight_gpu_bytes: 8192,
+    };
+    refused(renderer.configure_streaming(limits).unwrap_err());
+    refused(
+        renderer
+            .register_streamed_columns(vec![state_test_stream("s", 1)])
+            .unwrap_err(),
+    );
+    refused(
+        renderer
+            .replace_streamed_columns(vec![state_test_stream("s", 2)])
+            .unwrap_err(),
+    );
+    add_state_test_xy(&mut renderer, "x", "y", vec![0.0, 1.0]);
+    refused(
+        renderer
+            .demote_resident_columns_to_streamed(&["x"], vec![state_test_stream("x", 1)], &[])
+            .unwrap_err(),
+    );
+    assert!(renderer.pool.handle_for("s").is_none());
+}
+
 struct FailingPromotionSource {
     len: usize,
 }
@@ -223,6 +270,45 @@ impl ColumnSource for PartialWritePromotionSource {
         dst.write_pair(0, 1.0, 0.0);
         Err(crate::data::ColumnRangeWriteError::SourceFailed)
     }
+}
+
+// A promotion whose source holds a finite value outside f32's range is
+// refused with the column, the index and the value, and the column stays
+// streamed (#609).
+#[test]
+fn streamed_promotion_refuses_a_value_outside_f32() {
+    let Some(mut renderer) = state_test_renderer_with_capacity(4 * 1024) else {
+        return;
+    };
+    let _ = renderer.set_memory_budget(Some(u64::MAX));
+    renderer
+        .register_streamed_columns(vec![crate::StreamColumn {
+            id: "huge".into(),
+            len: 3,
+            encoding: crate::StreamEncoding::HiLoF32,
+            replay: crate::StreamReplay::RandomAccess,
+            revision: 1,
+            statistics: crate::StreamStatistics::Unknown,
+        }])
+        .unwrap();
+    let values = vec![1.0, 2.0, -1e300];
+    let error = renderer
+        .promote_streamed_columns_to_resident(
+            &[crate::StreamSourceBinding {
+                id: "huge",
+                revision: 1,
+                source: crate::StreamColumnSource::HiLo(&values),
+            }],
+            crate::StreamedAdmission::new(u64::MAX),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("\"huge\"") && error.contains("value -1e300 at index 2 "),
+        "{error}"
+    );
+    assert!(renderer.pool.slot("huge").is_none());
+    assert!(renderer.streaming_sources.contains_key("huge"));
 }
 
 #[test]
@@ -5876,6 +5962,191 @@ fn a_3d_chart_compiles_no_planar_pipeline_it_does_not_draw() {
     }
 }
 
+/// The molecule pipelines (#560) are created only when a 3D panel draws a
+/// molecule: a prewarm creates none, a 3D chart without one creates none,
+/// the first frame of one creates the one that draws its atoms and bonds,
+/// and a selection adds the picked pass: two at most.
+#[test]
+fn molecule_pipelines_are_created_only_for_a_molecule() {
+    use crate::data_render::molecule::MoleculePass;
+    let Some(surfaces) = surface_prepare_renderer(false) else {
+        return;
+    };
+    assert!(surfaces.pipelines.molecule.iter().all(Option::is_none));
+    assert!(surfaces.pipelines.molecule_shader.is_none());
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    crate::test_gpu::block_on(renderer.prewarm_all(crate::PrewarmOptions::new())).unwrap();
+    assert!(
+        renderer.pipelines.molecule.iter().all(Option::is_none),
+        "never prewarmed"
+    );
+    for (id, data) in [
+        ("ax", vec![0.3, 0.7]),
+        ("ay", vec![0.5, 0.5]),
+        ("az", vec![0.5, 0.5]),
+        ("el", vec![6.0, 8.0]),
+        ("b0", vec![0.0]),
+        ("b1", vec![1.0]),
+    ] {
+        renderer.add_column(id, &col_f64(data)).unwrap();
+    }
+    let mut config = crate::default::default_config();
+    config.set_view_3d(Some(crate::View3d::default()));
+    let molecule = SeriesConfig::molecule("mol", "ax", "ay", "az", "el").with_render_type(
+        DataRenderType::Molecule(
+            crate::MoleculeSeries::new("el")
+                .with_bonds(Some(crate::MoleculeBonds::new("b0", "b1"))),
+        ),
+    );
+    let chart = Chart::new(config);
+    let mut view = renderer
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
+        .unwrap();
+    let style = renderer
+        .create_style_for_series(&molecule, crate::StyleOptions::new())
+        .unwrap();
+    let series = [Series {
+        config: &molecule,
+        style: &style,
+    }];
+    let mut items = [ChartDrawItem {
+        view: &mut view,
+        chart: &chart,
+        series: &series,
+    }];
+    renderer.prepare(&mut items).unwrap();
+    // The atoms and bonds; the picked pass waits for a selection.
+    for pass in MoleculePass::ALL {
+        assert_eq!(
+            renderer.pipelines.molecule[pass as usize].is_some(),
+            !pass.live(),
+            "{pass:?}"
+        );
+    }
+    assert!(renderer.pipelines.molecule_shader.is_some());
+    // A selected atom and bond add the picked pass: two in all.
+    let mut selected = chart.config().clone();
+    selected.picked_data = Some(crate::DataSelectionsConfig::new().with_refs(vec![
+        crate::PickedDataRef::Point {
+            source_id: None,
+            series_id: "mol".into(),
+            point_index: 0,
+        },
+        crate::PickedDataRef::MoleculeBond {
+            source_id: None,
+            series_id: "mol".into(),
+            bond_index: 0,
+        },
+    ]));
+    let chart = Chart::new(selected);
+    let mut items = [ChartDrawItem {
+        view: &mut view,
+        chart: &chart,
+        series: &series,
+    }];
+    renderer.prepare(&mut items).unwrap();
+    for pass in MoleculePass::ALL {
+        assert!(
+            renderer.pipelines.molecule[pass as usize].is_some(),
+            "{pass:?}"
+        );
+    }
+}
+
+/// The cartoon pipelines (#562) are created only when a 3D panel draws a
+/// cartoon: a prewarm creates none, the first frame of one creates the one
+/// that draws its residues, and a selected residue adds the picked pass:
+/// two at most.
+#[test]
+fn cartoon_pipelines_are_created_only_for_a_cartoon() {
+    use crate::data_render::cartoon::CartoonPass;
+    let Some(surfaces) = surface_prepare_renderer(false) else {
+        return;
+    };
+    assert!(surfaces.pipelines.cartoon.iter().all(Option::is_none));
+    assert!(surfaces.pipelines.cartoon_shader.is_none());
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    crate::test_gpu::block_on(renderer.prewarm_all(crate::PrewarmOptions::new())).unwrap();
+    assert!(
+        renderer.pipelines.cartoon.iter().all(Option::is_none),
+        "never prewarmed"
+    );
+    for (id, data) in [
+        ("tx", vec![0.3, 0.5, 0.7]),
+        ("ty", vec![0.5, 0.55, 0.5]),
+        ("tz", vec![0.5, 0.5, 0.5]),
+        ("ss", vec![0.0, 0.0, 0.0]),
+    ] {
+        renderer.add_column(id, &col_f64(data)).unwrap();
+    }
+    let mut config = crate::default::default_config();
+    config.set_view_3d(Some(crate::View3d::default()));
+    let cartoon = SeriesConfig::cartoon("trace", "tx", "ty", "tz", "ss");
+    let chart = Chart::new(config);
+    let mut view = renderer
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
+        .unwrap();
+    let style = renderer
+        .create_style_for_series(&cartoon, crate::StyleOptions::new())
+        .unwrap();
+    let series = [Series {
+        config: &cartoon,
+        style: &style,
+    }];
+    let mut items = [ChartDrawItem {
+        view: &mut view,
+        chart: &chart,
+        series: &series,
+    }];
+    renderer.prepare(&mut items).unwrap();
+    for pass in CartoonPass::ALL {
+        assert_eq!(
+            renderer.pipelines.cartoon[pass as usize].is_some(),
+            !pass.live(),
+            "{pass:?}"
+        );
+    }
+    assert!(renderer.pipelines.cartoon_shader.is_some());
+    assert!(
+        renderer.pipelines.molecule.iter().all(Option::is_none),
+        "a cartoon creates no molecule pipeline"
+    );
+    let mut selected = chart.config().clone();
+    selected.picked_data =
+        Some(
+            crate::DataSelectionsConfig::new().with_refs(vec![crate::PickedDataRef::Point {
+                source_id: None,
+                series_id: "trace".into(),
+                point_index: 1,
+            }]),
+        );
+    let chart = Chart::new(selected);
+    let mut items = [ChartDrawItem {
+        view: &mut view,
+        chart: &chart,
+        series: &series,
+    }];
+    renderer.prepare(&mut items).unwrap();
+    for pass in CartoonPass::ALL {
+        assert!(
+            renderer.pipelines.cartoon[pass as usize].is_some(),
+            "{pass:?}"
+        );
+    }
+}
+
 /// A planar dashed line scans its arc prefix without the 3D entry, which
 /// only a 3D chart's line creates (#453).
 #[test]
@@ -7590,6 +7861,19 @@ fn streamed_series_are_rejected_per_family() {
             ),
             RuleKind::StreamedRangeLinks,
         ),
+        // A tile matrix entry reads its columns by their pool lanes (#648).
+        #[cfg(feature = "tile_matrix")]
+        (
+            "tile matrix",
+            base.clone(),
+            streamed_series(
+                DataRenderType::TileMatrix(crate::data_config::TileMatrixSeries::new(vec![
+                    crate::data_config::TileGlyph::new("tile", Color::BLACK),
+                ])),
+                "y",
+            ),
+            RuleKind::StreamedTileMatrix,
+        ),
         // A histogram's columns are the host's bins, one row per bin, so it
         // is resident only (#284), in either orientation and with or without
         // bar style overrides.
@@ -7731,7 +8015,59 @@ fn streamed_series_are_rejected_per_family() {
             line.clone(),
             RuleKind::StreamedCategoricalAxis,
         ),
+        (
+            "extra ticks (#772)",
+            {
+                let mut config = base.clone();
+                config.left_y.extra_ticks = vec![crate::config::ExtraTick::new(0.5)];
+                config
+            },
+            line.clone(),
+            RuleKind::StreamedExtraTicks,
+        ),
+        (
+            "label place (#797)",
+            {
+                let mut config = base.clone();
+                config.bottom_x.cross_at = Some(0.5);
+                config.bottom_x.label_place = crate::config::AxisPlace::Line;
+                config
+            },
+            line.clone(),
+            RuleKind::StreamedAxisPlace,
+        ),
+        (
+            "title place (#797)",
+            {
+                let mut config = base.clone();
+                config.left_y.title_place = crate::config::AxisTitlePlace::End;
+                config
+            },
+            line.clone(),
+            RuleKind::StreamedAxisPlace,
+        ),
     ];
+    // Ribbons (#649, rule 8) read every column they name by its pool lane.
+    #[cfg(feature = "ribbon")]
+    let refused = {
+        let mut refused = refused;
+        let end = |start: &str| crate::RibbonEnd::new(start, None, crate::RibbonLane::Fixed(0.0));
+        refused.push((
+            "ribbons",
+            base.clone(),
+            streamed_series(
+                DataRenderType::Ribbon(crate::RibbonSeries::new(
+                    end("x"),
+                    end("y"),
+                    crate::RibbonMode::Stroke,
+                    Color::BLACK,
+                )),
+                "y",
+            ),
+            RuleKind::StreamedRibbon,
+        ));
+        refused
+    };
     for (family, config, series, want) in refused {
         let result = PrepareContext::validate_stream_series(&config, &series);
         assert!(
@@ -10337,11 +10673,13 @@ fn stream_chunk_uses_shared_preparation_and_retains_work_charge() {
         &r.device,
         &mut encoder,
         &r.gpu_ledger,
+        // Two columns of three pairs, each behind its 16-byte header
+        // (#630): 2 x (16 + 24) work bytes, uploaded twice over.
         ChunkUploadBudget {
             max_columns: 2,
             max_input_bytes: 24,
-            max_work_buffer_bytes: 48,
-            max_upload_bytes: 96,
+            max_work_buffer_bytes: 80,
+            max_upload_bytes: 160,
             renderer_budget_bytes: u64::MAX,
         },
         &[
@@ -10437,7 +10775,7 @@ fn stream_chunk_uses_shared_preparation_and_retains_work_charge() {
             )
             .unwrap()
     };
-    frame.items[0].series = Arc::new(vec![stream_packet]);
+    frame.items[0].series = vec![stream_packet];
     frame.column_sources.clear();
     let state = &r.chart_states[&streamed_id];
     frame.registered_charts = vec![PreparedChartStamp {
@@ -10472,7 +10810,8 @@ fn stream_chunk_uses_shared_preparation_and_retains_work_charge() {
     assert_eq!(
         r.gpu_memory_usage()
             .bytes_of(crate::GpuResourceKind::StreamingUpload),
-        48
+        // The work buffer: two headed columns of three pairs (#630).
+        80
     );
     assert_eq!(paint_prepared_rgba(&r, &frame, 320, 240), expected);
     assert!(r.pool.slot("sx").is_none());
@@ -12148,7 +12487,11 @@ fn upload_peak_and_current_usage_include_submitted_staging() {
     renderer.gpu_ledger.reset_peak();
     renderer.add_column("x", &column).unwrap();
 
-    let staged = (values as u64) * crate::data::COLUMN_VALUE_BYTES as u64;
+    // The staging holds the column's region: its header (#630) and values,
+    // padded to the pool's alignment.
+    let staged = ((values as u64) * crate::data::COLUMN_VALUE_BYTES as u64
+        + crate::data_render::column_pool::COLUMN_HEADER_BYTES)
+        .next_multiple_of(crate::data_render::column_pool::ALIGN);
     let usage = renderer.gpu_memory_usage();
     // The staging was live next to everything else the device held, and
     // stays charged as retired, so the peak is the current total.
@@ -12291,6 +12634,44 @@ fn pool_cleanup_releases_capacity_after_delete_and_keeps_survivor() {
             .retired_bytes_of(GpuResourceKind::ColumnPool),
         0
     );
+}
+
+/// The stepped release (#722) releases what the awaited one does, and the
+/// renderer takes a column between two steps.
+#[test]
+fn a_stepped_pool_release_releases_what_the_awaited_one_does() {
+    let Some(mut renderer) = state_test_renderer_with_capacity(1024 * 1024) else {
+        return;
+    };
+    renderer
+        .add_column("keep", &col_f64(vec![1.0, 2.0, 3.0]))
+        .unwrap();
+    renderer
+        .add_column("drop", &col_f64(vec![4.0, 5.0, 6.0]))
+        .unwrap();
+    renderer.remove_column("drop").unwrap();
+    let before = renderer.gpu_memory_usage().total_bytes();
+    let mut step = renderer
+        .begin_release_unused_pool_memory(16 * 1024)
+        .unwrap();
+    let mut steps = 0;
+    loop {
+        crate::test_gpu::block_on(step.wait());
+        steps += 1;
+        if steps == 1 {
+            renderer.add_column("between", &col_f64(vec![7.0])).unwrap();
+        }
+        match renderer.continue_release_unused_pool_memory(step).unwrap() {
+            Some(next) => step = next,
+            None => break,
+        }
+    }
+    assert_eq!(steps, 3, "backup, relayout, and the relayout's wait");
+    assert_eq!(renderer.pool().capacity(), 16 * 1024);
+    assert_eq!(renderer.pool().backup_bytes(), 0);
+    assert_eq!(renderer.pool().slot("keep").unwrap().len_values, 3);
+    assert_eq!(renderer.pool().slot("between").unwrap().len_values, 1);
+    assert!(renderer.gpu_memory_usage().total_bytes() < before);
 }
 
 #[test]
@@ -12986,8 +13367,11 @@ fn the_report_tracks_the_pool_across_a_growth() {
     );
     assert_eq!(
         during.retired_bytes_of(GpuResourceKind::ColumnPool),
-        capacity_before + 2048 * crate::data::COLUMN_VALUE_BYTES as u64,
-        "the old slab and submitted staging stay retired until completion\n{}",
+        capacity_before
+            + (2048 * crate::data::COLUMN_VALUE_BYTES as u64
+                + crate::data_render::column_pool::COLUMN_HEADER_BYTES)
+                .next_multiple_of(crate::data_render::column_pool::ALIGN),
+        "the old slab and submitted staging (the column's padded region, its header included, #630) stay retired until completion\n{}",
         during.report()
     );
     assert!(
@@ -13120,6 +13504,13 @@ fn resident_admission_counts_staging_derived_headroom_and_requires_a_budget() {
     assert_eq!(unbounded.resident_working_set_bytes, 1344);
     assert_eq!(unbounded.pool_transition_bytes, 0);
     assert_eq!(unbounded.transition_peak_bytes, current + 768 + 320 + 128);
+    // 32 pairs fill 256 bytes; the 16-byte header (#630) takes the column
+    // to a second 256-byte block.
+    let header = renderer.resident_admission(ResidentAdmissionRequest {
+        column_value_counts: &[32],
+        ..request
+    });
+    assert_eq!(header.resident_column_bytes, 512);
 
     assert_eq!(
         renderer.set_memory_budget(Some(unbounded.transition_peak_bytes)),
@@ -14884,7 +15275,9 @@ fn resident_admission_mirrors_fixed_and_growing_pool_policies_without_mutation()
     else {
         return;
     };
-    let lengths = [64]; // 512 resident bytes, twice the initial pool.
+    // The 16-byte header (#630) and 62 pairs: 512 resident bytes, twice
+    // the initial pool.
+    let lengths = [62];
     let request = ResidentAdmissionRequest {
         column_value_counts: &lengths,
         already_resident_working_set_bytes: 0,
@@ -16166,6 +16559,7 @@ fn panel_storage_is_parallel_to_its_source_items() {
                 view,
                 chart_config,
                 series,
+                bar_slots: BarSlotScope::Panel,
             })
             .collect();
         let storage = PanelDrawStorage::expand(&source).unwrap();
@@ -16924,6 +17318,103 @@ fn an_awaited_pick_returns_pending_until_its_work_completes() {
     assert!(polls >= 1);
 }
 
+/// A ticket export (#722) is the awaited export's image at 1x and 2x, and
+/// the renderer is free while the ticket is pending: another export and a
+/// column registration run before it resolves.
+#[test]
+fn an_export_ticket_resolves_to_the_awaited_image() {
+    let mut renderer = wait_test_renderer(shared_bundle());
+    let (chart, _, _) = wait_test_chart(&mut renderer);
+    for scale in [1.0, 2.0] {
+        let options = crate::ExportOptions::document(scale);
+        let expected = renderer
+            .export_rgba_blocking(crate::ExportSource::Registered(chart), options)
+            .unwrap();
+        let begin = |renderer: &mut Renderer| match renderer
+            .begin_export_rgba(crate::ExportSource::Registered(chart), options)
+            .unwrap()
+        {
+            crate::ExportStep::Submitted(ticket) => ticket,
+            crate::ExportStep::NotReady(_) => panic!("native exports never wait for compiles"),
+        };
+        let awaited = begin(&mut renderer);
+        let blocked = begin(&mut renderer);
+        // The renderer is not borrowed by either ticket.
+        renderer
+            .add_column(&format!("ticket-extra-{scale}"), &col_f64(vec![1.0, 2.0]))
+            .unwrap();
+        let other = renderer
+            .export_rgba_blocking(crate::ExportSource::Registered(chart), options)
+            .unwrap();
+        let same = |a: &RasterImage, b: &RasterImage| {
+            (a.width, a.height) == (b.width, b.height) && a.rgba == b.rgba
+        };
+        assert!(same(&other, &expected));
+        assert!(same(
+            &crate::test_gpu::block_on(awaited.resolve()).unwrap(),
+            &expected
+        ));
+        assert!(same(&blocked.resolve_blocking().unwrap(), &expected));
+    }
+}
+
+/// A stepped vector export (#722) writes the awaited export's SVG and PDF,
+/// while the renderer exports another image between its steps; an upload
+/// between two steps fails the next one as stale.
+#[test]
+fn a_stepped_vector_export_writes_the_awaited_document() {
+    let mut renderer = wait_test_renderer(shared_bundle());
+    let (chart, _, _) = wait_test_chart(&mut renderer);
+    let options = crate::ExportOptions::default();
+    let source = crate::ExportSource::Registered(chart);
+    let run = |renderer: &mut Renderer, pdf: bool| {
+        let mut step = if pdf {
+            renderer.begin_export_pdf(source, options)
+        } else {
+            renderer.begin_export_svg(source, options)
+        }
+        .unwrap();
+        let mut images = 0;
+        loop {
+            match step {
+                crate::VectorExportStep::Image(job, ticket) => {
+                    images += 1;
+                    // The renderer is free while the image is read back.
+                    renderer
+                        .export_rgba_blocking(source, crate::ExportOptions::document(1.0))
+                        .unwrap();
+                    let image = crate::test_gpu::block_on(ticket.resolve()).unwrap();
+                    step = renderer.continue_vector_export(job, image).unwrap();
+                }
+                crate::VectorExportStep::Done(document) => break (document, images),
+                crate::VectorExportStep::Marks(..) => panic!("an image export writes no marks"),
+                crate::VectorExportStep::NotReady(_) => panic!("native exports never wait"),
+            }
+        }
+    };
+    let (svg, images) = run(&mut renderer, false);
+    assert!(images >= 1, "the scatter is drawn as a data image");
+    let expected = renderer.export_svg_blocking(source, options).unwrap();
+    assert!(matches!(svg, crate::VectorDocument::Svg(svg) if svg == expected));
+    let (pdf, _) = run(&mut renderer, true);
+    let expected = renderer.export_pdf_blocking(source, options).unwrap();
+    assert!(matches!(pdf, crate::VectorDocument::Pdf(pdf) if pdf == expected));
+
+    let crate::VectorExportStep::Image(job, ticket) =
+        renderer.begin_export_svg(source, options).unwrap()
+    else {
+        panic!("the first step submits an image");
+    };
+    let image = crate::test_gpu::block_on(ticket.resolve()).unwrap();
+    renderer
+        .add_column("stale-upload", &col_f64(vec![1.0]))
+        .unwrap();
+    assert!(matches!(
+        renderer.continue_vector_export(job, image),
+        Err(FiggyError::StaleStateToken { .. })
+    ));
+}
+
 #[test]
 fn an_export_is_the_same_awaited_and_blocking() {
     let mut renderer = wait_test_renderer(shared_bundle());
@@ -17352,6 +17843,96 @@ fn parallel_typed_picks_answer_as_the_single_workgroup_kernels() {
     assert!(picked > 0, "the requests hit bars");
 }
 
+/// #650: the polygon pick spread over `ceil(N / 64)` workgroups answers
+/// exactly what one workgroup striding over every polygon answers, at 1,
+/// 63, 64, 65, 5k and 70k polygons: overlapping squares (the later wins
+/// a tie), a hole, an outline reach and a miss.
+#[cfg(feature = "polygon")]
+#[test]
+fn parallel_polygon_picks_answer_as_the_single_workgroup_kernel() {
+    let Some(mut oracle) = state_test_renderer_with_capacity(16 * 1024 * 1024) else {
+        return;
+    };
+    let mut parallel = state_test_renderer_with_capacity(16 * 1024 * 1024).unwrap();
+    oracle.enable_gpu_picking_now().unwrap();
+    parallel.enable_gpu_picking_now().unwrap();
+    oracle.picker.data_kernels.single_workgroup = true;
+    parallel.picker.data_kernels.max_groups_per_dimension = Some(16);
+    let mut picked = 0;
+    for n in [1usize, 63, 64, 65, 5_000, 70_000] {
+        // Polygon k: the square k..k + 1.5 × 0..10, every third with the
+        // hole k + 0.2..k + 0.8 × 4..6 as a second ring.
+        let (mut xs, mut ys, mut offsets) = (Vec::new(), Vec::new(), vec![0.0]);
+        for k in 0..n {
+            let x = k as f64;
+            xs.extend_from_slice(&[x, x + 1.5, x + 1.5, x]);
+            ys.extend_from_slice(&[0.0, 0.0, 10.0, 10.0]);
+            if k % 3 == 0 {
+                xs.extend_from_slice(&[f64::NAN, x + 0.2, x + 0.8, x + 0.8, x + 0.2]);
+                ys.extend_from_slice(&[f64::NAN, 4.0, 4.0, 6.0, 6.0]);
+            }
+            offsets.push(xs.len() as f64);
+        }
+        for renderer in [&mut oracle, &mut parallel] {
+            renderer
+                .upsert_ragged(
+                    "poly.x",
+                    &crate::RaggedSource {
+                        values: &xs,
+                        offsets: &offsets,
+                    },
+                )
+                .unwrap();
+            renderer.upsert_column("poly.y", &ys).unwrap();
+        }
+        let config = typed_pick_config((-0.5, n as f64 + 1.0), (-1.0, 11.0));
+        for outline in [None, Some(crate::PolygonOutline::new(3.0))] {
+            let series = vec![SeriesConfig::new(
+                "poly",
+                "poly.x",
+                "poly.y",
+                DataRenderType::Polygons(
+                    crate::PolygonSeries::new(Color::BLACK).with_outline(outline),
+                ),
+            )];
+            let a = oracle
+                .register_chart(config.clone(), series.clone())
+                .unwrap();
+            let b = parallel.register_chart(config.clone(), series).unwrap();
+            for (x, y) in [
+                (0.1, 5.0),
+                (0.5, 5.0),
+                ((n / 2) as f64 + 1.2, 2.0),
+                ((n / 2) as f64 + 0.5, 5.0),
+                (n as f64 - 0.5, 8.0),
+                (n as f64 + 0.7, 5.0),
+                (0.5, 10.5),
+            ] {
+                for reach in [0.0, 24.0] {
+                    let mut request =
+                        typed_pick_request(&config, typed_pick_position(&config, x, y));
+                    request.max_distance_px = reach;
+                    let expected = oracle
+                        .pick_chart_data(a, request)
+                        .unwrap()
+                        .resolve_full_blocking()
+                        .unwrap();
+                    let actual = parallel
+                        .pick_chart_data(b, request)
+                        .unwrap()
+                        .resolve_full_blocking()
+                        .unwrap();
+                    assert_eq!(actual, expected, "{n} polygons at {request:?}");
+                    picked += usize::from(expected.data.is_some());
+                }
+            }
+            oracle.remove_chart(a).unwrap();
+            parallel.remove_chart(b).unwrap();
+        }
+    }
+    assert!(picked > 0, "the requests hit polygons");
+}
+
 /// #445: repeated typed picks reuse the prepared work and the readback
 /// ring: after the first two picks no readback buffer is created, a pick
 /// at another cursor keeps the prepared scratch, and an edit of the chart
@@ -17748,6 +18329,34 @@ fn stacked_fit_chart(
     )
 }
 
+/// The basic preparation job (#722) creates the stacked fit's reduction a
+/// registered stacked group needs, as `ensure_errorbar_extent_engine`
+/// does, so a page's fit that found the engine missing is not left with
+/// the basic group prepared and the reduction still missing.
+#[test]
+fn a_basic_preparation_creates_the_stacked_fit_reduction_a_chart_needs() {
+    use crate::data_config::CategoryBarMode;
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    let (config, series) = stacked_fit_chart(&mut renderer, CategoryBarMode::Stacked);
+    let id = renderer.register_chart_as_given(config, series).unwrap();
+    // The extent engine alone: the basic group still waits for the reduction.
+    renderer.ensure_errorbar_extent_engine_blocking().unwrap();
+    renderer.pipelines.category_stack_fit = None;
+    while let Some(job) = renderer.begin_preparation(crate::PreparationFeature::Basic) {
+        let prepared = job.compile_blocking(&mut |_| {}).unwrap();
+        renderer.install_preparation(prepared).unwrap();
+    }
+    assert!(renderer.pipelines.category_stack_fit.is_some());
+    let ticket = renderer.begin_auto_fit_all(id, 0.0).unwrap();
+    renderer
+        .commit_auto_fit_all(ticket.resolve_blocking().unwrap())
+        .unwrap();
+    let fitted = renderer.chart_config(id).unwrap();
+    assert_eq!((fitted.left_y.min, fitted.left_y.max), (0.0, 101.0));
+}
+
 /// The stacked fit's reduction (#466) is created lazily by the first fit
 /// of a stacked group and never by a draw or a pick; a fit requests no
 /// draw or pick pipeline; percent stacks and grouped bars dispatch nothing
@@ -17877,6 +18486,7 @@ fn every_renderer_pipeline_goes_through_the_bundles_pipeline_cache() {
         renderer.picker.data_kernels.ensure(&data, kernel).unwrap();
     }
     // The radial pipelines, through the renderer's own path (#512).
+    #[cfg(feature = "radial")]
     renderer
         .register_radial_chart(crate::radial::RadialChart::new().with_slices(vec![
             crate::radial::RadialSlice::new("A", 1.0, crate::Color::BLACK),
@@ -17895,11 +18505,88 @@ fn every_renderer_pipeline_goes_through_the_bundles_pipeline_cache() {
     );
 }
 
+/// A radial chart's ticket export and stepped vector export (#722) are its
+/// awaited exports, at 1x and 2x and over another background.
+#[cfg(feature = "radial")]
+#[test]
+fn a_radial_ticket_export_is_the_awaited_export() {
+    let mut renderer = Renderer::try_new(
+        figgy_requested_bundle(),
+        wgpu::TextureFormat::Rgba8Unorm,
+        1024 * 1024,
+    )
+    .expect("required GPU test: renderer initialization failed");
+    let mut chart = crate::radial::RadialChart::new().with_slices(vec![
+        crate::radial::RadialSlice::new("A", 1.0, crate::Color::BLACK),
+        crate::radial::RadialSlice::new("B", 2.0, crate::Color::WHITE),
+    ]);
+    chart.format_labels();
+    let id = renderer.register_radial_chart(chart).unwrap();
+    let same = |a: &RasterImage, b: &RasterImage| {
+        (a.width, a.height) == (b.width, b.height) && a.rgba == b.rgba
+    };
+    for scale in [1.0, 2.0] {
+        let options = crate::ExportOptions::document(scale);
+        for background in [
+            crate::radial::RadialExportBackground::Document,
+            crate::radial::RadialExportBackground::Transparent,
+        ] {
+            let expected = renderer
+                .radial_chart(id)
+                .unwrap()
+                .export_rgba_with_background_blocking((320, 240), options, background)
+                .unwrap();
+            let crate::ExportStep::Submitted(ticket) = renderer
+                .radial_chart(id)
+                .unwrap()
+                .begin_export_rgba((320, 240), options, background)
+                .unwrap()
+            else {
+                panic!("a radial export never waits");
+            };
+            assert!(same(&ticket.resolve_blocking().unwrap(), &expected));
+        }
+        for pdf in [false, true] {
+            let mut radial = renderer.radial_chart(id).unwrap();
+            let step = if pdf {
+                radial.begin_export_pdf((320, 240), options)
+            } else {
+                radial.begin_export_svg((320, 240), options)
+            }
+            .unwrap();
+            let crate::VectorExportStep::Image(job, ticket) = step else {
+                panic!("the slices are one image");
+            };
+            let image = ticket.resolve_blocking().unwrap();
+            let crate::VectorExportStep::Done(document) =
+                radial.continue_vector_export(job, image).unwrap()
+            else {
+                panic!("the image is the only step");
+            };
+            match document {
+                crate::VectorDocument::Svg(svg) => {
+                    assert_eq!(
+                        svg,
+                        radial.export_svg_blocking((320, 240), options).unwrap()
+                    )
+                }
+                crate::VectorDocument::Pdf(pdf) => {
+                    assert_eq!(
+                        pdf,
+                        radial.export_pdf_blocking((320, 240), options).unwrap()
+                    )
+                }
+            }
+        }
+    }
+}
+
 /// The radial pipelines live in the target pipeline set and follow the
 /// target's sample count (#572): a target change drops them, the next
 /// radial call creates them for the new target (never the prewarm), a
 /// frame prepared then draws with the multisampled pipeline, and the
 /// export still renders single-sample, byte for byte as before.
+#[cfg(feature = "radial")]
 #[test]
 fn radial_pipelines_follow_the_target_sample_count() {
     let mut renderer = Renderer::try_new(
@@ -18007,281 +18694,6 @@ fn figgy_requested_bundle() -> RendererDevice {
     RendererDevice::new(device, queue).expect("figgy poll thread")
 }
 
-/// One on-screen prepare of registered chart `id` at its display config.
-fn ink_test_draw(renderer: &mut Renderer, id: ChartId) {
-    let (config, panel, scale) = renderer.chart(id).unwrap().display_config();
-    let chart = Chart::new(config.into_owned());
-    let mut view = renderer
-        .create_chart_view(
-            &chart,
-            panel,
-            crate::ViewOptions::new().with_display_scale(scale),
-        )
-        .unwrap();
-    renderer
-        .prepare_registered(&mut [RegisteredChartDrawItem {
-            chart_id: id,
-            view: &mut view,
-        }])
-        .unwrap();
-}
-
-/// A horizontal line at y 50 over x 0..10, on a chart of x `x` and y 0..100.
-fn ink_test_chart(renderer: &mut Renderer, x: (f64, f64)) -> (ChartId, Config) {
-    renderer.add_column("ink_x", &vec![0.0, 10.0]).unwrap();
-    renderer.add_column("ink_y", &vec![50.0, 50.0]).unwrap();
-    let config = typed_pick_config(x, (0.0, 100.0));
-    let id = renderer
-        .register_chart(
-            config.clone(),
-            vec![state_test_line("line", "ink_x", "ink_y")],
-        )
-        .unwrap();
-    (id, config)
-}
-
-/// Whether a pick of chart `id` on the line at x 5 hits it.
-fn ink_test_hits(renderer: &mut Renderer, id: ChartId) -> bool {
-    let config = renderer.chart(id).unwrap().config().clone();
-    let mut request = typed_pick_request(&config, typed_pick_position(&config, 5.0, 50.0));
-    request.max_distance_px = 2.0;
-    let result = renderer
-        .chart_mut(id)
-        .unwrap()
-        .pick(request)
-        .unwrap()
-        .resolve_full_blocking()
-        .unwrap();
-    result
-        .hit
-        .is_some_and(|hit| hit.series_id == "line" && result.nearest.len() == 1)
-}
-
-fn ink_test_set_x(renderer: &mut Renderer, id: ChartId, x: (f64, f64)) {
-    let mut config = renderer.chart(id).unwrap().config().clone();
-    for axis in [&mut config.bottom_x, &mut config.top_x] {
-        axis.min = x.0;
-        axis.max = x.1;
-    }
-    renderer.chart_mut(id).unwrap().set_config(config).unwrap();
-}
-
-/// #692: an on-screen prepare after a display change keeps the ink mask's
-/// draw pending instead of drawing every series again (0.19.0 to 0.19.7
-/// drew it in every such prepare, doubling the data draw of an edit); the
-/// first pick that reads the mask draws it once, with the owner it had.
-#[test]
-fn ink_masks_are_drawn_by_the_first_pick_not_by_every_prepare() {
-    let Some(mut renderer) = state_test_renderer() else {
-        return;
-    };
-    renderer
-        .enable_gpu_picking_blocking(crate::PickingOptions::new())
-        .unwrap();
-    let (id, _) = ink_test_chart(&mut renderer, (0.0, 10.0));
-    ink_test_draw(&mut renderer, id);
-    for k in 1..=3 {
-        ink_test_set_x(&mut renderer, id, (-0.5 * k as f64, 10.0 + 0.5 * k as f64));
-        ink_test_draw(&mut renderer, id);
-    }
-    assert_eq!(renderer.ink_mask_draws, 0, "no prepare draws a mask");
-    assert!(
-        renderer
-            .ink_masks
-            .iter()
-            .all(|mask| mask.chart == id && mask.pending.is_some())
-    );
-    assert!(ink_test_hits(&mut renderer, id));
-    assert_eq!(renderer.ink_mask_draws, 1, "the first pick draws it");
-    assert!(ink_test_hits(&mut renderer, id));
-    assert_eq!(renderer.ink_mask_draws, 1, "a later pick reads it");
-    // A prepare with an unchanged display draws nothing and keeps the box
-    // the pick drew.
-    ink_test_draw(&mut renderer, id);
-    assert!(renderer.ink_masks.iter().all(|mask| mask.drawn.is_some()));
-    ink_test_set_x(&mut renderer, id, (-2.0, 12.0));
-    ink_test_draw(&mut renderer, id);
-    assert_eq!(renderer.ink_mask_draws, 1);
-    assert!(ink_test_hits(&mut renderer, id));
-    assert_eq!(renderer.ink_mask_draws, 2, "a new display, one more draw");
-}
-
-/// The hits of picks of chart `id` at the data points `at` with `reach`, at
-/// the chart's display placement, after a pick at the panel's centre with
-/// `first_reach` (#692).
-fn ink_box_picks(
-    renderer: &mut Renderer,
-    id: ChartId,
-    first_reach: f32,
-    at: &[(f64, f64)],
-    reach: f32,
-) -> Vec<String> {
-    let config = renderer.chart(id).unwrap().config().clone();
-    let (_, panel, scale) = renderer.chart(id).unwrap().display_config();
-    let mut pick = |x: f64, y: f64, reach: f32| {
-        let [px, py] = typed_pick_position(&config, x, y);
-        let request = GpuPickRequest {
-            canvas_position_px: [px * scale, py * scale],
-            display_panel_px: panel,
-            display_scale: scale,
-            max_distance_px: reach * scale,
-        };
-        let result = renderer
-            .chart_mut(id)
-            .unwrap()
-            .pick(request)
-            .unwrap()
-            .resolve_full_blocking()
-            .unwrap();
-        format!("{:?}", result.hit)
-    };
-    pick(5.0, 50.0, first_reach);
-    at.iter().map(|&(x, y)| pick(x, y, reach)).collect()
-}
-
-/// #692: a pick draws its panels' ink masks only inside a box around the
-/// window it reads, and reads the same hits as a whole mask. A pick inside
-/// the box the last one drew draws nothing; a pick outside it draws its own
-/// box. At the document's scale and at a 2x display.
-#[test]
-fn a_pick_draws_its_ink_mask_only_around_its_window() {
-    let at: Vec<(f64, f64)> = (0..=20)
-        .flat_map(|i| [44.0, 48.5, 50.0, 51.5, 56.0].map(move |y| (i as f64 * 0.5, y)))
-        .collect();
-    for display in [None, Some((960, 720))] {
-        let mut hits = Vec::new();
-        for first_reach in [1.0e5, 2.0] {
-            let Some(mut renderer) = state_test_renderer() else {
-                return;
-            };
-            renderer
-                .enable_gpu_picking_blocking(crate::PickingOptions::new())
-                .unwrap();
-            let (id, _) = ink_test_chart(&mut renderer, (0.0, 10.0));
-            renderer
-                .chart_mut(id)
-                .unwrap()
-                .set_display(display)
-                .unwrap();
-            ink_test_draw(&mut renderer, id);
-            hits.push(ink_box_picks(&mut renderer, id, first_reach, &at, 3.0));
-            if first_reach > 1.0e4 {
-                // The whole panel was drawn at once.
-                assert_eq!(renderer.ink_mask_draws, 1, "{display:?}");
-                continue;
-            }
-            // Boxes around the cursor: more than one draw across the
-            // panel, and the box held the panel's centre's neighbours.
-            assert!(renderer.ink_mask_draws > 1, "{display:?}");
-            let draws = renderer.ink_mask_draws;
-            ink_box_picks(&mut renderer, id, 2.0, &[(5.1, 50.0), (4.9, 51.0)], 3.0);
-            assert!(
-                renderer.ink_mask_draws <= draws + 1,
-                "the centre's box serves its neighbours: {display:?}"
-            );
-            let mask = renderer
-                .ink_masks
-                .iter()
-                .find(|mask| mask.chart == id)
-                .unwrap();
-            let drawn = mask.drawn.unwrap();
-            let (w, h) = mask.key.size;
-            assert!(drawn.width < w && drawn.height <= h, "{drawn:?} of {w}x{h}");
-        }
-        assert_eq!(hits[0], hits[1], "{display:?}");
-        assert!(hits[0].iter().any(|hit| hit.contains("line")));
-        assert!(hits[0].iter().any(|hit| hit == "None"));
-    }
-}
-
-/// #692: the host may drop the view between the prepare and the first pick.
-/// The pending mask keeps the view's transform uniform, which its series
-/// bind, alive until the pick records it; it was destroyed with the view, and
-/// the deferred draw failed GPU validation ("buffer has been destroyed").
-#[test]
-fn a_pending_ink_mask_outlives_the_view_it_was_prepared_with() {
-    let Some(mut renderer) = state_test_renderer() else {
-        return;
-    };
-    renderer
-        .enable_gpu_picking_blocking(crate::PickingOptions::new())
-        .unwrap();
-    renderer.add_column("ink_x", &vec![0.0, 5.0, 10.0]).unwrap();
-    renderer
-        .add_column("ink_y", &vec![50.0, 50.0, 50.0])
-        .unwrap();
-    let id = renderer
-        .register_chart(
-            typed_pick_config((0.0, 10.0), (0.0, 100.0)),
-            vec![state_test_scatter("line", None, "ink_x", "ink_y")],
-        )
-        .unwrap();
-    // `ink_test_draw` drops its view once the prepare returns; the view's
-    // retired resources are destroyed once their submission completes.
-    ink_test_draw(&mut renderer, id);
-    // Another chart's prepare submits, which hands the view's retired
-    // resources to the queue; they are destroyed once it completes.
-    let other = renderer
-        .register_chart(
-            typed_pick_config((0.0, 10.0), (0.0, 100.0)),
-            vec![state_test_scatter("other", None, "ink_x", "ink_y")],
-        )
-        .unwrap();
-    ink_test_draw(&mut renderer, other);
-    for _ in 0..20 {
-        renderer.service_gpu_completions().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    assert!(
-        renderer
-            .ink_masks
-            .iter()
-            .filter(|mask| mask.chart == id)
-            .all(|mask| mask.pending.is_some())
-    );
-    let config = renderer.chart(id).unwrap().config().clone();
-    let mut request = typed_pick_request(&config, typed_pick_position(&config, 5.0, 50.0));
-    request.max_distance_px = 4.0;
-    let result = renderer
-        .chart_mut(id)
-        .unwrap()
-        .pick(request)
-        .unwrap()
-        .resolve_full_blocking()
-        .unwrap();
-    assert_eq!(renderer.ink_mask_draws, 1);
-    assert_eq!(result.hit.map(|hit| hit.series_id), Some("line".into()));
-}
-
-/// #692: a pending mask whose target pipelines were rebuilt between the
-/// prepare and the pick is dropped, not drawn with retired resources: the
-/// pick reports no ink there, and the next on-screen prepare brings it back.
-#[test]
-fn a_pending_ink_mask_is_dropped_when_its_target_pipelines_change() {
-    let Some(mut renderer) = state_test_renderer() else {
-        return;
-    };
-    renderer
-        .enable_gpu_picking_blocking(crate::PickingOptions::new())
-        .unwrap();
-    let (id, _) = ink_test_chart(&mut renderer, (0.0, 10.0));
-    ink_test_draw(&mut renderer, id);
-    assert!(
-        renderer
-            .ensure_target_format(wgpu::TextureFormat::Bgra8Unorm)
-            .unwrap()
-    );
-    assert!(
-        !ink_test_hits(&mut renderer, id),
-        "no ink until the next frame"
-    );
-    assert_eq!(renderer.ink_mask_draws, 0);
-    assert!(renderer.ink_masks.iter().all(|mask| mask.chart != id));
-    ink_test_draw(&mut renderer, id);
-    assert!(ink_test_hits(&mut renderer, id));
-    assert_eq!(renderer.ink_mask_draws, 1);
-}
-
 /// #692: a renderer compiles a data module when a pipeline first needs it,
 /// not at creation (0.19.x compiled all nine there, about 20 ms on an Apple
 /// M4): a line chart compiles the line module and nothing else; a full
@@ -18292,8 +18704,26 @@ fn data_shader_modules_compile_when_a_pipeline_first_needs_them() {
         return;
     };
     assert_eq!(renderer.pipelines.shaders.compiled(), [false; 9]);
-    let (id, _) = ink_test_chart(&mut renderer, (0.0, 10.0));
-    ink_test_draw(&mut renderer, id);
+    renderer.add_column("lazy_x", &vec![0.0, 10.0]).unwrap();
+    renderer.add_column("lazy_y", &vec![50.0, 50.0]).unwrap();
+    let config = typed_pick_config((0.0, 10.0), (0.0, 100.0));
+    let id = renderer
+        .register_chart(
+            config.clone(),
+            vec![state_test_line("line", "lazy_x", "lazy_y")],
+        )
+        .unwrap();
+    let panel = config.chart_area.0;
+    let chart = Chart::new(config);
+    let mut view = renderer
+        .create_chart_view(&chart, panel, crate::ViewOptions::new())
+        .unwrap();
+    renderer
+        .prepare_registered(&mut [RegisteredChartDrawItem {
+            chart_id: id,
+            view: &mut view,
+        }])
+        .unwrap();
     let mut line_only = [false; 9];
     line_only[0] = true;
     assert_eq!(renderer.pipelines.shaders.compiled(), line_only);
@@ -18301,4 +18731,264 @@ fn data_shader_modules_compile_when_a_pipeline_first_needs_them() {
         .prewarm_all_blocking(crate::PrewarmOptions::new())
         .unwrap();
     assert_eq!(renderer.pipelines.shaders.compiled(), [true; 9]);
+}
+
+/// The lane variants (#630): a frame of pair columns creates none and
+/// misses none; a mask a layer asked for and missed is created by the next
+/// prepare, which builds its layers once more, and is created only once.
+#[test]
+fn lane_variants_are_created_once_for_the_masks_a_frame_missed() {
+    let Some(mut r) = state_test_renderer() else {
+        return;
+    };
+    add_state_test_xy(&mut r, "x", "y", vec![0.0, 1.0, 2.0, 3.0]);
+    let single = data_render::SlotLanes(u8::MAX);
+    let mut total = 0;
+    for style in [
+        DrawStyle::Precise,
+        DrawStyle::Sketch(Default::default()),
+        DrawStyle::Milkyway(Default::default()),
+        DrawStyle::Constellation(Default::default()),
+    ] {
+        let mut config = crate::default::default_config();
+        config.draw_style = style.clone();
+        let rect = config.chart_area.0;
+        let id = r
+            .register_chart(
+                config.clone(),
+                vec![state_test_scatter_line("s", None, "x", "y")],
+            )
+            .unwrap();
+        let mut view = r
+            .create_chart_view(&Chart::new(config.clone()), rect, crate::ViewOptions::new())
+            .unwrap();
+        let prepare = |r: &mut Renderer, view: &mut ChartView| {
+            drop(
+                r.prepare_registered(&mut [RegisteredChartDrawItem { chart_id: id, view }])
+                    .unwrap(),
+            );
+        };
+        prepare(&mut r, &mut view);
+        // The variants an earlier style created stay.
+        let before = r.pipelines.lane_variant_count();
+        assert_eq!(before, total, "{style:?}: pair columns need no variant");
+        assert!(!r.pipelines.has_missed_lanes(), "{style:?}");
+
+        // Ask every table this style's layers read for the all-single mask.
+        let asked = match r.pipelines.style_set(&style) {
+            None => {
+                for kind in [PrecisePipeline::Line, PrecisePipeline::Scatter] {
+                    let table = r.pipelines.precise_lanes(kind).unwrap();
+                    assert!(table.get(single).is_none());
+                }
+                2
+            }
+            Some(set) => {
+                for table in set.lanes() {
+                    assert!(table.get(single).is_none());
+                }
+                set.lanes().len()
+            }
+        };
+        assert!(r.pipelines.has_missed_lanes(), "{style:?}");
+        prepare(&mut r, &mut view);
+        assert!(!r.pipelines.has_missed_lanes(), "{style:?}");
+        assert_eq!(
+            r.pipelines.lane_variant_count(),
+            before + asked,
+            "{style:?}"
+        );
+        prepare(&mut r, &mut view);
+        assert_eq!(
+            r.pipelines.lane_variant_count(),
+            before + asked,
+            "{style:?}: a variant is created once"
+        );
+        total += asked;
+        if style == DrawStyle::Precise {
+            for kind in [PrecisePipeline::Line, PrecisePipeline::Scatter] {
+                assert!(
+                    r.pipelines
+                        .precise_lanes(kind)
+                        .unwrap()
+                        .get(single)
+                        .is_some()
+                );
+            }
+        }
+    }
+}
+
+/// The prewarm compiles each vertex-buffer kind's all-single variant
+/// (#630): a chart whose columns are all f32 (a line, a scatter with
+/// symmetric y error bars and a histogram) draws its first frame with no
+/// lane variant missed or created, as a chart of f64 columns does.
+#[test]
+fn prewarm_compiles_the_variants_an_all_f32_chart_draws() {
+    let Some(mut r) = state_test_renderer() else {
+        return;
+    };
+    r.prewarm_all_blocking(crate::PrewarmOptions::new())
+        .unwrap();
+    let prewarmed = r.pipelines.lane_variant_count();
+    assert!(prewarmed > 0, "the prewarm creates all-single variants");
+    assert!(!r.pipelines.has_missed_lanes());
+
+    let values: Vec<f32> = vec![0.5, 1.5, 2.0, 3.25];
+    let edges: Vec<f32> = vec![0.0, 1.0, 2.0, 3.0, 4.0];
+    let errors: Vec<f32> = vec![0.25; 4];
+    for (id, column) in [
+        ("x", &values),
+        ("y", &values),
+        ("ee", &errors),
+        ("edges", &edges),
+    ] {
+        r.add_column(id, column).unwrap();
+        assert_eq!(r.pool().handle_for(id).unwrap().lane_words(), 1, "{id}");
+    }
+    let mut config = basic_errorbar_chart().config().clone();
+    config.draw_style = DrawStyle::Precise;
+    let rect = config.chart_area.0;
+    let errors = SeriesConfig::new(
+        "errors".to_string(),
+        "x".to_string(),
+        "y".to_string(),
+        DataRenderType::Xy(
+            crate::data_config::XySeries::scatter(test_scatter_style()).with_errors(Some(
+                crate::data_config::ErrorBars::new(
+                    None,
+                    Some(ErrorRef::Symmetric {
+                        column: "ee".into(),
+                    }),
+                    test_errorbar_style(),
+                ),
+            )),
+        ),
+    );
+    let id = r
+        .register_chart(
+            config.clone(),
+            vec![
+                state_test_scatter_line("line", None, "x", "y"),
+                errors,
+                state_test_histogram(
+                    "bars",
+                    "edges",
+                    "y",
+                    crate::data_config::BarOrientation::Vertical,
+                ),
+            ],
+        )
+        .unwrap();
+    let mut view = r
+        .create_chart_view(&Chart::new(config), rect, crate::ViewOptions::new())
+        .unwrap();
+    drop(
+        r.prepare_registered(&mut [RegisteredChartDrawItem {
+            chart_id: id,
+            view: &mut view,
+        }])
+        .unwrap(),
+    );
+    assert!(!r.pipelines.has_missed_lanes());
+    assert_eq!(
+        r.pipelines.lane_variant_count(),
+        prewarmed,
+        "the first frame of an all-f32 chart creates no variant"
+    );
+}
+
+/// `remove_columns` (#794) is all or nothing: an id twice, a record member
+/// or a streamed source refuses the whole call before any column, chart or
+/// generation changes, and a missing id is skipped.
+#[test]
+fn remove_columns_refuses_the_whole_batch() {
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    let column = vec![1.0, 2.0, 3.0];
+    for id in ["a", "b", "c"] {
+        renderer.add_column(id, &column).unwrap();
+    }
+    let chart = renderer
+        .register_chart(
+            crate::default::default_config(),
+            vec![
+                state_test_line("ab", "a", "b"),
+                state_test_line("cc", "c", "c"),
+            ],
+        )
+        .unwrap();
+    let columns = composite_test_record(3);
+    let fields: Vec<(&str, &dyn ColumnSource)> = columns
+        .iter()
+        .map(|(name, column)| (*name, column as &dyn ColumnSource))
+        .collect();
+    renderer
+        .upsert_record(
+            "box",
+            &RecordSource {
+                schema: data_render::BOX_PLOT_RECORD,
+                fields: &fields,
+            },
+        )
+        .unwrap();
+    let member = renderer.pool().record("box").unwrap().slot().fields[0]
+        .clone()
+        .unwrap();
+    let generation = renderer.pool().generation();
+    let stamp = renderer.chart_render_stamp(chart).unwrap();
+    let unchanged = |renderer: &Renderer| {
+        for id in ["a", "b", "c"] {
+            assert!(renderer.pool().slot(id).is_some(), "{id} kept");
+        }
+        assert_eq!(renderer.chart_series(chart).unwrap().len(), 2);
+        assert_eq!(renderer.pool().generation(), generation);
+        assert_eq!(renderer.chart_render_stamp(chart).unwrap(), stamp);
+    };
+
+    assert!(matches!(
+        renderer.remove_columns(&["a", "c", "a"]),
+        Err(FiggyError::Pool(data_render::AllocError::DuplicateId(_)))
+    ));
+    unchanged(&renderer);
+    assert!(matches!(
+        renderer.remove_columns(&["a", member.as_str()]),
+        Err(FiggyError::ReservedColumnId { .. })
+    ));
+    unchanged(&renderer);
+    assert_eq!(renderer.remove_columns(&[]).unwrap(), 0);
+    assert_eq!(renderer.remove_columns(&["missing"]).unwrap(), 0);
+    unchanged(&renderer);
+
+    // Removing `a` and `c` drops both series, which read one of them, in
+    // one generation step; `b` stays.
+    assert_eq!(renderer.remove_columns(&["missing", "c", "a"]).unwrap(), 2);
+    assert!(renderer.chart_series(chart).unwrap().is_empty());
+    assert!(renderer.pool().slot("a").is_none());
+    assert!(renderer.pool().slot("c").is_none());
+    assert!(renderer.pool().slot("b").is_some());
+    assert!(renderer.pool().slot(&member).is_some());
+    assert_ne!(renderer.chart_render_stamp(chart).unwrap(), stamp);
+}
+
+/// A streamed source refuses `remove_columns` (rule 8); `remove_column`
+/// still removes it.
+#[cfg(feature = "streaming")]
+#[test]
+fn remove_columns_refuses_a_streamed_source() {
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    renderer.add_column("a", &vec![1.0, 2.0]).unwrap();
+    renderer
+        .register_streamed_columns(vec![state_test_stream("s", 1)])
+        .unwrap();
+    assert!(matches!(
+        renderer.remove_columns(&["a", "s"]),
+        Err(FiggyError::ColumnNotResident { .. })
+    ));
+    assert!(renderer.pool().slot("a").is_some());
+    assert!(renderer.logical_column("s").is_some());
+    assert!(renderer.remove_column("s").unwrap());
 }

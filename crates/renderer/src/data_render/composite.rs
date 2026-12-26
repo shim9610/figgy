@@ -34,6 +34,9 @@ pub struct SeriesLayers<'a> {
     /// stencil attachment before every series' fill and body
     /// (`issue_series_regions`), never by `issue_series_data`.
     pub region: Option<super::ternary_region::ColumnTernaryRegionLayer<'a>>,
+    /// A polygon series' polygons (#650): filled areas, issued after the
+    /// field and mesh backdrops and before the bars.
+    pub polygon: Option<super::polygon::ColumnPolygonLayer<'a>>,
     /// Bars are area primitives, so they are issued before the stroked ones.
     pub bar: Option<ColumnBarLayer<'a>>,
     /// A box plot series' violins, under its boxes.
@@ -56,6 +59,9 @@ pub struct SeriesLayers<'a> {
     /// The rows of a parallel coordinates series (#141), drawn where a line
     /// is; its picked row is redrawn with the picked highlights.
     pub parallel: Option<ColumnParallelLayer<'a>>,
+    /// A tree series' wedges, edges and markers (#646), drawn where a line
+    /// is; its picked subtree is redrawn with the picked highlights.
+    pub tree: Option<ColumnTreeLayer<'a>>,
     /// Constellation star pass over the same polyline as `line` — drawn
     /// right after it, before `scatter`. `None` everywhere else.
     pub line_extra: Option<ColumnStarLayer<'a>>,
@@ -70,6 +76,17 @@ pub struct SeriesLayers<'a> {
     /// A point vector series on a 3D chart (#211), drawn as `line_3d` is,
     /// before every series' 3D line.
     pub vector_3d: Option<vector::ColumnVectorLayer<'a>>,
+    /// A molecule series on a 3D chart (#560): its atoms and bonds, drawn
+    /// as `line_3d` is, after every series' 3D markers.
+    pub molecule: Option<super::molecule::ColumnMoleculeLayer>,
+    /// The picked atoms and bonds of a molecule series, in the live
+    /// highlight slot.
+    pub picked_molecule: Vec<super::molecule::ColumnMoleculePickedLayer>,
+    /// A cartoon series on a 3D chart (#562): its residues, drawn as
+    /// `molecule` is.
+    pub cartoon: Option<super::cartoon::ColumnCartoonLayer>,
+    /// The picked residues of a cartoon series, in the live highlight slot.
+    pub picked_cartoon: Vec<super::cartoon::ColumnCartoonLayer>,
     pub selected_bars: Vec<ColumnBarSelectionLayer<'a>>,
     pub selected_fields: Vec<ColumnFieldSelectionLayer<'a>>,
     pub picked: Vec<ColumnPickRingLayer<'a>>,
@@ -96,6 +113,7 @@ impl SeriesLayers<'_> {
             floor: None,
             selected_surface: None,
             region: None,
+            polygon: None,
             bar: None,
             violin: None,
             category_bars: None,
@@ -106,11 +124,16 @@ impl SeriesLayers<'_> {
             stem: None,
             line: None,
             parallel: None,
+            tree: None,
             line_extra: None,
             scatter: None,
             line_3d: None,
             scatter_3d: None,
             vector_3d: None,
+            molecule: None,
+            picked_molecule: Vec::new(),
+            cartoon: None,
+            picked_cartoon: Vec::new(),
             selected_bars: Vec::new(),
             selected_fields: Vec::new(),
             picked: Vec::new(),
@@ -121,13 +144,16 @@ impl SeriesLayers<'_> {
 
     /// Whether the series draws through a 3D panel's composite with the
     /// depth test (`issue_series_surfaces`): its surface, floor contour, 3D
-    /// arrows, lines or markers, which no direct draw issues.
+    /// arrows, lines or markers, molecule or cartoon, which no direct draw
+    /// issues.
     pub(crate) fn draws_3d(&self) -> bool {
         self.surface.is_some()
             || self.floor.is_some()
             || self.line_3d.is_some()
             || self.scatter_3d.is_some()
             || self.vector_3d.is_some()
+            || self.molecule.is_some()
+            || self.cartoon.is_some()
     }
 }
 
@@ -386,7 +412,12 @@ pub(crate) fn issue_series_fill(pass: &mut wgpu::RenderPass<'_>, series: &Series
     let Some(a) = series.area.as_ref() else {
         return;
     };
-    let count = a.x.len_values.min(a.y.len_values).min(a.base.len_values) as u32;
+    let count = a
+        .segment
+        .map_or(usize::MAX, |segment| segment.len_values)
+        .min(a.x.len_values)
+        .min(a.y.len_values)
+        .min(a.base.len_values) as u32;
     if count < 2 {
         return;
     }
@@ -396,19 +427,37 @@ pub(crate) fn issue_series_fill(pass: &mut wgpu::RenderPass<'_>, series: &Series
     let x_full = a.x.byte_range();
     let y_full = a.y.byte_range();
     let base_full = a.base.byte_range();
-    let shift = crate::data::COLUMN_VALUE_BYTES as u64;
+    // One value along, in each column's own lanes (#630).
     pass.set_vertex_buffer(0, a.pool_buffer.slice(x_full.clone()));
     pass.set_vertex_buffer(1, a.pool_buffer.slice(y_full.clone()));
-    pass.set_vertex_buffer(2, a.pool_buffer.slice((x_full.start + shift)..x_full.end));
-    pass.set_vertex_buffer(3, a.pool_buffer.slice((y_full.start + shift)..y_full.end));
+    pass.set_vertex_buffer(
+        2,
+        a.pool_buffer
+            .slice((x_full.start + a.x.value_bytes())..x_full.end),
+    );
+    pass.set_vertex_buffer(
+        3,
+        a.pool_buffer
+            .slice((y_full.start + a.y.value_bytes())..y_full.end),
+    );
     // The second y column, one logical value apart like x/y, so instance i
     // sees base[i] and base[i + 1].
     pass.set_vertex_buffer(4, a.pool_buffer.slice(base_full.clone()));
     pass.set_vertex_buffer(
         5,
         a.pool_buffer
-            .slice((base_full.start + shift)..base_full.end),
+            .slice((base_full.start + a.base.value_bytes())..base_full.end),
     );
+    // A genomic fill's segment column, one value apart the same way (#645).
+    if let Some(segment) = &a.segment {
+        let full = segment.byte_range();
+        pass.set_vertex_buffer(6, a.pool_buffer.slice(full.clone()));
+        pass.set_vertex_buffer(
+            7,
+            a.pool_buffer
+                .slice((full.start + segment.value_bytes())..full.end),
+        );
+    }
     pass.draw(0..a.verts_per_instance, 0..(count - 1));
     if a.closed {
         super::line::draw_area_closing(pass, a, count);
@@ -432,6 +481,11 @@ pub(crate) fn issue_series_data(pass: &mut wgpu::RenderPass<'_>, series: &Series
         super::tri_mesh::issue_tri_mesh_layer(pass, m);
     }
 
+    // Polygons (#650): filled areas over the backdrops, in polygon order.
+    if let Some(p) = series.polygon.as_ref() {
+        super::polygon::issue_polygon_layer(pass, p);
+    }
+
     // Bars next: they are filled areas, and the stroked primitives below must
     // land on top of them rather than under.
     if let Some(b) = series.bar.as_ref() {
@@ -446,7 +500,7 @@ pub(crate) fn issue_series_data(pass: &mut wgpu::RenderPass<'_>, series: &Series
             let edges = b.edges.byte_range();
             // The same column one logical value along — instance i then sees
             // `edges[i]` and `edges[i + 1]`.
-            let edges_next = (edges.start + crate::data::COLUMN_VALUE_BYTES as u64)..edges.end;
+            let edges_next = (edges.start + b.edges.value_bytes())..edges.end;
             pass.set_vertex_buffer(0, b.pool_buffer.slice(edges.clone()));
             pass.set_vertex_buffer(1, b.pool_buffer.slice(edges_next));
             pass.set_vertex_buffer(2, b.pool_buffer.slice(b.values.byte_range()));
@@ -528,6 +582,9 @@ pub(crate) fn issue_series_data(pass: &mut wgpu::RenderPass<'_>, series: &Series
     if let Some(p) = series.parallel.as_ref() {
         draw_parallel_layer(pass, p);
     }
+    if let Some(t) = series.tree.as_ref() {
+        draw_tree_layer(pass, t);
+    }
     if let Some(s) = series.line_extra.as_ref() {
         // Constellation star pass: indirect draw — the instance count was
         // computed on the GPU from the polyline's total arc (line_arc.wgsl
@@ -552,7 +609,8 @@ pub(crate) fn draw_scatter_layer(pass: &mut wgpu::RenderPass<'_>, s: &ColumnScat
     let count =
         s.x.len_values
             .min(s.y.len_values)
-            .min(s.third.map_or(usize::MAX, |c| c.len_values)) as u32;
+            .min(s.third.map_or(usize::MAX, |c| c.len_values))
+            .min(segment_rows(s.segments)) as u32;
     if count == 0 {
         return;
     }
@@ -593,7 +651,29 @@ pub(crate) fn draw_scatter_layer(pass: &mut wgpu::RenderPass<'_>, s: &ColumnScat
         let size_value = s.size_value.as_ref().unwrap_or(&s.x);
         pass.set_vertex_buffer(5, s.pool_buffer.slice(size_value.byte_range()));
     }
+    set_segment_slots(pass, s.pool_buffer, s.style_map_bg.is_some(), s.segments);
     pass.draw(0..4, 0..count);
+}
+
+/// The rows a genomic series' segment columns hold (#645): no bound
+/// without them.
+pub(crate) fn segment_rows(segments: Option<[ColumnHandle; 2]>) -> usize {
+    segments.map_or(usize::MAX, |[x, y]| x.len_values.min(y.len_values))
+}
+
+/// Bind a genomic series' segment columns at slots 3 and 4, or 6 and 7
+/// on a mapped pipeline (#645).
+pub(crate) fn set_segment_slots(
+    pass: &mut wgpu::RenderPass<'_>,
+    pool: &wgpu::Buffer,
+    mapped: bool,
+    segments: Option<[ColumnHandle; 2]>,
+) {
+    if let Some([x, y]) = segments {
+        let first = if mapped { 6 } else { 3 };
+        pass.set_vertex_buffer(first, pool.slice(x.byte_range()));
+        pass.set_vertex_buffer(first + 1, pool.slice(y.byte_range()));
+    }
 }
 
 /// Issue one series' picked highlights: the selected bars and fields and the
@@ -604,6 +684,15 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
     // over whatever is in front of it (#49 D4): the live slot has no depth.
     if let Some(patch) = &series.selected_surface {
         super::surface_mesh::issue_surface_layer(pass, patch);
+    }
+    // A molecule's picked atoms and bonds (#560), over what is in front of
+    // them, as the surface patch.
+    for picked in &series.picked_molecule {
+        super::molecule::issue_molecule_picked(pass, picked);
+    }
+    // A cartoon's picked residues (#562), likewise.
+    for picked in &series.picked_cartoon {
+        super::cartoon::issue_cartoon_layer(pass, picked);
     }
     for selection in &series.selected_bars {
         pass.set_pipeline(selection.pipeline);
@@ -622,7 +711,7 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
             continue;
         }
         let edges = selection.edges.byte_range();
-        let edges_next = (edges.start + crate::data::COLUMN_VALUE_BYTES as u64)..edges.end;
+        let edges_next = (edges.start + selection.edges.value_bytes())..edges.end;
         pass.set_vertex_buffer(0, selection.pool_buffer.slice(edges.clone()));
         pass.set_vertex_buffer(1, selection.pool_buffer.slice(edges_next));
         pass.set_vertex_buffer(
@@ -638,6 +727,9 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
     // The picked row of a parallel coordinates series, over every row.
     if let Some(p) = series.parallel.as_ref() {
         draw_parallel_selection(pass, p);
+    }
+    if let Some(t) = series.tree.as_ref() {
+        draw_tree_selection(pass, t);
     }
 
     for selection in series.selected_fields.iter().filter(|layer| layer.drawable) {
@@ -685,6 +777,7 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
             let size_value = p.size_value.as_ref().unwrap_or(&p.x);
             pass.set_vertex_buffer(5, p.pool_buffer.slice(size_value.byte_range()));
         }
+        set_segment_slots(pass, p.pool_buffer, p.style_map_bg.is_some(), p.segments);
         pass.draw(0..4, p.instance..p.instance + 1);
     }
 }
@@ -781,6 +874,19 @@ pub(crate) fn issue_series_surfaces(
     for s in series_list {
         if let Some(scatter) = &s.scatter_3d {
             draw_scatter_layer(pass, scatter);
+        }
+    }
+    // The molecules (#560): their impostors write the depth of each hit,
+    // so the order among the 3D series decides no pixel.
+    for s in series_list {
+        if let Some(molecule) = &s.molecule {
+            super::molecule::issue_molecule_layer(pass, molecule);
+        }
+    }
+    // The cartoons (#562): triangles through the depth test.
+    for s in series_list {
+        if let Some(cartoon) = &s.cartoon {
+            super::cartoon::issue_cartoon_layer(pass, cartoon);
         }
     }
 }

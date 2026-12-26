@@ -107,7 +107,10 @@ pub struct ValueLabelParamsGpu {
     pub metrics: [f32; 4],
     /// The selection box colour, premultiplied.
     pub selection_color: [f32; 4],
-    /// `[stroke width px, padding px, 0, 0]`.
+    /// `[stroke width px, padding px, contrast ink, inside at the ring]`:
+    /// 1 when the series draws in contrast ink, and 1 when an automatic
+    /// rose wedge label that would reach past the ring reads inside its
+    /// wedge (#714).
     pub selection: [f32; 4],
     /// A radar series' `[visual gap px, 0, ray x, ray y]`
     /// ([`RadarLabelGroup`]).
@@ -336,8 +339,11 @@ pub(crate) fn value_label_count(
 /// its label count ([`value_label_count`]) at `scale` render pixels per
 /// logical pixel, and for a radar series its label group (`group`,
 /// [`RadarLabelGroup::NONE`] for the other kinds) and its contrast ink
-/// (`ink`, `None` for labels in their baked colour). The labels' cells are
+/// (`ink`, `None` for labels in their baked colour), and whether an
+/// automatic rose wedge label that would reach past the ring reads inside
+/// its wedge (`inside_at_ring`, #714). The labels' cells are
 /// [`value_label_cells`], one block per member of the group.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn value_label_params(
     kind: u32,
     count: usize,
@@ -346,6 +352,7 @@ pub(crate) fn value_label_params(
     scale: f32,
     group: &RadarLabelGroup,
     ink: Option<ValueLabelInk>,
+    inside_at_ring: bool,
 ) -> ValueLabelParamsGpu {
     let opaque = |c: crate::Color| [c.r, c.g, c.b, 1.0];
     let inks = ink.map_or([[0.0; 4]; 4], |ink| {
@@ -367,7 +374,12 @@ pub(crate) fn value_label_params(
         ],
         metrics: [gap, atlas.baseline_px, font_px, scale],
         selection_color: color,
-        selection: [stroke, padding, if ink.is_some() { 1.0 } else { 0.0 }, 0.0],
+        selection: [
+            stroke,
+            padding,
+            if ink.is_some() { 1.0 } else { 0.0 },
+            if inside_at_ring { 1.0 } else { 0.0 },
+        ],
         radar: [group.visual_gap, 0.0, group.ray[0], group.ray[1]],
         ring: group.ring,
         ink_dark: inks[0],
@@ -677,5 +689,8 @@ pub(crate) fn radar_label_params(
     params.members = group.count.max(1);
     params.mode = CATEGORY_BAR_MODE_GROUPED;
     params.scale = scale;
+    // The radar entries read no slot; the group's own, for a whole struct.
+    params.slot = params.member;
+    params.slots = params.members;
     params
 }

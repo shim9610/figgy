@@ -564,6 +564,18 @@ pub struct BarGroups {
     pub group_width: f32,
     /// Logical pixels between grouped bars, `0..=24`.
     pub bar_gap: f32,
+    /// Count the bars of this chart's overlay layers into the same slots as
+    /// its base layer's (#770), so bars on the left and the right Y axis
+    /// stand side by side. `false` (the default, omitted from JSON): each
+    /// layer places its bars on its own. See [`Config::bar_slot`] for the
+    /// rule; every bar keeps its own layer's value axis.
+    ///
+    /// [`Config::bar_slot`]: crate::config::Config::bar_slot
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "crate::annotation::is_false")
+    )]
+    pub across_layers: bool,
 }
 
 impl BarGroups {
@@ -595,6 +607,12 @@ impl BarGroups {
     /// Sets [`Self::bar_gap`], for chained construction.
     pub fn with_bar_gap(mut self, bar_gap: f32) -> Self {
         self.bar_gap = bar_gap;
+        self
+    }
+
+    /// Sets [`Self::across_layers`], for chained construction.
+    pub fn with_across_layers(mut self, across_layers: bool) -> Self {
+        self.across_layers = across_layers;
         self
     }
 }
@@ -795,6 +813,107 @@ impl crate::config::Config {
         groups.copied().unwrap_or_else(crate::defaults::bar_groups)
     }
 
+    /// The slot `series_id` takes in each category, and the slots there,
+    /// when its chart counts bars across layers ([`BarGroups::across_layers`],
+    /// #770): `Some((slot, slots))` for a category bar, box plot or range bar
+    /// series of a chart (the parent or a subplot) whose `bar_groups` has
+    /// the switch on and that has overlays; `None` otherwise, where each
+    /// layer places its own bars as before.
+    ///
+    /// `series` is the document's whole series list, in order. Each kind
+    /// keeps slots of its own: category bars, box plots (with their violins
+    /// and raw points) and range bars never share them. A series' slot is
+    /// its place among the series of its kind that the chart's layers draw,
+    /// in list order, whichever layer owns it. Stacked and percent stacked
+    /// category bars take one slot per layer that holds them, ordered by
+    /// each layer's first bar series; each layer still stacks only its own
+    /// series on its own value axis. Walks the list; stores nothing.
+    pub fn bar_slot<'s, I>(&self, series: I, series_id: &str) -> Option<(usize, usize)>
+    where
+        I: IntoIterator<Item = &'s SeriesConfig>,
+        I::IntoIter: Clone,
+    {
+        use crate::layer::LayerRef;
+        let layer = self.layer_of_series(series_id);
+        if !self.bar_groups_of(layer).across_layers {
+            return None;
+        }
+        let (subplot, overlays) = match layer {
+            LayerRef::Base | LayerRef::Overlay(_) => (None, self.overlays.len()),
+            LayerRef::Subplot(index) | LayerRef::SubplotOverlay(index, _) => {
+                (Some(index), self.subplots.get(index)?.config.overlays.len())
+            }
+            LayerRef::Annotations => return None,
+        };
+        if overlays == 0 {
+            return None;
+        }
+        let series = series.into_iter();
+        let kind = series
+            .clone()
+            .find(|s| s.series_id == series_id)
+            .and_then(SlotKind::of)?;
+        // The chart's layers: its base layer, then its overlays.
+        let layer_at = |k: usize| match (subplot, k) {
+            (None, 0) => LayerRef::Base,
+            (None, k) => LayerRef::Overlay(k - 1),
+            (Some(index), 0) => LayerRef::Subplot(index),
+            (Some(index), k) => LayerRef::SubplotOverlay(index, k - 1),
+        };
+        let members = series
+            .filter(move |s| SlotKind::of(s) == Some(kind))
+            .map(|s| (s, self.layer_of_series(&s.series_id)))
+            .filter(move |(_, l)| (0..=overlays).any(|k| layer_at(k) == *l));
+        let stacked = kind == SlotKind::CategoryBars
+            && self.bar_groups_of(layer).mode != CategoryBarMode::Grouped;
+        if stacked {
+            // One slot per layer holding bars, by its first bar series.
+            let first = |of: LayerRef| members.clone().position(|(_, l)| l == of);
+            let own = first(layer)?;
+            let (mut slot, mut slots) = (0, 0);
+            for k in 0..=overlays {
+                if let Some(at) = first(layer_at(k)) {
+                    slots += 1;
+                    slot += usize::from(at < own);
+                }
+            }
+            return Some((slot, slots));
+        }
+        let mut slot = None;
+        let mut slots = 0;
+        for (s, _) in members {
+            if slot.is_none() && s.series_id == series_id {
+                slot = Some(slots);
+            }
+            slots += 1;
+        }
+        Some((slot?, slots))
+    }
+
+    /// [`BarGroups::across_layers`] on a chart (the parent or a subplot)
+    /// with an overlay that has an X axis of its own (`link_x` off) and
+    /// holds category bars, box plots or range bars: refused, since that
+    /// layer's categories are its own and cannot share the base layer's
+    /// slots.
+    fn validate_bar_layers(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+        let charts = std::iter::once(self).chain(self.subplots.iter().map(|s| &s.config));
+        for chart in charts {
+            if !chart.effective_bar_groups().across_layers {
+                continue;
+            }
+            let own_x = chart.overlays.iter().filter(|overlay| !overlay.link_x);
+            for overlay in own_x {
+                if series
+                    .iter()
+                    .any(|s| SlotKind::of(s).is_some() && overlay.owns_series(&s.series_id))
+                {
+                    return Err(crate::RuleKind::BarLayersOwnX);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The rules the category bar series of a chart are held to, with the
     /// series list it draws.
     ///
@@ -824,6 +943,12 @@ impl crate::config::Config {
                 groups.validate_rule()?;
             }
         }
+        // Without the `bar` feature `validate_series` has refused every
+        // category bar already (#620).
+        if !cfg!(feature = "bar") {
+            return Ok(());
+        }
+        self.validate_bar_layers(series)?;
         let bars = || {
             series
                 .iter()
@@ -883,6 +1008,30 @@ impl crate::config::Config {
             }
         }
         Ok(())
+    }
+}
+
+/// The kinds of series that take bar slots (#770), each with slots of its
+/// own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SlotKind {
+    CategoryBars,
+    BoxPlots,
+    RangeBars,
+}
+
+impl SlotKind {
+    fn of(series: &SeriesConfig) -> Option<Self> {
+        let rt = &series.render_type;
+        if rt.category_bars().is_some() {
+            Some(Self::CategoryBars)
+        } else if rt.box_plot().is_some() {
+            Some(Self::BoxPlots)
+        } else if rt.range_bars().is_some() {
+            Some(Self::RangeBars)
+        } else {
+            None
+        }
     }
 }
 
@@ -970,5 +1119,31 @@ pub fn format_labels(
             });
         }
         k += 1;
+    }
+}
+
+/// Without the `bar` feature every bar kind (histogram, category bars, box
+/// plot, range bars and range links) is refused by name (#620).
+#[cfg(all(test, feature = "helpers", not(feature = "bar")))]
+#[test]
+fn a_bar_series_is_refused_without_the_feature() {
+    let config = crate::defaults::config();
+    for item in [
+        SeriesConfig::histogram("h", "edges", "counts"),
+        SeriesConfig::category_bars("c", "positions", "values"),
+        SeriesConfig::box_plot("b", "positions", "records"),
+        SeriesConfig::range_bars("r", "positions", "start", "end"),
+        SeriesConfig::range_links("l", "r", [(0, 1)]),
+    ] {
+        let error = config
+            .validate_series(std::slice::from_ref(&item))
+            .unwrap_err();
+        assert_eq!(error.series_id.as_deref(), Some(item.series_id.as_str()));
+        assert_eq!(
+            error.kind,
+            crate::RuleKind::FeatureDisabled {
+                feature: "bar".into()
+            }
+        );
     }
 }

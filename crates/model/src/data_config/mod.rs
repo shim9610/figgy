@@ -25,6 +25,7 @@ mod range_bars;
 mod selection;
 #[cfg(test)]
 mod tests;
+mod tile_matrix;
 mod vector;
 mod wire;
 mod xy;
@@ -37,6 +38,7 @@ pub use line_offsets::*;
 pub use monotonic_line::*;
 pub use radar::*;
 pub use range_bars::*;
+pub use tile_matrix::*;
 pub use vector::*;
 #[cfg(feature = "serde")]
 pub(crate) use wire::*;
@@ -80,6 +82,24 @@ pub struct SeriesConfig {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub z_column: Option<ColumnId>,
+    /// The segment column of a genomic x axis (#645): row `i` lies
+    /// `x_column[i]` base pairs into segment `x_segment_column[i]`, an index
+    /// into the axis' [`GenomicAxis::segments`](crate::genomic::GenomicAxis::segments).
+    /// Every x-placed column of the series (a range bar's start and end
+    /// too) is a position in that row's segment. Required on a genomic x
+    /// axis and refused on any other; `None` (omitted from JSON) otherwise.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub x_segment_column: Option<ColumnId>,
+    /// The segment column of a genomic y axis, as
+    /// [`Self::x_segment_column`] is for x.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub y_segment_column: Option<ColumnId>,
     pub render_type: DataRenderType,
 }
 
@@ -100,6 +120,8 @@ impl SeriesConfig {
             source_id: None,
             label: None,
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
         }
     }
 
@@ -136,6 +158,18 @@ impl SeriesConfig {
     /// Sets [`Self::z_column`], for chained construction.
     pub fn with_z_column(mut self, z_column: Option<ColumnId>) -> Self {
         self.z_column = z_column;
+        self
+    }
+
+    /// Sets [`Self::x_segment_column`], for chained construction.
+    pub fn with_x_segment_column(mut self, column: Option<ColumnId>) -> Self {
+        self.x_segment_column = column;
+        self
+    }
+
+    /// Sets [`Self::y_segment_column`], for chained construction.
+    pub fn with_y_segment_column(mut self, column: Option<ColumnId>) -> Self {
+        self.y_segment_column = column;
         self
     }
 
@@ -473,6 +507,59 @@ pub enum DataRenderType {
     /// columns of the drawn envelope. See [`MonotonicLineSeries`] and
     /// [`crate::monotonic`].
     MonotonicLine(MonotonicLineSeries),
+    /// A molecule on a 3D chart (#560): atoms drawn as spheres and the
+    /// host's bonds as cylinders (ball-and-stick, spacefill or licorice).
+    /// The atom centres are rows of `x_column`, `y_column` and `z_column`.
+    /// The renderer never infers a bond and computes nothing the reader
+    /// reads as data. See [`crate::molecule`] and
+    /// `Config::validate_molecule_series`.
+    Molecule(crate::molecule::MoleculeSeries),
+    /// A cartoon on a 3D chart (#562): the backbone trace of proteins and
+    /// nucleic acids drawn as a coil tube, helix ribbons or cylinders,
+    /// strand arrows and a nucleic tube. The trace atoms are rows of
+    /// `x_column`, `y_column` and `z_column`, and the host supplies each
+    /// residue's secondary structure. See [`crate::cartoon`] and
+    /// `Config::validate_cartoon_series`.
+    Cartoon(crate::cartoon::CartoonSeries),
+    /// Links between pairs of intervals (#649): per row, a band from a
+    /// source interval to a target interval, or a stroke between their
+    /// midpoints, each end an interval along one axis at a lane across it.
+    /// The columns are named in the series ([`RibbonSeries`]); `x_column`
+    /// and `y_column` stay empty. The renderer places the ends and draws the
+    /// curve between them on every draw; it computes no total, order or
+    /// layout. The columns must be GPU resident; a streamed source is
+    /// rejected with an error. See [`crate::ribbon`] and
+    /// `Config::validate_ribbon_series`.
+    ///
+    /// [`RibbonSeries`]: crate::ribbon::RibbonSeries
+    Ribbon(crate::ribbon::RibbonSeries),
+    /// The edges of a tree or a dendrogram (#646): a tree column of parent
+    /// rows in pre-order (`Renderer::upsert_tree`), named in the leaf-axis
+    /// column slot, and a distance column of one value per node, its
+    /// distance from the root or its height, in the depth-axis slot. The
+    /// renderer lays the nodes out as a projection: leaf `r` of the input
+    /// in leaf slot `r`, an internal node at the midpoint of its first and
+    /// last child. It computes nothing the reader reads as data. The
+    /// columns must be GPU resident; a streamed source is rejected with an
+    /// error. See [`crate::hierarchy`] and `Config::validate_tree_series`.
+    Tree(crate::hierarchy::TreeSeries),
+    /// A tile matrix (#648): one glyph per entry in the cell of a row
+    /// (`y_column`) and a column (`x_column`), both `u32` index columns, or
+    /// laid out densely by entry index; the glyph of each entry from the
+    /// series' glyph table. Oncoprints, comutation plots, UpSet matrices,
+    /// alignment views and dot plots. See [`TileMatrixSeries`] and
+    /// `Config::validate_tile_matrix_series`.
+    TileMatrix(TileMatrixSeries),
+    /// Filled polygons from columns (#650): cell boundaries, regions, any
+    /// closed shapes. `x_column` is a ragged column whose values are every
+    /// vertex's x and whose group `p` is polygon `p`; `y_column` holds every
+    /// vertex's y. A NaN vertex starts another ring of the same polygon,
+    /// filled by the even-odd rule, so rings make holes. Polygons draw in
+    /// order with an optional outline, coloured singly, by a value per
+    /// polygon through `Config.colorbar`, or by a category per polygon.
+    /// The renderer computes nothing the reader reads as data. See
+    /// [`crate::polygon`] and `Config::validate_polygon_series`.
+    Polygons(crate::polygon::PolygonSeries),
 }
 
 /// The fields of a [`DataRenderType::Parallel`] series.
@@ -534,15 +621,47 @@ impl SeriesConfig {
     /// ternary series' third component, a parallel series' further axes and
     /// colour, a streamline colour column, a box plot's densities and raw
     /// points, a range bar's further columns, a field's and an image's grid
-    /// columns, and a vector field's components and colour. Records and
-    /// ragged columns are visited by [`Self::visit_composite_columns`].
+    /// columns, a vector field's components and colour, and a polygon
+    /// series' y column and per-polygon column. Records and ragged columns
+    /// are visited by [`Self::visit_composite_columns`].
     pub fn visit_columns<'a>(&'a self, visit: &mut impl FnMut(&'a str)) {
         // A DataLess series reads no column (#203, #234), nor do range
         // links, whose links are SSOT (#357).
         if self.is_dataless() || self.render_type.range_links().is_some() {
             return;
         }
-        visit(&self.x_column);
+        // A ribbon series names its columns in its ends (#649); its x and y
+        // columns stay empty.
+        if let Some(ribbon) = self.render_type.ribbon() {
+            for column in ribbon.columns() {
+                visit(column);
+            }
+            return;
+        }
+        // A tree reads its distance column; its tree column is a composite
+        // (#646), visited by `visit_composite_columns`.
+        if let DataRenderType::Tree(tree) = &self.render_type {
+            if let Some(column) = tree.distance_column(self) {
+                visit(column);
+            }
+            return;
+        }
+        // A dense tile matrix names no index columns (#648).
+        if let Some(tiles) = self.render_type.tile_matrix() {
+            for id in [self.x_column.as_str(), self.y_column.as_str()]
+                .into_iter()
+                .filter(|id| !id.is_empty())
+                .chain(tiles.extra_columns())
+            {
+                visit(id);
+            }
+            return;
+        }
+        // A polygon series' `x_column` is its ragged vertex column (#650),
+        // visited by `visit_composite_columns`.
+        if self.render_type.polygons().is_none() {
+            visit(&self.x_column);
+        }
         if self.render_type.box_plot().is_none() {
             visit(&self.y_column);
         }
@@ -551,6 +670,13 @@ impl SeriesConfig {
         // and a streamed one is refused (#207).
         if let Some(z) = self.z_column.as_deref().filter(|z| !z.is_empty()) {
             visit(z);
+        }
+        // A genomic series' segment columns (#645): removing one removes
+        // the series, like any other column it reads.
+        for segment in [&self.x_segment_column, &self.y_segment_column] {
+            if let Some(column) = segment.as_deref() {
+                visit(column);
+            }
         }
         let scatter = match &self.render_type {
             DataRenderType::Xy(xy) => xy.scatter.as_ref(),
@@ -597,13 +723,38 @@ impl SeriesConfig {
             | DataRenderType::Histogram(_)
             | DataRenderType::CategoryBars(_)
             | DataRenderType::Radar(_)
-            | DataRenderType::RangeLinks(_) => {}
+            | DataRenderType::RangeLinks(_)
+            // Visited above from its ends (#649).
+            | DataRenderType::Ribbon(_) => {}
+            // Returned above (#646).
+            | DataRenderType::Tree(_) => {}
+            // Visited above (#648).
+            | DataRenderType::TileMatrix(_) => {}
             DataRenderType::Ternary(TernarySeries { c_column, .. }) => visit(c_column),
+            // Its value or category column, one row per polygon (#650).
+            DataRenderType::Polygons(polygons) => {
+                if let Some(column) = polygons.polygon_column() {
+                    visit(column);
+                }
+            }
             // Its triangle index column and its value column (#210); the
             // height is the `z_column` visited above.
             DataRenderType::TriMesh(mesh) => {
                 visit(&mesh.triangles);
                 visit(&mesh.values.column);
+            }
+            // Its per-atom and bond columns (#560); the height is the
+            // `z_column` visited above.
+            DataRenderType::Molecule(molecule) => {
+                for column in molecule.columns() {
+                    visit(column);
+                }
+            }
+            // Its per-residue columns (#562).
+            DataRenderType::Cartoon(cartoon) => {
+                for column in cartoon.columns() {
+                    visit(column);
+                }
             }
             // The first two axis columns are its x and y columns.
             DataRenderType::Parallel(ParallelSeries {
@@ -678,10 +829,22 @@ impl SeriesConfig {
         }
     }
 
-    /// The record and ragged columns this series reads: a box plot's record
-    /// (its `y_column`, when it names one) and its outlier and violin curve
-    /// columns. Every other kind reads none.
+    /// The record, ragged and tree columns this series reads: a box plot's
+    /// record (its `y_column`, when it names one) and its outlier and violin
+    /// curve columns, a tree series' tree column (#646) and a polygon
+    /// series' ragged vertex column (its `x_column`, #650). Every other kind
+    /// reads none.
     pub fn visit_composite_columns<'a>(&'a self, visit: &mut impl FnMut(&'a str)) {
+        if self.render_type.polygons().is_some() && !self.x_column.is_empty() {
+            visit(&self.x_column);
+        }
+        // A tree's tree column (#646).
+        if let DataRenderType::Tree(tree) = &self.render_type {
+            let column = tree.tree_column(self);
+            if !column.is_empty() {
+                visit(column);
+            }
+        }
         if let Some(boxes) = self.render_type.box_plot() {
             if !self.y_column.is_empty() {
                 visit(&self.y_column);
@@ -753,5 +916,75 @@ impl TernarySeries {
     pub fn with_region(mut self, region: Option<crate::ternary::TernaryRegionStyle>) -> Self {
         self.region = region;
         self
+    }
+}
+
+impl DataRenderType {
+    /// Whether this kind is one the `bar` feature draws (#620): a
+    /// histogram, category bars, a box plot or violin, range bars or range
+    /// links.
+    pub(crate) fn is_bar_kind(&self) -> bool {
+        matches!(
+            self,
+            Self::Histogram(_)
+                | Self::CategoryBars(_)
+                | Self::BoxPlot(_)
+                | Self::RangeBars(_)
+                | Self::RangeLinks(_)
+        )
+    }
+
+    /// Whether this kind is gated by the `field` feature (#620): a field
+    /// (heatmap, contours, or a 3D surface of one) or an RGB image.
+    pub(crate) fn is_field_kind(&self) -> bool {
+        matches!(self, Self::Field(_) | Self::RgbImage(_))
+    }
+
+    /// Whether this kind is gated by the `radial` feature (#620): a radar
+    /// polygon.
+    pub(crate) fn is_radial_kind(&self) -> bool {
+        matches!(self, Self::Radar(_))
+    }
+
+    /// Whether this kind is gated by the `molecule` feature (#620): a
+    /// molecule or a cartoon.
+    pub(crate) fn is_molecule_kind(&self) -> bool {
+        matches!(self, Self::Molecule(_) | Self::Cartoon(_))
+    }
+
+    /// Whether this kind is gated by the `vector` feature (#620): a vector
+    /// field or streamlines.
+    pub(crate) fn is_vector_kind(&self) -> bool {
+        matches!(self, Self::Vector(_) | Self::Streamlines(_))
+    }
+
+    /// Whether this kind is gated by the `parallel` feature (#620): a
+    /// parallel coordinates series.
+    pub(crate) fn is_parallel_kind(&self) -> bool {
+        matches!(self, Self::Parallel(_))
+    }
+
+    /// Whether this kind is gated by the `hierarchy` feature (#620): a tree
+    /// series (#646).
+    pub(crate) fn is_hierarchy_kind(&self) -> bool {
+        matches!(self, Self::Tree(_))
+    }
+
+    /// Whether this kind is gated by the `ternary` feature (#620): a
+    /// ternary series.
+    pub(crate) fn is_ternary_kind(&self) -> bool {
+        matches!(self, Self::Ternary(_))
+    }
+
+    /// Whether this kind is gated by the `polygon` feature (#650): a
+    /// polygon series.
+    pub(crate) fn is_polygon_kind(&self) -> bool {
+        matches!(self, Self::Polygons(_))
+    }
+
+    /// Whether this series draws error bars, which the `errorbar` feature
+    /// gates (#620).
+    pub(crate) fn draws_error_bars(&self) -> bool {
+        matches!(self, Self::Xy(xy) if xy.errors.is_some())
     }
 }

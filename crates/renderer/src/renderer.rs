@@ -14,8 +14,10 @@
 //! device resource limits are reported before wgpu validation can abort.
 
 mod export;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), any(feature = "radial", feature = "map")))]
 pub(crate) use export::native_export_scoped;
+#[cfg(all(not(target_arch = "wasm32"), feature = "radial"))]
+pub(crate) use export::native_export_scoped_blocking;
 pub use export::*;
 pub(crate) use export::{EXPORT_FORMAT, EXPORT_TEXEL_BYTES, straight_rgba8};
 mod picking;
@@ -58,16 +60,33 @@ use std::sync::Arc;
 mod monotonic;
 pub(crate) use monotonic::MonotonicPickRows;
 use monotonic::{Lender, Placement, lend_none};
+#[cfg(feature = "monotonic")]
 pub use monotonic::{MonotonicGroupRef, MonotonicRange, MonotonicSourceNeed};
 mod chart_handle;
 pub use chart_handle::{ChartMut, ChartRef, DisplayHold};
+#[cfg(feature = "monotonic")]
 mod monotonic_chart;
+#[cfg(feature = "monotonic")]
 pub use monotonic_chart::{
     MonotonicChart, MonotonicChartDrawItem, MonotonicChartId, MonotonicChartRef,
 };
+#[cfg(feature = "radial")]
 mod radial_chart;
+#[cfg(feature = "radial")]
 pub use radial_chart::{RadialChartId, RadialChartMut, RadialChartRef};
+#[cfg(feature = "map")]
+mod map_chart;
+#[cfg(feature = "map")]
+pub use map_chart::{MapArchiveId, MapChartId, MapChartMut, MapChartRef};
+#[cfg(feature = "map")]
+mod map_link;
+#[cfg(feature = "map")]
+pub use map_link::{LinkOwner, MapLinkId};
 mod selection_prepare;
+mod vector_marks;
+#[cfg(test)]
+pub(crate) use vector_marks::EmitFamilies;
+pub(crate) use vector_marks::{MarksCursor, marks_readback_error};
 mod surface_pick;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -126,6 +145,17 @@ use crate::shader_assembly::ShaderSet;
 pub struct ChartId {
     renderer_identity: u64,
     sequence: u64,
+}
+
+#[cfg(all(test, feature = "map"))]
+impl ChartId {
+    /// An id for a test that drives a chart's cache without a renderer.
+    pub(crate) fn for_test(sequence: u64) -> Self {
+        Self {
+            renderer_identity: 0,
+            sequence,
+        }
+    }
 }
 
 /// Opaque checked identity for renderer-owned visual state.
@@ -404,6 +434,8 @@ pub struct Renderer {
 
     // Bind group layouts (exposed so callers can build per-panel bind groups).
     texture_bgl: wgpu::BindGroupLayout,
+    /// The annotation marks' layout and empty atlas (#603).
+    mark_bindings: crate::annotation_marks::MarkBindings,
     transform_bgl: wgpu::BindGroupLayout,
     style_bgl: wgpu::BindGroupLayout,
     per_point_style_map_bgl: wgpu::BindGroupLayout,
@@ -416,6 +448,9 @@ pub struct Renderer {
     /// The neutral group's buffers, bound again with the camera for a
     /// mapped scatter series on a 3D chart that has no value map (#132).
     neutral_point_value_map_buffers: data_render::PointValueMapBuffers,
+    /// The vector export's marker emit (#752), compiled on the first export
+    /// with data marks.
+    vector_emit: Option<vector_marks::VectorEmit>,
     _neutral_point_value_map_charge: crate::gpu_memory::SharedCharge,
     /// Group 3 of a 3D chart's mapped scatter entries: the value map and the
     /// camera in one group (#132).
@@ -434,9 +469,14 @@ pub struct Renderer {
     /// A ternary region fill's group 1 (the pool as storage and its
     /// params), group 0 the transform (`data_render::ternary_region`).
     region_bgl: wgpu::BindGroupLayout,
+    /// A polygon series' group 2 (the pool, its params and its colour
+    /// map), group 0 the transform (`data_render::polygon`, #650).
+    polygon_bgl: wgpu::BindGroupLayout,
     /// Vector data layout (pool + grid table + colourmap stops +
     /// `VectorParams`), group 2 of the assembled vector pipelines.
     vector_bgl: wgpu::BindGroupLayout,
+    /// Group 2 of the molecule modules (#560).
+    molecule_bgl: wgpu::BindGroupLayout,
     /// Category bar data layout (pool + `CategoryBarParams`), group 3 of the
     /// category bar pipelines and pick.
     category_bar_data_bgl: wgpu::BindGroupLayout,
@@ -473,14 +513,16 @@ pub struct Renderer {
     resident_displays: Vec<ResidentDisplay>,
     /// Serial of the last composite drawn into any [`ResidentDisplay`].
     resident_display_serial: u64,
-    /// One ink mask per panel of each chart drawn on screen (#381); see
-    /// [`InkMask`].
+    /// One ink mask per panel of each chart a pick has read (#381, #569);
+    /// see [`InkMask`].
     ink_masks: Vec<InkMask>,
-    /// The pass that writes an [`InkMask`]: compiled on the first pick that
-    /// draws one, or by a prewarm.
+    /// The pass that writes an [`InkMask`]: compiled by the prewarm, or by
+    /// the first pick that draws one.
     ink_mask_pipeline: Option<InkMaskPipeline>,
-    /// Panels whose ink mask a pick has drawn (#692): what a test counts.
-    #[cfg(test)]
+    /// The hexagonal lattice check's pipeline (#692).
+    hex_lattice_pipeline: Option<data_render::hex_lattice::HexLatticePipeline>,
+    /// How many panels' ink masks have been drawn. Test support.
+    #[cfg(any(test, feature = "test-internals"))]
     ink_mask_draws: u64,
     /// Anchor compute pipelines plus the label draw's module and layouts.
     /// Compiled on the first frame that asks for a contour label; a chart with
@@ -505,6 +547,10 @@ pub struct Renderer {
     /// Per-vector-series group-2 state, keyed by `series_id`. Rebuilt only
     /// when its [`VectorSignature`] changes, like `field_cache`.
     vector_cache: HashMap<String, VectorScratch>,
+    /// Each molecule series' group-2 state (#560).
+    molecule_cache: HashMap<String, MoleculeScratch>,
+    /// Each cartoon series' group-2 state (#562).
+    cartoon_cache: HashMap<String, CartoonScratch>,
     /// The envelopes of every monotonic group (#271) and the pool columns
     /// its series draw from: CPU state sized by the plot width and the
     /// channel count, never by the sample count (M3).
@@ -566,7 +612,19 @@ pub struct Renderer {
     gpu_ledger: Arc<GpuLedger>,
     /// The registered radial charts' caches (#512), by issued id: one per
     /// chart, so several radial charts keep their own.
+    #[cfg(feature = "radial")]
     radial_charts: HashMap<ChartId, radial_chart::RadialEntry>,
+    /// The registered map charts (#699), by issued id.
+    #[cfg(feature = "map")]
+    map_charts: HashMap<ChartId, map_chart::MapEntry>,
+    /// The map tile arena (#699), created by the first map prepare and
+    /// shared by every map chart of the renderer.
+    #[cfg(feature = "map")]
+    map_arena: Option<crate::map::MapArena>,
+    /// The map links (#699 phase 4), in the order they were made: ids and
+    /// the revisions each last synced at, never a copy of either side.
+    #[cfg(feature = "map")]
+    map_links: Vec<map_link::MapLink>,
 
     /// Host policy for renderer-selected streamed -> resident transitions.
     /// `None` keeps native callers in explicit-control mode. This is separate
@@ -594,7 +652,12 @@ impl Drop for Renderer {
         }
         // The radial charts' bundle handles go first, so the release below
         // sees whether this renderer is the device's last holder (#322).
+        #[cfg(feature = "radial")]
         self.radial_charts.clear();
+        #[cfg(feature = "map")]
+        self.map_charts.clear();
+        #[cfg(feature = "map")]
+        self.map_arena.take();
         release_after_submitted_work(&self.health, &self.device, &self.queue);
     }
 }

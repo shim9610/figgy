@@ -199,6 +199,13 @@ differ:
 - `shader-scenes` runs `shader_set_scenes` (9 minutes on WARP) and leaves
   `scenes` with `theme_matrix` (31 minutes).
 
+The macOS shards run in a job of their own, `packages_macos`, with the same
+environment and steps (YAML anchors) and `max-parallel: 2`, longest shard
+first: the hosted macOS arm64 pool is small, and when every shard of two or
+three overlapping runs was requested at once GitHub cancelled the jobs it could
+not place ("not acquired by Runner of type hosted even after multiple
+attempts", 2026-12-23). Every shard still runs; the job names are unchanged.
+
 The `main` job keeps the name without a suffix (`ubuntu-24.04 / vulkan`,
 `windows-2025 / dx12`, `macos-15 / metal`), which the branch ruleset requires.
 A filtered pair (`lib` and `lib-rest`, `picks` and `picks-rest`) passes the same
@@ -258,7 +265,7 @@ runs the other steps:
    `EmbarkStudios/cargo-deny-action` pinned to a commit) on every change, not
    only within the scope check: a RustSec advisory, a license outside the
    allowed list, a wildcard version or an unknown source fails it.
-1. `cargo test --locked --workspace --features figgy-renderer/serde --no-fail-fast
+1. `cargo test --locked --workspace --features figgy-renderer/serde,figgy-geo/geoparquet --no-fail-fast
    -- --test-threads=1`: every workspace member, including the browser wrapper
    `crates/web` (package `figgy`, `publish = false`, so the package jobs never
    build it), with the renderer's workspace-only test helpers. `lib` runs it
@@ -506,7 +513,9 @@ CI는 공개 저장소에서 `master`로 향하는 초안이 아닌 PR을 열거
 로컬에서는 저장소 루트에서 `python3 ci/verify.py static`과 `python3 ci/verify.py packages`를
 실행한다. CI는 백엔드마다 검사를 일곱 작업(`static`, `lib`, `lib-rest`, `main`, `scenes`, `picks`,
 `decorations`)으로 나눠 동시에 돌리고, 작업이 길었던 러너에서만 더 나눈다. macOS는 `picks-rest`를,
-Windows는 `picks-rest`, `main-rest`, `vector-export`, `shader-scenes`를 추가로 실행한다. 테스트 빌드는
+Windows는 `picks-rest`, `main-rest`, `vector-export`, `shader-scenes`를 추가로 실행한다. macOS 작업은
+호스티드 macOS arm64 러너가 부족해 한꺼번에 요청하면 배정되지 못하고 취소되므로, 같은 단계를 쓰는
+`packages_macos` 작업에서 긴 것부터 두 개씩(`max-parallel: 2`) 실행한다. 테스트 빌드는
 의존성을 최적화하며 의존성 빌드 결과를 캐시한다. `ci/test_shards.py`는 러너마다 이 작업들이 모든 테스트를
 한 번씩 빠짐없이 실행하는지 확인한다.
 

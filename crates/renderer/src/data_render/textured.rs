@@ -175,6 +175,160 @@ pub(crate) fn blended_target(
     }
 }
 
+/// Which instance slots of a vertex-buffer pipeline bind a single-lane pool
+/// column (#630): bit `s` set when slot `s` reads 4 bytes per value, a
+/// `Float32` (or `Uint32`) attribute into the same `vec2` input, whose
+/// missing second component WebGPU fills with 0. Clear bits bind `(hi, lo)`
+/// pairs at 8 bytes, the layout every pipeline had before. The variant of a
+/// pipeline kind for a set of bits is created by the first frame that draws
+/// it; [`Self::PAIRS`] is the kind's existing pipeline.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct SlotLanes(pub(crate) u8);
+
+impl SlotLanes {
+    /// Every slot binds pairs.
+    pub(crate) const PAIRS: Self = Self(0);
+    /// The distinct values of the mask: the size of a kind's variant table.
+    pub(crate) const COUNT: usize = 1 << u8::BITS;
+
+    /// Whether slot `slot` binds a single-lane column.
+    pub(crate) const fn single(self, slot: usize) -> bool {
+        slot < u8::BITS as usize && (self.0 >> slot) & 1 == 1
+    }
+
+    /// The mask with slot `slot` set to single-lane when `single`.
+    pub(crate) const fn with(self, slot: usize, single: bool) -> Self {
+        if single && slot < u8::BITS as usize {
+            Self(self.0 | (1 << slot))
+        } else {
+            self
+        }
+    }
+
+    /// The mask with slot `slot` set to the lanes of `column` (a column
+    /// stored at one word per value).
+    pub(crate) fn with_column(self, slot: usize, column: &super::ColumnHandle) -> Self {
+        self.with(slot, column.lane_words() == 1)
+    }
+
+    /// The bytes per value of a pool slot: 4 for a single lane, 8 for a
+    /// pair.
+    pub(crate) const fn stride(self, slot: usize) -> wgpu::BufferAddress {
+        if self.single(slot) {
+            crate::data::COLUMN_SINGLE_LANE_BYTES as wgpu::BufferAddress
+        } else {
+            crate::data::COLUMN_VALUE_BYTES as wgpu::BufferAddress
+        }
+    }
+
+    /// The table index of this mask.
+    pub(crate) const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// The variants of one vertex-buffer pipeline kind for single-lane columns
+/// (#630), by [`SlotLanes`]: each created by the first frame
+/// that draws its mask, as the kinds themselves are (#341). The table is a
+/// fixed array of every mask, allocated with the kind's first variant; a
+/// kind no single-lane column reaches allocates nothing.
+///
+/// A frame's layers ask for their masks through [`Self::get`]; a mask that
+/// is not there yet is recorded in `missed` and the frame's layers are built
+/// again once `TargetPipelines::ensure_missed_lanes` has created it. The
+/// layer builders are the one place that reads which column binds which
+/// slot, so no second reading of a series can disagree with them.
+pub(crate) struct LaneVariants {
+    table: Option<Box<[Option<wgpu::RenderPipeline>; SlotLanes::COUNT]>>,
+    /// The masks asked for and not found, one bit each.
+    missed: [std::sync::atomic::AtomicU64; SlotLanes::COUNT / 64],
+}
+
+impl Default for LaneVariants {
+    fn default() -> Self {
+        Self {
+            table: None,
+            missed: std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)),
+        }
+    }
+}
+
+impl LaneVariants {
+    /// The variant for `lanes`, or `None` with the mask recorded as missed.
+    /// `lanes` is never [`SlotLanes::PAIRS`]: the kind's own
+    /// slot holds that.
+    pub(crate) fn get(&self, lanes: SlotLanes) -> Option<&wgpu::RenderPipeline> {
+        let found = self
+            .table
+            .as_ref()
+            .and_then(|table| table[lanes.index()].as_ref());
+        if found.is_none() {
+            let index = lanes.index();
+            self.missed[index / 64]
+                .fetch_or(1 << (index % 64), std::sync::atomic::Ordering::Relaxed);
+        }
+        found
+    }
+
+    /// Whether the variant for `lanes` exists, without recording a miss.
+    pub(crate) fn contains(&self, lanes: SlotLanes) -> bool {
+        self.table
+            .as_ref()
+            .is_some_and(|table| table[lanes.index()].is_some())
+    }
+
+    /// Take the missed masks, clearing them.
+    pub(crate) fn take_missed(&mut self) -> impl Iterator<Item = SlotLanes> + use<> {
+        let words: [u64; SlotLanes::COUNT / 64] =
+            std::array::from_fn(|i| std::mem::take(self.missed[i].get_mut()));
+        (0..SlotLanes::COUNT)
+            .filter(move |&index| (words[index / 64] >> (index % 64)) & 1 == 1)
+            .map(|index| SlotLanes(index as u8))
+    }
+
+    /// Whether any mask was asked for and not found since the last take.
+    pub(crate) fn has_missed(&self) -> bool {
+        self.missed
+            .iter()
+            .any(|word| word.load(std::sync::atomic::Ordering::Relaxed) != 0)
+    }
+
+    /// Store the variant for `lanes`.
+    pub(crate) fn insert(&mut self, lanes: SlotLanes, pipeline: wgpu::RenderPipeline) {
+        let table = self
+            .table
+            .get_or_insert_with(|| Box::new([const { None }; SlotLanes::COUNT]));
+        table[lanes.index()] = Some(pipeline);
+    }
+
+    /// The variants created, for the pipeline counts a measurement reports.
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.table
+            .as_ref()
+            .map_or(0, |table| table.iter().flatten().count())
+    }
+}
+
+/// `attrs` with each two-component format narrowed to its single-lane form
+/// (`Float32x2` to `Float32`, `Uint32x2` to `Uint32`), the attributes a
+/// [`SlotLanes`] single slot reads. One-component formats are unchanged.
+pub(crate) const fn single_lane_attributes<const N: usize>(
+    attrs: [[wgpu::VertexAttribute; 1]; N],
+) -> [[wgpu::VertexAttribute; 1]; N] {
+    let mut out = attrs;
+    let mut i = 0;
+    while i < N {
+        out[i][0].format = match attrs[i][0].format {
+            wgpu::VertexFormat::Float32x2 => wgpu::VertexFormat::Float32,
+            wgpu::VertexFormat::Uint32x2 => wgpu::VertexFormat::Uint32,
+            other => other,
+        };
+        i += 1;
+    }
+    out
+}
+
 /// The parts of a render pipeline's descriptor that differ between the data
 /// pipelines (#341). Every other part is shared: one module for both stages
 /// with the default compilation options, triangles of `topology` without a
@@ -276,6 +430,31 @@ pub(crate) struct ShaderModules {
     /// [`vector::VectorInput`] order: points, grid, the streamline
     /// arrowheads' path and a 3D chart's arrows (#211).
     vectors: [Option<wgpu::ShaderModule>; 4],
+    /// The genomic scatter module (#645), compiled by the first genomic
+    /// chart's markers.
+    #[cfg(feature = "genomic")]
+    scatter_genomic: Option<wgpu::ShaderModule>,
+    /// The tile matrix module (#648), compiled by the first tile matrix.
+    #[cfg(feature = "tile_matrix")]
+    tile_matrix: Option<wgpu::ShaderModule>,
+    /// The genomic line module (#645), compiled by the first genomic
+    /// chart's line or fill.
+    #[cfg(feature = "genomic")]
+    line_genomic: Option<wgpu::ShaderModule>,
+    /// The genomic range bar module (#645), compiled by the first genomic
+    /// chart's range bars.
+    #[cfg(feature = "genomic")]
+    range_bar_genomic: Option<wgpu::ShaderModule>,
+    /// The ribbon module (#649), compiled by the first ribbon drawn.
+    #[cfg(feature = "ribbon")]
+    ribbon: Option<wgpu::ShaderModule>,
+    /// The genomic ribbon module (#649, #645), compiled by the first
+    /// ribbon drawn along a genomic axis.
+    #[cfg(all(feature = "ribbon", feature = "genomic"))]
+    ribbon_genomic: Option<wgpu::ShaderModule>,
+    /// The tree module (#646), compiled the first time a tree is drawn.
+    #[cfg(feature = "hierarchy")]
+    tree: Option<wgpu::ShaderModule>,
 }
 
 impl ShaderModules {
@@ -290,6 +469,55 @@ impl ShaderModules {
             bar: None,
             field: None,
             vectors: [None, None, None, None],
+            #[cfg(feature = "genomic")]
+            scatter_genomic: None,
+            #[cfg(feature = "tile_matrix")]
+            tile_matrix: None,
+            #[cfg(feature = "genomic")]
+            line_genomic: None,
+            #[cfg(feature = "genomic")]
+            range_bar_genomic: None,
+            #[cfg(feature = "ribbon")]
+            ribbon: None,
+            #[cfg(all(feature = "ribbon", feature = "genomic"))]
+            ribbon_genomic: None,
+            #[cfg(feature = "hierarchy")]
+            tree: None,
+        }
+    }
+
+    /// Take every module `other` compiled that this set has not, both of
+    /// the same shader set: an export's modules (#795), compiled for its
+    /// own target's pipelines, serve the screen and the next export. A
+    /// module does not depend on a target's format or sample count.
+    pub(crate) fn adopt(&mut self, other: &Self) {
+        if self.set != other.set {
+            return;
+        }
+        let fill = |mine: &mut Option<wgpu::ShaderModule>, theirs: &Option<wgpu::ShaderModule>| {
+            if mine.is_none() {
+                mine.clone_from(theirs);
+            }
+        };
+        fill(&mut self.line, &other.line);
+        fill(&mut self.scatter, &other.scatter);
+        fill(&mut self.errorbar, &other.errorbar);
+        fill(&mut self.bar, &other.bar);
+        fill(&mut self.field, &other.field);
+        for (mine, theirs) in self.vectors.iter_mut().zip(&other.vectors) {
+            fill(mine, theirs);
+        }
+        #[cfg(feature = "genomic")]
+        {
+            fill(&mut self.scatter_genomic, &other.scatter_genomic);
+            fill(&mut self.line_genomic, &other.line_genomic);
+            fill(&mut self.range_bar_genomic, &other.range_bar_genomic);
+        }
+        #[cfg(feature = "ribbon")]
+        fill(&mut self.ribbon, &other.ribbon);
+        #[cfg(all(feature = "ribbon", feature = "genomic"))]
+        {
+            fill(&mut self.ribbon_genomic, &other.ribbon_genomic);
         }
     }
 
@@ -303,6 +531,122 @@ impl ShaderModules {
         let (device, set) = (&self.device, self.set);
         self.scatter
             .get_or_insert_with(|| Self::compile_scatter(device, set))
+    }
+
+    /// The genomic scatter module (#645), compiled if missing.
+    #[cfg(feature = "genomic")]
+    pub(crate) fn scatter_genomic(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.scatter_genomic.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy scatter genomic shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::SCATTER_GENOMIC_SHADER_BY_SET.of(set).source().into(),
+                    ),
+                },
+            )
+        })
+    }
+
+    /// The tile matrix module (#648), compiled if missing.
+    #[cfg(feature = "tile_matrix")]
+    pub(crate) fn tile_matrix(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.tile_matrix
+            .get_or_insert_with(|| super::tile_matrix::shader_module(device, set))
+    }
+
+    /// The genomic line module (#645), compiled if missing.
+    #[cfg(feature = "genomic")]
+    pub(crate) fn line_genomic(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.line_genomic.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy line genomic shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::LINE_GENOMIC_SHADER_BY_SET.of(set).source().into(),
+                    ),
+                },
+            )
+        })
+    }
+
+    /// The genomic range bar module (#645), compiled if missing.
+    #[cfg(feature = "genomic")]
+    pub(crate) fn range_bar_genomic(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.range_bar_genomic.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy range bar genomic shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::RANGE_BAR_GENOMIC_SHADER_BY_SET
+                            .of(set)
+                            .source()
+                            .into(),
+                    ),
+                },
+            )
+        })
+    }
+
+    /// The ribbon module (#649), compiled if missing.
+    #[cfg(feature = "ribbon")]
+    pub(crate) fn ribbon(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.ribbon.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy ribbon shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::ribbon::RIBBON_SHADER_BY_SET.of(set).source().into(),
+                    ),
+                },
+            )
+        })
+    }
+
+    /// The genomic ribbon module (#649, #645), compiled if missing.
+    #[cfg(all(feature = "ribbon", feature = "genomic"))]
+    pub(crate) fn ribbon_genomic(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.ribbon_genomic.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy ribbon genomic shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::ribbon::RIBBON_GENOMIC_SHADER_BY_SET
+                            .of(set)
+                            .source()
+                            .into(),
+                    ),
+                },
+            )
+        })
+    }
+
+    /// The tree module (#646), compiled if missing.
+    #[cfg(feature = "hierarchy")]
+    pub(crate) fn tree(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.tree.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy tree shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::TREE_SHADER_BY_SET.of(set).source().into(),
+                    ),
+                },
+            )
+        })
     }
 
     pub(crate) fn errorbar(&mut self) -> &wgpu::ShaderModule {
@@ -405,7 +749,7 @@ impl ShaderModules {
             device,
             wgpu::ShaderModuleDescriptor {
                 label: Some("figgy line columnar shader"),
-                source: wgpu::ShaderSource::Wgsl(super::LINE_SHADER_BY_SET.of(set).source.into()),
+                source: wgpu::ShaderSource::Wgsl(super::LINE_SHADER_BY_SET.of(set).source().into()),
             },
         )
     }
@@ -415,7 +759,7 @@ impl ShaderModules {
             wgpu::ShaderModuleDescriptor {
                 label: Some("figgy scatter columnar shader"),
                 source: wgpu::ShaderSource::Wgsl(
-                    super::SCATTER_SHADER_BY_SET.of(set).source.into(),
+                    super::SCATTER_SHADER_BY_SET.of(set).source().into(),
                 ),
             },
         )
@@ -426,7 +770,7 @@ impl ShaderModules {
             wgpu::ShaderModuleDescriptor {
                 label: Some("figgy errorbar columnar shader"),
                 source: wgpu::ShaderSource::Wgsl(
-                    super::ERRORBAR_SHADER_BY_SET.of(set).source.into(),
+                    super::ERRORBAR_SHADER_BY_SET.of(set).source().into(),
                 ),
             },
         )
@@ -436,7 +780,7 @@ impl ShaderModules {
             device,
             wgpu::ShaderModuleDescriptor {
                 label: Some("figgy bar columnar shader"),
-                source: wgpu::ShaderSource::Wgsl(super::BAR_SHADER_BY_SET.of(set).source.into()),
+                source: wgpu::ShaderSource::Wgsl(super::BAR_SHADER_BY_SET.of(set).source().into()),
             },
         )
     }
@@ -445,7 +789,9 @@ impl ShaderModules {
             device,
             wgpu::ShaderModuleDescriptor {
                 label: Some("figgy field columnar shader"),
-                source: wgpu::ShaderSource::Wgsl(super::FIELD_SHADER_BY_SET.of(set).source.into()),
+                source: wgpu::ShaderSource::Wgsl(
+                    super::FIELD_SHADER_BY_SET.of(set).source().into(),
+                ),
             },
         )
     }
@@ -461,7 +807,7 @@ pub(crate) fn browser_render_sources(
 ) -> [crate::browser_compile::RenderSource<'static>; 7] {
     [
         (
-            super::LINE_SHADER_BY_SET.of(set).source,
+            super::LINE_SHADER_BY_SET.of(set).source().into(),
             &[
                 ("precise line", "figgy line columnar pipeline"),
                 ("colour-mapped line", "figgy line mapped pipeline"),
@@ -481,7 +827,7 @@ pub(crate) fn browser_render_sources(
             ],
         ),
         (
-            super::SCATTER_SHADER_BY_SET.of(set).source,
+            super::SCATTER_SHADER_BY_SET.of(set).source().into(),
             &[
                 ("precise scatter", "figgy scatter columnar pipeline"),
                 ("mapped scatter", "figgy scatter mapped pipeline"),
@@ -499,7 +845,7 @@ pub(crate) fn browser_render_sources(
             ],
         ),
         (
-            super::ERRORBAR_SHADER_BY_SET.of(set).source,
+            super::ERRORBAR_SHADER_BY_SET.of(set).source().into(),
             &[
                 ("precise errorbar", "figgy errorbar columnar pipeline"),
                 ("mapped errorbar", "figgy errorbar mapped pipeline"),
@@ -507,35 +853,49 @@ pub(crate) fn browser_render_sources(
                 ("milkyway jets", "figgy milkyway jets pipeline"),
             ],
         ),
+        // Without the `bar` feature no histogram pipeline exists, so the
+        // module lists no stage and nothing is compiled from it (#620).
         (
-            super::BAR_SHADER_BY_SET.of(set).source,
-            &[
-                ("histogram bars", "figgy bar columnar pipeline"),
-                (
-                    "mapped histogram bars",
-                    "figgy mapped bar columnar pipeline",
-                ),
-                ("histogram pixel envelope", "histogram envelope fill"),
-                (
-                    "selected histogram bin",
-                    "figgy selected histogram bin pipeline",
-                ),
-            ],
+            super::BAR_SHADER_BY_SET.of(set).source().into(),
+            if cfg!(feature = "bar") {
+                &[
+                    ("histogram bars", "figgy bar columnar pipeline"),
+                    (
+                        "mapped histogram bars",
+                        "figgy mapped bar columnar pipeline",
+                    ),
+                    ("histogram pixel envelope", "histogram envelope fill"),
+                    (
+                        "selected histogram bin",
+                        "figgy selected histogram bin pipeline",
+                    ),
+                ]
+            } else {
+                &[]
+            },
         ),
         (
-            super::FIELD_SHADER_BY_SET.of(set).source,
-            &[
-                ("heatmap field", "figgy field columnar pipeline"),
-                ("contour field", "figgy field contour pipeline"),
-                (
-                    "label-gapped contour field",
-                    "figgy labelled field contour pipeline",
-                ),
-                ("selected field data", "figgy selected field data pipeline"),
-            ],
+            super::FIELD_SHADER_BY_SET.of(set).source().into(),
+            // Without the `field` feature no field pipeline exists (#620).
+            if cfg!(feature = "field") {
+                &[
+                    ("heatmap field", "figgy field columnar pipeline"),
+                    ("contour field", "figgy field contour pipeline"),
+                    (
+                        "label-gapped contour field",
+                        "figgy labelled field contour pipeline",
+                    ),
+                    ("selected field data", "figgy selected field data pipeline"),
+                ]
+            } else {
+                &[]
+            },
         ),
         (
-            super::tri_mesh::TRI_MESH_SHADER_BY_SET.of(set).source,
+            super::tri_mesh::TRI_MESH_SHADER_BY_SET
+                .of(set)
+                .source()
+                .into(),
             &[
                 ("triangle mesh", "figgy triangle mesh field pipeline"),
                 (
@@ -547,8 +907,13 @@ pub(crate) fn browser_render_sources(
         (
             crate::gpu_contour::CONTOUR_LABEL_SHADER_BY_SET
                 .of(set)
-                .source,
-            &[("contour labels", "figgy contour label pipeline")],
+                .source()
+                .into(),
+            if cfg!(feature = "field") {
+                &[("contour labels", "figgy contour label pipeline")]
+            } else {
+                &[]
+            },
         ),
     ]
 }
@@ -598,7 +963,10 @@ pub(crate) fn browser_on_demand_compute_source(
     ];
     let sources: [crate::browser_compile::RenderSource<'static>; 4] = [
         (
-            super::line_arc::LINE_ARC_SHADER_BY_SET.of(set).source,
+            super::line_arc::LINE_ARC_SHADER_BY_SET
+                .of(set)
+                .source()
+                .into(),
             &[
                 ("arc prefix scan", super::line_arc::ARC_SCAN_LABEL),
                 ("3D arc prefix scan", super::line_arc::ARC_SCAN_3D_LABEL),
@@ -607,7 +975,8 @@ pub(crate) fn browser_on_demand_compute_source(
         (
             super::ternary_region::TERNARY_REGION_SHADER_BY_SET
                 .of(set)
-                .source,
+                .source()
+                .into(),
             &[(
                 "ternary ring-start scan",
                 super::ternary_region::RING_SCAN_LABEL,
@@ -616,15 +985,24 @@ pub(crate) fn browser_on_demand_compute_source(
         (
             crate::gpu_contour::CONTOUR_ANCHOR_SHADER_BY_SET
                 .of(set)
-                .source,
-            &ANCHORS,
+                .source()
+                .into(),
+            if cfg!(feature = "field") {
+                &ANCHORS
+            } else {
+                &[]
+            },
         ),
         (
-            super::BAR_SHADER_BY_SET.of(set).source,
-            &[(
-                "histogram pixel envelope",
-                super::bar_envelope::ENVELOPE_SCAN_LABEL,
-            )],
+            super::BAR_SHADER_BY_SET.of(set).source().into(),
+            if cfg!(feature = "bar") {
+                &[(
+                    "histogram pixel envelope",
+                    super::bar_envelope::ENVELOPE_SCAN_LABEL,
+                )]
+            } else {
+                &[]
+            },
         ),
     ];
     sources
@@ -639,16 +1017,31 @@ pub(crate) fn browser_on_demand_compute_source(
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn browser_every_render_source(
     set: ShaderSet,
-) -> [crate::browser_compile::RenderSource<'static>; 14] {
+) -> [crate::browser_compile::RenderSource<'static>; 19] {
     let [a, b, c, d, e, f, g] = browser_render_sources(set);
-    let [h, i, j, k, l, m, n] = browser_on_demand_sources(set);
-    [a, b, c, d, e, f, g, h, i, j, k, l, m, n]
+    let [h, i, j, k, l, m, n, o, p, q, r, s] = browser_on_demand_sources(set);
+    [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s]
 }
 
-/// The modules compiled on demand (#299): vector, 3D surface and ternary
-/// region.
+/// The modules compiled on demand (#299): vector, 3D surface, ternary
+/// region, molecule (#560), cartoon (#562) and the 3D lighting pass
+/// (#564), whose two assemblies (a single-sample and a multisampled
+/// target's) carry different labels, so a target schedules only its own,
+/// and the polygon module (#650).
 #[cfg(target_arch = "wasm32")]
-fn browser_on_demand_sources(set: ShaderSet) -> [crate::browser_compile::RenderSource<'static>; 7] {
+fn browser_on_demand_sources(
+    set: ShaderSet,
+) -> [crate::browser_compile::RenderSource<'static>; 12] {
+    use super::cartoon::CartoonPass;
+    use super::molecule::MoleculePass;
+    const CARTOON: [(&str, &str); 2] = [
+        ("cartoon", "figgy cartoon pipeline"),
+        ("picked cartoon", "figgy cartoon picked pipeline"),
+    ];
+    const MOLECULE: [(&str, &str); 2] = [
+        ("molecule", "figgy molecule pipeline"),
+        ("picked molecule", "figgy molecule picked pipeline"),
+    ];
     const SURFACE: [(&str, &str); 5] = [
         ("3D surface", "figgy surface pipeline"),
         ("selected 3D surface", "figgy surface selection pipeline"),
@@ -669,39 +1062,56 @@ fn browser_on_demand_sources(set: ShaderSet) -> [crate::browser_compile::RenderS
     ];
     let sources: [crate::browser_compile::RenderSource<'static>; 6] = [
         (
-            super::vector::VECTOR_POINTS_SHADER_BY_SET.of(set).source,
+            super::vector::VECTOR_POINTS_SHADER_BY_SET
+                .of(set)
+                .source()
+                .into(),
             &[("vector points", "figgy vector points pipeline")],
         ),
         (
-            super::vector::VECTOR_GRID_SHADER_BY_SET.of(set).source,
+            super::vector::VECTOR_GRID_SHADER_BY_SET
+                .of(set)
+                .source()
+                .into(),
             &[("vector grid", "figgy vector grid pipeline")],
         ),
         (
-            super::vector::VECTOR_PATH_SHADER_BY_SET.of(set).source,
+            super::vector::VECTOR_PATH_SHADER_BY_SET
+                .of(set)
+                .source()
+                .into(),
             &[("vector path", "figgy vector path pipeline")],
         ),
         (
-            super::vector::VECTOR_POINTS_3D_SHADER_BY_SET.of(set).source,
+            super::vector::VECTOR_POINTS_3D_SHADER_BY_SET
+                .of(set)
+                .source()
+                .into(),
             &[
                 ("3D vector", "figgy vector 3D pipeline"),
                 ("3D vector pick", "figgy vector 3D pick pipeline"),
             ],
         ),
         (
-            super::surface_mesh::SURFACE_SHADER_BY_SET.of(set).source,
+            super::surface_mesh::SURFACE_SHADER_BY_SET
+                .of(set)
+                .source()
+                .into(),
             &SURFACE,
         ),
         (
             super::surface_mesh::TRI_SURFACE_SHADER_BY_SET
                 .of(set)
-                .source,
+                .source()
+                .into(),
             &TRI_SURFACE,
         ),
     ];
     let region: crate::browser_compile::RenderSource<'static> = (
         super::ternary_region::TERNARY_REGION_SHADER_BY_SET
             .of(set)
-            .source,
+            .source()
+            .into(),
         &[
             (
                 "ternary region stencil",
@@ -714,7 +1124,50 @@ fn browser_on_demand_sources(set: ShaderSet) -> [crate::browser_compile::RenderS
         ],
     );
     let [a, b, c, d, e, f] = sources;
-    [a, b, c, d, e, f, region]
+    let molecule: crate::browser_compile::RenderSource<'static> =
+        (MoleculePass::Draw.source(set).into(), &MOLECULE);
+    let cartoon: crate::browser_compile::RenderSource<'static> =
+        (CartoonPass::Draw.source(set).into(), &CARTOON);
+    use super::lighting::{
+        LIGHTING_MSAA_PIPELINE_LABEL, LIGHTING_PIPELINE_LABEL, LIGHTING_SHADER_MULTI,
+        LIGHTING_SHADER_SINGLE,
+    };
+    const LIGHTING: [(&str, &str); 1] = [("3D lighting", LIGHTING_PIPELINE_LABEL)];
+    const LIGHTING_MSAA: [(&str, &str); 1] = [("3D lighting", LIGHTING_MSAA_PIPELINE_LABEL)];
+    let lighting: crate::browser_compile::RenderSource<'static> =
+        (LIGHTING_SHADER_SINGLE.source().into(), &LIGHTING);
+    let lighting_msaa: crate::browser_compile::RenderSource<'static> =
+        (LIGHTING_SHADER_MULTI.source().into(), &LIGHTING_MSAA);
+    use super::polygon::PolygonPass;
+    const POLYGON: [(&str, &str); 2] = [
+        ("polygon", PolygonPass::Fill.label()),
+        ("selected polygon", PolygonPass::Selection.label()),
+    ];
+    let polygon: crate::browser_compile::RenderSource<'static> = (
+        super::polygon::POLYGON_SHADER_BY_SET
+            .of(set)
+            .source()
+            .into(),
+        if cfg!(feature = "polygon") {
+            &POLYGON
+        } else {
+            &[]
+        },
+    );
+    [
+        a,
+        b,
+        c,
+        d,
+        e,
+        f,
+        region,
+        molecule,
+        cartoon,
+        lighting,
+        lighting_msaa,
+        polygon,
+    ]
 }
 
 /// Compile the render pipelines `feature` includes (all for `None`) through
@@ -743,12 +1196,11 @@ pub(crate) async fn prewarm_browser_render_feature(
     }
     let data = browser_render_sources(set);
     let fullscreen: crate::browser_compile::RenderSource<'static> = (
-        include_str!("fullscreen_textured.wgsl"),
+        include_str!("fullscreen_textured.wgsl").into(),
         &[("fullscreen textured", "figgy fullscreen textured pipeline")],
     );
-    let groups: [crate::browser_compile::RenderSource<'_>; 8] = [
-        fullscreen, data[0], data[1], data[2], data[3], data[4], data[5], data[6],
-    ];
+    let [a, b, c, d, e, f, g] = data;
+    let groups: [crate::browser_compile::RenderSource<'_>; 8] = [fullscreen, a, b, c, d, e, f, g];
     crate::browser_compile::render(
         device,
         &groups,

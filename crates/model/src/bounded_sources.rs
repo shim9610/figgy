@@ -874,6 +874,7 @@ impl Config {
             direction: chart.direction,
             group_width: chart.group_width,
             bar_gap: chart.bar_gap,
+            across_layers: false,
         });
 
         let mut series = Vec::with_capacity(chart.series.len());
@@ -896,6 +897,8 @@ impl Config {
                 x_column: ColumnId::new(),
                 y_column: ColumnId::new(),
                 z_column: None,
+                x_segment_column: None,
+                y_segment_column: None,
                 render_type: DataRenderType::CategoryBars(CategoryBarSeries {
                     color: s.color,
                     style: s.style.clone().unwrap_or_else(|| chart.style.clone()),
@@ -1335,6 +1338,7 @@ impl Config {
             },
             group_width: chart.group_width,
             bar_gap: chart.box_gap,
+            across_layers: false,
         });
         let sizes = chart.resolved_text_sizes();
         let text = |s: &str| {
@@ -1369,6 +1373,8 @@ impl Config {
                 x_column: BOX_PLOT_POSITIONS_COLUMN.into(),
                 y_column: record.clone(),
                 z_column: None,
+                x_segment_column: None,
+                y_segment_column: None,
                 render_type: DataRenderType::BoxPlot(BoxSeries {
                     color: s.color,
                     style: s.style.clone().unwrap_or_else(|| chart.style.clone()),
@@ -1643,6 +1649,8 @@ impl Config {
                 x_column: RADAR_POSITIONS_COLUMN.into(),
                 y_column: column.clone(),
                 z_column: None,
+                x_segment_column: None,
+                y_segment_column: None,
                 render_type: DataRenderType::Radar(RadarPolygonSeries {
                     color: s.color,
                     style: s
@@ -2020,6 +2028,7 @@ mod tests {
                 direction: CategoryBarDirection::Horizontal,
                 group_width: 0.5,
                 bar_gap: 6.0,
+                across_layers: false,
             })
         );
     }
@@ -2466,6 +2475,7 @@ mod box_tests {
                 direction: CategoryBarDirection::Horizontal,
                 group_width: 0.5,
                 bar_gap: 6.0,
+                across_layers: false,
             })
         );
     }

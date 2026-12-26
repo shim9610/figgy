@@ -1,6 +1,14 @@
-//! Pair and staged upserts, compact expansion and the single-column adds.
+//! Pair, single-lane and staged upserts and the single-column adds.
 
 use super::*;
+
+#[cfg(test)]
+thread_local! {
+    /// Test support (#588): how many times an upsert on this thread copied
+    /// the slot and allocation epoch tables. Only a compaction does.
+    pub(in crate::data_render::column_pool) static UPSERT_TABLE_CLONES: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
 
 impl ColumnPool {
     pub(in crate::data_render::column_pool) fn begin_upsert_column_pairs_with<'a>(
@@ -11,15 +19,19 @@ impl ColumnPool {
         create_staging: impl FnOnce(u64) -> Result<TrackedBuffer, AllocError>,
     ) -> Result<ColumnUpsert<'a>, AllocError> {
         let n = input.len_values;
+        let queue = ctx.queue;
+        let id = input.id.clone();
         self.begin_upsert_column_staged_with(input, ctx, |byte_size, staged_lanes| {
-            let staging = create_staging(staged_lanes.staged_bytes(byte_size))?;
-            let (bounds, uniform_step) = write_staging_pairs(
+            let staging = create_staging(byte_size)?;
+            let bounds = write_staging_pairs(
+                &id,
                 &staging,
+                queue,
                 staged_lanes.raw_bytes(n),
                 staged_lanes,
                 write_pairs,
             )?;
-            Ok((staging, bounds, uniform_step))
+            Ok((staging, bounds))
         })
     }
 
@@ -44,7 +56,6 @@ impl ColumnPool {
             len_values,
             byte_size: staged_size,
             bounds,
-            step,
             ..
         } = staging;
         self.begin_upsert_column_staged_with(
@@ -62,7 +73,7 @@ impl ColumnPool {
                         invariant: "a staged column's buffer has the size of its region",
                     });
                 }
-                Ok((buffer, bounds, step.finish()))
+                Ok((buffer, bounds))
             },
         )
     }
@@ -70,7 +81,7 @@ impl ColumnPool {
     /// The upsert with the staging step supplied: `stage(byte_size,
     /// staged_lanes)` returns the unmapped staging buffer that holds the
     /// column as `staged_lanes` lays it out (compact or as pairs, #317), with
-    /// the statistics and uniform step its writer recorded.
+    /// the statistics its writer recorded.
     #[allow(clippy::type_complexity)]
     fn begin_upsert_column_staged_with<'a>(
         &'a mut self,
@@ -79,10 +90,7 @@ impl ColumnPool {
         stage: impl FnOnce(
             u64,
             StagedLanes,
-        ) -> Result<
-            (TrackedBuffer, Option<crate::StreamBounds>, Option<f64>),
-            AllocError,
-        >,
+        ) -> Result<(TrackedBuffer, Option<crate::StreamBounds>), AllocError>,
     ) -> Result<ColumnUpsert<'a>, AllocError> {
         let (device, queue) = (ctx.device, ctx.queue);
         let ceiling = buffer_ceiling(device);
@@ -98,14 +106,15 @@ impl ColumnPool {
             return Err(AllocError::EmptySource);
         }
 
-        let raw_bytes =
-            (n as u64)
-                .checked_mul(COLUMN_VALUE_BYTES as u64)
-                .ok_or(AllocError::ResourceLimit {
-                    resource: "column staging buffer",
-                    requested: u64::MAX,
-                    limit: ceiling,
-                })?;
+        // A single-lane column is stored at 4 bytes per value (#630).
+        let staged_lanes = StagedLanes::of(lanes, false);
+        let raw_bytes = staged_lanes
+            .checked_raw_bytes(n)
+            .ok_or(AllocError::ResourceLimit {
+                resource: "column staging buffer",
+                requested: u64::MAX,
+                limit: ceiling,
+            })?;
         let byte_size = try_align_up(raw_bytes, ALIGN).ok_or(AllocError::ResourceLimit {
             resource: "column staging buffer",
             requested: raw_bytes,
@@ -127,22 +136,21 @@ impl ColumnPool {
         let allocation_epoch = self.checked_allocation_epoch_successor()?;
 
         // Complete every source-dependent/fallible staging operation before
-        // touching allocator metadata or the live primary buffer. A compact
-        // single-lane column stages half the region (#317).
-        let limits = ExpandLimits::of(device);
-        let staged_lanes = StagedLanes::of(limits, lanes, false, n);
-        let (staging, bounds, uniform_step) = stage(byte_size, staged_lanes)?;
+        // touching allocator metadata or the live primary buffer.
+        let (staging, bounds) = stage(byte_size, staged_lanes)?;
         let (min, max, min_positive) = slot_statistics(bounds);
-        let expansion = self.prepare_expansion(ctx, limits, staged_lanes, byte_size)?;
 
         let old_slot = self.slots.get(&id).cloned();
         let replaced_existing = old_slot.is_some();
-        let mut planned_slots = self.slots.clone();
         let mut planned_free = self.free.clone();
-        let mut planned_allocation_epochs = self.allocation_epochs.clone();
 
         let direct_offset = alloc_region_from(&mut planned_free, byte_size);
-        let (target, new_offset, mut command_encoder) = match direct_offset {
+        // The tables the provisional pool holds. A column that fits a free
+        // region leaves every other column where it is, so the live tables
+        // are edited and the rollback keeps the one entry the edit replaces
+        // (#588). Only a compaction, which moves every survivor, plans a
+        // second pair of tables.
+        let (target, new_offset, mut command_encoder, planned_tables) = match direct_offset {
             Ok(offset) => {
                 if let Some(old) = old_slot.as_ref() {
                     planned_free.push(FreeRegion {
@@ -151,10 +159,24 @@ impl ColumnPool {
                     });
                     Self::coalesce_free(&mut planned_free);
                 }
+                // Room for the one entry, so the inserts after the
+                // submission cannot allocate.
+                self.slots
+                    .try_reserve(1)
+                    .map_err(|error| AllocError::AllocationFailed {
+                        resource: "column registry",
+                        reason: error.to_string(),
+                    })?;
+                self.allocation_epochs.try_reserve(1).map_err(|error| {
+                    AllocError::AllocationFailed {
+                        resource: "allocation epoch registry",
+                        reason: error.to_string(),
+                    }
+                })?;
                 let encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("figgy column atomic upsert"),
                 });
-                (PreparedUpsertTarget::InPlace, offset, encoder)
+                (PreparedUpsertTarget::InPlace, offset, encoder, None)
             }
             Err(direct_error) => {
                 let mut virtual_free = self.free.clone();
@@ -179,6 +201,10 @@ impl ColumnPool {
                 // caller's dependent batches are ready.  Pack survivors into
                 // a candidate instead; the old primary stays live in the
                 // rollback record until commit.
+                #[cfg(test)]
+                UPSERT_TABLE_CLONES.with(|count| count.set(count.get() + 1));
+                let mut planned_slots = self.slots.clone();
+                let planned_allocation_epochs = self.allocation_epochs.clone();
                 planned_slots.remove(&id);
                 let mut order: Vec<ColumnId> = planned_slots.keys().cloned().collect();
                 order.sort_by_key(|column_id| self.slots[column_id].offset);
@@ -223,7 +249,6 @@ impl ColumnPool {
                 } else {
                     None
                 };
-                if fresh_candidate.is_some() {}
                 let candidate = fresh_candidate.as_ref().or(self.backup.as_ref()).ok_or(
                     AllocError::Internal {
                         invariant: "atomic upsert candidate was prepared",
@@ -247,12 +272,19 @@ impl ColumnPool {
                     Some(candidate) => PreparedUpsertTarget::FreshCandidate(candidate),
                     None => PreparedUpsertTarget::BackupCandidate,
                 };
-                (target, offset, encoder)
+                (
+                    target,
+                    offset,
+                    encoder,
+                    Some((planned_slots, planned_allocation_epochs)),
+                )
             }
         };
 
         let relocates = !matches!(&target, PreparedUpsertTarget::InPlace);
         let invalidates_handles = replaced_existing || relocates;
+        // The pool's generation is the handles' (`handle_for`): moving it
+        // retires every handle issued before, with no per-column write.
         let next_generation = if invalidates_handles {
             self.checked_generation_successor()?
         } else {
@@ -263,31 +295,27 @@ impl ColumnPool {
         } else {
             self.layout_generation
         };
-        if invalidates_handles {
-            for slot in planned_slots.values_mut() {
-                slot.generation = next_generation;
-            }
-        }
 
         let slot = ColumnSlot {
             id: id.clone(),
             offset: new_offset,
             byte_size,
             len_values: n,
-            generation: next_generation,
+            lanes: staged_lanes.stored(),
             min,
             max,
             min_positive,
-            uniform_step,
         };
         let handle = ColumnHandle {
-            generation: slot.generation,
-            offset: slot.offset,
-            byte_size: slot.byte_size,
+            generation: next_generation,
+            offset: slot.offset + COLUMN_HEADER_BYTES,
+            byte_size: slot.byte_size - COLUMN_HEADER_BYTES,
             len_values: slot.len_values,
+            lanes: slot.lanes,
+            first: 0,
         };
-        planned_allocation_epochs.insert(id.clone(), allocation_epoch);
-        planned_slots.insert(id, slot);
+        // The entry's keys, cloned while failing is still free.
+        let (slot_key, epoch_key) = (id.clone(), id.clone());
         let target_buffer = match &target {
             PreparedUpsertTarget::InPlace => &self.primary,
             PreparedUpsertTarget::FreshCandidate(candidate) => candidate,
@@ -298,10 +326,8 @@ impl ColumnPool {
             }
         };
         encode_column_upload(
-            device,
             &mut command_encoder,
             &staging,
-            expansion.as_ref(),
             target_buffer,
             new_offset,
             byte_size,
@@ -340,11 +366,28 @@ impl ColumnPool {
                 }
             }
         };
-        let old_slots = std::mem::replace(&mut self.slots, planned_slots);
+        let tables_rollback = match planned_tables {
+            // The reserved capacity takes the entry: neither insert
+            // allocates.
+            None => UpsertTablesRollback::Entry {
+                id,
+                slot: self.slots.insert(slot_key, slot),
+                allocation_epoch: self.allocation_epochs.insert(epoch_key, allocation_epoch),
+            },
+            Some((mut planned_slots, mut planned_allocation_epochs)) => {
+                planned_allocation_epochs.insert(epoch_key, allocation_epoch);
+                planned_slots.insert(slot_key, slot);
+                UpsertTablesRollback::Snapshot {
+                    slots: std::mem::replace(&mut self.slots, planned_slots),
+                    allocation_epochs: std::mem::replace(
+                        &mut self.allocation_epochs,
+                        planned_allocation_epochs,
+                    ),
+                }
+            }
+        };
         let old_free = std::mem::replace(&mut self.free, planned_free);
         let old_generation = std::mem::replace(&mut self.generation, next_generation);
-        let old_allocation_epochs =
-            std::mem::replace(&mut self.allocation_epochs, planned_allocation_epochs);
         let old_allocation_epoch_counter =
             std::mem::replace(&mut self.allocation_epoch_counter, allocation_epoch);
         let old_layout_generation =
@@ -353,10 +396,9 @@ impl ColumnPool {
         Ok(ColumnUpsert {
             pool: self,
             rollback: Some(UpsertRollback {
-                slots: old_slots,
+                tables: tables_rollback,
                 free: old_free,
                 generation: old_generation,
-                allocation_epochs: old_allocation_epochs,
                 allocation_epoch_counter: old_allocation_epoch_counter,
                 layout_generation: old_layout_generation,
                 buffer: buffer_rollback,
@@ -366,41 +408,13 @@ impl ColumnPool {
         })
     }
 
-    /// The pipeline and transient buffer a compact column's upload needs
-    /// (#317); `None` for a column staged as pairs. The pipeline is created
-    /// on the first compact upload and cached on the pool.
-    pub(in crate::data_render::column_pool) fn prepare_expansion(
-        &mut self,
-        ctx: GpuAllocCtx<'_>,
-        limits: Option<ExpandLimits>,
-        lanes: StagedLanes,
-        region_bytes: u64,
-    ) -> Result<Option<PreparedExpansion>, AllocError> {
-        if !lanes.compact {
-            return Ok(None);
-        }
-        let limits = limits.ok_or(AllocError::Internal {
-            invariant: "a compact column was staged on a device that expands",
-        })?;
-        let pipeline = ColumnExpand::ensure(&mut self.expand, ctx.device)?.clone();
-        let transient = super::expand::create_transient(
-            ctx.device,
-            ctx.ledger,
-            lanes.transient_bytes(region_bytes),
-        )?;
-        Ok(Some(PreparedExpansion {
-            expand: pipeline,
-            limits,
-            transient,
-        }))
-    }
-
     /// Single attempt without auto-retry. Internal + test use.
     ///
     /// 1. First-fit allocation from the free list.
-    /// 2. Create a `mapped_at_creation: true` staging buffer.
+    /// 2. Create a staging buffer (`staging_descriptor`: mapped at
+    ///    creation, or written through the queue on `wasm32`).
     /// 3. `ColumnSource::write_pairs` writes the values through the
-    ///    write-only mapped view; the writer records their statistics.
+    ///    write-only staging view; the writer records their statistics.
     /// 4. Unmap, encode a staging→primary copy, submit.
     #[cfg(any(test, feature = "test-internals"))]
     pub(in crate::data_render::column_pool) fn try_add_column(
@@ -450,12 +464,7 @@ impl ColumnPool {
             create_buffer_checked(
                 device,
                 ctx.ledger,
-                &BufferDescriptor {
-                    label: Some("figgy column staging"),
-                    size: byte_size,
-                    usage: BufferUsages::COPY_SRC,
-                    mapped_at_creation: true,
-                },
+                &staging_descriptor("figgy column staging", byte_size),
                 "column staging buffer",
             )
         })
@@ -483,14 +492,15 @@ impl ColumnPool {
             return Err(AllocError::EmptySource);
         }
 
-        let raw_bytes =
-            (n as u64)
-                .checked_mul(COLUMN_VALUE_BYTES as u64)
-                .ok_or(AllocError::ResourceLimit {
-                    resource: "column staging buffer",
-                    requested: u64::MAX,
-                    limit: ceiling,
-                })?;
+        // A single-lane column is stored at 4 bytes per value (#630).
+        let staged_lanes = StagedLanes::of(lanes, false);
+        let raw_bytes = staged_lanes
+            .checked_raw_bytes(n)
+            .ok_or(AllocError::ResourceLimit {
+                resource: "column staging buffer",
+                requested: u64::MAX,
+                limit: ceiling,
+            })?;
         let byte_size = try_align_up(raw_bytes, ALIGN).ok_or(AllocError::ResourceLimit {
             resource: "column staging buffer",
             requested: raw_bytes,
@@ -504,20 +514,15 @@ impl ColumnPool {
             });
         }
         let allocation_epoch = self.checked_allocation_epoch_successor()?;
-        // A compact single-lane column stages half the region and expands
-        // on the GPU (#317); its pipeline and transient buffer are prepared
-        // before the region is reserved.
-        let limits = ExpandLimits::of(device);
-        let staged_lanes = StagedLanes::of(limits, lanes, false, n);
-        let expansion = self.prepare_expansion(ctx, limits, staged_lanes, byte_size)?;
-
         let reservation = alloc_region(&mut self.free, byte_size)?;
         let region_offset = reservation.offset();
 
         // The source writes and collects stats while the write-only view lives.
-        let staging = create_staging(staged_lanes.staged_bytes(byte_size))?;
-        let (bounds, uniform_step) = write_staging_pairs(
+        let staging = create_staging(byte_size)?;
+        let bounds = write_staging_pairs(
+            &id,
             &staging,
+            ctx.queue,
             staged_lanes.raw_bytes(n),
             staged_lanes,
             write_pairs,
@@ -529,37 +534,29 @@ impl ColumnPool {
             offset: region_offset,
             byte_size,
             len_values: n,
-            generation: self.generation,
+            lanes: staged_lanes.stored(),
             min,
             max,
             min_positive,
-            uniform_step,
         };
         let handle = ColumnHandle {
-            generation: slot.generation,
-            offset: slot.offset,
-            byte_size: slot.byte_size,
+            generation: self.generation,
+            offset: slot.offset + COLUMN_HEADER_BYTES,
+            byte_size: slot.byte_size - COLUMN_HEADER_BYTES,
             len_values: slot.len_values,
+            lanes: slot.lanes,
+            first: 0,
         };
         let mut planned_slots = self.slots.clone();
         let mut planned_allocation_epochs = self.allocation_epochs.clone();
         planned_allocation_epochs.insert(id.clone(), allocation_epoch);
         planned_slots.insert(id, slot);
 
-        // staging → primary[region_offset..] (GPU-internal copy), or for a
-        // compact column staging → transient and the expansion.
+        // staging → primary[region_offset..] (GPU-internal copy).
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("figgy column upload encoder"),
         });
-        encode_column_upload(
-            device,
-            &mut enc,
-            &staging,
-            expansion.as_ref(),
-            &self.primary,
-            region_offset,
-            byte_size,
-        );
+        encode_column_upload(&mut enc, &staging, &self.primary, region_offset, byte_size);
         queue.submit(std::iter::once(enc.finish()));
 
         self.slots = planned_slots;

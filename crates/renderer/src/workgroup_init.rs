@@ -24,6 +24,7 @@ pub(super) const EXPLICIT_ZERO_ENTRIES: &[&str] = &[
     "pick_box_plot",
     "pick_range_bar",
     "pick_range_links",
+    "pick_ribbon",
     "pick_violin",
     "pick_value_labels_bars",
     "pick_value_labels_boxes",
@@ -34,6 +35,12 @@ pub(super) const EXPLICIT_ZERO_ENTRIES: &[&str] = &[
     "pick_reduce_data",
     "pick_reduce_parallel",
     "pick_reduce_tri_mesh",
+    "pick_polygon",
+    "pick_reduce_polygon",
+    "pick_tree",
+    "pick_reduce_tree",
+    "pick_tile_matrix",
+    "pick_reduce_tile_matrix",
     "scan_block",
     "ring_scan_block",
 ];
@@ -63,7 +70,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     struct Case {
-        source: &'static str,
+        source: crate::shader_assembly::Assembled,
         array: &'static str,
         width: u32,
         poison: &'static str,
@@ -72,28 +79,28 @@ mod tests {
 
     const CASES: &[Case] = &[
         Case {
-            source: crate::gpu_extent::ERRORBAR_FIT_SHADER.source,
+            source: crate::gpu_extent::ERRORBAR_FIT_SHADER,
             array: "shared_states",
             width: 64,
             poison: "SeriesState(AxisState(vec2<f32>(1.0), vec2<f32>(2.0), vec2<f32>(3.0)), AxisState(vec2<f32>(4.0), vec2<f32>(5.0), vec2<f32>(6.0)))",
             bits: "bitcast<u32>(v.x.minimum.x) | bitcast<u32>(v.x.minimum.y) | bitcast<u32>(v.x.maximum.x) | bitcast<u32>(v.x.maximum.y) | bitcast<u32>(v.x.minimum_positive.x) | bitcast<u32>(v.x.minimum_positive.y) | bitcast<u32>(v.y.minimum.x) | bitcast<u32>(v.y.minimum.y) | bitcast<u32>(v.y.maximum.x) | bitcast<u32>(v.y.maximum.y) | bitcast<u32>(v.y.minimum_positive.x) | bitcast<u32>(v.y.minimum_positive.y)",
         },
         Case {
-            source: crate::gpu_pick::PickShader::MarkerLine.source(),
+            source: crate::gpu_pick::PickShader::MarkerLine.assembled(),
             array: "pick_shared_candidates",
             width: 64,
             poison: "PickCandidate(1u, 2u, 3u, 4u, 5u, 6.0, 7.0, 8u)",
             bits: "v.valid | v.series_order | v.point_index | v.primitive_kind | v.primitive_index | bitcast<u32>(v.distance_sq) | bitcast<u32>(v.distance_px) | v._pad",
         },
         Case {
-            source: crate::data_render::BAR_SHADER.source,
+            source: crate::data_render::BAR_SHADER,
             array: "data_pick_shared",
             width: 64,
             poison: "DataPickCandidate(1u, 2u, 3u, 4u, 5u, 6u, 7.0, 8u)",
             bits: "v.valid | v.paint_order | v.kind | v.index0 | v.index1 | v.index2 | bitcast<u32>(v.distance_px) | v.primitive_order",
         },
         Case {
-            source: crate::data_render::line_arc::LINE_ARC_SHADER.source,
+            source: crate::data_render::line_arc::LINE_ARC_SHADER,
             array: "scan_shared",
             width: 256,
             poison: "vec2<u32>(23u, 24u)",
@@ -101,7 +108,7 @@ mod tests {
         },
         // The parallel coordinates pick (#141), in the line module.
         Case {
-            source: crate::data_render::LINE_SHADER.source,
+            source: crate::data_render::LINE_SHADER,
             array: "parallel_pick_shared",
             width: 64,
             poison: "DataPickCandidate(1u, 2u, 3u, 4u, 5u, 6u, 7.0, 8u)",
@@ -109,15 +116,32 @@ mod tests {
         },
         // The triangle mesh pick (#210), in the mesh module.
         Case {
-            source: crate::data_render::tri_mesh::TRI_MESH_SHADER.source,
+            source: crate::data_render::tri_mesh::TRI_MESH_SHADER,
             array: "mesh_pick_shared",
+            width: 64,
+            poison: "DataPickCandidate(1u, 2u, 3u, 4u, 5u, 6u, 7.0, 8u)",
+            bits: "v.valid | v.paint_order | v.kind | v.index0 | v.index1 | v.index2 | bitcast<u32>(v.distance_px) | v.primitive_order",
+        },
+        // The polygon pick (#650), in the polygon module.
+        Case {
+            source: crate::data_render::polygon::POLYGON_SHADER,
+            array: "polygon_pick_shared",
+            width: 64,
+            poison: "DataPickCandidate(1u, 2u, 3u, 4u, 5u, 6u, 7.0, 8u)",
+            bits: "v.valid | v.paint_order | v.kind | v.index0 | v.index1 | v.index2 | bitcast<u32>(v.distance_px) | v.primitive_order",
+        },
+        // The tree pick (#646), in the tree module.
+        #[cfg(feature = "hierarchy")]
+        Case {
+            source: crate::data_render::TREE_SHADER_BY_SET.full,
+            array: "tree_pick_shared",
             width: 64,
             poison: "DataPickCandidate(1u, 2u, 3u, 4u, 5u, 6u, 7.0, 8u)",
             bits: "v.valid | v.paint_order | v.kind | v.index0 | v.index1 | v.index2 | bitcast<u32>(v.distance_px) | v.primitive_order",
         },
         // The ternary ring-start scan (#49).
         Case {
-            source: crate::data_render::ternary_region::TERNARY_REGION_SHADER.source,
+            source: crate::data_render::ternary_region::TERNARY_REGION_SHADER,
             array: "ring_shared",
             width: 256,
             poison: "23u",
@@ -132,7 +156,7 @@ mod tests {
             valid::{Capabilities, ValidationFlags, Validator},
         };
         for case in CASES {
-            let module = wgpu::naga::front::wgsl::parse_str(case.source).unwrap();
+            let module = wgpu::naga::front::wgsl::parse_str(&case.source.source()).unwrap();
             let info = Validator::new(ValidationFlags::all(), Capabilities::all())
                 .validate(&module)
                 .unwrap();
@@ -192,7 +216,7 @@ fn figgy_zero_oracle(@builtin(local_invocation_index) lane: u32,
     figgy_zero_result[group.x * {width}u + lane] = {bits};
 }}
 "#,
-                case.source,
+                case.source.source(),
                 width = case.width,
                 array = case.array,
                 poison = case.poison,

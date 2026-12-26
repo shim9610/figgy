@@ -42,6 +42,12 @@ mod polar;
 pub(crate) use polar::polar_angle_label_ring;
 pub use polar::{PolarBarRow, RadialLabelRay, choose_radial_label_ray};
 pub(crate) use polar::{label_title_gap, polar_title_shift};
+#[cfg(test)]
+mod cross_place_tests;
+#[cfg(test)]
+mod extra_ticks_tests;
+#[cfg(all(test, feature = "genomic"))]
+mod genomic_ticks_tests;
 mod ternary;
 pub(crate) use ternary::ternary_label_reach;
 
@@ -82,16 +88,8 @@ pub fn emit_chart_chrome(
     };
     // The Cartesian walks take the plot rectangle.
     let plot = data_area_rect(&da);
-    let (top, right) = (
-        drawn_axis(config, &Side::Top),
-        drawn_axis(config, &Side::Right),
-    );
-    let axis_of = |side: &Side| match side {
-        Side::Top => top.as_ref(),
-        Side::Bottom => &config.bottom_x,
-        Side::Left => &config.left_y,
-        Side::Right => right.as_ref(),
-    };
+    let drawn = CHART_SIDES.map(|side| drawn_axis(config, &side));
+    let axis_of = |side: &Side| drawn[side_index(side)].as_ref();
     // The one plan of each axis in this pass, in `CHART_SIDES` order.
     let plans = CHART_SIDES.map(|side| timestamp_tick_plan(axis_of(&side), side, &plot, measure));
     let plan_of = |side: &Side| plans[side_index(side)].as_ref();
@@ -185,7 +183,7 @@ pub fn emit_chart_chrome(
         }
     }
 
-    emit_colorbar(config, &da, measure, sink);
+    emit_colorbar(config, measure, sink);
 
     for side in [Side::Top, Side::Bottom, Side::Left, Side::Right] {
         emit_element(config, &Element::AxisTitle(side), measure, sink);
@@ -231,18 +229,47 @@ pub fn timestamp_plan_sides(config: &Config, plot: &RectF, measure: &dyn Measure
 /// other axis as it is.
 pub(crate) fn drawn_axis<'a>(config: &'a Config, side: &Side) -> std::borrow::Cow<'a, AxisOptions> {
     let (axis, partner) = match side {
-        Side::Top => (&config.top_x, &config.bottom_x),
-        Side::Bottom => return std::borrow::Cow::Borrowed(&config.bottom_x),
-        Side::Left => return std::borrow::Cow::Borrowed(&config.left_y),
-        Side::Right => (&config.right_y, &config.left_y),
+        Side::Top => (&config.top_x, Some(&config.bottom_x)),
+        Side::Bottom => (&config.bottom_x, None),
+        Side::Left => (&config.left_y, None),
+        Side::Right => (&config.right_y, Some(&config.left_y)),
     };
-    match crate::layout::mirrored_breaks(axis, partner) {
+    let mut drawn = match partner.and_then(|partner| crate::layout::mirrored_breaks(axis, partner))
+    {
         Some(breaks) => {
             let mut mirrored = axis.clone();
             mirrored.breaks = Some(breaks);
             std::borrow::Cow::Owned(mirrored)
         }
         None => std::borrow::Cow::Borrowed(axis),
+    };
+    // Tracks docked to this side (#647): the axis' line, ticks and labels
+    // are drawn past them, a detached-axis translation the document never
+    // stores. An axis crossing the plot (`cross_at`) stays where it
+    // crosses.
+    let band = docked_shift(config, side, axis);
+    if band != 0.0 {
+        drawn.to_mut().line_offset += band;
+    }
+    drawn
+}
+
+/// The translation tracks docked to `side` of a rectangular chart give its
+/// axis there (#647), in the detached-axis sign of `axis_offset`: outward
+/// on every side. Zero without tracks, for an axis crossing the plot and
+/// off the rectangular chart.
+pub(crate) fn docked_shift(config: &Config, side: &Side, axis: &AxisOptions) -> f32 {
+    if !matches!(
+        config.coordinates,
+        crate::coordinates::Coordinates::Cartesian
+    ) || axis.cross_at.is_some()
+    {
+        return 0.0;
+    }
+    let band = config.docked_band(side);
+    match side {
+        Side::Left | Side::Top => -band,
+        Side::Right | Side::Bottom => band,
     }
 }
 
@@ -267,16 +294,8 @@ pub fn emit_part_of(
                 | Element::ColorBarAxis
         );
     };
-    let (top, right) = (
-        drawn_axis(config, &Side::Top),
-        drawn_axis(config, &Side::Right),
-    );
-    let axis_of = |side: &Side| match side {
-        Side::Top => top.as_ref(),
-        Side::Bottom => &config.bottom_x,
-        Side::Left => &config.left_y,
-        Side::Right => right.as_ref(),
-    };
+    let drawn = CHART_SIDES.map(|side| drawn_axis(config, &side));
+    let axis_of = |side: &Side| drawn[side_index(side)].as_ref();
     match element {
         Element::CategoryLabel(index) => {
             if config.polar().is_some() {
@@ -406,12 +425,12 @@ pub fn emit_part_of(
             );
         }
         Element::ColorBarLabel => {
-            if let Some((bar, rect)) = drawn_colorbar(config, &da) {
+            if let Some((bar, rect)) = drawn_colorbar(config, measure) {
                 emit_colorbar_tick_labels(&bar.axis, bar.side.clone(), &rect, measure, sink);
             }
         }
         Element::ColorBarAxis => {
-            if let Some((bar, rect)) = drawn_colorbar(config, &da) {
+            if let Some((bar, rect)) = drawn_colorbar(config, measure) {
                 emit_colorbar_axis_strokes(&bar.axis, bar.side.clone(), &rect, sink);
             }
         }
@@ -489,13 +508,8 @@ fn emit_edge_axis_strokes(
 ///
 /// A no-op when there is no colourbar or it is hidden — and `colorbar_parts`
 /// has then reserved no band for it, so there is nothing to leave blank.
-pub(crate) fn emit_colorbar(
-    config: &Config,
-    da: &DataArea,
-    measure: &dyn MeasureText,
-    sink: &mut dyn Sink,
-) {
-    let Some((bar, rect)) = drawn_colorbar(config, da) else {
+pub(crate) fn emit_colorbar(config: &Config, measure: &dyn MeasureText, sink: &mut dyn Sink) {
+    let Some((bar, rect)) = drawn_colorbar(config, measure) else {
         return;
     };
     emit_element(config, &Element::ColorBar, measure, sink);
@@ -541,13 +555,19 @@ pub(crate) fn emit_colorbar_axis_strokes(
 }
 
 /// The colourbar and its strip rect when it is drawn
-/// (`crate::layout::visible_colorbar_rect`). The renderer's
-/// `tick_warnings` reports the bar's axis only then.
+/// (`crate::layout::visible_colorbar_rect`), placed by `measure`.
 pub fn drawn_colorbar<'a>(
     config: &'a Config,
-    _da: &DataArea,
+    measure: &dyn MeasureText,
 ) -> Option<(&'a crate::config::ColorBarOptions, RectF)> {
-    visible_colorbar_rect(config)
+    visible_colorbar_rect(config, measure)
+}
+
+/// The colourbar when it is drawn, without its place
+/// (`crate::layout::drawn_colorbar_options`). The renderer's
+/// `tick_warnings` reports the bar's axis only then.
+pub fn drawn_colorbar_options(config: &Config) -> Option<&crate::config::ColorBarOptions> {
+    crate::layout::drawn_colorbar_options(config)
 }
 
 /// The axes whose tick labels meet the labels of a rectangular chart's

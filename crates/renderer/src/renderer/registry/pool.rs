@@ -20,7 +20,9 @@ impl Renderer {
     /// remain failure-atomic.
     pub fn resident_admission(&self, request: ResidentAdmissionRequest<'_>) -> ResidentAdmission {
         use crate::data::COLUMN_VALUE_BYTES;
-        use crate::data_render::column_pool::{ALIGN, ResidentBatchCapacityError};
+        use crate::data_render::column_pool::{
+            ALIGN, COLUMN_HEADER_BYTES, ResidentBatchCapacityError,
+        };
 
         let usage = self.gpu_memory_usage();
         let Some(current_gpu_bytes) = usage.checked_total_bytes() else {
@@ -76,7 +78,13 @@ impl Renderer {
             if length == 0 {
                 continue;
             }
-            let Some(raw_bytes) = length.checked_mul(COLUMN_VALUE_BYTES as u64) else {
+            // Each value as a `(hi, lo)` pair, the widest storage (streamed
+            // promotion always stores pairs), after the column's 16-byte
+            // header (#630).
+            let Some(raw_bytes) = length
+                .checked_mul(COLUMN_VALUE_BYTES as u64)
+                .and_then(|bytes| bytes.checked_add(COLUMN_HEADER_BYTES))
+            else {
                 return report;
             };
             let Some(region_bytes) = raw_bytes
@@ -242,6 +250,83 @@ impl Renderer {
         Ok(())
     }
 
+    /// [`Self::release_unused_pool_memory`] in steps (#722), so a host that
+    /// shares one renderer between several charts keeps drawing while the
+    /// queue drains. Await [`PoolRelease::wait`], then hand the step to
+    /// [`Self::continue_release_unused_pool_memory`], until it returns
+    /// `None`. The steps release what the awaited call releases, in the
+    /// same order, each after the queued work before it is done.
+    pub fn begin_release_unused_pool_memory(
+        &mut self,
+        minimum_capacity: u64,
+    ) -> Result<PoolRelease> {
+        self.health.check()?;
+        Ok(self.pool_release_step(minimum_capacity, PoolReleaseStage::DropBackup))
+    }
+
+    /// Take the next step of a release once its wait is done; `None` once
+    /// the release is complete.
+    pub fn continue_release_unused_pool_memory(
+        &mut self,
+        step: PoolRelease,
+    ) -> Result<Option<PoolRelease>> {
+        let result = self.continue_pool_release(step);
+        self.reported(result)
+    }
+
+    fn continue_pool_release(&mut self, step: PoolRelease) -> Result<Option<PoolRelease>> {
+        let PoolRelease {
+            minimum_capacity,
+            stage,
+            waited,
+            ..
+        } = step;
+        let waited = waited.ok_or_else(|| FiggyError::StaleStateToken {
+            reason: "a pool release step was continued before its wait".into(),
+        });
+        match stage {
+            PoolReleaseStage::DropBackup => {
+                self.submitted_work_waited(waited?)?;
+                self.release_pool_backup();
+                Ok(Some(self.pool_release_step(
+                    minimum_capacity,
+                    PoolReleaseStage::Relayout,
+                )))
+            }
+            PoolReleaseStage::Relayout => {
+                self.submitted_work_waited(waited?)?;
+                match self.relayout_pool_to_used(minimum_capacity) {
+                    Some(relayout) => {
+                        Ok(Some(self.pool_release_step(
+                            minimum_capacity,
+                            PoolReleaseStage::Finish(relayout),
+                        )))
+                    }
+                    None => {
+                        self.release_unused_data_pick_kernels();
+                        Ok(None)
+                    }
+                }
+            }
+            PoolReleaseStage::Finish(relayout) => {
+                relayout?;
+                self.submitted_work_waited(waited?)?;
+                self.release_unused_data_pick_kernels();
+                Ok(None)
+            }
+        }
+    }
+
+    fn pool_release_step(&self, minimum_capacity: u64, stage: PoolReleaseStage) -> PoolRelease {
+        PoolRelease {
+            minimum_capacity,
+            stage,
+            done: self.submitted_work_done(),
+            health: self.health.clone(),
+            waited: None,
+        }
+    }
+
     /// [`Self::release_unused_pool_memory`], polling the device on this
     /// thread for each wait.
     #[cfg(not(target_arch = "wasm32"))]
@@ -394,14 +479,14 @@ const COLUMN_WORD_BYTES: u64 = 8;
 
 /// One submitted chunk of a [`Renderer::read_column_words`]: the readback
 /// buffer its words were copied into, and its map.
-struct ColumnWordsRead {
+struct ColumnWordsChunk {
     readback: crate::gpu_readback::GpuReadback,
     /// Holds the readback buffer and its ledger charge until the words are
     /// decoded.
     _buffer: TrackedBuffer,
 }
 
-impl ColumnWordsRead {
+impl ColumnWordsChunk {
     /// After the map: append the chunk's words to `words`, in order.
     fn finish_into(mut self, words: &mut Vec<[u8; 8]>) -> Result<()> {
         self.readback
@@ -447,9 +532,11 @@ impl Renderer {
 
     /// Read back the value words at `reads` (#497): for each
     /// `(handle, index)`, value `index` of the column `handle` names, as the
-    /// pool stores it, 8 bytes (a scalar column's `(hi, lo)` f32 pair, whose
+    /// pool stores it, as 8 bytes (a scalar column's `(hi, lo)` f32 pair, whose
     /// sum is the value; a triangle index column's `u32` index in its first
-    /// four bytes). The result holds one word per read, in order.
+    /// four bytes). A single-lane column (#630) stores 4 bytes per value:
+    /// its word holds them first and zeros after, the `(value, 0)` pair a
+    /// shader reads. The result holds one word per read, in order.
     ///
     /// Only the requested words are copied out of the GPU pool, into a
     /// readback buffer sized by the request; the values stay GPU-resident
@@ -463,16 +550,37 @@ impl Renderer {
     /// the wait; `read_column_words_blocking` (native) polls on the calling
     /// thread instead.
     pub async fn read_column_words(&self, reads: &[(ColumnHandle, usize)]) -> Result<Vec<[u8; 8]>> {
-        let result = async {
-            let mut words = self.column_words_for(reads)?;
-            for chunk in reads.chunks(self.column_words_per_copy()) {
-                let mut read = self.submit_column_words(chunk)?;
-                read.readback.wait().await.map_err(column_words_error)?;
-                read.finish_into(&mut words)?;
+        let read = self.begin_read_column_words(reads)?;
+        let result = read.resolve().await;
+        self.reported(result)
+    }
+
+    /// [`Self::read_column_words`] without holding the renderer (#722):
+    /// every copy of the read is submitted now, each into a readback
+    /// buffer that holds as many words as the device allows, and the
+    /// returned [`ColumnWordsRead`] maps and decodes them on its own. The renderer
+    /// may draw, take edits or be dropped meanwhile; the words are the
+    /// values as this call read them. Refused as `read_column_words`
+    /// refuses.
+    pub fn begin_read_column_words(
+        &self,
+        reads: &[(ColumnHandle, usize)],
+    ) -> Result<ColumnWordsRead> {
+        let result = (|| {
+            let words = self.column_words_for(reads)?;
+            let per_copy = self.column_words_per_copy();
+            let mut chunks = Vec::new();
+            chunks
+                .try_reserve_exact(reads.len().div_ceil(per_copy))
+                .map_err(|error| FiggyError::StateAllocationFailed {
+                    resource: "column word readback",
+                    reason: error.to_string(),
+                })?;
+            for chunk in reads.chunks(per_copy) {
+                chunks.push(self.submit_column_words(chunk)?);
             }
-            Ok(words)
-        }
-        .await;
+            Ok(ColumnWordsRead { chunks, words })
+        })();
         self.reported(result)
     }
 
@@ -535,12 +643,13 @@ impl Renderer {
             });
         }
         let pool_size = self.pool.buffer().size();
+        let value_bytes = handle.value_bytes();
         (index as u64)
-            .checked_mul(COLUMN_WORD_BYTES)
+            .checked_mul(value_bytes)
             .and_then(|word| handle.offset().checked_add(word))
             .filter(|offset| {
                 offset
-                    .checked_add(COLUMN_WORD_BYTES)
+                    .checked_add(value_bytes)
                     .is_some_and(|end| end <= pool_size)
             })
             // A current handle names a region of this pool; one that does
@@ -551,7 +660,7 @@ impl Renderer {
     /// Copy the words of `reads` (checked, and at most
     /// [`Self::column_words_per_copy`]) into a readback buffer and request
     /// its map.
-    fn submit_column_words(&self, reads: &[(ColumnHandle, usize)]) -> Result<ColumnWordsRead> {
+    fn submit_column_words(&self, reads: &[(ColumnHandle, usize)]) -> Result<ColumnWordsChunk> {
         let size = reads.len() as u64 * COLUMN_WORD_BYTES;
         // gpu-alloc: Readback
         let buffer = TrackedBuffer::new(
@@ -571,21 +680,76 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("figgy column word copy"),
             });
+        // A single-lane value fills the first half of its word; the
+        // readback starts zeroed, so the second lane reads 0.
         for (slot, &read) in reads.iter().enumerate() {
             encoder.copy_buffer_to_buffer(
                 self.pool.buffer(),
                 self.column_word_offset(read)?,
                 &buffer,
                 slot as u64 * COLUMN_WORD_BYTES,
-                COLUMN_WORD_BYTES,
+                read.0.value_bytes(),
             );
         }
         self.queue.submit([encoder.finish()]);
         let readback =
             crate::gpu_readback::GpuReadback::map(&self.device, &self.health, &buffer, Some(size));
-        Ok(ColumnWordsRead {
+        Ok(ColumnWordsChunk {
             readback,
             _buffer: buffer,
         })
+    }
+}
+
+/// A submitted [`Renderer::begin_read_column_words`] (#722): the readback
+/// of every copy, held without the renderer. Dropping it abandons the
+/// read.
+#[must_use = "resolve the read to get the words"]
+pub struct ColumnWordsRead {
+    /// The read's copies, in order: one per readback buffer.
+    chunks: Vec<ColumnWordsChunk>,
+    words: Vec<[u8; 8]>,
+}
+
+impl ColumnWordsRead {
+    /// Map each copy's readback and return the words, one per read, in the
+    /// order they were asked for: as [`Renderer::read_column_words`]
+    /// returns them.
+    pub async fn resolve(mut self) -> Result<Vec<[u8; 8]>> {
+        for mut chunk in std::mem::take(&mut self.chunks) {
+            chunk.readback.wait().await.map_err(column_words_error)?;
+            chunk.finish_into(&mut self.words)?;
+        }
+        Ok(self.words)
+    }
+}
+
+/// A release of unused pool memory between two of its steps (#722): the
+/// completion of the work queued before the next step, held without the
+/// renderer.
+#[must_use = "wait, then continue the release"]
+pub struct PoolRelease {
+    minimum_capacity: u64,
+    stage: PoolReleaseStage,
+    done: crate::gpu_readback::Completion<()>,
+    health: DeviceHealth,
+    waited: Option<std::result::Result<(), crate::gpu_readback::ReadbackError>>,
+}
+
+/// The step a [`PoolRelease`] takes next.
+enum PoolReleaseStage {
+    DropBackup,
+    Relayout,
+    /// The relayout's result, returned once its work is done.
+    Finish(Result<()>),
+}
+
+impl PoolRelease {
+    /// Resolves once the GPU has finished the work queued before this
+    /// step. On native the bundle's poll thread completes it.
+    pub async fn wait(&mut self) {
+        if self.waited.is_none() {
+            self.waited = Some(self.done.wait(&self.health).await);
+        }
     }
 }

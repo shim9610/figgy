@@ -107,7 +107,10 @@ pub(in crate::renderer) fn registration_changed(before: &Config, after: &Config)
 /// geometry.
 pub(in crate::renderer) fn overlay_geometry_equal(left: &Config, right: &Config) -> bool {
     let axis_equal = |a: &AxisOptions, b: &AxisOptions| {
-        AxisViewState::from_axis(a) == AxisViewState::from_axis(b) && break_geometry_equal(a, b)
+        AxisViewState::from_axis(a) == AxisViewState::from_axis(b)
+            && break_geometry_equal(a, b)
+            && genomic_geometry_equal(a, b)
+            && a.category_order == b.category_order
     };
     left.overlays.len() == right.overlays.len()
         && left.overlays.iter().zip(&right.overlays).all(|(a, b)| {
@@ -145,6 +148,25 @@ pub(in crate::renderer) fn break_geometry_equal(left: &AxisOptions, right: &Axis
         })
     }
     geometry(left) == geometry(right)
+}
+
+/// Whether two axes' segment tables place data at the same coordinates
+/// (#645): the same segment lengths, drawing order and gap. The names are
+/// tick text, not part of the mapping.
+pub(in crate::renderer) fn genomic_geometry_equal(left: &AxisOptions, right: &AxisOptions) -> bool {
+    match (&left.genomic, &right.genomic) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.order == b.order
+                && a.gap_fraction.to_bits() == b.gap_fraction.to_bits()
+                && a.segments.len() == b.segments.len()
+                && a.segments
+                    .iter()
+                    .zip(b.segments.iter())
+                    .all(|(a, b)| a.length.to_bits() == b.length.to_bits())
+        }
+        _ => false,
+    }
 }
 
 /// Whether two configs map data to the same pixels in every subplot: the
@@ -282,10 +304,16 @@ pub(in crate::renderer) struct ChartRenderState {
     /// [`Renderer::prepare_registered`], when it set one with
     /// [`ChartMut::set_display`]; `None` draws the document as stored.
     pub(in crate::renderer) display: Option<ChartDisplay>,
-    /// Whether an on-screen prepare has drawn this chart's ink masks, which
-    /// the inked picks read (#381); a pick before it is refused with
-    /// [`FiggyError::NotPrepared`] (#498).
+    /// Whether an on-screen prepare has shown this chart, so an inked pick
+    /// may draw and read its ink masks (#381, #569); a pick before it is
+    /// refused with [`FiggyError::NotPrepared`] (#498).
     pub(in crate::renderer) inked: bool,
+    /// The view this chart's ink masks are prepared into, built by the
+    /// first inked pick ([`Renderer::refresh_ink_masks`], #569).
+    pub(in crate::renderer) ink_view: Option<ChartView>,
+    /// The generations this chart's ink masks were last brought up to date
+    /// at; `None` until a pick has, and after a preparation that failed.
+    pub(in crate::renderer) ink_stamp: Option<InkStamp>,
     /// The pick warm-up a browser renderer last scheduled for this chart
     /// (#363, #381, [`Renderer::warm_first_pick`]).
     #[cfg(target_arch = "wasm32")]
@@ -577,7 +605,7 @@ impl ColumnRemovalPlan {
         self,
         chart_states: &mut HashMap<ChartId, ChartRenderState>,
         visual_revision: &mut RenderRevision,
-        removed_column: &str,
+        dropped: impl Fn(&SeriesConfig) -> bool,
     ) {
         for update in self.charts {
             // The plan's ids were read from this map, which the guard has
@@ -599,9 +627,7 @@ impl ColumnRemovalPlan {
                 labels: _,
             } = &mut state.revisions;
             if let Some(referencing) = update.referencing {
-                state
-                    .series
-                    .retain(|series| !series_dropped_with_column(series, removed_column));
+                state.series.retain(|series| !dropped(series));
                 *series_revision = referencing.series;
                 *data = referencing.data;
             }
@@ -623,14 +649,13 @@ impl ColumnRemovalPlan {
     }
 }
 
+/// The series that stay when every series `dropped` recognizes leaves
+/// (`series_dropped_with_column`, for one column or several).
 pub(in crate::renderer) fn series_after_column_removal(
     series: &[SeriesConfig],
-    removed_column: &str,
+    dropped: impl Fn(&SeriesConfig) -> bool,
 ) -> Result<Vec<SeriesConfig>> {
-    let retained = series
-        .iter()
-        .filter(|series| !series_dropped_with_column(series, removed_column))
-        .count();
+    let retained = series.iter().filter(|series| !dropped(series)).count();
     let mut candidate = Vec::new();
     candidate
         .try_reserve_exact(retained)
@@ -638,11 +663,6 @@ pub(in crate::renderer) fn series_after_column_removal(
             resource: "column removal series candidate",
             reason: error.to_string(),
         })?;
-    candidate.extend(
-        series
-            .iter()
-            .filter(|series| !series_dropped_with_column(series, removed_column))
-            .cloned(),
-    );
+    candidate.extend(series.iter().filter(|series| !dropped(series)).cloned());
     Ok(candidate)
 }

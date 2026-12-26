@@ -876,13 +876,36 @@ fn every_wgsl_function_is_defined_once_outside_the_allowlist() {
 const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
     // The nearest-datum pick's placement per projection (#381): the flat
     // and the 3D module of `gpu_pick/nearest.rs` each splice one before the
-    // shared kernel (`nearest_entry.wgsl`).
+    // shared kernel (`nearest_entry.wgsl`), as does the molecule bond
+    // module (#560) and the genomic one (#645).
     (
         &[
             "gpu_pick/nearest_project_2d.wgsl",
             "gpu_pick/nearest_project_3d.wgsl",
+            "gpu_pick/nearest_project_bond_3d.wgsl",
+            "gpu_pick/nearest_project_genomic.wgsl",
         ],
         &["pick_nearest_offset"],
+    ),
+    // The range bar value placement (#645): the bar modules splice the
+    // plain one, the genomic range bar module the genomic one, before the
+    // range bar entries.
+    (
+        &[
+            "data_render/common/range_place.wgsl",
+            "data_render/common/range_place_genomic.wgsl",
+        ],
+        &["range_place"],
+    ),
+    // The ribbon end placement (#649): the ribbon module splices the plain
+    // one, the genomic ribbon module the genomic one, before the ribbon
+    // entries.
+    (
+        &[
+            "data_render/common/ribbon_place.wgsl",
+            "data_render/common/ribbon_place_genomic.wgsl",
+        ],
+        &["ribbon_place"],
     ),
     // The shader sets' interfaces (#299): each full fragment and its
     // basic twin, of which `assembled_by_set!` splices one into each
@@ -908,6 +931,8 @@ const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
             "data_render/common/probability_basic.wgsl",
         ],
         &[
+            "merc_data_t",
+            "merc_inverse",
             "prob_forward",
             "prob_in_domain",
             "prob_inverse",
@@ -961,13 +986,25 @@ const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
         &["vector_sample"],
     ),
     // The vector projection layer's interface (#211): the flat and the box
-    // projection each define the placement and the corner's clip position.
+    // projection each define the placement and the corner's clip position,
+    // and the arrow's depth fade (#564: the depth cue in a box, none flat).
     (
         &[
             "data_render/vector/project_box3d.wgsl",
             "data_render/vector/project_cartesian2d.wgsl",
         ],
-        &["arrow_clip", "project_arrow"],
+        &["arrow_clip", "arrow_fade", "project_arrow"],
+    ),
+    // The lighting pass's depth input (#564): `lighting.rs` assembles the
+    // module once per sample count, splicing one of the two. WGSL types a
+    // single-sample and a multisampled depth texture differently, so each
+    // reads its own `lighting_depth`.
+    (
+        &[
+            "data_render/lighting/lighting_depth_multi.wgsl",
+            "data_render/lighting/lighting_depth_single.wgsl",
+        ],
+        &["lighting_load", "lighting_samples", "lighting_size"],
     ),
     // The surface input layer's interface (#49, #210): the heatmap grid and
     // the triangle mesh each define the vertex, its fill colour and the
@@ -998,14 +1035,17 @@ const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
         &["preview_texel"],
     ),
     // Not a paste: each workgroup entry zeroes its own `var<workgroup>` array
-    // before computing, so the seven bodies differ by design (the contract is
+    // before computing, so the nine bodies differ by design (the contract is
     // in `workgroup_init.rs`, the per-shader zeroing in each module).
     (
         &[
             "data_render/bar_columnar.wgsl",
             "data_render/line_arc.wgsl",
             "data_render/parallel_columnar.wgsl",
+            "data_render/polygon.wgsl",
             "data_render/ternary_region.wgsl",
+            "data_render/tree_columnar.wgsl",
+            "data_render/tile_matrix/tile_entry.wgsl",
             "data_render/tri_mesh/mesh_entry.wgsl",
             "gpu_errorbar.wgsl",
             "gpu_pick/core.wgsl",

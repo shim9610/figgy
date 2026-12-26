@@ -76,11 +76,110 @@ fn all_shader_compilation_times_and_entry_coverage() {
             for kernel in crate::gpu_data_pick::DataPickKernel::ALL {
                 renderer.picker.data_kernels.ensure(&data, kernel).unwrap();
             }
-            // The nearest-datum kernel in both projections (#381).
+            // The nearest-datum kernel in both projections (#381), and a
+            // molecule's bond kernel, created on its first pick (#560), and
+            // the genomic kernel, created on a genomic chart's first pick
+            // (#645).
             let mut nearest = crate::gpu_pick::NearestPickPipelines::new(set);
             nearest.ensure(&bundle);
             nearest.ensure_3d(&bundle);
+            nearest.ensure_bonds_3d(&bundle);
+            #[cfg(feature = "genomic")]
+            nearest.ensure_genomic(&bundle);
         }
+        // The vector export's marker emit (#752), created by the first
+        // export with data marks, in the renderer's set.
+        if samples == 1 {
+            renderer
+                .ensure_vector_emit(crate::renderer::EmitFamilies::ALL)
+                .unwrap();
+        }
+        // The molecule pipelines (#560), created only when a 3D panel draws
+        // a molecule and never prewarmed.
+        for pass in data_render::molecule::MoleculePass::ALL {
+            renderer.pipelines.ensure_molecule_pass(
+                &device,
+                renderer.pipeline_cache.as_ref(),
+                [
+                    &renderer.transform_bgl,
+                    &renderer.style_bgl,
+                    &renderer.molecule_bgl,
+                    &renderer.surface_bgl,
+                ],
+                wgpu::TextureFormat::Rgba8Unorm,
+                pass,
+            );
+        }
+        // The cartoon pipelines (#562), likewise.
+        for pass in data_render::cartoon::CartoonPass::ALL {
+            renderer.pipelines.ensure_cartoon_pass(
+                &device,
+                renderer.pipeline_cache.as_ref(),
+                [
+                    &renderer.transform_bgl,
+                    &renderer.style_bgl,
+                    &renderer.molecule_bgl,
+                    &renderer.surface_bgl,
+                ],
+                wgpu::TextureFormat::Rgba8Unorm,
+                pass,
+            );
+        }
+        // The ribbon pipelines (#649), created by the first frame that
+        // draws a ribbon and never prewarmed.
+        #[cfg(feature = "ribbon")]
+        {
+            let layouts = PreciseLayouts {
+                device: &renderer.device,
+                cache: renderer.pipeline_cache.as_ref(),
+                transform_bgl: &renderer.transform_bgl,
+                style_bgl: &renderer.style_bgl,
+                per_point_style_map_bgl: &renderer.per_point_style_map_bgl,
+                point_value_map_bgl: &renderer.point_value_map_bgl,
+                data_selection_bgl: &renderer.data_selection_bgl,
+                field_bgl: &renderer.field_bgl,
+                vector_bgl: &renderer.vector_bgl,
+                category_bar_data_bgl: &renderer.category_bar_data_bgl,
+                parallel_bgl: &renderer.parallel_bgl,
+                star_data_bgl: &renderer.star_data_bgl,
+                label_pipelines: renderer.contour_label_pipelines.as_ref(),
+                surface_format: renderer.surface_format,
+            };
+            for kind in RibbonPipeline::ALL {
+                renderer.pipelines.ensure_ribbon(kind, &layouts);
+            }
+        }
+        // The polygon pipelines (#650), created only when a panel draws a
+        // polygon series (the highlight when one is selected).
+        for pass in data_render::polygon::PolygonPass::ALL {
+            renderer.pipelines.ensure_polygon_pass(
+                &device,
+                renderer.pipeline_cache.as_ref(),
+                [
+                    &renderer.transform_bgl,
+                    &renderer.data_selection_bgl,
+                    &renderer.polygon_bgl,
+                ],
+                wgpu::TextureFormat::Rgba8Unorm,
+                pass,
+            );
+        }
+        // The annotation marks (#603), created by the first frame that
+        // draws an annotation on the target.
+        renderer.pipelines.ensure_marks(
+            &device,
+            renderer.pipeline_cache.as_ref(),
+            &renderer.mark_bindings,
+            wgpu::TextureFormat::Rgba8Unorm,
+        );
+        // The 3D lighting pass (#564), created when a 3D panel turns
+        // outlines or ambient occlusion on: the single-sample or the
+        // multisampled assembly, by the target's sample count.
+        renderer.pipelines.ensure_lighting(
+            &device,
+            renderer.pipeline_cache.as_ref(),
+            wgpu::TextureFormat::Rgba8Unorm,
+        );
         data_render::stream_field::Pipelines::new(
             &device,
             renderer.pipelines.shaders.field(),
@@ -102,6 +201,7 @@ fn all_shader_compilation_times_and_entry_coverage() {
     }
     // The radial pipelines, created with a renderer's first radial chart
     // (#512), single-sample and for a 4x target (#572).
+    #[cfg(feature = "radial")]
     crate::radial::RadialPipelines::create(
         &device,
         gpu.pipeline_cache(),
@@ -109,9 +209,25 @@ fn all_shader_compilation_times_and_entry_coverage() {
         4,
     )
     .unwrap();
-    // The pool's compact upload expansion (#317), created on the first
-    // single-lane upload.
-    crate::data_render::column_pool::ColumnExpand::new(&device).unwrap();
+    // The map pipelines (#699), created with a renderer's first map chart:
+    // a single-sample target's and the 4x export's.
+    #[cfg(feature = "map")]
+    {
+        let map = crate::map::MapPipelines::create(
+            &device,
+            gpu.pipeline_cache(),
+            wgpu::TextureFormat::Rgba8Unorm,
+            1,
+        )
+        .unwrap();
+        // The label pipelines (#699 phase 5), created by the first frame
+        // that places labels.
+        crate::map::LabelPipelines::create(&device, gpu.pipeline_cache(), &map);
+    }
+    // The hexagonal lattice check (#692), created by the first hexagonal
+    // grid a renderer prepares.
+    crate::data_render::hex_lattice::HexLatticePipeline::new(&device, gpu.pipeline_cache())
+        .unwrap();
     let capture = session.finish();
     if let Some(path) = std::env::var_os("FIGGY_SHADER_COMPILE_REPORT") {
         std::fs::write(path, serde_json::to_vec_pretty(&capture.json()).unwrap()).unwrap();
@@ -159,6 +275,7 @@ fn all_shader_compilation_times_and_entry_coverage() {
                     | "pick_category_bar"
                     | "pick_box_plot"
                     | "pick_range_bar"
+                    | "pick_ribbon"
                     | "pick_violin"
                     | "pick_value_labels_bars"
                     | "pick_value_labels_boxes"
@@ -170,6 +287,8 @@ fn all_shader_compilation_times_and_entry_coverage() {
                     | "pick_reduce_data"
                     | "pick_reduce_parallel"
                     | "pick_reduce_tri_mesh"
+                    | "pick_tree"
+                    | "pick_reduce_tree"
                     | "scan_block"
             )
         ) {
@@ -208,7 +327,7 @@ fn all_shader_compilation_times_and_entry_coverage() {
                 capture
                     .sources
                     .iter()
-                    .any(|s| s["code"].as_str().unwrap() == assembled.source),
+                    .any(|s| s["code"].as_str().unwrap() == assembled.source()),
                 "{name} ({which}) was not compiled"
             );
         }
@@ -222,8 +341,8 @@ fn all_shader_compilation_times_and_entry_coverage() {
     // under the basic source (#299): no entry is keyed by a full source,
     // and every basic source that has pipelines is there.
     for (name, by_set) in crate::shader_assembly::MODULES_BY_SET {
-        let full_key = crate::gpu_compile::source_key(by_set.full.source);
-        let basic_key = crate::gpu_compile::source_key(by_set.basic.source);
+        let full_key = crate::gpu_compile::source_key(&by_set.full.source());
+        let basic_key = crate::gpu_compile::source_key(&by_set.basic.source());
         let keyed = |key: &str| {
             contract["pipelines"]
                 .as_array()

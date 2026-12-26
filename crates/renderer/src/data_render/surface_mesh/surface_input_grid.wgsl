@@ -56,8 +56,7 @@ fn surface_color_value(ij: vec2<u32>) -> GridValue {
     if (cr.y >= column.len) {
         return out;
     }
-    let j = column.base + cr.y * 2u;
-    out.pair = vec2<f32>(field_pool[j], field_pool[j + 1u]);
+    out.pair = pool_pair(column.base, cr.y);
     out.valid = true;
     return out;
 }
@@ -72,8 +71,8 @@ struct SurfacePoint {
 fn surface_point(ij: vec2<u32>) -> SurfacePoint {
     var out: SurfacePoint;
     let n = surface_samples();
-    let x = view3d_axis_t(sample_point_pair(field.x_base, field.x_len, ij.x), 0u);
-    let y = view3d_axis_t(sample_point_pair(field.y_base, field.y_len, ij.y), 1u);
+    let x = view3d_axis_t(sample_point_pair(field.x_base, field_pool_lanes(field.x_base), field.x_len, ij.x), 0u);
+    let y = view3d_axis_t(sample_point_pair(field.y_base, field_pool_lanes(field.y_base), field.y_len, ij.y), 1u);
     let h = surface_height(ij);
     let z = view3d_z_t(h.pair);
     out.t = vec3<f32>(x, y, z);

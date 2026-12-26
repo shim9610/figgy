@@ -1,9 +1,9 @@
 # figgy for the browser
 
-`crates/web` is figgy's browser product: the wasm-bindgen wrapper (`FiggyChart`,
-`FiggyBoundedChart`) and the `<figgy-chart>` custom element, which owns a
-canvas, forwards pointer events, schedules frames and adapts async calls. It is
-maintained with the renderer: every renderer feature ships its wrapper methods.
+`crates/web` is figgy's browser product: the wasm-bindgen page (`FiggyPage`)
+and the `<figgy-chart>` custom element, which owns a canvas, forwards pointer
+events, schedules frames and adapts async calls. It is maintained with the
+renderer: every renderer feature ships its wrapper methods.
 
 The library packages on crates.io are `figgy-renderer` 0.19 and
 `figgy-model` 0.13. The browser product is the Cargo package `figgy`
@@ -20,10 +20,42 @@ feature, which the wrapper's JSON methods need:
 renderer = { package = "figgy-renderer", version = "0.19", features = ["serde"] }
 ```
 
-The generated module exports two classes. `FiggyChart` draws Cartesian charts,
+The generated module exports one page class, `FiggyPage` ([#722](https://github.com/shim9610/figgy/issues/722)).
+A page owns the GPU device, one renderer, its column pool and every chart on
+the page; each chart draws into its own canvas and is addressed by the id the
+host gives it. A column belongs to the page, so a column several charts draw
+is uploaded and stored once, and the pipelines are compiled once for every
+chart. `page.addChart(id, canvas)` adds a chart that draws Cartesian charts,
 including polar plots (`Config.polar`; see the
 [polar guide](../renderer/POLAR.md)), categorical bars, box plots and radar
-charts. `FiggyBoundedChart` draws radial charts (including donuts).
+charts. `page.addRadialChart(id, canvas, "radial", document, width, height)`
+adds a radial chart (including donuts).
+`page.addMapArchive(id, { url })` adds a PMTiles map archive read over byte
+ranges, and `page.addMapChart(id, canvas, archive, document, width, height)`
+a map chart on it (#699): the charts on one archive share its tiles on the
+GPU, each tile fetched once
+([map charts](../renderer/WASM.md#9-map-charts)). Map charts are the
+`map` Cargo feature, off by default (`wasm-pack build -- --features map`);
+without it the map calls are refused with `feature_disabled`.
+
+The JS module [figgy-chart.js](figgy-chart.js) exports a `FiggyPage` that wraps
+the wasm page. Its `page.chart(id)` returns the chart's own object, called
+`FiggyChart` in these guides: every chart call under its name, without the id
+(`chart.setConfig(config)`), and `free()`, which removes the chart from the
+page. `page.radial(id)` returns the radial chart's object, called
+`FiggyBoundedChart`. On the wasm page itself a chart call takes the chart id
+first (`page.setConfig(id, config)`), and a radial chart's calls are named
+`radial…` (`page.radialGetDocument(id)`). Column calls (`registerColumnF32`,
+`removeColumn`, `removeColumns`, the uploads) take no chart id: they act on the page's pool.
+
+A long call (an export, a pick, `selectionDetails`, `autoFitAll`, a prewarm,
+`releaseUnusedGpuMemory`) does not hold the page while it waits for the GPU:
+the wasm page begins it, a step object awaits it, and the page continues it.
+The JS page runs those steps and keeps the promise-returning names, so the
+other charts keep drawing meanwhile. The streaming waits
+(`cancelStreamingAndWait`, `finishStreamExport` and a streamed chart's pick)
+still hold the page; while one runs, the JS page refuses every other call
+with `page_busy`.
 
 Earlier releases opened categorical bar, box plot and radar documents through
 `FiggyBoundedChart`. `FiggyChart` now opens them:
@@ -66,21 +98,18 @@ all (#334), and `inspectStreamingCapabilities(config, series)` checks
 a candidate document without changing the chart
 ([edit safety](../renderer/WASM.md#edit-safety)).
 
-`FiggyBoundedChart` keeps its name and its `"radial"` family argument. In this
-release its `"categorical"`, `"boxplot"` and `"radar"` families are errors
-that name the `FiggyChart` method to use instead, and
-`FiggyBoundedChart.supportedFamilies()` returns `["radial"]`
+`addRadialChart` takes the `"radial"` family argument. Its `"categorical"`,
+`"boxplot"` and `"radar"` families are errors that name the chart call to use
+instead, and `FiggyPage.radialFamilies()` returns `["radial"]`
 ([#315](https://github.com/shim9610/figgy/issues/315); one migration example
 per family is in [WASM.md](../renderer/WASM.md#bounded-family-migration)). The `<figgy-chart>` custom
-element wraps `FiggyChart` only. Hosts using `FiggyBoundedChart` own their
-canvas events and scheduling; see the
+element wraps a chart only. Hosts of a radial chart own its canvas events and
+scheduling; see the
 [radial chart host API](../renderer/WASM.md#bounded-chart-host).
 
-A page that shows both kinds can keep one GPU device:
-`FiggyBoundedChart.createOn(cartesianChart, canvas, "radial", document, width, height)`
-(#313) draws the radial chart on a `FiggyChart`'s device and queue, with one
-device-loss record and one memory budget. Disposing either chart never
-destroys the device the other uses. The radial chart also exports over a
+A radial chart and the Cartesian charts of a page share the page's device,
+renderer, device-loss record and memory budget (#313, #722). Removing one
+chart never touches another. The radial chart also exports over a
 transparent or another background (`exportPngWithBackground`), keeps a
 host's own slice labels while it regenerates the automatic ones after an edit
 (`text_generated`, `regenerateLabels`), and puts a moved decoration back
@@ -125,7 +154,7 @@ node --experimental-vm-modules --test crates/web/tests/figgy-chart.test.mjs
 | [index.html](index.html) | Interactive histogram, bin/stroke controls and PNG, SVG and PDF output |
 | [timestamp-demo.html](timestamp-demo.html) | Timestamp data and axis formatting |
 | [figgy-chart.js](figgy-chart.js) | `<figgy-chart>` element: host lifecycle, events and Promise adaptation |
-| [src/lib.rs](src/lib.rs), [src/web/](src/web/chart.rs) and [src/radial.rs](src/radial.rs) | wasm-bindgen bridge to the renderer: `FiggyChart` in `src/web/` (one file per concern, `chart.rs` first), `FiggyBoundedChart` (the radial chart host) in `src/radial.rs` |
+| [src/lib.rs](src/lib.rs) and [src/web/](src/web/page.rs) | wasm-bindgen bridge to the renderer: `FiggyPage` in `src/web/page.rs` with its calls in `src/web/page/` (the chart calls, the steps, the canvas surface and the radial chart), the chart's work in `src/web/` (one file per concern) |
 | [WASM guide](../renderer/WASM.md) (mostly in Korean; the [streaming contract](../renderer/WASM.md#streaming-contract), the document and monotonic-x line parts of section 7, and section 8, the radial chart host with the annotation layer and Cartesian selection helpers, are in English) | Build, lifecycle, streaming, async export and wrapper methods |
 | [JSON reference](SCHEMA.md) | The wrapper's JSON representation of the shared model |
 
@@ -164,14 +193,15 @@ is camelCase; long argument lists are option objects
 `configureStreaming({ ... })`, `richTextFromTex(tex, { fontSize })`,
 `setMonotonic(source, range)`, `setSubplotArea(index, { x, y, width, height })`,
 `setClearColor({ r, g, b, a })`); presets are names
-(`applyAxisPreset("OpenOutward")`, `applyColorCycle("Tableau10")`); and
+(`applyAxisPreset("OpenOutward")`, `applyColorCycle("Tableau10")`), and
+`applyPublication3d()` gives a 3D chart the publication look (#564); and
 annotations are addressed by id. A config and each series are written with a
 top-level `version` ([SCHEMA.md](SCHEMA.md)). The element also forwards what hosts used
 to reach through `element.kernel`: the annotation layer
 (`annotations`, `addAnnotation`, `setAnnotation`, `removeAnnotation`,
 `dragAnnotation`, `hitAnnotation`, ...), `setCategoricalDocument`,
 `setBoxplotDocument` and `setRadarDocument`, `registerRecord`,
-`registerRagged` and `registerTriangles`, `decorationBounds`,
+`registerRagged`, `registerTriangles` and `registerTree`, `decorationBounds`,
 `autoFitSubplot`, `zoomView`, `pressFeynman`, `pressRangeLink` and
 `pressEnergyLabel`, all through its busy gate. It holds the snap modifier
 itself while Alt (Option) is down on a pointer event; `setSnapModifier(true)`
@@ -187,10 +217,10 @@ diagnostics built only with the crate's `debug-api` feature
 
 ## Readiness and selected values
 
-Await `FiggyChart.create(canvas)` before using a raw Cartesian chart. It
-waits for its initial empty frame and for no pipeline compile: the renderer
-schedules its render pipelines and the browser goes on compiling them after
-the chart is on screen. The host calls and awaits nothing for this.
+Await `FiggyPage.create()` before adding a chart; `page.addChart(id, canvas)`
+then draws the chart's initial empty frame. Neither waits for a pipeline
+compile: the renderer schedules its render pipelines and the browser goes on
+compiling them after the chart is on screen. The host calls and awaits nothing for this.
 `await chart.prewarmAll()`
 remains for a host that wants every pipeline prepared before it goes on.
 While a chart's pipelines compile in the background
@@ -218,11 +248,11 @@ pipelines compiled is not picked; await `chart.seriesReady()` (or
 it needs itself through the asynchronous compiler (the picker's pipelines, the
 nearest-datum kernel and the typed data pick kernels, which a drawn chart has already
 queued), so neither an export nor a pick compiles on the page's thread.
-The chart's waits borrow it until they settle. `chart.readiness()` returns a
-`FiggyReadiness` that does not ([#315](https://github.com/shim9610/figgy/issues/315)):
+No wait holds the page except the streaming waits (#722). `readiness()` returns
+a `FiggyReadiness` for the page's compiles ([#315](https://github.com/shim9610/figgy/issues/315)):
 its `seriesReady()` and `pipelinesReady()` wait for the same compiles without
 drawing, its `status()` (`{ screen, all, disposed }`) is readable meanwhile, and the
-host can resize, draw or `free()` the chart while it waits; freeing the chart rejects
+host can resize, draw or remove charts while it waits; freeing the page rejects
 the wait with an `Error` whose message starts with `"chart disposed"`. See
 [Readiness without borrowing the chart](../renderer/WASM.md#readiness-handle).
 Every annotation call takes the annotation's `id`, and `annotationIds()`
@@ -260,19 +290,19 @@ switches on one keeps a default branch instead of an exhaustive `never`
 check ([output unions](../renderer/WASM.md#output-unions)). An optional
 argument is declared optional (`validateConfig(config, series?)`,
 `set*Document(document, options?)`, `inspectDocumentLayout(config?,
-surfaceWidth?, surfaceHeight?)`, `createWithOptions(canvas, options?)`).
+surfaceWidth?, surfaceHeight?)`, `FiggyPage.create(options?)`).
 
 A chart starts on the basic shader set, which draws rectangular charts with
 linear and logarithmic axes, and moves itself to the full set when its config
 first has an axis break, a probability axis or polar coordinates
 ([#299](https://github.com/shim9610/figgy/issues/299)). A host that knows it
-will show such a chart creates it on the full set, so the basic set is not
-compiled first and discarded:
-`await FiggyChart.createWithOptions(canvas, { shaders: "full" })`, or
-`<figgy-chart shaders="full">`. The options are `shaders` (`"basic"`, the
-default, or `"full"`) and `onProgress` (the callback of
-`createWithProgress`, a `FiggyInitProgressCallback` that receives
-`{ scope, stage, phase }`); any other option, including the beta spelling
+will show such a chart creates the page on the full set, so the basic set is
+not compiled first and discarded:
+`await FiggyPage.create({ shaders: "full" })`, or
+`<figgy-chart shaders="full">`. The shader set and the compiled pipelines
+belong to the page, so every chart on it moves together. The options are
+`shaders` (`"basic"`, the default, or `"full"`) and `onProgress` (a
+`FiggyInitProgressCallback` that receives `{ scope, stage, phase }`); any other option, including the beta spelling
 `on_progress`, or value is refused with an `Error` (`code`
 `"invalid_options"`) that names it. `chart.shaderSet()` and `element.shaders` read the current
 set; `chart.requireShaderSet("full")` and `element.shaders = "full"` move a
@@ -397,15 +427,31 @@ on the renderer, with its own deployment and UI.
 
 ## 한국어 안내
 
-이 디렉터리는 figgy의 브라우저용 제품이다. wasm-bindgen 래퍼(`FiggyChart`, `FiggyBoundedChart`)와
+이 디렉터리는 figgy의 브라우저용 제품이다. wasm-bindgen 페이지(`FiggyPage`)와
 `<figgy-chart>` 사용자 정의 요소가 캔버스·이벤트·비동기 호출을 연결한다. 렌더러와 함께 관리하므로
 렌더러에 기능을 더하면 래퍼 메서드도 함께 더한다. WASM으로 컴파일되는 렌더러와 이 래퍼는
-서로 다른 계층이며, `FiggyChart`나 `<figgy-chart>`가 모든 Rust 차트 API를 제공하지는 않는다.
+서로 다른 계층이며, 페이지나 `<figgy-chart>`가 모든 Rust 차트 API를 제공하지는 않는다.
 
-직교 좌표 차트와 원형 차트를 한 페이지에 그릴 때는 GPU 장치 하나를 함께 쓸 수 있다.
-`FiggyBoundedChart.createOn(cartesianChart, canvas, "radial", document, width, height)`(#313)는
-`FiggyChart`의 장치와 큐로 원형 차트를 그리며, 장치 손실 기록과 메모리 예산도 함께 쓴다.
-어느 쪽 차트를 해제해도 다른 차트가 쓰는 장치는 파괴되지 않는다. 원형 차트는 투명하거나 다른 색의
+페이지 하나가 GPU 장치, 렌더러 하나, 컬럼 풀, 페이지의 모든 차트를 가진다([#722](https://github.com/shim9610/figgy/issues/722)).
+차트마다 자기 캔버스에 그리고, 호스트가 붙인 id로 찾는다. 컬럼은 페이지에 속하므로 여러 차트가 그리는
+컬럼도 한 번만 올리고 한 번만 저장하며, 파이프라인도 모든 차트를 위해 한 번만 컴파일한다.
+`page.addChart(id, canvas)`는 직교 좌표 차트를, `page.addRadialChart(id, canvas, "radial", document, width, height)`는
+원형 차트를 더한다. `page.addMapArchive(id, { url })`는 범위 요청으로 읽는 PMTiles 지도 아카이브를,
+`page.addMapChart(id, canvas, archive, document, width, height)`는 그 아카이브의 지도 차트를 더한다.
+한 아카이브의 차트들은 GPU의 타일을 함께 쓰고, 타일마다 한 번만 받는다. 지도 차트는 기본으로 꺼진 Cargo 기능
+`map`이다(`wasm-pack build -- --features map`). 끄고 빌드하면 지도 호출은 `feature_disabled`로 거부된다. JS 모듈 `figgy-chart.js`의 `FiggyPage`는 wasm 페이지를 감싸며, `page.chart(id)`가
+돌려주는 차트 객체(이 안내서에서 `FiggyChart`라 부른다)는 id 없이 차트 메서드를 그대로 받고 `free()`로
+페이지에서 빠진다. `page.radial(id)`가 돌려주는 원형 차트 객체는 `FiggyBoundedChart`라 부른다.
+wasm 페이지에서는 차트 메서드가 차트 id를 첫 인자로 받고(`page.setConfig(id, config)`), 원형 차트 메서드는
+`radial…` 이름이다(`page.radialGetDocument(id)`). 컬럼 메서드는 페이지의 풀에 작용하므로 차트 id를 받지 않는다.
+내보내기·픽·`selectionDetails`·`autoFitAll`·프리웜·`releaseUnusedGpuMemory`처럼 GPU를 기다리는 호출은
+페이지를 빌린 채 기다리지 않는다. wasm 페이지가 시작하고, 단계 객체가 기다리고, 페이지가 이어 간다.
+JS 페이지가 이 단계를 돌리며 Promise를 돌려주는 기존 이름을 유지하므로, 기다리는 동안에도 다른 차트는
+계속 그린다. 스트리밍의 대기 호출(`cancelStreamingAndWait`, `finishStreamExport`, 스트리밍 차트의 픽)은
+여전히 페이지를 빌리며, 그동안 JS 페이지는 다른 호출을 `page_busy`로 거부한다.
+
+원형 차트와 직교 좌표 차트는 페이지의 장치, 렌더러, 장치 손실 기록, 메모리 예산을 함께 쓴다.
+한 차트를 빼도 다른 차트에는 영향이 없다. 원형 차트는 투명하거나 다른 색의
 배경으로 내보낼 수 있고(`exportPngWithBackground`), 편집 뒤 자동 라벨을 다시 쓰면서 호스트가 쓴
 라벨은 그대로 두며(`text_generated`, `regenerateLabels`), 옮긴 장식을 원래 자리로 돌린다
 (`resetDecorationPosition`).
@@ -430,15 +476,15 @@ Chromium에서 실행한다. 로컬에서도 같은 방식으로 `ci/wasm_browse
 `<figgy-chart>`도 같은 메서드를 갖는다. 요소의 `pipelineStatus()`는 마지막 프레임의 스냅샷이라
 차트가 바쁠 때도 읽을 수 있고, `figgy-init-progress` 이벤트로 `"screen complete"`와
 `"all complete"`를 알린다. 이미지 출력과 피킹은 늘 차트 전체를 그린다.
-차트의 대기 메서드는 끝날 때까지 차트를 빌린다. `chart.readiness()`가 돌려주는 `FiggyReadiness`는
-차트를 빌리지 않는다([#315](https://github.com/shim9610/figgy/issues/315)). 이 핸들의 `seriesReady()`와
+스트리밍의 대기 호출 말고는 어떤 대기도 페이지를 빌리지 않는다(#722). `readiness()`가 돌려주는
+`FiggyReadiness`는 페이지의 컴파일을 다룬다([#315](https://github.com/shim9610/figgy/issues/315)). 이 핸들의 `seriesReady()`와
 `pipelinesReady()`는 같은 컴파일을 기다리되 그리지는 않고, 기다리는 동안에도 `status()`
-(`{ screen, all, disposed }`)를 읽거나 차트의 크기를 바꾸고 그리고 `free()`할 수 있다. 차트를 해제하면
+(`{ screen, all, disposed }`)를 읽거나 차트의 크기를 바꾸고 그리고 차트를 뺄 수 있다. 페이지를 해제하면
 기다리던 호출이 `"chart disposed"`로 시작하는 `Error`로 거부된다. 주석은 `id`로 찾고 다루며
 `annotationIds()`가 그 목록을 돌려준다. 모든 주석 메서드는 인덱스가 아닌 id를 받는다. 생성되는
 `.d.ts`는 `figgy-types.d.ts`의 인터페이스(`FiggyConfig`, `FiggyDataPick` 등)로 각 메서드의 인자와 결과를 표시한다.
-`FiggyBoundedChart.supportedFamilies()`는 `["radial"]`을 돌려준다. 범주형 막대·상자 그림·레이더 차트를
-`FiggyChart` 설정 메서드로 옮기는 예제는 [WASM.md](../renderer/WASM.md#bounded-family-migration)에 있다.
+`FiggyPage.radialFamilies()`는 `["radial"]`을 돌려준다. 범주형 막대·상자 그림·레이더 차트를
+차트 설정 메서드로 옮기는 예제는 [WASM.md](../renderer/WASM.md#bounded-family-migration)에 있다.
 
 차트를 만들기 전에 편집기가 쓸 수 있는 독립 함수가 있다(#314). `defaultConfig()`는 기본 설정을,
 `defaultConfigForSeries(series)`는 시리즈 계열의 틀을 적용한 기본 설정(파인만 도표는 축 없음,
@@ -492,9 +538,10 @@ Alt(Option)가 눌려 있으면 요소가 스냅 보조 키를 직접 누른 상
 
 차트는 기본 셰이더 세트로 시작하고, 끊긴 축·확률 축·극좌표가 설정에 처음 들어오면 전체 세트로
 스스로 올라간다([#299](https://github.com/shim9610/figgy/issues/299)). 처음부터 전체 세트가
-필요하면 `FiggyChart.createWithOptions(canvas, { shaders: "full" })`이나
-`<figgy-chart shaders="full">`로 만든다. 옵션은 `shaders`(`"basic"`이 기본값, 또는 `"full"`)와
-`onProgress`(`createWithProgress`의 콜백, `{ scope, stage, phase }`를 받는 `FiggyInitProgressCallback`)이고,
+필요하면 페이지를 `FiggyPage.create({ shaders: "full" })`로 만들거나 `<figgy-chart shaders="full">`을 쓴다.
+셰이더 세트와 컴파일한 파이프라인은 페이지에 속하므로 페이지의 모든 차트가 함께 올라간다.
+옵션은 `shaders`(`"basic"`이 기본값, 또는 `"full"`)와
+`onProgress`(`{ scope, stage, phase }`를 받는 `FiggyInitProgressCallback`)이고,
 베타의 `on_progress`를 포함한 다른 옵션이나 값은 그 이름을 알려 주는 `Error`(`code` `"invalid_options"`)로 거부한다.
 
 래퍼가 내주는 문자열 합집합(오류 `code`, `FiggyDataPick.kind`, `FiggyPipelineFailure.kind`,
@@ -503,7 +550,7 @@ Alt(Option)가 눌려 있으면 요소가 스냅 보조 키를 직접 누른 상
 분기하는 호스트는 모든 경우를 다룬다고 `never`로 검사하지 말고 기본 분기를 둔다
 ([출력 합집합](../renderer/WASM.md#output-unions)). 생략할 수 있는 인자는 `.d.ts`에서도 선택 인자로
 표시한다(`validateConfig(config, series?)`, `set*Document(document, options?)`,
-`inspectDocumentLayout(config?, surfaceWidth?, surfaceHeight?)`, `createWithOptions(canvas, options?)`).
+`inspectDocumentLayout(config?, surfaceWidth?, surfaceHeight?)`, `FiggyPage.create(options?)`).
 
 `applyTheme("dashboard")`와 `applyTheme("dashboard-dark")`(그리고 `applyThemeTo`, `theme(name)`,
 `FiggyBoundedChart.applyTheme`)는 밝은 대시보드 계열과 어두운 대시보드 계열을 적용한다

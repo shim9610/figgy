@@ -12,17 +12,36 @@ pub(in crate::renderer) struct TargetPipelines {
     /// (#341): each created by the first frame that needs it
     /// ([`create_precise_pipeline`]), or by the prewarm.
     pub(in crate::renderer) precise: [Option<wgpu::RenderPipeline>; PRECISE_PIPELINES],
+    /// Each precise kind's variants for single-lane columns (#630), by
+    /// [`data_render::SlotLanes`]: `precise` holds the pair layout.
+    pub(in crate::renderer) precise_lanes: [data_render::LaneVariants; PRECISE_PIPELINES],
     /// A ternary chart's entries (`Config.ternary`), indexed by
     /// [`TernaryPipeline`]: the stroke (`vs_ternary`), the markers
     /// (`vs_ternary`, `vs_ternary_mapped`) and the picked ring
     /// (`vs_pick_ring_ternary`, `vs_pick_ring_ternary_mapped`), each the
     /// plain pipeline with the third component's vertex slot.
     pub(in crate::renderer) ternary: [Option<wgpu::RenderPipeline>; TERNARY_PIPELINES],
+    /// The ternary kinds' single-lane variants, as `precise_lanes`.
+    pub(in crate::renderer) ternary_lanes: [data_render::LaneVariants; TERNARY_PIPELINES],
+    /// The entries of a series on a genomic axis (#645), indexed by
+    /// [`GenomicPipeline`]: the markers and picked rings, plain and mapped,
+    /// each the plain pipeline with the segment columns' slots and the
+    /// start table in group 0. Empty without the `genomic` feature.
+    pub(in crate::renderer) genomic: [Option<wgpu::RenderPipeline>; GENOMIC_PIPELINES],
+    /// The genomic kinds' single-lane variants, as `precise_lanes`.
+    pub(in crate::renderer) genomic_lanes: [data_render::LaneVariants; GENOMIC_PIPELINES],
+    /// A ribbon series' pipelines (#649), indexed by [`RibbonPipeline`]:
+    /// the links and the picked link, plain and genomic. Each is created
+    /// by the first frame that draws it; never prewarmed. Empty without
+    /// the `ribbon` feature.
+    pub(in crate::renderer) ribbon: [Option<wgpu::RenderPipeline>; RIBBON_PIPELINES],
     /// A 3D chart's scatter and line entries (#132), indexed by
     /// [`View3dPipeline`]: the depth-tested draws, their ID picks and the
     /// picked rings, each the plain pipeline with the height's vertex slot
     /// and the camera group.
     pub(in crate::renderer) view3d: [Option<wgpu::RenderPipeline>; VIEW3D_PIPELINES],
+    /// The 3D kinds' single-lane variants, as `precise_lanes`.
+    pub(in crate::renderer) view3d_lanes: [data_render::LaneVariants; VIEW3D_PIPELINES],
     /// A 3D chart's surface module and pipelines, indexed by
     /// [`data_render::surface_mesh::SurfacePass`]: the depth-tested draw in
     /// the panel composite, the picked patch in the live slot and the ID
@@ -44,6 +63,30 @@ pub(in crate::renderer) struct TargetPipelines {
     pub(in crate::renderer) tri_surface_shader: Option<wgpu::ShaderModule>,
     pub(in crate::renderer) tri_surface:
         [Option<wgpu::RenderPipeline>; data_render::surface_mesh::SurfacePass::ALL.len()],
+    /// A molecule series' module (#560) and its two pipelines, indexed by
+    /// [`data_render::molecule::MoleculePass`]: the atoms and bonds in the
+    /// panel composite and the picked atom or bond in the live highlight
+    /// slot. Compiled only when a 3D panel draws a molecule; never
+    /// prewarmed.
+    pub(in crate::renderer) molecule_shader: Option<wgpu::ShaderModule>,
+    pub(in crate::renderer) molecule:
+        [Option<wgpu::RenderPipeline>; data_render::molecule::MoleculePass::ALL.len()],
+    /// A cartoon series' module (#562) and its two pipelines, indexed by
+    /// [`data_render::cartoon::CartoonPass`]: the residues in the panel
+    /// composite and the picked residue in the live highlight slot.
+    /// Compiled only when a 3D panel draws a cartoon; never prewarmed.
+    pub(in crate::renderer) cartoon_shader: Option<wgpu::ShaderModule>,
+    pub(in crate::renderer) cartoon:
+        [Option<wgpu::RenderPipeline>; data_render::cartoon::CartoonPass::ALL.len()],
+    /// The cartoon grid's fixed index buffer, created with the module.
+    pub(in crate::renderer) cartoon_indices: Option<wgpu::Buffer>,
+    /// A 3D panel's lighting post pass (#564): outlines and ambient
+    /// occlusion, its module, layout and one pipeline for this target.
+    /// Compiled only when a 3D panel turns either on; never prewarmed.
+    pub(in crate::renderer) lighting: Option<data_render::lighting::LightingPipeline>,
+    /// The annotation layer's marks (#603) for this target: compiled by the
+    /// first frame that draws an annotation on it; never prewarmed.
+    pub(in crate::renderer) marks: Option<wgpu::RenderPipeline>,
     /// A ternary series' region fill: the module and its stencil and cover
     /// pipelines, indexed by
     /// [`data_render::ternary_region::TernaryRegionPass`], drawn into the
@@ -56,6 +99,12 @@ pub(in crate::renderer) struct TargetPipelines {
     /// same module.
     pub(in crate::renderer) ternary_region_scan:
         Option<data_render::ternary_region::RingScanPipelines>,
+    /// A polygon series' fill and picked highlight (#650): the module and
+    /// its pipelines, indexed by [`data_render::polygon::PolygonPass`].
+    /// Compiled only when a polygon series is drawn.
+    pub(in crate::renderer) polygon_shader: Option<wgpu::ShaderModule>,
+    pub(in crate::renderer) polygon:
+        [Option<wgpu::RenderPipeline>; data_render::polygon::PolygonPass::ALL.len()],
     /// The histogram envelope's fill and scan, created with the first
     /// precise or mapped histogram.
     pub(in crate::renderer) bar_envelope: Option<data_render::bar_envelope::Pipelines>,
@@ -66,18 +115,443 @@ pub(in crate::renderer) struct TargetPipelines {
     /// The radial chart's pipelines for this target's format and sample
     /// count (#512, #572): created by the first radial chart that needs them
     /// ([`Renderer::ensure_radial_pipelines`]), never by the prewarm.
+    #[cfg(feature = "radial")]
     pub(in crate::renderer) radial: Option<crate::radial::RadialPipelines>,
+    /// The map chart's pipelines (#699), created by the first map chart
+    /// ([`Renderer::ensure_map_pipelines`]), never by the prewarm.
+    #[cfg(feature = "map")]
+    pub(in crate::renderer) map: Option<crate::map::MapPipelines>,
     pub(in crate::renderer) sample_count: u32,
     pub(in crate::renderer) styled: HashMap<StyleKey, StyleSet>,
 }
 
+/// A pipeline kind with its lane variants (#630): what a layer builder
+/// resolves once it knows the columns its slots bind.
+#[derive(Clone, Copy)]
+pub(in crate::renderer) struct LaneRef<'p> {
+    pub(in crate::renderer) pairs: &'p wgpu::RenderPipeline,
+    pub(in crate::renderer) variants: &'p data_render::LaneVariants,
+}
+
+impl<'p> LaneRef<'p> {
+    /// The pipeline for `lanes`: the pair pipeline, or its variant once
+    /// created (`None`, and recorded as missed, before).
+    pub(in crate::renderer) fn get(
+        self,
+        lanes: data_render::SlotLanes,
+    ) -> Option<&'p wgpu::RenderPipeline> {
+        if lanes == data_render::SlotLanes::PAIRS {
+            Some(self.pairs)
+        } else {
+            self.variants.get(lanes)
+        }
+    }
+}
+
+/// `layer`, built over the pair pipeline of `pipeline`, with the variant
+/// its slots' lanes need (#630); `None` when that variant is not created
+/// yet: the miss is recorded and the caller builds the layers again after
+/// `TargetPipelines::ensure_missed_lanes`.
+pub(in crate::renderer) fn with_lanes<'p, L>(
+    mut layer: L,
+    pipeline: LaneRef<'p>,
+    lanes: impl FnOnce(&L) -> data_render::SlotLanes,
+    set: impl FnOnce(&mut L, &'p wgpu::RenderPipeline),
+) -> Option<L> {
+    let variant = pipeline.get(lanes(&layer))?;
+    set(&mut layer, variant);
+    Some(layer)
+}
+
+/// Whether `item` is a 3D panel that draws a molecule series (#560).
+pub(in crate::renderer) fn draws_molecule(item: &PanelDraw<'_>) -> bool {
+    item.chart_config.view_3d().is_some()
+        && item
+            .series
+            .iter()
+            .any(|series| series.config.render_type.molecule().is_some())
+}
+
+/// Whether polygon pass `pass` is drawn for `item` (#650): the fill
+/// wherever the panel draws a polygon series (precise mode only), the
+/// highlight only when the panel's visible selection names one of its
+/// polygons.
+pub(in crate::renderer) fn draws_polygon_pass(
+    item: &PanelDraw<'_>,
+    pass: data_render::polygon::PolygonPass,
+) -> bool {
+    let polygons = |series_id: Option<&str>| {
+        item.series.iter().any(|series| {
+            effective_series_primitives(&item.chart_config.draw_style, &series.config.render_type)
+                .polygon
+                && series_id.is_none_or(|id| series.config.series_id == id)
+        })
+    };
+    match pass {
+        data_render::polygon::PolygonPass::Fill => polygons(None),
+        data_render::polygon::PolygonPass::Selection => item
+            .chart_config
+            .picked_data
+            .as_ref()
+            .filter(|selection| selection.visible)
+            .is_some_and(|selection| {
+                selection.refs.iter().any(|picked| {
+                    matches!(picked, crate::config::PickedDataRef::Polygon { .. })
+                        && polygons(Some(picked.series_id()))
+                })
+            }),
+    }
+}
+
+/// Whether molecule pass `pass` is drawn for `item` (#560): the atoms and
+/// bonds wherever a 3D panel draws a molecule, the picked pass only when
+/// its visible selection names one of its molecules' atoms or bonds.
+pub(in crate::renderer) fn draws_molecule_pass(
+    item: &PanelDraw<'_>,
+    pass: data_render::molecule::MoleculePass,
+) -> bool {
+    use data_render::molecule::MoleculePass;
+    if !draws_molecule(item) {
+        return false;
+    }
+    let picked = || {
+        item.chart_config
+            .picked_data
+            .as_ref()
+            .filter(|selection| selection.visible)
+            .is_some_and(|selection| {
+                selection.refs.iter().any(|picked| {
+                    matches!(
+                        picked,
+                        crate::config::PickedDataRef::Point { .. }
+                            | crate::config::PickedDataRef::MoleculeBond { .. }
+                    ) && item.series.iter().any(|series| {
+                        series.config.render_type.molecule().is_some()
+                            && series.config.series_id == picked.series_id()
+                    })
+                })
+            })
+    };
+    match pass {
+        MoleculePass::Draw => true,
+        MoleculePass::Picked => picked(),
+    }
+}
+
+/// Whether `item` is a 3D panel that draws a cartoon series (#562).
+pub(in crate::renderer) fn draws_cartoon(item: &PanelDraw<'_>) -> bool {
+    item.chart_config.view_3d().is_some()
+        && item
+            .series
+            .iter()
+            .any(|series| series.config.render_type.cartoon().is_some())
+}
+
+/// Whether cartoon pass `pass` is drawn for `item` (#562): the residues
+/// wherever a 3D panel draws a cartoon, the picked pass only when its
+/// visible selection names a residue of one of its cartoons.
+pub(in crate::renderer) fn draws_cartoon_pass(
+    item: &PanelDraw<'_>,
+    pass: data_render::cartoon::CartoonPass,
+) -> bool {
+    use data_render::cartoon::CartoonPass;
+    if !draws_cartoon(item) {
+        return false;
+    }
+    let picked = || {
+        item.chart_config
+            .picked_data
+            .as_ref()
+            .filter(|selection| selection.visible)
+            .is_some_and(|selection| {
+                selection.refs.iter().any(|picked| {
+                    matches!(picked, crate::config::PickedDataRef::Point { .. })
+                        && item.series.iter().any(|series| {
+                            series.config.render_type.cartoon().is_some()
+                                && series.config.series_id == picked.series_id()
+                        })
+                })
+            })
+    };
+    match pass {
+        CartoonPass::Draw => true,
+        CartoonPass::Picked => picked(),
+    }
+}
+
+/// Whether `item` is a 3D panel with outlines or ambient occlusion on
+/// (#564), drawing at least one series.
+pub(in crate::renderer) fn draws_lighting(item: &PanelDraw<'_>) -> bool {
+    !item.series.is_empty()
+        && item
+            .chart_config
+            .view_3d()
+            .is_some_and(|view| view.outline.is_some() || view.ambient_occlusion.is_some())
+}
+
 impl TargetPipelines {
+    /// Compile the lighting post pass (#564) when a 3D panel among `items`
+    /// turns outlines or ambient occlusion on.
+    pub(in crate::renderer) fn ensure_lighting_pipeline(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        surface_format: wgpu::TextureFormat,
+        items: &[PanelDraw<'_>],
+    ) {
+        if items.iter().any(draws_lighting) {
+            self.ensure_lighting(device, cache, surface_format);
+        }
+    }
+
+    /// Compile the annotation marks pipeline (#603) when a view among
+    /// `items` draws marks.
+    pub(in crate::renderer) fn ensure_mark_pipeline(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        bindings: &crate::annotation_marks::MarkBindings,
+        surface_format: wgpu::TextureFormat,
+        items: &[PanelDraw<'_>],
+    ) {
+        if items
+            .iter()
+            .any(|item| item.view.annotation_marks.draws_any())
+        {
+            self.ensure_marks(device, cache, bindings, surface_format);
+        }
+    }
+
+    /// Compile the annotation marks pipeline (#603) for this target, once.
+    pub(in crate::renderer) fn ensure_marks(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        bindings: &crate::annotation_marks::MarkBindings,
+        surface_format: wgpu::TextureFormat,
+    ) {
+        if self.marks.is_none() {
+            self.marks = Some(crate::annotation_marks::create_mark_pipeline(
+                device,
+                cache,
+                bindings,
+                surface_format,
+                self.sample_count,
+            ));
+        }
+    }
+
+    /// Compile the lighting post pass (#564) for this target, once.
+    pub(in crate::renderer) fn ensure_lighting(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        surface_format: wgpu::TextureFormat,
+    ) {
+        if self.lighting.is_none() {
+            self.lighting = Some(data_render::lighting::LightingPipeline::new(
+                device,
+                cache,
+                surface_format,
+                self.sample_count,
+            ));
+        }
+    }
+
     /// The precise pipeline `kind`, when it has been created.
     pub(in crate::renderer) fn precise(
         &self,
         kind: PrecisePipeline,
     ) -> Option<&wgpu::RenderPipeline> {
         self.precise[kind as usize].as_ref()
+    }
+
+    /// The precise pipeline `kind` for the slot lanes `lanes` (#630): the
+    /// kind's own pipeline for pairs, its variant otherwise (`None`, and
+    /// recorded as missed, until a frame has created it).
+    pub(in crate::renderer) fn precise_lanes(&self, kind: PrecisePipeline) -> Option<LaneRef<'_>> {
+        self.precise(kind).map(|pairs| LaneRef {
+            pairs,
+            variants: &self.precise_lanes[kind as usize],
+        })
+    }
+
+    /// The ternary pipeline `kind` with its lane variants (#630).
+    pub(in crate::renderer) fn ternary_lanes(&self, kind: TernaryPipeline) -> Option<LaneRef<'_>> {
+        self.ternary[kind as usize].as_ref().map(|pairs| LaneRef {
+            pairs,
+            variants: &self.ternary_lanes[kind as usize],
+        })
+    }
+
+    /// The genomic pipeline `kind` with its lane variants (#645).
+    pub(in crate::renderer) fn genomic_lanes(&self, kind: GenomicPipeline) -> Option<LaneRef<'_>> {
+        self.genomic[kind as usize].as_ref().map(|pairs| LaneRef {
+            pairs,
+            variants: &self.genomic_lanes[kind as usize],
+        })
+    }
+
+    /// The 3D pipeline `kind` with its lane variants (#630).
+    pub(in crate::renderer) fn view3d_lanes(&self, kind: View3dPipeline) -> Option<LaneRef<'_>> {
+        self.view3d[kind as usize].as_ref().map(|pairs| LaneRef {
+            pairs,
+            variants: &self.view3d_lanes[kind as usize],
+        })
+    }
+
+    /// Whether a frame asked for a lane variant that is not created yet
+    /// (#630): its layers are built again after
+    /// [`Self::ensure_missed_lanes`].
+    pub(in crate::renderer) fn has_missed_lanes(&self) -> bool {
+        self.precise_lanes
+            .iter()
+            .any(data_render::LaneVariants::has_missed)
+            || self
+                .ternary_lanes
+                .iter()
+                .any(data_render::LaneVariants::has_missed)
+            || self
+                .view3d_lanes
+                .iter()
+                .any(data_render::LaneVariants::has_missed)
+            || self
+                .genomic_lanes
+                .iter()
+                .any(data_render::LaneVariants::has_missed)
+            || self.styled.values().any(StyleSet::has_missed_lanes)
+    }
+
+    /// The lane variants created, every kind and style set together.
+    #[cfg(test)]
+    pub(in crate::renderer) fn lane_variant_count(&self) -> usize {
+        self.precise_lanes
+            .iter()
+            .map(data_render::LaneVariants::len)
+            .sum::<usize>()
+            + self
+                .ternary_lanes
+                .iter()
+                .map(data_render::LaneVariants::len)
+                .sum::<usize>()
+            + self
+                .view3d_lanes
+                .iter()
+                .map(data_render::LaneVariants::len)
+                .sum::<usize>()
+            + self
+                .genomic_lanes
+                .iter()
+                .map(data_render::LaneVariants::len)
+                .sum::<usize>()
+            + self
+                .styled
+                .values()
+                .map(StyleSet::lane_variant_count)
+                .sum::<usize>()
+    }
+
+    /// Create every lane variant a frame missed (#630), as
+    /// [`Self::ensure_precise`] creates a kind. Returns whether it created
+    /// any.
+    pub(in crate::renderer) fn ensure_missed_lanes(
+        &mut self,
+        layouts: &PreciseLayouts<'_>,
+        view3d_bgls: [&wgpu::BindGroupLayout; 6],
+    ) -> bool {
+        let mut created = false;
+        for kind in PrecisePipeline::ALL {
+            let missed = self.precise_lanes[kind as usize].take_missed();
+            for lanes in missed {
+                if let Some(pipeline) = create_precise_pipeline(
+                    kind,
+                    layouts,
+                    &mut self.shaders,
+                    self.sample_count,
+                    lanes,
+                ) {
+                    self.precise_lanes[kind as usize].insert(lanes, pipeline);
+                    created = true;
+                }
+            }
+        }
+        for kind in TernaryPipeline::ALL {
+            let missed = self.ternary_lanes[kind as usize].take_missed();
+            for lanes in missed {
+                let pipeline = create_ternary_pipeline(
+                    kind,
+                    layouts.device,
+                    layouts.cache,
+                    &mut self.shaders,
+                    layouts.ternary(),
+                    layouts.surface_format,
+                    self.sample_count,
+                    lanes,
+                );
+                self.ternary_lanes[kind as usize].insert(lanes, pipeline);
+                created = true;
+            }
+        }
+        #[cfg(feature = "genomic")]
+        for kind in GenomicPipeline::ALL {
+            let missed = self.genomic_lanes[kind as usize].take_missed();
+            for lanes in missed {
+                let pipeline = create_genomic_pipeline(
+                    kind,
+                    layouts.device,
+                    layouts.cache,
+                    &mut self.shaders,
+                    layouts.genomic(),
+                    layouts.surface_format,
+                    self.sample_count,
+                    lanes,
+                );
+                self.genomic_lanes[kind as usize].insert(lanes, pipeline);
+                created = true;
+            }
+        }
+        for kind in View3dPipeline::ALL {
+            let missed = self.view3d_lanes[kind as usize].take_missed();
+            for lanes in missed {
+                let pipeline = create_view3d_pipeline(
+                    kind,
+                    layouts.device,
+                    layouts.cache,
+                    &mut self.shaders,
+                    view3d_bgls,
+                    layouts.surface_format,
+                    self.sample_count,
+                    lanes,
+                );
+                self.view3d_lanes[kind as usize].insert(lanes, pipeline);
+                created = true;
+            }
+        }
+        let sample_count = self.sample_count;
+        for set in self.styled.values_mut() {
+            // A style set creates every variant it missed.
+            created |= set.has_missed_lanes();
+            set.ensure_missed_lanes(&mut self.shaders, layouts, sample_count);
+        }
+        created
+    }
+
+    /// Create the lane variant `lanes` of the precise pipeline `kind` when
+    /// it is missing (#630), as [`Self::ensure_missed_lanes`] creates one.
+    pub(in crate::renderer) fn ensure_precise_lanes(
+        &mut self,
+        kind: PrecisePipeline,
+        lanes: data_render::SlotLanes,
+        layouts: &PreciseLayouts<'_>,
+    ) {
+        if self.precise_lanes[kind as usize].contains(lanes) {
+            return;
+        }
+        if let Some(pipeline) =
+            create_precise_pipeline(kind, layouts, &mut self.shaders, self.sample_count, lanes)
+        {
+            self.precise_lanes[kind as usize].insert(lanes, pipeline);
+        }
     }
 
     /// Create the precise pipeline `kind` when it is missing and `layouts`
@@ -88,12 +562,18 @@ impl TargetPipelines {
         layouts: &PreciseLayouts<'_>,
     ) {
         if self.precise[kind as usize].is_none() {
-            self.precise[kind as usize] =
-                create_precise_pipeline(kind, layouts, &mut self.shaders, self.sample_count);
+            self.precise[kind as usize] = create_precise_pipeline(
+                kind,
+                layouts,
+                &mut self.shaders,
+                self.sample_count,
+                data_render::SlotLanes::PAIRS,
+            );
         }
     }
 
     /// Create the histogram envelope's pipelines when they are missing.
+    #[cfg(feature = "bar")]
     pub(in crate::renderer) fn ensure_bar_envelope(&mut self, layouts: &PreciseLayouts<'_>) {
         if self.bar_envelope.is_none() {
             self.bar_envelope = Some(data_render::bar_envelope::Pipelines::new(
@@ -140,6 +620,52 @@ impl TargetPipelines {
                 layouts.ternary(),
                 layouts.surface_format,
                 self.sample_count,
+                data_render::SlotLanes::PAIRS,
+            ));
+        }
+    }
+
+    /// Create the ribbon pipeline `kind` when it is missing (#649);
+    /// nothing without the `ribbon` feature, which draws no ribbon.
+    #[cfg_attr(not(feature = "ribbon"), allow(unused_variables))]
+    pub(in crate::renderer) fn ensure_ribbon(
+        &mut self,
+        kind: RibbonPipeline,
+        layouts: &PreciseLayouts<'_>,
+    ) {
+        #[cfg(feature = "ribbon")]
+        if self.ribbon[kind as usize].is_none() {
+            self.ribbon[kind as usize] = create_ribbon_pipeline(
+                kind,
+                layouts.device,
+                layouts.cache,
+                &mut self.shaders,
+                layouts.ribbon(),
+                layouts.surface_format,
+                self.sample_count,
+            );
+        }
+    }
+
+    /// Create the genomic entry `kind` when it is missing (#645); nothing
+    /// without the `genomic` feature, which draws no genomic chart.
+    #[cfg_attr(not(feature = "genomic"), allow(unused_variables))]
+    pub(in crate::renderer) fn ensure_genomic(
+        &mut self,
+        kind: GenomicPipeline,
+        layouts: &PreciseLayouts<'_>,
+    ) {
+        #[cfg(feature = "genomic")]
+        if self.genomic[kind as usize].is_none() {
+            self.genomic[kind as usize] = Some(create_genomic_pipeline(
+                kind,
+                layouts.device,
+                layouts.cache,
+                &mut self.shaders,
+                layouts.genomic(),
+                layouts.surface_format,
+                self.sample_count,
+                data_render::SlotLanes::PAIRS,
             ));
         }
     }
@@ -231,6 +757,113 @@ impl TargetPipelines {
         }
     }
 
+    /// Compile the molecule modules and the molecule pipelines (#560) a 3D
+    /// panel among `items` draws: the atoms and bonds of a molecule series,
+    /// and the picked atom or bond of its selection; `bgls` are the
+    /// transform, style, molecule data and camera layouts.
+    pub(in crate::renderer) fn ensure_molecule_pipelines(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        bgls: [&wgpu::BindGroupLayout; 4],
+        surface_format: wgpu::TextureFormat,
+        items: &[PanelDraw<'_>],
+    ) {
+        for pass in data_render::molecule::MoleculePass::ALL {
+            if items.iter().any(|item| draws_molecule_pass(item, pass)) {
+                self.ensure_molecule_pass(device, cache, bgls, surface_format, pass);
+            }
+        }
+    }
+
+    /// Compile the molecule pipeline `pass` (#560), and its module first.
+    pub(in crate::renderer) fn ensure_molecule_pass(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        bgls: [&wgpu::BindGroupLayout; 4],
+        surface_format: wgpu::TextureFormat,
+        pass: data_render::molecule::MoleculePass,
+    ) {
+        if self.molecule[pass as usize].is_some() {
+            return;
+        }
+        let set = self.shaders.set;
+        let shader = self.molecule_shader.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some(pass.module_label()),
+                    source: wgpu::ShaderSource::Wgsl(pass.source(set).into()),
+                },
+            )
+        });
+        self.molecule[pass as usize] = Some(data_render::molecule::create_molecule_pipeline(
+            device,
+            cache,
+            shader,
+            bgls,
+            surface_format,
+            self.sample_count,
+            pass,
+        ));
+    }
+
+    /// Compile the cartoon module and the cartoon pipelines (#562) a 3D
+    /// panel among `items` draws: the residues of a cartoon series, and the
+    /// picked residue of its selection; `bgls` are the transform, style,
+    /// molecule data and camera layouts.
+    pub(in crate::renderer) fn ensure_cartoon_pipelines(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        bgls: [&wgpu::BindGroupLayout; 4],
+        surface_format: wgpu::TextureFormat,
+        items: &[PanelDraw<'_>],
+    ) {
+        for pass in data_render::cartoon::CartoonPass::ALL {
+            if items.iter().any(|item| draws_cartoon_pass(item, pass)) {
+                self.ensure_cartoon_pass(device, cache, bgls, surface_format, pass);
+            }
+        }
+    }
+
+    /// Compile the cartoon pipeline `pass` (#562), and its module first.
+    pub(in crate::renderer) fn ensure_cartoon_pass(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        bgls: [&wgpu::BindGroupLayout; 4],
+        surface_format: wgpu::TextureFormat,
+        pass: data_render::cartoon::CartoonPass,
+    ) {
+        if self.cartoon[pass as usize].is_some() {
+            return;
+        }
+        if self.cartoon_indices.is_none() {
+            self.cartoon_indices = data_render::cartoon::create_cartoon_index_buffer(device);
+        }
+        let set = self.shaders.set;
+        let shader = self.cartoon_shader.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some(pass.module_label()),
+                    source: wgpu::ShaderSource::Wgsl(pass.source(set).into()),
+                },
+            )
+        });
+        self.cartoon[pass as usize] = Some(data_render::cartoon::create_cartoon_pipeline(
+            device,
+            cache,
+            shader,
+            bgls,
+            surface_format,
+            self.sample_count,
+            pass,
+        ));
+    }
+
     /// Compile the ternary region module and its two pipelines when a
     /// ternary chart among `items` draws a series with a region fill.
     pub(in crate::renderer) fn ensure_ternary_region_pipelines(
@@ -276,7 +909,7 @@ impl TargetPipelines {
                     source: wgpu::ShaderSource::Wgsl(
                         data_render::ternary_region::TERNARY_REGION_SHADER_BY_SET
                             .of(variant)
-                            .source
+                            .source()
                             .into(),
                     ),
                 },
@@ -330,6 +963,64 @@ impl TargetPipelines {
         self.ternary_region[pass as usize] = pipeline;
     }
 
+    /// Compile the polygon pipelines a draw of `items` needs (#650): the
+    /// fill for every planar chart with a polygon series, the highlight
+    /// when one of them has a picked polygon.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::renderer) fn ensure_polygon_pipelines(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        transform_bgl: &wgpu::BindGroupLayout,
+        selection_bgl: &wgpu::BindGroupLayout,
+        polygon_bgl: &wgpu::BindGroupLayout,
+        surface_format: wgpu::TextureFormat,
+        items: &[PanelDraw<'_>],
+    ) {
+        for pass in data_render::polygon::PolygonPass::ALL {
+            if items.iter().any(|item| draws_polygon_pass(item, pass)) {
+                self.ensure_polygon_pass(
+                    device,
+                    cache,
+                    [transform_bgl, selection_bgl, polygon_bgl],
+                    surface_format,
+                    pass,
+                );
+            }
+        }
+    }
+
+    /// Compile the polygon module and the one pipeline `pass` when they are
+    /// missing.
+    pub(in crate::renderer) fn ensure_polygon_pass(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        [transform_bgl, selection_bgl, polygon_bgl]: [&wgpu::BindGroupLayout; 3],
+        surface_format: wgpu::TextureFormat,
+        pass: data_render::polygon::PolygonPass,
+    ) {
+        if self.polygon[pass as usize].is_some() {
+            return;
+        }
+        let variant = self.shaders.set;
+        let sample_count = self.sample_count;
+        let shader = self
+            .polygon_shader
+            .get_or_insert_with(|| data_render::polygon::shader_module(device, variant));
+        self.polygon[pass as usize] = Some(data_render::polygon::create_polygon_pipeline(
+            device,
+            cache,
+            shader,
+            transform_bgl,
+            selection_bgl,
+            polygon_bgl,
+            surface_format,
+            sample_count,
+            pass,
+        ));
+    }
+
     /// Compile the one 3D point pipeline `kind` when it is missing (#132);
     /// `bgls` are the transform, style, style map, surface, combined value
     /// map and vector data layouts.
@@ -352,6 +1043,7 @@ impl TargetPipelines {
             bgls,
             surface_format,
             self.sample_count,
+            data_render::SlotLanes::PAIRS,
         ));
     }
 
@@ -394,7 +1086,7 @@ impl TargetPipelines {
                     source: wgpu::ShaderSource::Wgsl(
                         data_render::surface_mesh::SURFACE_SHADER_BY_SET
                             .of(variant)
-                            .source
+                            .source()
                             .into(),
                     ),
                 },
@@ -446,7 +1138,7 @@ impl TargetPipelines {
                         source: wgpu::ShaderSource::Wgsl(
                             data_render::surface_mesh::TRI_SURFACE_SHADER_BY_SET
                                 .of(variant)
-                                .source
+                                .source()
                                 .into(),
                         ),
                     },

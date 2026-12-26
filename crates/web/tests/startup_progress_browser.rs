@@ -12,6 +12,7 @@ use wasm_bindgen_test::*;
 use web_sys::HtmlCanvasElement;
 
 mod support;
+use support::PageChart;
 use support::series;
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -80,7 +81,7 @@ async fn raw_create_reports_exact_startup_stage_pairs() {
         .unchecked_ref::<js_sys::Function>()
         .clone();
 
-    let _chart = figgy::FiggyChart::create_with_progress(canvas(), on_event)
+    let _chart = PageChart::create_with_progress(canvas(), on_event)
         .await
         .expect("raw chart creation failed");
 
@@ -142,7 +143,7 @@ fn compiles() -> (u32, u32) {
 /// canvas cannot be read back in the headless browser these tests run in,
 /// so the frames themselves are checked by `first_frame_ready`, which
 /// rejects on a GPU error, and the picture by the export.
-async fn picture(chart: &mut figgy::FiggyChart) -> Vec<u8> {
+async fn picture(chart: &mut PageChart) -> Vec<u8> {
     chart.first_frame_ready().await.expect("presented frame");
     chart.export_png(1.0).await.expect("export").to_vec()
 }
@@ -158,7 +159,7 @@ async fn sleep(ms: i32) {
 }
 
 /// One chart per group of pipelines: lines (the demo), bars and a field.
-fn show(chart: &mut figgy::FiggyChart, kind: &str) {
+fn show(chart: &mut PageChart, kind: &str) {
     match kind {
         "lines" => chart.load_demo().unwrap(),
         "bars" => {
@@ -265,7 +266,7 @@ async fn first_frame_precedes_the_background_compiles_and_charts_draw_the_same_b
         // `create` that awaited one would never resolve.
         compile_gate("hold");
         let canvas = canvas();
-        let mut chart = figgy::FiggyChart::create(canvas.clone())
+        let mut chart = PageChart::create(canvas.clone())
             .await
             .expect("raw chart creation failed");
         let (issued, settled) = compiles();

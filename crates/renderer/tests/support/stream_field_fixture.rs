@@ -102,13 +102,20 @@ pub(super) fn fixture_data(case: Fixture) -> SourceFixture {
         .unwrap();
     let (cols, rows) = matrix.effective_extent(axes[0].len(), axes[1].len(), shortest);
     assert_eq!((cols, rows), (along, across));
-    let mut oracle_pool = axes[0].clone();
-    let y_base = oracle_pool.len() as u32 * 2;
-    oracle_pool.extend_from_slice(&axes[1]);
+    // Each column is `[header][pairs]` (#630); a base names its values.
+    let mut oracle_pool = Vec::new();
+    let push_column = |pool: &mut Vec<[f32; 2]>, values: &[[f32; 2]]| {
+        pool.push([f32::from_bits(2), 0.0]);
+        pool.push([f32::from_bits(values.len() as u32), 0.0]);
+        let base = pool.len() as u32 * 2;
+        pool.extend_from_slice(values);
+        base
+    };
+    let x_base = push_column(&mut oracle_pool, &axes[0]);
+    let y_base = push_column(&mut oracle_pool, &axes[1]);
     let mut bases = Vec::new();
     for source in &sources {
-        bases.push(oracle_pool.len() as u32 * 2);
-        oracle_pool.extend_from_slice(source);
+        bases.push(push_column(&mut oracle_pool, source));
     }
     let oracle_grid = declarations[..cols]
         .iter()
@@ -147,7 +154,7 @@ pub(super) fn fixture_data(case: Fixture) -> SourceFixture {
     let mut style = PrimitiveStyle::zeroed();
     style.color_premul = [0.08, 0.13, 0.19, 0.45];
     let params = FieldParamsGpu {
-        x_base: 0,
+        x_base,
         y_base,
         x_len: axes[0].len() as u32,
         y_len: axes[1].len() as u32,

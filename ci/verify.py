@@ -149,6 +149,12 @@ def run(args, *, cwd=ROOT, env=None, capture=False, collect=False):
 # the root `clippy.toml`; a derive's generated const
 # checks and `const _: () = assert!(..)` fail the build and never run, so
 # `panic_gate_findings` drops those.
+# The series-kind features of the renderer (#620), each also a feature of
+# the model and of the browser wrapper.
+SERIES_KIND_FEATURES = ("feynman", "energy_levels", "monotonic", "bar", "field", "radial",
+                        "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming",
+                        "genomic", "hierarchy", "tracks", "polygon", "ribbon",
+                        "map")
 PANIC_GATE_LINTS = ("unwrap_used", "expect_used", "panic", "unreachable", "todo",
                     "unimplemented", "disallowed_macros", "let_underscore_must_use",
                     "let_underscore_future", "unused_result_ok", "disallowed_types")
@@ -287,6 +293,17 @@ def static():
          "wasm32-unknown-unknown", "--features", "font-dashboard"])
     run(["cargo", "test", "--locked", "-p", PACKAGES[1], "--no-default-features",
          "--features", "helpers,test-internals", "--test", "no_bundled_fonts"])
+    # Series kinds are additive Cargo features (#620): the renderer library
+    # builds with none (checked above) and with each alone, the browser
+    # wrapper builds without them, and a build without a kind refuses its
+    # series by name.
+    for kind in SERIES_KIND_FEATURES:
+        run(["cargo", "check", "--locked", "-p", PACKAGES[1], "--lib", "--no-default-features",
+             "--features", kind])
+    run(["cargo", "check", "--locked", "-p", "figgy", "--lib", "--target",
+         "wasm32-unknown-unknown", "--no-default-features"])
+    run(["cargo", "test", "--locked", "-p", PACKAGES[0], "--lib", "--no-default-features",
+         "--features", "helpers", "--", "refused_without_the_feature"])
     # The model's tests also build without serde: a wire test is gated on it.
     run(["cargo", "check", "--locked", "-p", PACKAGES[0], "--lib", "--profile", "test",
          "--no-default-features"])
@@ -398,7 +415,7 @@ def gpu_failure_checks(cwd, *, missing_driver=None):
     cases = [
         (["--test", "gpu_required"], "required_gpu_initialization"),
         (["--test", "memory_scaling"],
-         "gpu_occupancy_is_linear_in_input_bytes_at_two_bytes_per_f32_byte"),
+         "gpu_occupancy_is_linear_in_input_bytes_at_one_byte_per_f32_byte"),
         (["--lib"], "data_render::tests::rgba_texture_upload_roundtrips_api"),
     ]
     for target, name in cases:
@@ -500,7 +517,9 @@ def repository_runs(shard, targets, bins=False):
     `main` also builds the examples, as the unsharded `cargo test` does
     (`--examples` on `cargo test` would build them as test harnesses
     instead), and tests the workspace's binaries when it has any (`bins`)."""
-    scope = ["--locked", "--workspace", "--features", f"{PACKAGES[1]}/serde"]
+    # figgy-geo's GeoParquet reader is off by default; its tests run here.
+    scope = ["--locked", "--workspace", "--features",
+             f"{PACKAGES[1]}/serde,figgy-geo/geoparquet"]
     base = ["cargo", "test", *scope, "--no-fail-fast"]
     threads = ["--", "--test-threads=1"]
     owned = owned_targets(targets)
@@ -632,7 +651,10 @@ def packages(allow_dirty, shard="all", layout=None):
         # dev-dependency on itself, which `cargo package` strips, so the
         # extracted tests name the feature; otherwise the CPU-twin tests
         # silently drop out of the packaged run (#47).
-        features = "figgy-model/serde,figgy-renderer/serde,figgy-renderer/test-internals"
+        # `map` (#699) is off by default; the self dev-dependency turns it
+        # on for the renderer's tests and is stripped the same way.
+        features = ("figgy-model/serde,figgy-renderer/serde,figgy-renderer/test-internals,"
+                    "figgy-renderer/map")
         base = ["cargo", "test", "--offline", "--locked", "--workspace", "--features", features]
         # Record the actual backend and adapter even when all tests pass.
         run(["cargo", "test", "--offline", "--locked", "-p", "figgy-renderer",

@@ -644,6 +644,115 @@ fn every_marker_shape_picks_where_it_is_drawn() {
     }
 }
 
+/// #751: a filled square's coverage is the anti-aliased distance at every
+/// pixel, wherever its centre falls. Coarse derivatives read `fwidth(d)` as
+/// exactly zero in a 2x2 block across the square's diagonal crease, which
+/// put a line of uncovered pixels inside the square on SwiftShader and a
+/// hard, unsmoothed pixel at its corners on lavapipe. Each square here has a
+/// centre whose x and y fractions are equal (the diagonal runs through
+/// pixel centres) or differ; at 1x and 2x every pixel within the quad has
+/// the coverage `1 - smoothstep(-aa, aa, d)` of its centre's distance `d`
+/// for some width `aa` from the floor (0.5 px) to a corner's finite
+/// difference (2 px).
+#[test]
+fn square_markers_cover_by_distance_at_every_pixel() {
+    // Logical pixel offsets of each centre from a whole pixel: equal
+    // fractions on the diagonal, then two that differ.
+    const OFFSETS: [(f64, f64); 10] = [
+        (0.0, 0.0),
+        (0.125, 0.125),
+        (0.25, 0.25),
+        (0.375, 0.375),
+        (0.5, 0.5),
+        (0.625, 0.625),
+        (0.75, 0.75),
+        (0.875, 0.875),
+        (0.25, 0.5),
+        (0.7, 0.2),
+    ];
+    const SIZE: f32 = 4.0;
+    const SNAP_PX: f64 = 1.0 / 16.0;
+    let chart = bare_chart();
+    // Data → logical pixel is affine; invert it from two points.
+    let (x0, y0) = data_to_px(&chart, 0.0, 0.0, 1.0);
+    let (x1, y1) = data_to_px(&chart, 10.0, 10.0, 1.0);
+    let to_data = |px: f64, py: f64| (10.0 * (px - x0) / (x1 - x0), 10.0 * (py - y0) / (y1 - y0));
+    let centres: Vec<(f64, f64)> = OFFSETS
+        .iter()
+        .enumerate()
+        .map(|(i, (fx, fy))| {
+            let col = (i % 5) as f64;
+            let row = (i / 5) as f64;
+            (
+                (x0 + 20.0).floor() + 30.0 * col + fx,
+                (y1 + 20.0).floor() + 30.0 * row + fy,
+            )
+        })
+        .collect();
+    let (xs, ys) = centres.iter().map(|&(px, py)| to_data(px, py)).unzip();
+    let mut renderer = renderer();
+    upload_xy(&mut renderer, xs, ys);
+    let series = [scatter("square", ScatterShape::SquareFilled, SIZE, RED)];
+    let coverage = |d: f64, aa: f64| {
+        let t = ((d + aa) / (2.0 * aa)).clamp(0.0, 1.0);
+        1.0 - t * t * (3.0 - 2.0 * t)
+    };
+    for scale in [1.0f32, 2.0] {
+        let img = renderer
+            .export_rgba(
+                renderer::ExportSource::chart(&chart, &series),
+                renderer::ExportOptions::panel(scale).with_clear(Color::WHITE),
+            )
+            .block_on()
+            .unwrap();
+        let s = f64::from(scale);
+        // The square's half side in export pixels (`visual_shape_radius`).
+        let half = f64::from(SIZE) * s * 0.886_226_95;
+        let mut failures = Vec::new();
+        for (i, &(lx, ly)) in centres.iter().enumerate() {
+            let (cx, cy) = (lx * s, ly * s);
+            let reach = half + 2.0 * s;
+            for y in (cy - reach).floor() as u32..(cy + reach).ceil() as u32 {
+                for x in (cx - reach).floor() as u32..(cx + reach).ceil() as u32 {
+                    let d = (f64::from(x) + 0.5 - cx)
+                        .abs()
+                        .max((f64::from(y) + 0.5 - cy).abs())
+                        - half;
+                    let [r, g, b, a] = pixel(&img, x, y);
+                    assert_eq!((r, a), (255, 255), "red over white at ({x}, {y})");
+                    // Red over white: green and blue fall with coverage.
+                    let drawn = 1.0 - f64::from(g.max(b)) / 255.0;
+                    // Rasterizers snap the quad's corners to a subpixel grid
+                    // and interpolate in f32, which moves `d` by a fraction of
+                    // a pixel (SwiftShader by up to about 1/20 px).
+                    // Coverage is monotonic in `d` and in `aa`, so its range
+                    // is spanned by the four corners.
+                    let ends = [
+                        coverage(d - SNAP_PX, 0.5),
+                        coverage(d - SNAP_PX, 2.0),
+                        coverage(d + SNAP_PX, 0.5),
+                        coverage(d + SNAP_PX, 2.0),
+                    ];
+                    let lo = ends.iter().copied().fold(f64::INFINITY, f64::min);
+                    let hi = ends.iter().copied().fold(0.0, f64::max);
+                    let slack = 3.0 / 255.0;
+                    if drawn < lo - slack || drawn > hi + slack {
+                        failures.push(format!(
+                            "square {i} at ({cx:.3}, {cy:.3}), pixel ({x}, {y}): d {d:.3}, coverage {drawn:.3} outside {lo:.3}..{hi:.3}"
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{scale}x: {} pixels off their distance coverage:\n{}",
+            failures.len(),
+            failures[..failures.len().min(12)].join("\n")
+        );
+    }
+}
+
 /// G10: a marker drawn at radius zero still paints (an outline is a dot of
 /// the stroke's half width, a filled shape its anti-aliased point) and picks
 /// where it paints, whichever way the radius reaches zero: the series size,
@@ -711,6 +820,69 @@ fn zero_size_markers_pick_their_drawn_dot() {
                 assert!(painted >= 1, "{shape:?} {how} at {scale}x painted nothing");
             }
         }
+    }
+}
+
+/// #788: markers sized by a column follow the display scale on screen, as
+/// a fixed marker size does. The on-screen draw at 1x, 0.5x and 2x paints
+/// as many pixels as the export at that scale, but for a corner fringe a
+/// fixed size square shows too (576 against 572 pixels for a 24 px square);
+/// before the fix the screen drew the mapped size at 1x whatever the scale
+/// (148 pixels at 0.5x against the export's 64).
+#[test]
+fn size_mapped_markers_follow_the_display_scale() {
+    use renderer::data_config::{PointSizeMap, SizeScale};
+    let mut renderer = renderer();
+    upload_xy(&mut renderer, vec![5.0], vec![5.0]);
+    renderer
+        .add_columns(&[("size", &col(vec![1.0]) as &dyn renderer::ColumnSource)])
+        .expect("upload");
+    let chart = bare_chart();
+    let mut mapped = scatter("dot", ScatterShape::SquareFilled, 12.0, RED);
+    let DataRenderType::Xy(renderer::data_config::XySeries {
+        scatter: Some(map), ..
+    }) = &mut mapped.render_type
+    else {
+        unreachable!()
+    };
+    map.point_size_map =
+        Some(PointSizeMap::new("size", 0.0, 1.0, 0.0, 6.0).with_scale(SizeScale::Radius));
+    let red = |image: &RasterImage| {
+        image
+            .rgba
+            .chunks_exact(4)
+            .filter(|p| p[0] > 128 && p[1] < 64 && p[2] < 64)
+            .count()
+    };
+    for scale in [1.0f32, 0.5, 2.0] {
+        let exported = |renderer: &mut Renderer, series: &SeriesConfig| {
+            renderer
+                .export_rgba(
+                    renderer::ExportSource::chart(&chart, std::slice::from_ref(series)),
+                    renderer::ExportOptions::panel(scale),
+                )
+                .block_on()
+                .unwrap()
+        };
+        let export = exported(&mut renderer, &mapped);
+        let screen = |renderer: &mut Renderer, series: &SeriesConfig| {
+            let probe = Probe::register(renderer, &chart, std::slice::from_ref(series), scale);
+            let image = harness::screen_rgba(renderer, probe.id, &probe.request(0.0, 0.0, 0.0));
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
+            image
+        };
+        let screen = screen(&mut renderer, &mapped);
+        assert!(red(&export) > 0, "{scale}x: the export paints the marker");
+        assert_eq!(
+            (screen.width, screen.height),
+            (export.width, export.height),
+            "{scale}x: one size"
+        );
+        let (on_screen, exported) = (red(&screen), red(&export));
+        assert!(
+            on_screen.abs_diff(exported) <= exported / 50,
+            "{scale}x: {on_screen} pixels on screen, {exported} exported"
+        );
     }
 }
 
@@ -2777,7 +2949,7 @@ fn axis_px(axis: &renderer::config::AxisOptions, value: f64, start: f64, length:
         renderer::config::AxisScale::Logarithmic => {
             (value.log10() - axis.min.log10()) / (axis.max.log10() - axis.min.log10())
         }
-        renderer::config::AxisScale::Probability(_) => {
+        renderer::config::AxisScale::Probability(_) | renderer::config::AxisScale::WebMercator => {
             let f = |p: f64| axis.scale.forward(p).expect("in domain");
             (f(value) - f(axis.min)) / (f(axis.max) - f(axis.min))
         }
@@ -3681,7 +3853,7 @@ fn error_bars_pick_where_their_stems_and_caps_are_drawn() {
                     scale,
                     None,
                     &format!("{what} {kind} bars"),
-                    MSAA_EDGE,
+                    STRICT,
                 );
                 assert!(painted > 40, "{what} {kind} at {scale}x: {painted}");
             }
@@ -3812,7 +3984,7 @@ fn stems_pick_where_they_paint() {
                     scale,
                     window,
                     &format!("{what} {kind} stems"),
-                    MSAA_EDGE,
+                    STRICT,
                 );
                 assert!(painted > 40, "{what} {kind} at {scale}x: {painted}");
             }
@@ -5649,5 +5821,214 @@ fn point_vectors_draw_alike_on_screen_and_in_an_export() {
             (0, 0),
             "{scale}x: export-only and screen-only ink ({both} alike)"
         );
+    }
+}
+
+/// A Web Mercator y axis (#699) places a point where a map tile would: at
+/// every zoom from 0 to 20 (a 512 px tile per `2^z` of the world's height)
+/// and at latitudes from the equator to the edge of the square world, the
+/// ink centroid at 2x and the GPU pick are within half a pixel of the f64
+/// Mercator position, and the CPU twin picks the same point. Every point
+/// sits a quarter pixel off the 2x pixel grid, so the bound leaves a
+/// quarter pixel for the placement error. Every zoom runs at every
+/// latitude before the test reports, so one run on a backend we only reach
+/// through CI (WARP, #699) lists every case that fails.
+#[test]
+fn web_mercator_axis_places_points_at_every_zoom() {
+    use renderer::config::AxisScale;
+    let merc = |lat: f64| AxisScale::WebMercator.forward(lat).expect("in domain");
+    let unmerc = |m: f64| AxisScale::WebMercator.inverse(m).expect("finite");
+    let fractions = [0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9];
+    let mut checked = 0;
+    let mut worst: f64 = 0.0;
+    let mut worst_pick: f64 = 0.0;
+    // Every case runs before the test fails, so one run (one CI job on a
+    // backend we cannot run here) shows every zoom and latitude that fails.
+    let mut failures: Vec<String> = Vec::new();
+    for zoom in 0..=20 {
+        for (centre, inverted) in [
+            (0.0, false),
+            (41.3, true),
+            (-63.7, false),
+            (78.2, false),
+            (84.9, true),
+        ] {
+            let mut renderer = renderer();
+            let mut chart = bare_chart();
+            chart.config_mut().left_y.scale = AxisScale::WebMercator;
+            chart.config_mut().left_y.inverted = inverted;
+            let height = f64::from(chart.config().data_area().expect("data area").0.height);
+            // The window's Mercator height in radians at this zoom.
+            let span = std::f64::consts::TAU * height / (512.0 * 2f64.powi(zoom));
+            let middle = merc(centre).clamp(
+                -std::f64::consts::PI + span / 2.0,
+                std::f64::consts::PI - span / 2.0,
+            );
+            // libm's `atan(sinh(π))` is an ulp past the correctly rounded
+            // edge the axis accepts.
+            let limit = AxisScale::MERCATOR_MAX_LATITUDE;
+            let (low, high) = (
+                unmerc(middle - span / 2.0).max(-limit),
+                unmerc(middle + span / 2.0).min(limit),
+            );
+            // Each point a quarter of a 2x pixel off the pixel grid on both
+            // axes, so its square's hard edges sit a quarter pixel from the
+            // pixel centres: a placement error under a quarter pixel cannot
+            // move a row or column of ink, and the centroid is a quarter
+            // pixel off by construction.
+            let area = chart.config().data_area().expect("data area").0;
+            let quarter =
+                |fraction: f64, length_2x: f64| ((fraction * length_2x).round() + 0.25) / length_2x;
+            let ys: Vec<f64> = fractions
+                .iter()
+                .map(|f| unmerc(middle - span / 2.0 + quarter(*f, 2.0 * height) * span))
+                .collect();
+            let x_span = fractions.len() as f64 + 1.0;
+            let xs: Vec<f64> = (0..fractions.len())
+                .map(|i| x_span * quarter((1.0 + i as f64) / x_span, 2.0 * f64::from(area.width)))
+                .collect();
+            upload_xy(&mut renderer, xs.clone(), ys.clone());
+            chart.set_x_range(0.0, ys.len() as f64 + 1.0);
+            chart.set_y_range(low, high);
+            let series = [scatter("points", ScatterShape::SquareFilled, 4.0, RED)];
+            let image = renderer
+                .export_rgba(
+                    renderer::ExportSource::chart(&chart, &series),
+                    renderer::ExportOptions::panel(2.0),
+                )
+                .block_on()
+                .expect("export");
+            let probe = Probe::register(&mut renderer, &chart, &series, 1.0);
+            let columns = F32Columns(vec![
+                ("x".into(), xs.iter().map(|v| *v as f32).collect()),
+                ("y".into(), ys.iter().map(|v| *v as f32).collect()),
+            ]);
+            let cfg = chart.config().clone();
+            let da = cfg.data_area().expect("data area").0;
+            let case = format!("zoom {zoom} at {centre}°, inverted {inverted}");
+            for (index, (&x, &y)) in xs.iter().zip(&ys).enumerate() {
+                let (y_start, y_length) = if inverted {
+                    (da.y as f64, da.height as f64)
+                } else {
+                    ((da.y + da.height) as f64, -(da.height as f64))
+                };
+                let expected = (
+                    axis_px(&cfg.bottom_x, x, da.x as f64, da.width as f64),
+                    axis_px(&cfg.left_y, y, y_start, y_length),
+                );
+                let at2 = (expected.0 * 2.0, expected.1 * 2.0);
+                let (mut sum_x, mut sum_y, mut ink) = (0.0, 0.0, 0.0);
+                for py in (at2.1 as i64 - 20).max(0)..(at2.1 as i64 + 20).min(2 * HEIGHT as i64) {
+                    for px in (at2.0 as i64 - 20).max(0)..(at2.0 as i64 + 20).min(2 * WIDTH as i64)
+                    {
+                        let i = ((py as u32 * image.width + px as u32) * 4) as usize;
+                        let [r, g, b, a] = image.rgba[i..i + 4].try_into().unwrap();
+                        if r > 0 && g < 100 && b < 100 && a > 0 {
+                            let w = f64::from(r);
+                            sum_x += (px as f64 + 0.5) * w;
+                            sum_y += (py as f64 + 0.5) * w;
+                            ink += w;
+                        }
+                    }
+                }
+                if ink == 0.0 {
+                    failures.push(format!("{case}: point {index} is not drawn near {at2:?}"));
+                    continue;
+                }
+                let error = ((sum_x / ink - at2.0).abs()).max((sum_y / ink - at2.1).abs());
+                worst = worst.max(error);
+                if error > 0.5 {
+                    failures.push(format!(
+                        "{case}: point {index} (lat {y}) drawn {error} px off at 2x"
+                    ));
+                }
+                let at = (expected.0 as f32, expected.1 as f32);
+                match probe.nearest_hit(&mut renderer, at.0, at.1, 3.0) {
+                    None => failures.push(format!("{case}: GPU misses point {index} at {at:?}")),
+                    Some(gpu) if gpu.point_index != index => failures.push(format!(
+                        "{case}: GPU picks point {} for {index}",
+                        gpu.point_index
+                    )),
+                    Some(gpu) => {
+                        worst_pick = worst_pick.max(f64::from(gpu.distance_px));
+                        if gpu.distance_px > 0.5 {
+                            failures
+                                .push(format!("{case}: point {index}: GPU {} px", gpu.distance_px));
+                        }
+                    }
+                }
+                // The CPU twin reads f32 values, which resolve a pixel only
+                // up to about zoom 14; past it the twin's own input rounds.
+                if zoom <= 14 {
+                    let cpu = renderer::pick::cpu_twin::pick_nearest_point(
+                        &cfg,
+                        &series,
+                        &columns,
+                        at.0,
+                        at.1,
+                        renderer::pick::cpu_twin::PointPickOptions {
+                            max_distance_px: 3.0,
+                        },
+                    )
+                    .unwrap_or_else(|| panic!("{case}: CPU misses point {index} at {at:?}"));
+                    assert_eq!(cpu.point_index, index, "{case}");
+                }
+                checked += 1;
+            }
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
+        }
+    }
+    eprintln!(
+        "web mercator placement: worst ink centroid error {worst:.4} px at 2x, worst pick {worst_pick:.4} px"
+    );
+    assert!(
+        failures.is_empty(),
+        "{} of {checked} points failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    assert_eq!(checked, 21 * 5 * fractions.len());
+}
+
+/// A streamed series on a Web Mercator y axis is refused with the
+/// documented rule (#699, CLAUDE.md rule 8), as on a probability axis.
+#[test]
+fn a_streamed_source_on_a_web_mercator_axis_is_refused() {
+    use renderer::config::AxisScale;
+    let mut r = renderer();
+    let streamed = |id: &str| renderer::StreamColumn {
+        id: id.into(),
+        len: 4,
+        revision: 1,
+        encoding: renderer::StreamEncoding::ScalarF32,
+        replay: renderer::StreamReplay::RandomAccess,
+        statistics: renderer::StreamStatistics::Unknown,
+    };
+    r.register_streamed_columns(vec![streamed("st_x"), streamed("st_y")])
+        .unwrap();
+    let mut points = scatter("m", ScatterShape::CircleFilled, 4.0, RED);
+    points.x_column = "st_x".into();
+    points.y_column = "st_y".into();
+    let mut config = bare_chart().config().clone();
+    config.left_y.scale = AxisScale::WebMercator;
+    config.left_y.min = -60.0;
+    config.left_y.max = 70.0;
+    let id = r
+        .register_chart(config, vec![points])
+        .expect("registration admits the columns; the streaming inspector names the rule");
+    let result = r.inspect_streaming_capability(id);
+    r.chart_mut(id).unwrap().remove().unwrap();
+    match result {
+        Err(renderer::FiggyError::InvalidSeriesConfig {
+            series_id,
+            kind: reason,
+        }) => {
+            assert_eq!(series_id, "m");
+            assert_eq!(reason, renderer::RuleKind::StreamedWebMercator);
+        }
+        other => panic!(
+            "expected the streamed rejection, got {:?}",
+            other.map(|_| ())
+        ),
     }
 }

@@ -26,6 +26,45 @@ pub(crate) const BAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cra
     "data_render/common/material.wgsl",
     "data_render/common/bounded_shading.wgsl",
     "data_render/common/radial_sector.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/category_bars.wgsl",
+    "data_render/common/category_bars_entry.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/sketch_noise.wgsl",
+    "data_render/common/category_jitter.wgsl",
+    "data_render/common/marker.wgsl",
+    "data_render/common/errorbar_segment.wgsl",
+    "data_render/common/box_plot.wgsl",
+    "data_render/common/box_plot_entry.wgsl",
+    "data_render/common/range_bars.wgsl",
+    "data_render/common/range_place.wgsl",
+    "data_render/common/range_bars_entry.wgsl",
+    "data_render/common/range_links.wgsl",
+    "data_render/common/violin.wgsl",
+    "data_render/common/violin_entry.wgsl",
+    "data_render/bar_columnar.wgsl",
+    "data_render/bar_entry.wgsl",
+    "data_render/common/contour_label_box.wgsl",
+    "data_render/common/label_quad.wgsl",
+    "data_render/common/value_label.wgsl",
+);
+/// The genomic range bar module (#645): the range bar fragment and what it
+/// reads, with the genomic value placement (`range_place_genomic.wgsl`)
+/// and the start table beside the transform at group 0 binding 1
+/// (`genomic_draw_binding.wgsl`). Its entries are the range bar draw,
+/// selection and pick (`range_bars_entry.wgsl`). Its own module, so a
+/// renderer that draws no genomic range bar never compiles it.
+#[cfg(feature = "genomic")]
+pub(crate) const RANGE_BAR_GENOMIC_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    "data_render/common/style.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/data_pick.wgsl",
+    "data_render/common/material.wgsl",
+    "data_render/common/bounded_shading.wgsl",
+    "data_render/common/radial_sector.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/common/category_bars.wgsl",
     "data_render/common/ramp.wgsl",
     "data_render/common/sketch_noise.wgsl",
@@ -34,12 +73,44 @@ pub(crate) const BAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cra
     "data_render/common/errorbar_segment.wgsl",
     "data_render/common/box_plot.wgsl",
     "data_render/common/range_bars.wgsl",
-    "data_render/common/range_links.wgsl",
+    "data_render/common/genomic.wgsl",
+    "data_render/common/genomic_draw_binding.wgsl",
+    "data_render/common/range_place_genomic.wgsl",
+    "data_render/common/range_bars_entry.wgsl",
+    "data_render/bar_columnar.wgsl",
+);
+/// The vector export's bar module (#752): the bar module's histogram,
+/// category bar, box plot, range bar, violin and raw point functions
+/// without their entries (`bar_entry.wgsl`, `category_bars_entry.wgsl`,
+/// `box_plot_entry.wgsl`, `range_bars_entry.wgsl`, `violin_entry.wgsl`),
+/// the marker records (`common/marker_emit.wgsl`) and the emit entries
+/// (`bar_emit.wgsl`), so the export places and styles each bar, box,
+/// violin and point with the draw's own functions. The range link and
+/// value label fragments, which no bar emit reads, are left out.
+pub(crate) const BAR_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    "data_render/common/style.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/data_pick.wgsl",
+    "data_render/common/material.wgsl",
+    "data_render/common/bounded_shading.wgsl",
+    "data_render/common/radial_sector.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/category_bars.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/sketch_noise.wgsl",
+    "data_render/common/category_jitter.wgsl",
+    "data_render/common/marker.wgsl",
+    "data_render/common/errorbar_segment.wgsl",
+    "data_render/common/box_plot.wgsl",
+    "data_render/common/range_bars.wgsl",
+    "data_render/common/range_place.wgsl",
     "data_render/common/violin.wgsl",
     "data_render/bar_columnar.wgsl",
-    "data_render/common/contour_label_box.wgsl",
-    "data_render/common/label_quad.wgsl",
-    "data_render/common/value_label.wgsl",
+    "data_render/common/vector_emit.wgsl",
+    "data_render/common/marker_emit.wgsl",
+    "data_render/bar_emit.wgsl",
 );
 /// The full assembly of [`BAR_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
@@ -63,6 +134,7 @@ pub const BAR_SELECTION_VERTICES: u32 = 24;
 /// outline (`vs_bar_selection_mapped`) the series' bar style map as group 2;
 /// the precise draw is `vs_envelope_bars`, the outline `vs_bar_selection`.
 #[allow(clippy::too_many_arguments)]
+#[cfg(any(test, feature = "bar"))]
 pub(crate) fn create_bar_pipeline(
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,
@@ -73,6 +145,7 @@ pub(crate) fn create_bar_pipeline(
     target_format: wgpu::TextureFormat,
     sample_count: u32,
     (vertex_entry, label): (&str, &str),
+    lanes: SlotLanes,
 ) -> wgpu::RenderPipeline {
     let layouts = [Some(transform_bgl), Some(group_one_bgl), group_two_bgl];
     let groups = if group_two_bgl.is_some() { 3 } else { 2 };
@@ -91,11 +164,16 @@ pub(crate) fn create_bar_pipeline(
         }
         attrs
     };
+    const SINGLE: [[wgpu::VertexAttribute; 1]; 3] = single_lane_attributes(ATTRS);
     let buffers: [Option<wgpu::VertexBufferLayout<'_>>; 3] = std::array::from_fn(|slot| {
         Some(wgpu::VertexBufferLayout {
-            array_stride: crate::data::COLUMN_VALUE_BYTES as wgpu::BufferAddress,
+            array_stride: lanes.stride(slot),
             step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &ATTRS[slot],
+            attributes: if lanes.single(slot) {
+                &SINGLE[slot]
+            } else {
+                &ATTRS[slot]
+            },
         })
     });
     RenderPipelineSpec {
@@ -132,6 +210,15 @@ pub struct ColumnBarLayer<'a> {
     pub values: ColumnHandle,
 }
 
+/// The lanes of a histogram bar or bin highlight's slots (#630).
+#[cfg(any(test, feature = "bar"))]
+pub(crate) fn bar_lanes(edges: &ColumnHandle, values: &ColumnHandle) -> super::SlotLanes {
+    super::SlotLanes::PAIRS
+        .with_column(0, edges)
+        .with_column(1, edges)
+        .with_column(2, values)
+}
+
 /// One selected histogram bin. The instance index is the only geometric
 /// selection state: the vertex entry reads the exact edge/value pairs from the
 /// same pool columns as the normal bar draw. `style_bg` is the selection's
@@ -143,6 +230,8 @@ pub struct ColumnBarLayer<'a> {
 /// category bar pipeline: it binds the series' data group as group 3 and no
 /// vertex buffers, and `edges` / `values` are the series' columns, unread.
 pub struct ColumnBarSelectionLayer<'a> {
+    /// What the highlight is of.
+    pub kind: BarLayerKind,
     pub pipeline: &'a wgpu::RenderPipeline,
     pub transform_bg: &'a wgpu::BindGroup,
     pub style_bg: wgpu::BindGroup,
@@ -155,10 +244,55 @@ pub struct ColumnBarSelectionLayer<'a> {
     /// every segment (its vertex stage keeps the selected category's).
     pub instances: u32,
     pub category: Option<CategoryBarData>,
+    /// A category or range bar highlight's styles for the vector export's
+    /// emit (#752); the draw does not read them.
+    pub emit_styles: Option<BarHighlightStyles>,
     /// Vertices per instance: `CATEGORY_BAR_VERTICES` for a bar or box,
     /// `RANGE_LINK_VERTICES` for a range link (#357), `BAR_SELECTION_VERTICES`
     /// for a histogram bin.
     pub vertices: u32,
+}
+
+/// What the vector export's highlight emit (#752) binds beside the
+/// highlight's own groups: the bar's body style, which it resolves the
+/// colours the body shows from (the highlight's style holds the ring's
+/// colour and width in their place), and the highlight's style buffer,
+/// which it reads the ring from. Handles to the draw's own objects.
+#[derive(Clone)]
+pub struct BarHighlightStyles {
+    pub body: wgpu::BindGroup,
+    pub ring: wgpu::Buffer,
+}
+
+/// Which bar module draw a category bar layer or a bar highlight is: the
+/// vector export (#752) chooses the emit by it. Without the `bar` feature
+/// only histograms are built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "bar"), allow(dead_code))]
+pub enum BarLayerKind {
+    /// A histogram's bins.
+    Histogram,
+    /// A category bar series' bars.
+    CategoryBars,
+    /// A box plot's boxes.
+    BoxPlot,
+    /// A box plot's violins.
+    Violins,
+    /// A box plot's raw points.
+    BoxPoints,
+    /// A range bar series' bars.
+    RangeBars,
+    /// A range link series' links (#357).
+    RangeLinks,
+    /// A ribbon series' links (#649), drawn by the ribbon module through
+    /// the category bar data layout.
+    #[cfg_attr(not(feature = "ribbon"), allow(dead_code))]
+    Ribbons,
+    /// A tile matrix series' background cells and glyphs (#648), drawn by
+    /// its own module over the same layout. Matched, never built, without
+    /// the `tile_matrix` feature.
+    #[cfg_attr(not(feature = "tile_matrix"), allow(dead_code))]
+    TileMatrix,
 }
 
 /// Bars drawable from an `(edges, values)` pair.
@@ -176,6 +310,7 @@ pub fn bar_instance_count(edge_values: usize, value_values: usize) -> u32 {
 
 /// Vertices per category bar instance: one quad as a TriangleList. Must match
 /// `category_bars.wgsl`'s `CATEGORY_BAR_VERTICES`.
+#[cfg(any(test, feature = "bar"))]
 pub const CATEGORY_BAR_VERTICES: u32 = 6;
 
 // ───── Box plots ─────
@@ -183,13 +318,17 @@ pub const CATEGORY_BAR_VERTICES: u32 = 6;
 /// Vertices of one box before its outliers: four whisker and cap quads, the
 /// body, the median and the mean. Must match `box_plot.wgsl`'s
 /// `BOX_PLOT_BASE_VERTICES`.
+#[cfg(any(test, feature = "bar"))]
 pub const BOX_PLOT_BASE_VERTICES: u32 = 42;
 /// Vertices per quad of a box: one outlier marker adds one quad.
+#[cfg_attr(not(feature = "bar"), allow(dead_code))]
 pub const BOX_PLOT_QUAD_VERTICES: u32 = 6;
 /// Style slots and override rows per box (`box_plot.wgsl`'s
 /// `BOX_PLOT_PARTS`): the body, the strokes and the markers.
+#[cfg(any(test, feature = "bar"))]
 pub const BOX_PLOT_PARTS: u32 = 3;
 /// The body's part (`BOX_PART_BODY`).
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const BOX_PART_BODY: u32 = 0;
 /// Lane table entry of a box plot's outlier values
 /// (`BOX_LANE_OUTLIER_VALUES`); entries 0..9 are the record's fields in
@@ -219,6 +358,7 @@ pub(crate) const BOX_PLOT_LANES: usize = BOX_LANE_VIOLIN_CURVES as usize + 4;
 
 /// Vertices per violin segment and per raw point: one quad. Must match
 /// `violin.wgsl`'s `VIOLIN_VERTICES`.
+#[cfg(any(test, feature = "bar"))]
 pub const VIOLIN_VERTICES: u32 = 6;
 /// The violin draw's lane table (`VIOLIN_LANE_*`, `VIOLIN_HALF_*`): the
 /// half count, the first half's segment count, then seven lanes per half
@@ -231,6 +371,7 @@ pub(crate) const VIOLIN_HALF_BASE: usize = 2;
 pub(crate) const VIOLIN_HALF_LANES: usize = 7;
 pub(crate) const VIOLIN_LANES: usize = VIOLIN_HALF_BASE + 2 * VIOLIN_HALF_LANES;
 /// `VIOLIN_HALF_SIDE` values (`VIOLIN_SIDE_*`).
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const VIOLIN_SIDE_BOTH: u32 = 0;
 pub(crate) const VIOLIN_SIDE_LOW: u32 = 1;
 pub(crate) const VIOLIN_SIDE_HIGH: u32 = 2;
@@ -257,57 +398,86 @@ const _: () = assert!(VIOLIN_HALF_BASE + 2 * VIOLIN_HALF_LANES <= VIOLIN_LANES);
 
 /// A raw point's marker shape code (`finish.w` of its style slot): the
 /// `marker.wgsl` base shape id, plus this when filled.
+#[cfg(feature = "bar")]
 pub(crate) const BOX_POINTS_FILLED: u32 = 100;
 
 // ───── Range bars ─────
 
 /// Vertices per range bar instance: the whisker, the body and the connector,
 /// one quad each. Must match `range_bars.wgsl`'s `RANGE_BAR_VERTICES`.
+#[cfg(any(test, feature = "bar"))]
 pub const RANGE_BAR_VERTICES: u32 = 18;
 /// Lane table entries of a range bar series (`RANGE_LANE_*`): the end,
 /// start, low, high, colour and progress column lanes (`BOX_LANE_ABSENT`
 /// for an absent column), the colour mode and the state style (or row
 /// colour) count, a
 /// fixed schema rather than a count of data.
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_LANE_END: u32 = 0;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_LANE_START: u32 = 1;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_LANE_LOW: u32 = 2;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_LANE_HIGH: u32 = 3;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_LANE_COLOR: u32 = 4;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_LANE_PROGRESS: u32 = 5;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_LANE_COLOR_MODE: u32 = 6;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_LANE_STATES: u32 = 7;
+#[cfg(feature = "bar")]
 pub(crate) const RANGE_BAR_LANES: usize = RANGE_LANE_STATES as usize + 1;
 /// A range link series' lanes past its bars' (#357, `range_links.wgsl`):
 /// the link count and the stroke width, head length and exit inset in
 /// render pixels as f32 bits, then the links themselves.
+#[cfg(feature = "bar")]
 pub(crate) const RANGE_LANE_LINK_COUNT: u32 = 8;
+#[cfg(feature = "bar")]
 pub(crate) const RANGE_LANE_LINK_WIDTH: u32 = 9;
+#[cfg(feature = "bar")]
 pub(crate) const RANGE_LANE_LINK_HEAD: u32 = 10;
+#[cfg(feature = "bar")]
 pub(crate) const RANGE_LANE_LINK_INSET: u32 = 11;
 /// The fixed head of a link series' lane table; link `i` follows in
 /// `RANGE_LINK_STRIDE` entries from `RANGE_LINK_LANES + i * RANGE_LINK_STRIDE`:
 /// its `from` row, its `to` row and its stored exit, a fraction of the
 /// predecessor's drawn length, as f32 bits (NaN for none).
+#[cfg(feature = "bar")]
 pub(crate) const RANGE_LINK_LANES: usize = RANGE_LANE_LINK_INSET as usize + 1;
+#[cfg(feature = "bar")]
 pub(crate) const RANGE_LINK_STRIDE: usize = 3;
 /// Vertices per link: one quad over the whole route. Must match
 /// `range_links.wgsl`'s `RANGE_LINK_VERTICES`.
+#[cfg(any(test, feature = "bar"))]
 pub const RANGE_LINK_VERTICES: u32 = 6;
 /// `RANGE_LANE_COLOR_MODE` values (`RANGE_COLOR_*`).
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_COLOR_SINGLE: u32 = 0;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_COLOR_DIRECTION: u32 = 1;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_COLOR_STATE: u32 = 2;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_COLOR_ROW: u32 = 3;
 /// A range bar series' style slots (`RANGE_SLOT_*`): the whisker, the
 /// connector, the up, down and total fills, the progress, then one per
 /// state, or one per row colour, from `RANGE_SLOT_STATES`.
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_SLOT_WHISKER: u32 = 0;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_SLOT_CONNECTOR: u32 = 1;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_SLOT_UP: u32 = 2;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_SLOT_DOWN: u32 = 3;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_SLOT_TOTAL: u32 = 4;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_SLOT_PROGRESS: u32 = 5;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const RANGE_SLOT_STATES: u32 = 6;
 
 /// `CategoryBarParamsGpu::mode`: bars stand side by side.
@@ -316,6 +486,7 @@ pub(crate) const CATEGORY_BAR_MODE_GROUPED: u32 = 0;
 pub(crate) const CATEGORY_BAR_MODE_STACKED: u32 = 1;
 /// `CategoryBarParamsGpu::mode`: bars stack to the share of the category
 /// total.
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const CATEGORY_BAR_MODE_PERCENT: u32 = 2;
 
 /// The group one category bar series belongs to and its layout: what the
@@ -361,12 +532,48 @@ pub struct CategoryBarParamsGpu {
     /// 1 on a polar chart: the bars are wedges of the angle axis along the
     /// radius (a rose, #133), built by `category_wedge`.
     pub wedge: u32,
-    pub _reserved: u32,
+    /// The series' slot across a category: where the geometry places it
+    /// (#770). [`Self::member`] in a grouped layer, 0 in a stack; with
+    /// `BarGroups::across_layers` its place among the chart's layers.
+    pub slot: u32,
+    /// Slots across a category: [`Self::members`] in a grouped layer, 1 in
+    /// a stack; with `BarGroups::across_layers` the chart's.
+    pub slots: u32,
+    /// Lane base of a genomic range bar series' segment column (#645);
+    /// 0 and unread elsewhere.
+    pub genomic_segment: u32,
+    pub _reserved: [u32; 2],
 }
 
-const _: () = assert!(std::mem::size_of::<CategoryBarParamsGpu>() == 64);
+const _: () = assert!(std::mem::size_of::<CategoryBarParamsGpu>() == 80);
+
+#[cfg(feature = "bar")]
+impl CategoryBarParamsGpu {
+    /// Set [`Self::slot`] and [`Self::slots`] once `member`, `members` and
+    /// `mode` are set: `across`, the chart's `(slot, slots)` when it counts
+    /// bars across layers (`Config::bar_slot`), else the layer's own (its
+    /// member of the group, or the one slot of a stack).
+    pub(crate) fn place(&mut self, across: Option<(usize, usize)>) -> crate::Result<()> {
+        let count = |value: usize| {
+            u32::try_from(value).map_err(|_| crate::FiggyError::GpuResourceLimit {
+                resource: "category bar slots",
+                requested: value as u64,
+                limit: u64::from(u32::MAX),
+            })
+        };
+        let (slot, slots) = match across {
+            Some((slot, slots)) => (count(slot)?, count(slots)?),
+            None if self.mode == CATEGORY_BAR_MODE_GROUPED => (self.member, self.members),
+            None => (0, 1),
+        };
+        self.slot = slot;
+        self.slots = slots;
+        Ok(())
+    }
+}
 
 /// [`CategoryBarParamsGpu::slot_half`] of a slot that is one category.
+#[cfg(feature = "bar")]
 pub(crate) const CATEGORY_SLOT_HALF: [f32; 2] = [0.5, 0.0];
 
 /// Bind group layout of a category bar series' own data (group 3): the column
@@ -424,6 +631,13 @@ pub struct CategoryBarData {
     pub bind_group: wgpu::BindGroup,
     pub style_map: wgpu::BindGroup,
     pub charge: crate::gpu_memory::SharedCharge,
+    /// The params uniform and the lane table `bind_group` binds (handles
+    /// to the same buffers): the vector export's bar emit (#752) binds
+    /// them beside its output.
+    pub params: wgpu::Buffer,
+    pub lanes: wgpu::Buffer,
+    /// The pool `bind_group` binds.
+    pub pool: wgpu::Buffer,
 }
 
 /// Bind the pool, `params` and the series' lane table into the category bar
@@ -476,6 +690,9 @@ pub fn create_category_bar_data_bind_group(
         bind_group,
         style_map: style_map.bind_group,
         charge,
+        params: params_buf,
+        lanes: lane_buf,
+        pool: pool_buffer.clone(),
     })
 }
 
@@ -669,7 +886,13 @@ pub(crate) fn create_category_axis_pipeline(
 /// of the longest group) or one range bar series (`count` instances of
 /// `RANGE_BAR_VERTICES`).
 pub struct ColumnCategoryBarLayer<'a> {
+    /// What the layer draws.
+    pub kind: BarLayerKind,
     pub pipeline: &'a wgpu::RenderPipeline,
+    /// Whether `transform_bg` is the panel's genomic group 0 (a range bar
+    /// series on a genomic value axis, #645): a `Panels` piece binds its
+    /// own genomic group in its place.
+    pub genomic: bool,
     pub transform_bg: &'a wgpu::BindGroup,
     pub style_bg: &'a wgpu::BindGroup,
     pub data: CategoryBarData,

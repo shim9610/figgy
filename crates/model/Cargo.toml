@@ -1,6 +1,6 @@
 [package]
 name = "figgy-model"
-version = "0.13.4"
+version = "0.14.0"
 edition = "2024"
 rust-version = "1.99"
 description = "figgy chart model — option SSoT, interaction contracts, preset policies."
@@ -30,7 +30,56 @@ serde = { version = "1", features = ["derive", "rc"], optional = true }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [features]
-default = ["helpers"]
+default = ["helpers", "feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "genomic", "hierarchy", "tile_matrix", "tracks", "polygon", "ribbon"]
+# Series kinds (#620), on by default. Without one, the model keeps the
+# kind's types and their serialization, so every document parses, and
+# refuses a series of that kind by name (`RuleKind::FeatureDisabled`).
+# Feynman diagrams: their layout, drawing, picking and drags.
+feynman = []
+# Energy levels: their placement, drawing, picking and fits.
+energy_levels = []
+# Monotonic-x line charts (#271): the sources, the M4 reduction and the
+# envelope. The error types stay, as the renderer's errors name them.
+monotonic = []
+# Histograms, category bars, box plots and violins, range bars and links,
+# and their value labels.
+bar = []
+# Fields: heatmaps, contours (with their labels), RGB images, and a field
+# drawn as a 3D surface.
+field = []
+# The radial chart (pie, donut, sunburst) and radar series.
+radial = []
+# 3D charts: `Config.view_3d`, surfaces, 3D points and lines, lighting.
+three_d = []
+# Molecule and cartoon series on a 3D chart.
+molecule = ["three_d"]
+# Vector fields: quiver arrows and streamlines.
+vector = []
+# Error bars on xy series.
+errorbar = []
+# Parallel coordinates charts (#620).
+parallel = []
+# Ternary charts (#620).
+ternary = []
+# Genomic coordinate axes (#645): segment tables on an axis and the
+# segment columns of the series placed on them.
+genomic = []
+# Ribbons and arcs between intervals (#649).
+ribbon = []
+# Trees and dendrograms (#646): tree series over a tree column.
+hierarchy = []
+# Tile matrices (#648): oncoprints, UpSet matrices, alignment views and
+# dot plots.
+tile_matrix = []
+# Annotation tracks docked beside a plot (#647): their placement, the
+# decoration shift on a docked side and their drags. Without it a
+# document with a dock is refused by name.
+tracks = []
+# Polygon series (#650): filled polygons from a ragged vertex column.
+polygon = []
+# Map tiles (#699): tile addressing, Web Mercator and the FGM tile
+# payload. Off by default until the map pipeline is stable.
+map = []
 # Host conveniences: `Default` on the document types and the `default`
 # module's functions (#266). The model and renderer libraries build without
 # it, so their own code cannot fall back on a default.

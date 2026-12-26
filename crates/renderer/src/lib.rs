@@ -4,7 +4,27 @@
 #![doc = "\n```\n\nFor embedding, reuse your host's device/queue instead of the example's adapter setup. For editing, picking and exporting the current state, follow the workflow below.\n"]
 #![doc = include_str!("../API.md")]
 
+/// A call into a series kind's model code, compiled only with that kind's
+/// feature (#620): `kind_call!("feynman", T, expr)`. Without the feature
+/// the call reports the missing feature. The model refuses such a series at
+/// validation in a build without it, so this is reached only when the model
+/// was built with the feature and the renderer without it.
+macro_rules! kind_call {
+    ($feature:literal, $t:ty, $e:expr) => {{
+        #[cfg(feature = $feature)]
+        let result: ::core::result::Result<$t, crate::RuleKind> = $e;
+        #[cfg(not(feature = $feature))]
+        let result: ::core::result::Result<$t, crate::RuleKind> =
+            Err(crate::RuleKind::FeatureDisabled {
+                feature: $feature.into(),
+            });
+        result
+    }};
+}
+pub(crate) use kind_call;
+
 mod annotation;
+mod annotation_marks;
 pub mod axis_render;
 #[cfg(target_arch = "wasm32")]
 mod browser_compile;
@@ -74,6 +94,8 @@ mod gpu_poller;
 mod gpu_readback;
 mod init;
 pub(crate) mod line_step;
+/// The map chart's module (#699).
+mod map;
 /// The CPU twins of the shader coverage (`pick::cpu_twin`), for the
 /// renderer's own tests (`test-internals` only).
 #[cfg(feature = "test-internals")]
@@ -97,8 +119,9 @@ pub mod raster;
 mod raster;
 mod render_warning;
 mod renderer;
-/// Compile-time WGSL module assembly (`wgsl_module!`) and the table of
-/// assembled modules, for the renderer's own tests (`test-internals`).
+/// WGSL module assembly from fragment files (`assembled!`, each fragment's
+/// text stored once) and the table of assembled modules, for the
+/// renderer's own tests (`test-internals`).
 #[cfg(feature = "test-internals")]
 #[doc(hidden)]
 pub mod shader_assembly;
@@ -134,6 +157,11 @@ pub use ::model::bounded_sources::{BoxColumn, BoxField};
 /// The model's default builders, behind the `helpers` feature (#266).
 #[cfg(feature = "helpers")]
 pub use ::model::default;
+/// Genomic coordinate axes (#645): the segment table a `bottom_x` or
+/// `left_y` places data on, by segment and position.
+pub use ::model::genomic;
+/// Trees and dendrograms (#646): the tree series a tree column draws.
+pub use ::model::hierarchy;
 /// The chart chrome's placement, from the model (#160): where every grid
 /// line, axis, tick and tick label goes. The renderer's machinery, public
 /// for its own tests (`test-internals`).
@@ -147,9 +175,13 @@ pub(crate) use ::model::internal::chrome;
 #[doc(hidden)]
 pub use ::model::internal::sink;
 pub use ::model::monotonic;
+pub use ::model::monotonic::{MappingChange, MonotonicError};
+/// The monotonic sources and calls' results; with the `monotonic` feature
+/// (#620).
+#[cfg(feature = "monotonic")]
 pub use ::model::monotonic::{
-    MappingChange, MonotonicAppend, MonotonicError, MonotonicInterleaved, MonotonicSlices,
-    MonotonicSource, MonotonicSourceRef, MonotonicUpdate,
+    MonotonicAppend, MonotonicInterleaved, MonotonicSlices, MonotonicSource, MonotonicSourceRef,
+    MonotonicUpdate,
 };
 /// Chart themes, behind the `helpers` feature (#265).
 #[cfg(feature = "helpers")]
@@ -195,17 +227,18 @@ pub use data_config::{
     BoxSeries, CategoryBarSeries, DataBarBinStyleConfig, DataBarStyleOverride,
     DataErrorBarPointStyleConfig, DataErrorBarPointStyleOverride, DataErrorBarStyleConfig,
     DataLineStyleConfig, DataRenderType, DataScatterStyleConfig, ErrorBars, ErrorRef, FieldSeries,
-    HistogramSeries, LineFill, LineInterpolation, MAX_CONTOUR_LEVELS, MonotonicLineSeries,
-    ParallelSeries, RadarPolygonSeries, RadarSeriesLabels, RangeBarSeries, RgbImageSeries,
-    ScatterShape, SeriesConfig, SeriesRef, StreamlineArrows, StreamlineSeries, TernarySeries,
-    VectorSeries, XySeries,
+    HistogramSeries, LineFill, LineInterpolation, MAX_CONTOUR_LEVELS, MonotonicFollow,
+    MonotonicLineSeries, ParallelSeries, RadarPolygonSeries, RadarSeriesLabels, RangeBarSeries,
+    RgbImageSeries, ScatterShape, SeriesConfig, SeriesRef, StreamlineArrows, StreamlineSeries,
+    TernarySeries, VectorSeries, XySeries,
 };
 // The column pool: the sources a host registers, the growth and
 // defragmentation policies, the pool a renderer reads from and its handles
 // and errors. The rest of `data_render` is the renderer's machinery.
 pub use data_render::{
     AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnPool, DefragPolicy, GrowthPolicy,
-    MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource, TriangleSource,
+    MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource, TREE_ROOT, TreeSource,
+    TriangleSource,
 };
 // Where a paint call draws: the target's size and the host's clip (#581).
 pub use data_render::PaintTarget;
@@ -237,19 +270,25 @@ pub use renderer::{
     AnnotationRefresh, AutoFitAllTicket, AutoFitCommit, AxisRefresh, AxisViewState,
     ChartColumnsReplacement, ChartDrawItem, ChartId, ChartMut, ChartRef, ChartRenderStamp,
     ChartSourcesReplacement, ChartStyle, ChartView, ChartViewLayerStamps, ChartViewState,
-    ColumnUpload, DisplayHold, ExportOptions, ExportScope, ExportSource, FIT_RANGES_PADDING,
-    FirstFrame, FitCommitToken, FrameGuard, GpuCompletions, GpuPickRequest, LinkExitFitTicket,
-    LinkExitWrite, MIN_EXPORT_SCALE, MonotonicChart, MonotonicChartDrawItem, MonotonicChartId,
-    MonotonicChartRef, MonotonicGroupRef, MonotonicRange, MonotonicSourceNeed, PipelineCounts,
-    PipelineFailure, PipelineFailureKind, PipelinePreparation, PipelineReadiness, PipelineStatus,
-    PowerPreference, PreparationFeature, PreparedFrame, PreparedPipelines, RadialChartId,
-    RadialChartMut, RadialChartRef, RadialLabelFitTicket, RasterImage, ReadinessError,
-    ReadinessStatus, RegisteredChartDrawItem, RenderRevision, Renderer, RendererColumnUpsert,
-    RendererDevice, ResolvedAutoFitAll, ResolvedLinkExitFit, ResolvedRadialLabelFit, Series,
-    SeriesDrawInfo, StreamingOperation, StreamingSelectionRequest, StreamingSelectionTicket,
-    StyleOptions, ViewOptions, WindowOptions, WindowedRenderer, clamp_export_scale,
-    display_config_for_surface, dpi_to_scale, draw_style_supports, encode_png,
+    ColumnUpload, ColumnWordsRead, DisplayHold, ExportOptions, ExportReadiness, ExportScope,
+    ExportSource, ExportStep, ExportTicket, FIT_RANGES_PADDING, FirstFrame, FitCommitToken,
+    FrameGuard, GpuCompletions, GpuPickRequest, LinkExitFitTicket, LinkExitWrite, MIN_EXPORT_SCALE,
+    PipelineCounts, PipelineFailure, PipelineFailureKind, PipelinePreparation, PipelineReadiness,
+    PipelineStatus, PoolRelease, PowerPreference, PreparationFeature, PreparedFrame,
+    PreparedPipelines, RadialLabelFitTicket, RasterImage, ReadinessError, ReadinessStatus,
+    RegisteredChartDrawItem, RenderRevision, Renderer, RendererColumnUpsert, RendererDevice,
+    ResolvedAutoFitAll, ResolvedLinkExitFit, ResolvedRadialLabelFit, Series, SeriesDrawInfo,
+    StreamingOperation, StreamingSelectionRequest, StreamingSelectionTicket, StyleOptions,
+    VECTOR_MARKS_CHUNK_BYTES, VectorData, VectorDocument, VectorExport, VectorExportStep,
+    VectorMarks, VectorMarksTicket, ViewOptions, WindowOptions, WindowedRenderer,
+    clamp_export_scale, display_config_for_surface, dpi_to_scale, draw_style_supports, encode_png,
     energy_level_records, fit_display_panel, place_document,
+};
+/// The monotonic chart (#271); with the `monotonic` feature (#620).
+#[cfg(feature = "monotonic")]
+pub use renderer::{
+    MonotonicChart, MonotonicChartDrawItem, MonotonicChartId, MonotonicChartRef, MonotonicGroupRef,
+    MonotonicRange, MonotonicSourceNeed,
 };
 pub use resize::{Resizable, ResizeHandle};
 pub use select::{
@@ -279,6 +318,14 @@ pub use model::categorical::CategoricalChart;
 /// kept as readers for documents written before 0.13.
 pub use model::legacy;
 // The current types the legacy document modules also re-export.
+/// The map chart (#699): without the `map` feature the renderer registers
+/// no map chart.
+#[cfg(feature = "map")]
+pub use map::{
+    MapCamera, MapConfig, MapConfigError, MapError, MapFeature, MapFrame, MapHighlight,
+    MapLabelOffset, MapLabelStyle, MapLayerStyle, MapLegend, MapLinkError, MapPick, MapPickTicket,
+    MapScaleBar, MapSource, TileId, TileReply,
+};
 pub use model::{
     BoxOutlierShape, BoxPlotLabels, BoxPlotOverride, BoxPlotStyle, BoxPlotTarget, Category,
     CategoryBarDirection, CategoryBarLabelFormat, CategoryBarLabels, CategoryBarMode,
@@ -287,10 +334,17 @@ pub use model::{
 };
 pub use radial::{
     InnerLabelFallback, MAX_RADIAL_SLICES, MAX_SUNBURST_DEPTH, RadialChart, RadialError,
-    RadialExportBackground, RadialFrame, RadialInteraction, RadialKind, RadialLabelFormat,
-    RadialLabels, RadialOutline, RadialPickTicket, RadialSlice, RadialSplit, RadialStyle,
-    RadialTarget,
+    RadialInteraction, RadialKind, RadialLabelFormat, RadialLabels, RadialOutline, RadialSlice,
+    RadialSplit, RadialStyle, RadialTarget,
 };
+/// The radial chart's frame, pick and handles (#512): without the `radial`
+/// feature (#620) the renderer registers no radial chart.
+#[cfg(feature = "radial")]
+pub use radial::{RadialExportBackground, RadialFrame, RadialPickTicket};
+#[cfg(feature = "map")]
+pub use renderer::{LinkOwner, MapArchiveId, MapChartId, MapChartMut, MapChartRef, MapLinkId};
+#[cfg(feature = "radial")]
+pub use renderer::{RadialChartId, RadialChartMut, RadialChartRef};
 
 pub use model::box_plot::BoxPlotChart;
 /// Polar coordinates for the Cartesian chart: `PolarOptions` for
@@ -317,7 +371,10 @@ pub use model::ternary::{TernaryGeometry, TernaryOptions, TernaryRegionStyle};
 /// through as a surface, and `SurfaceStyle`, the surface's look.
 pub mod view3d {
     #![doc = include_str!("../SURFACE.md")]
-    pub use model::view3d::{BoxEdge, Projection3d, SurfaceWireframe, ViewMatrix, box_axis};
+    pub use model::view3d::{
+        AmbientOcclusion, BoxEdge, DepthCue, Outline3d, Projection3d, SurfaceWireframe, ViewMatrix,
+        box_axis,
+    };
 }
 pub use model::view3d::{SurfaceStyle, View3d};
 /// Parallel coordinates for the Cartesian chart (#141): `ParallelOptions`
@@ -332,12 +389,15 @@ pub use model::parallel::{ParallelAxis, ParallelOptions};
 /// series' records, look and placement.
 pub mod energy_levels {
     pub use model::energy_levels::{
-        InsetMarkerParts, LevelBand, LevelBandStyle, LevelHit, LevelLabelSide, LevelLayout,
-        LevelStrokeStyle, PickedRow, TransitionArrowStyle, drawn_records,
+        InsetMarkerParts, LevelBand, LevelBandStyle, LevelLabelSide, LevelStrokeStyle, PickedRow,
+        TransitionArrowStyle, drawn_records,
     };
+    /// The placement's results; with the `energy_levels` feature (#620).
+    #[cfg(feature = "energy_levels")]
+    pub use model::energy_levels::{LevelHit, LevelLayout};
     /// The placement bundle, for the renderer's own tests
     /// (`test-internals`); it lives in the model's hidden `internal` module.
-    #[cfg(feature = "test-internals")]
+    #[cfg(all(feature = "test-internals", feature = "energy_levels"))]
     #[doc(hidden)]
     pub use model::internal::energy_levels::LevelPlacement;
 }
@@ -348,6 +408,25 @@ pub use model::energy_levels::{
 // Triangle mesh fields (#210): the `DataRenderType::TriMesh` series, its
 // value location and look.
 pub use model::tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
+// Ribbons and arcs between intervals (#649): the `DataRenderType::Ribbon`
+// series, its ends and look; with the `ribbon` feature.
+#[cfg(feature = "ribbon")]
+pub use model::ribbon::{
+    ArcSide, MAX_RIBBON_STROKE_WIDTH, RibbonAxis, RibbonEnd, RibbonLane, RibbonMode, RibbonOutline,
+    RibbonSeries,
+};
+// Polygon series (#650): many filled polygons from a ragged vertex column.
+pub use model::polygon::{PolygonCategory, PolygonColor, PolygonOutline, PolygonSeries};
+// Molecules on a 3D chart (#560): the `DataRenderType::Molecule` series,
+// its bonds and look.
+// Cartoons on a 3D chart (#562): the `DataRenderType::Cartoon` series,
+// its secondary-structure codes and look.
+pub use model::cartoon::{
+    CartoonColor, CartoonHelix, CartoonSeries, CartoonStyle, SecondaryStructure,
+};
+pub use model::molecule::{
+    MoleculeBonds, MoleculeColor, MoleculeRepresentation, MoleculeSeries, MoleculeStyle,
+};
 /// Feynman diagrams (#234): a DataLess series kind, re-exported from the
 /// model.
 pub mod feynman {
@@ -375,8 +454,8 @@ pub use model::internal::{ExpandedPanel, Expansion};
 pub use model::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
     AnnotationKind, AnnotationLayer, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap,
-    AxisSpace, BoxStyle, CellRef, InsetAnchor, InsetMarker, LayerRef, NoteAlign, OverlayLayer,
-    PixelSpace, ShapeStyle, Subplot, SubplotTextScale,
+    AxisSpace, BoxStyle, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, NoteAlign,
+    OverlayLayer, PixelSpace, ShapeStyle, Subplot, SubplotTextScale, TrackDock,
 };
 pub mod decoration;
 

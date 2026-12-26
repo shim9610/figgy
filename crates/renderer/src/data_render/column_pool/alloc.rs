@@ -12,7 +12,7 @@ pub(super) fn try_align_up(x: u64, a: u64) -> Option<u64> {
     x.checked_add(a - 1).map(|v| v & !(a - 1))
 }
 
-pub(super) fn out_of_space(requested: u64, free: &[FreeRegion]) -> AllocError {
+pub(crate) fn out_of_space(requested: u64, free: &[FreeRegion]) -> AllocError {
     AllocError::OutOfSpace {
         requested,
         largest_free: free.iter().map(|region| region.size).max().unwrap_or(0),
@@ -20,7 +20,7 @@ pub(super) fn out_of_space(requested: u64, free: &[FreeRegion]) -> AllocError {
     }
 }
 
-pub(super) fn alloc_region_from(free: &mut Vec<FreeRegion>, size: u64) -> Result<u64, AllocError> {
+pub(crate) fn alloc_region_from(free: &mut Vec<FreeRegion>, size: u64) -> Result<u64, AllocError> {
     let Some(index) = free.iter().position(|region| region.size >= size) else {
         return Err(out_of_space(size, free));
     };
@@ -37,7 +37,7 @@ pub(super) fn alloc_region_from(free: &mut Vec<FreeRegion>, size: u64) -> Result
     Ok(offset)
 }
 
-pub(super) fn coalesce_regions(free: &mut Vec<FreeRegion>) {
+pub(crate) fn coalesce_regions(free: &mut Vec<FreeRegion>) {
     if free.len() < 2 {
         return;
     }
@@ -209,35 +209,68 @@ pub enum GrowthPolicy {
     OnAllocFailure,
 }
 
-/// One column's unpadded byte size.
+/// Bytes of the header in front of every resident column's values (#630):
+/// four words, `[lane words, 0, value count, 0]`. A column's region starts
+/// with it and its values start this many bytes in, so a shader finds the
+/// lane words at `base - 4` of the values' lane base.
+pub(crate) const COLUMN_HEADER_BYTES: u64 = 16;
+
+/// One column's unpadded byte size: the header and its `(hi, lo)` pairs.
 pub(super) fn column_raw_bytes(len_values: usize) -> u64 {
-    (len_values as u64).saturating_mul(COLUMN_VALUE_BYTES as u64)
+    (len_values as u64)
+        .saturating_mul(COLUMN_VALUE_BYTES as u64)
+        .saturating_add(COLUMN_HEADER_BYTES)
 }
 
-/// One column's padded footprint inside the pool, or `None` on overflow.
+/// [`column_raw_bytes`], or `None` on overflow.
+pub(super) fn checked_column_raw_bytes(len_values: usize) -> Option<u64> {
+    (len_values as u64)
+        .checked_mul(COLUMN_VALUE_BYTES as u64)?
+        .checked_add(COLUMN_HEADER_BYTES)
+}
+
+/// The header of a column of `len_values` values stored with `lane_words`
+/// words per value (#630): `[lane words, 0, value count, 0]`, as the pool
+/// and the column's staging hold it. The value count saturates at
+/// `u32::MAX`; no reader takes the count from the header.
+pub(super) fn column_header(lane_words: u32, len_values: usize) -> [u8; 16] {
+    let count = u32::try_from(len_values).unwrap_or(u32::MAX).to_le_bytes();
+    let mut header = [0u8; 16];
+    header[..4].copy_from_slice(&lane_words.to_le_bytes());
+    header[8..12].copy_from_slice(&count);
+    header
+}
+
+/// One pair column's padded footprint inside the pool, or `None` on
+/// overflow. A source column's footprint is its [`StagedLanes::region_bytes`].
 pub(super) fn column_region_bytes(len_values: usize) -> Option<u64> {
     try_align_up(column_raw_bytes(len_values), ALIGN)
 }
 
 /// Total region a batch occupies, with the per-column limit checks.
+/// `index_column` is the column stored as index lanes.
 ///
 /// Each column is padded to `ALIGN`, so every per-column offset inside the
 /// region is aligned without a second pass.
 pub(super) fn batch_region_bytes(
     columns: &[(&str, &dyn ColumnSource)],
     ceiling: u64,
+    index_column: Option<usize>,
 ) -> Result<u64, AllocError> {
     let mut total = 0u64;
-    for (_, source) in columns {
+    for (index, (_, source)) in columns.iter().enumerate() {
         let len_values = source.len();
         if len_values == 0 {
             return Err(AllocError::EmptySource);
         }
-        let byte_size = column_region_bytes(len_values).ok_or(AllocError::ResourceLimit {
-            resource: "batch column staging buffer",
-            requested: column_raw_bytes(len_values),
-            limit: ceiling,
-        })?;
+        let lanes = StagedLanes::of(source.lanes(), index_column == Some(index));
+        let byte_size = lanes
+            .region_bytes(len_values)
+            .ok_or(AllocError::ResourceLimit {
+                resource: "batch column staging buffer",
+                requested: lanes.raw_bytes(len_values),
+                limit: ceiling,
+            })?;
         // A single column bigger than the device can hold cannot be staged at
         // all, batched or not.
         if byte_size > ceiling {
@@ -260,100 +293,35 @@ pub(super) fn batch_region_bytes(
 
 /// One staging buffer's worth of a batch: a run of columns, where each goes
 /// inside the buffer and the pool region, and where the run starts inside
-/// the pool region.
-///
-/// Inside a chunk the pair columns come first, in the batch's order, and
-/// the compact single-lane columns after them, in the batch's order (#317):
-/// the compact ones form one contiguous run of the region. The staging
-/// holds the pairs in the region's layout, then the compact run's half,
-/// each compact column at half its offset in the run. So a chunk uploads
-/// with at most two copies (the pairs into the pool, the compact half into
-/// the transient buffer) and one expansion of the whole run, whatever its
-/// column count — and one chunk covers the whole batch unless the device
-/// ceiling forces a split.
+/// the pool region. The staging holds the columns exactly as the region
+/// does, pair and single-lane alike (#630), so a chunk uploads with one
+/// copy, and one chunk covers the whole batch unless the device ceiling
+/// forces a split.
 pub(super) struct BatchChunk {
     pub(super) columns: std::ops::Range<usize>,
     pub(super) placements: Vec<ChunkColumn>,
     pub(super) region_offset: u64,
-    /// The chunk's share of the pool region.
+    /// The chunk's share of the pool region, and its staging's size.
     pub(super) byte_size: u64,
-    /// The pair columns' bytes: where the compact run starts, in the region
-    /// and in the staging.
-    pub(super) pair_bytes: u64,
-    /// The chunk's staging buffer: `pair_bytes` plus the compact run's half.
-    pub(super) staging_bytes: u64,
-    /// The chunk's transient storage buffer, the compact run's half; zero
-    /// without a compact column.
-    pub(super) transient_bytes: u64,
-}
-
-impl BatchChunk {
-    /// The compact run's bytes in the pool region.
-    pub(super) fn compact_bytes(&self) -> u64 {
-        self.byte_size - self.pair_bytes
-    }
 }
 
 /// Where one batch column goes inside its chunk, decided once per column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ChunkColumn {
-    /// Offset inside the chunk's share of the pool region.
+    /// Offset inside the chunk's share of the pool region and inside its
+    /// staging buffer.
     pub(super) region: usize,
-    /// Offset inside the chunk's staging buffer.
-    pub(super) staging: usize,
-    /// Offset inside the chunk's transient buffer (compact columns only):
-    /// half the column's offset in the compact run.
-    pub(super) transient: u64,
     /// The column's padded region size.
     pub(super) bytes: u64,
     pub(super) lanes: StagedLanes,
 }
 
-/// Close a chunk: lay its pair columns out first and its compact columns as
-/// one run after them.
-fn close_chunk(
-    columns: std::ops::Range<usize>,
-    mut placements: Vec<ChunkColumn>,
-    region_offset: u64,
-) -> BatchChunk {
-    let pair_bytes: u64 = placements
-        .iter()
-        .filter(|p| !p.lanes.compact)
-        .map(|p| p.bytes)
-        .sum();
-    let (mut pair_at, mut run_at) = (0u64, 0u64);
-    for placement in &mut placements {
-        if placement.lanes.compact {
-            placement.region = (pair_bytes + run_at) as usize;
-            placement.staging = (pair_bytes + run_at / 2) as usize;
-            placement.transient = run_at / 2;
-            run_at += placement.bytes;
-        } else {
-            placement.region = pair_at as usize;
-            placement.staging = pair_at as usize;
-            placement.transient = 0;
-            pair_at += placement.bytes;
-        }
-    }
-    BatchChunk {
-        columns,
-        placements,
-        region_offset,
-        byte_size: pair_bytes + run_at,
-        pair_bytes,
-        staging_bytes: pair_bytes + run_at / 2,
-        transient_bytes: run_at / 2,
-    }
-}
-
-/// Split a batch into chunks of at most `ceiling` region bytes. `limits` is
-/// the device's expansion support (`None` stages every column as pairs) and
-/// `index_column` the column stored as index lanes. Each source's
+/// Split a batch into chunks of at most `ceiling` region bytes.
+/// `index_column` is the column stored as index lanes. Each source's
 /// [`ColumnSource::lanes`] is read here, once.
 pub(super) fn plan_batch_chunks(
     columns: &[(&str, &dyn ColumnSource)],
     ceiling: u64,
-    limits: Option<ExpandLimits>,
     index_column: Option<usize>,
 ) -> Result<Vec<BatchChunk>, AllocError> {
     let alloc_failed = |error: std::collections::TryReserveError| AllocError::AllocationFailed {
@@ -371,16 +339,18 @@ pub(super) fn plan_batch_chunks(
 
     for (index, (_, source)) in columns.iter().enumerate() {
         let len_values = source.len();
-        let byte_size = column_region_bytes(len_values).ok_or(AllocError::Internal {
+        let lanes = StagedLanes::of(source.lanes(), index_column == Some(index));
+        let byte_size = lanes.region_bytes(len_values).ok_or(AllocError::Internal {
             invariant: "every batch column was sized by batch_region_bytes",
         })?;
         if chunk_bytes + byte_size > ceiling && index > start {
             chunks.try_reserve(1).map_err(alloc_failed)?;
-            chunks.push(close_chunk(
-                start..index,
-                std::mem::take(&mut placements),
+            chunks.push(BatchChunk {
+                columns: start..index,
+                placements: std::mem::take(&mut placements),
                 region_offset,
-            ));
+                byte_size: chunk_bytes,
+            });
             placements
                 .try_reserve(columns.len() - index)
                 .map_err(alloc_failed)?;
@@ -388,23 +358,20 @@ pub(super) fn plan_batch_chunks(
             chunk_bytes = 0;
             start = index;
         }
-        let lanes = StagedLanes::of(
-            limits,
-            source.lanes(),
-            index_column == Some(index),
-            len_values,
-        );
         placements.push(ChunkColumn {
-            region: 0,
-            staging: 0,
-            transient: 0,
+            region: chunk_bytes as usize,
             bytes: byte_size,
             lanes,
         });
         chunk_bytes += byte_size;
     }
     chunks.try_reserve(1).map_err(alloc_failed)?;
-    chunks.push(close_chunk(start..columns.len(), placements, region_offset));
+    chunks.push(BatchChunk {
+        columns: start..columns.len(),
+        placements,
+        region_offset,
+        byte_size: chunk_bytes,
+    });
     Ok(chunks)
 }
 
@@ -680,7 +647,6 @@ impl ColumnPool {
             for (id, &new_off) in order.iter().zip(new_offsets.iter()) {
                 if let Some(slot) = planned_slots.get_mut(id) {
                     slot.offset = new_off;
-                    slot.generation = next_generation;
                 }
             }
             let mut planned_free = Vec::with_capacity(usize::from(next < capacity));

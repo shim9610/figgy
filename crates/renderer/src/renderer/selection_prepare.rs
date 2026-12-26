@@ -1,10 +1,12 @@
 //! Selection preparation shared by resident columns and bounded selected rows.
 
+#[cfg(feature = "bar")]
 mod bars;
 mod fields;
 mod rings;
 
 use super::*;
+#[cfg(feature = "bar")]
 use crate::data_config::ViolinSide;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,14 +55,18 @@ pub(super) struct SelectionColumns<'a> {
     pub buffer: &'a wgpu::Buffer,
     pub x: ColumnHandle,
     pub y: ColumnHandle,
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     pub bar: Option<(ColumnHandle, ColumnHandle)>,
     /// A category bar, box plot or range bar series' data and style map, as
     /// its draw binds them; its picked bar's or box's highlight reads the
     /// same.
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     pub category: Option<data_render::CategoryBarData>,
     /// A box plot series' violin data and segment count, and its raw
     /// points' data, as their draws bind them.
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     pub violin: Option<(data_render::CategoryBarData, u32)>,
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     pub box_points: Option<data_render::CategoryBarData>,
     pub rows: SelectionRows,
     /// A precise streamed ring uses ScatterStyleMap::stream_bind_group with
@@ -84,6 +90,7 @@ impl<'a> SelectionLayers<'a> {
             field: None,
             mesh: None,
             mesh_contour: None,
+            polygon: None,
             bar: None,
             violin: None,
             category_bars: None,
@@ -94,11 +101,16 @@ impl<'a> SelectionLayers<'a> {
             stem: None,
             line: None,
             parallel: None,
+            tree: None,
             line_extra: None,
             scatter: None,
             line_3d: None,
             scatter_3d: None,
             vector_3d: None,
+            molecule: None,
+            picked_molecule: Vec::new(),
+            cartoon: None,
+            picked_cartoon: Vec::new(),
             selected_bars: self.selected_bars,
             selected_fields: self.selected_fields,
             picked: self.picked,
@@ -228,6 +240,7 @@ impl PrepareContext<'_> {
             }
         }
 
+        #[cfg_attr(not(feature = "bar"), allow(unused_mut))]
         let mut selected_bars = Vec::new();
         let mut selected_fields = Vec::new();
         if let Some(selection_cfg) = typed_selections {
@@ -238,6 +251,7 @@ impl PrepareContext<'_> {
                     continue;
                 }
                 match picked_ref {
+                    #[cfg(feature = "bar")]
                     PickedDataRef::HistogramBin { bin_index, .. } if primitives.bar => {
                         self.histogram_bin_selection(
                             &s,
@@ -249,6 +263,7 @@ impl PrepareContext<'_> {
                     // A box is a bin whose index is its row: the highlight
                     // builds the same body from the same group 3 and style
                     // map as the draw.
+                    #[cfg(feature = "bar")]
                     PickedDataRef::HistogramBin {
                         bin_index, half, ..
                     } if primitives.box_plot => {
@@ -259,6 +274,7 @@ impl PrepareContext<'_> {
                     // and style map as the draw.
                     // A box plot's raw point: its ring, built from the same
                     // group 3 and slot as its draw places it with.
+                    #[cfg(feature = "bar")]
                     PickedDataRef::Point { point_index, .. } if primitives.box_points => {
                         self.box_point_selection(
                             &s,
@@ -267,12 +283,25 @@ impl PrepareContext<'_> {
                             &mut selected_bars,
                         )?;
                     }
+                    // A tile matrix entry is a point whose index is its
+                    // entry (#648).
+                    #[cfg(feature = "tile_matrix")]
+                    PickedDataRef::Point { point_index, .. } if primitives.tile_matrix => {
+                        self.tile_matrix_selection(
+                            &s,
+                            selection_cfg,
+                            point_index,
+                            &mut selected_bars,
+                        )?;
+                    }
+                    #[cfg(feature = "bar")]
                     PickedDataRef::HistogramBin { bin_index, .. } if primitives.range_bars => {
                         self.range_bar_selection(&s, selection_cfg, bin_index, &mut selected_bars)?;
                     }
                     // A range link is a bin whose index is its row (#357):
                     // the highlight routes the same link from the same
                     // group 3 as the draw.
+                    #[cfg(feature = "bar")]
                     PickedDataRef::HistogramBin { bin_index, .. } if primitives.range_links => {
                         self.range_link_selection(
                             &s,
@@ -281,9 +310,17 @@ impl PrepareContext<'_> {
                             &mut selected_bars,
                         )?;
                     }
+                    // A ribbon's link is a bin whose index is its row
+                    // (#649): the highlight rebuilds the same link from the
+                    // same group 3 as the draw.
+                    #[cfg(feature = "ribbon")]
+                    PickedDataRef::HistogramBin { bin_index, .. } if primitives.ribbon => {
+                        self.ribbon_selection(&s, selection_cfg, bin_index, &mut selected_bars)?;
+                    }
                     // A category bar is a bin whose index is its row: the
                     // highlight builds the same bar from the same group 3
                     // and override table as the draw.
+                    #[cfg(feature = "bar")]
                     PickedDataRef::HistogramBin { bin_index, .. } if primitives.category_bars => {
                         self.category_bar_selection(
                             &s,
@@ -517,8 +554,9 @@ mod tests {
 
     fn narrow(mut handle: ColumnHandle, start: usize, count: usize) -> ColumnHandle {
         assert!(start + count <= handle.len_values);
-        handle.offset += (start * crate::data::COLUMN_VALUE_BYTES) as u64;
-        handle.byte_size = (count * crate::data::COLUMN_VALUE_BYTES) as u64;
+        handle.offset += start as u64 * handle.value_bytes();
+        handle.byte_size = count as u64 * handle.value_bytes();
+        handle.first += start as u64;
         handle.len_values = count;
         handle
     }
@@ -764,7 +802,7 @@ mod tests {
                         Some(Arc::clone(&style._charge)),
                     )
                 };
-                frame.items[0].series = Arc::new(vec![packet]);
+                frame.items[0].series = vec![packet];
                 images.push(pixels(&renderer, &frame));
             }
             assert!(

@@ -3,6 +3,103 @@
 use super::*;
 
 impl Renderer {
+    /// Move chart `chart`'s first typed data selection by `dx` along its
+    /// series and `dy` across series, and return whether it moved
+    /// ([`Config::step_selection`]). A point of a monotonic series (#271)
+    /// steps over the points its envelope keeps, in x order; `dy` moves it
+    /// to the previous or next monotonic series of the chart, at the kept
+    /// point nearest its index. Every other selection steps as
+    /// `Config::step_selection` steps it, over the registered column
+    /// lengths.
+    pub(crate) fn step_chart_selection(
+        &mut self,
+        chart: ChartId,
+        dx: i32,
+        dy: i32,
+    ) -> Result<bool> {
+        let result = self.step_chart_selection_unreported(chart, dx, dy);
+        self.reported(result)
+    }
+
+    fn step_chart_selection_unreported(
+        &mut self,
+        chart: ChartId,
+        dx: i32,
+        dy: i32,
+    ) -> Result<bool> {
+        self.health.check()?;
+        let state = self
+            .chart_states
+            .get(&chart)
+            .ok_or(FiggyError::UnknownChart { id: chart })?;
+        let mut config = state.config.clone();
+        let selected = config
+            .picked_data
+            .as_ref()
+            .and_then(|s| s.refs.first())
+            .cloned();
+        let moved = match selected {
+            #[cfg(feature = "monotonic")]
+            Some(PickedDataRef::Point {
+                series_id,
+                point_index,
+                ..
+            }) if state
+                .series
+                .iter()
+                .any(|s| s.series_id == series_id && s.monotonic().is_some()) =>
+            {
+                let Some(next) =
+                    self.stepped_monotonic(&state.series, &series_id, point_index, dx, dy)
+                else {
+                    return Ok(false);
+                };
+                let Some(current) = config.picked_data.as_mut().and_then(|s| s.refs.first_mut())
+                else {
+                    return Ok(false);
+                };
+                if *current == next {
+                    return Ok(false);
+                }
+                *current = next;
+                true
+            }
+            _ => {
+                let pool = &self.pool;
+                let sources = &self.streaming_sources;
+                config
+                    .step_selection(&state.series, dx, dy, |column| {
+                        pool.slot(column)
+                            .map(|slot| slot.len_values)
+                            .or_else(|| {
+                                sources
+                                    .get(column)
+                                    .and_then(|source| usize::try_from(source.len).ok())
+                            })
+                            .or_else(|| {
+                                pool.triangles(column)
+                                    .map(|triangles| triangles.stats().triangles as usize * 3)
+                            })
+                            // A polygon series' ragged vertex column: one
+                            // group per polygon (#650).
+                            .or_else(|| {
+                                pool.ragged_stats(column).map(|stats| stats.groups as usize)
+                            })
+                            // A tree column (#646) holds one row per node.
+                            .or_else(|| pool.tree(column).map(|tree| tree.stats().nodes as usize))
+                    })
+                    .map_err(|kind| FiggyError::InvalidConfig {
+                        field: "picked_data",
+                        kind,
+                    })?
+            }
+        };
+        if moved {
+            self.set_chart_config_unreported(chart, config)?;
+        }
+        Ok(moved)
+    }
+
     /// Current renderer-owned visual state identity.
     pub fn visual_revision(&self) -> RenderRevision {
         self.visual_revision
@@ -101,6 +198,9 @@ impl Renderer {
         Ok(info)
     }
 
+    /// The monotonic chart handle's selection read (#620: with that
+    /// feature), and the tests'.
+    #[cfg(any(test, feature = "monotonic"))]
     pub(crate) fn chart_selection(&self, id: ChartId) -> Result<Option<HitId>> {
         self.chart_states
             .get(&id)
@@ -255,6 +355,8 @@ impl Renderer {
                 fit_extents: HashMap::new(),
                 display: None,
                 inked: false,
+                ink_view: None,
+                ink_stamp: None,
                 #[cfg(target_arch = "wasm32")]
                 pick_warmup: None,
                 link_exit_fit: None,
@@ -296,6 +398,8 @@ impl Renderer {
         }
         let visual_revision = self.visual_revision.successor("renderer visual revision")?;
         self.chart_states.remove(&id);
+        #[cfg(feature = "map")]
+        self.forget_map_links(super::map_link::Side::Chart(id));
         self.chart_order.retain(|candidate| *candidate != id);
         self.ink_masks.retain(|mask| mask.chart != id);
         // Its value label atlases and cells go with it (#443).
@@ -321,7 +425,10 @@ impl Renderer {
     }
 
     pub(crate) fn set_chart_config(&mut self, id: ChartId, config: Config) -> Result<()> {
-        let result = self.set_chart_config_unreported(id, config);
+        // A map linked to the chart follows the edit at once (#699).
+        let result = self
+            .set_chart_config_unreported(id, config)
+            .and_then(|()| self.sync_chart_map_links(id));
         self.reported(result)
     }
 
@@ -586,6 +693,7 @@ impl Renderer {
         self.reported(result)
     }
 
+    #[cfg_attr(not(feature = "feynman"), allow(unused_variables))]
     pub(super) fn place_feynman_vertices_unreported(
         &mut self,
         id: ChartId,
@@ -615,8 +723,7 @@ impl Renderer {
         // Configuration only is copied (rule 2).
         let mut series = state.series.clone();
         let laid_out = match series[position].render_type.feynman_mut() {
-            Some(diagram) => diagram
-                .place_vertices()
+            Some(diagram) => crate::kind_call!("feynman", bool, diagram.place_vertices())
                 .map_err(|error| crate::renderer::feynman_error(series_id, error))?,
             None => false,
         };
@@ -664,6 +771,7 @@ impl Renderer {
         self.reported(result)
     }
 
+    #[cfg_attr(not(feature = "feynman"), allow(unused_variables))]
     pub(super) fn drag_feynman_unreported(
         &mut self,
         id: ChartId,
@@ -700,8 +808,20 @@ impl Renderer {
             return Err(FiggyError::internal("the found series is a Feynman series"));
         };
         let moved = match drag {
-            FeynmanHit::Vertex(index) => diagram.drag_vertex(index, dx, dy, &space),
-            FeynmanHit::Propagator(index) => diagram.drag_bend(index, dx, dy, &space),
+            FeynmanHit::Vertex(index) => {
+                crate::kind_call!(
+                    "feynman",
+                    crate::layout::NudgeResult,
+                    diagram.drag_vertex(index, dx, dy, &space)
+                )
+            }
+            FeynmanHit::Propagator(index) => {
+                crate::kind_call!(
+                    "feynman",
+                    crate::layout::NudgeResult,
+                    diagram.drag_bend(index, dx, dy, &space)
+                )
+            }
             FeynmanHit::Label(..) => Ok(crate::layout::NudgeResult::Rejected(
                 crate::layout::NudgeReject::OutOfBounds,
             )),
@@ -847,12 +967,20 @@ impl Renderer {
 }
 
 /// A general chart holds no monotonic line series (#271): they live only in
-/// a monotonic chart (`Renderer::register_monotonic_chart`).
+/// a monotonic chart (`Renderer::register_monotonic_chart`). A build
+/// without the `monotonic` feature has no monotonic chart, so it refuses
+/// the series by name (#620).
 pub(in crate::renderer) fn refuse_monotonic_series(series: &[SeriesConfig]) -> Result<()> {
     match series.iter().find(|series| series.monotonic().is_some()) {
         Some(series) => Err(FiggyError::InvalidSeriesConfig {
             series_id: series.series_id.clone(),
-            kind: crate::RuleKind::MonotonicGeneralChart,
+            kind: if cfg!(feature = "monotonic") {
+                crate::RuleKind::MonotonicGeneralChart
+            } else {
+                crate::RuleKind::FeatureDisabled {
+                    feature: "monotonic".into(),
+                }
+            },
         }),
         None => Ok(()),
     }
@@ -861,6 +989,7 @@ pub(in crate::renderer) fn refuse_monotonic_series(series: &[SeriesConfig]) -> R
 /// A monotonic chart holds no Feynman series (#468): its handle edits only
 /// series that need no general chart call, and a diagram's drags are
 /// general chart calls.
+#[cfg(feature = "monotonic")]
 pub(in crate::renderer) fn refuse_feynman_series(series: &[SeriesConfig]) -> Result<()> {
     match series
         .iter()

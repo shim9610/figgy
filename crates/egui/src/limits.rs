@@ -8,7 +8,8 @@
 /// figgy keeps every column of a context in one GPU buffer bound as one
 /// storage binding, so the data a context holds is bounded by these two
 /// ([`FiggyContext::capacity`](crate::FiggyContext::capacity)). eframe
-/// asks wgpu for its default limits, 128 MiB: 16.7M values in all. Pass
+/// asks wgpu for its default limits, 128 MiB: 33.5M `f32` values or
+/// 16.7M `f64` values in all. Pass
 /// this to the device eframe creates, through
 /// `WgpuSetupCreateNew::device_descriptor`; egui_figure creates no device
 /// of its own.
@@ -42,27 +43,32 @@ pub fn raise_data_limits(mut limits: wgpu::Limits, adapter: &wgpu::Adapter) -> w
 }
 
 /// How much data a [`FiggyContext`](crate::FiggyContext) can hold on its
-/// device, and how much it holds: values of any item's columns, 8 bytes
-/// each on the GPU.
+/// device, and how much it holds, counted in `f32` values.
+///
+/// The GPU stores a column at the width of its values: 4 bytes for an
+/// `f32` value and 8 for an `f64` one, so an `f64` value takes two of
+/// these. Each column also takes a 16-byte header (four of these).
 ///
 /// A `MonotonicPlot` holds only its envelope (four values per pixel
 /// column and channel), not its source's samples.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Capacity {
-    /// The values the context's column pool can hold on this device: the
-    /// smaller of `max_storage_buffer_binding_size` and `max_buffer_size`,
-    /// over the bytes per value. An upload past it is refused
+    /// The `f32` values the context's column pool can hold on this device:
+    /// the smaller of `max_storage_buffer_binding_size` and
+    /// `max_buffer_size`, over 4 bytes. An upload past it is refused
     /// ([`Error::UploadRefused`](crate::Error::UploadRefused)).
     pub values: u64,
-    /// The values the plots' columns hold now.
+    /// The pool's bytes the plots' columns hold now, over 4 bytes: an
+    /// `f64` value counts twice and a column's header four times.
     pub values_in_use: u64,
 }
 
 impl Capacity {
     /// The capacity of a device with `limits`, holding `used_bytes`.
     pub(crate) fn of(limits: &wgpu::Limits, used_bytes: u64) -> Self {
-        let value = renderer::COLUMN_VALUE_BYTES as u64;
+        // The narrowest stored value, an `f32` lane (#630).
+        let value = std::mem::size_of::<f32>() as u64;
         let binding = limits
             .max_storage_buffer_binding_size
             .min(limits.max_buffer_size);

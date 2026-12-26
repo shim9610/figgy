@@ -320,53 +320,198 @@ impl RadialCache {
 
     /// After the job's wait: read the target back as straight-alpha RGBA8
     /// (linear, whatever the format's encoding).
-    fn render_rgba_finish(&self, mut job: RadialRgbaJob) -> crate::Result<RasterImage> {
-        let (width, height) = job.size;
-        let stride = job.stride;
-        let mut rgba = job
-            .readback
-            .finish(|data| {
-                let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
-                for row in data.chunks_exact(stride as usize) {
-                    rgba.extend_from_slice(&row[..width as usize * 4]);
-                }
-                rgba
-            })
-            .map_err(radial_readback_error)?;
-        for pixel in rgba.chunks_exact_mut(4) {
-            if matches!(
-                self.pipelines.format,
-                wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
-            ) {
-                pixel.swap(0, 2);
+    fn render_rgba_finish(&self, job: RadialRgbaJob) -> crate::Result<RasterImage> {
+        rgba_finish(job, self.pipelines.format)
+    }
+}
+
+/// After a job's wait: read the target of `format` back as straight-alpha
+/// RGBA8 (linear, whatever the format's encoding).
+fn rgba_finish(mut job: RadialRgbaJob, format: wgpu::TextureFormat) -> crate::Result<RasterImage> {
+    let (width, height) = job.size;
+    let stride = job.stride;
+    let mut rgba = job
+        .readback
+        .finish(|data| {
+            let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+            for row in data.chunks_exact(stride as usize) {
+                rgba.extend_from_slice(&row[..width as usize * 4]);
             }
-            if pixel[3] > 0 && pixel[3] < 255 {
-                for i in 0..3 {
-                    let alpha = f32::from(pixel[3]) / 255.0;
-                    let mut c = f32::from(pixel[i]) / 255.0;
-                    if self.pipelines.format.is_srgb() {
-                        c = if c <= 0.04045 {
-                            c / 12.92
-                        } else {
-                            ((c + 0.055) / 1.055).powf(2.4)
-                        };
-                    }
-                    c = (c / alpha).clamp(0.0, 1.0);
-                    if self.pipelines.format.is_srgb() {
-                        c = if c <= 0.0031308 {
-                            c * 12.92
-                        } else {
-                            1.055 * c.powf(1.0 / 2.4) - 0.055
-                        };
-                    }
-                    pixel[i] = (c * 255.0).round() as u8;
+            rgba
+        })
+        .map_err(radial_readback_error)?;
+    for pixel in rgba.chunks_exact_mut(4) {
+        if matches!(
+            format,
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+        ) {
+            pixel.swap(0, 2);
+        }
+        if pixel[3] > 0 && pixel[3] < 255 {
+            for i in 0..3 {
+                let alpha = f32::from(pixel[3]) / 255.0;
+                let mut c = f32::from(pixel[i]) / 255.0;
+                if format.is_srgb() {
+                    c = if c <= 0.04045 {
+                        c / 12.92
+                    } else {
+                        ((c + 0.055) / 1.055).powf(2.4)
+                    };
                 }
+                c = (c / alpha).clamp(0.0, 1.0);
+                if format.is_srgb() {
+                    c = if c <= 0.0031308 {
+                        c * 12.92
+                    } else {
+                        1.055 * c.powf(1.0 / 2.4) - 0.055
+                    };
+                }
+                pixel[i] = (c * 255.0).round() as u8;
             }
         }
-        Ok(RasterImage {
-            width,
-            height,
-            rgba,
-        })
+    }
+    Ok(RasterImage {
+        width,
+        height,
+        rgba,
+    })
+}
+
+impl RadialCache {
+    /// [`Self::export_rgba_with_background`]'s draw, submitted (#722): the
+    /// ticket reads it back without the renderer.
+    pub(crate) fn begin_export_rgba(
+        &mut self,
+        chart: &RadialChart,
+        size: (u32, u32),
+        options: crate::ExportOptions,
+        background: RadialExportBackground,
+    ) -> crate::Result<crate::ExportTicket> {
+        self.gpu.health().check()?;
+        let frame = self.export_frame(chart, size, options.scale)?;
+        let annotations = self.export_annotations(&frame, chart, options.scale)?;
+        let bound = self.export_bind_group(&frame, background)?;
+        let clear = export_clear(options.clear, background);
+        let submit = || {
+            self.render_rgba_submit(frame.size, clear, |pass| {
+                frame.draw_export(pass, bound.as_ref().map(|(_, bind_group)| bind_group));
+                annotations.draw_overlay_export(pass);
+            })
+        };
+        self.submitted_ticket(submit)
+    }
+
+    /// [`Self::write_vector`] in two steps (#722): the frame image is drawn
+    /// and submitted now; [`Self::finish_vector`] writes it and the rest.
+    pub(crate) fn begin_vector(
+        &mut self,
+        chart: &RadialChart,
+        size: (u32, u32),
+        options: crate::ExportOptions,
+        pdf: bool,
+    ) -> crate::Result<(RadialVectorJob, crate::ExportTicket)> {
+        super::vector::check_vector_data(options)?;
+        let physical = self.frame_size(chart, size, options.scale)?;
+        let out = crate::vector_export::VectorFileOut::new(
+            pdf,
+            physical,
+            crate::vector_export::page_points(size),
+        );
+        let frame = self.vector_frame(chart, size, options.scale)?;
+        let ticket = self.submitted_ticket(|| {
+            self.render_rgba_submit(frame.size, options.clear, |pass| {
+                self.draw_vector_frame(pass, &frame)
+            })
+        })?;
+        let job = RadialVectorJob {
+            chart: chart.clone(),
+            size,
+            scale: options.scale,
+            frame,
+            out,
+        };
+        Ok((job, ticket))
+    }
+
+    /// Write a stepped vector export's image and the rest of its document.
+    pub(crate) fn finish_vector(
+        &self,
+        job: RadialVectorJob,
+        image: RasterImage,
+    ) -> crate::Result<crate::VectorDocument> {
+        let RadialVectorJob {
+            chart,
+            size,
+            scale,
+            frame,
+            mut out,
+        } = job;
+        self.write_vector_rest(&chart, size, scale, &frame, image, out.out())?;
+        out.finish()
+    }
+
+    /// Run `submit` inside the export's error scopes (native: around the
+    /// submission; browser: popped before returning) and wrap its job.
+    fn submitted_ticket(
+        &self,
+        submit: impl FnOnce() -> crate::Result<RadialRgbaJob>,
+    ) -> crate::Result<crate::ExportTicket> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let job = crate::renderer::native_export_scoped_blocking(
+            self.gpu.device(),
+            submit,
+            std::convert::identity,
+        )?;
+        #[cfg(target_arch = "wasm32")]
+        let mut job = submit()?;
+        #[cfg(target_arch = "wasm32")]
+        let draw = job
+            .scopes
+            .take()
+            .map(crate::renderer::BrowserErrorScopes::request_all);
+        let ticket = RadialTicket {
+            job,
+            gpu: self.gpu.clone(),
+            format: self.pipelines.format,
+        };
+        Ok(crate::ExportTicket::radial(
+            ticket,
+            self.gpu.health().clone(),
+            #[cfg(target_arch = "wasm32")]
+            draw,
+        ))
+    }
+}
+
+impl RadialTicket {
+    /// Wait for the map, read the image and end the export as
+    /// [`RadialCache::render_rgba`] does.
+    pub(crate) async fn resolve(mut self) -> crate::Result<RasterImage> {
+        let waited = self
+            .job
+            .readback
+            .wait()
+            .await
+            .map_err(radial_readback_error);
+        self.finish(waited)
+    }
+
+    /// [`Self::resolve`], polling the device on this thread.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn resolve_blocking(mut self) -> crate::Result<RasterImage> {
+        let waited = self
+            .job
+            .readback
+            .wait_blocking()
+            .map_err(radial_readback_error);
+        self.finish(waited)
+    }
+
+    fn finish(self, waited: crate::Result<()>) -> crate::Result<RasterImage> {
+        let result = waited.and_then(|()| rgba_finish(self.job, self.format));
+        crate::renderer::retire_on_completion(self.gpu.ledger(), self.gpu.queue());
+        let image = result?;
+        self.gpu.health().check()?;
+        Ok(image)
     }
 }

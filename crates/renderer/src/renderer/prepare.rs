@@ -3,19 +3,24 @@
 //! their signatures. #46 splits this per data kind into data_render/.
 
 mod arc;
+mod cartoon;
 mod contour;
 pub(in crate::renderer) mod energy_levels;
 mod field;
 mod layers;
+mod molecule;
 mod stream;
 pub(in crate::renderer) mod value_label;
 mod value_map;
 mod vector;
 use super::*;
 pub(in crate::renderer) use arc::*;
+pub(in crate::renderer) use cartoon::*;
 pub(in crate::renderer) use contour::*;
 pub(in crate::renderer) use energy_levels::*;
 pub(in crate::renderer) use field::*;
+pub(in crate::renderer) use layers::{genomic_group0, genomic_segments, polygon_params};
+pub(in crate::renderer) use molecule::*;
 pub(in crate::renderer) use value_label::*;
 pub(in crate::renderer) use value_map::*;
 pub(in crate::renderer) use vector::*;
@@ -99,7 +104,10 @@ pub(super) struct PrepareContext<'a> {
     pub(super) field_bgl: &'a wgpu::BindGroupLayout,
     pub(super) surface_bgl: &'a wgpu::BindGroupLayout,
     pub(super) region_bgl: &'a wgpu::BindGroupLayout,
+    /// Group 2 of the polygon entries (`create_polygon_bind_group_layout`).
+    pub(super) polygon_bgl: &'a wgpu::BindGroupLayout,
     pub(super) vector_bgl: &'a wgpu::BindGroupLayout,
+    pub(super) molecule_bgl: &'a wgpu::BindGroupLayout,
     pub(super) category_bar_data_bgl: &'a wgpu::BindGroupLayout,
     /// Group 3 of the parallel entries (`create_parallel_data_bind_group_layout`).
     pub(super) parallel_bgl: &'a wgpu::BindGroupLayout,
@@ -120,18 +128,34 @@ pub(super) struct PrepareContext<'a> {
     pub(super) field_cache: &'a mut HashMap<String, FieldScratch>,
     pub(super) value_map_cache: &'a mut HashMap<String, ValueMapScratch>,
     pub(super) vector_cache: &'a mut HashMap<String, VectorScratch>,
+    pub(super) molecule_cache: &'a mut HashMap<String, MoleculeScratch>,
+    pub(super) cartoon_cache: &'a mut HashMap<String, CartoonScratch>,
     pub(super) contour_cache: &'a mut HashMap<String, ScratchEntry>,
     pub(super) arc_cache: &'a mut HashMap<String, Vec<ArcResultEntry>>,
     pub(super) texture_bgl: &'a wgpu::BindGroupLayout,
+    /// The annotation marks' layout (#603).
+    pub(super) mark_bindings: &'a crate::annotation_marks::MarkBindings,
     pub(super) target_sample_count: u32,
     pub(super) resident_displays: &'a mut Vec<ResidentDisplay>,
     pub(super) resident_display_serial: &'a mut u64,
     pub(super) ink_masks: &'a mut Vec<InkMask>,
-    /// The registered chart each item of an on-screen prepare draws, in
-    /// item order: its panels' ink masks are kept (#381; drawn by the first
-    /// pick that reads them, #692). Empty for every
-    /// other preparation (a pick's, a host-owned chart's, an export's).
+    pub(super) ink_mask_pipeline: &'a mut Option<InkMaskPipeline>,
+    /// The hexagonal lattice check's pipeline (#692), created by the first
+    /// hexagonal grid prepared.
+    pub(super) hex_lattice_pipeline: &'a mut Option<data_render::hex_lattice::HexLatticePipeline>,
+    pub(super) health: &'a DeviceHealth,
+    /// The registered chart each item of a pick's ink preparation draws,
+    /// in item order (#381, #569): its panels' stale ink masks are drawn,
+    /// and no resident display is. Empty for every other preparation (the
+    /// screen's, a host-owned chart's, an export's).
     pub(super) ink_charts: &'a [ChartId],
+    /// The canvas texels the pick of an ink preparation reads (#692,
+    /// [`crate::gpu_pick::InkRead::bounds`]): each mask is drawn only in a
+    /// box around them. `None` draws whole masks.
+    pub(super) ink_window: Option<[i64; 4]>,
+    /// Counts the panels whose ink mask a preparation drew. Test support.
+    #[cfg(any(test, feature = "test-internals"))]
+    pub(super) ink_mask_draws: &'a mut u64,
     /// The registered chart each item of an on-screen prepare draws and
     /// the revisions its value labels are keyed by, in item order (#443).
     /// Empty for a host-held chart's and an export's preparation, whose
@@ -140,6 +164,11 @@ pub(super) struct PrepareContext<'a> {
     pub(super) contour_label_pipelines: &'a mut Option<crate::gpu_contour::ContourLabelPipelines>,
     pub(super) arc_pipelines: &'a mut Option<data_render::line_arc::ArcScanPipelines>,
     pub(super) surface_format: wgpu::TextureFormat,
+    /// Whether a 3D panel's lighting post pass (#564) may be compiled and
+    /// drawn in this preparation: always natively; in a browser once the
+    /// compile queue has compiled it, so the frame draws without the effect
+    /// until then and never waits for it.
+    pub(super) lighting_ready: bool,
     pub(super) renderer_identity: u64,
     pub(super) target_pipeline_generation: u64,
     #[cfg(test)]
@@ -235,11 +264,59 @@ impl PrepareContext<'_> {
             self.surface_format,
             items,
         );
+        self.pipelines.ensure_molecule_pipelines(
+            &self.device,
+            self.pipeline_cache.as_ref(),
+            [
+                &self.transform_bgl,
+                &self.style_bgl,
+                self.molecule_bgl,
+                self.surface_bgl,
+            ],
+            self.surface_format,
+            items,
+        );
+        self.pipelines.ensure_cartoon_pipelines(
+            &self.device,
+            self.pipeline_cache.as_ref(),
+            [
+                &self.transform_bgl,
+                &self.style_bgl,
+                self.molecule_bgl,
+                self.surface_bgl,
+            ],
+            self.surface_format,
+            items,
+        );
+        if self.lighting_ready {
+            self.pipelines.ensure_lighting_pipeline(
+                &self.device,
+                self.pipeline_cache.as_ref(),
+                self.surface_format,
+                items,
+            );
+        }
+        self.pipelines.ensure_mark_pipeline(
+            self.device,
+            self.pipeline_cache.as_ref(),
+            self.mark_bindings,
+            self.surface_format,
+            items,
+        );
         self.pipelines.ensure_ternary_region_pipelines(
             &self.device,
             self.pipeline_cache.as_ref(),
             &self.transform_bgl,
             self.region_bgl,
+            self.surface_format,
+            items,
+        );
+        self.pipelines.ensure_polygon_pipelines(
+            &self.device,
+            self.pipeline_cache.as_ref(),
+            &self.transform_bgl,
+            self.data_selection_bgl,
+            self.polygon_bgl,
             self.surface_format,
             items,
         );
@@ -254,8 +331,10 @@ impl PrepareContext<'_> {
             items,
         );
         let mut grid_sources = self.ensure_field_scratches(items)?;
-        self.ensure_value_map_scratches(items, 1.0)?;
+        self.ensure_value_map_scratches(items, None)?;
         grid_sources.append(&mut self.ensure_vector_scratches(items, None)?);
+        grid_sources.append(&mut self.ensure_molecule_scratches(items)?);
+        grid_sources.append(&mut self.ensure_cartoon_scratches(items)?);
         let labels = value_label::ValueLabelSources {
             items: self.label_sources,
             group_sizes: &group_sizes,
@@ -287,10 +366,41 @@ impl PrepareContext<'_> {
         grid_sources.append(&mut contour_sources);
         grid_sources.append(&mut self.ensure_mesh_scratches(items, 1.0)?);
         self.prepare_arc_items(items, &mut panels)?;
-        let (mut prepared, column_sources) =
-            self.resolve_prepared_items(items, &panels, &self.pipelines)?;
-        self.attach_resident_displays(items, &mut prepared);
-        self.attach_ink_masks(source, &group_sizes, items, &prepared);
+        // A layer asked for a lane variant (#630) not created yet: create
+        // it and build the layers once more. A layer built only beside
+        // another (an area fill beside its line) asks on the next build, so
+        // build until no layer misses; each round creates a variant, so the
+        // rounds end.
+        let mut built = self.resolve_prepared_items(items, &panels, &self.pipelines)?;
+        while self.pipelines.has_missed_lanes()
+            && self.pipelines.ensure_missed_lanes_for_items(
+                &self.device,
+                self.pipeline_cache.as_ref(),
+                &self.transform_bgl,
+                &self.style_bgl,
+                &self.per_point_style_map_bgl,
+                self.point_value_map_bgl,
+                [self.surface_bgl, self.view3d_value_map_bgl],
+                &self.data_selection_bgl,
+                &self.field_bgl,
+                self.vector_bgl,
+                self.star_data_bgl,
+                self.category_bar_data_bgl,
+                self.parallel_bgl,
+                self.contour_label_pipelines.as_ref(),
+                self.surface_format,
+            )
+        {
+            built = self.resolve_prepared_items(items, &panels, &self.pipelines)?;
+        }
+        let (mut prepared, column_sources) = built;
+        if self.ink_charts.is_empty() {
+            self.attach_resident_displays(items, &mut prepared);
+        } else {
+            // A pick's ink preparation (#569) is never painted: it draws
+            // the masks and no composite.
+            self.attach_ink_masks(source, &group_sizes, items, &prepared);
+        }
         Ok(PreparedFrame {
             renderer_identity: self.renderer_identity,
             items: prepared,
@@ -347,6 +457,7 @@ impl PrepareContext<'_> {
                             && display.format == self.surface_format
                             && display.sample_count == self.target_sample_count
                             && display.depth.is_some() == probe.needs_depth_stencil()
+                            && display.depth_sampled == probe.lighting.is_some()
                     });
                     let i = match reusable {
                         Some(i) => {
@@ -357,13 +468,14 @@ impl PrepareContext<'_> {
                         }
                         None => {
                             let depth = key.camera.is_some() || key.stencil;
+                            let sampled = key.lighting.is_some();
                             let display = self.create_resident_display(
                                 Arc::downgrade(&item.view.content_revision),
                                 key,
                                 serial,
                                 w,
                                 h,
-                                depth,
+                                (depth, sampled),
                             );
                             match slot {
                                 Some(i) => {
@@ -396,6 +508,14 @@ impl PrepareContext<'_> {
                     let series_list: Vec<_> =
                         item.series.iter().map(PreparedSeries::layers).collect();
                     let own = item.own_piece_layers();
+                    // A 3D panel with outlines or ambient occlusion (#564):
+                    // its lighting pass follows the series and resolves.
+                    let lighting = display
+                        .key
+                        .lighting
+                        .as_ref()
+                        .zip(self.pipelines.lighting.as_ref())
+                        .zip(display.depth.as_ref());
                     draw_panel_composite(
                         encoder,
                         PanelCompositeTargets {
@@ -403,6 +523,7 @@ impl PrepareContext<'_> {
                             resolve: msaa.as_ref().map(|_| &target),
                             depth: depth.as_ref(),
                             depth_carried: None,
+                            post: lighting.is_some(),
                             clip: None,
                         },
                         (w, h),
@@ -410,6 +531,18 @@ impl PrepareContext<'_> {
                         super::composite::PieceSeries::of(&series_list, &own),
                         CompositeSteps::All,
                     );
+                    if let Some(((params, pipeline), depth)) = lighting {
+                        pipeline.record(
+                            self.device,
+                            self.gpu_ledger,
+                            encoder,
+                            msaa.as_ref().unwrap_or(&target),
+                            msaa.as_ref().map(|_| &target),
+                            depth,
+                            params,
+                            lighting_scissor(display.key.data_area, (w, h)),
+                        );
+                    }
                     i
                 }
             };
@@ -426,16 +559,16 @@ impl PrepareContext<'_> {
         }
     }
 
-    /// Bring the ink mask of every panel of each registered chart in
-    /// `source` ([`Self::ink_charts`]) up to this frame (#381), without
-    /// drawing it (#692): a panel whose data layer changed since its mask
-    /// was drawn gets the mask's new key, owners and texture and a
-    /// [`PendingInk`] of this frame's series, which the first pick that
-    /// reads the mask records ([`Renderer::record_pending_ink`]). A panel
-    /// whose key matches keeps its mask; a pending draw it still has moves
-    /// to this frame's series. `inputs` and `prepared` are the expanded
-    /// panels, `group_sizes` how many each source item drew as (empty when
-    /// none is layered). A panel that draws no data layer has no mask.
+    /// Draw the ink mask of every panel of each registered chart in
+    /// `source` ([`Self::ink_charts`]) whose data layer changed since its
+    /// mask was drawn (#381), for the pick that is about to read it
+    /// (#569): each series of the panel on its own into a
+    /// transient transparent target, as the resident display draws it, and
+    /// after each the resolve pass that writes its slot where it inked, so
+    /// the topmost owner is left. `inputs` and `prepared` are
+    /// the expanded panels, `group_sizes` how many each source item drew as
+    /// (empty when none is layered). A panel that draws no data layer has
+    /// no mask. All masks drawn here go out in one submission.
     pub(super) fn attach_ink_masks(
         &mut self,
         source: &[PanelDraw<'_>],
@@ -447,6 +580,9 @@ impl PrepareContext<'_> {
             return;
         }
         let max = self.caps.max_texture_dimension_2d;
+        let mut encoder: Option<wgpu::CommandEncoder> = None;
+        // Series passes recorded into the current command buffer.
+        let mut batched = 0usize;
         let mut first = 0;
         for (index, chart) in self.ink_charts.iter().enumerate() {
             let count = group_sizes.get(index).copied().unwrap_or(1);
@@ -467,21 +603,32 @@ impl PrepareContext<'_> {
                     }
                     continue;
                 };
-                let pending = PendingInk {
-                    series: Arc::clone(&item.series),
-                    piece_transforms: Arc::clone(&item.piece_transforms),
-                    pieces,
-                    depth: probe.needs_depth_stencil(),
-                    _transform_charge: Arc::clone(&item.view._transform_charge),
-                };
                 let panel_rect = item.view.panel_rect;
-                if let Some(slot) = slot.filter(|&slot| self.ink_masks[slot].key.matches(&probe)) {
+                // The texels of this panel the pick reads (#692).
+                let window = ink_window(
+                    self.ink_window,
+                    [i64::from(panel_rect.x), i64::from(panel_rect.y)],
+                    probe.size,
+                );
+                let current = slot.filter(|&slot| self.ink_masks[slot].key.matches(&probe));
+                if let Some(slot) = current {
                     let mask = &mut self.ink_masks[slot];
                     mask.panel_rect = panel_rect;
-                    // The same key draws the same mask: this frame's series
-                    // draw the parts a later pick reads outside its box.
-                    mask.pending = Some(pending);
-                    continue;
+                    let held = window.as_ref().is_none_or(|window| {
+                        mask.drawn
+                            .as_ref()
+                            .is_some_and(|drawn| ink_box_holds(drawn, window))
+                    });
+                    if held {
+                        continue;
+                    }
+                }
+                // The box this preparation draws; a panel the pick does not
+                // read takes the new key and draws nothing.
+                let clip = window.map(|window| ink_box(window, probe.size));
+                #[cfg(any(test, feature = "test-internals"))]
+                if clip.is_some() {
+                    *self.ink_mask_draws = self.ink_mask_draws.saturating_add(1);
                 }
                 let (w, h) = probe.size;
                 let key = ResidentDisplayKey::from_probe(
@@ -504,14 +651,14 @@ impl PrepareContext<'_> {
                         series_id: series.config.series_id.clone(),
                     })
                     .collect();
-                match reusable {
+                let mask = match reusable {
                     Some(slot) => {
                         let mask = &mut self.ink_masks[slot];
                         mask.key = key;
                         mask.panel_rect = panel_rect;
                         mask.owners = owners;
-                        mask.pending = Some(pending);
-                        mask.drawn = None;
+                        mask.drawn = clip;
+                        slot
                     }
                     None => {
                         let mask = InkMask {
@@ -528,36 +675,169 @@ impl PrepareContext<'_> {
                                 wgpu::TextureUsages::RENDER_ATTACHMENT
                                     | wgpu::TextureUsages::COPY_SRC,
                             ),
-                            pending: Some(pending),
-                            drawn: None,
+                            drawn: clip,
                         };
                         match slot {
-                            Some(slot) => self.ink_masks[slot] = mask,
-                            None => self.ink_masks.push(mask),
+                            Some(slot) => {
+                                self.ink_masks[slot] = mask;
+                                slot
+                            }
+                            None => {
+                                self.ink_masks.push(mask);
+                                self.ink_masks.len() - 1
+                            }
+                        }
+                    }
+                };
+                let Some(clip) = clip else {
+                    continue;
+                };
+                // The data layer, drawn as the resident display draws it,
+                // into targets that live until the submission completes.
+                let layer = self.panel_texture(
+                    "panel ink layer",
+                    (w, h),
+                    1,
+                    self.surface_format,
+                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                );
+                let msaa = (self.target_sample_count > 1).then(|| {
+                    self.panel_texture(
+                        "panel ink layer",
+                        (w, h),
+                        self.target_sample_count,
+                        self.surface_format,
+                        wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    )
+                });
+                let depth = probe.needs_depth_stencil().then(|| {
+                    create_composite_depth(
+                        self.device,
+                        self.gpu_ledger,
+                        (w, h),
+                        self.target_sample_count,
+                        false,
+                    )
+                });
+                let layer_view = layer.create_view(&Default::default());
+                let msaa_view = msaa
+                    .as_ref()
+                    .map(|texture| texture.create_view(&Default::default()));
+                let depth_view = depth
+                    .as_ref()
+                    .map(|texture| texture.create_view(&Default::default()));
+                let encoder = encoder.get_or_insert_with(|| {
+                    self.device
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("panel ink masks"),
+                        })
+                });
+                let series_list: Vec<_> = item.series.iter().map(PreparedSeries::layers).collect();
+                let own = item.own_piece_layers();
+                let all = super::composite::PieceSeries::of(&series_list, &own);
+                let pipeline = self.ink_mask_pipeline.get_or_insert_with(|| {
+                    InkMaskPipeline::new(self.device, self.pipeline_cache.as_ref())
+                });
+                let source = pipeline.source(self.device, &layer_view);
+                let mask_view = self.ink_masks[mask]
+                    .texture
+                    .create_view(&Default::default());
+                // A panel without series is cleared to no ink.
+                if series_list.is_empty() {
+                    pipeline.record(encoder, &source, &mask_view, 0, true, clip);
+                }
+                // Each series alone, in the frame's order: every series'
+                // fills, then every series' bodies. Its slot overwrites what
+                // was recorded before wherever it inks, so a marker over a
+                // later series' fill stays the owner. A 3D panel keeps its
+                // depth from pass to pass. A series with no fill skips the
+                // fill step.
+                let mut first = true;
+                for steps in [CompositeSteps::Fills, CompositeSteps::Bodies] {
+                    for (index, slot) in (0..series_list.len()).zip(1u32..) {
+                        let layers = &series_list[index];
+                        if steps == CompositeSteps::Fills
+                            && layers.area.is_none()
+                            && layers.region.is_none()
+                        {
+                            continue;
+                        }
+                        draw_panel_composite(
+                            encoder,
+                            PanelCompositeTargets {
+                                color: msaa_view.as_ref().unwrap_or(&layer_view),
+                                resolve: msaa_view.as_ref().map(|_| &layer_view),
+                                depth: depth_view.as_ref(),
+                                depth_carried: Some(!first),
+                                post: false,
+                                clip: Some(clip),
+                            },
+                            (w, h),
+                            &pieces,
+                            all.series(index),
+                            steps,
+                        );
+                        pipeline.record(encoder, &source, &mask_view, slot, first, clip);
+                        first = false;
+                        // The passes go out in batches, so no command buffer
+                        // grows with the series count: a long one can trip
+                        // a driver's per-command-buffer time limit (Metal's
+                        // watchdog lost the device at 5,000 series in one).
+                        // The batch size is not a cap; every series is
+                        // recorded.
+                        batched += 1;
+                        if batched == INK_MASK_PASSES_PER_SUBMIT {
+                            let full = std::mem::replace(
+                                encoder,
+                                self.device.create_command_encoder(
+                                    &wgpu::CommandEncoderDescriptor {
+                                        label: Some("panel ink masks"),
+                                    },
+                                ),
+                            );
+                            self.queue.submit([full.finish()]);
+                            batched = 0;
                         }
                     }
                 }
             }
         }
+        if let Some(encoder) = encoder {
+            self.queue.submit([encoder.finish()]);
+        }
     }
 
-    /// [`panel_texture`] on this renderer's device and ledger.
+    /// A panel-sized texture charged to the device ledger: a multisampled
+    /// target when `sample_count` is above 1, a panel texture otherwise.
     fn panel_texture(
         &self,
         label: &'static str,
-        size: (u32, u32),
+        (w, h): (u32, u32),
         sample_count: u32,
         format: wgpu::TextureFormat,
         usage: wgpu::TextureUsages,
     ) -> TrackedTexture {
-        panel_texture(
-            self.device,
+        TrackedTexture::new(
             self.gpu_ledger,
-            label,
-            size,
-            sample_count,
-            format,
-            usage,
+            if sample_count > 1 {
+                GpuResourceKind::MsaaTarget
+            } else {
+                GpuResourceKind::PanelTexture
+            },
+            self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            }),
         )
     }
 
@@ -590,6 +870,18 @@ impl PrepareContext<'_> {
             height: item.data_area.height,
         };
         let pieces = item.data_pieces.relative_to(panel.x, panel.y)?;
+        let camera = panel_camera(input.chart_config, item.view.panel_rect);
+        // The lighting pass (#564), once its pipeline exists for the target.
+        let lighting = camera
+            .as_ref()
+            .filter(|_| self.pipelines.lighting.is_some())
+            .and_then(|camera| {
+                data_render::lighting::lighting_params(
+                    input.chart_config,
+                    input.view.display_scale,
+                    camera,
+                )
+            });
         let probe = ResidentDisplayProbe {
             size: (w, h),
             data_area,
@@ -600,8 +892,9 @@ impl PrepareContext<'_> {
             columns: self.panel_columns(item.column_fingerprint, input.series),
             pool_layout_generation: self.pool.layout_generation(),
             target_pipeline_generation: self.target_pipeline_generation,
-            camera: panel_camera(input.chart_config, item.view.panel_rect),
+            camera,
             stencil: panel_stencil(input.chart_config, input.series),
+            lighting,
         };
         Some((probe, pieces))
     }
@@ -636,8 +929,8 @@ impl PrepareContext<'_> {
 
     /// A panel-sized composite target in the surface format and sample
     /// count, bound for the blit like a raster layer, with a depth-stencil
-    /// attachment when `depth` (a 3D panel, or a ternary panel with a
-    /// region fill).
+    /// attachment when `depth.0` (a 3D panel, or a ternary panel with a
+    /// region fill), which the lighting pass reads when `depth.1` (#564).
     pub(super) fn create_resident_display(
         &self,
         view: std::sync::Weak<std::sync::atomic::AtomicU64>,
@@ -645,7 +938,7 @@ impl PrepareContext<'_> {
         serial: u64,
         w: u32,
         h: u32,
-        depth: bool,
+        (depth, sampled): (bool, bool),
     ) -> ResidentDisplay {
         let target = |sample_count: u32, usage: wgpu::TextureUsages| {
             TrackedTexture::new(
@@ -687,6 +980,7 @@ impl PrepareContext<'_> {
                 self.gpu_ledger,
                 (w, h),
                 self.target_sample_count,
+                sampled,
             )
         });
         let bind_group = data_render::create_texture_bind_group(
@@ -696,6 +990,7 @@ impl PrepareContext<'_> {
             self.sampler,
         );
         ResidentDisplay {
+            depth_sampled: sampled && depth.is_some(),
             depth,
             view,
             key,
@@ -742,6 +1037,7 @@ impl PrepareContext<'_> {
                 item.view,
                 item.chart_config,
                 item.series,
+                item.bar_slots,
                 pipelines,
                 products,
                 styled,
@@ -760,12 +1056,14 @@ impl PrepareContext<'_> {
                     .map(|area| area.0)
                     .unwrap_or(item.view.panel_rect),
             );
-            let piece_transforms = self.piece_transforms(item.chart_config, &data_pieces);
+            let piece_transforms =
+                self.piece_transforms(item.chart_config, item.view, &data_pieces);
             prepared.push(PreparedItem {
                 view: PreparedView::capture(
                     item.view,
                     prepared_arc.view_revision,
                     item.chart_config.annotations.visible,
+                    pipelines.marks.as_ref(),
                 ),
                 data_area: item
                     .chart_config
@@ -773,12 +1071,12 @@ impl PrepareContext<'_> {
                     .map(|area| area.0)
                     .unwrap_or(item.view.panel_rect),
                 data_pieces,
-                piece_transforms: Arc::new(piece_transforms),
+                piece_transforms,
                 axis_pipeline: pipelines.axis.clone(),
                 // In drawing order (#357): a range link series listed
                 // after its bars draws under them. The ink mask's owners
                 // and the pick's paint order follow the same order.
-                series: Arc::new({
+                series: {
                     let mut layers = layers;
                     if layers.len() != item.series.len()
                         || prepared_arc.series.len() < item.series.len()
@@ -799,7 +1097,7 @@ impl PrepareContext<'_> {
                         )
                     })
                     .collect()
-                }),
+                },
                 stream_display: None,
                 resident_display: None,
                 column_fingerprint,
@@ -814,6 +1112,7 @@ impl PrepareContext<'_> {
     fn piece_transforms(
         &self,
         config: &crate::config::Config,
+        #[cfg_attr(not(feature = "genomic"), allow(unused_variables))] view: &ChartView,
         pieces: &super::composite::DataPieces,
     ) -> [Option<super::frame::PieceTransform>; super::composite::MAX_DATA_PIECES] {
         let mut out = super::frame::no_piece_transforms();
@@ -840,9 +1139,23 @@ impl PrepareContext<'_> {
                 self.transform_bgl,
                 &buffer,
             );
+            // A genomic layer draws the piece with its transform beside the
+            // panel's start table (#645).
+            #[cfg(feature = "genomic")]
+            let genomic_bind_group = view.genomic.as_ref().map(|genomic| {
+                data_render::create_genomic_transform_bind_group(
+                    self.device,
+                    &data_render::create_genomic_transform_bind_group_layout(self.device),
+                    &buffer,
+                    genomic.buffer(),
+                )
+            });
+            #[cfg(not(feature = "genomic"))]
+            let genomic_bind_group = None;
             *slot = Some(super::frame::PieceTransform {
                 _buffer: buffer,
                 bind_group,
+                genomic_bind_group,
             });
         }
         out
@@ -954,48 +1267,14 @@ pub(super) fn panel_stencil(config: &Config, series: &[Series<'_>]) -> bool {
             .any(|series| series.config.render_type.ternary_region().is_some())
 }
 
-/// A panel-sized texture charged to the device ledger: a multisampled
-/// target when `sample_count` is above 1, a panel texture otherwise.
-pub(super) fn panel_texture(
-    device: &wgpu::Device,
-    ledger: &Arc<crate::gpu_memory::GpuLedger>,
-    label: &'static str,
-    (w, h): (u32, u32),
-    sample_count: u32,
-    format: wgpu::TextureFormat,
-    usage: wgpu::TextureUsages,
-) -> TrackedTexture {
-    TrackedTexture::new(
-        ledger,
-        if sample_count > 1 {
-            GpuResourceKind::MsaaTarget
-        } else {
-            GpuResourceKind::PanelTexture
-        },
-        device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(label),
-            size: wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage,
-            view_formats: &[],
-        }),
-    )
-}
-
 /// The depth-stencil attachment of a 3D panel's composite, charged with
-/// the composite.
+/// the composite; the lighting pass (#564) reads it when `sampled`.
 pub(super) fn create_composite_depth(
     device: &wgpu::Device,
     ledger: &Arc<crate::gpu_memory::GpuLedger>,
     (w, h): (u32, u32),
     sample_count: u32,
+    sampled: bool,
 ) -> TrackedTexture {
     TrackedTexture::new(
         ledger,
@@ -1015,7 +1294,11 @@ pub(super) fn create_composite_depth(
             sample_count,
             dimension: wgpu::TextureDimension::D2,
             format: data_render::surface_mesh::DEPTH_STENCIL_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: if sampled {
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING
+            } else {
+                wgpu::TextureUsages::RENDER_ATTACHMENT
+            },
             view_formats: &[],
         }),
     )
@@ -1025,7 +1308,7 @@ pub(super) fn create_composite_depth(
 /// before it is submitted and the next one begins: a batching parameter of
 /// the recording, so a mask's work does not grow one command buffer with
 /// the series count. Every series is recorded whatever the count (rule 10).
-pub(super) const INK_MASK_PASSES_PER_SUBMIT: usize = 64;
+const INK_MASK_PASSES_PER_SUBMIT: usize = 64;
 
 /// Which steps of a panel's data a composite pass draws: every step, or
 /// one of the two the frame draws in order, the fills (with the ternary
@@ -1051,10 +1334,22 @@ pub(super) struct PanelCompositeTargets<'t> {
     /// and the export) clears it and discards it after the pass. A flat
     /// panel's stencil is always cleared and discarded.
     pub(super) depth_carried: Option<bool>,
+    /// A 3D panel's lighting pass follows (#564): the colour target is
+    /// stored unresolved and the depth stored, both for that pass, which
+    /// resolves. False draws exactly as before.
+    pub(super) post: bool,
     /// The ink mask's box (#692): the pass draws only inside it, in panel
     /// pixels, so the fragments the pick never reads are not shaded. `None`
     /// (the resident display and the export) draws the whole data area.
     pub(super) clip: Option<Rect>,
+}
+
+/// The lighting pass's scissor (#564): the panel's data area, relative to
+/// the panel and clamped to its `(w, h)` composite, as `[x, y, w, h]`.
+pub(super) fn lighting_scissor(area: Rect, (w, h): (u32, u32)) -> [u32; 4] {
+    let x = area.x.min(w);
+    let y = area.y.min(h);
+    [x, y, area.width.min(w - x), area.height.min(h - y)]
 }
 
 /// Draw one panel's bodies into its composite: cleared, scissored to the
@@ -1128,7 +1423,9 @@ pub(super) fn draw_panel_composite(
             .enumerate()
             .filter_map(|(k, piece)| Some((cut(piece)?, series.piece(k))))
     };
-    let final_store = if targets.resolve.is_some() {
+    // A lighting pass that follows resolves the target itself (#564).
+    let resolve = targets.resolve.filter(|_| !targets.post);
+    let final_store = if resolve.is_some() {
         wgpu::StoreOp::Discard
     } else {
         wgpu::StoreOp::Store
@@ -1139,7 +1436,7 @@ pub(super) fn draw_panel_composite(
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: targets.color,
                 depth_slice: None,
-                resolve_target: if two_passes { None } else { targets.resolve },
+                resolve_target: if two_passes { None } else { resolve },
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                     store: if two_passes {
@@ -1161,7 +1458,7 @@ pub(super) fn draw_panel_composite(
                         } else {
                             wgpu::LoadOp::Clear(1.0)
                         },
-                        store: if carried.is_some() {
+                        store: if carried.is_some() || targets.post {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard
@@ -1198,7 +1495,7 @@ pub(super) fn draw_panel_composite(
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: targets.color,
                 depth_slice: None,
-                resolve_target: targets.resolve,
+                resolve_target: resolve,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Load,
                     store: final_store,

@@ -62,10 +62,11 @@ host crates you use (the repository's egui examples are a separate
 # winit standalone
 winit = "0.30"
 
-# egui embedded
-eframe    = { version = "0.37", default-features = false, features = ["wgpu", "x11", "wayland"] }
-egui      = "0.37"
-egui-wgpu = "0.37"
+# egui embedded: the egui_figure widgets (crates/egui), or the raw pattern below
+egui_figure = "0.1"
+eframe     = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
+egui       = "0.38"
+egui-wgpu  = "0.38"
 ```
 
 The X11/Wayland features above enable Linux window creation; select the Linux
@@ -395,14 +396,23 @@ an edit.
 
 ### egui integration pattern (summary)
 
+Most egui apps use the [egui_figure](https://github.com/shim9610/figgy/blob/master/crates/egui/README.md)
+crate instead (#566), used as egui_plot's plots are: `Plot` for lines, points,
+bars, box plots, candles, bands, histograms, heatmaps and annotations,
+`PolarPlot`, `RadarChart` and `PieChart` for polar axes, radar polygons and
+pies, `Plot3D` for surfaces, 3D lines and 3D points, and `MonotonicPlot` for live monotonic plots, with egui_plot's navigation and
+figgy's interactions, and styles that follow `egui::Visuals`. The crate is built on the pattern below,
+which stays the low-level path for hosts that drive the renderer
+themselves.
+
 The frame is split to match host callback shapes: every mutation lives in
 `Renderer::prepare` (`&mut self`), pure command recording lives in
 `Renderer::paint_prepared` (`&self`) — so the paint callback needs no
 `Mutex` around the renderer:
 
 ```rust
-// Sketch: parameter types are elided; see examples/egui/examples/egui_embed.rs
-// in the repository for the full code.
+// Sketch: parameter types are elided; see crates/egui/src/paint.rs in the
+// repository for the full code.
 // stored in CallbackResources as plain FiggyState
 struct FiggyState { renderer: renderer::Renderer, panels: Vec<PanelEntry> }
 struct PanelEntry { /* chart, view, … */ prepared: Option<renderer::PreparedFrame> }
@@ -581,7 +591,8 @@ The one-shot `Renderer::paint(&mut self, …)` is for hosts that own
 the renderer exclusively during their frame (winit loop, wasm wrapper): it
 runs both phases back to back.
 
-Full version: [egui_embed.rs](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/egui_embed.rs). Every
+Full version: egui_figure's [paint callback](https://github.com/shim9610/figgy/blob/master/crates/egui/src/paint.rs),
+and the raw [ssot_lab.rs](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/ssot_lab.rs). Every
 egui example prepares each panel inside its own frame guard, dropped at the
 end of the callback: egui records no figgy command until every callback has
 prepared and submits each frame before the next one prepares, so nothing
@@ -908,6 +919,21 @@ Beyond lines, scatter, error bars, histograms, heatmaps and contours:
   (three vertex rows per triangle, from a `Vec<u32>`); the renderer never
   triangulates. [Guide](TRIMESH.md) and the `TriMesh` / `TriSurface`
   playground scenes.
+- **Molecules**: `DataRenderType::Molecule` draws atoms as spheres and the
+  bonds the host gives as cylinders in the box of a 3D chart, as
+  ball-and-stick, spacefill or licorice, coloured by element, chain,
+  residue, value or one colour. Upload the atom coordinates, the atomic
+  numbers and two bond index columns (`MoleculeBonds::new(from, to)`, a
+  `Vec<u32>` each); the renderer never infers a bond. [Guide](MOLECULE.md)
+  and the `molecule_dna` example.
+- **Cartoons**: `DataRenderType::Cartoon` draws the backbone trace of
+  proteins and nucleic acids in the box of a 3D chart: a coil tube, helix
+  ribbons or cylinders, strand arrows and a nucleic tube, built in the
+  vertex shader from the trace on every draw. Upload one trace atom per
+  residue (`x_column`, `y_column`, `z_column`), the host's
+  secondary-structure codes (`SecondaryStructure::code`) and optionally a
+  chain column; draw bases and ligands beside it with a molecule series.
+  [Guide](MOLECULE.md#cartoon) and the `cartoon_complex` example.
 - **Overlay axes, subplots and annotations**: each overlay layer draws its series
   over the same plot, against its own right-hand Y axis or the parent's
   (`link_y`), and the parent's X axis or one of its own on the top side
@@ -1461,6 +1487,50 @@ left out. The colourbar ramp and the
 Milkyway backdrop are images too; the Milkyway glow is not drawn. Selection
 boxes are never drawn, as in the PNG export.
 
+`ExportOptions::with_vector_data(VectorData::Marks)` writes the data marks
+of an SVG or PDF export as vector content instead of the data image
+([#752](https://github.com/shim9610/figgy/issues/752)). The GPU places and
+styles each mark with the draw's own shader code, so the file shows what the
+PNG draws. These series are written as marks: xy series with markers
+(every shape, style tables, overrides, colour and size maps, and their
+picked rings), lines (solid or dashed, linear or stepped, with a gap where
+a sample is missing), area fills to a baseline or to another series, error
+bars (with their style table), stems, histograms (bins with their border,
+and the envelope of bins narrower than a pixel), category bars and range
+bars (rounded corners, outlines, whiskers, connectors and progress fades),
+box plots (bodies with their notch, whiskers, caps, medians, means and
+outliers), violins (symmetric or split, with their outline) and their raw
+points, and the picked highlight of each. A solid opaque line is one path;
+a translucent line or error bar writes each piece as its own path, so the
+overlaps blend twice, as they do in the PNG. A fill is one path per chunk
+of pieces, so where a fill to another series crosses itself the overlap
+blends once instead of twice. A bar is written flat: a bar material other
+than `Material::Flat` fails with `FiggyError::VectorDataUnsupported`. A
+picked bar's, box's or violin's emphasis is written by writing what lies
+under its inside again, clipped to it, with every colour brightened by the
+emphasis, so marks drawn over it (a median, a mean, raw points) stay
+visible, and overlapping highlights add up as in the PNG; where the
+background shows through, it is white at the emphasis as its opacity, a
+little dimmer than the PNG's sum over a light colour. A box plot is
+written flat and without value labels: a box material other than
+`Material::Flat`, or value labels with text, fails with
+`FiggyError::VectorDataUnsupported`. A picked violin's or box's emphasis
+costs one more pass over the panel's layers for each earlier highlight it
+overlaps, doubling with each. The marks are read back in chunks of
+`VECTOR_MARKS_CHUNK_BYTES` (4 MiB), so a series of any length is written
+whole. A document with any other series kind, a polar, ternary or 3D chart,
+or a draw style other than `Precise` fails with
+`FiggyError::VectorDataUnsupported`, and so does a radial chart's export,
+whose slices are an image (its `series_id` is empty, #792); the default,
+`VectorData::Image`, writes the same bytes as before, except that a panel
+group without series no longer carries an empty data image. The PDF holds the same marks as the SVG: a
+marker is written as its outline's path, and each emphasis pass is a
+transparency group drawn inside the picked region's clip, so the clip's
+antialiased edge applies to the pass once, as an SVG clips a group. On a
+web page, `exportSvg(scale, { vectorData: "marks" })` and
+`exportPdf(scale, { vectorData: "marks" })` ask for the same
+([WASM.md](WASM.md)).
+
 The SVG's `viewBox` is in physical pixels and its `width` / `height`, like
 the PDF page, are the logical size in points (1 px = 0.75 pt), so a 2x export
 has the same page size with twice the image resolution. `scale` is clamped
@@ -1531,10 +1601,11 @@ wgpu     = "30"
 # winit standalone
 winit = "0.30"
 
-# egui 임베드
-eframe    = { version = "0.37", default-features = false, features = ["wgpu", "x11", "wayland"] }
-egui      = "0.37"
-egui-wgpu = "0.37"
+# egui 임베드: egui_figure 위젯(crates/egui) 또는 아래의 직접 통합 패턴
+egui_figure = "0.1"
+eframe     = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
+egui       = "0.38"
+egui-wgpu  = "0.38"
 ```
 
 위 egui 설정의 `x11`·`wayland` 기능은 Linux에서 창을 만들 때 쓴다. 호스트 환경에 맞는
@@ -1799,11 +1870,16 @@ cargo run --locked --release --manifest-path examples/egui/Cargo.toml --example 
 
 ### egui 통합 패턴 (요약)
 
+대부분의 egui 앱은 [egui_figure](https://github.com/shim9610/figgy/blob/master/crates/egui/README.md)
+크레이트를 쓰면 된다(#566). egui_plot처럼 쓴다. 실시간 단조 플롯은 `MonotonicPlot`으로, 선·산점·막대·상자 그림·캔들·밴드·히스토그램·히트맵·주석은 `Plot`으로, 극좌표·레이더·파이 차트는 `PolarPlot`·`RadarChart`·`PieChart`로, 3D 곡면·선·점은 `Plot3D`로 그린다. egui_plot의 이동·확대 기능과
+figgy 상호작용을 함께 지원하고, 스타일은 `egui::Visuals`를 따른다. 이 크레이트는 아래 패턴 위에 만들었으며,
+렌더러를 직접 다루는 호스트에게는 아래 패턴이 저수준 경로로 남는다.
+
 호스트의 콜백 구조에 맞춰 프레임 준비와 명령 기록을 나눈다. 상태 변경은 `Renderer::prepare`가 `&mut self`로 수행하고, `Renderer::paint_prepared`는 `&self`로 그리기 명령만 기록한다. 따라서 paint 콜백에서 렌더러를 `Mutex`로 감쌀 필요가 없다.
 
 ```rust
 // 개요 코드다. 매개변수 타입은 생략했으며 전체 코드는 저장소의
-// examples/egui/examples/egui_embed.rs에 있다.
+// crates/egui/src/paint.rs에 있다.
 // FiggyState를 Mutex 없이 CallbackResources에 그대로 저장한다
 struct FiggyState { renderer: renderer::Renderer, panels: Vec<PanelEntry> }
 struct PanelEntry { /* chart, view, … */ prepared: Option<renderer::PreparedFrame> }
@@ -1912,7 +1988,7 @@ let data_corner = to_target([data_area.x as f32, data_area.y as f32]);
 
 토큰으로 기록한 명령 버퍼는 그 토큰의 `ChartView`를 다시 바꾸기 전에 제출해야 한다. `refresh_axis`, `update_transform`, 같은 뷰로 실행하는 다음 `prepare`가 여기에 해당한다. 렌더러는 기록하기 전에 오래된 입력을 거부하지만, 호스트에 넘어간 명령 버퍼는 검사하거나 순서를 정할 수 없다.
 
-winit 루프나 WASM 래퍼처럼 프레임 동안 렌더러를 단독으로 사용하는 호스트는 두 단계를 연속 실행하는 `Renderer::paint(&mut self, …)`를 사용하면 된다. 전체 예제는 [egui_embed.rs](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/egui_embed.rs)를 참고한다. egui 예제는 모두 패널마다 프레임 가드 안에서 prepare하고 콜백이 끝날 때 가드를 해제한다. egui는 모든 콜백의 prepare가 끝나기 전에는 figgy 명령을 기록하지 않고, 다음 프레임을 준비하기 전에 각 프레임을 제출하므로 가드가 회수하는 자원을 참조하는 기록은 없다. 자기 `queue.submit` 뒤에 프레임을 끝내는 호스트는 [tools/playground/src/main.rs](https://github.com/shim9610/figgy/blob/master/tools/playground/src/main.rs)에서 볼 수 있다.
+winit 루프나 WASM 래퍼처럼 프레임 동안 렌더러를 단독으로 사용하는 호스트는 두 단계를 연속 실행하는 `Renderer::paint(&mut self, …)`를 사용하면 된다. 전체 코드는 egui_figure의 [paint 콜백](https://github.com/shim9610/figgy/blob/master/crates/egui/src/paint.rs)과 직접 통합 패턴을 쓰는 [ssot_lab.rs](https://github.com/shim9610/figgy/blob/master/examples/egui/examples/ssot_lab.rs)를 참고한다. egui 예제는 모두 패널마다 프레임 가드 안에서 prepare하고 콜백이 끝날 때 가드를 해제한다. egui는 모든 콜백의 prepare가 끝나기 전에는 figgy 명령을 기록하지 않고, 다음 프레임을 준비하기 전에 각 프레임을 제출하므로 가드가 회수하는 자원을 참조하는 기록은 없다. 자기 `queue.submit` 뒤에 프레임을 끝내는 호스트는 [tools/playground/src/main.rs](https://github.com/shim9610/figgy/blob/master/tools/playground/src/main.rs)에서 볼 수 있다.
 
 ### GPU 결과: 비동기, 동기, 확인
 
@@ -2178,6 +2254,16 @@ let title = RichText::from_tex(r"$E = mc^2$", Color::BLACK, 18.0, "")?;
   `Renderer::upsert_triangles(id, &TriangleSource { indices })`로 올린다(삼각형마다 정점
   번호 세 개, `Vec<u32>`). 렌더러는 삼각분할을 하지 않는다. [가이드](TRIMESH.md)와
   플레이그라운드의 `TriMesh`, `TriSurface` 장면.
+- **분자**: `DataRenderType::Molecule`은 3D 차트의 상자 안에 원자를 구로, 호스트가 준 결합을
+  원기둥으로 그린다. 표현은 ball-and-stick, spacefill, licorice이고 색은 원소, 체인, 잔기, 값,
+  단색 중 하나를 쓴다. 원자 좌표와 원자 번호, 결합 인덱스 컬럼 두 개(`MoleculeBonds::new(from, to)`,
+  각각 `Vec<u32>`)를 올린다. 렌더러는 결합을 추론하지 않는다. [가이드](MOLECULE.md)와
+  `molecule_dna` 예제.
+- **카툰**: `DataRenderType::Cartoon`은 3D 차트의 상자 안에 단백질과 핵산의 골격 추적선을 코일 튜브,
+  나선 리본이나 원기둥, 가닥 화살표, 핵산 튜브로 그린다. 모양은 그리기마다 정점 셰이더가 추적선에서
+  만든다. 잔기마다 추적 원자 좌표 하나와 호스트가 정한 2차 구조 코드(`SecondaryStructure::code`),
+  선택적으로 체인 컬럼을 올린다. 염기와 리간드는 옆에 분자 시리즈로 그린다.
+  [가이드](MOLECULE.md#cartoon)와 `cartoon_complex` 예제.
 - **오버레이 축·서브플롯·주석**: 오버레이 레이어는 같은 플롯 위에 시리즈를 그린다. Y는 오른쪽의
   자기 축이나 부모의 축(`link_y`)을, X는 부모의 축이나 위쪽의 자기 축(`link_x`)을 따르므로, 다른
   격자나 다른 시계로 기록한 시리즈도 자기 X 축을 가진 채 같은 플롯에 겹칠 수 있다. 서브플롯은 차트
@@ -2553,6 +2639,8 @@ std::fs::write("/tmp/out.pdf", pdf)?;
 데이터 층(채움, 선, 마커, 막대, 필드, 등고선, 벡터, 선택 강조, 값 라벨)은 `scale`배 해상도의 이미지로 넣으며, 이미지의 픽셀은 PNG 출력의 픽셀과 같다. 차트와 그 오버레이가 이미지 한 장이고, 서브플롯마다 한 장씩 더해진다. 에너지 준위 도표처럼 설정만으로 정의되는 시리즈도 PNG와 같은 배치로 벡터로 기록한다([#234](https://github.com/shim9610/figgy/issues/234)). 이 시리즈는 아래쪽의 다른 데이터와 위쪽 값 라벨 사이에 놓이므로, 이런 시리즈가 있는 차트나 서브플롯은 아래 데이터 이미지, 시리즈, 라벨 이미지 순으로 기록한다. 다른 시리즈가 하나도 없는 이미지는 넣지 않는다. 색상 막대의 색 띠와 Milkyway 배경도 이미지로 넣으며, Milkyway의 발광 효과는 그리지 않는다. PNG 출력과 마찬가지로 선택 상자는 그리지 않는다.
 
 SVG의 `viewBox`는 실제 픽셀 단위이고 `width`·`height`는 PDF 페이지처럼 논리 크기를 포인트로 나타낸다(1 px = 0.75 pt). 따라서 2배 출력은 페이지 크기가 같고 이미지 해상도만 두 배가 된다. `scale`은 PNG 출력과 같은 범위로 제한한다. `ExportOptions::with_clear`로 정한 배경색은 맨 아래에 사각형으로 그린다. 두 출력은 문서 전체를 받으며 `ExportOptions::panel`은 `FiggyError::InvalidConfig`로 거부한다. 출력 함수는 모두 비동기이고, 네이티브 호스트는 `_blocking` 함수도 쓸 수 있다([GPU 결과](#gpu-결과-비동기-동기-확인)). `WindowedRenderer`에도 같은 메서드가 있다. 스트리밍 원본을 쓰는 시리즈는 PNG 출력처럼 `FiggyError::ColumnNotResident`로 거부한다.
+
+`ExportOptions::with_vector_data(VectorData::Marks)`를 주면 SVG와 PDF 출력이 데이터 이미지 대신 데이터 마크를 벡터로 쓴다([#752](https://github.com/shim9610/figgy/issues/752)). 마크의 위치와 스타일은 그리기와 같은 셰이더 코드로 GPU가 정하므로, 파일에는 PNG에 그려지는 모습이 그대로 담긴다. 마크로 쓰는 시리즈는 xy 시리즈의 마커(모든 모양, 스타일 표, 개별 지정, 색·크기 매핑, 선택 링), 선(실선과 점선, 직선과 계단, 빠진 값은 끊김), 기준선이나 다른 시리즈까지의 면적 채우기, 에러바(스타일 표 포함), 줄기(stem), 히스토그램(테두리가 있는 막대와, 한 픽셀보다 좁은 막대의 외곽선), 범주 막대와 범위 막대(둥근 모서리, 테두리, 수염, 연결선, 진행 페이드), 박스 플롯(노치가 있는 몸통, 수염, 캡, 중앙값, 평균, 이상치), 바이올린(대칭과 반쪽, 외곽선 포함)과 원시 점, 그리고 각각의 선택 강조다. 불투명한 실선은 경로 하나로 쓴다. 반투명한 선과 에러바는 조각마다 경로를 따로 써서, PNG처럼 겹친 곳이 두 번 섞인다. 면적 채우기는 청크마다 경로 하나라서, 다른 시리즈까지의 채우기가 서로 교차해 겹치는 곳은 PNG와 달리 한 번만 섞인다. 막대는 평면 재질로 쓰며, `Material::Flat`이 아닌 재질은 `FiggyError::VectorDataUnsupported`로 거부한다. 선택한 막대, 박스, 바이올린의 강조는 그 안쪽 아래에 있는 것을 안쪽으로 잘라 다시 쓰면서 모든 색을 강조 밝기만큼 밝게 해서 쓴다. 그래서 위에 그려진 중앙값, 평균, 원시 점이 가려지지 않고, 겹친 강조는 PNG처럼 밝기가 더해진다. 겹친 이전 강조 하나마다 패널의 레이어를 다시 쓰는 횟수가 두 배가 된다. 박스 플롯은 평면 재질로, 값 라벨 없이 쓰며, `Material::Flat`이 아닌 재질이나 글자가 있는 값 라벨은 `FiggyError::VectorDataUnsupported`로 거부한다. 범위 막대의 진행 분할 너머처럼 배경이 비치는 곳은 강조 밝기를 불투명도로 한 흰색으로 써서, 밝은 색 위에서는 PNG보다 조금 덜 밝다. 마크는 `VECTOR_MARKS_CHUNK_BYTES`(4 MiB) 단위로 나눠 읽으므로 길이와 상관없이 모든 점을 쓴다. 그 밖의 시리즈 종류, 극좌표·삼원·3D 차트, `Precise`가 아닌 그리기 스타일이 있으면 `FiggyError::VectorDataUnsupported`로 실패한다. 원형 차트의 조각은 이미지라서, 원형 차트의 내보내기도 같은 오류로 실패한다(`series_id`는 빈 문자열, #792). 기본값 `VectorData::Image`는 이전과 같은 바이트를 쓰되, 시리즈가 없는 패널 묶음에는 빈 데이터 이미지를 더 이상 넣지 않는다. PDF에는 SVG와 같은 마크가 들어간다. 마커는 윤곽선 경로로 쓰고, 강조를 다시 쓰는 단계 하나하나는 선택한 영역의 클립 안에 그리는 투명 그룹이라서, SVG가 그룹을 자르듯 클립의 안티에일리어싱 가장자리가 그 단계 전체에 한 번만 적용된다. 웹 페이지에서는 `exportSvg(scale, { vectorData: "marks" })`와 `exportPdf(scale, { vectorData: "marks" })`로 같은 출력을 요청한다([WASM.md](WASM.md)).
 
 원형 차트는 `renderer.radial_chart(id)?.export_svg(size, options)`와 `export_pdf`(동기 버전 `export_svg_blocking` / `export_pdf_blocking`)로 내보낸다. 조각과 배경은 이미지 한 장이고, 제목, 라벨과 그 지시선, 분할 원을 잇는 선, 주석은 벡터로 기록한다. 내부 라벨은 모두 PNG에서와 같은 위치에 모든 조각 위로 그리며, 선택 상자는 그리지 않는다.
 

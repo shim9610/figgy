@@ -31,10 +31,31 @@ fn call(device: &JsValue, method: &str, desc: &JsValue) -> Result<JsValue, Strin
         .map_err(error)
 }
 
-/// Owned JS descriptors; never attach GPU handles to the process-wide metadata.
+/// Whether the render descriptor `desc` is a lane variant of a pair
+/// pipeline (#630): one of its vertex buffers holds a single 4-byte lane
+/// (`arrayStride` 4), which no pair pipeline binds. The browser's compiler
+/// leaves these out: they share their pair pipeline's label, so a queued
+/// variant would hold back every chart whose frame waits on that label,
+/// f64 charts included. The full prewarm creates them on the page's thread,
+/// and a frame that draws a single-lane column creates its variant.
+fn lane_variant(desc: &JsValue) -> Result<bool, String> {
+    let buffers = get(&get(desc, "vertex")?, "buffers")?;
+    if !Array::is_array(&buffers) {
+        return Ok(false);
+    }
+    for buffer in Array::from(&buffers).iter() {
+        if buffer.is_object() && get(&buffer, "arrayStride")?.as_f64() == Some(4.0) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Owned JS descriptors; never attach GPU handles to the process-wide
+/// metadata. Lane variants are left out ([`lane_variant`]).
 fn descriptors(source: &str, kind: &str) -> Result<Vec<JsValue>, String> {
     // A full module compiles to the pipelines of its basic twin, which the contract stores (#299).
-    let key = crate::gpu_compile::source_key(crate::shader_assembly::contract_source(source));
+    let key = crate::gpu_compile::source_key(&crate::shader_assembly::contract_source(source));
     CONTRACT.with(|contract| {
         let contract = contract.as_ref().map_err(|e| error(e.clone()))?;
         let mut out = Vec::new();
@@ -45,6 +66,9 @@ fn descriptors(source: &str, kind: &str) -> Result<Vec<JsValue>, String> {
                 continue;
             }
             let original = get(&p, "descriptor")?;
+            if kind == "render" && lane_variant(&original)? {
+                continue;
+            }
             let desc = js_sys::JSON::parse(
                 &js_sys::JSON::stringify(&original)
                     .map_err(error)?
@@ -182,7 +206,10 @@ pub(crate) async fn compute_with_constants(
 
 /// One WGSL source and the `(stage, pipeline label)` pairs its prewarm
 /// reports, in order.
-pub(crate) type RenderSource<'a> = (&'a str, &'a [(&'static str, &'static str)]);
+pub(crate) type RenderSource<'a> = (
+    std::borrow::Cow<'a, str>,
+    &'a [(&'static str, &'static str)],
+);
 
 /// Compile the render pipelines of `sources` that `feature` includes (all
 /// of them for `None`). Every `createRenderPipelineAsync` call of every
@@ -955,6 +982,34 @@ impl CompileQueue {
                 return Ok(());
             }
         }
+    }
+
+    /// Whether a compile of `set` in `scope` is still waiting or compiling
+    /// (#722): what [`Self::wait_scope`] would wait for. A failed compile
+    /// is not pending; the wait would end at once with it.
+    pub(crate) fn scope_pending(
+        &self,
+        set: crate::shader_assembly::ShaderSet,
+        scope: crate::compile_schedule::Scope,
+    ) -> bool {
+        matches!(self.0.borrow().schedule.scope_state(set, scope), Ok(true))
+    }
+
+    /// Whether a scheduled compile of `set` whose label `include` accepts
+    /// is still waiting or compiling, following supersessions (#722): what
+    /// [`Self::wait_for`] would wait for.
+    pub(crate) fn pending_where(
+        &self,
+        set: crate::shader_assembly::ShaderSet,
+        include: impl Fn(&str) -> bool,
+    ) -> bool {
+        let state = self.0.borrow();
+        (0..state.schedule.len()).any(|i| {
+            let compile = state.schedule.compile(i);
+            compile.set == set
+                && include(&compile.label)
+                && matches!(state.schedule.wait_step(i), WaitStep::Pending(_))
+        })
     }
 
     /// A handle on this queue that does not keep it alive (#315): once the

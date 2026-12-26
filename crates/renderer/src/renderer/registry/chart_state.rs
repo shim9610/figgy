@@ -15,7 +15,8 @@ impl Renderer {
         series: Vec<SeriesConfig>,
     ) -> Result<()> {
         let result = refuse_monotonic_series(&series)
-            .and_then(|()| self.set_chart_state_unreported(id, config, series));
+            .and_then(|()| self.set_chart_state_unreported(id, config, series))
+            .and_then(|()| self.sync_chart_map_links(id));
         self.reported(result)
     }
 

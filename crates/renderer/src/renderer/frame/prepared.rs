@@ -1,6 +1,7 @@
 //! Prepared series, views, items and frames.
 
 use super::*;
+use crate::renderer::composite::MarkLayerDraw;
 
 /// Complete owned draw packet for one series. Every pipeline, bind group,
 /// buffer, and column handle needed by paint is resolved during prepare.
@@ -18,6 +19,7 @@ pub(in crate::renderer) struct PreparedSeries {
     pub(in crate::renderer) floor: Option<PreparedSurfaceLayer>,
     pub(in crate::renderer) selected_surface: Option<PreparedSurfaceLayer>,
     pub(in crate::renderer) region: Option<PreparedTernaryRegionLayer>,
+    pub(in crate::renderer) polygon: Option<PreparedPolygonLayer>,
     pub(in crate::renderer) bar: Option<PreparedBarLayer>,
     pub(in crate::renderer) violin: Option<PreparedCategoryBarLayer>,
     pub(in crate::renderer) category_bars: Option<PreparedCategoryBarLayer>,
@@ -29,11 +31,19 @@ pub(in crate::renderer) struct PreparedSeries {
     pub(in crate::renderer) stem: Option<PreparedErrorBarLayer>,
     pub(in crate::renderer) line: Option<PreparedLineLayer>,
     pub(in crate::renderer) parallel: Option<PreparedParallelLayer>,
+    pub(in crate::renderer) tree: Option<PreparedTreeLayer>,
     pub(in crate::renderer) line_extra: Option<PreparedStarLayer>,
     pub(in crate::renderer) scatter: Option<PreparedScatterLayer>,
     pub(in crate::renderer) line_3d: Option<PreparedLineLayer>,
     pub(in crate::renderer) scatter_3d: Option<PreparedScatterLayer>,
     pub(in crate::renderer) vector_3d: Option<PreparedVectorLayer>,
+    /// A molecule's atoms and bonds and its picked highlights (#560):
+    /// owned clones, held as they are.
+    pub(in crate::renderer) molecule: Option<data_render::molecule::ColumnMoleculeLayer>,
+    pub(in crate::renderer) picked_molecule: Vec<data_render::molecule::ColumnMoleculePickedLayer>,
+    /// A cartoon's residues and its picked residues (#562), owned clones.
+    pub(in crate::renderer) cartoon: Option<data_render::cartoon::ColumnCartoonLayer>,
+    pub(in crate::renderer) picked_cartoon: Vec<data_render::cartoon::ColumnCartoonLayer>,
     pub(in crate::renderer) selected_bars: Vec<PreparedBarSelectionLayer>,
     pub(in crate::renderer) selected_fields: Vec<PreparedFieldSelectionLayer>,
     pub(in crate::renderer) picked: Vec<PreparedPickRingLayer>,
@@ -48,10 +58,13 @@ pub(in crate::renderer) struct PreparedSeries {
 pub(in crate::renderer) struct PreparedView {
     pub(in crate::renderer) grid_bind_group: wgpu::BindGroup,
     pub(in crate::renderer) decoration_bind_group: wgpu::BindGroup,
-    /// The annotation layer's textures, `None` where the layer drew nothing
-    /// on that side; skipped entirely while the layer is hidden.
-    pub(in crate::renderer) annotation_underlay_bind_group: Option<wgpu::BindGroup>,
-    pub(in crate::renderer) annotation_overlay_bind_group: Option<wgpu::BindGroup>,
+    /// The annotation layer's marks (#603), `None` where the layer draws
+    /// nothing on that side; skipped entirely while the layer is hidden.
+    pub(in crate::renderer) annotation_underlay: Option<crate::annotation_marks::MarkDraw>,
+    pub(in crate::renderer) annotation_overlay: Option<crate::annotation_marks::MarkDraw>,
+    /// The target's marks pipeline, which the prepare that captured the
+    /// view ensured when the view draws marks.
+    pub(in crate::renderer) mark_pipeline: Option<wgpu::RenderPipeline>,
     pub(in crate::renderer) annotations_visible: bool,
     /// Where the annotation textures are drawn (`ChartView::annotation_rect`).
     pub(in crate::renderer) annotation_rect: Rect,
@@ -71,28 +84,20 @@ impl PreparedView {
         view: &ChartView,
         expected_content_revision: u64,
         annotations_visible: bool,
+        mark_pipeline: Option<&wgpu::RenderPipeline>,
     ) -> Self {
+        let (annotation_underlay, annotation_overlay) = view.annotation_marks.draws();
         Self {
             grid_bind_group: view.grid_bind_group.clone(),
             decoration_bind_group: view.decoration_bind_group.clone(),
-            annotation_underlay_bind_group: view
-                .annotation_underlay
-                .as_ref()
-                .map(|l| l.bind_group.clone()),
-            annotation_overlay_bind_group: view
-                .annotation_overlay
-                .as_ref()
-                .map(|l| l.bind_group.clone()),
+            annotation_underlay,
+            annotation_overlay,
+            mark_pipeline: mark_pipeline.cloned(),
             annotations_visible,
             annotation_rect: view.annotation_rect,
             _grid_charge: view.grid_texture.shared_charge(),
             _decoration_charge: view.decoration_texture.shared_charge(),
-            _annotation_charges: view
-                .annotation_underlay
-                .iter()
-                .chain(view.annotation_overlay.iter())
-                .map(|l| l.texture.shared_charge())
-                .collect(),
+            _annotation_charges: view.annotation_marks.charges(),
             _transform_charge: view.transform_buffer.shared_charge(),
             content_revision: Arc::clone(&view.content_revision),
             expected_content_revision,
@@ -100,22 +105,23 @@ impl PreparedView {
         }
     }
 
-    pub(in crate::renderer) fn annotation_layers<'a>(
-        &'a self,
-        pipeline: &'a wgpu::RenderPipeline,
-    ) -> (Option<AxisLayer<'a>>, Option<AxisLayer<'a>>) {
-        if !self.annotations_visible {
+    pub(in crate::renderer) fn annotation_layers(
+        &self,
+    ) -> (Option<MarkLayerDraw<'_>>, Option<MarkLayerDraw<'_>>) {
+        let Some(pipeline) = self
+            .mark_pipeline
+            .as_ref()
+            .filter(|_| self.annotations_visible)
+        else {
             return (None, None);
-        }
-        let layer = |bind_group: &'a Option<wgpu::BindGroup>| {
-            bind_group.as_ref().map(|bind_group| AxisLayer {
-                pipeline,
-                bind_group,
-            })
         };
         (
-            layer(&self.annotation_underlay_bind_group),
-            layer(&self.annotation_overlay_bind_group),
+            self.annotation_underlay
+                .as_ref()
+                .map(|marks| MarkLayerDraw { pipeline, marks }),
+            self.annotation_overlay
+                .as_ref()
+                .map(|marks| MarkLayerDraw { pipeline, marks }),
         )
     }
 }
@@ -130,12 +136,10 @@ pub(in crate::renderer) struct PreparedItem {
     /// The transform each shifted piece of a `Panels` axis is drawn at
     /// (#200): the panel's own, offset by the piece's shift. `None` for a
     /// piece drawn at the panel's transform.
-    /// Shared, not copied, with a panel's pending ink mask (#692).
-    pub(in crate::renderer) piece_transforms: Arc<PieceTransforms>,
+    pub(in crate::renderer) piece_transforms:
+        [Option<PieceTransform>; super::composite::MAX_DATA_PIECES],
     pub(in crate::renderer) axis_pipeline: wgpu::RenderPipeline,
-    /// Shared, not copied, with a panel's pending ink mask (#692): its
-    /// draw is recorded when a pick first reads the mask.
-    pub(in crate::renderer) series: Arc<Vec<PreparedSeries>>,
+    pub(in crate::renderer) series: Vec<PreparedSeries>,
     pub(in crate::renderer) stream_display: Option<streaming_runtime::StreamDisplayPacket>,
     /// The panel's cached resident composite, when the panel qualifies; see
     /// [`ResidentDisplay`].
@@ -149,14 +153,37 @@ pub(in crate::renderer) struct PreparedItem {
 pub(in crate::renderer) struct PieceTransform {
     pub(in crate::renderer) _buffer: TrackedBuffer,
     pub(in crate::renderer) bind_group: wgpu::BindGroup,
+    /// The piece's transform beside the panel's genomic start table: the
+    /// group 0 a genomic layer draws the piece with (#645). `None` on a
+    /// panel without a genomic axis.
+    pub(in crate::renderer) genomic_bind_group: Option<wgpu::BindGroup>,
 }
 
-/// The transform of each piece drawn at its own (#200), `None` for the rest.
-pub(in crate::renderer) type PieceTransforms =
-    [Option<PieceTransform>; super::composite::MAX_DATA_PIECES];
+/// The group 0 a `Panels` piece draws its layers with (#200): the plain
+/// one, and the genomic one for a genomic layer (#645).
+#[derive(Clone, Copy)]
+pub(in crate::renderer) struct PieceBinding<'a> {
+    pub(in crate::renderer) plain: &'a wgpu::BindGroup,
+    pub(in crate::renderer) genomic: Option<&'a wgpu::BindGroup>,
+}
+
+/// The piece's group 0 for a layer that is `genomic` or not; `None` when
+/// the layer keeps its own.
+pub(in crate::renderer) fn piece_transform(
+    piece: Option<PieceBinding<'_>>,
+    genomic: bool,
+) -> Option<&wgpu::BindGroup> {
+    let piece = piece?;
+    if genomic {
+        piece.genomic
+    } else {
+        Some(piece.plain)
+    }
+}
 
 /// No piece drawn at its own transform.
-pub(in crate::renderer) fn no_piece_transforms() -> PieceTransforms {
+pub(in crate::renderer) fn no_piece_transforms()
+-> [Option<PieceTransform>; super::composite::MAX_DATA_PIECES] {
     std::array::from_fn(|_| None)
 }
 
@@ -168,25 +195,21 @@ pub(in crate::renderer) type OwnPieceLayers<'a> =
 impl PreparedItem {
     /// The series layers of each piece drawn at its own transform.
     pub(in crate::renderer) fn own_piece_layers(&self) -> OwnPieceLayers<'_> {
-        own_piece_layers(&self.series, &self.piece_transforms)
+        std::array::from_fn(|k| {
+            let transform = self.piece_transforms.get(k)?.as_ref()?;
+            Some(
+                self.series
+                    .iter()
+                    .map(|series| {
+                        series.layers_with(Some(PieceBinding {
+                            plain: &transform.bind_group,
+                            genomic: transform.genomic_bind_group.as_ref(),
+                        }))
+                    })
+                    .collect(),
+            )
+        })
     }
-}
-
-/// The layers of `series` for each piece drawn at its own transform in
-/// `transforms`.
-pub(in crate::renderer) fn own_piece_layers<'a>(
-    series: &'a [PreparedSeries],
-    transforms: &'a PieceTransforms,
-) -> OwnPieceLayers<'a> {
-    std::array::from_fn(|k| {
-        let transform = transforms.get(k)?.as_ref()?;
-        Some(
-            series
-                .iter()
-                .map(|series| series.layers_with(Some(&transform.bind_group)))
-                .collect(),
-        )
-    })
 }
 
 /// An order-independent fingerprint of `(column id, allocation epoch)` pairs:
@@ -271,6 +294,7 @@ impl PreparedSeries {
                 base: layer.base,
                 verts_per_instance: layer.verts_per_instance,
                 closed: layer.closed,
+                segment: layer.segment,
             }),
             mesh: layers.mesh.map(PreparedTriMeshLayer::own),
             mesh_contour: layers.mesh_contour.map(PreparedTriMeshLayer::own),
@@ -278,6 +302,7 @@ impl PreparedSeries {
             floor: layers.floor.map(PreparedSurfaceLayer::own),
             selected_surface: layers.selected_surface.map(PreparedSurfaceLayer::own),
             region: layers.region.map(PreparedTernaryRegionLayer::own),
+            polygon: layers.polygon.map(PreparedPolygonLayer::own),
             field: layers.field.map(|layer| PreparedFieldLayer {
                 pipeline: layer.pipeline.clone(),
                 transform_bg: layer.transform_bg.clone(),
@@ -316,9 +341,14 @@ impl PreparedSeries {
             stem: layers.stem.map(PreparedErrorBarLayer::own),
             line: layers.line.map(PreparedLineLayer::own),
             parallel: layers.parallel.map(PreparedParallelLayer::own),
+            tree: layers.tree.map(PreparedTreeLayer::own),
             line_3d: layers.line_3d.map(PreparedLineLayer::own),
             scatter_3d: layers.scatter_3d.map(PreparedScatterLayer::own),
             vector_3d: layers.vector_3d.map(PreparedVectorLayer::own),
+            molecule: layers.molecule,
+            picked_molecule: layers.picked_molecule,
+            cartoon: layers.cartoon,
+            picked_cartoon: layers.picked_cartoon,
             line_extra: layers.line_extra.map(|layer| PreparedStarLayer {
                 pipeline: layer.pipeline.clone(),
                 transform_bg: layer.transform_bg.clone(),
@@ -332,6 +362,7 @@ impl PreparedSeries {
                 .selected_bars
                 .into_iter()
                 .map(|layer| PreparedBarSelectionLayer {
+                    kind: layer.kind,
                     pipeline: layer.pipeline.clone(),
                     transform_bg: layer.transform_bg.clone(),
                     style_bg: layer.style_bg,
@@ -342,6 +373,7 @@ impl PreparedSeries {
                     instance: layer.instance,
                     instances: layer.instances,
                     category: layer.category,
+                    emit_styles: layer.emit_styles,
                     vertices: layer.vertices,
                 })
                 .collect(),
@@ -369,6 +401,7 @@ impl PreparedSeries {
                     style_bg: layer.style_bg,
                     style_map_bg: layer.style_map_bg.cloned(),
                     value_map_bg: layer.value_map_bg.cloned(),
+                    value_map: layer.value_map.cloned(),
                     quad_vb: layer.quad_vb.clone(),
                     pool_buffer: layer.pool_buffer.clone(),
                     x: layer.x,
@@ -379,6 +412,7 @@ impl PreparedSeries {
                     instance: layer.instance,
                     third: layer.third,
                     view3d: layer.view3d,
+                    segments: layer.segments,
                 })
                 .collect(),
             energy_levels: layers
@@ -402,19 +436,21 @@ impl PreparedSeries {
 
     /// [`Self::layers`] with `transform` in place of every 2D layer's own
     /// transform bind group when given: the layers a `Panels` piece draws,
-    /// at its moved map (#200). The 3D, ternary region and parallel layers
-    /// keep theirs: those charts have no breaks.
+    /// at its moved map (#200). The 3D, ternary region, parallel and tree
+    /// layers keep theirs: those charts have no breaks.
     pub(in crate::renderer) fn layers_with<'a>(
         &'a self,
-        transform: Option<&'a wgpu::BindGroup>,
+        piece: Option<PieceBinding<'a>>,
     ) -> data_render::SeriesLayers<'a> {
+        let transform = piece.map(|piece| piece.plain);
         data_render::SeriesLayers {
             area: self
                 .area
                 .as_ref()
                 .map(|layer| data_render::ColumnAreaLayer {
                     pipeline: &layer.pipeline,
-                    transform_bg: transform.unwrap_or(&layer.transform_bg),
+                    transform_bg: piece_transform(piece, layer.segment.is_some())
+                        .unwrap_or(&layer.transform_bg),
                     style_bg: &layer.style_bg,
                     pool_buffer: &layer.pool_buffer,
                     x: layer.x,
@@ -422,6 +458,7 @@ impl PreparedSeries {
                     base: layer.base,
                     verts_per_instance: layer.verts_per_instance,
                     closed: layer.closed,
+                    segment: layer.segment,
                 }),
             mesh: self.mesh.as_ref().map(|layer| layer.borrow(transform)),
             mesh_contour: self
@@ -435,6 +472,7 @@ impl PreparedSeries {
                 .as_ref()
                 .map(PreparedSurfaceLayer::borrow),
             region: self.region.as_ref().map(PreparedTernaryRegionLayer::borrow),
+            polygon: self.polygon.as_ref().map(|layer| layer.borrow(transform)),
             field: self
                 .field
                 .as_ref()
@@ -456,18 +494,15 @@ impl PreparedSeries {
                 edges: layer.edges,
                 values: layer.values,
             }),
-            violin: self
-                .violin
-                .as_ref()
-                .map(|layer| layer.layer_with(transform)),
+            violin: self.violin.as_ref().map(|layer| layer.layer_with(piece)),
             category_bars: self
                 .category_bars
                 .as_ref()
-                .map(|layer| layer.layer_with(transform)),
+                .map(|layer| layer.layer_with(piece)),
             box_points: self
                 .box_points
                 .as_ref()
-                .map(|layer| layer.layer_with(transform)),
+                .map(|layer| layer.layer_with(piece)),
             vector: self
                 .vector
                 .as_ref()
@@ -495,11 +530,16 @@ impl PreparedSeries {
                 .as_ref()
                 .map(|layer| layer.borrow_with(transform)),
             stem: self.stem.as_ref().map(|layer| layer.borrow_with(transform)),
-            line: self.line.as_ref().map(|layer| layer.borrow_with(transform)),
+            line: self.line.as_ref().map(|layer| layer.borrow_with(piece)),
             parallel: self.parallel.as_ref().map(PreparedParallelLayer::borrow),
+            tree: self.tree.as_ref().map(PreparedTreeLayer::borrow),
             line_3d: self.line_3d.as_ref().map(PreparedLineLayer::borrow),
             scatter_3d: self.scatter_3d.as_ref().map(PreparedScatterLayer::borrow),
             vector_3d: self.vector_3d.as_ref().map(|layer| layer.borrow_with(None)),
+            molecule: self.molecule.clone(),
+            picked_molecule: self.picked_molecule.clone(),
+            cartoon: self.cartoon.clone(),
+            picked_cartoon: self.picked_cartoon.clone(),
             line_extra: self
                 .line_extra
                 .as_ref()
@@ -511,14 +551,12 @@ impl PreparedSeries {
                     star_bg: &layer.star_bg,
                     indirect: &layer.indirect,
                 }),
-            scatter: self
-                .scatter
-                .as_ref()
-                .map(|layer| layer.borrow_with(transform)),
+            scatter: self.scatter.as_ref().map(|layer| layer.borrow_with(piece)),
             selected_bars: self
                 .selected_bars
                 .iter()
                 .map(|layer| ColumnBarSelectionLayer {
+                    kind: layer.kind,
                     pipeline: &layer.pipeline,
                     transform_bg: transform.unwrap_or(&layer.transform_bg),
                     style_bg: layer.style_bg.clone(),
@@ -529,6 +567,9 @@ impl PreparedSeries {
                     instance: layer.instance,
                     instances: layer.instances,
                     category: layer.category.clone(),
+                    // The draw reads none; the vector export reads the
+                    // prepared layer's.
+                    emit_styles: None,
                     vertices: layer.vertices,
                 })
                 .collect(),
@@ -552,10 +593,12 @@ impl PreparedSeries {
                 .iter()
                 .map(|layer| ColumnPickRingLayer {
                     pipeline: &layer.pipeline,
-                    transform_bg: transform.unwrap_or(&layer.transform_bg),
+                    transform_bg: piece_transform(piece, layer.segments.is_some())
+                        .unwrap_or(&layer.transform_bg),
                     style_bg: layer.style_bg.clone(),
                     style_map_bg: layer.style_map_bg.as_ref(),
                     value_map_bg: layer.value_map_bg.as_ref(),
+                    value_map: layer.value_map.as_ref(),
                     quad_vb: &layer.quad_vb,
                     pool_buffer: &layer.pool_buffer,
                     x: layer.x,
@@ -566,6 +609,7 @@ impl PreparedSeries {
                     instance: layer.instance,
                     third: layer.third,
                     view3d: layer.view3d.clone(),
+                    segments: layer.segments,
                 })
                 .collect(),
             energy_levels: self.energy_levels.as_ref().map(|(pipeline, bind_group)| {

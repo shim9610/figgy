@@ -2,7 +2,6 @@
 
 mod support;
 
-use figgy::FiggyChart;
 use renderer::CpuTextMeasure;
 use renderer::config::TickVisibility;
 use renderer::layout::{ChartArea, Rect, Side};
@@ -10,6 +9,7 @@ use renderer::line::LineStylePreset;
 use renderer::select::{
     ColorBarAxisElement, ColorBarLabelElement, ColorBarTitleElement, SelectionGeometry,
 };
+use support::PageChart;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::*;
 
@@ -30,7 +30,7 @@ fn canvas() -> web_sys::HtmlCanvasElement {
     canvas
 }
 
-fn title_offsets(chart: &FiggyChart) -> (f64, f64) {
+fn title_offsets(chart: &mut PageChart) -> (f64, f64) {
     let config: serde_json::Value =
         serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
     (
@@ -39,15 +39,13 @@ fn title_offsets(chart: &FiggyChart) -> (f64, f64) {
     )
 }
 
-fn chart_config(chart: &FiggyChart) -> renderer::Config {
+fn chart_config(chart: &mut PageChart) -> renderer::Config {
     serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json")
 }
 
 #[wasm_bindgen_test(async)]
 async fn chart_title_hit_press_move_and_release_updates_config_offset() {
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
     chart.set_title("Drag me").expect("set title");
 
     let title_center = (480.0, 16.0);
@@ -58,7 +56,7 @@ async fn chart_title_hit_press_move_and_release_updates_config_offset() {
             .as_deref(),
         Some("chart_title")
     );
-    assert_eq!(title_offsets(&chart), (0.0, 0.0));
+    assert_eq!(title_offsets(&mut chart), (0.0, 0.0));
 
     assert!(
         chart
@@ -67,7 +65,7 @@ async fn chart_title_hit_press_move_and_release_updates_config_offset() {
     );
     assert!(chart.has_selection().unwrap());
     chart.on_move(18.0, 7.0).expect("drag title");
-    assert_eq!(title_offsets(&chart), (18.0, 7.0));
+    assert_eq!(title_offsets(&mut chart), (18.0, 7.0));
     assert_eq!(
         chart
             .hit_test(title_center.0 + 18.0, title_center.1 + 7.0)
@@ -78,14 +76,12 @@ async fn chart_title_hit_press_move_and_release_updates_config_offset() {
 
     chart.on_release().unwrap();
     chart.on_move(11.0, 13.0).expect("move after release");
-    assert_eq!(title_offsets(&chart), (18.0, 7.0));
+    assert_eq!(title_offsets(&mut chart), (18.0, 7.0));
 }
 
 #[wasm_bindgen_test(async)]
 async fn colorbar_axis_labels_and_title_edit_select_and_drag_independently() {
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
 
     let mut config: renderer::Config =
         serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
@@ -119,7 +115,7 @@ async fn colorbar_axis_labels_and_title_edit_select_and_drag_independently() {
         .set_colorbar_axis(support::js_text(&serde_json::to_string(&axis).unwrap()))
         .expect("set colorbar axis");
 
-    let cfg = chart_config(&chart);
+    let cfg = chart_config(&mut chart);
     let bar = cfg.colorbar.as_ref().expect("colourbar");
     assert_eq!(bar.axis.tick, TickVisibility::Both);
     assert_eq!(bar.axis.line_style, LineStylePreset::ShortDot);
@@ -146,7 +142,7 @@ async fn colorbar_axis_labels_and_title_edit_select_and_drag_independently() {
     chart.on_press(title_point.0, title_point.1).unwrap();
     chart.on_move(3.0, 7.0).unwrap();
     chart.on_release().unwrap();
-    let cfg = chart_config(&chart);
+    let cfg = chart_config(&mut chart);
     let title = &cfg.colorbar.as_ref().unwrap().axis.title_option;
     assert_eq!((title.offset_x, title.offset_y), (7.0, -3.0));
 
@@ -165,7 +161,7 @@ async fn colorbar_axis_labels_and_title_edit_select_and_drag_independently() {
     chart.on_press(label_point.0, label_point.1).unwrap();
     chart.on_move(4.0, -2.0).unwrap();
     chart.on_release().unwrap();
-    let cfg = chart_config(&chart);
+    let cfg = chart_config(&mut chart);
     let labels = &cfg.colorbar.as_ref().unwrap().axis.label_style;
     assert_eq!((labels.label_offset_x, labels.label_offset_y), (4.0, -2.0));
 
@@ -185,7 +181,7 @@ async fn colorbar_axis_labels_and_title_edit_select_and_drag_independently() {
     chart.on_move(6.0, 99.0).unwrap();
     chart.on_release().unwrap();
     assert_eq!(
-        chart_config(&chart)
+        chart_config(&mut chart)
             .colorbar
             .as_ref()
             .unwrap()
@@ -200,10 +196,8 @@ async fn colorbar_axis_labels_and_title_edit_select_and_drag_independently() {
 // annotation selection.
 #[wasm_bindgen_test(async)]
 async fn annotation_layer_routes_press_and_drag_by_active_layer() {
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
-    let mut config = chart_config(&chart);
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
+    let mut config = chart_config(&mut chart);
     config.chart_area = ChartArea(Rect {
         x: 0,
         y: 0,
@@ -265,7 +259,7 @@ async fn annotation_layer_routes_press_and_drag_by_active_layer() {
     assert!(chart.has_selection().unwrap());
     chart.on_move(24.0, 16.0).unwrap();
     chart.on_release().unwrap();
-    let moved = match &chart_config(&chart).annotations.items[0].kind {
+    let moved = match &chart_config(&mut chart).annotations.items[0].kind {
         renderer::AnnotationKind::Text { anchor, .. } => *anchor,
         _ => unreachable!(),
     };
@@ -361,9 +355,7 @@ fn label_starting_with(cfg: &renderer::Config, side: Side, lead: char) -> render
 // drags with them.
 #[wasm_bindgen_test(async)]
 async fn an_adaptive_log_axis_round_trips_and_its_2e4_label_hits_and_drags() {
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
     let mut json: serde_json::Value =
         serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
     assert!(json["left_y"].get("log_ticks").is_none());
@@ -381,7 +373,7 @@ async fn an_adaptive_log_axis_round_trips_and_its_2e4_label_hits_and_drags() {
         serde_json::from_str(&chart.get_config_json().unwrap()).expect("config json");
     assert_eq!(written["left_y"]["log_ticks"], "Adaptive");
     assert!(written["bottom_x"].get("log_ticks").is_none());
-    let cfg = chart_config(&chart);
+    let cfg = chart_config(&mut chart);
     assert_eq!(
         cfg.left_y.log_ticks,
         renderer::config::LogTickPolicy::Adaptive
@@ -418,7 +410,7 @@ async fn an_adaptive_log_axis_round_trips_and_its_2e4_label_hits_and_drags() {
     assert!(chart.on_press(cx, cy).expect("press the labels"));
     chart.on_move(5.0, 12.0).expect("drag the labels");
     chart.on_release().unwrap();
-    let cfg = chart_config(&chart);
+    let cfg = chart_config(&mut chart);
     let style = &cfg.left_y.label_style;
     assert_eq!((style.label_offset_x, style.label_offset_y), (5.0, 12.0));
     let moved = label_starting_with(&cfg, Side::Left, '2');
@@ -430,12 +422,12 @@ async fn an_adaptive_log_axis_round_trips_and_its_2e4_label_hits_and_drags() {
     );
 
     // The colourbar's axis takes the policy through its focused setter.
-    let mut config = chart_config(&chart);
+    let mut config = chart_config(&mut chart);
     config.colorbar = Some(renderer::default::default_colorbar_options());
     chart
         .set_config_json(&serde_json::to_string(&config).unwrap())
         .expect("set colorbar config");
-    let mut axis = serde_json::to_value(&chart_config(&chart).colorbar.unwrap().axis).unwrap();
+    let mut axis = serde_json::to_value(&chart_config(&mut chart).colorbar.unwrap().axis).unwrap();
     assert!(axis.get("log_ticks").is_none());
     axis["scale"] = "Logarithmic".into();
     axis["min"] = 1.0.into();
@@ -455,9 +447,7 @@ async fn an_adaptive_log_axis_round_trips_and_its_2e4_label_hits_and_drags() {
 // with them.
 #[wasm_bindgen_test(async)]
 async fn a_broken_axis_round_trips_and_its_upper_labels_hit_and_drag() {
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
     let mut json: serde_json::Value =
         serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
     assert!(json["left_y"].get("breaks").is_none());
@@ -478,7 +468,7 @@ async fn a_broken_axis_round_trips_and_its_upper_labels_hit_and_drag() {
     assert_eq!(written["left_y"]["breaks"]["style"], "Panels");
     assert_eq!(written["left_y"]["breaks"]["ranges"][0]["to"], 85.0);
     assert!(written["bottom_x"].get("breaks").is_none());
-    let cfg = chart_config(&chart);
+    let cfg = chart_config(&mut chart);
     assert_eq!(
         cfg.left_y.breaks.as_ref().map(|b| b.style),
         Some(renderer::config::AxisBreakStyle::Panels)
@@ -498,18 +488,109 @@ async fn a_broken_axis_round_trips_and_its_upper_labels_hit_and_drag() {
     assert!(chart.on_press(cx, cy).expect("press the labels"));
     chart.on_move(5.0, 12.0).expect("drag the labels");
     chart.on_release().unwrap();
-    let cfg = chart_config(&chart);
+    let cfg = chart_config(&mut chart);
     let moved = label_starting_with(&cfg, Side::Left, '9');
     assert_eq!((moved.x - label.x, moved.y - label.y), (5.0, 12.0));
+}
+
+// #647: a subplot docked through the page API stands beside the parent's
+// plot, links the shared axis, is hit as its frame, drags across its side
+// only (the gap), refuses a thin track and undocks keeping its links.
+#[cfg(feature = "tracks")]
+#[wasm_bindgen_test(async)]
+async fn a_docked_track_stands_beside_the_plot_and_drags_its_gap() {
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
+    let mut json: serde_json::Value =
+        serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
+    json["chart_area"] = serde_json::json!({ "x": 0, "y": 0, "width": 960, "height": 640 });
+    json["left_y"]["out_margin"] = serde_json::json!(160.0);
+    let mut strip = json.clone();
+    for axis in ["bottom_x", "left_y", "top_x", "right_y"] {
+        strip[axis]["out_margin"] = serde_json::json!(0.0);
+    }
+    strip["chart_area"] = serde_json::json!({ "x": 0, "y": 0, "width": 40, "height": 40 });
+    json["subplots"] = serde_json::json!([{ "config": strip, "series": [] }]);
+    chart
+        .set_config_json(&json.to_string())
+        .expect("a config with a subplot");
+    chart
+        .set_subplot_dock(
+            0,
+            support::arg(r#"{ "parent": "Parent", "side": "Left", "thickness": 40 }"#),
+        )
+        .expect("dock the subplot");
+    assert_eq!(
+        support::value(&chart.subplot_dock(0).unwrap()),
+        serde_json::json!({ "parent": "Parent", "side": "Left", "thickness": 40 })
+    );
+    let cfg = chart_config(&mut chart);
+    assert_eq!(cfg.subplots[0].link_y, Some(renderer::CellRef::Parent));
+    let parent = cfg.data_area().unwrap().0;
+    let track = cfg.subplot_config(0).unwrap().data_area().unwrap().0;
+    assert_eq!(
+        (track.x + track.width, track.y, track.height),
+        (parent.x, parent.y, parent.height)
+    );
+    let (cx, cy) = (
+        track.x as f32 + track.width as f32 / 2.0,
+        track.y as f32 + track.height as f32 / 2.0,
+    );
+    assert_eq!(
+        chart.hit_test(cx, cy).unwrap().as_deref(),
+        Some("subplot_0:frame")
+    );
+    chart
+        .set_snap_modifier(true)
+        .expect("hold the snap modifier");
+    // Dragged away from the plot (left, and a little down), the track
+    // keeps spanning the plot and only its gap grows.
+    assert!(chart.on_press(cx, cy).expect("press the track"));
+    chart.on_move(-12.0, 9.0).expect("drag the track");
+    chart.on_release().expect("release the track");
+    let cfg = chart_config(&mut chart);
+    assert_eq!(cfg.subplots[0].dock.map(|d| d.gap), Some(12.0));
+    let moved = cfg.subplot_config(0).unwrap().data_area().unwrap().0;
+    assert_eq!(
+        (moved.x + moved.width + 12, moved.y, moved.height),
+        (parent.x, parent.y, parent.height)
+    );
+    // A track thinner than the minimum is refused and nothing changes.
+    assert!(
+        chart
+            .set_subplot_dock(
+                0,
+                support::arg(r#"{ "parent": "Parent", "side": "Left", "thickness": 2 }"#),
+            )
+            .is_err()
+    );
+    assert!(
+        chart
+            .set_subplot_dock(0, support::arg(r#"{ "side": 3 }"#))
+            .is_err()
+    );
+    assert_eq!(
+        chart_config(&mut chart).subplots[0].dock,
+        cfg.subplots[0].dock
+    );
+    // Undocked, the subplot keeps its link and the frame it was placed in.
+    chart
+        .set_subplot_dock(0, JsValue::NULL)
+        .expect("undock the subplot");
+    assert!(chart.subplot_dock(0).unwrap().is_null());
+    let undocked = chart_config(&mut chart);
+    assert_eq!(undocked.subplots[0].link_y, Some(renderer::CellRef::Parent));
+    assert_eq!(
+        undocked.subplots[0].config.chart_area,
+        cfg.subplots[0].config.chart_area
+    );
+    assert!(chart.set_subplot_dock(4, JsValue::NULL).is_err());
 }
 
 // #205: on the base layer a subplot's frame is hit on its plot, dragged and
 // resized by whole pixels, placed anywhere by the frame API, and read back.
 #[wasm_bindgen_test(async)]
 async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
     let mut json: serde_json::Value =
         serde_json::from_str(&chart.get_config_json().expect("get_config")).expect("config json");
     json["chart_area"] = serde_json::json!({ "x": 0, "y": 0, "width": 960, "height": 640 });
@@ -520,7 +601,7 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     chart
         .set_config_json(&json.to_string())
         .expect("a config with an inset");
-    let cfg = chart_config(&chart);
+    let cfg = chart_config(&mut chart);
     let frame = cfg.subplots[0].config.chart_area.0;
     assert_eq!(
         support::text_of(&chart.subplot_area(0).unwrap()),
@@ -548,7 +629,7 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     assert!(chart.on_press(cx, cy).expect("press the inset's plot"));
     chart.on_move(30.0, 20.0).expect("drag the frame");
     chart.on_release().expect("release the frame");
-    let moved = chart_config(&chart).subplots[0].config.chart_area.0;
+    let moved = chart_config(&mut chart).subplots[0].config.chart_area.0;
     assert_eq!(
         (moved.x, moved.y, moved.width, moved.height),
         (frame.x + 30, frame.y + 20, frame.width, frame.height)
@@ -574,7 +655,7 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     assert!(chart.on_press(hx, hy).expect("press the handle"));
     chart.on_move(-40.0, -30.0).expect("drag the handle");
     chart.on_release().expect("release the handle");
-    let resized = chart_config(&chart).subplots[0].config.chart_area.0;
+    let resized = chart_config(&mut chart).subplots[0].config.chart_area.0;
     assert_eq!(
         (resized.x, resized.y, resized.width, resized.height),
         (moved.x, moved.y, moved.width - 40, moved.height - 30)
@@ -596,12 +677,12 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     // root of the cell's smaller share of the 960x640 parent chart, the
     // resolved chart draws the stored sizes times it and the stored sizes
     // stay through a resize, a re-fit and both modes.
-    let stored_size = chart_config(&chart).subplots[0]
+    let stored_size = chart_config(&mut chart).subplots[0]
         .config
         .chart_title
         .text
         .font_size;
-    let drawn_size = |chart: &FiggyChart| {
+    let drawn_size = |chart: &mut PageChart| {
         chart_config(chart)
             .subplot_config(0)
             .unwrap()
@@ -612,21 +693,21 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     assert_eq!(chart.subplot_text_scale(0).unwrap(), "Auto");
     let small = chart.subplot_text_factor(0).unwrap();
     assert!((small - (300.0f32 / 960.0).cbrt()).abs() < 1e-6, "{small}");
-    assert_eq!(drawn_size(&chart), stored_size * small);
+    assert_eq!(drawn_size(&mut chart), stored_size * small);
     chart
         .set_subplot_area(0, support::area(1000, 40, 600, 440))
         .expect("a larger frame");
     let large = chart.subplot_text_factor(0).unwrap();
     assert!((large - (600.0f32 / 960.0).cbrt()).abs() < 1e-6, "{large}");
-    assert_eq!(drawn_size(&chart), stored_size * large);
+    assert_eq!(drawn_size(&mut chart), stored_size * large);
     chart.fit_layout(None).expect("fit the resized cell");
-    assert_eq!(drawn_size(&chart), stored_size * large);
+    assert_eq!(drawn_size(&mut chart), stored_size * large);
     chart
         .set_subplot_text_scale(0, "Fixed")
         .expect("draw the stored sizes");
     assert_eq!(chart.subplot_text_scale(0).unwrap(), "Fixed");
     assert_eq!(chart.subplot_text_factor(0).unwrap(), 1.0);
-    assert_eq!(drawn_size(&chart), stored_size);
+    assert_eq!(drawn_size(&mut chart), stored_size);
     let half = chart.set_subplot_text_scale(0, "Half").unwrap_err();
     assert_eq!(
         js_sys::Reflect::get(&half, &JsValue::from_str("code"))
@@ -650,7 +731,7 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     assert_eq!(chart.subplot_text_scale(0).unwrap(), "Auto");
     assert_eq!(chart.subplot_text_factor(0).unwrap(), large);
     assert_eq!(
-        chart_config(&chart).subplots[0]
+        chart_config(&mut chart).subplots[0]
             .config
             .chart_title
             .text
@@ -689,7 +770,7 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
         .set_subplot_background(0, support::arg("null"))
         .expect("clear the plot background");
     assert!(
-        chart_config(&chart).subplots[0]
+        chart_config(&mut chart).subplots[0]
             .config
             .plot_background
             .is_none()
@@ -699,13 +780,13 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
         .set_background(support::arg(r#"{"r":1.0,"g":0.98,"b":0.94,"a":1.0}"#))
         .expect("fill the chart area");
     assert_eq!(
-        chart_config(&chart).background,
+        chart_config(&mut chart).background,
         Some(renderer::Color::new(1.0, 0.98, 0.94, 1.0))
     );
     chart
         .set_background(support::arg("null"))
         .expect("clear the chart fill");
-    assert!(chart_config(&chart).background.is_none());
+    assert!(chart_config(&mut chart).background.is_none());
     // A theme is a family by name (#291, #295): the chart draws a line, so
     // it takes the family's line member. It writes the look into the chart
     // and leaves the subplot it is not given alone; a name that is not a
@@ -724,7 +805,7 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
         .filter_map(|name| name.as_string())
         .collect();
     assert_eq!(names, ThemeFamily::NAMES);
-    let before = chart_config(&chart);
+    let before = chart_config(&mut chart);
     let series_before = chart.get_series_json().expect("get_series");
     assert!(chart.apply_theme("neon").is_err());
     assert!(
@@ -734,12 +815,12 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     );
     // A look that is not a family is no name.
     assert!(chart.apply_theme("parchment").is_err());
-    assert_eq!(chart_config(&chart), before);
+    assert_eq!(chart_config(&mut chart), before);
     assert_eq!(chart.get_series_json().expect("get_series"), series_before);
     chart
         .apply_theme_to("midnight", support::arg("base"))
         .expect("apply the midnight theme");
-    let themed = chart_config(&chart);
+    let themed = chart_config(&mut chart);
     let dark = ThemeFamily::Midnight.theme(ChartKind::Line);
     assert_eq!(themed.background, dark.chrome.background);
     assert_eq!(themed.bottom_x.line_color, dark.chrome.frame_ink);
@@ -752,16 +833,16 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
         .apply_theme_to("midnight", support::arg("[0]"))
         .expect("theme the subplot alone");
     assert_eq!(
-        chart_config(&chart).subplots[0].config.background,
+        chart_config(&mut chart).subplots[0].config.background,
         dark.chrome.background
     );
     // The base chart and the subplot in one scope, as a JSON array that
     // holds "base": the same document as the two calls above.
-    let both = chart_config(&chart);
+    let both = chart_config(&mut chart);
     chart
         .apply_theme_to("midnight", support::arg("[\"base\", 0]"))
         .expect("the base chart and the subplot");
-    assert_eq!(chart_config(&chart), both);
+    assert_eq!(chart_config(&mut chart), both);
     // A family (#295) themes a chart whose subplot is of another kind in
     // one call: the line chart takes the family's line member, the scatter
     // inset its scatter member.
@@ -771,12 +852,12 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     chart
         .set_series_json(&serde_json::to_string(&series).unwrap())
         .expect("add a scatter series");
-    let mut config = chart_config(&chart);
+    let mut config = chart_config(&mut chart);
     config.subplots[0].series = vec!["dots".into()];
     chart
         .set_config_json(&serde_json::to_string(&config).unwrap())
         .expect("draw the scatter series in the inset");
-    let config = chart_config(&chart);
+    let config = chart_config(&mut chart);
     let base = ChartKind::of(&config, &series, renderer::LayerRef::Base);
     let inset = ChartKind::of(&config, &series, renderer::LayerRef::Subplot(0));
     assert_eq!(
@@ -786,7 +867,7 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     chart
         .apply_theme("warm-paper")
         .expect("a family over both kinds");
-    let themed = chart_config(&chart);
+    let themed = chart_config(&mut chart);
     let line = ThemeFamily::WarmPaper.theme(ChartKind::Line);
     let scatter = ThemeFamily::WarmPaper.theme(ChartKind::Scatter);
     assert_eq!(themed.background, line.chrome.background);
@@ -908,11 +989,11 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
         &JsValue::from_str("scatter"),
     )
     .unwrap();
-    let before = chart_config(&chart);
+    let before = chart_config(&mut chart);
     chart
         .apply_custom_theme(object.clone())
         .expect("the scatter inset takes it");
-    let themed = chart_config(&chart);
+    let themed = chart_config(&mut chart);
     assert_eq!(themed.background, before.background, "the line base stays");
     assert_eq!(themed.subplots[0].config.background, line.chrome.background);
     assert_eq!(
@@ -931,13 +1012,13 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     recoloured.chrome.background = Some(renderer::Color::from_rgb8(1, 2, 3));
     let object =
         js_sys::JSON::parse(&serde_json::to_string(&recoloured).unwrap()).expect("a theme object");
-    let before = chart_config(&chart);
+    let before = chart_config(&mut chart);
     let series_before: Vec<renderer::SeriesConfig> =
         serde_json::from_str(&chart.get_series_json().expect("get_series")).expect("series json");
     chart
         .apply_custom_theme_to(object.clone(), support::arg("[0]"))
         .expect("the inset alone");
-    let themed = chart_config(&chart);
+    let themed = chart_config(&mut chart);
     assert_eq!(
         themed.subplots[0].config.background,
         recoloured.chrome.background
@@ -961,7 +1042,7 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     );
     // With the base chart in the scope the scatter theme is refused, and
     // the text names a scope that works.
-    let before = chart_config(&chart);
+    let before = chart_config(&mut chart);
     let refused = chart
         .apply_custom_theme_to(object, support::arg("[\"base\", 0]"))
         .unwrap_err();
@@ -969,7 +1050,7 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     let text = field(&refused, "message").as_string().unwrap_or_default();
     assert!(text.contains("chart at Base"), "{text}");
     assert!(text.contains("ThemeScope::Subplots"), "{text}");
-    assert_eq!(chart_config(&chart), before);
+    assert_eq!(chart_config(&mut chart), before);
     assert_eq!(
         code(
             &chart
@@ -993,7 +1074,7 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
     )
     .expect("a partial theme parses");
     assert_eq!(partial.series, renderer::theme::Theme::default().series);
-    let before = chart_config(&chart);
+    let before = chart_config(&mut chart);
     let error = chart
         .apply_custom_theme_to(night, support::arg("base"))
         .unwrap_err();
@@ -1002,7 +1083,7 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
         field(&error, "series_id").as_string().as_deref(),
         Some("line")
     );
-    assert_eq!(chart_config(&chart), before);
+    assert_eq!(chart_config(&mut chart), before);
 }
 
 /// A press on empty plot space selects the data area and starts its drag
@@ -1011,13 +1092,11 @@ async fn a_subplot_frame_hits_drags_resizes_and_moves_out_of_its_parent() {
 /// selection: `pick_point` is a separate host call (#381).
 #[wasm_bindgen_test(async)]
 async fn a_missed_pick_on_empty_plot_space_keeps_the_data_area_selected() {
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
     chart.register_column_f32("px", &[0.0, 1.0]).unwrap();
     chart.register_column_f32("py", &[0.0, 0.0]).unwrap();
     support::add_line(&mut chart, "line", "px", "py", 2.0, "line").unwrap();
-    let mut config = chart_config(&chart);
+    let mut config = chart_config(&mut chart);
     for axis in [&mut config.bottom_x, &mut config.top_x] {
         axis.min = 0.0;
         axis.max = 1.0;
@@ -1030,7 +1109,7 @@ async fn a_missed_pick_on_empty_plot_space_keeps_the_data_area_selected() {
         .set_config_json(&serde_json::to_string(&config).unwrap())
         .unwrap();
     chart.series_ready().await.expect("the line draws");
-    let canvas_rect = |chart: &FiggyChart| -> [f64; 4] {
+    let canvas_rect = |chart: &mut PageChart| -> [f64; 4] {
         let area: serde_json::Value = serde_json::from_str(&support::text_of(
             &chart.data_area_rect().expect("data area"),
         ))
@@ -1038,7 +1117,7 @@ async fn a_missed_pick_on_empty_plot_space_keeps_the_data_area_selected() {
         let rect = &area["canvas"];
         [0, 1, 2, 3].map(|i| rect[i].as_f64().unwrap())
     };
-    let [x, y, w, h] = canvas_rect(&chart);
+    let [x, y, w, h] = canvas_rect(&mut chart);
     // The line runs along the bottom edge; the upper left quarter is empty.
     let (px, py) = ((x + w * 0.25) as f32, (y + h * 0.25) as f32);
     assert_eq!(
@@ -1066,11 +1145,11 @@ async fn a_missed_pick_on_empty_plot_space_keeps_the_data_area_selected() {
     // The data area is still the selection: the drag moves it.
     chart.on_move(12.0, 8.0).expect("drag the plot");
     chart.on_release().unwrap();
-    let [x2, y2, _, _] = canvas_rect(&chart);
+    let [x2, y2, _, _] = canvas_rect(&mut chart);
     assert!((x2, y2) != (x, y), "the plot area moved: {x2},{y2}");
 }
 
-/// The `dashboard-dark` family (#530) on `FiggyChart`: `themeNames()` lists
+/// The `dashboard-dark` family (#530) on `PageChart`: `themeNames()` lists
 /// the six families, `theme("dashboard-dark")` hands out the line member
 /// with its `typeface`, and `applyTheme("dashboard-dark")` writes the
 /// member's look (the background and the Figgy Dashboard Sans title face)
@@ -1080,9 +1159,7 @@ async fn a_missed_pick_on_empty_plot_space_keeps_the_data_area_selected() {
 #[wasm_bindgen_test(async)]
 async fn the_dashboard_dark_theme_draws_and_exports() {
     use renderer::theme::{ChartKind, ThemeFamily};
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
     chart
         .register_column_f32("x", &[0.0, 1.0, 2.0, 3.0])
         .expect("register x");
@@ -1115,7 +1192,7 @@ async fn the_dashboard_dark_theme_draws_and_exports() {
     chart
         .apply_theme("dashboard-dark")
         .expect("the dark dashboard family");
-    let themed = chart_config(&chart);
+    let themed = chart_config(&mut chart);
     assert_eq!(themed.background, member.chrome.background);
     assert_eq!(themed.chart_title.text.font, face.title);
     assert_eq!(themed.chart_title.text.color, member.chrome.ink);
@@ -1132,11 +1209,11 @@ async fn the_dashboard_dark_theme_draws_and_exports() {
     // The light family is another look on the same chart.
     chart.apply_theme("dashboard").expect("the light family");
     assert_eq!(
-        chart_config(&chart).background,
+        chart_config(&mut chart).background,
         ThemeFamily::Dashboard
             .theme(ChartKind::Line)
             .chrome
             .background
     );
-    assert_ne!(chart_config(&chart).background, themed.background);
+    assert_ne!(chart_config(&mut chart).background, themed.background);
 }

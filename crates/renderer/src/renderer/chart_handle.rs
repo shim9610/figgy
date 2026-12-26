@@ -50,6 +50,19 @@ impl std::fmt::Debug for ChartMut<'_> {
 }
 
 impl Renderer {
+    /// Syncs the map links of chart `id` (#699 phase 4) before a prepare,
+    /// an export or a pick reads its document; nothing without the `map`
+    /// feature.
+    pub(in crate::renderer) fn sync_chart_map_links(&mut self, id: ChartId) -> Result<()> {
+        #[cfg(feature = "map")]
+        return self.sync_map_links(map_link::Side::Chart(id));
+        #[cfg(not(feature = "map"))]
+        {
+            let _ = id;
+            Ok(())
+        }
+    }
+
     /// The read-only calls of registered chart `id`. Refused with
     /// [`FiggyError::UnknownChart`] for a chart this renderer does not
     /// hold.
@@ -273,7 +286,8 @@ impl<'r> ChartMut<'r> {
         self.renderer.fit_chart_radial_labels(self.id)
     }
 
-    /// Builds the chart's GPU picker cache. A pick builds it as well; this
+    /// Builds the chart's GPU picker cache and, once the chart has been
+    /// shown, draws its ink masks (#569). A pick does both as well; this
     /// call only moves the work ahead of the first pick.
     pub fn prepare_picking(&mut self) -> Result<()> {
         self.renderer.prepare_gpu_picking_for_chart(self.id)
@@ -285,24 +299,32 @@ impl<'r> ChartMut<'r> {
     /// ([`crate::PickResult::owner`]). The hit is that series' nearest datum
     /// when it has point data; a body or fill owner answers no hit here (its
     /// typed hit is [`Self::pick_data`]'s). The ink is read from each
-    /// panel's ink mask, which the chart's on-screen prepare
-    /// ([`Renderer::prepare_registered`]) draws.
+    /// panel's ink mask, drawn here when the chart's data layer changed
+    /// since it was last drawn (#569): the first pick after a change pays
+    /// for it, and a frame nothing picks draws none. It is the ink of the
+    /// chart as it stands, at its display placement, whether or not a
+    /// frame has shown that change yet. Before the chart's first on-screen
+    /// prepare ([`Renderer::prepare_registered`]) the pick is refused with
+    /// [`FiggyError::NotPrepared`](crate::FiggyError::NotPrepared).
     /// [`crate::GpuPickTicket::resolve`] answers the hit,
     /// [`crate::GpuPickTicket::resolve_full`] the hit, the owner and every series'
     /// nearest datum.
     pub fn pick(&mut self, request: GpuPickRequest) -> Result<crate::GpuPickTicket> {
+        self.renderer.sync_chart_map_links(self.id)?;
         self.renderer.pick_chart(self.id, request)
     }
 
     /// The nearest-datum pick (#381): each series' datum nearest to the
     /// cursor, with no ink test.
     pub fn pick_nearest(&mut self, request: GpuPickRequest) -> Result<crate::NearestPickTicket> {
+        self.renderer.sync_chart_map_links(self.id)?;
         self.renderer.pick_chart_nearest(self.id, request)
     }
 
     /// A typed data pick: the point, bar, cell or contour under the cursor,
     /// matching the drawn shape (#327).
     pub fn pick_data(&mut self, request: GpuPickRequest) -> Result<crate::GpuDataPickTicket> {
+        self.renderer.sync_chart_map_links(self.id)?;
         self.renderer.pick_chart_data(self.id, request)
     }
 

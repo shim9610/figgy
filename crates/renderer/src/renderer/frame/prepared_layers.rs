@@ -98,6 +98,59 @@ pub(in crate::renderer) struct PreparedAreaLayer {
     pub(in crate::renderer) base: ColumnHandle,
     pub(in crate::renderer) verts_per_instance: u32,
     pub(in crate::renderer) closed: bool,
+    pub(in crate::renderer) segment: Option<ColumnHandle>,
+}
+
+/// A tree series' layers and its picked subtree's redraw (#646).
+pub(in crate::renderer) struct PreparedTreeLayer {
+    pub(in crate::renderer) edges: wgpu::RenderPipeline,
+    pub(in crate::renderer) dots: wgpu::RenderPipeline,
+    pub(in crate::renderer) wedges: wgpu::RenderPipeline,
+    pub(in crate::renderer) transform_bg: wgpu::BindGroup,
+    pub(in crate::renderer) style_bg: wgpu::BindGroup,
+    pub(in crate::renderer) data: data_render::TreeData,
+    pub(in crate::renderer) vertices: u32,
+    pub(in crate::renderer) wedge_vertices: u32,
+    pub(in crate::renderer) selected: Option<(wgpu::RenderPipeline, wgpu::BindGroup)>,
+}
+
+impl PreparedTreeLayer {
+    pub(super) fn own(layer: data_render::ColumnTreeLayer<'_>) -> Self {
+        Self {
+            edges: layer.pipelines.edges.clone(),
+            dots: layer.pipelines.dots.clone(),
+            wedges: layer.pipelines.wedges.clone(),
+            transform_bg: layer.transform_bg.clone(),
+            style_bg: layer.style_bg.clone(),
+            data: layer.data,
+            vertices: layer.vertices,
+            wedge_vertices: layer.wedge_vertices,
+            selected: layer
+                .selected
+                .map(|selected| (selected.pipeline.clone(), selected.style_bg)),
+        }
+    }
+
+    pub(super) fn borrow(&self) -> data_render::ColumnTreeLayer<'_> {
+        data_render::ColumnTreeLayer {
+            pipelines: data_render::TreePipelines {
+                edges: &self.edges,
+                dots: &self.dots,
+                wedges: &self.wedges,
+            },
+            transform_bg: &self.transform_bg,
+            style_bg: &self.style_bg,
+            data: self.data.clone(),
+            vertices: self.vertices,
+            wedge_vertices: self.wedge_vertices,
+            selected: self.selected.as_ref().map(|(pipeline, style_bg)| {
+                data_render::TreeSelection {
+                    pipeline,
+                    style_bg: style_bg.clone(),
+                }
+            }),
+        }
+    }
 }
 
 /// A parallel coordinates series' rows and its picked row's redraw (#141).
@@ -155,6 +208,7 @@ pub(in crate::renderer) struct PreparedLineLayer {
     pub(in crate::renderer) value_map: Option<(ColumnHandle, wgpu::BindGroup, wgpu::BindGroup)>,
     pub(in crate::renderer) third: Option<ColumnHandle>,
     pub(in crate::renderer) view3d: Option<data_render::surface_mesh::View3dBinding>,
+    pub(in crate::renderer) genomic: bool,
 }
 
 impl PreparedLineLayer {
@@ -175,6 +229,7 @@ impl PreparedLineLayer {
                 .map(|map| (map.column, map.neutral_bg.clone(), map.value_map_bg.clone())),
             third: layer.third,
             view3d: layer.view3d,
+            genomic: layer.genomic,
         }
     }
 
@@ -182,15 +237,17 @@ impl PreparedLineLayer {
         self.borrow_with(None)
     }
 
-    /// The layer as drawn with `transform` in place of its own transform
-    /// bind group when given: a `Panels` piece's moved map (#200).
+    /// The layer as drawn with the piece's group 0 in place of its own
+    /// transform bind group when given: a `Panels` piece's moved map (#200),
+    /// the genomic one for a genomic stroke (#645).
     pub(super) fn borrow_with<'a>(
         &'a self,
-        transform: Option<&'a wgpu::BindGroup>,
+        piece: Option<super::prepared::PieceBinding<'a>>,
     ) -> ColumnLineLayer<'a> {
         ColumnLineLayer {
             pipeline: &self.pipeline,
-            transform_bg: transform.unwrap_or(&self.transform_bg),
+            transform_bg: super::prepared::piece_transform(piece, self.genomic)
+                .unwrap_or(&self.transform_bg),
             style_bg: &self.style_bg,
             pool_buffer: &self.pool_buffer,
             x: self.x,
@@ -208,6 +265,7 @@ impl PreparedLineLayer {
             }),
             third: self.third,
             view3d: self.view3d.clone(),
+            genomic: self.genomic,
         }
     }
 }
@@ -218,6 +276,7 @@ pub(in crate::renderer) struct PreparedScatterLayer {
     pub(in crate::renderer) style_bg: wgpu::BindGroup,
     pub(in crate::renderer) style_map_bg: Option<wgpu::BindGroup>,
     pub(in crate::renderer) value_map_bg: Option<wgpu::BindGroup>,
+    pub(in crate::renderer) value_map: Option<data_render::PointValueMapBuffers>,
     pub(in crate::renderer) quad_vb: wgpu::Buffer,
     pub(in crate::renderer) pool_buffer: wgpu::Buffer,
     pub(in crate::renderer) x: ColumnHandle,
@@ -228,6 +287,7 @@ pub(in crate::renderer) struct PreparedScatterLayer {
     pub(in crate::renderer) texture_bg: Option<wgpu::BindGroup>,
     pub(in crate::renderer) third: Option<ColumnHandle>,
     pub(in crate::renderer) view3d: Option<data_render::surface_mesh::View3dBinding>,
+    pub(in crate::renderer) segments: Option<[ColumnHandle; 2]>,
 }
 
 impl PreparedScatterLayer {
@@ -238,6 +298,7 @@ impl PreparedScatterLayer {
             style_bg: layer.style_bg.clone(),
             style_map_bg: layer.style_map_bg.cloned(),
             value_map_bg: layer.value_map_bg.cloned(),
+            value_map: layer.value_map.cloned(),
             quad_vb: layer.quad_vb.clone(),
             pool_buffer: layer.pool_buffer.clone(),
             x: layer.x,
@@ -248,6 +309,7 @@ impl PreparedScatterLayer {
             texture_bg: layer.texture_bg.cloned(),
             third: layer.third,
             view3d: layer.view3d,
+            segments: layer.segments,
         }
     }
 
@@ -256,17 +318,20 @@ impl PreparedScatterLayer {
     }
 
     /// The layer as drawn with `transform` in place of its own transform
-    /// bind group when given: a `Panels` piece's moved map (#200).
+    /// bind group when given: a `Panels` piece's moved map (#200). A
+    /// genomic layer (#645) takes the piece's genomic group 0.
     pub(super) fn borrow_with<'a>(
         &'a self,
-        transform: Option<&'a wgpu::BindGroup>,
+        transform: Option<super::PieceBinding<'a>>,
     ) -> ColumnScatterLayer<'a> {
         ColumnScatterLayer {
             pipeline: &self.pipeline,
-            transform_bg: transform.unwrap_or(&self.transform_bg),
+            transform_bg: super::piece_transform(transform, self.segments.is_some())
+                .unwrap_or(&self.transform_bg),
             style_bg: &self.style_bg,
             style_map_bg: self.style_map_bg.as_ref(),
             value_map_bg: self.value_map_bg.as_ref(),
+            value_map: self.value_map.as_ref(),
             quad_vb: &self.quad_vb,
             pool_buffer: &self.pool_buffer,
             x: self.x,
@@ -277,6 +342,7 @@ impl PreparedScatterLayer {
             texture_bg: self.texture_bg.as_ref(),
             third: self.third,
             view3d: self.view3d.clone(),
+            segments: self.segments,
         }
     }
 }
@@ -287,6 +353,7 @@ pub(in crate::renderer) struct PreparedPickRingLayer {
     pub(in crate::renderer) style_bg: wgpu::BindGroup,
     pub(in crate::renderer) style_map_bg: Option<wgpu::BindGroup>,
     pub(in crate::renderer) value_map_bg: Option<wgpu::BindGroup>,
+    pub(in crate::renderer) value_map: Option<data_render::PointValueMapBuffers>,
     pub(in crate::renderer) quad_vb: wgpu::Buffer,
     pub(in crate::renderer) pool_buffer: wgpu::Buffer,
     pub(in crate::renderer) x: ColumnHandle,
@@ -297,9 +364,11 @@ pub(in crate::renderer) struct PreparedPickRingLayer {
     pub(in crate::renderer) instance: u32,
     pub(in crate::renderer) third: Option<ColumnHandle>,
     pub(in crate::renderer) view3d: Option<data_render::surface_mesh::View3dBinding>,
+    pub(in crate::renderer) segments: Option<[ColumnHandle; 2]>,
 }
 
 pub(in crate::renderer) struct PreparedBarSelectionLayer {
+    pub(in crate::renderer) kind: data_render::BarLayerKind,
     pub(in crate::renderer) pipeline: wgpu::RenderPipeline,
     pub(in crate::renderer) transform_bg: wgpu::BindGroup,
     pub(in crate::renderer) style_bg: wgpu::BindGroup,
@@ -310,6 +379,7 @@ pub(in crate::renderer) struct PreparedBarSelectionLayer {
     pub(in crate::renderer) instance: u32,
     pub(in crate::renderer) instances: u32,
     pub(in crate::renderer) category: Option<data_render::CategoryBarData>,
+    pub(in crate::renderer) emit_styles: Option<data_render::BarHighlightStyles>,
     pub(in crate::renderer) vertices: u32,
 }
 
@@ -382,6 +452,42 @@ impl PreparedTriMeshLayer {
             field_bg: self.field_bg.clone(),
             charge: std::borrow::Cow::Borrowed(&self.charge),
             triangles: self.triangles,
+        }
+    }
+}
+
+/// Owned polygon layer (#650): a refcounted clone of the series' group 2.
+pub(in crate::renderer) struct PreparedPolygonLayer {
+    pub(in crate::renderer) pipeline: wgpu::RenderPipeline,
+    pub(in crate::renderer) transform_bg: wgpu::BindGroup,
+    pub(in crate::renderer) polygon_bg: wgpu::BindGroup,
+    pub(in crate::renderer) charge: crate::gpu_memory::SharedCharge,
+    pub(in crate::renderer) polygons: u32,
+}
+
+impl PreparedPolygonLayer {
+    pub(super) fn own(layer: data_render::polygon::ColumnPolygonLayer<'_>) -> Self {
+        Self {
+            pipeline: layer.pipeline.clone(),
+            transform_bg: layer.transform_bg.clone(),
+            polygon_bg: layer.polygon_bg,
+            charge: layer.charge.into_owned(),
+            polygons: layer.polygons,
+        }
+    }
+
+    /// Borrowed for a draw, through `transform` when a panel piece of a
+    /// broken axis draws it.
+    pub(super) fn borrow<'a>(
+        &'a self,
+        transform: Option<&'a wgpu::BindGroup>,
+    ) -> data_render::polygon::ColumnPolygonLayer<'a> {
+        data_render::polygon::ColumnPolygonLayer {
+            pipeline: &self.pipeline,
+            transform_bg: transform.unwrap_or(&self.transform_bg),
+            polygon_bg: self.polygon_bg.clone(),
+            charge: std::borrow::Cow::Borrowed(&self.charge),
+            polygons: self.polygons,
         }
     }
 }
@@ -554,7 +660,10 @@ pub(in crate::renderer) struct PreparedBarLayer {
 
 /// Owned category bar layer: its data group and the charge of its params.
 pub(in crate::renderer) struct PreparedCategoryBarLayer {
+    pub(in crate::renderer) kind: data_render::BarLayerKind,
     pub(in crate::renderer) pipeline: wgpu::RenderPipeline,
+    /// Whether the layer binds the panel's genomic group 0 (#645).
+    pub(in crate::renderer) genomic: bool,
     pub(in crate::renderer) transform_bg: wgpu::BindGroup,
     pub(in crate::renderer) style_bg: wgpu::BindGroup,
     pub(in crate::renderer) data: data_render::CategoryBarData,
@@ -565,7 +674,9 @@ pub(in crate::renderer) struct PreparedCategoryBarLayer {
 impl PreparedCategoryBarLayer {
     pub(super) fn new(layer: data_render::ColumnCategoryBarLayer<'_>) -> Self {
         Self {
+            kind: layer.kind,
             pipeline: layer.pipeline.clone(),
+            genomic: layer.genomic,
             transform_bg: layer.transform_bg.clone(),
             style_bg: layer.style_bg.clone(),
             data: layer.data,
@@ -574,15 +685,19 @@ impl PreparedCategoryBarLayer {
         }
     }
 
-    /// The layer bound to `transform`, or its own transform when `None`
-    /// (a shifted `Panels` piece, #200).
+    /// The layer bound to `piece`'s transform, its genomic group 0 for a
+    /// genomic layer, or its own transform when `None` (a shifted `Panels`
+    /// piece, #200).
     pub(super) fn layer_with<'a>(
         &'a self,
-        transform: Option<&'a wgpu::BindGroup>,
+        piece: Option<super::prepared::PieceBinding<'a>>,
     ) -> data_render::ColumnCategoryBarLayer<'a> {
         data_render::ColumnCategoryBarLayer {
+            kind: self.kind,
             pipeline: &self.pipeline,
-            transform_bg: transform.unwrap_or(&self.transform_bg),
+            genomic: self.genomic,
+            transform_bg: super::prepared::piece_transform(piece, self.genomic)
+                .unwrap_or(&self.transform_bg),
             style_bg: &self.style_bg,
             data: self.data.clone(),
             count: self.count,

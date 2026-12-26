@@ -74,8 +74,9 @@ struct ParallelVsOut {
 
 // The `(hi, lo)` value of row `row` of the column at lane base `base`.
 fn parallel_value(base: u32, row: u32) -> vec2<f32> {
-    let lane = base + row * 2u;
-    return vec2<f32>(parallel_pool[lane], parallel_pool[lane + 1u]);
+    let lanes = bitcast<u32>(parallel_pool[column_header_word(base)]);
+    let lane = column_value_word(base, lanes, row);
+    return column_value(lanes, parallel_pool[lane], parallel_pool[lane + 1u]);
 }
 
 // Where `v` sits along axis `axis`: 0 at its min, 1 at its max, not

@@ -2957,3 +2957,175 @@ fn label_stride_asks_for_labels_within_the_count_only() {
         .is_empty()
     );
 }
+
+// ───── #589: the chrome of a crowded categorical axis ─────
+
+/// A 1280 x 720 chart whose bottom axis has the `n` categories `0..n`,
+/// with its grid lines and tick marks drawn.
+fn crowded_categories(n: usize) -> Config {
+    let mut config = default_config();
+    config.chart_area.0.width = 1280;
+    config.chart_area.0.height = 720;
+    config.bottom_x.categories = Some(
+        (0..n)
+            .map(|i| crate::config::Category::new(format!("c{i}"), format!("{i}")))
+            .collect(),
+    );
+    config.grid.show_major_x = true;
+    config.bottom_x.tick = TickVisibility::Outside;
+    config
+}
+
+/// Both layers of `config`.
+fn chrome_layers(config: &Config) -> (Vec<u8>, Vec<u8>) {
+    let (w, h) = (config.chart_area.0.width, config.chart_area.0.height);
+    let mut below = Canvas::new(w, h).unwrap();
+    let mut above = Canvas::new(w, h).unwrap();
+    draw_layers(Some(&mut below), Some(&mut above), config, 1.0).unwrap();
+    (below.into_rgba(), above.into_rgba())
+}
+
+/// #589: a plain label placed outside the canvas is not drawn, and the
+/// raster is byte-identical to the one that draws it. A crowded axis
+/// staggers its labels over hundreds of rows, of which a few are inside
+/// the chart area.
+#[test]
+fn off_canvas_labels_are_skipped_without_changing_a_pixel() {
+    use crate::decoration_render::{DRAW_OFF_CANVAS_TEXT, TEXTS_SKIPPED};
+    use crate::text::MeasureText;
+    let config = crowded_categories(10_000);
+    DRAW_OFF_CANVAS_TEXT.with(|draw| draw.set(true));
+    let drawn = chrome_layers(&config);
+    DRAW_OFF_CANVAS_TEXT.with(|draw| draw.set(false));
+    TEXTS_SKIPPED.with(|count| count.set(0));
+    let skipped = chrome_layers(&config);
+    let count = TEXTS_SKIPPED.with(std::cell::Cell::get);
+    assert!(count > 9_000, "{count} labels skipped of 10 000");
+    assert!(count < 10_000, "the rows inside the chart area are drawn");
+    assert!(drawn.1 == skipped.1, "the decoration layer changed");
+    assert!(drawn.0 == skipped.0);
+
+    // A label that reaches into the canvas from outside is drawn.
+    let mut canvas = Canvas::new(64, 64).unwrap();
+    let mut edge = Canvas::new(64, 64).unwrap();
+    for (canvas, x) in [(&mut canvas, 8.0), (&mut edge, -20.0)] {
+        let mut sink = CanvasSink::new(
+            None,
+            Some(canvas),
+            crate::sketch::DecoStroker::Precise,
+            FontPolicy::Standard,
+        );
+        let extents =
+            CpuTextMeasure::with_policy(FontPolicy::Standard).measure_plain("000000", "", 16.0);
+        sink.text(
+            Slot::Above,
+            &crate::sink::PlacedText {
+                text: crate::sink::TextRef::Plain {
+                    text: "000000",
+                    family: "",
+                    size: 16.0,
+                    color: Color::BLACK,
+                },
+                origin: (x, 32.0),
+                extents,
+                rotation: None,
+                outline: None,
+            },
+        );
+        sink.finish().unwrap();
+    }
+    assert!(canvas.into_rgba().chunks_exact(4).any(|px| px[3] > 0));
+    assert!(edge.into_rgba().chunks_exact(4).any(|px| px[3] > 0));
+}
+
+/// Both layers of `config`, every stroke drawn on its own as before #589,
+/// and the lines the precise stroker drew.
+fn chrome_layers_counted(config: &Config, each: bool) -> ((Vec<u8>, Vec<u8>), usize) {
+    use crate::decoration_render::{LINES_STROKED, STROKE_EACH};
+    STROKE_EACH.with(|flag| flag.set(each));
+    LINES_STROKED.with(|count| count.set(0));
+    let layers = chrome_layers(config);
+    STROKE_EACH.with(|flag| flag.set(false));
+    (layers, LINES_STROKED.with(std::cell::Cell::get))
+}
+
+/// The mean and the 99th percentile, over every pixel, of the largest
+/// channel difference between two RGBA rasters (0–255).
+fn colour_difference(a: &[u8], b: &[u8]) -> (f64, u8) {
+    let mut diffs: Vec<u8> = a
+        .chunks_exact(4)
+        .zip(b.chunks_exact(4))
+        .map(|(p, q)| (0..4).map(|i| p[i].abs_diff(q[i])).max().unwrap_or(0))
+        .collect();
+    let mean = diffs.iter().map(|d| f64::from(*d)).sum::<f64>() / diffs.len() as f64;
+    diffs.sort_unstable();
+    (mean, diffs[diffs.len() * 99 / 100])
+}
+
+/// #589: grid lines and tick marks closer than a device pixel are drawn
+/// as one line per group, so thousands of categories on about 1 200 px
+/// stroke lines in proportion to the plot's pixels, not to the categories.
+/// The image stays visually the same: a tolerance pins the mean and the
+/// 99th percentile colour difference against every stroke drawn on its
+/// own, for opaque solid grids and for a translucent dashed one. Measured
+/// on this machine (mean, p99, of 255): 1 500 categories 0, 0 (strokes
+/// 0.85 px apart are not merged); 3 000: 2.9, 13 and 3.3, 14; 10 000: 0.7,
+/// 1 and 4.6, 12; 40 000: 0.4, 1 and 7.3, 16. Most of the translucent
+/// difference is the stroked-apart raster's own drift: 31 overlapping lines
+/// of alpha 0.15 composited in 8 bits come out lighter than the grid
+/// colour, which the merged line keeps.
+#[test]
+fn crowded_category_strokes_draw_about_one_line_per_pixel() {
+    for n in [1_500, 3_000, 10_000, 40_000] {
+        for translucent in [false, true] {
+            let mut config = crowded_categories(n);
+            if translucent {
+                config.grid.major_x_color = Color {
+                    r: 0.2,
+                    g: 0.4,
+                    b: 0.8,
+                    a: 0.15,
+                };
+                config.grid.major_x_style = crate::line::LineStylePreset::Dash;
+            }
+            let context = format!("{n} categories, translucent dashed {translucent}");
+            let (each, each_lines) = chrome_layers_counted(&config, true);
+            let (merged, merged_lines) = chrome_layers_counted(&config, false);
+            // Every category draws a grid line and a tick mark when stroked
+            // apart.
+            assert!(
+                each_lines >= 2 * n,
+                "{context}: {each_lines} lines stroked apart"
+            );
+            let width = config.chart_area.0.width as usize;
+            assert!(
+                merged_lines < 4 * width,
+                "{context}: {merged_lines} lines for a {width} px wide chart"
+            );
+            for (layer, a, b) in [
+                ("grid", &each.0, &merged.0),
+                ("decoration", &each.1, &merged.1),
+            ] {
+                let (mean, p99) = colour_difference(a, b);
+                assert!(mean < 10.0, "{context}, {layer}: mean difference {mean}");
+                assert!(
+                    p99 <= 24,
+                    "{context}, {layer}: 99th percentile difference {p99}"
+                );
+            }
+        }
+    }
+}
+
+/// #589: where neighbouring strokes are a pixel or more apart, each is its
+/// own group and the raster is byte-identical to stroking them apart.
+#[test]
+fn strokes_a_pixel_apart_draw_the_same_bytes() {
+    for n in [3, 12, 60, 400] {
+        let config = crowded_categories(n);
+        let (each, _) = chrome_layers_counted(&config, true);
+        let (merged, _) = chrome_layers_counted(&config, false);
+        assert!(each.0 == merged.0, "{n} categories: the grid changed");
+        assert!(each.1 == merged.1, "{n} categories: the decoration changed");
+    }
+}

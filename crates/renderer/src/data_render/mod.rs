@@ -18,6 +18,10 @@ mod textured;
 pub use textured::*;
 mod transform;
 pub use transform::*;
+#[cfg(feature = "genomic")]
+mod genomic;
+#[cfg(feature = "genomic")]
+pub use genomic::*;
 mod style;
 pub use style::*;
 mod value_map;
@@ -26,6 +30,8 @@ mod selection;
 pub(crate) use selection::*;
 mod line;
 pub use line::*;
+mod tree;
+pub use tree::*;
 mod stylized;
 pub use stylized::*;
 mod scatter;
@@ -35,10 +41,19 @@ pub use errorbar::*;
 mod bar;
 pub use bar::*;
 mod field;
+pub(crate) mod hex_lattice;
 pub use field::*;
+pub mod cartoon;
 mod contour;
+pub mod lighting;
+pub mod molecule;
+pub mod polygon;
+#[cfg(feature = "ribbon")]
+pub(crate) mod ribbon;
 pub mod surface_mesh;
 pub mod ternary_region;
+#[cfg(feature = "tile_matrix")]
+pub(crate) mod tile_matrix;
 pub mod tri_mesh;
 pub use contour::*;
 mod value_label;
@@ -61,14 +76,16 @@ pub mod vector;
 pub use column_pool::{
     AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnId, ColumnPool, DefragPolicy,
     GpuAllocCtx, GrowthPolicy, MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource,
-    TriangleSource,
+    TREE_ROOT, TreeSource, TriangleSource,
 };
 #[cfg(feature = "test-internals")]
 pub use column_pool::{
-    ColumnSlot, FreeRegion, RaggedRef, RaggedStats, RecordRef, RecordStats, TriangleRef,
-    TriangleStats,
+    ColumnSlot, FreeRegion, RaggedRef, RaggedStats, RecordRef, RecordStats, TreeRef, TreeStats,
+    TriangleRef, TriangleStats,
 };
-pub(crate) use column_pool::{ColumnStaging, ColumnStagingError, RaggedId, RecordId, TriangleId};
+pub(crate) use column_pool::{
+    ColumnStaging, ColumnStagingError, RaggedId, RecordId, TreeId, TriangleId,
+};
 
 // Instance, adapter, surface, and device setup.
 
@@ -192,7 +209,7 @@ mod tests {
             crate::data_config::MAX_CONTOUR_LEVELS
         );
 
-        let shader = FIELD_SHADER.source;
+        let shader = FIELD_SHADER.source();
         assert!(shader.contains("const CONTOUR_LEVEL_BLOCK_SIZE: u32 = 32u;"));
         assert!(shader.contains("let original = firstTrailingBit(candidates);"));
         assert!(shader.contains("let original = u32(record.y) - start;"));
@@ -223,7 +240,7 @@ mod tests {
         });
         let lookup = build_field_lookup_tables(&[[0.0; 4]], &[]).unwrap();
         let params = <FieldParamsGpu as bytemuck::Zeroable>::zeroed();
-        let (_bind_group, charge) = create_field_data_bind_group(
+        let (_bind_group, charge, _) = create_field_data_bind_group(
             &device,
             &ledger,
             &layout,
@@ -567,6 +584,7 @@ mod tests {
             ),
             false,
             None,
+            SlotLanes::PAIRS,
         );
         let picked = create_scatter_pipeline(
             &device,
@@ -583,6 +601,7 @@ mod tests {
             None,
             false,
             None,
+            SlotLanes::PAIRS,
         );
         let picked_mapped = create_scatter_mapped_pipeline(
             &device,
@@ -598,6 +617,7 @@ mod tests {
             ),
             false,
             None,
+            SlotLanes::PAIRS,
         );
         let errorbar_mapped = create_errorbar_mapped_pipeline(
             &device,
@@ -608,6 +628,7 @@ mod tests {
             &style_map_bgl,
             wgpu::TextureFormat::Bgra8Unorm,
             1,
+            SlotLanes::PAIRS,
         );
         let bar_mapped = create_bar_pipeline(
             &device,
@@ -622,6 +643,7 @@ mod tests {
                 "vs_envelope_mapped_bars",
                 "figgy mapped bar columnar pipeline",
             ),
+            SlotLanes::PAIRS,
         );
 
         let _ = (mapped, picked, picked_mapped, errorbar_mapped, bar_mapped);
@@ -715,5 +737,201 @@ mod tests {
             granted.max_texture_dimension_2d,
             supported.max_texture_dimension_2d
         );
+    }
+
+    /// A pool column handle for the lane mask tests (#630).
+    fn lane_handle(lanes: crate::ColumnLanes) -> ColumnHandle {
+        ColumnHandle {
+            generation: 0,
+            offset: 16,
+            byte_size: 32,
+            len_values: 4,
+            lanes,
+            first: 0,
+        }
+    }
+
+    /// Each layer's mask names the lanes of the column each slot binds, as
+    /// its draw binds them (#630).
+    #[test]
+    fn layer_lane_masks_follow_the_slots_their_draws_bind() {
+        use crate::ColumnLanes::{Pair, Single};
+        let (single, pair) = (lane_handle(Single), lane_handle(Pair));
+        let bits = |lanes: SlotLanes| lanes.0;
+        assert_eq!(bits(bar_lanes(&single, &pair)), 0b011);
+        assert_eq!(bits(bar_lanes(&pair, &single)), 0b100);
+        assert_eq!(bits(bar_lanes(&pair, &pair)), 0);
+        // A solid stroke reads its filler from x, at stride 0 when single;
+        // a dashed one reads the arc pairs there.
+        assert_eq!(bits(line_lanes(&single, &pair, false, None)), 0b11_0101);
+        assert_eq!(bits(line_lanes(&single, &pair, true, None)), 0b00_0101);
+        assert_eq!(bits(line_lanes(&pair, &single, true, None)), 0b00_1010);
+        assert_eq!(
+            bits(line_lanes(&pair, &pair, true, Some(&single))),
+            0b1100_0000
+        );
+        assert_eq!(bits(line_lanes(&pair, &pair, false, Some(&pair))), 0);
+        // A mapped marker's absent maps bind x as filler.
+        assert_eq!(
+            bits(scatter_lanes([&single, &pair], true, [None; 3], None)),
+            0b11_1010
+        );
+        assert_eq!(
+            bits(scatter_lanes(
+                [&pair, &pair],
+                true,
+                [Some(single), None, Some(single)],
+                Some(single)
+            )),
+            0b110_1000
+        );
+        assert_eq!(
+            bits(scatter_lanes(
+                [&pair, &single],
+                false,
+                [Some(single); 3],
+                Some(single)
+            )),
+            0b1100
+        );
+        assert_eq!(
+            SlotLanes(0b1111_1111).stride(3),
+            crate::data::COLUMN_SINGLE_LANE_BYTES as u64
+        );
+        assert_eq!(
+            SlotLanes::PAIRS.stride(3),
+            crate::data::COLUMN_VALUE_BYTES as u64
+        );
+    }
+
+    /// Every vertex-buffer family compiles its single-lane variants: a
+    /// one-component format into the two-component input, and the line's
+    /// stride-0 filler (#630). wgpu panics on a validation error.
+    #[test]
+    fn single_lane_variants_compile_for_every_vertex_family() {
+        let Some((device, _queue)) = shared_device() else {
+            println!("no adapter, skipping the lane variant test");
+            return;
+        };
+        let transform_bgl = create_scatter_transform_bind_group_layout(&device);
+        let style_bgl = create_style_bind_group_layout(&device);
+        let style_map_bgl = create_per_point_style_map_bind_group_layout(&device);
+        let value_map_bgl = create_point_value_map_bind_group_layout(&device);
+        let mut shaders = ShaderModules::new(&device, crate::shader_assembly::ShaderSet::Full);
+        let format = wgpu::TextureFormat::Bgra8Unorm;
+        let blend = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
+        for lanes in [
+            SlotLanes(u8::MAX),
+            SlotLanes(0b0101_0101),
+            SlotLanes(0b0011_0000),
+        ] {
+            let _ = create_line_pipeline(
+                &device,
+                None,
+                shaders.line(),
+                &[Some(&transform_bgl), Some(&style_bgl)],
+                LINE_SLOTS,
+                format,
+                1,
+                ("vs_main", "fs_main", "lane test line"),
+                blend,
+                wgpu::PrimitiveTopology::TriangleStrip,
+                None,
+                lanes,
+            );
+            let _ = create_line_pipeline(
+                &device,
+                None,
+                shaders.line(),
+                &[
+                    Some(&transform_bgl),
+                    Some(&style_bgl),
+                    Some(&value_map_bgl),
+                    Some(&value_map_bgl),
+                ],
+                LINE_MAPPED_SLOTS,
+                format,
+                1,
+                ("vs_main_mapped", "fs_main_mapped", "lane test mapped line"),
+                blend,
+                wgpu::PrimitiveTopology::TriangleStrip,
+                None,
+                lanes,
+            );
+            let _ = create_line_area_pipeline_with_sample_count(
+                &device,
+                None,
+                shaders.line(),
+                &transform_bgl,
+                &style_bgl,
+                format,
+                1,
+                lanes,
+            );
+            let _ = create_scatter_pipeline(
+                &device,
+                None,
+                shaders.scatter(),
+                [&transform_bgl, &style_bgl],
+                format,
+                1,
+                ("vs_main", "fs_main", "lane test scatter"),
+                None,
+                false,
+                None,
+                lanes,
+            );
+            let _ = create_scatter_mapped_pipeline(
+                &device,
+                None,
+                shaders.scatter(),
+                [&transform_bgl, &style_bgl, &style_map_bgl, &value_map_bgl],
+                format,
+                1,
+                ("vs_mapped", "fs_mapped", "lane test mapped scatter"),
+                false,
+                None,
+                lanes,
+            );
+            let _ = create_errorbar_pipeline(
+                &device,
+                None,
+                shaders.errorbar(),
+                [&transform_bgl, &style_bgl],
+                format,
+                1,
+                ("vs_main", "fs_main", "lane test errorbar"),
+                blend,
+                lanes,
+            );
+            let _ = create_errorbar_mapped_pipeline(
+                &device,
+                None,
+                shaders.errorbar(),
+                &transform_bgl,
+                &style_bgl,
+                &style_map_bgl,
+                format,
+                1,
+                lanes,
+            );
+            #[cfg(feature = "bar")]
+            let _ = create_bar_pipeline(
+                &device,
+                None,
+                shaders.bar(),
+                &transform_bgl,
+                &style_bgl,
+                None,
+                format,
+                1,
+                ("vs_envelope_bars", "lane test bar"),
+                lanes,
+            );
+        }
+        let _ = device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(30)),
+        });
     }
 }

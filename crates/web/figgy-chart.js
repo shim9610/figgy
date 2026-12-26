@@ -1,5 +1,5 @@
 import init, {
-  FiggyChart as RawFiggyChart,
+  FiggyPage as RawFiggyPage,
   colorCycleCss,
   drawStyleModes,
   drawStyleParamSpecs,
@@ -14,11 +14,910 @@ async function ensureWasm() {
   await wasmReady;
 }
 
+// ------------------------------------------------------------------
+// FiggyPage (#722): one renderer, one column pool and every chart of a
+// page. The wasm page is called synchronously; its long calls are begun
+// by a sync call and awaited as a step object that does not hold the
+// page, so every other chart keeps drawing meanwhile.
+// ------------------------------------------------------------------
+
+// The wasm page's calls that take no chart id: the rest take the chart id
+// first.
+const PAGE_CALLS = new Set([
+  "_cancelStreamOperationAndWait",
+  "_discardStreamSelectionRequest",
+  "_finishStreamExport",
+  "_streamingGpuReady",
+  "beginColumnUpload",
+  "columnRevision",
+  "configureAutoResidency",
+  "configureStreaming",
+  "frameComplete",
+  "gpuMemoryStatus",
+  "inspectColumnAdmission",
+  "inspectStreamingCapabilities",
+  "pipelineFailures",
+  "pipelineStatus",
+  "pipelinesReady",
+  "readiness",
+  "registerColumnF32",
+  "registerColumnF64",
+  "registerColumnsF32",
+  "registerColumnsF64",
+  "registerFont",
+  "registerRagged",
+  "registerRecord",
+  "registerTree",
+  "registerTriangles",
+  "removeTree",
+  "removeTriangles",
+  "requireShaderSet",
+  "setPoolAutoGrowth",
+  "shaderSet",
+  "streamingUsage",
+  "themeNames",
+  "updateRegisterColumnF32",
+  "updateRegisterColumnF64",
+  "waitSubmittedWork",
+]);
+
+// The steps of an export (`FiggyExportStep.next()`): begin again while the
+// pipelines compile, await each step, hand a vector export's images back,
+// and take the image or the document.
+// Whether an SVG or PDF export's `options` ask for vector data marks (#752).
+function vectorMarks(options) {
+  const value = options?.vectorData ?? "image";
+  if (value !== "image" && value !== "marks") {
+    throw figgyError("invalid_argument", `unknown vectorData '${value}': expected image or marks`);
+  }
+  return value === "marks";
+}
+
+// An SVG or PDF export of `chart` on the wasm page `raw`, with the data
+// marks as vector content when `options` asks for them (#752).
+function exportVector(raw, chart, format, scale, options) {
+  const marks = vectorMarks(options);
+  return runExport(raw, marks
+    ? () => raw._beginExportMarks(chart, format, scale)
+    : () => raw._beginExport(chart, format, scale));
+}
+
+async function runExport(raw, begin) {
+  let step = begin();
+  for (;;) {
+    switch (step.next()) {
+      case "wait":
+        try {
+          await step.wait();
+        } catch (error) {
+          raw._cancelExport(step);
+          step.free();
+          throw error;
+        }
+        break;
+      case "begin_again":
+        step.free();
+        step = begin();
+        break;
+      case "continue":
+        try {
+          raw._continueExport(step);
+        } catch (error) {
+          raw._cancelExport(step);
+          step.free();
+          throw error;
+        }
+        break;
+      case "png": {
+        const png = step.takePng();
+        step.free();
+        return png;
+      }
+      case "document": {
+        const document = step.takeDocument();
+        step.free();
+        return document;
+      }
+      default:
+        step.free();
+        throw figgyError("internal", "an export step was left in no state");
+    }
+  }
+}
+
+// Draw `chart` until a frame draws every series (#299), awaiting the
+// page's compiles between the draws without holding the page.
+async function drawUntilComplete(raw, chart) {
+  let again = false;
+  while (!raw._drawStep(chart, again)) {
+    // A failed compile is reported by the draw that needs it.
+    await raw.readiness().seriesReady().catch(() => {});
+    again = true;
+  }
+}
+
+// The streaming calls that hold the page while they await (rule 8, #722):
+// the page refuses every other call with `page_busy` until they end.
+const STREAM_WAITS = new Set([
+  "_cancelStreamingAndWait",
+  "_cancelStreamOperationAndWait",
+  "_finishStreamExport",
+  "_pickStream",
+]);
+
+// Run a step object to its end: await it, then let the page take its
+// next step, until it is done.
+async function runSteps(step, next) {
+  try {
+    while (!step.isDone()) {
+      await step.wait();
+      next(step);
+    }
+    return step;
+  } catch (error) {
+    step.free();
+    throw error;
+  }
+}
+
+// The bytes a PMTiles archive keeps its header and root directory in.
+const MAP_HEAD_BYTES = 16384;
+
+// `source`'s range fetcher: `fetchRange(offset, length, tile)` resolving
+// to a `Uint8Array`. A `{ url }` source fetches with an HTTP `Range`
+// header; a server that ignores it and sends the whole file is answered
+// from that response's slice. Tile and leaf directory ranges (`tile`)
+// bypass the browser's HTTP cache: Chrome lets one request at a time write
+// a URL's cache entry, so the many ranges of one view on one archive URL
+// would come one round trip after another; outside the cache they come in
+// parallel. The head and the metadata, fetched alone, stay cacheable.
+function mapRangeFetcher(source) {
+  if (typeof source?.fetchRange === "function") {
+    return async (offset, length) => {
+      const bytes = await source.fetchRange(offset, length);
+      return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    };
+  }
+  if (typeof source?.url !== "string") {
+    throw figgyError("invalid_argument", "a map archive source is { url } or { fetchRange }");
+  }
+  return async (offset, length, tile) => {
+    const response = await fetch(source.url, {
+      headers: { Range: `bytes=${offset}-${offset + length - 1}` },
+      ...(tile ? { cache: "no-store" } : {}),
+    });
+    if (!response.ok) {
+      throw figgyError("map_fetch", `fetching ${source.url} failed: ${response.status}`);
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (response.status === 206) {
+      return bytes;
+    }
+    // A full response: the requested range of it (the archive's head may
+    // be shorter than the 16 KiB asked for).
+    return bytes.subarray(offset, Math.min(offset + length, bytes.length));
+  };
+}
+
+// The page every `<figgy-chart>` of a document draws on, made by the
+// first one that connects.
+let sharedPage = null;
+
+export class FiggyPage {
+  // The wasm page. Its calls are reached through this object as well:
+  // a call this class does not define goes to it unchanged.
+  raw;
+
+  // Whether a streaming wait holds the page (`STREAM_WAITS`).
+  busy = false;
+
+  // `fn` bound to the page, refused while a streaming wait holds it, and
+  // holding the page itself when it is one.
+  guard(name, fn) {
+    return (...args) => {
+      if (this.busy) {
+        throw figgyError("page_busy",
+          `${String(name)} waits for a streaming call on this page to end`);
+      }
+      if (!STREAM_WAITS.has(name)) {
+        return fn(...args);
+      }
+      this.busy = true;
+      return Promise.resolve()
+        .then(() => fn(...args))
+        .finally(() => { this.busy = false; });
+    };
+  }
+
+  // `options` as the wasm page takes them: `shaders` ("basic", the
+  // default, or "full") and `onProgress`.
+  static async create(options) {
+    await ensureWasm();
+    const page = new FiggyPage();
+    page.raw = await RawFiggyPage.create(options);
+    return new Proxy(page, {
+      get(target, name, receiver) {
+        if (name in target) {
+          const own = Reflect.get(target, name, receiver);
+          return typeof own === "function" && name !== "guard" && name !== "constructor"
+            ? target.guard(name, own.bind(receiver))
+            : own;
+        }
+        const value = target.raw[name];
+        return typeof value === "function"
+          ? target.guard(name, value.bind(target.raw))
+          : value;
+      },
+    });
+  }
+
+  // The page the document's `<figgy-chart>` elements share. The first
+  // call makes it with `options`; a later call that asks for the full
+  // shader set upgrades it.
+  static async shared(options) {
+    sharedPage ??= FiggyPage.create(options).catch((error) => {
+      // A page that failed to start is made again by the next element.
+      sharedPage = null;
+      throw error;
+    });
+    const page = await sharedPage;
+    if (options?.shaders === "full" && page.raw.shaderSet() !== "full") {
+      page.raw.requireShaderSet("full");
+    }
+    return page;
+  }
+
+  exportPng(chart, scale) {
+    return runExport(this.raw, () => this.raw._beginExport(chart, "png", scale));
+  }
+
+  // `options.vectorData`: "image" (the default) embeds each panel's data
+  // as an image; "marks" writes the data marks as vector content (#752).
+  exportSvg(chart, scale, options) {
+    return exportVector(this.raw, chart, "svg", scale, options);
+  }
+
+  exportPdf(chart, scale, options) {
+    return exportVector(this.raw, chart, "pdf", scale, options);
+  }
+
+  exportPngMonotonic(chart, scale, sources) {
+    return runExport(this.raw,
+      () => this.raw._beginExportMonotonic(chart, "png", scale, sources));
+  }
+
+  exportSvgMonotonic(chart, scale, sources) {
+    return runExport(this.raw,
+      () => this.raw._beginExportMonotonic(chart, "svg", scale, sources));
+  }
+
+  exportPdfMonotonic(chart, scale, sources) {
+    return runExport(this.raw,
+      () => this.raw._beginExportMonotonic(chart, "pdf", scale, sources));
+  }
+
+  // Compact the page's columns and drop the unused pool slab, in steps;
+  // resolves to `gpuMemoryStatus()`.
+  async releaseUnusedGpuMemory() {
+    const step = this.raw._beginReleaseUnusedGpuMemory();
+    try {
+      for (;;) {
+        await step.wait();
+        const status = this.raw._continueReleaseUnusedGpuMemory(step);
+        if (step.done()) {
+          return status;
+        }
+      }
+    } finally {
+      step.free();
+    }
+  }
+
+  // The point pick of `chart` at canvas pixel `(x, y)`, or with `data`
+  // the typed data pick: prepared and resolved in steps.
+  async pick(chart, x, y, maxDistancePx, data) {
+    const step = this.raw._beginPick(chart, x, y, maxDistancePx, data);
+    if (step.needsStream()) {
+      step.free();
+      return this.guard("_pickStream", (...args) => this.raw._pickStream(...args))(
+        chart, x, y, maxDistancePx, data);
+    }
+    await runSteps(step, (s) => this.raw._continuePick(s));
+    const result = step.result();
+    step.free();
+    return result;
+  }
+
+  pickPoint(chart, x, y, maxDistancePx) {
+    return this.pick(chart, x, y, maxDistancePx, false);
+  }
+
+  pickData(chart, x, y, maxDistancePx) {
+    return this.pick(chart, x, y, maxDistancePx, true);
+  }
+
+  // The first typed selection of `chart` as an object, or `null`; its
+  // words are read in steps.
+  async selectionDetails(chart) {
+    const step = this.raw._beginSelectionDetails(chart);
+    await runSteps(step, (s) => this.raw._continueSelectionDetails(s));
+    const details = step.details();
+    step.free();
+    return details;
+  }
+
+  // Fit every axis of `chart` to its drawable series, in steps.
+  async autoFitAll(chart, padding) {
+    const step = this.raw._beginAutoFitAll(chart, padding);
+    await runSteps(step, (s) => this.raw._continueAutoFitAll(s));
+    step.free();
+  }
+
+  // Compile pipeline `group` ("all", "extent" or "picking") in steps,
+  // reporting each stage to `onEvent`.
+  async prewarm(chart, group, onEvent) {
+    const step = this.raw._beginPrewarm(chart, group, onEvent);
+    await runSteps(step, (s) => this.raw._continuePrewarm(s));
+    step.free();
+  }
+
+  // Compile the extent engine every fit reduction runs.
+  ensureExtentEngine(chart) {
+    return this.prewarm(chart, "extent");
+  }
+
+  // Compile the picker and prepare `chart`'s pick cache.
+  prewarmGpuPicking(chart) {
+    return this.prewarm(chart, "picking");
+  }
+
+  // Compile every pipeline group, reporting each stage to `onEvent`.
+  prewarmAllWithProgress(chart, onEvent) {
+    return this.prewarm(chart, "all", onEvent);
+  }
+
+  prewarmAll(chart) {
+    return this.prewarm(chart, "all");
+  }
+
+  // Resolves once a frame of `chart` draws every series and the GPU has
+  // finished it.
+  async firstFrameReady(chart) {
+    await drawUntilComplete(this.raw, chart);
+    await this.raw._submittedWork();
+  }
+
+  // Resolves once a frame of `chart` draws every series; rejects with the
+  // first of its compiles that failed.
+  async seriesReady(chart) {
+    await drawUntilComplete(this.raw, chart);
+    await this.raw.readiness().seriesReady();
+  }
+
+  // The families `addRadialChart` opens (`["radial"]`), or none in a build
+  // without radial charts.
+  static radialFamilies() {
+    return RawFiggyPage.radialFamilies?.() ?? [];
+  }
+
+  // Add radial chart `id` drawn into `canvas`: the radial pipelines are
+  // compiled first, without holding the page, then the chart is added and
+  // its first frame drawn. `document` is the radial document object and
+  // `width` x `height` its logical size.
+  async addRadialChart(id, canvas, family, document, width, height) {
+    await this.prewarm(undefined, "radial");
+    this.raw.addRadialChart(id, canvas, family, document, width, height);
+  }
+
+  // Radial chart `id` as an object of its calls under the names
+  // `FiggyBoundedChart` had: each takes the chart's arguments only, and
+  // `free()` removes the chart from the page. A GPU pick (hover, pick,
+  // press, hit test) is begun on the page and awaited without it.
+  radial(id) {
+    const page = this;
+    const raw = page.raw;
+    // The awaited slice pick at `(x, y)`, handed to the call that applies it.
+    const hit = async (x, y) => {
+      const step = raw._radialHit(id, x, y);
+      try {
+        await step.wait();
+      } catch (error) {
+        step.free();
+        throw error;
+      }
+      return step;
+    };
+    // A hit whose feature is reported with its attributes: the archive's
+    // metadata is waited for after the GPU pick, so the pick reads the
+    // view the call was made on.
+    const described = async (x, y) => {
+      const step = await hit(x, y);
+      try {
+        await page.mapMetadataReady(archive());
+      } catch (error) {
+        step.free();
+        throw error;
+      }
+      return step;
+    };
+    const own = {
+      id,
+      page: raw,
+      free: () => { raw.removeChart(id); },
+      exportPng: (scale) => page.exportPng(id, scale),
+      exportSvg: (scale, options) => page.exportSvg(id, scale, options),
+      exportPdf: (scale, options) => page.exportPdf(id, scale, options),
+      exportPngWithBackground: (scale, background) =>
+        runExport(raw, () => raw._beginRadialExportPng(id, scale, background)),
+      firstFrameReady: async () => {
+        raw.radialFrame(id);
+        await raw._submittedWork();
+      },
+      hitTest: async (x, y) => {
+        const step = raw._radialDecorationAt(id, x, y);
+        try {
+          await step.wait();
+          return step.decoration();
+        } finally {
+          step.free();
+        }
+      },
+      onPress: async (x, y) => {
+        const step = raw._radialBeginPress(id, x, y);
+        try {
+          await step.wait();
+        } catch (error) {
+          step.free();
+          throw error;
+        }
+        return raw.radialPress(id, step);
+      },
+      pick: async (x, y, toggle) => raw.radialPick(id, await hit(x, y), toggle),
+      hover: async (x, y, dt) => raw.radialHover(
+        id, x === undefined || y === undefined ? undefined : await hit(x, y), dt),
+    };
+    return new Proxy(own, {
+      get(target, name) {
+        if (name in target) {
+          const value = target[name];
+          return typeof value === "function" && name !== "free"
+            ? page.guard(name, value)
+            : value;
+        }
+        if (typeof name !== "string" || name.length === 0) {
+          return undefined;
+        }
+        const call = raw[`radial${name[0].toUpperCase()}${name.slice(1)}`];
+        return typeof call === "function"
+          ? page.guard(name, (...args) => call.call(raw, id, ...args))
+          : undefined;
+      },
+    });
+  }
+
+  // Add map archive `id` (#699): a PMTiles archive of figgy map tiles that
+  // the page reads over byte ranges. `source` is `{ url }` (HTTP `Range`
+  // requests) or `{ fetchRange(offset, length) }` resolving to an
+  // `ArrayBuffer` or `Uint8Array`. The header and root directory (the
+  // first 16 KiB) are fetched now; tiles as charts need them. The metadata
+  // (the layer table with every feature's attributes, megabytes on a large
+  // archive) draws nothing, so it is fetched after the first chart on the
+  // archive has its first view, or earlier when a call reads it: `hover`
+  // and `pick` wait for it. With `options.keepTiles` the page keeps every
+  // tile it fetched until the archive is removed; by default a tile's
+  // bytes are dropped once a chart has copied it to the GPU, and fetched
+  // again if the GPU copy is evicted and needed again.
+  async addMapArchive(id, source, options) {
+    this.requireMap();
+    const fetchRange = mapRangeFetcher(source);
+    const head = await fetchRange(0, MAP_HEAD_BYTES);
+    const [offset, length] = this.raw._addMapArchive(id, head, Boolean(options?.keepTiles));
+    this.mapFetchers.set(id, fetchRange);
+    this.mapMetadata.set(id, { offset, length, loading: null, done: length === 0 });
+  }
+
+  // Resolves once map archive `archive` holds its metadata, fetching it
+  // the first time it is asked for (and again after a failed fetch). A
+  // fetch that settles after the archive was removed is dropped.
+  mapMetadataReady(archive) {
+    const entry = this.mapMetadata.get(archive);
+    if (!entry || entry.done) {
+      return Promise.resolve();
+    }
+    if (!entry.loading) {
+      const fetchRange = this.mapFetchers.get(archive);
+      entry.loading = fetchRange(entry.offset, entry.length)
+        .then((bytes) => {
+          if (this.mapMetadata.get(archive) === entry) {
+            this.raw._mapSupplyMetadata(archive, bytes);
+            entry.done = true;
+          }
+        })
+        .finally(() => {
+          if (!entry.done) {
+            entry.loading = null;
+          }
+        });
+    }
+    return entry.loading;
+  }
+
+  // Start fetching `archive`'s metadata without waiting for it; a failure
+  // is reported by the call that next waits for it.
+  mapMetadataSoon(archive) {
+    this.mapMetadataReady(archive).catch(() => {});
+  }
+
+  // Map charts are a Cargo feature of the wasm build (`map`, off by
+  // default, #699): without it the wasm page has no map calls, and every
+  // map call here is refused with `feature_disabled`.
+  requireMap() {
+    if (typeof this.raw._addMapArchive !== "function") {
+      throw figgyError(
+        "feature_disabled",
+        "this figgy build has no map charts: build the wasm package with the `map` feature",
+      );
+    }
+  }
+
+  // The range fetcher of each map archive on the page.
+  mapFetchers = new Map();
+
+  // The metadata of each map archive on the page: its range, the fetch in
+  // flight, and whether the archive holds it.
+  mapMetadata = new Map();
+
+  // The range fetches in flight on each map archive, by range: the charts
+  // on one archive, and the loads of one chart, share them, so a range is
+  // fetched once however many frames ask for it while it is on its way.
+  mapFetches = new Map();
+
+  // The tile load running for each map chart: `frame()` calls made while
+  // it runs draw at once and ask it to go round again for their view,
+  // instead of starting loads of their own.
+  mapLoads = new Map();
+
+  // Remove map archive `id`; refused with `in_use` while a map chart reads
+  // it. Resolves whether the archive was on the page.
+  removeMapArchive(id) {
+    this.requireMap();
+    const removed = this.raw.removeMapArchive(id);
+    this.mapFetchers.delete(id);
+    this.mapFetches.delete(id);
+    this.mapMetadata.delete(id);
+    return removed;
+  }
+
+  // Draw map chart `chart` and fetch the tiles its view still needs,
+  // drawing again until none is pending. A call made while the chart's
+  // load runs draws, then resolves with that load, which goes round once
+  // more for the view the call drew. Tiles that come at once (from memory
+  // or a cache: their fetches settle within a few microtask turns) are
+  // drawn in one frame; otherwise the view is drawn with its fallback
+  // tiles first, before the page renders, as a frame drawn at the call.
+  async mapLoad(chart, archive) {
+    const running = this.mapLoads.get(chart);
+    if (running?.archive === archive) {
+      this.raw._mapFrame(chart);
+      running.again = true;
+      return running.done;
+    }
+    const pending = this.raw._mapPlan(chart);
+    if (pending === 0) {
+      this.raw._mapFrame(chart);
+      return undefined;
+    }
+    const load = { archive, again: false, done: null };
+    load.done = this.mapLoadRounds(chart, archive, load, pending);
+    this.mapLoads.set(chart, load);
+    try {
+      return await load.done;
+    } finally {
+      if (this.mapLoads.get(chart) === load) {
+        this.mapLoads.delete(chart);
+      }
+    }
+  }
+
+  // The fetch rounds of `load`: fetch what the chart's planned frame still
+  // needs, hand it in and plan again, until nothing is pending and no
+  // `frame()` asked for another round; then draw. A round whose ranges do
+  // not come at once draws the planned frame (its fallback tiles) first.
+  async mapLoadRounds(chart, archive, load, pending) {
+    try {
+      for (;;) {
+        const requests = pending > 0 ? this.raw._mapRequests(chart) : [];
+        if (requests.length === 0 && !load.again) {
+          this.raw._mapFrame(chart);
+          return;
+        }
+        if (requests.length > 0) {
+          const ranges = this.mapFetchRanges(archive, requests);
+          if (!(await mapSettledAtOnce(ranges.values()))) {
+            this.raw._mapFrame(chart);
+          }
+          await this.mapSupplyRound(chart, requests, ranges);
+        }
+        load.again = false;
+        // Plan before asking again: the requests are the last frame's
+        // pending tiles, and another chart on the archive may have made one
+        // resident (and released its bytes) meanwhile. A tile behind a leaf
+        // directory is asked for by the frame after the leaf came in.
+        pending = this.raw._mapPlan(chart);
+      }
+    } catch (error) {
+      // The view as far as it came, then the failure.
+      try {
+        this.raw._mapFrame(chart);
+      } catch {
+        // The chart's own failure (it may be gone) does not replace the
+        // fetch's.
+      }
+      throw error;
+    }
+  }
+
+  // Start (or join) the fetch of each distinct range of one `_mapRequests`
+  // answer (tiles behind one leaf directory share it), by range.
+  mapFetchRanges(archive, requests) {
+    const fetchRange = this.mapFetchers.get(archive);
+    let shared = this.mapFetches.get(archive);
+    if (!shared) {
+      shared = new Map();
+      this.mapFetches.set(archive, shared);
+    }
+    const ranges = new Map();
+    for (let i = 0; i < requests.length; i += 6) {
+      const range = `${requests[i + 4]}:${requests[i + 5]}`;
+      if (ranges.has(range)) {
+        continue;
+      }
+      let fetching = shared.get(range);
+      if (!fetching) {
+        fetching = Promise.resolve(fetchRange(requests[i + 4], requests[i + 5], true));
+        shared.set(range, fetching);
+        // Settled, the range leaves the in-flight set.
+        const settled = () => {
+          if (shared.get(range) === fetching) {
+            shared.delete(range);
+          }
+        };
+        fetching.then(settled, settled);
+      }
+      ranges.set(range, fetching);
+    }
+    return ranges;
+  }
+
+  // Hand in the fetched ranges of one `_mapRequests` answer.
+  async mapSupplyRound(chart, requests, ranges) {
+    // Every range is awaited and the ones that came are handed in, so a
+    // failed range does not cost the others a second fetch; the first
+    // failure then rejects the round.
+    const settled = new Map();
+    for (const [range, fetching] of ranges) {
+      settled.set(range, await fetching.then(
+        (bytes) => ({ bytes }),
+        (error) => ({ error }),
+      ));
+    }
+    const done = new Set();
+    let failure = null;
+    for (let i = 0; i < requests.length; i += 6) {
+      const kind = requests[i + 3];
+      const range = `${requests[i + 4]}:${requests[i + 5]}`;
+      const { bytes, error } = settled.get(range);
+      if (error !== undefined) {
+        failure ??= { error };
+        continue;
+      }
+      if (kind === 0 && done.has(range)) {
+        continue;
+      }
+      done.add(range);
+      this.raw._mapSupply(
+        chart, requests[i], requests[i + 1], requests[i + 2], kind, requests[i + 4], bytes);
+    }
+    if (failure) {
+      throw failure.error;
+    }
+  }
+
+  // Add map chart `id` drawn into `canvas`, reading map archive `archive`:
+  // `document` is the map document and `width` x `height` its logical
+  // size. Resolves once its view's tiles are fetched and drawn; the
+  // archive's metadata is fetched after that.
+  async addMapChart(id, canvas, archive, document, width, height) {
+    this.requireMap();
+    if (!this.mapFetchers.has(archive)) {
+      throw figgyError("unknown_archive", `no map archive '${archive}' on this page`);
+    }
+    this.raw._addMapChart(id, canvas, archive, objectArg(document, "document"), width, height);
+    try {
+      await this.mapLoad(id, archive);
+    } finally {
+      this.mapMetadataSoon(archive);
+    }
+  }
+
+  // Link map chart `map` and chart `chart` so they show one place (#699):
+  // `options.owner` ("map", the default, or "chart") sets the view first,
+  // then the side edited last leads; `options.layer` is the chart's plot
+  // ("Base", { Overlay: n } or { Subplot: i }); `options.aspect` (default
+  // true) keeps map pixels square. Returns the link for `unlinkMap`. Draw
+  // both after an edit of either: the map under the chart, in one region.
+  linkMap(map, chart, options) {
+    this.requireMap();
+    return this.raw.linkMap(map, chart, options);
+  }
+
+  // End a link `linkMap` returned.
+  unlinkMap(link) {
+    this.requireMap();
+    return this.raw.unlinkMap(link);
+  }
+
+  // Map chart `id` as an object of its calls under their short names
+  // (`frame`, `pan`, `onMove`, …): each takes the chart's arguments only,
+  // and `free()` removes the chart from the page. `frame()` draws and
+  // fetches what the view needs; a GPU pick (`hover`, `pick`) is begun on
+  // the page and awaited without it.
+  map(id) {
+    this.requireMap();
+    const page = this;
+    const raw = page.raw;
+    const archive = () => raw._mapArchiveOf(id);
+    const hit = async (x, y) => {
+      const step = raw._mapHit(id, x, y);
+      try {
+        await step.wait();
+      } catch (error) {
+        step.free();
+        throw error;
+      }
+      return step;
+    };
+    // A hit whose feature is reported with its attributes: the archive's
+    // metadata is waited for after the GPU pick, so the pick reads the
+    // view the call was made on.
+    const described = async (x, y) => {
+      const step = await hit(x, y);
+      try {
+        await page.mapMetadataReady(archive());
+      } catch (error) {
+        step.free();
+        throw error;
+      }
+      return step;
+    };
+    const own = {
+      id,
+      page: raw,
+      free: () => { raw.removeChart(id); },
+      frame: () => page.mapLoad(id, archive()),
+      firstFrameReady: async () => {
+        await page.mapLoad(id, archive());
+        await raw._submittedWork();
+      },
+      resize: (width, height) => raw.mapResize(id, width, height),
+      hover: async (x, y) => raw.mapHover(id, await described(x, y)),
+      // A pick overtaken while it waited (any selection change, by any
+      // call) changes nothing and resolves to the selection as it stands.
+      pick: async (x, y, toggle) => raw.mapPick(id, await described(x, y), Boolean(toggle)),
+      // Synchronous: before the metadata is in, the feature comes without
+      // its layer name and attributes, and a step does not wrap at a
+      // layer's last feature. Each asks for the metadata.
+      selection: () => {
+        page.mapMetadataSoon(archive());
+        return raw.mapSelection(id);
+      },
+      stepSelection: (dx, dy) => {
+        page.mapMetadataSoon(archive());
+        return raw.mapStepSelection(id, dx, dy);
+      },
+      exportPng: async (scale) => {
+        await page.mapLoad(id, archive());
+        return runExport(raw, () => raw._beginMapExportPng(id, scale));
+      },
+      // The map with its linked charts drawn over it.
+      exportPngLinked: async (scale) => {
+        await page.mapLoad(id, archive());
+        return runExport(raw, () => raw._beginMapExportPngLinked(id, scale));
+      },
+    };
+    return new Proxy(own, {
+      get(target, name) {
+        if (name in target) {
+          const value = target[name];
+          return typeof value === "function" && name !== "free"
+            ? page.guard(name, value)
+            : value;
+        }
+        if (typeof name !== "string" || name.length === 0) {
+          return undefined;
+        }
+        const call = raw[`map${name[0].toUpperCase()}${name.slice(1)}`];
+        return typeof call === "function"
+          ? page.guard(name, (...args) => call.call(raw, id, ...args))
+          : undefined;
+      },
+    });
+  }
+
+  // Chart `id` as an object of its own calls: each takes the chart's
+  // arguments only, and `free()` removes the chart from the page. What
+  // the `<figgy-chart>` element calls.
+  chart(id) {
+    const page = this;
+    const own = {
+      id,
+      page: page.raw,
+      free: () => { page.raw.removeChart(id); },
+      exportPng: (scale) => page.exportPng(id, scale),
+      exportSvg: (scale, options) => page.exportSvg(id, scale, options),
+      exportPdf: (scale, options) => page.exportPdf(id, scale, options),
+      exportPngMonotonic: (scale, sources) => page.exportPngMonotonic(id, scale, sources),
+      exportSvgMonotonic: (scale, sources) => page.exportSvgMonotonic(id, scale, sources),
+      exportPdfMonotonic: (scale, sources) => page.exportPdfMonotonic(id, scale, sources),
+      releaseUnusedGpuMemory: () => page.releaseUnusedGpuMemory(),
+      firstFrameReady: () => page.firstFrameReady(id),
+      seriesReady: () => page.seriesReady(id),
+      pipelinesReady: () => page.raw.pipelinesReady(),
+      pickPoint: (x, y, maxDistancePx) => page.pickPoint(id, x, y, maxDistancePx),
+      pickData: (x, y, maxDistancePx) => page.pickData(id, x, y, maxDistancePx),
+      selectionDetails: () => page.selectionDetails(id),
+      autoFitAll: (padding) => page.autoFitAll(id, padding),
+      ensureExtentEngine: () => page.ensureExtentEngine(id),
+      prewarmGpuPicking: () => page.prewarmGpuPicking(id),
+      prewarmAllWithProgress: (onEvent) => page.prewarmAllWithProgress(id, onEvent),
+      prewarmAll: () => page.prewarmAll(id),
+    };
+    return new Proxy(own, {
+      get(target, name) {
+        if (name in target) {
+          const value = target[name];
+          return typeof value === "function" && name !== "free"
+            ? page.guard(name, value)
+            : value;
+        }
+        const value = page.raw[name];
+        if (typeof value !== "function") {
+          return value;
+        }
+        return page.guard(name, PAGE_CALLS.has(name)
+          ? value.bind(page.raw)
+          : (...args) => value.call(page.raw, id, ...args));
+      },
+    });
+  }
+}
+
+let nextChartId = 0;
+
 // Every value the element throws or rejects with is an `Error` with a
 // stable snake_case `code` (#499), as every error of the kernel is.
 function coded(error, code) {
   error.code = code;
   return error;
+}
+
+// Microtask turns a range fetch may take and still count as at once: an
+// async function returning bytes it holds settles in one or two. Turns,
+// not time: they all run before the page renders, so a frame drawn after
+// them shows as soon as one drawn at the call.
+const MAP_AT_ONCE_TURNS = 8;
+
+// Whether every promise in `promises` settles within MAP_AT_ONCE_TURNS
+// microtask turns. Never rejects.
+async function mapSettledAtOnce(promises) {
+  let settled = false;
+  Promise.allSettled([...promises]).then(() => {
+    settled = true;
+  });
+  for (let turn = 0; turn < MAP_AT_ONCE_TURNS && !settled; turn += 1) {
+    await null;
+  }
+  return settled;
 }
 
 function figgyError(code, message) {
@@ -226,7 +1125,9 @@ export class FiggyChartElement extends HTMLElement {
       // The `shaders` attribute as it is when the element connects (#299):
       // the kernel refuses a value other than "basic" or "full", and that
       // rejection fails `ready`.
-      kernel = await RawFiggyChart.createWithOptions(this.#canvas, {
+      // Every element of the document draws on one page (#722): the
+      // first to connect makes it, and its progress is reported here.
+      const page = await FiggyPage.shared({
         shaders: this.getAttribute("shaders") ?? "basic",
         onProgress: (event) => {
           if (this.#isCurrentConnection(generation, readyToken)
@@ -235,6 +1136,9 @@ export class FiggyChartElement extends HTMLElement {
           }
         },
       });
+      const id = `figgy-chart-${nextChartId++}`;
+      await page.raw.addChart(id, this.#canvas);
+      kernel = page.chart(id);
       token.kernel = kernel;
       if (!this.#isCurrentConnection(generation, readyToken)
           || !this.#isCurrentOperation(token)) {
@@ -1456,14 +2360,18 @@ export class FiggyChartElement extends HTMLElement {
 
   // The SVG document (a string) and the PDF bytes of a resident chart.
   // Streaming is not extended to them: a chart shown from a stream rejects.
-  async exportSvg(scale = 1.0) {
+  // `options.vectorData: "marks"` writes the data marks as vector content
+  // instead of an image of them, in either document (#752).
+  async exportSvg(scale = 1.0, options) {
     if (this.#streamReplay) throw figgyError("streamed_source", "SVG export does not support streamed sources");
-    return this.#runKernelOperation("export", (kernel) => kernel.exportSvg(scale));
+    vectorMarks(options);
+    return this.#runKernelOperation("export", (kernel) => kernel.exportSvg(scale, options));
   }
 
-  async exportPdf(scale = 1.0) {
+  async exportPdf(scale = 1.0, options) {
     if (this.#streamReplay) throw figgyError("streamed_source", "PDF export does not support streamed sources");
-    return this.#runKernelOperation("export", (kernel) => kernel.exportPdf(scale));
+    vectorMarks(options);
+    return this.#runKernelOperation("export", (kernel) => kernel.exportPdf(scale, options));
   }
 
   // An export at another scale than the screen's maps a monotonic series'
@@ -2433,6 +3341,7 @@ export class FiggyChartElement extends HTMLElement {
     return this.#mutateChart("updateRegisterColumnF64", id, data);
   }
   removeColumn(id) { return this.#mutateChart("removeColumn", id); }
+  removeColumns(ids) { return this.#mutateChart("removeColumns", ids); }
   setSeriesLabel(seriesId, label) { return this.#mutateChart("setSeriesLabel", seriesId, label); }
   removeSeries(seriesId) { return this.#mutateChart("removeSeries", seriesId); }
   autoFitX(column, padding) { return this.#mutateChart("autoFitX", column, padding); }
@@ -2496,7 +3405,7 @@ export class FiggyChartElement extends HTMLElement {
     return {
       push: (offset, chunk) => handle.push(offset, chunk),
       commit: () => {
-        const result = handle.commit(this.#kernelForCall());
+        const result = handle.commit(this.#kernelForCall().page);
         this.#notifyStreamingMutation();
         return result;
       },
@@ -2515,12 +3424,12 @@ export class FiggyChartElement extends HTMLElement {
   beginColumnsTransaction(maxChunkBytes) {
     const tx = this.#kernelForCall().beginColumnsTransaction(maxChunkBytes);
     return {
-      stage: (column) => tx.stage(this.#kernelForCall(), objectArg(column, "column")),
+      stage: (column) => tx.stage(this.#kernelForCall().page, objectArg(column, "column")),
       push: (id, offset, chunk) => tx.push(id, offset, chunk),
       setState: (config, series) =>
         tx.setState(objectArg(config, "config"), optionalObjectArg(series, "series")),
       commit: () => {
-        const result = tx.commit(this.#kernelForCall());
+        const result = tx.commit(this.#kernelForCall().page);
         this.#notifyStreamingMutation();
         return result;
       },
@@ -2604,7 +3513,8 @@ export class FiggyChartElement extends HTMLElement {
   // `start + i * interval`: one typed array per channel, or one
   // interleaved array with a stride. Four calls move a group's x-to-pixel
   // mapping and each takes its source: `setMonotonic` (the only call that
-  // sets the x range: `[xMin, xMax]` or "autoscale"), `appendMonotonic`
+  // sets the x range: `[xMin, xMax]`, "autoscale" or `{ trailing: span }`,
+  // which then follows the newest samples, #587), `appendMonotonic`
   // (the new samples, `{ group, data, stride?, columns? }`),
   // `resizeMonotonic` and `fitLayout`. Every other setting needs no
   // source. A canvas resize of a chart with monotonic series waits for the
@@ -2617,6 +3527,16 @@ export class FiggyChartElement extends HTMLElement {
   appendMonotonic(samples, options) {
     return this.#mutateChart(
       "appendMonotonic", objectArg(samples, "samples"), optionalObjectArg(options, "options"));
+  }
+  // Several groups that share an x axis (#618): one source (or samples
+  // object) per group, in one atomic call. A sliding append moves every
+  // group by the largest span among the entries.
+  setMonotonicGroups(sources, range) {
+    return this.#mutateChart("setMonotonicGroups", objectArg(sources, "sources"), range);
+  }
+  appendMonotonicGroups(samples, options) {
+    return this.#mutateChart(
+      "appendMonotonicGroups", objectArg(samples, "samples"), optionalObjectArg(options, "options"));
   }
   needsSource() { return this.#kernelForCall().needsSource(); }
   monotonicGroups() { return this.#kernelForCall().monotonicGroups(); }
@@ -2652,6 +3572,11 @@ export class FiggyChartElement extends HTMLElement {
     return this.#mutateChart("setSubplotArea", index, objectArg(area, "area"));
   }
   subplotArea(index) { return this.#kernelForCall().subplotArea(index); }
+  // `dock`: `{ parent, side, gap?, thickness }` (#647), or null to undock.
+  setSubplotDock(index, dock) {
+    return this.#mutateChart("setSubplotDock", index, dock ?? null);
+  }
+  subplotDock(index) { return this.#kernelForCall().subplotDock(index); }
   setSubplotBackground(index, color) {
     return this.#mutateChart("setSubplotBackground", index, color ?? null);
   }
@@ -2687,6 +3612,8 @@ export class FiggyChartElement extends HTMLElement {
   // palette name such as "Balanced" (#499).
   applyAxisPreset(preset) { return this.#mutateChart("applyAxisPreset", preset); }
   applyColorCycle(cycle) { return this.#mutateChart("applyColorCycle", cycle); }
+  // The 3D publication look (#564); true when a 3D view was lit.
+  applyPublication3d() { return this.#mutateChart("applyPublication3d"); }
   getConfig() { return this.#kernelForCall().getConfig(); }
   setConfig(config) { return this.#mutateChart("setConfig", objectArg(config, "config")); }
   getSeries() { return this.#kernelForCall().getSeries(); }
@@ -2856,6 +3783,10 @@ export class FiggyChartElement extends HTMLElement {
     return this.#mutateChart("registerTriangles", id, indices);
   }
   removeTriangles(id) { return this.#mutateChart("removeTriangles", id); }
+  // A tree column (#646): `parents`, a Uint32Array of each node's parent
+  // row in pre-order, 0xFFFFFFFF for a root.
+  registerTree(id, parents) { return this.#mutateChart("registerTree", id, parents); }
+  removeTree(id) { return this.#mutateChart("removeTree", id); }
 }
 
 if (!customElements.get("figgy-chart")) {
@@ -2863,7 +3794,7 @@ if (!customElements.get("figgy-chart")) {
 }
 
 export {
-  RawFiggyChart,
+  RawFiggyPage,
   colorCycleCss,
   drawStyleModes,
   drawStyleParamSpecs,

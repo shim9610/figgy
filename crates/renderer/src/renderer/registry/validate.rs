@@ -16,26 +16,9 @@ pub(in crate::renderer) fn validate_renderer_series(
     // Every rule on the series list that needs no column pool is the
     // model's (#160): ids, the chart-wide kinds' rules and polar axes.
     config.validate_series(series).map_err(config_error)?;
-    // A hexagonal grid (#134) is a flat heatmap on linear axes of a flat
-    // chart, and its coordinate columns are uniform: the lattice the shader
-    // walks is the one the data describes.
-    let hexagonal = |item: &SeriesConfig| {
-        extract_matrix(&item.render_type)
-            .is_some_and(|m| m.grid_layout == crate::data_config::GridLayout::Hexagonal)
-    };
-    for item in series.iter().filter(|item| hexagonal(item)) {
-        for (role, id) in [("x", &item.x_column), ("y", &item.y_column)] {
-            if pool.uniform_step(id).is_none() {
-                return Err(FiggyError::InvalidSeriesConfig {
-                    series_id: item.series_id.clone(),
-                    kind: crate::RuleKind::HexagonalCoordinatesNotUniform {
-                        role: role.to_string(),
-                        column: id.to_string(),
-                    },
-                });
-            }
-        }
-    }
+    // A hexagonal grid's coordinate columns (#134) are checked on the GPU
+    // when the grid is prepared (#692): a non-uniform lattice draws and
+    // picks nothing and is reported as a render warning.
     for item in series {
         if let Some(Err(e)) = item.label.as_ref().map(|label| label.validate_math()) {
             return Err(FiggyError::InvalidSeriesConfig {
@@ -56,8 +39,95 @@ pub(in crate::renderer) fn validate_renderer_series(
         {
             continue;
         }
+        if let Some(molecule) = item.render_type.molecule() {
+            validate_molecule_series(pool, config, item, molecule)?;
+            continue;
+        }
+        if let Some(cartoon) = item.render_type.cartoon() {
+            validate_cartoon_series(pool, config, item, cartoon)?;
+            continue;
+        }
         if let Some(mesh) = item.render_type.tri_mesh() {
             validate_tri_mesh_series(pool, config, item, mesh)?;
+            continue;
+        }
+        // A ribbon reads only the columns it names (#649): its x and y
+        // columns stay empty.
+        if let Some(ribbon) = item.render_type.ribbon() {
+            for id in ribbon.columns() {
+                validate_registered_column(pool, id)?;
+            }
+            if ribbon.color_map.is_some() && config.series_chart(&item.series_id).colorbar.is_none()
+            {
+                return Err(FiggyError::InvalidSeriesConfig {
+                    series_id: item.series_id.clone(),
+                    kind: crate::RuleKind::RibbonColorbar,
+                });
+            }
+            if let Some(map) = &ribbon.size_map {
+                map.validate()
+                    .map_err(|reason| FiggyError::InvalidSeriesConfig {
+                        series_id: item.series_id.clone(),
+                        kind: reason.into_kind(),
+                    })?;
+            }
+            continue;
+        }
+        if let Some(polygons) = item.render_type.polygons() {
+            validate_polygon_series(pool, config, item, polygons)?;
+            continue;
+        }
+        // A tree reads a resident tree column, its distance column unless
+        // it is a cladogram, and collapses rows of its own tree (#646).
+        if let Some(tree) = item.render_type.tree() {
+            let invalid = |kind| FiggyError::InvalidSeriesConfig {
+                series_id: item.series_id.clone(),
+                kind,
+            };
+            let stats = pool
+                .tree_stats(tree.tree_column(item))
+                .ok_or_else(|| invalid(crate::RuleKind::TreeMissing))?;
+            if tree.depth == model::hierarchy::TreeDepth::Distance
+                && let Some(column) = tree.distance_column(item)
+            {
+                validate_registered_column(pool, column)?;
+            }
+            if let Some(&row) = tree.collapsed.as_deref().and_then(<[u32]>::last)
+                && row >= stats.nodes
+            {
+                return Err(invalid(crate::RuleKind::TreeCollapsedRow {
+                    row: u64::from(row),
+                    nodes: u64::from(stats.nodes),
+                }));
+            }
+            continue;
+        }
+        // A tile matrix (#648): its index columns (none in the dense
+        // layout), glyph and value columns, one value per entry each.
+        if let Some(tiles) = item.render_type.tile_matrix() {
+            let mut entries = None;
+            let named = [item.x_column.as_str(), item.y_column.as_str()]
+                .into_iter()
+                .filter(|id| !id.is_empty());
+            for id in named.chain(tiles.extra_columns()) {
+                let len = pool
+                    .column_len(id)
+                    .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_owned() })?;
+                match entries {
+                    None => entries = Some(len),
+                    Some(n) if n != len => {
+                        return Err(FiggyError::InvalidSeriesConfig {
+                            series_id: item.series_id.clone(),
+                            kind: crate::RuleKind::TileMatrixColumnLength {
+                                column: id.to_owned(),
+                                len,
+                                entries: n,
+                            },
+                        });
+                    }
+                    Some(_) => {}
+                }
+            }
             continue;
         }
         validate_registered_column(pool, &item.x_column)?;
@@ -248,6 +318,136 @@ pub(in crate::renderer) fn validate_tri_mesh_series(
             len: len(&mesh.values.column),
             triangles: u64::from(stats.triangles),
         }));
+    }
+    Ok(())
+}
+
+/// A polygon series' registration rules (#650), after the model's: its
+/// vertices are a resident ragged column (`x_column`) and a resident column
+/// with one value per vertex (`y_column`), its value or category column is
+/// resident with one row per polygon, and a value colouring has a
+/// colourbar. A streamed column is refused (rule 8). Only the statistics
+/// and the lengths are read, never a value. A later upload that shortens a
+/// column is not re-checked: the draw reads only the vertices both columns
+/// hold, and a polygon past the colour column's rows takes the colour a
+/// value that cannot be placed takes.
+pub(in crate::renderer) fn validate_polygon_series(
+    pool: &impl ColumnRegistration,
+    config: &Config,
+    item: &SeriesConfig,
+    polygons: &crate::PolygonSeries,
+) -> Result<()> {
+    let fail = |reason: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: item.series_id.clone(),
+        kind: reason,
+    };
+    let column = polygons.polygon_column();
+    for id in std::iter::once(item.y_column.as_str()).chain(column.map(|c| c.as_str())) {
+        if pool.is_streamed(id) {
+            return Err(fail(crate::RuleKind::StreamedPolygons));
+        }
+        validate_registered_column(pool, id)?;
+    }
+    let stats = pool
+        .ragged_stats(&item.x_column)
+        .ok_or_else(|| fail(crate::RuleKind::PolygonVertices))?;
+    if pool.column_len(&item.y_column) != Some(u64::from(stats.total)) {
+        return Err(fail(crate::RuleKind::PolygonVertices));
+    }
+    if let Some(column) = column
+        && pool.column_len(column) != Some(u64::from(stats.groups))
+    {
+        return Err(fail(crate::RuleKind::PolygonColumnLength));
+    }
+    if matches!(polygons.color_by, crate::PolygonColor::Value { .. })
+        && config.series_chart(&item.series_id).colorbar.is_none()
+    {
+        return Err(fail(crate::RuleKind::PolygonNeedsColorbar));
+    }
+    Ok(())
+}
+
+/// A molecule series' registration rules (#560): every column it names is
+/// registered and resident (rule 8: a streamed one is refused), and each
+/// bond endpoint column's values, by its scalar statistics, lie within the
+/// atom rows. Only the statistics and the lengths are read, never a value.
+/// A later upload that shortens an atom column is not re-checked: the draw
+/// skips a bond that names an atom past the end.
+pub(in crate::renderer) fn validate_molecule_series(
+    pool: &impl ColumnRegistration,
+    config: &Config,
+    item: &SeriesConfig,
+    molecule: &crate::MoleculeSeries,
+) -> Result<()> {
+    let fail = |reason: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: item.series_id.clone(),
+        kind: reason,
+    };
+    let z = config
+        .drawn_z_column(item)
+        .ok_or_else(|| fail(crate::RuleKind::MoleculeWithoutZColumn))?;
+    let mut atoms = u64::MAX;
+    for id in [item.x_column.as_str(), item.y_column.as_str(), z]
+        .into_iter()
+        .chain(
+            [
+                Some(&molecule.elements),
+                molecule.radius.as_ref(),
+                molecule.chain.as_ref(),
+                molecule.residue.as_ref(),
+                molecule.value.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            .map(String::as_str),
+        )
+    {
+        validate_registered_column(pool, id)?;
+        if pool.value_range(id).is_none() {
+            return Err(fail(crate::RuleKind::StreamedMolecule));
+        }
+        atoms = atoms.min(pool.column_len(id).unwrap_or(0));
+    }
+    if let Some(bonds) = &molecule.bonds {
+        for id in bonds.columns() {
+            validate_registered_column(pool, id)?;
+            let Some((min, max)) = pool.value_range(id) else {
+                return Err(fail(crate::RuleKind::StreamedMolecule));
+            };
+            let endpoint = id == &bonds.from || id == &bonds.to;
+            // An empty range (no finite value) names no atom.
+            if endpoint && min <= max && (min < 0.0 || max >= atoms as f64) {
+                return Err(fail(crate::RuleKind::MoleculeBondIndex));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A cartoon series' registration rules (#562): every column it names is
+/// registered and resident (rule 8: a streamed one is refused). Only the
+/// statistics are read, never a value.
+pub(in crate::renderer) fn validate_cartoon_series(
+    pool: &impl ColumnRegistration,
+    config: &Config,
+    item: &SeriesConfig,
+    cartoon: &crate::CartoonSeries,
+) -> Result<()> {
+    let fail = |reason: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: item.series_id.clone(),
+        kind: reason,
+    };
+    let z = config
+        .drawn_z_column(item)
+        .ok_or_else(|| fail(crate::RuleKind::CartoonWithoutZColumn))?;
+    for id in [item.x_column.as_str(), item.y_column.as_str(), z]
+        .into_iter()
+        .chain(cartoon.columns().map(String::as_str))
+    {
+        validate_registered_column(pool, id)?;
+        if pool.value_range(id).is_none() {
+            return Err(fail(crate::RuleKind::StreamedCartoon));
+        }
     }
     Ok(())
 }

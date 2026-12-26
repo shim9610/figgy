@@ -68,9 +68,13 @@ fn owned_datum(
     per_series: &[NearestDatum],
 ) -> Option<NearestDatum> {
     let owner = owner?;
+    // A molecule's bonds are a typed answer (#560): the point hit is its
+    // nearest atom.
     per_series
         .iter()
-        .find(|datum| datum.layer == owner.layer && datum.series_id == owner.series_id)
+        .find(|datum| {
+            !datum.bond && datum.layer == owner.layer && datum.series_id == owner.series_id
+        })
         .cloned()
 }
 

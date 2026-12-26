@@ -12,17 +12,17 @@ as at a hundred million, and the plot keeps no copy of them (see
 
 | Dark | Light |
 |---|---|
-| ![Gallery, dark](https://raw.githubusercontent.com/shim9610/figgy/c0bbfc4cd417ba96c404a2478cb5be110e0f33ce/crates/egui/assets/egui-gallery-dark.png) | ![Gallery, light](https://raw.githubusercontent.com/shim9610/figgy/c0bbfc4cd417ba96c404a2478cb5be110e0f33ce/crates/egui/assets/egui-gallery-light.png) |
+| ![Gallery, dark](https://raw.githubusercontent.com/shim9610/figgy/eeb46e18c2c6f874780b8dcea91d663a6c3e21a4/crates/egui/assets/egui-gallery-dark.png) | ![Gallery, light](https://raw.githubusercontent.com/shim9610/figgy/eeb46e18c2c6f874780b8dcea91d663a6c3e21a4/crates/egui/assets/egui-gallery-light.png) |
 
-*The `gallery` example in an eframe window: lines with a filled area,
-points
+*The `gallery` example in an eframe window: lines with a filled area and
+annotations (a span, a reference line, an arrow and a boxed note), points
 with error bars, bars, a histogram the host binned, a heatmap, a
 `MonotonicPlot` sliding through a million samples, box plots of the host's
 summaries, 20,000 candlesticks the widget summarises at the panel's size
 (the legend names the period, `price (256:1)`; zoom in for single
 candles), a band, a `PolarPlot` of an antenna pattern, a
-`RadarChart`, a `PieChart` sunburst, and three `Plot3D`s: a terrain with
-floor contours and a trail over it, points
+`RadarChart`, a `PieChart` sunburst, and three `Plot3D`s: a terrain in
+figgy's publication look with floor contours and a trail over it, points
 coloured by height, and a perspective wireframe, following egui's
 visuals.*
 
@@ -131,11 +131,12 @@ if let Some(hovered) = &response.hovered_data {
   pan keeps it, and a pick of a summary candle reports
   `DataIndex::Range { first, last }` of the host rows it covers.
   `.summarize(false)` draws every candle.
-- **Annotations** (text, notes, reference lines, spans, arrows) are not
-  part of this release. The renderer's annotation layer is redrawn at the
-  plot's full size on every pan or zoom, which stutters at large sizes; it
-  is being reworked ([#603](https://github.com/shim9610/figgy/issues/603)),
-  and annotations return with it.
+- **Annotations**: `Text`, `Note` (boxed text), `HLine`, `VLine`, `Span`
+  and `Arrows`, added with `plot_ui.text(..)`, `plot_ui.note(..)` and so on,
+  and drawn on figgy's annotation layer. With `.edit_decorations(true)` a
+  click selects one (`PlotResponse::selected_annotation` names it) and a
+  drag moves it; the moved position stays, across restyles, until the host
+  changes the plot's annotations.
 - **Data**: an item takes the host's columns by reference: `&xs` for a
   `Vec<f64>`, `&xs[..]`, `xs.as_slice()` or an array, of `f64`, `f32`,
   `u32` or `Option<f64>` (`PlotData`). A host's own `ColumnSource` goes in
@@ -157,12 +158,14 @@ if let Some(hovered) = &response.hovered_data {
   need more: their labels, title and legend take a fixed band first and
   the circle or box gets what is left, so give them about 300 × 300 pt. A
   `PieChart` smaller than 160 × 160 pt draws nothing and reports "radial
-  canvas must be at least 160x160".
-- **Scrolling**: a plot inside a `ScrollArea` is laid out and its grid and
-  labels rastered again on each frame the page scrolls, about 5 ms a plot
-  on a software rasteriser. A page of many plots scrolls slower than one of
-  egui widgets; preparing a chart once and moving it is planned
-  ([#586](https://github.com/shim9610/figgy/issues/586)).
+  canvas must be at least 160x160". A `PieChart` larger than the device's texture limit
+  (in physical pixels) draws the part egui's clip shows, from a window
+  somewhat larger than it, and answers hovers and clicks over the whole
+  pie (#615); its PNG export still needs the whole pie to fit.
+- **Scrolling**: a plot inside a `ScrollArea` is prepared once and moved
+  by its paint offset, so a scroll lays nothing out and rasters no grid or
+  labels again ([#586](https://github.com/shim9610/figgy/issues/586)). A
+  resize, a zoom or new data still lays the plot out as before.
 - **Ids**: `Plot::new(id_source)` takes its id in the parent `Ui`'s id scope,
   as egui's widgets do (`ui.make_persistent_id`): one id source in two
   windows or two `ui.push_id` scopes is two plots, but in one `Ui` the same
@@ -211,7 +214,8 @@ a port rewrites each item's constructor.
 | `BoxPlot`, `BoxElem`, `BoxSpread` | `BoxPlot` of the host's five-number summaries, in `BoxSpread` order |
 | `LineStyle::Dashed { length }`, `Dotted { spacing }` | `LineStyle::Dashed`, `LineStyle::Dotted` (no length) |
 | `PlotUi::plot_bounds()`, `pointer_coordinate()`, `response()` inside the closure | `PlotResponse::bounds`, `PlotResponse::pointer` and `PlotResponse::response` after `show` |
-| `HLine`, `VLine`, `Text`, `Polygon`, `Arrows`, `PlotImage` | not in this release (annotations, [#603](https://github.com/shim9610/figgy/issues/603)) |
+| `HLine`, `VLine`, `Text`, `Arrows` | `HLine`, `VLine`, `Text` (and the boxed `Note`), `Arrows` on figgy's annotation layer; `Span` shades an x range |
+| `Polygon`, `PlotImage` | not in this release |
 | `.data_aspect`, `.x_axis_formatter`/`.y_axis_formatter`, `.label_formatter`, `.custom_x_axes` | not in this release |
 
 ### Live plots
@@ -222,11 +226,10 @@ and sensor views) at display resolution, whatever the sample count. A
 keeps no samples. Move the group's revision on by one and give the new
 samples with `appended`: only they are reduced, and the window slides.
 
-One group per plot in this release: a plot's groups share its x axis,
-which is moved for one group at a time, so a second group is not drawn
-and the plot reports `Error::SeveralLiveGroups`. Show series sampled at
-other rates or starts in separate `MonotonicPlot`s; the channels of one
-source are lines of one group and share a plot
+A plot may show several groups, sampled at other rates or starts: they
+share its x axis, and each frame moves every group together in one renderer
+call, so a live window slides by the same distance for all of them. The
+channels of one source are lines of one group
 ([#618](https://github.com/shim9610/figgy/issues/618)).
 
 ```rust,ignore
@@ -363,6 +366,8 @@ PieChart::new("share").donut(0.4).show(ui, |pie| {
   donut, with labels inside or outside. Its slices are the chart's
   document: figgy's radial chart holds at most 64 slices per ring and 8
   rings. A hover or click reports `DataIndex::Slice { ring, index }`.
+- On these three, annotations (`Text`, `Note`, `Arrows`) sit at fractions
+  of the plot area, the anchors polar axes and pies draw.
 
 ### 3D plots
 
@@ -373,6 +378,7 @@ Plot3D::new("terrain")
     .azimuth(-58.0)
     .elevation(28.0)
     .projection(Projection3d::Perspective)
+    .publication(true)
     .z_axis_label("height")
     .show(ui, |plot| {
         plot.surface(Surface::new("terrain", &x[..], &y[..], heights.iter().map(Vec::as_slice))
@@ -389,19 +395,21 @@ Plot3D::new("terrain")
 - **`Line3D`** and **`Points3D`** take x, y and z columns. Points colour by
   their height through the colour bar with `.color_by_z(true)`.
 - The camera: `azimuth`, `elevation` (degrees), `distance`, `projection`
-  (orthographic by default) and `box_aspect`. A drag orbits; a scroll or
-  pinch zooms out and back in. The box is fitted to the plot at the default
-  distance and never drawn larger, so its axes' labels stay on the plot:
-  a zoom in stops at that first fit.
+  (orthographic by default) and `box_aspect`. `.publication(true)` gives
+  figgy's publication look (depth cue, outlines, ambient occlusion). A drag
+  orbits; a scroll or pinch zooms out and back in. The box is fitted to the
+  plot at the default distance and never drawn larger, so its axes' labels
+  stay on the plot: a zoom in stops at that first fit.
 - The colour bar fits the values it colours and sits next to the box,
-  following an orbit, until the user drags it (the widget places it until
-  #578); x, y and z fit the data with a 5 % margin on each, so a
+  following an orbit (the renderer places it, #578); a drag moves it from
+  there. x, y and z fit the data with a 5 % margin on each, so a
   surface's peak stays off the box's lid (a 2D `Heatmap`, by contrast, is
   fitted tight to its cells).
 - `x_tick_spacing`, `y_tick_spacing` and `z_tick_spacing` set the step
   between ticks, where the host wants its own. The renderer thins the
   labels of a box axis that is short on screen (#576), so a small plot
   needs none.
+- Annotations sit at fractions of the plot area, as on polar plots.
 
 ## Performance
 
@@ -748,13 +756,13 @@ cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario
 
 A plot's data has a ceiling the host sets
 ([#592](https://github.com/shim9610/figgy/issues/592)). figgy keeps every
-column of a context in one GPU buffer bound as one storage binding, 8
-bytes per value, so the context holds what the device's
-`max_storage_buffer_binding_size` allows. eframe requests wgpu's default
-limits, 128 MiB: 16.7M values in all, a single line of 8.39M points. Past
-it the upload fails, `PlotResponse::error` says so and the plot draws
-nothing; a 10M-point line does that on any eframe app with default
-limits. A host that needs more raises `max_storage_buffer_binding_size`
+column of a context in one GPU buffer bound as one storage binding, at
+the width of its values (4 bytes for `f32`, 8 for `f64`), so the context
+holds what the device's `max_storage_buffer_binding_size` allows. eframe
+requests wgpu's default limits, 128 MiB: 33.5M `f32` values or 16.7M
+`f64` values in all, a single `f64` line of 8.39M points. Past it the
+upload fails, `PlotResponse::error` says so and the plot draws nothing; a
+10M-point `f64` line does that on any eframe app with default limits. A host that needs more raises `max_storage_buffer_binding_size`
 and `max_buffer_size` to the adapter's in its device descriptor
 (`WgpuSetupCreateNew::device_descriptor`), as `realtime_bench`'s windowed
 modes do, with `egui_figure::raise_data_limits`:
@@ -772,7 +780,8 @@ if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_s
 ```
 
 `FiggyContext::capacity()` says how many values the device lets the
-context hold and how many it holds now. A refused upload reports
+context hold and how many it holds now, counted in `f32` values (an `f64`
+value counts twice). A refused upload reports
 `Error::UploadRefused` (the item and the renderer's reason), drawn in the
 plot's rectangle in egui's error colour (`.show_errors(false)` leaves the
 drawing to the app). The plot does not try the same data again: it
@@ -812,7 +821,7 @@ it. Nothing changes for a host that sets nothing.
 | Arrow keys, Escape | Step the selection, clear it | `key_propagation(..)`; off with `.select(false)` |
 | Toolbox | Off | `.toolbox(true)`: Pan, Box, X, Y, Sx, Sy and Fit in the top right corner, sharing the run-time primary drag |
 | `link_axis`, `link_cursor` | Off | Plots of one group share their bounds, or draw each other's cursor |
-| Drag the title, legend, axes, labels, colour bar, plot area | Locked | `.edit_decorations(true)` (see below) |
+| Drag the title, legend, axes, labels, colour bar, plot area, annotations | Locked | `.edit_decorations(true)` (see below) |
 
 With `.hover(false)` and `.select(false)` together a plot never asks the
 renderer for a pick, for a display-only chart. On figgy-renderer 0.19 the
@@ -860,7 +869,7 @@ vertical wheel while keeping horizontal panning.
 scroll area with a propagation switch.
 
 The typesetting is locked by default: the title, legend, axes and their
-titles, tick labels, colour bar, plot area and slice labels
+titles, tick labels, colour bar, plot area, annotations and slice labels
 take no pointer and show no selection box, and a drag that starts on one
 pans (or orbits) as a drag on the plot does. Pan, zoom, box zoom, reset,
 hover, data selection, the arrow keys, a legend click and the live

@@ -136,7 +136,7 @@ impl ParallelAxis {
                 (value.log10() - self.min.log10()) / (self.max.log10() - self.min.log10())
             }
             // Refused on a parallel axis (#209).
-            AxisScale::Probability(_) => return None,
+            AxisScale::Probability(_) | AxisScale::WebMercator => return None,
         };
         f.is_finite()
             .then_some(if self.inverted { 1.0 - f } else { f })
@@ -167,7 +167,10 @@ impl ParallelAxis {
         if self.scale == AxisScale::Logarithmic && self.min <= 0.0 {
             return Err(crate::RuleKind::ParallelLogAxisRange);
         }
-        if matches!(self.scale, AxisScale::Probability(_)) {
+        if matches!(
+            self.scale,
+            AxisScale::Probability(_) | AxisScale::WebMercator
+        ) {
             return Err(crate::RuleKind::ParallelAxisScale);
         }
         if self.label_offset.iter().any(|v| !v.is_finite()) {
@@ -418,6 +421,8 @@ mod tests {
             x_column: columns[0].into(),
             y_column: columns[1].into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
             render_type: DataRenderType::Parallel(ParallelSeries {
                 columns: columns.iter().map(|c| c.to_string()).collect(),
                 line: line(),
@@ -651,6 +656,8 @@ mod tests {
                 x_column: "a".into(),
                 y_column: "b".into(),
                 z_column: None,
+                x_segment_column: None,
+                y_segment_column: None,
                 render_type: DataRenderType::Parallel(ParallelSeries {
                     columns,
                     line: line(),
@@ -859,4 +866,36 @@ mod tests {
         let back: SeriesConfig = serde_json::from_value(series_json).unwrap();
         assert_eq!(back, series(&["a", "b", "c"]));
     }
+}
+
+/// Without the `parallel` feature a parallel chart and a parallel series
+/// are refused by name (#620).
+#[cfg(all(test, feature = "helpers", not(feature = "parallel")))]
+#[test]
+fn a_parallel_chart_and_series_are_refused_without_the_feature() {
+    let mut config = crate::defaults::config();
+    config.set_parallel(Some(ParallelOptions {
+        names_on_top: false,
+        label_backdrop: None,
+        axes: vec![ParallelAxis::new(0.0, 1.0), ParallelAxis::new(0.0, 1.0)],
+    }));
+    let error = config.validate_chart().unwrap_err();
+    assert_eq!(error.field, "parallel");
+    assert_eq!(
+        error.kind,
+        crate::RuleKind::FeatureDisabled {
+            feature: "parallel".into()
+        }
+    );
+    let series = crate::SeriesConfig::parallel("rows", ["a", "b"]);
+    let error = crate::defaults::config()
+        .validate_series(&[series])
+        .unwrap_err();
+    assert_eq!(error.series_id.as_deref(), Some("rows"));
+    assert_eq!(
+        error.kind,
+        crate::RuleKind::FeatureDisabled {
+            feature: "parallel".into()
+        }
+    );
 }

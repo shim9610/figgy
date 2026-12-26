@@ -45,6 +45,14 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_PARALLEL_REASON.into(),
             });
         }
+        // Nor to trees (rule 8, #646): a node reads its parent's record
+        // and distance anywhere in the resident pool.
+        if series.render_type.tree().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedTree,
+            });
+        }
         // Nor to stems (rule 8, #206), although the error-bar path they
         // reuse streams.
         if matches!(
@@ -56,12 +64,36 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_STEM_REASON.into(),
             });
         }
+        // Nor to molecules (rule 8, #560): a bond reads its two atoms
+        // anywhere in the resident columns. Named before the 3D chart's
+        // own refusal so the reason is the molecule's.
+        if series.render_type.molecule().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: streaming_runtime::STREAMED_MOLECULE_REASON.into(),
+            });
+        }
+        // Nor to cartoons (rule 8, #562): a residue reads its neighbours.
+        if series.render_type.cartoon().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: streaming_runtime::STREAMED_CARTOON_REASON.into(),
+            });
+        }
         // Nor to triangle meshes (rule 8, #210): a triangle reads three
         // vertices anywhere in the resident columns.
         if series.render_type.tri_mesh().is_some() {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: streaming_runtime::STREAMED_TRI_MESH_REASON.into(),
+            });
+        }
+        // Nor to polygon series (rule 8, #650): a polygon reads its
+        // vertices anywhere in its resident ragged column.
+        if series.render_type.polygons().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: streaming_runtime::STREAMED_POLYGON_REASON.into(),
             });
         }
         // Nor to energy-level series (rule 8, #203): they are DataLess.
@@ -124,6 +156,34 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_PROBABILITY_REASON.into(),
             });
         }
+        // Nor to Web Mercator axes (rule 8, #699).
+        if [&config.bottom_x, &config.left_y]
+            .into_iter()
+            .chain(
+                config
+                    .overlays
+                    .iter()
+                    .flat_map(|overlay| [&overlay.y_axis, &overlay.x_axis]),
+            )
+            .any(|axis| matches!(axis.scale, crate::config::AxisScale::WebMercator))
+        {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: streaming_runtime::STREAMED_WEB_MERCATOR_REASON.into(),
+            });
+        }
+        // Nor to genomic axes (rule 8, #645): a point reads its segment
+        // column and the start table beside the resident pool.
+        if config.bottom_x.genomic.is_some()
+            || config.left_y.genomic.is_some()
+            || series.x_segment_column.is_some()
+            || series.y_segment_column.is_some()
+        {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedGenomic,
+            });
+        }
         // Streaming is not extended to polar charts.
         if config.polar().is_some() {
             return Err(FiggyError::InvalidSeriesConfig {
@@ -150,6 +210,53 @@ impl PrepareContext<'_> {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: crate::RuleKind::StreamedCategoricalAxis,
+            });
+        }
+        // Streaming is not extended to chosen ticks (#772, rule 8).
+        if [
+            &config.top_x,
+            &config.bottom_x,
+            &config.left_y,
+            &config.right_y,
+        ]
+        .into_iter()
+        .chain(
+            config
+                .overlays
+                .iter()
+                .flat_map(|overlay| [&overlay.y_axis, &overlay.x_axis]),
+        )
+        .any(|axis| !axis.extra_ticks.is_empty())
+        {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedExtraTicks,
+            });
+        }
+        // Streaming is not extended to ticks, labels and titles on a moved
+        // axis line (#797, rule 8).
+        if [
+            &config.top_x,
+            &config.bottom_x,
+            &config.left_y,
+            &config.right_y,
+        ]
+        .into_iter()
+        .chain(
+            config
+                .overlays
+                .iter()
+                .flat_map(|overlay| [&overlay.y_axis, &overlay.x_axis]),
+        )
+        .any(|axis| {
+            axis.tick_place != crate::config::AxisPlace::Edge
+                || axis.label_place != crate::config::AxisPlace::Edge
+                || axis.title_place != crate::config::AxisTitlePlace::Edge
+                || axis.crossing_label != crate::config::CrossingLabel::Omit
+        }) {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedAxisPlace,
             });
         }
         // A fill between two series needs index-aligned chunks of two streams,
@@ -205,11 +312,27 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_RANGE_BARS_REASON.into(),
             });
         }
+        // Nor to tile matrices (#648, rule 8): an entry reads its index,
+        // glyph and value columns by their pool lanes.
+        if series.render_type.tile_matrix().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedTileMatrix,
+            });
+        }
         // Nor to range links (#357, rule 8): a link reads its bars' rows.
         if series.render_type.range_links().is_some() {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: crate::RuleKind::StreamedRangeLinks,
+            });
+        }
+        // Nor to ribbons (#649, rule 8): a link reads every column it names
+        // by its pool lane.
+        if series.render_type.ribbon().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedRibbon,
             });
         }
         // Nor to 3D charts: a surface and its floor read their grid from the
@@ -220,8 +343,8 @@ impl PrepareContext<'_> {
                 kind: crate::RuleKind::Streamed3d,
             });
         }
-        // Nor to hexagonal grids (#134): the lattice is read from resident
-        // coordinate columns whose uniform steps the pool measured.
+        // Nor to hexagonal grids (#134): the lattice is read, and checked
+        // on the GPU (#692), from resident coordinate columns.
         if extract_matrix(&series.render_type)
             .is_some_and(|m| m.grid_layout == crate::data_config::GridLayout::Hexagonal)
         {
@@ -293,6 +416,8 @@ impl PrepareContext<'_> {
             view,
             config,
             &specs,
+            // Streamed sources have no bars (rule 8).
+            BarSlotScope::Panel,
             pipelines,
             PreparedSeriesProducts {
                 arcs: &[],
@@ -379,6 +504,8 @@ impl PrepareContext<'_> {
             view,
             config,
             &specs,
+            // Streamed sources have no bars (rule 8).
+            BarSlotScope::Panel,
             pipelines,
             PreparedSeriesProducts {
                 arcs: &[],

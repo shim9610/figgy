@@ -118,15 +118,15 @@ pub(crate) trait PlotKind {
         Ok(())
     }
 
-    /// The x of the newest sample of a live plot; `None` for a plot that
-    /// follows nothing.
-    fn newest_x(&self) -> Option<f64> {
+    /// The x of the newest sample of a live plot's shown lines, with the
+    /// items `hidden` hides; `None` for a plot that follows nothing.
+    fn newest_x(&self, _hidden: &[u64]) -> Option<f64> {
         None
     }
 
-    /// The x of the oldest sample a live plot's sources hold; `None` for a
-    /// plot that follows nothing.
-    fn oldest_x(&self) -> Option<f64> {
+    /// The x of the oldest sample a live plot's sources hold for its shown
+    /// lines, as [`Self::newest_x`]; `None` for a plot that follows nothing.
+    fn oldest_x(&self, _hidden: &[u64]) -> Option<f64> {
         None
     }
 }
@@ -516,8 +516,8 @@ pub(crate) fn show<R, K: PlotKind>(
 
     // A live plot follows its newest samples until the user pans back, and
     // again when the host asks or the user returns to the newest sample.
-    let live = kind.newest_x();
-    let oldest = kind.oldest_x();
+    let live = kind.newest_x(&memory.hidden);
+    let oldest = kind.oldest_x(&memory.hidden);
     let request: Option<bool> = ui
         .ctx()
         .data_mut(|data| data.remove_temp(follow_request_id(id)));
@@ -525,9 +525,9 @@ pub(crate) fn show<R, K: PlotKind>(
     let mut following = live.is_some() && request.unwrap_or(was_following);
     let resume = following && !was_following;
 
-    // Where the chart is prepared and how far the paint moves it: a widget
-    // scrolled out through the top or left of the window has a corner the
-    // unsigned chart area cannot name (`place_px`).
+    // Where the chart is prepared and how far the paint moves it: at the
+    // corner (0, 0), moved to the widget's place by the paint offset alone,
+    // so a scroll edits nothing (`place_px`).
     // The toolbox has its own band above the chart, so a legend in a top
     // corner never sits under it.
     let chart_rect = if shows_toolbox(options, rect) {
@@ -2044,21 +2044,26 @@ fn px_to_points(rect: Rect, pixels_per_point: f32) -> egui::Rect {
 /// Where the chart of a widget at `rect` is prepared, in the target's
 /// physical pixels, and the offset its paint moves it by.
 ///
-/// A chart area is unsigned, and a widget scrolled out through the top or
-/// left of the window has a negative corner. The chart is prepared at its
-/// true size with the negative coordinates of its corner replaced by 0, and
-/// the paint moves it back by the difference (`PaintTarget::place`, [#581](https://github.com/shim9610/figgy/issues/581)),
-/// so it keeps its place and size and the target cuts it.
+/// The chart is prepared at the corner `(0, 0)` and its whole position on
+/// the target is the paint offset (`PaintTarget::with_offset`, [#586](https://github.com/shim9610/figgy/issues/586)).
+/// A scroll then changes only the offset: the document is not edited, and
+/// nothing is laid out or rastered again. The corner may be negative, left
+/// of or above the window ([#581](https://github.com/shim9610/figgy/issues/581)): the chart keeps its place and size and
+/// the target cuts it. The offset is snapped to whole pixels, and the size
+/// is the widget's own, whatever its corner, so a scroll by a fraction of
+/// a pixel neither resizes nor resamples the chart.
 pub(crate) fn place_px(rect: egui::Rect, pixels_per_point: f32) -> (Rect, [i32; 2]) {
     let x0 = (rect.min.x * pixels_per_point).round();
     let y0 = (rect.min.y * pixels_per_point).round();
-    let x1 = (rect.max.x * pixels_per_point).round().max(x0 + 1.0);
-    let y1 = (rect.max.y * pixels_per_point).round().max(y0 + 1.0);
-    // The size is the widget's, whatever its corner: `place` only moves it.
-    // The target's size plays no part in the split.
-    let (panel, placed) = renderer::PaintTarget::new((0, 0))
-        .place([x0 as i32, y0 as i32], ((x1 - x0) as u32, (y1 - y0) as u32));
-    (panel, placed.offset())
+    let width = (rect.width() * pixels_per_point).round().max(1.0);
+    let height = (rect.height() * pixels_per_point).round().max(1.0);
+    let panel = Rect {
+        x: 0,
+        y: 0,
+        width: width as u32,
+        height: height as u32,
+    };
+    (panel, [x0 as i32, y0 as i32])
 }
 
 /// The chart's pixel space: the target's physical pixels, less the offset

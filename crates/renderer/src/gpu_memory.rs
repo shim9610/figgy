@@ -32,14 +32,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// Number of rows in a [`GpuMemoryUsage`] report.
-pub const GPU_RESOURCE_KIND_COUNT: usize = 14;
+pub const GPU_RESOURCE_KIND_COUNT: usize = 16;
 
 /// Complete byte inputs for a side-effect-free resident admission check.
 ///
 /// `column_value_counts` names only columns that still have to enter the pool.
 /// A viewport subset is valid only when the caller has already proved that all
-/// required halo and global context is included. The renderer stores every
-/// resident scalar as one `(hi, lo)` pair regardless of source encoding.
+/// required halo and global context is included. The check counts every value
+/// as one `(hi, lo)` pair after its column's 16-byte header: the widest
+/// storage, which streamed promotion always uses. A single-lane column takes
+/// at most that much.
 #[derive(Clone, Copy, Debug)]
 pub struct ResidentAdmissionRequest<'a> {
     pub column_value_counts: &'a [u64],
@@ -214,7 +216,8 @@ pub enum GpuResourceKind {
     PickScratch,
     /// Transform / style / params uniforms and small style-row storage.
     Uniform,
-    /// Baked lookup textures (PSF, blackbody, colormap).
+    /// Baked lookup textures (PSF, blackbody, colormap) and the annotation
+    /// marks' 1×1 empty atlas, which lives as long as the renderer.
     Lut,
     /// A field's grid `(base, len)` table, contour levels, colourmap stops,
     /// per-level colours and per-block contour lookup metadata.
@@ -229,6 +232,12 @@ pub enum GpuResourceKind {
     StreamingUpload,
     /// Chart-local packed source rows for an exact current-view resident cache.
     ViewResident,
+    /// The map tile arena (#699): resident tile payloads, as the importer
+    /// wrote them.
+    MapTiles,
+    /// The map label atlas (#699 phase 5): each baked label's distance
+    /// field and its cell table, shared by a renderer's map charts.
+    MapLabels,
 }
 
 impl GpuResourceKind {
@@ -248,6 +257,8 @@ impl GpuResourceKind {
         GpuResourceKind::ContourScratch,
         GpuResourceKind::StreamingUpload,
         GpuResourceKind::ViewResident,
+        GpuResourceKind::MapTiles,
+        GpuResourceKind::MapLabels,
     ];
 
     /// Row index in a [`GpuMemoryUsage`] report.
@@ -267,6 +278,8 @@ impl GpuResourceKind {
             GpuResourceKind::ContourScratch => 11,
             GpuResourceKind::StreamingUpload => 12,
             GpuResourceKind::ViewResident => 13,
+            GpuResourceKind::MapTiles => 14,
+            GpuResourceKind::MapLabels => 15,
         }
     }
 
@@ -287,6 +300,8 @@ impl GpuResourceKind {
             GpuResourceKind::ContourScratch => "contour scratch",
             GpuResourceKind::StreamingUpload => "streaming upload",
             GpuResourceKind::ViewResident => "view resident",
+            GpuResourceKind::MapTiles => "map tiles",
+            GpuResourceKind::MapLabels => "map labels",
         }
     }
 }

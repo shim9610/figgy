@@ -59,6 +59,12 @@ fn arrow_clip(corner: vec2<f32>, arrow: ArrowPx) -> vec4<f32> {
     return px_to_clip(corner);
 }
 
+/// An arrow fragment's colour at window depth `z`: a flat chart has no
+/// depth cue (#564), so the colour as it is.
+fn arrow_fade(color: vec4<f32>, z: f32) -> vec4<f32> {
+    return color;
+}
+
 /// `axis_px_per_unit_at` for one axis of the transform: 0 = x, 1 = y.
 fn axis_px_per_unit(axis: u32, pair: vec2<f32>) -> f32 {
     if (axis == 0u) {

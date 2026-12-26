@@ -6,13 +6,13 @@
 //! and value read back from the GPU columns, `step_selection` moves along
 //! the angle and the radius, and the chart exports.
 
-use figgy::FiggyChart;
 use renderer::PolarOptions;
 use renderer::config::{DataSelectionsConfig, PickedDataRef};
 use renderer::data_config::{
     FieldFillConfig, FieldSeries, FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
 };
 use renderer::{Config, DataRenderType, SeriesConfig};
+use support::PageChart;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
 use web_sys::HtmlCanvasElement;
@@ -66,7 +66,7 @@ fn z(i: usize, j: usize) -> f64 {
     (i * RINGS + j) as f64 + 0.25
 }
 
-fn select(chart: &mut FiggyChart, x_index: usize, y_index: usize) {
+fn select(chart: &mut PageChart, x_index: usize, y_index: usize) {
     let mut config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config.picked_data =
         Some(
@@ -84,7 +84,7 @@ fn select(chart: &mut FiggyChart, x_index: usize, y_index: usize) {
 
 #[wasm_bindgen_test(async)]
 async fn a_polar_heatmap_picks_selects_steps_and_exports() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let az: Vec<f64> = (0..=ANGLES).map(|i| i as f64 * 60.0).collect();
     let range: Vec<f64> = (0..=RINGS).map(|j| j as f64 * 10.0).collect();
     chart.register_column_f64("az", &az).unwrap();
@@ -145,19 +145,19 @@ async fn a_polar_heatmap_picks_selects_steps_and_exports() {
 
     // The selection reads the cell's centre and value from the GPU columns.
     select(&mut chart, 2, 1);
-    let selected = details(&chart).await;
+    let selected = details(&mut chart).await;
     assert_eq!(selected["x"], 150.0);
     assert_eq!(selected["y"], 15.0);
     assert_eq!(selected["value"], z(2, 1));
     // Along the angle, then the radius; the angle clamps at the last cell.
     assert!(chart.step_selection(1, 0).unwrap());
-    assert_eq!(details(&chart).await["x"], 210.0);
+    assert_eq!(details(&mut chart).await["x"], 210.0);
     assert!(chart.step_selection(0, 1).unwrap());
-    let selected = details(&chart).await;
+    let selected = details(&mut chart).await;
     assert_eq!(selected["y"], 25.0);
     assert_eq!(selected["value"], z(3, 2));
     assert!(chart.step_selection(10, 0).unwrap());
-    assert_eq!(details(&chart).await["x_index"], ANGLES - 1);
+    assert_eq!(details(&mut chart).await["x_index"], ANGLES - 1);
 
     let png = chart.export_png(2.0).await.unwrap();
     assert!(png.length() > 0);

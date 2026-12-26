@@ -22,6 +22,9 @@
 // count and the longest group; `CategoryBarParams.mode` is grouped. The series' part styles
 // are the bar style map's style slots, one per `BOX_PART_*`, and a per-box
 // override is one override row per part at `row * BOX_PLOT_PARTS + part`.
+//
+// The entry points are in `box_plot_entry.wgsl` (#752), so the vector export's bar emit
+// (`bar_emit.wgsl`) assembles these functions without them.
 
 const BOX_PLOT_PARTS: u32 = 3u;
 // The box body: material, outline, corner radius, notch.
@@ -229,7 +232,7 @@ fn box_slot(position: vec2<f32>, at: vec2<f32>, resolved: ResolvedBarStyle) -> B
     }
     let slot_a = slot.x;
     let slot_b = slot.y;
-    let m = category_member(slot_a, slot_b, category_params.members, category_params.member, resolved.width_ratio, resolved.gap_px);
+    let m = category_member(slot_a, slot_b, category_params.slots, category_params.slot, resolved.width_ratio, resolved.gap_px);
     if (m.x < 0.5) {
         return out;
     }
@@ -516,7 +519,8 @@ fn box_mean(s: BoxStats, place: BoxLayout, markers: ResolvedBarStyle) -> BoxMark
 /// Offset `index` of the ragged column whose offsets are at lane `base`: a
 /// `u32` index lane (SHADER_COMMON.md §5.14), exact up to `u32::MAX`.
 fn box_ragged_offset(base: u32, index: u32) -> u32 {
-    return bitcast<u32>(category_pool[base + index * 2u]);
+    let lanes = bitcast<u32>(category_pool[column_header_word(base)]);
+    return bitcast<u32>(category_pool[column_value_word(base, lanes, index)]);
 }
 
 /// The outliers of group `row` of the ragged column: `(first value, count)`.
@@ -637,48 +641,6 @@ fn box_marker_vertex(vi: u32, m: BoxMarker, color: vec4<f32>) -> BoxVsOut {
     return out;
 }
 
-@vertex
-fn vs_box_plot(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> BoxVsOut {
-    let quad = vi / BOX_PLOT_QUAD_VERTICES;
-    let s = box_stats(row);
-    if (!s.valid) {
-        return box_vs_empty();
-    }
-    let resolved = box_body_style(category_base_style(), row);
-    let place = box_layout(s, resolved);
-    if (!place.valid) {
-        return box_vs_empty();
-    }
-    let body = box_body(s, place, resolved);
-    if (quad == BOX_QUAD_BODY) {
-        return box_body_vertex(vi, row, s, place, body, resolved);
-    }
-    if (quad == BOX_QUAD_MEAN || quad >= BOX_QUAD_OUTLIERS) {
-        let markers = box_markers_style(row);
-        if (quad == BOX_QUAD_MEAN) {
-            return box_marker_vertex(vi, box_mean(s, place, markers), markers.fill_color_premul);
-        }
-        return box_marker_vertex(
-            vi,
-            box_outlier(s, place, markers, row, quad - BOX_QUAD_OUTLIERS),
-            markers.border_color_premul,
-        );
-    }
-    let strokes = box_strokes_style(row);
-    let stroke = box_stroke(quad, s, place, body, strokes);
-    var out = box_vs_empty();
-    out.fill = select(strokes.border_color_premul, strokes.fill_color_premul, quad == BOX_QUAD_MEDIAN);
-    if (!stroke.enabled) {
-        return out;
-    }
-    let corner = errorbar_corner(vi);
-    let g = stroke.segment;
-    let ndc = errorbar_corner_ndc(transform, g, corner.at_a, corner.side * g.half_stroke);
-    out.pos = vec4<f32>(ndc, 0.0, 1.0);
-    out.local = category_px(ndc);
-    return out;
-}
-
 /// The body as the fragment's flat inputs carry it.
 fn box_fragment_body(in: BoxVsOut) -> BoxBody {
     return BoxBody(true, in.rect, in.radii, in.notch, in.rect);
@@ -714,64 +676,13 @@ fn box_body_color(in: BoxVsOut) -> vec4<f32> {
     return fill * (cover.x - cover.y) + ring * cover.y;
 }
 
-@fragment
-fn fs_box_plot(in: BoxVsOut) -> @location(0) vec4<f32> {
-    // The marker's anti-aliasing width, taken before the branches: a
-    // derivative needs uniform control flow.
-    let filled = in.metrics.w > 0.5;
-    let d = shape_distance(u32(in.rect.w), in.local - in.rect.xy, in.rect.z, filled);
-    let aa = fwidth(d);
-    if (in.draws == BOX_DRAW_BODY) {
-        let c = box_body_color(in);
-        if (c.a <= 0.0) {
-            discard;
-        }
-        return c;
-    }
-    if (in.draws == BOX_DRAW_MARKER) {
-        let alpha = 1.0 - smoothstep(-aa, aa, marker_edge(d, filled));
-        if (alpha <= 0.0) {
-            discard;
-        }
-        return in.fill * alpha;
-    }
-    // A stroke is a flat quad, as an error bar is.
-    return in.fill;
-}
-
 // ───── Selection ─────
 //
 // The picked box's highlight: an inside ring around the body in the
 // selection's colour (`style.color_premul`) and width (`style.line_width_px`),
 // over the box's emphasis brightness, as a picked category bar's.
-
-@vertex
-fn vs_box_plot_selection(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> BoxVsOut {
-    let s = box_stats(row);
-    if (!s.valid) {
-        return box_vs_empty();
-    }
-    let resolved = box_body_style(category_base_style(), row);
-    let place = box_layout(s, resolved);
-    if (!place.valid) {
-        return box_vs_empty();
-    }
-    var out = box_body_vertex(vi, row, s, place, box_body(s, place, resolved), resolved);
-    out.fill = style.color_premul;
-    out.metrics.x = max(style.line_width_px, 0.0);
-    return out;
-}
-
-@fragment
-fn fs_box_plot_selection(in: BoxVsOut) -> @location(0) vec4<f32> {
-    let cover = box_body_coverage(in.local, box_fragment_body(in), in.metrics.x);
-    if (cover.x <= 0.0) {
-        discard;
-    }
-    let ring = in.fill * cover.y;
-    let brighten = vec3<f32>(max(in.metrics.y, 0.0) * max(cover.x - cover.y, 0.0));
-    return vec4<f32>(ring.rgb + brighten, ring.a);
-}
+//
+// The entries are in `box_plot_entry.wgsl` (#752).
 
 // ───── Exact data pick (compute entry) ─────
 //
@@ -835,23 +746,4 @@ fn box_pick_row(row: u32) -> DataPickCandidate {
         best,
         row,
     );
-}
-
-@compute @workgroup_size(DATA_PICK_WORKGROUP_SIZE)
-fn pick_box_plot(
-    @builtin(local_invocation_index) local_index: u32,
-    @builtin(workgroup_id) workgroup_id: vec3<u32>,
-    @builtin(num_workgroups) groups: vec3<u32>,
-) {
-    figgy_zero_workgroup(local_index);
-    let group = data_pick_group(workgroup_id, groups);
-    let row = data_pick_row(group, local_index);
-    var best = data_pick_invalid();
-    if (row < category_params.count) {
-        let candidate = box_pick_row(row);
-        if (data_pick_better(candidate, best)) {
-            best = candidate;
-        }
-    }
-    data_pick_store(local_index, group, best);
 }

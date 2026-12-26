@@ -1115,8 +1115,9 @@ fn a_registered_draw_skips_a_series_without_a_resident_source() {
 /// A chart (#573) at `panel` drawing one series of `kind`: on a 3D chart a
 /// surface, a 3D line or 3D markers, whose box takes the colour bar's range
 /// as its z range; `flat` is the rectangular chart's line with markers, and
-/// `noted` is `flat` with an annotation. `with_series` false registers the
-/// same chart without it.
+/// `noted` is `flat` with an annotation; `lit` is the surface with the
+/// panel's outline and ambient occlusion on (#564). `with_series` false
+/// registers the same chart without it.
 fn edge_chart(
     r: &mut Renderer,
     panel: Rect,
@@ -1153,6 +1154,15 @@ fn edge_chart(
     if kind != "flat" && kind != "noted" {
         config.set_view_3d(Some(crate::View3d::default()));
     }
+    if kind == "lit" {
+        let view = config.view_3d_mut().unwrap();
+        view.outline = Some(crate::view3d::Outline3d::new().with_width(3.0));
+        view.ambient_occlusion = Some(
+            crate::view3d::AmbientOcclusion::new()
+                .with_radius(30.0)
+                .with_strength(1.0),
+        );
+    }
     if kind == "noted" {
         config.annotations.visible = true;
         config
@@ -1182,7 +1192,7 @@ fn edge_chart(
         .with_point_color_map(None)
         .with_point_size_map(None);
     let series = match kind {
-        "surface" => SeriesConfig::new(
+        "surface" | "lit" => SeriesConfig::new(
             kind,
             "g",
             "g",
@@ -1315,6 +1325,63 @@ fn a_3d_panel_past_the_target_edge_draws_its_data_clipped() {
     }
 }
 
+// A 3D panel with its lighting pass on (#564: outline and ambient
+// occlusion) that reaches past the target's edge draws clipped with the
+// effects (#573): the pass runs in the panel's composite, which the clipped
+// panel blits. Every pixel it covers is the pixel of the same frame painted
+// into a target that holds the whole panel, byte for byte, at an even and
+// an odd offset, 1x and 4x, and the effects change pixels in the visible
+// part.
+#[test]
+fn a_lit_3d_panel_past_the_target_edge_draws_clipped_with_its_effects() {
+    let _fonts = font_lock();
+    for samples in [1, 4] {
+        let mut r = renderer(wgpu::TextureFormat::Rgba8Unorm, samples);
+        for (x, y) in [(40, 30), (41, 33)] {
+            let panel = Rect {
+                x,
+                y,
+                width: PANEL.width,
+                height: PANEL.height,
+            };
+            let whole = (x + PANEL.width + 20, y + PANEL.height + 20);
+            let cut = (x + PANEL.width - 70, y + PANEL.height - 60);
+            let (lit, mut lit_view) = edge_chart(&mut r, panel, "lit", true);
+            let (plain, mut plain_view) = edge_chart(&mut r, panel, "surface", true);
+            let frame = prepare(&mut r, lit, &mut lit_view);
+            let plain_frame = prepare(&mut r, plain, &mut plain_view);
+            let full = try_paint(&r, &frame, samples, whole).unwrap();
+            for size in [(cut.0, whole.1), (whole.0, cut.1), cut] {
+                let context = format!("lit at ({x}, {y}) {samples}x in {size:?}");
+                let clipped = try_paint(&r, &frame, samples, size).unwrap();
+                let unlit = try_paint(&r, &plain_frame, samples, size).unwrap();
+                for at in 0..size.1 {
+                    let row = |image: &[u8], width: u32| {
+                        let start = (at * width * 4) as usize;
+                        image[start..start + (size.0 * 4) as usize].to_vec()
+                    };
+                    assert!(
+                        row(&clipped, size.0) == row(&full, whole.0),
+                        "{context}: row {at} differs from the panel drawn whole"
+                    );
+                }
+                let changed = clipped
+                    .chunks_exact(4)
+                    .zip(unlit.chunks_exact(4))
+                    .filter(|(a, b)| a != b)
+                    .count();
+                assert!(
+                    changed > 200,
+                    "{context}: the effects draw in the visible part ({changed} pixels)"
+                );
+            }
+            drop((frame, plain_frame));
+            r.remove_chart(lit).unwrap();
+            r.remove_chart(plain).unwrap();
+        }
+    }
+}
+
 // A host clip (#581) cuts a paint, and changes nothing else: with a clip
 // inside the panel, across its data area, every pixel inside the clip is
 // the pixel of the unclipped paint, byte for byte, and every pixel outside
@@ -1350,6 +1417,7 @@ fn a_host_clip_cuts_the_paint_and_leaves_the_rest_untouched() {
                 ("flat", true),
                 ("noted", false),
                 ("surface", false),
+                ("lit", false),
             ] {
                 let context = format!("{kind} (direct {direct}) at ({x}, {y}) {samples}x");
                 let (id, mut view) = edge_chart(&mut r, panel, kind, true);
@@ -1467,7 +1535,7 @@ fn a_chart_left_of_or_above_the_target_keeps_its_place_and_is_cut() {
             height: PANEL.height,
         };
         let size = (panel.x + PANEL.width + 20, panel.y + PANEL.height + 20);
-        for kind in ["flat", "noted", "surface", "points"] {
+        for kind in ["flat", "noted", "surface", "points", "lit"] {
             let series = if kind == "noted" { "noted" } else { kind };
             let (id, mut view) = edge_chart(&mut r, panel, kind, true);
             let (bare, mut bare_view) = edge_chart(&mut r, panel, kind, false);

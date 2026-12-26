@@ -115,6 +115,10 @@ pub fn emit_grid(
             .into_iter()
             .enumerate()
         {
+            // An extra tick without its grid line (#772).
+            if extra_tick_at(&config.bottom_x, v).is_some_and(|tick| !tick.grid) {
+                continue;
+            }
             let pos = value_to_screen(v, &config.bottom_x, Side::Bottom, plot);
             let tag = format!("grid_major_x_{i}");
             line(
@@ -132,6 +136,10 @@ pub fn emit_grid(
             .into_iter()
             .enumerate()
         {
+            // An extra tick without its grid line (#772).
+            if extra_tick_at(&config.left_y, v).is_some_and(|tick| !tick.grid) {
+                continue;
+            }
             let pos = value_to_screen(v, &config.left_y, Side::Left, plot);
             let tag = format!("grid_major_y_{i}");
             line(

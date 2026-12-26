@@ -24,13 +24,21 @@
 //!
 //! [`DataRenderType::Feynman`]: crate::data_config::DataRenderType::Feynman
 
-use crate::annotation::{AnnotationAxis, AnnotationSpace};
 use crate::color::Color;
 use crate::data_config::SeriesConfig;
 use crate::energy_levels::{color_ok, offset_ok};
-use crate::layout::{NudgeReject, NudgeResult, RectF};
+use crate::layout::{NudgeReject, NudgeResult};
+use crate::text::RichText;
+// What the layout, drawing and picking use (the `feynman` feature, #620).
+#[cfg(feature = "feynman")]
+use crate::annotation::{AnnotationAxis, AnnotationSpace};
+#[cfg(feature = "feynman")]
+use crate::layout::RectF;
+#[cfg(feature = "feynman")]
 use crate::sink::{PathSegment, PlacedText, Sink, Slot, StrokeStyle, TextRef};
-use crate::text::{MeasureText, RichText, TextExtents};
+#[cfg(feature = "feynman")]
+use crate::text::{MeasureText, TextExtents};
+#[cfg(feature = "feynman")]
 use std::f32::consts::PI;
 
 /// A Feynman diagram: its vertices, its propagators and their look. See the
@@ -418,6 +426,7 @@ pub enum ParticleLine {
     DoubleLine,
 }
 
+#[cfg(feature = "feynman")]
 impl ParticleLine {
     /// Whether the line carries a single arrow, and whether it runs
     /// against the propagator's direction.
@@ -796,6 +805,7 @@ fn rich_ok(text: Option<&RichText>) -> bool {
 /// The error of an operation whose working memory cannot be allocated.
 pub(crate) const ALLOCATION_FAILED: crate::RuleKind = crate::RuleKind::FeynmanAllocation;
 /// The error of a layout whose solver stops converging.
+#[cfg(feature = "feynman")]
 pub(crate) const LAYOUT_DID_NOT_CONVERGE: crate::RuleKind =
     crate::RuleKind::FeynmanLayoutDidNotConverge;
 
@@ -805,10 +815,12 @@ const MAX_BEND: f32 = 170.0;
 /// An id that names no vertex.
 const NONE: usize = usize::MAX;
 /// The conjugate-gradient tolerance: the relative residual it solves to.
+#[cfg(feature = "feynman")]
 const CG_TOLERANCE_SQUARED: f64 = 1e-24;
 /// Solver iterations without a new best residual after which the layout
 /// reports that it did not converge: a numerical setting, not a count of
 /// data (rule 10).
+#[cfg(feature = "feynman")]
 const CG_STALL: u32 = 64;
 
 /// `len` copies of `fill` in one allocation of exactly that size.
@@ -841,6 +853,7 @@ fn lookup(series: &FeynmanSeries, order: &[usize], id: &str) -> usize {
 /// - `ends` (2E): each propagator's vertex rows, [`NONE`] for an id that
 ///   names no vertex.
 /// - `flags` (V): the layout's state of each vertex.
+#[cfg(feature = "feynman")]
 pub(crate) struct Topology {
     words: Vec<usize>,
     v: usize,
@@ -848,6 +861,7 @@ pub(crate) struct Topology {
 }
 
 /// The regions of a topology arena: `(order, offsets, incident, ends, flags)`.
+#[cfg(feature = "feynman")]
 type Regions<'a> = (
     &'a mut [usize],
     &'a mut [usize],
@@ -856,9 +870,12 @@ type Regions<'a> = (
     &'a mut [usize],
 );
 
+#[cfg(feature = "feynman")]
 const FIXED: usize = 1;
+#[cfg(feature = "feynman")]
 const ANCHORED: usize = 2;
 
+#[cfg(feature = "feynman")]
 impl Topology {
     fn new(series: &FeynmanSeries) -> Result<Self, crate::RuleKind> {
         let (v, e) = (series.vertices.len(), series.propagators.len());
@@ -989,12 +1006,14 @@ impl Topology {
 }
 
 /// The `(other end, propagator)` pairs of vertex `i` in a CSR adjacency.
+#[cfg(feature = "feynman")]
 fn around<'a>(offsets: &[usize], incident: &'a [usize], i: usize) -> &'a [[usize; 2]] {
     let words = &incident[2 * offsets[i]..2 * offsets[i + 1]];
     let (pairs, _) = words.as_chunks::<2>();
     pairs
 }
 
+#[cfg(feature = "feynman")]
 fn pairs_mut(words: &mut [usize]) -> &mut [[usize; 2]] {
     let (pairs, _) = words.as_chunks_mut::<2>();
     pairs
@@ -1002,12 +1021,14 @@ fn pairs_mut(words: &mut [usize]) -> &mut [[usize; 2]] {
 
 /// The sort key of the pair `(other, p)` at vertex `i`: the other end, then
 /// unbent lines before bent ones (a loop counts as unbent), then the row.
+#[cfg(feature = "feynman")]
 fn pair_key(series: &FeynmanSeries, i: usize, other: usize, p: usize) -> (usize, bool, usize) {
     let bent = other != i && series.propagators[p].bend.is_some();
     (other, bent, p)
 }
 
 /// The box of `points`, `None` for none.
+#[cfg(feature = "feynman")]
 fn bounding_box(points: impl Iterator<Item = [f64; 2]>) -> Option<[[f64; 2]; 2]> {
     points.fold(None, |acc, p| {
         Some(match acc {
@@ -1025,6 +1046,7 @@ fn bounding_box(points: impl Iterator<Item = [f64; 2]>) -> Option<[[f64; 2]; 2]>
 /// ([`FeynmanSeries::positions`]). Works in `topology`'s `order` and
 /// `flags` and, when some vertex is solved for, in one conjugate-gradient
 /// work buffer of `3 V` entries, dropped on return.
+#[cfg(feature = "feynman")]
 fn lay_out(
     series: &FeynmanSeries,
     topology: &mut Topology,
@@ -1163,6 +1185,7 @@ fn lay_out(
 /// product (`r | p | Ap`); `positions` is the iterate. Ends at a relative
 /// residual of 1e-12 on both axes; [`CG_STALL`] iterations without a new
 /// best residual, or a non-finite value, is [`LAYOUT_DID_NOT_CONVERGE`].
+#[cfg(feature = "feynman")]
 fn solve_barycentric<'a>(
     nbrs: &dyn Fn(usize) -> &'a [[usize; 2]],
     flags: &[usize],
@@ -1184,6 +1207,7 @@ fn solve_barycentric<'a>(
 
 /// [`solve_barycentric`] in frame units: the free vertices' positions are
 /// the iterate, in those units; the pinned ones are read through them.
+#[cfg(feature = "feynman")]
 fn solve_in_frame<'a>(
     nbrs: &dyn Fn(usize) -> &'a [[usize; 2]],
     flags: &[usize],
@@ -1311,6 +1335,7 @@ fn solve_in_frame<'a>(
 /// Spread the unpinned vertices that share a point across the time
 /// direction, in row order, a tenth of the frame apart. Sorts the rows in
 /// `order` (rows tie-broken by row, so each run is in row order).
+#[cfg(feature = "feynman")]
 fn spread_coincident(
     positions: &mut [[f64; 2]],
     flags: &[usize],
@@ -1520,6 +1545,7 @@ impl FeynmanSeries {
     /// pattern: a display parameter written into the SSOT on an explicit
     /// call, which the host reads back. Allocates nothing when every
     /// vertex is placed.
+    #[cfg(feature = "feynman")]
     pub fn place_vertices(&mut self) -> Result<bool, crate::RuleKind> {
         if !self.has_unplaced() {
             return Ok(false);
@@ -1549,6 +1575,7 @@ impl FeynmanSeries {
     /// circle. Vertices that land on one point are spread across the time
     /// direction. The frame is the bounding box of the placed vertices, or
     /// the unit square when fewer than two span one.
+    #[cfg(feature = "feynman")]
     pub fn positions(&self) -> Result<Vec<[f64; 2]>, crate::RuleKind> {
         let mut positions = exact(self.vertices.len(), [0.0f64; 2])?;
         self.fill_positions(None, &mut positions)?;
@@ -1557,6 +1584,7 @@ impl FeynmanSeries {
 
     /// Fill `positions` with [`Self::positions`]: the `at` of each vertex,
     /// or the layout, in `topology` or in one built for it.
+    #[cfg(feature = "feynman")]
     fn fill_positions(
         &self,
         topology: Option<&mut Topology>,
@@ -1577,6 +1605,7 @@ impl FeynmanSeries {
     /// The bounding box of every vertex position, `[[x0, y0], [x1, y1]]`,
     /// or `None` without vertices: what an axis fit reads (a display
     /// parameter). Allocates nothing when every vertex is placed.
+    #[cfg(feature = "feynman")]
     pub fn extent(&self) -> Result<Option<[[f64; 2]; 2]>, crate::RuleKind> {
         if self.has_unplaced() {
             Ok(bounding_box(self.positions()?.into_iter()))
@@ -1594,6 +1623,7 @@ impl FeynmanSeries {
     /// domain, in a break gap); nothing changes then. A layout that fails or
     /// cannot be allocated is the error, and nothing changes either.
     /// Allocates nothing when every vertex is placed.
+    #[cfg(feature = "feynman")]
     pub fn drag_vertex(
         &mut self,
         index: usize,
@@ -1646,6 +1676,7 @@ impl FeynmanSeries {
     /// end, a loop, a non-finite delta, a line whose ends are not placed on
     /// screen or a bend past 170 degrees; nothing changes then. A layout
     /// that fails or cannot be allocated is the error.
+    #[cfg(feature = "feynman")]
     pub fn drag_bend(
         &mut self,
         index: usize,
@@ -1685,6 +1716,7 @@ impl FeynmanSeries {
     /// Place the series in `space` with `picked` drawn picked: the
     /// topology and every vertex's screen point, the two buffers an emit,
     /// a pick and a bend drag work in (plus the layout's, while it runs).
+    #[cfg(feature = "feynman")]
     pub(crate) fn placed<'s>(
         &'s self,
         space: &dyn AnnotationSpace,
@@ -1718,6 +1750,7 @@ impl FeynmanSeries {
     /// wider, a picked label boxed. Nothing is stored; the sink paints, bounds or
     /// hit tests the parts. Works in the placement's two buffers and one
     /// path buffer reused by every line.
+    #[cfg(feature = "feynman")]
     pub fn emit(
         &self,
         space: &dyn AnnotationSpace,
@@ -1758,6 +1791,7 @@ impl FeynmanSeries {
     /// going to the part drawn later: labels over markers over lines. Lines
     /// are measured within the plot only, as they are drawn, so a cursor
     /// outside `space`'s plot rectangle picks nothing.
+    #[cfg(feature = "feynman")]
     pub fn pick(
         &self,
         space: &dyn AnnotationSpace,
@@ -1826,6 +1860,7 @@ impl FeynmanSeries {
 }
 
 /// The label lists in drawing order.
+#[cfg(feature = "feynman")]
 const LABEL_PARTS: [FeynmanLabelPart; 3] = [
     FeynmanLabelPart::Propagator,
     FeynmanLabelPart::Momentum,
@@ -1834,30 +1869,37 @@ const LABEL_PARTS: [FeynmanLabelPart; 3] = [
 
 // Screen geometry: points are `[x, y]` logical pixels, y down.
 
+#[cfg(feature = "feynman")]
 fn add(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
     [a[0] + b[0], a[1] + b[1]]
 }
 
+#[cfg(feature = "feynman")]
 fn sub(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
     [a[0] - b[0], a[1] - b[1]]
 }
 
+#[cfg(feature = "feynman")]
 fn scale(a: [f32; 2], s: f32) -> [f32; 2] {
     [a[0] * s, a[1] * s]
 }
 
+#[cfg(feature = "feynman")]
 fn dot(a: [f32; 2], b: [f32; 2]) -> f32 {
     a[0] * b[0] + a[1] * b[1]
 }
 
+#[cfg(feature = "feynman")]
 fn len(a: [f32; 2]) -> f32 {
     a[0].hypot(a[1])
 }
 
+#[cfg(feature = "feynman")]
 fn lerp(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 }
 
+#[cfg(feature = "feynman")]
 fn unit(a: [f32; 2]) -> [f32; 2] {
     let l = len(a);
     if l > 0.0 {
@@ -1869,6 +1911,7 @@ fn unit(a: [f32; 2]) -> [f32; 2] {
 
 /// The left normal of the direction `d` on screen (y down): `(1, 0)` turns
 /// to `(0, -1)`, up.
+#[cfg(feature = "feynman")]
 fn left_normal(d: [f32; 2]) -> [f32; 2] {
     [d[1], -d[0]]
 }
@@ -1877,6 +1920,7 @@ fn left_normal(d: [f32; 2]) -> [f32; 2] {
 /// at a constant speed. Points are evaluated in `f64` and returned as
 /// logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg(feature = "feynman")]
 pub(crate) enum Base {
     /// A straight line from `a` to `b`.
     Line { a: [f32; 2], b: [f32; 2] },
@@ -1894,19 +1938,23 @@ pub(crate) enum Base {
 }
 
 /// `[x, y]` as `f64`.
+#[cfg(feature = "feynman")]
 fn wide(p: [f32; 2]) -> [f64; 2] {
     [f64::from(p[0]), f64::from(p[1])]
 }
 
 /// `[x, y]` as `f32`.
+#[cfg(feature = "feynman")]
 fn narrow(p: [f64; 2]) -> [f32; 2] {
     [p[0] as f32, p[1] as f32]
 }
 
 /// Below this half angle a bow is evaluated by its series: the exact
 /// quotients lose their digits there.
+#[cfg(feature = "feynman")]
 const BOW_SERIES: f64 = 1e-3;
 
+#[cfg(feature = "feynman")]
 impl Base {
     /// The chord frame of a line or a bow: its start, its unit direction,
     /// its left normal and its length.
@@ -2102,14 +2150,17 @@ impl Base {
 
 /// The most times a bow is bisected towards a rectangle's edge: a numerical
 /// setting (each step halves the parameter), not a count of data.
+#[cfg(feature = "feynman")]
 const SPAN_DEPTH: u32 = 60;
 /// The most spans kept per path; more are merged into the last.
+#[cfg(feature = "feynman")]
 const SPAN_SLOTS: usize = 8;
 
 /// The parameter intervals of a path that lie within a rectangle, in order,
 /// on the stack. When more than `SPAN_SLOTS` would be kept, the last one is
 /// widened instead: a superset that draws the same inside the rectangle.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg(feature = "feynman")]
 pub(crate) struct Spans {
     spans: [[f64; 2]; SPAN_SLOTS],
     len: usize,
@@ -2117,6 +2168,7 @@ pub(crate) struct Spans {
     pub(crate) overflowed: bool,
 }
 
+#[cfg(feature = "feynman")]
 impl Spans {
     const NONE: Self = Self {
         spans: [[0.0; 2]; SPAN_SLOTS],
@@ -2182,16 +2234,19 @@ impl Spans {
 }
 
 /// Whether two rectangles overlap (touching counts).
+#[cfg(feature = "feynman")]
 fn overlaps(a: RectF, b: RectF) -> bool {
     a.x <= b.x + b.width && b.x <= a.x + a.width && a.y <= b.y + b.height && b.y <= a.y + a.height
 }
 
 /// Whether `a` lies within `b`.
+#[cfg(feature = "feynman")]
 fn inside(a: RectF, b: RectF) -> bool {
     a.x >= b.x && a.y >= b.y && a.x + a.width <= b.x + b.width && a.y + a.height <= b.y + b.height
 }
 
 /// `rect` widened by `by` on every side.
+#[cfg(feature = "feynman")]
 fn widened(rect: RectF, by: f32) -> RectF {
     RectF {
         x: rect.x - by,
@@ -2203,6 +2258,7 @@ fn widened(rect: RectF, by: f32) -> RectF {
 
 /// The part of the segment `a`–`b` within `rect` as a parameter interval
 /// (Liang–Barsky), `None` when it misses.
+#[cfg(feature = "feynman")]
 fn clip_line(a: [f32; 2], b: [f32; 2], rect: RectF) -> Option<[f64; 2]> {
     let (a, b) = (wide(a), wide(b));
     let d = [b[0] - a[0], b[1] - a[1]];
@@ -2235,6 +2291,7 @@ fn clip_line(a: [f32; 2], b: [f32; 2], rect: RectF) -> Option<[f64; 2]> {
 }
 
 /// The distance from `p` to the segment `a`–`b`.
+#[cfg(feature = "feynman")]
 fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     let d = sub(b, a);
     let l2 = dot(d, d);
@@ -2248,6 +2305,7 @@ fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
 
 /// The distance from the box of half-size `half` about `centre` to the
 /// segment `a`–`b`, zero where they meet.
+#[cfg(feature = "feynman")]
 fn box_segment_distance(centre: [f32; 2], half: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     let (x0, y0) = (centre[0] - half[0], centre[1] - half[1]);
     let (x1, y1) = (centre[0] + half[0], centre[1] + half[1]);
@@ -2275,6 +2333,7 @@ fn box_segment_distance(centre: [f32; 2], half: [f32; 2], a: [f32; 2], b: [f32; 
 /// A placed propagator: its base path, its ends, whether it is a loop and
 /// the side its label sits on (`1` left of travel, `-1` right).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg(feature = "feynman")]
 pub(crate) struct Geometry {
     pub(crate) base: Base,
     pub(crate) ends: ([f32; 2], [f32; 2]),
@@ -2323,6 +2382,7 @@ fn feynman_hit_all_lists_every_variant() {
 /// every vertex's screen point (logical pixels, NaN where the axes do not
 /// place it) and the part drawn picked. Everything here is a display
 /// parameter (rule 1), dropped with the operation.
+#[cfg(feature = "feynman")]
 pub(crate) struct Placed<'s> {
     series: &'s FeynmanSeries,
     topology: Topology,
@@ -2334,26 +2394,36 @@ pub(crate) struct Placed<'s> {
 }
 
 /// The gap between a part and its label, logical pixels.
+#[cfg(feature = "feynman")]
 const LABEL_GAP: f32 = 6.0;
 /// The segments an external label's leg is sampled with, over the half
 /// nearest its vertex (#411). A sampling resolution, not a count limit.
+#[cfg(feature = "feynman")]
 const LEG_SAMPLES: usize = 8;
 /// The bisection steps that find how far an external label moves out to
 /// clear its leg (#411): the bound halves each step, so 24 steps resolve
 /// far below a pixel.
+#[cfg(feature = "feynman")]
 const PUSH_STEPS: u32 = 24;
 /// The gap between a line and its momentum arrow, logical pixels.
+#[cfg(feature = "feynman")]
 const MOMENTUM_GAP: f32 = 6.0;
 /// The share of a line its momentum arrow spans, centred.
+#[cfg(feature = "feynman")]
 const MOMENTUM_SPAN: f64 = 0.4;
 /// Samples per half period of a wave and per loop of a coil.
+#[cfg(feature = "feynman")]
 const WAVE_SAMPLES: usize = 6;
+#[cfg(feature = "feynman")]
 const COIL_SAMPLES: usize = 12;
 /// The segments of a marker circle.
+#[cfg(feature = "feynman")]
 const CIRCLE_SEGMENTS: usize = 24;
 /// The gap between a picked label and its box, logical pixels.
+#[cfg(feature = "feynman")]
 const LABEL_BOX_GAP: f32 = 2.0;
 
+#[cfg(feature = "feynman")]
 impl Placed<'_> {
     /// The screen point of vertex `index`, or `None` where the axes do not
     /// place it.
@@ -2911,16 +2981,19 @@ impl Placed<'_> {
     }
 }
 
+#[cfg(feature = "feynman")]
 fn lerp_f(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
 /// The point of `base` at `t`, `shift` pixels to its left.
+#[cfg(feature = "feynman")]
 fn offset_point(base: &Base, shift: f32, t: f64) -> [f32; 2] {
     add(base.point(t), scale(left_normal(base.tangent(t)), shift))
 }
 
 /// The polygon of a circle of `radius` about `centre`, on the stack.
+#[cfg(feature = "feynman")]
 fn circle(centre: [f32; 2], radius: f32) -> [[f32; 2]; CIRCLE_SEGMENTS] {
     std::array::from_fn(|k| {
         let angle = 2.0 * PI * k as f32 / CIRCLE_SEGMENTS as f32;
@@ -2933,6 +3006,7 @@ fn circle(centre: [f32; 2], radius: f32) -> [[f32; 2]; CIRCLE_SEGMENTS] {
 
 /// The cubic segments a span of `dt` takes at `density` segments per unit
 /// of `t`: at least one.
+#[cfg(feature = "feynman")]
 fn span_segments(density: f64, dt: f64) -> usize {
     (density * dt).ceil().clamp(1.0, usize::MAX as f64) as usize
 }
@@ -2944,6 +3018,7 @@ fn span_segments(density: f64, dt: f64) -> usize {
 /// covers the whole path. The segment count is known first, so `out` grows
 /// before it is written, never while it is; a count past what can be
 /// allocated is [`ALLOCATION_FAILED`].
+#[cfg(feature = "feynman")]
 fn sampled_path(
     f: &dyn Fn(f64) -> [f32; 2],
     spans: &Spans,
@@ -2990,6 +3065,7 @@ fn sampled_path(
 /// The base path over `spans`, `shift` pixels to its left, into `out`: a
 /// line in one segment per span, a bow or a loop in a cubic per sixteenth
 /// of a turn.
+#[cfg(feature = "feynman")]
 fn offset_path(
     base: &Base,
     shift: f32,
@@ -3016,6 +3092,7 @@ fn offset_path(
 /// whole path, `shift` pixels to the left; the phase is the whole path's,
 /// the samples only the spans'. A loop's wave closes on itself with whole
 /// periods. A path of no finite length draws nothing.
+#[cfg(feature = "feynman")]
 fn wave_path(
     base: &Base,
     wave: Wiggle,
@@ -3046,6 +3123,7 @@ fn wave_path(
 /// A coil along `base` over `spans` into `out`: whole loops (a prolate
 /// cycloid) on the left of travel, of the wiggle's size, its wavelength
 /// fitted to the whole path. A path of no finite length draws nothing.
+#[cfg(feature = "feynman")]
 fn coil_path(
     base: &Base,
     coil: Wiggle,
@@ -3104,18 +3182,28 @@ impl crate::config::Config {
             let Some(diagram) = item.render_type.feynman() else {
                 continue;
             };
+            // A build without the `feynman` feature lays out and draws no
+            // diagram, so it refuses one by name (#620).
+            if cfg!(not(feature = "feynman")) {
+                return Err(crate::RuleKind::FeatureDisabled {
+                    feature: "feynman".into(),
+                });
+            }
             diagram.validate_rule()?;
             if !item.x_column.is_empty() || !item.y_column.is_empty() || item.z_column.is_some() {
                 return Err(crate::RuleKind::FeynmanColumns);
             }
-            if self.polar().is_some()
-                || self.ternary().is_some()
-                || self.parallel().is_some()
-                || self.view_3d().is_some()
+            // The panel that owns the diagram decides its projection and X
+            // axis, not the root chart (#720).
+            let chart = self.series_chart(&item.series_id);
+            if chart.polar().is_some()
+                || chart.ternary().is_some()
+                || chart.parallel().is_some()
+                || chart.view_3d().is_some()
             {
                 return Err(crate::RuleKind::FeynmanChart);
             }
-            if self.bottom_x.categories.is_some() {
+            if chart.bottom_x.categories.is_some() {
                 return Err(crate::RuleKind::FeynmanNumericX);
             }
         }
@@ -3176,5 +3264,31 @@ pub(crate) fn stepped_selection(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "feynman"))]
 mod tests;
+
+/// Without the `feynman` feature a Feynman series is refused by name (#620).
+#[cfg(all(test, not(feature = "feynman")))]
+#[test]
+fn a_feynman_series_is_refused_without_the_feature() {
+    let config = crate::defaults::config();
+    let diagram = FeynmanSeries {
+        vertices: Vec::new(),
+        propagators: Vec::new(),
+        style: crate::defaults::feynman_style(),
+        layout: crate::defaults::feynman_layout(),
+    };
+    let series = vec![SeriesConfig::new(
+        "d",
+        "",
+        "",
+        crate::data_config::DataRenderType::Feynman(diagram),
+    )];
+    let error = config.validate_series(&series).unwrap_err();
+    assert_eq!(
+        error.kind,
+        crate::RuleKind::FeatureDisabled {
+            feature: "feynman".into()
+        }
+    );
+}

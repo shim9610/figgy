@@ -57,10 +57,65 @@ fn every_series() -> Vec<SeriesConfig> {
         SeriesConfig::range_bars("ranges", "positions", "start", "end"),
         SeriesConfig::timeline_bars("timeline", "positions", "start", "end").with_progress("p"),
         SeriesConfig::range_links("links", "timeline", [(0, 1)]),
+        SeriesConfig::of_kind(
+            "ribbon",
+            "",
+            "",
+            renderer::DataRenderType::Ribbon(
+                renderer::RibbonSeries::new(
+                    renderer::RibbonEnd::new(
+                        "s0",
+                        Some("s1".into()),
+                        renderer::RibbonLane::Fixed(0.0),
+                    ),
+                    renderer::RibbonEnd::new(
+                        "t0",
+                        Some("t1".into()),
+                        renderer::RibbonLane::Column("lane".into()),
+                    )
+                    .with_segment(Some("seg".into())),
+                    renderer::RibbonMode::Band,
+                    renderer::Color::BLACK,
+                )
+                .with_outline(Some(renderer::RibbonOutline::new(
+                    renderer::Color::WHITE,
+                    1.0,
+                )))
+                .with_curvature(Some(0.5))
+                .with_arc_side(renderer::ArcSide::Negative)
+                .with_weight(Some("w".into())),
+            ),
+        ),
         SeriesConfig::radar("radar", "categories", "values"),
         SeriesConfig::ternary("ternary", "a", "b", "c"),
         SeriesConfig::parallel("parallel", ["p0", "p1", "p2"]),
         SeriesConfig::monotonic_line("monotonic", "daq", 0),
+        SeriesConfig::molecule("molecule", "ax", "ay", "az", "el").with_render_type(
+            renderer::DataRenderType::Molecule(
+                renderer::MoleculeSeries::new("el")
+                    .with_radius(Some("r".into()))
+                    .with_chain(Some("chain".into()))
+                    .with_bonds(Some(
+                        renderer::MoleculeBonds::new("from", "to").with_order(Some("order".into())),
+                    ))
+                    .with_style(Some(
+                        renderer::MoleculeStyle::new()
+                            .with_representation(renderer::MoleculeRepresentation::Licorice)
+                            .with_color(renderer::MoleculeColor::Chain),
+                    )),
+            ),
+        ),
+        SeriesConfig::cartoon("cartoon", "cx", "cy", "cz", "ss").with_render_type(
+            renderer::DataRenderType::Cartoon(
+                renderer::CartoonSeries::new("ss")
+                    .with_chain(Some("chain".into()))
+                    .with_style(Some(
+                        renderer::CartoonStyle::new()
+                            .with_helix(renderer::CartoonHelix::Cylinder)
+                            .with_color(renderer::CartoonColor::Chain),
+                    )),
+            ),
+        ),
     ]
 }
 
@@ -141,6 +196,24 @@ fn samples() -> Vec<(String, &'static str, Value)> {
         "FiggyConfig",
         text(&crate::default_config_json().unwrap()),
     );
+    // A 3D chart with every lighting effect (#564).
+    {
+        use renderer::view3d::{AmbientOcclusion, DepthCue, Outline3d};
+        let mut lit = renderer::default::default_config();
+        lit.set_view_3d(Some(
+            renderer::View3d::new()
+                .with_depth_cue(Some(
+                    DepthCue::new().with_color(Some(renderer::Color::rgb(0.95, 0.95, 1.0))),
+                ))
+                .with_outline(Some(Outline3d::new()))
+                .with_ambient_occlusion(Some(AmbientOcclusion::new())),
+        ));
+        push(
+            "config_3d_lighting".into(),
+            "FiggyConfig",
+            serde_json::to_value(&lit).unwrap(),
+        );
+    }
     let mut series = every_series();
     for (index, item) in document_series().into_iter().enumerate() {
         series.push(serde_json::from_value(item).unwrap_or_else(|e| panic!("series {index}: {e}")));
@@ -309,6 +382,18 @@ fn samples() -> Vec<(String, &'static str, Value)> {
             series_id: "mesh".into(),
             triangle_index: 4,
             vertex_index: 1,
+            distance_px: 0.0,
+        },
+        renderer::PickedData::MoleculeBond {
+            source_id: None,
+            series_id: "molecule".into(),
+            bond_index: 2,
+            distance_px: 0.0,
+        },
+        renderer::PickedData::Polygon {
+            source_id: None,
+            series_id: "cells".into(),
+            polygon_index: 3,
             distance_px: 0.0,
         },
     ];
