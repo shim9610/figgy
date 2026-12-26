@@ -484,9 +484,9 @@ Overlay elements are addressed as `DecorationId::Overlay { layer, inner }`
 | `Span` | `axis: AnnotationAxis`, `from: f64`, `to: f64`, `fill: Color` | Underlay, below the data, so a translucent fill never tints it. The band between `from` and `to`, clipped to the plot area; a band partly outside is clipped, one entirely outside is skipped |
 | `Text` | `anchor: Anchor`, `text: RichText`, `box_style: Option<BoxStyle>`, `align: NoteAlign` | Overlay. The point of the text block (the frame when boxed) that `align` names sits at the anchor, anywhere in the panel; a block that would leave the panel is skipped. `align` (#258) is `TopLeft` by default (omitted) or `Top`, `TopRight`, `Left`, `Center`, `Right`, `BottomLeft`, `Bottom`, `BottomRight`, so a ratio anchor of `(1, 1)` with `BottomRight` puts the block in the plot's lower-right corner. `AnnotationLayer::add_corner_note(text, corner)` adds such a note at a corner or edge of the plot and returns its index; the note owns its text (for example the unit of the chart's values) and is moved, selected, hidden and edited as any text item |
 | `Arrow` | `from: Anchor`, `to: Anchor`, `style: ArrowStyle`, `text: Option<RichText>` | Overlay. A shaft from `from` to `to` with a filled triangular head at `to`; the label is centred beside the shaft's midpoint, on its upper side |
-| `Rect` | `from: Anchor`, `to: Anchor`, `style: ShapeStyle` | The axis-aligned rectangle between the two anchors, clipped to the plot area; a rectangle with nothing left inside the plot is skipped. Overlay, or the underlay with `style.below` (#138) |
-| `Ellipse` | `from: Anchor`, `to: Anchor`, `style: ShapeStyle` | The ellipse inscribed in that rectangle, drawn as `ELLIPSE_SEGMENTS` (64) chords in the raster and the vector export alike, clipped to the plot area |
-| `Polygon` | `vertices: Vec<Anchor>` (at least three), `style: ShapeStyle` | The closed polygon through the anchors in order, concave or not, clipped to the plot area |
+| `Rect` | `from: Anchor`, `to: Anchor`, `style: ShapeStyle` | The axis-aligned rectangle between the two anchors, clipped to the plot area (or the panel with `style.area = Panel`, #799); a rectangle with nothing left inside is skipped. Overlay, or the underlay with `style.below` (#138) |
+| `Ellipse` | `from: Anchor`, `to: Anchor`, `style: ShapeStyle` | The ellipse inscribed in that rectangle, drawn as `ELLIPSE_SEGMENTS` (64) chords in the raster and the vector export alike, clipped to the plot area or the panel (`style.area`) |
+| `Polygon` | `vertices: Vec<Anchor>` (at least three), `style: ShapeStyle` | The closed polygon through the anchors in order, concave or not, clipped to the plot area or the panel (`style.area`) |
 
 `AnnotationAxis` is `X` (horizontal on screen) or `Y` (vertical) in every
 family. Cartesian charts map them to `bottom_x` / `left_y`, the axes the data
@@ -521,7 +521,7 @@ The styles are `serde(default)` with these defaults:
 | `AnnotationLineStyle` | `color` (dark grey), `width: f32` (1.5), `style: LineStylePreset` (`Solid`) |
 | `BoxStyle` | `fill` (white, alpha 0.9), `border_color` (dark grey), `border_width` (1.0), `padding` (4.0) between border and text |
 | `ArrowStyle` | `line: AnnotationLineStyle`, `head_length` (10.0), `head_width` (8.0) |
-| `ShapeStyle` | `fill: Option<Color>` (`None`: outline only), `border: AnnotationLineStyle` (a zero width or a transparent colour draws none; dash patterns run around the corners), `below: bool` (`false`: the overlay; `true`: the underlay below the data, as a span) |
+| `ShapeStyle` | `fill: Option<Color>` (`None`: outline only), `border: AnnotationLineStyle` (a zero width or a transparent colour draws none; dash patterns run around the corners), `below: bool` (`false`: the overlay; `true`: the underlay below the data, as a span), `area: ShapeArea` (`Plot`, the default and omitted from JSON: clipped to the plot area; `Panel`: clipped to the panel, so a shape can frame an axis label or run into the margin, #799) |
 
 Every pixel dimension (strokes, text sizes, padding, arrow heads) scales with
 `Config::scaled` like the rest of the chart, so a 2× export draws the layer at
@@ -531,7 +531,12 @@ Validation (`AnnotationLayer::validate`, part of config validation): at most
 1024 items, ids of at most 160 characters without control characters, finite
 colours in `0..1`, line widths, box border widths and box padding `0..64`,
 arrow heads `0..256`, texts within the rich-text limits (font size 6..160, 512
-segments, eight lines). Non-finite values and anchors are **not** errors: the
+segments, eight lines). The font size limit is on paper, in the document's
+own pixels: a display scale (`set_display`, `ViewOptions::with_display_scale`)
+or an export scale draws a 9 px text at 2.7 px at 0.3x without refusing it
+(#799). Show a smaller view through those scales; a document scaled by the
+host itself (`Config::scaled`) is a drawing, not a document to register.
+Non-finite values and anchors are **not** errors: the
 raster skips the item, keeps it in the document and reports
 `RenderWarning::AnnotationSkipped { index, reason }` with `NonFinite`,
 `NoValueAxis` (a data anchor, reference line or span on a radial or
@@ -648,7 +653,14 @@ that side) and the track's plot (default 0, omitted from JSON while 0);
 side, so it needs `link_y` on the parent for `Left` and `Right` and `link_x`
 for `Top` and `Bottom` (`Subplot::docked(config, parent, side, thickness)`
 sets both); the link copies the categories and their order, so a track's
-row `r` is the parent's row `r` without a copy of either.
+row `r` is the parent's row `r` without a copy of either. On an axis with a
+`category_order` a track draws category bars (each bar in its category's
+slot), a tile matrix strip or a dendrogram (a tree whose leaf axis is
+the ordered one: leaf `r` stands in slot `r`, so the host gives the order
+its clustering produced and the tree one leaf per category; another leaf
+count is refused with `TreeCategoryOrderLeaves`); the renderer keeps one inverse order table
+per order on the GPU, which the parent and every track read, so a reorder
+is one configuration edit that moves them all and uploads no column.
 
 The dock owns the placement: the track's plot runs along the parent's
 plot edge for its full length, and tracks on the same side of one panel
@@ -783,6 +795,58 @@ edit, and the web wrapper's `renderWarnings()` JSON carries them
 (`kind: "LegendSymbolMismatch"`, `legend`, `entry`, `series_id`, `reason`).
 A view of a held `Chart` (`create_chart_view`) has no series and never
 reports them; such a host calls `Config::legend_warnings` itself.
+
+### `SizeLegend` (`Config::size_legend`)
+
+A legend for marker size (#798): a few sample markers drawn with the radius
+the series `series_id`'s `point_size_map` gives their values, in its marker
+shape, each with its value. The legend stores no copy of the map: every
+draw, hit test and drag reads it from the series, so a series edit redraws
+the legend. A missing series, or one without a size map (only an x/y or
+ternary scatter carries one), draws nothing. `None` (default, omitted from
+JSON) has no size legend.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `visible` | bool | Default `true` |
+| `series_id` | `String` | The series whose `point_size_map` the legend explains |
+| `title` | `RichText` | Drawn above the markers; empty (default) draws none |
+| `values` | `Option<Vec<f64>>` | The values drawn, in order, as given; a value outside the map's domain draws at the size the map clamps it to. `None` (default, omitted) chooses `count` round values (1, 2, 2.5 or 5 times a power of ten) inside the domain |
+| `count` | u8 | How many values the legend chooses, 2 to 5 (default 3) |
+| `direction` | `SizeLegendDirection` | `Vertical` (default): one row per value, label right of the marker; `Horizontal`: markers side by side on one baseline, labels under them |
+| `corner` | `LegendCorner` | The data-area corner (default `BottomRight`). With the ordinary legend shown in the same corner, the box stands right after it (below it in a top corner, above it in a bottom one) |
+| `offset_x, offset_y` | f32 | The box's offset from its place; a drag accumulates here |
+| `title_offset_x, title_offset_y` | f32 | The title's offset inside the box; a title drag accumulates here |
+| `padding` | f32 | Space inside the box (default 8) |
+| `bg_color, border_color` | `Color` | Box background and border (the legend's defaults) |
+| `color` | `Option<Color>` | The markers' colour; `None` (default, omitted) takes the series' point colour |
+| `label_style` | `LabelStyle` | The value labels, formatted as tick labels (default 14 px, automatic format) |
+
+Each sample marker has the radius `PointSizeMap::radius_px` gives its value,
+times the display or export scale, and the marker shaders' shape sizing
+(`size_legend::MARKER_SHAPE_SCALE`, held equal to `visual_shape_radius` by a
+shader consistency test), so it is the size the series draws that value at
+1x and 2x, in PNG and in SVG. The legend is above the chart's own elements
+on the base layer: `ChartView::hit_test_active_layer(config, series, hit_map,
+position)` answers `LayerHit::SizeLegend(SizeLegendRef { subplot, part: Box | Title })`
+(element ids `size_legend`, `size_legend_title`); `ChartMut::set_size_legend_selection`
+draws its selection box; `Config::nudge_size_legend(target, series, measure, dx, dy)`
+drags the box or the title, refused when its centre would leave the chart.
+`size_legend::{emit_size_legend, size_legend_bounds, size_legend_hit,
+size_legend_selection_box}` take the series as `&[SeriesConfig]`. Validation
+refuses a `count` outside 2 to 5 (`SizeLegendCount`), empty or non-finite
+`values` (`SizeLegendValues`) and a negative padding, non-finite offsets or
+a label size that is not positive (`SizeLegendGeometry`). Each subplot is a
+chart of its own and draws its own size legend, in its own corner, for the
+series named in it: a `SizeLegendRef` with `subplot: Some(i)` (element ids
+`subplot_<i>:size_legend`, `subplot_<i>:size_legend_title`) hits on the base
+layer where the subplot takes the pointer (`Config::subplot_at`, before the
+chart's own legend) and on the subplot's layer, and its drag is stored in
+`subplots[i].config.size_legend`, refused when the centre would leave the
+subplot's chart. A streamed series
+on a chart with a size legend is refused (`StreamedSizeLegend`, rule 8). A
+held `Chart`'s view (`create_chart_view`) has no series and draws the legend
+once `prepare` is given them.
 
 ### `DataSelectionsConfig`
 
@@ -1907,7 +1971,10 @@ pub struct Config {
 
 검증(`AnnotationLayer::validate`, 설정 검증에 포함)은 항목 1024개 이하, 제어 문자 없이 160자 이하인
 `id`, `0..1`의 유한한 색, 선 굵기·상자 테두리 굵기·상자 여백 `0..64`, 화살표 머리 `0..256`, 차트
-제목과 같은 리치 텍스트 제한(글자 크기 6..160, 512 세그먼트, 8줄)을 본다. 유한하지 않은 값과 앵커는 오류가 아니다. 래스터가 그 항목을
+제목과 같은 리치 텍스트 제한(글자 크기 6..160, 512 세그먼트, 8줄)을 본다. 글자 크기 한도는 문서 자체의
+픽셀 기준이다. 표시 배율(`set_display`, `ViewOptions::with_display_scale`)이나 내보내기 배율은 9px 글자를
+0.3배에서 2.7px로 거부 없이 그린다(#799). 작게 보여 줄 때는 이 배율을 쓰고, 호스트가 직접 줄인 문서
+(`Config::scaled`)는 그림일 뿐 등록할 문서가 아니다. 유한하지 않은 값과 앵커는 오류가 아니다. 래스터가 그 항목을
 건너뛰고 문서에는 그대로 두며 `RenderWarning::AnnotationSkipped { index, reason }`으로
 알린다. 이유는 `NonFinite`, `NoValueAxis`(원형·극좌표·레이더 차트의 데이터 앵커, 기준선, 구간), `OutOfRange`(축
 범위나 패널 밖), `EmptyText` 중 하나다. 주석은 데이터 영역 여백 계산에 참여하지 않으며(텍스트
@@ -2047,6 +2114,28 @@ pub struct Config {
 점선·도트 패턴은 `rule_dash`에 저장하므로 범례에도 `LineStylePreset`의 선 모양이 반영된다. 선 두께는 `rule_thickness_em`(× 글자 크기)이며, 없으면 `RULE_THICKNESS_EM`(0.09em)으로 그린다. `series_symbol_segments`는 시리즈의 선 두께를 기준 범례 크기 14px에 맞춰(`두께 / 14` em, 최소 0.09em) 저장하므로 3px 시리즈의 견본은 3px로 그려진다. 자동으로 만든 항목은 `심볼 + ' ' + '\t' + 라벨` 형식이며, 탭을 기준으로 라벨이 정렬된다. 히트맵 기호는 차트 컬러맵 견본이다. `colorbar.colormap`에서 뽑은 여섯 색 띠로 같은 구간을 채우며, 색상 막대가 없으면 빈 구간이다. 직접 구성할 때는 `symbol_segments(kind, color)`, `series_symbol_segments(cfg, colormap)`, `append_legend_entry(content, symbol, label)`을 사용한다. `series_symbol_segments`가 만든 기호에는 시리즈 id(`RichSegment.series_id`)가 들어가며, 기호 갱신과 `legend_entry_of_series` / `legend_entry_series_id`는 위치 대신 이 id로 항목과 시리즈를 짝짓는다. id가 없는 기호는 위치로 짝짓는다.
 
 **범례 검사(#483).** 직접 만든 기호는 시리즈 id를 달고 있어도 그 시리즈의 마크와 다르게 그려질 수 있다. `legend_symbol_mismatches(content, series, colormap)`는 이런 항목을 찾는다. 기호가 가리키는 `series_id`를 가진 시리즈가 없으면 `LegendMismatch::UnknownSeries`, 색이 그 시리즈의 마크와 다르면 `ColorDiffers`(구간마다 `color`와 `rule_band`를 `series_symbol_segments`와 비교한다), 색은 같지만 글리프·수평선·점선·선 두께·구간 너비·구간 수가 다르면 `MarkDiffers`로 보고한다. 글꼴, 크기, 굵게 같은 글자 스타일은 마크로 보지 않으며, 시리즈 id가 없는 기호는 자유 형식이라 검사하지 않는다. `Config::legend_warnings(series)`는 기본 범례와 오버레이·서브플롯의 범례(서브플롯의 오버레이 포함)를 모두 검사하고, 각 범례를 `LayerRef`로 알려 준다. 오류가 아니라 경고다. 범례는 적힌 대로 그리고, `validate_series`도 차트를 그대로 받아들이며, 호스트가 일부러 다른 색을 골랐을 수도 있다. 등록 차트의 뷰는 이 경고를 `ChartView::render_warnings`에 `RenderWarning::LegendSymbolMismatch`로 보고하며, 설정이나 시리즈를 바꾼 뒤 `prepare_registered`가 뷰를 다시 그릴 때마다 새로 계산한다. 웹 래퍼의 `render_warnings()` JSON에도 들어간다(`kind: "LegendSymbolMismatch"`, `legend`, `entry`, `series_id`, `reason`). 보유 `Chart`의 뷰(`create_chart_view`)는 시리즈를 모르므로 이 경고를 보고하지 않는다. 그런 호스트는 `Config::legend_warnings`를 직접 호출한다.
+
+### `SizeLegend` (`Config::size_legend`)
+
+마커 크기 범례(#798)다. 시리즈 `series_id`의 `point_size_map`이 값마다 주는 반지름으로 견본 마커 몇 개를 그 시리즈의 마커 모양으로 그리고, 옆에 값을 쓴다. 범례는 크기 규칙을 따로 저장하지 않는다. 그리기, 위치 판정, 끌기마다 시리즈에서 읽으므로 시리즈를 바꾸면 범례도 다시 그린다. 시리즈가 없거나 크기 규칙이 없으면(x/y·삼각 좌표 산점도만 가진다) 아무것도 그리지 않는다. `None`(기본값, JSON에서 생략)이면 크기 범례가 없다.
+
+| 필드 | 타입 | 의미 |
+|---|---|---|
+| `visible` | bool | 기본값 `true` |
+| `series_id` | `String` | 범례가 설명하는 `point_size_map`을 가진 시리즈 |
+| `title` | `RichText` | 마커 위에 쓰는 제목. 비어 있으면(기본값) 쓰지 않는다 |
+| `values` | `Option<Vec<f64>>` | 그릴 값, 준 순서대로. 규칙의 범위 밖 값은 규칙이 자른 크기로 그린다. `None`(기본값, 생략)이면 범위 안에서 둥근 값(10의 거듭제곱의 1, 2, 2.5, 5배 간격) `count`개를 고른다 |
+| `count` | u8 | 범례가 고르는 값의 개수, 2~5(기본값 3) |
+| `direction` | `SizeLegendDirection` | `Vertical`(기본값)은 값마다 한 줄에 마커와 오른쪽 라벨, `Horizontal`은 마커를 한 기준선에 나란히 놓고 아래에 라벨 |
+| `corner` | `LegendCorner` | 데이터 영역의 모서리(기본값 `BottomRight`). 같은 모서리에 일반 범례가 보이면 그 바로 다음(위쪽 모서리면 아래, 아래쪽 모서리면 위)에 선다 |
+| `offset_x, offset_y` | f32 | 상자의 이동량. 끌기 결과가 여기에 쌓인다 |
+| `title_offset_x, title_offset_y` | f32 | 상자 안 제목의 이동량. 제목 끌기 결과가 여기에 쌓인다 |
+| `padding` | f32 | 상자 안 여백(기본값 8) |
+| `bg_color, border_color` | `Color` | 상자 배경과 테두리(범례의 기본값) |
+| `color` | `Option<Color>` | 마커 색. `None`(기본값, 생략)이면 시리즈의 점 색 |
+| `label_style` | `LabelStyle` | 값 라벨. 눈금 라벨처럼 형식을 정한다(기본값 14px, 자동 형식) |
+
+견본 마커의 반지름은 `PointSizeMap::radius_px`가 그 값에 주는 반지름에 화면·내보내기 배율을 곱하고 마커 셰이더의 모양별 크기 계수(`size_legend::MARKER_SHAPE_SCALE`, 셰이더 일관성 테스트가 `visual_shape_radius`와 같음을 확인한다)를 적용한 값이다. 그래서 1x와 2x, PNG와 SVG 모두에서 시리즈가 같은 값을 그리는 크기와 같다. 기본 레이어에서 범례는 차트 요소 위에 있다. `ChartView::hit_test_active_layer(config, series, hit_map, position)`는 `LayerHit::SizeLegend(SizeLegendRef { subplot, part: Box | Title })`(요소 id `size_legend`, `size_legend_title`)를 돌려주고, `ChartMut::set_size_legend_selection`은 선택 상자를 그리며, `Config::nudge_size_legend(target, series, measure, dx, dy)`는 상자나 제목을 옮긴다. 중심이 차트 밖으로 나가면 거부한다. `size_legend::{emit_size_legend, size_legend_bounds, size_legend_hit, size_legend_selection_box}`는 시리즈를 `&[SeriesConfig]`로 빌려 받는다. 검증은 2~5 밖의 `count`(`SizeLegendCount`), 비었거나 유한하지 않은 `values`(`SizeLegendValues`), 음수 여백·유한하지 않은 이동량·양수가 아닌 라벨 크기(`SizeLegendGeometry`)를 거부한다. 서브플롯은 저마다 자기 차트이므로 자기 모서리에 자기 시리즈의 크기 범례를 그린다. `subplot: Some(i)`인 `SizeLegendRef`(요소 id `subplot_<i>:size_legend`, `subplot_<i>:size_legend_title`)는 기본 레이어에서 그 서브플롯이 포인터를 받는 자리(`Config::subplot_at`)에서 부모 범례보다 먼저 답하고, 서브플롯 레이어에서도 답한다. 끌기는 `subplots[i].config.size_legend`에 기록되며, 중심이 서브플롯 차트 밖으로 나가면 거부한다. 크기 범례가 있는 차트의 스트리밍 시리즈는 거부한다(`StreamedSizeLegend`, 규칙 8). 보유 `Chart`의 뷰(`create_chart_view`)는 시리즈를 모르므로, `prepare`가 시리즈를 받을 때 범례를 그린다.
 
 ### `DataSelectionsConfig`
 

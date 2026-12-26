@@ -860,6 +860,8 @@ impl Config {
             legend: _,
             picked_data,
             colorbar,
+            // Drawn once, by the base panel (#798).
+            size_legend: _,
             draw_style,
             coordinates,
             overlays,
@@ -993,6 +995,7 @@ impl Config {
             legend,
             picked_data: picked_data.clone(),
             colorbar,
+            size_legend: None,
             draw_style: *draw_style,
             coordinates: coordinates.clone(),
             overlays: Vec::new(),
@@ -1037,6 +1040,8 @@ impl Config {
             // The member's references are taken from the document below.
             picked_data: _,
             colorbar,
+            // Drawn once, by the base panel (#798).
+            size_legend: _,
             draw_style,
             coordinates,
             // A panel is a single chart without layers of its own.
@@ -1078,6 +1083,7 @@ impl Config {
             legend,
             picked_data: self.picked_data.clone(),
             colorbar: colorbar.as_ref().map(hidden_colorbar),
+            size_legend: None,
             draw_style: *draw_style,
             coordinates: coordinates.clone(),
             overlays: Vec::new(),
@@ -1595,6 +1601,7 @@ impl Config {
             legend: _,
             picked_data,
             colorbar: _,
+            size_legend: _,
             draw_style: _,
             coordinates: _,
             overlays: _,
@@ -1653,6 +1660,7 @@ fn retain_picks(panel: &mut Config, keep: impl Fn(&str) -> bool) {
         legend: _,
         picked_data,
         colorbar: _,
+        size_legend: _,
         draw_style: _,
         coordinates: _,
         overlays: _,

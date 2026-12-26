@@ -442,16 +442,17 @@ fn annotations_stay_in_the_parent_of_a_subplot_document() {
     let name = |hits: &HitMap, hit: Option<crate::LayerHit>| match hit {
         Some(crate::LayerHit::Annotation { index, .. }) => format!("annotation_{index}"),
         Some(crate::LayerHit::Element(id)) => hits.get(id).unwrap().element_id(),
+        Some(crate::LayerHit::SizeLegend(part)) => part.element_id().into(),
         None => "none".into(),
     };
     config.set_active_layer(LayerRef::Annotations);
     let hits = HitMap::for_active_layer(&config);
-    let route = |p| name(&hits, view.hit_test_active_layer(&config, &hits, p));
+    let route = |p| name(&hits, view.hit_test_active_layer(&config, &[], &hits, p));
     assert_eq!(route(note), "annotation_0");
     assert_eq!(route(inside), "none");
     config.set_active_layer(LayerRef::Subplot(0));
     let hits = HitMap::for_active_layer(&config);
-    let route = |p| name(&hits, view.hit_test_active_layer(&config, &hits, p));
+    let route = |p| name(&hits, view.hit_test_active_layer(&config, &[], &hits, p));
     assert_ne!(route(note), "annotation_0");
     assert_eq!(route(inside), "subplot_0:data_area");
 }
@@ -586,18 +587,25 @@ fn an_annotation_over_a_subplot_draws_and_selects_over_it() {
     let name = |hits: &HitMap, hit: Option<crate::LayerHit>| match hit {
         Some(crate::LayerHit::Annotation { index, .. }) => format!("annotation_{index}"),
         Some(crate::LayerHit::Element(id)) => hits.get(id).unwrap().element_id(),
+        Some(crate::LayerHit::SizeLegend(part)) => part.element_id().into(),
         None => "none".into(),
     };
     config.set_active_layer(LayerRef::Annotations);
     let hits = HitMap::for_active_layer(&config);
     assert_eq!(
-        name(&hits, view.hit_test_active_layer(&config, &hits, centre)),
+        name(
+            &hits,
+            view.hit_test_active_layer(&config, &[], &hits, centre)
+        ),
         "annotation_0"
     );
     config.set_active_layer(LayerRef::Subplot(2));
     let hits = HitMap::for_active_layer(&config);
     assert_ne!(
-        name(&hits, view.hit_test_active_layer(&config, &hits, centre)),
+        name(
+            &hits,
+            view.hit_test_active_layer(&config, &[], &hits, centre)
+        ),
         "annotation_0"
     );
     // Selecting it redraws the overlay with its box, over the inset.
@@ -646,7 +654,7 @@ fn an_annotation_over_a_subplot_draws_and_selects_over_it() {
     assert_eq!(
         name(
             &hits,
-            view.hit_test_active_layer(&config, &hits, moved_centre)
+            view.hit_test_active_layer(&config, &[], &hits, moved_centre)
         ),
         "annotation_0"
     );
@@ -808,6 +816,7 @@ fn an_annotation_over_a_sibling_subplot_places_draws_and_drags_there() {
     crate::vector_export::emit_pass(
         &config,
         &[],
+        &[],
         &crate::vector_export::Pass::Overlay,
         &mut crate::sink::Parts(&mut |part| {
             if let crate::sink::DrawnPart::Rect(rect) = part {
@@ -827,17 +836,24 @@ fn an_annotation_over_a_sibling_subplot_places_draws_and_drags_there() {
     let name = |hits: &HitMap, hit: Option<crate::LayerHit>| match hit {
         Some(crate::LayerHit::Annotation { index, .. }) => format!("annotation_{index}"),
         Some(crate::LayerHit::Element(id)) => hits.get(id).unwrap().element_id(),
+        Some(crate::LayerHit::SizeLegend(part)) => part.element_id().into(),
         None => "none".into(),
     };
     config.set_active_layer(LayerRef::Annotations);
     let hits = HitMap::for_active_layer(&config);
     assert_eq!(
-        name(&hits, view.hit_test_active_layer(&config, &hits, centre)),
+        name(
+            &hits,
+            view.hit_test_active_layer(&config, &[], &hits, centre)
+        ),
         "annotation_0"
     );
     config.set_active_layer(LayerRef::Subplot(1));
     let hits = HitMap::for_active_layer(&config);
-    let on_sibling = name(&hits, view.hit_test_active_layer(&config, &hits, centre));
+    let on_sibling = name(
+        &hits,
+        view.hit_test_active_layer(&config, &[], &hits, centre),
+    );
     assert!(on_sibling.starts_with("subplot_1:"), "{on_sibling}");
     // Selecting it boxes it over the sibling (`refresh_annotations`).
     config.set_active_layer(LayerRef::Annotations);
@@ -895,7 +911,7 @@ fn an_annotation_over_a_sibling_subplot_places_draws_and_drags_there() {
     assert_eq!(
         name(
             &hits,
-            view.hit_test_active_layer(&config, &hits, moved_centre)
+            view.hit_test_active_layer(&config, &[], &hits, moved_centre)
         ),
         "annotation_0"
     );
@@ -1945,7 +1961,7 @@ fn a_tiny_inset_with_an_overlay_draws_every_panel() {
     let chart = Chart::new(config.clone());
     for scale in [1u32, 2] {
         let frame = r
-            .prepare_export(&chart, &series(), scale as f32, ExportScope::Document)
+            .prepare_export_frame(&chart, &series(), scale as f32, ExportScope::Document)
             .unwrap();
         assert_eq!(frame.panels().len(), layers.len(), "{scale}x panels");
         drop(frame);

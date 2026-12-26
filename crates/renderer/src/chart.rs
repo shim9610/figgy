@@ -1235,8 +1235,14 @@ impl Chart {
     /// converted with its `text_sizes`) is fitted here, once, with the
     /// font its draw style renders ([`crate::layout::auto_layout`]): the
     /// chart is created with the layout it draws. A `Fixed` config is kept
-    /// exactly as given. No draw or export fits the layout.
-    pub fn new(config: Config) -> Self {
+    /// exactly as given, except that docked tracks (#647) are placed
+    /// beside their parents as the renderer places a registered chart's
+    /// ([`Config::place_docked_tracks`]): a track that would start past
+    /// the document's top or left edge shifts every chart area by the
+    /// overshoot, which a draw of the unplaced document cannot do. No draw
+    /// or export fits the layout.
+    pub fn new(mut config: Config) -> Self {
+        config.place_docked_tracks();
         let mut chart = Self::stored(config);
         chart.refit_kept_layout();
         chart

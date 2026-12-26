@@ -239,6 +239,7 @@ impl Renderer {
             &self.category_bar_data_bgl,
             &self.per_point_style_map_bgl,
             self.pool.buffer(),
+            &self.pool,
             display_config,
             cfg,
             request.display_scale,
@@ -396,7 +397,7 @@ impl Renderer {
             slots,
             request.display_scale,
             lookup,
-            |id| self.pool.slot(id).map(|slot| slot.min),
+            &self.pool,
         )?;
         if params.count != 0 {
             let style_map = crate::renderer::style::category_bar_style_map(

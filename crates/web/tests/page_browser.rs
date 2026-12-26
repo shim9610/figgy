@@ -8,7 +8,7 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen_test::*;
 
 mod support;
-use support::{canvas_320x240, run_export, run_export_marks, value};
+use support::{canvas_320x240, prepare_export, run_export, run_export_marks, value};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -147,6 +147,38 @@ async fn an_export_in_flight_holds_no_other_chart() {
         .into();
     assert_eq!(png.to_vec(), again.to_vec());
 }
+/// `prepareExport` compiles what the export draws with ahead (#795): the
+/// export that follows is submitted at once, with no compile to wait for,
+/// and draws the image an unprepared export draws. After
+/// `releaseExportPipelines` the export still draws it.
+#[wasm_bindgen_test(async)]
+async fn a_prepared_export_waits_for_no_compile() {
+    let mut page = page_with(&["a"]).await;
+    page.register_column_f64("x", f64_column(64)).unwrap();
+    page.register_column_f64("y", f64_column(64)).unwrap();
+    page.set_series_json("a", &line_series("s", "x", "y"))
+        .unwrap();
+    page.frame("a").unwrap();
+    prepare_export(&mut page, "a", 2.0).await.unwrap();
+    let mut step = page.begin_export("a", "png", 2.0).unwrap();
+    assert_eq!(step.next(), "wait");
+    step.wait().await.unwrap();
+    assert_eq!(
+        step.next(),
+        "png",
+        "the prepared export waited for compiles"
+    );
+    let prepared = step.take_png().unwrap().to_vec();
+    page.release_export_pipelines();
+    let released: js_sys::Uint8Array = run_export(&mut page, "a", "png", 2.0, None)
+        .await
+        .unwrap()
+        .into();
+    assert_eq!(prepared, released.to_vec());
+    let error = prepare_export(&mut page, "missing", 1.0).await.unwrap_err();
+    assert_eq!(support::code(&error).as_deref(), Some("unknown_chart"));
+}
+
 /// An SVG or PDF export with vector data marks writes a line series as
 /// paths instead of an image of the data (#752); the default still embeds
 /// it, and a PNG export has no vector data.

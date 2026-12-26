@@ -24,7 +24,7 @@ pub mod layer;
 pub use annotation::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
     AnnotationKind, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap, AxisSpace, BoxStyle,
-    MeasuredText, NoteAlign, PixelSpace, ShapeStyle,
+    MeasuredText, NoteAlign, PixelSpace, ShapeArea, ShapeStyle,
 };
 pub use layer::{
     AnnotationLayer, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, OverlayLayer, Subplot,
@@ -49,6 +49,7 @@ pub mod radial;
 pub mod resize;
 pub mod rule;
 pub mod select;
+pub mod size_legend;
 pub mod text;
 pub mod tick;
 pub use rule::RuleKind;

@@ -3636,3 +3636,110 @@ same test, median of three runs (range), before is 57958a60:
 
 Within the spread of the runs; SwiftShader was not run again for the
 polygon module.
+
+## Shared category order tables and ordered category bars (#647)
+
+The tile matrix's inverse order tables move out of each series' lane table
+into the column pool, one `u32` index column per `category_order`
+allocation, read through the pool binding the module already has
+(`tile_slot`: `bitcast<u32>(tile_pool[order + index])` where it read
+`tile_lanes[order + index]`). Category bars read the same table:
+`CategoryBarParams` names it in a word that was reserved (the uniform
+stays 80 bytes), and `category_bar` (`common/category_bars.wgsl`) maps a
+bar's category position to its slot through it when the word is set
+(`category_order_slot`, `category_u32_pair`). No binding, bind group
+layout, entry point or pipeline is added or removed; the prewarm contract
+is regenerated (only the changed modules' source keys move).
+
+WGSL bytes of the assembled modules that change (the others are
+byte-identical):
+
+| Module | Basic set | Full set |
+|---|---:|---:|
+| `bar` | 289,650 → 291,689 | 307,041 → 309,080 |
+| `bar_emit` (vector marks) | 223,847 → 225,886 | 241,238 → 243,277 |
+| `bar_range_genomic` | 176,281 → 178,320 | 193,672 → 195,711 |
+| `tile_matrix` | 54,582 → 54,760 | 71,973 → 72,151 |
+
+Scenes `bars-labels` (two grouped category bar series with value labels:
+the bar module's category bars, which now carry the order branch) and
+`tiles` (the oncoprint) of `crates/renderer/tests/value_label_measure.rs`
+and `crates/web/tests/value_label_timing.rs`, neither on an ordered axis:
+the cost of the new code where it is not used. Before is integration/0.20
+at 43210f75 with its own contract, after is this change; each run in a
+fresh process or browser, before and after alternating and the order
+swapped every other pair. Measured on 2026-12-26 (lavapipe, Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360; headed Chromium
+with SwiftShader under Xvfb, the GPU process's RSS sampled every 0.1 s).
+Medians (min–max).
+
+lavapipe (bars 9 runs a side, tiles 6):
+
+| Scene | First frame | Later frame | First pick | Peak RSS at the end |
+|---|---:|---:|---:|---:|
+| Bars, before | 0.839 s (0.710–0.899) | 0.756 s (0.669–1.065) | 0.746 s (0.649–0.768) | 181 MiB (180–182) |
+| Bars, after | 0.887 s (0.776–1.209) | 0.800 s (0.670–1.173) | 0.761 s (0.702–0.836) | 182 MiB (181–184) |
+| Tiles, before | 0.384 s (0.336–0.421) | 0.337 s (0.315–0.349) | 0.223 s (0.215–0.281) | 161 MiB (160–162) |
+| Tiles, after | 0.391 s (0.359–0.448) | 0.314 s (0.264–0.357) | 0.222 s (0.214–0.292) | 161 MiB (161–162) |
+
+Chromium + SwiftShader (bars 8 runs a side, tiles 3):
+
+| Scene | First frame | Later frame | Picker warm-up | First pick | GPU process peak |
+|---|---:|---:|---:|---:|---:|
+| Bars, before | 1711 ms (1560–2084) | 123 ms (113–176) | 10 ms (7–19) | 1297 ms (969–1387) | 389 MiB (374–397) |
+| Bars, after | 1772 ms (1610–3198) | 136 ms (92–142) | 12 ms (10–20) | 1245 ms (1153–1904) | 395 MiB (389–404) |
+| Tiles, before | 671 ms (637–680) | 40 ms (38–49) | 338 ms (310–345) | 720 ms (709–900) | 372 MiB (367–372) |
+| Tiles, after | 684 ms (671–689) | 42 ms (39–50) | 303 ms (297–315) | 662 ms (659–826) | 367 MiB (362–371) |
+
+Every median lies inside the other side's range. The bar scene's first
+frame spreads widely on SwiftShader on both sides (two after runs at
+2.5 and 3.2 s, one before run at 2.1 s); the module grew by 2,039 bytes,
+0.7%. A first browser run without the regenerated contract moved
+SwiftShader's work between the first frame and the picker warm-up (the
+prewarm skipped the bar module, whose source key had changed); the
+numbers above are with the regenerated contract.
+
+The changed pipelines' compile, from the compilation capture
+(`all_shader_compilation_times_and_entry_coverage`, lavapipe, one run,
+after): category bar draw 68 ms (basic, 1 sample) and 186 ms (full,
+4 samples), its picked bar 59 and 106 ms, its typed pick 66 and 103 ms;
+tile matrix draw 45 and 97 ms, its typed pick 29 and 62 ms.
+
+## Kept export pipelines (#795)
+
+No WGSL, pipeline descriptor, binding or layout changes: the export
+target's pipeline set is kept by the renderer after an export instead of
+being dropped, and `prepare_export` builds it ahead. Before = 0869f2dc
+(the export fixes above), after = this change, median of three.
+
+Lavapipe, `value_label_measure` scene `bars-flat` (release, with
+`FIGGY_MEASURE_MARKS`). The scene's "frames" are PNG exports at 1x.
+
+| | before | after |
+|---|---|---|
+| first PNG export | 0.427 s (0.424–0.434) | 0.426 s (0.426–0.429) |
+| later PNG export | 0.361 s (0.361–0.364) | 0.015 s (0.015–0.015) |
+| first pick | 0.279 s (0.278–0.282) | 0.273 s (0.271–0.281) |
+| first SVG marks export | 0.185 s | 0.144 s (0.143–0.146) |
+| later SVG marks export | 0.048 s (0.048–0.049) | 0.008 s |
+| PDF marks export | 0.049 s (0.048–0.051) | 0.010 s |
+| peak RSS after first export | 138 MiB | 138 MiB |
+| RSS at the end | 176 MiB (176–177) | 176 MiB (175–176) |
+
+Chromium with SwiftShader, `value_label_timing` scene `bars-labels`
+(`FIGGY_MEASURE_EXPORTS`). In the browser the export's pipelines come
+from the export compile queue's cache, so a later export was already
+cheap; `prepareExport` moves most of the first export's cost ahead of it.
+
+| | before | after | after, with `prepareExport` first |
+|---|---|---|---|
+| first frame | 1172.5 ms (1170.6–1180.8) | 1164.8 ms (1141.4–1179.4) | 1152.4 ms (1120.9–1218.7) |
+| later frame | 102.5 ms (94.7–103.1) | 99.6 ms (96.3–106.9) | 99.0 ms (97.9–101.4) |
+| first pick | 900.4 ms (847.6–970.6) | 910.3 ms (884.6–937.0) | 873.7 ms (830.8–1045.0) |
+| `prepareExport` | | | 475.8 ms (440.1–498.2) |
+| first PNG export | 1057.7 ms (1056.7–1133.8) | 1050.4 ms (1026.4–1066.0) | 643.3 ms (617.9–648.2) |
+| later PNG export | 174.3 ms (163.2–189.0) | 180.8 ms (178.4–185.8) | 201.8 ms (179.6–203.2) |
+| PDF export | 232.0 ms (224.6–242.8) | 229.9 ms (207.8–251.7) | 208.2 ms (207.0–210.5) |
+
+Cost: the kept pipelines stay in driver memory until
+`release_export_pipelines`; the end RSS above does not move.

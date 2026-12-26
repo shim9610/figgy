@@ -8046,6 +8046,16 @@ fn streamed_series_are_rejected_per_family() {
             line.clone(),
             RuleKind::StreamedAxisPlace,
         ),
+        (
+            "size legend (#798)",
+            {
+                let mut config = base.clone();
+                config.size_legend = Some(crate::size_legend::SizeLegend::new(&*line.series_id));
+                config
+            },
+            line.clone(),
+            RuleKind::StreamedSizeLegend,
+        ),
     ];
     // Ribbons (#649, rule 8) read every column they name by its pool lane.
     #[cfg(feature = "ribbon")]
@@ -16626,7 +16636,7 @@ fn export_frames_hold_one_item_per_panel() {
         let chart = Chart::new(config.clone());
         for scale in [1.0f32, 2.0] {
             let frame = renderer
-                .prepare_export(&chart, series, scale, ExportScope::Document)
+                .prepare_export_frame(&chart, series, scale, ExportScope::Document)
                 .unwrap();
             assert_eq!(frame.items.len(), frame.panels().len());
             assert_eq!(frame.panels().len(), config.panel_layers().len());
@@ -16642,7 +16652,7 @@ fn export_frames_hold_one_item_per_panel() {
             drop(frame);
             renderer.end_gpu_frame();
             let frame = renderer
-                .prepare_export(&chart, series, scale, ExportScope::Panel)
+                .prepare_export_frame(&chart, series, scale, ExportScope::Panel)
                 .unwrap();
             assert_eq!(frame.items.len(), 1);
             assert_eq!(frame.panels().len(), 1);
@@ -18991,4 +19001,74 @@ fn remove_columns_refuses_a_streamed_source() {
     assert!(renderer.pool().slot("a").is_some());
     assert!(renderer.logical_column("s").is_some());
     assert!(renderer.remove_column("s").unwrap());
+}
+
+/// The export target's pipelines stay with the renderer between exports
+/// (#795): a second export compiles no pipeline, and neither does an export
+/// after `prepare_export`. After `release_export_pipelines` the next export
+/// compiles them again, and draws the same image.
+#[test]
+fn exports_keep_their_target_pipelines_until_released() {
+    use crate::gpu_compile::capture;
+    let session = capture::Session::begin();
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    renderer.add_column("x", &col_f64(vec![2.0])).unwrap();
+    renderer.add_column("y", &col_f64(vec![2.5])).unwrap();
+    renderer.add_column("s", &col_f64(vec![10.0])).unwrap();
+    let chart = basic_errorbar_chart();
+    let series = [value_mapped_scatter_series(
+        "smap",
+        None,
+        Some(("s", SizeScale::Radius)),
+    )];
+    let source = || crate::ExportSource::chart(&chart, &series);
+    let first = renderer
+        .export_rgba(source(), crate::ExportOptions::panel(2.0))
+        .block_on()
+        .unwrap();
+    let after_first = capture::counts();
+    assert!(after_first.1 > 0, "the first export compiled no pipeline");
+    let second = renderer
+        .export_rgba(source(), crate::ExportOptions::panel(2.0))
+        .block_on()
+        .unwrap();
+    assert_eq!(
+        capture::counts().1,
+        after_first.1,
+        "the second export compiled pipelines again"
+    );
+    assert_eq!(first.rgba, second.rgba);
+
+    renderer.release_export_pipelines();
+    let released = capture::counts().1;
+    let third = renderer
+        .export_rgba(source(), crate::ExportOptions::panel(2.0))
+        .block_on()
+        .unwrap();
+    assert!(
+        capture::counts().1 > released,
+        "an export after the release compiled nothing"
+    );
+    assert_eq!(first.rgba, third.rgba);
+
+    renderer.release_export_pipelines();
+    renderer
+        .prepare_export(source(), crate::ExportOptions::panel(1.0))
+        .block_on()
+        .unwrap();
+    let warmed = capture::counts().1;
+    assert!(warmed > released, "prepare_export compiled nothing");
+    let warm = renderer
+        .export_rgba(source(), crate::ExportOptions::panel(1.0))
+        .block_on()
+        .unwrap();
+    assert_eq!(
+        capture::counts().1,
+        warmed,
+        "the export after prepare_export compiled pipelines"
+    );
+    assert!(warm.rgba.iter().any(|&b| b != 0));
+    drop(session.finish());
 }
