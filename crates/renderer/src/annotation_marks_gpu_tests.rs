@@ -241,6 +241,7 @@ fn the_marks_draw_what_the_canvas_drew_at_1x_and_2x() {
             &config,
             None,
             crate::layout::SnapGuides::NONE,
+            scale,
         );
         let selected = Some(1);
         request.selected = selected;
@@ -300,6 +301,7 @@ fn a_pan_rewrites_the_marks_in_place_without_baking_text() {
             config,
             None,
             crate::layout::SnapGuides::NONE,
+            1.0,
         );
         crate::annotation::place_marks(&request, marks, gpu, reuse, &mut |_| Ok(())).unwrap();
     };

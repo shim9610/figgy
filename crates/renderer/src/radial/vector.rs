@@ -198,6 +198,7 @@ impl RadialCache {
                 origin: [0.0, 0.0],
                 size,
                 scale,
+                carried: 1.0,
                 selected: None,
                 // An export draws no selection and no snap guide (#440).
                 guides: crate::layout::SnapGuides::NONE,
@@ -356,6 +357,7 @@ pub fn written_vector_parts(
             origin: [0.0, 0.0],
             size,
             scale,
+            carried: 1.0,
             selected: None,
             // An export draws no selection and no snap guide (#440).
             guides: crate::layout::SnapGuides::NONE,

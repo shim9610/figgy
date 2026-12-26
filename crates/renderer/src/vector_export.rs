@@ -1504,8 +1504,13 @@ impl Passes {
 
 /// The annotation layer of `document` as a frame draws it, without a
 /// selection or snap guides (#440).
-fn annotation_request(document: &Config) -> RasterRequest<'_> {
-    crate::renderer::annotation_request_for_config(document, None, crate::layout::SnapGuides::NONE)
+fn annotation_request(document: &Config, carried: f32) -> RasterRequest<'_> {
+    crate::renderer::annotation_request_for_config(
+        document,
+        None,
+        crate::layout::SnapGuides::NONE,
+        carried,
+    )
 }
 
 /// Run every non-data pass's emit into `sink`: the chrome of a panel for
@@ -1545,7 +1550,7 @@ pub(crate) fn emit_pass(
                 Slot::Above
             };
             emit_annotation_layer(
-                &annotation_request(document),
+                &annotation_request(document, scale),
                 &mut SlotFilter { slot, inner: sink },
                 &mut |_| {},
             );

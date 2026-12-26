@@ -403,6 +403,12 @@ pub(crate) struct RasterRequest<'a> {
     pub size: (u32, u32),
     /// Physical pixels per logical pixel.
     pub scale: f32,
+    /// The display or export scale the layer's pixel values already carry
+    /// (#205): a Cartesian frame draws a scaled config at `scale` 1 and
+    /// carries its scale here, so the items' dash patterns, which are in
+    /// logical pixels at 1x, scale with their widths (#861). 1 where the
+    /// items are unscaled (the radial chart's layer, drawn at `scale`).
+    pub carried: f32,
     /// The item whose selection box is drawn on the overlay.
     pub selected: Option<usize>,
     /// The snap guides of the drag in progress, drawn with that selection
@@ -528,6 +534,7 @@ struct LayerSink {
     size: (u32, u32),
     origin: [f32; 2],
     scale: f32,
+    carried: f32,
     policy: FontPolicy,
     /// The first text that could not be drawn; [`rasterize`] returns it.
     text_error: Option<crate::FiggyError>,
@@ -555,6 +562,7 @@ impl LayerSink {
             self.origin,
             self.scale,
         )
+        .carrying(self.carried)
     }
 }
 
@@ -664,6 +672,7 @@ pub(crate) fn rasterize(request: &RasterRequest<'_>) -> crate::Result<Annotation
         size: (w, h),
         origin,
         scale,
+        carried: request.carried,
         policy: request.policy,
         text_error: None,
     };
@@ -707,6 +716,7 @@ pub(crate) fn place_marks(
         request.size,
         request.origin,
         request.scale,
+        request.carried,
         request.policy,
     );
     if let Some(selection) = place_layer(request, &mut sink, &mut map) {
@@ -1355,6 +1365,7 @@ impl RasterKey {
             origin: *origin,
             size: *size,
             scale: *scale,
+            carried: 1.0,
             selected: *selected,
             guides: *guides,
             policy: *policy,
@@ -1587,6 +1598,7 @@ mod tests {
             origin: [0., 0.],
             size: (200, 120),
             scale: 1.,
+            carried: 1.0,
             selected: None,
             guides: crate::layout::SnapGuides::NONE,
             policy: FontPolicy::Standard,
@@ -1696,6 +1708,7 @@ mod tests {
                 origin: [0., 0.],
                 size: (w, h),
                 scale,
+                carried: 1.0,
                 selected: Some(1),
                 guides: crate::layout::SnapGuides::NONE,
                 policy: FontPolicy::Standard,
@@ -1795,6 +1808,7 @@ mod tests {
             origin: [0., 0.],
             size: (200, 120),
             scale: 1.,
+            carried: 1.0,
             selected: None,
             guides: crate::layout::SnapGuides::NONE,
             policy: FontPolicy::Standard,
@@ -1864,6 +1878,7 @@ mod tests {
                 origin: [0., 0.],
                 size: ((200. * scale) as u32, (120. * scale) as u32),
                 scale,
+                carried: 1.0,
                 selected: None,
                 guides: crate::layout::SnapGuides::NONE,
                 policy: FontPolicy::Standard,
@@ -1990,6 +2005,7 @@ mod tests {
                 origin: [0., 0.],
                 size: (200, 120),
                 scale: 1.,
+                carried: 1.0,
                 selected,
                 guides,
                 policy: FontPolicy::Standard,

@@ -922,6 +922,7 @@ impl<'a> MarkSink<'a> {
         size: (u32, u32),
         origin: [f32; 2],
         scale: f32,
+        carried: f32,
         policy: FontPolicy,
     ) -> Self {
         below.clear(size);
@@ -935,7 +936,7 @@ impl<'a> MarkSink<'a> {
             scale,
             settings: BakeSettings {
                 scale,
-                carried: 1.0,
+                carried,
                 policy,
                 fonts: crate::text_render::font_generation(),
             },
@@ -954,16 +955,19 @@ impl<'a> MarkSink<'a> {
         crate::decoration_render::output_point(self.origin, self.scale, p)
     }
 
-    /// The stroke paint the canvas sink would make, at the sink's scale.
+    /// The stroke paint the canvas sink would make, at the sink's scale:
+    /// the dash, in logical pixels at 1x, takes the carried scale too
+    /// (#861), as the canvas sink's does (#829).
     fn stroke_paint(&self, color: &Color, width: f32, dash: &[f32]) -> Paint {
         let paint = Paint::stroke(color, width * self.scale);
         if dash.is_empty() {
             return paint;
         }
+        let dash_scale = self.scale * self.settings.carried;
         let mut scaled = [0.0f32; 8];
         let n = dash.len().min(scaled.len());
         for (slot, value) in scaled.iter_mut().zip(dash) {
-            *slot = value * self.scale;
+            *slot = value * dash_scale;
         }
         paint.with_dash(&scaled[..n])
     }
