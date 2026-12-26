@@ -197,7 +197,7 @@ pub fn emit_chart_chrome(
         emit_element(config, &Element::AxisTitle(side), measure, sink);
     }
     emit_element(config, &Element::ChartTitle, measure, sink);
-    emit_element(config, &Element::Legend, measure, sink);
+    crate::select::emit_legend(config, measure, sink, scale);
     // The size legend reads its series' size map (#798).
     emit_size_legend(config, series, None, measure, sink, scale);
     plans.each_ref().map(Option::is_some)

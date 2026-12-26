@@ -29,11 +29,13 @@ pub fn fit_display_panel(logical_size: (u32, u32), surface_size: (u32, u32)) -> 
 /// the axis raster is drawn, so the annotation raster is drawn at 1:1.
 /// The annotation layer of `config` as a frame draws it: the whole
 /// document at logical scale, with `selected`'s selection box and the drag's
-/// snap guides. An export passes `None` and no guides.
+/// snap guides. An export passes `None` and no guides. `carried` is the
+/// display or export scale `config`'s pixels carry (#861).
 pub(crate) fn annotation_request_for_config(
     config: &Config,
     selected: Option<usize>,
     guides: crate::layout::SnapGuides,
+    carried: f32,
 ) -> crate::annotation::RasterRequest<'_> {
     let model::internal::fields::ConfigFields {
         // The layer's raster covers the document area, which reads the
@@ -81,6 +83,7 @@ pub(crate) fn annotation_request_for_config(
         origin: [area.x as f32, area.y as f32],
         size: (area.width.max(1), area.height.max(1)),
         scale: 1.0,
+        carried,
         selected,
         guides,
         policy: crate::text_render::FontPolicy::for_style(draw_style),
