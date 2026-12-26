@@ -34,6 +34,8 @@ use crate::sink::{Border, DrawnPart, Parts, PlacedText, Sink, Slot, TextRef, uni
 use crate::text::MeasureText;
 
 mod category_labels;
+#[cfg(test)]
+mod dock_drag_tests;
 mod emit;
 mod hitmap;
 mod subplot_elements;

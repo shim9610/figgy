@@ -200,11 +200,17 @@ impl Config {
         Ok(())
     }
 
-    /// Whether a subplot of this document is an inset: nested in another
-    /// panel's data area ([`Self::insets`]) or anchored in one
-    /// ([`Subplot::anchor`](crate::layer::Subplot::anchor)).
+    /// Whether a subplot of this document is placed from another panel's
+    /// plot: an inset, nested in another panel's data area
+    /// ([`Self::insets`]) or anchored in one
+    /// ([`Subplot::anchor`](crate::layer::Subplot::anchor)), or a docked
+    /// track ([`Subplot::dock`](crate::layer::Subplot::dock), #647). An
+    /// edit that moves a plot then calls [`Self::follow_parent_areas`].
     pub fn has_insets(&self) -> bool {
-        self.subplots.iter().any(|s| s.anchor.is_some()) || self.insets().next().is_some()
+        self.subplots
+            .iter()
+            .any(|s| s.anchor.is_some() || s.dock.is_some())
+            || self.insets().next().is_some()
     }
 
     /// Carry every inset of `before` with its parent's data area (#392).
@@ -382,7 +388,8 @@ impl Config {
             if before.parent_panel(index) != Some(panel) {
                 continue;
             }
-            if placed != Some(index) {
+            // A docked track is placed by its dock (#647).
+            if placed != Some(index) && self.subplots[index].dock.is_none() {
                 self.follow_one(before, index, panel);
             }
             self.follow_children(before, placed, index + 1);
@@ -466,6 +473,10 @@ impl Config {
         let Some(subplot) = self.subplots.get(index) else {
             return;
         };
+        // A docked track's dock owns its placement (#647).
+        if subplot.dock.is_some() {
+            return;
+        }
         let frame = subplot.config.chart_area.0;
         let count = self.subplots.len() + 1;
         let nested = crate::layout::inset_parent(count, |i| self.panel_rects(i), index + 1);
