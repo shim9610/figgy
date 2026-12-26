@@ -9,6 +9,7 @@ import type {
   FiggyInitProgressCallback,
   FiggyMonotonicUpdate,
   FiggySeriesConfig,
+  FiggyTrackDock,
 } from "../../figgy-types";
 import {
   annotation_0,
@@ -46,6 +47,11 @@ export async function host(): Promise<void> {
   chart.setClearColor({ r: 1, g: 1, b: 1, a: 1 });
   chart.setBackground(null);
   chart.setSubplotArea(0, { x: 10, y: 10, width: 200, height: 120 });
+  chart.setSubplotDock(0, { parent: "Parent", side: "Left", gap: 4, thickness: 24 });
+  chart.setSubplotDock(1, { parent: { Subplot: 0 }, side: "Top", thickness: 12 });
+  chart.setSubplotDock(0, null);
+  const dock: FiggyTrackDock | null = chart.subplotDock(0);
+  void dock;
   chart.applyAxisPreset("OpenOutward");
   chart.applyColorCycle("Tableau10");
   const lit: boolean = chart.applyPublication3d();
@@ -99,6 +105,8 @@ export async function host(): Promise<void> {
   chart.setClearColor(1, 1, 1, 1);
   // @ts-expect-error The subplot area is one rect object.
   chart.setSubplotArea(0, 10, 10, 200, 120);
+  // @ts-expect-error A dock side is one of the four side names.
+  chart.setSubplotDock(0, { parent: "Parent", side: "Up", thickness: 24 });
   // @ts-expect-error A preset is a name, not a number.
   chart.applyAxisPreset(0);
   const onProgress: FiggyInitProgressCallback = (event) => console.info(event.scope, event.stage, event.phase);

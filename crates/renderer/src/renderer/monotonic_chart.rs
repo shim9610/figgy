@@ -65,6 +65,7 @@ impl Renderer {
         let mut config = config;
         config.layout_state = crate::LayoutState::Fixed;
         let result = super::registry::refuse_feynman_series(&series)
+            .and_then(|()| refuse_docked_tracks(&config))
             .and_then(|()| self.register_chart_unreported(config, series, true, false))
             .map(MonotonicChartId);
         self.reported(result)
@@ -118,6 +119,19 @@ impl Renderer {
             });
         self.reported(result)
     }
+}
+
+/// A monotonic chart has no docked tracks (#647): a track's frame is
+/// derived from its parent's plot, which no call but the chart's own four
+/// may move (M4). Its subplot editor cannot add a dock.
+fn refuse_docked_tracks(config: &Config) -> Result<()> {
+    if config.subplots.iter().any(|subplot| subplot.dock.is_some()) {
+        return Err(FiggyError::InvalidConfig {
+            field: "subplots",
+            kind: crate::RuleKind::SubplotDockMonotonic,
+        });
+    }
+    Ok(())
 }
 
 impl<'r> MonotonicChartRef<'r> {

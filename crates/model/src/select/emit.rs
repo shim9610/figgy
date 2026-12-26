@@ -47,11 +47,11 @@ pub fn emit_element(
         // its selection box and handles lie inside the frame, in the
         // subplot's own panel, wherever the subplot is (#205).
         Element::SubplotFrame(index) => {
-            if let Some(subplot) = cfg.subplots.get(*index) {
+            if let Some(frame) = cfg.subplot_frame(*index) {
                 let inset = SELECTION_PADDING + crate::resize::HANDLE_SIZE / 2.0;
                 sink.rect(
                     Slot::Above,
-                    RectF::from_rect(&subplot.config.chart_area.0).expanded(-inset),
+                    RectF::from_rect(&frame).expanded(-inset),
                     None,
                     None,
                 );

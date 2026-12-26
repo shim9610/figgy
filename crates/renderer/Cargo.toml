@@ -75,7 +75,7 @@ serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 
 [features]
-default = ["helpers", "bundled-fonts", "feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix"]
+default = ["helpers", "bundled-fonts", "feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks"]
 # Series kinds (#620), on by default. A build without one compiles none
 # of its drawing, picking or shaders and refuses its series by name
 # (`RuleKind::FeatureDisabled`); documents naming it still parse.
@@ -115,6 +115,8 @@ hierarchy = ["model/hierarchy"]
 # Tile matrix series (#648): oncoprints, clustered heatmaps, dot plots
 # and UpSet matrices, drawn by their own module over the bar layouts.
 tile_matrix = ["bar", "model/tile_matrix"]
+# Annotation tracks docked beside a plot (#647).
+tracks = ["model/tracks"]
 # Streamed sources and streaming charts (#620).
 streaming = []
 # The map chart (#699): vector tiles in the FGM format, drawn from a GPU

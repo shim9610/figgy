@@ -27,8 +27,8 @@ pub use annotation::{
     MeasuredText, NoteAlign, PixelSpace, ShapeStyle,
 };
 pub use layer::{
-    AnnotationLayer, CellRef, InsetAnchor, InsetMarker, LayerRef, OverlayLayer, Subplot,
-    SubplotTextScale,
+    AnnotationLayer, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, OverlayLayer, Subplot,
+    SubplotTextScale, TrackDock,
 };
 pub mod format;
 pub mod genomic;

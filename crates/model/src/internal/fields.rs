@@ -66,6 +66,8 @@ pub fn config(value: &crate::config::Config) -> ConfigFields<'_> {
         background,
         layout_state,
         snap_to_guides,
+        // Derived for resolved panels only (#647), never document state.
+        docked_bands: _,
     } = value;
     ConfigFields {
         chart_area,
@@ -145,6 +147,8 @@ pub fn config_mut(value: &mut crate::config::Config) -> ConfigFieldsMut<'_> {
         background,
         layout_state,
         snap_to_guides,
+        // Derived for resolved panels only (#647), never document state.
+        docked_bands: _,
     } = value;
     ConfigFieldsMut {
         chart_area,
@@ -1612,6 +1616,7 @@ pub struct SubplotFields<'a> {
     pub marker: &'a Option<crate::layer::InsetMarker>,
     pub text_scale: &'a crate::layer::SubplotTextScale,
     pub anchor: &'a Option<crate::layer::InsetAnchor>,
+    pub dock: &'a Option<crate::layer::TrackDock>,
 }
 
 /// Borrow every field of `value`.
@@ -1624,6 +1629,7 @@ pub fn subplot(value: &crate::layer::Subplot) -> SubplotFields<'_> {
         marker,
         text_scale,
         anchor,
+        dock,
     } = value;
     SubplotFields {
         config,
@@ -1633,6 +1639,7 @@ pub fn subplot(value: &crate::layer::Subplot) -> SubplotFields<'_> {
         marker,
         text_scale,
         anchor,
+        dock,
     }
 }
 
@@ -1747,6 +1754,7 @@ pub struct SubplotFieldsMut<'a> {
     pub marker: &'a mut Option<crate::layer::InsetMarker>,
     pub text_scale: &'a mut crate::layer::SubplotTextScale,
     pub anchor: &'a mut Option<crate::layer::InsetAnchor>,
+    pub dock: &'a mut Option<crate::layer::TrackDock>,
 }
 
 /// Mutably borrow every field of `value`.
@@ -1759,6 +1767,7 @@ pub fn subplot_mut(value: &mut crate::layer::Subplot) -> SubplotFieldsMut<'_> {
         marker,
         text_scale,
         anchor,
+        dock,
     } = value;
     SubplotFieldsMut {
         config,
@@ -1768,6 +1777,7 @@ pub fn subplot_mut(value: &mut crate::layer::Subplot) -> SubplotFieldsMut<'_> {
         marker,
         text_scale,
         anchor,
+        dock,
     }
 }
 

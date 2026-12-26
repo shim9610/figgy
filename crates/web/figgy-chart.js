@@ -3571,6 +3571,11 @@ export class FiggyChartElement extends HTMLElement {
     return this.#mutateChart("setSubplotArea", index, objectArg(area, "area"));
   }
   subplotArea(index) { return this.#kernelForCall().subplotArea(index); }
+  // `dock`: `{ parent, side, gap?, thickness }` (#647), or null to undock.
+  setSubplotDock(index, dock) {
+    return this.#mutateChart("setSubplotDock", index, dock ?? null);
+  }
+  subplotDock(index) { return this.#kernelForCall().subplotDock(index); }
   setSubplotBackground(index, color) {
     return this.#mutateChart("setSubplotBackground", index, color ?? null);
   }
