@@ -125,6 +125,23 @@ fn all_shader_compilation_times_and_entry_coverage() {
                 pass,
             );
         }
+        // The highlighted-row pipelines (#651), created by the first frame
+        // that draws a highlight and never prewarmed.
+        for kind in crate::renderer::HighlightPipeline::ALL {
+            renderer.pipelines.ensure_highlight(
+                kind,
+                &device,
+                renderer.pipeline_cache.as_ref(),
+                [
+                    &renderer.transform_bgl,
+                    &renderer.per_point_style_map_bgl,
+                    &renderer.point_value_map_bgl,
+                    &renderer.surface_bgl,
+                    &renderer.view3d_value_map_bgl,
+                ],
+                wgpu::TextureFormat::Rgba8Unorm,
+            );
+        }
         // The annotation marks (#603), created by the first frame that
         // draws an annotation on the target.
         renderer.pipelines.ensure_marks(

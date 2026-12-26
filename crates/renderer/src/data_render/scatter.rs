@@ -98,9 +98,10 @@ pub(crate) const SCATTER_HIGHLIGHT_SHADER_BY_SET: crate::shader_assembly::Assemb
     "data_render/scatter_columnar.wgsl",
     "data_render/common/column_lanes.wgsl",
     "data_render/common/highlight_rows.wgsl",
+    "data_render/scatter_highlight_input.wgsl",
     "data_render/scatter_highlight_entry.wgsl",
 );
-/// The genomic highlight ring module (#651, #645): the highlight module
+/// The genomic highlight ring module (#651, #645): the highlight input
 /// with the genomic start table and the genomic highlight entries.
 #[cfg(feature = "genomic")]
 pub(crate) const SCATTER_GENOMIC_HIGHLIGHT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
@@ -118,7 +119,7 @@ pub(crate) const SCATTER_GENOMIC_HIGHLIGHT_SHADER_BY_SET: crate::shader_assembly
     "data_render/scatter_columnar.wgsl",
     "data_render/common/column_lanes.wgsl",
     "data_render/common/highlight_rows.wgsl",
-    "data_render/scatter_highlight_entry.wgsl",
+    "data_render/scatter_highlight_input.wgsl",
     "data_render/common/genomic.wgsl",
     "data_render/common/genomic_draw_binding.wgsl",
     "data_render/scatter_genomic_highlight_entry.wgsl",

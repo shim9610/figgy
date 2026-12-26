@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 130;
+pub const FRAGMENT_COUNT: usize = 131;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -196,6 +196,7 @@ fragment_table!(
     "data_render/scatter_genomic_entry.wgsl",
     "data_render/scatter_genomic_highlight_entry.wgsl",
     "data_render/scatter_highlight_entry.wgsl",
+    "data_render/scatter_highlight_input.wgsl",
     "data_render/surface_mesh/surface_entry.wgsl",
     "data_render/surface_mesh/surface_input_grid.wgsl",
     "data_render/surface_mesh/surface_input_mesh.wgsl",

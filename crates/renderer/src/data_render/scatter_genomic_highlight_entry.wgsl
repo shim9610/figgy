@@ -1,8 +1,9 @@
 // The genomic highlight entries (#651, #645): the highlight rings of a
 // series on a genomic axis, its row's segment values read from the pool and
 // placed with `genomic_axis_value` as the genomic ring entries place a
-// vertex slot's. Assembled with the highlight entries into the genomic
-// highlight module (`SCATTER_GENOMIC_HIGHLIGHT_SHADER_BY_SET`).
+// vertex slot's. Assembled with the highlight input
+// (`scatter_highlight_input.wgsl`) into the genomic highlight module
+// (`SCATTER_GENOMIC_HIGHLIGHT_SHADER_BY_SET`).
 
 /// `h`'s row placed on the genomic axes.
 fn highlight_genomic(h: HighlightPlainIn) -> HighlightPlainIn {
