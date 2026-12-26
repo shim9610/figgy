@@ -2113,6 +2113,8 @@ impl TableAnnotation {
             DockSide::Bottom => 1,
             DockSide::Left => 2,
             DockSide::Right => 3,
+            // A ring side (#666) is refused by the table's rule.
+            DockSide::Outer | DockSide::Inner => return room,
         };
         room[side] = self.offset + shape.thickness;
         match self.axis {
@@ -2253,6 +2255,8 @@ pub fn table_geometry(
                 height: plot.height + shape.head,
             }
         }
+        // A ring side (#666) is refused by the table's rule.
+        DockSide::Outer | DockSide::Inner => return None,
     };
     let p = space.panel;
     let meets = block.x < p.x + p.width
@@ -3032,6 +3036,8 @@ impl DragConfig for AnnotationLayer {
                     DockSide::Top => -dy,
                     DockSide::Right => dx,
                     DockSide::Left => -dx,
+                    // A ring side (#666) is refused by the table's rule.
+                    DockSide::Outer | DockSide::Inner => return reject,
                 };
                 let offset = table.offset + outward;
                 if !(0.0..=4096.0).contains(&offset) {

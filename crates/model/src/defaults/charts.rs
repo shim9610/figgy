@@ -284,6 +284,7 @@ pub(crate) fn radial_style() -> RadialStyle {
         hover_brightness: 0.04,
         gloss: 0.55,
         texture_angle_degrees: 0.0,
+        pattern: None,
     }
 }
 

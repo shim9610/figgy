@@ -63,7 +63,7 @@ const TILE_KIND_MARKER: f32 = 1.0;
 const TILE_KIND_LETTER: f32 = 2.0;
 
 /// One glyph of the table, or one ramp stop after them: the bar style map's
-/// 80 B slot (`BarStyleSlotGpu`) read as a glyph. CPU twin:
+/// 112 B slot (`BarStyleSlotGpu`) read as a glyph. CPU twin:
 /// `renderer/style.rs::tile_matrix_style_map`.
 struct TileGlyphSlot {
     /// The premultiplied fill; a ramp stop's straight RGBA.
@@ -77,8 +77,11 @@ struct TileGlyphSlot {
     /// The box inside the cell as fractions `(x0, y0, x1, y1)`, y towards
     /// the cell's higher y value.
     bounds: vec4<f32>,
-    /// x = a letter's ink aspect.
+    /// x = a letter's ink aspect; the slot's other finish lanes and its
+    /// fill pattern lanes (#790) are unread here.
     unused: vec4<f32>,
+    unused_pattern: vec4<f32>,
+    unused_pattern_color: vec4<f32>,
 };
 
 @group(2) @binding(5) var<storage, read> tile_slots: array<TileGlyphSlot>;

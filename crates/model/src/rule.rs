@@ -244,7 +244,7 @@ rule_kinds! {
         PolarImage => "images are not drawn on polar axes",
         PolarVector => "vector series are not drawn on polar axes",
         PolarBoxPlot => "box plots are not drawn on polar axes",
-        PolarRangeBars => "range bars are not drawn on polar axes",
+        PolarRangeBars => "range bars on polar axes draw their bodies only: no whiskers, connectors, progress or labels",
         PolarStreamlines => "streamlines are not drawn on polar axes",
         PolarParallel => "parallel series are drawn on parallel charts, not polar axes",
         PolarEnergyLevels => "energy-level series are not drawn on polar axes",
@@ -341,7 +341,7 @@ rule_kinds! {
         SubplotDockLink => "a docked track links the axis it shares to the panel it docks to (link_y on the left or right, link_x on the top or bottom)",
         SubplotDockAnchor => "a docked track has no inset anchor: the dock places it",
         SubplotDockSize => "a docked track's gap is finite and at least 0, and its thickness finite and at least TrackDock::MIN_THICKNESS",
-        SubplotDockChart => "tracks dock only to rectangular charts (not polar, ternary, parallel or 3D)",
+        SubplotDockChart => "tracks dock to a side of a rectangular chart, rings (outer, inner) to a polar chart, and the track or ring is the same kind of chart",
         SubplotDockMonotonic => "a monotonic chart has no docked tracks: a track's frame follows its parent, which the monotonic mapping must not",
         SeriesInManyLayers => "a series id may belong to at most one subplot or overlay layer",
         SeriesInManyOverlays => "a series id may belong to at most one overlay layer",
@@ -1903,7 +1903,7 @@ mod tests {
             ),
             (
                 RuleKind::PolarRangeBars,
-                "range bars are not drawn on polar axes",
+                "range bars on polar axes draw their bodies only: no whiskers, connectors, progress or labels",
             ),
             (
                 RuleKind::PolarStreamlines,
@@ -2160,7 +2160,7 @@ mod tests {
             ),
             (
                 RuleKind::SubplotDockChart,
-                "tracks dock only to rectangular charts (not polar, ternary, parallel or 3D)",
+                "tracks dock to a side of a rectangular chart, rings (outer, inner) to a polar chart, and the track or ring is the same kind of chart",
             ),
             (
                 RuleKind::SubplotDockMonotonic,

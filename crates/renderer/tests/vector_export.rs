@@ -85,6 +85,21 @@ fn decode_png(bytes: &[u8]) -> RasterImage {
     }
 }
 
+/// Whether the written PNG `bytes` show the pixels of `expected`: equal
+/// alpha everywhere and equal colour where a pixel is not fully
+/// transparent. A transparent pixel's colour is the writer's choice: it
+/// takes a near kept colour so a smoothing viewer shows no dark rim (#828).
+fn shows_pixels(bytes: &[u8], expected: &RasterImage) -> bool {
+    let written = decode_png(bytes);
+    written.width == expected.width
+        && written.height == expected.height
+        && written
+            .rgba
+            .chunks_exact(4)
+            .zip(expected.rgba.chunks_exact(4))
+            .all(|(w, e)| w[3] == e[3] && (e[3] == 0 || w == e))
+}
+
 fn crop(image: &RasterImage, r: Rect) -> RasterImage {
     let mut rgba = Vec::with_capacity(r.width as usize * r.height as usize * 4);
     for y in r.y..r.y + r.height {
@@ -141,6 +156,12 @@ fn assert_composite(export: &RasterImage, images: &[(Rect, Vec<u8>)], context: &
                 continue;
             }
             let i = ((y * export.width + x) * 4) as usize;
+            if stack[top][3] == 0 {
+                // A transparent pixel's colour is the writer's (#828).
+                assert_eq!(export.rgba[i + 3], 0, "{context}: ({x}, {y}) is clear");
+                checked += 1;
+                continue;
+            }
             assert_eq!(
                 &export.rgba[i..i + 4],
                 stack[top],
@@ -303,6 +324,62 @@ fn every_catalogue_scene_reads_back_as_its_emitted_parts_within_budget() {
     eprintln!("{report}");
 }
 
+// A patterned series' legend swatch (#790) writes its pattern as paths in
+// the legend's text block: every kind, in the SVG and the PDF, reads back
+// as the parts the export was handed, at both scales.
+#[test]
+fn patterned_legend_swatches_read_back() {
+    use renderer::data_config::{CategoryBarSeries, DataRenderType};
+    use renderer::{FillPattern, FillPatternKind};
+    let gpu = gpu();
+    let mut r = renderer(&gpu);
+    let mut scene = scenes::build(&mut r, SceneKind::Categorical, BIG_DATA_POINTS).unwrap();
+    let mut kinds = FillPatternKind::ALL.iter().cycle();
+    let mut patterned = 0;
+    for s in &mut scene.series {
+        if let DataRenderType::CategoryBars(CategoryBarSeries { style, .. }) = &mut s.render_type {
+            let kind = *kinds.next().unwrap();
+            style.pattern = Some(FillPattern::new(kind).with_spacing(5.0));
+            patterned += 1;
+        }
+    }
+    assert!(patterned >= 2, "the scene has bars to pattern");
+    scenes::rebuild_legends(&mut scene.config, &scene.series);
+    let chart = Chart::new(scene.config.clone());
+    let plain_parts = {
+        let mut n = 0;
+        let mut plain = scene.series.clone();
+        for s in &mut plain {
+            if let DataRenderType::CategoryBars(CategoryBarSeries { style, .. }) =
+                &mut s.render_type
+            {
+                style.pattern = None;
+            }
+        }
+        let mut config = scene.config.clone();
+        scenes::rebuild_legends(&mut config, &plain);
+        written_document_parts(&Chart::new(config), &plain, 1.0, &mut |_| n += 1).unwrap();
+        n
+    };
+    let mut parts = 0;
+    written_document_parts(&chart, &scene.series, 1.0, &mut |_| parts += 1).unwrap();
+    assert!(
+        parts > plain_parts + 2 * patterned,
+        "the swatches add their pattern: {parts} parts, {plain_parts} plain"
+    );
+    for scale in SCALES {
+        check_document(
+            &mut r,
+            &format!("patterned swatches at {scale}x"),
+            &chart,
+            &scene.series,
+            &scene.monotonic,
+            scale,
+            0.0,
+        );
+    }
+}
+
 // The sketch stroker's curves and the Milkyway backdrop: a sketch stroke
 // reads back as a curve from near its segment's ends, with the sketch
 // width floor; the backdrop is an image of the panel under its chrome.
@@ -462,7 +539,7 @@ fn the_data_images_are_the_png_exports_pixels() {
             }
             for (rect, bytes) in &svg.images {
                 assert!(
-                    nested || *bytes == encode_png(&crop(&export, *rect)).unwrap(),
+                    nested || shows_pixels(bytes, &crop(&export, *rect)),
                     "{context}: the data image at {rect:?} is not the export's crop"
                 );
                 for y in rect.y..rect.y + rect.height {
@@ -598,7 +675,7 @@ fn a_dataless_series_is_written_between_the_gpu_data_and_the_value_labels() {
         let body = export(&mut r, &unlabelled, scale);
         let (rect, bytes) = &svg.images[0];
         assert!(
-            *bytes == encode_png(&crop(&body, *rect)).unwrap(),
+            shows_pixels(bytes, &crop(&body, *rect)),
             "{context}: the first image is the boxes without their labels"
         );
         let labels = decode_png(&svg.images[1].1);

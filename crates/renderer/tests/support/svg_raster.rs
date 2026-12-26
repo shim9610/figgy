@@ -278,6 +278,102 @@ fn paint_shape(
     }
 }
 
+/// A tiling pattern's cell (#790): its picture drawn at `CELL_SAMPLES`
+/// pixels per unit and its size in units.
+pub struct Cell {
+    pub pixmap: Pixmap,
+    pub size: f32,
+}
+
+/// Pixels per unit of a pattern cell's picture.
+pub const CELL_SAMPLES: f32 = 16.0;
+
+impl Cell {
+    /// An empty cell `size` units wide and high; paint into
+    /// [`Self::pixmap`] under [`Self::transform`].
+    pub fn new(size: f32) -> Self {
+        let n = (size * CELL_SAMPLES).round().max(1.0) as u32;
+        Self {
+            pixmap: Pixmap::new(n, n).expect("a cell"),
+            size,
+        }
+    }
+
+    /// Cell units onto the cell's picture.
+    pub fn transform(&self) -> Transform {
+        let k = self.pixmap.width() as f32 / self.size;
+        Transform::from_scale(k, k)
+    }
+}
+
+/// Fill `p` (under `ts`, clipped by `clip`) with `cell` tiled from
+/// `origin` (target pixels) at `unit` target pixels per cell unit, as a
+/// viewer paints a tiling pattern: each target pixel the path covers takes
+/// the cell's picture averaged over 4 × 4 samples, times the path's
+/// coverage.
+pub fn fill_tiled(
+    target: &mut Pixmap,
+    p: &tiny_skia::Path,
+    ts: Transform,
+    clip: Option<&Mask>,
+    cell: &Cell,
+    origin: [f32; 2],
+    unit: f32,
+) {
+    let (w, h) = (target.width(), target.height());
+    let mut mask = Mask::new(w, h).expect("a path mask");
+    mask.fill_path(p, FillRule::Winding, true, ts);
+    let n = cell.pixmap.width() as i64;
+    let k = n as f32 / cell.size;
+    let cell_px = cell.pixmap.pixels();
+    let clip = clip.map(|m| m.data());
+    let data = mask.data();
+    let pixels = target.pixels_mut();
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) as usize;
+            let cover = f32::from(data[i]) / 255.0 * clip.map_or(1.0, |c| f32::from(c[i]) / 255.0);
+            if cover <= 0.0 {
+                continue;
+            }
+            let mut sum = [0.0f32; 4];
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let px = x as f32 + (sx as f32 + 0.5) / 4.0;
+                    let py = y as f32 + (sy as f32 + 0.5) / 4.0;
+                    let u = ((px - origin[0]) / unit * k).floor() as i64;
+                    let v = ((py - origin[1]) / unit * k).floor() as i64;
+                    let c = cell_px[(v.rem_euclid(n) * n + u.rem_euclid(n)) as usize];
+                    sum[0] += f32::from(c.red());
+                    sum[1] += f32::from(c.green());
+                    sum[2] += f32::from(c.blue());
+                    sum[3] += f32::from(c.alpha());
+                }
+            }
+            let src = sum.map(|s| s / 16.0 / 255.0 * cover);
+            let d = pixels[i];
+            let out = [d.red(), d.green(), d.blue(), d.alpha()]
+                .map(f32::from)
+                .iter()
+                .zip(src)
+                .map(|(d, s)| {
+                    ((s + d / 255.0 * (1.0 - src[3])) * 255.0)
+                        .round()
+                        .clamp(0.0, 255.0) as u8
+                })
+                .collect::<Vec<_>>();
+            let a = out[3];
+            pixels[i] = tiny_skia::PremultipliedColorU8::from_rgba(
+                out[0].min(a),
+                out[1].min(a),
+                out[2].min(a),
+                a,
+            )
+            .expect("a premultiplied pixel");
+        }
+    }
+}
+
 /// Paint `svg` (written by the vector export) into straight RGBA of its
 /// `viewBox` size, every element in document order.
 pub fn rasterize(svg: &str) -> renderer::RasterImage {
@@ -323,6 +419,10 @@ pub fn rasterize(svg: &str) -> renderer::RasterImage {
         Other,
     }
     let mut groups: Vec<Group> = Vec::new();
+    // Fill patterns (#790): each `<pattern>`'s cell and corner, and the
+    // one being read.
+    let mut patterns: HashMap<String, (Cell, [f32; 2])> = HashMap::new();
+    let mut pattern: Option<(String, Cell, [f32; 2])> = None;
     let mut in_defs = false;
     let mut clip_id: Option<String> = None;
     for tag in &tags {
@@ -343,6 +443,26 @@ pub fn rasterize(svg: &str) -> renderer::RasterImage {
             _ => None,
         });
         match (tag.name, tag.closing) {
+            ("pattern", false) => {
+                assert_eq!(tag.get("patternUnits"), Some("userSpaceOnUse"));
+                assert_eq!(tag.num("width"), tag.num("height"), "a square cell");
+                pattern = Some((
+                    tag.get("id").expect("a pattern id").to_string(),
+                    Cell::new(tag.num("width")),
+                    [tag.num("x"), tag.num("y")],
+                ));
+            }
+            ("pattern", true) => {
+                let (id, cell, corner) = pattern.take().expect("an open pattern");
+                patterns.insert(id, (cell, corner));
+            }
+            ("path", false) if pattern.is_some() => {
+                let (_, cell, _) = pattern.as_mut().expect("an open pattern");
+                if let Some(p) = tag.get("d").and_then(path) {
+                    let ts = cell.transform();
+                    paint_shape(&mut cell.pixmap, tag, &p, ts, None);
+                }
+            }
             ("defs", false) => in_defs = !tag.empty,
             ("defs", true) => in_defs = false,
             ("clipPath", false) => clip_id = tag.get("id").map(str::to_string),
@@ -461,6 +581,23 @@ pub fn rasterize(svg: &str) -> renderer::RasterImage {
                 let Some(p) = tag.get("d").and_then(path) else {
                     continue;
                 };
+                if let Some(id) = tag
+                    .get("fill")
+                    .and_then(|f| f.strip_prefix("url(#"))
+                    .map(|f| f.trim_end_matches(')'))
+                {
+                    let (cell, corner) = &patterns[id];
+                    fill_tiled(
+                        target!(),
+                        &p,
+                        Transform::identity(),
+                        mask,
+                        cell,
+                        *corner,
+                        1.0,
+                    );
+                    continue;
+                }
                 paint_shape(target!(), tag, &p, Transform::identity(), mask);
             }
             ("circle", false) => {

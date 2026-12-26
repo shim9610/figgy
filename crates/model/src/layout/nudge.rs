@@ -426,7 +426,9 @@ impl Config {
         let Some(mut dock) = self.subplots.get(index).and_then(|s| s.placed_dock()) else {
             return reject;
         };
-        let outer = dock.side.side();
+        let Some(outer) = dock.side.side() else {
+            return self.nudge_docked_ring(index, edge.is_some(), at, dx, dy);
+        };
         // The pointer's whole-pixel step outward, away from the plot.
         let (from, delta, sign) = match outer {
             Side::Left => (at.map(|p| p[0]), dx, -1.0),
@@ -468,6 +470,65 @@ impl Config {
         self.subplots[index].dock = Some(dock);
         // The placed track must keep a plot and a place on the canvas; one
         // past the top or left edge shifts the document when it is placed.
+        if self.docked_origin(index).is_none() {
+            self.subplots[index].dock = before;
+            return reject;
+        }
+        NudgeResult::Moved
+    }
+
+    /// A drag of docked ring `index` (#666): it moves radially only. A move
+    /// of its frame moves the ring away from the parent's ring or towards
+    /// it (`gap`, at least 0); a drag of an edge resizes its `thickness`,
+    /// the edge away from the parent moving. The step is the pointer's
+    /// change of distance from the centre in whole pixels, or `dx` without
+    /// a pointer (a keyboard nudge: right is outward). Rejected like a
+    /// track's drag.
+    fn nudge_docked_ring(
+        &mut self,
+        index: usize,
+        edge: bool,
+        at: Option<[f32; 2]>,
+        dx: f32,
+        dy: f32,
+    ) -> NudgeResult {
+        let reject = NudgeResult::Rejected(NudgeReject::OutOfBounds);
+        let (Some(mut dock), Some((center, ..))) = (
+            self.subplots.get(index).and_then(|s| s.placed_dock()),
+            self.docked_ring(index),
+        ) else {
+            return reject;
+        };
+        let distance =
+            |p: [f32; 2]| (f64::from(p[0]) - center[0]).hypot(f64::from(p[1]) - center[1]) as f32;
+        // The step outward, away from the centre.
+        let outward = match at {
+            Some(p) => distance([p[0] + dx, p[1] + dy]).round() - distance(p).round(),
+            None => dx.round(),
+        };
+        if !outward.is_finite() || outward == 0.0 {
+            return reject;
+        }
+        // Away from the parent's ring: outward for an outer ring, towards
+        // the centre for an inner one.
+        let away = if dock.side == crate::layer::DockSide::Outer {
+            outward
+        } else {
+            -outward
+        };
+        if edge {
+            dock.thickness += away;
+        } else {
+            dock.gap = (dock.gap + away).max(0.0);
+        }
+        let before = self.subplots[index].dock;
+        if Some(dock) == before
+            || !dock.thickness.is_finite()
+            || dock.thickness < crate::layer::TrackDock::MIN_THICKNESS
+        {
+            return reject;
+        }
+        self.subplots[index].dock = Some(dock);
         if self.docked_origin(index).is_none() {
             self.subplots[index].dock = before;
             return reject;

@@ -18,6 +18,9 @@ struct Sector {
     // inside glyphs are sampled that far below the pixel
     effects: vec4<f32>,
     light: vec4<f32>, // direction.xyz, shadow enabled
+    // The top face's fill pattern and its colour (#790, §5.37).
+    pattern: vec4<f32>,
+    pattern_color: vec4<f32>,
 };
 const TAU: f32 = 6.28318530718;
 struct Hit { t: f32, p: vec3<f32>, n: vec3<f32> };
