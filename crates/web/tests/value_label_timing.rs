@@ -34,7 +34,8 @@
 //! are `ribbon-bands`, `ribbon-genomic`, `ribbon-chords` and `ribbon-arcs`
 //! (#649), 1,000 ribbons each.
 //! `cells` (#650) is 2,000 hexagonal polygons coloured by category with an
-//! outline, as in `value_label_measure.rs`.
+//! outline, as in `value_label_measure.rs`, as is `edges` (#669), 1,000
+//! nodes and 3,000 edges.
 //! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10 genes.
 //! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
 //! drawn as elbow edges.
@@ -275,6 +276,7 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "tiles" => tiles(config),
         "candles" | "candles-inked" => candles(name, config),
         "hexbin" => hexbin(config),
+        "edges" => edges_scene(config),
         "cells" => cells(config),
         "xy" => xy(config),
         "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
@@ -822,6 +824,55 @@ fn cells(mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, vec![series])
 }
 
+/// The `edges` scene's columns (#669): 1,000 nodes on a 40 × 25 grid, and
+/// edges as `f32` node rows: 2,000 straight with a bar head, 1,000 bent
+/// with an arrow head.
+fn edge_columns() -> (Vec<f64>, Vec<f64>, [Vec<f32>; 4]) {
+    let xs: Vec<f64> = (0..1000).map(|k| (k % 40) as f64 + 0.5).collect();
+    let ys: Vec<f64> = (0..1000).map(|k| (k / 40) as f64 + 0.5).collect();
+    let mut rows: [Vec<f32>; 4] = Default::default();
+    for k in 0..3000usize {
+        let (a, b) = (k % 1000, (k * 37 + 11) % 1000);
+        let (s, t) = if k < 2000 { (0, 1) } else { (2, 3) };
+        rows[s].push(a as f32);
+        rows[t].push(b as f32);
+    }
+    (xs, ys, rows)
+}
+
+fn edges_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 40.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = 25.0;
+    }
+    let edges = |id: &str, style: renderer::EdgeSeries| {
+        SeriesConfig::new(
+            id,
+            format!("{id}.src"),
+            format!("{id}.dst"),
+            DataRenderType::Edges(style),
+        )
+    };
+    let series = vec![
+        edges(
+            "edges.links",
+            renderer::EdgeSeries::new("edges.nodes", Color::from_rgb8(60, 70, 90), 1.2)
+                .with_head(renderer::EdgeHead::Bar),
+        ),
+        edges(
+            "edges.bent",
+            renderer::EdgeSeries::new("edges.nodes", Color::from_rgb8(200, 40, 40), 1.2)
+                .with_head(renderer::EdgeHead::Arrow)
+                .with_bend(0.3),
+        ),
+        SeriesConfig::scatter("edges.nodes", "edges.x", "edges.y")
+            .marker(renderer::data_config::ScatterShape::CircleFilled, 6.0),
+    ];
+    (config, series)
+}
+
 /// The `tiles` scene's columns (#648): 200 entries over 40 samples and 10
 /// genes, three glyphs.
 fn tile_columns() -> Vec<(&'static str, Vec<f64>)> {
@@ -922,6 +973,22 @@ async fn first_frame_and_first_pick() {
         chart.register_ragged("cells.x", &xs, &offsets).unwrap();
         chart.register_column_f64("cells.y", &ys).unwrap();
         chart.register_column_f64("cells.cat", &cat).unwrap();
+    }
+    if name == "edges" {
+        let (xs, ys, rows) = edge_columns();
+        chart.register_column_f64("edges.x", &xs).unwrap();
+        chart.register_column_f64("edges.y", &ys).unwrap();
+        for (id, values) in [
+            "edges.links.src",
+            "edges.links.dst",
+            "edges.bent.src",
+            "edges.bent.dst",
+        ]
+        .into_iter()
+        .zip(&rows)
+        {
+            chart.register_column_f32(id, values).unwrap();
+        }
     }
     if name == "tree" {
         let (parents, distances) = tree_columns();

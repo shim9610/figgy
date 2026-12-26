@@ -341,7 +341,7 @@ mod tests {
 
     #[test]
     fn edges_need_a_marker_series_of_their_layer() {
-        let config = Config::default();
+        let config = Config::new();
         let ok = [nodes(), edges(EdgeSeries::new("nodes", Color::BLACK, 1.0))];
         assert_eq!(config.validate_edge_series(&ok), Ok(()));
         let missing = [edges(EdgeSeries::new("other", Color::BLACK, 1.0))];
