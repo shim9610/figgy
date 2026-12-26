@@ -376,10 +376,13 @@ fn a_million_intervals_draw() {
     for angle in (0..720).map(|k| f64::from(k) * 0.5 + 0.25) {
         for lane in [0.8, 1.0, 1.2, 1.8, 2.0, 2.2] {
             // Each interval is far under a pixel wide: its coverage
-            // blends with its neighbours', so the ring is red, not pure.
+            // blends with its neighbours', so the ring is red, not pure:
+            // four intervals of one sample each over the white background
+            // leave 0.75⁴ of it, green and blue 81. A sample no interval
+            // owns leaves more: 108 for one (#666).
             let p = probe(&img, at(&config, angle, lane), 1.0);
             assert!(
-                p[0] > 200 && p[1] < 150 && p[2] < 150,
+                p[0] > 200 && p[1] < 90 && p[2] < 90,
                 "{angle} {lane}: {p:?}"
             );
         }
