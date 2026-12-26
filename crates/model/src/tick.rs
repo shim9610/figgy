@@ -1400,8 +1400,9 @@ pub(crate) fn genomic_position_label(axis: &AxisOptions, value: f64) -> Option<S
     let step = grid.step();
     let position = value - segment.start;
     let text = crate::genomic::position_text(position, step);
-    let first = grid.first_index() * step;
-    if (position - first).abs() <= step * 1e-6 {
+    // Compared in grid indices: `value` went through the drawn coordinate,
+    // whose rounding past 3 Gbp can exceed any fixed share of a fine step.
+    if (position / step - grid.first_index()).abs() < 0.5 {
         let name = axis
             .genomic
             .as_ref()

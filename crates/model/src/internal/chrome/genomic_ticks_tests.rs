@@ -113,3 +113,24 @@ fn a_close_view_prints_base_pairs() {
         "{labels:?}"
     );
 }
+
+/// The first label keeps the segment's name on a segment that starts past
+/// 3 Gbp, where the drawn coordinate rounds away more than a millionth of
+/// a sub-base-pair step.
+#[test]
+fn the_first_label_keeps_its_name_far_along_the_genome() {
+    let mut axis = crate::defaults::axis_options_x();
+    axis.genomic = Some(GenomicAxis::new(vec![
+        GenomicSegment::new("chr1", 3.1e9),
+        GenomicSegment::new("chr2", 1.0e6),
+    ]));
+    let start = 3.1e9;
+    axis.min = start + 123_456.70;
+    axis.max = start + 123_456.78;
+    axis.label_style.visible = true;
+    axis.label_style.label_visible = true;
+    let labels = labels(&axis);
+    assert!(labels.len() >= 2, "{labels:?}");
+    assert!(labels[0].1.starts_with("chr2:123,456.7"), "{labels:?}");
+    assert!(labels[1..].iter().all(|(_, t)| !t.contains(':')), "{labels:?}");
+}
