@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Validate sources or extracted registry packages; never upload packages."""
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import shlex
 import shutil
@@ -229,10 +231,97 @@ def standalone_crates(root=ROOT):
     return found
 
 
+# A file a packaged crate reads must ship in its package: the package tests
+# build from the extracted `.crate`, which has no sibling crates (#842, #866).
+INCLUDE_MACRO = re.compile(r'\binclude(?:_str|_bytes)?!\s*\(\s*(?:"((?:[^"\\]|\\.)*)"'
+                           r'|concat!\s*\(\s*env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)((?:\s*,\s*"[^"]*")*)\s*\))')
+PATH_ATTRIBUTE = re.compile(r'#\[\s*path\s*=\s*"([^"]*)"\s*\]')
+MANIFEST_DIR = re.compile(r'env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)')
+LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def packaged_crate_directories(root=ROOT):
+    """The directories of the crates `PACKAGES` names, by their manifests."""
+    found = {}
+    for manifest in sorted((root / "crates").glob("*/Cargo.toml")):
+        name = tomllib.loads(manifest.read_text(encoding="utf-8")).get("package", {}).get("name")
+        if name in PACKAGES:
+            found[name] = manifest.parent
+    return found
+
+
+def packaged(relative, patterns):
+    """Whether a crate-relative POSIX path matches the manifest's `include`
+    patterns (rooted `/dir/**` and `/glob` forms, the ones the manifests use)."""
+    for pattern in patterns:
+        pattern = pattern.lstrip("/")
+        if pattern.endswith("/**"):
+            if relative.startswith(pattern[:-2]):
+                return True
+        elif "/" not in relative and fnmatch.fnmatchcase(relative, pattern):
+            return True
+    return False
+
+
+def package_read_findings(crate):
+    """Files the crate's Rust sources, tests and examples include or read
+    that its package does not carry: `include!`, `include_str!`,
+    `include_bytes!` and `#[path]` targets outside the package, and runtime
+    paths built on `CARGO_MANIFEST_DIR` that leave the crate."""
+    patterns = tomllib.loads((crate / "Cargo.toml").read_text(encoding="utf-8"))["package"].get("include", ["/**"])
+    findings = []
+
+    def check(source, line, target, runtime=False):
+        resolved = Path(os.path.normpath(target))
+        try:
+            relative = resolved.relative_to(crate).as_posix()
+        except ValueError:
+            relative = None
+        if relative is None or (not runtime and not packaged(relative, patterns)):
+            findings.append(f"{source.relative_to(crate.parent.parent).as_posix()}:{line}: "
+                            f"reads {os.path.relpath(resolved, crate)}, which the package does not carry")
+
+    for source in sorted(crate.rglob("*.rs")):
+        relative_source = source.relative_to(crate).as_posix()
+        if relative_source.startswith("target/") or not packaged(relative_source, patterns):
+            continue
+        text = source.read_text(encoding="utf-8")
+        def line_of(offset):
+            return text.count("\n", 0, offset) + 1
+        for match in INCLUDE_MACRO.finditer(text):
+            if match.group(1) is not None:
+                check(source, line_of(match.start()), source.parent / match.group(1))
+            else:
+                parts = "".join(LITERAL.findall(match.group(2)))
+                check(source, line_of(match.start()), crate / parts.lstrip("/"))
+        for match in PATH_ATTRIBUTE.finditer(text):
+            check(source, line_of(match.start()), source.parent / match.group(1))
+        for match in MANIFEST_DIR.finditer(text):
+            if text[max(0, match.start() - 40):match.start()].rstrip().endswith("concat!("):
+                continue  # A compile-time include, checked above.
+            statement = text[match.end():text.find(";", match.end()) % (len(text) + 1)]
+            if re.search(r'\.(?:parent|ancestors)\s*\(', statement):
+                findings.append(f"{source.relative_to(crate.parent.parent).as_posix()}:"
+                                f"{line_of(match.start())}: leaves the crate through CARGO_MANIFEST_DIR")
+            for literal in LITERAL.findall(statement):
+                if ".." in PurePosixPath(literal).parts:
+                    check(source, line_of(match.start()), crate / literal, runtime=True)
+    return findings
+
+
+def check_package_reads(root=ROOT):
+    findings = [f for crate in packaged_crate_directories(root).values()
+                for f in package_read_findings(crate)]
+    if findings:
+        raise RuntimeError("packaged crates read files their packages do not carry:\n"
+                           + "\n".join(findings))
+
+
 def static():
     # CI script and package-relative documentation checks run before any compilation.
     run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "ci", "-p", "test_*.py"])
     check_checkout(ROOT)
+    check_package_reads()
     # Formatting is also checked before any build.
     run(["cargo", "fmt", "--all", "--check"])
     # The standalone crates' lockfiles still resolve: a root dependency bump
