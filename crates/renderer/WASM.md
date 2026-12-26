@@ -2316,6 +2316,34 @@ takes and returns objects (`element.annotations()` is the parsed list,
 See the [selection JSON contract](https://github.com/shim9610/figgy/blob/master/crates/web/SCHEMA.md#resident-selection-details).
 Hold the host's async gate during selected-value reads as well as exports.
 
+### Linked selection across charts ([#651](https://github.com/shim9610/figgy/issues/651))
+
+The renderer exports and imports row sets; the page wires the charts. A
+series highlights the rows of a row set column when its
+`highlight_rows` names it: a `Uint32Array` of rows, in any order,
+duplicates allowed, registered with `upsertRowSet(id, rows)` and removed with
+`removeRowSet(id)`. Row sets, like columns, belong to the page: every
+chart of the page sees the same row set. The array is read in place into the
+upload; nothing is copied into wasm memory. A highlighted row draws as the
+picked selection of that row draws, in `picked_data`'s colour and widths,
+under the picked selection itself. `selectedRows(seriesId)` returns the
+rows a series has selected (`picked_data` refs naming the series, in
+order) as a new `Uint32Array`.
+
+A row is a point's, an atom's or a parallel row's index; a bar's, a box's,
+a bin's or a category's index; a triangle; a matrix cell's
+`y * x_cells + x`; a monotonic line's logical sample index. Energy levels
+and Feynman diagrams refuse `highlight_rows`, and a streamed series refuses
+it with an explicit error.
+
+```js
+// Chart "a" and chart "b" draw the same rows; a press in "a" highlights
+// the same rows in "b" (whose series sets highlight_rows: "linked").
+a.addEventListener("figgy-release", () => {
+  b.upsertRowSet("linked", a.selectedRows("cells"));
+});
+```
+
 <a id="editor-queries-figgychart-312"></a>
 
 ### Editor queries (`FiggyChart`, [#312](https://github.com/shim9610/figgy/issues/312))

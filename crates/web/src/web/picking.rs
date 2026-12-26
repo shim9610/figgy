@@ -167,6 +167,42 @@ impl ChartCtx<'_> {
         )
     }
 
+    /// The selected rows of series `series_id` (#651), written straight
+    /// into a new `Uint32Array`: the rows are counted, then read again
+    /// into the array, so no wasm-side list is built.
+    pub(crate) fn selected_rows(&self, series_id: &str) -> Result<js_sys::Uint32Array, JsValue> {
+        let read = |fill: Option<&js_sys::Uint32Array>| -> Result<u32, JsValue> {
+            let mut count = 0u32;
+            let mut visit = |row: u32| {
+                if let Some(array) = fill {
+                    array.set_index(count, row);
+                }
+                count += 1;
+            };
+            match self.c.monotonic {
+                #[cfg(feature = "monotonic")]
+                Some(id) => {
+                    let chart = self.renderer.monotonic_chart_ref(id).map_err(js_err)?;
+                    chart
+                        .selected_rows(series_id)
+                        .map_err(js_err)?
+                        .for_each(&mut visit);
+                }
+                _ => {
+                    let chart = self.renderer.chart(self.c.chart_id).map_err(js_err)?;
+                    chart
+                        .selected_rows(series_id)
+                        .map_err(js_err)?
+                        .for_each(&mut visit);
+                }
+            }
+            Ok(count)
+        };
+        let array = js_sys::Uint32Array::new_with_length(read(None)?);
+        read(Some(&array))?;
+        Ok(array)
+    }
+
     pub(crate) fn step_selection(&mut self, dx: i32, dy: i32) -> Result<bool, JsValue> {
         let stepped = match self.c.monotonic {
             #[cfg(feature = "monotonic")]

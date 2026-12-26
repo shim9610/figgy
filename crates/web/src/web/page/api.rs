@@ -706,6 +706,24 @@ impl FiggyPage {
         self.renderer.web_remove_triangles(id)
     }
 
+    /// Register or replace the row set `id` (#651): the rows a series
+    /// highlights when its `highlight_rows` names `id`, in any order,
+    /// duplicates allowed. The `Uint32Array` is read in place, value by
+    /// value, into the upload; nothing is copied into wasm memory. Every
+    /// chart whose series reads `id` redraws. A row set is a page column:
+    /// the id must not name another column.
+    #[wasm_bindgen(js_name = upsertRowSet)]
+    pub fn upsert_row_set(&mut self, id: &str, rows: js_sys::Uint32Array) -> Result<(), JsValue> {
+        self.renderer.web_upsert_row_set(id, rows)
+    }
+
+    /// Unregister the row set `id` and free its GPU memory; a series that
+    /// names it draws no highlight. Returns `true` when it existed.
+    #[wasm_bindgen(js_name = removeRowSet)]
+    pub fn remove_row_set(&mut self, id: &str) -> Result<bool, JsValue> {
+        self.renderer.web_remove_row_set(id)
+    }
+
     /// Unregister a page column (#722). Every series of every chart that
     /// reads it is removed too, so no chart can point at freed data.
     /// Auto-managed legends remove the corresponding rows; freely edited
@@ -1905,6 +1923,21 @@ impl FiggyPage {
     #[wasm_bindgen(js_name = hitTest)]
     pub fn hit_test(&mut self, chart: &str, x: f32, y: f32) -> Result<Option<String>, JsValue> {
         self.chart(chart)?.hit_test(x, y)
+    }
+
+    /// The selected rows of series `series` of chart `chart` (#651), for a
+    /// page that links charts: the row of every data selection that names
+    /// the series, in selection order (`ChartRef::selected_rows`). Feed
+    /// them to another chart with `upsertRowSet` and that chart's series'
+    /// `highlight_rows`. A monotonic line's rows are logical sample
+    /// indices.
+    #[wasm_bindgen(js_name = selectedRows)]
+    pub fn selected_rows(
+        &mut self,
+        chart: &str,
+        series: &str,
+    ) -> Result<js_sys::Uint32Array, JsValue> {
+        self.chart(chart)?.selected_rows(series)
     }
 
     /// Move the resident typed data selection using source indices

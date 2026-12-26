@@ -1005,6 +1005,8 @@ pub(in crate::web) trait ColumnsPage {
         indices: js_sys::Uint32Array,
     ) -> Result<(), JsValue>;
     fn web_remove_triangles(&mut self, id: &str) -> Result<bool, JsValue>;
+    fn web_upsert_row_set(&mut self, id: &str, rows: js_sys::Uint32Array) -> Result<(), JsValue>;
+    fn web_remove_row_set(&mut self, id: &str) -> Result<bool, JsValue>;
 }
 
 impl ColumnsPage for WindowedRenderer<'static> {
@@ -1310,5 +1312,17 @@ impl ColumnsPage for WindowedRenderer<'static> {
 
     fn web_remove_triangles(&mut self, id: &str) -> Result<bool, JsValue> {
         self.remove_triangles(id).map_err(column_registration_error)
+    }
+
+    fn web_upsert_row_set(&mut self, id: &str, rows: js_sys::Uint32Array) -> Result<(), JsValue> {
+        let rows = JsU32Column::new(rows);
+        let source = renderer::RowSetSource { rows: &rows };
+        self.upsert_row_set(id, &source)
+            .map_err(column_registration_error)?;
+        Ok(())
+    }
+
+    fn web_remove_row_set(&mut self, id: &str) -> Result<bool, JsValue> {
+        self.remove_row_set(id).map_err(column_registration_error)
     }
 }

@@ -48,6 +48,7 @@ const PAGE_CALLS = new Set([
   "registerRagged",
   "registerRecord",
   "registerTriangles",
+  "removeRowSet",
   "removeTriangles",
   "requireShaderSet",
   "setPoolAutoGrowth",
@@ -56,6 +57,7 @@ const PAGE_CALLS = new Set([
   "themeNames",
   "updateRegisterColumnF32",
   "updateRegisterColumnF64",
+  "upsertRowSet",
   "waitSubmittedWork",
 ]);
 
@@ -3775,6 +3777,13 @@ export class FiggyChartElement extends HTMLElement {
     return this.#mutateChart("registerTriangles", id, indices);
   }
   removeTriangles(id) { return this.#mutateChart("removeTriangles", id); }
+
+  // Linked selection (#651): a row set column (a Uint32Array of rows) that
+  // a series highlights through `highlight_rows`, and the rows a series has
+  // selected, to pass to another chart's row set.
+  upsertRowSet(id, rows) { return this.#mutateChart("upsertRowSet", id, rows); }
+  removeRowSet(id) { return this.#mutateChart("removeRowSet", id); }
+  selectedRows(seriesId) { return this.#kernelForCall().selectedRows(seriesId); }
 }
 
 if (!customElements.get("figgy-chart")) {

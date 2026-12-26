@@ -27,7 +27,9 @@ pub(crate) use health::*;
 pub(super) use pipeline_kinds::*;
 #[cfg(target_arch = "wasm32")]
 pub(super) use precise_variants::series_pipeline_labels;
-pub(super) use precise_variants::{bar_highlight_kind, series_on_genomic_axis};
+#[cfg(feature = "bar")]
+pub(super) use precise_variants::bar_highlight_kind;
+pub(super) use precise_variants::series_on_genomic_axis;
 pub(super) use prewarm::*;
 pub use target::FrameGuard;
 pub(super) use target::*;
