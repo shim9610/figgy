@@ -1062,10 +1062,10 @@ Series are declared via `data_config::SeriesConfig`. Its `render_type` decides w
 | `DataRenderType` | enum, 16 variants | What the series draws; each variant carries exactly the sub-styles it uses. Markers, a line, error bars and stems are one variant, `Xy(XySeries { scatter, line, errors, stem })` with `ErrorBars { x, y, style }`; a fill, contours and a surface look over a matrix are `Field(FieldSeries { matrix, fill, contour, surface })`. JSON writes one key per combination, listed below |
 | `ErrorRef` | `Symmetric { column }` or `Asymmetric { lower, upper }` | Errorbar column reference. Symmetric = ±σ, Asymmetric = lower/upper split |
 | `DataLineStyleConfig` | `line_style, line_color, line_width, fill?, fill_color?, interpolation` | Line appearance. `fill` adds an area under the line (`ToBaseline(y)`) or between this line and another series (`ToSeries(series_id)`); `fill_color` defaults to `line_color` at a quarter of its alpha; `interpolation` is `Linear` (default), `StepPre`, `StepPost` or `StepMid`. See [Area fill and step lines](#area-fill-and-step-lines) |
-| `DataScatterStyleConfig` | `point_color, point_shape, point_size, point_style_table?, point_style_index_column?, point_style_overrides?, point_color_map?, point_size_map?` | Point appearance. The optional style map applies only to precise scatter; each table/override slot can replace color, shape, size, or any subset. `point_color_map` colours each point by a value column through `Config.colorbar`; `point_size_map` sizes each point by a value column over an explicit domain. See [Point colour and size maps](#point-colour-and-size-maps) |
+| `DataScatterStyleConfig` | `point_color, point_shape, point_size, point_style_table?, point_style_index_column?, point_style_overrides?, point_color_map?, point_size_map?, outline_color?, outline_width?, ground?` | Point appearance. The optional style map applies only to precise scatter; each table/override slot can replace color, shape, size, outline colour, outline width, ground, or any subset. See [Marker outlines](#marker-outlines). `point_color_map` colours each point by a value column through `Config.colorbar`; `point_size_map` sizes each point by a value column over an explicit domain. See [Point colour and size maps](#point-colour-and-size-maps) |
 | `DataErrorBarStyleConfig` | `error_bar_color, _width, _cap_size, cap_width, error_bar_style_table?, error_bar_style_index_column?, error_bar_style_overrides?` | Errorbar appearance. The optional style map applies only to precise errorbars; each table/override slot can replace color, stem width, cap half-size, cap width, or any subset |
 | `DataBarStyleConfig` | `fill_color, border_color, border_width, baseline, gap_px, width_ratio, orientation, bar_style_overrides?` | Histogram appearance. `width_ratio` controls the centred fraction of each bin; sparse overrides replace fill, outline, gap, or width for selected bin indices |
-| `ScatterShape` | enum, 26 variants | Circle / Square / Triangle directions / Diamond / Cross / Plus / Pentagon / Hexagon / Octagon / Star + filled variants |
+| `ScatterShape` | enum, 27 variants | Circle / Square / Triangle directions / Diamond / Cross / Plus / Pentagon / Hexagon / Octagon / Star + filled variants, and `Tick` (an upright stroke the marker's height, never filled) |
 | `MatrixRef` | `columns, orientation, grid_layout` | The grid of a `Heatmap` / `Contour` / `HeatmapContour` series, a channel of an `RgbImage` or a grid vector: registered column ids in grid order. `orientation` is `ColumnsAreX` (each column is one x position holding its y values) or `ColumnsAreY`; `grid_layout` is `Edges` (the coordinate columns hold n + 1 cell boundaries), `Centers` (n cell centres) or `Hexagonal` (n centres of flat-topped hexagons, a hexbin). See [Matrix fields and contours](#matrix-fields-and-contours) and [Hexagonal grids](#hexagonal-grids-hexbins) |
 | `FieldFillConfig` | `mode, shading, opacity` | Heatmap fill. `mode` is `Continuous` or `Bands` (one colour per interval between the contour levels); `shading` is `Flat` (one colour per cell) or `Interpolated` (bilinear across the cell corners); `opacity` multiplies the colormap alpha |
 | `ContourConfig` | `levels, line, per_level_color?, labels?` | Contour lines. `levels` is an explicit list in data units (at most 1024); `contour.set_nice_levels(&colorbar.axis, n)` writes about `n` round levels strictly inside the colourbar range (`ContourConfig::nice_levels` returns them without writing), and `contour.set_colormap_colors(&colorbar)` fills `per_level_color` from the ramp |
@@ -1110,6 +1110,25 @@ name.
 
 For a runnable vertical/horizontal example and atomic direction changes, see
 [Histogram orientation](HISTOGRAM.md).
+
+#### Marker outlines
+
+A marker's stroke is `outline_width` logical pixels (default 1.5), scaled by
+the display and export scale like `point_size`, so a 2x export draws it twice
+as wide (#822; before 0.20 it stayed 1.5 device pixels at every scale).
+`outline_color` (default: the point colour) colours the stroke. A filled shape
+draws no outline unless `outline_color` or `outline_width` is set; then the
+outline is drawn over the fill, centred on the contour, in one fragment, so a
+translucent outline does not double over the fill. `ground` fills the inside
+of an open closed shape (circle, square, triangles, diamond, polygons, star)
+under its stroke; plus, cross and tick have no inside. All three are optional
+in the series style and in each style table row and override, and omitted from
+JSON when unset. A width must be finite and at least 0
+(`RuleKind::MarkerOutlineWidth`); 0 draws a filled shape without an outline.
+The pick, the picked ring, the size legend and the SVG/PDF data marks read the
+same stroke. A streamed series that sets any of the three fields, or draws
+the tick, is refused (`RuleKind::StreamedMarkerPaint`). Box plot outliers and violin points keep their own fixed stroke,
+scaled by the display and export scale.
 
 #### Point colour and size maps
 
@@ -2373,10 +2392,10 @@ pub struct Config {
 | `DataRenderType` | 16종 열거형 | 시리즈가 그리는 것. 종류마다 쓰는 스타일만 가진다. 마커·선·오차 막대·스템은 한 종류 `Xy(XySeries { scatter, line, errors, stem })`(`ErrorBars { x, y, style }`)이고, 행렬 위의 채움·등고선·곡면 모양은 `Field(FieldSeries { matrix, fill, contour, surface })`다. JSON에는 조합마다 키 하나를 쓰며 아래 표에 있다. |
 | `ErrorRef` | `Symmetric { column }` 또는 `Asymmetric { lower, upper }` | 오차 막대 컬럼 참조. Symmetric은 ±σ, Asymmetric은 아래·위 값을 별도 지정 |
 | `DataLineStyleConfig` | `line_style, line_color, line_width, fill?, fill_color?, interpolation` | 선 모양. `fill`은 선 아래(`ToBaseline(y)`) 또는 다른 시리즈까지(`ToSeries(series_id)`) 면을 채우고, `fill_color`는 생략 시 `line_color`의 알파를 1/4로 줄인 색이며, `interpolation`은 `Linear`(기본)·`StepPre`·`StepPost`·`StepMid`다. [면 채움과 계단선](#면-채움과-계단선) 참고 |
-| `DataScatterStyleConfig` | `point_color, point_shape, point_size, point_style_table?, point_style_index_column?, point_style_overrides?, point_color_map?, point_size_map?` | 점 모양. 정밀 모드에서 선택적인 스타일 표·개별 설정으로 색·모양·크기의 전체 또는 일부를 바꿀 수 있다. `point_color_map`은 값 컬럼을 `Config.colorbar`로 색에, `point_size_map`은 값 컬럼을 명시한 범위로 크기에 대응시킨다. [점 색과 크기 매핑](#점-색과-크기-매핑) 참고 |
+| `DataScatterStyleConfig` | `point_color, point_shape, point_size, point_style_table?, point_style_index_column?, point_style_overrides?, point_color_map?, point_size_map?, outline_color?, outline_width?, ground?` | 점 모양. 정밀 모드에서 선택적인 스타일 표·개별 설정으로 색·모양·크기·테두리 색·테두리 두께·바탕의 전체 또는 일부를 바꿀 수 있다. [마커 테두리](#마커-테두리) 참고. `point_color_map`은 값 컬럼을 `Config.colorbar`로 색에, `point_size_map`은 값 컬럼을 명시한 범위로 크기에 대응시킨다. [점 색과 크기 매핑](#점-색과-크기-매핑) 참고 |
 | `DataErrorBarStyleConfig` | `error_bar_color, _width, _cap_size, cap_width, error_bar_style_table?, error_bar_style_index_column?, error_bar_style_overrides?` | 오차 막대 모양. 정밀 모드에서는 선택적인 스타일 표·개별 설정으로 색·몸통 두께·끝선 절반 길이·끝선 두께의 전체 또는 일부를 바꿀 수 있다. |
 | `DataBarStyleConfig` | `fill_color, border_color, border_width, baseline, gap_px, width_ratio, orientation, bar_style_overrides?` | 히스토그램 모양. `width_ratio`는 구간 가운데에 놓인 막대의 너비 비율이다. 개별 설정으로 특정 구간의 채움·외곽선·간격·너비를 바꿀 수 있다. |
-| `ScatterShape` | 열거형 26종 | 원·사각형·방향별 삼각형·마름모·십자·더하기·오각형·육각형·팔각형·별과 내부를 채운 형태 |
+| `ScatterShape` | 열거형 27종 | 원·사각형·방향별 삼각형·마름모·십자·더하기·오각형·육각형·팔각형·별과 내부를 채운 형태, 그리고 `Tick`(마커 높이의 세로 선, 채우지 않음) |
 | `MatrixRef` | `columns, orientation, grid_layout` | `Heatmap` / `Contour` / `HeatmapContour` 시리즈, `RgbImage`의 채널 하나, 격자 벡터의 격자. 등록된 컬럼 ID를 격자 순서대로 나열한다. `orientation`은 `ColumnsAreX`(각 컬럼이 한 x 위치의 y 값들) 또는 `ColumnsAreY`이고, `grid_layout`은 `Edges`(좌표 컬럼이 셀 경계 n + 1개), `Centers`(셀 중심 n개), `Hexagonal`(위가 평평한 육각형의 중심 n개, 헥스빈) 중 하나다. [행렬 필드와 등고선](#행렬-필드와-등고선) 참고 |
 | `FieldFillConfig` | `mode, shading, opacity` | 히트맵 채움. `mode`는 `Continuous` 또는 `Bands`(등고선 레벨 사이 구간마다 한 색), `shading`은 `Flat`(셀마다 한 색) 또는 `Interpolated`(셀 꼭짓점 사이 이중선형 보간)이며, `opacity`는 색상표의 알파에 곱한다 |
 | `ContourConfig` | `levels, line, per_level_color?, labels?` | 등고선. `levels`는 데이터 단위의 명시적 목록(최대 1024개)이다. `contour.set_nice_levels(&colorbar.axis, n)`은 색상 막대 범위 안쪽(양 끝 제외)에 약 `n`개의 깔끔한 레벨을 쓰고(`ContourConfig::nice_levels`는 쓰지 않고 돌려주기만 한다), `contour.set_colormap_colors(&colorbar)`는 색상표에서 `per_level_color`를 채운다 |
@@ -2415,6 +2434,12 @@ pub struct Config {
 | `MonotonicLine(MonotonicLineSeries { group, channel, line })` | line | 단조 x 그룹의 채널 하나. 호스트가 호출마다 빌려 주는 등간격 표본을, 픽셀 열마다 첫·끝·최저·최고 표본을 지나는 선으로 그린다. [MONOTONIC.md](https://github.com/shim9610/figgy/blob/master/crates/model/MONOTONIC.md) 참고 |
 
 세로·가로 설정과 기존 차트의 방향 변경 예제는 [히스토그램 사용법](HISTOGRAM.md)에 있다.
+
+<a id="마커-테두리"></a>
+
+#### 마커 테두리
+
+마커의 선 두께는 `outline_width` 논리 픽셀(기본값 1.5)이며 `point_size`처럼 표시·출력 배율을 곱한다. 그래서 2배 출력에서는 선도 두 배로 굵어진다(#822, 0.20 이전에는 배율과 관계없이 1.5 장치 픽셀이었다). `outline_color`(기본값은 점 색)가 선 색을 정한다. 채운 도형은 `outline_color`나 `outline_width`를 지정했을 때만 테두리를 그리며, 테두리는 채움 위에 윤곽선 중심으로 한 프래그먼트에서 그리므로 반투명 테두리가 채움과 겹쳐 진해지지 않는다. `ground`는 속이 빈 닫힌 도형(원, 사각형, 삼각형, 마름모, 다각형, 별)의 안쪽을 선 아래에 칠한다. 더하기·십자·틱에는 안쪽이 없다. 세 필드는 시리즈 스타일과 스타일 표의 행·개별 설정 모두에서 선택 사항이며, 없으면 JSON에서 생략한다. 두께는 유한한 0 이상이어야 하며(`RuleKind::MarkerOutlineWidth`), 0이면 채운 도형을 테두리 없이 그린다. 피킹, 선택 테두리, 크기 범례, SVG/PDF 데이터 마크가 같은 선을 쓴다. 스트리밍 시리즈가 세 필드 중 하나를 쓰거나 틱을 그리면 거부한다(`RuleKind::StreamedMarkerPaint`). 상자 그림의 이상값과 바이올린의 점은 고정된 선 두께를 유지하되 표시·출력 배율을 곱한다.
 
 <a id="점-색과-크기-매핑"></a>
 

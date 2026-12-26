@@ -87,6 +87,7 @@ pub fn scatter_shape_char(shape: &ScatterShape) -> char {
         ScatterShape::OctagonFilled => '8',
         ScatterShape::Star => '*',
         ScatterShape::StarFilled => '*',
+        ScatterShape::Tick => '|',
     }
 }
 
@@ -226,6 +227,9 @@ mod legend_update_tests {
             // A literal, not `Default`: the model's tests also build
             // without the `helpers` feature (#266).
             xy.scatter = Some(crate::data_config::DataScatterStyleConfig {
+                outline_color: None,
+                outline_width: None,
+                ground: None,
                 point_color: Color::BLACK,
                 point_shape: crate::data_config::ScatterShape::CircleFilled,
                 point_size: 6.0,
@@ -1368,6 +1372,9 @@ mod tests {
         let cfg = SeriesConfig {
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: Some(crate::data_config::DataScatterStyleConfig {
+                    outline_color: None,
+                    outline_width: None,
+                    ground: None,
                     point_color: points,
                     point_shape: ScatterShape::Circle,
                     point_size: 3.0,
@@ -1538,6 +1545,9 @@ mod tests {
         let combined = SeriesConfig {
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: Some(DataScatterStyleConfig {
+                    outline_color: None,
+                    outline_width: None,
+                    ground: None,
                     point_color: red,
                     point_shape: ScatterShape::CircleFilled,
                     point_size: 3.0,

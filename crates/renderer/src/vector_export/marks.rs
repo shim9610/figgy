@@ -33,9 +33,12 @@ pub const VECTOR_MARKS_CHUNK_BYTES: u64 = 4 << 20;
 /// [`SLOT_VEC4S`] vec4s (`VECTOR_EMIT_HEADER_VEC4S` in the shader).
 pub(crate) const HEADER_BYTES: u64 = 256 * 16;
 const SLOT_VEC4S: usize = 16;
-const OUTLINE_SLOTS: usize = 15;
-/// One record: three vec4s (`VECTOR_EMIT_RECORD_VEC4S`).
-pub(crate) const RECORD_BYTES: u64 = 3 * 16;
+const OUTLINE_SLOTS: usize = 16;
+/// One record: five vec4s (`VECTOR_EMIT_RECORD_VEC4S`); a marker record
+/// uses all five (its outline and ground, #821), every other the first
+/// three.
+const RECORD_VEC4S: usize = 5;
+pub(crate) const RECORD_BYTES: u64 = RECORD_VEC4S as u64 * 16;
 /// How many records one chunk holds.
 pub(crate) const CHUNK_RECORDS: u32 =
     ((VECTOR_MARKS_CHUNK_BYTES - HEADER_BYTES) / RECORD_BYTES) as u32;
@@ -105,6 +108,9 @@ const OUTLINE_CIRCLE: u32 = 4;
 const FILLED_BIT: u32 = 256;
 const NO_MARKER: u32 = 0xffff_ffff;
 const RING_SLOT: u32 = 0xffff_fffe;
+/// A marker record's flags (`MARKER_OUTLINED`, `MARKER_OUTLINE_COLOR`).
+const MARKER_OUTLINED: u32 = crate::data_render::MARKER_OUTLINED;
+const MARKER_OUTLINE_COLOR: u32 = crate::data_render::MARKER_OUTLINE_COLOR;
 
 /// The most vertices an outline slot holds.
 const SLOT_VERTICES: usize = SLOT_VEC4S - 1;
@@ -332,6 +338,39 @@ pub(crate) struct Marker<'a> {
     pub(crate) center: [f32; 2],
     pub(crate) kind: MarkerKind<'a>,
     pub(crate) color: Color,
+    /// The outline's colour (#821): a filled shape's outline over its fill
+    /// when `Some`; an open shape's stroke, its `color` when `None`.
+    pub(crate) outline: Option<Color>,
+    /// The ground under an open closed shape's stroke (#821).
+    pub(crate) ground: Option<Color>,
+}
+
+impl Marker<'_> {
+    /// How a shape is painted (#821): its fill, if any, and its stroke's
+    /// colour and width, if any. A filled shape is filled in its colour and
+    /// stroked only with an outline of its own; an open shape (and an open
+    /// plus, cross or tick) is stroked in its outline colour over its
+    /// ground, which only a closed outline has.
+    pub(crate) fn shape_paint(&self) -> Option<(Option<Color>, Option<(Color, f32)>)> {
+        let MarkerKind::Shape {
+            outline,
+            filled,
+            stroke_half,
+            ..
+        } = self.kind
+        else {
+            return None;
+        };
+        let width = 2.0 * stroke_half;
+        Some(if filled && !outline.segments {
+            (Some(self.color), self.outline.map(|c| (c, width)))
+        } else {
+            (
+                self.ground.filter(|_| !outline.segments),
+                Some((self.outline.unwrap_or(self.color), width)),
+            )
+        })
+    }
 }
 
 /// What a [`Marker`] is.
@@ -444,34 +483,41 @@ pub(crate) fn marker_as_paths<O: VectorOut + ?Sized>(out: &mut O, marker: &Marke
             outline,
             radius,
             arm,
-            filled,
             stroke_half,
+            ..
         } => {
+            let Some((fill, stroke)) = marker.shape_paint() else {
+                return;
+            };
             if radius == 0.0 {
                 // The stroke of an outline shrunk to its centre is a disc
                 // of the stroke's half width; a fill covers nothing (as
                 // the SVG writer's `marker`).
-                if !filled || outline.segments {
-                    out.begin_path(PathPaint::Fill(marker.color));
+                if let Some((color, _)) = stroke {
+                    out.begin_path(PathPaint::Fill(color));
                     circle_path(marker.center, stroke_half, &mut |s| out.segment(s));
                     out.end_path();
                 }
                 return;
             }
-            let paint = if filled && !outline.segments {
-                PathPaint::Fill(marker.color)
-            } else {
-                PathPaint::Stroke {
-                    color: marker.color,
-                    width: 2.0 * stroke_half,
+            // The fill (or the ground), then the stroke over it, centred
+            // on the contour as the shader draws them.
+            if let Some(color) = fill {
+                out.begin_path(PathPaint::Fill(color));
+                outline.path(marker.center, radius, arm, &mut |s| out.segment(s));
+                out.end_path();
+            }
+            if let Some((color, width)) = stroke {
+                out.begin_path(PathPaint::Stroke {
+                    color,
+                    width,
                     dash: &[],
                     dash_offset: 0.0,
                     round: false,
-                }
-            };
-            out.begin_path(paint);
-            outline.path(marker.center, radius, arm, &mut |s| out.segment(s));
-            out.end_path();
+                });
+                outline.path(marker.center, radius, arm, &mut |s| out.segment(s));
+                out.end_path();
+            }
         }
         MarkerKind::Ring { radius, width } => {
             out.begin_path(PathPaint::Stroke {
@@ -610,8 +656,10 @@ impl Body {
     /// The body at record `r` of a chunk, or `None` where the bar draws
     /// nothing.
     fn read(chunk: &[u8], r: usize, viewport: MarksViewport) -> Option<Self> {
-        let at = (HEADER_BYTES / 16) as usize + r * 3;
-        let meta = vec4(chunk, at + 4);
+        let at = (HEADER_BYTES / 16) as usize + r * RECORD_VEC4S;
+        // A body spans two records: its second starts one record on.
+        let next = at + RECORD_VEC4S;
+        let meta = vec4(chunk, next + 1);
         if meta[1].to_bits() == 0 {
             return None;
         }
@@ -638,9 +686,9 @@ impl Body {
             scale,
             origin: viewport.pixel(ndc(0.0, 0.0)),
             paint: vec4(chunk, at + 2),
-            extra: vec4(chunk, at + 3),
+            extra: vec4(chunk, next),
             width: meta[0],
-            tail: vec4(chunk, at + 5),
+            tail: vec4(chunk, next + 2),
             notch: [0.0; 4],
             keeps_alpha: true,
             pattern: (0, false, 0.0, 0.0, [0.0; 4]),
@@ -657,7 +705,7 @@ impl Body {
     /// The body with its shape record `r` (`bar_emit_shape`): a box's
     /// notch, whether the fill keeps its alpha, and the fill pattern.
     fn with_notch(mut self, chunk: &[u8], r: usize) -> Self {
-        let at = (HEADER_BYTES / 16) as usize + r * 3;
+        let at = (HEADER_BYTES / 16) as usize + r * RECORD_VEC4S;
         let notch = vec4(chunk, at);
         if notch.iter().all(|v| v.is_finite()) && notch[3] > 0.0 {
             self.notch = notch;
@@ -1001,7 +1049,7 @@ impl Body {
 /// The premultiplied fill of the body under the picked highlight at record
 /// `r` of a chunk (`bar_emit_highlight`'s third record).
 fn under_fill(chunk: &[u8], r: usize) -> [f32; 4] {
-    vec4(chunk, (HEADER_BYTES / 16) as usize + (r + 2) * 3)
+    vec4(chunk, (HEADER_BYTES / 16) as usize + (r + 2) * RECORD_VEC4S)
 }
 
 /// Open a picked bar's emphasis (`HighlightPart::Region`): a clip to the
@@ -1126,10 +1174,12 @@ impl ViolinSegment {
     /// The segment at record `r` of a chunk, or `None` where it draws
     /// nothing.
     fn read(chunk: &[u8], r: usize) -> Option<Self> {
-        let at = (HEADER_BYTES / 16) as usize + r * 3;
+        let at = (HEADER_BYTES / 16) as usize + r * RECORD_VEC4S;
+        // A body spans two records: its second starts one record on.
+        let next = at + RECORD_VEC4S;
         let place = vec4(chunk, at);
-        let frame = vec4(chunk, at + 3);
-        let meta = vec4(chunk, at + 4);
+        let frame = vec4(chunk, next);
+        let meta = vec4(chunk, next + 1);
         if frame[3].to_bits() != 1 {
             return None;
         }
@@ -1146,7 +1196,7 @@ impl ViolinSegment {
             p2n: [meta[0], meta[1]],
             paint: vec4(chunk, at + 1),
             under: vec4(chunk, at + 2),
-            extra: vec4(chunk, at + 5),
+            extra: vec4(chunk, next + 2),
         };
         place
             .iter()
@@ -1510,33 +1560,56 @@ struct MarkerRecord {
     radius: f32,
     word: u32,
     color: Color,
+    /// `(arm, ring stroke, stroke half-width, MARKER_* flags)`.
     extra: [f32; 4],
+    /// The outline colour a filled shape is outlined in, or an open
+    /// shape's stroke of its own (#821).
+    outline: Option<Color>,
+    ground: Option<Color>,
 }
 
 impl MarkerRecord {
     fn read(chunk: &[u8], r: usize, viewport: MarksViewport) -> Option<Self> {
-        let at = (HEADER_BYTES / 16) as usize + r * 3;
+        let at = (HEADER_BYTES / 16) as usize + r * RECORD_VEC4S;
         let place = vec4(chunk, at);
         let word = place[3].to_bits();
         let color = straight(vec4(chunk, at + 1));
-        (word != NO_MARKER && color.a > 0.0).then(|| Self {
+        let extra = vec4(chunk, at + 2);
+        let flags = extra[3].to_bits();
+        let outline_premul = vec4(chunk, at + 3);
+        // The outline of its own (#821): an open shape's stroke defaults to
+        // the colour, a filled shape has none unless outlined.
+        let outline = (flags & MARKER_OUTLINE_COLOR != 0).then(|| straight(outline_premul));
+        let outline = match (outline, flags & MARKER_OUTLINED != 0) {
+            (Some(c), _) => Some(c),
+            (None, true) => Some(color),
+            (None, false) => None,
+        };
+        let ground = Some(straight(vec4(chunk, at + 4))).filter(|g| g.a > 0.0);
+        let shows = color.a > 0.0 || outline.is_some_and(|c| c.a > 0.0) || ground.is_some();
+        (word != NO_MARKER && shows).then(|| Self {
             center: viewport.pixel([place[0], place[1]]),
             radius: place[2],
             word,
             color,
-            extra: vec4(chunk, at + 2),
+            extra,
+            outline,
+            ground,
         })
     }
 
-    /// The record's outline among `shapes`, with whether it is filled.
+    /// The record's outline among `shapes`, with whether it is filled and
+    /// its stroke's half-width: the record's own (#822), or the header's
+    /// default where a record carries none.
     fn outline<'a>(&self, shapes: &'a MarkerShapes) -> Option<(&'a MarkerOutline, bool, f32)> {
         let slot = (self.word & !FILLED_BIT) as usize;
         let outline = shapes.shapes.get(slot)?;
-        Some((
-            outline,
-            self.word & FILLED_BIT != 0,
-            shapes.stroke_half[slot],
-        ))
+        let half = if self.extra[2] > 0.0 {
+            self.extra[2]
+        } else {
+            shapes.stroke_half[slot]
+        };
+        Some((outline, self.word & FILLED_BIT != 0, half))
     }
 }
 
@@ -1579,6 +1652,8 @@ fn write_marker_records(
             center: m.center,
             kind,
             color: m.color,
+            outline: m.outline,
+            ground: m.ground,
         });
     }
 }
@@ -1671,7 +1746,7 @@ fn write_strokes(out: &mut dyn VectorOut, chunk: &[u8], records: u32, viewport: 
     let dash = &dash[..dash_len];
     let header = (HEADER_BYTES / 16) as usize;
     for i in 0..records as usize {
-        let at = header + i * 3;
+        let at = header + i * RECORD_VEC4S;
         let place = vec4(chunk, at);
         let meta = vec4(chunk, at + 1);
         if word(meta[1]) != 1 {
@@ -1751,7 +1826,7 @@ fn write_quads(
     let header = (HEADER_BYTES / 16) as usize;
     let mut open: Option<Color> = None;
     for i in 0..records as usize {
-        let at = header + i * 3;
+        let at = header + i * RECORD_VEC4S;
         let color = straight(vec4(chunk, at + 2));
         let (p, q) = (vec4(chunk, at), vec4(chunk, at + 1));
         let corners = [

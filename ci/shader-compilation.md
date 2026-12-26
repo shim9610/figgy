@@ -4352,6 +4352,72 @@ Peak memory moves by at most 2 MiB, inside the spread.
 | Hexbin, before | 2.07 s (1.95–2.07) | 0.26 s (0.25–0.31) | 0.89 s (0.87–0.92) | 439 MiB (436–442) |
 | Hexbin, after | 2.01 s (1.98–2.02) | 0.26 s (0.25–0.29) | 0.89 s (0.88–0.95) | 438 MiB (436–438) |
 
+## Marker outlines (#821, #822)
+
+The marker fragment (`common/marker.wgsl`) composites the fill or ground
+and the outline from one distance (`marker_paint`) and reads the stroke's
+half-width per draw instead of the constant `STROKE_HALF_PX`; the quad
+margin grows with a wide outline (`marker_quad_margin`, equal to the old
+margin at the default stroke); the tick adds one distance case. The scatter
+style slot grows from 32 to 64 bytes and the override from 48 to 80, the
+mapped vertex output gains four flat locations, vector-emit records grow
+from three to five `vec4`s and the marker outline table gains a slot. No
+binding, bind group layout, entry point or pipeline is added or removed;
+the prewarm contract is regenerated (source keys only). Module sizes (WGSL
+bytes, basic and full sets) that change:
+
+| Module | Basic set | Full set |
+|---|---:|---:|
+| `scatter` | 82,371 → 89,643 | 99,762 → 107,034 |
+| `scatter_genomic` | 73,380 → 80,538 | 90,771 → 97,929 |
+| `scatter_emit` | 82,799 → 91,360 | 100,190 → 108,751 |
+| `bar` | 293,950 → 297,436 | 311,341 → 314,827 |
+| `bar_emit` | 228,147 → 232,652 | 245,538 → 250,043 |
+| `bar_letter` | 201,400 → 204,858 | 218,791 → 222,249 |
+| `bar_range_genomic` | 180,581 → 183,859 | 197,972 → 201,250 |
+| `tile_matrix` | 59,189 → 62,270 | 76,580 → 79,661 |
+| `vector_edges` | 75,340 → 78,256 | 92,731 → 95,647 |
+| `pick_marker` | 116,632 → 120,508 | 134,023 → 137,899 |
+| `pick_marker_line` | 160,973 → 164,849 | 178,364 → 182,240 |
+| `line_emit`, `errorbar_emit` | +116 | +116 |
+| `pick_gate`, `pick_line`, `pick_vector`, `pick_nearest*` | +300 | +300 |
+
+Scenes `points-linear` (1,000 markers, with the SVG and PDF exports with
+data marks) and `box-plots` of `crates/renderer/tests/value_label_measure.rs`
+and `crates/web/tests/value_label_timing.rs`. Before is integration/0.20 at
+cf958652; after is this change. Measured on 2026-12-26: lavapipe (Mesa
+25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release, each run in a fresh
+process, sides interleaved); headed Chromium with SwiftShader under Xvfb
+(release wasm, each run in a fresh browser, sides interleaved). Medians
+(min–max).
+
+lavapipe, 3 runs a side:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame | Peak RSS at the end |
+|---|---:|---:|---:|---:|---:|
+| Points, before | 0.298 s (0.268–0.311) | 0.025 s (0.022–0.028) | 0.319 s (0.307–0.347) | 126 MiB | 183 MiB (183–184) |
+| Points, after | 0.303 s (0.299–0.303) | 0.023 s (0.021–0.027) | 0.316 s (0.310–0.350) | 128 MiB (127–128) | 186 MiB (186–187) |
+| Box plots, before | 0.746 s (0.742–1.011) | 0.025 s (0.024–0.038) | 0.519 s (0.511–0.546) | 146 MiB | 188 MiB |
+| Box plots, after | 0.749 s (0.745–0.869) | 0.030 s (0.029–0.038) | 0.552 s (0.497–0.569) | 147 MiB | 189 MiB (189–190) |
+
+The points scene's first SVG export with marks (which compiles the marker
+emit): 0.303 s (0.270–0.311) before, 0.303 s (0.273–0.326) after; the PDF
+export 0.035 s (0.034–0.045) and 0.041 s (0.037–0.041). The files are the
+same size (SVG 81,168 B, PDF 66,696 B): the default markers write the same
+marks.
+
+Chromium + SwiftShader, `points-linear`, 6 runs a side (two sets of three):
+
+| Side | First frame | Later frame | First pick |
+|---|---:|---:|---:|
+| Before | 798 ms (733–1069) | 138 ms (93–241) | 384 ms (249–478) |
+| After | 827 ms (728–1142) | 162 ms (98–327) | 387 ms (309–507) |
+
+Every median is inside the other side's range. Peak memory grows by 1–3 MiB
+on lavapipe, the size of the larger modules. The GPU process's memory was
+not sampled in this run (no sampler in this container session); the final
+0.20 run's SwiftShader capture covers it.
+
 ## Residue letters and sequence logos (#672, #671)
 
 Three modules change and one is added; no binding or bind group layout

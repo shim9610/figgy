@@ -238,6 +238,10 @@ pub(crate) struct GpuPickSizeMap {
 pub(crate) struct GpuPickScatter<'a> {
     pub(crate) base_radius_px: f32,
     pub(crate) base_shape_id: u32,
+    /// The marker outline's half-width in logical pixels (#822) and whether
+    /// a filled marker is outlined (#821).
+    pub(crate) outline_half_px: f32,
+    pub(crate) outlined: bool,
     /// `Some` only when current precise-mode style mapping is active.
     pub(crate) style_map: Option<GpuPickScatterStyle<'a>>,
     /// `Some` only in precise mode with a `point_size_map`.
@@ -922,7 +926,8 @@ pub(super) struct PickSeriesGpu {
     pub(super) size_base: u32,
     pub(super) size_len: u32,
     pub(super) size_domain: [f32; 4],
-    pub(super) size_px: [f32; 2],
+    /// (min px, max px, outline half-width px, 1 when outlined), logical.
+    pub(super) size_px: [f32; 4],
     pub(super) query_params: wgpu::Buffer,
     pub(super) gate_masks: wgpu::Buffer,
     pub(super) workgroup_candidates: wgpu::Buffer,
@@ -1102,8 +1107,15 @@ pub(super) fn style_max_extent(
     if let Some(size_map) = scatter.size_map.as_ref() {
         maximum_radius = maximum_radius.max(nonnegative(size_map.max_px));
     }
+    // The outline reaches past the contour by its half-width, and the quad
+    // margin grows with it (`marker_quad_margin`): the reach adds what the
+    // widest half-width needs past the fixed quad margin the query adds
+    // (#821, #822), nothing at the default stroke.
+    let mut maximum_half = nonnegative(scatter.outline_half_px);
+    let past_margin =
+        |half: f32| (half + 1.25 - crate::data_render::MARKER_QUAD_MARGIN_PX).max(0.0);
     let Some(map) = scatter.style_map.as_ref() else {
-        return Ok(maximum_radius * maximum_scale);
+        return Ok(maximum_radius * maximum_scale + past_margin(maximum_half));
     };
 
     if map.style_meta.style_count as usize > map.style_slots.len() {
@@ -1141,6 +1153,9 @@ pub(super) fn style_max_extent(
             })?;
             maximum_scale = maximum_scale.max(shape_scale(shape));
         }
+        if mask & crate::data_render::STYLE_MASK_OUTLINE_WIDTH != 0 {
+            maximum_half = maximum_half.max(nonnegative(meta[3]));
+        }
         Ok(())
     };
     for slot in &map.style_slots[..map.style_meta.style_count as usize] {
@@ -1153,5 +1168,5 @@ pub(super) fn style_max_extent(
     // Radius and shape changes may originate in different table/override
     // rows. Their product is deliberately a cross-product upper bound; the
     // final exact pass still applies rows in production order.
-    Ok(maximum_radius * maximum_scale)
+    Ok(maximum_radius * maximum_scale + past_margin(maximum_half))
 }

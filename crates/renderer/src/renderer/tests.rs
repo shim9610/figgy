@@ -7778,6 +7778,32 @@ fn streamed_series_are_rejected_per_family() {
             RuleKind::StreamedPointMaps,
         ),
         (
+            "marker outline",
+            base.clone(),
+            {
+                let mut series = value_mapped_scatter_series("stream", None, None);
+                if let DataRenderType::Xy(xy) = &mut series.render_type {
+                    let scatter = xy.scatter.take().unwrap();
+                    xy.scatter = Some(scatter.with_outline_color(Some(Color::BLACK)));
+                }
+                series
+            },
+            RuleKind::StreamedMarkerPaint,
+        ),
+        (
+            "tick",
+            base.clone(),
+            {
+                let mut series = value_mapped_scatter_series("stream", None, None);
+                if let DataRenderType::Xy(xy) = &mut series.render_type {
+                    let scatter = xy.scatter.take().unwrap();
+                    xy.scatter = Some(scatter.with_point_shape(crate::ScatterShape::Tick));
+                }
+                series
+            },
+            RuleKind::StreamedMarkerPaint,
+        ),
+        (
             "stems",
             base.clone(),
             stems,

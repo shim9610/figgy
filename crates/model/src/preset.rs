@@ -991,6 +991,9 @@ mod tests {
             highlight_rows: None,
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: Some(DataScatterStyleConfig {
+                    outline_color: None,
+                    outline_width: None,
+                    ground: None,
                     point_color: Color::BLACK,
                     point_shape: ScatterShape::Circle,
                     point_size: 4.0,

@@ -89,13 +89,15 @@ fn vs_3d_mapped_pick(in: VsZMappedIn, @builtin(instance_index) inst: u32) -> VsM
     out.radius_px = v.radius_px;
     out.shape_id = v.shape_id;
     out.index = inst;
+    out.half = v.half;
+    out.paint_flags = v.paint_flags;
     return out;
 }
 
 /// The ID pick of a mapped 3D marker (see `fs_3d_pick`).
 @fragment
 fn fs_3d_mapped_pick(in: VsMappedPickOut) -> @location(0) vec4<u32> {
-    if (mapped_marker_alpha(in.local_pos, in.radius_px, in.shape_id) < 0.5) {
+    if (mapped_marker_alpha(in.local_pos, in.radius_px, in.shape_id, in.half, in.paint_flags) < 0.5) {
         discard;
     }
     return vec4<u32>(view3d_pick_id(), 1u, in.index, 0u);
@@ -154,7 +156,7 @@ fn vs_sketch(in: VsIn, @builtin(instance_index) inst: u32) -> VsSketchOut {
 
     let wobble = sketch_marker_wobble_px(transform.style_params[0].x, style.point_radius_px);
     let half_px = visual_shape_radius(base_shape_id(style.shape_id), style.point_radius_px)
-        + QUAD_MARGIN_PX
+        + marker_quad_margin(style.cap_width_px)
         + wobble;
     let world = center_ndc + in.quad_pos * (half_px * transform.pixel_to_ndc);
 
@@ -179,17 +181,17 @@ fn fs_sketch(in: VsSketchOut) -> @location(0) vec4<f32> {
     let base = base_shape_id(style.shape_id);
     let visual_r = visual_shape_radius(base, r);
     // Pixel-space position — same expanded scale as the vs_sketch quad.
-    let p = in.local_pos * (visual_r + QUAD_MARGIN_PX + in.wobble_px);
+    let paint = style_marker_paint();
+    let p = in.local_pos * (visual_r + marker_quad_margin(paint.half) + in.wobble_px);
 
     let d = sketch_marker_distance(base, p, visual_r, filled, in.wobble_px, in.seed_inst);
 
     let aa = max(fwidth(d), MARKER_AA_MIN_PX);
-    let edge = marker_edge(d, filled);
-    let alpha = 1.0 - smoothstep(-aa, aa, edge);
-    if (alpha <= 0.0) {
+    let color = marker_paint(d, aa, base, filled, paint);
+    if (color.a <= 0.0) {
         discard;
     }
-    return style.color_premul * alpha;
+    return color;
 }
 
 @vertex

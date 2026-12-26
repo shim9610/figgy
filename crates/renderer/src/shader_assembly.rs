@@ -1597,6 +1597,20 @@ mod tests {
             ("STYLE_MASK_SHAPE", dr::STYLE_MASK_SHAPE),
             ("PICK_STYLE_MASK_RADIUS", dr::STYLE_MASK_RADIUS),
             ("PICK_STYLE_MASK_SHAPE", dr::STYLE_MASK_SHAPE),
+            ("STYLE_MASK_OUTLINE_COLOR", dr::STYLE_MASK_OUTLINE_COLOR),
+            ("STYLE_MASK_OUTLINE_WIDTH", dr::STYLE_MASK_OUTLINE_WIDTH),
+            ("STYLE_MASK_GROUND", dr::STYLE_MASK_GROUND),
+            (
+                "PICK_STYLE_MASK_OUTLINE_COLOR",
+                dr::STYLE_MASK_OUTLINE_COLOR,
+            ),
+            (
+                "PICK_STYLE_MASK_OUTLINE_WIDTH",
+                dr::STYLE_MASK_OUTLINE_WIDTH,
+            ),
+            ("MARKER_OUTLINED", dr::MARKER_OUTLINED),
+            ("MARKER_OUTLINE_COLOR", dr::MARKER_OUTLINE_COLOR),
+            ("RING_OUTLINED", dr::RING_OUTLINED),
             ("MATERIAL_FLAT", dr::MATERIAL_FLAT),
             ("MATERIAL_MATTE", dr::MATERIAL_MATTE),
             ("MATERIAL_CERAMIC", dr::MATERIAL_CERAMIC),
@@ -1892,6 +1906,7 @@ mod tests {
             PointValueMapParamsGpu, PrimitiveStyle, ScatterStyleMapMeta, ScatterStyleOverrideGpu,
             ScatterStyleSlotGpu, ScatterTransform,
         };
+        use crate::data_render::{ErrorBarStyleOverrideGpu, ErrorBarStyleSlotGpu};
         use crate::gpu_contour::{AnchorParamsGpu, LabelAnchorGpu, LabelParamsGpu};
         use crate::gpu_data_pick::{DataPickCandidateGpu, DataPickQueryGpu};
         use crate::gpu_pick::types::{PickCandidateGpu, PickQueryParamsGpu};
@@ -1922,11 +1937,23 @@ mod tests {
             .with(module, wgsl)
         };
         let slot = |module, wgsl| {
-            mirror!("", "", ScatterStyleSlotGpu { color_premul }; "params" = meta + 0)
-                .with(module, wgsl)
+            mirror!("", "", ScatterStyleSlotGpu { color_premul, outline_premul, ground_premul };
+                "params" = meta + 0)
+            .with(module, wgsl)
         };
         let over = |module, wgsl| {
-            mirror!("", "", ScatterStyleOverrideGpu { point_index, color_premul };
+            mirror!("", "", ScatterStyleOverrideGpu {
+                point_index, color_premul, outline_premul, ground_premul
+            };
+                "_pad0" = _pad + 0, "_pad1" = _pad + 4, "_pad2" = _pad + 8, "params" = meta + 0)
+            .with(module, wgsl)
+        };
+        let bar_slot = |module, wgsl| {
+            mirror!("", "", ErrorBarStyleSlotGpu { color_premul }; "params" = meta + 0)
+                .with(module, wgsl)
+        };
+        let bar_over = |module, wgsl| {
+            mirror!("", "", ErrorBarStyleOverrideGpu { point_index, color_premul };
                 "_pad0" = _pad + 0, "_pad1" = _pad + 4, "_pad2" = _pad + 8, "params" = meta + 0)
             .with(module, wgsl)
         };
@@ -2105,14 +2132,14 @@ mod tests {
             slot("scatter", "ScatterStyleSlot"),
             over("scatter", "ScatterStyleOverride"),
             meta("scatter", "ScatterStyleMapMeta"),
-            slot("errorbar", "ErrorBarStyleSlot"),
-            over("errorbar", "ErrorBarStyleOverride"),
+            bar_slot("errorbar", "ErrorBarStyleSlot"),
+            bar_over("errorbar", "ErrorBarStyleOverride"),
             meta("errorbar", "ErrorBarStyleMapMeta"),
             slot("pick_marker", "PickScatterStyleSlot"),
             over("pick_marker", "PickScatterStyleOverride"),
             // The error-bar rows share the marker rows' buffers and bytes.
-            slot("pick_marker", "ErrorBarStyleSlot"),
-            slot("pick_marker_line", "ErrorBarStyleSlot"),
+            bar_slot("pick_marker", "ErrorBarStyleSlot"),
+            bar_slot("pick_marker_line", "ErrorBarStyleSlot"),
             mirror!(
                 "bar",
                 "BarStyleSlot",

@@ -63,7 +63,7 @@ fn fs_box_plot(in: BoxVsOut) -> @location(0) vec4<f32> {
         return c;
     }
     if (in.draws == BOX_DRAW_MARKER) {
-        let alpha = 1.0 - smoothstep(-aa, aa, marker_edge(d, filled));
+        let alpha = 1.0 - smoothstep(-aa, aa, marker_edge(d, filled, in.metrics.z));
         if (alpha <= 0.0) {
             discard;
         }

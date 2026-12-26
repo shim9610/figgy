@@ -527,12 +527,16 @@ mod tests {
             &[ScatterStyleSlotGpu {
                 color_premul: [1.0, 0.0, 0.0, 1.0],
                 meta: [3.0, 0.0, 1.0, 0.0],
+                outline_premul: [0.0; 4],
+                ground_premul: [0.0; 4],
             }],
             &[ScatterStyleOverrideGpu {
                 point_index: 17,
                 _pad: [0; 3],
                 color_premul: [0.0, 1.0, 0.0, 1.0],
                 meta: [3.0, 0.0, 1.0, 0.0],
+                outline_premul: [0.0; 4],
+                ground_premul: [0.0; 4],
             }],
             ScatterStyleMapMeta {
                 style_count: 1,

@@ -11,20 +11,21 @@
 // count, flags, STROKE_HALF_PX, 0)` as u32 bits for the first two; each
 // vertex after it is `(u.x, u.y, v.x, v.y)`, the point `radius * u + arm *
 // v` in the marker's y-up frame. A marker record is `(ndc.x, ndc.y,
-// radius, slot word)`, the premultiplied colour and `(arm, ring stroke, 0,
-// 0)`.
+// radius, slot word)`, the premultiplied colour, `(arm, ring stroke,
+// stroke half-width, MARKER_* flags)`, the premultiplied outline colour and
+// the premultiplied ground (#821, #822).
 
 const VECTOR_EMIT_SLOT_VEC4S: u32 = 16u;
-const VECTOR_EMIT_OUTLINE_SLOTS: u32 = 15u;
+const VECTOR_EMIT_OUTLINE_SLOTS: u32 = 16u;
 
 // Outline flags: a closed polygon, pairs of points as separate segments, a
 // circle (no vertices).
 const OUTLINE_POLYGON: u32 = 1u;
 const OUTLINE_SEGMENTS: u32 = 2u;
 const OUTLINE_CIRCLE: u32 = 4u;
-// The slots of the filled plus and the filled cross, after the 13 bases.
-const OUTLINE_PLUS_FILLED: u32 = 13u;
-const OUTLINE_CROSS_FILLED: u32 = 14u;
+// The slots of the filled plus and the filled cross, after the 14 bases.
+const OUTLINE_PLUS_FILLED: u32 = 14u;
+const OUTLINE_CROSS_FILLED: u32 = 15u;
 // A record's slot word: the slot, the filled bit, or no marker.
 const EMIT_FILLED_BIT: u32 = 256u;
 const EMIT_NO_MARKER: u32 = 0xffffffffu;
@@ -115,6 +116,10 @@ fn emit_outlines() {
         emit_vertex(12u, k, star_vertex(k, 1.0), z);
     }
     emit_slot(12u, 10u, OUTLINE_POLYGON);
+    // The tick (#821): one upright segment.
+    emit_vertex(13u, 0u, vec2<f32>(0.0, -1.0), z);
+    emit_vertex(13u, 1u, vec2<f32>(0.0, 1.0), z);
+    emit_slot(13u, 2u, OUTLINE_SEGMENTS);
     emit_plus_filled(OUTLINE_PLUS_FILLED, 0.0);
     // `sd_plus_filled(rotate2(p, π/4))`: the plus turned by -π/4.
     emit_plus_filled(OUTLINE_CROSS_FILLED, -0.25 * MARKER_PI);
@@ -137,12 +142,22 @@ fn emit_slot_word(shape_id: u32) -> u32 {
 }
 
 // A record: the centre (NDC) and radius, the slot word, the colour and
-// the extra floats.
+// the extra floats, with the default stroke and no outline or ground of
+// their own.
 fn emit_record(i: u32, a: vec3<f32>, word: u32, color: vec4<f32>, extra: vec4<f32>) {
+    emit_marker_record(i, a, word, color, extra, MarkerPaint(color, color, vec4<f32>(0.0), extra.z, 0u));
+}
+
+// A marker record with its paint (#821, #822): `extra.z` and `extra.w`
+// carry the stroke's half-width and the `MARKER_*` flags, then the outline
+// colour and the ground.
+fn emit_marker_record(i: u32, a: vec3<f32>, word: u32, color: vec4<f32>, extra: vec4<f32>, paint: MarkerPaint) {
     let at = emit_record_vec4(i);
     emit_out[at] = vec4<u32>(bitcast<vec3<u32>>(a), word);
     emit_out[at + 1u] = bitcast<vec4<u32>>(color);
-    emit_out[at + 2u] = bitcast<vec4<u32>>(extra);
+    emit_out[at + 2u] = vec4<u32>(bitcast<vec2<u32>>(extra.xy), bitcast<u32>(paint.half), paint.flags);
+    emit_out[at + 3u] = bitcast<vec4<u32>>(paint.outline);
+    emit_out[at + 4u] = bitcast<vec4<u32>>(paint.ground);
 }
 
 fn emit_none(i: u32) {

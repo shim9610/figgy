@@ -27,10 +27,16 @@ struct VsOut {
 // `point_radius_px` is the circle reference radius; non-circular shapes are
 // normalized below so the same marker size has a similar visual weight.
 // Outline
-// strokes are centered on the shape contour, so they reach up to
-// STROKE_HALF_PX plus the AA feather (~1 px) beyond the radius; without
-// the margin the quad edge would clip them. fs_main must reconstruct
-// pixel coordinates with this same expanded scale.
+// strokes are centered on the shape contour, so they reach up to the
+// stroke's half-width plus the AA feather (~1 px) beyond the radius; the
+// margin is `marker_quad_margin` of that half-width, so the quad edge never
+// clips them. fs_main must reconstruct pixel coordinates with this same
+// expanded scale.
+//
+// The precise marker's paint (#821, #822) is in `Style`'s lanes a marker
+// does not otherwise read: `cap_width_px` the stroke's half-width in
+// pixels at the render scale, `dash[0]` the outline colour and `dash[1]` the
+// ground (premultiplied), `primitive_flags` the `MARKER_*` bits.
 
 // A ternary chart's markers (`Config.ternary`): the third component at
 // slot 3, the marker placed at `ternary_ndc`.
@@ -57,8 +63,8 @@ fn scatter_vertex_clip(in: VsIn, valid: bool, clip: vec4<f32>) -> VsOut {
         masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
         return masked;
     }
-    let half_px =
-        visual_shape_radius(base_shape_id(style.shape_id), style.point_radius_px) + QUAD_MARGIN_PX;
+    let half_px = visual_shape_radius(base_shape_id(style.shape_id), style.point_radius_px)
+        + marker_quad_margin(style.cap_width_px);
     let world = clip.xy + in.quad_pos * (half_px * transform.pixel_to_ndc) * clip.w;
 
     var out: VsOut;
@@ -70,8 +76,15 @@ fn scatter_vertex_clip(in: VsIn, valid: bool, clip: vec4<f32>) -> VsOut {
     return out;
 }
 
+/// The precise marker's paint: the series' colour, outline, ground and
+/// stroke (#821, #822), from `Style`'s marker lanes.
+fn style_marker_paint() -> MarkerPaint {
+    return MarkerPaint(style.color_premul, style.dash[0], style.dash[1], style.cap_width_px, style.primitive_flags);
+}
+
 // The precise marker's coverage at `local_pos` (the quad's -1..1 frame):
-// the marker shape of `Style` as an analytic distance, antialiased.
+// the marker shape of `Style` as an analytic distance, antialiased, out to
+// its outline. The 3D pick's half-coverage test.
 fn precise_marker_alpha(local_pos: vec2<f32>) -> f32 {
     let r = style.point_radius_px;
     let filled = shape_is_filled(style.shape_id);
@@ -79,14 +92,12 @@ fn precise_marker_alpha(local_pos: vec2<f32>) -> f32 {
     let visual_r = visual_shape_radius(base, r);
     // Pixel-space position — same expanded scale as the vs_main quad, so
     // one unit here is one screen pixel.
-    let p = local_pos * (visual_r + QUAD_MARGIN_PX);
+    let p = local_pos * (visual_r + marker_quad_margin(style.cap_width_px));
 
     let d = shape_distance(base, p, visual_r, filled);
     let aa = max(fwidth(d), MARKER_AA_MIN_PX);
-    // Filled: cover d < 0. Outline/Cross: ~1.5 px stroke centered on the
-    // d == 0 contour.
-    let edge = marker_edge(d, filled);
-    return 1.0 - smoothstep(-aa, aa, edge);
+    let outlined = (style.primitive_flags & MARKER_OUTLINED) != 0u;
+    return 1.0 - smoothstep(-aa, aa, marker_hit_edge(d, filled, outlined, style.cap_width_px));
 }
 
 /// A marker's fragment: `fs_main`, and `fs_3d` before the depth cue.
@@ -94,11 +105,18 @@ fn marker_fragment(in: VsOut) -> vec4<f32> {
     if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
         discard;
     }
-    let alpha = precise_marker_alpha(in.local_pos);
-    if (alpha <= 0.0) {
+    let paint = style_marker_paint();
+    let filled = shape_is_filled(style.shape_id);
+    let base = base_shape_id(style.shape_id);
+    let visual_r = visual_shape_radius(base, style.point_radius_px);
+    let p = in.local_pos * (visual_r + marker_quad_margin(paint.half));
+    let d = shape_distance(base, p, visual_r, filled);
+    let aa = max(fwidth(d), MARKER_AA_MIN_PX);
+    let color = marker_paint(d, aa, base, filled, paint);
+    if (color.a <= 0.0) {
         discard;
     }
-    return style.color_premul * alpha;
+    return color;
 }
 
 // ──────────────── 3D chart entries (#132) ────────────────
@@ -154,9 +172,14 @@ struct VsMappedIn {
     @location(5) size_value: vec2<f32>,
 };
 
+// `params` is (radius px, shape id, mask bits, outline half-width px);
+// `outline_premul` and `ground_premul` are the outline's and the ground's
+// colours (#821), each under its mask bit.
 struct ScatterStyleSlot {
     color_premul: vec4<f32>,
     params: vec4<f32>,
+    outline_premul: vec4<f32>,
+    ground_premul: vec4<f32>,
 };
 
 struct ScatterStyleOverride {
@@ -169,6 +192,8 @@ struct ScatterStyleOverride {
     _pad2: u32,
     color_premul: vec4<f32>,
     params: vec4<f32>,
+    outline_premul: vec4<f32>,
+    ground_premul: vec4<f32>,
 };
 
 struct ScatterStyleMapMeta {
@@ -261,6 +286,11 @@ struct ResolvedMappedStyle {
     color_premul: vec4<f32>,
     radius_px: f32,
     shape_id: u32,
+    // The marker's outline and ground (#821), as `MarkerPaint`'s.
+    outline_premul: vec4<f32>,
+    ground_premul: vec4<f32>,
+    half: f32,
+    flags: u32,
 };
 
 struct VsMappedOut {
@@ -272,11 +302,19 @@ struct VsMappedOut {
     @location(4) polar_px: vec2<f32>,
     @location(5) @interpolate(flat) polar_limits: vec4<f32>,
     @location(6) @interpolate(flat) polar_sector: vec4<f32>,
+    @location(7) @interpolate(flat) outline_premul: vec4<f32>,
+    @location(8) @interpolate(flat) ground_premul: vec4<f32>,
+    @location(9) @interpolate(flat) half: f32,
+    @location(10) @interpolate(flat) paint_flags: u32,
 };
 
 const STYLE_MASK_COLOR: u32 = 1u;
 const STYLE_MASK_RADIUS: u32 = 2u;
 const STYLE_MASK_SHAPE: u32 = 4u;
+// The slot sets the outline colour, the outline width, the ground (#821).
+const STYLE_MASK_OUTLINE_COLOR: u32 = 8u;
+const STYLE_MASK_OUTLINE_WIDTH: u32 = 16u;
+const STYLE_MASK_GROUND: u32 = 32u;
 
 fn valid_style_index(v: f32) -> bool {
     return v >= 0.0 && v <= 16777216.0 && abs(v - round(v)) <= 0.001;
@@ -294,6 +332,17 @@ fn apply_style_slot(base: ResolvedMappedStyle, slot: ScatterStyleSlot) -> Resolv
     if ((mask & STYLE_MASK_SHAPE) != 0u) {
         out.shape_id = u32(max(slot.params.y, 0.0));
     }
+    if ((mask & STYLE_MASK_OUTLINE_COLOR) != 0u) {
+        out.outline_premul = slot.outline_premul;
+        out.flags = out.flags | MARKER_OUTLINED | MARKER_OUTLINE_COLOR;
+    }
+    if ((mask & STYLE_MASK_OUTLINE_WIDTH) != 0u) {
+        out.half = max(slot.params.w, 0.0);
+        out.flags = out.flags | MARKER_OUTLINED;
+    }
+    if ((mask & STYLE_MASK_GROUND) != 0u) {
+        out.ground_premul = slot.ground_premul;
+    }
     return out;
 }
 
@@ -306,7 +355,15 @@ fn resolve_mapped_style(
     color_value: vec2<f32>,
     size_value: vec2<f32>,
 ) -> ResolvedMappedStyle {
-    var out = ResolvedMappedStyle(style.color_premul, style.point_radius_px, style.shape_id);
+    var out = ResolvedMappedStyle(
+        style.color_premul,
+        style.point_radius_px,
+        style.shape_id,
+        style.dash[0],
+        style.dash[1],
+        style.cap_width_px,
+        style.primitive_flags,
+    );
     let point_index = inst + scatter_style_meta._pad;
 
     if (scatter_style_meta.has_index != 0u && valid_style_index(style_index)) {
@@ -326,7 +383,7 @@ fn resolve_mapped_style(
     for (var i = 0u; i < scatter_style_meta.override_count; i = i + 1u) {
         let ov = scatter_style_overrides[i];
         if (ov.point_index == point_index) {
-            out = apply_style_slot(out, ScatterStyleSlot(ov.color_premul, ov.params));
+            out = apply_style_slot(out, ScatterStyleSlot(ov.color_premul, ov.params, ov.outline_premul, ov.ground_premul));
         }
     }
     return out;
@@ -367,8 +424,8 @@ fn mapped_vertex_clip(in: VsMappedIn, inst: u32, valid: bool, clip: vec4<f32>) -
         hidden.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
         return hidden;
     }
-    let half_px =
-        visual_shape_radius(base_shape_id(resolved.shape_id), resolved.radius_px) + QUAD_MARGIN_PX;
+    let half_px = visual_shape_radius(base_shape_id(resolved.shape_id), resolved.radius_px)
+        + marker_quad_margin(resolved.half);
     let world = clip.xy + in.quad_pos * (half_px * transform.pixel_to_ndc) * clip.w;
 
     var out: VsMappedOut;
@@ -380,21 +437,26 @@ fn mapped_vertex_clip(in: VsMappedIn, inst: u32, valid: bool, clip: vec4<f32>) -
     out.color_premul = resolved.color_premul;
     out.radius_px = resolved.radius_px;
     out.shape_id = resolved.shape_id;
+    out.outline_premul = resolved.outline_premul;
+    out.ground_premul = resolved.ground_premul;
+    out.half = resolved.half;
+    out.paint_flags = resolved.flags;
     return out;
 }
 
-// The mapped marker's coverage at `local_pos` for its resolved radius and
-// shape, antialiased.
-fn mapped_marker_alpha(local_pos: vec2<f32>, radius_px: f32, shape_id: u32) -> f32 {
+// The mapped marker's coverage at `local_pos` for its resolved radius,
+// shape and stroke, antialiased, out to its outline. The 3D pick's
+// half-coverage test.
+fn mapped_marker_alpha(local_pos: vec2<f32>, radius_px: f32, shape_id: u32, half: f32, flags: u32) -> f32 {
     let filled = shape_is_filled(shape_id);
     let base = base_shape_id(shape_id);
     let visual_r = visual_shape_radius(base, radius_px);
-    let p = local_pos * (visual_r + QUAD_MARGIN_PX);
+    let p = local_pos * (visual_r + marker_quad_margin(half));
 
     let d = shape_distance(base, p, visual_r, filled);
     let aa = max(fwidth(d), MARKER_AA_MIN_PX);
-    let edge = marker_edge(d, filled);
-    return 1.0 - smoothstep(-aa, aa, edge);
+    let outlined = (flags & MARKER_OUTLINED) != 0u;
+    return 1.0 - smoothstep(-aa, aa, marker_hit_edge(d, filled, outlined, half));
 }
 
 /// A mapped marker's fragment: `fs_mapped`, and `fs_3d_mapped` before the
@@ -403,11 +465,18 @@ fn mapped_marker_fragment(in: VsMappedOut) -> vec4<f32> {
     if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
         discard;
     }
-    let alpha = mapped_marker_alpha(in.local_pos, in.radius_px, in.shape_id);
-    if (alpha <= 0.0) {
+    let paint = MarkerPaint(in.color_premul, in.outline_premul, in.ground_premul, in.half, in.paint_flags);
+    let filled = shape_is_filled(in.shape_id);
+    let base = base_shape_id(in.shape_id);
+    let visual_r = visual_shape_radius(base, in.radius_px);
+    let p = in.local_pos * (visual_r + marker_quad_margin(in.half));
+    let d = shape_distance(base, p, visual_r, filled);
+    let aa = max(fwidth(d), MARKER_AA_MIN_PX);
+    let color = marker_paint(d, aa, base, filled, paint);
+    if (color.a <= 0.0) {
         discard;
     }
-    return in.color_premul * alpha;
+    return color;
 }
 
 // A 3D chart's mapped markers (#132): the height at slot 6.
@@ -442,6 +511,9 @@ struct VsMappedPickOut {
     @location(1) radius_px: f32,
     @location(2) @interpolate(flat) shape_id: u32,
     @location(3) @interpolate(flat) index: u32,
+    // The marker's stroke half-width and `MARKER_*` flags (#821, #822).
+    @location(4) @interpolate(flat) half: f32,
+    @location(5) @interpolate(flat) paint_flags: u32,
 };
 
 // The picked ring's marker mode (`Style.primitive_flags` of the ring entry):
@@ -451,12 +523,16 @@ const RING_MARKER_PRECISE: u32 = 0u;
 const RING_MARKER_SKETCH: u32 = 1u;
 const RING_MARKER_PLANET: u32 = 2u;
 const RING_MARKER_STAR: u32 = 3u;
+// The ring's `Style.primitive_flags` bit: the series outlines its filled
+// markers (#821), so the ring reaches past the outline.
+const RING_OUTLINED: u32 = 4u;
 
 /// The farthest a precise marker of `shape_id` and radius `r` covers from its
 /// centre: the circumradius of its contour (`shape_distance` at the visual
 /// radius, sized like `visual_shape_radius`), plus the stroke half-width for
-/// an outline or an open plus or cross. `marker_edge <= 0` lies within it.
-fn marker_extent_px(shape_id: u32, r: f32) -> f32 {
+/// an outline, an open plus, cross or tick, or a filled shape `outlined`
+/// (#821). `marker_hit_edge <= 0` lies within it.
+fn marker_extent_px(shape_id: u32, r: f32, half: f32, outlined: bool) -> f32 {
     let filled = shape_is_filled(shape_id);
     let base = base_shape_id(shape_id);
     let rv = visual_shape_radius(base, max(r, 0.0));
@@ -479,14 +555,14 @@ fn marker_extent_px(shape_id: u32, r: f32) -> f32 {
         }
         default: {} // circle, triangles, diamond, polygons, star: vertices on rv
     }
-    return extent + select(STROKE_HALF_PX, 0.0, filled);
+    return extent + select(half, 0.0, filled && !outlined);
 }
 
 /// How far the marker the chart's draw style paints at instance `inst`
 /// reaches from its centre, on the envelope the picker picks (SHADER_COMMON.md
 /// §5.7): the precise contour, grown by the sketch wobble; a Milkyway
 /// planet's disc, rim glow and ring band; a Constellation star's sprite disc.
-fn ring_marker_extent_px(shape_id: u32, r: f32, inst: u32) -> f32 {
+fn ring_marker_extent_px(shape_id: u32, r: f32, half: f32, outlined: bool, inst: u32) -> f32 {
     let mode = style.primitive_flags & 3u;
     if (mode == RING_MARKER_STAR) {
         let star = constellation_star_radius(r, styled_point_index(inst), style.series_salt);
@@ -506,7 +582,7 @@ fn ring_marker_extent_px(shape_id: u32, r: f32, inst: u32) -> f32 {
         let screen = reach * quad / (r_planet * PLANET_QUAD_EXTENT + QUAD_MARGIN_PX);
         return min(screen, quad * sqrt(2.0));
     }
-    let extent = marker_extent_px(shape_id, r);
+    let extent = marker_extent_px(shape_id, r, half, outlined);
     if (mode == RING_MARKER_SKETCH) {
         return extent + sketch_marker_wobble_px(transform.style_params[0].x, r);
     }
@@ -524,8 +600,9 @@ struct VsPickRingOut {
 
 // The picked ring: a circle `radius_extra_px` (`Style.cap_half_px`) outside
 // the marker the chart draws at that point (`ring_marker_extent_px` of the
-// marker radius `Style.point_radius_px` and shape `Style.shape_id`, both at
-// the render scale).
+// marker radius `Style.point_radius_px`, shape `Style.shape_id` and stroke
+// half-width `Style.cap_width_px`, all at the render scale, and whether a
+// filled marker is outlined, `RING_OUTLINED` of `Style.primitive_flags`).
 
 // The ring's vertex around the marker at `center_ndc`.
 fn ring_vertex(in: VsIn, inst: u32, valid: bool, center_ndc: vec2<f32>) -> VsPickRingOut {
@@ -535,7 +612,8 @@ fn ring_vertex(in: VsIn, inst: u32, valid: bool, center_ndc: vec2<f32>) -> VsPic
         masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
         return masked;
     }
-    let radius = max(ring_marker_extent_px(style.shape_id, style.point_radius_px, inst) + style.cap_half_px, 0.0);
+    let outlined = (style.primitive_flags & RING_OUTLINED) != 0u;
+    let radius = max(ring_marker_extent_px(style.shape_id, style.point_radius_px, style.cap_width_px, outlined, inst) + style.cap_half_px, 0.0);
     let half_px = radius + max(style.line_width_px, 0.0) * 0.5 + QUAD_MARGIN_PX;
     let world = center_ndc + in.quad_pos * (half_px * transform.pixel_to_ndc);
 
@@ -570,7 +648,10 @@ fn mapped_ring_vertex(in: VsMappedIn, inst: u32, valid: bool, center_ndc: vec2<f
     // The ring entries use style.cap_half_px as radius_extra_px. The
     // errorbar shader is not involved in this pipeline, so the slot is local
     // to this decoration entry.
-    let radius = max(ring_marker_extent_px(resolved.shape_id, resolved.radius_px, inst) + style.cap_half_px, 0.0);
+    // The mapped marker's own stroke: a slot may widen it or outline a
+    // filled shape; otherwise the ring style's.
+    let outlined = (resolved.flags & MARKER_OUTLINED) != 0u || (style.primitive_flags & RING_OUTLINED) != 0u;
+    let radius = max(ring_marker_extent_px(resolved.shape_id, resolved.radius_px, resolved.half, outlined, inst) + style.cap_half_px, 0.0);
     let half_px = radius + max(style.line_width_px, 0.0) * 0.5 + QUAD_MARGIN_PX;
     let world = center_ndc + in.quad_pos * (half_px * transform.pixel_to_ndc);
 

@@ -538,7 +538,10 @@ impl Renderer {
             &[],
             &[],
         )?;
-        let neutral_style_map = data_render::create_scatter_style_map(
+        let neutral_style_map = data_render::create_scatter_style_map::<
+            data_render::ScatterStyleSlotGpu,
+            data_render::ScatterStyleOverrideGpu,
+        >(
             device,
             &self.per_point_style_map_bgl,
             &[],

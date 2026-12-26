@@ -301,7 +301,7 @@ fn bar_emit_box_marker(r: u32, m: BoxMarker, color: vec4<f32>) {
         vec3<f32>(ndc, m.radius),
         emit_base_slot_word(m.shape, m.filled),
         color,
-        vec4<f32>(max(m.radius * 0.32, STROKE_HALF_PX), 0.0, 0.0, 0.0),
+        vec4<f32>(max(m.radius * 0.32, STROKE_HALF_PX), 0.0, m.half, 0.0),
     );
 }
 
@@ -489,7 +489,7 @@ fn bar_emit_box_point(r: u32, m: BoxRawPoint, color: vec4<f32>, ring: f32) {
         vec3<f32>(box_px_to_clip(m.centre).xy, visual_r),
         emit_base_slot_word(m.shape, m.filled),
         color,
-        vec4<f32>(max(visual_r * 0.32, STROKE_HALF_PX), ring, 0.0, 0.0),
+        vec4<f32>(max(visual_r * 0.32, STROKE_HALF_PX), ring, m.half, 0.0),
     );
 }
 
