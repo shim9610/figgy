@@ -1360,6 +1360,7 @@ fn every_other_setting_draws_without_the_source() {
                     text: renderer::text::RichText::plain("note", Color::BLACK, 12.0, ""),
                     box_style: None,
                     align: Default::default(),
+                    angle_degrees: None,
                 }));
         }),
         ("selection", |c, _| {

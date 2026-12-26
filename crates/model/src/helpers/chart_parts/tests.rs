@@ -102,6 +102,7 @@ fn text_and_its_modifiers() {
             text: RichText::plain("peak", RED, 18.0, ""),
             box_style: None,
             align: NoteAlign::TopLeft,
+            angle_degrees: None,
         }
     );
     let tex = RichText::from_tex(r"\alpha^2", RED, 20.0, "").unwrap();

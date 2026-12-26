@@ -1379,6 +1379,7 @@ pub struct LabelStyleFields<'a> {
     pub format: &'a crate::format::LabelFormat,
     pub significant_digits: &'a u8,
     pub clearance: &'a LabelClearanceMode,
+    pub angle_degrees: &'a Option<f32>,
 }
 
 /// Borrow every field of `value`.
@@ -1394,6 +1395,7 @@ pub fn label_style(value: &crate::config::LabelStyle) -> LabelStyleFields<'_> {
         format,
         significant_digits,
         clearance,
+        angle_degrees,
     } = value;
     LabelStyleFields {
         visible,
@@ -1406,6 +1408,7 @@ pub fn label_style(value: &crate::config::LabelStyle) -> LabelStyleFields<'_> {
         format,
         significant_digits,
         clearance,
+        angle_degrees,
     }
 }
 
@@ -1416,6 +1419,7 @@ pub struct AxisTitleOptionsFields<'a> {
     pub visible: &'a bool,
     pub offset_x: &'a f32,
     pub offset_y: &'a f32,
+    pub angle_degrees: &'a Option<f32>,
 }
 
 /// Borrow every field of `value`.
@@ -1425,12 +1429,14 @@ pub fn axis_title_options(value: &crate::config::AxisTitleOptions) -> AxisTitleO
         visible,
         offset_x,
         offset_y,
+        angle_degrees,
     } = value;
     AxisTitleOptionsFields {
         text,
         visible,
         offset_x,
         offset_y,
+        angle_degrees,
     }
 }
 
@@ -1942,6 +1948,7 @@ pub struct RadialSliceFields<'a> {
     pub text: &'a Option<String>,
     pub text_generated: &'a bool,
     pub children: &'a Vec<crate::radial::RadialSlice>,
+    pub visible: &'a bool,
 }
 
 /// Borrow every field of `value`.
@@ -1958,6 +1965,7 @@ pub fn radial_slice(value: &crate::radial::RadialSlice) -> RadialSliceFields<'_>
         text,
         text_generated,
         children,
+        visible,
     } = value;
     RadialSliceFields {
         label,
@@ -1971,6 +1979,7 @@ pub fn radial_slice(value: &crate::radial::RadialSlice) -> RadialSliceFields<'_>
         text,
         text_generated,
         children,
+        visible,
     }
 }
 

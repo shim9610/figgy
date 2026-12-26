@@ -393,6 +393,19 @@ pub struct AxisTitleOptions {
     pub visible: bool,
     pub offset_x: f32,
     pub offset_y: f32,
+    /// The title's angle in degrees, clockwise on screen, `-90..=90`
+    /// (#819): `0` stands the title upright, `-90` reads it bottom to top.
+    /// `None` (the default, omitted from JSON) keeps the side's own angle:
+    /// level on an x axis, `-90` on the left and `90` on the right. The
+    /// title turns about its centre; its offsets keep the side's frame, so
+    /// a drag moves a turned title as it moves an untouched one. Drawn on a
+    /// rectangular chart's own axes; the colourbar's title keeps its side's
+    /// angle.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub angle_degrees: Option<f32>,
 }
 
 impl AxisTitleOptions {
@@ -412,6 +425,12 @@ impl AxisTitleOptions {
     /// Sets [`Self::visible`], for chained construction.
     pub fn with_visible(mut self, visible: bool) -> Self {
         self.visible = visible;
+        self
+    }
+
+    /// Sets [`Self::angle_degrees`], for chained construction.
+    pub fn with_angle_degrees(mut self, angle_degrees: Option<f32>) -> Self {
+        self.angle_degrees = angle_degrees;
         self
     }
 
@@ -453,6 +472,19 @@ pub struct LabelStyle {
         serde(default, skip_serializing_if = "LabelClearanceMode::is_auto")
     )]
     pub clearance: LabelClearanceMode,
+    /// The tick labels' angle in degrees, clockwise on screen, `-90..=90`
+    /// (#819). Each turned label meets its tick with the end nearest it:
+    /// on an x axis, `-45` reads up toward the tick from the lower left
+    /// (the usual look for long category names) and `45` reads down from
+    /// it; on a y axis the labels turn about their end at the tick. `None`
+    /// or `0` (the default, omitted from JSON when `None`) keeps them
+    /// level. The margins hold the turned labels. Drawn on a rectangular
+    /// chart and its colourbar only.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub angle_degrees: Option<f32>,
 }
 
 impl LabelStyle {
@@ -495,6 +527,12 @@ impl LabelStyle {
     /// Sets [`Self::label_font`], for chained construction.
     pub fn with_label_font(mut self, label_font: String) -> Self {
         self.label_font = label_font;
+        self
+    }
+
+    /// Sets [`Self::angle_degrees`], for chained construction.
+    pub fn with_angle_degrees(mut self, angle_degrees: Option<f32>) -> Self {
+        self.angle_degrees = angle_degrees;
         self
     }
 

@@ -82,6 +82,7 @@ fn note(anchor: Anchor) -> Annotation {
         text: renderer::text::RichText::plain("peak", Color::BLACK, 12.0, ""),
         box_style: Some(Default::default()),
         align: Default::default(),
+        angle_degrees: None,
     })
 }
 

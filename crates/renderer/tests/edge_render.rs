@@ -927,6 +927,7 @@ fn annotations_and_decoration_drags_leave_the_edges_in_place() {
                 .with_padding(6.0),
         ),
         align: Default::default(),
+        angle_degrees: None,
     })];
     let mut dragged = chart(None);
     let base = chart(None);

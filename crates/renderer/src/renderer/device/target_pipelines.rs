@@ -109,7 +109,11 @@ pub(in crate::renderer) struct TargetPipelines {
     /// Compiled only when a polygon series is drawn.
     pub(in crate::renderer) polygon_shader: Option<wgpu::ShaderModule>,
     pub(in crate::renderer) polygon:
-        [Option<wgpu::RenderPipeline>; data_render::polygon::PolygonPass::ALL.len()],
+        [Option<wgpu::RenderPipeline>; data_render::polygon::PolygonPass::SLOTS],
+    /// The polygon edge index build every indexed polygon draw records
+    /// first, from the same module; compiled with the first indexed
+    /// polygon pipeline.
+    pub(in crate::renderer) polygon_index: Option<data_render::polygon::PolygonIndexPipelines>,
     /// The histogram envelope's fill and scan, created with the first
     /// precise or mapped histogram.
     pub(in crate::renderer) bar_envelope: Option<data_render::bar_envelope::Pipelines>,
@@ -1031,7 +1035,8 @@ impl TargetPipelines {
 
     /// Compile the polygon pipelines a draw of `items` needs (#650): the
     /// fill for every planar chart with a polygon series, the highlight
-    /// when one of them has a picked polygon.
+    /// when one of them has a picked polygon; each indexed where
+    /// `indexed` says the series has a polygon that can hold a run.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::renderer) fn ensure_polygon_pipelines(
         &mut self,
@@ -1042,16 +1047,28 @@ impl TargetPipelines {
         polygon_bgl: &wgpu::BindGroupLayout,
         surface_format: wgpu::TextureFormat,
         items: &[PanelDraw<'_>],
+        indexed: impl Fn(&SeriesConfig) -> bool,
     ) {
-        for pass in data_render::polygon::PolygonPass::ALL {
-            if items.iter().any(|item| draws_polygon_pass(item, pass)) {
-                self.ensure_polygon_pass(
-                    device,
-                    cache,
-                    [transform_bgl, selection_bgl, polygon_bgl],
-                    surface_format,
-                    pass,
-                );
+        for item in items {
+            for series in item.series {
+                let single = PanelDraw {
+                    view: item.view,
+                    chart_config: item.chart_config,
+                    series: std::slice::from_ref(series),
+                    bar_slots: BarSlotScope::Panel,
+                };
+                for pass in data_render::polygon::PolygonPass::ALL {
+                    if draws_polygon_pass(&single, pass) {
+                        self.ensure_polygon_pass(
+                            device,
+                            cache,
+                            [transform_bgl, selection_bgl, polygon_bgl],
+                            surface_format,
+                            pass,
+                            indexed(series.config),
+                        );
+                    }
+                }
             }
         }
     }
@@ -1065,8 +1082,9 @@ impl TargetPipelines {
         [transform_bgl, selection_bgl, polygon_bgl]: [&wgpu::BindGroupLayout; 3],
         surface_format: wgpu::TextureFormat,
         pass: data_render::polygon::PolygonPass,
+        indexed: bool,
     ) {
-        if self.polygon[pass as usize].is_some() {
+        if self.polygon[pass.slot(indexed)].is_some() {
             return;
         }
         let variant = self.shaders.set;
@@ -1074,7 +1092,15 @@ impl TargetPipelines {
         let shader = self
             .polygon_shader
             .get_or_insert_with(|| data_render::polygon::shader_module(device, variant));
-        self.polygon[pass as usize] = Some(data_render::polygon::create_polygon_pipeline(
+        if indexed && self.polygon_index.is_none() {
+            self.polygon_index = Some(data_render::polygon::create_polygon_index_pipelines(
+                device,
+                cache,
+                shader,
+                transform_bgl,
+            ));
+        }
+        self.polygon[pass.slot(indexed)] = Some(data_render::polygon::create_polygon_pipeline(
             device,
             cache,
             shader,
@@ -1084,6 +1110,7 @@ impl TargetPipelines {
             surface_format,
             sample_count,
             pass,
+            indexed,
         ));
     }
 

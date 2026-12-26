@@ -74,6 +74,7 @@ fn annotated_config() -> Config {
                     .with_padding(12.0),
             ),
             align: Default::default(),
+            angle_degrees: None,
         }),
         Annotation::new(AnnotationKind::Arrow {
             from: Anchor::Data { x: 1.2, y: 0.2 },

@@ -3810,6 +3810,7 @@ mod tests {
                 text: renderer::text::RichText::plain(text, renderer::Color::BLACK, 12.0, ""),
                 box_style: Some(Default::default()),
                 align: Default::default(),
+                angle_degrees: None,
             })
         };
         let text = note(Anchor::Ratio { x: 0.25, y: 0.75 }, "peak");

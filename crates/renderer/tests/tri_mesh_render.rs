@@ -1696,6 +1696,7 @@ fn an_annotation_draws_over_the_mesh() {
                 .with_padding(6.0),
         ),
         align: Default::default(),
+        angle_degrees: None,
     })];
     let series = vec![mesh_series(
         MeshValueLocation::Vertices,

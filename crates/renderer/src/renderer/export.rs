@@ -1720,6 +1720,13 @@ impl Renderer {
             export_format,
             items,
         );
+        // The polygon edge index build is a compute pipeline: the target's
+        // format does not enter it, so the export reuses the renderer's.
+        if export_target_pipelines.polygon_index.is_none() {
+            export_target_pipelines
+                .polygon_index
+                .clone_from(&self.pipelines.polygon_index);
+        }
         export_target_pipelines.ensure_polygon_pipelines(
             &self.device,
             self.pipeline_cache.as_ref(),
@@ -1728,6 +1735,7 @@ impl Renderer {
             &self.polygon_bgl,
             export_format,
             items,
+            |cfg| super::prepare::polygon_indexed(&self.pool, cfg),
         );
         export_target_pipelines.ensure_styles_for_items(
             &self.device,
@@ -1810,6 +1818,11 @@ impl Renderer {
         self.pipelines
             .shaders
             .adopt(&export_target_pipelines.shaders);
+        if self.pipelines.polygon_index.is_none() {
+            self.pipelines
+                .polygon_index
+                .clone_from(&export_target_pipelines.polygon_index);
+        }
         self.attach_export_composites(
             items,
             &mut prepared_items,

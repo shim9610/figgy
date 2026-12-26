@@ -41,18 +41,100 @@ pub fn visible_numeric_labels(
 ) -> Vec<NumericTickLabel> {
     let ls = &axis.label_style;
     prune_numeric_labels(axis, measure, majors, position, |position, metrics| {
-        label_rect(
-            label_origin(
-                side.clone(),
-                position,
-                axis.major_tick_length,
-                (ls.label_offset_x, ls.label_offset_y),
-                metrics,
-                tick_row_extents(axis, measure),
-            ),
+        let origin = label_origin(
+            side.clone(),
+            position,
+            axis.major_tick_length,
+            (ls.label_offset_x, ls.label_offset_y),
             metrics,
-        )
+            tick_row_extents(axis, measure),
+        );
+        let rest = label_rect(origin, metrics);
+        match ls.angle_degrees.filter(|a| *a != 0.0) {
+            Some(angle) => turned_label_footprint(&side, rest, angle),
+            None => rest,
+        }
     })
+}
+
+/// The box that stands for a tick label turned by `angle` degrees when its
+/// neighbours are thinned (#819): the level box `rest`, as wide along the
+/// axis as two parallel turned labels need to stand apart. Turned labels
+/// meet when their offset along the axis is shorter than the label's
+/// length or its height read along the axis, whichever is shorter; the
+/// box is centred where the level label is and keeps its depth across the
+/// axis.
+fn turned_label_footprint(side: &Side, rest: RectF, angle: f32) -> RectF {
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let (sin, cos) = (sin.abs(), cos.abs());
+    let along = |length: f32, height: f32, len_cos: f32, len_sin: f32| {
+        let by_length = if len_cos > 1e-6 {
+            length / len_cos
+        } else {
+            f32::INFINITY
+        };
+        let by_height = if len_sin > 1e-6 {
+            height / len_sin
+        } else {
+            f32::INFINITY
+        };
+        by_length.min(by_height)
+    };
+    match side {
+        Side::Bottom | Side::Top => {
+            let width = along(rest.width, rest.height, cos, sin);
+            RectF {
+                x: rest.x + (rest.width - width) * 0.5,
+                width,
+                ..rest
+            }
+        }
+        Side::Left | Side::Right => {
+            let height = along(rest.width, rest.height, sin, cos);
+            RectF {
+                y: rest.y + (rest.height - height) * 0.5,
+                height,
+                ..rest
+            }
+        }
+    }
+}
+
+/// Where a tick label turned by `angle` degrees (clockwise on screen,
+/// #819) is drawn, from its level placement on `side`: its new baseline
+/// origin and the point it turns about. The label turns about its end
+/// nearest the tick (its middle height), and that point is moved so the
+/// turned block reaches no closer to the axis than the level label did:
+/// below an x axis a label turned up (`angle < 0`) ends at its tick and
+/// one turned down starts there; a y axis' labels keep their end at the
+/// tick. `None` for a level label.
+pub(crate) fn turned_tick_label(
+    side: &Side,
+    (origin, extents): ((f32, f32), crate::text::TextExtents),
+    angle: Option<f32>,
+) -> Option<((f32, f32), (f32, (f32, f32)))> {
+    let angle = angle.filter(|a| *a != 0.0 && a.is_finite())?;
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let w = extents.width;
+    let half = (extents.ascent + extents.descent) * 0.5;
+    // The block's middle height, below the baseline on screen.
+    let mid = (extents.descent - extents.ascent) * 0.5;
+    let centre_x = origin.0 + w * 0.5;
+    // The turn point and which end of the block it is (its start or end).
+    let (at, end) = match side {
+        Side::Bottom => (
+            (centre_x, origin.1 - extents.ascent + half * cos.abs()),
+            angle < 0.0,
+        ),
+        Side::Top => (
+            (centre_x, origin.1 + extents.descent - half * cos.abs()),
+            angle > 0.0,
+        ),
+        Side::Left => ((origin.0 + w - half * sin.abs(), origin.1 + mid), true),
+        Side::Right => ((origin.0 + half * sin.abs(), origin.1 + mid), false),
+    };
+    let local_x = if end { w } else { 0.0 };
+    Some(((at.0 - local_x, at.1 - mid), (angle, at)))
 }
 
 /// [`visible_numeric_labels`] with each label's drawn box given by
@@ -789,20 +871,26 @@ pub(crate) fn place_tick_text(
     offset: (f32, f32),
     sink: &mut dyn Sink,
 ) {
-    let placement = tick_label_placement(text, tick_pos, side, axis, measure);
-    place_tick_text_at(text, placement, axis, offset, sink);
+    let placement = tick_label_placement(text, tick_pos, side.clone(), axis, measure);
+    place_tick_text_at(text, placement, &side, axis, offset, sink);
 }
 
 /// [`place_tick_text`] of a label whose placement (its origin and extents,
-/// [`tick_label_placement`]) the caller already has.
+/// [`tick_label_placement`]) the caller already has. A label style with an
+/// angle turns the label at its tick ([`turned_tick_label`]).
 pub(crate) fn place_tick_text_at(
     text: &TickText<'_>,
     (origin, extents): ((f32, f32), crate::text::TextExtents),
+    side: &Side,
     axis: &AxisOptions,
     offset: (f32, f32),
     sink: &mut dyn Sink,
 ) {
     let ls: &LabelStyle = &axis.label_style;
+    let (origin, rotation) = match turned_tick_label(side, (origin, extents), ls.angle_degrees) {
+        Some((turned, (angle, at))) => (turned, Some((angle, (at.0 + offset.0, at.1 + offset.1)))),
+        None => (origin, None),
+    };
     let placed = PlacedText {
         text: match text {
             TickText::Plain(text) => TextRef::Plain {
@@ -815,7 +903,7 @@ pub(crate) fn place_tick_text_at(
         },
         origin: (origin.0 + offset.0, origin.1 + offset.1),
         extents,
-        rotation: None,
+        rotation,
         outline: None,
     };
     sink.text(Slot::Above, &placed);
@@ -851,11 +939,21 @@ pub(crate) fn colorbar_labels_reach(
     let mut reach = 0.0_f32;
     each_colorbar_tick_label(axis, side.clone(), rect, measure, &majors, |text, pos| {
         let (origin, m) = tick_label_placement(&text, pos, side.clone(), axis, measure);
+        // A turned label (#819) reaches as far as its turned block does.
+        let drawn = match turned_tick_label(&side, (origin, m), axis.label_style.angle_degrees) {
+            Some((turned, (angle, at))) => crate::layout::TitlePlacement {
+                origin: turned,
+                rotation_center: at,
+                rotation_degrees: angle,
+            }
+            .rect(m),
+            None => label_rect(origin, m),
+        };
         let past = match side {
-            Side::Right => origin.0 + m.width - (rect.x + rect.width),
-            Side::Left => rect.x - origin.0,
-            Side::Bottom => origin.1 + m.descent - (rect.y + rect.height),
-            Side::Top => rect.y - (origin.1 - m.ascent),
+            Side::Right => drawn.x + drawn.width - (rect.x + rect.width),
+            Side::Left => rect.x - drawn.x,
+            Side::Bottom => drawn.y + drawn.height - (rect.y + rect.height),
+            Side::Top => rect.y - drawn.y,
         };
         if past.is_finite() {
             reach = reach.max(past);

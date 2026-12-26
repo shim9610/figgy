@@ -203,8 +203,55 @@ impl BoxStyle {
     }
 }
 
-/// Shaft stroke plus the filled triangular head at the arrow's `to` end, in
-/// logical pixels.
+/// The end of an arrow annotation (#830): what is drawn where the shaft
+/// meets `to` ([`ArrowStyle::head`]) or `from` ([`ArrowStyle::tail`]).
+/// Every kind is `head_length` deep along the shaft and `head_width` across
+/// it, in the shaft's colour.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum ArrowHead {
+    /// A filled triangle whose tip is the end (the default head).
+    #[default]
+    Filled,
+    /// Two strokes from the end back to the triangle's corners; the shaft
+    /// runs to the end.
+    Open,
+    /// A filled barbed point: the triangle with its base notched in to
+    /// 60 % of its depth.
+    Barbed,
+    /// A filled disc `head_width` across, centred on the end.
+    Round,
+    /// A bar across the shaft at the end, `head_width` long, stroked at the
+    /// shaft's width (an inhibition arrow).
+    Flat,
+    /// Nothing: the shaft runs to the end.
+    None,
+}
+
+impl ArrowHead {
+    /// Every variant, for exhaustiveness tests.
+    pub const ALL: [ArrowHead; 6] = [
+        ArrowHead::Filled,
+        ArrowHead::Open,
+        ArrowHead::Barbed,
+        ArrowHead::Round,
+        ArrowHead::Flat,
+        ArrowHead::None,
+    ];
+
+    #[cfg(feature = "serde")]
+    pub(crate) fn is_filled(&self) -> bool {
+        *self == ArrowHead::Filled
+    }
+
+    pub(crate) fn is_none(&self) -> bool {
+        *self == ArrowHead::None
+    }
+}
+
+/// Shaft stroke plus the head at the arrow's `to` end and the tail at its
+/// `from` end, in logical pixels.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(
     feature = "serde",
@@ -216,6 +263,28 @@ pub struct ArrowStyle {
     pub line: AnnotationLineStyle,
     pub head_length: f32,
     pub head_width: f32,
+    /// The end at `to` (#830). `Filled` (the default) is omitted from
+    /// JSON.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "ArrowHead::is_filled")
+    )]
+    pub head: ArrowHead,
+    /// The end at `from` (#830), drawn with the same length and width.
+    /// `None` (the default) is omitted from JSON.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "crate::annotation::no_head",
+            skip_serializing_if = "ArrowHead::is_none"
+        )
+    )]
+    pub tail: ArrowHead,
+}
+
+#[cfg(feature = "serde")]
+pub(crate) fn no_head() -> ArrowHead {
+    ArrowHead::None
 }
 
 impl ArrowStyle {
@@ -241,6 +310,18 @@ impl ArrowStyle {
     /// Sets [`Self::head_width`], for chained construction.
     pub fn with_head_width(mut self, head_width: f32) -> Self {
         self.head_width = head_width;
+        self
+    }
+
+    /// Sets [`Self::head`], for chained construction.
+    pub fn with_head(mut self, head: ArrowHead) -> Self {
+        self.head = head;
+        self
+    }
+
+    /// Sets [`Self::tail`], for chained construction.
+    pub fn with_tail(mut self, tail: ArrowHead) -> Self {
+        self.tail = tail;
         self
     }
 }
@@ -388,6 +469,15 @@ pub enum AnnotationKind {
             )
         )]
         align: NoteAlign,
+        /// The block's angle in degrees, clockwise on screen, `-90..=90`
+        /// (#819). The block, its box included, turns about the anchor;
+        /// picking and dragging follow the turned block. `None` (the
+        /// default, omitted from JSON) keeps it level.
+        #[cfg_attr(
+            feature = "serde",
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
+        angle_degrees: Option<f32>,
     },
     /// A shaft from `from` to `to` with a head at `to`, and an optional
     /// label centred beside the shaft's midpoint. Drawn on the overlay.
@@ -637,6 +727,7 @@ impl AnnotationLayer {
             text,
             box_style: None,
             align: corner,
+            angle_degrees: None,
         }));
         self.items.len() - 1
     }
@@ -758,6 +849,10 @@ impl Annotation {
         match &self.kind {
             AnnotationKind::ReferenceLine { style, .. } => style.validate(),
             AnnotationKind::Span { fill, .. } => validate_color(*fill),
+            AnnotationKind::Text {
+                angle_degrees: Some(angle),
+                ..
+            } if !crate::validate::text_angle_in_range(*angle) => Err(crate::RuleKind::TextAngle),
             AnnotationKind::Text { box_style, .. } => match box_style {
                 Some(b) => {
                     validate_color(b.fill)?;
@@ -2415,6 +2510,26 @@ fn placed_label<'a>(text: &'a RichText, rect: RectF, measured: &MeasuredText) ->
     }
 }
 
+/// The corners of `rect` turned by `degrees` (clockwise on screen) about
+/// `pivot`, in drawing order (#819).
+fn turned_quad(rect: RectF, pivot: [f32; 2], degrees: f32) -> [[f32; 2]; 4] {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let turn = |x: f32, y: f32| {
+        let (dx, dy) = (x - pivot[0], y - pivot[1]);
+        [
+            pivot[0] + cos * dx - sin * dy,
+            pivot[1] + sin * dx + cos * dy,
+        ]
+    };
+    let (x1, y1) = (rect.x + rect.width, rect.y + rect.height);
+    [
+        turn(rect.x, rect.y),
+        turn(x1, rect.y),
+        turn(x1, y1),
+        turn(rect.x, y1),
+    ]
+}
+
 /// Place what the raster paints for `kind` at `geometry` into `sink`,
 /// `text` being the measured label or text block: spans below the data,
 /// everything else above. The raster draws exactly these parts, and the
@@ -2477,6 +2592,60 @@ pub fn emit_annotation(
             AnnotationKind::Text {
                 text: content,
                 box_style,
+                align,
+                angle_degrees: Some(angle),
+                ..
+            },
+            AnnotationGeometry::Text(rect),
+        ) if *angle != 0.0 && angle.is_finite() => {
+            // A turned block (#819): the box and the text turn about the
+            // anchor, the point `align` names on the box.
+            let rect = *rect;
+            let [fx, fy] = align.fractions();
+            let pivot = [rect.x + rect.width * fx, rect.y + rect.height * fy];
+            let quad = |r: RectF| turned_quad(r, pivot, *angle);
+            match box_style {
+                Some(b) => {
+                    sink.polygon(
+                        Slot::Above,
+                        &quad(rect),
+                        Some(b.fill).filter(|fill| fill.a > 0.0),
+                        None,
+                    );
+                    if b.border_width > 0.0 && b.border_color.a > 0.0 {
+                        // The border is stroked inside the box.
+                        sink.polygon(
+                            Slot::Above,
+                            &quad(rect.expanded(-b.border_width * 0.5)),
+                            None,
+                            Some(&StrokeStyle {
+                                width: b.border_width,
+                                color: b.border_color,
+                                dash: &[],
+                                tag: "annotation_box",
+                            }),
+                        );
+                    }
+                }
+                None => sink.polygon(Slot::Above, &quad(rect), None, None),
+            }
+            if let Some(t) = text {
+                sink.text(
+                    Slot::Above,
+                    &PlacedText {
+                        text: TextRef::Rich(content),
+                        origin: (rect.x + t.padding, rect.y + t.padding + t.ascent),
+                        extents: t.extents(),
+                        rotation: Some((*angle, (pivot[0], pivot[1]))),
+                        outline: None,
+                    },
+                );
+            }
+        }
+        (
+            AnnotationKind::Text {
+                text: content,
+                box_style,
                 ..
             },
             AnnotationGeometry::Text(rect),
@@ -2522,34 +2691,32 @@ pub fn emit_annotation(
             let (from, to) = (*from, *to);
             let d = [to[0] - from[0], to[1] - from[1]];
             let len = d[0].hypot(d[1]);
-            let head_len = style.head_length.min(len);
             let dir = if len > 0.0 {
                 [d[0] / len, d[1] / len]
             } else {
                 [1.0, 0.0]
             };
-            let base = [to[0] - dir[0] * head_len, to[1] - dir[1] * head_len];
             let visible = style.line.color.a > 0.0;
-            if style.line.width > 0.0 && visible && len > head_len {
+            // Each end takes at most half the shaft when both have a head,
+            // the whole shaft otherwise.
+            let share = if style.head.is_none() || style.tail.is_none() {
+                len
+            } else {
+                len * 0.5
+            };
+            let head = ArrowEnd::new(style, style.head, to, dir, share);
+            let tail = ArrowEnd::new(style, style.tail, from, [-dir[0], -dir[1]], share);
+            if style.line.width > 0.0 && visible && len > head.inset + tail.inset {
                 sink.stroke(
                     Slot::Above,
-                    from,
-                    base,
+                    tail.base(),
+                    head.base(),
                     &stroke_style(&style.line, "annotation_arrow"),
                 );
             }
-            if head_len > 0.0 && style.head_width > 0.0 && visible {
-                let half = style.head_width * 0.5;
-                let n = [-dir[1] * half, dir[0] * half];
-                sink.triangle(
-                    Slot::Above,
-                    [
-                        to,
-                        [base[0] + n[0], base[1] + n[1]],
-                        [base[0] - n[0], base[1] - n[1]],
-                    ],
-                    style.line.color,
-                );
+            if visible {
+                head.emit(style, sink);
+                tail.emit(style, sink);
             }
             if let (Some(label), Some(t)) = (label, text) {
                 let rect = arrow_label_rect(from, to, t.size, ARROW_LABEL_GAP_EM * t.em);
@@ -2557,6 +2724,100 @@ pub fn emit_annotation(
             }
         }
         _ => {}
+    }
+}
+
+/// One end of an arrow annotation: its kind, its end point, the unit
+/// direction pointing out of the arrow at it, its depth along the shaft and
+/// how far the shaft stops short of the end.
+struct ArrowEnd {
+    kind: ArrowHead,
+    end: [f32; 2],
+    dir: [f32; 2],
+    depth: f32,
+    inset: f32,
+}
+
+/// The sides of the disc a round arrow end is drawn with.
+const ARROW_DISC_SIDES: usize = 32;
+
+impl ArrowEnd {
+    fn new(style: &ArrowStyle, kind: ArrowHead, end: [f32; 2], dir: [f32; 2], share: f32) -> Self {
+        let depth = style.head_length.min(share).max(0.0);
+        let half = style.head_width * 0.5;
+        let drawn = style.head_width > 0.0;
+        let inset = match kind {
+            ArrowHead::Filled if drawn => depth,
+            ArrowHead::Barbed if drawn => depth * 0.6,
+            ArrowHead::Round if drawn => half.min(share),
+            _ => 0.0,
+        };
+        Self {
+            kind,
+            end,
+            dir,
+            depth,
+            inset,
+        }
+    }
+
+    /// Where the shaft stops.
+    fn base(&self) -> [f32; 2] {
+        [
+            self.end[0] - self.dir[0] * self.inset,
+            self.end[1] - self.dir[1] * self.inset,
+        ]
+    }
+
+    fn emit(&self, style: &ArrowStyle, sink: &mut dyn Sink) {
+        let half = style.head_width * 0.5;
+        if half <= 0.0 {
+            return;
+        }
+        let color = style.line.color;
+        let [ex, ey] = self.end;
+        let [dx, dy] = self.dir;
+        let n = [-dy * half, dx * half];
+        let back = [ex - dx * self.depth, ey - dy * self.depth];
+        let wing = |sign: f32| [back[0] + sign * n[0], back[1] + sign * n[1]];
+        match self.kind {
+            ArrowHead::Filled if self.depth > 0.0 => {
+                sink.triangle(Slot::Above, [self.end, wing(1.0), wing(-1.0)], color);
+            }
+            ArrowHead::Barbed if self.depth > 0.0 => {
+                let notch = self.base();
+                sink.polygon(
+                    Slot::Above,
+                    &[self.end, wing(1.0), notch, wing(-1.0)],
+                    Some(color),
+                    None,
+                );
+            }
+            ArrowHead::Open if self.depth > 0.0 && style.line.width > 0.0 => {
+                let line = stroke_style(&style.line, "annotation_arrow");
+                let solid = StrokeStyle { dash: &[], ..line };
+                sink.stroke(Slot::Above, wing(1.0), self.end, &solid);
+                sink.stroke(Slot::Above, wing(-1.0), self.end, &solid);
+            }
+            ArrowHead::Round => {
+                let points: [[f32; 2]; ARROW_DISC_SIDES] = std::array::from_fn(|i| {
+                    let a = i as f32 * std::f32::consts::TAU / ARROW_DISC_SIDES as f32;
+                    [ex + half * a.cos(), ey + half * a.sin()]
+                });
+                sink.polygon(Slot::Above, &points, Some(color), None);
+            }
+            ArrowHead::Flat if style.line.width > 0.0 => {
+                let line = stroke_style(&style.line, "annotation_arrow");
+                let solid = StrokeStyle { dash: &[], ..line };
+                sink.stroke(
+                    Slot::Above,
+                    [ex + n[0], ey + n[1]],
+                    [ex - n[0], ey - n[1]],
+                    &solid,
+                );
+            }
+            _ => {}
+        }
     }
 }
 
@@ -2874,6 +3135,7 @@ impl DragConfig for AnnotationLayer {
                     text,
                     box_style,
                     align,
+                    angle_degrees,
                 },
                 None,
             ) => {
@@ -2888,6 +3150,7 @@ impl DragConfig for AnnotationLayer {
                     text: text.clone(),
                     box_style: box_style.clone(),
                     align: *align,
+                    angle_degrees: *angle_degrees,
                 }
             }
             (
@@ -3453,6 +3716,7 @@ mod tests {
             text: RichText::plain("x", Color::BLACK, 10., ""),
             box_style: None,
             align: NoteAlign::TopLeft,
+            angle_degrees: None,
         });
         assert_eq!(unplaceable.converted_anchors(&s, AnchorKind::Ratio), None);
         let mut none = s;
@@ -3515,6 +3779,7 @@ mod tests {
             text: text("a"),
             box_style: None,
             align: crate::defaults::note_align(),
+            angle_degrees: None,
         };
         assert!(geometry(&text, &s, Some([20., 10.])).is_some());
         assert_eq!(geometry(&text, &s, Some([200., 10.])), None);
@@ -3557,6 +3822,7 @@ mod tests {
                     text: text("note"),
                     box_style: None,
                     align: crate::defaults::note_align(),
+                    angle_degrees: None,
                 }),
                 Annotation::new(AnnotationKind::Arrow {
                     from: Anchor::Ratio { x: 0.1, y: 0.1 },
@@ -3690,6 +3956,7 @@ mod tests {
                     text: text("t"),
                     box_style: None,
                     align: crate::defaults::note_align(),
+                    angle_degrees: None,
                 }),
                 Annotation::new(AnnotationKind::Arrow {
                     from: Anchor::Ratio { x: 0.5, y: 0.5 },
@@ -3753,6 +4020,7 @@ mod tests {
             text: text("inf"),
             box_style: Some(crate::defaults::box_style()),
             align: crate::defaults::note_align(),
+            angle_degrees: None,
         }));
         layer.validate_rule().unwrap();
         assert!(!layer.is_default());
@@ -4174,6 +4442,7 @@ mod tests {
             text: text("λ / nm"),
             box_style: None,
             align,
+            angle_degrees: None,
         }
     }
 
@@ -4268,6 +4537,7 @@ mod tests {
                     align,
                     text,
                     box_style: None,
+                    angle_degrees: _,
                 } => (
                     *anchor,
                     *align,
