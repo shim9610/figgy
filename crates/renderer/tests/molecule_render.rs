@@ -840,3 +840,22 @@ fn the_impostor_look_stays_within_tolerance_of_the_full_material() {
         assert_eq!(stray, 0, "{scale}x: ink moved beyond a pixel");
     }
 }
+
+/// A row set highlights its atoms (#651) exactly as the same atoms picked,
+/// at 1x and 2x; a row past the atoms draws nothing.
+#[test]
+fn highlighted_rows_draw_as_picked_atoms() {
+    let mut r = renderer();
+    let scene = scene();
+    upload(&mut r, &scene);
+    let chart = renderer::Chart::new(close_chart());
+    let series = vec![molecule(MoleculeStyle::new())];
+    harness::assert_highlight_draws_as_picked(
+        &mut r,
+        &chart,
+        &series,
+        "mol",
+        &[3, 0, 99],
+        harness::RowRefs::Points,
+    );
+}

@@ -101,7 +101,8 @@ pub(in crate::renderer) struct PreparedAreaLayer {
     pub(in crate::renderer) segment: Option<ColumnHandle>,
 }
 
-/// A tree series' layers and its picked subtree's redraw (#646).
+/// A tree series' layers, its picked subtree's redraw (#646) and its
+/// highlighted nodes' (#651).
 pub(in crate::renderer) struct PreparedTreeLayer {
     pub(in crate::renderer) edges: wgpu::RenderPipeline,
     pub(in crate::renderer) dots: wgpu::RenderPipeline,
@@ -112,6 +113,8 @@ pub(in crate::renderer) struct PreparedTreeLayer {
     pub(in crate::renderer) vertices: u32,
     pub(in crate::renderer) wedge_vertices: u32,
     pub(in crate::renderer) selected: Option<(wgpu::RenderPipeline, wgpu::BindGroup)>,
+    /// A highlighted row set's redraw (#651): its pipeline, style and length.
+    pub(in crate::renderer) highlighted: Option<(wgpu::RenderPipeline, wgpu::BindGroup, u32)>,
     pub(in crate::renderer) leaders: Option<(wgpu::RenderPipeline, wgpu::BindGroup)>,
 }
 
@@ -129,6 +132,9 @@ impl PreparedTreeLayer {
             selected: layer
                 .selected
                 .map(|selected| (selected.pipeline.clone(), selected.style_bg)),
+            highlighted: layer
+                .highlighted
+                .map(|(selected, rows)| (selected.pipeline.clone(), selected.style_bg, rows)),
             leaders: layer
                 .leaders
                 .map(|leaders| (leaders.pipeline.clone(), leaders.style_bg)),
@@ -153,6 +159,15 @@ impl PreparedTreeLayer {
                     style_bg: style_bg.clone(),
                 }
             }),
+            highlighted: self.highlighted.as_ref().map(|(pipeline, style_bg, rows)| {
+                (
+                    data_render::TreeSelection {
+                        pipeline,
+                        style_bg: style_bg.clone(),
+                    },
+                    *rows,
+                )
+            }),
             leaders: self
                 .leaders
                 .as_ref()
@@ -171,6 +186,8 @@ pub(in crate::renderer) struct PreparedParallelLayer {
     pub(in crate::renderer) style_bg: wgpu::BindGroup,
     pub(in crate::renderer) data: data_render::ParallelData,
     pub(in crate::renderer) selected: Option<(wgpu::RenderPipeline, wgpu::BindGroup, u32)>,
+    /// A highlighted row set's redraw (#651): its pipeline, style and length.
+    pub(in crate::renderer) highlighted: Option<(wgpu::RenderPipeline, wgpu::BindGroup, u32)>,
 }
 
 impl PreparedParallelLayer {
@@ -182,6 +199,9 @@ impl PreparedParallelLayer {
             data: layer.data,
             selected: layer
                 .selected
+                .map(|selected| (selected.pipeline.clone(), selected.style_bg, selected.row)),
+            highlighted: layer
+                .highlighted
                 .map(|selected| (selected.pipeline.clone(), selected.style_bg, selected.row)),
         }
     }
@@ -197,6 +217,13 @@ impl PreparedParallelLayer {
                     pipeline,
                     style_bg: style_bg.clone(),
                     row: *row,
+                }
+            }),
+            highlighted: self.highlighted.as_ref().map(|(pipeline, style_bg, rows)| {
+                data_render::ParallelSelection {
+                    pipeline,
+                    style_bg: style_bg.clone(),
+                    row: *rows,
                 }
             }),
         }
@@ -376,6 +403,7 @@ pub(in crate::renderer) struct PreparedPickRingLayer {
     pub(in crate::renderer) third: Option<ColumnHandle>,
     pub(in crate::renderer) view3d: Option<data_render::surface_mesh::View3dBinding>,
     pub(in crate::renderer) segments: Option<[ColumnHandle; 2]>,
+    pub(in crate::renderer) highlight: Option<u32>,
 }
 
 pub(in crate::renderer) struct PreparedBarSelectionLayer {
@@ -605,6 +633,9 @@ pub(in crate::renderer) struct PreparedVectorLayer {
     /// selection style and the edge's instances.
     pub(in crate::renderer) selected:
         Option<(wgpu::RenderPipeline, wgpu::BindGroup, std::ops::Range<u32>)>,
+    /// An edge series' highlighted row set (#651): the same parts.
+    pub(in crate::renderer) highlighted:
+        Option<(wgpu::RenderPipeline, wgpu::BindGroup, std::ops::Range<u32>)>,
 }
 
 impl PreparedVectorLayer {
@@ -622,6 +653,9 @@ impl PreparedVectorLayer {
             view3d: layer.view3d,
             selected: layer
                 .selected
+                .map(|(pipeline, style_bg, instances)| (pipeline.clone(), style_bg, instances)),
+            highlighted: layer
+                .highlighted
                 .map(|(pipeline, style_bg, instances)| (pipeline.clone(), style_bg, instances)),
         }
     }
@@ -648,6 +682,12 @@ impl PreparedVectorLayer {
             view3d: self.view3d.clone(),
             selected: self
                 .selected
+                .as_ref()
+                .map(|(pipeline, style_bg, instances)| {
+                    (pipeline, style_bg.clone(), instances.clone())
+                }),
+            highlighted: self
+                .highlighted
                 .as_ref()
                 .map(|(pipeline, style_bg, instances)| {
                     (pipeline, style_bg.clone(), instances.clone())

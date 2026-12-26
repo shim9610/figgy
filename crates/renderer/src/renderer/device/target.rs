@@ -390,6 +390,7 @@ impl Renderer {
         let had_precise = self.pipelines.precise.each_ref().map(Option::is_some);
         let had_ternary = self.pipelines.ternary.each_ref().map(Option::is_some);
         let had_genomic = self.pipelines.genomic.each_ref().map(Option::is_some);
+        let had_highlight = self.pipelines.highlight.each_ref().map(Option::is_some);
         let had_ribbon = self.pipelines.ribbon.each_ref().map(Option::is_some);
         let had_view3d = self.pipelines.view3d.each_ref().map(Option::is_some);
         // The new set keeps the old one's shader set (#299).
@@ -434,6 +435,23 @@ impl Renderer {
         for kind in GenomicPipeline::ALL {
             if had_genomic[kind as usize] {
                 self.pipelines.ensure_genomic(kind, &layouts);
+            }
+        }
+        for kind in HighlightPipeline::ALL {
+            if had_highlight[kind as usize] {
+                self.pipelines.ensure_highlight(
+                    kind,
+                    &self.device,
+                    self.pipeline_cache.as_ref(),
+                    [
+                        &self.transform_bgl,
+                        &self.per_point_style_map_bgl,
+                        &self.point_value_map_bgl,
+                        &self.surface_bgl,
+                        &self.view3d_value_map_bgl,
+                    ],
+                    surface_format,
+                );
             }
         }
         for kind in RibbonPipeline::ALL {

@@ -498,6 +498,70 @@ fn the_picked_subtree_is_highlighted_and_steps() {
     assert_eq!(selected(&r), 6);
 }
 
+/// The nodes a row set highlights (#651) draw their own pieces in the
+/// selection's look: a clade's rows draw exactly the picked subtree, at 1x
+/// and 2x; one node draws only its own edge; a row past the tree draws
+/// nothing; and a hidden selection layer hides the highlight.
+#[test]
+fn highlighted_nodes_draw_their_own_edges() {
+    let mut r = renderer();
+    upload(&mut r, &PARENTS, &DISTANCES);
+    let look = DataSelectionsConfig::new()
+        .with_highlight_color(MAGENTA)
+        .with_outline_width_px(3.0);
+    let mut picked = bare_config();
+    picked.picked_data = Some(look.clone().with_refs(vec![PickedDataRef::Point {
+        source_id: None,
+        series_id: "tree".into(),
+        point_index: 4,
+    }]));
+    let mut linked = bare_config();
+    linked.picked_data = Some(look.clone());
+    let mut hidden = bare_config();
+    hidden.picked_data = Some(look.with_visible(false));
+    let plain = tree_series(red_tree());
+    let mut highlighted = plain.clone();
+    highlighted.highlight_rows = Some("sel".into());
+    let set = |r: &mut Renderer, rows: &[u32]| {
+        r.upsert_row_set("sel", &renderer::RowSetSource { rows: &rows })
+            .unwrap();
+    };
+    for scale in [1.0f32, 2.0] {
+        let draw = |r: &mut Renderer, config: &Config, series: &SeriesConfig| {
+            export(
+                r,
+                &Chart::new(config.clone()),
+                std::slice::from_ref(series),
+                scale,
+            )
+        };
+        set(&mut r, &[6, 4, 5, 99]);
+        let want = draw(&mut r, &picked, &plain);
+        let before = draw(&mut r, &bare_config(), &plain);
+        let got = draw(&mut r, &linked, &highlighted);
+        assert!(
+            got.rgba == want.rgba,
+            "{scale}x: the clade's rows draw the picked subtree"
+        );
+        let got = draw(&mut r, &hidden, &highlighted);
+        assert!(got.rgba == before.rgba, "{scale}x: a hidden layer hides it");
+        set(&mut r, &[5]);
+        let img = draw(&mut r, &linked, &highlighted);
+        save(&format!("tree-highlighted-node-{scale}x"), &img);
+        let chart = Chart::new(linked.clone());
+        assert!(
+            is_magenta(&pixel_at(&img, at(&chart, 3.0, 2.0, scale))[..]),
+            "{scale}x: the node's own leg"
+        );
+        for (depth, slot) in [(1.0, 2.5), (2.5, 3.0)] {
+            assert!(
+                is_red(&pixel_at(&img, at(&chart, depth, slot, scale))[..]),
+                "{scale}x: ({depth}, {slot}) is not highlighted"
+            );
+        }
+    }
+}
+
 /// A circular tree on a polar chart: the leaves round a categorical angle
 /// axis, the depth along the radius. It draws at 1x and 2x, and its edges
 /// pick their nodes.

@@ -3187,3 +3187,32 @@ fn overrides_restyle_single_bars_and_keep_every_interaction() {
         "{error:?}"
     );
 }
+
+/// The rows a range bar or range link series highlights (#651) are
+/// outlined as picked rows are, at 1x and 2x.
+#[test]
+fn highlighted_rows_outline_as_picked_rows() {
+    let mut r = renderer();
+    for direction in DIRECTIONS {
+        let chart = chart(direction);
+        let series = [ranges("bars", GREEN)];
+        harness::assert_highlight_draws_as_picked(
+            &mut r,
+            &chart,
+            &series,
+            "bars",
+            &[2, 0],
+            harness::RowRefs::Bins,
+        );
+    }
+    let chart = chart(CategoryBarDirection::Horizontal);
+    let series = [ranges("bars", GREEN), links_series()];
+    harness::assert_highlight_draws_as_picked(
+        &mut r,
+        &chart,
+        &series,
+        "links",
+        &[1, 0],
+        harness::RowRefs::Bins,
+    );
+}

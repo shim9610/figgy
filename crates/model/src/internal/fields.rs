@@ -1173,6 +1173,7 @@ pub struct SeriesConfigFields<'a> {
     pub z_column: &'a Option<ColumnId>,
     pub x_segment_column: &'a Option<ColumnId>,
     pub y_segment_column: &'a Option<ColumnId>,
+    pub highlight_rows: &'a Option<ColumnId>,
     pub render_type: &'a DataRenderType,
 }
 
@@ -1187,6 +1188,7 @@ pub fn series_config(value: &crate::data_config::SeriesConfig) -> SeriesConfigFi
         z_column,
         x_segment_column,
         y_segment_column,
+        highlight_rows,
         render_type,
     } = value;
     SeriesConfigFields {
@@ -1198,6 +1200,7 @@ pub fn series_config(value: &crate::data_config::SeriesConfig) -> SeriesConfigFi
         z_column,
         x_segment_column,
         y_segment_column,
+        highlight_rows,
         render_type,
     }
 }

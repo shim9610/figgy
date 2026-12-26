@@ -314,6 +314,21 @@ pub struct TriangleSource<'a> {
     pub indices: &'a dyn ColumnSource,
 }
 
+/// A row set column (#651): rows of a series to highlight, in any order,
+/// duplicates allowed. A series names it in `SeriesConfig::highlight_rows`.
+///
+/// The source writes every row once, in row order (the order of the set,
+/// not of the rows), each an integer in `0..=u32::MAX`.
+/// [`crate::Renderer::upsert_row_set`] checks this while it writes the rows
+/// and rejects anything else with an explicit error. A row past a series'
+/// length is not an error: it draws nothing. The pool stores the rows as
+/// `u32` lanes, 4 bytes per row, as a triangle index column's indices; a
+/// source writes rows past 2^24 as the `(hi, lo)` split, as `[u32]` does.
+#[derive(Clone, Copy)]
+pub struct RowSetSource<'a> {
+    pub rows: &'a dyn ColumnSource,
+}
+
 /// A tree column (#646): one row per node, in pre-order (a node comes
 /// before its descendants and every subtree is a contiguous run of rows),
 /// row `i` holding the row of its parent, or [`TREE_ROOT`] for a root.
@@ -408,6 +423,18 @@ pub struct TriangleStats {
     pub max_index: u32,
 }
 
+/// The scalar statistics of a row set column, measured while its rows were
+/// written: no row is kept, only these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RowSetStats {
+    /// The number of rows in the set, duplicates included.
+    pub rows: u32,
+    /// The smallest row; 0 for an empty set.
+    pub min_row: u32,
+    /// The largest row; 0 for an empty set.
+    pub max_row: u32,
+}
+
 /// The scalar statistics of a tree column (#646), measured while it was
 /// laid out: no node is kept, only these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -464,6 +491,14 @@ pub(crate) struct TriangleSlot {
     /// The allocation epoch of this upload: a fit's stamp (#570).
     pub epoch: u64,
     pub stats: TriangleStats,
+}
+
+/// A resident row set column (#651): its one member column, absent for an
+/// empty set, which holds no pool bytes.
+#[derive(Debug, Clone)]
+pub(crate) struct RowSetSlot {
+    pub rows: Option<ColumnId>,
+    pub stats: RowSetStats,
 }
 
 /// A resident tree column: its one member column, the layout record.
@@ -582,6 +617,30 @@ impl<'a> TriangleRef<'a> {
     /// own remove and upsert reject.
     pub fn indices(&self) -> Option<ColumnHandle> {
         self.pool.handle_for(&self.slot.indices)
+    }
+}
+
+/// A row set column looked up in the pool ([`ColumnPool::row_set`], #651).
+#[derive(Clone, Copy)]
+pub struct RowSetRef<'a> {
+    pool: &'a ColumnPool,
+    slot: &'a RowSetSlot,
+}
+
+impl<'a> RowSetRef<'a> {
+    pub(crate) fn slot(&self) -> &'a RowSetSlot {
+        self.slot
+    }
+
+    pub fn stats(&self) -> RowSetStats {
+        self.slot.stats
+    }
+
+    /// The rows, one `u32` lane each. `None` for an empty set, and only
+    /// otherwise if the member was removed from under its row set, which
+    /// the pool's own remove and upsert reject.
+    pub fn rows(&self) -> Option<ColumnHandle> {
+        self.pool.handle_for(self.slot.rows.as_deref()?)
     }
 }
 
@@ -794,6 +853,8 @@ pub struct ColumnPool {
     raggeds: HashMap<RaggedId, RaggedSlot>,
     /// Resident triangle index columns; their member columns are in `slots`.
     triangles: HashMap<TriangleId, TriangleSlot>,
+    /// Resident row set columns (#651); their member columns are in `slots`.
+    row_sets: HashMap<ColumnId, RowSetSlot>,
     /// Resident tree columns (#646); their member columns are in `slots`.
     trees: HashMap<TreeId, TreeSlot>,
     /// Inverse category order tables (#647), one per order allocation,
@@ -868,6 +929,7 @@ impl ColumnPool {
             records: HashMap::new(),
             raggeds: HashMap::new(),
             triangles: HashMap::new(),
+            row_sets: HashMap::new(),
             trees: HashMap::new(),
             order_tables: HashMap::new(),
             free: vec![FreeRegion {
@@ -961,6 +1023,7 @@ impl ColumnPool {
             self.records.clear();
             self.raggeds.clear();
             self.triangles.clear();
+            self.row_sets.clear();
             self.trees.clear();
             self.order_tables.clear();
             self.allocation_epochs.clear();

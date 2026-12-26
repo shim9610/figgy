@@ -587,6 +587,7 @@ mod serde_tests {
             z_column: None,
             x_segment_column: None,
             y_segment_column: None,
+            highlight_rows: None,
             render_type: DataRenderType::Vector(VectorSeries {
                 components: VectorComponents::Points {
                     u: "u".into(),
@@ -1330,6 +1331,7 @@ mod category_bar_tests {
             z_column: None,
             x_segment_column: None,
             y_segment_column: None,
+            highlight_rows: None,
             render_type: DataRenderType::CategoryBars(CategoryBarSeries {
                 letter: None,
                 color: Color::from_rgb8(40, 120, 200),
@@ -2061,6 +2063,7 @@ mod box_plot_tests {
             z_column: None,
             x_segment_column: None,
             y_segment_column: None,
+            highlight_rows: None,
             render_type: DataRenderType::BoxPlot(BoxSeries {
                 color: Color::from_rgb8(40, 120, 200),
                 style: crate::defaults::box_plot_style(),
@@ -2690,6 +2693,7 @@ mod radar_tests {
             z_column: None,
             x_segment_column: None,
             y_segment_column: None,
+            highlight_rows: None,
             render_type: DataRenderType::Radar(RadarPolygonSeries {
                 color: Color::from_rgb8(40, 120, 200),
                 style: crate::defaults::radar_series_style(),
@@ -3016,6 +3020,7 @@ mod step_selection_tests {
             z_column: None,
             x_segment_column: None,
             y_segment_column: None,
+            highlight_rows: None,
             render_type,
         }
     }
@@ -3535,6 +3540,7 @@ mod streamline_tests {
             z_column: None,
             x_segment_column: None,
             y_segment_column: None,
+            highlight_rows: None,
             render_type: DataRenderType::Streamlines(StreamlineSeries {
                 line: DataLineStyleConfig {
                     line_width: 1.5,
@@ -3684,6 +3690,7 @@ mod range_bar_tests {
             z_column: None,
             x_segment_column: None,
             y_segment_column: None,
+            highlight_rows: None,
             render_type: DataRenderType::RangeBars(RangeBarSeries {
                 color: Color::from_rgb8(40, 120, 200),
                 style: crate::defaults::category_bar_style(),
@@ -4120,6 +4127,7 @@ mod range_bar_tests {
             z_column: None,
             x_segment_column: None,
             y_segment_column: None,
+            highlight_rows: None,
             render_type: DataRenderType::RangeLinks(RangeLinkSeries {
                 bars: "one".into(),
                 color: Color::from_rgb8(212, 162, 76),
@@ -4509,6 +4517,7 @@ mod hexagonal_tests {
             z_column: None,
             x_segment_column: None,
             y_segment_column: None,
+            highlight_rows: None,
             label: None,
             x_column: "x".into(),
             y_column: "y".into(),
@@ -4791,6 +4800,7 @@ mod image_tests {
             z_column: None,
             x_segment_column: None,
             y_segment_column: None,
+            highlight_rows: None,
             label: None,
             x_column: "x".into(),
             y_column: "y".into(),

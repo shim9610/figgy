@@ -180,11 +180,37 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) in
     return edge_vertex(vertex_index, instance_index, 0.0);
 }
 
-/// The picked edge's redraw: group 1 is the selection's style, its colour
-/// over the whole edge and its line width added to the shaft.
+/// The instance of edge piece `instance_index` a selection redraw draws:
+/// itself for the picked edge, or, under a highlight's style
+/// (`style.shape_id == SELECTION_ROWS_SHAPE`, #651, SHADER_COMMON.md
+/// §5.39), piece `i % pieces` of edge `rows[i / pieces]` of the row set it
+/// highlights: `style.cap_half_px` holds (as bits) the set's `u32` lane
+/// base in the pool, read in place. The edge form reads neither lane
+/// otherwise. An edge past the drawn ones maps past every instance.
+fn edge_selection_instance(instance_index: u32) -> u32 {
+    if (style.shape_id != SELECTION_ROWS_SHAPE) {
+        return instance_index;
+    }
+    let pieces = max(edge_pieces(), 1u);
+    let e = bitcast<u32>(vector_pool[bitcast<u32>(style.cap_half_px) + instance_index / pieces]);
+    if (e >= edge_count()) {
+        return 0xffffffffu;
+    }
+    return e * pieces + instance_index % pieces;
+}
+
+/// The picked edge's redraw, or a highlighted row set's: group 1 is the
+/// selection's style, its colour over the whole edge and its line width
+/// added to the shaft.
 @vertex
 fn vs_edge_selected(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) instance_index: u32) -> EdgeVsOut {
-    var out = edge_vertex(vertex_index, instance_index, style.line_width_px);
+    let instance = edge_selection_instance(instance_index);
+    if (instance == 0xffffffffu) {
+        var hidden: EdgeVsOut;
+        hidden.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+        return hidden;
+    }
+    var out = edge_vertex(vertex_index, instance, style.line_width_px);
     out.color = style.color_premul;
     return out;
 }

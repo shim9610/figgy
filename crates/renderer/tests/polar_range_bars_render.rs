@@ -281,6 +281,32 @@ fn a_sector_picks_its_row_and_is_ringed() {
     }
 }
 
+/// The sectors a row set highlights (#651) are ringed exactly as the same
+/// rows picked, at 1x and 2x, along the angle and along the radius.
+#[test]
+fn highlighted_sectors_ring_as_picked_ones() {
+    let mut r = renderer();
+    for (direction, series) in [
+        (
+            CategoryBarDirection::Horizontal,
+            bars("tracks", "lane", "to", "from", Some(1.0)),
+        ),
+        (
+            CategoryBarDirection::Vertical,
+            bars("tracks", "cat", "high", "low", None),
+        ),
+    ] {
+        harness::assert_highlight_draws_as_picked(
+            &mut r,
+            &chart(direction),
+            &[series],
+            "tracks",
+            &[1, 0],
+            harness::RowRefs::Bins,
+        );
+    }
+}
+
 /// Whiskers, connectors, progress and labelled bars have no polar form and
 /// are refused with `PolarRangeBars`; the body alone is accepted.
 #[test]

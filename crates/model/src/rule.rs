@@ -721,6 +721,9 @@ rule_kinds! {
             doc r"ragged offsets must be non-decreasing: group g is values\[offsets\[g\]..offsets\[g + 1\]\]",
         TrianglesEmpty => "a triangle index column needs at least one triangle (three indices)",
         TriangleIndicesOrder => "the triangle index source must write every index once, in row order",
+        RowSetOrder => "the row set source must write every row once, in row order",
+        StreamedHighlightRows => "highlighted rows (highlight_rows) require GPU-resident columns; streamed sources are not supported",
+        HighlightRowsNotDrawn => "energy levels and Feynman diagrams draw no highlighted rows (highlight_rows): they are drawn from the configuration, and a row set lives in the GPU column pool",
         TreeEmpty => "a tree column needs at least one node",
         TreeParentsOrder => "the tree parent source must write every parent once, in row order",
         TreeFirstNotRoot => "a tree column's first row is a root (parent u32::MAX)",
@@ -885,6 +888,13 @@ rule_kinds! {
         RaggedGroupsOverflow { max: u64 },
         /// A triangle index column has more indices than the GPU index space.
         TriangleIndicesOverflow { max: u64, count: u64 },
+        /// A row set row is not an integer in the row space (#651).
+        RowSetRange { max: u64 },
+        /// A row set holds more rows than the GPU index space (#651).
+        RowSetOverflow { max: u64, count: u64 },
+        /// `highlight_rows` names a column that is not a row set column
+        /// (#651).
+        NotRowSet { column: String },
         /// A tree parent is not an integer in `0..=u32::MAX` (#646).
         TreeParentIndex { row: u64 },
         /// A tree row names a parent that is not on the current root path:
@@ -1169,6 +1179,16 @@ impl RuleKind {
             Self::TriangleIndicesOverflow { max, count } => write!(
                 f,
                 "a triangle index column holds at most {max} indices, got {count}"
+            ),
+            Self::RowSetRange { max } => {
+                write!(f, "row set rows must be finite integers in 0..={max}")
+            }
+            Self::RowSetOverflow { max, count } => {
+                write!(f, "a row set column holds at most {max} rows, got {count}")
+            }
+            Self::NotRowSet { column } => write!(
+                f,
+                "highlight_rows names {column:?}, which is not a row set column (Renderer::upsert_row_set)"
             ),
             Self::NotBoxPlotRecord { id } => write!(
                 f,
@@ -3611,6 +3631,18 @@ mod tests {
                 "the triangle index source must write every index once, in row order",
             ),
             (
+                RuleKind::RowSetOrder,
+                "the row set source must write every row once, in row order",
+            ),
+            (
+                RuleKind::StreamedHighlightRows,
+                "highlighted rows (highlight_rows) require GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::HighlightRowsNotDrawn,
+                "energy levels and Feynman diagrams draw no highlighted rows (highlight_rows): they are drawn from the configuration, and a row set lives in the GPU column pool",
+            ),
+            (
                 RuleKind::StreamedRangeBars,
                 "range bar series require GPU-resident columns; streamed sources are not supported",
             ),
@@ -4070,6 +4102,23 @@ mod tests {
                     count: 3831,
                 },
                 "a triangle index column holds at most 3830 indices, got 3831",
+            ),
+            (
+                RuleKind::RowSetRange { max: 3832 },
+                "row set rows must be finite integers in 0..=3832",
+            ),
+            (
+                RuleKind::RowSetOverflow {
+                    max: 3833,
+                    count: 3834,
+                },
+                "a row set column holds at most 3833 rows, got 3834",
+            ),
+            (
+                RuleKind::NotRowSet {
+                    column: "rows_v".into(),
+                },
+                "highlight_rows names \"rows_v\", which is not a row set column (Renderer::upsert_row_set)",
             ),
             (
                 RuleKind::NotBoxPlotRecord { id: "id_v".into() },

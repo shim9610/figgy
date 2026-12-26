@@ -867,6 +867,115 @@ fn the_highlight_strokes_the_picked_polygon_and_steps() {
     renderer.chart_mut(id).unwrap().remove().unwrap();
 }
 
+/// The polygons a row set highlights (#651) are stroked exactly as the
+/// same polygons picked, at 1x and 2x; a row past the series draws
+/// nothing, and a hidden selection layer hides the highlight.
+#[test]
+fn highlighted_rows_stroke_as_picked_polygons() {
+    let mut renderer = renderer();
+    holed_scene(&mut renderer);
+    let rows = [0u32, 1, 7];
+    renderer
+        .upsert_row_set("sel", &renderer::RowSetSource { rows: &&rows[..] })
+        .unwrap();
+    let look = renderer::DataSelectionsConfig::new()
+        .with_highlight_color(GREEN)
+        .with_outline_width_px(3.0);
+    let plain = vec![series(PolygonSeries::new(BLUE))];
+    let mut highlighted = plain.clone();
+    highlighted[0].highlight_rows = Some("sel".into());
+    let mut picked = chart(None);
+    picked.config_mut().picked_data = Some(
+        look.clone().with_refs(
+            (0..2)
+                .map(|polygon_index| renderer::PickedDataRef::Polygon {
+                    source_id: None,
+                    series_id: "poly".into(),
+                    polygon_index,
+                })
+                .collect(),
+        ),
+    );
+    let mut linked = chart(None);
+    linked.config_mut().picked_data = Some(look.clone());
+    let mut hidden = chart(None);
+    hidden.config_mut().picked_data = Some(look.with_visible(false));
+    for scale in [1.0f32, 2.0] {
+        let want = export(&mut renderer, &picked, &plain, scale);
+        let before = export(&mut renderer, &chart(None), &plain, scale);
+        assert!(
+            want.rgba != before.rgba,
+            "the picked strokes draw at {scale}x"
+        );
+        let got = export(&mut renderer, &linked, &highlighted, scale);
+        assert!(
+            got.rgba == want.rgba,
+            "highlighted polygons stroke as picked ones at {scale}x"
+        );
+        let got = export(&mut renderer, &hidden, &highlighted, scale);
+        assert!(
+            got.rgba == before.rgba,
+            "a hidden layer hides the highlight at {scale}x"
+        );
+    }
+}
+
+/// Polygons long enough for the edge index (more than
+/// `POLYGON_INDEX_CHUNK + 1` vertices) take the indexed selection entry:
+/// highlighted rows stroke there as the picked ones do too, at 1x and 2x.
+#[test]
+fn highlighted_long_polygons_stroke_as_picked_ones() {
+    let mut renderer = renderer();
+    let ring = |cx: f64, cy: f64| -> Vec<(f64, f64)> {
+        (0..96)
+            .map(|k| {
+                let a = k as f64 * std::f64::consts::TAU / 96.0;
+                (cx + 1.5 * a.cos(), cy + 1.5 * a.sin())
+            })
+            .collect()
+    };
+    let (a, b, c) = (ring(2.5, 2.5), ring(7.5, 2.5), ring(5.0, 7.5));
+    upload(&mut renderer, &[&[&a], &[&b], &[&c]]);
+    let rows = [2u32, 0];
+    renderer
+        .upsert_row_set("sel", &renderer::RowSetSource { rows: &&rows[..] })
+        .unwrap();
+    let look = renderer::DataSelectionsConfig::new()
+        .with_highlight_color(GREEN)
+        .with_outline_width_px(3.0);
+    let plain = vec![series(PolygonSeries::new(BLUE))];
+    let mut highlighted = plain.clone();
+    highlighted[0].highlight_rows = Some("sel".into());
+    let mut picked = chart(None);
+    picked.config_mut().picked_data = Some(
+        look.clone().with_refs(
+            rows.iter()
+                .map(|&row| renderer::PickedDataRef::Polygon {
+                    source_id: None,
+                    series_id: "poly".into(),
+                    polygon_index: row as usize,
+                })
+                .collect(),
+        ),
+    );
+    let mut linked = chart(None);
+    linked.config_mut().picked_data = Some(look);
+    for scale in [1.0f32, 2.0] {
+        let want = export(&mut renderer, &picked, &plain, scale);
+        let before = export(&mut renderer, &chart(None), &plain, scale);
+        assert!(
+            want.rgba != before.rgba,
+            "the picked strokes draw at {scale}x"
+        );
+        let got = export(&mut renderer, &linked, &highlighted, scale);
+        save_probe(&format!("polygon_long_highlight_{scale}x"), &got);
+        assert!(
+            got.rgba == want.rgba,
+            "highlighted long polygons stroke as picked ones at {scale}x"
+        );
+    }
+}
+
 /// A new upload of the vertex column redraws the registered chart (SSOT
 /// invalidation): the polygon moves with its data.
 #[test]
