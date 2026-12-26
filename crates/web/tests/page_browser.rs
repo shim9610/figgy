@@ -225,3 +225,71 @@ async fn a_large_registration_does_not_grow_wasm_memory() {
         "wasm memory grew by {grown} bytes for a {column_bytes}-byte column"
     );
 }
+
+/// The series ids an auto-managed legend lists.
+fn legend_series(page: &mut FiggyPage, chart: &str) -> Vec<String> {
+    let config: serde_json::Value =
+        serde_json::from_str(&page.get_config_json(chart).unwrap()).unwrap();
+    let mut ids: Vec<String> = config["legend"]["content"]["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|segment| segment["series_id"].as_str().map(str::to_owned))
+        .collect();
+    ids.dedup();
+    ids
+}
+
+/// `removeColumns` (#794) removes several columns at once with
+/// `removeColumn`'s cascade: the series that read them leave every chart
+/// and the auto-managed legends drop their rows. An id twice refuses the
+/// whole call and nothing changes; an id that is not registered is skipped.
+#[wasm_bindgen_test(async)]
+async fn remove_columns_cascades_once_for_many() {
+    let mut page = page_with(&["a", "b"]).await;
+    for id in ["x", "y1", "y2", "y3"] {
+        page.register_column_f64(id, f64_column(16)).unwrap();
+    }
+    let labelled = |id: &str, y: &str| {
+        let mut series = renderer::SeriesConfig::line(id, "x", y);
+        series.label = Some(renderer::text::RichText::plain(
+            id,
+            renderer::Color::BLACK,
+            12.0,
+            "",
+        ));
+        series
+    };
+    let two = serde_json::to_string(&[labelled("s1", "y1"), labelled("s2", "y2")]).unwrap();
+    page.set_series_json("a", &two).unwrap();
+    page.set_series_json("b", &line_series("s3", "x", "y3"))
+        .unwrap();
+    // An auto-managed legend lists the labelled series.
+    page.reset_legend_from_series_labels("a").unwrap();
+    assert_eq!(legend_series(&mut page, "a"), ["s1", "s2"]);
+
+    let error = page
+        .remove_columns(vec!["y1".into(), "y3".into(), "y1".into()])
+        .unwrap_err();
+    assert!(support::code(&error).is_some(), "{error:?}");
+    assert_eq!(series_ids(&mut page, "a"), ["s1", "s2"]);
+    assert_eq!(series_ids(&mut page, "b"), ["s3"]);
+    assert_eq!(legend_series(&mut page, "a"), ["s1", "s2"]);
+    assert!(page.column_revision("y1").is_some());
+
+    assert_eq!(
+        page.remove_columns(vec!["missing".into(), "y3".into(), "y1".into()])
+            .unwrap(),
+        2
+    );
+    assert_eq!(series_ids(&mut page, "a"), ["s2"]);
+    assert!(series_ids(&mut page, "b").is_empty());
+    assert_eq!(legend_series(&mut page, "a"), ["s2"]);
+    assert!(page.column_revision("y1").is_none());
+    assert!(page.column_revision("y3").is_none());
+    assert!(page.column_revision("y2").is_some());
+    for chart in ["a", "b"] {
+        page.frame(chart).unwrap();
+    }
+    assert_eq!(page.remove_columns(vec!["y1".into()]).unwrap(), 0);
+}

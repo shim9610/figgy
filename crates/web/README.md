@@ -46,7 +46,7 @@ page. `page.radial(id)` returns the radial chart's object, called
 `FiggyBoundedChart`. On the wasm page itself a chart call takes the chart id
 first (`page.setConfig(id, config)`), and a radial chart's calls are named
 `radial…` (`page.radialGetDocument(id)`). Column calls (`registerColumnF32`,
-`removeColumn`, the uploads) take no chart id: they act on the page's pool.
+`removeColumn`, `removeColumns`, the uploads) take no chart id: they act on the page's pool.
 
 A long call (an export, a pick, `selectionDetails`, `autoFitAll`, a prewarm,
 `releaseUnusedGpuMemory`) does not hold the page while it waits for the GPU:

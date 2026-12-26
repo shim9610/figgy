@@ -1154,14 +1154,21 @@ One function shades every family:
 ```wgsl
 fn material_surface(m: Material, color: vec3<f32>, p: vec3<f32>, n: vec3<f32>,
     view: vec3<f32>, light: vec3<f32>, tangent: vec3<f32>, brush: vec2<f32>,
-    pixels: f32) -> vec3<f32>
+    pixels: f32, scale: f32) -> vec3<f32>
 ```
 
 - `p` is the object-space surface point. One object unit is `pixels`
   output pixels: the sector radius. The function turns `p` by the texture
   angle and scales it by the texture scale, so grain, paper, wood and hatch
   stay fixed to the object and fade (`material_band`) where the output
-  cannot resolve them.
+  cannot resolve them. `scale` is the output pixels per logical pixel (a
+  bar's and a sector's display scale, a surface's `display_scale`).
+- Hatch's stripes are at most `0.15 * pixels / scale` radians of the sine
+  apart per unit, a limit in logical pixels, so the screen and an export at
+  any scale show the same stripes (#790). A stripe darkens the fill by up
+  to 35 % of the texture strength, or, on a fill whose luminance is below
+  `MATERIAL_HATCH_DARK` (0.2), lightens it by as much towards white, where
+  darkening cannot show.
 - `n`, `view` and `light` are unit vectors: the surface normal, the
   direction to the viewer and the direction to the light. A sector passes
   its raymarched normal, the camera direction and `RadialStyle::light`.

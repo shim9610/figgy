@@ -605,7 +605,7 @@ impl ColumnRemovalPlan {
         self,
         chart_states: &mut HashMap<ChartId, ChartRenderState>,
         visual_revision: &mut RenderRevision,
-        removed_column: &str,
+        dropped: impl Fn(&SeriesConfig) -> bool,
     ) {
         for update in self.charts {
             // The plan's ids were read from this map, which the guard has
@@ -627,9 +627,7 @@ impl ColumnRemovalPlan {
                 labels: _,
             } = &mut state.revisions;
             if let Some(referencing) = update.referencing {
-                state
-                    .series
-                    .retain(|series| !series_dropped_with_column(series, removed_column));
+                state.series.retain(|series| !dropped(series));
                 *series_revision = referencing.series;
                 *data = referencing.data;
             }
@@ -651,14 +649,13 @@ impl ColumnRemovalPlan {
     }
 }
 
+/// The series that stay when every series `dropped` recognizes leaves
+/// (`series_dropped_with_column`, for one column or several).
 pub(in crate::renderer) fn series_after_column_removal(
     series: &[SeriesConfig],
-    removed_column: &str,
+    dropped: impl Fn(&SeriesConfig) -> bool,
 ) -> Result<Vec<SeriesConfig>> {
-    let retained = series
-        .iter()
-        .filter(|series| !series_dropped_with_column(series, removed_column))
-        .count();
+    let retained = series.iter().filter(|series| !dropped(series)).count();
     let mut candidate = Vec::new();
     candidate
         .try_reserve_exact(retained)
@@ -666,11 +663,6 @@ pub(in crate::renderer) fn series_after_column_removal(
             resource: "column removal series candidate",
             reason: error.to_string(),
         })?;
-    candidate.extend(
-        series
-            .iter()
-            .filter(|series| !series_dropped_with_column(series, removed_column))
-            .cloned(),
-    );
+    candidate.extend(series.iter().filter(|series| !dropped(series)).cloned());
     Ok(candidate)
 }

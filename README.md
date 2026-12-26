@@ -120,6 +120,10 @@ images are actual native renderer output. GIFs show exported animation frames.
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#volcano-plot"><img src="crates/renderer/assets/thumbs/gallery-volcano.png" alt="Volcano plot of a differential expression study" width="160"></a><br><sub>Volcano plot</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#ma-plot"><img src="crates/renderer/assets/thumbs/gallery-ma.png" alt="MA plot of the same study" width="160"></a><br><sub>MA plot</sub></td>
 </tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#single-cell-embedding-by-cluster"><img src="crates/renderer/assets/thumbs/gallery-umap-clusters.png" alt="One million cells of a single-cell embedding coloured by cluster" width="160"></a><br><sub>Single-cell clusters</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#single-cell-embedding-by-expression"><img src="crates/renderer/assets/thumbs/gallery-umap-expression.png" alt="The same cells coloured by one gene's expression" width="160"></a><br><sub>Single-cell expression</sub></td>
+</tr>
 </table>
 
 ### [Layouts and annotations](crates/renderer/gallery/layouts.md)

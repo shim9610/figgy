@@ -466,14 +466,18 @@ pub(crate) struct GpuStreamPickColumns {
     pub(crate) vector: [Option<ColumnHandle>; 3],
 }
 
+/// Checks that `handle`'s values lie inside `buffer`, at the width its
+/// column stores them: 8 bytes a value for a pair, 4 for a single lane
+/// (#630).
 pub(crate) fn validate_stream_handle(
     buffer: &wgpu::Buffer,
     handle: ColumnHandle,
 ) -> Result<(), GpuPickError> {
+    let value_bytes = handle.value_bytes();
     let end = (handle.len_values as u64)
-        .checked_mul(8)
+        .checked_mul(value_bytes)
         .and_then(|bytes| handle.offset.checked_add(bytes));
-    if handle.offset % 8 != 0 || end.is_none_or(|end| end > buffer.size()) {
+    if handle.offset % value_bytes != 0 || end.is_none_or(|end| end > buffer.size()) {
         return Err(GpuPickError::DeviceLimit {
             resource: "pick column pair range",
             requested: end.unwrap_or(u64::MAX),

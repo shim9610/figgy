@@ -409,6 +409,28 @@ impl Renderer {
         self.reported(result)
     }
 
+    /// Remove several resident columns in one transaction (#794) and
+    /// cascade-remove every renderer-owned series that reads any of them,
+    /// as [`Self::remove_column`] does for one. Returns how many of `ids`
+    /// were registered and removed; an id that is not registered is
+    /// skipped.
+    ///
+    /// The pool's column table is planned once and every chart is visited
+    /// once, whatever the number of ids, where removing them one at a time
+    /// costs one table copy per id. All or nothing: an id twice, a record
+    /// member or monotonic envelope column, or a streamed source (rule 8;
+    /// [`Self::remove_column`] removes those) refuses the whole call and
+    /// leaves every column, chart and selection as it was.
+    pub fn remove_columns(&mut self, ids: &[&str]) -> Result<usize> {
+        let result = self.remove_columns_unreported(ids);
+        self.reported(result)
+    }
+
+    pub(super) fn remove_columns_unreported(&mut self, ids: &[&str]) -> Result<usize> {
+        self.health.check()?;
+        self.remove_columns_impl(ids)
+    }
+
     pub(super) fn remove_column_unreported(&mut self, id: &str) -> Result<bool> {
         self.health.check()?;
         self.remove_column_impl(id, None)

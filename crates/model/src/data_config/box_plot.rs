@@ -351,6 +351,17 @@ pub struct BoxPlotOverride {
     pub color: Option<Color>,
     pub style: Option<BoxPlotStyle>,
     pub labels: Option<BoxPlotLabels>,
+    /// The violin of this box's category, both halves (#796): its outline
+    /// and, when set, its fill (`None` keeps [`Self::color`], then the
+    /// half's own fill). `None` (omitted from JSON) keeps the halves'
+    /// styles, with [`Self::color`] as the fill and [`Self::style`]'s
+    /// outline as the outline when they are set. A series without a violin
+    /// ignores it.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub violin: Option<ViolinStyle>,
 }
 
 impl BoxPlotOverride {
@@ -377,6 +388,12 @@ impl BoxPlotOverride {
         self.labels = labels;
         self
     }
+
+    /// Sets [`Self::violin`], for chained construction.
+    pub fn with_violin(mut self, violin: Option<ViolinStyle>) -> Self {
+        self.violin = violin;
+        self
+    }
 }
 
 impl BoxPlotOverride {
@@ -386,6 +403,7 @@ impl BoxPlotOverride {
             color: None,
             style: None,
             labels: None,
+            violin: None,
         }
     }
 }
@@ -587,6 +605,18 @@ pub struct ViolinStyle {
 }
 
 impl ViolinStyle {
+    /// The outline is 0 to 8 logical pixels wide in an opaque colour, and
+    /// the fill opaque.
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
+        if !finite_in(self.outline_width, 0.0, 8.0)
+            || !valid_bar_color(self.outline_color, false)
+            || self.fill.is_some_and(|c| !valid_bar_color(c, true))
+        {
+            return Err(crate::RuleKind::ViolinOutline);
+        }
+        Ok(())
+    }
+
     /// The documented default, built without the `helpers` feature: the
     /// value `ViolinStyle::default()` gives where that feature is on.
     #[allow(clippy::new_without_default)]
@@ -1100,13 +1130,7 @@ pub(crate) fn validate_box_plot_series(
             if !half.density_scale.is_finite() || half.density_scale <= 0.0 {
                 return Err(crate::RuleKind::ViolinDensityScale);
             }
-            let style = &half.style;
-            if !finite_in(style.outline_width, 0.0, 8.0)
-                || !valid_bar_color(style.outline_color, false)
-                || style.fill.is_some_and(|c| !valid_bar_color(c, true))
-            {
-                return Err(crate::RuleKind::ViolinOutline);
-            }
+            half.style.validate_rule()?;
         }
     }
     if let Some(points) = &boxes.points {
@@ -1138,6 +1162,9 @@ pub(crate) fn validate_box_plot_series(
         }
         if let Some(style) = &o.style {
             style.validate_rule()?;
+        }
+        if let Some(violin) = &o.violin {
+            violin.validate_rule()?;
         }
     }
     Ok(())

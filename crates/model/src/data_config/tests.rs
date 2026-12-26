@@ -3617,6 +3617,7 @@ mod range_bar_tests {
                 connector: None,
                 slot_width: None,
                 labels: crate::defaults::category_bar_series_labels(),
+                overrides: None,
             }),
         }
     }
@@ -4667,4 +4668,99 @@ fn segment_columns_are_visited_with_the_series() {
     let mut visited = Vec::new();
     series.visit_columns(&mut |id| visited.push(id));
     assert_eq!(visited, ["pos", "value", "chrom", "row"]);
+}
+
+/// #796: a box override's violin style and a range bar series' overrides
+/// are omitted from JSON when unset, read back unchanged, and validate.
+#[cfg(all(feature = "serde", feature = "bar"))]
+mod group_style_override_tests {
+    use super::*;
+
+    #[test]
+    fn violin_overrides_are_additive_and_validate() {
+        let plain = BoxPlotOverride::new(BoxPlotTarget::new("a", "s"));
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(json.get("violin").is_none(), "{json}");
+        let styled = plain.clone().with_violin(Some(
+            ViolinStyle::new()
+                .with_outline(true)
+                .with_outline_width(3.0)
+                .with_outline_color(Color::new(0.0, 0.0, 1.0, 1.0)),
+        ));
+        let text = serde_json::to_string(&styled).unwrap();
+        assert_eq!(
+            serde_json::from_str::<BoxPlotOverride>(&text).unwrap(),
+            styled
+        );
+        let older: BoxPlotOverride =
+            serde_json::from_str(r#"{"target":{"category_id":"a","series_id":"s"},"color":null,"style":null,"labels":null}"#)
+                .unwrap();
+        assert_eq!(older, plain);
+
+        let mut wide = ViolinStyle::new();
+        wide.outline_width = 9.0;
+        assert_eq!(wide.validate_rule(), Err(crate::RuleKind::ViolinOutline));
+    }
+
+    #[test]
+    fn range_bar_overrides_are_additive_and_validate() {
+        let series = |overrides, color_by| {
+            SeriesConfig::new(
+                "r",
+                "pos",
+                "end",
+                DataRenderType::RangeBars(
+                    RangeBarSeries::new(Color::new(1.0, 0.0, 0.0, 1.0), "start")
+                        .with_color_by(color_by)
+                        .with_overrides(overrides),
+                ),
+            )
+        };
+        let plain = series(None, RangeColor::Single);
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(
+            json["render_type"]["RangeBars"].get("overrides").is_none(),
+            "{json}"
+        );
+        let one = RangeBarOverride::new(2)
+            .with_color(Some(Color::new(0.0, 1.0, 0.0, 1.0)))
+            .with_style(Some(
+                CategoryBarStyle::new().with_material(crate::Material::Hatch),
+            ));
+        let styled = series(Some(vec![one.clone()]), RangeColor::Single);
+        let text = serde_json::to_string(&styled).unwrap();
+        assert_eq!(serde_json::from_str::<SeriesConfig>(&text).unwrap(), styled);
+        let bare = serde_json::to_value(RangeBarOverride::new(4)).unwrap();
+        assert_eq!(bare, serde_json::json!({ "row": 4 }));
+        assert_eq!(validate_range_bar_series(&styled), Ok(()));
+
+        let by_row = series(
+            Some(vec![one.clone()]),
+            RangeColor::ByRow {
+                colors: vec![Color::new(0.0, 0.0, 1.0, 1.0)],
+            },
+        );
+        assert_eq!(
+            validate_range_bar_series(&by_row),
+            Err(crate::RuleKind::RangeBarOverrideColor)
+        );
+        // A style alone is welcome under any mode.
+        let style_only = series(
+            Some(vec![RangeBarOverride::new(0).with_style(one.style.clone())]),
+            RangeColor::ByRow {
+                colors: vec![Color::new(0.0, 0.0, 1.0, 1.0)],
+            },
+        );
+        assert_eq!(validate_range_bar_series(&style_only), Ok(()));
+        let translucent = series(
+            Some(vec![
+                RangeBarOverride::new(0).with_color(Some(Color::new(0.0, 1.0, 0.0, 0.5))),
+            ]),
+            RangeColor::Single,
+        );
+        assert_eq!(
+            validate_range_bar_series(&translucent),
+            Err(crate::RuleKind::RangeBarColor)
+        );
+    }
 }
