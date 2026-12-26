@@ -75,12 +75,26 @@ function vectorMarks(options) {
   return value === "marks";
 }
 
+// How an SVG or PDF export's `options` ask for its text (#793):
+// "outlines" (the default), "text" naming the faces, or "embedded" with
+// the faces embedded (`embedFonts`, true unless false).
+function vectorText(options) {
+  const value = options?.text ?? "outlines";
+  if (value !== "outlines" && value !== "text") {
+    throw figgyError("invalid_argument", `unknown text '${value}': expected outlines or text`);
+  }
+  if (value === "outlines") return "outlines";
+  return options?.embedFonts === false ? "text" : "embedded";
+}
+
 // An SVG or PDF export of `chart` on the wasm page `raw`, with the data
-// marks as vector content when `options` asks for them (#752).
+// marks as vector content (#752) and the text as text (#793) when
+// `options` asks for them.
 function exportVector(raw, chart, format, scale, options) {
   const marks = vectorMarks(options);
-  return runExport(raw, marks
-    ? () => raw._beginExportMarks(chart, format, scale)
+  const text = vectorText(options);
+  return runExport(raw, marks || text !== "outlines"
+    ? () => raw._beginExportVector(chart, format, scale, marks, text)
     : () => raw._beginExport(chart, format, scale));
 }
 
@@ -275,6 +289,9 @@ export class FiggyPage {
 
   // `options.vectorData`: "image" (the default) embeds each panel's data
   // as an image; "marks" writes the data marks as vector content (#752).
+  // `options.text`: "outlines" (the default) writes glyph paths; "text"
+  // writes text, its faces embedded unless `options.embedFonts` is false
+  // (#793).
   exportSvg(chart, scale, options) {
     return exportVector(this.raw, chart, "svg", scale, options);
   }
@@ -2396,12 +2413,14 @@ export class FiggyChartElement extends HTMLElement {
   async exportSvg(scale = 1.0, options) {
     if (this.#streamReplay) throw figgyError("streamed_source", "SVG export does not support streamed sources");
     vectorMarks(options);
+    vectorText(options);
     return this.#runKernelOperation("export", (kernel) => kernel.exportSvg(scale, options));
   }
 
   async exportPdf(scale = 1.0, options) {
     if (this.#streamReplay) throw figgyError("streamed_source", "PDF export does not support streamed sources");
     vectorMarks(options);
+    vectorText(options);
     return this.#runKernelOperation("export", (kernel) => kernel.exportPdf(scale, options));
   }
 

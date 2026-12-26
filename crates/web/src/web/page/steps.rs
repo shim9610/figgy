@@ -269,22 +269,22 @@ impl FiggyPage {
                 format,
                 scale,
                 renderer::VectorData::Image,
+                renderer::VectorText::Outlines,
             );
         }
-        let state = self
-            .chart(chart)?
-            .begin_export(format, scale, renderer::VectorData::Image)?;
+        let state = self.chart(chart)?.begin_export(
+            format,
+            scale,
+            renderer::VectorData::Image,
+            renderer::VectorText::Outlines,
+        )?;
         Ok(FiggyExportStep::new(state))
     }
 
     /// Begin chart `chart`'s export as `format` (`"svg"` or `"pdf"`) at
     /// `scale ×` resolution with its data marks written as vector content
-    /// (`VectorData::Marks`, #752): the step `FiggyPage.exportSvg` and
-    /// `exportPdf` run with `{ vectorData: "marks" }`. A radial chart
-    /// writes flat slices as paths (#792). A series the marks do not cover
-    /// fails with `vector_data_unsupported`, as do a radial chart whose
-    /// slices are not flat, map charts and a monotonic chart with sources
-    /// to lend; `"png"` fails with `invalid_argument`.
+    /// (`VectorData::Marks`, #752): `_beginExportVector` with marks and
+    /// outlined text.
     #[wasm_bindgen(js_name = _beginExportMarks)]
     pub fn begin_export_marks(
         &mut self,
@@ -292,38 +292,83 @@ impl FiggyPage {
         format: &str,
         scale: f32,
     ) -> Result<FiggyExportStep, JsValue> {
+        self.begin_export_vector(chart, format, scale, true, "outlines")
+    }
+
+    /// Begin chart `chart`'s export as `format` (`"svg"` or `"pdf"`) at
+    /// `scale ×` resolution: the step `FiggyPage.exportSvg` and
+    /// `exportPdf` run. `marks` writes the data marks as vector content
+    /// (`VectorData::Marks`, #752; `{ vectorData: "marks" }`): a radial
+    /// chart writes flat slices as paths (#792), and a series the marks do
+    /// not cover fails with `vector_data_unsupported`, as do a radial chart
+    /// whose slices are not flat, map charts and a monotonic chart with
+    /// sources to lend. `text` (#793) is `"outlines"` (glyph paths),
+    /// `"text"` (text naming its faces; a PDF embeds them anyway) or
+    /// `"embedded"` (text with its faces embedded as subsets). `"png"`
+    /// fails with `invalid_argument`.
+    #[wasm_bindgen(js_name = _beginExportVector)]
+    pub fn begin_export_vector(
+        &mut self,
+        chart: &str,
+        format: &str,
+        scale: f32,
+        marks: bool,
+        #[wasm_bindgen(unchecked_param_type = "\"outlines\" | \"text\" | \"embedded\"")] text: &str,
+    ) -> Result<FiggyExportStep, JsValue> {
         let format = ExportFormat::parse(format)?;
         if matches!(format, ExportFormat::Png) {
             return Err(web_error(
                 "invalid_argument",
-                "a PNG export has no vector data: vectorData applies to SVG and PDF",
+                "a PNG export has no vector data or text: vectorData and text apply to SVG and PDF",
             ));
         }
+        let text = match text {
+            "outlines" => renderer::VectorText::Outlines,
+            "text" => renderer::VectorText::Text { embed_fonts: false },
+            "embedded" => renderer::VectorText::Text { embed_fonts: true },
+            other => {
+                return Err(web_error(
+                    "invalid_argument",
+                    format!("unknown text '{other}': expected outlines, text or embedded"),
+                ));
+            }
+        };
+        let vector_data = if marks {
+            renderer::VectorData::Marks
+        } else {
+            renderer::VectorData::Image
+        };
         #[cfg(feature = "radial")]
         if self
             .charts
             .iter()
             .any(|entry| entry.id == chart && matches!(entry.kind, PageKind::Radial(_)))
         {
-            return self.radial(chart)?.begin_document_export(
-                format,
-                scale,
-                renderer::VectorData::Marks,
-            );
+            return self
+                .radial(chart)?
+                .begin_document_export(format, scale, vector_data, text);
         }
         if self
             .charts
             .iter()
             .any(|entry| entry.id == chart && entry.state().is_none())
         {
-            return Err(web_error(
-                "vector_data_unsupported",
-                format!("chart '{chart}' is a map chart: its vector export writes no data marks"),
-            ));
+            return Err(match marks {
+                true => web_error(
+                    "vector_data_unsupported",
+                    format!(
+                        "chart '{chart}' is a map chart: its vector export writes no data marks"
+                    ),
+                ),
+                false => web_error(
+                    "unsupported_export",
+                    format!("chart '{chart}' is a map chart: it exports PNG only"),
+                ),
+            });
         }
         let state = self
             .chart(chart)?
-            .begin_export(format, scale, renderer::VectorData::Marks)?;
+            .begin_export(format, scale, vector_data, text)?;
         Ok(FiggyExportStep::new(state))
     }
 

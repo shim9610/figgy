@@ -343,10 +343,13 @@ async function loadFacade({ initImpl, createImpl } = {}) {
       const call = { png: "exportPng", svg: "exportSvg", pdf: "exportPdf" }[format];
       return awaitedStep(() => kernel[call](scale));
     }
-    _beginExportMarks(id, format, scale) {
+    _beginExportVector(id, format, scale, marks, text) {
       const kernel = this.kernels.get(id);
       const call = { svg: "exportSvg", pdf: "exportPdf" }[format];
-      return awaitedStep(() => kernel[call](scale, { vectorData: "marks" }));
+      const options = text === "outlines"
+        ? { vectorData: marks ? "marks" : "image" }
+        : { vectorData: marks ? "marks" : "image", text };
+      return awaitedStep(() => kernel[call](scale, options));
     }
     _beginExportMonotonic(id, format, scale, sources) {
       const kernel = this.kernels.get(id);
@@ -604,7 +607,11 @@ function makeKernel(name, options = {}) {
       return this.exportImpl(scale);
     },
     exportSvg(scale, options) {
-      calls.push(options === undefined ? ["export_svg", scale] : ["export_svg", scale, options.vectorData]);
+      calls.push(options === undefined
+        ? ["export_svg", scale]
+        : options.text === undefined
+          ? ["export_svg", scale, options.vectorData]
+          : ["export_svg", scale, options.vectorData, options.text]);
       return Promise.resolve("<svg/>");
     },
     exportPdf(scale, options) {
@@ -852,6 +859,24 @@ test("an SVG or PDF export with vector data marks runs the marks export and reje
   assert.deepEqual(
     kernel.calls.filter(([name]) => name === "export_pdf"),
     [["export_pdf", 2, "marks"]],
+  );
+  assert.equal(element.busy, false);
+});
+
+test("an SVG export with text as text passes the text mode and rejects an unknown one", async () => {
+  const kernel = makeKernel("vector-text");
+  const { Element } = await loadFacade({ createImpl: () => Promise.resolve(kernel) });
+  const element = new Element();
+  connect(element);
+  await element.ready;
+  await waitForIdle(element);
+  assert.equal(await element.exportSvg(1, { text: "text" }), "<svg/>");
+  assert.equal(await element.exportSvg(1, { text: "text", embedFonts: false, vectorData: "marks" }), "<svg/>");
+  assert.equal(await element.exportSvg(1, { text: "outlines" }), "<svg/>");
+  await assert.rejects(element.exportSvg(1, { text: "glyphs" }), /unknown text 'glyphs'/);
+  assert.deepEqual(
+    kernel.calls.filter(([name]) => name === "export_svg"),
+    [["export_svg", 1, "image", "embedded"], ["export_svg", 1, "marks", "text"], ["export_svg", 1]],
   );
   assert.equal(element.busy, false);
 });

@@ -1,4 +1,5 @@
-//! Text written as text in the PDF export (#793, `VectorText::Text`).
+//! Text written as text in the PDF and SVG exports (#793,
+//! `VectorText::Text`).
 //!
 //! - Each face is embedded as a subset (TrueType `FontFile2` or bare CFF
 //!   `FontFile3`) behind a Type0 font with a `ToUnicode` CMap: the content's
@@ -8,8 +9,11 @@
 //!   recorded `WrittenPart::Glyph` pens, in order, at 1x and 2x).
 //! - The default (`Outlines`) bytes are the bytes an export without the
 //!   option writes, with no font.
-//! - A face whose OS/2 `fsType` forbids embedding fails the export with
-//!   `FontEmbeddingRestricted`; the SVG export refuses the mode.
+//! - The SVG writes `<text>` runs with an `x` and a `y` per character at
+//!   the same pens; with `embed_fonts` each face is an `@font-face` web
+//!   font whose `cmap` maps every character the runs show, without it the
+//!   runs name the face's family.
+//! - Faces that may not be embedded: `vector_text_restricted.rs`.
 #![cfg(not(target_arch = "wasm32"))]
 #![cfg(feature = "vector-text")]
 
@@ -20,62 +24,17 @@ use test_gpu::BlockOn as _;
 mod harness;
 #[path = "support/pdf_structure.rs"]
 mod pdf_structure;
+#[path = "support/vector_text_scene.rs"]
+mod scene;
 #[path = "support/svg_parts.rs"]
 mod svg_parts;
 #[path = "support/gpu.rs"]
 mod test_gpu;
 use harness::{SCALES, fresh_gpu as gpu};
 
-use renderer::config::ChartTitleOptions;
-use renderer::text::RichText;
-use renderer::{
-    Chart, Color, Config, ExportOptions, ExportSource, FiggyError, Renderer, VectorText,
-    WrittenPart, written_document_parts,
-};
+use renderer::{ExportOptions, ExportSource, VectorText, WrittenPart, written_document_parts};
 
-const POOL_BYTES: u64 = 16 * 1024 * 1024;
-
-fn renderer(gpu: &renderer::RendererDevice) -> Renderer {
-    Renderer::try_new(gpu.clone(), wgpu::TextureFormat::Rgba8Unorm, POOL_BYTES).expect("renderer")
-}
-
-const TITLE: &str = "Résumé 한글 Ω";
-const X_TITLE: &str = "Time (s)";
-
-/// A chart whose title is drawn with a TrueType face that has Hangul and
-/// whose x axis title with a CFF face.
-fn chart(title_font: &str) -> Chart {
-    let korean = renderer::register_font_bytes(
-        include_bytes!("../../web/tests/fonts/NotoSansKR-Subset.ttf").to_vec(),
-    )
-    .unwrap();
-    let pen =
-        renderer::register_font_bytes(include_bytes!("../fonts/DewdropPen-Regular.otf").to_vec())
-            .unwrap();
-    let mut config = Config::default();
-    let family = if title_font.is_empty() {
-        korean[0].as_str()
-    } else {
-        title_font
-    };
-    let mut title = ChartTitleOptions::new();
-    title.text = RichText::plain(TITLE, Color::BLACK, 20.0, family);
-    title.visible = true;
-    config.chart_title = title;
-    config.bottom_x.title_option.text =
-        RichText::plain(X_TITLE, Color::BLACK, 14.0, pen[0].as_str());
-    config.bottom_x.title_option.visible = true;
-    Chart::new(config)
-}
-
-fn pdf(r: &mut Renderer, chart: &Chart, options: ExportOptions) -> renderer::Result<Vec<u8>> {
-    r.export_pdf(ExportSource::chart(chart, &[]), options)
-        .block_on()
-}
-
-fn text(scale: f32) -> ExportOptions {
-    ExportOptions::document(scale).with_text(VectorText::Text { embed_fonts: true })
-}
+use scene::{TITLE, X_TITLE, chart, pdf, renderer, text};
 
 /// A ToUnicode CMap's `bfchar` entries: code to text.
 fn cmap(stream: &[u8]) -> BTreeMap<u16, String> {
@@ -226,64 +185,121 @@ fn outlines_stay_the_default_bytes() {
     }
 }
 
-/// Liberation Sans renamed "Restricted Sans" (both are ten letters, so the
-/// name table keeps its offsets) with an OS/2 `fsType` of 2.
-fn restricted_face() -> Vec<u8> {
-    let mut font = include_bytes!("../fonts/LiberationSans-Regular.ttf").to_vec();
-    let replace = |font: &mut Vec<u8>, from: &[u8], to: &[u8]| {
-        let mut i = 0;
-        while i + from.len() <= font.len() {
-            if &font[i..i + from.len()] == from {
-                font[i..i + from.len()].copy_from_slice(to);
-                i += from.len();
-            } else {
-                i += 1;
-            }
-        }
+/// Each `<text>` run of an SVG: its font family, its characters and their
+/// pens.
+fn svg_runs(svg: &str) -> Vec<(String, String, Vec<[f32; 2]>)> {
+    let attr = |tag: &str, name: &str| -> String {
+        let at = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        tag[at..at + tag[at..].find('"').unwrap()].to_owned()
     };
-    let utf16 = |s: &str| {
-        s.encode_utf16()
-            .flat_map(u16::to_be_bytes)
-            .collect::<Vec<u8>>()
-    };
-    replace(&mut font, b"Liberation", b"Restricted");
-    replace(&mut font, &utf16("Liberation"), &utf16("Restricted"));
-    let tables = u16::from_be_bytes([font[4], font[5]]) as usize;
-    let os2 = (0..tables)
-        .map(|k| 12 + 16 * k)
-        .find(|&at| &font[at..at + 4] == b"OS/2")
-        .unwrap();
-    let offset = u32::from_be_bytes(font[os2 + 8..os2 + 12].try_into().unwrap()) as usize;
-    font[offset + 8..offset + 10].copy_from_slice(&2u16.to_be_bytes());
-    font
-}
-
-#[test]
-fn a_face_that_may_not_be_embedded_fails_the_export() {
-    let gpu = gpu();
-    let mut r = renderer(&gpu);
-    let families = renderer::register_font_bytes(restricted_face()).unwrap();
-    assert_eq!(families, ["Restricted Sans"]);
-    let chart = chart("Restricted Sans");
-    for scale in SCALES {
-        match pdf(&mut r, &chart, text(scale)) {
-            Err(FiggyError::FontEmbeddingRestricted { family }) => {
-                assert_eq!(family, "Restricted Sans")
-            }
-            other => panic!("{:?}", other.map(|b| b.len())),
-        }
-        // Outlines need no embedding.
-        assert!(pdf(&mut r, &chart, ExportOptions::document(scale)).is_ok());
+    let mut runs = Vec::new();
+    let mut rest = svg;
+    while let Some(at) = rest.find("<text ") {
+        rest = &rest[at..];
+        let close = rest.find('>').unwrap();
+        let tag = &rest[..close];
+        let end = rest.find("</text>").unwrap();
+        let chars = rest[close + 1..end]
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&amp;", "&");
+        let numbers =
+            |s: String| -> Vec<f32> { s.split(' ').map(|v| v.parse().unwrap()).collect() };
+        let (xs, ys) = (numbers(attr(tag, "x")), numbers(attr(tag, "y")));
+        assert_eq!(xs.len(), chars.chars().count());
+        assert_eq!(ys.len(), xs.len());
+        runs.push((
+            attr(tag, "font-family"),
+            chars,
+            xs.into_iter().zip(ys).map(|(x, y)| [x, y]).collect(),
+        ));
+        rest = &rest[end..];
     }
+    runs
 }
 
 #[test]
-fn the_svg_export_refuses_text_mode() {
+fn the_svg_writes_runs_at_their_pens_with_web_fonts() {
     let gpu = gpu();
     let mut r = renderer(&gpu);
     let chart = chart("");
-    let svg = r
-        .export_svg(ExportSource::chart(&chart, &[]), text(1.0))
-        .block_on();
-    assert!(matches!(svg, Err(FiggyError::VectorTextUnsupported { .. })));
+    for scale in SCALES {
+        for embed in [true, false] {
+            let svg = r
+                .export_svg(
+                    ExportSource::chart(&chart, &[]),
+                    ExportOptions::document(scale)
+                        .with_text(VectorText::Text { embed_fonts: embed }),
+                )
+                .block_on()
+                .unwrap();
+            let runs = svg_runs(&svg);
+            let shown: String = runs.iter().map(|(_, c, _)| c.as_str()).collect();
+            assert!(shown.contains(TITLE), "{shown:?}");
+            assert!(shown.contains(X_TITLE), "{shown:?}");
+            let mut recorded = Vec::new();
+            written_document_parts(&chart, &[], scale, &mut |part| {
+                if let WrittenPart::Glyph(pen) = part {
+                    recorded.push(pen);
+                }
+            })
+            .unwrap();
+            let pens: Vec<[f32; 2]> = runs.iter().flat_map(|(_, _, p)| p.clone()).collect();
+            assert_eq!(pens.len(), recorded.len(), "scale {scale}");
+            for (shown, recorded) in pens.iter().zip(&recorded) {
+                assert!(
+                    (shown[0] - recorded[0]).abs() <= 0.001
+                        && (shown[1] - recorded[1]).abs() <= 0.001,
+                    "{shown:?} vs {recorded:?} at scale {scale}"
+                );
+            }
+            if !embed {
+                assert!(!svg.contains("@font-face"));
+                assert!(runs.iter().any(|(f, _, _)| f == "Noto Sans KR"), "{runs:?}");
+                continue;
+            }
+            // Each run's face is an embedded web font whose cmap maps every
+            // character of the run to a glyph.
+            for (family, chars, _) in &runs {
+                let k: usize = family.strip_prefix("figgy-f").unwrap().parse().unwrap();
+                let at = svg
+                    .find(&format!("font-family:\"figgy-f{k}\";src:url(data:font/"))
+                    .unwrap();
+                let data = &svg[at..];
+                let data = &data[data.find("base64,").unwrap() + 7..];
+                let data = decode_base64(&data[..data.find(')').unwrap()]);
+                let font = read_fonts::FontRef::new(&data).expect("a web font");
+                use read_fonts::TableProvider as _;
+                let cmap = font.cmap().expect("a cmap");
+                assert!(font.os2().is_ok() && font.hhea().is_ok() && font.maxp().is_ok());
+                for ch in chars.chars() {
+                    assert!(
+                        cmap.map_codepoint(ch).is_some_and(|g| g.to_u32() != 0),
+                        "{ch:?} in {family}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn decode_base64(s: &str) -> Vec<u8> {
+    let value = |c: u8| match c {
+        b'A'..=b'Z' => c - b'A',
+        b'a'..=b'z' => c - b'a' + 26,
+        b'0'..=b'9' => c - b'0' + 52,
+        b'+' => 62,
+        _ => 63,
+    };
+    let bytes: Vec<u8> = s.bytes().filter(|c| *c != b'=').collect();
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    for chunk in bytes.chunks(4) {
+        let mut n = 0u32;
+        for (i, c) in chunk.iter().enumerate() {
+            n |= u32::from(value(*c)) << (18 - 6 * i);
+        }
+        out.extend_from_slice(&n.to_be_bytes()[1..chunk.len()]);
+    }
+    out
 }

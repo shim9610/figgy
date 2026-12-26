@@ -57,9 +57,9 @@ use crate::text_render::{FontPolicy, GlyphSink, place_plain_text, place_rich_tex
 
 mod marks;
 mod pdf;
-#[cfg(feature = "vector-text")]
-mod pdf_text;
 mod svg;
+#[cfg(feature = "vector-text")]
+mod text_fonts;
 
 pub use marks::VECTOR_MARKS_CHUNK_BYTES;
 #[cfg(feature = "radial")]
@@ -2106,12 +2106,16 @@ impl VectorFile for SvgOut {
     fn create(size: (u32, u32), page: [f32; 2], text: VectorText) -> Result<Self> {
         match text {
             VectorText::Outlines => Ok(SvgOut::new(size, page)),
+            #[cfg(feature = "vector-text")]
+            VectorText::Text { embed_fonts } => Ok(SvgOut::new(size, page).with_text(embed_fonts)),
+            #[cfg(not(feature = "vector-text"))]
             _ => Err(FiggyError::VectorTextUnsupported {
-                reason: "the SVG export writes text as outlines",
+                reason: "this build has no `vector-text` feature",
             }),
         }
     }
-    fn finish_file(self) -> Result<String> {
+    fn finish_file(mut self) -> Result<String> {
+        self.finish_text()?;
         Ok(self.finish())
     }
 }

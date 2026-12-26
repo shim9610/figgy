@@ -208,15 +208,16 @@ pub enum VectorText {
     Outlines,
     /// Each glyph of a text label as text in the face it is drawn with, at
     /// the pen the layout computed, so a reader selects, searches and
-    /// copies it. A PDF embeds each face as a subset of the glyphs it draws
-    /// with a `ToUnicode` map, whatever `embed_fonts` says (a reader has no
-    /// other way to find the face); needs the `vector-text` feature. A
-    /// face whose licence forbids embedding fails the export with
+    /// copies it; needs the `vector-text` feature. A PDF embeds each face
+    /// as a subset of the glyphs it draws with a `ToUnicode` map, whatever
+    /// `embed_fonts` says (a reader has no other way to find the face). An
+    /// SVG writes `<text>` runs with an `x` and a `y` per character, the
+    /// faces embedded as web fonts with `embed_fonts` and named by family
+    /// without it. Embedding a face whose licence forbids it fails the
+    /// export with
     /// [`FiggyError::FontEmbeddingRestricted`](crate::FiggyError::FontEmbeddingRestricted).
     /// Glyphs a formula's math layout assembles (stretched delimiters,
-    /// radicals) stay outlines. The SVG export does not write text yet and
-    /// fails with
-    /// [`FiggyError::VectorTextUnsupported`](crate::FiggyError::VectorTextUnsupported).
+    /// radicals) stay outlines.
     Text { embed_fonts: bool },
 }
 
