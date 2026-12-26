@@ -1114,3 +1114,201 @@ impl FiggyPage {
         self.auto_fit_steps(step)
     }
 }
+
+/// What a region selection step waits for (#684).
+#[cfg(feature = "region_select")]
+enum RegionWait {
+    Nothing,
+    Compile(FiggyPreparation),
+    Ticket(
+        Option<renderer::RegionSelectTicket>,
+        Option<Result<renderer::RowSelection, renderer::GpuPickError>>,
+    ),
+}
+
+/// A `selectRegion` between its steps (#684): the pick preparation it
+/// compiles, then the selection's ticket, each awaited by `wait()` without
+/// the page; `page._continueSelectRegion(step)` takes the next step until
+/// `isDone()`. The lasso path is copied from JS once (8 bytes per vertex,
+/// the step's one list); the selection's mask belongs to the step until it
+/// is written out as the result.
+#[cfg(feature = "region_select")]
+#[wasm_bindgen]
+pub struct FiggyRegionStep {
+    chart: String,
+    series: String,
+    path: Vec<[f32; 2]>,
+    mode: renderer::SelectionMode,
+    base: Option<js_sys::Uint32Array>,
+    row_set: Option<String>,
+    prepared: bool,
+    wait: RegionWait,
+    done: Option<JsValue>,
+}
+
+#[cfg(feature = "region_select")]
+#[wasm_bindgen]
+impl FiggyRegionStep {
+    /// Await what the step waits for. Borrows only this step.
+    pub async fn wait(&mut self) -> Result<(), JsValue> {
+        match &mut self.wait {
+            RegionWait::Nothing => {}
+            RegionWait::Compile(preparation) => preparation.run().await?,
+            RegionWait::Ticket(ticket, result) => {
+                if let Some(ticket) = ticket.take() {
+                    *result = Some(ticket.resolve().await);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[wasm_bindgen(js_name = isDone)]
+    pub fn is_done(&self) -> bool {
+        self.done.is_some()
+    }
+
+    /// The selected rows in ascending order (a `Uint32Array`), once done.
+    pub fn result(&self) -> JsValue {
+        self.done.clone().unwrap_or(JsValue::UNDEFINED)
+    }
+}
+
+#[cfg(feature = "region_select")]
+impl FiggyPage {
+    /// Take the selection's next steps until one waits or it is done.
+    fn region_steps(&mut self, step: &mut FiggyRegionStep) -> Result<(), JsValue> {
+        loop {
+            match std::mem::replace(&mut step.wait, RegionWait::Nothing) {
+                RegionWait::Nothing => {}
+                RegionWait::Compile(mut preparation) => install(self, &mut preparation)?,
+                RegionWait::Ticket(_, Some(result)) => {
+                    let mut selection = result.map_err(js_err)?;
+                    if let Some(base) = step.base.take()
+                        && step.mode != renderer::SelectionMode::Replace
+                    {
+                        let mut combined = renderer::RowSelection::from_rows(
+                            selection.series_len(),
+                            (0..base.length()).map(|index| base.get_index(index)),
+                        )
+                        .map_err(js_err)?;
+                        combined.combine(&selection, step.mode).map_err(js_err)?;
+                        selection = combined;
+                    }
+                    if let Some(id) = step.row_set.as_deref() {
+                        let source = renderer::RowSetSource { rows: &selection };
+                        self.renderer
+                            .upsert_row_set(id, &source)
+                            .map_err(js_err)?;
+                    }
+                    let rows = js_sys::Uint32Array::new_with_length(selection.len());
+                    for (index, row) in selection.rows().enumerate() {
+                        rows.set_index(index as u32, row);
+                    }
+                    step.done = Some(rows.into());
+                    return Ok(());
+                }
+                RegionWait::Ticket(..) => {
+                    return Err(step_error("wait for the selection before continuing it"));
+                }
+            }
+            let mut chart = self.chart(&step.chart)?;
+            if !step.prepared {
+                step.prepared = true;
+                let at = step.path.first().copied().unwrap_or_default();
+                if let Some(job) = chart.begin_pick_preparation(at, 0.0, false)? {
+                    step.wait = RegionWait::Compile(FiggyPreparation::new(job, None));
+                    return Ok(());
+                }
+            }
+            chart.prepare_chart_picking()?;
+            let region = if step.path.len() == 2 {
+                let [[x0, y0], [x1, y1]] = [step.path[0], step.path[1]];
+                renderer::SelectionRegion::Box([x0, y0, x1, y1])
+            } else {
+                renderer::SelectionRegion::Lasso(&step.path)
+            };
+            let ticket = chart.region_ticket(&step.series, region)?;
+            step.wait = RegionWait::Ticket(Some(ticket), None);
+            return Ok(());
+        }
+    }
+}
+
+#[cfg(feature = "region_select")]
+#[wasm_bindgen]
+impl FiggyPage {
+    /// Begin a region selection in series `series` of chart `chart` (#684):
+    /// `points` holds canvas pixels as `x0, y0, x1, y1, ...`: two points are
+    /// a box's corners, three or more a lasso (a closed polygon, even-odd
+    /// rule). `mode` (`"replace"`, `"add"`, `"subtract"` or `"intersect"`)
+    /// joins the found rows into `base`, the rows selected before (a
+    /// `Uint32Array`, such as an earlier result); `rowSet`, when given,
+    /// receives the result as a row set column (`upsertRowSet`), which
+    /// series highlight by naming it in `highlight_rows`. JS:
+    /// `selectRegion` on the page wrapper runs the steps and answers the
+    /// selected rows, ascending.
+    #[wasm_bindgen(js_name = _beginSelectRegion)]
+    pub fn begin_select_region(
+        &mut self,
+        chart: String,
+        series: String,
+        points: &[f32],
+        mode: &str,
+        base: Option<js_sys::Uint32Array>,
+        row_set: Option<String>,
+    ) -> Result<FiggyRegionStep, JsValue> {
+        let mode = match mode {
+            "replace" => renderer::SelectionMode::Replace,
+            "add" => renderer::SelectionMode::Add,
+            "subtract" => renderer::SelectionMode::Subtract,
+            "intersect" => renderer::SelectionMode::Intersect,
+            _ => {
+                return Err(web_error(
+                    "invalid_argument",
+                    format!(
+                        "unknown selection mode '{mode}': expected replace, add, subtract or intersect"
+                    ),
+                ));
+            }
+        };
+        if points.len() % 2 != 0 {
+            return Err(web_error(
+                "invalid_argument",
+                "a region's points are x, y pairs",
+            ));
+        }
+        let mut path = Vec::new();
+        path.try_reserve_exact(points.len() / 2)
+            .map_err(|_| web_error("allocation_failed", "the selection path"))?;
+        path.extend(points.chunks_exact(2).map(|pair| [pair[0], pair[1]]));
+        if self.chart(&chart)?.shows_stream() {
+            return Err(web_error(
+                "column_not_resident",
+                "a streamed chart is not region-selectable",
+            ));
+        }
+        let mut step = FiggyRegionStep {
+            chart,
+            series,
+            path,
+            mode,
+            base,
+            row_set,
+            prepared: false,
+            wait: RegionWait::Nothing,
+            done: None,
+        };
+        self.region_steps(&mut step)?;
+        Ok(step)
+    }
+
+    /// Take the selection's next step once `step.wait()` resolved.
+    #[wasm_bindgen(js_name = _continueSelectRegion)]
+    pub fn continue_select_region(&mut self, step: &mut FiggyRegionStep) -> Result<(), JsValue> {
+        if step.done.is_some() {
+            return Err(step_error("the selection has no step left"));
+        }
+        self.region_steps(step)
+    }
+}

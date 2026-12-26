@@ -139,6 +139,27 @@ impl RowSelection {
         })
     }
 
+    /// The selection of `rows` in a series of `series_len` rows: how a
+    /// host turns rows it holds (a row set it wrote, another chart's
+    /// `selected_rows`) into a selection to combine with. Rows past the
+    /// series' length are left out, as a row set draws nothing for them;
+    /// duplicates count once.
+    pub fn from_rows(
+        series_len: u32,
+        rows: impl IntoIterator<Item = u32>,
+    ) -> Result<Self, GpuPickError> {
+        let mut selection = Self::empty(series_len)?;
+        for row in rows {
+            if row < series_len {
+                let word = &mut selection.words[(row / 32) as usize];
+                let bit = 1 << (row % 32);
+                selection.count += u32::from(*word & bit == 0);
+                *word |= bit;
+            }
+        }
+        Ok(selection)
+    }
+
     /// The number of rows selected.
     pub fn len(&self) -> u32 {
         self.count

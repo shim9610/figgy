@@ -302,6 +302,34 @@ impl ChartCtx<'_> {
         }
     }
 
+    /// A region selection in series `series` of the shown chart (#684),
+    /// placed as the page draws the chart. A monotonic chart is refused.
+    #[cfg(feature = "region_select")]
+    pub(crate) fn region_ticket(
+        &mut self,
+        series: &str,
+        region: renderer::SelectionRegion<'_>,
+    ) -> Result<renderer::RegionSelectTicket, JsValue> {
+        if self.c.monotonic.is_some() {
+            return Err(web_error(
+                "invalid_argument",
+                "a monotonic chart is not region-selectable",
+            ));
+        }
+        let placement = self.window_pick_request([0.0, 0.0], 0.0)?;
+        self.renderer
+            .chart_mut(self.c.chart_id)
+            .and_then(|mut chart| {
+                chart.select_region(renderer::RegionSelectRequest::new(
+                    series,
+                    region,
+                    placement.display_panel_px,
+                    placement.display_scale,
+                ))
+            })
+            .map_err(js_err)
+    }
+
     /// Whether the shown chart draws from a stream: a monotonic chart
     /// never does (#271).
     pub(crate) fn shows_stream(&self) -> bool {

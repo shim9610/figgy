@@ -458,6 +458,11 @@ fn selections_combine_step_and_draw_as_a_row_set() {
     assert_eq!(selection.step(Some(rows[3]), -3), Some(rows[0]));
     assert_eq!(selection.step(Some(rows[0]), -1), None);
     assert_eq!(selection.step(Some(rows[1] - 1), 1), Some(rows[1]));
+    // A selection built from rows a host holds is the same selection.
+    assert_eq!(
+        RowSelection::from_rows(200, rows.iter().copied().chain([rows[0], 900])).unwrap(),
+        selection
+    );
     // Mismatched series lengths are refused.
     assert!(
         selection
