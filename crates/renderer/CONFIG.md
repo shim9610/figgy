@@ -648,7 +648,14 @@ that side) and the track's plot (default 0, omitted from JSON while 0);
 side, so it needs `link_y` on the parent for `Left` and `Right` and `link_x`
 for `Top` and `Bottom` (`Subplot::docked(config, parent, side, thickness)`
 sets both); the link copies the categories and their order, so a track's
-row `r` is the parent's row `r` without a copy of either.
+row `r` is the parent's row `r` without a copy of either. On an axis with a
+`category_order` a track draws category bars (each bar in its category's
+slot), a tile matrix strip or a dendrogram (a tree whose leaf axis is
+the ordered one: leaf `r` stands in slot `r`, so the host gives the order
+its clustering produced and the tree one leaf per category; another leaf
+count is refused with `TreeCategoryOrderLeaves`); the renderer keeps one inverse order table
+per order on the GPU, which the parent and every track read, so a reorder
+is one configuration edit that moves them all and uploads no column.
 
 The dock owns the placement: the track's plot runs along the parent's
 plot edge for its full length, and tracks on the same side of one panel

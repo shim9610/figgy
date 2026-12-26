@@ -2018,7 +2018,8 @@ mod tests {
                     slot,
                     slots,
                     genomic_segment,
-                }; "_reserved1" = _reserved + 0, "_reserved2" = _reserved + 4
+                    category_order,
+                }; "_reserved2" = _reserved + 0
             ),
             transform("bar", "Transform"),
             mirror!(

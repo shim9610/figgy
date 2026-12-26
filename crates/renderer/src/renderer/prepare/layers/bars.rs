@@ -46,7 +46,7 @@ impl PrepareContext<'_> {
                 bar_slots,
                 series.style.display_scale,
                 &mut lookup,
-                |id| self.pool.slot(id).map(|slot| slot.min),
+                self.pool,
             )?;
             let style_map = crate::renderer::style::category_bar_style_map(
                 &self.device,
@@ -250,6 +250,7 @@ impl PrepareContext<'_> {
                     self.category_bar_data_bgl,
                     self.per_point_style_map_bgl,
                     column_buffer,
+                    self.pool,
                     chart_config,
                     cfg,
                     series.style.display_scale,

@@ -3617,3 +3617,71 @@ module's four compiles and the pipeline's four variants; SwiftShader from
 | SwiftShader, pipeline 4x | 12.1 ms (11.9–15.4) | 12.3 ms (12.1–12.7) |
 
 Within the spread of the runs.
+
+## Shared category order tables and ordered category bars (#647)
+
+The tile matrix's inverse order tables move out of each series' lane table
+into the column pool, one `u32` index column per `category_order`
+allocation, read through the pool binding the module already has
+(`tile_slot`: `bitcast<u32>(tile_pool[order + index])` where it read
+`tile_lanes[order + index]`). Category bars read the same table:
+`CategoryBarParams` names it in a word that was reserved (the uniform
+stays 80 bytes), and `category_bar` (`common/category_bars.wgsl`) maps a
+bar's category position to its slot through it when the word is set
+(`category_order_slot`, `category_u32_pair`). No binding, bind group
+layout, entry point or pipeline is added or removed; the prewarm contract
+is regenerated (only the changed modules' source keys move).
+
+WGSL bytes of the assembled modules that change (the others are
+byte-identical):
+
+| Module | Basic set | Full set |
+|---|---:|---:|
+| `bar` | 289,650 → 291,689 | 307,041 → 309,080 |
+| `bar_emit` (vector marks) | 223,847 → 225,886 | 241,238 → 243,277 |
+| `bar_range_genomic` | 176,281 → 178,320 | 193,672 → 195,711 |
+| `tile_matrix` | 54,582 → 54,760 | 71,973 → 72,151 |
+
+Scenes `bars-labels` (two grouped category bar series with value labels:
+the bar module's category bars, which now carry the order branch) and
+`tiles` (the oncoprint) of `crates/renderer/tests/value_label_measure.rs`
+and `crates/web/tests/value_label_timing.rs`, neither on an ordered axis:
+the cost of the new code where it is not used. Before is integration/0.20
+at 43210f75 with its own contract, after is this change; each run in a
+fresh process or browser, before and after alternating and the order
+swapped every other pair. Measured on 2026-12-26 (lavapipe, Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360; headed Chromium
+with SwiftShader under Xvfb, the GPU process's RSS sampled every 0.1 s).
+Medians (min–max).
+
+lavapipe (bars 9 runs a side, tiles 6):
+
+| Scene | First frame | Later frame | First pick | Peak RSS at the end |
+|---|---:|---:|---:|---:|
+| Bars, before | 0.839 s (0.710–0.899) | 0.756 s (0.669–1.065) | 0.746 s (0.649–0.768) | 181 MiB (180–182) |
+| Bars, after | 0.887 s (0.776–1.209) | 0.800 s (0.670–1.173) | 0.761 s (0.702–0.836) | 182 MiB (181–184) |
+| Tiles, before | 0.384 s (0.336–0.421) | 0.337 s (0.315–0.349) | 0.223 s (0.215–0.281) | 161 MiB (160–162) |
+| Tiles, after | 0.391 s (0.359–0.448) | 0.314 s (0.264–0.357) | 0.222 s (0.214–0.292) | 161 MiB (161–162) |
+
+Chromium + SwiftShader (bars 8 runs a side, tiles 3):
+
+| Scene | First frame | Later frame | Picker warm-up | First pick | GPU process peak |
+|---|---:|---:|---:|---:|---:|
+| Bars, before | 1711 ms (1560–2084) | 123 ms (113–176) | 10 ms (7–19) | 1297 ms (969–1387) | 389 MiB (374–397) |
+| Bars, after | 1772 ms (1610–3198) | 136 ms (92–142) | 12 ms (10–20) | 1245 ms (1153–1904) | 395 MiB (389–404) |
+| Tiles, before | 671 ms (637–680) | 40 ms (38–49) | 338 ms (310–345) | 720 ms (709–900) | 372 MiB (367–372) |
+| Tiles, after | 684 ms (671–689) | 42 ms (39–50) | 303 ms (297–315) | 662 ms (659–826) | 367 MiB (362–371) |
+
+Every median lies inside the other side's range. The bar scene's first
+frame spreads widely on SwiftShader on both sides (two after runs at
+2.5 and 3.2 s, one before run at 2.1 s); the module grew by 2,039 bytes,
+0.7%. A first browser run without the regenerated contract moved
+SwiftShader's work between the first frame and the picker warm-up (the
+prewarm skipped the bar module, whose source key had changed); the
+numbers above are with the regenerated contract.
+
+The changed pipelines' compile, from the compilation capture
+(`all_shader_compilation_times_and_entry_coverage`, lavapipe, one run,
+after): category bar draw 68 ms (basic, 1 sample) and 186 ms (full,
+4 samples), its picked bar 59 and 106 ms, its typed pick 66 and 103 ms;
+tile matrix draw 45 and 97 ms, its typed pick 29 and 62 ms.
