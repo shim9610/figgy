@@ -3988,7 +3988,7 @@ fn a_triangle_column_uploads_its_indices_as_index_lanes_with_statistics() {
     assert!(pool.is_member_column(&triangles.slot().indices));
     assert_eq!(
         pool.composite_kind(&triangles.slot().indices),
-        Some("a member column of a record, ragged, triangle or tree column")
+        Some("a member column of a record, ragged, triangle, tree or fish column")
     );
     assert!(
         pool.column_ids().next().is_none(),
