@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 141;
+pub const FRAGMENT_COUNT: usize = 143;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -183,6 +183,8 @@ fragment_table!(
     "data_render/errorbar_emit.wgsl",
     "data_render/errorbar_entry.wgsl",
     "data_render/field_columnar.wgsl",
+    "data_render/field_entry.wgsl",
+    "data_render/field_emit.wgsl",
     "data_render/lighting/lighting_depth_multi.wgsl",
     "data_render/lighting/lighting_depth_single.wgsl",
     "data_render/lighting/lighting_post.wgsl",
@@ -500,6 +502,10 @@ pub const MODULES: &[(&str, Assembled)] = &[
     #[cfg(feature = "sequence")]
     ("bar_letter", crate::data_render::BAR_LETTER_SHADER),
     ("field", crate::data_render::FIELD_SHADER),
+    (
+        "field_emit",
+        crate::data_render::FIELD_EMIT_SHADER_BY_SET.full,
+    ),
     ("tri_mesh", crate::data_render::tri_mesh::TRI_MESH_SHADER),
     ("polygon", crate::data_render::polygon::POLYGON_SHADER),
     #[cfg(feature = "tile_matrix")]
@@ -641,6 +647,7 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     #[cfg(feature = "sequence")]
     ("bar_letter", crate::data_render::BAR_LETTER_SHADER_BY_SET),
     ("field", crate::data_render::FIELD_SHADER_BY_SET),
+    ("field_emit", crate::data_render::FIELD_EMIT_SHADER_BY_SET),
     (
         "tri_mesh",
         crate::data_render::tri_mesh::TRI_MESH_SHADER_BY_SET,

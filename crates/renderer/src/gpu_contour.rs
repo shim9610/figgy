@@ -1,7 +1,7 @@
 //! Contour labels — where each label goes, and the atlas it is drawn from.
 //!
 //! There is no contour *tracing* here. The implicit form replaces marching
-//! squares: `field_columnar.wgsl::fs_contour` draws the
+//! squares: `field_entry.wgsl::fs_contour` draws the
 //! isolines as the level set of the same bilinear interpolation the fill uses,
 //! from the analytic gradient, so no segment list exists to trace, buffer, or
 //! bound. What remains is the part that needs an *explicit* position — a label.

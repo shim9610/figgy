@@ -157,6 +157,9 @@ pub(super) fn packet(
             drawable: true,
             vertices: crate::data_render::FIELD_VERTICES,
             instances: 0..1,
+            // Streaming is not extended (rule 8): a streamed source has no
+            // vector marks.
+            emit_cell: None,
         }],
     };
     let mut packet = PreparedSeries::from_layers(layers.into_series_layers(), None, None);

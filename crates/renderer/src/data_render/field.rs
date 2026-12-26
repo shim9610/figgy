@@ -22,6 +22,31 @@ pub(crate) const FIELD_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = c
     "data_render/common/material.wgsl",
     "data_render/common/radial_sector.wgsl",
     "data_render/field_columnar.wgsl",
+    "data_render/field_entry.wgsl",
+);
+/// The field module with the vector export's cell emit (#792,
+/// `field_emit.wgsl`): heat map cells placed and coloured by the field's
+/// own functions.
+pub(crate) const FIELD_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    "data_render/common/style.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/contour_label_box.wgsl",
+    "data_render/common/grid_pair.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/field_grid.wgsl",
+    field_polar,
+    "data_render/common/ramp.wgsl",
+    "data_render/common/field_paint.wgsl",
+    "data_render/common/data_pick.wgsl",
+    "data_render/common/sample_validity.wgsl",
+    "data_render/common/project_3d.wgsl",
+    "data_render/common/material.wgsl",
+    "data_render/common/radial_sector.wgsl",
+    "data_render/field_columnar.wgsl",
+    "data_render/common/vector_emit.wgsl",
+    "data_render/field_emit.wgsl",
 );
 /// The full assembly of [`FIELD_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
@@ -678,6 +703,12 @@ pub struct ColumnFieldLayer<'a> {
     /// False when the declaration resolved to no cells; the draw is skipped
     /// rather than issued for an empty grid.
     pub drawable: bool,
+    /// The grid's cells, `cols * rows` of its parameters: the instances a
+    /// vector export's cell emit writes (#792).
+    pub cells: u64,
+    /// The column pool the grid reads (in `field_bg`), which the cell emit
+    /// binds as its pool (#792).
+    pub pool_buffer: &'a wgpu::Buffer,
 }
 
 /// One selected matrix cell or contour level. `field_bg` is the exact group-2
@@ -696,4 +727,8 @@ pub struct ColumnFieldSelectionLayer<'a> {
     /// every triangle of a mesh (#210).
     pub vertices: u32,
     pub instances: std::ops::Range<u32>,
+    /// A heat map cell's outline: the selection the draw binds, which the
+    /// vector export's cell emit places the outline from (#792). `None` for
+    /// every other highlight.
+    pub(crate) emit_cell: Option<super::DataSelectionGpu>,
 }
