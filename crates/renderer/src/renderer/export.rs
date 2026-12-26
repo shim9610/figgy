@@ -209,7 +209,8 @@ pub enum VectorData {
     /// (the PDF since #752's phase 6); the series that can be
     /// written this way are listed in `USAGE.md`, and a document with any
     /// other series fails with [`FiggyError::VectorDataUnsupported`]
-    /// instead of falling back to an image.
+    /// instead of falling back to an image. A radial chart's export fails
+    /// the same way (#792): its slices are an image.
     Marks,
 }
 
@@ -1537,19 +1538,19 @@ impl Renderer {
             }
             Err(e) => return Err(e),
         };
-        // Per-call set against the export format. The same prepare-phase
-        // ensure as `paint` fills the styled cache, so styled variants
-        // compile only when this export actually draws with them.
-        let mut export_target_pipelines = create_target_pipelines(
+        // Per-call set against the export format, over the renderer's own
+        // shader modules: a module the screen compiled is not compiled again
+        // (#795). The same prepare-phase ensure as `paint` fills the styled
+        // cache, so styled variants compile only when this export actually
+        // draws with them.
+        let mut export_target_pipelines = target_pipelines_with_shaders(
             &self.device,
             self.pipeline_cache.as_ref(),
             &self.texture_bgl,
-            &self.transform_bgl,
-            &self.style_bgl,
-            &self.per_point_style_map_bgl,
+            self.pipelines.shaders.clone(),
             export_format,
             export_sample_count,
-            self.pipelines.shaders.set,
+            &mut |_| {},
         );
         self.ensure_contour_label_pipelines(items);
         export_target_pipelines.ensure_surface_pipelines(
@@ -1678,6 +1679,11 @@ impl Renderer {
             built = self.resolve_prepared_items(items, &panels, &export_target_pipelines)?;
         }
         let (mut prepared_items, _) = built;
+        // The modules this export compiled serve the screen and the next
+        // export (#795).
+        self.pipelines
+            .shaders
+            .adopt(&export_target_pipelines.shaders);
         self.attach_export_composites(
             items,
             &mut prepared_items,
