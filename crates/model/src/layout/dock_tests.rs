@@ -580,6 +580,29 @@ fn rings_stack_round_a_polar_parent_and_inside_its_hole() {
     assert_eq!(cfg.validate_subplots(), Ok(()));
 }
 
+/// A pointer belongs to a ring only inside its annulus (#666): the
+/// parent's ring, the gaps and the hole past the last ring stay the
+/// parent's, though the rings' square frames hold them.
+#[test]
+fn a_pointer_belongs_to_a_ring_inside_its_annulus() {
+    let mut cfg = polar_parent();
+    cfg.subplots.push(ring(DockSide::Outer, 30.0, 4.0));
+    cfg.subplots.push(ring(DockSide::Inner, 40.0, 5.0));
+    cfg.place_docked_tracks();
+    let parent = cfg.polar_geometry().unwrap();
+    let at = |r: f32| (parent.center[0] + r * 0.6, parent.center[1] - r * 0.8);
+    let owner = |r: f32| {
+        let (x, y) = at(r);
+        cfg.subplot_at(x, y)
+    };
+    let mid = 0.5 * (parent.inner_radius + parent.radius);
+    assert_eq!(owner(mid), None, "the parent's ring");
+    assert_eq!(owner(parent.radius + 2.0), None, "the gap");
+    assert_eq!(owner(parent.radius + 19.0), Some(0), "the outer ring");
+    assert_eq!(owner(parent.inner_radius - 25.0), Some(1), "the inner ring");
+    assert_eq!(owner(parent.inner_radius - 60.0), None, "the hole");
+}
+
 /// Rings dock only polar to polar, tracks only rectangular to rectangular
 /// (#666), and a ring needs `link_x`.
 #[test]

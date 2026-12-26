@@ -546,7 +546,9 @@ impl Config {
             {
                 return Err(crate::RuleKind::RibbonAxisBreaks);
             }
-            if ribbon.color_map.is_some() && self.colorbar.is_none() {
+            // The colour bar of the chart that draws it: a subplot's own
+            // for a subplot's ribbon.
+            if ribbon.color_map.is_some() && self.series_chart(&item.series_id).colorbar.is_none() {
                 return Err(crate::RuleKind::RibbonColorbar);
             }
         }
@@ -739,7 +741,24 @@ mod tests {
         let mut no_bar = config.clone();
         no_bar.colorbar = None;
         assert_eq!(
-            no_bar.validate_ribbon_series(&[mapped]),
+            no_bar.validate_ribbon_series(std::slice::from_ref(&mapped)),
+            Err(crate::RuleKind::RibbonColorbar)
+        );
+        // A subplot's ribbon reads its subplot's colour bar, not the
+        // parent's (#666).
+        let mut ring = config.clone();
+        ring.colorbar = Some(crate::helpers::default::default_colorbar_options());
+        let mut parent = no_bar.clone();
+        parent
+            .subplots
+            .push(crate::layer::Subplot::new(ring, &["links"]));
+        assert_eq!(
+            parent.validate_ribbon_series(std::slice::from_ref(&mapped)),
+            Ok(())
+        );
+        parent.subplots[0].config.colorbar = None;
+        assert_eq!(
+            parent.validate_ribbon_series(&[mapped]),
             Err(crate::RuleKind::RibbonColorbar)
         );
     }
