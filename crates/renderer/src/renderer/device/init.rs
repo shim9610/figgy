@@ -263,6 +263,8 @@ impl Renderer {
             compile_queue: None,
             #[cfg(target_arch = "wasm32")]
             export_compile_queue: None,
+            #[cfg(target_arch = "wasm32")]
+            export_fit: std::rc::Rc::default(),
             frame_complete: true,
             frame_residency: Vec::new(),
             #[cfg(target_arch = "wasm32")]
@@ -472,6 +474,8 @@ impl Renderer {
             compile_queue: None,
             #[cfg(target_arch = "wasm32")]
             export_compile_queue: None,
+            #[cfg(target_arch = "wasm32")]
+            export_fit: std::rc::Rc::default(),
             frame_complete: true,
             frame_residency: Vec::new(),
             #[cfg(target_arch = "wasm32")]

@@ -1849,6 +1849,24 @@ impl Chart {
         Self::slot_extent(pool, &ragged.slot().values)
     }
 
+    /// The value extent of fish column `id` (#674): from 0 to the height of
+    /// the band its roots share, the largest total of the roots over the
+    /// times (`FishStats::extent`).
+    pub(crate) fn fish_extent(
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
+        id: &str,
+    ) -> Result<FitExtent> {
+        let stats = pool
+            .as_ref()
+            .fish_stats(id)
+            .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_string() })?;
+        Ok(FitExtent {
+            min: 0.0,
+            max: stats.extent,
+            min_positive: (stats.extent > 0.0).then_some(stats.extent),
+        })
+    }
+
     /// Fit the X axis to a prepared [`FitExtent`] — the shared tail of every
     /// auto-fit path. Hosts with an already-prepared extent, including the
     /// web exact-series reducer, call this directly. An extent with no span
@@ -2264,6 +2282,17 @@ impl Chart {
                         x.union(&extent)
                     }
                     _ => {}
+                }
+                continue;
+            }
+            // A fish series (#674) spans its time column and, from 0, its
+            // fish column's shared band.
+            if cfg.render_type.fish().is_some() {
+                if fit_x {
+                    x.union(&Self::slot_extent(pool, &cfg.x_column)?);
+                }
+                if fit_y {
+                    y.union(&Self::fish_extent(pool, &cfg.y_column)?);
                 }
                 continue;
             }

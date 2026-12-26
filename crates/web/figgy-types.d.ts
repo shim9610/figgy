@@ -1007,6 +1007,7 @@ export type FiggyDataRenderType =
     | { Molecule: FiggyMoleculeSeries }
     | { Cartoon: FiggyCartoonSeries }
     | { Polygons: FiggyPolygonSeries }
+    | { Fish: FiggyFishSeries }
     | { Edges: FiggyEdgeSeries };
 
 export type FiggyAnnotationKind =
@@ -1890,6 +1891,19 @@ export interface FiggyPolygonOutline {
     width_px: number;
     color?: FiggyColor | null;
     opacity?: number;
+}
+
+/**
+ * A fish or Muller plot (#674): the series' `x_column` holds the times and
+ * `y_column` is a fish column (`registerFish`). Its clones pick and select
+ * as `polygon` with the clone row as `polygon_index`.
+ */
+export interface FiggyFishSeries {
+    color: FiggyColor;
+    color_by?: FiggyPolygonColor;
+    fill_opacity?: number;
+    outline?: FiggyPolygonOutline | null;
+    layout?: "Centered" | "Stacked";
 }
 
 /**

@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 150;
+pub const FRAGMENT_COUNT: usize = 153;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -154,6 +154,8 @@ fragment_table!(
     "data_render/common/path_arrow.wgsl",
     "data_render/common/polar.wgsl",
     "data_render/common/polar_basic.wgsl",
+    "data_render/common/polygon_params.wgsl",
+    "data_render/common/polygon_pick.wgsl",
     "data_render/common/probability.wgsl",
     "data_render/common/probability_basic.wgsl",
     "data_render/common/project_3d.wgsl",
@@ -185,6 +187,7 @@ fragment_table!(
     "data_render/errorbar_emit.wgsl",
     "data_render/errorbar_entry.wgsl",
     "data_render/field_columnar.wgsl",
+    "data_render/fish.wgsl",
     "data_render/field_entry.wgsl",
     "data_render/field_emit.wgsl",
     "data_render/lighting/lighting_depth_multi.wgsl",
@@ -529,6 +532,8 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ),
     ("tri_mesh", crate::data_render::tri_mesh::TRI_MESH_SHADER),
     ("polygon", crate::data_render::polygon::POLYGON_SHADER),
+    #[cfg(feature = "hierarchy")]
+    ("fish", crate::data_render::polygon::FISH_SHADER_BY_SET.full),
     #[cfg(feature = "tile_matrix")]
     (
         "tile_matrix",
@@ -713,6 +718,8 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "polygon",
         crate::data_render::polygon::POLYGON_SHADER_BY_SET,
     ),
+    #[cfg(feature = "hierarchy")]
+    ("fish", crate::data_render::polygon::FISH_SHADER_BY_SET),
     (
         "molecule",
         crate::data_render::molecule::MOLECULE_SHADER_BY_SET,
@@ -815,27 +822,31 @@ pub fn module(name: &str) -> Option<String> {
         .map(|(_, assembled)| assembled.source())
 }
 
+/// Every assembly a pipeline can compile: [`MODULES`] and both
+/// assemblies of [`MODULES_BY_SET`] (#299), each under a name that says
+/// which it is. Test support: the shader checks walk it, so a new module
+/// is checked without being listed again.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn every_assembly() -> Vec<(&'static str, Assembled)> {
+    let mut all: Vec<(&'static str, Assembled)> = MODULES.to_vec();
+    for (name, by_set) in MODULES_BY_SET {
+        all.push((
+            Box::leak(format!("{name} (basic)").into_boxed_str()),
+            by_set.basic,
+        ));
+        all.push((
+            Box::leak(format!("{name} (full)").into_boxed_str()),
+            by_set.full,
+        ));
+    }
+    all
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
 
-    /// Every assembly a pipeline can compile: [`super::MODULES`] and both
-    /// assemblies of [`super::MODULES_BY_SET`] (#299), each under a name
-    /// that says which it is.
-    fn every_assembly() -> Vec<(&'static str, super::Assembled)> {
-        let mut all: Vec<(&'static str, super::Assembled)> = super::MODULES.to_vec();
-        for (name, by_set) in super::MODULES_BY_SET {
-            all.push((
-                Box::leak(format!("{name} (basic)").into_boxed_str()),
-                by_set.basic,
-            ));
-            all.push((
-                Box::leak(format!("{name} (full)").into_boxed_str()),
-                by_set.full,
-            ));
-        }
-        all
-    }
+    use super::every_assembly;
 
     const FIELD_GRID: &str = "data_render/common/field_grid.wgsl";
     const PROJECTION: &str = "data_render/common/projection.wgsl";

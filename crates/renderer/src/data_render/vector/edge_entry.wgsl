@@ -248,7 +248,7 @@ var<workgroup> edge_pick_shared: array<DataPickCandidate, EDGE_PICK_WORKGROUP_SI
 // Keep this override paired with gpu_compile::workgroup_options.
 override FIGGY_EXPLICIT_WORKGROUP_ZERO: bool = false;
 
-fn edge_zero_workgroup(local_index: u32) {
+fn figgy_zero_workgroup(local_index: u32) {
     if FIGGY_EXPLICIT_WORKGROUP_ZERO {
         edge_pick_shared[local_index] = DataPickCandidate();
         workgroupBarrier();
@@ -322,7 +322,7 @@ fn pick_vector_edge(
     @builtin(workgroup_id) workgroup_id: vec3<u32>,
     @builtin(num_workgroups) groups: vec3<u32>,
 ) {
-    edge_zero_workgroup(local_index);
+    figgy_zero_workgroup(local_index);
     let group = workgroup_id.x + workgroup_id.y * groups.x;
     let index = group * EDGE_PICK_WORKGROUP_SIZE + local_index;
     var best = edge_pick_invalid();
@@ -338,7 +338,7 @@ fn pick_vector_edge(
 // The second pass (#445): one workgroup folds the workgroup partials.
 @compute @workgroup_size(EDGE_PICK_WORKGROUP_SIZE)
 fn pick_reduce_vector_edge(@builtin(local_invocation_index) local_index: u32) {
-    edge_zero_workgroup(local_index);
+    figgy_zero_workgroup(local_index);
     var best = edge_pick_invalid();
     let count = arrayLength(&data_pick_partials);
     var index = local_index;

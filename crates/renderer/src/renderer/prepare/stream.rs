@@ -98,7 +98,7 @@ impl PrepareContext<'_> {
         }
         // Nor to polygon series (rule 8, #650): a polygon reads its
         // vertices anywhere in its resident ragged column.
-        if series.render_type.polygons().is_some() {
+        if series.render_type.polygons().is_some() || series.render_type.fish().is_some() {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: streaming_runtime::STREAMED_POLYGON_REASON.into(),
