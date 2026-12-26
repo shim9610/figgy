@@ -66,6 +66,9 @@ impl AxisViewState {
             category_groups: _,
             // The window is the range of a categorical axis (`data_range`).
             category_window: _,
+            // A view moves the window; the slot order stays on the axis,
+            // like the cut ranges (#648).
+            category_order: _,
             // Where the line is drawn, not how data maps.
             cross_at: _,
             // Which ticks a log axis draws, not how data maps.
@@ -243,6 +246,9 @@ impl ChartViewState {
                 // A mode, not a range or an area.
                 text_scale: _,
                 anchor,
+                // A docked track's frame is derived from its dock when the
+                // links are synchronized after this (#647).
+                dock: _,
             } = model::internal::fields::subplot_mut(subplot);
             // A frame the view state places owns the inset's placement
             // again (#392): the next parent move anchors it from there.

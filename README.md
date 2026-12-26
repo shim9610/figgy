@@ -117,6 +117,8 @@ images are actual native renderer output. GIFs show exported animation frames.
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#manhattan-plot"><img src="crates/renderer/assets/thumbs/gallery-manhattan.png" alt="Manhattan plot of a genome-wide association study" width="160"></a><br><sub>Manhattan plot</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#qq-plot"><img src="crates/renderer/assets/thumbs/gallery-qq.png" alt="QQ plot of the association p-values" width="160"></a><br><sub>QQ plot</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#genome-browser-tracks"><img src="crates/renderer/assets/thumbs/gallery-genome-tracks.png" alt="Gene models over RNA-seq coverage in a 400 kb window of chromosome 7" width="160"></a><br><sub>Genome browser tracks</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#volcano-plot"><img src="crates/renderer/assets/thumbs/gallery-volcano.png" alt="Volcano plot of a differential expression study" width="160"></a><br><sub>Volcano plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#ma-plot"><img src="crates/renderer/assets/thumbs/gallery-ma.png" alt="MA plot of the same study" width="160"></a><br><sub>MA plot</sub></td>
 </tr>
 </table>
 

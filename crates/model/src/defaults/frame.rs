@@ -58,6 +58,7 @@ pub(crate) fn axis_options_colorbar() -> AxisOptions {
         categories: None,
         category_groups: None,
         category_window: None,
+        category_order: None,
         cross_at: None,
         log_ticks: LogTickPolicy::Decades,
         breaks: None,
@@ -92,6 +93,7 @@ pub(crate) fn axis_options_x() -> AxisOptions {
         categories: None,
         category_groups: None,
         category_window: None,
+        category_order: None,
         cross_at: None,
         log_ticks: LogTickPolicy::Decades,
         breaks: None,
@@ -126,6 +128,7 @@ pub(crate) fn axis_options_y() -> AxisOptions {
         categories: None,
         category_groups: None,
         category_window: None,
+        category_order: None,
         cross_at: None,
         log_ticks: LogTickPolicy::Decades,
         breaks: None,
@@ -262,6 +265,7 @@ pub(crate) fn config() -> Config {
         // Drawn as stored: a chart made by `Chart::sized` asks for its fit.
         layout_state: LayoutState::Fixed,
         snap_to_guides: None,
+        docked_bands: [0.0; 4],
     }
 }
 

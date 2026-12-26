@@ -1614,6 +1614,95 @@ fn baseline_with_subplot() -> Config {
     c
 }
 
+/// Docking the subplot (#647) moves its frame beside the parent's plot and
+/// the parent's decorations on that side past it: geometry for both.
+fn dock_edits() -> Vec<Edit> {
+    // A build without tracks refuses a dock (FeatureDisabled).
+    if cfg!(not(feature = "tracks")) {
+        return Vec::new();
+    }
+    vec![Edit {
+        name: "subplots[0].dock (None -> Left of Parent)",
+        apply: |c| {
+            c.subplots[0].link_y = Some(crate::CellRef::Parent);
+            c.subplots[0].dock = Some(crate::TrackDock::new(
+                crate::CellRef::Parent,
+                crate::DockSide::Left,
+                30.0,
+            ));
+        },
+        work: Work::Packed,
+        differs: true,
+        raster: true,
+        annotation: false,
+        pixels: Pixels::Changed,
+        streams: false,
+    }]
+}
+
+/// [`baseline_with_subplot`] with the subplot docked left of the parent's
+/// plot (#647).
+fn baseline_with_track() -> Config {
+    let mut c = baseline_with_subplot();
+    c.subplots[0].link_y = Some(crate::CellRef::Parent);
+    c.subplots[0].dock = Some(crate::TrackDock::new(
+        crate::CellRef::Parent,
+        crate::DockSide::Left,
+        30.0,
+    ));
+    // Stored as a registered chart holds it: linked and placed, so an edit
+    // of the dock is not read as an edit of the linked range.
+    c.sync_subplot_links(None);
+    c
+}
+
+/// A docked track's gap and thickness (#647) move its frame and the
+/// parent's decorations on its side, a derived shift that the parent's
+/// stored config never holds; undocking keeps the frame and puts the
+/// parent's decorations back.
+fn track_edits() -> Vec<Edit> {
+    if cfg!(not(feature = "tracks")) {
+        return Vec::new();
+    }
+    fn case(name: &'static str, apply: fn(&mut Config)) -> Edit {
+        Edit {
+            name,
+            apply,
+            work: Work::Packed,
+            differs: true,
+            raster: true,
+            annotation: false,
+            pixels: Pixels::Changed,
+            streams: false,
+        }
+    }
+    vec![
+        case("subplots[0].dock.thickness", |c| {
+            if let Some(dock) = c.subplots[0].dock.as_mut() {
+                dock.thickness = 50.0;
+            }
+        }),
+        case("subplots[0].dock.gap", |c| {
+            if let Some(dock) = c.subplots[0].dock.as_mut() {
+                dock.gap = 8.0;
+            }
+        }),
+        case("subplots[0].dock.side (Left -> Right)", |c| {
+            if let Some(dock) = c.subplots[0].dock.as_mut() {
+                dock.side = crate::DockSide::Right;
+            }
+        }),
+        // Undocked, the track keeps the frame it was placed in, so no data
+        // moves: only the parent's decorations come back to its plot.
+        Edit {
+            work: Work::Prefix,
+            ..case("subplots[0].dock (Left -> None)", |c| {
+                c.subplots[0].dock = None
+            })
+        },
+    ]
+}
+
 /// [`baseline_with_subplot`] with the subplot's cell half as wide as the
 /// parent chart, so its text is drawn below its stored sizes (#292).
 fn baseline_with_small_subplot() -> Config {
@@ -2002,6 +2091,8 @@ fn matrix(resident: bool, cache: bool) {
         (baseline_with_overlay_x(), overlay_x_edits()),
         (baseline_with_subplot(), subplot_edits()),
         (baseline_with_small_subplot(), subplot_text_scale_edits()),
+        (baseline_with_subplot(), dock_edits()),
+        (baseline_with_track(), track_edits()),
         (baseline_with_annotations(), annotation_edits()),
         (baseline_with_categories(), category_edits()),
         (baseline_with_log_axes(), log_tick_edits()),
@@ -2224,6 +2315,7 @@ fn config_fields_are_classified() {
         category_bands: _, // category_edits(): bottom Changed, top Unchanged
         genomic: _, // genomic_axis_edits(): segments/order/gap rewrite the start table, no upload
         extra_ticks: _, // extra_tick_edits(): Prefix
+        category_order: _, // ssot_category_order_edits_*: rewrites the lane table, no upload
     } = model::internal::fields::axis_options(top_x);
     let model::internal::fields::LabelStyleFields {
         visible: _,
@@ -2326,6 +2418,9 @@ fn config_fields_are_classified() {
         // Owns the inset's placement (#392); drawn only through the frame it
         // derives, subplots[0].config.chart_area (geometry Packed).
         anchor: _,
+        // Owns a track's placement (#647): dock_edits() and track_edits(),
+        // geometry Packed for the track and the parent's decorations.
+        dock: _,
     } = model::internal::fields::subplot(&subplots.first().cloned().unwrap_or_default());
     let _ = baseline_with_subplot();
 }
@@ -4146,6 +4241,129 @@ fn ssot_genomic_axis_edits_rewrite_the_start_table_without_upload() {
         check(
             updated.raster != revisions.raster,
             "axis chrome was not redrawn",
+        );
+        check(
+            updated.series == revisions.series && updated.data == revisions.data,
+            "an axis edit changed the series or data revision",
+        );
+        check(
+            r.gpu_memory_usage()
+                .creations_of(GpuResourceKind::ColumnPool)
+                == memory.creations_of(GpuResourceKind::ColumnPool),
+            "an axis edit allocated column memory",
+        );
+        let (again, _) = frame(&mut r, id, true);
+        check(again == actual, "second frame changed after the first");
+    }
+    drop(_fonts);
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[cfg(feature = "tile_matrix")]
+fn tile_matrix_fixture(config: &Config) -> (Renderer, ChartId) {
+    use crate::data_config::{TileGlyph, TileMatrixSeries};
+    let (device, queue) = data_render::shared_device().unwrap();
+    let mut r = Renderer::try_new_with_sample_count(
+        RendererDevice::new(device, queue).expect("figgy poll thread"),
+        wgpu::TextureFormat::Rgba8Unorm,
+        4096,
+        1,
+    )
+    .unwrap();
+    r.add_column("col", &vec![0u32, 1, 2, 2]).unwrap();
+    r.add_column("row", &vec![0u32, 1, 0, 1]).unwrap();
+    r.add_column("glyph", &vec![0u32, 1, 1, 0]).unwrap();
+    let series = SeriesConfig::new(
+        "tiles",
+        "col",
+        "row",
+        DataRenderType::TileMatrix(
+            TileMatrixSeries::new(vec![
+                TileGlyph::new("a", Color::new(1.0, 0.0, 0.0, 1.0)),
+                TileGlyph::new("b", Color::new(0.0, 0.0, 1.0, 1.0)),
+            ])
+            .with_glyph_column(Some("glyph".into()))
+            .with_background(Some(Color::new(0.5, 0.5, 0.5, 1.0))),
+        ),
+    );
+    let id = r.register_chart(config.clone(), vec![series]).unwrap();
+    (r, id)
+}
+
+/// `AxisOptions::category_order` on either axis of a tile matrix (#648):
+/// a reorder moves cells, so the view revision bumps and the order table is
+/// written again, and no column is uploaded or allocated; the first frame
+/// after the edit equals a fresh render.
+#[cfg(feature = "tile_matrix")]
+#[test]
+fn ssot_category_order_edits_rewrite_the_lane_table_without_upload() {
+    use crate::config::Category;
+    use std::sync::Arc;
+    let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
+        .lock()
+        .unwrap();
+    let mut c = baseline();
+    c.bottom_x.categories = Some(
+        ["s0", "s1", "s2"]
+            .iter()
+            .map(|n| Category::new(*n, *n))
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    c.left_y.categories = Some(
+        ["g0", "g1"]
+            .iter()
+            .map(|n| Category::new(*n, *n))
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    let cases: [(&str, fn(&mut Config)); 3] = [
+        ("bottom_x.category_order", |c| {
+            c.bottom_x.category_order = Some(Arc::from([2u32, 0, 1]))
+        }),
+        ("left_y.category_order", |c| {
+            c.left_y.category_order = Some(Arc::from([1u32, 0]))
+        }),
+        ("bottom_x.category_order (back to identity)", |c| {
+            c.bottom_x.category_order = Some(Arc::from([0u32, 1, 2]))
+        }),
+    ];
+    let mut failures = Vec::new();
+    for (name, apply) in cases {
+        let (mut r, id) = tile_matrix_fixture(&c);
+        let (before, _) = frame(&mut r, id, true);
+        let memory = r.gpu_memory_usage();
+        let revisions = r.chart_states[&id].revisions;
+        let mut next = c.clone();
+        apply(&mut next);
+        assert_ne!(next, c, "{name} must edit the config");
+        r.set_chart_config(id, next.clone()).unwrap();
+        let updated = r.chart_states[&id].revisions;
+        let (actual, _) = frame(&mut r, id, true);
+        let (mut fresh, fresh_id) = tile_matrix_fixture(&next);
+        let (expected, _) = frame(&mut fresh, fresh_id, true);
+        let identity = name.contains("identity");
+        let mut check = |ok: bool, msg: &str| {
+            if !ok {
+                failures.push(format!("{name}: {msg}"));
+            }
+        };
+        check(
+            actual == expected,
+            "first updated frame differs from a fresh render",
+        );
+        check(
+            (actual != before) != identity,
+            "a reorder must change pixels, the identity order must not",
+        );
+        check(
+            updated.view != revisions.view,
+            "the view revision did not bump",
         );
         check(
             updated.series == revisions.series && updated.data == revisions.data,

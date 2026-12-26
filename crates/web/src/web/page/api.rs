@@ -1431,6 +1431,34 @@ impl FiggyPage {
         self.renderer.web_theme_names()
     }
 
+    /// Dock subplot `index` to a side of another panel's plot as a track
+    /// (#647): an annotation strip, a bar track or a dendrogram beside a
+    /// heatmap. `dock` is `{ parent, side, gap?, thickness }`: `parent`
+    /// `"Parent"` or `{ Subplot: j }` with `j < index`, `side` `"Left"`,
+    /// `"Right"`, `"Top"` or `"Bottom"`, `gap` and `thickness` logical
+    /// pixels. The track's frame then follows that plot on every move and
+    /// resize, tracks on one side stack outward in subplot order, and the
+    /// parent's axis on that side is drawn past them. The shared axis is
+    /// linked to the parent (`link_y` on the left and right, `link_x` on
+    /// the top and bottom). `null` undocks it, keeping its links and frame.
+    /// JS: `chart.setSubplotDock(1, { parent: "Parent", side: "Top", thickness: 12 });`
+    #[wasm_bindgen(js_name = setSubplotDock)]
+    pub fn set_subplot_dock(
+        &mut self,
+        chart: &str,
+        index: usize,
+        #[wasm_bindgen(unchecked_param_type = "FiggyTrackDock | null")] dock: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?.set_subplot_dock(index, dock)
+    }
+
+    /// Subplot `index`'s dock, the shape `setSubplotDock` takes, or `null`
+    /// for a subplot placed by its frame or anchor.
+    #[wasm_bindgen(js_name = subplotDock, unchecked_return_type = "FiggyTrackDock | null")]
+    pub fn subplot_dock(&mut self, chart: &str, index: usize) -> Result<JsValue, JsValue> {
+        self.chart(chart)?.subplot_dock(index)
+    }
+
     /// Fill subplot `index`'s plot with a colour (`{ r, g, b, a }`) or leave
     /// it transparent (`null`): an inset usually covers the parent's data
     /// under it.

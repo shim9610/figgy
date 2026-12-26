@@ -4451,6 +4451,10 @@ mod web {
                         .into(),
                 );
             }
+            fn tile_axes(config: &mut renderer::Config) {
+                three_categories(config);
+                colorbar(config);
+            }
             fn ternary(config: &mut renderer::Config) {
                 for axis in [
                     &mut config.bottom_x,
@@ -4736,6 +4740,50 @@ mod web {
                         "state",
                         "progress",
                         "category_id",
+                    ]),
+                },
+                // A tile matrix entry (#648): its cell, its glyph and the
+                // value its colour came from.
+                SelectionScene {
+                    name: "tile matrix entry",
+                    columns: vec![
+                        column("tcol", &[0.0, 1.0, 2.0]),
+                        column("trow", &[0.0, 1.0, 0.0]),
+                        column("tglyph", &[0.0, 1.0, 1.0]),
+                        column("tval", &[0.1, 0.5, 0.9]),
+                    ],
+                    record: None,
+                    ragged: vec![],
+                    edit: tile_axes,
+                    series: series(
+                        "tiles",
+                        "tcol",
+                        "trow",
+                        DataRenderType::TileMatrix(
+                            renderer::data_config::TileMatrixSeries::new(vec![
+                                renderer::data_config::TileGlyph::new(
+                                    "Amplification",
+                                    Color::from_rgb8(200, 40, 40),
+                                ),
+                                renderer::data_config::TileGlyph::new(
+                                    "Deletion",
+                                    Color::from_rgb8(40, 40, 200),
+                                ),
+                            ])
+                            .with_glyph_column(Some("tglyph".into()))
+                            .with_color_map(Some(PointColorMap::new("tval"))),
+                        ),
+                    ),
+                    pick: point("tiles", 1),
+                    keys: keys(&[
+                        "index",
+                        "column",
+                        "row",
+                        "glyph",
+                        "glyph_name",
+                        "color_value",
+                        "column_category_id",
+                        "column_category_label",
                     ]),
                 },
                 SelectionScene {
@@ -5190,6 +5238,15 @@ mod web {
                     ] {
                         assert_eq!(details[role], value, "{role}");
                     }
+                }
+                if scene.name.starts_with("tile matrix") {
+                    for (role, value) in [("column", 1.0), ("row", 1.0), ("glyph", 1.0)] {
+                        assert_eq!(details[role], value, "{role}");
+                    }
+                    assert_eq!(details["glyph_name"], "Deletion");
+                    assert_eq!(details["column_category_id"], "b");
+                    assert!((details["color_value"].as_f64().unwrap() - 0.5).abs() < 1e-6);
+                    assert!(details.get("size_value").is_none());
                 }
                 // Colour by row (#357) reads no column: no colour role.
                 if scene.name.starts_with("row-coloured") {
