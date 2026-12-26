@@ -487,6 +487,7 @@ Overlay elements are addressed as `DecorationId::Overlay { layer, inner }`
 | `Rect` | `from: Anchor`, `to: Anchor`, `style: ShapeStyle` | The axis-aligned rectangle between the two anchors, clipped to the plot area (or the panel with `style.area = Panel`, #799); a rectangle with nothing left inside is skipped. Overlay, or the underlay with `style.below` (#138) |
 | `Ellipse` | `from: Anchor`, `to: Anchor`, `style: ShapeStyle` | The ellipse inscribed in that rectangle, drawn as `ELLIPSE_SEGMENTS` (64) chords in the raster and the vector export alike, clipped to the plot area or the panel (`style.area`) |
 | `Polygon` | `vertices: Vec<Anchor>` (at least three), `style: ShapeStyle` | The closed polygon through the anchors in order, concave or not, clipped to the plot area or the panel (`style.area`) |
+| `Table` | `TableAnnotation { axis, side: DockSide, offset: f32, positions: Vec<f64>, lines: Vec<TableLine { label, cells }>, title: Option<RichText>, style: TableStyle }` | Single-line text cells laid along `axis` outside the plot (#655, #676): an `X` table's lines are rows under (`Bottom`) or over (`Top`) the plot, each cell centred on its position, labels left of the plot; a `Y` table's lines are columns right (`Right`) or left (`Left`) of it, each cell on its position's row, labels as headers over the plot. `offset` logical pixels from the plot edge (0..4096); a cell whose position is outside the drawn span is not drawn. A fitted layout keeps room for the table; a drag moves `offset` only. Overlay |
 
 `AnnotationAxis` is `X` (horizontal on screen) or `Y` (vertical) in every
 family. Cartesian charts map them to `bottom_x` / `left_y`, the axes the data
@@ -521,6 +522,7 @@ The styles are `serde(default)` with these defaults:
 | `AnnotationLineStyle` | `color` (dark grey), `width: f32` (1.5), `style: LineStylePreset` (`Solid`) |
 | `BoxStyle` | `fill` (white, alpha 0.9), `border_color` (dark grey), `border_width` (1.0), `padding` (4.0) between border and text |
 | `ArrowStyle` | `line: AnnotationLineStyle`, `head_length` (10.0), `head_width` (8.0) |
+| `TableStyle` | `font: String` (empty: the bundled font), `font_size: f32` (12, 6..160), `color` (dark grey), `line_gap: f32` (6, 0..1024) between rows of an `X` table or columns of a `Y` table |
 | `ShapeStyle` | `fill: Option<Color>` (`None`: outline only), `border: AnnotationLineStyle` (a zero width or a transparent colour draws none; dash patterns run around the corners), `below: bool` (`false`: the overlay; `true`: the underlay below the data, as a span), `area: ShapeArea` (`Plot`, the default and omitted from JSON: clipped to the plot area; `Panel`: clipped to the panel, so a shape can frame an axis label or run into the margin, #799) |
 
 Every pixel dimension (strokes, text sizes, padding, arrow heads) scales with

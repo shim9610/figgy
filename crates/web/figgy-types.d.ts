@@ -250,7 +250,7 @@ export interface FiggyDrawnAnnotation {
     id: string;
     /** The `hitTest` id of the drawn item: `"annotation_<index>"`. */
     element: string;
-    kind: "ReferenceLine" | "Span" | "Text" | "Arrow" | "Rect" | "Ellipse" | "Polygon" | "Annotation";
+    kind: "ReferenceLine" | "Span" | "Text" | "Arrow" | "Rect" | "Ellipse" | "Polygon" | "Table" | "Annotation";
     rect: FiggyRectTuple;
     handles: FiggyRectTuple[];
     selected: boolean;
@@ -259,7 +259,7 @@ export interface FiggyDrawnAnnotation {
 /** A placed annotation shape in one unit system. */
 export type FiggyAnnotationShape = (
     | { shape: "line" | "arrow" | "polygon"; points: [number, number][] }
-    | { shape: "span" | "text"; rect: FiggyRectTuple }
+    | { shape: "span" | "text" | "table"; rect: FiggyRectTuple }
 ) & { bounds: FiggyRectTuple };
 
 /** `annotationPreview`. */
@@ -996,7 +996,23 @@ export type FiggyAnnotationKind =
     | { Arrow: { from: FiggyAnchor; to: FiggyAnchor; style: FiggyArrowStyle; text?: FiggyRichText | null; } }
     | { Rect: { from: FiggyAnchor; to: FiggyAnchor; style?: FiggyShapeStyle; } }
     | { Ellipse: { from: FiggyAnchor; to: FiggyAnchor; style?: FiggyShapeStyle; } }
-    | { Polygon: { vertices: FiggyAnchor[]; style?: FiggyShapeStyle; } };
+    | { Polygon: { vertices: FiggyAnchor[]; style?: FiggyShapeStyle; } }
+    | { Table: FiggyTableAnnotation };
+
+/** A table of text cells beside the plot whose cells follow one axis (#655, #676). */
+export interface FiggyTableAnnotation {
+    axis: FiggyAnnotationAxis;
+    /** `"Bottom"` or `"Top"` for an `X` table, `"Left"` or `"Right"` for a `Y` table. */
+    side: "Bottom" | "Top" | "Left" | "Right";
+    /** Logical pixels between the plot edge and the table, 0..4096. */
+    offset: number;
+    /** The axis values the cells sit at. */
+    positions: number[];
+    /** Rows (`X`) or columns (`Y`): one cell per position each. */
+    lines: { label?: string; cells: string[] }[];
+    title?: FiggyRichText;
+    style: { font?: string; font_size: number; color: FiggyColor; line_gap: number };
+}
 
 export interface FiggyRichSegment {
     text: string;
