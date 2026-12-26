@@ -84,31 +84,35 @@ fn ramp_integral(u: f32) -> f32 {
 
 /// The signed area that edge `e` covers of the pixel square at `px`: its
 /// part inside the pixel's row times the fraction of the row to its right,
-/// exact for a straight edge.
+/// exact for a straight edge. A part wholly right or wholly left of the
+/// pixel covers all or none of it without a division, and the division
+/// takes the part's ends in order, so no backend's arithmetic can turn the
+/// common cases into a remainder (#603: Metal smeared one row to the tile's
+/// end).
 fn edge_cover(e: vec4<f32>, px: vec2<f32>) -> f32 {
-    let y0 = e.y;
-    let y1 = e.w;
-    if (y0 == y1) {
+    let lo = max(min(e.y, e.w), px.y);
+    let hi = min(max(e.y, e.w), px.y + 1.0);
+    if (!(hi > lo)) {
         return 0.0;
     }
-    let lo = max(min(y0, y1), px.y);
-    let hi = min(max(y0, y1), px.y + 1.0);
-    if (hi <= lo) {
-        return 0.0;
-    }
-    let slope = (e.z - e.x) / (y1 - y0);
-    let xa = e.x + (lo - y0) * slope;
-    let xb = e.x + (hi - y0) * slope;
-    let dy = (hi - lo) * sign(y1 - y0);
+    let span = e.w - e.y;
+    let xa = mix(e.x, e.z, (lo - e.y) / span);
+    let xb = mix(e.x, e.z, (hi - e.y) / span);
     let a = px.x + 1.0 - xa;
     let b = px.x + 1.0 - xb;
+    let near = min(a, b);
+    let far = max(a, b);
     var right: f32;
-    if (abs(b - a) < 1e-4) {
+    if (near >= 1.0) {
+        right = 1.0;
+    } else if (far <= 0.0) {
+        right = 0.0;
+    } else if (far - near < 1e-4) {
         right = clamp(0.5 * (a + b), 0.0, 1.0);
     } else {
-        right = (ramp_integral(b) - ramp_integral(a)) / (b - a);
+        right = (ramp_integral(far) - ramp_integral(near)) / (far - near);
     }
-    return dy * right;
+    return select(-1.0, 1.0, span > 0.0) * (hi - lo) * right;
 }
 
 @fragment
