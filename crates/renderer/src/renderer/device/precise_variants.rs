@@ -638,6 +638,21 @@ pub(in crate::renderer) fn items_pipeline_labels(
                     }
                 }
             }
+            // A polygon series (#650): the passes `ensure_polygon_pipelines`
+            // creates for it.
+            if render_type.polygons().is_some() {
+                let single = PanelDraw {
+                    view: item.view,
+                    chart_config: config,
+                    series: std::slice::from_ref(series),
+                    bar_slots: BarSlotScope::Panel,
+                };
+                for pass in data_render::polygon::PolygonPass::ALL {
+                    if super::draws_polygon_pass(&single, pass) {
+                        each(pass.label());
+                    }
+                }
+            }
             if config.ternary().is_some() && render_type.ternary_region().is_some() {
                 for pass in data_render::ternary_region::TernaryRegionPass::ALL {
                     each(pass.label());

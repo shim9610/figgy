@@ -80,6 +80,11 @@ impl Renderer {
                                 pool.triangles(column)
                                     .map(|triangles| triangles.stats().triangles as usize * 3)
                             })
+                            // A polygon series' ragged vertex column: one
+                            // group per polygon (#650).
+                            .or_else(|| {
+                                pool.ragged_stats(column).map(|stats| stats.groups as usize)
+                            })
                             // A tree column (#646) holds one row per node.
                             .or_else(|| pool.tree(column).map(|tree| tree.stats().nodes as usize))
                     })

@@ -24,6 +24,8 @@ pub(super) enum DataPickRoute {
     Tree,
     Vector,
     Mesh,
+    /// A polygon series' polygons (#650).
+    Polygon,
     /// A field or contour; a series that draws neither (a line, a
     /// scatter) answers through the point pick only.
     Field,
@@ -58,6 +60,8 @@ impl DataPickRoute {
             Self::Vector
         } else if primitives.mesh || primitives.mesh_contour {
             Self::Mesh
+        } else if primitives.polygon {
+            Self::Polygon
         } else {
             Self::Field
         }
@@ -88,6 +92,7 @@ impl DataPickRoute {
             Self::Tree => Set::EMPTY.with(K::Tree),
             Self::Vector => Set::EMPTY.with(K::VectorCell),
             Self::Mesh => Set::EMPTY.with(K::TriMesh),
+            Self::Polygon => Set::EMPTY.with(K::Polygon),
             Self::Field if primitives.field || primitives.contour => {
                 Set::EMPTY.with(K::FieldContour).with(K::FieldCell)
             }
@@ -724,6 +729,9 @@ impl Renderer {
                     primitives,
                     &mut data_series,
                 )?,
+                DataPickRoute::Polygon => {
+                    self.polygon_data_pick(request, cfg, paint_order, &mut data_series)?;
+                }
                 DataPickRoute::Field => self.field_data_pick(
                     &config,
                     &display_config,

@@ -1605,6 +1605,15 @@ impl Renderer {
             export_format,
             items,
         );
+        export_target_pipelines.ensure_polygon_pipelines(
+            &self.device,
+            self.pipeline_cache.as_ref(),
+            &self.transform_bgl,
+            &self.data_selection_bgl,
+            &self.polygon_bgl,
+            export_format,
+            items,
+        );
         export_target_pipelines.ensure_styles_for_items(
             &self.device,
             self.pipeline_cache.as_ref(),

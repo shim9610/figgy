@@ -47,6 +47,7 @@ pub mod cartoon;
 mod contour;
 pub mod lighting;
 pub mod molecule;
+pub mod polygon;
 pub mod surface_mesh;
 pub mod ternary_region;
 #[cfg(feature = "tile_matrix")]

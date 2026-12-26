@@ -51,6 +51,10 @@ pub(in crate::renderer) fn validate_renderer_series(
             validate_tri_mesh_series(pool, config, item, mesh)?;
             continue;
         }
+        if let Some(polygons) = item.render_type.polygons() {
+            validate_polygon_series(pool, config, item, polygons)?;
+            continue;
+        }
         // A tree reads a resident tree column, its distance column unless
         // it is a cladogram, and collapses rows of its own tree (#646).
         if let Some(tree) = item.render_type.tree() {
@@ -323,6 +327,51 @@ pub(in crate::renderer) fn validate_tri_mesh_series(
             len: len(&mesh.values.column),
             triangles: u64::from(stats.triangles),
         }));
+    }
+    Ok(())
+}
+
+/// A polygon series' registration rules (#650), after the model's: its
+/// vertices are a resident ragged column (`x_column`) and a resident column
+/// with one value per vertex (`y_column`), its value or category column is
+/// resident with one row per polygon, and a value colouring has a
+/// colourbar. A streamed column is refused (rule 8). Only the statistics
+/// and the lengths are read, never a value. A later upload that shortens a
+/// column is not re-checked: the draw reads only the vertices both columns
+/// hold, and a polygon past the colour column's rows takes the colour a
+/// value that cannot be placed takes.
+pub(in crate::renderer) fn validate_polygon_series(
+    pool: &impl ColumnRegistration,
+    config: &Config,
+    item: &SeriesConfig,
+    polygons: &crate::PolygonSeries,
+) -> Result<()> {
+    let fail = |reason: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: item.series_id.clone(),
+        kind: reason,
+    };
+    let column = polygons.polygon_column();
+    for id in std::iter::once(item.y_column.as_str()).chain(column.map(|c| c.as_str())) {
+        if pool.is_streamed(id) {
+            return Err(fail(crate::RuleKind::StreamedPolygons));
+        }
+        validate_registered_column(pool, id)?;
+    }
+    let stats = pool
+        .ragged_stats(&item.x_column)
+        .ok_or_else(|| fail(crate::RuleKind::PolygonVertices))?;
+    if pool.column_len(&item.y_column) != Some(u64::from(stats.total)) {
+        return Err(fail(crate::RuleKind::PolygonVertices));
+    }
+    if let Some(column) = column
+        && pool.column_len(column) != Some(u64::from(stats.groups))
+    {
+        return Err(fail(crate::RuleKind::PolygonColumnLength));
+    }
+    if matches!(polygons.color_by, crate::PolygonColor::Value { .. })
+        && config.series_chart(&item.series_id).colorbar.is_none()
+    {
+        return Err(fail(crate::RuleKind::PolygonNeedsColorbar));
     }
     Ok(())
 }

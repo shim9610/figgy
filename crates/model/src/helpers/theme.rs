@@ -2936,6 +2936,9 @@ impl Theme {
                     }
                 }
             }
+            // A theme has no polygon look of its own yet: the palette's
+            // colour (above) is the series colour (#650).
+            DataRenderType::Polygons(_) => {}
             DataRenderType::Feynman(diagram) => {
                 let feynman = &theme.feynman;
                 let style = &mut diagram.style;

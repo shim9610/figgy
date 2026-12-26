@@ -3191,6 +3191,76 @@ point candidate (kind 0, `index0` the row) at the distance to the
 nearest edge piece (polar arc pieces as chords) or marker. Each
 workgroup zeroes its own `tree_pick_shared` (`figgy_zero_workgroup`).
 
+### 5.34 Exact area coverage (`common/area_coverage.wgsl`)
+
+`edge_cover(e, px)` returns the signed area that the straight edge
+`e = (x0, y0, x1, y1)` covers of the pixel square `[px, px + 1]²`: its part
+inside the pixel's row times the fraction of the row to its right, with
+`ramp_integral` integrating `clamp(u, 0, 1)` exactly. Summed over every
+edge of a closed path, it is the path's winding number integrated over the
+pixel: an exact antialiased coverage, the same at every export scale and
+sample count. The y axis may point either way; that flips every edge's
+sign together, so a caller takes the absolute value (non-zero) or folds
+the sum (even-odd, §5.35).
+
+The annotation marks (#603) sum a coverage tile's clipped edges; the
+polygon series (#650) sums every edge of its polygon. The fragment moved
+here from `annotation_marks.wgsl` unchanged, so the annotation layer draws
+the same pixels.
+
+### 5.35 Polygon series (group 2, bindings 0 to 3, #650)
+
+`polygon.wgsl` draws `DataRenderType::Polygons`. Polygon `p` is group `p`
+of a ragged column (§5.14): its values are the vertices' x, its offsets
+`u32` index lanes. The y column holds every vertex's y, index-aligned with
+the values. A vertex that `sample_valid` refuses (NaN, or outside a log or
+probability axis' domain) ends a ring; each ring closes from its last
+vertex to its first.
+
+| Binding | Contents |
+|---|---|
+| 0 | the column pool (`array<f32>`) |
+| 1 | `PolygonParams` (80 B, `polygon.rs::PolygonParamsGpu`) |
+| 2 | the colour map's params (`PointValueMapParamsGpu` layout) |
+| 3 | the colour stops: the colourbar's ramp (value colouring) or the category colours (category colouring), straight RGBA |
+
+**Draw.** One instance per polygon, six vertices: `polygon_quad` walks the
+polygon in the draw's pixel frame (`data_to_px`) for its box and grows it
+by the outline half width plus one pixel; fewer than three placed
+vertices hide the instance. The fragment's `polygon_shade` walks the edges
+once and returns the summed `edge_cover` (the winding integral), the
+distance to the nearest edge and the placed count. `polygon_even_odd`
+folds the winding `w` as `f = |w| mod 2`, coverage `1 - |1 - f|`, so
+a ring inside another is a hole, whatever the orientation. The outline is
+a stroke of half width `look.y` centred on every edge (round joins, from
+the distance), drawn over the fill in the same fragment. Instances draw in
+polygon order (painter's order); nothing is stored.
+
+**Colour.** `color.y` selects single (the series colour), value (row `p`
+of the value column through `ramp_t`/`ramp_segment`/`ramp_blend`, NaN to
+`nan_color`) or category (row `p` rounded; an index without a stop, or
+NaN, takes the series colour). Rows past `color.w` take the fallback.
+
+**Selection.** `vs_polygon_selection`/`fs_polygon_selection` draw the
+picked polygon's instance with the data selection uniform (group 1
+binding 4): a stroke of the outline half width plus half the highlight
+width, in the highlight colour.
+
+**Pick.** `pick_polygon` runs one invocation per polygon over 64-lane
+workgroups (`figgy_zero_workgroup`, §workgroup init): the cursor (the
+query's NDC over `pixel_to_ndc`) is shaded as the fragment shades its
+pixel. A visible fill answers distance 0 where its even-odd coverage is
+above one half; an edge answers within the query's pick distance of the
+drawn outline (or of the fill's boundary), with the distance past it. The
+nearest wins, a tie goes to the higher polygon; `pick_reduce_polygon`
+folds the partials. The single-workgroup oracle in `gpu_data_pick.rs`
+pins the parallel kernel.
+
+**Cost.** A fragment walks its polygon's edges, so a draw costs the sum
+over visible polygons of their box pixels times their edges. It grows
+with the data and is the host's to budget (rule 10); the renderer caps
+nothing.
+
 ## Checklist
 
 When shared shader code changes:

@@ -3333,6 +3333,68 @@ after a branch on a fragment input (uniform control flow), which naga, the
 validator of the WGSL tests, does not check. The derivative is now taken
 before any branch; the numbers above are after that fix.
 
+## Polygon series (#650)
+
+The polygon series draws filled polygons with exact even-odd area
+coverage in the fragment (SHADER_COMMON §5.35). One module is new,
+`polygon` (`POLYGON_SHADER_BY_SET`), compiled only when a panel first
+draws a polygon series (and by the full prewarm): a draw and a highlight
+render pipeline per target, and a pick kernel with its reduction, created
+by the first polygon pick. `edge_cover` and `ramp_integral` moved
+unchanged from `annotation_marks.wgsl` into
+`data_render/common/area_coverage.wgsl`, which the annotation marks
+module now splices first; no other existing module changed. The prewarm
+contract goes from 342 to 348 pipelines (255 → 259 render, 87 → 89
+compute) and from 69 to 72 layouts. The renderer creates one bind group
+layout more at start (the polygon layout) and the data pick bundle one
+pipeline layout more; neither compiles a shader.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Polygon, WGSL bytes | – | 39,564 | – | 56,955 |
+| Annotation marks, WGSL source bytes | 4,446 | 5,028 | 4,446 | 5,028 |
+
+The annotation marks module grows by the shared fragment's header
+comment; its functions are the same.
+
+Scenes of `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`: `cells`, 2,000 hexagonal
+polygons (every fifth with a hexagonal hole, 13,600 vertices) coloured by
+eight categories at fill opacity 0.8 with a 1 px outline; `points-linear`
+and `bars-labels`, existing scenes, before and after. Before is
+integration/0.20 at 01007e8c, after is this change; runs alternate before
+and after, each in a fresh process or browser (lavapipe, Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360; headed Chromium
+with SwiftShader under Xvfb, 800 × 500, the GPU process's peak RSS
+sampled every 0.1 s). Medians (min–max) of three runs, measured on
+2026-12-26.
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Cells (polygons) | 0.242 s (0.240–0.263) | 0.189 s (0.187–0.199) | 0.162 s (0.160–0.163) | 127 MiB (126–128) |
+| Points, linear, before | 0.218 s (0.215–0.236) | 0.172 s (0.170–0.172) | 0.245 s (0.244–0.246) | 125 MiB (123–125) |
+| Points, linear, after | 0.220 s (0.216–0.221) | 0.169 s (0.168–0.172) | 0.241 s (0.241–0.243) | 124 MiB (124–125) |
+| Bars with labels, before | 0.673 s (0.671–0.676) | 0.617 s (0.610–0.620) | 0.592 s (0.589–0.595) | 149 MiB (149–149) |
+| Bars with labels, after | 0.672 s (0.671–0.675) | 0.615 s (0.615–0.617) | 0.591 s (0.584–0.601) | 149 MiB (149–149) |
+
+Chromium + SwiftShader:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Cells (polygons) | 0.81 s (0.79–0.86) | 0.39 s (0.38–0.41) | 0.40 s (0.38–0.41) | 382 MiB (377–393) |
+| Points, linear, before | 0.56 s (0.52–0.58) | 0.16 s (0.11–0.16) | 0.23 s (0.19–0.29) | 394 MiB (392–395) |
+| Points, linear, after | 0.50 s (0.48–0.55) | 0.09 s (0.09–0.10) | 0.26 s (0.22–0.27) | 393 MiB (384–397) |
+
+The existing scenes' medians lie inside each other's ranges on lavapipe;
+in the browser every after range overlaps its before range except the
+later frame, which is faster after and has nothing in this change that
+reaches it (the scene draws no polygon and compiles no polygon pipeline):
+browser background noise. The cells scene's later frame is the fragment
+walk over each hexagon's 6 or 12 edges at 800 × 500 on a software
+rasterizer; a polygon's cost is its box pixels times its edges (§5.35).
+
 ## Export fixes (#790, #792, #795)
 
 `material_surface` and `material_texture` (`common/material.wgsl`) take the

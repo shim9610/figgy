@@ -386,6 +386,25 @@ pub(super) fn series_draw_info_from_pool(
                     || stats.is_some_and(|stats| u64::from(stats.max_index) >= vertices),
             }
         }
+        // A polygon series counts its polygons (#650). It is truncated when
+        // its y column or its colour column no longer holds what its ragged
+        // vertex column names: the draw reads only the vertices both
+        // columns hold, and colours a polygon past the colour column as a
+        // value that cannot be placed.
+        DataRenderType::Polygons(polygons) => {
+            let stats = pool.ragged_stats(&series.x_column);
+            let groups = stats.map_or(0, |stats| u64::from(stats.groups));
+            let total = stats.map_or(0, |stats| u64::from(stats.total));
+            let short_color = polygons
+                .polygon_column()
+                .is_some_and(|column| len(column) < groups);
+            SeriesDrawInfo {
+                drawn_count: groups,
+                cols: None,
+                rows: None,
+                truncated: y < total || short_color,
+            }
+        }
         // A molecule counts its atoms (#560): every per-atom column it
         // names bounds them, the coordinates (with the height on a 3D
         // panel) first. Its bonds are drawn where both atoms are; a bond

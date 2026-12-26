@@ -1766,6 +1766,20 @@ impl Chart {
         })
     }
 
+    /// The extent of ragged column `id`'s values (#650), from its values
+    /// member column's statistics, as [`Self::slot_extent`] reads a
+    /// column's.
+    pub(crate) fn ragged_extent(
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
+        id: &str,
+    ) -> Result<FitExtent> {
+        let pool = pool.as_ref();
+        let ragged = pool
+            .ragged(id)
+            .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_string() })?;
+        Self::slot_extent(pool, &ragged.slot().values)
+    }
+
     /// Fit the X axis to a prepared [`FitExtent`] — the shared tail of every
     /// auto-fit path. Hosts with an already-prepared extent, including the
     /// web exact-series reducer, call this directly. An extent with no span
@@ -2163,6 +2177,17 @@ impl Chart {
                         x.union(&extent)
                     }
                     _ => {}
+                }
+                continue;
+            }
+            // A polygon series' x is a ragged column (#650): its values are
+            // every vertex's x.
+            if cfg.render_type.polygons().is_some() {
+                if fit_x {
+                    x.union(&Self::ragged_extent(pool, &cfg.x_column)?);
+                }
+                if fit_y {
+                    y.union(&Self::slot_extent(pool, &cfg.y_column)?);
                 }
                 continue;
             }

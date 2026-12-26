@@ -38,6 +38,8 @@
 //! dashed line of 4,096 samples filled to a baseline on a linear x and on a
 //! genomic x of four segments; `genes-linear` and `genes-genomic` 1,000
 //! horizontal range bars with whiskers on four tracks, on the same two x
+//! axes. `cells` (#650) is 2,000 hexagonal polygons (every fifth with a
+//! hexagonal hole) coloured by eight categories, with an outline.
 //! axes. `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10
 //! genes: 200 entries of three glyphs over grey background cells.
 //! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
@@ -709,6 +711,7 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
             points(name, base_config())
         }
         "xy-linear" | "xy-probability" => xy(name, base_config()),
+        "cells" => cells(base_config()),
         "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" => {
             genomic_scene(name, base_config())
         }
@@ -856,6 +859,72 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
     }
 }
 
+/// The `cells` scene's polygons (#650): a 50 × 40 grid of hexagons over
+/// `0..50 × 0..40`, every fifth with a hole, and a category per cell.
+fn upload_cells(r: &mut Renderer) {
+    let (mut xs, mut ys, mut offsets, mut cat) = (Vec::new(), Vec::new(), vec![0.0], Vec::new());
+    for k in 0..2000usize {
+        let (cx, cy) = ((k % 50) as f64 + 0.5, (k / 50) as f64 + 0.5);
+        let ring = |xs: &mut Vec<f64>, ys: &mut Vec<f64>, radius: f64| {
+            for v in 0..6 {
+                let a = std::f64::consts::TAU * v as f64 / 6.0;
+                xs.push(cx + radius * a.cos());
+                ys.push(cy + radius * a.sin());
+            }
+        };
+        ring(&mut xs, &mut ys, 0.48);
+        if k % 5 == 0 {
+            xs.push(f64::NAN);
+            ys.push(f64::NAN);
+            ring(&mut xs, &mut ys, 0.2);
+        }
+        offsets.push(xs.len() as f64);
+        cat.push((k * 7 % 8) as f64);
+    }
+    r.upsert_ragged(
+        "cells.x",
+        &RaggedSource {
+            values: &xs,
+            offsets: &offsets,
+        },
+    )
+    .unwrap();
+    r.add_column("cells.y", &ys).unwrap();
+    r.add_column("cells.cat", &cat).unwrap();
+}
+
+fn cells(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 50.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = 40.0;
+    }
+    let categories: std::sync::Arc<[renderer::PolygonCategory]> = (0..8)
+        .map(|k| {
+            renderer::PolygonCategory::new(
+                format!("type {k}"),
+                Color::from_rgb8(40 + 25 * k as u8, 200 - 20 * k as u8, 120),
+            )
+        })
+        .collect();
+    let series = SeriesConfig::new(
+        "cells",
+        "cells.x",
+        "cells.y",
+        DataRenderType::Polygons(
+            renderer::PolygonSeries::new(Color::from_rgb8(90, 90, 90))
+                .with_color_by(renderer::PolygonColor::Category {
+                    column: "cells.cat".into(),
+                    categories,
+                })
+                .with_fill_opacity(0.8)
+                .with_outline(Some(renderer::PolygonOutline::new(1.0))),
+        ),
+    );
+    (config, vec![series])
+}
+
 /// The categories of the `box-plots` and `violins` scenes.
 const BOX_GROUPS: usize = 8;
 
@@ -997,6 +1066,9 @@ fn first_frame_and_first_pick() {
     }
     if name == "box-plots" || name == "violins" {
         upload_box_data(&mut r);
+    }
+    if name == "cells" {
+        upload_cells(&mut r);
     }
     if name == "hexbin" {
         for (id, values) in hex_columns() {
