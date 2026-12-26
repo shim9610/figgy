@@ -3524,6 +3524,16 @@ export class FiggyChartElement extends HTMLElement {
     return this.#mutateChart(
       "appendMonotonic", objectArg(samples, "samples"), optionalObjectArg(options, "options"));
   }
+  // Several groups that share an x axis (#618): one source (or samples
+  // object) per group, in one atomic call. A sliding append moves every
+  // group by the largest span among the entries.
+  setMonotonicGroups(sources, range) {
+    return this.#mutateChart("setMonotonicGroups", objectArg(sources, "sources"), range);
+  }
+  appendMonotonicGroups(samples, options) {
+    return this.#mutateChart(
+      "appendMonotonicGroups", objectArg(samples, "samples"), optionalObjectArg(options, "options"));
+  }
   needsSource() { return this.#kernelForCall().needsSource(); }
   monotonicGroups() { return this.#kernelForCall().monotonicGroups(); }
   // A monotonic chart (#271): the only chart that holds monotonic series.

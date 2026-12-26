@@ -377,3 +377,89 @@ fn sources(a: &[f64], b: &[f64]) -> js_sys::Array {
     sources.push(&source);
     sources
 }
+
+/// Two groups at other rates on one x axis (#618): `setMonotonicGroups`
+/// moves their shared range in one call where `setMonotonic` of one group
+/// is refused, and `appendMonotonicGroups` slides both by the same second.
+#[wasm_bindgen_test(async)]
+async fn several_groups_share_one_x_axis() {
+    let mut chart = PageChart::create(canvas()).await.unwrap();
+    let series = vec![
+        SeriesConfig::monotonic_line("fast", "fast", 0),
+        SeriesConfig::monotonic_line("slow", "slow", 0),
+    ];
+    let mut document = config();
+    document.bottom_x.min = 0.0;
+    document.bottom_x.max = 5.0;
+    chart
+        .set_monotonic_document(
+            support::js(&document),
+            support::js_text(&serde_json::to_string(&series).unwrap()),
+        )
+        .unwrap();
+    let fast: Vec<f64> = (0..5000).map(|i| value(i) * 0.5).collect();
+    let slow: Vec<f64> = (0..50).map(|i| value(i * 37)).collect();
+    let one = |data: &[f64]| {
+        let channels = js_sys::Array::new();
+        channels.push(&js_sys::Float64Array::from(data));
+        JsValue::from(channels)
+    };
+    let both = js_sys::Array::new();
+    both.push(&support::mono_source(
+        "fast",
+        0.0,
+        1e-3,
+        one(&fast),
+        None,
+        None,
+    ));
+    both.push(&support::mono_source(
+        "slow",
+        0.05,
+        0.1,
+        one(&slow),
+        None,
+        None,
+    ));
+    let updates: serde_json::Value = serde_json::from_str(&support::text_of(
+        &chart
+            .set_monotonic_groups(both.clone(), x_range(0.0, 5.0))
+            .unwrap(),
+    ))
+    .unwrap();
+    assert_eq!(updates[0]["len"], 5000);
+    assert_eq!(updates[1]["len"], 50);
+    assert_eq!(needs(&mut chart), serde_json::json!([]));
+    // One group alone cannot move the shared axis.
+    assert!(
+        chart
+            .set_monotonic(
+                support::mono_source("fast", 0.0, 1e-3, one(&fast), None, None),
+                x_range(1.0, 4.0),
+            )
+            .is_err()
+    );
+    // The window ends at the newest sample, so a slide reads no sample it
+    // did not keep.
+    assert!(chart.set_monotonic_groups(both, x_range(1.0, 5.0)).is_ok());
+    chart.frame().unwrap();
+
+    // A sliding append of one second of each moves both by one second.
+    let new = js_sys::Array::new();
+    let more_fast: Vec<f64> = (0..1000).map(|i| value(5000 + i)).collect();
+    let more_slow: Vec<f64> = (0..10).map(|i| value(i * 41)).collect();
+    new.push(&support::mono_samples("fast", one(&more_fast), None, None));
+    new.push(&support::mono_samples("slow", one(&more_slow), None, None));
+    let updates: serde_json::Value = serde_json::from_str(&support::text_of(
+        &chart
+            .append_monotonic_groups(new, support::sliding(true))
+            .unwrap(),
+    ))
+    .unwrap();
+    let range = &updates[0]["x_range"];
+    assert!((range[0].as_f64().unwrap() - 2.0).abs() < 1e-9, "{updates}");
+    assert!((range[1].as_f64().unwrap() - 6.0).abs() < 1e-9, "{updates}");
+    assert_eq!(updates[1]["x_range"], updates[0]["x_range"]);
+    assert_eq!(needs(&mut chart), serde_json::json!([]));
+    chart.frame().unwrap();
+}

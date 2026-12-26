@@ -144,6 +144,7 @@ async fn annotation_preview_is_where_the_layer_draws_the_item() {
             value: 50.0,
             style: Default::default(),
             label: None,
+            below: false,
         });
         let off = json(&support::text_of(
             &chart
@@ -623,6 +624,7 @@ async fn render_warnings_report_the_whole_frame() {
                 value: 7.0,
                 style: Default::default(),
                 label: None,
+                below: false,
             }));
         set_config(&mut chart, &config);
         chart.frame().unwrap();

@@ -204,9 +204,11 @@ fn built_in_scalar_stats_use_actual_uploaded_f32_values() {
     assert_pair_bits(&pairs, &expected_pairs);
     assert_eq!(min_positive, Some(min_subnormal as f64));
 
+    // Values outside f32's range are refused (#609,
+    // `values_outside_f32_are_refused_at_registration`); f32's own edges
+    // are held.
     let f64_column = vec![
-        f64::from_bits(1),
-        f64::MAX,
+        -(f32::MAX as f64),
         f64::NAN,
         f64::INFINITY,
         f64::NEG_INFINITY,
@@ -287,8 +289,7 @@ fn built_in_hilo_stats_use_recorded_hi_plus_lo() {
     assert!((epoch_delta as f64 - 0.75).abs() < 1.0e-3);
 
     let extremes = vec![
-        f64::from_bits(1),
-        f64::MAX,
+        -(f32::MAX as f64),
         f64::NAN,
         f64::INFINITY,
         f64::NEG_INFINITY,

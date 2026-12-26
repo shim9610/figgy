@@ -7,6 +7,7 @@ import type {
   FiggyCreateOptions,
   FiggyDataPick,
   FiggyInitProgressCallback,
+  FiggyMonotonicUpdate,
   FiggySeriesConfig,
 } from "../../figgy-types";
 import {
@@ -63,6 +64,19 @@ export async function host(): Promise<void> {
   const source = { group: "daq", start: 0, interval: 1e-3, data: [new Float64Array(4)] };
   const update = chart.setMonotonic(source, "autoscale");
   chart.appendMonotonic({ group: "daq", data: [new Float64Array(2)] }, { sliding: true });
+  const both: FiggyMonotonicUpdate[] = chart.setMonotonicGroups(
+    [
+      { group: "fast", start: 0, interval: 1e-3, data: [new Float64Array(4)] },
+      { group: "slow", start: 0, interval: 0.1, data: [new Float32Array(2)] },
+    ],
+    "autoscale",
+  );
+  const bothRange: readonly [number, number] = both[0].x_range;
+  void bothRange;
+  chart.appendMonotonicGroups(
+    [{ group: "fast", data: [new Float64Array(2)] }, { group: "slow", data: [new Float32Array(0)] }],
+    { sliding: true },
+  );
   const range: [number, number] = update.x_range;
 
   const hit: FiggyDataPick | null = await chart.pickData(10, 10, 6);

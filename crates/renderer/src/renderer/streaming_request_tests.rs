@@ -3806,6 +3806,51 @@ fn public_column_source_step_owns_cursor_and_never_requires_encoded_payloads() {
     assert_eq!(r.streaming_usage().active_charts, 0);
 }
 
+// A streamed chunk with a finite value outside f32's range fails as a
+// failed source write does, and nothing is drawn from it (#609).
+#[test]
+fn a_streamed_value_outside_f32_fails_the_chunk() {
+    let (mut r, chart_id, _) = renderer(2);
+    let config = r.chart_config(chart_id).unwrap().clone();
+    let view = r
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
+        .unwrap();
+    r.begin_streaming_chart(
+        chart_id,
+        &view,
+        crate::StreamingChartOptions {
+            size: (320, 240),
+            clear_color: Color::WHITE,
+            max_primitives_per_chunk: 2,
+        },
+    )
+    .unwrap();
+    let x: Vec<f64> = (0..8).map(f64::from).collect();
+    let mut y = x.clone();
+    y[1] = 1e300;
+    let bindings = [
+        crate::StreamSourceBinding {
+            id: "x",
+            revision: 1,
+            source: crate::StreamColumnSource::Scalar(&x),
+        },
+        crate::StreamSourceBinding {
+            id: "a",
+            revision: 1,
+            source: crate::StreamColumnSource::Scalar(&y),
+        },
+    ];
+    assert!(matches!(
+        r.stream_chart_step(chart_id, &view, &bindings),
+        Err(FiggyError::InvalidStreamSource { id, .. }) if id == "a"
+    ));
+    r.cancel_streaming_chart(chart_id).unwrap();
+}
+
 #[test]
 fn automatic_stream_keeps_decoration_only_changes_and_supersedes_changed_inputs() {
     let (mut r, chart_id, _) = renderer(2);

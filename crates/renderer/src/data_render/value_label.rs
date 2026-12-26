@@ -689,5 +689,8 @@ pub(crate) fn radar_label_params(
     params.members = group.count.max(1);
     params.mode = CATEGORY_BAR_MODE_GROUPED;
     params.scale = scale;
+    // The radar entries read no slot; the group's own, for a whole struct.
+    params.slot = params.member;
+    params.slots = params.members;
     params
 }

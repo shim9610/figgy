@@ -107,6 +107,7 @@ fn baseline(axis: AnnotationAxis, ink: Color) -> Annotation {
             .with_width(1.5)
             .with_style(LineStylePreset::Solid),
         label: None,
+        below: false,
     })
 }
 

@@ -36,6 +36,7 @@ fn reference_line_and_its_modifiers() {
                 style: LineStylePreset::Solid,
             },
             label: None,
+            below: false,
         }
     );
     let label = RichText::plain("limit", RED, 16.0, "");

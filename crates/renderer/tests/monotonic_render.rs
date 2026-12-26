@@ -4172,3 +4172,527 @@ fn a_zoom_re_plans_the_ticks_and_a_slide_keeps_them() {
         .expect("y range");
     assert_eq!(spacing(&r).1, planned(-1.5, 2.5), "the y zoom re-planned y");
 }
+
+// ---------------------------------------------------------------------------
+// #618: several groups on one x axis
+// ---------------------------------------------------------------------------
+
+/// Two groups on one x axis at other intervals and starts: `a` at 1 kHz
+/// from 0, `b` at 10 Hz from 0.05 s.
+struct TwoRates {
+    a: Vec<f64>,
+    b: Vec<f64>,
+}
+
+const A_INTERVAL: f64 = 1e-3;
+const B_INTERVAL: f64 = 0.1;
+const B_START: f64 = 0.05;
+
+impl TwoRates {
+    fn new(seconds: usize) -> Self {
+        Self {
+            a: signal_values(0..seconds * 1000),
+            b: (0..seconds * 10).map(|i| 0.8 * signal(i * 977)).collect(),
+        }
+    }
+
+    /// Both sources, lent to `call`.
+    fn lent<T>(&self, call: impl FnOnce(&[MonotonicGroupRef<'_>]) -> T) -> T {
+        let (a, b) = ([self.a.as_slice()], [self.b.as_slice()]);
+        let a = MonotonicSlices::new(0.0, A_INTERVAL, &a);
+        let b = MonotonicSlices::new(B_START, B_INTERVAL, &b);
+        call(&[
+            MonotonicGroupRef::new("ga", &a),
+            MonotonicGroupRef::new("gb", &b),
+        ])
+    }
+
+    /// Group `a`'s source alone.
+    fn lent_a<T>(&self, call: impl FnOnce(&[MonotonicGroupRef<'_>]) -> T) -> T {
+        let a = [self.a.as_slice()];
+        let a = MonotonicSlices::new(0.0, A_INTERVAL, &a);
+        call(&[MonotonicGroupRef::new("ga", &a)])
+    }
+}
+
+fn two_rate_series() -> Vec<SeriesConfig> {
+    vec![
+        SeriesConfig::monotonic_line("a", "ga", 0).color(BLUE),
+        SeriesConfig::monotonic_line("b", "gb", 0).color(Color::BLACK),
+    ]
+}
+
+/// A monotonic chart of both groups, set by one call at `range`.
+fn two_rate_chart(data: &TwoRates, x: (f64, f64)) -> (Renderer, MonotonicChartId) {
+    let mut r = renderer();
+    let id = r
+        .register_monotonic_chart(bare_config(800, 400, x, (-2.0, 2.0)), two_rate_series())
+        .expect("chart");
+    let updates = data
+        .lent(|groups| {
+            r.monotonic_chart(id)
+                .expect("monotonic chart")
+                .set_monotonic_groups(groups, MonotonicRange::X { min: x.0, max: x.1 })
+        })
+        .expect("set_monotonic_groups");
+    assert_eq!(updates.len(), 2);
+    assert_eq!(
+        (updates[0].len, updates[1].len),
+        (data.a.len(), data.b.len())
+    );
+    (r, id)
+}
+
+/// The same samples as two lines through host columns, on `config`.
+fn two_rate_full(r: &mut Renderer, data: &TwoRates, config: renderer::Config) -> ChartId {
+    let xa: Vec<f64> = (0..data.a.len()).map(|i| i as f64 * A_INTERVAL).collect();
+    let xb: Vec<f64> = (0..data.b.len())
+        .map(|i| B_START + i as f64 * B_INTERVAL)
+        .collect();
+    r.upsert_column("xa", &xa).expect("xa");
+    r.upsert_column("ya", &data.a).expect("ya");
+    r.upsert_column("xb", &xb).expect("xb");
+    r.upsert_column("yb", &data.b).expect("yb");
+    r.register_chart(
+        config,
+        vec![
+            SeriesConfig::line("fa", "xa", "ya").color(BLUE),
+            SeriesConfig::line("fb", "xb", "yb").color(Color::BLACK),
+        ],
+    )
+    .expect("full chart")
+}
+
+fn x_of(r: &Renderer, id: MonotonicChartId) -> (f64, f64) {
+    let axis = &r.monotonic_chart_ref(id).expect("config").config().bottom_x;
+    (axis.min, axis.max)
+}
+
+fn groups_needing(r: &Renderer, id: MonotonicChartId) -> usize {
+    r.monotonic_chart_ref(id)
+        .expect("needs_source")
+        .needs_source()
+        .expect("needs_source")
+        .len()
+}
+
+/// One call reduces both groups at the shared mapping: the draw matches the
+/// full draw of both lines within one pixel at 1x and 2x (M2), and the
+/// single-group call, which cannot lend the other group, is still refused.
+#[test]
+fn several_groups_on_one_x_axis_set_their_range_together() {
+    let data = TwoRates::new(10);
+    let (mut r, id) = two_rate_chart(&data, (0.0, 10.0));
+    assert_eq!(groups_needing(&r, id), 0);
+
+    // One group alone cannot move the shared axis.
+    let before = export(&mut r, id, 1.0).expect("before");
+    let config_before = r.monotonic_chart_ref(id).expect("config").config().clone();
+    let refused = data.lent_a(|groups| {
+        r.monotonic_chart(id)
+            .expect("monotonic chart")
+            .set_monotonic_groups(groups, MonotonicRange::X { min: 2.0, max: 8.0 })
+    });
+    assert!(
+        matches!(refused, Err(FiggyError::MonotonicSourceRequired { ref series_id, .. }) if series_id == "b"),
+        "{refused:?}"
+    );
+    let channels = [data.a.as_slice()];
+    let single = r
+        .monotonic_chart(id)
+        .expect("monotonic chart")
+        .set_monotonic(
+            "ga",
+            &MonotonicSlices::new(0.0, A_INTERVAL, &channels),
+            MonotonicRange::X { min: 2.0, max: 8.0 },
+        );
+    assert!(
+        matches!(single, Err(FiggyError::MonotonicSourceRequired { .. })),
+        "{single:?}"
+    );
+    assert_eq!(
+        r.monotonic_chart_ref(id).expect("config").config(),
+        &config_before,
+        "refused calls change nothing"
+    );
+    assert_identical(&export(&mut r, id, 1.0).expect("after"), &before, "refused");
+
+    // Both together move it.
+    data.lent(|groups| {
+        r.monotonic_chart(id)
+            .expect("monotonic chart")
+            .set_monotonic_groups(groups, MonotonicRange::X { min: 2.0, max: 8.0 })
+    })
+    .expect("both groups");
+    assert_eq!(x_of(&r, id), (2.0, 8.0));
+    assert_eq!(groups_needing(&r, id), 0);
+    let config = r.monotonic_chart_ref(id).expect("config").config().clone();
+    let full = two_rate_full(&mut r, &data, config);
+    for scale in [1.0, 2.0] {
+        let full_image = export(&mut r, full, scale).expect("full");
+        let image = if scale == 1.0 {
+            export(&mut r, id, scale).expect("monotonic")
+        } else {
+            data.lent(|groups| export_with(&mut r, id, scale, groups))
+        };
+        assert_within_one_pixel(&image, &full_image, &format!("both groups at {scale}x"));
+    }
+
+    // A resize takes both; so does a 2x export (above).
+    let narrower = Rect {
+        width: 600,
+        ..r.monotonic_chart_ref(id)
+            .expect("config")
+            .config()
+            .chart_area
+            .0
+    };
+    data.lent(|groups| {
+        r.monotonic_chart(id)
+            .expect("monotonic chart")
+            .resize(narrower, None, None, groups)
+    })
+    .expect("resize with both");
+    assert_eq!(groups_needing(&r, id), 0);
+}
+
+/// Autoscale fits x to the union of the groups' spans and y to every
+/// series on the axis.
+#[test]
+fn several_groups_autoscale_to_the_union_of_their_spans() {
+    let data = TwoRates::new(4);
+    let (mut r, id) = two_rate_chart(&data, (0.0, 1.0));
+    data.lent(|groups| {
+        r.monotonic_chart(id)
+            .expect("monotonic chart")
+            .set_monotonic_groups(groups, MonotonicRange::Autoscale)
+    })
+    .expect("autoscale");
+    let (min, max) = x_of(&r, id);
+    let a_end = (data.a.len() - 1) as f64 * A_INTERVAL;
+    let b_end = B_START + (data.b.len() - 1) as f64 * B_INTERVAL;
+    assert!(min <= 0.0 && max >= a_end.max(b_end), "{min}..{max}");
+    // The same fit as one group whose span is the union.
+    let mut one = renderer();
+    let union = one
+        .register_monotonic_chart(
+            bare_config(800, 400, (0.0, 1.0), (-2.0, 2.0)),
+            vec![SeriesConfig::monotonic_line("u", "gu", 0)],
+        )
+        .expect("chart");
+    let span = [0.0, a_end.max(b_end)];
+    let channels = [span.as_slice()];
+    one.monotonic_chart(union)
+        .expect("monotonic chart")
+        .set_monotonic(
+            "gu",
+            &MonotonicSlices::new(0.0, a_end.max(b_end), &channels),
+            MonotonicRange::Autoscale,
+        )
+        .expect("union");
+    assert_eq!(x_of(&r, id), x_of(&one, union), "x fits the union");
+    let y = &r.monotonic_chart_ref(id).expect("config").config().left_y;
+    let lowest = data
+        .a
+        .iter()
+        .chain(&data.b)
+        .cloned()
+        .fold(f64::MAX, f64::min);
+    let highest = data
+        .a
+        .iter()
+        .chain(&data.b)
+        .cloned()
+        .fold(f64::MIN, f64::max);
+    assert!(
+        y.min <= lowest && y.max >= highest,
+        "y fits both groups: {}..{} for {lowest}..{highest}",
+        y.min,
+        y.max
+    );
+}
+
+/// The calls refuse a group named twice and a group no series names, and
+/// change nothing.
+#[test]
+fn several_group_calls_refuse_a_repeated_or_unknown_group() {
+    let data = TwoRates::new(2);
+    let (mut r, id) = two_rate_chart(&data, (0.0, 2.0));
+    let before = r.monotonic_chart_ref(id).expect("config").config().clone();
+    let a = [data.a.as_slice()];
+    let a = MonotonicSlices::new(0.0, A_INTERVAL, &a);
+    let twice = [
+        MonotonicGroupRef::new("ga", &a),
+        MonotonicGroupRef::new("ga", &a),
+    ];
+    let repeated = |result: &Result<Vec<MonotonicUpdate>, FiggyError>| {
+        matches!(
+            result,
+            Err(FiggyError::InvalidConfig {
+                kind: renderer::RuleKind::MonotonicGroupRepeated,
+                ..
+            })
+        )
+    };
+    let set = r
+        .monotonic_chart(id)
+        .expect("monotonic chart")
+        .set_monotonic_groups(&twice, MonotonicRange::Autoscale);
+    assert!(repeated(&set), "{set:?}");
+    let append = r
+        .monotonic_chart(id)
+        .expect("monotonic chart")
+        .append_monotonic_groups(&twice, MonotonicAppend::sliding());
+    assert!(repeated(&append), "{append:?}");
+    let unknown = [MonotonicGroupRef::new("nope", &a)];
+    let set = r
+        .monotonic_chart(id)
+        .expect("monotonic chart")
+        .set_monotonic_groups(&unknown, MonotonicRange::Autoscale);
+    assert!(
+        matches!(set, Err(FiggyError::UnknownMonotonicGroup { ref group }) if group == "nope"),
+        "{set:?}"
+    );
+    assert_eq!(
+        r.monotonic_chart(id)
+            .expect("monotonic chart")
+            .set_monotonic_groups(&[], MonotonicRange::Autoscale)
+            .expect("no group"),
+        Vec::new()
+    );
+    assert_eq!(r.monotonic_chart_ref(id).expect("config").config(), &before);
+    assert_eq!(groups_needing(&r, id), 0);
+}
+
+/// A sliding append of both groups for the same second moves the shared
+/// axis by that second, and draws as a full call on the slid window does,
+/// within one pixel (M2). One group alone cannot slide the shared axis. A
+/// growing append keeps the range.
+#[test]
+fn several_groups_slide_together() {
+    let data = TwoRates::new(6);
+    // The window shows the first 5 s.
+    let first = TwoRates {
+        a: data.a[..5000].to_vec(),
+        b: data.b[..50].to_vec(),
+    };
+    let (mut r, id) = two_rate_chart(&first, (0.0, 5.0));
+    let new_a = [&data.a[5000..]];
+    let new_b = [&data.b[50..]];
+    let new_a = MonotonicSlices::new(0.0, A_INTERVAL, &new_a);
+    let new_b = MonotonicSlices::new(0.0, B_INTERVAL, &new_b);
+
+    // One group alone is refused and changes nothing.
+    let before = export(&mut r, id, 1.0).expect("before");
+    let alone = r
+        .monotonic_chart(id)
+        .expect("monotonic chart")
+        .append_monotonic_groups(
+            &[MonotonicGroupRef::new("ga", &new_a)],
+            MonotonicAppend::sliding(),
+        );
+    assert!(
+        matches!(alone, Err(FiggyError::MonotonicSourceRequired { ref series_id, .. }) if series_id == "b"),
+        "{alone:?}"
+    );
+    let single = r
+        .monotonic_chart(id)
+        .expect("monotonic chart")
+        .append_monotonic("ga", &new_a, MonotonicAppend::sliding());
+    assert!(single.is_err(), "{single:?}");
+    assert_eq!(x_of(&r, id), (0.0, 5.0));
+    assert_identical(
+        &export(&mut r, id, 1.0).expect("after"),
+        &before,
+        "refused slide",
+    );
+
+    let updates = r
+        .monotonic_chart(id)
+        .expect("monotonic chart")
+        .append_monotonic_groups(
+            &[
+                MonotonicGroupRef::new("ga", &new_a),
+                MonotonicGroupRef::new("gb", &new_b),
+            ],
+            MonotonicAppend::sliding(),
+        )
+        .expect("both slide");
+    assert_eq!((updates[0].len, updates[1].len), (6000, 60));
+    let (min, max) = x_of(&r, id);
+    assert!(
+        (min - 1.0).abs() < 1e-9 && (max - 6.0).abs() < 1e-9,
+        "the window moved by 1 s: {min}..{max}"
+    );
+    assert_eq!(groups_needing(&r, id), 0);
+    // The same window by a full call on the whole data.
+    let (mut fresh, fresh_id) = two_rate_chart(&data, (min, max));
+    assert_within_one_pixel(
+        &export(&mut r, id, 1.0).expect("slid"),
+        &export(&mut fresh, fresh_id, 1.0).expect("full"),
+        "slid window",
+    );
+
+    // A growing append keeps the range.
+    let more_a = [&data.a[5990..]];
+    let more_a = MonotonicSlices::new(0.0, A_INTERVAL, &more_a);
+    let empty: [&[f64]; 1] = [&[]];
+    let none_b = MonotonicSlices::new(0.0, B_INTERVAL, &empty);
+    r.monotonic_chart(id)
+        .expect("monotonic chart")
+        .append_monotonic_groups(
+            &[
+                MonotonicGroupRef::new("ga", &more_a),
+                MonotonicGroupRef::new("gb", &none_b),
+            ],
+            MonotonicAppend::growing(),
+        )
+        .expect("growing");
+    assert_eq!(x_of(&r, id), (min, max));
+}
+
+/// Picks and `step_selection` report logical sample indices in both groups
+/// after a call of both, without the sources (M6).
+#[test]
+fn several_groups_pick_and_step_their_kept_points() {
+    let data = TwoRates::new(10);
+    let (mut r, id) = two_rate_chart(&data, (0.0, 10.0));
+    let config = r.monotonic_chart_ref(id).expect("config").config().clone();
+    // Group b is sparse (100 samples over 800 px): every sample is kept.
+    for i in [12usize, 55, 81] {
+        let at = pixel_of(&config, B_START + i as f64 * B_INTERVAL, data.b[i]);
+        match pick(&mut r, id, at) {
+            Some(renderer::PickedData::Point {
+                point_index,
+                series_id,
+                ..
+            }) => assert_eq!((series_id.as_str(), point_index), ("b", i)),
+            other => panic!("sample {i} of b: {other:?}"),
+        }
+    }
+    // A kept point of a, stepped along its kept points.
+    let kept: Vec<usize> = (0..data.a.len())
+        .filter(|&i| {
+            r.monotonic_chart_ref(id)
+                .expect("kept")
+                .kept_point("a", i)
+                .expect("kept")
+                .is_some()
+        })
+        .collect();
+    assert!(kept.len() > 100);
+    let mut config = r.monotonic_chart_ref(id).expect("config").config().clone();
+    config.picked_data = Some(
+        renderer::DataSelectionsConfig::empty()
+            .with_visible(true)
+            .with_refs(vec![renderer::PickedDataRef::Point {
+                series_id: "a".into(),
+                source_id: None,
+                point_index: kept[10],
+            }]),
+    );
+    edit(&mut r, id, config).expect("select");
+    assert!(
+        r.monotonic_chart(id)
+            .expect("monotonic chart")
+            .step_selection(1, 0)
+            .expect("step")
+    );
+    let selected = r
+        .monotonic_chart_ref(id)
+        .expect("config")
+        .config()
+        .picked_data
+        .as_ref()
+        .and_then(|s| s.refs.first())
+        .cloned();
+    assert!(
+        matches!(
+            selected,
+            Some(renderer::PickedDataRef::Point { ref series_id, point_index, .. })
+                if series_id == "a" && point_index == kept[11]
+        ),
+        "{selected:?}"
+    );
+}
+
+/// No count limit (M7): more groups on one axis than any size the code
+/// once capped (egui_figure's one live group, #618) all move together.
+#[test]
+fn many_groups_on_one_axis_move_together() {
+    const GROUPS: usize = 40;
+    let mut r = renderer();
+    let names: Vec<String> = (0..GROUPS).map(|g| format!("g{g}")).collect();
+    let series: Vec<SeriesConfig> = names
+        .iter()
+        .enumerate()
+        .map(|(g, name)| SeriesConfig::monotonic_line(format!("s{g}"), name.as_str(), 0))
+        .collect();
+    let id = r
+        .register_monotonic_chart(bare_config(600, 300, (0.0, 1.0), (-2.0, 2.0)), series)
+        .expect("chart");
+    let values: Vec<Vec<f64>> = (0..GROUPS)
+        .map(|g| (0..200 + g * 7).map(|i| signal(i * (g + 1))).collect())
+        .collect();
+    let channels: Vec<[&[f64]; 1]> = values.iter().map(|v| [v.as_slice()]).collect();
+    let sources: Vec<MonotonicSlices<'_, f64>> = channels
+        .iter()
+        .enumerate()
+        .map(|(g, c)| MonotonicSlices::new(g as f64 * 1e-3, 1.0 / (100.0 + g as f64), c))
+        .collect();
+    let refs: Vec<MonotonicGroupRef<'_>> = names
+        .iter()
+        .zip(&sources)
+        .map(|(name, source)| MonotonicGroupRef::new(name.as_str(), source))
+        .collect();
+    let updates = r
+        .monotonic_chart(id)
+        .expect("monotonic chart")
+        .set_monotonic_groups(&refs, MonotonicRange::Autoscale)
+        .expect("every group");
+    assert_eq!(updates.len(), GROUPS);
+    assert_eq!(groups_needing(&r, id), 0);
+    let image = export(&mut r, id, 1.0).expect("draws");
+    assert!(image.rgba.chunks_exact(4).any(|p| p[3] > 0));
+}
+
+/// A sample outside f32's range refuses the full call (#609), and the
+/// refusal leaves no envelope column behind: the next full call with
+/// samples the pool holds draws the line.
+#[test]
+fn a_sample_outside_f32_refuses_the_full_call_and_leaves_no_column() {
+    let mut r = renderer();
+    let config = bare_config(320, 200, (0.0, 99.0), (-2.0, 2.0));
+    let id = r
+        .register_monotonic_chart(config, vec![monotonic_series(1.5)])
+        .expect("monotonic chart");
+    let mut values = signal_values(0..100);
+    values[40] = 1e300;
+    for _ in 0..2 {
+        let error = set_range(
+            &mut r,
+            id,
+            &values,
+            0.0,
+            1.0,
+            MonotonicRange::X {
+                min: 0.0,
+                max: 99.0,
+            },
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("outside the f32 range"),
+            "{error}"
+        );
+    }
+    let values = signal_values(0..100);
+    set(&mut r, id, &values, 0.0, 1.0);
+    let image = export(&mut r, id, 1.0).expect("export");
+    let blue = image
+        .rgba
+        .chunks_exact(4)
+        .filter(|p| p[2] > 200 && p[0] < 80 && p[1] < 80)
+        .count();
+    assert!(blue > 50, "the line is drawn: {blue} blue pixels");
+}

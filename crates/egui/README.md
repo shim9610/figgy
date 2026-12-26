@@ -158,11 +158,10 @@ if let Some(hovered) = &response.hovered_data {
   the circle or box gets what is left, so give them about 300 × 300 pt. A
   `PieChart` smaller than 160 × 160 pt draws nothing and reports "radial
   canvas must be at least 160x160".
-- **Scrolling**: a plot inside a `ScrollArea` is laid out and its grid and
-  labels rastered again on each frame the page scrolls, about 5 ms a plot
-  on a software rasteriser. A page of many plots scrolls slower than one of
-  egui widgets; preparing a chart once and moving it is planned
-  ([#586](https://github.com/shim9610/figgy/issues/586)).
+- **Scrolling**: a plot inside a `ScrollArea` is prepared once and moved
+  by its paint offset, so a scroll lays nothing out and rasters no grid or
+  labels again ([#586](https://github.com/shim9610/figgy/issues/586)). A
+  resize, a zoom or new data still lays the plot out as before.
 - **Ids**: `Plot::new(id_source)` takes its id in the parent `Ui`'s id scope,
   as egui's widgets do (`ui.make_persistent_id`): one id source in two
   windows or two `ui.push_id` scopes is two plots, but in one `Ui` the same
@@ -222,11 +221,10 @@ and sensor views) at display resolution, whatever the sample count. A
 keeps no samples. Move the group's revision on by one and give the new
 samples with `appended`: only they are reduced, and the window slides.
 
-One group per plot in this release: a plot's groups share its x axis,
-which is moved for one group at a time, so a second group is not drawn
-and the plot reports `Error::SeveralLiveGroups`. Show series sampled at
-other rates or starts in separate `MonotonicPlot`s; the channels of one
-source are lines of one group and share a plot
+A plot may show several groups, sampled at other rates or starts: they
+share its x axis, and each frame moves every group together in one renderer
+call, so a live window slides by the same distance for all of them. The
+channels of one source are lines of one group
 ([#618](https://github.com/shim9610/figgy/issues/618)).
 
 ```rust,ignore
@@ -396,8 +394,8 @@ Plot3D::new("terrain")
   plot at the default distance and never drawn larger, so its axes' labels
   stay on the plot: a zoom in stops at that first fit.
 - The colour bar fits the values it colours and sits next to the box,
-  following an orbit, until the user drags it (the widget places it until
-  #578); x, y and z fit the data with a 5 % margin on each, so a
+  following an orbit (the renderer places it, #578); a drag moves it from
+  there. x, y and z fit the data with a 5 % margin on each, so a
   surface's peak stays off the box's lid (a 2D `Heatmap`, by contrast, is
   fitted tight to its cells).
 - `x_tick_spacing`, `y_tick_spacing` and `z_tick_spacing` set the step
@@ -750,13 +748,13 @@ cargo run --release -p egui_figure --example realtime_bench -- --demo --scenario
 
 A plot's data has a ceiling the host sets
 ([#592](https://github.com/shim9610/figgy/issues/592)). figgy keeps every
-column of a context in one GPU buffer bound as one storage binding, 8
-bytes per value, so the context holds what the device's
-`max_storage_buffer_binding_size` allows. eframe requests wgpu's default
-limits, 128 MiB: 16.7M values in all, a single line of 8.39M points. Past
-it the upload fails, `PlotResponse::error` says so and the plot draws
-nothing; a 10M-point line does that on any eframe app with default
-limits. A host that needs more raises `max_storage_buffer_binding_size`
+column of a context in one GPU buffer bound as one storage binding, at
+the width of its values (4 bytes for `f32`, 8 for `f64`), so the context
+holds what the device's `max_storage_buffer_binding_size` allows. eframe
+requests wgpu's default limits, 128 MiB: 33.5M `f32` values or 16.7M
+`f64` values in all, a single `f64` line of 8.39M points. Past it the
+upload fails, `PlotResponse::error` says so and the plot draws nothing; a
+10M-point `f64` line does that on any eframe app with default limits. A host that needs more raises `max_storage_buffer_binding_size`
 and `max_buffer_size` to the adapter's in its device descriptor
 (`WgpuSetupCreateNew::device_descriptor`), as `realtime_bench`'s windowed
 modes do, with `egui_figure::raise_data_limits`:
@@ -774,7 +772,8 @@ if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_s
 ```
 
 `FiggyContext::capacity()` says how many values the device lets the
-context hold and how many it holds now. A refused upload reports
+context hold and how many it holds now, counted in `f32` values (an `f64`
+value counts twice). A refused upload reports
 `Error::UploadRefused` (the item and the renderer's reason), drawn in the
 plot's rectangle in egui's error colour (`.show_errors(false)` leaves the
 drawing to the app). The plot does not try the same data again: it

@@ -61,6 +61,7 @@ fn annotated_config() -> Config {
             value: 1.5,
             style: Default::default(),
             label: Some(text("limit")),
+            below: false,
         }),
         Annotation::new(AnnotationKind::Text {
             anchor: Anchor::Ratio { x: 0.0, y: 0.0 },
@@ -522,6 +523,7 @@ fn export_scales_annotations_and_reports_unplaceable_items() {
             value: f64::INFINITY,
             style: Default::default(),
             label: None,
+            below: false,
         }));
     let (mut r, id) = fixture(&config);
     let view = r

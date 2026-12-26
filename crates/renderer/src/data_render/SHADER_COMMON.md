@@ -1570,7 +1570,8 @@ pipeline never reads group 3 bindings 8 to 10.
 ```wgsl
 struct CategoryBarParams { positions, count, member, members, mode,
     horizontal: u32, gap_px, group_width, corner_radius_px, emphasis,
-    scale: f32, seed: u32, slot_half: vec2<f32>, wedge: u32, _reserved: u32 };   // 64 bytes
+    scale: f32, seed: u32, slot_half: vec2<f32>, wedge: u32,
+    slot: u32, slots: u32, _reserved0: u32, _reserved1: u32, _reserved2: u32 };   // 80 bytes
 @group(3) @binding(8) var<storage, read> category_pool: array<f32>;
 @group(3) @binding(9) var<uniform> category_params: CategoryBarParams;
 @group(3) @binding(10) var<storage, read> category_lanes: array<u32>;
@@ -1596,6 +1597,7 @@ number of series is one storage array of that many `u32`s.
 | `seed` | the series salt; the grain seed of a bar is `(seed ^ row · 2654435761) % 4096` |
 | `slot_half` | half a slot along the position axis in data units, a `(hi, lo)` pair: `(0.5, 0)` (half a category, `CATEGORY_SLOT_HALF`) for category bars and boxes, half a range bar series' `slot_width` on a numeric axis (§5.18); the slot's edges are `category_slot_edge(position, ±1)` |
 | `wedge` | 1 on a polar chart (`Config::polar`): the bars are wedges of the angle axis along the radius, a rose (#133), built by `category_wedge` below |
+| `slot`, `slots` | where the geometry places the series across a category, of how many slots (#770): `member` of `members` in a grouped layer, 0 of 1 in a stack, or `Config::bar_slot`'s answer when `BarGroups::across_layers` counts the chart's overlays in. Only the geometry (`category_bar`, `category_wedge`, `box_slot`) reads them; `member` / `members` keep indexing the lane table and the stack |
 
 Rust twin: `data_render::CategoryBarParamsGpu` (`bar.rs`), written by
 `renderer/series.rs::category_bar_params`; the lane table is written by
@@ -1739,6 +1741,7 @@ every record lane is `BOX_LANE_ABSENT` and no box draws or picks.
 |---|---|
 | `positions`, `count` | the category position column's lane base and the category count |
 | `member`, `members` | the series' place among the layer's box plot series and their count, any number (a box reads only its own record) |
+| `slot`, `slots` | as §5.13: `member` of `members`, or the chart's slots with `BarGroups::across_layers`; `box_slot` places the box, its violin and raw points with them |
 | `mode` | `CATEGORY_BAR_MODE_GROUPED`: boxes stand side by side |
 | `horizontal`, `gap_px`, `group_width` | as §5.13, from `Config::bar_groups`; the gap is in render pixels (the display config is scaled) |
 | `corner_radius_px`, `emphasis`, `scale`, `seed` | as §5.13 |
@@ -3005,11 +3008,16 @@ parts, so the sum is the pair of `start + position` to the bit. The
 ordinary axis path (`data_to_ndc`, `sample_valid`, polar included) then
 reads the pair as it reads any column's.
 
-**The two-sum must not be folded.** Shader compilers may treat float
-addition as associative: Mesa's NIR folds `(a + b) - a` to `b` in an
-inexact expression, which makes the error term zero (lavapipe lost about
-40 bp at 3.1 Gbp). Every step of `genomic_pair_add` is multiplied by
-`one`, the table's run-time 1.0, which no compiler can fold.
+**The two-sum must not be folded or reordered.** Shader compilers may
+treat float addition as associative: Mesa's NIR folds `(a + b) - a` to
+`b` in an inexact expression, which makes the error term zero (lavapipe
+lost about 40 bp at 3.1 Gbp), and Metal's fast math and HLSL without
+`precise` (DXC on WARP) may regroup the sums, which rounds the error term
+away as well (both failed `one_base_pair_resolves_near_three_billion` on
+the CI runners). So every step of `genomic_pair_add` is an `fma` with
+`one`, the table's run-time 1.0: the pattern of §4, which keeps a pair
+addition against reassociation, with a factor no compiler can fold.
+`fma(one, x, y)` is `x + y` rounded once.
 
 **Bindings.** A genomic draw pipeline's group 0 is the transform (binding
 0) and the table (binding 1, `genomic_draw_binding.wgsl`); its segment

@@ -533,3 +533,31 @@ pub(in crate::renderer) fn render_panel_count(config: &Config) -> Result<usize> 
         Ok(expand_for_render(config)?.len())
     }
 }
+
+/// The chart a panel was split from, for bars counted across layers
+/// (`BarGroups::across_layers`, #770): the bar slot of a series is the
+/// chart's answer ([`Config::bar_slot`]) over its whole series list, which
+/// a panel's own slice does not hold. Borrowed, never copied.
+#[derive(Clone, Copy)]
+pub(crate) enum BarSlotScope<'a> {
+    /// A panel that is the whole chart: its layer places its own bars.
+    Panel,
+    /// A panel of `chart`, drawn with `series`.
+    Drawn(&'a Config, &'a [Series<'a>]),
+    /// A panel of `chart`, picked with its declared `series`.
+    Declared(&'a Config, &'a [SeriesConfig]),
+}
+
+impl BarSlotScope<'_> {
+    /// The `(slot, slots)` of `series_id` across its chart's layers, or
+    /// `None` where its layer places its own bars.
+    pub(crate) fn of(&self, series_id: &str) -> Option<(usize, usize)> {
+        match *self {
+            Self::Panel => None,
+            Self::Drawn(chart, series) => {
+                chart.bar_slot(series.iter().map(|s| s.config), series_id)
+            }
+            Self::Declared(chart, series) => chart.bar_slot(series, series_id),
+        }
+    }
+}

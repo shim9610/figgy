@@ -408,6 +408,7 @@ impl<'a> PanelDrawStorage<'a> {
                     view: item.view,
                     chart_config: item.chart_config,
                     series: item.series,
+                    bar_slots: item.bar_slots,
                 });
                 continue;
             }
@@ -419,6 +420,9 @@ impl<'a> PanelDrawStorage<'a> {
                     view: self.views[index],
                     chart_config: &self.configs[index],
                     series: &self.series[index],
+                    // The panels' bars count across the chart's layers
+                    // (#770) from the item's whole series list.
+                    bar_slots: BarSlotScope::Drawn(item.chart_config, item.series),
                 });
             }
             next += count;
@@ -1458,6 +1462,7 @@ impl Renderer {
             view: &view,
             chart_config: scaled_chart.config(),
             series: &series_objs,
+            bar_slots: BarSlotScope::Panel,
         }];
         // One expansion path with `prepare`: the layered document becomes one
         // item per panel. A panel export keeps the base panel only.

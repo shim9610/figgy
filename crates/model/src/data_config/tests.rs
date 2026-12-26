@@ -1358,6 +1358,82 @@ mod category_bar_tests {
         labels
     }
 
+    /// `chart(3)` with an overlay drawing `overlay` and `bar_groups` in
+    /// `mode` with `across_layers` on.
+    fn across(mode: CategoryBarMode, overlay: &[&str]) -> Config {
+        let mut config = chart(3);
+        config.bar_groups = Some(
+            crate::defaults::bar_groups()
+                .with_mode(mode)
+                .with_across_layers(true),
+        );
+        let mut layer = OverlayLayer::new();
+        layer.series = overlay.iter().map(|s| s.to_string()).collect();
+        config.overlays.push(layer);
+        config
+    }
+
+    #[test]
+    fn bar_slots_follow_the_series_list_across_layers() {
+        let list = [bars("a"), bars("b"), bars("c"), bars("d")];
+        // Grouped: one slot per series, in list order, whichever layer.
+        let config = across(CategoryBarMode::Grouped, &["b", "d"]);
+        let slots: Vec<_> = list
+            .iter()
+            .map(|s| config.bar_slot(&list, &s.series_id))
+            .collect();
+        assert_eq!(slots, [0, 1, 2, 3].map(|k| Some((k, 4))));
+        // Stacked: one slot per layer, by its first bar series; the base
+        // layer's first series comes first here.
+        let config = across(CategoryBarMode::Stacked, &["b", "d"]);
+        for (id, slot) in [("a", 0), ("b", 1), ("c", 0), ("d", 1)] {
+            assert_eq!(config.bar_slot(&list, id), Some((slot, 2)), "{id}");
+        }
+        let config = across(CategoryBarMode::PercentStacked, &["a"]);
+        for (id, slot) in [("a", 0), ("b", 1), ("c", 1), ("d", 1)] {
+            assert_eq!(config.bar_slot(&list, id), Some((slot, 2)), "{id}");
+        }
+        // An overlay without bars takes no slot.
+        let config = across(CategoryBarMode::Stacked, &["x"]);
+        assert_eq!(config.bar_slot(&list, "a"), Some((0, 1)));
+        // Off, or without overlays: each layer places its own.
+        let mut off = across(CategoryBarMode::Grouped, &["b"]);
+        off.bar_groups = Some(crate::defaults::bar_groups());
+        assert_eq!(off.bar_slot(&list, "b"), None);
+        let mut alone = across(CategoryBarMode::Grouped, &[]);
+        alone.overlays.clear();
+        assert_eq!(alone.bar_slot(&list, "a"), None);
+        // Not a bar series, or not in the list.
+        assert_eq!(config.bar_slot(&list, "missing"), None);
+    }
+
+    #[test]
+    fn bar_slots_count_each_kind_on_its_own() {
+        let mut boxes = bars("box");
+        boxes.render_type = DataRenderType::BoxPlot(BoxSeries::new(Color::BLACK));
+        let list = [bars("a"), boxes.clone(), bars("b")];
+        let config = across(CategoryBarMode::Grouped, &["b", "box"]);
+        assert_eq!(config.bar_slot(&list, "a"), Some((0, 2)));
+        assert_eq!(config.bar_slot(&list, "b"), Some((1, 2)));
+        assert_eq!(config.bar_slot(&list, "box"), Some((0, 1)));
+    }
+
+    #[test]
+    fn bars_across_layers_need_the_charts_x_axis() {
+        let list = [bars("a"), bars("b")];
+        let mut config = across(CategoryBarMode::Grouped, &["b"]);
+        assert_eq!(config.validate_category_bars(&list), Ok(()));
+        config.overlays[0].link_x = false;
+        config.overlays[0].x_axis.categories = Some(categories(3).into());
+        assert_eq!(
+            config.validate_category_bars(&list),
+            Err(crate::RuleKind::BarLayersOwnX)
+        );
+        // Off, the overlay is a group of its own as before.
+        config.bar_groups = Some(crate::defaults::bar_groups());
+        assert_eq!(config.validate_category_bars(&list), Ok(()));
+    }
+
     #[test]
     fn a_valid_group_passes_and_other_series_are_ignored() {
         let config = chart(3);
@@ -1822,6 +1898,7 @@ mod category_bar_tests {
             direction: CategoryBarDirection::Horizontal,
             group_width: 0.5,
             bar_gap: 2.0,
+            across_layers: false,
         });
         edited.bottom_x.cross_at = Some(0.0);
         let text = serde_json::to_string(&edited).unwrap();
@@ -1874,6 +1951,7 @@ mod category_bar_tests {
             direction: CategoryBarDirection::Vertical,
             group_width: 0.6,
             bar_gap: 3.0,
+            across_layers: false,
         });
         config.bottom_x.cross_at = Some(1.5);
         let scaled = config.scaled(2.0);

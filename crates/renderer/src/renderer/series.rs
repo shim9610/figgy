@@ -1109,6 +1109,7 @@ pub(super) fn category_bar_params<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
     series: &SeriesConfig,
+    slots: crate::renderer::BarSlotScope<'_>,
     display_scale: f32,
     mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     min_of: impl Fn(&str) -> Option<f64>,
@@ -1184,6 +1185,7 @@ pub(super) fn category_bar_params<'c>(
     params.seed = crate::sketch::fnv1a(&series.series_id);
     params.slot_half = data_render::CATEGORY_SLOT_HALF;
     params.wedge = u32::from(config.polar().is_some());
+    params.place(slots.of(&series.series_id))?;
     Ok(params)
 }
 
@@ -1208,6 +1210,7 @@ pub(super) fn box_plot_params<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
     series: &SeriesConfig,
+    slots: crate::renderer::BarSlotScope<'_>,
     display_scale: f32,
     pool: &ColumnPool,
     mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
@@ -1366,6 +1369,7 @@ pub(super) fn box_plot_params<'c>(
     params.scale = display_scale;
     params.seed = crate::sketch::fnv1a(&series.series_id);
     params.slot_half = data_render::CATEGORY_SLOT_HALF;
+    params.place(slots.of(&series.series_id))?;
     let vertices = max_group
         .checked_mul(BOX_PLOT_QUAD_VERTICES)
         .and_then(|v| v.checked_add(BOX_PLOT_BASE_VERTICES))
@@ -1415,6 +1419,7 @@ pub(super) fn violin_params<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
     series: &SeriesConfig,
+    slots: crate::renderer::BarSlotScope<'_>,
     display_scale: f32,
     pool: &ColumnPool,
     mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
@@ -1440,8 +1445,15 @@ pub(super) fn violin_params<'c>(
         .violin
         .as_ref()
         .ok_or_else(|| invalid(crate::RuleKind::NoViolin))?;
-    let (mut params, _, _) =
-        box_plot_params(config, group, series, display_scale, pool, &mut lookup)?;
+    let (mut params, _, _) = box_plot_params(
+        config,
+        group,
+        series,
+        slots,
+        display_scale,
+        pool,
+        &mut lookup,
+    )?;
     let n = params.count as usize;
     let lane = |handle: &ColumnHandle| -> Result<u32> {
         u32::try_from(handle.offset / 4).map_err(|_| FiggyError::GpuResourceLimit {
@@ -1499,6 +1511,7 @@ pub(super) fn box_points_params<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
     series: &SeriesConfig,
+    slots: crate::renderer::BarSlotScope<'_>,
     display_scale: f32,
     pool: &ColumnPool,
     mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
@@ -1512,8 +1525,15 @@ pub(super) fn box_points_params<'c>(
         .box_plot()
         .and_then(|b| b.points.as_ref())
         .ok_or_else(|| invalid(crate::RuleKind::NoBoxPoints))?;
-    let (mut params, _, _) =
-        box_plot_params(config, group, series, display_scale, pool, &mut lookup)?;
+    let (mut params, _, _) = box_plot_params(
+        config,
+        group,
+        series,
+        slots,
+        display_scale,
+        pool,
+        &mut lookup,
+    )?;
     let positions = lookup(&points.positions)?;
     let values = lookup(&points.values)?;
     let lane = |handle: &ColumnHandle| -> Result<u32> {
@@ -1551,6 +1571,7 @@ pub(super) fn box_extras_data<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
     series: &SeriesConfig,
+    slots: crate::renderer::BarSlotScope<'_>,
     display_scale: f32,
     lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     points: bool,
@@ -1579,7 +1600,7 @@ pub(super) fn box_extras_data<'c>(
     };
     if points {
         let (params, lanes) =
-            box_points_params(config, group, series, display_scale, pool, lookup)?;
+            box_points_params(config, group, series, slots, display_scale, pool, lookup)?;
         let style = boxes
             .points
             .as_ref()
@@ -1597,7 +1618,7 @@ pub(super) fn box_extras_data<'c>(
         ))
     } else {
         let (params, lanes, segments) =
-            violin_params(config, group, series, display_scale, pool, lookup)?;
+            violin_params(config, group, series, slots, display_scale, pool, lookup)?;
         let violin = boxes
             .violin
             .as_ref()
@@ -1634,6 +1655,7 @@ pub(super) fn range_bar_params<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
     series: &SeriesConfig,
+    slots: crate::renderer::BarSlotScope<'_>,
     display_scale: f32,
     mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
 ) -> Result<(
@@ -1761,6 +1783,7 @@ pub(super) fn range_bar_params<'c>(
         }
         None => data_render::CATEGORY_SLOT_HALF,
     };
+    params.place(slots.of(&series.series_id))?;
     Ok((params, lanes))
 }
 
@@ -1780,6 +1803,7 @@ pub(super) fn range_bar_data<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
     series: &SeriesConfig,
+    slots: crate::renderer::BarSlotScope<'_>,
     display_scale: f32,
     lookup: impl FnMut(&str) -> Result<ColumnHandle>,
 ) -> Result<(data_render::CategoryBarData, u32)> {
@@ -1791,7 +1815,7 @@ pub(super) fn range_bar_data<'c>(
                 series_id: series.series_id.clone(),
                 kind: crate::RuleKind::NotRangeBars,
             })?;
-    let (params, lanes) = range_bar_params(config, group, series, display_scale, lookup)?;
+    let (params, lanes) = range_bar_params(config, group, series, slots, display_scale, lookup)?;
     let style_map =
         crate::renderer::style::range_bar_style_map(device, style_map_bgl, ranges, display_scale)?;
     let data = data_render::create_category_bar_data_bind_group(
@@ -1830,6 +1854,7 @@ pub(super) fn range_link_data<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig> + Clone,
     links: &SeriesConfig,
+    slots: crate::renderer::BarSlotScope<'_>,
     display_scale: f32,
     mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
 ) -> Result<(data_render::CategoryBarData, u32)> {
@@ -1854,7 +1879,8 @@ pub(super) fn range_link_data<'c>(
         .render_type
         .range_bars()
         .ok_or_else(|| invalid(crate::RuleKind::RangeLinkBars))?;
-    let (params, bar_lanes) = range_bar_params(config, group, bars, display_scale, &mut lookup)?;
+    let (params, bar_lanes) =
+        range_bar_params(config, group, bars, slots, display_scale, &mut lookup)?;
     let count = style.links.len();
     let too_many = || FiggyError::GpuResourceLimit {
         resource: "range links",

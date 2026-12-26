@@ -710,6 +710,17 @@ mod tests {
         assert_eq!(cast.min_positive, Some(min_subnormal as f64));
         assert_eq!((cast.min, cast.max), (0.0, min_subnormal as f64));
 
+        // The split refuses values outside f32's range (#609): f32's own
+        // edges are held.
+        let f64_values = [
+            -(f32::MAX as f64),
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            0.0,
+            -0.0,
+            min_subnormal as f64,
+        ];
         let split = hilo_upload(&device, &queue, &BorrowedF64Column::new(&f64_values));
         assert_eq!(
             split.bytes,

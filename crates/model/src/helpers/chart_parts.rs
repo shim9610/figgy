@@ -33,6 +33,7 @@ impl Annotation {
                 style: LineStylePreset::Solid,
             },
             label: None,
+            below: false,
         })
     }
 

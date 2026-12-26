@@ -1720,6 +1720,46 @@ impl FiggyPage {
         self.chart(chart)?.append_monotonic(samples, options)
     }
 
+    /// The full call of several monotonic groups at once (#618), for
+    /// groups that share an x axis (series sampled at other rates or
+    /// starts): `sources` holds one `setMonotonic` source per group, and
+    /// every group is reduced in one atomic call. `range` is as
+    /// `setMonotonic` takes it; `"autoscale"` fits x to the union of the
+    /// sources' spans. A group on a moved axis left out of `sources` refuses
+    /// the call and nothing changes; a group named twice is refused
+    /// (`MonotonicGroupRepeated`). Returns each group's update, in
+    /// `sources`' order.
+    /// JS: `chart.setMonotonicGroups([fast, slow], [0, 10])`
+    #[wasm_bindgen(js_name = setMonotonicGroups, unchecked_return_type = "FiggyMonotonicUpdate[]")]
+    #[cfg(feature = "monotonic")]
+    pub fn set_monotonic_groups(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyMonotonicSource[]")] sources: js_sys::Array,
+        #[wasm_bindgen(unchecked_param_type = "FiggyMonotonicRange")] range: JsValue,
+    ) -> Result<JsValue, JsValue> {
+        self.chart(chart)?.set_monotonic_groups(sources, range)
+    }
+
+    /// The append call of several monotonic groups at once (#618):
+    /// `samples` holds one `appendMonotonic` samples object per group (an
+    /// entry may hold no sample). With `{ sliding: true }` every group
+    /// moves by the same distance, the largest span (new samples ×
+    /// interval) among the entries, so groups of other rates appended for
+    /// the same time slide together. A group on a moved axis left out
+    /// refuses the call and nothing changes. Returns each group's update.
+    /// JS: `chart.appendMonotonicGroups([{ group: "fast", data: [a] }, { group: "slow", data: [b] }], { sliding: true })`
+    #[wasm_bindgen(js_name = appendMonotonicGroups, unchecked_return_type = "FiggyMonotonicUpdate[]")]
+    #[cfg(feature = "monotonic")]
+    pub fn append_monotonic_groups(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyMonotonicSamples[]")] samples: js_sys::Array,
+        #[wasm_bindgen(unchecked_param_type = "FiggyAppendOptions")] options: JsValue,
+    ) -> Result<JsValue, JsValue> {
+        self.chart(chart)?.append_monotonic_groups(samples, options)
+    }
+
     /// Shows a monotonic chart (#271): `config` and `series`, a
     /// document and series as `setConfig` and `setSeries` take them,
     /// registered as a monotonic chart, which alone may hold monotonic line

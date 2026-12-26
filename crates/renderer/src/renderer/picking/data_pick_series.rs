@@ -69,6 +69,7 @@ impl Renderer {
         config: &Config,
         display_config: &Config,
         series: &[SeriesConfig],
+        slots: BarSlotScope<'_>,
         request: GpuPickRequest,
         cfg: &SeriesConfig,
         paint_order: u32,
@@ -86,6 +87,7 @@ impl Renderer {
                 effective_series_primitives(&config.draw_style, &s.render_type).box_plot
             }),
             cfg,
+            slots,
             request.display_scale,
             &self.pool,
             |id| {
@@ -140,6 +142,7 @@ impl Renderer {
                     effective_series_primitives(&config.draw_style, &s.render_type).box_plot
                 }),
                 cfg,
+                slots,
                 request.display_scale,
                 |id| {
                     self.pool
@@ -168,6 +171,7 @@ impl Renderer {
         config: &Config,
         display_config: &Config,
         series: &[SeriesConfig],
+        slots: BarSlotScope<'_>,
         request: GpuPickRequest,
         cfg: &SeriesConfig,
         paint_order: u32,
@@ -186,6 +190,7 @@ impl Renderer {
                 effective_series_primitives(&config.draw_style, &s.render_type).range_bars
             }),
             cfg,
+            slots,
             request.display_scale,
             |id| {
                 self.pool
@@ -217,6 +222,7 @@ impl Renderer {
         config: &Config,
         display_config: &Config,
         series: &[SeriesConfig],
+        slots: BarSlotScope<'_>,
         request: GpuPickRequest,
         cfg: &SeriesConfig,
         paint_order: u32,
@@ -233,6 +239,7 @@ impl Renderer {
                 effective_series_primitives(&config.draw_style, &s.render_type).range_bars
             }),
             cfg,
+            slots,
             request.display_scale,
             |id| {
                 self.pool
@@ -262,6 +269,7 @@ impl Renderer {
         config: &Config,
         display_config: &Config,
         series: &[SeriesConfig],
+        slots: BarSlotScope<'_>,
         request: GpuPickRequest,
         cfg: &SeriesConfig,
         paint_order: u32,
@@ -284,6 +292,7 @@ impl Renderer {
             &display_config,
             group.clone(),
             cfg,
+            slots,
             request.display_scale,
             lookup,
             |id| self.pool.slot(id).map(|slot| slot.min),

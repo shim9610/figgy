@@ -570,7 +570,11 @@ impl Sink for LayerSink {
         style: &model::internal::sink::StrokeStyle<'_>,
     ) {
         self.ensure(slot);
-        self.canvas_sink().stroke(slot, a, b, style);
+        let mut sink = self.canvas_sink();
+        sink.stroke(slot, a, b, style);
+        // A stroke draws no text, so the sink ends without an error; its
+        // end paints the stroke it holds (#589).
+        let _no_text = sink.finish();
     }
 
     fn rect(
@@ -1433,12 +1437,14 @@ mod tests {
                     .with_width(2.)
                     .with_style(Default::default()),
                 label: Some(RichText::plain("half", Color::BLACK, 10., "")),
+                below: false,
             }),
             Annotation::new(AnnotationKind::ReferenceLine {
                 axis: AnnotationAxis::X,
                 value: f64::NAN,
                 style: Default::default(),
                 label: None,
+                below: false,
             }),
             Annotation::new(AnnotationKind::Text {
                 anchor: Anchor::Ratio { x: 0.1, y: 0.1 },
@@ -1603,6 +1609,7 @@ mod tests {
                 value: 0.5,
                 style: AnnotationLineStyle::default(),
                 label: Some(RichText::plain("half", Color::BLACK, 10., "")),
+                below: false,
             }),
             Annotation::new(AnnotationKind::Text {
                 anchor: Anchor::Data { x: 5., y: 0.5 },

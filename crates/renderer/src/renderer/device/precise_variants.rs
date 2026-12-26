@@ -536,6 +536,7 @@ pub(in crate::renderer) fn series_pipeline_labels(
         view,
         chart_config: config,
         series: std::slice::from_ref(series),
+        bar_slots: BarSlotScope::Panel,
     };
     items_pipeline_labels(std::slice::from_ref(&item), each);
 }
@@ -579,6 +580,7 @@ pub(in crate::renderer) fn items_pipeline_labels(
                     view: item.view,
                     chart_config: config,
                     series: std::slice::from_ref(series),
+                    bar_slots: BarSlotScope::Panel,
                 };
                 for pass in data_render::molecule::MoleculePass::ALL {
                     if super::draws_molecule_pass(&single, pass) {
@@ -593,6 +595,7 @@ pub(in crate::renderer) fn items_pipeline_labels(
                     view: item.view,
                     chart_config: config,
                     series: std::slice::from_ref(series),
+                    bar_slots: BarSlotScope::Panel,
                 };
                 for pass in data_render::cartoon::CartoonPass::ALL {
                     if super::draws_cartoon_pass(&single, pass) {

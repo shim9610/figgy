@@ -26,7 +26,9 @@ pub struct MonotonicChartDrawItem<'a> {
 /// The calls of one monotonic chart (#271), from
 /// [`Renderer::monotonic_chart`]. Four move its x-to-pixel mapping, and each
 /// takes the groups' source: [`Self::set_monotonic`],
-/// [`Self::append_monotonic`], [`Self::resize`] and [`Self::fit_layout`].
+/// [`Self::append_monotonic`], [`Self::resize`] and [`Self::fit_layout`]
+/// (the first two also for several groups at once,
+/// [`Self::set_monotonic_groups`] and [`Self::append_monotonic_groups`]).
 /// Everything else (the document through [`Self::edit_config`], the series,
 /// the selection, picks) works with no source.
 pub struct MonotonicChart<'r> {
@@ -263,6 +265,44 @@ impl MonotonicChart<'_> {
         options: MonotonicAppend,
     ) -> Result<MonotonicUpdate> {
         self.renderer.append_monotonic(self.id, group, new, options)
+    }
+
+    /// The full call of several groups at once (#618), for groups that
+    /// share an x axis (series sampled at other rates or starts on one time
+    /// axis): every group in `sources` is reduced in full from its source,
+    /// in one atomic call. [`MonotonicRange::X`] writes the range to the
+    /// axes their series are drawn against; [`MonotonicRange::Autoscale`]
+    /// fits it to the union of the sources' spans and each y axis to every
+    /// monotonic series on it. A group on a moved axis left out of
+    /// `sources` refuses the call with
+    /// [`FiggyError::MonotonicSourceRequired`] and nothing changes; a group
+    /// named twice is refused (`RuleKind::MonotonicGroupRepeated`). Returns
+    /// each group's update, in `sources`' order. Keeps no reference to a
+    /// source. [`Self::set_monotonic`] is this call with one group.
+    pub fn set_monotonic_groups(
+        &mut self,
+        sources: &[MonotonicGroupRef<'_>],
+        range: MonotonicRange,
+    ) -> Result<Vec<MonotonicUpdate>> {
+        self.renderer.set_monotonic_groups(self.id, sources, range)
+    }
+
+    /// The append call of several groups at once (#618): each entry of
+    /// `new` holds only that group's new samples, which continue its own
+    /// full call's grid (an entry may hold none). With
+    /// [`MonotonicAppend::sliding`] every group moves by the same distance,
+    /// the largest span (`new samples × interval`) among the entries, so
+    /// groups of other rates appended for the same time slide together. A
+    /// group on a moved axis left out of `new` refuses the call and nothing
+    /// changes; a group named twice is refused
+    /// (`RuleKind::MonotonicGroupRepeated`). Returns each group's update, in
+    /// `new`'s order. Never reads earlier samples.
+    pub fn append_monotonic_groups(
+        &mut self,
+        new: &[MonotonicGroupRef<'_>],
+        options: MonotonicAppend,
+    ) -> Result<Vec<MonotonicUpdate>> {
+        self.renderer.append_monotonic_groups(self.id, new, options)
     }
 
     /// The resize (#271): the chart area, the plot area (data area, in

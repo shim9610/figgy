@@ -490,10 +490,42 @@ pub struct CategoryBarParamsGpu {
     /// 1 on a polar chart: the bars are wedges of the angle axis along the
     /// radius (a rose, #133), built by `category_wedge`.
     pub wedge: u32,
-    pub _reserved: u32,
+    /// The series' slot across a category: where the geometry places it
+    /// (#770). [`Self::member`] in a grouped layer, 0 in a stack; with
+    /// `BarGroups::across_layers` its place among the chart's layers.
+    pub slot: u32,
+    /// Slots across a category: [`Self::members`] in a grouped layer, 1 in
+    /// a stack; with `BarGroups::across_layers` the chart's.
+    pub slots: u32,
+    pub _reserved: [u32; 3],
 }
 
-const _: () = assert!(std::mem::size_of::<CategoryBarParamsGpu>() == 64);
+const _: () = assert!(std::mem::size_of::<CategoryBarParamsGpu>() == 80);
+
+#[cfg(feature = "bar")]
+impl CategoryBarParamsGpu {
+    /// Set [`Self::slot`] and [`Self::slots`] once `member`, `members` and
+    /// `mode` are set: `across`, the chart's `(slot, slots)` when it counts
+    /// bars across layers (`Config::bar_slot`), else the layer's own (its
+    /// member of the group, or the one slot of a stack).
+    pub(crate) fn place(&mut self, across: Option<(usize, usize)>) -> crate::Result<()> {
+        let count = |value: usize| {
+            u32::try_from(value).map_err(|_| crate::FiggyError::GpuResourceLimit {
+                resource: "category bar slots",
+                requested: value as u64,
+                limit: u64::from(u32::MAX),
+            })
+        };
+        let (slot, slots) = match across {
+            Some((slot, slots)) => (count(slot)?, count(slots)?),
+            None if self.mode == CATEGORY_BAR_MODE_GROUPED => (self.member, self.members),
+            None => (0, 1),
+        };
+        self.slot = slot;
+        self.slots = slots;
+        Ok(())
+    }
+}
 
 /// [`CategoryBarParamsGpu::slot_half`] of a slot that is one category.
 #[cfg(feature = "bar")]

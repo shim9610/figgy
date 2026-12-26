@@ -160,6 +160,8 @@ source:
 |---|---|---|
 | `set_monotonic(group, &source, range)` | the whole data | Reduces the group from scratch and sets its x range. |
 | `append_monotonic(group, &new, MonotonicAppend::new(sliding))` | the new samples only | Adds samples; with `sliding`, scrolls the window. |
+| `set_monotonic_groups(&[MonotonicGroupRef], range)` | each group's whole data | `set_monotonic` for several groups on one x axis at once (#618); autoscale fits the union of their spans. |
+| `append_monotonic_groups(&[MonotonicGroupRef], MonotonicAppend::new(sliding))` | each group's new samples | `append_monotonic` for several groups; a slide moves every group by one x distance, the largest span of new samples. |
 | `resize(chart_area, plot_area, surface, &[MonotonicGroupRef])` | each moved group's | Resizes the chart, the plot or the display. |
 | `fit_layout(&[MonotonicGroupRef])` | each moved group's | Fits the layout to the labels and titles. |
 

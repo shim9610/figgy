@@ -691,6 +691,110 @@ pub struct AxisOptions {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub genomic: Option<crate::genomic::GenomicAxis>,
+
+    /// Ticks at chosen values (#772), on top of the ticks the axis walks:
+    /// a cutoff, an EC50, a control's place on a log dose axis. An extra
+    /// tick at the value of a walked tick replaces it, so an extra tick
+    /// with an empty text hides one label. Empty (the default, omitted from
+    /// JSON) adds none. See [`ExtraTick`] for what each entry draws and
+    /// [`AxisOptions::validate_extra_ticks`] for the axes that take them.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub extra_ticks: Vec<ExtraTick>,
+}
+
+/// A tick at a chosen value of an axis ([`AxisOptions::extra_ticks`],
+/// #772).
+///
+/// It is a major tick: it draws its mark, its label and its grid line as a
+/// walked tick does, each of them switchable. Its label is always kept: a
+/// walked label that crowds it is left out instead. Two extra ticks that
+/// crowd each other both stay. An extra tick outside the axis range,
+/// inside a cut of a broken axis or, on a logarithmic axis, at a value
+/// that is not positive is not drawn.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct ExtraTick {
+    /// The tick's place on the axis, in data units; finite.
+    pub value: f64,
+    /// The label's own text. `None` (the default, omitted from JSON)
+    /// prints the value as a walked tick would, in the axis' format and
+    /// unit; an empty text draws no label.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub text: Option<crate::text::RichText>,
+    /// Draw the tick mark (`true` by default, omitted from JSON).
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "crate::config::axis_options::yes",
+            skip_serializing_if = "is_yes"
+        )
+    )]
+    pub mark: bool,
+    /// Draw a major grid line at the value where the axis' major grid is
+    /// on (`true` by default, omitted from JSON).
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "crate::config::axis_options::yes",
+            skip_serializing_if = "is_yes"
+        )
+    )]
+    pub grid: bool,
+}
+
+#[cfg(feature = "serde")]
+pub(crate) fn yes() -> bool {
+    true
+}
+
+#[cfg(feature = "serde")]
+fn is_yes(value: &bool) -> bool {
+    *value
+}
+
+impl ExtraTick {
+    /// A tick at `value` that prints the value, with its mark and grid
+    /// line.
+    pub fn new(value: f64) -> Self {
+        Self {
+            value,
+            text: None,
+            mark: true,
+            grid: true,
+        }
+    }
+
+    /// Sets [`Self::text`], for chained construction.
+    pub fn with_text(mut self, text: Option<crate::text::RichText>) -> Self {
+        self.text = text;
+        self
+    }
+
+    /// Sets [`Self::mark`], for chained construction.
+    pub fn with_mark(mut self, mark: bool) -> Self {
+        self.mark = mark;
+        self
+    }
+
+    /// Sets [`Self::grid`], for chained construction.
+    pub fn with_grid(mut self, grid: bool) -> Self {
+        self.grid = grid;
+        self
+    }
+
+    /// Whether the label draws nothing: an empty own text.
+    pub fn hides_label(&self) -> bool {
+        self.text
+            .as_ref()
+            .is_some_and(|text| text.segments.is_empty())
+    }
 }
 
 impl AxisOptions {
@@ -1297,6 +1401,46 @@ impl AxisOptions {
     /// ([`Self::shown_interval`]): `(min, max)` without a unit.
     pub fn shown_range(&self) -> (f64, f64) {
         self.shown_interval(self.min, self.max)
+    }
+
+    /// The rules [`Self::extra_ticks`] is held to (#772); an axis without
+    /// extra ticks always passes. A linear or logarithmic value axis
+    /// (not categorical, genomic, probability, Web Mercator or with timestamp
+    /// labels), each value finite and each own text within
+    /// [`crate::text::RichText::within_limits`]. The chart adds that the
+    /// colourbar and the axes of a polar, ternary, 3D or parallel chart take
+    /// none. The list has no length limit.
+    pub fn validate_extra_ticks(&self) -> Result<(), crate::ConfigError> {
+        self.validate_extra_ticks_rule()
+            .map_err(|kind| crate::ConfigError::chart("extra_ticks", kind))
+    }
+
+    /// The rule behind [`Self::validate_extra_ticks`], as a bare
+    /// [`crate::RuleKind`].
+    pub(crate) fn validate_extra_ticks_rule(&self) -> Result<(), crate::RuleKind> {
+        if self.extra_ticks.is_empty() {
+            return Ok(());
+        }
+        // A genomic axis (#645) labels its segments, not values.
+        if self.categories.is_some()
+            || self.genomic.is_some()
+            || !matches!(self.scale, AxisScale::Linear | AxisScale::Logarithmic)
+            || matches!(
+                self.label_style.format,
+                crate::format::LabelFormat::Timestamp(_)
+            )
+        {
+            return Err(crate::RuleKind::ExtraTicksAxis);
+        }
+        for tick in &self.extra_ticks {
+            if !tick.value.is_finite() {
+                return Err(crate::RuleKind::ExtraTickValue);
+            }
+            if tick.text.as_ref().is_some_and(|text| !text.within_limits()) {
+                return Err(crate::RuleKind::ExtraTickText);
+            }
+        }
+        Ok(())
     }
 
     /// The rules [`Self::breaks`] is held to (#200); an axis without breaks

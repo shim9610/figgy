@@ -93,6 +93,7 @@ impl Renderer {
         config: &Config,
         display_config: &Config,
         series: &[SeriesConfig],
+        #[cfg_attr(not(feature = "bar"), allow(unused_variables))] slots: BarSlotScope<'_>,
         cfg: &SeriesConfig,
         scale: f32,
     ) -> Result<Option<data_render::CategoryBarData>> {
@@ -112,6 +113,7 @@ impl Renderer {
                 display_config,
                 group.clone(),
                 cfg,
+                slots,
                 scale,
                 |id| lookup(&self.pool, id),
                 |id| self.pool.slot(id).map(|slot| slot.min),
@@ -153,6 +155,7 @@ impl Renderer {
                     effective_series_primitives(&config.draw_style, &s.render_type).box_plot
                 }),
                 cfg,
+                slots,
                 scale,
                 &self.pool,
                 |id| lookup(&self.pool, id),
@@ -192,6 +195,7 @@ impl Renderer {
                     effective_series_primitives(&config.draw_style, &s.render_type).range_bars
                 }),
                 cfg,
+                slots,
                 scale,
                 |id| lookup(&self.pool, id),
             )?;
@@ -403,7 +407,7 @@ impl Renderer {
                     |config, series, display_config, styles, layer| {
                         self.typed_pick_encode(
                             (config, series, display_config, styles, layer),
-                            &state.series,
+                            (&state.config, &state.series),
                             request,
                             (id, desired, labels),
                         )
@@ -483,7 +487,7 @@ impl Renderer {
             &[Option<super::surface_pick::PickStyle3d>],
             crate::LayerRef,
         ),
-        all_series: &[SeriesConfig],
+        (chart, all_series): (&Config, &[SeriesConfig]),
         given: GpuPickRequest,
         (id, desired, labels): (ChartId, RenderRevision, ValueLabelSource),
     ) -> Result<TypedPick> {
@@ -510,6 +514,7 @@ impl Renderer {
             (id, layer, desired),
             config,
             series,
+            BarSlotScope::Declared(chart, all_series),
             display_config,
             request,
             moved,
@@ -533,6 +538,7 @@ impl Renderer {
         (id, layer, desired): (ChartId, crate::LayerRef, RenderRevision),
         config: &Config,
         series: &[SeriesConfig],
+        slots: BarSlotScope<'_>,
         display_config: &Config,
         request: GpuPickRequest,
         moved: [f32; 2],
@@ -554,8 +560,14 @@ impl Renderer {
         let prepared = match self.picker.reusable_typed_pick(&key) {
             Some(prepared) => prepared,
             None => {
-                let data_series =
-                    self.typed_layer_series(config, series, display_config, request, labels)?;
+                let data_series = self.typed_layer_series(
+                    config,
+                    series,
+                    slots,
+                    display_config,
+                    request,
+                    labels,
+                )?;
                 let data_bundle = self.picker.ready_data_bundle()?;
                 let prepared =
                     data_bundle.prepare(&mut self.picker.data_kernels, &self.pool, data_series)?;
@@ -599,6 +611,7 @@ impl Renderer {
         &mut self,
         config: &Config,
         series: &[SeriesConfig],
+        slots: BarSlotScope<'_>,
         display_config: &Config,
         request: GpuPickRequest,
         labels: ValueLabelSource,
@@ -631,6 +644,7 @@ impl Renderer {
                     &config,
                     &display_config,
                     &series,
+                    slots,
                     request,
                     cfg,
                     paint_order,
@@ -642,6 +656,7 @@ impl Renderer {
                     &config,
                     &display_config,
                     &series,
+                    slots,
                     request,
                     cfg,
                     paint_order,
@@ -652,6 +667,7 @@ impl Renderer {
                     &config,
                     &display_config,
                     &series,
+                    slots,
                     request,
                     cfg,
                     paint_order,
@@ -662,6 +678,7 @@ impl Renderer {
                     &config,
                     &display_config,
                     &series,
+                    slots,
                     request,
                     cfg,
                     paint_order,
@@ -713,6 +730,7 @@ impl Renderer {
                 &config,
                 &display_config,
                 &series,
+                slots,
                 cfg,
                 request.display_scale,
             )?
@@ -855,6 +873,7 @@ impl Renderer {
                                 (id, layer, desired),
                                 config,
                                 series,
+                                BarSlotScope::Declared(&state.config, &state.series),
                                 display_config,
                                 request,
                                 moved,

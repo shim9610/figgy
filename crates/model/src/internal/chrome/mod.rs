@@ -42,6 +42,8 @@ mod polar;
 pub(crate) use polar::polar_angle_label_ring;
 pub use polar::{PolarBarRow, RadialLabelRay, choose_radial_label_ray};
 pub(crate) use polar::{label_title_gap, polar_title_shift};
+#[cfg(test)]
+mod extra_ticks_tests;
 mod ternary;
 pub(crate) use ternary::ternary_label_reach;
 
@@ -185,7 +187,7 @@ pub fn emit_chart_chrome(
         }
     }
 
-    emit_colorbar(config, &da, measure, sink);
+    emit_colorbar(config, measure, sink);
 
     for side in [Side::Top, Side::Bottom, Side::Left, Side::Right] {
         emit_element(config, &Element::AxisTitle(side), measure, sink);
@@ -406,12 +408,12 @@ pub fn emit_part_of(
             );
         }
         Element::ColorBarLabel => {
-            if let Some((bar, rect)) = drawn_colorbar(config, &da) {
+            if let Some((bar, rect)) = drawn_colorbar(config, measure) {
                 emit_colorbar_tick_labels(&bar.axis, bar.side.clone(), &rect, measure, sink);
             }
         }
         Element::ColorBarAxis => {
-            if let Some((bar, rect)) = drawn_colorbar(config, &da) {
+            if let Some((bar, rect)) = drawn_colorbar(config, measure) {
                 emit_colorbar_axis_strokes(&bar.axis, bar.side.clone(), &rect, sink);
             }
         }
@@ -489,13 +491,8 @@ fn emit_edge_axis_strokes(
 ///
 /// A no-op when there is no colourbar or it is hidden — and `colorbar_parts`
 /// has then reserved no band for it, so there is nothing to leave blank.
-pub(crate) fn emit_colorbar(
-    config: &Config,
-    da: &DataArea,
-    measure: &dyn MeasureText,
-    sink: &mut dyn Sink,
-) {
-    let Some((bar, rect)) = drawn_colorbar(config, da) else {
+pub(crate) fn emit_colorbar(config: &Config, measure: &dyn MeasureText, sink: &mut dyn Sink) {
+    let Some((bar, rect)) = drawn_colorbar(config, measure) else {
         return;
     };
     emit_element(config, &Element::ColorBar, measure, sink);
@@ -541,13 +538,19 @@ pub(crate) fn emit_colorbar_axis_strokes(
 }
 
 /// The colourbar and its strip rect when it is drawn
-/// (`crate::layout::visible_colorbar_rect`). The renderer's
-/// `tick_warnings` reports the bar's axis only then.
+/// (`crate::layout::visible_colorbar_rect`), placed by `measure`.
 pub fn drawn_colorbar<'a>(
     config: &'a Config,
-    _da: &DataArea,
+    measure: &dyn MeasureText,
 ) -> Option<(&'a crate::config::ColorBarOptions, RectF)> {
-    visible_colorbar_rect(config)
+    visible_colorbar_rect(config, measure)
+}
+
+/// The colourbar when it is drawn, without its place
+/// (`crate::layout::drawn_colorbar_options`). The renderer's
+/// `tick_warnings` reports the bar's axis only then.
+pub fn drawn_colorbar_options(config: &Config) -> Option<&crate::config::ColorBarOptions> {
+    crate::layout::drawn_colorbar_options(config)
 }
 
 /// The axes whose tick labels meet the labels of a rectangular chart's

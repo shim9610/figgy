@@ -673,11 +673,7 @@ impl Config {
     pub fn view_matrix(&self) -> Option<ViewMatrix> {
         let view = self.view_3d()?;
         let area = self.data_area().ok()?.0;
-        let band = f64::from(
-            (0..3)
-                .map(|k| axis_band(box_axis(self, k)))
-                .fold(0.0f32, f32::max),
-        );
+        let band = f64::from(self.box_axes_band());
         let fit = view.camera(view.distance.min(REFERENCE_DISTANCE));
         let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
         for t in View3d::corners() {
@@ -713,6 +709,15 @@ impl Config {
                 c[3],
             ],
         })
+    }
+
+    /// The band the camera's fit keeps outside a 3D chart's box for the
+    /// axes' ticks, labels and titles: the widest of the three axes' bands,
+    /// in pixels ([`Self::view_matrix`]).
+    pub(crate) fn box_axes_band(&self) -> f32 {
+        (0..3)
+            .map(|k| axis_band(box_axis(self, k)))
+            .fold(0.0f32, f32::max)
     }
 
     /// The box edge axis `k` (0 x, 1 y, 2 z) is drawn on for the current

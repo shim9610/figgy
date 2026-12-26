@@ -38,15 +38,18 @@ fn genomic_segment(seg: vec2<f32>) -> u32 {
 
 /// `a + b` for two `(hi, lo)` pairs as an exact `(hi, lo)` pair: the error
 /// of the `hi` sum (two-sum) joins the `lo` parts, so a position deep in a
-/// 3 Gbp genome keeps every base pair. `one` is the header's 1.0, read at
-/// run time: a shader compiler may treat float arithmetic as associative
-/// and fold the two-sum's error term to zero, and it cannot fold through a
-/// product with a value it does not know.
+/// 3 Gbp genome keeps every base pair. The two-sum holds only if each sum
+/// rounds once, in this order. Shader compilers may treat float arithmetic
+/// as associative (HLSL without `precise`, so DXC; Mesa's NIR), which folds
+/// or reorders the error term away. So every step is an `fma` with `one`,
+/// the header's 1.0 read at run time: a compiler does not reassociate
+/// across the intrinsic, and cannot fold a product with a value it does not
+/// know. `fma(one, x, y)` is `x + y` rounded once.
 fn genomic_pair_add(a: vec2<f32>, b: vec2<f32>, one: f32) -> vec2<f32> {
-    let s = (a.x + b.x) * one;
-    let bb = (s - a.x) * one;
-    let e = (a.x - (s - bb) * one) + (b.x - bb);
-    return vec2<f32>(s, e + a.y + b.y);
+    let s = fma(one, a.x, b.x);
+    let bb = fma(one, s, -a.x);
+    let e = fma(one, fma(-one, fma(-one, bb, s), a.x), fma(-one, bb, b.x));
+    return vec2<f32>(s, fma(one, e, fma(one, a.y, b.y)));
 }
 
 /// The drawn genome coordinate of value `v` on axis `axis` (0 = x, 1 = y)

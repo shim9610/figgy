@@ -775,6 +775,8 @@ export interface FiggyAxisOptions {
     breaks?: FiggyAxisBreaks | null;
     unit?: FiggyAxisUnit | null;
     category_bands?: FiggyCategoryBands | null;
+    /** Ticks at chosen values (#772); omitted when empty. */
+    extra_ticks?: FiggyExtraTick[];
 }
 
 export interface FiggyColor {
@@ -806,6 +808,8 @@ export interface FiggyBarGroups {
     direction: FiggyCategoryBarDirection;
     group_width: number;
     bar_gap: number;
+    /** Overlays count their bars into the base layer's slots (#770). Omitted while `false`. */
+    across_layers?: boolean;
 }
 
 export type FiggyChartArea = FiggyRect;
@@ -931,7 +935,7 @@ export type FiggyDataRenderType =
     | { Cartoon: FiggyCartoonSeries };
 
 export type FiggyAnnotationKind =
-    | { ReferenceLine: { axis: FiggyAnnotationAxis; value: number; style: FiggyAnnotationLineStyle; label?: FiggyRichText | null; } }
+    | { ReferenceLine: { axis: FiggyAnnotationAxis; value: number; style: FiggyAnnotationLineStyle; label?: FiggyRichText | null; below?: boolean; } }
     | { Span: { axis: FiggyAnnotationAxis; from: number; to: number; fill: FiggyColor; } }
     | { Text: { anchor: FiggyAnchor; text: FiggyRichText; box_style?: FiggyBoxStyle | null; align?: FiggyNoteAlign; } }
     | { Arrow: { from: FiggyAnchor; to: FiggyAnchor; style: FiggyArrowStyle; text?: FiggyRichText | null; } }
@@ -2807,3 +2811,11 @@ export type FiggyWavelengthUnit =
     | "Nm"
     | "Angstrom"
     | "Um";
+
+/** A tick at a chosen value of an axis (#772). `text` absent prints the value; an empty text draws no label. `mark` and `grid` default to `true`. */
+export interface FiggyExtraTick {
+    value: number;
+    text?: FiggyRichText | null;
+    mark?: boolean;
+    grid?: boolean;
+}

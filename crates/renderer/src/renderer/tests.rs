@@ -272,6 +272,45 @@ impl ColumnSource for PartialWritePromotionSource {
     }
 }
 
+// A promotion whose source holds a finite value outside f32's range is
+// refused with the column, the index and the value, and the column stays
+// streamed (#609).
+#[test]
+fn streamed_promotion_refuses_a_value_outside_f32() {
+    let Some(mut renderer) = state_test_renderer_with_capacity(4 * 1024) else {
+        return;
+    };
+    let _ = renderer.set_memory_budget(Some(u64::MAX));
+    renderer
+        .register_streamed_columns(vec![crate::StreamColumn {
+            id: "huge".into(),
+            len: 3,
+            encoding: crate::StreamEncoding::HiLoF32,
+            replay: crate::StreamReplay::RandomAccess,
+            revision: 1,
+            statistics: crate::StreamStatistics::Unknown,
+        }])
+        .unwrap();
+    let values = vec![1.0, 2.0, -1e300];
+    let error = renderer
+        .promote_streamed_columns_to_resident(
+            &[crate::StreamSourceBinding {
+                id: "huge",
+                revision: 1,
+                source: crate::StreamColumnSource::HiLo(&values),
+            }],
+            crate::StreamedAdmission::new(u64::MAX),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("\"huge\"") && error.contains("value -1e300 at index 2 "),
+        "{error}"
+    );
+    assert!(renderer.pool.slot("huge").is_none());
+    assert!(renderer.streaming_sources.contains_key("huge"));
+}
+
 #[test]
 fn streamed_promotion_freezes_len_and_contains_source_failures() {
     fn setup(id: &str, encoding: crate::StreamEncoding) -> Option<(Renderer, ChartId)> {
@@ -7962,6 +8001,16 @@ fn streamed_series_are_rejected_per_family() {
             }),
             line.clone(),
             RuleKind::StreamedCategoricalAxis,
+        ),
+        (
+            "extra ticks (#772)",
+            {
+                let mut config = base.clone();
+                config.left_y.extra_ticks = vec![crate::config::ExtraTick::new(0.5)];
+                config
+            },
+            line.clone(),
+            RuleKind::StreamedExtraTicks,
         ),
     ];
     for (family, config, series, want) in refused {
@@ -16455,6 +16504,7 @@ fn panel_storage_is_parallel_to_its_source_items() {
                 view,
                 chart_config,
                 series,
+                bar_slots: BarSlotScope::Panel,
             })
             .collect();
         let storage = PanelDrawStorage::expand(&source).unwrap();
