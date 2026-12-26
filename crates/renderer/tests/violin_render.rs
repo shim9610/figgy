@@ -1527,6 +1527,13 @@ fn highlighted_rows_outline_violins_as_picked_boxes() {
             ViolinBody::Symmetric(half("sym", RED)),
             0.25,
         )];
-        harness::assert_highlight_draws_as_picked(&mut r, &chart, &series, "v", &[1, 0], true);
+        harness::assert_highlight_draws_as_picked(
+            &mut r,
+            &chart,
+            &series,
+            "v",
+            &[1, 0],
+            harness::RowRefs::Bins,
+        );
     }
 }

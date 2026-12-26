@@ -1355,3 +1355,21 @@ fn a_four_million_cell_polar_grid_draws() {
     );
     assert!(!is_empty(pixel(&img, at(centre, 1.0, outer * 0.5))));
 }
+
+/// A row set outlines its annular cells (#651), row `ring * ANGLES +
+/// angle`, exactly as the same cells picked, at 1x and 2x.
+#[test]
+fn highlighted_rows_outline_as_picked_annular_cells() {
+    let mut r = renderer();
+    let ids = edges_grid(&mut r);
+    let chart = chart((0.0, RINGS as f64), colorbar(0.0, 31.0));
+    let series = [field(&ids, GridLayout::Edges, Shading::Flat, None, true)];
+    harness::assert_highlight_draws_as_picked(
+        &mut r,
+        &chart,
+        &series,
+        "field",
+        &[ANGLES as u32 + 2, 0, 3 * ANGLES as u32 + 5],
+        harness::RowRefs::Cells { x_cells: ANGLES },
+    );
+}

@@ -165,20 +165,8 @@ impl Renderer {
                 series_id: series_id.to_string(),
                 kind: crate::RuleKind::SeriesNotInChart,
             })?;
-        // A matrix cell's row is `y * x_cells + x`, in the matrix's
-        // canonical cell order.
-        let x_cells = super::super::fit::fit_matrix(&series.render_type).map_or(0, |matrix| {
-            let len = |id: &str| self.pool.handle_for(id).map_or(0, |h| h.len_values);
-            let extent = super::super::fit::matrix_extent(
-                matrix,
-                len(&series.x_column),
-                len(&series.y_column),
-                len,
-            );
-            match matrix.orientation {
-                crate::data_config::MatrixOrientation::ColumnsAreX => extent.cols,
-                crate::data_config::MatrixOrientation::ColumnsAreY => extent.rows,
-            }
+        let x_cells = matrix_x_cells(series, |id| {
+            self.pool.handle_for(id).map_or(0, |h| h.len_values)
         });
         let primary = SelectionRowSpace::of(&series.render_type);
         let refs = state
@@ -1057,6 +1045,24 @@ pub(in crate::renderer) fn kept_layout(config: Config) -> Config {
     }
     let measure = crate::CpuTextMeasure::for_style(&config.draw_style);
     crate::layout::auto_layout(&config, &measure)
+}
+
+/// A matrix cell's row is `y * x_cells + x`, in the matrix's canonical cell
+/// order (#651): the cells along x of `series`' matrix, 0 for a series
+/// without one. `len` is a resident column's length in values.
+pub(crate) fn matrix_x_cells(series: &SeriesConfig, len: impl Fn(&str) -> usize) -> usize {
+    super::super::fit::fit_matrix(&series.render_type).map_or(0, |matrix| {
+        let extent = super::super::fit::matrix_extent(
+            matrix,
+            len(&series.x_column),
+            len(&series.y_column),
+            &len,
+        );
+        match matrix.orientation {
+            crate::data_config::MatrixOrientation::ColumnsAreX => extent.cols,
+            crate::data_config::MatrixOrientation::ColumnsAreY => extent.rows,
+        }
+    })
 }
 
 /// The rows a series highlights and exports (#651): its points, its

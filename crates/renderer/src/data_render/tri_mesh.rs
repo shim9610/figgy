@@ -57,7 +57,7 @@ pub enum TriMeshPass {
     /// `fs_tri_contour`).
     Contour,
     /// The picked triangle's outline or the picked level's widened stroke
-    /// (`vs_tri` / `fs_tri_selection`), with the data selection uniform as
+    /// (`vs_tri_selection` / `fs_tri_selection`), with the data selection uniform as
     /// group 1 in place of the style.
     Selection,
 }
@@ -77,7 +77,7 @@ impl TriMeshPass {
         match self {
             TriMeshPass::Fill => ("vs_tri", "fs_tri"),
             TriMeshPass::Contour => ("vs_tri", "fs_tri_contour"),
-            TriMeshPass::Selection => ("vs_tri", "fs_tri_selection"),
+            TriMeshPass::Selection => ("vs_tri_selection", "fs_tri_selection"),
         }
     }
 

@@ -3,6 +3,12 @@
 
 use super::*;
 
+/// The style `shape_id` that marks a selection entry's style as a
+/// highlight's (#651, `common/style.wgsl`): its instances are the rows of a
+/// row set, `cap_half_px` (as bits) the set's lane base. No marker shape
+/// takes it.
+pub(crate) const SELECTION_ROWS_SHAPE: u32 = 0xffff_fffe;
+
 /// Per-primitive style uniform. 80 bytes, 16-byte aligned.
 ///
 /// One struct serves all three primitive shaders; each reads its own fields

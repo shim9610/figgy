@@ -1348,5 +1348,12 @@ fn highlighted_genomic_range_bars_outline_as_picked_bars() {
     let mut r = renderer();
     upload_genes(&mut r, &GENES);
     let (chart, _) = genes_chart();
-    harness::assert_highlight_draws_as_picked(&mut r, &chart, &[genes()], "genes", &[2, 0], true);
+    harness::assert_highlight_draws_as_picked(
+        &mut r,
+        &chart,
+        &[genes()],
+        "genes",
+        &[2, 0],
+        harness::RowRefs::Bins,
+    );
 }

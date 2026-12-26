@@ -10,8 +10,6 @@
 // neither lane otherwise. Nothing per row is stored: the rows are the
 // host's row set, read in place.
 
-const SELECTION_ROWS_SHAPE: u32 = 0xfffffffeu;
-
 /// Whether this draw's style is a highlight's.
 fn selection_rows_on() -> bool {
     return style.shape_id == SELECTION_ROWS_SHAPE;

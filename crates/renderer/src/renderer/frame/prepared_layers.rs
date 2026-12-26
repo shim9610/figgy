@@ -108,6 +108,8 @@ pub(in crate::renderer) struct PreparedParallelLayer {
     pub(in crate::renderer) style_bg: wgpu::BindGroup,
     pub(in crate::renderer) data: data_render::ParallelData,
     pub(in crate::renderer) selected: Option<(wgpu::RenderPipeline, wgpu::BindGroup, u32)>,
+    /// A highlighted row set's redraw (#651): its pipeline, style and length.
+    pub(in crate::renderer) highlighted: Option<(wgpu::RenderPipeline, wgpu::BindGroup, u32)>,
 }
 
 impl PreparedParallelLayer {
@@ -119,6 +121,9 @@ impl PreparedParallelLayer {
             data: layer.data,
             selected: layer
                 .selected
+                .map(|selected| (selected.pipeline.clone(), selected.style_bg, selected.row)),
+            highlighted: layer
+                .highlighted
                 .map(|selected| (selected.pipeline.clone(), selected.style_bg, selected.row)),
         }
     }
@@ -134,6 +139,13 @@ impl PreparedParallelLayer {
                     pipeline,
                     style_bg: style_bg.clone(),
                     row: *row,
+                }
+            }),
+            highlighted: self.highlighted.as_ref().map(|(pipeline, style_bg, rows)| {
+                data_render::ParallelSelection {
+                    pipeline,
+                    style_bg: style_bg.clone(),
+                    row: *rows,
                 }
             }),
         }

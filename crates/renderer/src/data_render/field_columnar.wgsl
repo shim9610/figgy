@@ -849,6 +849,86 @@ fn pick_field_cell() {
 
 @group(1) @binding(4) var<uniform> data_selection: DataSelection;
 
+/// A highlighted row set's cells (#651, SHADER_COMMON.md §5.33):
+/// `indices.y` is the set's lane base in the pool, `indices.z` the cells per
+/// matrix row; instance `i` outlines cell `rows[i]`, as `y · x_cells + x`.
+const DATA_SELECTION_KIND_CELL_ROWS: u32 = 6u;
+
+struct FieldSelectionOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) axis_t: vec2<f32>,
+    /// The outlined cell's `(x, y)` indices.
+    @location(1) @interpolate(flat) cell: vec2<u32>,
+};
+
+/// The selection overlay's vertices. A picked cell or level covers the
+/// chart area with `vs_main`'s quad, instance 0. A highlighted row set
+/// draws one quad per row over that row's cell, two pixels wider on every
+/// side so each sample the full quad covered there is still covered; a
+/// polar cell keeps the full quad, so its cost grows with the plot area
+/// times the rows.
+@vertex
+fn vs_field_selection(
+    @builtin(vertex_index) vid: u32,
+    @builtin(instance_index) instance: u32,
+) -> FieldSelectionOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(1.0, -1.0),
+        vec2<f32>(-1.0, 1.0),
+        vec2<f32>(1.0, -1.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, 1.0),
+    );
+    let corner = corners[vid];
+    var out: FieldSelectionOut;
+    out.pos = vec4<f32>(corner, 0.0, 1.0);
+    out.axis_t = (corner + vec2<f32>(1.0, 1.0)) * 0.5;
+    out.cell = data_selection.indices.zw;
+    if (data_selection.indices.x != DATA_SELECTION_KIND_CELL_ROWS) {
+        return out;
+    }
+    let x_cells = data_selection.indices.z;
+    let row = bitcast<u32>(field_pool[data_selection.indices.y + instance]);
+    // Outside the clip volume: a row past the matrix draws nothing.
+    let hidden = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    if (x_cells == 0u) {
+        out.pos = hidden;
+        return out;
+    }
+    out.cell = vec2<u32>(row % x_cells, row / x_cells);
+    if (transform.polar_angle.x > 0.5) {
+        return out;
+    }
+    var bounds = vec4<f32>(0.0);
+    if (field_flag(FIELD_HEXAGONAL)) {
+        let l = hex_lattice();
+        let c = hex_center_t(l, i32(out.cell.x), i32(out.cell.y));
+        // A unit-side hexagon is 2 lattice units wide and √3 tall.
+        let half = vec2<f32>(abs(l.z) / 1.5, abs(l.w) * 0.5);
+        bounds = vec4<f32>(c.x - half.x, c.x + half.x, c.y - half.y, c.y + half.y);
+    } else {
+        let x_lanes = field_pool_lanes(field.x_base);
+        let y_lanes = field_pool_lanes(field.y_base);
+        let x0 = boundary_t(field.x_base, x_lanes, field.x_len, out.cell.x, 0u, LATTICE_QUADS);
+        let x1 = boundary_t(field.x_base, x_lanes, field.x_len, out.cell.x + 1u, 0u, LATTICE_QUADS);
+        let y0 = boundary_t(field.y_base, y_lanes, field.y_len, out.cell.y, 1u, LATTICE_QUADS);
+        let y1 = boundary_t(field.y_base, y_lanes, field.y_len, out.cell.y + 1u, 1u, LATTICE_QUADS);
+        bounds = vec4<f32>(min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1));
+    }
+    let margin = abs(transform.pixel_to_ndc) * 0.5 * 2.0;
+    if (!vec4_f32_is_finite(bounds) || !vec2_f32_is_finite(margin)) {
+        out.pos = hidden;
+        return out;
+    }
+    let lo = vec2<f32>(bounds.x, bounds.z) - margin;
+    let hi = vec2<f32>(bounds.y, bounds.w) + margin;
+    let t = mix(lo, hi, (corner + vec2<f32>(1.0, 1.0)) * 0.5);
+    out.pos = vec4<f32>(t * 2.0 - vec2<f32>(1.0, 1.0), 0.0, 1.0);
+    out.axis_t = t;
+    return out;
+}
+
 fn selection_color(coverage: f32) -> vec4<f32> {
     if (!f32_is_finite(coverage) || coverage <= 0.0
         || !vec4_f32_is_finite(data_selection.color_premul)) {
@@ -857,7 +937,7 @@ fn selection_color(coverage: f32) -> vec4<f32> {
     return data_selection.color_premul * clamp(coverage, 0.0, 1.0);
 }
 
-fn selected_cell_coverage(chart_t: vec2<f32>) -> f32 {
+fn selected_cell_coverage(chart_t: vec2<f32>, x_index: u32, y_index: u32) -> f32 {
     // The polar lookup (#208): the fragment lies in the picked annular cell
     // in (angle, radius) `t`.
     let lookup = field_lookup(chart_t, LATTICE_QUADS);
@@ -870,8 +950,6 @@ fn selected_cell_coverage(chart_t: vec2<f32>) -> f32 {
     let across_cells = select(field.rows, field.cols, columns_are_y);
     let x_count = quad_count(along_cells, LATTICE_QUADS);
     let y_count = quad_count(across_cells, LATTICE_QUADS);
-    let x_index = data_selection.indices.z;
-    let y_index = data_selection.indices.w;
     let width_px = data_selection.metrics.x;
     if (x_index >= x_count || y_index >= y_count
         || !f32_is_finite(width_px) || width_px <= 0.0) {
@@ -986,14 +1064,14 @@ fn selected_contour_coverage(t: vec2<f32>) -> f32 {
 /// Cell outlines and whole-level contour highlights from the same grid,
 /// lattice and implicit-contour functions as the normal field draw.
 @fragment
-fn fs_data_selection(in: FieldOut) -> @location(0) vec4<f32> {
+fn fs_data_selection(in: FieldSelectionOut) -> @location(0) vec4<f32> {
     return data_selection_color(in);
 }
 
 /// `fs_data_selection` for a labelled contour: the selected level's highlight
 /// leaves the label gaps `fs_contour_labelled` leaves, with the same test.
 @fragment
-fn fs_data_selection_labelled(in: FieldOut) -> @location(0) vec4<f32> {
+fn fs_data_selection_labelled(in: FieldSelectionOut) -> @location(0) vec4<f32> {
     let color = data_selection_color(in);
     if (color.a > 0.0 && data_selection.indices.x == DATA_PICK_KIND_CONTOUR_LEVEL
         && contour_label_gap_contains(in.axis_t)) {
@@ -1002,10 +1080,14 @@ fn fs_data_selection_labelled(in: FieldOut) -> @location(0) vec4<f32> {
     return color;
 }
 
-fn data_selection_color(in: FieldOut) -> vec4<f32> {
+fn data_selection_color(in: FieldSelectionOut) -> vec4<f32> {
     let kind = data_selection.indices.x;
-    if (kind == DATA_PICK_KIND_MATRIX_CELL) {
-        return selection_color(selected_cell_coverage(in.axis_t));
+    if (kind == DATA_PICK_KIND_MATRIX_CELL || kind == DATA_SELECTION_KIND_CELL_ROWS) {
+        // At the pixel centre, as the fill reads its cell: the full quad
+        // and a row's cell quad interpolate `axis_t` with different
+        // rounding, and the outline must not depend on which one drew it.
+        let t = field_fragment_center_t(in.axis_t);
+        return selection_color(selected_cell_coverage(t, in.cell.x, in.cell.y));
     }
     if (kind == DATA_PICK_KIND_CONTOUR_LEVEL) {
         return selection_color(selected_contour_coverage(in.axis_t));

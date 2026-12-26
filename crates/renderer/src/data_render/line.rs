@@ -875,7 +875,9 @@ pub fn create_parallel_data_bind_group(
 }
 
 /// The picked row of a parallel coordinates series, redrawn over every
-/// series body in the selection's colour and width.
+/// series body in the selection's colour and width. In
+/// [`ColumnParallelLayer::highlighted`], `row` is the length of the row set
+/// the style marks (`SELECTION_ROWS_SHAPE`, #651).
 pub struct ParallelSelection<'a> {
     pub pipeline: &'a wgpu::RenderPipeline,
     pub style_bg: wgpu::BindGroup,
@@ -889,6 +891,9 @@ pub struct ColumnParallelLayer<'a> {
     pub style_bg: &'a wgpu::BindGroup,
     pub data: ParallelData,
     pub selected: Option<ParallelSelection<'a>>,
+    /// The rows of the row set the series highlights (#651), drawn under
+    /// the picked row.
+    pub highlighted: Option<ParallelSelection<'a>>,
 }
 
 /// Issue the rows of one parallel coordinates series: one quad per
@@ -911,6 +916,17 @@ pub(crate) fn draw_parallel_selection(
     pass: &mut wgpu::RenderPass<'_>,
     l: &ColumnParallelLayer<'_>,
 ) {
+    if let Some(highlighted) = &l.highlighted {
+        let instances = u64::from(highlighted.row) * u64::from(l.data.segments());
+        // Prepare refuses a set whose segments pass a draw's instance range.
+        if let Ok(instances) = u32::try_from(instances) {
+            pass.set_pipeline(highlighted.pipeline);
+            pass.set_bind_group(0, l.transform_bg, &[]);
+            pass.set_bind_group(1, &highlighted.style_bg, &[]);
+            pass.set_bind_group(3, &l.data.bind_group, &[]);
+            pass.draw(0..LINE_PRECISE_VERTICES_PER_INSTANCE, 0..instances);
+        }
+    }
     let Some(selected) = &l.selected else {
         return;
     };

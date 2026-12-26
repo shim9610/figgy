@@ -2165,3 +2165,28 @@ fn streamlines_and_fields_in_a_subplot_read_its_own_colorbar() {
         );
     }
 }
+
+/// A row set outlines a grid vector's cells (#651), row `y * x_cells + x`,
+/// exactly as the same cells picked, at 1x and 2x.
+#[test]
+fn highlighted_rows_outline_as_picked_vector_cells() {
+    let Some(mut renderer) = try_renderer() else {
+        return;
+    };
+    grid_fixture(&mut renderer, &GridLayout::Edges);
+    let series = [grid(
+        &["ux0", "ux1", "ux2"],
+        &["vx0", "vx1", "vx2"],
+        &MatrixOrientation::ColumnsAreX,
+        &GridLayout::Edges,
+        pixels(1.0),
+    )];
+    harness::assert_highlight_draws_as_picked(
+        &mut renderer,
+        &grid_chart(),
+        &series,
+        "quiver",
+        &[4, 0],
+        harness::RowRefs::Cells { x_cells: 3 },
+    );
+}

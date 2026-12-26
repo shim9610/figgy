@@ -148,15 +148,21 @@ impl PreciseNeeds {
                 needs.tri_mesh[TriMeshPass::Selection as usize] |= (primitives.mesh
                     || primitives.mesh_contour)
                     && mesh_flat
-                    && typed_picks.is_some_and(|config| {
-                        config.refs.iter().any(|picked| {
-                            matches!(
-                                picked,
-                                PickedDataRef::MeshTriangle { .. }
-                                    | PickedDataRef::ContourLevel { .. }
-                            )
-                        })
-                    });
+                    && (series.config.highlight_rows.is_some()
+                        || typed_picks.is_some_and(|config| {
+                            config.refs.iter().any(|picked| {
+                                matches!(
+                                    picked,
+                                    PickedDataRef::MeshTriangle { .. }
+                                        | PickedDataRef::ContourLevel { .. }
+                                )
+                            })
+                        }));
+                // A field or grid vector outlines the cells it highlights
+                // through the field selection entries (#651).
+                field_selection |= series.config.highlight_rows.is_some()
+                    && registry::SelectionRowSpace::of(&series.config.render_type)
+                        == registry::SelectionRowSpace::Cells;
                 // A genomic series' stroke draws through its genomic entry
                 // (#645).
                 let genomic_series = series_on_genomic_axis(series.config);
@@ -186,7 +192,10 @@ impl PreciseNeeds {
                 // A parallel series' rows, and the picked row's redraw when
                 // a point is picked (#141).
                 needs.add(K::LineParallel, primitives.parallel);
-                needs.add(K::LineParallelSelection, primitives.parallel && typed_point);
+                needs.add(
+                    K::LineParallelSelection,
+                    primitives.parallel && (typed_point || series.config.highlight_rows.is_some()),
+                );
                 needs.add(K::Scatter, primitives.scatter && planar_series);
                 needs.add(K::Bar, primitives.bar);
                 needs.add(K::CategoryBar, primitives.category_bars);

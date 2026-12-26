@@ -166,6 +166,61 @@ pub(super) fn point_selection_visuals(
 }
 
 impl PrepareContext<'_> {
+    /// The resident rows of row set `id` that `cfg` highlights (#651),
+    /// `None` while the set has none; an error when `id` names no row set.
+    pub(super) fn row_set_rows(
+        &self,
+        cfg: &SeriesConfig,
+        id: &str,
+        mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+    ) -> Result<Option<ColumnHandle>> {
+        let Some(set) = self.pool.row_set(id) else {
+            // A missing column fails as any missing column does; a column
+            // of another kind is named as such.
+            lookup(id)?;
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: cfg.series_id.clone(),
+                kind: crate::RuleKind::NotRowSet {
+                    column: id.to_string(),
+                },
+            });
+        };
+        Ok(set.rows())
+    }
+
+    /// [`Self::row_set_rows`] as the set's first `u32` lane in the pool and
+    /// its length, for an entry that reads the rows in place.
+    pub(super) fn row_set_lanes(
+        &self,
+        cfg: &SeriesConfig,
+        id: &str,
+        lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+    ) -> Result<Option<(u32, u32)>> {
+        let Some(rows) = self.row_set_rows(cfg, id, lookup)? else {
+            return Ok(None);
+        };
+        if rows.len_values == 0 {
+            return Ok(None);
+        }
+        if rows.first() != 0 {
+            return Err(FiggyError::internal(
+                "a resident column starts at its first value",
+            ));
+        }
+        let base =
+            u32::try_from(rows.column_offset() / 4).map_err(|_| FiggyError::GpuResourceLimit {
+                resource: "figgy highlighted rows pool word",
+                requested: rows.column_offset() / 4,
+                limit: u64::from(u32::MAX),
+            })?;
+        let count = u32::try_from(rows.len_values).map_err(|_| FiggyError::GpuResourceLimit {
+            resource: "figgy highlighted rows instance count",
+            requested: rows.len_values as u64,
+            limit: u64::from(u32::MAX),
+        })?;
+        Ok(Some((base, count)))
+    }
+
     /// The row set `cfg.highlight_rows` names (#651), its length and the
     /// look its rows are outlined in: the chart's selection look, or the
     /// default one at the scale the chart's own look is drawn at. `None`
@@ -188,18 +243,7 @@ impl PrepareContext<'_> {
         {
             return Ok(None);
         }
-        let Some(set) = self.pool.row_set(id) else {
-            // A missing column fails as any missing column does; a column
-            // of another kind is named as such.
-            lookup(id)?;
-            return Err(FiggyError::InvalidSeriesConfig {
-                series_id: cfg.series_id.clone(),
-                kind: crate::RuleKind::NotRowSet {
-                    column: id.to_string(),
-                },
-            });
-        };
-        let Some(set_rows) = set.rows() else {
+        let Some(set_rows) = self.row_set_rows(cfg, id, &mut lookup)? else {
             return Ok(None);
         };
         let visual = match &s.chart_config.picked_data {
@@ -233,6 +277,85 @@ impl PrepareContext<'_> {
         Ok(Some((set_rows, count, visual)))
     }
 
+    /// [`Self::highlighted_rows`] as the set's first lane in the pool and
+    /// its length, for the entries that read the rows from the pool binding
+    /// they already have.
+    fn highlighted_row_lanes(
+        &self,
+        s: &SelectionInputs<'_, '_>,
+        lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+    ) -> Result<Option<(u32, u32, PointSelectionVisual)>> {
+        let Some((rows, count, visual)) = self.highlighted_rows(s, lookup)? else {
+            return Ok(None);
+        };
+        if rows.first() != 0 {
+            return Err(FiggyError::internal(
+                "a resident column starts at its first value",
+            ));
+        }
+        let base =
+            u32::try_from(rows.column_offset() / 4).map_err(|_| FiggyError::GpuResourceLimit {
+                resource: "figgy highlighted rows pool word",
+                requested: rows.column_offset() / 4,
+                limit: u64::from(u32::MAX),
+            })?;
+        Ok(Some((base, count, visual)))
+    }
+
+    /// A field's, grid vector's or triangle mesh's highlighted rows (#651):
+    /// one instanced draw through the selection entry its picked cell or
+    /// triangle takes.
+    fn field_highlight_layer<'a>(
+        &'a self,
+        s: &SelectionInputs<'a, '_>,
+        primitives: EffectiveSeriesPrimitives,
+        selected_fields: &mut Vec<ColumnFieldSelectionLayer<'a>>,
+        lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+    ) -> Result<()> {
+        // A 3D chart's picked cell or triangle is its surface patch
+        // (`surface_layers`), as below.
+        let flat = s.chart_config.view_3d().is_none();
+        let cells = (primitives.field && flat) || primitives.vector;
+        let mesh = primitives.mesh && flat;
+        let space = registry::SelectionRowSpace::of(s.rt);
+        if space == registry::SelectionRowSpace::Triangles && !mesh
+            || space == registry::SelectionRowSpace::Cells && !cells
+            || !(cells || mesh)
+        {
+            return Ok(());
+        }
+        let Some((base, count, visual)) = self.highlighted_row_lanes(s, lookup)? else {
+            return Ok(());
+        };
+        let look = crate::DataSelectionsConfig::new()
+            .with_highlight_color(visual.color)
+            .with_outline_width_px(visual.width_px);
+        if mesh {
+            return self.mesh_triangle_selection(
+                s,
+                &look,
+                fields::MeshRows::Highlight { base, count },
+                selected_fields,
+            );
+        }
+        let x_cells = registry::matrix_x_cells(s.cfg, |id| {
+            self.pool.handle_for(id).map_or(0, |h| h.len_values)
+        });
+        let Ok(x_cells) = u32::try_from(x_cells) else {
+            return Ok(());
+        };
+        let rows = fields::CellRows::Highlight {
+            base,
+            count,
+            x_cells,
+        };
+        if matches!(s.rt, DataRenderType::Vector(_)) {
+            self.vector_cell_selection(s, &look, rows, selected_fields)
+        } else {
+            self.field_cell_selection(s, &look, rows, selected_fields)
+        }
+    }
+
     /// The outlines of the rows a category bar, box plot, range bar or
     /// range link series highlights (#651): one draw per layer the picked
     /// row's highlight has, its instances the rows of the set
@@ -252,20 +375,9 @@ impl PrepareContext<'_> {
         {
             return Ok(());
         }
-        let Some((rows, count, visual)) = self.highlighted_rows(s, lookup)? else {
+        let Some((base, count, visual)) = self.highlighted_row_lanes(s, lookup)? else {
             return Ok(());
         };
-        if rows.first() != 0 {
-            return Err(FiggyError::internal(
-                "a resident column starts at its first value",
-            ));
-        }
-        let base =
-            u32::try_from(rows.column_offset() / 4).map_err(|_| FiggyError::GpuResourceLimit {
-                resource: "figgy highlighted rows pool word",
-                requested: rows.column_offset() / 4,
-                limit: u64::from(u32::MAX),
-            })?;
         let rows = bars::BarRows::Highlight { base, count };
         let look = crate::DataSelectionsConfig::new()
             .with_highlight_color(visual.color)
@@ -368,6 +480,7 @@ impl PrepareContext<'_> {
         // picked ones.
         #[cfg(feature = "bar")]
         self.bar_highlight_layers(&s, primitives, &mut selected_bars, &mut lookup)?;
+        self.field_highlight_layer(&s, primitives, &mut selected_fields, &mut lookup)?;
         if let Some(selection_cfg) = typed_selections {
             for (ordinal, picked_ref) in selection_cfg.refs.iter().enumerate() {
                 if !columns.rows.refs.accepts_typed(ordinal)
@@ -447,8 +560,7 @@ impl PrepareContext<'_> {
                         self.field_cell_selection(
                             &s,
                             selection_cfg,
-                            x_index,
-                            y_index,
+                            fields::CellRows::picked(*x_index, *y_index),
                             &mut selected_fields,
                         )?;
                     }
@@ -460,8 +572,7 @@ impl PrepareContext<'_> {
                         self.vector_cell_selection(
                             &s,
                             selection_cfg,
-                            x_index,
-                            y_index,
+                            fields::CellRows::picked(*x_index, *y_index),
                             &mut selected_fields,
                         )?;
                     }
@@ -491,7 +602,7 @@ impl PrepareContext<'_> {
                         self.mesh_triangle_selection(
                             &s,
                             selection_cfg,
-                            triangle_index,
+                            fields::MeshRows::picked(*triangle_index),
                             &mut selected_fields,
                         )?;
                     }

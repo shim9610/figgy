@@ -123,8 +123,12 @@ fn parallel_segment(inst: u32) -> vec2<u32> {
 // stroke between the row's two ends, or the masked vertex when either end
 // has no value.
 fn parallel_stroke(inst: u32, vid: u32) -> VsOut {
+    return parallel_stroke_at(parallel_segment(inst), vid);
+}
+
+/// `parallel_stroke` of segment `seg` (row, axis).
+fn parallel_stroke_at(seg: vec2<u32>, vid: u32) -> VsOut {
     let tf = transform;
-    let seg = parallel_segment(inst);
     let row = seg.x;
     let i = seg.y;
     let fa = parallel_fraction(parallel_axes[i], parallel_value(parallel_lanes[i], row));
@@ -187,9 +191,21 @@ fn vs_parallel(@builtin(vertex_index) vid: u32, @builtin(instance_index) inst: u
 
 // The picked row's segments in the selection's colour and width (group 1
 // is the selection's style): the caller draws the row's instances only.
+// A highlight's style (`SELECTION_ROWS_SHAPE`, #651) draws the segments of
+// every row of its row set instead, `segments` instances per row, the set
+// read in place at the lane base its `cap_half_px` holds.
 @vertex
 fn vs_parallel_selected(@builtin(vertex_index) vid: u32, @builtin(instance_index) inst: u32) -> ParallelVsOut {
-    let stroke = parallel_stroke(inst, vid);
+    var seg = parallel_segment(inst);
+    if (style.shape_id == SELECTION_ROWS_SHAPE) {
+        seg.x = bitcast<u32>(parallel_pool[bitcast<u32>(style.cap_half_px) + seg.x]);
+        if (seg.x >= parallel_params.rows) {
+            var masked: ParallelVsOut;
+            masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+            return masked;
+        }
+    }
+    let stroke = parallel_stroke_at(seg, vid);
     return parallel_out(stroke, style.color_premul);
 }
 

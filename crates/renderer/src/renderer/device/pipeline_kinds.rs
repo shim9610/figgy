@@ -1321,7 +1321,7 @@ pub(super) fn create_precise_pipeline(
     let field = |module: &wgpu::ShaderModule,
                  group1: &wgpu::BindGroupLayout,
                  group3: Option<&wgpu::BindGroupLayout>,
-                 fragment_entry: &str| {
+                 (vertex_entry, fragment_entry): (&str, &str)| {
         data_render::create_field_render_pipeline(
             device,
             cache,
@@ -1330,7 +1330,7 @@ pub(super) fn create_precise_pipeline(
             group3,
             surface_format,
             sample_count,
-            "vs_main",
+            vertex_entry,
             fragment_entry,
             label,
         )
@@ -1624,25 +1624,25 @@ pub(super) fn create_precise_pipeline(
                 (vs, fs, label),
             )
         }
-        K::Field => field(shaders.field(), style_bgl, None, "fs_main"),
-        K::Contour => field(shaders.field(), style_bgl, None, "fs_contour"),
+        K::Field => field(shaders.field(), style_bgl, None, ("vs_main", "fs_main")),
+        K::Contour => field(shaders.field(), style_bgl, None, ("vs_main", "fs_contour")),
         K::ContourLabelled => field(
             shaders.field(),
             style_bgl,
             Some(label_pipelines?.label_gap_bgl()),
-            "fs_contour_labelled",
+            ("vs_main", "fs_contour_labelled"),
         ),
         K::FieldSelection => field(
             shaders.field(),
             data_selection_bgl,
             None,
-            "fs_data_selection",
+            ("vs_field_selection", "fs_data_selection"),
         ),
         K::FieldSelectionLabelled => field(
             shaders.field(),
             data_selection_bgl,
             Some(label_pipelines?.label_gap_bgl()),
-            "fs_data_selection_labelled",
+            ("vs_field_selection", "fs_data_selection_labelled"),
         ),
         K::VectorPoints | K::VectorPath | K::VectorGrid => {
             let input = match kind {

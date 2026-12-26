@@ -33,6 +33,11 @@ struct MeshOut {
 
 @vertex
 fn vs_tri(@builtin(vertex_index) vid: u32, @builtin(instance_index) tri: u32) -> MeshOut {
+    return mesh_vertex(vid, tri);
+}
+
+/// The vertex `vid` of triangle `tri`, the fill's and the selection's.
+fn mesh_vertex(vid: u32, tri: u32) -> MeshOut {
     var out: MeshOut;
     // Outside the clip volume: a triangle that does not draw is clipped.
     out.pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
@@ -512,6 +517,25 @@ const DATA_SELECTION_KIND_MESH_TRIANGLE: u32 = 5u;
 
 @group(1) @binding(4) var<uniform> data_selection: DataSelection;
 
+/// A highlighted row set's triangles (#651, SHADER_COMMON.md §5.33):
+/// `indices.y` is the set's lane base in the pool, and instance `i` draws
+/// triangle `rows[i]`, outlined as a picked triangle is.
+const DATA_SELECTION_KIND_TRIANGLE_ROWS: u32 = 7u;
+
+/// The selection's triangles: the layer's own instances, or for a row set
+/// the triangle each instance's row names.
+@vertex
+fn vs_tri_selection(
+    @builtin(vertex_index) vid: u32,
+    @builtin(instance_index) instance: u32,
+) -> MeshOut {
+    var tri = instance;
+    if (data_selection.indices.x == DATA_SELECTION_KIND_TRIANGLE_ROWS) {
+        tri = bitcast<u32>(field_pool[data_selection.indices.y + instance]);
+    }
+    return mesh_vertex(vid, tri);
+}
+
 fn mesh_selection_color(coverage: f32) -> vec4<f32> {
     if (!f32_is_finite(coverage) || coverage <= 0.0
         || !vec4_f32_is_finite(data_selection.color_premul)) {
@@ -557,7 +581,7 @@ fn fs_tri_selection(in: MeshOut) -> @location(0) vec4<f32> {
     // Derivatives first, in uniform control flow.
     let bary_px = fwidth(in.bary);
     let kind = data_selection.indices.x;
-    if (kind == DATA_SELECTION_KIND_MESH_TRIANGLE) {
+    if (kind == DATA_SELECTION_KIND_MESH_TRIANGLE || kind == DATA_SELECTION_KIND_TRIANGLE_ROWS) {
         return mesh_selection_color(mesh_selected_triangle_coverage(in, bary_px));
     }
     if (kind == DATA_PICK_KIND_CONTOUR_LEVEL) {

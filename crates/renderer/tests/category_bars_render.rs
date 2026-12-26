@@ -2065,7 +2065,7 @@ fn highlighted_rows_outline_as_picked_rows() {
                 &series,
                 "two",
                 &[2, 0],
-                true,
+                harness::RowRefs::Bins,
             );
         }
     }

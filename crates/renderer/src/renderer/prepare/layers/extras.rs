@@ -238,6 +238,57 @@ impl PrepareContext<'_> {
                     row,
                 })
             });
+            // The rows a row set highlights (#651): every row's segments in
+            // one draw through the picked row's entry, its style marked.
+            let highlighted = match cfg.highlight_rows.as_deref() {
+                Some(id)
+                    if chart_config
+                        .picked_data
+                        .as_ref()
+                        .is_none_or(|look| look.visible) =>
+                {
+                    match self.row_set_lanes(cfg, id, &mut lookup)? {
+                        Some((base, count)) => {
+                            let segments = data.segments();
+                            if u64::from(count) * u64::from(segments) > u64::from(u32::MAX) {
+                                return Err(FiggyError::GpuResourceLimit {
+                                    resource: "figgy highlighted parallel segments",
+                                    requested: u64::from(count) * u64::from(segments),
+                                    limit: u64::from(u32::MAX),
+                                });
+                            }
+                            let look = chart_config
+                                .picked_data
+                                .clone()
+                                .unwrap_or_else(crate::DataSelectionsConfig::new);
+                            let mut style = PrimitiveStyle::from_color_with_width(
+                                look.highlight_color,
+                                look.outline_width_px * series.style.display_scale,
+                            );
+                            style.shape_id = data_render::SELECTION_ROWS_SHAPE;
+                            style.cap_half_px = f32::from_bits(base);
+                            let buffer =
+                                data_render::create_style_uniform_buffer(&self.device, &style);
+                            let pipeline = pipelines
+                                .precise(PrecisePipeline::LineParallelSelection)
+                                .ok_or(FiggyError::internal(
+                                    "prepare ensured the parallel selection pipeline",
+                                ))?;
+                            Some(data_render::ParallelSelection {
+                                pipeline,
+                                style_bg: data_render::create_style_bind_group(
+                                    &self.device,
+                                    self.style_bgl,
+                                    &buffer,
+                                ),
+                                row: count,
+                            })
+                        }
+                        None => None,
+                    }
+                }
+                _ => None,
+            };
             Some(data_render::ColumnParallelLayer {
                 pipeline: pipelines.precise(PrecisePipeline::LineParallel).ok_or(
                     FiggyError::internal("prepare ensured the parallel pipeline"),
@@ -246,6 +297,7 @@ impl PrepareContext<'_> {
                 style_bg: &series.style.line_bg,
                 data,
                 selected,
+                highlighted,
             })
         } else {
             None

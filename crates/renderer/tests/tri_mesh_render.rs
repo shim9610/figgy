@@ -1863,3 +1863,26 @@ fn a_subplot_mesh_reads_its_own_colorbar() {
         "{error}"
     );
 }
+
+/// A row set outlines its triangles (#651) exactly as the same triangles
+/// picked, at 1x and 2x; a row past the mesh draws nothing.
+#[test]
+fn highlighted_rows_outline_as_picked_triangles() {
+    let Some(mut renderer) = try_renderer() else {
+        return;
+    };
+    square(&mut renderer, SQUARE_X, vertex_field());
+    let series = vec![mesh_series(
+        MeshValueLocation::Vertices,
+        Some(fill(Shading::Interpolated, FillMode::Continuous)),
+        Some(contour(vec![3.0], 2.0)),
+    )];
+    harness::assert_highlight_draws_as_picked(
+        &mut renderer,
+        &wide_chart(Some(colorbar(0.0, 6.0))),
+        &series,
+        "mesh",
+        &[1, 0, 7],
+        harness::RowRefs::Triangles,
+    );
+}

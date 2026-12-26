@@ -3071,9 +3071,23 @@ fn highlighted_rows_outline_as_picked_rows() {
     for direction in DIRECTIONS {
         let chart = chart(direction);
         let series = [ranges("bars", GREEN)];
-        harness::assert_highlight_draws_as_picked(&mut r, &chart, &series, "bars", &[2, 0], true);
+        harness::assert_highlight_draws_as_picked(
+            &mut r,
+            &chart,
+            &series,
+            "bars",
+            &[2, 0],
+            harness::RowRefs::Bins,
+        );
     }
     let chart = chart(CategoryBarDirection::Horizontal);
     let series = [ranges("bars", GREEN), links_series()];
-    harness::assert_highlight_draws_as_picked(&mut r, &chart, &series, "links", &[1, 0], true);
+    harness::assert_highlight_draws_as_picked(
+        &mut r,
+        &chart,
+        &series,
+        "links",
+        &[1, 0],
+        harness::RowRefs::Bins,
+    );
 }

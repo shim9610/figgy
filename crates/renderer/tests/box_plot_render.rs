@@ -1549,6 +1549,13 @@ fn highlighted_rows_outline_as_picked_boxes() {
     for direction in DIRECTIONS {
         let chart = chart(direction);
         let series = [boxes("one", RED), boxes("two", BLUE)];
-        harness::assert_highlight_draws_as_picked(&mut r, &chart, &series, "one", &[2, 0], true);
+        harness::assert_highlight_draws_as_picked(
+            &mut r,
+            &chart,
+            &series,
+            "one",
+            &[2, 0],
+            harness::RowRefs::Bins,
+        );
     }
 }

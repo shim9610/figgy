@@ -8,8 +8,7 @@ impl PrepareContext<'_> {
         &'a self,
         s: &SelectionInputs<'a, '_>,
         selection_cfg: &crate::config::DataSelectionsConfig,
-        x_index: &usize,
-        y_index: &usize,
+        rows: CellRows,
         selected_fields: &mut Vec<ColumnFieldSelectionLayer<'a>>,
     ) -> Result<()> {
         let SelectionInputs {
@@ -18,11 +17,6 @@ impl PrepareContext<'_> {
             cfg,
             ..
         } = *s;
-        let (Some(x_index), Some(y_index)) =
-            (u32::try_from(*x_index).ok(), u32::try_from(*y_index).ok())
-        else {
-            return Ok(());
-        };
         let scratch = self
             .field_cache
             .get(cfg.series_id.as_str())
@@ -32,12 +26,7 @@ impl PrepareContext<'_> {
         let mut selection =
             data_render::DataSelectionGpu::from_color(selection_cfg.highlight_color);
         selection.metrics[0] = selection_cfg.outline_width_px;
-        selection.indices = [
-            data_render::DATA_SELECTION_KIND_MATRIX_CELL,
-            0,
-            x_index,
-            y_index,
-        ];
+        selection.indices = rows.indices();
         let (selection_bg, selection_charge) = data_render::create_data_selection_bind_group(
             &self.gpu_ledger,
             &self.device,
@@ -55,7 +44,7 @@ impl PrepareContext<'_> {
             charge: Arc::clone(&scratch.charge),
             drawable: scratch.drawable,
             vertices: data_render::FIELD_VERTICES,
-            instances: 0..1,
+            instances: 0..rows.count(),
         });
         Ok(())
     }
@@ -65,8 +54,7 @@ impl PrepareContext<'_> {
         &'a self,
         s: &SelectionInputs<'a, '_>,
         selection_cfg: &crate::config::DataSelectionsConfig,
-        x_index: &usize,
-        y_index: &usize,
+        rows: CellRows,
         selected_fields: &mut Vec<ColumnFieldSelectionLayer<'a>>,
     ) -> Result<()> {
         let SelectionInputs {
@@ -75,11 +63,6 @@ impl PrepareContext<'_> {
             cfg,
             ..
         } = *s;
-        let (Some(x_index), Some(y_index)) =
-            (u32::try_from(*x_index).ok(), u32::try_from(*y_index).ok())
-        else {
-            return Ok(());
-        };
         let scratch = self
             .vector_cache
             .get(cfg.series_id.as_str())
@@ -92,12 +75,7 @@ impl PrepareContext<'_> {
         let mut selection =
             data_render::DataSelectionGpu::from_color(selection_cfg.highlight_color);
         selection.metrics[0] = selection_cfg.outline_width_px;
-        selection.indices = [
-            data_render::DATA_SELECTION_KIND_MATRIX_CELL,
-            0,
-            x_index,
-            y_index,
-        ];
+        selection.indices = rows.indices();
         let (selection_bg, selection_charge) = data_render::create_data_selection_bind_group(
             &self.gpu_ledger,
             &self.device,
@@ -115,7 +93,7 @@ impl PrepareContext<'_> {
             charge: Arc::clone(charge),
             drawable: scratch.count != 0,
             vertices: data_render::FIELD_VERTICES,
-            instances: 0..1,
+            instances: 0..rows.count(),
         });
         Ok(())
     }
@@ -201,7 +179,7 @@ impl PrepareContext<'_> {
         &'a self,
         s: &SelectionInputs<'a, '_>,
         selection_cfg: &crate::config::DataSelectionsConfig,
-        triangle_index: &usize,
+        rows: MeshRows,
         selected_fields: &mut Vec<ColumnFieldSelectionLayer<'a>>,
     ) -> Result<()> {
         let SelectionInputs {
@@ -210,27 +188,19 @@ impl PrepareContext<'_> {
             cfg,
             ..
         } = *s;
-        let Ok(triangle) = u32::try_from(*triangle_index) else {
-            return Ok(());
-        };
         let scratch = self
             .field_cache
             .get(cfg.series_id.as_str())
             .ok_or(FiggyError::internal(
                 "prepare ensured selected mesh scratch",
             ))?;
-        if triangle >= scratch.signature.params.rows {
+        let Some((indices, instances)) = rows.draw(scratch.signature.params.rows) else {
             return Ok(());
-        }
+        };
         let mut selection =
             data_render::DataSelectionGpu::from_color(selection_cfg.highlight_color);
         selection.metrics[0] = selection_cfg.outline_width_px;
-        selection.indices = [
-            data_render::DATA_SELECTION_KIND_MESH_TRIANGLE,
-            triangle,
-            0,
-            0,
-        ];
+        selection.indices = indices;
         let (selection_bg, selection_charge) = data_render::create_data_selection_bind_group(
             &self.gpu_ledger,
             &self.device,
@@ -250,7 +220,7 @@ impl PrepareContext<'_> {
             charge: Arc::clone(&scratch.charge),
             drawable: scratch.drawable,
             vertices: data_render::tri_mesh::TRI_MESH_VERTICES,
-            instances: triangle..triangle + 1,
+            instances,
         });
         Ok(())
     }
@@ -317,5 +287,73 @@ impl PrepareContext<'_> {
             instances: 0..scratch.signature.params.rows,
         });
         Ok(())
+    }
+}
+
+/// The cells a field selection layer outlines: a picked cell, or the cells
+/// a row set highlights (#651), one instance each.
+#[derive(Clone, Copy)]
+pub(super) enum CellRows {
+    Picked { x: u32, y: u32 },
+    Highlight { base: u32, count: u32, x_cells: u32 },
+}
+
+impl CellRows {
+    /// A picked cell; `None` past the `u32` the entry indexes with.
+    pub(super) fn picked(x: usize, y: usize) -> Self {
+        match (u32::try_from(x), u32::try_from(y)) {
+            (Ok(x), Ok(y)) => Self::Picked { x, y },
+            // Past every cell the entry draws: nothing.
+            _ => Self::Picked {
+                x: u32::MAX,
+                y: u32::MAX,
+            },
+        }
+    }
+
+    fn indices(self) -> [u32; 4] {
+        match self {
+            Self::Picked { x, y } => [data_render::DATA_SELECTION_KIND_MATRIX_CELL, 0, x, y],
+            Self::Highlight { base, x_cells, .. } => {
+                [data_render::DATA_SELECTION_KIND_CELL_ROWS, base, x_cells, 0]
+            }
+        }
+    }
+
+    fn count(self) -> u32 {
+        match self {
+            Self::Picked { .. } => 1,
+            Self::Highlight { count, .. } => count,
+        }
+    }
+}
+
+/// The triangles a mesh selection layer outlines: a picked triangle, or the
+/// triangles a row set highlights (#651), one instance each.
+#[derive(Clone, Copy)]
+pub(super) enum MeshRows {
+    Picked(Option<u32>),
+    Highlight { base: u32, count: u32 },
+}
+
+impl MeshRows {
+    pub(super) fn picked(triangle: usize) -> Self {
+        Self::Picked(u32::try_from(triangle).ok())
+    }
+
+    /// The selection uniform's indices and the instances to draw, `None`
+    /// when nothing draws (a picked triangle past the mesh's `triangles`).
+    fn draw(self, triangles: u32) -> Option<([u32; 4], std::ops::Range<u32>)> {
+        match self {
+            Self::Picked(Some(t)) if t < triangles => Some((
+                [data_render::DATA_SELECTION_KIND_MESH_TRIANGLE, t, 0, 0],
+                t..t + 1,
+            )),
+            Self::Picked(_) => None,
+            Self::Highlight { base, count } => Some((
+                [data_render::DATA_SELECTION_KIND_TRIANGLE_ROWS, base, 0, 0],
+                0..count,
+            )),
+        }
     }
 }

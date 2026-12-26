@@ -565,12 +565,6 @@ impl CategoryBarParamsGpu {
     }
 }
 
-/// The style `shape_id` that marks a category family selection's style as
-/// a highlight's (#651, `common/selection_rows.wgsl`): its instances are
-/// the rows of a row set. No marker shape takes it.
-#[cfg(feature = "bar")]
-pub(crate) const SELECTION_ROWS_SHAPE: u32 = 0xffff_fffe;
-
 /// [`CategoryBarParamsGpu::slot_half`] of a slot that is one category.
 #[cfg(feature = "bar")]
 pub(crate) const CATEGORY_SLOT_HALF: [f32; 2] = [0.5, 0.0];

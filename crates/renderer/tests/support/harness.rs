@@ -906,18 +906,62 @@ pub fn rule_of(error: &::renderer::FiggyError) -> Option<&::renderer::RuleKind> 
 /// Assert that `series_id` of `series` on `chart` draws the rows `rows`
 /// highlighted (`SeriesConfig::highlight_rows`, through a row set named
 /// `"linked-rows"`) exactly as it draws them picked, at 1x and 2x, and
-/// that the picked rows change the image. `bins` picks them as
-/// `HistogramBin` refs (bars, boxes, range bars and links), else as
-/// `Point` refs. The chart's own selection look is kept.
+/// that the picked rows change the image. `refs` says which refs pick
+/// them. The chart's own selection look is kept.
+/// The refs that pick a series' rows in
+/// [`assert_highlight_draws_as_picked`].
+#[derive(Clone, Copy)]
+pub enum RowRefs {
+    /// `Point`: points, atoms, residues, parallel rows.
+    Points,
+    /// `HistogramBin`: bins, bars, boxes, range bars and links.
+    Bins,
+    /// `MatrixCell`, row `y * x_cells + x`.
+    Cells { x_cells: usize },
+    /// `MeshTriangle`.
+    Triangles,
+}
+
+impl RowRefs {
+    fn pick(self, series_id: &str, row: usize) -> ::renderer::config::PickedDataRef {
+        use ::renderer::config::PickedDataRef;
+        let series_id = series_id.to_string();
+        match self {
+            Self::Points => PickedDataRef::Point {
+                source_id: None,
+                series_id,
+                point_index: row,
+            },
+            Self::Bins => PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id,
+                bin_index: row,
+                half: None,
+            },
+            Self::Cells { x_cells } => PickedDataRef::MatrixCell {
+                source_id: None,
+                series_id,
+                x_index: row % x_cells,
+                y_index: row / x_cells,
+            },
+            Self::Triangles => PickedDataRef::MeshTriangle {
+                source_id: None,
+                series_id,
+                triangle_index: row,
+            },
+        }
+    }
+}
+
 pub fn assert_highlight_draws_as_picked(
     r: &mut Renderer,
     chart: &Chart,
     series: &[SeriesConfig],
     series_id: &str,
     rows: &[u32],
-    bins: bool,
+    refs: RowRefs,
 ) {
-    use ::renderer::config::{DataSelectionsConfig, PickedDataRef};
+    use ::renderer::config::DataSelectionsConfig;
     r.upsert_row_set(
         "linked-rows",
         &::renderer::RowSetSource {
@@ -935,22 +979,7 @@ pub fn assert_highlight_draws_as_picked(
     picked.config_mut().picked_data = Some(
         look.clone().with_refs(
             rows.iter()
-                .map(|&row| {
-                    if bins {
-                        PickedDataRef::HistogramBin {
-                            source_id: None,
-                            series_id: series_id.into(),
-                            bin_index: row as usize,
-                            half: None,
-                        }
-                    } else {
-                        PickedDataRef::Point {
-                            source_id: None,
-                            series_id: series_id.into(),
-                            point_index: row as usize,
-                        }
-                    }
-                })
+                .map(|&row| refs.pick(series_id, row as usize))
                 .collect(),
         ),
     );
@@ -981,10 +1010,26 @@ pub fn assert_highlight_draws_as_picked(
             want != export(r, &plain, series),
             "{series_id} {scale}x: the picked rows draw"
         );
-        assert!(
-            want == export(r, &plain, &linked),
-            "{series_id} {scale}x: the highlighted rows draw as picked rows"
-        );
+        let got = export(r, &plain, &linked);
+        if want != got {
+            let differ = want
+                .chunks(4)
+                .zip(got.chunks(4))
+                .enumerate()
+                .filter(|(_, (a, b))| a != b)
+                .take(8)
+                .map(|(i, (a, b))| format!("#{i}: {a:?} vs {b:?}"))
+                .collect::<Vec<_>>();
+            let count = want
+                .chunks(4)
+                .zip(got.chunks(4))
+                .filter(|(a, b)| a != b)
+                .count();
+            panic!(
+                "{series_id} {scale}x: the highlighted rows draw as picked rows; \
+                 {count} pixels differ, first {differ:?}"
+            );
+        }
     }
     r.remove_row_set("linked-rows").expect("remove row set");
 }

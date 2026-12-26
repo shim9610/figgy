@@ -965,3 +965,20 @@ fn a_four_million_cell_lattice_draws() {
         "the lattice paints, got {p:?}"
     );
 }
+
+/// A row set outlines its hexagons (#651), row `y * COLS + x`, exactly as
+/// the same cells picked, at 1x and 2x.
+#[test]
+fn highlighted_rows_outline_as_picked_hexagons() {
+    let mut r = renderer();
+    let ids = upload(&mut r, &MatrixOrientation::ColumnsAreX);
+    let series = vec![hexbin(&ids, MatrixOrientation::ColumnsAreX)];
+    harness::assert_highlight_draws_as_picked(
+        &mut r,
+        &chart(),
+        &series,
+        "hex",
+        &[COLS as u32 + 2, 0, 3 * COLS as u32 + 4],
+        harness::RowRefs::Cells { x_cells: COLS },
+    );
+}
