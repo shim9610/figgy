@@ -22,8 +22,8 @@ mod harness;
 #[path = "support/gpu.rs"]
 mod test_gpu;
 use harness::{
-    BLUE, GREEN, MAGENTA, RED, YELLOW, bbox, data_to_px, is_blue, is_green, is_magenta, is_red,
-    is_yellow, pixel,
+    BLUE, GREEN, MAGENTA, RED, YELLOW, bbox, is_blue, is_green, is_magenta, is_red, is_yellow,
+    pixel,
 };
 use test_gpu::shared_device;
 
@@ -220,5 +220,515 @@ fn an_oncoprint_draws_background_cells_and_stacked_glyphs() {
             is_grey(pixel(&img, mx, my - quarter - 2)),
             "{scale}x grey above the bar"
         );
+    }
+}
+
+/// A category order moves cells, not columns: with the samples reversed,
+/// sample 0's amplification draws in the last slot and the first slot shows
+/// sample 3's mutation. The columns are the same registered columns.
+#[test]
+fn a_category_order_moves_cells_without_touching_a_column() {
+    let mut r = renderer();
+    let series = oncoprint(&mut r);
+    let mut chart = chart(4, 3);
+    chart.config_mut().bottom_x.category_order = Some(Arc::from([3u32, 2, 1, 0]));
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, std::slice::from_ref(&series), scale);
+        harness::save(&format!("tile_order_{scale}x"), &img);
+        // Sample 0 (gene 0) now sits in slot 3.
+        let region = cell(&chart, 3.0, 0.0, scale);
+        assert!(bbox(&img, region, is_red).is_some(), "{scale}x moved tile");
+        assert!(
+            bbox(&img, cell(&chart, 0.0, 0.0, scale), is_red).is_none(),
+            "{scale}x slot 0 holds no amplification"
+        );
+        // Sample 3 (gene 1) in slot 0, sample 1 (gene 2) in slot 2.
+        let (mx, my) = at(&chart, 0.0, 1.0, scale);
+        assert!(is_green(pixel(&img, mx, my)), "{scale}x mutation moved");
+        let (bx, by) = at(&chart, 2.0, 2.0, scale);
+        assert!(is_blue(pixel(&img, bx, by)), "{scale}x deletion moved");
+    }
+}
+
+const LOW: Color = Color::from_rgb8(0, 0, 255);
+const HIGH: Color = Color::from_rgb8(255, 0, 0);
+const NAN_PAINT: Color = Color::from_rgb8(255, 255, 0);
+
+fn colorbar() -> renderer::ColorBarOptions {
+    let mut bar = renderer::default::default_colorbar_options();
+    bar.colormap = renderer::ColorMap::Custom {
+        stops: vec![LOW, HIGH],
+    };
+    bar.nan_color = NAN_PAINT;
+    bar.axis.min = 0.0;
+    bar.axis.max = 1.0;
+    bar
+}
+
+/// A dense heatmap reads only its value column: entry `i` sits at row
+/// `i / 3`, column `i % 3`, coloured through the colour bar, a NaN in the
+/// colour bar's `nan_color`.
+#[test]
+fn a_dense_heatmap_colours_cells_through_the_colour_bar() {
+    let mut r = renderer();
+    r.add_column("v", &vec![0.0f32, 0.5, 1.0, f32::NAN, 1.0, 0.0])
+        .unwrap();
+    let series = SeriesConfig::new(
+        "heat",
+        "",
+        "",
+        DataRenderType::TileMatrix(
+            TileMatrixSeries::new(vec![TileGlyph::new("value", GREY)])
+                .with_dense_columns(Some(3))
+                .with_color_map(Some(renderer::data_config::PointColorMap::new("v"))),
+        ),
+    );
+    let mut chart = chart(3, 2);
+    chart.config_mut().colorbar = Some(colorbar());
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, std::slice::from_ref(&series), scale);
+        harness::save(&format!("tile_dense_{scale}x"), &img);
+        let px = |x: f64, y: f64| {
+            let (px, py) = at(&chart, x, y, scale);
+            pixel(&img, px, py).to_vec()
+        };
+        assert!(is_blue(&px(0.0, 0.0)), "{scale}x low: {:?}", px(0.0, 0.0));
+        assert!(is_red(&px(2.0, 0.0)), "{scale}x high: {:?}", px(2.0, 0.0));
+        let mid = px(1.0, 0.0);
+        assert!(
+            mid[0] > 60 && mid[0] < 200 && mid[2] > 60 && mid[2] < 200,
+            "{scale}x middle: {mid:?}"
+        );
+        assert!(is_yellow(&px(0.0, 1.0)), "{scale}x nan: {:?}", px(0.0, 1.0));
+        assert!(is_red(&px(1.0, 1.0)), "{scale}x row 1 high");
+        assert!(is_blue(&px(2.0, 1.0)), "{scale}x row 1 low");
+        // Tiles with no gap meet: the boundary between two cells is ink.
+        let (ex, ey) = to_px(&chart, 0.5, 0.0, scale);
+        assert!(
+            pixel(&img, ex as u32, ey as u32)[3] > 200,
+            "{scale}x seamless"
+        );
+        // The pick reports the entry from its row and column.
+        assert_eq!(
+            pick(
+                &mut r,
+                &chart,
+                std::slice::from_ref(&series),
+                scale,
+                at(&chart, 1.0, 1.0, scale)
+            ),
+            Some(("heat".into(), 4)),
+            "{scale}x dense pick"
+        );
+    }
+    // `step_selection` walks the value column's entries.
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "heat".into(),
+                point_index: 4,
+            }]),
+    );
+    let id = r
+        .register_chart(chart.config().clone(), vec![series.clone()])
+        .unwrap();
+    assert!(r.chart_mut(id).unwrap().step_selection(5, 0).unwrap());
+    match r
+        .chart(id)
+        .unwrap()
+        .config()
+        .picked_data
+        .as_ref()
+        .map(|s| &s.refs[0])
+    {
+        Some(PickedDataRef::Point { point_index, .. }) => assert_eq!(*point_index, 5),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Every column of a series holds one value per entry: a short glyph
+/// column is refused when the series is registered, naming the column.
+#[test]
+fn a_column_of_another_length_is_refused() {
+    let mut r = renderer();
+    let mut series = oncoprint(&mut r);
+    r.add_column("short", &vec![0u32, 1]).unwrap();
+    if let DataRenderType::TileMatrix(tiles) = &mut series.render_type {
+        tiles.glyph_column = Some("short".into());
+    }
+    let err = r
+        .register_chart(chart(4, 3).config().clone(), vec![series])
+        .unwrap_err();
+    assert!(
+        matches!(
+            &err,
+            renderer::FiggyError::InvalidSeriesConfig {
+                kind: renderer::RuleKind::TileMatrixColumnLength { column, len: 2, entries: 4 },
+                ..
+            } if column == "short"
+        ),
+        "{err:?}"
+    );
+}
+
+/// Rule 10: no count is capped. Two million entries over a hundred
+/// thousand samples with ten thousand glyphs, and a dense matrix of two
+/// thousand by a thousand cells, register, draw every entry and pick the
+/// last one.
+#[test]
+fn large_matrices_register_draw_and_pick_without_a_cap() {
+    let mut r = Renderer::try_new(
+        RendererDevice::new(shared_device().0, shared_device().1).expect("figgy poll thread"),
+        wgpu::TextureFormat::Rgba8Unorm,
+        128 * 1024 * 1024,
+    )
+    .expect("renderer init");
+    const ENTRIES: u32 = 2_000_000;
+    const SAMPLES: u32 = 100_000;
+    const GLYPHS: u32 = 10_000;
+    // Twenty full rows of a hundred thousand samples; the last entry
+    // alone in row 20, which the order puts in the first slot.
+    const GENES: u32 = 21;
+    let last = ENTRIES - 1;
+    let col: Vec<u32> = (0..ENTRIES).map(|i| i % SAMPLES).collect();
+    let row: Vec<u32> = (0..ENTRIES)
+        .map(|i| if i == last { GENES - 1 } else { i / SAMPLES })
+        .collect();
+    let glyph: Vec<u32> = (0..ENTRIES).map(|i| i % GLYPHS).collect();
+    r.add_column("col", &col).unwrap();
+    r.add_column("row", &row).unwrap();
+    r.add_column("glyph", &glyph).unwrap();
+    let glyphs: Vec<TileGlyph> = (0..GLYPHS)
+        .map(|g| TileGlyph::new(format!("g{g}"), if g % 2 == 0 { RED } else { BLUE }))
+        .collect();
+    let series = SeriesConfig::new(
+        "big",
+        "col",
+        "row",
+        DataRenderType::TileMatrix(
+            TileMatrixSeries::new(glyphs)
+                .with_glyph_column(Some("glyph".into()))
+                .with_background(Some(GREY)),
+        ),
+    );
+    let order = |n: u32, first: u32| -> Arc<[u32]> {
+        std::iter::once(first)
+            .chain((0..n).filter(|&i| i != first))
+            .collect()
+    };
+    let mut chart = chart(SAMPLES as usize, GENES as usize);
+    chart.config_mut().bottom_x.category_order = Some(order(SAMPLES, last % SAMPLES));
+    chart.config_mut().left_y.category_order = Some(order(GENES, GENES - 1));
+    let img = export(&mut r, &chart, std::slice::from_ref(&series), 1.0);
+    harness::save("tile_large_sparse", &img);
+    // A hundred thousand samples in a few hundred pixels: every full row
+    // is ink from the plot's left edge to its right.
+    let da = chart.config().data_area().unwrap();
+    let (_, y) = at(&chart, 0.0, 10.0, 1.0);
+    let band = (da.x, y - 1, da.x + da.width, y + 1);
+    let ink = bbox(&img, band, |p| is_red(p) || is_blue(p) || p[0] > 40).expect("row 10");
+    assert!(
+        ink.0 <= da.x + 1 && ink.2 + 2 >= da.x + da.width,
+        "row 10 spans {ink:?} of {da:?}"
+    );
+    // The last entry is alone in the first row slot, at its left edge.
+    let (_, y0) = at(&chart, 0.0, 0.0, 1.0);
+    assert_eq!(
+        pick(
+            &mut r,
+            &chart,
+            std::slice::from_ref(&series),
+            1.0,
+            (da.x + 1, y0)
+        ),
+        Some(("big".into(), last as usize)),
+        "the last entry picks"
+    );
+    // Dense: two thousand columns by a thousand rows of one value column.
+    let values: Vec<f32> = (0..2_000_000u32).map(|i| (i % 7) as f32 / 6.0).collect();
+    r.add_column("v", &values).unwrap();
+    let dense = SeriesConfig::new(
+        "dense",
+        "",
+        "",
+        DataRenderType::TileMatrix(
+            TileMatrixSeries::new(vec![TileGlyph::new("value", GREY)])
+                .with_dense_columns(Some(2_000))
+                .with_color_map(Some(renderer::data_config::PointColorMap::new("v"))),
+        ),
+    );
+    let mut heat = self::chart(2_000, 1_000);
+    heat.config_mut().colorbar = Some(colorbar());
+    let img = export(&mut r, &heat, std::slice::from_ref(&dense), 1.0);
+    harness::save("tile_large_dense", &img);
+    let (cx, cy) = at(&heat, 1_000.0, 500.0, 1.0);
+    assert!(pixel(&img, cx, cy)[3] > 200, "the dense matrix draws");
+    let (lx, ly) = at(&heat, 1_999.0, 999.0, 1.0);
+    let hit = pick(&mut r, &heat, std::slice::from_ref(&dense), 1.0, (lx, ly));
+    let (_, index) = hit.expect("a dense entry");
+    assert!(index >= 1_997_000, "picked {index} near the last row");
+}
+
+/// A dot plot: circle glyphs sized by a value column on numeric axes, the
+/// fit giving each integer position a whole cell.
+#[test]
+fn a_dot_plot_sizes_marker_glyphs_on_fitted_numeric_axes() {
+    let mut r = renderer();
+    r.add_column("x", &vec![0u32, 1, 2]).unwrap();
+    r.add_column("y", &vec![0u32, 0, 0]).unwrap();
+    r.add_column("size", &vec![0.0f32, 0.5, 1.0]).unwrap();
+    let series = SeriesConfig::new(
+        "dots",
+        "x",
+        "y",
+        DataRenderType::TileMatrix(
+            TileMatrixSeries::new(vec![TileGlyph::new("dot", RED).with_shape(
+                TileShape::Marker(renderer::data_config::ScatterShape::CircleFilled),
+            )])
+            .with_size_map(Some(TileSizeMap::new("size", 0.0, 1.0, 0.2, 1.0))),
+        ),
+    );
+    let mut chart = chart(0, 0);
+    chart.config_mut().bottom_x.categories = None;
+    chart.config_mut().left_y.categories = None;
+    chart
+        .auto_fit_layer_union(
+            &r,
+            renderer::LayerRef::Base,
+            std::slice::from_ref(&series),
+            0.0,
+        )
+        .unwrap();
+    let cfg = chart.config();
+    assert_eq!((cfg.bottom_x.min, cfg.bottom_x.max), (-0.5, 2.5));
+    assert_eq!((cfg.left_y.min, cfg.left_y.max), (-0.5, 0.5));
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, std::slice::from_ref(&series), scale);
+        harness::save(&format!("tile_dots_{scale}x"), &img);
+        let widths: Vec<u32> = (0..3)
+            .map(|i| {
+                let b = bbox(&img, cell(&chart, f64::from(i), 0.0, scale), is_red)
+                    .expect("a dot in every cell");
+                b.2 - b.0 + 1
+            })
+            .collect();
+        let full = {
+            let c = cell(&chart, 2.0, 0.0, scale);
+            (c.2 - c.0).min(c.3 - c.1)
+        };
+        assert!(
+            widths[0] < widths[1] && widths[1] < widths[2],
+            "{scale}x {widths:?}"
+        );
+        // By area: the side grows with the square root of the fraction.
+        // By area: the squared side fraction is linear in the value,
+        // `0.2² + (1 - 0.2²) t`.
+        let expect = |t: f32| (full as f32 * (0.04 + 0.96 * t).sqrt()) as i64;
+        for (w, f) in widths.iter().zip([0.0f32, 0.5, 1.0]) {
+            assert!(
+                (i64::from(*w) - expect(f)).abs() <= (3.0 * scale) as i64,
+                "{scale}x width {w} for fraction {f}, expected {}",
+                expect(f)
+            );
+        }
+        // A circle: the cell's corner is empty.
+        let c = cell(&chart, 2.0, 0.0, scale);
+        assert!(!is_red(pixel(&img, c.0 + 2, c.1 + 2)), "{scale}x round");
+    }
+}
+
+/// A glyph outline strokes inside the glyph's box, over its fill.
+#[test]
+fn a_glyph_outline_strokes_the_box_edge() {
+    let mut r = renderer();
+    r.add_column("x", &vec![0u32]).unwrap();
+    r.add_column("y", &vec![0u32]).unwrap();
+    let series = SeriesConfig::new(
+        "outlined",
+        "x",
+        "y",
+        DataRenderType::TileMatrix(TileMatrixSeries::new(vec![
+            TileGlyph::new("box", RED).with_outline(Some(TileOutline::new(YELLOW, 4.0))),
+        ])),
+    );
+    // The cell at the left and bottom: its outline is cut at the plot's
+    // edge there (rule 11) and drawn whole on the right and top.
+    let chart = chart(2, 2);
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, std::slice::from_ref(&series), scale);
+        harness::save(&format!("tile_outline_{scale}x"), &img);
+        let (x0, y0, x1, y1) = cell(&chart, 0.0, 0.0, scale);
+        let pad = (6.0 * scale) as u32;
+        let region = (x0, y0 - pad, x1 + pad, y1);
+        let ring = bbox(&img, region, is_yellow).expect("outline");
+        let fill = bbox(&img, region, is_red).expect("fill");
+        assert!(
+            ring.0 < fill.0 && ring.2 > fill.2 && ring.1 < fill.1 && ring.3 > fill.3,
+            "{scale}x outline {ring:?} around fill {fill:?}"
+        );
+        // Centred on the box edge: as wide outside the cell as inside.
+        let width = (ring.2 - fill.2) as f32;
+        assert!(
+            (width - 4.0 * scale).abs() <= 1.5 * scale,
+            "{scale}x outline width {width}"
+        );
+        let (cx, cy) = at(&chart, 0.0, 0.0, scale);
+        assert!(is_red(pixel(&img, cx, cy)), "{scale}x filled centre");
+    }
+}
+
+fn pick(
+    r: &mut Renderer,
+    chart: &Chart,
+    series: &[SeriesConfig],
+    scale: f32,
+    at: (u32, u32),
+) -> Option<(String, usize)> {
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let id = r
+        .register_chart(chart.config().clone(), series.to_vec())
+        .unwrap();
+    let request = renderer::GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
+            x: 0,
+            y: 0,
+            width: (WIDTH as f32 * scale) as u32,
+            height: (HEIGHT as f32 * scale) as u32,
+        },
+        scale,
+        4.0,
+    );
+    let hit = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
+    match hit {
+        Some(renderer::PickedData::Point {
+            series_id,
+            point_index,
+            ..
+        }) => Some((series_id, point_index)),
+        None => None,
+        Some(other) => panic!("picked {other:?}"),
+    }
+}
+
+/// A pick reports the entry under the cursor, the later of two entries in
+/// one cell, nothing on a background cell; the highlight rings the picked
+/// entry's box; `step_selection` moves in entry order.
+#[test]
+fn picks_highlight_and_steps_report_entries() {
+    let mut r = renderer();
+    let series = oncoprint(&mut r);
+    let chart = chart(4, 3);
+    for scale in [1.0f32, 2.0] {
+        let s = std::slice::from_ref(&series);
+        assert_eq!(
+            pick(&mut r, &chart, s, scale, at(&chart, 3.0, 1.0, scale)),
+            Some(("onco".into(), 3)),
+            "{scale}x the mutation"
+        );
+        assert_eq!(
+            pick(&mut r, &chart, s, scale, at(&chart, 0.0, 0.0, scale)),
+            Some(("onco".into(), 1)),
+            "{scale}x the bar over the amplification"
+        );
+        let (x0, _) = at(&chart, 0.0, 0.0, scale);
+        let (_, top) = to_px(&chart, 0.0, 0.4, scale);
+        assert_eq!(
+            pick(&mut r, &chart, s, scale, (x0, top as u32)),
+            Some(("onco".into(), 0)),
+            "{scale}x the amplification above the bar"
+        );
+        assert_eq!(
+            pick(&mut r, &chart, s, scale, at(&chart, 2.0, 1.0, scale)),
+            None,
+            "{scale}x a background cell"
+        );
+    }
+    // A margin of empty slots, so the ring is not cut at the plot's edge.
+    let mut chart = self::chart(5, 4);
+    chart.config_mut().picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "onco".into(),
+                point_index: 2,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(3.0),
+    );
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, std::slice::from_ref(&series), scale);
+        harness::save(&format!("tile_highlight_{scale}x"), &img);
+        let (x0, y0, x1, y1) = cell(&chart, 1.0, 2.0, scale);
+        let pad = (6.0 * scale) as u32;
+        let ring = bbox(&img, (x0 - pad, y0 - pad, x1 + pad, y1 + pad), is_magenta)
+            .expect("highlight ring");
+        let blue = bbox(&img, (x0, y0, x1, y1), is_blue).expect("deletion");
+        assert!(
+            ring.0 < blue.0 && ring.2 > blue.2 && ring.1 < blue.1 && ring.3 > blue.3,
+            "{scale}x ring {ring:?} around {blue:?}"
+        );
+        assert!(
+            bbox(&img, cell(&chart, 0.0, 0.0, scale), is_magenta).is_none(),
+            "{scale}x only the picked entry"
+        );
+    }
+    let id = r
+        .register_chart(chart.config().clone(), vec![series.clone()])
+        .unwrap();
+    assert!(r.chart_mut(id).unwrap().step_selection(1, 0).unwrap());
+    let selected = |r: &Renderer| match r
+        .chart(id)
+        .unwrap()
+        .config()
+        .picked_data
+        .as_ref()
+        .and_then(|s| s.refs.first().cloned())
+    {
+        Some(PickedDataRef::Point { point_index, .. }) => point_index,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(selected(&r), 3);
+    assert!(
+        !r.chart_mut(id).unwrap().step_selection(1, 0).unwrap(),
+        "last entry"
+    );
+    assert!(r.chart_mut(id).unwrap().step_selection(-3, 0).unwrap());
+    assert_eq!(selected(&r), 0);
+}
+
+/// A tile matrix document survives a JSON round trip: the series (glyph
+/// table, glyph column, background, gap) and the chart's category order
+/// read back equal and export the same image at 1x and 2x.
+#[cfg(feature = "serde")]
+#[test]
+fn a_tile_matrix_document_round_trips_and_draws_the_same() {
+    let mut r = renderer();
+    let series = oncoprint(&mut r);
+    let mut chart = chart(4, 3);
+    chart.config_mut().bottom_x.category_order = Some(Arc::from([1u32, 0, 3, 2]));
+    let back_series: SeriesConfig =
+        serde_json::from_str(&serde_json::to_string(&series).unwrap()).unwrap();
+    let back_config: renderer::Config =
+        serde_json::from_str(&serde_json::to_string(chart.config()).unwrap()).unwrap();
+    assert_eq!(back_series, series);
+    assert_eq!(&back_config, chart.config());
+    let back = Chart::new(back_config);
+    for scale in [1.0f32, 2.0] {
+        let a = export(&mut r, &chart, std::slice::from_ref(&series), scale);
+        let b = export(&mut r, &back, std::slice::from_ref(&back_series), scale);
+        assert!(a.rgba == b.rgba, "{scale}x the same image");
     }
 }

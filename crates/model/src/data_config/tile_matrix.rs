@@ -499,7 +499,8 @@ impl crate::config::Config {
     }
 }
 
-#[cfg(test)]
+// The rules these tests read are the `tile_matrix` feature's.
+#[cfg(all(test, feature = "tile_matrix"))]
 mod tests {
     use super::*;
     use crate::config::{Category, Config};
@@ -553,7 +554,8 @@ mod tests {
 
     #[test]
     fn a_sparse_and_a_dense_tile_matrix_validate() {
-        let config = chart(3, 4);
+        let mut config = chart(3, 4);
+        config.colorbar = Some(crate::defaults::color_bar_options());
         assert_eq!(reason(&config, &[sparse("t")]), None);
         let dense = SeriesConfig::new(
             "d",
@@ -562,13 +564,24 @@ mod tests {
             DataRenderType::TileMatrix(
                 TileMatrixSeries::new(glyphs())
                     .with_dense_columns(Some(4))
+                    .with_color_map(Some(crate::data_config::PointColorMap::new("v")))
                     .with_background(Some(Color::rgb(0.9, 0.9, 0.9))),
             ),
         );
         assert_eq!(reason(&config, &[dense.clone()]), None);
+        // A dense series reads its entries from a value column: with none
+        // it has no entries to count.
+        let mut empty = dense.clone();
+        if let DataRenderType::TileMatrix(tiles) = &mut empty.render_type {
+            tiles.color_map = None;
+        }
+        assert_eq!(
+            reason(&config, &[empty]),
+            Some(crate::RuleKind::TileMatrixColumns)
+        );
         // A numeric axis takes integer positions; a background then needs
         // categories or the dense layout.
-        let mut numeric = chart(3, 4);
+        let mut numeric = config.clone();
         numeric.bottom_x.categories = None;
         assert_eq!(reason(&numeric, &[sparse("t")]), None);
         assert_eq!(reason(&numeric, &[dense]), None);
