@@ -239,6 +239,9 @@ struct BandMeasure {
     padding: f32,
     legend: Option<f32>,
     blocked: Option<(f32, f32)>,
+    /// The title is placed the gap past its labels whatever the band's
+    /// width: a table holds the band's outer part ([`Self::hold_room`]).
+    beside: bool,
 }
 
 impl BandMeasure {
@@ -272,6 +275,7 @@ impl BandMeasure {
             padding: edge_padding(edge),
             legend: None,
             blocked: None,
+            beside: false,
         }
     }
 
@@ -326,20 +330,22 @@ impl BandMeasure {
     /// title, and the edge padding alone for a band with neither. A legend
     /// past the data area moves the title past it, and the band holds the
     /// legend and its padding too.
+    /// Keep `room` past the inner edge free for an annotation table on
+    /// this side (#655), as a legend beside the plot is kept: the band is
+    /// at least as wide as the table reaches, and the axis title stays the
+    /// gap past its labels instead of moving out to the band's middle,
+    /// where the table is.
+    fn hold_room(&mut self, room: f32) {
+        if room > 0.0 && room.is_finite() {
+            self.legend = Some(self.legend.map_or(room, |held| held.max(room)));
+            self.beside = true;
+        }
+    }
+
     /// Hold the tracks docked to this side (#647), which reach `reach` past
     /// the band's inner edge: the labels and the title are placed past them
     /// already, and a side with no labels still keeps them clear of the
     /// chart edge.
-    /// Keep `room` past the inner edge free for an annotation table on
-    /// this side (#655), as a legend beside the plot is kept: the axis'
-    /// labels and title keep their places, and the band is at least as
-    /// wide as the table reaches.
-    fn hold_room(&mut self, room: f32) {
-        if room > 0.0 && room.is_finite() {
-            self.legend = Some(self.legend.map_or(room, |held| held.max(room)));
-        }
-    }
-
     fn hold_tracks(&mut self, reach: f32) {
         if reach > 0.0 {
             self.reach = Some(self.reach.map_or(reach, |labels| labels.max(reach)));
@@ -362,6 +368,10 @@ impl BandMeasure {
     /// already clears the labels by the gap and stays inside the band.
     fn placed_offset(&self, band: f32, offset: f32, pushed: Option<(f32, f32)>) -> Option<f32> {
         const EPS: f32 = 1e-3;
+        if self.beside && pushed.is_none() {
+            let placed = self.beside_offset(band)?;
+            return (placed != offset).then_some(placed);
+        }
         let (near, far) = self.title?;
         let thickness = far - near;
         let clear = self.reach.unwrap_or(0.0) + self.gap;
@@ -1596,6 +1606,7 @@ pub(super) mod tests {
             padding: AUTO_LAYOUT_EDGE_PADDING,
             legend: None,
             blocked: None,
+            beside: false,
         };
         assert_eq!(
             both.required(),
@@ -1608,6 +1619,7 @@ pub(super) mod tests {
             padding,
             legend: None,
             blocked: None,
+            beside: false,
         };
         let wider = band(Some(30.0), Some((40.0, 53.0)), 9.0, 11.0);
         assert_eq!(wider.required(), 30.0 + 9.0 + 13.0 + 11.0);

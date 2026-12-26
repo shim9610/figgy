@@ -3095,6 +3095,162 @@ mod tests {
         }
     }
 
+    /// A measure in ems: every glyph half its size wide, 0.8 up and 0.2
+    /// down.
+    struct Ems;
+    impl MeasureText for Ems {
+        fn measure_rich(&self, rt: &RichText) -> crate::text::TextExtents {
+            crate::text::TextExtents {
+                width: rt.segments.len() as f32 * rt.font_size * 0.5,
+                ascent: rt.font_size * 0.8,
+                descent: rt.font_size * 0.2,
+            }
+        }
+    }
+
+    /// Two rows under the x axis of `space()`, 10 px font, cells at 0, 5
+    /// and 10, `offset` below the plot.
+    fn at_risk(offset: f32) -> TableAnnotation {
+        let cells = |v: [&str; 3]| v.iter().map(|c| c.to_string()).collect();
+        TableAnnotation::new(
+            AnnotationAxis::X,
+            crate::layer::DockSide::Bottom,
+            offset,
+            vec![0.0, 5.0, 10.0],
+            vec![
+                TableLine::new("Arm A", cells(["100", "52", "8"])),
+                TableLine::new("Arm B", cells(["98", "71", "30"])),
+            ],
+        )
+        .with_style(TableStyle::new().with_font_size(10.0).with_line_gap(4.0))
+    }
+
+    // The block of an x table: under the plot by the offset, as deep as its
+    // two rows and their gap, from the label column to half the widest cell
+    // past the plot's right end; the room a fitted layout keeps matches it.
+    #[test]
+    fn an_x_table_sits_under_the_plot_and_states_its_room() {
+        let t = at_risk(30.0);
+        let m = t.measure(&Ems);
+        let Some(AnnotationGeometry::Table(block)) = table_geometry(&t, &space(), &m) else {
+            panic!("placed");
+        };
+        // Rows 10 px tall, 4 px apart; the widest cell (3 glyphs) 15 px.
+        assert_eq!(block.y, 20.0 + 200.0 + 30.0);
+        assert_eq!(block.height, 24.0);
+        // Labels 5 glyphs = 25 px, the gap 5 px, the overhang 7.5 px.
+        assert_eq!(block.x, 50.0 - 25.0 - 5.0 - 7.5);
+        assert_eq!(block.x + block.width, 350.0 + 7.5);
+        assert_eq!(t.room(&m), [0.0, 30.0 + 24.0, 37.5, 7.5]);
+    }
+
+    // A y table right of the plot: its columns side by side past the
+    // offset, its headers over the plot, and only the right band grows.
+    #[test]
+    fn a_y_table_sits_beside_the_plot_with_its_headers_above() {
+        let t = TableAnnotation::new(
+            AnnotationAxis::Y,
+            crate::layer::DockSide::Right,
+            12.0,
+            vec![10.0, 100.0],
+            vec![
+                TableLine::new("HR", vec!["0.71".into(), "1.10".into()]),
+                TableLine::new("", vec!["9.8".into(), "12.0".into()]),
+            ],
+        )
+        .with_style(TableStyle::new().with_font_size(10.0).with_line_gap(6.0));
+        let m = t.measure(&Ems);
+        let Some(AnnotationGeometry::Table(block)) = table_geometry(&t, &space(), &m) else {
+            panic!("placed");
+        };
+        assert_eq!(block.x, 350.0 + 12.0);
+        // Columns 20 and 20 px wide, 6 px apart.
+        assert_eq!(block.width, 46.0);
+        // The header row (10 px) and its 5 px gap over the plot.
+        assert_eq!(block.y, 20.0 - 15.0);
+        assert_eq!(t.room(&m), [15.0, 0.0, 0.0, 12.0 + 46.0]);
+    }
+
+    // A table on an axis the chart has no values on is not placed; one
+    // whose block misses the panel is not either.
+    #[test]
+    fn a_table_off_the_panel_or_without_an_axis_is_not_placed() {
+        let t = at_risk(5000.0);
+        assert_eq!(table_geometry(&t, &space(), &t.measure(&Ems)), None);
+        let mut s = space();
+        s.x.map = AxisMap::None;
+        let t = at_risk(10.0);
+        assert_eq!(table_geometry(&t, &s, &t.measure(&Ems)), None);
+    }
+
+    // The rule refuses a side across the axis, a ragged line, a negative
+    // offset, a multi-line cell and an over-long label.
+    #[test]
+    fn the_table_rule_refuses_what_it_cannot_place() {
+        assert_eq!(at_risk(10.0).validate(), Ok(()));
+        let refused = |edit: &dyn Fn(&mut TableAnnotation)| {
+            let mut t = at_risk(10.0);
+            edit(&mut t);
+            t.validate()
+        };
+        let rule = Err(crate::RuleKind::AnnotationTable);
+        assert_eq!(refused(&|t| t.side = crate::layer::DockSide::Left), rule);
+        assert_eq!(
+            refused(&|t| {
+                t.lines[1].cells.pop();
+            }),
+            rule
+        );
+        assert_eq!(refused(&|t| t.offset = -1.0), rule);
+        assert_eq!(refused(&|t| t.lines[0].cells[0] = "1\n2".into()), rule);
+        assert_eq!(refused(&|t| t.lines[0].label = "x".repeat(161)), rule);
+        assert_eq!(refused(&|t| t.style.font_size = 2.0), rule);
+    }
+
+    // Emitting draws every cell inside the span and none outside it: with
+    // x zoomed to 0..6 the cells at 10 are skipped.
+    #[test]
+    fn a_table_emits_only_the_cells_inside_the_span() {
+        struct Texts(Vec<String>);
+        impl Sink for Texts {
+            fn stroke(&mut self, _: Slot, _: [f32; 2], _: [f32; 2], _: &StrokeStyle<'_>) {}
+            fn rect(
+                &mut self,
+                _: Slot,
+                _: RectF,
+                _: Option<Color>,
+                _: Option<crate::sink::Border<'_>>,
+            ) {
+            }
+            fn triangle(&mut self, _: Slot, _: [[f32; 2]; 3], _: Color) {}
+            fn path(&mut self, _: Slot, _: &[crate::sink::PathSegment], _: &StrokeStyle<'_>) {}
+            fn polygon(
+                &mut self,
+                _: Slot,
+                _: &[[f32; 2]],
+                _: Option<Color>,
+                _: Option<&StrokeStyle<'_>>,
+            ) {
+            }
+            fn ramp(&mut self, _: Slot, _: RectF, _: &crate::config::ColorBarOptions) {}
+            fn text(&mut self, _: Slot, t: &PlacedText<'_>) {
+                if let TextRef::Plain { text, .. } = t.text {
+                    self.0.push(text.to_string());
+                }
+            }
+        }
+        let t = at_risk(20.0);
+        let m = t.measure(&Ems);
+        let mut s = space();
+        s.x.map = AxisMap::Linear { min: 0., max: 6. };
+        let Some(AnnotationGeometry::Table(block)) = table_geometry(&t, &s, &m) else {
+            panic!("placed");
+        };
+        let mut sink = Texts(Vec::new());
+        emit_table(&t, block, &s, &m, &mut sink);
+        assert_eq!(sink.0, ["Arm A", "100", "52", "Arm B", "98", "71"]);
+    }
+
     /// `space()` with x cut at 4..6 (a 10 % gap) (#200).
     fn broken_space(inverted: bool) -> PixelSpace {
         let mut axis = crate::defaults::axis_options_x();
@@ -3189,6 +3345,7 @@ mod tests {
                 em: 12.,
             }),
             handle: None,
+            table: None,
         }
     }
 
