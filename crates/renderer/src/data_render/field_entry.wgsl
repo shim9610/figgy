@@ -135,6 +135,79 @@ fn pick_field_cell() {
     }
 }
 
+/// The selection overlay's vertices. A picked cell or level covers the
+/// chart area with `vs_main`'s quad, instance 0. A highlighted row set
+/// draws one quad per row over that row's cell, two pixels wider on every
+/// side so each sample the full quad covered there is still covered; a
+/// polar or diagonal cell keeps the full quad, so its cost grows with the
+/// plot area times the rows.
+@vertex
+fn vs_field_selection(
+    @builtin(vertex_index) vid: u32,
+    @builtin(instance_index) instance: u32,
+) -> FieldSelectionOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(1.0, -1.0),
+        vec2<f32>(-1.0, 1.0),
+        vec2<f32>(1.0, -1.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, 1.0),
+    );
+    let corner = corners[vid];
+    var out: FieldSelectionOut;
+    out.pos = vec4<f32>(corner, 0.0, 1.0);
+    out.axis_t = (corner + vec2<f32>(1.0, 1.0)) * 0.5;
+    out.cell = data_selection.indices.zw;
+    if (data_selection.indices.x != DATA_SELECTION_KIND_CELL_ROWS) {
+        return out;
+    }
+    let x_cells = data_selection.indices.z;
+    let row = bitcast<u32>(field_pool[data_selection.indices.y + instance]);
+    // Outside the clip volume: a row past the matrix draws nothing.
+    let hidden = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    if (x_cells == 0u) {
+        out.pos = hidden;
+        return out;
+    }
+    out.cell = vec2<u32>(row % x_cells, row / x_cells);
+    // A polar cell and a diagonal one (#663) keep the full quad: neither is
+    // its grid bounds on screen.
+    if (transform.polar_angle.x > 0.5 || field_flag(FIELD_DIAGONAL)) {
+        return out;
+    }
+    var bounds = vec4<f32>(0.0);
+    if (field_flag(FIELD_HEXAGONAL)) {
+        let l = hex_lattice();
+        let c = hex_center_t(l, i32(out.cell.x), i32(out.cell.y));
+        // A unit-side hexagon is 2 lattice units wide and √3 tall.
+        let half = vec2<f32>(abs(l.z) / 1.5, abs(l.w) * 0.5);
+        bounds = vec4<f32>(c.x - half.x, c.x + half.x, c.y - half.y, c.y + half.y);
+    } else {
+        // The cell's four boundaries in one loop body, so the compiler
+        // inlines the boundary read once rather than four times.
+        var edge = array<f32, 4>(0.0, 0.0, 0.0, 0.0);
+        for (var k = 0u; k < 4u; k = k + 1u) {
+            let axis = k / 2u;
+            let base = select(field.x_base, field.y_base, axis == 1u);
+            let len = select(field.x_len, field.y_len, axis == 1u);
+            edge[k] = boundary_t(base, field_pool_lanes(base), len, out.cell[axis] + k % 2u, axis, LATTICE_QUADS);
+        }
+        bounds = vec4<f32>(min(edge[0], edge[1]), max(edge[0], edge[1]), min(edge[2], edge[3]), max(edge[2], edge[3]));
+    }
+    let margin = abs(transform.pixel_to_ndc) * 0.5 * 2.0;
+    if (!vec4_f32_is_finite(bounds) || !vec2_f32_is_finite(margin)) {
+        out.pos = hidden;
+        return out;
+    }
+    let lo = vec2<f32>(bounds.x, bounds.z) - margin;
+    let hi = vec2<f32>(bounds.y, bounds.w) + margin;
+    let t = mix(lo, hi, (corner + vec2<f32>(1.0, 1.0)) * 0.5);
+    out.pos = vec4<f32>(t * 2.0 - vec2<f32>(1.0, 1.0), 0.0, 1.0);
+    out.axis_t = t;
+    return out;
+}
+
 /// Cell outlines and whole-level contour highlights from the same grid,
 /// lattice and implicit-contour functions as the normal field draw.
 @fragment
