@@ -1998,6 +1998,8 @@ SwiftShader에서 8.3~19.9 ms 걸린다. lavapipe의 1920 × 1080 비행 벤치�
 
 #603에서는 주석 레이어를 CPU 래스터 두 장 대신 GPU 마크로 그린다. 새 모듈 `annotation marks`(4,446바이트)와 대상 형식·샘플 수마다 파이프라인 하나가 생기며, 대상에 주석을 처음 그리는 프레임이 만든다. 컴파일은 대상마다 한 번, lavapipe 모듈 0.7 ms + 파이프라인 2.3 ms, SwiftShader 1.5 + 12.9 ms다. 1920 × 1080, 주석 60개의 팬에서 레이어 비용은 프레임당 26.3 ms에서 7.3 ms로 줄었고(lavapipe), 최대 RSS는 257에서 247 MiB로 줄었다. 주석이 있는 첫 프레임은 약 12 ms 늘었다.
 
+같은 모듈의 `edge_cover`는 이제 픽셀 오른쪽이나 왼쪽에 통째로 있는 모서리 조각을 나눗셈 없이 1이나 0으로 처리하고, 나머지 경우는 양수 폭으로 나눈다. Metal에서 점선 점 하나 아래 한 줄이 타일 끝까지 번지던 문제(`decoration_oracle`, annotation_5 2x)가 없어졌다. 모듈은 4,446에서 4,811바이트가 되었고, 컴파일 시간 차이는 lavapipe와 SwiftShader 모두 측정 오차 안이다.
+
 ## Web Mercator low lanes joined last (#699)
 
 `merc_delta` (`probability.wgsl`) no longer adds a latitude's two lanes
@@ -3584,3 +3586,53 @@ A first batch that ran the three after runs and then the three before runs,
 right after the builds, measured the after first pick at 0.75 s
 (0.74–0.80) against 0.54 s (0.53–0.54); the interleaved runs above do not
 repeat it, and each range holds the other's median.
+
+## Annotation marks: edge coverage on Metal (#603)
+
+`edge_cover` (now in the shared fragment
+`data_render/common/area_coverage.wgsl`) settles a part of an edge that
+lies wholly right of the pixel (coverage 1) or wholly left of it (coverage
+0) before the general formula, and the general formula takes the part's
+ends in order, so its divisor is positive. On Metal, one pixel row of a
+coverage tile could keep a winding of about 0.8 from a dot of a dotted
+stroke to the tile's right edge (`decoration_oracle`
+`auto_layout_i2_every_hit_region_is_the_drawn_outline`, annotation_5 at
+2x). The tile's edges were the same to the bit on Metal and lavapipe, so
+the backend's arithmetic made the difference; with this change the test
+passes on Metal (Apple M4) and the image on lavapipe is unchanged within
+the existing tolerance test. No binding, layout, entry point or pipeline
+changed. The module grows from 4,446 to 4,811 bytes.
+
+Compile times, before (0f2d0de0) and after, median of three runs.
+Lavapipe (Mesa, shader cache off) from
+`all_shader_compilation_times_and_entry_coverage`, the range over the
+module's four compiles and the pipeline's four variants; SwiftShader from
+`ci/shader_compile.cjs` over the module and its two pipelines alone:
+
+| Item | before | after |
+|---|---:|---:|
+| lavapipe, module | 0.93–1.18 ms | 1.05–1.28 ms |
+| lavapipe, pipeline | 3.22–4.73 ms | 3.08–3.40 ms |
+| SwiftShader, module | 2.0 ms (1.8–7.1) | 1.9 ms (1.8–2.2) |
+| SwiftShader, pipeline 1x | 15.8 ms (14.3–30.6) | 15.2 ms (15.1–15.8) |
+| SwiftShader, pipeline 4x | 12.1 ms (11.9–15.4) | 12.3 ms (12.1–12.7) |
+
+Within the spread of the runs.
+
+The polygon series (#650) moved `edge_cover` into the shared
+`area_coverage.wgsl` fragment while this fix was open, so the fix lands
+there and reaches the polygon module too: its two modules grow by the same
+365 bytes (39,564 to 39,929 and 56,955 to 57,320; the annotation marks
+module, now with the fragment's header comment, 5,029 to 5,394). Lavapipe,
+same test, median of three runs (range), before is 57958a60:
+
+| Item | before | after |
+|---|---:|---:|
+| lavapipe, polygon module | 6.01 ms (5.49–6.60) | 5.35 ms (4.73–5.60) |
+| lavapipe, polygon pipeline | 49.9 ms (43.4–51.7) | 41.7 ms (41.5–48.8) |
+| lavapipe, selected polygon pipeline | 39.2 ms (38.1–39.7) | 36.4 ms (36.0–36.4) |
+| lavapipe, polygon pick pipeline | 34.5 ms (27.9–35.7) | 31.9 ms (31.0–34.3) |
+| lavapipe, polygon pick reduction | 8.8 ms (7.8–10.0) | 7.9 ms (7.5–8.5) |
+
+Within the spread of the runs; SwiftShader was not run again for the
+polygon module.
