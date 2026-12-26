@@ -240,6 +240,7 @@ impl ArrowHead {
         ArrowHead::None,
     ];
 
+    #[cfg(feature = "serde")]
     pub(crate) fn is_filled(&self) -> bool {
         *self == ArrowHead::Filled
     }
@@ -281,6 +282,7 @@ pub struct ArrowStyle {
     pub tail: ArrowHead,
 }
 
+#[cfg(feature = "serde")]
 pub(crate) fn no_head() -> ArrowHead {
     ArrowHead::None
 }
