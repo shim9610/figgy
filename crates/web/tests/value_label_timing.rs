@@ -38,6 +38,8 @@
 //! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10 genes.
 //! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
 //! drawn as elbow edges.
+//! `contours-mercator` is a 64 x 48 grid filled and contoured at five
+//! levels on a Web Mercator y axis, as in `value_label_measure.rs`.
 //! With `FIGGY_MEASURE_EXPORTS` set at build time (#795), every scene's
 //! line adds two PNG exports and a PDF export after the first pick, and
 //! with `FIGGY_MEASURE_PREPARE` too, a `prepareExport` before them.
@@ -275,6 +277,7 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "tiles" => tiles(config),
         "candles" | "candles-inked" => candles(name, config),
         "hexbin" => hexbin(config),
+        "contours-mercator" => contours(config),
         "cells" => cells(config),
         "xy" => xy(config),
         "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
@@ -447,6 +450,68 @@ fn hexbin(mut config: Config) -> (Config, Vec<SeriesConfig>) {
                     .with_shading(Shading::Flat)
                     .with_opacity(1.0),
             )),
+        ),
+    );
+    (config, vec![series])
+}
+
+/// The `contours-mercator` scene's columns: a 64 x 48 grid over longitude
+/// and latitude, one column of 48 values per longitude.
+fn contour_columns() -> Vec<(String, Vec<f64>)> {
+    let lon: Vec<f64> = (0..64).map(|c| -180.0 + 360.0 * c as f64 / 63.0).collect();
+    let lat: Vec<f64> = (0..48).map(|r| -60.0 + 135.0 * r as f64 / 47.0).collect();
+    let mut columns = vec![("cx".to_string(), lon.clone()), ("cy".to_string(), lat.clone())];
+    for (c, x) in lon.iter().enumerate() {
+        columns.push((
+            format!("cz{c}"),
+            lat.iter()
+                .map(|y| (x.to_radians() * 2.0).sin() * (y.to_radians() * 3.0).cos())
+                .collect(),
+        ));
+    }
+    columns
+}
+
+/// The `contours-mercator` series: the grid filled and contoured at five
+/// levels on a Web Mercator y axis, which the full shader set draws.
+fn contours(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::config::AxisScale;
+    use renderer::data_config::{
+        ContourConfig, DataLineStyleConfig, FieldFillConfig, FieldSeries, FillMode,
+        MatrixOrientation, MatrixRef, Shading,
+    };
+    config.colorbar = Some(renderer::default::default_colorbar_options());
+    config.bottom_x.min = -180.0;
+    config.bottom_x.max = 180.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.scale = AxisScale::WebMercator;
+        axis.min = -60.0;
+        axis.max = 75.0;
+        axis.major_spacing = 20.0;
+    }
+    let ids = (0..64).map(|c| format!("cz{c}")).collect();
+    let line = DataLineStyleConfig::new()
+        .with_line_style(renderer::line::LineStylePreset::Solid)
+        .with_line_color(Color::from_rgb8(20, 20, 20))
+        .with_line_width(1.5)
+        .with_fill(None)
+        .with_fill_color(None);
+    let series = SeriesConfig::new(
+        "contours",
+        "cx",
+        "cy",
+        DataRenderType::Field(
+            FieldSeries::new(MatrixRef::new(ids, MatrixOrientation::ColumnsAreX))
+                .with_fill(Some(
+                    FieldFillConfig::new()
+                        .with_mode(FillMode::Continuous)
+                        .with_shading(Shading::Flat)
+                        .with_opacity(1.0),
+                ))
+                .with_contour(Some(ContourConfig::new(
+                    vec![-0.6, -0.3, 0.0, 0.3, 0.6],
+                    line,
+                ))),
         ),
     );
     (config, vec![series])
@@ -929,6 +994,11 @@ async fn first_frame_and_first_pick() {
         chart
             .register_column_f64("tree.distance", &distances)
             .unwrap();
+    }
+    if name == "contours-mercator" {
+        for (id, values) in contour_columns() {
+            chart.register_column_f64(&id, &values).unwrap();
+        }
     }
     if name == "hexbin" {
         for (k, (id, values)) in hex_columns().into_iter().enumerate() {
