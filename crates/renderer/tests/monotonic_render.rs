@@ -4654,6 +4654,7 @@ fn many_groups_on_one_axis_move_together() {
     assert_eq!(groups_needing(&r, id), 0);
     let image = export(&mut r, id, 1.0).expect("draws");
     assert!(image.rgba.chunks_exact(4).any(|p| p[3] > 0));
+}
 
 /// A sample outside f32's range refuses the full call (#609), and the
 /// refusal leaves no envelope column behind: the next full call with
