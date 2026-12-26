@@ -983,3 +983,38 @@ fn links_across_a_hundred_thousand_segments() {
     let corner = data_to_px(&chart, genomic.locate(10, 500.0).unwrap(), 50.0, 1.0);
     assert!(!tinted(pixel_at(&img, corner)));
 }
+
+/// A picked link's outline and a row set's are as wide in logical pixels
+/// in a 2x export as at 1x, bands and strokes.
+#[test]
+fn ribbon_highlights_keep_their_width_at_2x() {
+    let mut r = renderer();
+    let links = [
+        (5.0, 15.0, 5.0, 15.0),
+        (40.0, 45.0, 40.0, 45.0),
+        (70.0, 90.0, 70.0, 90.0),
+    ];
+    upload(&mut r, &links);
+    let stroke = bands(20.0, 80.0, BLUE)
+        .with_mode(RibbonMode::Stroke)
+        .with_width(4.0);
+    for (name, ribbon) in [
+        ("ribbon bands", bands(20.0, 80.0, BLUE)),
+        ("ribbon strokes", stroke),
+    ] {
+        harness::check_highlight_scales(
+            name,
+            &mut r,
+            &bare_config(),
+            &ribbon_series(ribbon),
+            &[],
+            PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: "links".into(),
+                bin_index: 0,
+                half: None,
+            },
+            Some(&[0, 2]),
+        );
+    }
+}
