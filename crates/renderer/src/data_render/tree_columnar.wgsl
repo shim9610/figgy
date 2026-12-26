@@ -79,13 +79,9 @@ const TREE_NODES_INTERNAL: u32 = 32u;
 const TREE_NODE_COLORS: u32 = 64u;
 const TREE_DOTS_BY_NODE: u32 = 128u;
 const TREE_WEDGE_BY_NODE: u32 = 256u;
-// Tip leaders (#664): the leaves' extensions are drawn by the leader pass
-// in the leader's style, not by the edge pass.
+// Tip leaders (#664): the leaves' extensions are drawn by `vs_tree_leader`
+// in the leader's style, and the edge entries skip them.
 const TREE_LEADERS: u32 = 512u;
-
-// `Style::primitive_flags` of the leader pass's style: each instance is one
-// node's extension.
-const TREE_STYLE_LEADER_PASS: u32 = 1u;
 
 @group(3) @binding(2) var<storage, read> tree_pool: array<f32>;
 @group(3) @binding(3) var<uniform> tree_params: TreeParams;
@@ -243,8 +239,10 @@ fn tree_no_piece() -> TreePiece {
     return piece;
 }
 
-// Piece `k` of node `v`'s edge.
-fn tree_edge_piece(v: u32, k: u32) -> TreePiece {
+// Piece `k` of node `v`'s edge. A leaf's extension (piece 2) is drawn with
+// `align_tips` or as its tip leader, unless `skip` names a flag the series
+// has: the edge entries skip it when the leaders draw it (#664).
+fn tree_edge_piece(v: u32, k: u32, skip: u32) -> TreePiece {
     if (v >= tree_params.nodes || tree_hidden(v)) {
         return tree_no_piece();
     }
@@ -254,11 +252,11 @@ fn tree_edge_piece(v: u32, k: u32) -> TreePiece {
         return tree_no_piece();
     }
     if (k == 2u) {
-        // A leaf's extension to the deepest tip, with `align_tips` or as
-        // its tip leader; a collapsed leaf has none to hide, so it extends
-        // too.
+        // A leaf's extension to the deepest tip; a collapsed leaf has none
+        // to hide, so it extends too.
         let leaf = node.end == v;
-        if ((tree_params.flags & (TREE_ALIGN_TIPS | TREE_LEADERS)) == 0u || !leaf) {
+        let flags = tree_params.flags;
+        if ((flags & (TREE_ALIGN_TIPS | TREE_LEADERS)) == 0u || (flags & skip) != 0u || !leaf) {
             return tree_no_piece();
         }
         return TreePiece(tree_point(depth, node.y), tree_point(tree_params.tip_depth, node.y), true);
@@ -296,19 +294,10 @@ fn tree_mode() -> u32 {
     return u32(max(transform.polar_extent.z, 0.0)) << LINE_ARC_SHIFT;
 }
 
-// The stroke quad of instance `inst`, `vid` its strip vertex: piece
-// `inst % 3` of node `inst / 3`, or in the leader pass node `inst`'s
-// extension. With leaders the edge passes leave the extension to that pass.
-fn tree_stroke(inst: u32, vid: u32) -> VsOut {
-    var v = inst / 3u;
-    var k = inst % 3u;
-    if ((style.primitive_flags & TREE_STYLE_LEADER_PASS) != 0u) {
-        v = inst;
-        k = 2u;
-    } else if (k == 2u && (tree_params.flags & TREE_LEADERS) != 0u) {
-        v = tree_params.nodes;
-    }
-    let piece = tree_edge_piece(v, k);
+// The stroke quad of piece `k` of node `v`, `vid` its strip vertex,
+// `skip` [`tree_edge_piece`]'s.
+fn tree_stroke(v: u32, k: u32, skip: u32, vid: u32) -> VsOut {
+    let piece = tree_edge_piece(v, k, skip);
     if (!piece.valid) {
         var masked: VsOut;
         masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
@@ -378,7 +367,7 @@ fn tree_out(stroke: VsOut, color: vec4<f32>) -> TreeVsOut {
 
 @vertex
 fn vs_tree(@builtin(vertex_index) vid: u32, @builtin(instance_index) inst: u32) -> TreeVsOut {
-    return tree_out(tree_stroke(inst, vid), style.color_premul);
+    return tree_out(tree_stroke(inst / 3u, inst % 3u, TREE_LEADERS, vid), style.color_premul);
 }
 
 // The edges coloured by node (#664): its own entry, so a tree without node
@@ -386,7 +375,15 @@ fn vs_tree(@builtin(vertex_index) vid: u32, @builtin(instance_index) inst: u32) 
 // `vs_tree` slowed every uncoloured frame on lavapipe).
 @vertex
 fn vs_tree_colored(@builtin(vertex_index) vid: u32, @builtin(instance_index) inst: u32) -> TreeVsOut {
-    return tree_out(tree_stroke(inst, vid), tree_node_color(inst / 3u, style.color_premul));
+    return tree_out(tree_stroke(inst / 3u, inst % 3u, TREE_LEADERS, vid), tree_node_color(inst / 3u, style.color_premul));
+}
+
+// The tip leaders (#664): one instance per node, its leaf's extension in
+// the leader's style (group 1); drawn only for a series with leaders. Its
+// own entry, so the edge entries run nothing for it.
+@vertex
+fn vs_tree_leader(@builtin(vertex_index) vid: u32, @builtin(instance_index) v: u32) -> TreeVsOut {
+    return tree_out(tree_stroke(v, 2u, 0u, vid), style.color_premul);
 }
 
 // The picked node's subtree in the selection's colour and width (group 1 is
@@ -398,7 +395,7 @@ fn vs_tree_selected(@builtin(vertex_index) vid: u32, @builtin(instance_index) in
         masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
         return masked;
     }
-    return tree_out(tree_stroke(inst, vid), style.color_premul);
+    return tree_out(tree_stroke(inst / 3u, inst % 3u, TREE_LEADERS, vid), style.color_premul);
 }
 
 @fragment
@@ -625,7 +622,7 @@ fn tree_segment_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
 // The cursor's distance to piece `k` of node `v`, its polar arc pieces
 // measured as their chords, or a negative value when it draws nothing.
 fn tree_piece_distance(cursor: vec2<f32>, v: u32, k: u32) -> f32 {
-    let piece = tree_edge_piece(v, k);
+    let piece = tree_edge_piece(v, k, 0u);
     if (!piece.valid) {
         return -1.0;
     }
@@ -646,6 +643,7 @@ fn tree_piece_distance(cursor: vec2<f32>, v: u32, k: u32) -> f32 {
 fn tree_pick_candidate(v: u32) -> DataPickCandidate {
     let cursor = data_pick_query.cursor_ndc_t.xy / transform.pixel_to_ndc;
     var best = -1.0;
+    // Its riser, its leg, and its aligned extension or tip leader.
     for (var k = 0u; k < 3u; k = k + 1u) {
         let d = tree_piece_distance(cursor, v, k);
         if (d >= 0.0 && (best < 0.0 || d < best)) {

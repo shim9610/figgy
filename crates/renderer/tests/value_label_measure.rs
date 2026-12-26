@@ -48,7 +48,8 @@
 //! genes: 200 entries of three glyphs over grey background cells.
 //! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
 //! drawn as elbow edges; `tree-colors` (#664) draws it with each node's
-//! edge in one of four colours by a code column.
+//! edge in one of four colours by a code column; `tree-leaders` (#664)
+//! draws it with dotted tip leaders.
 
 use test_gpu::BlockOn as _;
 #[path = "support/gpu.rs"]
@@ -300,8 +301,9 @@ fn tree_columns() -> (Vec<u32>, Vec<f64>) {
 }
 
 /// The `tree` scene (#646): the tree's elbow edges, depth along x; with
-/// `colors` (`tree-colors`, #664) each node's edge in its code's colour.
-fn tree_scene(mut config: Config, colors: bool) -> (Config, Vec<SeriesConfig>) {
+/// `colors` (`tree-colors`, #664) each node's edge in its code's colour;
+/// with `leaders` (`tree-leaders`, #664) dotted leaders from every tip.
+fn tree_scene(mut config: Config, colors: bool, leaders: bool) -> (Config, Vec<SeriesConfig>) {
     config.bottom_x.min = -0.5;
     config.bottom_x.max = 10.0;
     for axis in [&mut config.left_y, &mut config.right_y] {
@@ -314,23 +316,29 @@ fn tree_scene(mut config: Config, colors: bool) -> (Config, Vec<SeriesConfig>) {
         .with_line_width(1.0)
         .with_fill(None)
         .with_interpolation(renderer::data_config::LineInterpolation::Linear);
+    let leader = line
+        .clone()
+        .with_line_style(renderer::line::LineStylePreset::Dot)
+        .with_line_color(Color::from_rgb8(150, 150, 160));
     let series = SeriesConfig::new(
         "tree",
         "tree.distance",
         "tree.nodes",
-        DataRenderType::Tree(renderer::hierarchy::TreeSeries::new(line).with_node_colors(
-            colors.then(|| {
-                renderer::hierarchy::TreeColors::new(
-                    vec![
-                        Color::from_rgb8(200, 40, 40),
-                        Color::from_rgb8(40, 120, 200),
-                        Color::from_rgb8(40, 160, 80),
-                        Color::from_rgb8(200, 140, 20),
-                    ],
-                    "tree.clade",
-                )
-            }),
-        )),
+        DataRenderType::Tree(
+            renderer::hierarchy::TreeSeries::new(line)
+                .with_node_colors(colors.then(|| {
+                    renderer::hierarchy::TreeColors::new(
+                        vec![
+                            Color::from_rgb8(200, 40, 40),
+                            Color::from_rgb8(40, 120, 200),
+                            Color::from_rgb8(40, 160, 80),
+                            Color::from_rgb8(200, 140, 20),
+                        ],
+                        "tree.clade",
+                    )
+                }))
+                .with_tip_leaders(leaders.then_some(leader)),
+        ),
     );
     (config, vec![series])
 }
@@ -821,7 +829,9 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         "ribbon-bands" | "ribbon-genomic" | "ribbon-chords" | "ribbon-arcs" => {
             ribbon_scene(name, base_config())
         }
-        "tree" | "tree-colors" => tree_scene(base_config(), name == "tree-colors"),
+        "tree" | "tree-colors" | "tree-leaders" => {
+            tree_scene(base_config(), name == "tree-colors", name == "tree-leaders")
+        }
         // Flat bars without labels, which the SVG export with marks writes
         // (#752): `bars-flat` the `bars-labels` bars with rounded corners
         // and an outline, `histogram-bins` 256 bordered bins.

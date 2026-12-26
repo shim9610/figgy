@@ -234,17 +234,16 @@ impl PrepareContext<'_> {
                     ),
                 }
             });
-        // The tip leaders (#664): the plain edge entry in the leader's
-        // colour, width and dash, flagged as the leader pass.
+        // The tip leaders (#664): their own entry in the leader's colour,
+        // width and dash.
         let leaders = match &tree.tip_leaders {
             Some(line) => {
-                let Some(pipeline) = pipelines.precise(PrecisePipeline::Tree) else {
+                let Some(pipeline) = pipelines.precise(PrecisePipeline::TreeLeader) else {
                     return Ok(None);
                 };
                 let mut style =
                     PrimitiveStyle::from_color_with_width(line.line_color, line.line_width * scale);
                 style.pack_dash_pattern(line.line_style.pattern(), scale);
-                style.primitive_flags = data_render::TREE_STYLE_LEADER_PASS;
                 let buffer = data_render::create_style_uniform_buffer(&self.device, &style);
                 Some(data_render::TreeLeaders {
                     pipeline,

@@ -3201,11 +3201,11 @@ node's with `TREE_DOTS_BY_NODE`, and a wedge its collapsed node's times
 `wedge_color` with `TREE_WEDGE_BY_NODE`. The colour is a flat varying, so
 the fragment stages read no table.
 
-**Tip leaders (#664).** With `TREE_LEADERS` the edge passes skip piece
-2 (each leaf's extension to `tip_depth`), and a second draw of `vs_tree`,
-one instance per node, draws it in the leader's style: that style's
-`primitive_flags` carries `TREE_STYLE_LEADER_PASS`, which maps instance
-`v` to node `v`'s piece 2. The piece starts at the tip with no arc
+**Tip leaders (#664).** With `TREE_LEADERS` the edge entries skip piece
+2 (each leaf's extension to `tip_depth`; `tree_edge_piece`'s `skip`
+argument), and `vs_tree_leader` (pipeline `TreeLeader`, used only by a
+series with leaders), one instance per node, draws it in the leader's
+style (group 1) before the edges. The piece starts at the tip with no arc
 prefix, so a dashed leader's phase is zero there. The pick measures piece
 2 whenever `TREE_ALIGN_TIPS` or `TREE_LEADERS` is set, so a click on a
 leader picks its leaf. The selection pass keeps the subtree's own edges.

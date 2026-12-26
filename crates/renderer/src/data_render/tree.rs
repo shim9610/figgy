@@ -99,11 +99,8 @@ pub const TREE_DOTS_BY_NODE: u32 = 128;
 /// `wedge_color`.
 pub const TREE_WEDGE_BY_NODE: u32 = 256;
 /// `TreeParamsGpu::flags`: the leaves' extensions are tip leaders, drawn by
-/// the leader pass and skipped by the edge passes (#664).
+/// `vs_tree_leader` and skipped by the edge entries (#664).
 pub const TREE_LEADERS: u32 = 512;
-/// `PrimitiveStyle::primitive_flags` of the leader pass: each instance is
-/// one node's extension.
-pub const TREE_STYLE_LEADER_PASS: u32 = 1;
 
 /// Instances per node of the edge draw: the riser, the depth leg and the
 /// aligned tip's extension.

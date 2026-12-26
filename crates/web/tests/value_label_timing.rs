@@ -37,7 +37,8 @@
 //! outline, as in `value_label_measure.rs`.
 //! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10 genes.
 //! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
-//! drawn as elbow edges.
+//! drawn as elbow edges; `tree-colors` (#664) colours each node's edge by
+//! a code column and `tree-leaders` (#664) adds dotted tip leaders.
 //! With `FIGGY_MEASURE_EXPORTS` set at build time (#795), every scene's
 //! line adds two PNG exports and a PDF export after the first pick, and
 //! with `FIGGY_MEASURE_PREPARE` too, a `prepareExport` before them.
@@ -287,7 +288,9 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "ribbon-bands" | "ribbon-genomic" | "ribbon-chords" | "ribbon-arcs" => {
             ribbon_scene(name, config)
         }
-        "tree" => tree_scene(config),
+        "tree" | "tree-colors" | "tree-leaders" => {
+            tree_scene(config, name == "tree-colors", name == "tree-leaders")
+        }
         "line" => {
             config.bottom_x.min = 0.0;
             config.bottom_x.max = 100.0;
@@ -469,8 +472,10 @@ fn tree_columns() -> (Vec<u32>, Vec<f64>) {
     (parents, distances)
 }
 
-/// The `tree` scene (#646): the tree's elbow edges, depth along x.
-fn tree_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+/// The `tree` scene (#646): the tree's elbow edges, depth along x; with
+/// `colors` (`tree-colors`, #664) each node's edge in its code's colour;
+/// with `leaders` (`tree-leaders`, #664) dotted leaders from every tip.
+fn tree_scene(mut config: Config, colors: bool, leaders: bool) -> (Config, Vec<SeriesConfig>) {
     config.bottom_x.min = -0.5;
     config.bottom_x.max = 10.0;
     for axis in [&mut config.left_y, &mut config.right_y] {
@@ -483,11 +488,28 @@ fn tree_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
         .with_line_width(1.0)
         .with_fill(None)
         .with_interpolation(renderer::data_config::LineInterpolation::Linear);
+    let leader = line
+        .clone()
+        .with_line_style(renderer::line::LineStylePreset::Dot)
+        .with_line_color(Color::from_rgb8(150, 150, 160));
+    let tree = renderer::hierarchy::TreeSeries::new(line)
+        .with_node_colors(colors.then(|| {
+            renderer::hierarchy::TreeColors::new(
+                vec![
+                    Color::from_rgb8(200, 40, 40),
+                    Color::from_rgb8(40, 120, 200),
+                    Color::from_rgb8(40, 160, 80),
+                    Color::from_rgb8(200, 140, 20),
+                ],
+                "tree.clade",
+            )
+        }))
+        .with_tip_leaders(leaders.then_some(leader));
     let series = SeriesConfig::new(
         "tree",
         "tree.distance",
         "tree.nodes",
-        DataRenderType::Tree(renderer::hierarchy::TreeSeries::new(line)),
+        DataRenderType::Tree(tree),
     );
     (config, vec![series])
 }
@@ -923,12 +945,17 @@ async fn first_frame_and_first_pick() {
         chart.register_column_f64("cells.y", &ys).unwrap();
         chart.register_column_f64("cells.cat", &cat).unwrap();
     }
-    if name == "tree" {
+    if name.starts_with("tree") {
         let (parents, distances) = tree_columns();
         chart.register_tree("tree.nodes", &parents).unwrap();
         chart
             .register_column_f64("tree.distance", &distances)
             .unwrap();
+        // Each node's code: its row's quarter of the tree.
+        let clade: Vec<f64> = (0..parents.len())
+            .map(|v| (v * 4 / parents.len()) as f64)
+            .collect();
+        chart.register_column_f64("tree.clade", &clade).unwrap();
     }
     if name == "hexbin" {
         for (k, (id, values)) in hex_columns().into_iter().enumerate() {
