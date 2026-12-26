@@ -317,6 +317,19 @@ impl Config {
             .sum()
     }
 
+    /// Subplot `index`'s frame as it is drawn: a docked track's placed frame
+    /// (#647), else its stored `chart_area`. Equal to the stored frame once
+    /// [`Self::place_docked_tracks`] ran, which every edit through the
+    /// renderer does; read here so a document a host edited in place draws,
+    /// hits and exports its tracks where they belong. `None` past the list.
+    pub fn subplot_frame(&self, index: usize) -> Option<crate::layout::Rect> {
+        let subplot = self.subplots.get(index)?;
+        Some(
+            self.docked_frame(index)
+                .unwrap_or(subplot.config.chart_area.0),
+        )
+    }
+
     /// The frame docked track `index` is placed in ([`Self::place_docked_tracks`]),
     /// or `None` for a subplot without a dock, a parent that is not an
     /// earlier panel or has no plot, and a frame outside the `u32` canvas.
@@ -449,20 +462,28 @@ impl Config {
     /// Panel `panel`'s frame and data area (0 the document, `k + 1` subplot
     /// `k`); an empty data area when it has none.
     fn panel_rects(&self, panel: usize) -> (crate::layout::Rect, crate::layout::Rect) {
-        let config = match panel {
-            0 => self,
-            _ => &self.subplots[panel - 1].config,
-        };
         let empty = crate::layout::Rect {
             x: 0,
             y: 0,
             width: 0,
             height: 0,
         };
-        (
-            config.chart_area.0,
-            config.data_area().map_or(empty, |d| d.0),
-        )
+        if panel == 0 {
+            return (self.chart_area.0, self.data_area().map_or(empty, |d| d.0));
+        }
+        let config = &self.subplots[panel - 1].config;
+        // A docked track's frame as drawn (#647).
+        match self.docked_frame(panel - 1) {
+            Some(frame) if frame != config.chart_area.0 => {
+                let mut placed = config.clone();
+                placed.chart_area.0 = frame;
+                (frame, placed.data_area().map_or(empty, |d| d.0))
+            }
+            _ => (
+                config.chart_area.0,
+                config.data_area().map_or(empty, |d| d.0),
+            ),
+        }
     }
 
     /// Anchor subplot `index` where its frame was placed (#392): in the

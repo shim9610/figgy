@@ -442,8 +442,8 @@ pub use model::internal::{ExpandedPanel, Expansion};
 pub use model::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
     AnnotationKind, AnnotationLayer, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap,
-    AxisSpace, BoxStyle, CellRef, InsetAnchor, InsetMarker, LayerRef, NoteAlign, OverlayLayer,
-    PixelSpace, ShapeStyle, Subplot, SubplotTextScale,
+    AxisSpace, BoxStyle, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, NoteAlign,
+    OverlayLayer, PixelSpace, ShapeStyle, Subplot, SubplotTextScale, TrackDock,
 };
 pub mod decoration;
 

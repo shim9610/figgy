@@ -482,6 +482,10 @@ impl Config {
     /// annotation layer. `None` when the index is out of range.
     pub fn subplot_config(&self, index: usize) -> Option<Config> {
         let mut config = self.subplots.get(index)?.config.clone();
+        // A docked track is drawn where its dock places it (#647).
+        if let Some(frame) = self.docked_frame(index) {
+            config.chart_area.0 = frame;
+        }
         for x in [true, false] {
             let link = if x {
                 self.subplots[index].link_x
@@ -553,11 +557,7 @@ impl Config {
     /// surface.
     pub fn document_area(&self) -> Rect {
         let mut union = self.chart_area.0;
-        for area in self
-            .subplots
-            .iter()
-            .map(|subplot| subplot.config.chart_area.0)
-        {
+        for area in (0..self.subplots.len()).filter_map(|index| self.subplot_frame(index)) {
             let x0 = union.x.min(area.x);
             let y0 = union.y.min(area.y);
             let x1 = (union.x + union.width).max(area.x + area.width);

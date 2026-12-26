@@ -1888,10 +1888,17 @@ impl crate::config::Config {
                 0 => self,
                 _ => &self.subplots[index - 1].config,
             };
-            (
-                config.chart_area.0,
-                config.data_area().map_or(empty, |d| d.0),
-            )
+            let frame = match index {
+                0 => self.chart_area.0,
+                // A docked track's frame as drawn (#647).
+                _ => self.subplot_frame(index - 1).unwrap_or(config.chart_area.0),
+            };
+            if frame != config.chart_area.0 {
+                let mut placed = config.clone();
+                placed.chart_area.0 = frame;
+                return (frame, placed.data_area().map_or(empty, |d| d.0));
+            }
+            (frame, config.data_area().map_or(empty, |d| d.0))
         };
         let count = self.subplots.len() + 1;
         let root = |mut index: usize| {
