@@ -252,6 +252,13 @@ impl Config {
                 crate::RuleKind::ColorbarProbabilityAxis,
             ));
         }
+        // The size legend holds its own display rules (#798); the series it
+        // names is read where it is drawn and may be missing.
+        if let Some(legend) = &self.size_legend {
+            legend
+                .validate_rule()
+                .map_err(|kind| ConfigError::chart("size_legend", kind))?;
+        }
         let axes = [
             ("top_x", &self.top_x),
             ("bottom_x", &self.bottom_x),
@@ -434,6 +441,19 @@ impl Config {
         if !self.overlays.is_empty() {
             self.expand()
                 .map_err(|_| ConfigError::chart("overlays", crate::RuleKind::OverlayDataArea))?;
+        }
+        // The size legend is the parent chart's (#798): its pointer route,
+        // selection and drag answer on the base layer only, so a subplot's
+        // is refused rather than drawn without them.
+        if self
+            .subplots
+            .iter()
+            .any(|subplot| subplot.config.size_legend.is_some())
+        {
+            return Err(ConfigError::chart(
+                "subplots",
+                crate::RuleKind::SizeLegendSubplot,
+            ));
         }
         // Every subplot is a chart of its own, held to the same rules with
         // its links applied.

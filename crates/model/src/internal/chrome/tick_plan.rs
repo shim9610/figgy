@@ -427,6 +427,7 @@ mod tests {
         };
         let planned = crate::chrome::emit_chart_chrome(
             &config,
+            &[],
             &measure,
             &mut crate::sink::Parts(&mut |_| {}),
             1.0,

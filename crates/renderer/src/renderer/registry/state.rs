@@ -36,6 +36,8 @@ pub(in crate::renderer) fn raster_config_equal(left: &Config, right: &Config) ->
         legend,
         picked_data: _,
         colorbar,
+        // Drawn with the chrome, from its series' size map (#798).
+        size_legend,
         draw_style,
         coordinates,
         overlays,
@@ -62,6 +64,7 @@ pub(in crate::renderer) fn raster_config_equal(left: &Config, right: &Config) ->
         && grid == &right.grid
         && legend == &right.legend
         && colorbar == &right.colorbar
+        && size_legend == &right.size_legend
         && draw_style == &right.draw_style
         // The grid, axes and labels are rings and spokes, a triangle, a box
         // that follows the camera, parallel axes with their own ranges, or
@@ -287,6 +290,10 @@ pub(in crate::renderer) struct ChartRenderState {
     pub(in crate::renderer) series: Vec<SeriesConfig>,
     pub(in crate::renderer) prepared_styles: Option<RegisteredChartStyles>,
     pub(in crate::renderer) selected: Option<HitId>,
+    /// The selected part of the size legend (#798): an element that reads
+    /// the series, so not in the config's hit map. At most one of it and
+    /// `selected` is set.
+    pub(in crate::renderer) size_legend_selected: Option<crate::size_legend::SizeLegendPart>,
     /// The snap guides of the decoration drag in progress (#440), drawn
     /// with the selection box only: selection chrome, never the document.
     pub(in crate::renderer) snap_guides: crate::layout::SnapGuides,
@@ -514,6 +521,7 @@ impl ChartReplacementPlan {
             target.series = self.series;
             if self.clear_selection {
                 target.selected = None;
+                target.size_legend_selected = None;
                 target.snap_guides = crate::layout::SnapGuides::NONE;
             }
         }

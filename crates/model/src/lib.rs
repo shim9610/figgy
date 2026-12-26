@@ -49,6 +49,7 @@ pub mod radial;
 pub mod resize;
 pub mod rule;
 pub mod select;
+pub mod size_legend;
 pub mod text;
 pub mod tick;
 pub use rule::RuleKind;

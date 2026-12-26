@@ -152,17 +152,19 @@ impl ChartCtx<'_> {
 
     pub(crate) fn hit_test(&self, x: f32, y: f32) -> Result<Option<String>, JsValue> {
         let (display_config, _, _) = self.display_config()?;
+        let series = self.chart_series()?;
         Ok(
             match self
                 .c
                 .view
-                .hit_test_active_layer(&display_config, &self.c.hitmap, [x, y])
+                .hit_test_active_layer(&display_config, series, &self.c.hitmap, [x, y])
             {
                 None => None,
                 Some(LayerHit::Annotation { index, .. }) => {
                     Some(renderer::DecorationId::Annotation(index).element_id())
                 }
                 Some(LayerHit::Element(id)) => self.c.hitmap.get(id).map(|el| el.element_id()),
+                Some(LayerHit::SizeLegend(part)) => Some(part.element_id().into()),
             },
         )
     }
@@ -821,17 +823,18 @@ impl ChartCtx<'_> {
         self.c.feynman_pointer = None;
         self.c.plot_resize = None;
         // Borrow the renderer field alone, so the pointer state below stays
-        // assignable while the placed config is in use.
-        let (display_config, _, _) = match self.c.monotonic {
+        // assignable while the placed config is in use. The series are
+        // borrowed for the size legend (#798).
+        let ((display_config, _, _), series) = match self.c.monotonic {
             #[cfg(feature = "monotonic")]
             Some(id) => self
                 .renderer
                 .monotonic_chart_ref(id)
-                .map(|chart| chart.display_config()),
+                .map(|chart| (chart.display_config(), chart.series())),
             _ => self
                 .renderer
                 .chart(self.c.chart_id)
-                .map(|chart| chart.display_config()),
+                .map(|chart| (chart.display_config(), chart.series())),
         }
         .map_err(js_err)?;
         let routes_annotations = renderer::AnnotationMap::receives_pointer(
@@ -848,12 +851,12 @@ impl ChartCtx<'_> {
             self.c.annotation_pointer = true;
             return Ok(true);
         }
-        if let Some(LayerHit::Annotation { index, .. }) =
+        let routed =
             self.c
                 .view
-                .hit_test_active_layer(&display_config, &self.c.hitmap, [x, y])
-        {
-            if self.chart_selection()?.is_some() {
+                .hit_test_active_layer(&display_config, series, &self.c.hitmap, [x, y]);
+        if let Some(LayerHit::Annotation { index, .. }) = routed {
+            if self.chart_selection()?.is_some() || self.chart_size_legend_selection()?.is_some() {
                 self.set_chart_selection(None)?;
             }
             self.set_selected_annotation(Some(index));
@@ -886,6 +889,18 @@ impl ChartCtx<'_> {
             return Ok(true);
         }
 
+        // The size legend lies above the chart's own elements (#798): it
+        // is selected and dragged as a whole, without snapping.
+        if let Some(LayerHit::SizeLegend(part)) = routed {
+            if self.chart_size_legend_selection()? != Some(part) {
+                self.set_chart_size_legend_selection(Some(part))?;
+            }
+            self.set_selected_annotation(None);
+            self.c.resizing = None;
+            self.c.dragging = true;
+            self.c.drag_snap = renderer::layout::DragSnap::off();
+            return Ok(true);
+        }
         let new_sel = self.c.hitmap.hit_test(
             &display_config,
             &CpuTextMeasure::for_style(&display_config.draw_style),
@@ -898,7 +913,7 @@ impl ChartCtx<'_> {
                 .get(id)
                 .is_some_and(|el| el.as_draggable().is_some())
         });
-        if new_sel != selected {
+        if new_sel != selected || self.chart_size_legend_selection()?.is_some() {
             self.set_chart_selection(new_sel)?;
         }
         if new_sel.is_some() || routes_annotations {
@@ -949,6 +964,12 @@ impl ChartCtx<'_> {
                 && dy.is_finite()
             {
                 self.move_annotation(index, dx, dy, self.c.resizing)?;
+            }
+            return Ok(());
+        }
+        if let Some(part) = self.chart_size_legend_selection()? {
+            if self.c.dragging && dx.is_finite() && dy.is_finite() {
+                self.move_size_legend(part, dx, dy)?;
             }
             return Ok(());
         }
@@ -1016,6 +1037,25 @@ impl ChartCtx<'_> {
                 self.drag_chart_config(config)?;
             }
             self.show_snap_guides(self.c.drag_snap.guides())?;
+        }
+        Ok(())
+    }
+
+    /// Move `part` of the size legend by a display delta (#798): the
+    /// document moves through [`renderer::Config::nudge_size_legend`],
+    /// which reads the series the legend explains.
+    fn move_size_legend(
+        &mut self,
+        part: renderer::size_legend::SizeLegendPart,
+        dx: f32,
+        dy: f32,
+    ) -> Result<(), JsValue> {
+        let (dx, dy) = self.display_delta_to_document(dx, dy)?;
+        let mut config = self.chart_config()?.clone();
+        let measure = CpuTextMeasure::for_style(&config.draw_style);
+        let moved = config.nudge_size_legend(part, self.chart_series()?, &measure, dx, dy);
+        if moved == NudgeResult::Moved {
+            self.drag_chart_config(config)?;
         }
         Ok(())
     }
@@ -1142,7 +1182,7 @@ impl ChartCtx<'_> {
     }
 
     pub(crate) fn clear_selection(&mut self) -> Result<(), JsValue> {
-        if self.chart_selection()?.is_some() {
+        if self.chart_selection()?.is_some() || self.chart_size_legend_selection()?.is_some() {
             self.set_chart_selection(None)?;
         }
         self.set_selected_annotation(None);
@@ -1167,7 +1207,9 @@ impl ChartCtx<'_> {
     }
 
     pub(crate) fn has_selection(&self) -> Result<bool, JsValue> {
-        Ok(self.chart_selection()?.is_some() || self.c.selected_annotation.is_some())
+        Ok(self.chart_selection()?.is_some()
+            || self.chart_size_legend_selection()?.is_some()
+            || self.c.selected_annotation.is_some())
     }
 }
 

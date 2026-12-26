@@ -99,18 +99,25 @@ impl Renderer {
     /// axis' piece frames to whole logical pixels, then scale, so a 2x
     /// raster is the 1x raster doubled, and its text is hinted only at 1x
     /// (#357). The view keeps the scale for [`Self::refresh_axis`].
+    ///
+    /// A `Chart` names no series, so the size legend (#798), which reads its
+    /// series' size map, is drawn by the first [`Self::prepare`] that is
+    /// given them, and by registered charts' frames and exports.
     pub fn create_chart_view(
         &self,
         chart: &Chart,
         panel_rect: Rect,
         options: ViewOptions,
     ) -> Result<ChartView> {
-        self.create_chart_view_scaled(chart, panel_rect, options.display_scale)
+        self.create_chart_view_scaled(chart, &[], panel_rect, options.display_scale)
     }
 
+    /// [`Self::create_chart_view`] with the chart's series, borrowed for the
+    /// size legend (#798).
     pub(in crate::renderer) fn create_chart_view_scaled(
         &self,
         chart: &Chart,
+        series: &[crate::data_config::SeriesConfig],
         panel_rect: Rect,
         scale: f32,
     ) -> Result<ChartView> {
@@ -118,11 +125,18 @@ impl Renderer {
         let panels = expand_for_render(chart.config())?;
         let places = panel_places(chart.config(), &panels, panel_rect);
         let font_generation = crate::text_render::font_generation();
-        let mut view =
-            self.create_panel_view(&panels[0], panel_rect, false, font_generation, scale)?;
+        let mut view = self.create_panel_view(
+            &panels[0],
+            series,
+            panel_rect,
+            false,
+            font_generation,
+            scale,
+        )?;
         for (panel, place) in panels[1..].iter().zip(&places[1..]) {
             view.overlay_views.push(self.create_panel_view(
                 panel,
+                series,
                 place.rect,
                 !place.draws_backdrop,
                 font_generation,
@@ -175,6 +189,7 @@ impl Renderer {
     pub(in crate::renderer) fn create_panel_view(
         &self,
         config: &Config,
+        series: &[crate::data_config::SeriesConfig],
         panel_rect: Rect,
         overlay: bool,
         font_generation: u64,
@@ -187,7 +202,7 @@ impl Renderer {
         // Milkyway style gets a transparent grid: the backdrop is the base
         // panel's.
         let (grid_rgba, dec_rgba, tick_warnings) =
-            raster_panel_layers(config, overlay, &[], true, scale)?;
+            raster_panel_layers(config, series, overlay, &[], true, scale)?;
         let grid = self.create_layer_texture(&grid_rgba, w, h)?;
         let decoration = self.create_layer_texture(&dec_rgba, w, h)?;
 
@@ -248,6 +263,7 @@ impl Renderer {
             overlay_views: Vec::new(),
             raster_key: Some(PanelRasterKey::new(
                 config,
+                series,
                 &[],
                 font_generation,
                 panel_rect,
@@ -464,6 +480,7 @@ impl Renderer {
     /// parts on the document's active layer, the same box
     /// [`Self::selection_box`] returns for host UI. An id no element of the
     /// active layer has draws nothing. The view's display scale is kept.
+    /// The size legend is drawn as [`Self::create_chart_view`] says.
     pub fn refresh_axis(
         &mut self,
         view: &mut ChartView,
@@ -475,6 +492,7 @@ impl Renderer {
         let result = self.refresh_axis_with_selection_unreported(
             view,
             chart,
+            &[],
             panel_rect,
             options.selected,
             scale,
@@ -482,10 +500,13 @@ impl Renderer {
         self.reported(result)
     }
 
+    /// [`Self::refresh_axis`] with the chart's series, borrowed for the
+    /// size legend (#798), and the selected element by id.
     pub(super) fn refresh_axis_with_selection_unreported(
         &mut self,
         view: &mut ChartView,
         chart: &Chart,
+        series: &[crate::data_config::SeriesConfig],
         panel_rect: Rect,
         selected: Option<&str>,
         scale: f32,
@@ -496,7 +517,20 @@ impl Renderer {
         view.display_scale = scale;
         // The drag in progress shows its snap guides with the box (#440).
         let selection: Vec<crate::select::SelectionBox> = selected
-            .and_then(|id| self.selection_box(chart, id))
+            .and_then(
+                |id| match crate::size_legend::SizeLegendPart::from_element_id(id) {
+                    // The size legend reads its series (#798), measured at the
+                    // scale the view draws it.
+                    Some(part) => crate::chrome::size_legend_selection_box(
+                        chart.config(),
+                        series,
+                        part,
+                        &crate::text_render::CpuTextMeasure::for_style(&chart.config().draw_style),
+                        scale,
+                    ),
+                    None => self.selection_box(chart, id),
+                },
+            )
             .map(|selection| selection.with_snap_guides(chart.snap_guides()))
             .into_iter()
             .collect();
@@ -512,6 +546,7 @@ impl Renderer {
             let place = &places[index];
             let layer = self.create_panel_view(
                 &panels[index],
+                series,
                 place.rect,
                 !place.draws_backdrop,
                 font_generation,
@@ -532,6 +567,7 @@ impl Renderer {
             self.refresh_panel_view(
                 layer_view,
                 panel,
+                series,
                 places[index].rect,
                 &routed[index],
                 !places[index].draws_backdrop,
@@ -589,6 +625,7 @@ impl Renderer {
         &mut self,
         view: &mut ChartView,
         config: &Config,
+        series: &[crate::data_config::SeriesConfig],
         panel_rect: Rect,
         selection: &[crate::select::SelectionBox],
         overlay: bool,
@@ -607,7 +644,14 @@ impl Renderer {
             &view.transform_buffer,
             config,
         )?;
-        let key = PanelRasterKey::new(config, selection, font_generation, panel_rect, scale);
+        let key = PanelRasterKey::new(
+            config,
+            series,
+            selection,
+            font_generation,
+            panel_rect,
+            scale,
+        );
         if view.raster_key.as_ref() == Some(&key) {
             // Same raster: the revisions still advance so a token prepared
             // before this call is retired, exactly as for a real rewrite.
@@ -630,7 +674,7 @@ impl Renderer {
         // instead of a grid raster.
         let backdrop = matches!(config.draw_style, DrawStyle::Milkyway(_)) && !overlay;
         let (grid_rgba, dec_rgba, tick_warnings) =
-            raster_panel_layers(config, overlay, selection, !backdrop, scale)?;
+            raster_panel_layers(config, series, overlay, selection, !backdrop, scale)?;
         if view.panel_rect != panel_rect {
             view.advance_stream_revision()?;
         }

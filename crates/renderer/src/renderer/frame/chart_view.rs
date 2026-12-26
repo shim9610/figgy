@@ -145,6 +145,26 @@ pub(in crate::renderer) struct PanelRasterKey {
     /// The display or export scale the raster snapped its piece frames on
     /// (#205).
     pub(in crate::renderer) scale: f32,
+    /// What the size legend (#798) drew from its series: the size map,
+    /// marker shape and colour, configuration only. A series edit moves it
+    /// without a config edit.
+    pub(in crate::renderer) size_legend: SizeLegendKey,
+}
+
+/// The series settings a drawn size legend read ([`PanelRasterKey`]).
+pub(in crate::renderer) type SizeLegendKey = Option<(
+    crate::data_config::PointSizeMap,
+    crate::data_config::ScatterShape,
+    crate::Color,
+)>;
+
+/// The size legend key of `config` drawn with `series`.
+pub(in crate::renderer) fn size_legend_key(
+    config: &Config,
+    series: &[crate::data_config::SeriesConfig],
+) -> SizeLegendKey {
+    crate::chrome::size_legend_markers(config, series)
+        .map(|(map, shape, color)| (map.clone(), shape.clone(), color))
 }
 
 impl PanelRasterKey {
@@ -152,6 +172,7 @@ impl PanelRasterKey {
     /// part of the axis key: an annotation edit keeps every panel's cache.
     pub(in crate::renderer) fn new(
         config: &Config,
+        series: &[crate::data_config::SeriesConfig],
         selection: &[crate::select::SelectionBox],
         font_generation: u64,
         panel_rect: Rect,
@@ -159,12 +180,14 @@ impl PanelRasterKey {
     ) -> Self {
         let mut config = config.clone();
         config.annotations = crate::AnnotationLayer::empty();
+        let size_legend = size_legend_key(&config, series);
         Self {
             config,
             selection: selection.to_vec(),
             font_generation,
             panel_rect,
             scale,
+            size_legend,
         }
     }
 }
@@ -218,21 +241,41 @@ impl ChartView {
     /// config the view was last refreshed with (the display config of a
     /// scaled view) and `hit_map` its [`crate::HitMap::for_active_layer`] map, so
     /// both maps measure in the same pixels.
+    ///
+    /// The size legend (#798) lies above the chart's own elements on the
+    /// base layer: `series` are the chart's series, borrowed for it, and it
+    /// is measured at the view's display scale, as it was drawn.
     pub fn hit_test_active_layer(
         &self,
         config: &Config,
+        series: &[crate::data_config::SeriesConfig],
         hit_map: &crate::HitMap,
         position: [f32; 2],
     ) -> Option<crate::annotation::LayerHit> {
-        self.annotation_map
-            .route(config.active_layer(), &config.annotations, position, || {
-                hit_map.hit_test(
-                    config,
-                    &crate::CpuTextMeasure::for_style(&config.draw_style),
-                    position[0],
-                    position[1],
-                )
-            })
+        let measure = crate::CpuTextMeasure::for_style(&config.draw_style);
+        if let Some(hit) =
+            self.annotation_map
+                .route(config.active_layer(), &config.annotations, position, || {
+                    None
+                })
+        {
+            return Some(hit);
+        }
+        if config.active_layer() == crate::LayerRef::Base
+            && let Some(part) = crate::chrome::size_legend_hit(
+                config,
+                series,
+                &measure,
+                self.display_scale,
+                position[0],
+                position[1],
+            )
+        {
+            return Some(crate::annotation::LayerHit::SizeLegend(part));
+        }
+        hit_map
+            .hit_test(config, &measure, position[0], position[1])
+            .map(crate::annotation::LayerHit::Element)
     }
 
     /// The annotation whose selection box the overlay currently carries, as

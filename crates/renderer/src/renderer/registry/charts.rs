@@ -342,6 +342,7 @@ impl Renderer {
                 series,
                 prepared_styles: None,
                 selected: None,
+                size_legend_selected: None,
                 snap_guides: crate::layout::SnapGuides::NONE,
                 stream_auto_fit_padding: None,
                 revisions: ChartRevisions::initial(chart_revision),

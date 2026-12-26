@@ -2981,7 +2981,7 @@ fn chrome_layers(config: &Config) -> (Vec<u8>, Vec<u8>) {
     let (w, h) = (config.chart_area.0.width, config.chart_area.0.height);
     let mut below = Canvas::new(w, h).unwrap();
     let mut above = Canvas::new(w, h).unwrap();
-    draw_layers(Some(&mut below), Some(&mut above), config, 1.0).unwrap();
+    draw_layers(Some(&mut below), Some(&mut above), config, &[], 1.0).unwrap();
     (below.into_rgba(), above.into_rgba())
 }
 

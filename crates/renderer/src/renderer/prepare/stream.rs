@@ -243,6 +243,13 @@ impl PrepareContext<'_> {
                 kind: crate::RuleKind::StreamedAxisPlace,
             });
         }
+        // Streaming is not extended to the size legend (#798, rule 8).
+        if config.size_legend.is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedSizeLegend,
+            });
+        }
         // A fill between two series needs index-aligned chunks of two streams,
         // which nonresident streaming cannot guarantee, and a stepped line's
         // arc prefix is not part of the streamed canonical scan. Both are

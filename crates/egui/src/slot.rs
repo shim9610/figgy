@@ -57,6 +57,33 @@ impl Target {
         }
     }
 
+    pub(crate) fn size_legend_selection(
+        self,
+        renderer: &Renderer,
+    ) -> renderer::Result<Option<renderer::size_legend::SizeLegendPart>> {
+        match self {
+            Self::Chart(id) => renderer
+                .chart(id)
+                .map(|chart| chart.size_legend_selection()),
+            Self::Monotonic(id) => renderer
+                .monotonic_chart_ref(id)
+                .map(|chart| chart.size_legend_selection()),
+        }
+    }
+
+    pub(crate) fn set_size_legend_selection(
+        self,
+        renderer: &mut Renderer,
+        part: Option<renderer::size_legend::SizeLegendPart>,
+    ) -> renderer::Result<()> {
+        match self {
+            Self::Chart(id) => renderer.chart_mut(id)?.set_size_legend_selection(part),
+            Self::Monotonic(id) => renderer
+                .monotonic_chart(id)?
+                .set_size_legend_selection(part),
+        }
+    }
+
     pub(crate) fn set_snap_guides(
         self,
         renderer: &mut Renderer,
@@ -374,6 +401,8 @@ pub(crate) enum Gesture {
     },
     /// A bar's (or box's, range bar's, radar vertex's) value label.
     ValueLabel,
+    /// A part of the size legend (#798), which reads its series.
+    SizeLegend(renderer::size_legend::SizeLegendPart),
     /// A drag on the plot that pans the view.
     Pan,
     /// A press on the plot: a drag moves the plot area (`data_area`), a

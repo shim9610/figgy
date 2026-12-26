@@ -163,6 +163,20 @@ impl SelectionBox {
         self.guides
     }
 
+    /// The selection box of a drawn rectangle `bounds`: padded by
+    /// [`SELECTION_PADDING`], without handles.
+    pub(crate) fn of_bounds(bounds: RectF) -> Self {
+        SelectionBox {
+            rect: bounds.expanded(SELECTION_PADDING),
+            color: SELECTION_COLOR,
+            stroke_width: SELECTION_STROKE_WIDTH,
+            handles: Vec::new(),
+            outline: SelectionOutline::Rect,
+            ring: None,
+            guides: crate::layout::SnapGuides::NONE,
+        }
+    }
+
     /// This box with the snap guides of the drag in progress.
     pub fn with_snap_guides(mut self, guides: crate::layout::SnapGuides) -> Self {
         self.guides = guides;

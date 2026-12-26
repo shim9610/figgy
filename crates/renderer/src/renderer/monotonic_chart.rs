@@ -155,6 +155,11 @@ impl<'r> MonotonicChartRef<'r> {
         self.state.selected
     }
 
+    /// The selected part of the size legend (#798).
+    pub fn size_legend_selection(&self) -> Option<crate::size_legend::SizeLegendPart> {
+        self.state.size_legend_selected
+    }
+
     /// The series whose group was never supplied: they draw nothing until
     /// its first [`MonotonicChart::set_monotonic`].
     pub fn needs_source(&self) -> Result<Vec<MonotonicSourceNeed>> {
@@ -355,6 +360,15 @@ impl MonotonicChart<'_> {
     /// Selects a chart element ([`ChartMut::set_selection`]).
     pub fn set_selection(&mut self, selected: Option<HitId>) -> Result<()> {
         self.renderer.set_chart_selection(self.id, selected)
+    }
+
+    /// Selects a part of the size legend
+    /// ([`ChartMut::set_size_legend_selection`], #798).
+    pub fn set_size_legend_selection(
+        &mut self,
+        part: Option<crate::size_legend::SizeLegendPart>,
+    ) -> Result<()> {
+        self.renderer.set_chart_size_legend_selection(self.id, part)
     }
 
     /// Shows the snap guides of the decoration drag in progress with the

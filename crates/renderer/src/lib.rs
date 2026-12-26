@@ -190,7 +190,8 @@ pub use ::model::{
 };
 pub use ::model::{
     bounded_sources, box_plot, boxplot, categorical, color, colormap, config, coordinates,
-    data_config, drag, format, layout, legend, line, preset, resize, select, text, tick, validate,
+    data_config, drag, format, layout, legend, line, preset, resize, select, size_legend, text,
+    tick, validate,
 };
 // The sink types, at the root for the renderer's own modules and tests; hidden
 // like `sink` itself.

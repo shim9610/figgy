@@ -1030,6 +1030,7 @@ fn below_places(document: &Config, panels: &[Config], index: usize) -> bool {
     // Only the count matters here, so the frame snap's scale is unused.
     emit_chart_chrome(
         panel,
+        &[],
         &crate::text_render::CpuTextMeasure::for_style(&panel.draw_style),
         &mut SlotFilter {
             slot: Slot::Below,
@@ -1235,6 +1236,7 @@ fn annotation_request(document: &Config) -> RasterRequest<'_> {
 pub(crate) fn emit_pass(
     document: &Config,
     panels: &[Config],
+    series: &[SeriesConfig],
     pass: &Pass,
     sink: &mut dyn Sink,
     scale: f32,
@@ -1252,6 +1254,7 @@ pub(crate) fn emit_pass(
             }
             emit_chart_chrome(
                 panel,
+                series,
                 &crate::text_render::CpuTextMeasure::for_style(&panel.draw_style),
                 &mut SlotFilter { slot, inner: sink },
                 scale,
@@ -1290,6 +1293,7 @@ fn write_pass(
     out: &mut dyn VectorOut,
     document: &Config,
     panels: &[Config],
+    series: &[SeriesConfig],
     pass: &Pass,
     scale: f32,
 ) -> Result<()> {
@@ -1323,7 +1327,7 @@ fn write_pass(
             clip,
         )
         .carrying(scale);
-        emit_pass(document, panels, pass, &mut sink, scale);
+        emit_pass(document, panels, series, pass, &mut sink, scale);
         sink.error.map_or(Ok(()), Err)
     })();
     out.pop_clip();
@@ -1627,6 +1631,7 @@ impl DocumentWriter {
                     out,
                     frame.chart.config(),
                     frame.panels(),
+                    series,
                     &pass,
                     frame.scale,
                 )?,
@@ -2235,7 +2240,7 @@ pub fn written_document_parts(
                 let clip = pass_clip(&document, &panels, &pass);
                 let mut twin =
                     PartsTwin::new(out, FontPolicy::for_style(style), [0.0, 0.0], 1.0, clip);
-                emit_pass(&document, &panels, &pass, &mut twin, scale);
+                emit_pass(&document, &panels, series, &pass, &mut twin, scale);
             }
         }
     }
@@ -2346,7 +2351,7 @@ mod tests {
         let mut passes = Passes::new();
         while let Some(pass) = passes.next(config, panels) {
             if !matches!(pass, Pass::Data(_)) {
-                write_pass(&mut out, config, panels, &pass, 1.0).unwrap();
+                write_pass(&mut out, config, panels, &[], &pass, 1.0).unwrap();
             }
         }
         out.finish()
@@ -2381,7 +2386,7 @@ mod tests {
         let mut passes = Passes::new();
         while let Some(pass) = passes.next(&config, panels) {
             if !matches!(pass, Pass::Data(_)) {
-                write_pass(&mut out, &config, panels, &pass, 1.0).unwrap();
+                write_pass(&mut out, &config, panels, &[], &pass, 1.0).unwrap();
             }
         }
         let pdf = out.finish().unwrap();
@@ -2615,9 +2620,16 @@ mod tests {
                                 "the overlay covers the document"
                             );
                         }
-                        emit_pass(&placed, slice, &pass, &mut PaintCount::default(), scale);
-                        write_pass(&mut svg, &placed, slice, &pass, scale).unwrap();
-                        write_pass(&mut pdf, &placed, slice, &pass, scale).unwrap();
+                        emit_pass(
+                            &placed,
+                            slice,
+                            &[],
+                            &pass,
+                            &mut PaintCount::default(),
+                            scale,
+                        );
+                        write_pass(&mut svg, &placed, slice, &[], &pass, scale).unwrap();
+                        write_pass(&mut pdf, &placed, slice, &[], &pass, scale).unwrap();
                     }
                     assert_eq!(data_end, n);
                     assert_eq!(above, n);
