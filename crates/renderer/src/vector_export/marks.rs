@@ -1922,7 +1922,7 @@ fn write_cells(out: &mut dyn VectorOut, chunk: &[u8], records: u32, viewport: Ma
     let mut open: Option<Color> = None;
     let mut run: Option<CellRun> = None;
     for i in 0..records as usize {
-        let at = header + i * 3;
+        let at = header + i * RECORD_VEC4S;
         let rect = vec4(chunk, at);
         let color = straight(vec4(chunk, at + 1));
         let index = vec4_u32(chunk, at + 2);
