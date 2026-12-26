@@ -94,7 +94,7 @@ pub use select::{
 pub use text::{MeasureText, TextAlign, TextExtents};
 
 pub mod material;
-pub use material::Material;
+pub use material::{FillPattern, FillPatternKind, Material};
 
 pub use categorical::CategoricalChart;
 pub use radial::{

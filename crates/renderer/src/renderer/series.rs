@@ -1331,6 +1331,8 @@ pub(super) fn category_bar_params<'c>(
     params.group_width = groups.group_width.clamp(0.0, 1.0);
     params.corner_radius_px = bars.style.corner_radius.max(0.0) * display_scale;
     params.emphasis = bars.style.emphasis_brightness;
+    [params.pattern, params.pattern_color] =
+        data_render::fill_pattern_lanes(bars.style.pattern.as_ref());
     params.scale = display_scale;
     params.seed = crate::sketch::fnv1a(&series.series_id);
     params.slot_half = data_render::CATEGORY_SLOT_HALF;
@@ -1927,6 +1929,8 @@ pub(super) fn range_bar_params<'c>(
     params.group_width = groups.group_width.clamp(0.0, 1.0);
     params.corner_radius_px = bars.style.corner_radius.max(0.0) * display_scale;
     params.emphasis = bars.style.emphasis_brightness;
+    [params.pattern, params.pattern_color] =
+        data_render::fill_pattern_lanes(bars.style.pattern.as_ref());
     params.scale = display_scale;
     params.seed = crate::sketch::fnv1a(&series.series_id);
     // A genomic value axis (#645): the segment column of the axis the

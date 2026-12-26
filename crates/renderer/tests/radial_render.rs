@@ -1170,6 +1170,9 @@ fn radial_ssot_fields_are_explicit() {
         hover_brightness: _,
         gloss: _,
         texture_angle_degrees: _,
+        // GPU appearance (#790): the sector record, rebuilt on every
+        // prepare; not on the label raster (`label_raster_key`).
+        pattern: _,
     } = model::internal::fields::radial_style(&RadialStyle::default());
     let model::internal::fields::RadialSliceFields {
         label: _,
@@ -2245,4 +2248,67 @@ fn radial_vector_export_refuses_data_marks() {
         .export_svg((320, 240), renderer::ExportOptions::document(1.0))
         .block_on()
         .unwrap();
+}
+
+/// A radial chart's fill pattern (#790): a coloured pattern draws its
+/// colour over the slices at 1x and 2x, covering about four times the
+/// pixels at 2x (spacing and size are in logical pixels), and a chart
+/// without one draws none.
+#[test]
+fn radial_fill_patterns_draw_in_logical_pixels() {
+    use renderer::{FillPattern, FillPatternKind};
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut r = harness::RadialHost::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    // The dots' coverage: the slices have no green, so a pixel's green over
+    // the pattern's (204) is how much of it a dot covers.
+    let green = |img: &renderer::RasterImage| {
+        img.rgba
+            .chunks_exact(4)
+            // Inside a slice: one channel is (nearly) zero, unlike the
+            // white ground and its antialiased edge.
+            .filter(|p| p[..3].iter().min().is_some_and(|&c| c < 30))
+            .map(|p| f64::from(p[1]) / 204.0)
+            .sum::<f64>()
+            .round() as usize
+    };
+    let plain = chart();
+    let img = r
+        .radial_with(&plain)
+        .export_rgba((320, 320), renderer::ExportOptions::document(1.0))
+        .block_on()
+        .unwrap();
+    assert!(green(&img) < 20, "no pattern, no green: {}", green(&img));
+    let pattern = FillPattern::new(FillPatternKind::Dots)
+        .with_spacing(8.0)
+        .with_line_width(3.0)
+        .with_color(Some(Color::new(0.0, 0.8, 0.0, 1.0)));
+    let style = plain.style.clone().with_pattern(Some(pattern));
+    let patterned = chart().with_style(style);
+    let mut counts = Vec::new();
+    for scale in [1.0f32, 2.0] {
+        let img = r
+            .radial_with(&patterned)
+            .export_rgba((320, 320), renderer::ExportOptions::document(scale))
+            .block_on()
+            .unwrap();
+        harness::save_png(&format!("radial_fill_pattern_{scale}x"), &img);
+        counts.push(green(&img));
+    }
+    assert!(counts[0] > 200, "dots at 1x: {counts:?}");
+    let ratio = counts[1] as f32 / counts[0] as f32;
+    assert!((3.0..5.0).contains(&ratio), "dots at 1x and 2x: {counts:?}");
+    // The pattern changes no coverage: every pick over a grid names what
+    // it names without the pattern.
+    let plain_frame = r.radial_with(&plain).prepare((320, 320), 1.0).unwrap();
+    let frame = r.radial_with(&patterned).prepare((320, 320), 1.0).unwrap();
+    let mut hits = 0;
+    for y in (8..312).step_by(5) {
+        for x in (8..312).step_by(5) {
+            let p = [x as f32 + 0.5, y as f32 + 0.5];
+            let want = pick(&plain_frame, p);
+            hits += usize::from(want.is_some());
+            assert_eq!(pick(&frame, p), want, "pick at {x},{y}");
+        }
+    }
+    assert!(hits > 100, "the grid crosses the slices: {hits}");
 }

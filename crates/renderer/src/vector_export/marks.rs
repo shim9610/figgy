@@ -22,7 +22,7 @@ use crate::error::{FiggyError, Result};
 use crate::layout::{Rect, RectF};
 use crate::sketch::PathSegment;
 
-use super::{EMPTY_BOUNDS, Emphasis, PathPaint, VectorOut};
+use super::{EMPTY_BOUNDS, Emphasis, FillTile, PathPaint, VectorOut};
 
 /// The size of the chunk the GPU writes marks into and the export reads
 /// back, header included: the most memory a vector export with data marks
@@ -54,15 +54,15 @@ pub(crate) enum ChunkKind {
     /// The quads of error bars, each in its own colour, and of histogram
     /// bins, their envelope and their picked outlines.
     Quads,
-    /// Rounded bar bodies (`bar_emit_body`, two records each): category
-    /// bars with their fill and outline.
+    /// Rounded bar bodies (`bar_emit_body`'s two records and a shape
+    /// record each): category bars with their fill, pattern and outline.
     BarBodies,
     /// Rounded bar bodies' picked highlights, three records each: the
     /// inside ring, the emphasis and the body's fill; the part of the
     /// highlight the chunk writes.
     BarHighlights(HighlightPart),
-    /// Range bars, four records each: the whisker quad, the body and the
-    /// connector quad.
+    /// Range bars, five records each: the whisker quad, the body, the
+    /// connector quad and the body's shape record.
     RangeBars,
     /// Box plots, `per` records each (`vector_emit_box_plots`): the stem
     /// and cap quads, the body with its notch, the median quad, then the
@@ -359,7 +359,7 @@ impl MarkerOutline {
 
 /// A circle of `radius` at `center` as four cubic arcs, for the writers
 /// without a circle element.
-fn circle_path(center: [f32; 2], radius: f32, segment: &mut dyn FnMut(PathSegment)) {
+pub(crate) fn circle_path(center: [f32; 2], radius: f32, segment: &mut dyn FnMut(PathSegment)) {
     // The cubic that best fits a quarter circle.
     const K: f32 = 0.552_284_8;
     let [cx, cy] = center;
@@ -453,9 +453,9 @@ pub(crate) fn write_chunk(
         ChunkKind::Fills => write_quads(out, chunk, records, viewport, true),
         ChunkKind::Quads => write_quads(out, chunk, records, viewport, false),
         ChunkKind::BarBodies => {
-            for r in (0..records as usize).step_by(2) {
+            for r in (0..records as usize).step_by(3) {
                 if let Some(body) = Body::read(chunk, r, viewport) {
-                    body.write(out);
+                    body.with_notch(chunk, r + 2).write(out);
                 }
             }
         }
@@ -463,10 +463,10 @@ pub(crate) fn write_chunk(
             write_body_highlights(out, chunk, records, viewport, 3, None, part);
         }
         ChunkKind::RangeBars => {
-            for r in (0..records as usize).step_by(4) {
+            for r in (0..records as usize).step_by(5) {
                 write_quads(out, chunk_records(chunk, r, 1), 1, viewport, false);
                 if let Some(body) = Body::read(chunk, r + 1, viewport) {
-                    body.write(out);
+                    body.with_notch(chunk, r + 4).write(out);
                 }
                 write_quads(out, chunk_records(chunk, r + 3, 1), 1, viewport, false);
             }
@@ -548,6 +548,11 @@ struct Body {
     /// Whether the fill keeps its alpha (a box's, `box_body_color`) rather
     /// than drawing opaque (a flat bar's).
     keeps_alpha: bool,
+    /// The fill pattern (#790) from the body's shape record
+    /// (`bar_emit_shape`): its kind (0 for none), whether it has a colour,
+    /// its spacing and line width in render pixels and its premultiplied
+    /// colour.
+    pattern: (u32, bool, f32, f32, [f32; 4]),
 }
 
 impl Body {
@@ -587,6 +592,7 @@ impl Body {
             tail: vec4(chunk, at + 5),
             notch: [0.0; 4],
             keeps_alpha: false,
+            pattern: (0, false, 0.0, 0.0, [0.0; 4]),
         };
         let finite = body
             .rect
@@ -597,15 +603,49 @@ impl Body {
         (finite && rect[2] > rect[0] && rect[3] > rect[1]).then_some(body)
     }
 
-    /// The body with the notch record `r` of a box (`bar_emit_notch`).
+    /// The body with its shape record `r` (`bar_emit_shape`): a box's
+    /// notch, whether the fill keeps its alpha, and the fill pattern.
     fn with_notch(mut self, chunk: &[u8], r: usize) -> Self {
         let at = (HEADER_BYTES / 16) as usize + r * 3;
         let notch = vec4(chunk, at);
         if notch.iter().all(|v| v.is_finite()) && notch[3] > 0.0 {
             self.notch = notch;
         }
-        self.keeps_alpha = vec4(chunk, at + 1)[0].to_bits() == 1;
+        let words = vec4(chunk, at + 1).map(f32::to_bits);
+        self.keeps_alpha = words[0] & 1 != 0;
+        self.pattern = (
+            words[1],
+            words[0] & 2 != 0,
+            f32::from_bits(words[2]),
+            f32::from_bits(words[3]),
+            vec4(chunk, at + 2),
+        );
         self
+    }
+
+    /// The fill pattern's tile over a fill of `fill` (straight) at
+    /// `opacity` (#790), as `fill_pattern_apply` colours it: the pattern's
+    /// own colour, or the automatic contrast of the fill. `None` for a
+    /// body without a pattern.
+    fn tile(&self, fill: Color, opacity: f32) -> Option<FillTile> {
+        let (kind, has_color, spacing, width, color) = self.pattern;
+        if kind == 0 {
+            return None;
+        }
+        let ink = if has_color {
+            straight(color)
+        } else {
+            crate::data_render::fill_pattern_auto_ink(fill)
+        };
+        let k = self.width_scale();
+        let tile = FillTile {
+            kind,
+            spacing: spacing * k,
+            width: width * k,
+            origin: self.origin,
+            color: Color::new(ink.r, ink.g, ink.b, ink.a * fill.a.min(1.0) * opacity),
+        };
+        tile.is_drawn().then_some(tile)
     }
 
     /// Export pixels per render pixel, for a width.
@@ -684,6 +724,11 @@ impl Body {
         out.begin_path(PathPaint::Fill(fill));
         self.outline_path(&mut |s| out.segment(s));
         out.end_path();
+        if let Some(tile) = self.tile(fill, 1.0) {
+            out.begin_path(PathPaint::Pattern(tile));
+            self.outline_path(&mut |s| out.segment(s));
+            out.end_path();
+        }
         if let Some((ring, band)) = ring {
             self.stroke_outline(out, ring, band);
         }
@@ -745,6 +790,15 @@ impl Body {
     fn write(&self, out: &mut dyn VectorOut) {
         let (fill, ring) = self.colours(self.paint, self.extra);
         let band = self.width > 0.0 && self.extra[3] > 0.0;
+        // A fill pattern (#790) lies over the whole fill and under the
+        // outline band, which the draw mixes over it by the outline's own
+        // alpha: the band is then the outline colour over the pattern.
+        let patterned = self.pattern.0 != 0;
+        let ring = if patterned {
+            straight(self.extra)
+        } else {
+            ring
+        };
         if self.notch_points().is_some() {
             self.write_notched(out, fill, band.then_some((ring, self.width)));
             return;
@@ -752,6 +806,25 @@ impl Body {
         let inner = if band { self.inner() } else { None };
         let paint = |out: &mut dyn VectorOut, opacity: f32| {
             let with = |c: Color| Color::new(c.r, c.g, c.b, c.a * opacity);
+            if patterned {
+                out.begin_path(PathPaint::Fill(with(fill)));
+                rounded_rect(out, self.rect, self.radii, false);
+                out.end_path();
+                if let Some(tile) = self.tile(fill, opacity) {
+                    out.begin_path(PathPaint::Pattern(tile));
+                    rounded_rect(out, self.rect, self.radii, false);
+                    out.end_path();
+                }
+                if band {
+                    out.begin_path(PathPaint::Fill(with(ring)));
+                    rounded_rect(out, self.rect, self.radii, false);
+                    if let Some((rect, radii)) = inner {
+                        rounded_rect(out, rect, radii, true);
+                    }
+                    out.end_path();
+                }
+                return;
+            }
             match (band, inner) {
                 // The band covers the body: all of it is the band.
                 (true, None) => {

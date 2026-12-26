@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 135;
+pub const FRAGMENT_COUNT: usize = 136;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -136,6 +136,7 @@ fragment_table!(
     "data_render/common/field_paint.wgsl",
     "data_render/common/field_polar.wgsl",
     "data_render/common/field_polar_basic.wgsl",
+    "data_render/common/fill_pattern.wgsl",
     "data_render/common/genomic.wgsl",
     "data_render/common/genomic_draw_binding.wgsl",
     "data_render/common/grid_pair.wgsl",
@@ -1512,6 +1513,7 @@ mod tests {
             ("MATERIAL_HATCH", dr::MATERIAL_HATCH),
             ("MATERIAL_PEARL", dr::MATERIAL_PEARL),
             ("BAR_STYLE_MASK_MATERIAL", dr::BAR_STYLE_MASK_MATERIAL),
+            ("BAR_STYLE_MASK_PATTERN", dr::BAR_STYLE_MASK_PATTERN),
             ("CATEGORY_BAR_MODE_GROUPED", dr::CATEGORY_BAR_MODE_GROUPED),
             ("CATEGORY_BAR_MODE_STACKED", dr::CATEGORY_BAR_MODE_STACKED),
             ("CATEGORY_BAR_MODE_PERCENT", dr::CATEGORY_BAR_MODE_PERCENT),
@@ -1748,6 +1750,32 @@ mod tests {
         };
     }
 
+    /// A tile matrix reads the bar style map's slots as glyphs (#648): its
+    /// `TileGlyphSlot` keeps the slot's stride, so a slot that grows
+    /// (#790) grows the glyph too.
+    #[cfg(feature = "tile_matrix")]
+    #[test]
+    fn tile_glyph_slots_keep_the_bar_slot_stride() {
+        let source = super::module("tile_matrix").unwrap();
+        let module = parse("tile_matrix", &source);
+        let span = module
+            .types
+            .iter()
+            .find_map(|(_, ty)| match &ty.inner {
+                wgpu::naga::TypeInner::Struct { span, .. }
+                    if ty.name.as_deref() == Some("TileGlyphSlot") =>
+                {
+                    Some(*span as usize)
+                }
+                _ => None,
+            })
+            .expect("TileGlyphSlot");
+        assert_eq!(
+            span,
+            std::mem::size_of::<crate::data_render::BarStyleSlotGpu>()
+        );
+    }
+
     /// Every uniform and storage struct the Rust side mirrors has, in the
     /// WGSL module that declares it, the same member names at the same byte
     /// offsets (as naga lays the struct out) and the same size as the
@@ -1819,6 +1847,8 @@ mod tests {
                     outline_color,
                     effects,
                     light,
+                    pattern,
+                    pattern_color,
                 }
             )
             .with(module, "Sector")
@@ -1991,10 +2021,13 @@ mod tests {
                     params,
                     material,
                     finish,
+                    pattern,
+                    pattern_color,
                 }
             ),
             mirror!("bar", "BarStyleOverride", BarStyleOverrideGpu {
                 bin_index, fill_color_premul, border_color_premul, params, material, finish,
+                pattern, pattern_color,
             }; "_pad0" = _pad + 0, "_pad1" = _pad + 4, "_pad2" = _pad + 8),
             meta("bar", "BarStyleMapMeta"),
             mirror!(
@@ -2019,6 +2052,8 @@ mod tests {
                     slots,
                     genomic_segment,
                     category_order,
+                    pattern,
+                    pattern_color,
                 }; "_reserved2" = _reserved + 0
             ),
             transform("bar", "Transform"),

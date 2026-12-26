@@ -24,6 +24,7 @@ pub(crate) const BAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cra
     "data_render/common/projection.wgsl",
     "data_render/common/data_pick.wgsl",
     "data_render/common/material.wgsl",
+    "data_render/common/fill_pattern.wgsl",
     "data_render/common/bounded_shading.wgsl",
     "data_render/common/radial_sector.wgsl",
     "data_render/common/column_lanes.wgsl",
@@ -62,6 +63,7 @@ pub(crate) const RANGE_BAR_GENOMIC_SHADER_BY_SET: crate::shader_assembly::Assemb
     "data_render/common/projection.wgsl",
     "data_render/common/data_pick.wgsl",
     "data_render/common/material.wgsl",
+    "data_render/common/fill_pattern.wgsl",
     "data_render/common/bounded_shading.wgsl",
     "data_render/common/radial_sector.wgsl",
     "data_render/common/column_lanes.wgsl",
@@ -94,6 +96,7 @@ pub(crate) const BAR_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet 
     "data_render/common/projection.wgsl",
     "data_render/common/data_pick.wgsl",
     "data_render/common/material.wgsl",
+    "data_render/common/fill_pattern.wgsl",
     "data_render/common/bounded_shading.wgsl",
     "data_render/common/radial_sector.wgsl",
     "data_render/common/column_lanes.wgsl",
@@ -496,7 +499,7 @@ pub(crate) const CATEGORY_BAR_MODE_PERCENT: u32 = 2;
 /// lane table's (group 3 binding 10), sized by the group, so any number of
 /// series fits.
 ///
-/// GPU twin: `category_bars.wgsl::CategoryBarParams`, 48 B.
+/// GPU twin: `category_bars.wgsl::CategoryBarParams`, 112 B.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct CategoryBarParamsGpu {
@@ -548,9 +551,13 @@ pub struct CategoryBarParamsGpu {
     /// start at lane 0, which holds its header).
     pub category_order: u32,
     pub _reserved: u32,
+    /// The series' fill pattern (#790): `fill_pattern_lanes`.
+    pub pattern: [f32; 4],
+    /// The pattern's premultiplied colour when `pattern[3]` is 1.
+    pub pattern_color: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<CategoryBarParamsGpu>() == 80);
+const _: () = assert!(std::mem::size_of::<CategoryBarParamsGpu>() == 112);
 
 #[cfg(feature = "bar")]
 impl CategoryBarParamsGpu {

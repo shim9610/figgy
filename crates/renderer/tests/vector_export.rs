@@ -303,6 +303,62 @@ fn every_catalogue_scene_reads_back_as_its_emitted_parts_within_budget() {
     eprintln!("{report}");
 }
 
+// A patterned series' legend swatch (#790) writes its pattern as paths in
+// the legend's text block: every kind, in the SVG and the PDF, reads back
+// as the parts the export was handed, at both scales.
+#[test]
+fn patterned_legend_swatches_read_back() {
+    use renderer::data_config::{CategoryBarSeries, DataRenderType};
+    use renderer::{FillPattern, FillPatternKind};
+    let gpu = gpu();
+    let mut r = renderer(&gpu);
+    let mut scene = scenes::build(&mut r, SceneKind::Categorical, BIG_DATA_POINTS).unwrap();
+    let mut kinds = FillPatternKind::ALL.iter().cycle();
+    let mut patterned = 0;
+    for s in &mut scene.series {
+        if let DataRenderType::CategoryBars(CategoryBarSeries { style, .. }) = &mut s.render_type {
+            let kind = *kinds.next().unwrap();
+            style.pattern = Some(FillPattern::new(kind).with_spacing(5.0));
+            patterned += 1;
+        }
+    }
+    assert!(patterned >= 2, "the scene has bars to pattern");
+    scenes::rebuild_legends(&mut scene.config, &scene.series);
+    let chart = Chart::new(scene.config.clone());
+    let plain_parts = {
+        let mut n = 0;
+        let mut plain = scene.series.clone();
+        for s in &mut plain {
+            if let DataRenderType::CategoryBars(CategoryBarSeries { style, .. }) =
+                &mut s.render_type
+            {
+                style.pattern = None;
+            }
+        }
+        let mut config = scene.config.clone();
+        scenes::rebuild_legends(&mut config, &plain);
+        written_document_parts(&Chart::new(config), &plain, 1.0, &mut |_| n += 1).unwrap();
+        n
+    };
+    let mut parts = 0;
+    written_document_parts(&chart, &scene.series, 1.0, &mut |_| parts += 1).unwrap();
+    assert!(
+        parts > plain_parts + 2 * patterned,
+        "the swatches add their pattern: {parts} parts, {plain_parts} plain"
+    );
+    for scale in SCALES {
+        check_document(
+            &mut r,
+            &format!("patterned swatches at {scale}x"),
+            &chart,
+            &scene.series,
+            &scene.monotonic,
+            scale,
+            0.0,
+        );
+    }
+}
+
 // The sketch stroker's curves and the Milkyway backdrop: a sketch stroke
 // reads back as a curve from near its segment's ends, with the sketch
 // width floor; the backdrop is an image of the panel under its chrome.

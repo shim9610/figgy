@@ -68,6 +68,9 @@ struct CategoryBarParams {
     /// drawn in slot `table[c]`. `CATEGORY_NO_ORDER` for none.
     category_order: u32,
     _reserved2: u32,
+    /// The series' fill pattern and its colour (#790, §5.37).
+    pattern: vec4<f32>,
+    pattern_color: vec4<f32>,
 };
 
 const CATEGORY_BAR_MODE_GROUPED: u32 = 0u;
@@ -335,6 +338,8 @@ fn category_wedge_sector(bar: CategoryBar) -> Sector {
         vec4<f32>(0.0),
         vec4<f32>(0.0),
         vec4<f32>(0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
     );
 }
 
@@ -368,6 +373,8 @@ fn category_base_style() -> ResolvedBarStyle {
         category_params.group_width,
         style.dash[1],
         vec4<f32>(category_params.corner_radius_px, category_params.emphasis, 0.0, 0.0),
+        category_params.pattern,
+        category_params.pattern_color,
     );
 }
 
@@ -382,6 +389,8 @@ fn category_geometry_style() -> ResolvedBarStyle {
         category_params.group_width,
         vec4<f32>(0.0),
         vec4<f32>(category_params.corner_radius_px, category_params.emphasis, 0.0, 0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
     );
 }
 
@@ -630,6 +639,9 @@ struct CategoryVsOut {
     /// A rose wedge's centre, radii and arc (`CategoryBar.wedge`, `.arc`).
     @location(7) @interpolate(flat) wedge: vec4<f32>,
     @location(8) @interpolate(flat) arc: vec4<f32>,
+    /// The bar's fill pattern and its colour (#790, §5.37).
+    @location(9) @interpolate(flat) pattern: vec4<f32>,
+    @location(10) @interpolate(flat) pattern_color: vec4<f32>,
 };
 
 /// One corner of the bar's quad, one pixel past the rect so the edge's
@@ -646,6 +658,8 @@ fn category_vertex(vi: u32, row: u32, resolved: ResolvedBarStyle) -> CategoryVsO
     out.fill = resolved.fill_color_premul;
     out.outline_color = resolved.border_color_premul;
     out.material = resolved.material;
+    out.pattern = resolved.pattern;
+    out.pattern_color = resolved.pattern_color;
     let seed = (category_params.seed ^ (row * 2654435761u)) % 4096u;
     out.metrics = vec4<f32>(resolved.border_width_px, resolved.finish.y, f32(seed), f32(bar.edges));
     if (!bar.valid) {
