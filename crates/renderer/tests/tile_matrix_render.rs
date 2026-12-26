@@ -1671,3 +1671,152 @@ fn a_clustered_heatmap_aligns_its_dendrogram_and_strip_with_the_order() {
         }
     }
 }
+
+/// A substitution spectrum (#673): one category bar series whose bars take
+/// their class' colour through per-bar overrides, under a class band drawn
+/// as a one-row tile matrix in a track docked on top. Each context's bar
+/// has the colour of the band cell over it, at 1x and 2x, and a bar picks
+/// its context.
+#[cfg(feature = "tracks")]
+#[test]
+fn a_spectrum_colours_each_bar_as_the_band_over_it() {
+    use renderer::data_config::{CategoryBarOverride, CategoryBarTarget};
+    use renderer::{CellRef, DockSide, LayerRef, Subplot, TrackDock};
+    const CONTEXTS: usize = 12;
+    const PER_CLASS: usize = 4;
+    let classes = [RED, BLUE, GREEN];
+    let mut r = renderer();
+    r.add_column(
+        "context",
+        &(0..CONTEXTS).map(|i| i as f32).collect::<Vec<_>>(),
+    )
+    .unwrap();
+    r.add_column("share", &vec![3.0f32; CONTEXTS]).unwrap();
+    r.add_column("band.context", &(0..CONTEXTS as u32).collect::<Vec<_>>())
+        .unwrap();
+    r.add_column("band.row", &vec![0u32; CONTEXTS]).unwrap();
+    r.add_column(
+        "band.class",
+        &(0..CONTEXTS as u32)
+            .map(|i| i / PER_CLASS as u32)
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let overrides = (PER_CLASS..CONTEXTS)
+        .map(|i| {
+            CategoryBarOverride::new(CategoryBarTarget::new(format!("s{i}"), "spectrum"))
+                .with_color(Some(classes[i / PER_CLASS]))
+        })
+        .collect();
+    let series = [
+        SeriesConfig::new(
+            "spectrum",
+            "context",
+            "share",
+            DataRenderType::CategoryBars(
+                renderer::CategoryBarSeries::new(classes[0])
+                    .with_style(harness::flat_style())
+                    .with_overrides(Some(overrides)),
+            ),
+        ),
+        SeriesConfig::new(
+            "band",
+            "band.context",
+            "band.row",
+            DataRenderType::TileMatrix(
+                TileMatrixSeries::new(
+                    classes
+                        .iter()
+                        .enumerate()
+                        .map(|(k, &c)| TileGlyph::new(format!("class {k}"), c))
+                        .collect::<Vec<_>>(),
+                )
+                .with_glyph_column(Some("band.class".into())),
+            ),
+        ),
+    ];
+    let mut config = chart(CONTEXTS, 0).config().clone();
+    config.left_y.categories = None;
+    config.left_y.min = 0.0;
+    config.left_y.max = 4.0;
+    config.top_x.out_margin = 40.0;
+    let mut band = renderer::default::default_config();
+    band.legend.visible = false;
+    band.chart_title.visible = false;
+    for axis in [
+        &mut band.bottom_x,
+        &mut band.top_x,
+        &mut band.left_y,
+        &mut band.right_y,
+    ] {
+        axis.out_margin = 0.0;
+        axis.label_style.visible = false;
+        axis.line_visible = false;
+        axis.tick = renderer::config::TickVisibility::None;
+    }
+    band.left_y.categories = Some(names("band", 1));
+    config.subplots.push(
+        Subplot::docked(band, CellRef::Parent, DockSide::Top, 16.0)
+            .with_dock(Some(
+                TrackDock::new(CellRef::Parent, DockSide::Top, 16.0).with_gap(4.0),
+            ))
+            .with_series(vec!["band".into()]),
+    );
+    let document = Chart::new(config);
+    let placed = document.config().clone();
+    let da = placed.data_area().unwrap().0;
+    let strip = placed.subplot_config(0).unwrap().data_area().unwrap().0;
+    let preds = [is_red, is_blue, is_green];
+    for scale in [1.0f32, 2.0] {
+        let img = r
+            .export_rgba(
+                renderer::ExportSource::chart(&document, &series),
+                renderer::ExportOptions::document(scale),
+            )
+            .block_on()
+            .unwrap();
+        harness::save(&format!("tile_spectrum_{scale}x"), &img);
+        let s = |v: f32| (v * scale) as u32;
+        let band_y = s(strip.y as f32 + strip.height as f32 * 0.5);
+        for i in 0..CONTEXTS {
+            let (x, bar_y) = at(&document, i as f64, 1.5, scale);
+            let want = preds[i / PER_CLASS];
+            assert!(want(pixel(&img, x, bar_y)), "{scale}x bar {i}");
+            assert!(want(pixel(&img, x, band_y)), "{scale}x band over bar {i}");
+        }
+        assert!(s(strip.y as f32 + strip.height as f32) <= s(da.y as f32));
+    }
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let id = r
+        .register_chart(document.config().clone(), series.to_vec())
+        .unwrap();
+    r.chart_mut(id)
+        .unwrap()
+        .set_active_layer(LayerRef::Base)
+        .unwrap();
+    let (x, y) = at(&document, 6.0, 1.5, 1.0);
+    let request = renderer::GpuPickRequest::new(
+        [x as f32, y as f32],
+        document.config().document_area(),
+        1.0,
+        0.0,
+    );
+    harness::show_for_pick(&mut r, id, &request);
+    let picked = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
+    match picked {
+        Some(renderer::PickedData::HistogramBin {
+            series_id,
+            bin_index,
+            ..
+        }) => assert_eq!((series_id.as_str(), bin_index), ("spectrum", 6)),
+        other => panic!("expected bar 6, got {other:?}"),
+    }
+}

@@ -201,3 +201,15 @@ The z-scores of 30 synthetic genes in 16 samples (#659) as a dense tile matrix t
 **Theme:** the documented look (`Theme::default()`), with a custom diverging ramp
 
 **Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`
+
+## SBS96 mutational spectrum
+
+<a href="../examples/sbs96.rs"><img src="../assets/gallery-sbs96.png" alt="SBS96 mutational spectrum of one tumour" width="760"></a>
+
+One synthetic tumour's single base substitutions in the 96 trinucleotide contexts (#673), as the host's shares: one category bar series, each substitution class in its conventional colour through per-bar overrides. A track docked above the plot (#647) draws the class bands as a one-row tile matrix (#648). Each context label stacks its three bases top to bottom, and the x axis' `category_groups` name the six classes.
+
+**Code:** [sbs96.rs](../examples/sbs96.rs)
+
+**Theme:** the documented look (`Theme::default()`), with the classes' colours
+
+**Run:** `cargo run --locked -p figgy-renderer --example sbs96 -- target/sbs96`

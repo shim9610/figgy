@@ -129,6 +129,7 @@ images are actual native renderer output. GIFs show exported animation frames.
 </tr>
 <tr>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#clustered-heatmap"><img src="crates/renderer/assets/thumbs/gallery-clustered-heatmap.png" alt="Clustered heatmap of 30 genes in 16 samples with dendrograms and sample strips" width="160"></a><br><sub>Clustered heatmap</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#sbs96-mutational-spectrum"><img src="crates/renderer/assets/thumbs/gallery-sbs96.png" alt="SBS96 mutational spectrum of one tumour" width="160"></a><br><sub>SBS96 spectrum</sub></td>
 </tr>
 </table>
 
