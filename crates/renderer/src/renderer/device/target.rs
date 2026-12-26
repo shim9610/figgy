@@ -58,6 +58,32 @@ pub(in crate::renderer) struct MsaaTarget {
     pub(in crate::renderer) view: wgpu::TextureView,
 }
 
+/// The descriptor of a multisampled target of `sample_count` samples:
+/// what [`create_msaa_target`] creates, and what a browser export fits
+/// before it draws (#862).
+pub(in crate::renderer) fn msaa_target_descriptor(
+    label: &'static str,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+    sample_count: u32,
+) -> wgpu::TextureDescriptor<'static> {
+    wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(in crate::renderer) fn create_msaa_target(
     device: &wgpu::Device,
@@ -74,20 +100,7 @@ pub(in crate::renderer) fn create_msaa_target(
     }
     validate_target_sample_count(caps, format, sample_count)?;
     validate_texture_extent(caps, label, width, height)?;
-    let desc = wgpu::TextureDescriptor {
-        label: Some(label),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    };
+    let desc = msaa_target_descriptor(label, width, height, format, sample_count);
     let texture = TrackedTexture::new(
         ledger,
         GpuResourceKind::MsaaTarget,

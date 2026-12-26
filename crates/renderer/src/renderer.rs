@@ -577,6 +577,10 @@ pub struct Renderer {
     /// and waits for it, so its own creation finds the browser's cache.
     #[cfg(target_arch = "wasm32")]
     export_compile_queue: Option<crate::browser_compile::CompileQueue>,
+    /// What the last browser export fitted its target to (#862), shared
+    /// with the readiness step that fits it.
+    #[cfg(target_arch = "wasm32")]
+    export_fit: export::ExportFitSlot,
     /// Whether the last screen frame this renderer prepared drew every
     /// series it was handed (#299): false while a series waited for its
     /// pipelines' background compile. Always true natively.

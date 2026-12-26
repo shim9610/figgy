@@ -315,6 +315,141 @@ fn export_target_size(config: &Config, scale: f32, scope: ExportScope) -> (u32, 
     (w, h)
 }
 
+/// [`export_target_size`] at the export's requested `scale`, clamped as the
+/// export clamps it.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn export_size(config: &Config, scale: f32, scope: ExportScope) -> (u32, u32) {
+    export_target_size(config, clamp_export_scale(scale), scope)
+}
+
+/// The descriptor of an export's one-sample target, which the readback
+/// copies from: what the export creates, and what a browser export fits
+/// before it draws (#862).
+fn export_target_descriptor(width: u32, height: u32) -> wgpu::TextureDescriptor<'static> {
+    wgpu::TextureDescriptor {
+        label: Some("figgy export target"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: EXPORT_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    }
+}
+
+/// `error`, the failure to create an export target of `width x height`
+/// pixels at `samples` samples, with that size in its reason, so a host can
+/// propose a lower resolution (#862). Other errors are returned as they
+/// are.
+fn with_export_target_size(error: FiggyError, width: u32, height: u32, samples: u32) -> FiggyError {
+    match error {
+        FiggyError::GpuResourceAllocationFailed { resource, reason } => {
+            FiggyError::GpuResourceAllocationFailed {
+                resource,
+                reason: export_target_reason(width, height, samples, &reason),
+            }
+        }
+        other => other,
+    }
+}
+
+/// The reason of a refused export target: its size, its sample count and
+/// its bytes, then what the device said.
+fn export_target_reason(width: u32, height: u32, samples: u32, reason: &str) -> String {
+    let bytes = u64::from(width) * u64::from(height) * 4 * u64::from(samples);
+    format!(
+        "an export target of {width} x {height} pixels at {samples} sample(s), {} MB: {reason}",
+        bytes.div_ceil(1_000_000)
+    )
+}
+
+/// The sample count a browser export found its target can hold at one
+/// size, or why even one sample did not fit (#862). A browser learns that
+/// a texture could not be created only when the error scope around it
+/// resolves, later than the call; the export therefore fits its targets in
+/// its readiness step ([`ExportReadiness`]), where it can wait, and draws
+/// with what this records.
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct ExportFit {
+    size: (u32, u32),
+    samples: std::result::Result<u32, String>,
+}
+
+/// The renderer's record of the last export size fitted, shared with the
+/// readiness step that writes it. Browser only: one thread, no lock.
+#[cfg(target_arch = "wasm32")]
+pub(crate) type ExportFitSlot = std::rc::Rc<std::cell::Cell<Option<ExportFit>>>;
+
+/// The fit of one export size, run by [`ExportReadiness::ready`]: create the
+/// one-sample target, then the multisampled one beside it, each through
+/// awaited error scopes; destroy both and record the sample count that fit.
+#[cfg(target_arch = "wasm32")]
+struct ExportFitProbe {
+    device: wgpu::Device,
+    size: (u32, u32),
+    /// The sample count the export prefers.
+    samples: u32,
+    slot: ExportFitSlot,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl ExportFitProbe {
+    async fn run(self) {
+        let (width, height) = self.size;
+        let device = &self.device;
+        let single = export_target_descriptor(width, height);
+        let created = gpu_checked_awaited(device, "figgy export target", || {
+            device.create_texture(&single)
+        })
+        .await;
+        let samples = match created {
+            Err(error) => Err(match error {
+                FiggyError::GpuResourceAllocationFailed { reason, .. }
+                | FiggyError::GpuValidation { reason, .. } => reason,
+                other => other.to_string(),
+            }),
+            Ok(target) => {
+                let samples = if self.samples > 1 {
+                    let desc = msaa_target_descriptor(
+                        "figgy export msaa target",
+                        width,
+                        height,
+                        EXPORT_FORMAT,
+                        self.samples,
+                    );
+                    match gpu_checked_awaited(device, "figgy export msaa target", || {
+                        device.create_texture(&desc)
+                    })
+                    .await
+                    {
+                        Ok(msaa) => {
+                            msaa.destroy();
+                            self.samples
+                        }
+                        // The multisampled target does not fit beside the
+                        // target: the export draws with one sample, as the
+                        // native export falls back at once.
+                        Err(_) => 1,
+                    }
+                } else {
+                    1
+                };
+                target.destroy();
+                Ok(samples)
+            }
+        };
+        self.slot.set(Some(ExportFit {
+            size: self.size,
+            samples,
+        }));
+    }
+}
+
 /// Fails with [`FiggyError::GpuResourceLimit`] when the export target of
 /// `config` at `scale` (already clamped) is past the device's texture limit.
 /// Every export checks it before it allocates anything: a monotonic
@@ -611,7 +746,9 @@ impl Renderer {
             #[cfg(feature = "monotonic")]
             ExportSource::Monotonic { chart, monotonic } => {
                 #[cfg(target_arch = "wasm32")]
-                if let Some(readiness) = self.export_readiness(chart.0)? {
+                if let Some(readiness) =
+                    self.export_readiness(chart.0, options.scale, options.scope)?
+                {
                     return Ok(Some(readiness));
                 }
                 let (chart, series, transient) =
@@ -640,7 +777,8 @@ impl Renderer {
         #[cfg(target_arch = "wasm32")]
         {
             self.admit_full_shaders(config_needs_full_shaders(chart.config()));
-            if let Some(readiness) = self.schedule_export_compiles() {
+            let size = export_size(chart.config(), options.scale, options.scope);
+            if let Some(readiness) = self.schedule_export_compiles(size) {
                 return Ok(Some(readiness));
             }
         }
@@ -686,7 +824,9 @@ impl Renderer {
                 // Wait for the compiles before the transient envelopes are
                 // built, so a step that is not ready leaves nothing behind.
                 #[cfg(target_arch = "wasm32")]
-                if let Some(readiness) = self.export_readiness(chart.0)? {
+                if let Some(readiness) =
+                    self.export_readiness(chart.0, options.scale, options.scope)?
+                {
                     return Ok(ExportStep::NotReady(readiness));
                 }
                 let (chart, series, transient) =
@@ -702,16 +842,21 @@ impl Renderer {
 
     /// The compiles a registered chart's export waits for, if any.
     #[cfg(target_arch = "wasm32")]
-    fn export_readiness(&mut self, id: ChartId) -> Result<Option<ExportReadiness>> {
-        let full = config_needs_full_shaders(
-            &self
-                .chart_states
-                .get(&id)
-                .ok_or(FiggyError::UnknownChart { id })?
-                .config,
-        );
+    fn export_readiness(
+        &mut self,
+        id: ChartId,
+        scale: f32,
+        scope: ExportScope,
+    ) -> Result<Option<ExportReadiness>> {
+        let config = &self
+            .chart_states
+            .get(&id)
+            .ok_or(FiggyError::UnknownChart { id })?
+            .config;
+        let full = config_needs_full_shaders(config);
+        let size = export_size(config, scale, scope);
         self.admit_full_shaders(full);
-        Ok(self.schedule_export_compiles())
+        Ok(self.schedule_export_compiles(size))
     }
 
     fn begin_export_rgba_scoped(
@@ -724,7 +869,8 @@ impl Renderer {
         #[cfg(target_arch = "wasm32")]
         {
             self.admit_full_shaders(config_needs_full_shaders(chart.config()));
-            if let Some(readiness) = self.schedule_export_compiles() {
+            let size = export_size(chart.config(), options.scale, options.scope);
+            if let Some(readiness) = self.schedule_export_compiles(size) {
                 return Ok(ExportStep::NotReady(readiness));
             }
         }
@@ -898,11 +1044,19 @@ impl Renderer {
             let readiness = match &source {
                 ExportSource::Chart { chart, .. } => {
                     self.admit_full_shaders(config_needs_full_shaders(chart.config()));
-                    self.schedule_export_compiles()
+                    self.schedule_export_compiles(export_size(
+                        chart.config(),
+                        options.scale,
+                        ExportScope::Document,
+                    ))
                 }
-                ExportSource::Registered(id) => self.export_readiness(*id)?,
+                ExportSource::Registered(id) => {
+                    self.export_readiness(*id, options.scale, ExportScope::Document)?
+                }
                 #[cfg(feature = "monotonic")]
-                ExportSource::Monotonic { chart, .. } => self.export_readiness(chart.0)?,
+                ExportSource::Monotonic { chart, .. } => {
+                    self.export_readiness(chart.0, options.scale, ExportScope::Document)?
+                }
             };
             if let Some(readiness) = readiness {
                 return Ok(VectorExportStep::NotReady(readiness));
@@ -1405,6 +1559,18 @@ impl Renderer {
         series: &[SeriesConfig],
         options: ExportOptions,
     ) -> Result<F::Output> {
+        // As the raster export: wait for the compiles and the target's fit
+        // (#862) before the synchronous prepare.
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.admit_full_shaders(config_needs_full_shaders(chart.config()));
+            self.compile_for_export(export_size(
+                chart.config(),
+                options.scale,
+                ExportScope::Document,
+            ))
+            .await;
+        }
         let mut frame =
             self.prepare_export_frame(chart, series, options.scale, ExportScope::Document)?;
         let marks = check_vector_data(&frame, series, options)?;
@@ -1460,7 +1626,8 @@ impl Renderer {
         #[cfg(target_arch = "wasm32")]
         {
             self.admit_full_shaders(config_needs_full_shaders(chart.config()));
-            self.compile_for_export().await;
+            self.compile_for_export(export_size(chart.config(), scale, scope))
+                .await;
         }
         let mut frame = self.prepare_export_frame(chart, series, scale, scope)?;
         let panels = 0..frame.items.len();
@@ -1534,6 +1701,20 @@ impl Renderer {
         let export_format = EXPORT_FORMAT;
         let mut export_sample_count = preferred_msaa_sample_count(self.caps, export_format);
         validate_target_sample_count(self.caps, export_format, export_sample_count)?;
+        // In a browser, what the export's readiness step found the targets
+        // of this size can hold (#862); an export that did not wait for it
+        // falls back as on native, where the error is known at once.
+        #[cfg(target_arch = "wasm32")]
+        match self.export_fit((w, h)) {
+            Some(Ok(samples)) => export_sample_count = samples,
+            Some(Err(reason)) => {
+                return Err(FiggyError::GpuResourceAllocationFailed {
+                    resource: "figgy export target",
+                    reason: export_target_reason(w, h, 1, &reason),
+                });
+            }
+            None => {}
+        }
         let export_features = export_format.guaranteed_format_features(self.caps.features);
         if !export_features
             .allowed_usages
@@ -1610,26 +1791,14 @@ impl Renderer {
         // dispatch) — submitted before the render pass below, so queue order
         // sequences them.
         // 4) Offscreen target.
-        let target_desc = wgpu::TextureDescriptor {
-            label: Some("figgy export target"),
-            size: wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: export_format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        };
+        let target_desc = export_target_descriptor(w, h);
         // Charged for the length of the export, so a concurrent pool growth
         // sees the export's bytes in its budget rather than after the fact.
         let target_tex = TrackedTexture::new(
             &self.gpu_ledger,
             GpuResourceKind::ExportTarget,
-            create_texture_checked(&self.device, &target_desc, "figgy export target")?,
+            create_texture_checked(&self.device, &target_desc, "figgy export target")
+                .map_err(|error| with_export_target_size(error, w, h, 1))?,
         );
         let msaa_export_target = match create_msaa_target(
             &self.device,
@@ -2462,32 +2631,48 @@ pub enum VectorDocument {
 #[must_use = "await `ready` before beginning the export again"]
 pub struct ExportReadiness {
     #[cfg(target_arch = "wasm32")]
+    compiles: Option<ExportCompiles>,
+    /// The fit of the export's target, when its size has none yet (#862).
+    #[cfg(target_arch = "wasm32")]
+    fit: Option<ExportFitProbe>,
+}
+
+/// The compile queues an export waits for.
+#[cfg(target_arch = "wasm32")]
+struct ExportCompiles {
     export: crate::browser_compile::CompileQueue,
-    #[cfg(target_arch = "wasm32")]
     screen: crate::browser_compile::CompileQueue,
-    #[cfg(target_arch = "wasm32")]
     set: crate::shader_assembly::ShaderSet,
 }
 
 impl ExportReadiness {
     /// Resolves once every compile the export waits for has ended, ready or
-    /// not. Every compile ends, so this always resolves.
+    /// not, and, in a browser, once the export's target has been fitted
+    /// (#862). Every compile and fit ends, so this always resolves.
     pub async fn ready(self) {
         #[cfg(target_arch = "wasm32")]
-        {
+        if let Some(fit) = self.fit {
+            fit.run().await;
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(compiles) = self.compiles {
             use crate::compile_schedule::Scope;
-            if self
+            if compiles
                 .export
-                .wait_scope(self.set, Scope::Screen)
+                .wait_scope(compiles.set, Scope::Screen)
                 .await
                 .is_err()
             {
                 // A compile that failed is created by the export, which
                 // reports the error through the usual path.
             }
-            if self
+            if compiles
                 .screen
-                .wait_for(self.set, export_compute_label(self.set), &mut |_| {})
+                .wait_for(
+                    compiles.set,
+                    export_compute_label(compiles.set),
+                    &mut |_| {},
+                )
                 .await
                 .is_err()
             {
@@ -2777,21 +2962,55 @@ impl Renderer {
     /// renderer without background compiles does nothing here. A pipeline
     /// the screen did not draw, a compile that fails or a queue that cannot
     /// be made leaves the export to create the pipeline, as before.
-    pub(super) async fn compile_for_export(&mut self) {
-        if let Some(readiness) = self.schedule_export_compiles() {
+    pub(super) async fn compile_for_export(&mut self, size: (u32, u32)) {
+        // The first step may only fit the target (#862); the next one
+        // schedules the compiles at the sample count it found.
+        while let Some(readiness) = self.schedule_export_compiles(size) {
             readiness.ready().await;
         }
+    }
+
+    /// What the last fit found for an export target of `size`, if the last
+    /// size fitted is this one (#862).
+    #[cfg(target_arch = "wasm32")]
+    fn export_fit(&self, size: (u32, u32)) -> Option<std::result::Result<u32, String>> {
+        let fit = self.export_fit.take();
+        let found = fit
+            .as_ref()
+            .filter(|fit| fit.size == size)
+            .map(|fit| fit.samples.clone());
+        self.export_fit.set(fit);
+        found
     }
 
     /// The synchronous half of [`Self::compile_for_export`] (#722): issue
     /// the export's compiles and hand back what to wait for, or `None` when
     /// none of them is still waiting or compiling (a compile that failed is
     /// created by the export, as before).
-    pub(super) fn schedule_export_compiles(&mut self) -> Option<ExportReadiness> {
+    ///
+    /// An export target of `size` that has not been fitted yet is fitted
+    /// first (#862): the readiness then holds only that fit, and the next
+    /// call schedules the compiles for the sample count it found.
+    pub(super) fn schedule_export_compiles(&mut self, size: (u32, u32)) -> Option<ExportReadiness> {
         use crate::compile_schedule::{LabelReadiness, Scope};
-        let screen = self.compile_queue.clone()?;
         let format = EXPORT_FORMAT;
-        let samples = preferred_msaa_sample_count(self.caps, format);
+        let samples = match self.export_fit(size) {
+            Some(Ok(samples)) => samples,
+            // Even one sample did not fit: the export reports it.
+            Some(Err(_)) => return None,
+            None => {
+                return Some(ExportReadiness {
+                    compiles: None,
+                    fit: Some(ExportFitProbe {
+                        device: self.device.clone(),
+                        size,
+                        samples: preferred_msaa_sample_count(self.caps, format),
+                        slot: std::rc::Rc::clone(&self.export_fit),
+                    }),
+                });
+            }
+        };
+        let screen = self.compile_queue.clone()?;
         let queue = match &self.export_compile_queue {
             Some(queue) if queue.serves(format, samples) => queue.clone(),
             _ => match crate::browser_compile::CompileQueue::new(&self.device, format, samples) {
@@ -2821,9 +3040,12 @@ impl Renderer {
         let pending = queue.scope_pending(set, Scope::Screen)
             || screen.pending_where(set, export_compute_label(set));
         pending.then_some(ExportReadiness {
-            export: queue,
-            screen,
-            set,
+            compiles: Some(ExportCompiles {
+                export: queue,
+                screen,
+                set,
+            }),
+            fit: None,
         })
     }
 }
