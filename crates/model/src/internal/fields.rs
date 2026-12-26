@@ -1939,6 +1939,7 @@ pub struct RadialSliceFields<'a> {
     pub text: &'a Option<String>,
     pub text_generated: &'a bool,
     pub children: &'a Vec<crate::radial::RadialSlice>,
+    pub visible: &'a bool,
 }
 
 /// Borrow every field of `value`.
@@ -1955,6 +1956,7 @@ pub fn radial_slice(value: &crate::radial::RadialSlice) -> RadialSliceFields<'_>
         text,
         text_generated,
         children,
+        visible,
     } = value;
     RadialSliceFields {
         label,
@@ -1968,6 +1970,7 @@ pub fn radial_slice(value: &crate::radial::RadialSlice) -> RadialSliceFields<'_>
         text,
         text_generated,
         children,
+        visible,
     }
 }
 

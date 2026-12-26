@@ -342,7 +342,7 @@ pub use radial::{
 /// The radial chart's frame, pick and handles (#512): without the `radial`
 /// feature (#620) the renderer registers no radial chart.
 #[cfg(feature = "radial")]
-pub use radial::{RadialExportBackground, RadialFrame, RadialPickTicket};
+pub use radial::{RadialExportBackground, RadialFrame, RadialLayout, RadialPickTicket};
 #[cfg(feature = "map")]
 pub use renderer::{LinkOwner, MapArchiveId, MapChartId, MapChartMut, MapChartRef, MapLinkId};
 #[cfg(feature = "radial")]

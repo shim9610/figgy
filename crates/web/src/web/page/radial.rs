@@ -671,6 +671,36 @@ impl RadialCtx<'_> {
         to_js(&values)
     }
 
+    /// Where the chart is drawn (#832): the main circle and every drawn
+    /// slice label's bounds, in physical canvas pixels like
+    /// [`Self::decorations`], from the renderer's own layout
+    /// (`RadialChartRef::layout`).
+    pub(crate) fn layout(&self) -> Result<JsValue, JsValue> {
+        let k = self.surface_scale();
+        let l = self
+            .renderer
+            .radial_chart_ref(self.s.radial)
+            .and_then(|radial| radial.layout(self.s.size))
+            .map_err(js_err)?;
+        let labels = l
+            .labels
+            .iter()
+            .map(|(t, r)| {
+                json!({
+                    "group": t.group,
+                    "index": t.index,
+                    "rect": [r.x * k, r.y * k, r.width * k, r.height * k],
+                })
+            })
+            .collect::<Vec<_>>();
+        to_js(&json!({
+            "center": [l.center[0] * k, l.center[1] * k],
+            "inner_radius": l.inner_radius * k,
+            "outer_radius": l.outer_radius * k,
+            "labels": labels,
+        }))
+    }
+
     /// Select a decoration by the id `hitTest` reported, or none.
     /// An `"annotation_<n>"` id selects that drawn annotation
     /// (`decorations.selected = Annotation(n)`).
@@ -1434,6 +1464,15 @@ impl FiggyPage {
     #[wasm_bindgen(js_name = radialDecorations, unchecked_return_type = "FiggyDecorationBox[]")]
     pub fn radial_decorations(&mut self, chart: &str) -> Result<JsValue, JsValue> {
         self.radial(chart)?.decorations()
+    }
+
+    /// Where the chart is drawn (#832): `{ center, inner_radius,
+    /// outer_radius, labels: [{ group, index, rect }] }` in physical canvas
+    /// pixels, the circle at rest and each drawn slice label's bounds with
+    /// its leader line, as every frame draws them.
+    #[wasm_bindgen(js_name = radialLayout, unchecked_return_type = "FiggyRadialLayout")]
+    pub fn radial_layout(&mut self, chart: &str) -> Result<JsValue, JsValue> {
+        self.radial(chart)?.layout()
     }
 
     /// Select a decoration by the id `hitTest` reported, or none.
