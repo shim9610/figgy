@@ -140,7 +140,9 @@ impl DataRenderType {
             // A ternary chart has no line offsets.
             | DataRenderType::Ternary(_)
             // Nor has a parallel chart.
-            | DataRenderType::Parallel(_) => false,
+            | DataRenderType::Parallel(_)
+            // A tree's edges join its nodes, not samples in order (#646).
+            | DataRenderType::Tree(_) => false,
         }
     }
 

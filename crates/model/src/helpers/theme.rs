@@ -2991,6 +2991,8 @@ impl Theme {
             | DataRenderType::Molecule(_)
             // A cartoon's colours come from its structure, ids or values.
             | DataRenderType::Cartoon(_)
+            // A tree's edges take the line theme through its line (#646).
+            | DataRenderType::Tree(_)
             | DataRenderType::RangeLinks(_) => {}
         }
         if let DataRenderType::RangeBars(RangeBarSeries {

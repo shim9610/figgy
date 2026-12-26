@@ -996,6 +996,19 @@ impl DataRenderType {
         }
     }
 
+    /// The tree series' fields (#646), `None` for every other kind. Without
+    /// the `hierarchy` feature (#620) this is `None`: such a series is
+    /// refused (`Config::validate_series`).
+    pub fn tree(&self) -> Option<&crate::hierarchy::TreeSeries> {
+        if !cfg!(feature = "hierarchy") {
+            return None;
+        }
+        match self {
+            DataRenderType::Tree(tree) => Some(tree),
+            _ => None,
+        }
+    }
+
     /// The three channel grids of an [`RgbImage`](DataRenderType::RgbImage)
     /// series, red first, or `None` for every other kind.
     pub fn rgb_image(&self) -> Option<[&MatrixRef; 3]> {

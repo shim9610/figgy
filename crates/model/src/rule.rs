@@ -460,6 +460,20 @@ rule_kinds! {
         ParallelSeriesColorColumn => "a parallel series' colour column is named",
         ParallelSeriesColorbar => "a parallel series coloured by a column needs Config.colorbar",
         ParallelChartSeriesKind => "a parallel chart draws only parallel series",
+        TreeColumn => "a tree series names its tree column in its leaf-axis column slot",
+        TreeDistanceColumn => "a tree series placed by distance names its distance column in its depth-axis column slot",
+        TreeStepLine => "a tree series' line is linear: no step interpolation",
+        TreeLineFill => "a tree series' line has no area fill",
+        TreeDashed => "a tree series' line is solid",
+        TreeLineWidth => "a tree series' line width is finite and not negative",
+        TreeNodeRadius => "a tree series' node dot radius is finite and not negative",
+        TreeCoordinates => "a tree series is drawn on a flat or polar chart, not a 3D, ternary or parallel one",
+        TreePolarDepthAxis => "a tree series on a polar chart runs its depth along the radius (depth_axis Y)",
+        TreeAxisScale => "a tree series' axes are linear",
+        TreeAxisBreaks => "a tree series' axes have no breaks",
+        TreeGenomicAxis => "a tree series is not placed on a genomic axis",
+        StreamedTree => "tree series require GPU-resident columns; streamed sources are not supported",
+        TreeMissing => "a tree series names a tree column that is registered (Renderer::upsert_tree)",
         TernaryAxisScale => "ternary axes (bottom_x, left_y, right_y) must be linear",
         TernaryAxisInverted => "ternary axes cannot be inverted: each increases clockwise",
         TernaryAxisCategorical => "ternary axes cannot be categorical",
@@ -2506,6 +2520,56 @@ mod tests {
             (
                 RuleKind::ParallelChartSeriesKind,
                 "a parallel chart draws only parallel series",
+            ),
+            (
+                RuleKind::TreeColumn,
+                "a tree series names its tree column in its leaf-axis column slot",
+            ),
+            (
+                RuleKind::TreeDistanceColumn,
+                "a tree series placed by distance names its distance column in its depth-axis column slot",
+            ),
+            (
+                RuleKind::TreeStepLine,
+                "a tree series' line is linear: no step interpolation",
+            ),
+            (
+                RuleKind::TreeLineFill,
+                "a tree series' line has no area fill",
+            ),
+            (RuleKind::TreeDashed, "a tree series' line is solid"),
+            (
+                RuleKind::TreeLineWidth,
+                "a tree series' line width is finite and not negative",
+            ),
+            (
+                RuleKind::TreeNodeRadius,
+                "a tree series' node dot radius is finite and not negative",
+            ),
+            (
+                RuleKind::TreeCoordinates,
+                "a tree series is drawn on a flat or polar chart, not a 3D, ternary or parallel one",
+            ),
+            (
+                RuleKind::TreePolarDepthAxis,
+                "a tree series on a polar chart runs its depth along the radius (depth_axis Y)",
+            ),
+            (RuleKind::TreeAxisScale, "a tree series' axes are linear"),
+            (
+                RuleKind::TreeAxisBreaks,
+                "a tree series' axes have no breaks",
+            ),
+            (
+                RuleKind::TreeGenomicAxis,
+                "a tree series is not placed on a genomic axis",
+            ),
+            (
+                RuleKind::StreamedTree,
+                "tree series require GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::TreeMissing,
+                "a tree series names a tree column that is registered (Renderer::upsert_tree)",
             ),
             (
                 RuleKind::TernaryAxisScale,

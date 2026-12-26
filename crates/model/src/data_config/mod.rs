@@ -519,6 +519,16 @@ pub enum DataRenderType {
     /// residue's secondary structure. See [`crate::cartoon`] and
     /// `Config::validate_cartoon_series`.
     Cartoon(crate::cartoon::CartoonSeries),
+    /// The edges of a tree or a dendrogram (#646): a tree column of parent
+    /// rows in pre-order (`Renderer::upsert_tree`), named in the leaf-axis
+    /// column slot, and a distance column of one value per node, its
+    /// distance from the root or its height, in the depth-axis slot. The
+    /// renderer lays the nodes out as a projection: leaf `r` of the input
+    /// in leaf slot `r`, an internal node at the midpoint of its first and
+    /// last child. It computes nothing the reader reads as data. The
+    /// columns must be GPU resident; a streamed source is rejected with an
+    /// error. See [`crate::hierarchy`] and `Config::validate_tree_series`.
+    Tree(crate::hierarchy::TreeSeries),
 }
 
 /// The fields of a [`DataRenderType::Parallel`] series.
@@ -588,6 +598,14 @@ impl SeriesConfig {
         if self.is_dataless() || self.render_type.range_links().is_some() {
             return;
         }
+        // A tree reads its distance column; its tree column is a composite
+        // (#646), visited by `visit_composite_columns`.
+        if let DataRenderType::Tree(tree) = &self.render_type {
+            if let Some(column) = tree.distance_column(self) {
+                visit(column);
+            }
+            return;
+        }
         visit(&self.x_column);
         if self.render_type.box_plot().is_none() {
             visit(&self.y_column);
@@ -650,7 +668,9 @@ impl SeriesConfig {
             | DataRenderType::Histogram(_)
             | DataRenderType::CategoryBars(_)
             | DataRenderType::Radar(_)
-            | DataRenderType::RangeLinks(_) => {}
+            | DataRenderType::RangeLinks(_)
+            // Returned above (#646).
+            | DataRenderType::Tree(_) => {}
             DataRenderType::Ternary(TernarySeries { c_column, .. }) => visit(c_column),
             // Its triangle index column and its value column (#210); the
             // height is the `z_column` visited above.
@@ -744,10 +764,18 @@ impl SeriesConfig {
         }
     }
 
-    /// The record and ragged columns this series reads: a box plot's record
-    /// (its `y_column`, when it names one) and its outlier and violin curve
-    /// columns. Every other kind reads none.
+    /// The record, ragged and tree columns this series reads: a box plot's
+    /// record (its `y_column`, when it names one) and its outlier and violin
+    /// curve columns, and a tree series' tree column (#646). Every other
+    /// kind reads none.
     pub fn visit_composite_columns<'a>(&'a self, visit: &mut impl FnMut(&'a str)) {
+        // A tree's tree column (#646).
+        if let DataRenderType::Tree(tree) = &self.render_type {
+            let column = tree.tree_column(self);
+            if !column.is_empty() {
+                visit(column);
+            }
+        }
         if let Some(boxes) = self.render_type.box_plot() {
             if !self.y_column.is_empty() {
                 visit(&self.y_column);
@@ -865,6 +893,12 @@ impl DataRenderType {
     /// parallel coordinates series.
     pub(crate) fn is_parallel_kind(&self) -> bool {
         matches!(self, Self::Parallel(_))
+    }
+
+    /// Whether this kind is gated by the `hierarchy` feature (#620): a tree
+    /// series (#646).
+    pub(crate) fn is_hierarchy_kind(&self) -> bool {
+        matches!(self, Self::Tree(_))
     }
 
     /// Whether this kind is gated by the `ternary` feature (#620): a

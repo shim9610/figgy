@@ -136,6 +136,7 @@ impl From<WireRenderType> for DataRenderType {
             WireRenderType::MonotonicLine(series) => DataRenderType::MonotonicLine(series),
             WireRenderType::Molecule(molecule) => DataRenderType::Molecule(molecule),
             WireRenderType::Cartoon(cartoon) => DataRenderType::Cartoon(cartoon),
+            WireRenderType::Tree(tree) => DataRenderType::Tree(tree),
         }
     }
 }
@@ -256,6 +257,7 @@ impl TryFrom<DataRenderType> for WireRenderType {
             DataRenderType::MonotonicLine(series) => WireRenderType::MonotonicLine(series),
             DataRenderType::Molecule(molecule) => WireRenderType::Molecule(molecule),
             DataRenderType::Cartoon(cartoon) => WireRenderType::Cartoon(cartoon),
+            DataRenderType::Tree(tree) => WireRenderType::Tree(tree),
         })
     }
 }
@@ -412,4 +414,5 @@ pub(crate) enum WireRenderType {
     MonotonicLine(MonotonicLineSeries),
     Molecule(crate::molecule::MoleculeSeries),
     Cartoon(crate::cartoon::CartoonSeries),
+    Tree(crate::hierarchy::TreeSeries),
 }
