@@ -1127,6 +1127,7 @@ fn radial_ssot_fields_are_explicit() {
         // Moves inner-ring labels too small to read outside (#357); part of
         // the frame key, so an edit redraws the frame.
         inner_label_fallback: _,
+        legend: _,
     } = model::internal::fields::radial_chart(&RadialChart::default());
     // Independent title fields are covered by the three CPU layout/pixel tests.
     // `ChartTitleOptions` is sealed (#551): a new field fails to compile in
@@ -1151,6 +1152,7 @@ fn radial_ssot_fields_are_explicit() {
         font_size: _,
         font: _,
         align: _,
+        line_height_em: _,
     } = model::internal::fields::rich_text(text);
     let model::internal::fields::RadialStyleFields {
         material: _,

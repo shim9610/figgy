@@ -1001,6 +1001,17 @@ pub struct RadialChart {
         serde(default, skip_serializing_if = "InnerLabelFallback::is_hide")
     )]
     pub inner_label_fallback: InnerLabelFallback,
+    /// The chart's legend (#825): the shared [`crate::legend::Legend`] box,
+    /// drawn in its corner of the canvas. `None` draws none.
+    /// [`crate::legend::radial_legend_content`] writes one entry per slice
+    /// of the main ring, in the slice's colour, fill pattern and outline.
+    /// Its position remains in `decorations` (`DecorationId::Legend`), as the
+    /// title's does: the legend's own offsets must be 0.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub legend: Option<crate::legend::Legend>,
 }
 
 impl RadialChart {
@@ -1023,6 +1034,12 @@ impl RadialChart {
         chart_title: Option<crate::config::ChartTitleOptions>,
     ) -> Self {
         self.chart_title = chart_title;
+        self
+    }
+
+    /// Sets [`Self::legend`], for chained construction.
+    pub fn with_legend(mut self, legend: Option<crate::legend::Legend>) -> Self {
+        self.legend = legend;
         self
     }
 
@@ -1193,6 +1210,9 @@ mod radial_wire {
         background: Color,
         #[serde(default)]
         inner_label_fallback: InnerLabelFallback,
+        /// Additive: absent in every document written before #825.
+        #[serde(default)]
+        legend: Option<crate::legend::Legend>,
     }
 
     impl From<RadialChartWire> for RadialChart {
@@ -1218,6 +1238,7 @@ mod radial_wire {
                 label_color,
                 background,
                 inner_label_fallback,
+                legend,
             } = wire;
             let mut chart = RadialChart {
                 decorations,
@@ -1239,6 +1260,7 @@ mod radial_wire {
                 label_color,
                 background,
                 inner_label_fallback,
+                legend,
             };
             // The legacy title was drawn only without a rich one, in the
             // chart's font as the document set it.
@@ -1637,6 +1659,20 @@ impl RadialChart {
         }
         if [title.offset_x, title.offset_y, title.top_margin] != [0.0; 3] {
             return Err(crate::RuleKind::RadialTitleOffsets);
+        }
+        if let Some(legend) = &self.legend {
+            legend
+                .content
+                .validate_math()
+                .map_err(|error| crate::RuleKind::InvalidMath { error })?;
+            if !legend.content.spacing_and_swatches_valid() {
+                return Err(crate::RuleKind::TextLineSpacing);
+            }
+            if [legend.offset_x, legend.offset_y] != [0.0; 2]
+                || !(legend.padding.is_finite() && legend.padding >= 0.0)
+            {
+                return Err(crate::RuleKind::RadialLegend);
+            }
         }
         total(&self.slices)?;
         if !kind(self.kind) || !self.start_angle_degrees.is_finite() {

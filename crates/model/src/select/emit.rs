@@ -281,14 +281,38 @@ pub(crate) fn emit_legend(
     scale: f32,
 ) {
     let lg = &cfg.legend;
-    if !lg.visible || lg.content.segments.is_empty() {
-        return;
-    }
     let Ok(da) = cfg.data_area() else {
         return;
     };
+    let area = RectF {
+        x: da.x as f32,
+        y: da.y as f32,
+        width: da.width as f32,
+        height: da.height as f32,
+    };
+    emit_legend_in(lg, area, (lg.offset_x, lg.offset_y), measure, sink);
+}
+
+/// The one placement of a legend box: `legend` in its corner of `area`
+/// ([`crate::layout::legend_rect_in`]) moved by `offset`, the box with its
+/// fill and border, then the content, whose first baseline sits `ascent`
+/// below the padded top-left corner. A Cartesian chart passes its data area
+/// and the legend's own offsets; the radial chart its canvas and the
+/// legend's offset in its decorations (#825). Places nothing for a hidden or
+/// empty legend.
+pub fn emit_legend_in(
+    legend: &crate::legend::Legend,
+    area: RectF,
+    offset: (f32, f32),
+    measure: &dyn MeasureText,
+    sink: &mut dyn Sink,
+) {
+    let lg = legend;
+    if !lg.visible || lg.content.segments.is_empty() {
+        return;
+    }
     let m = measure.measure_rich(&lg.content);
-    let rect = legend_rect(&da, lg.corner, lg.padding, (lg.offset_x, lg.offset_y), m);
+    let rect = crate::layout::legend_rect_in(area, lg.corner, lg.padding, offset, m);
     sink.rect(
         Slot::Above,
         rect,

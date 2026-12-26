@@ -94,7 +94,7 @@ impl RadialFrame {
     }
     /// Every decoration this frame draws, with its hit-map entry: the plot
     /// area, the title, then the slice labels in slice order, main circle
-    /// first.
+    /// first, then the legend (#825).
     pub fn decoration_ids<'a>(
         &'a self,
         chart: &'a RadialChart,
@@ -110,6 +110,7 @@ impl RadialFrame {
         ]
         .into_iter()
         .chain(labels)
+        .chain(std::iter::once(model::DecorationId::Legend))
         .filter_map(|id| Some((self.decoration(&id)?, id)))
     }
     /// The id of decoration `hit` of `chart`.

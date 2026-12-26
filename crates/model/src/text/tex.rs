@@ -136,6 +136,7 @@ impl RichText {
         font: impl Into<String>,
     ) -> Result<RichText, TexError> {
         Ok(RichText {
+            line_height_em: None,
             segments: rich_segments_from_tex(tex)?,
             color,
             font_size,
