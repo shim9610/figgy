@@ -121,6 +121,11 @@ pub(crate) fn check_marks_series(panel: &Config, series: &SeriesConfig) -> Resul
     if series.is_dataless() {
         return Ok(());
     }
+    // Highlighted rows (#651) are ringed by row through the row set,
+    // which the emit's entries do not read.
+    if series.highlight_rows.is_some() {
+        return refuse("highlighted rows (highlight_rows)");
+    }
     if !matches!(panel.draw_style, DrawStyle::Precise) {
         return refuse("a draw style other than Precise");
     }

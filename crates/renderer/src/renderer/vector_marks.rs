@@ -1309,7 +1309,7 @@ impl Renderer {
                     .is_some_and(|l| l.third.is_some() || l.view3d.is_some())
                 || s.picked
                     .iter()
-                    .any(|l| l.third.is_some() || l.view3d.is_some());
+                    .any(|l| l.third.is_some() || l.view3d.is_some() || l.highlight.is_some());
             if other {
                 return Err(FiggyError::internal(
                     "a panel exported with data marks draws a layer the emit does not write",

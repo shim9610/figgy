@@ -515,6 +515,60 @@ fn the_picked_point_ring_is_on_its_marker() {
     }
 }
 
+/// The rows a ternary series highlights (#651) are ringed as picked rows
+/// are, plain and with a line's anchors, at 1x and 2x.
+#[test]
+fn highlighted_rows_ring_as_picked_rows() {
+    let mut r = renderer();
+    let rows = [[70.0, 10.0, 20.0], [10.0, 70.0, 20.0], [20.0, 20.0, 60.0]];
+    upload(&mut r, &rows);
+    let set = vec![2u32, 0];
+    r.upsert_row_set("sel", &renderer::RowSetSource { rows: &set })
+        .unwrap();
+    let look = || {
+        DataSelectionsConfig::new()
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(3.0)
+            .with_point_radius_extra_px(3.0)
+    };
+    let mut picked = bare_config();
+    picked.picked_data = Some(
+        look().with_refs(
+            set.iter()
+                .map(|&row| PickedDataRef::Point {
+                    source_id: None,
+                    series_id: "points".into(),
+                    point_index: row as usize,
+                })
+                .collect(),
+        ),
+    );
+    let mut linked = bare_config();
+    linked.picked_data = Some(look());
+    for series in [
+        ternary("points", Some(marker_style(10.0)), None),
+        ternary(
+            "points",
+            None,
+            Some(line_style(2.0, LineStylePreset::Solid)),
+        ),
+    ] {
+        let highlighted = series.clone().with_highlight_rows(Some("sel".into()));
+        for scale in [1.0f32, 2.0] {
+            let want = export(&mut r, &picked, std::slice::from_ref(&series), scale);
+            assert!(
+                want.rgba
+                    != export(&mut r, &bare_config(), std::slice::from_ref(&series), scale).rgba,
+                "{scale}x: the picked rings draw"
+            );
+            assert!(
+                want.rgba == export(&mut r, &linked, &[highlighted.clone()], scale).rgba,
+                "{scale}x: highlighted rows ring as picked rows"
+            );
+        }
+    }
+}
+
 /// Column-backed series have no count limit (rule 10): a ternary series of
 /// 300,000 rows draws and its last row picks.
 #[test]

@@ -1559,3 +1559,17 @@ fn streamed_line_capability_matches_connected_arc_and_heatmap_paths() {
         PrepareContext::validate_stream_series(&crate::default::default_config(), &series).is_ok()
     );
 }
+
+/// A streamed series that highlights rows is refused (rule 8, #651): a row
+/// set names rows anywhere in the series, which only the resident pool holds.
+#[test]
+fn a_streamed_series_with_highlighted_rows_is_refused() {
+    let series = declaration("linked", "x", "y").with_highlight_rows(Some("sel".into()));
+    assert!(matches!(
+        PrepareContext::validate_stream_series(&crate::default::default_config(), &series),
+        Err(FiggyError::InvalidSeriesConfig {
+            kind: crate::RuleKind::StreamedHighlightRows,
+            ..
+        })
+    ));
+}

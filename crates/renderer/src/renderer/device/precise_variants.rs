@@ -10,6 +10,7 @@ struct PreciseNeeds {
     ternary: [bool; TERNARY_PIPELINES],
     genomic: [bool; GENOMIC_PIPELINES],
     view3d: [bool; VIEW3D_PIPELINES],
+    highlight: [bool; HIGHLIGHT_PIPELINES],
     tri_mesh: [bool; data_render::tri_mesh::TriMeshPass::ALL.len()],
 }
 
@@ -36,6 +37,7 @@ impl PreciseNeeds {
             ternary: [false; TERNARY_PIPELINES],
             genomic: [false; GENOMIC_PIPELINES],
             view3d: [false; VIEW3D_PIPELINES],
+            highlight: [false; HIGHLIGHT_PIPELINES],
             tri_mesh: [false; TriMeshPass::ALL.len()],
         };
         // A selected grid cell or contour level draws through the field
@@ -85,6 +87,17 @@ impl PreciseNeeds {
                     needs.genomic[kind as usize] |= fill;
                 } else {
                     needs.add(K::Area, fill);
+                }
+            }
+            // A series that highlights rows rings them through the
+            // highlight entry its point rings take (#651), as
+            // `point_highlight_layer` picks it.
+            let stylized = style_variant(&item.chart_config.draw_style).is_some();
+            for series in item.series {
+                if series.config.highlight_rows.is_some()
+                    && let Some(kind) = highlight_kind(item.chart_config, series, stylized)
+                {
+                    needs.highlight[kind as usize] = true;
                 }
             }
             if style_variant(&item.chart_config.draw_style).is_some() {
@@ -258,10 +271,11 @@ impl PreciseNeeds {
                     ternary[TernaryPipeline::Scatter as usize] |= primitives.scatter && !mapped;
                     ternary[TernaryPipeline::ScatterMapped as usize] |=
                         primitives.scatter && mapped;
-                    ternary[TernaryPipeline::Ring as usize] |=
-                        primitives.scatter && !mapped && ring;
-                    ternary[TernaryPipeline::RingMapped as usize] |=
-                        primitives.scatter && mapped && ring;
+                    // A line-only series' anchors ring through the same
+                    // entries as markers do.
+                    let anchors = primitives.scatter || primitives.line;
+                    ternary[TernaryPipeline::Ring as usize] |= anchors && !mapped && ring;
+                    ternary[TernaryPipeline::RingMapped as usize] |= anchors && mapped && ring;
                 }
                 // A series on a genomic axis draws through the genomic
                 // entries (#645).
@@ -318,6 +332,34 @@ impl PreciseNeeds {
         needs.add(K::ContourLabel, contour_label);
         needs
     }
+}
+
+/// The highlight entry (#651) the point rings of `series` take on a chart
+/// of `config`, as `point_highlight_layer` picks it: `None` when the series
+/// draws no point anchor (a marker, a line vertex or a point vector's
+/// anchor).
+pub(in crate::renderer) fn highlight_kind(
+    config: &Config,
+    series: &Series<'_>,
+    stylized: bool,
+) -> Option<HighlightPipeline> {
+    let rt = &series.config.render_type;
+    let primitives = effective_series_primitives(&config.draw_style, rt);
+    let vector_points = primitives.vector
+        && extract_vector(rt).is_some_and(|(components, _)| components.grid().is_none());
+    if !(primitives.line || primitives.scatter || vector_points) {
+        return None;
+    }
+    let mapped = !stylized && series.style.scatter_map.is_some();
+    let view3d = config.view_matrix().is_some()
+        && series.config.z_column.is_some()
+        && (primitives.scatter || primitives.vector);
+    Some(HighlightPipeline::of(
+        mapped,
+        !view3d && rt.ternary_c_column().is_some(),
+        view3d,
+        !view3d && series_on_genomic_axis(series.config),
+    ))
 }
 
 /// Whether `series` is placed on a genomic axis (#645): it names a segment
@@ -397,6 +439,23 @@ impl TargetPipelines {
         for kind in GenomicPipeline::ALL {
             if needs.genomic[kind as usize] {
                 self.ensure_genomic(kind, &layouts);
+            }
+        }
+        for kind in HighlightPipeline::ALL {
+            if needs.highlight[kind as usize] {
+                self.ensure_highlight(
+                    kind,
+                    device,
+                    cache,
+                    [
+                        transform_bgl,
+                        per_point_style_map_bgl,
+                        point_value_map_bgl,
+                        surface_bgl,
+                        view3d_value_map_bgl,
+                    ],
+                    surface_format,
+                );
             }
         }
         for kind in View3dPipeline::ALL {
@@ -539,6 +598,11 @@ impl PreciseNeeds {
         }
         for kind in View3dPipeline::ALL {
             if self.view3d[kind as usize] {
+                each(kind.label());
+            }
+        }
+        for kind in HighlightPipeline::ALL {
+            if self.highlight[kind as usize] {
                 each(kind.label());
             }
         }

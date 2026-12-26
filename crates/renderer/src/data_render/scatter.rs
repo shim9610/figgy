@@ -78,6 +78,51 @@ pub(crate) const SCATTER_GENOMIC_SHADER_BY_SET: crate::shader_assembly::Assemble
     "data_render/common/genomic_draw_binding.wgsl",
     "data_render/scatter_genomic_entry.wgsl",
 );
+/// The highlight ring module (#651): the scatter module's functions without
+/// its draw entries, the column lanes, the highlighted rows' bindings
+/// (`common/highlight_rows.wgsl`) and the highlight entries
+/// (`scatter_highlight_entry.wgsl`). Its own module, so a renderer that
+/// highlights no rows never compiles it.
+pub(crate) const SCATTER_HIGHLIGHT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    "data_render/common/style.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/sample_validity.wgsl",
+    "data_render/common/project_3d.wgsl",
+    "data_render/common/view_depth.wgsl",
+    "data_render/common/depth_cue.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/sketch_noise.wgsl",
+    "data_render/common/marker.wgsl",
+    "data_render/scatter_columnar.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/highlight_rows.wgsl",
+    "data_render/scatter_highlight_entry.wgsl",
+);
+/// The genomic highlight ring module (#651, #645): the highlight module
+/// with the genomic start table and the genomic highlight entries.
+#[cfg(feature = "genomic")]
+pub(crate) const SCATTER_GENOMIC_HIGHLIGHT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    "data_render/common/style.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/sample_validity.wgsl",
+    "data_render/common/project_3d.wgsl",
+    "data_render/common/view_depth.wgsl",
+    "data_render/common/depth_cue.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/sketch_noise.wgsl",
+    "data_render/common/marker.wgsl",
+    "data_render/scatter_columnar.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/highlight_rows.wgsl",
+    "data_render/scatter_highlight_entry.wgsl",
+    "data_render/common/genomic.wgsl",
+    "data_render/common/genomic_draw_binding.wgsl",
+    "data_render/scatter_genomic_highlight_entry.wgsl",
+);
 /// The vector export's marker module (#752): the scatter module's
 /// functions without its draw entries (`scatter_entry.wgsl`), and the emit
 /// entry (`scatter_emit.wgsl`), so the export places and styles each marker
@@ -562,6 +607,11 @@ pub struct ColumnPickRingLayer<'a> {
     pub view3d: Option<super::surface_mesh::View3dBinding>,
     /// See [`ColumnScatterLayer::segments`]: the ring of a genomic series.
     pub segments: Option<[ColumnHandle; 2]>,
+    /// The rings of the rows a series highlights (#651), with this many
+    /// rows: `pipeline` is a highlight entry, `style_bg` its group 1
+    /// (`create_highlight_bind_group`), and the draw binds only the quad,
+    /// one instance per row. `None` for one picked point's ring.
+    pub highlight: Option<u32>,
 }
 impl ColumnPickRingLayer<'_> {
     /// The lanes of each vertex slot the pick ring binds (#630): slot 0 is the
@@ -577,4 +627,146 @@ impl ColumnPickRingLayer<'_> {
         )
         .with_segments(self.style_map_bg.is_some(), self.segments)
     }
+}
+
+/// The parameters of a highlight draw (#651): `HighlightRows` in
+/// `common/highlight_rows.wgsl`, 64 bytes. Lane bases by the shader's
+/// `HIGHLIGHT_BASE_*`; a column the series does not read takes the x
+/// column's base.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct HighlightRowsGpu {
+    pub bases: [u32; 12],
+    /// `[rows in the set, rows the series draws, 0, 0]`.
+    pub counts: [u32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<HighlightRowsGpu>() == 64);
+
+/// The lane base index of each column a highlight entry reads.
+pub(crate) const HIGHLIGHT_BASE_ROWS: usize = 0;
+pub(crate) const HIGHLIGHT_BASE_X: usize = 1;
+pub(crate) const HIGHLIGHT_BASE_Y: usize = 2;
+pub(crate) const HIGHLIGHT_BASE_THIRD: usize = 3;
+pub(crate) const HIGHLIGHT_BASE_STYLE_INDEX: usize = 4;
+pub(crate) const HIGHLIGHT_BASE_COLOR: usize = 5;
+pub(crate) const HIGHLIGHT_BASE_SIZE: usize = 6;
+pub(crate) const HIGHLIGHT_BASE_X_SEGMENT: usize = 7;
+pub(crate) const HIGHLIGHT_BASE_Y_SEGMENT: usize = 8;
+
+/// The group 1 layout of a highlight entry (#651): the style at binding 0,
+/// as the style layout has it, the pool at 1 and the
+/// [`HighlightRowsGpu`] at 2. wgpu keeps one layout per set of entries, so
+/// every call returns a layout the highlight bind groups are compatible
+/// with.
+pub(crate) fn create_highlight_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let uniform = |binding: u32, visibility: wgpu::ShaderStages| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    crate::gpu_compile::bind_group_layout(
+        device,
+        &wgpu::BindGroupLayoutDescriptor {
+            label: Some("figgy highlighted rows bgl"),
+            entries: &[
+                uniform(
+                    0,
+                    wgpu::ShaderStages::VERTEX_FRAGMENT | wgpu::ShaderStages::COMPUTE,
+                ),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                uniform(2, wgpu::ShaderStages::VERTEX),
+            ],
+        },
+    )
+}
+
+/// The uniform buffer of one highlight draw's [`HighlightRowsGpu`].
+pub(crate) fn create_highlight_params_buffer(
+    device: &wgpu::Device,
+    params: &HighlightRowsGpu,
+) -> wgpu::Buffer {
+    // gpu-alloc: caller
+    // As the ring's style uniform, one small buffer per highlighted series.
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("figgy highlighted rows uniform"),
+        contents: bytemuck::bytes_of(params),
+        usage: wgpu::BufferUsages::UNIFORM,
+    })
+}
+
+/// A highlight draw's group 1: `style` (a style uniform buffer), the pool
+/// and `params` (a [`HighlightRowsGpu`] uniform buffer).
+pub(crate) fn create_highlight_bind_group(
+    device: &wgpu::Device,
+    style: &wgpu::Buffer,
+    pool: &wgpu::Buffer,
+    params: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    let layout = create_highlight_bind_group_layout(device);
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("figgy highlighted rows bg"),
+        layout: &layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: style.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: pool.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: params.as_entire_binding(),
+            },
+        ],
+    })
+}
+
+/// A highlight ring pipeline (#651) over `bgls` (group 1 the highlight
+/// layout) with `(vertex entry, fragment entry, label)`: slot 0 the unit
+/// quad, nothing else, since every column is read from the pool. With
+/// `three_d`, a 3D chart's live slot, as the 3D picked ring.
+pub(crate) fn create_highlight_ring_pipeline(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shader: &wgpu::ShaderModule,
+    bgls: &[Option<&wgpu::BindGroupLayout>],
+    target_format: wgpu::TextureFormat,
+    sample_count: u32,
+    (vs_entry, fs_entry, label): (&str, &str, &str),
+    three_d: Option<View3dPass>,
+) -> wgpu::RenderPipeline {
+    let layout = RenderPipelineSpec::layout(device, label, bgls);
+    let buffers = [Some(wgpu::VertexBufferLayout {
+        array_stride: QUAD_VERTEX_STRIDE,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &SCATTER_ATTRIBUTES[0],
+    })];
+    point_spec(
+        label,
+        &layout,
+        shader,
+        (vs_entry, fs_entry),
+        &buffers,
+        target_format,
+        sample_count,
+        three_d,
+    )
+    .create(device, cache)
 }

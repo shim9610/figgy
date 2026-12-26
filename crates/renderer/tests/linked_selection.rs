@@ -219,3 +219,189 @@ fn highlight_rows_round_trips_and_is_omitted_when_unset() {
     let plain = serde_json::to_string(&markers("a", "x", "y", RED)).unwrap();
     assert!(!plain.contains("highlight_rows"), "{plain}");
 }
+
+fn export(r: &mut Renderer, id: renderer::ChartId, scale: f32) -> Vec<u8> {
+    r.export_rgba_blocking(
+        renderer::ExportSource::Registered(id),
+        renderer::ExportOptions::panel(scale),
+    )
+    .expect("export")
+    .rgba
+}
+
+/// A chart that shows rows `0..n` of [`points`].
+fn fitted(n: usize) -> renderer::Config {
+    let mut config = renderer::default::default_config();
+    config.bottom_x.min = -1.0;
+    config.bottom_x.max = n as f64;
+    config.left_y.min = -1.0;
+    config.left_y.max = 7.0;
+    config
+}
+
+fn line(id: &str) -> SeriesConfig {
+    use renderer::data_config::{DataLineStyleConfig, DataRenderType, XySeries};
+    SeriesConfig::new(
+        id,
+        "x",
+        "y",
+        DataRenderType::Xy(XySeries::line(DataLineStyleConfig::new())),
+    )
+}
+
+/// A highlighted row is ringed exactly as a clicked one: a chart whose
+/// series highlights rows draws the same pixels, at 1x and 2x, as the same
+/// chart with those rows picked, for markers and for a line's anchors.
+#[test]
+fn highlighted_rows_draw_as_picked_rows() {
+    let mut r = renderer();
+    points(&mut r, 12);
+    let rows = vec![2u32, 9, 5];
+    r.upsert_row_set("sel", &RowSetSource { rows: &rows })
+        .unwrap();
+    // A mapped marker reads its size value per row.
+    let size = col((0..12).map(|i| i as f64).collect());
+    r.add_columns(&[("size", &size as &dyn ColumnSource)])
+        .unwrap();
+    let mapped = {
+        use renderer::data_config::{DataRenderType, PointSizeMap, XySeries};
+        let mut series = markers("a", "x", "y", RED);
+        if let DataRenderType::Xy(XySeries {
+            scatter: Some(scatter),
+            ..
+        }) = &mut series.render_type
+        {
+            scatter.point_size_map = Some(PointSizeMap::new("size", 0.0, 11.0, 2.0, 9.0));
+        }
+        series
+    };
+    for series in [markers("a", "x", "y", RED), line("a"), mapped] {
+        let mut picked_config = fitted(12);
+        picked_config.picked_data = Some(
+            DataSelectionsConfig::new().with_refs(
+                rows.iter()
+                    .map(|&row| point_ref("a", row as usize))
+                    .collect(),
+            ),
+        );
+        let picked = r
+            .register_chart(picked_config, vec![series.clone()])
+            .unwrap();
+        let linked = r
+            .register_chart(fitted(12), vec![highlighted(series.clone(), "sel")])
+            .unwrap();
+        let plain = r.register_chart(fitted(12), vec![series]).unwrap();
+        for scale in [1.0, 2.0] {
+            let want = export(&mut r, picked, scale);
+            assert!(
+                want != export(&mut r, plain, scale),
+                "the picked rings draw at {scale}x"
+            );
+            assert!(
+                want == export(&mut r, linked, scale),
+                "highlighted rows draw as picked rows at {scale}x"
+            );
+        }
+    }
+}
+
+/// A row past the series draws nothing, an empty set draws nothing, and
+/// a hidden selection layer hides the highlight too.
+#[test]
+fn rows_past_the_series_and_hidden_selections_draw_nothing() {
+    let mut r = renderer();
+    points(&mut r, 12);
+    let rows = vec![12u32, 4_000_000_000];
+    r.upsert_row_set("sel", &RowSetSource { rows: &rows })
+        .unwrap();
+    let plain = r
+        .register_chart(fitted(12), vec![markers("a", "x", "y", RED)])
+        .unwrap();
+    let past = r
+        .register_chart(
+            fitted(12),
+            vec![highlighted(markers("a", "x", "y", RED), "sel")],
+        )
+        .unwrap();
+    let want = export(&mut r, plain, 1.0);
+    assert!(want == export(&mut r, past, 1.0), "rows past the series");
+
+    let inside = vec![3u32];
+    r.upsert_row_set("sel", &RowSetSource { rows: &inside })
+        .unwrap();
+    assert!(want != export(&mut r, past, 1.0), "a row inside draws");
+    let mut hidden = fitted(12);
+    hidden.picked_data = Some(DataSelectionsConfig::new().with_visible(false));
+    let hidden = r
+        .register_chart(
+            hidden,
+            vec![highlighted(markers("a", "x", "y", RED), "sel")],
+        )
+        .unwrap();
+    assert!(want == export(&mut r, hidden, 1.0), "a hidden selection");
+
+    let empty: Vec<u32> = Vec::new();
+    r.upsert_row_set("sel", &RowSetSource { rows: &empty })
+        .unwrap();
+    assert!(want == export(&mut r, past, 1.0), "an empty set");
+}
+
+/// A series that names a plain column, not a row set, is refused.
+#[test]
+fn highlight_rows_naming_a_plain_column_is_refused() {
+    let mut r = renderer();
+    points(&mut r, 12);
+    let id = r
+        .register_chart(
+            fitted(12),
+            vec![highlighted(markers("a", "x", "y", RED), "y")],
+        )
+        .unwrap();
+    let error = r
+        .export_rgba_blocking(
+            renderer::ExportSource::Registered(id),
+            renderer::ExportOptions::panel(1.0),
+        )
+        .err()
+        .expect("a plain column is refused");
+    assert!(
+        matches!(rule(error), RuleKind::NotRowSet { column } if column == "y"),
+        "a plain column is no row set"
+    );
+}
+
+/// One draw rings every row of a large set, and only the rows in it: no
+/// count is capped (rule 10).
+#[test]
+fn a_large_row_set_draws_every_row() {
+    let mut r = renderer();
+    let n = 200_000;
+    points(&mut r, n);
+    let blue = renderer::Color::from_rgb8(0, 0, 255);
+    let count_blue = |image: &[u8]| {
+        image
+            .chunks_exact(4)
+            .filter(|p| p[2] > 200 && p[0] < 60 && p[1] < 60)
+            .count()
+    };
+    let mut drawn = [0; 2];
+    for (slot, len) in drawn.iter_mut().zip([n / 2, n]) {
+        // The last `len` rows, in reverse order.
+        let rows = (0..n as u32).rev().take(len).collect::<Vec<_>>();
+        r.upsert_row_set("sel", &RowSetSource { rows: &rows })
+            .unwrap();
+        let mut config = fitted(n);
+        config.picked_data = Some(DataSelectionsConfig::new().with_highlight_color(blue));
+        let id = r
+            .register_chart(
+                config,
+                vec![highlighted(markers("a", "x", "y", RED), "sel")],
+            )
+            .unwrap();
+        *slot = count_blue(&export(&mut r, id, 1.0));
+    }
+    assert!(
+        drawn[0] > 0 && drawn[1] > drawn[0],
+        "half the rows ring part of the plot, every row more of it: {drawn:?}"
+    );
+}

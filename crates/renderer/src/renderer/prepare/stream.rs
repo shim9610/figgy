@@ -22,6 +22,14 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_IMAGE_REASON.into(),
             });
         }
+        // Nor to highlighted rows (rule 8, #651): a row set names rows
+        // anywhere in the series, which only the resident pool holds.
+        if series.highlight_rows.is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedHighlightRows,
+            });
+        }
         let primitives = effective_series_primitives(&config.draw_style, &series.render_type);
         if primitives.contour
             || (primitives.field && !streaming_runtime::is_stream_heatmap(&series.render_type))

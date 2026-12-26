@@ -409,6 +409,7 @@ impl PreparedSeries {
                     third: layer.third,
                     view3d: layer.view3d,
                     segments: layer.segments,
+                    highlight: layer.highlight,
                 })
                 .collect(),
             energy_levels: layers
@@ -604,6 +605,7 @@ impl PreparedSeries {
                     third: layer.third,
                     view3d: layer.view3d.clone(),
                     segments: layer.segments,
+                    highlight: layer.highlight,
                 })
                 .collect(),
             energy_levels: self.energy_levels.as_ref().map(|(pipeline, bind_group)| {

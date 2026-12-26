@@ -138,6 +138,7 @@ impl TargetPipelines {
             ternary_lanes: std::array::from_fn(|_| data_render::LaneVariants::default()),
             genomic_lanes: std::array::from_fn(|_| data_render::LaneVariants::default()),
             genomic: Default::default(),
+            highlight: Default::default(),
             view3d_lanes: std::array::from_fn(|_| data_render::LaneVariants::default()),
             ternary: Default::default(),
             view3d: Default::default(),

@@ -362,6 +362,187 @@ pub(super) fn create_genomic_pipeline(
     )
 }
 
+/// The highlight ring pipelines (`TargetPipelines::highlight`, #651).
+pub(in crate::renderer) const HIGHLIGHT_PIPELINES: usize = 8;
+
+/// One highlight ring pipeline (#651): the rings of the rows a series
+/// highlights (`SeriesConfig::highlight_rows`), one instance per row, each
+/// reading its row's columns from the pool (`highlight_rows.wgsl`). One
+/// kind per picked ring entry: plain, mapped, ternary, 3D and genomic.
+/// Created by the first frame that draws a highlight; never prewarmed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::renderer) enum HighlightPipeline {
+    Ring = 0,
+    RingMapped = 1,
+    Ternary = 2,
+    TernaryMapped = 3,
+    View3d = 4,
+    View3dMapped = 5,
+    Genomic = 6,
+    GenomicMapped = 7,
+}
+
+const _: () = assert!(HighlightPipeline::GenomicMapped as usize + 1 == HIGHLIGHT_PIPELINES);
+
+impl HighlightPipeline {
+    pub(in crate::renderer) const ALL: [Self; HIGHLIGHT_PIPELINES] = [
+        Self::Ring,
+        Self::RingMapped,
+        Self::Ternary,
+        Self::TernaryMapped,
+        Self::View3d,
+        Self::View3dMapped,
+        Self::Genomic,
+        Self::GenomicMapped,
+    ];
+
+    /// The kind of a ring that is `mapped`, of a series that is ternary,
+    /// 3D or genomic (at most one of them).
+    pub(in crate::renderer) fn of(
+        mapped: bool,
+        ternary: bool,
+        view3d: bool,
+        genomic: bool,
+    ) -> Self {
+        match (ternary, view3d, genomic, mapped) {
+            (true, _, _, false) => Self::Ternary,
+            (true, _, _, true) => Self::TernaryMapped,
+            (_, true, _, false) => Self::View3d,
+            (_, true, _, true) => Self::View3dMapped,
+            (_, _, true, false) => Self::Genomic,
+            (_, _, true, true) => Self::GenomicMapped,
+            (_, _, _, false) => Self::Ring,
+            (_, _, _, true) => Self::RingMapped,
+        }
+    }
+
+    /// The label of the pipeline [`create_highlight_pipeline`] builds,
+    /// which the browser's background compile is keyed by (#299).
+    pub(in crate::renderer) fn label(self) -> &'static str {
+        match self {
+            Self::Ring => "figgy highlighted rows ring pipeline",
+            Self::RingMapped => "figgy highlighted rows mapped ring pipeline",
+            Self::Ternary => "figgy highlighted rows ternary ring pipeline",
+            Self::TernaryMapped => "figgy highlighted rows ternary mapped ring pipeline",
+            Self::View3d => "figgy highlighted rows 3D ring pipeline",
+            Self::View3dMapped => "figgy highlighted rows 3D mapped ring pipeline",
+            Self::Genomic => "figgy highlighted rows genomic ring pipeline",
+            Self::GenomicMapped => "figgy highlighted rows genomic mapped ring pipeline",
+        }
+    }
+
+    fn vertex_entry(self) -> &'static str {
+        match self {
+            Self::Ring => "vs_highlight_ring",
+            Self::RingMapped => "vs_highlight_ring_mapped",
+            Self::Ternary => "vs_highlight_ring_ternary",
+            Self::TernaryMapped => "vs_highlight_ring_ternary_mapped",
+            Self::View3d => "vs_highlight_ring_3d",
+            Self::View3dMapped => "vs_highlight_ring_3d_mapped",
+            Self::Genomic => "vs_highlight_ring_genomic",
+            Self::GenomicMapped => "vs_highlight_ring_genomic_mapped",
+        }
+    }
+}
+
+/// The highlight pipeline `kind` (#651) over the layouts `[transform, style
+/// map, value map, camera, camera with value map]`; group 1 is the
+/// highlight layout in every kind. `None` for a genomic kind without the
+/// `genomic` feature, which draws no genomic chart.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn create_highlight_pipeline(
+    kind: HighlightPipeline,
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shaders: &mut data_render::ShaderModules,
+    [
+        transform_bgl,
+        style_map_bgl,
+        value_map_bgl,
+        camera_bgl,
+        camera_value_map_bgl,
+    ]: [&wgpu::BindGroupLayout; 5],
+    surface_format: wgpu::TextureFormat,
+    sample_count: u32,
+) -> Option<wgpu::RenderPipeline> {
+    use HighlightPipeline as K;
+    let highlight_bgl = data_render::create_highlight_bind_group_layout(device);
+    let entries = (kind.vertex_entry(), "fs_highlight_ring", kind.label());
+    let (groups, three_d): ([Option<&wgpu::BindGroupLayout>; 4], _) = match kind {
+        K::Ring | K::Ternary => (
+            [Some(transform_bgl), Some(&highlight_bgl), None, None],
+            None,
+        ),
+        K::RingMapped | K::TernaryMapped => (
+            [
+                Some(transform_bgl),
+                Some(&highlight_bgl),
+                Some(style_map_bgl),
+                Some(value_map_bgl),
+            ],
+            None,
+        ),
+        K::View3d => (
+            [
+                Some(transform_bgl),
+                Some(&highlight_bgl),
+                None,
+                Some(camera_bgl),
+            ],
+            Some(data_render::View3dPass::Live),
+        ),
+        K::View3dMapped => (
+            [
+                Some(transform_bgl),
+                Some(&highlight_bgl),
+                Some(style_map_bgl),
+                Some(camera_value_map_bgl),
+            ],
+            Some(data_render::View3dPass::Live),
+        ),
+        K::Genomic | K::GenomicMapped => {
+            #[cfg(feature = "genomic")]
+            {
+                let genomic_bgl = data_render::create_genomic_transform_bind_group_layout(device);
+                let mapped = kind == K::GenomicMapped;
+                let groups = [
+                    Some(&genomic_bgl),
+                    Some(&highlight_bgl),
+                    mapped.then_some(style_map_bgl),
+                    mapped.then_some(value_map_bgl),
+                ];
+                let count = if mapped { 4 } else { 2 };
+                return Some(data_render::create_highlight_ring_pipeline(
+                    device,
+                    cache,
+                    shaders.scatter_genomic_highlight(),
+                    &groups[..count],
+                    surface_format,
+                    sample_count,
+                    entries,
+                    None,
+                ));
+            }
+            #[cfg(not(feature = "genomic"))]
+            return None;
+        }
+    };
+    let count = groups
+        .iter()
+        .rposition(Option::is_some)
+        .map_or(0, |i| i + 1);
+    Some(data_render::create_highlight_ring_pipeline(
+        device,
+        cache,
+        shaders.scatter_highlight(),
+        &groups[..count],
+        surface_format,
+        sample_count,
+        entries,
+        three_d,
+    ))
+}
+
 /// The 3D point pipelines (`TargetPipelines::view3d`, #132).
 pub(in crate::renderer) const VIEW3D_PIPELINES: usize = 10;
 

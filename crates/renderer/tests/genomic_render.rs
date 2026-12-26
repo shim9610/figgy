@@ -251,6 +251,66 @@ fn the_picked_point_ring_is_on_its_marker_and_steps() {
     ));
 }
 
+/// The rows a genomic series highlights (#651) are ringed as picked rows
+/// are, on their segments, for markers and a line's anchors, at 1x and 2x.
+#[test]
+fn highlighted_rows_ring_as_picked_rows() {
+    let mut r = renderer();
+    let rows = [(0, 50.0, 50.0), (1, 25.0, 30.0), (2, 10.0, 70.0)];
+    upload(&mut r, &rows);
+    let set = vec![2u32, 1];
+    r.upsert_row_set("sel", &renderer::RowSetSource { rows: &set })
+        .unwrap();
+    for series in [series(), genomic_line(None, false)] {
+        let look = || {
+            DataSelectionsConfig::new()
+                .with_highlight_color(MAGENTA)
+                .with_outline_width_px(3.0)
+                .with_point_radius_extra_px(3.0)
+        };
+        let mut picked = bare_config(table());
+        picked.picked_data = Some(
+            look().with_refs(
+                set.iter()
+                    .map(|&row| PickedDataRef::Point {
+                        source_id: None,
+                        series_id: series.series_id.clone(),
+                        point_index: row as usize,
+                    })
+                    .collect(),
+            ),
+        );
+        let mut linked = bare_config(table());
+        linked.picked_data = Some(look());
+        let highlighted = series.clone().with_highlight_rows(Some("sel".into()));
+        for scale in [1.0f32, 2.0] {
+            let want = export(
+                &mut r,
+                &Chart::new(picked.clone()),
+                &[series.clone()],
+                scale,
+            );
+            let plain = export(
+                &mut r,
+                &Chart::new(bare_config(table())),
+                &[series.clone()],
+                scale,
+            );
+            assert!(want.rgba != plain.rgba, "{scale}x: the picked rings draw");
+            let got = export(
+                &mut r,
+                &Chart::new(linked.clone()),
+                &[highlighted.clone()],
+                scale,
+            );
+            assert!(
+                want.rgba == got.rgba,
+                "{scale}x: highlighted rows ring as picked rows"
+            );
+        }
+    }
+}
+
 /// The axis names each drawn segment at its midpoint and ticks the
 /// boundaries between them, at 1x and 2x; the tick labels are hit-tested
 /// decorations like any other axis' labels.

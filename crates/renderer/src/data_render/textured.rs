@@ -434,6 +434,12 @@ pub(crate) struct ShaderModules {
     /// chart's markers.
     #[cfg(feature = "genomic")]
     scatter_genomic: Option<wgpu::ShaderModule>,
+    /// The highlight ring module (#651), compiled with the first series
+    /// that highlights rows.
+    scatter_highlight: Option<wgpu::ShaderModule>,
+    /// Its genomic twin (#651, #645).
+    #[cfg(feature = "genomic")]
+    scatter_genomic_highlight: Option<wgpu::ShaderModule>,
     /// The genomic line module (#645), compiled by the first genomic
     /// chart's line or fill.
     #[cfg(feature = "genomic")]
@@ -458,6 +464,9 @@ impl ShaderModules {
             vectors: [None, None, None, None],
             #[cfg(feature = "genomic")]
             scatter_genomic: None,
+            scatter_highlight: None,
+            #[cfg(feature = "genomic")]
+            scatter_genomic_highlight: None,
             #[cfg(feature = "genomic")]
             line_genomic: None,
             #[cfg(feature = "genomic")]
@@ -488,6 +497,45 @@ impl ShaderModules {
                     label: Some("figgy scatter genomic shader"),
                     source: wgpu::ShaderSource::Wgsl(
                         super::SCATTER_GENOMIC_SHADER_BY_SET.of(set).source().into(),
+                    ),
+                },
+            )
+        })
+    }
+
+    /// The highlight ring module (#651), compiled if missing.
+    pub(crate) fn scatter_highlight(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.scatter_highlight.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy scatter highlight shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::SCATTER_HIGHLIGHT_SHADER_BY_SET
+                            .of(set)
+                            .source()
+                            .into(),
+                    ),
+                },
+            )
+        })
+    }
+
+    /// The genomic highlight ring module (#651, #645), compiled if missing.
+    #[cfg(feature = "genomic")]
+    pub(crate) fn scatter_genomic_highlight(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.scatter_genomic_highlight.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy scatter genomic highlight shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::SCATTER_GENOMIC_HIGHLIGHT_SHADER_BY_SET
+                            .of(set)
+                            .source()
+                            .into(),
                     ),
                 },
             )

@@ -313,6 +313,7 @@ pub(in crate::renderer) struct PreparedPickRingLayer {
     pub(in crate::renderer) third: Option<ColumnHandle>,
     pub(in crate::renderer) view3d: Option<data_render::surface_mesh::View3dBinding>,
     pub(in crate::renderer) segments: Option<[ColumnHandle; 2]>,
+    pub(in crate::renderer) highlight: Option<u32>,
 }
 
 pub(in crate::renderer) struct PreparedBarSelectionLayer {

@@ -1161,6 +1161,48 @@ fn the_picked_ring_surrounds_the_3d_marker() {
     }
 }
 
+/// The rows a 3D series highlights (#651) are ringed as picked rows are,
+/// at their projected places, at 1x and 2x.
+#[test]
+fn highlighted_rows_ring_as_picked_rows_in_3d() {
+    let mut r = renderer();
+    let n = 40;
+    upload_helix(&mut r, n);
+    let set = vec![12u32, 30, 3];
+    r.upsert_row_set("sel", &renderer::RowSetSource { rows: &set })
+        .unwrap();
+    let series = point_series(
+        "dots",
+        "tx",
+        "ty",
+        "tz",
+        DataRenderType::Xy(renderer::data_config::XySeries::scatter(red_points(5.0))),
+    );
+    let mut picked = chart_3d();
+    picked.picked_data = Some(
+        DataSelectionsConfig::new().with_refs(
+            set.iter()
+                .map(|&row| PickedDataRef::Point {
+                    source_id: None,
+                    series_id: "dots".into(),
+                    point_index: row as usize,
+                })
+                .collect(),
+        ),
+    );
+    let highlighted = series.clone().with_highlight_rows(Some("sel".into()));
+    for scale in [1.0f32, 2.0] {
+        let want = export(&mut r, &picked, std::slice::from_ref(&series), scale);
+        let plain = export(&mut r, &chart_3d(), std::slice::from_ref(&series), scale);
+        assert!(want.rgba != plain.rgba, "{scale}x: the picked rings draw");
+        let got = export(&mut r, &chart_3d(), &[highlighted.clone()], scale);
+        assert!(
+            want.rgba == got.rgba,
+            "{scale}x: highlighted rows ring as picked rows"
+        );
+    }
+}
+
 /// A dashed 3D line has gaps along its projected chord; a solid one has
 /// none: the dash phase walks the chord the stroke draws.
 #[test]

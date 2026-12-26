@@ -233,6 +233,8 @@ impl PrepareContext<'_> {
             column_buffer,
         };
         if primitives.line || primitives.scatter || vector_points.is_some() {
+            // The rows the series highlights (#651), under its picked rings.
+            self.point_highlight_layer(&s, vector_points, &mut picked, &mut lookup)?;
             for visual in point_visuals {
                 self.point_ring_layer(&s, visual, vector_points, &mut picked, &mut lookup)?;
             }

@@ -744,6 +744,12 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
             pass.set_bind_group(3, &view3d.bind_group, &[]);
         }
         pass.set_vertex_buffer(0, p.quad_vb.slice(..));
+        // The rings of the rows a series highlights (#651): one instance per
+        // row, every column read from the pool through group 1.
+        if let Some(rows) = p.highlight {
+            pass.draw(0..4, 0..rows);
+            continue;
+        }
         pass.set_vertex_buffer(1, p.pool_buffer.slice(p.x.byte_range()));
         pass.set_vertex_buffer(2, p.pool_buffer.slice(p.y.byte_range()));
         if let Some(c) = p.third {
