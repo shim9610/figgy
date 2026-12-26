@@ -1,12 +1,12 @@
-//! Pathway and interaction networks (#669) from existing parts: nodes are a
-//! scatter series, edges a line series broken by NaN rows, and the
-//! direction of a regulation a short arrow at each edge's midpoint.
+//! Pathway and interaction networks (#669): nodes are a scatter series and
+//! interactions an edge series that names it, so each edge reads its two
+//! end points from the node columns by row and is cut at their markers.
 //!
 //! - `gallery-pathway.png`: the EGFR signalling pathway, about thirty
 //!   proteins. Each protein's colour is its log2 fold change in a
 //!   treatment through the colourbar; its size is its number of partners.
-//!   Activations draw as dark edges with a dark arrow, inhibitions as red
-//!   edges with a red arrow, and bindings without a direction as grey
+//!   Activations draw as dark edges ending in an arrow, inhibitions as red
+//!   edges ending in a bar, and bindings without a direction as grey
 //!   edges.
 //! - `gallery-interactome.png`: a synthetic interactome of 19,700
 //!   proteins and 283,000 interactions, the size of STRING 12.5's human
@@ -15,13 +15,11 @@
 //!
 //! The host computes every value read as data (CLAUDE.md rule 1): the node
 //! layout (a hand-drawn pathway diagram, and communities on a ring for the
-//! interactome), the
-//! fold changes, the partner counts and the edge rows. An edge is three
-//! rows of the edge columns: its two end points and a NaN row that breaks
-//! the line, so the end point positions are stored once in the node
-//! columns and again in the edge columns. That copy is the host's; an edge
-//! series that reads the node columns by index would avoid it (the design
-//! note on #669).
+//! interactome), the fold changes, the partner counts and the edge rows.
+//! The end point positions are stored once, in the node columns. An edge
+//! costs its two row numbers: 8 bytes as whole-number `f32` columns (the
+//! interactome, exact below 2^24 nodes) or 16 bytes as `u32` columns (the
+//! pathway; a `u32` column keeps a 64-bit pair in the pool).
 //!
 //! cargo run --locked --release -p figgy-renderer --example pathway_network -- [out-dir] [interactions]
 //!
@@ -31,8 +29,11 @@
 #[path = "support/gallery.rs"]
 mod gallery;
 use gallery::Result;
-use renderer::data_config::{ScatterShape, VectorPivot, VectorScale};
-use renderer::{Anchor, Annotation, Chart, Color, ColorMap, NoteAlign, Renderer, SeriesConfig};
+use renderer::data_config::ScatterShape;
+use renderer::{
+    Anchor, Annotation, Chart, Color, ColorMap, DataRenderType, EdgeHead, EdgeSeries, NoteAlign,
+    Renderer, SeriesConfig,
+};
 use std::path::Path;
 use std::time::Instant;
 
@@ -146,60 +147,23 @@ impl Rng {
     }
 }
 
-/// Edge rows of one kind: each edge's two end points and a NaN row.
-fn edge_rows(pos: &[(f64, f64)], kind: Kind) -> (Vec<f64>, Vec<f64>) {
-    let (mut x, mut y) = (Vec::new(), Vec::new());
-    for &(a, b, k) in &EDGES {
-        if k == kind {
-            x.extend([pos[a].0, pos[b].0, f64::NAN]);
-            y.extend([pos[a].1, pos[b].1, f64::NAN]);
-        }
-    }
-    (x, y)
+/// The source and target rows of one kind's edges.
+fn edge_rows(kind: Kind) -> (Vec<u32>, Vec<u32>) {
+    EDGES
+        .iter()
+        .filter(|edge| edge.2 == kind)
+        .map(|&(a, b, _)| (a as u32, b as u32))
+        .unzip()
 }
 
-/// The direction arrows of one kind: an anchor at each edge's midpoint and
-/// the unit direction from source to target.
-fn arrow_rows(pos: &[(f64, f64)], kind: Kind) -> [Vec<f64>; 4] {
-    let mut rows: [Vec<f64>; 4] = Default::default();
-    for &(a, b, k) in &EDGES {
-        if k == kind {
-            let (dx, dy) = (pos[b].0 - pos[a].0, pos[b].1 - pos[a].1);
-            let len = dx.hypot(dy);
-            rows[0].push(0.5 * (pos[a].0 + pos[b].0));
-            rows[1].push(0.5 * (pos[a].1 + pos[b].1));
-            rows[2].push(dx / len);
-            rows[3].push(dy / len);
-        }
-    }
-    rows
-}
-
-fn edges(id: &str, color: Color, width: f32) -> SeriesConfig {
-    SeriesConfig::line(id, format!("{id}.x"), format!("{id}.y"))
-        .color(color)
-        .width(width)
-        .label(id)
-}
-
-fn arrows(id: &str, color: Color) -> SeriesConfig {
-    SeriesConfig::vectors(
+fn edges(id: &str, style: EdgeSeries) -> SeriesConfig {
+    SeriesConfig::new(
         id,
-        format!("{id}.x"),
-        format!("{id}.y"),
-        format!("{id}.u"),
-        format!("{id}.v"),
+        format!("{id}.source"),
+        format!("{id}.target"),
+        DataRenderType::Edges(style),
     )
-    .color(color)
-    .pivot(VectorPivot::Middle)
-    .style_vectors(|style| {
-        style.scale = VectorScale::Pixels { px_per_unit: 11.0 };
-        style.auto_scale = false;
-        style.width_px = 1.6;
-        style.head_length_px = 9.0;
-        style.head_width_px = 8.0;
-        style.min_length_px = 0.0;
-    })
+    .label(id)
 }
 
 fn pathway(r: &mut Renderer, out: &Path) -> Result {
@@ -220,26 +184,25 @@ fn pathway(r: &mut Renderer, out: &Path) -> Result {
     let red = Color::from_rgb8(200, 40, 40);
     let grey = Color::from_rgb8(150, 150, 158);
     let mut series = Vec::new();
-    for (id, kind, color, width) in [
-        ("binds", Kind::Binds, grey, 1.4),
-        ("activates", Kind::Activates, ink, 1.6),
-        ("inhibits", Kind::Inhibits, red, 1.6),
+    for (id, kind, style) in [
+        ("binds", Kind::Binds, EdgeSeries::new("proteins", grey, 1.4)),
+        (
+            "activates",
+            Kind::Activates,
+            EdgeSeries::new("proteins", ink, 1.6).with_head(EdgeHead::Arrow),
+        ),
+        (
+            "inhibits",
+            Kind::Inhibits,
+            EdgeSeries::new("proteins", red, 1.6)
+                .with_head(EdgeHead::Bar)
+                .with_head_size(3.0, 11.0),
+        ),
     ] {
-        let (x, y) = edge_rows(&pos, kind);
-        r.add_column(format!("{id}.x"), &x)?;
-        r.add_column(format!("{id}.y"), &y)?;
-        series.push(edges(id, color, width));
-    }
-    for (id, kind, color) in [
-        ("activates.dir", Kind::Activates, ink),
-        ("inhibits.dir", Kind::Inhibits, red),
-    ] {
-        let [x, y, u, v] = arrow_rows(&pos, kind);
-        r.add_column(format!("{id}.x"), &x)?;
-        r.add_column(format!("{id}.y"), &y)?;
-        r.add_column(format!("{id}.u"), &u)?;
-        r.add_column(format!("{id}.v"), &v)?;
-        series.push(arrows(id, color));
+        let (source, target) = edge_rows(kind);
+        r.add_column(format!("{id}.source"), &source)?;
+        r.add_column(format!("{id}.target"), &target)?;
+        series.push(edges(id, style.with_gap_px(2.0)));
     }
     series.push(
         SeriesConfig::scatter("proteins", "node.x", "node.y")
@@ -326,8 +289,8 @@ fn interactome(r: &mut Renderer, out: &Path, n: usize, m: usize) -> Result {
         let k = ((members as f64) * rng.unit().powi(3)) as usize;
         (k * communities + c).min(n - 1)
     };
-    let mut ex = Vec::with_capacity(3 * m);
-    let mut ey = Vec::with_capacity(3 * m);
+    let mut source = Vec::with_capacity(m);
+    let mut target = Vec::with_capacity(m);
     for _ in 0..m {
         let c = (rng.unit() * communities as f64) as usize % communities;
         let d = if rng.unit() < 0.96 {
@@ -335,21 +298,25 @@ fn interactome(r: &mut Renderer, out: &Path, n: usize, m: usize) -> Result {
         } else {
             (rng.unit() * communities as f64) as usize % communities
         };
-        let (a, b) = (pick(&mut rng, c), pick(&mut rng, d));
-        ex.extend([xs[a] as f32, xs[b] as f32, f32::NAN]);
-        ey.extend([ys[a] as f32, ys[b] as f32, f32::NAN]);
+        source.push(pick(&mut rng, c) as f32);
+        target.push(pick(&mut rng, d) as f32);
     }
     let t = Instant::now();
     r.add_column("ppi.x", &xs)?;
     r.add_column("ppi.y", &ys)?;
     r.add_column("ppi.community", &community)?;
-    r.add_column("ppi.edge.x", &ex)?;
-    r.add_column("ppi.edge.y", &ey)?;
+    r.add_column("ppi.source", &source)?;
+    r.add_column("ppi.target", &target)?;
     let registered = t.elapsed().as_secs_f64() * 1e3;
     let series = [
-        SeriesConfig::line("interactions", "ppi.edge.x", "ppi.edge.y")
-            .color(Color::from_rgba8(60, 70, 90, 8))
-            .width(0.6),
+        SeriesConfig::new(
+            "interactions",
+            "ppi.source",
+            "ppi.target",
+            DataRenderType::Edges(
+                EdgeSeries::new("proteins", Color::from_rgba8(60, 70, 90, 8), 0.6).with_gap_px(0.0),
+            ),
+        ),
         SeriesConfig::scatter("proteins", "ppi.x", "ppi.y")
             .marker(ScatterShape::CircleFilled, 1.6)
             .color_by("ppi.community"),
