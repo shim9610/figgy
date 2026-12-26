@@ -538,16 +538,10 @@ fn ribbon_band_vertex(vi: u32, row: u32, link: RibbonLink, grow: f32, color: vec
     let corner = ribbon_quad_corner(vi);
     var cross: RibbonCross;
     if (ribbon_flow_nodes()) {
-        // A flow node's box (#678): both edges follow its lanes along its
-        // interval, on the circle on a polar chart.
-        let u = f32(quad + corner.x) / f32(k);
-        let du = 1.0 / f32(k);
-        cross.a = ribbon_cap_point(link.src_end, u);
-        cross.b = ribbon_cap_point(link.dst_end, u);
-        cross.ta = ribbon_cap_point(link.src_end, u + du) - ribbon_cap_point(link.src_end, u - du);
-        cross.tb = ribbon_cap_point(link.dst_end, u + du) - ribbon_cap_point(link.dst_end, u - du);
-        cross.a_outer = true;
-        cross.b_outer = true;
+        // A flow node's box (#678), from the flow placement's hook: the
+        // other modules' hook is empty, so their vertex inlines no node
+        // geometry.
+        cross = ribbon_flow_node_cross(link, quad, corner, k);
     } else if (quad < k) {
         let u = f32(quad + corner.x) / f32(k);
         let ca = ribbon_curve(link, link.a0, link.a1);
@@ -667,17 +661,6 @@ fn ribbon_cap_inner() -> u32 {
     return select(0u, ribbon_cap_pieces() - 1u, ribbon_has(RIBBON_FLAG_POLAR) && !ribbon_flow_nodes());
 }
 
-/// Point `u` of a band's `a` (`edge` 0) or `b` edge: its curve, or on a
-/// flow node's box the edge along its lane (#678).
-fn ribbon_edge_at(link: RibbonLink, c: RibbonCurve, edge: u32, u: f32) -> vec2<f32> {
-    if (ribbon_flow_nodes()) {
-        if (edge == 1u) {
-            return ribbon_cap_point(link.dst_end, u);
-        }
-        return ribbon_cap_point(link.src_end, u);
-    }
-    return ribbon_curve_at(c, u);
-}
 
 /// Point `j` of a band's outline, walked once around: the `a` edge forward,
 /// the target's cap (polar) or the straight end, the `b` edge back, then

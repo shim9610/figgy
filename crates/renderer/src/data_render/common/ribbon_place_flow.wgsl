@@ -164,3 +164,31 @@ fn ribbon_flow_node_color(node: u32) -> vec4<f32> {
     let k = ribbon_flow_node_word(node, 14u);
     return vec4<f32>(ribbon_lane_f32(k), ribbon_lane_f32(k + 1u), ribbon_lane_f32(k + 2u), ribbon_lane_f32(k + 3u));
 }
+
+/// Point `u` of a band's `a` (`edge` 0) or `b` edge: its curve, or on a
+/// flow node's box the edge along its lane.
+fn ribbon_edge_at(link: RibbonLink, c: RibbonCurve, edge: u32, u: f32) -> vec2<f32> {
+    if (ribbon_flow_nodes()) {
+        if (edge == 1u) {
+            return ribbon_cap_point(link.dst_end, u);
+        }
+        return ribbon_cap_point(link.src_end, u);
+    }
+    return ribbon_curve_at(c, u);
+}
+
+/// A flow node's box at piece `quad`, corner `corner` of `k` pieces: both
+/// edges follow its lanes along its interval, on the circle on a polar
+/// chart.
+fn ribbon_flow_node_cross(link: RibbonLink, quad: u32, corner: vec2<u32>, k: u32) -> RibbonCross {
+    var cross: RibbonCross;
+    let u = f32(quad + corner.x) / f32(k);
+    let du = 1.0 / f32(k);
+    cross.a = ribbon_cap_point(link.src_end, u);
+    cross.b = ribbon_cap_point(link.dst_end, u);
+    cross.ta = ribbon_cap_point(link.src_end, u + du) - ribbon_cap_point(link.src_end, u - du);
+    cross.tb = ribbon_cap_point(link.dst_end, u + du) - ribbon_cap_point(link.dst_end, u - du);
+    cross.a_outer = true;
+    cross.b_outer = true;
+    return cross;
+}

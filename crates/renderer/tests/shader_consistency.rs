@@ -900,7 +900,8 @@ const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
     // The ribbon end placement (#649): the ribbon module splices the plain
     // one, the genomic ribbon module the genomic one and the flow ribbon
     // module the flow one (#678), before the ribbon entries; the plain
-    // and genomic ones answer the flow hooks with constants.
+    // and genomic ones answer the flow hooks with constants, so their
+    // modules inline no flow node geometry.
     (
         &[
             "data_render/common/ribbon_place.wgsl",
@@ -913,6 +914,8 @@ const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
             "ribbon_flow_color",
             "ribbon_flow_end_values",
             "ribbon_flow_nodes",
+            "ribbon_edge_at",
+            "ribbon_flow_node_cross",
         ],
     ),
     // The shader sets' interfaces (#299): each full fragment and its
