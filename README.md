@@ -123,6 +123,9 @@ images are actual native renderer output. GIFs show exported animation frames.
 <tr>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#single-cell-embedding-by-cluster"><img src="crates/renderer/assets/thumbs/gallery-umap-clusters.png" alt="One million cells of a single-cell embedding coloured by cluster" width="160"></a><br><sub>Single-cell clusters</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#single-cell-embedding-by-expression"><img src="crates/renderer/assets/thumbs/gallery-umap-expression.png" alt="The same cells coloured by one gene's expression" width="160"></a><br><sub>Single-cell expression</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#oncoprint"><img src="crates/renderer/assets/thumbs/gallery-oncoprint.png" alt="Oncoprint of alterations in 12 genes across 48 tumours" width="160"></a><br><sub>Oncoprint</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#upset-plot"><img src="crates/renderer/assets/thumbs/gallery-upset.png" alt="UpSet plot of four gene lists" width="160"></a><br><sub>UpSet plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#single-cell-dot-plot"><img src="crates/renderer/assets/thumbs/gallery-dotplot.png" alt="Dot plot of marker genes by cell type" width="160"></a><br><sub>Single-cell dot plot</sub></td>
 </tr>
 </table>
 
