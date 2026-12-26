@@ -170,7 +170,7 @@ impl ChartKind {
             Self::VectorField
         } else if has(|rt| matches!(rt, DataRenderType::TriMesh(_))) {
             Self::TriMesh
-        } else if has(|rt| matches!(rt, DataRenderType::Field(_) | DataRenderType::RgbImage(_))) {
+        } else if has(|rt| rt.is_field_kind()) {
             Self::Field
         } else if has(|rt| matches!(rt, DataRenderType::RangeBars(_))) {
             Self::RangeBars

@@ -981,9 +981,6 @@ impl crate::config::Config {
         if !cfg!(feature = "bar") || ranges().next().is_none() {
             return Ok(());
         }
-        if self.polar().is_some() {
-            return Err(crate::RuleKind::PolarRangeBars);
-        }
         for layer in self.panel_layers() {
             let members = || ranges().filter(|s| self.layer_of_series(&s.series_id) == layer);
             if members().next().is_none() {

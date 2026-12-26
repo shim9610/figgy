@@ -15,12 +15,12 @@
 use crate::color::Color;
 use crate::data::ColumnId;
 use crate::data_config::{
-    BoxSeries, CategoryBarLabels, CategoryBarSeries, DataBarStyleConfig, DataErrorBarStyleConfig,
-    DataLineStyleConfig, DataRenderType, DataScatterStyleConfig, ErrorBars, ErrorRef,
-    FieldFillConfig, FieldSeries, GridLayout, HistogramSeries, LineFill, MatrixOrientation,
-    MatrixRef, ParallelSeries, RadarPolygonSeries, RangeBarSeries, RangeColor, RangeLinkSeries,
-    RangeProgress, RgbImageSeries, ScatterShape, SeriesConfig, Stem, StreamlineSeries,
-    TernarySeries, VectorComponents, VectorSeries, VectorStyle, XySeries,
+    BoxSeries, CategoryBarLabels, CategoryBarSeries, ChannelImageSeries, DataBarStyleConfig,
+    DataErrorBarStyleConfig, DataLineStyleConfig, DataRenderType, DataScatterStyleConfig,
+    ErrorBars, ErrorRef, FieldFillConfig, FieldSeries, GridLayout, HistogramSeries, ImageChannel,
+    LineFill, MatrixOrientation, MatrixRef, ParallelSeries, RadarPolygonSeries, RangeBarSeries,
+    RangeColor, RangeLinkSeries, RangeProgress, RgbImageSeries, ScatterShape, SeriesConfig, Stem,
+    StreamlineSeries, TernarySeries, VectorComponents, VectorSeries, VectorStyle, XySeries,
 };
 use crate::line::LineStylePreset;
 use crate::preset::ColorCycle;
@@ -219,6 +219,7 @@ impl SeriesConfig {
                 fill: Some(FieldFillConfig::default()),
                 contour: None,
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             },
         )
     }
@@ -247,6 +248,7 @@ impl SeriesConfig {
                     labels: None,
                 }),
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             },
         )
         .color(CONTOUR_INK)
@@ -261,6 +263,22 @@ impl SeriesConfig {
         matrix: MatrixRef,
     ) -> Self {
         Self::heatmap(id, x, y, matrix.with_layout(GridLayout::Hexagonal))
+    }
+
+    /// A channel image (#662): one grayscale matrix per channel on one
+    /// lattice, each shown in its colour through its window and added.
+    pub fn channel_image(
+        id: impl Into<String>,
+        x: impl Into<ColumnId>,
+        y: impl Into<ColumnId>,
+        channels: Vec<ImageChannel>,
+    ) -> Self {
+        Self::of_kind(
+            id,
+            x,
+            y,
+            DataRenderType::ChannelImage(ChannelImageSeries::new(channels)),
+        )
     }
 
     /// An RGB image: three matrices on one lattice, each channel's values
@@ -347,6 +365,7 @@ impl SeriesConfig {
             positions,
             values,
             DataRenderType::CategoryBars(CategoryBarSeries {
+                letter: None,
                 color: SERIES_INK,
                 style: crate::defaults::category_bar_style(),
                 labels: crate::defaults::category_bar_series_labels(),
@@ -749,8 +768,11 @@ impl SeriesConfig {
             // fallback of a category without an entry (#650).
             DataRenderType::Polygons(polygons) => polygons.color = color,
             DataRenderType::Fish(fish) => fish.color = color,
+            // The stroke and head colour without a colour map (#669).
+            DataRenderType::Edges(edges) => edges.color = color,
             // A tile matrix takes its colours from its glyph table (#648).
             DataRenderType::RgbImage(_)
+            | DataRenderType::ChannelImage(_)
             | DataRenderType::EnergyLevels(_)
             | DataRenderType::Feynman(_)
             | DataRenderType::TileMatrix(_) => {}

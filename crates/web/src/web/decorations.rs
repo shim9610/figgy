@@ -142,6 +142,7 @@ pub(crate) fn annotation_kind_name(kind: &renderer::AnnotationKind) -> &'static 
         renderer::AnnotationKind::Rect { .. } => "Rect",
         renderer::AnnotationKind::Ellipse { .. } => "Ellipse",
         renderer::AnnotationKind::Polygon { .. } => "Polygon",
+        renderer::AnnotationKind::Table(_) => "Table",
         _ => "Annotation",
     }
 }
@@ -487,6 +488,12 @@ impl ChartCtx<'_> {
                         union(column)?;
                     }
                 }
+                // An edge series coloured by value (#669).
+                DataRenderType::Edges(edges) => {
+                    if let Some(map) = &edges.color_map {
+                        union(&map.column)?;
+                    }
+                }
                 // A fish series coloured by value (#674).
                 DataRenderType::Fish(fish) => {
                     if let renderer::PolygonColor::Value { column } = &fish.color_by {
@@ -578,6 +585,7 @@ impl ChartCtx<'_> {
                 // An image's colours are its data: the colourbar maps none
                 // of its channels.
                 DataRenderType::RgbImage(_)
+                | DataRenderType::ChannelImage(_)
                 | DataRenderType::Xy(renderer::data_config::XySeries { scatter: None, .. })
                 | DataRenderType::Histogram(_)
                 | DataRenderType::CategoryBars(_)

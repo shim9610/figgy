@@ -13,10 +13,10 @@ impl PrepareContext<'_> {
             series_id: series.series_id.clone(),
             kind: crate::RuleKind::StreamedContoursOrStars,
         };
-        // Streaming is not extended to images (#139): the three channel
+        // Streaming is not extended to images (#139, #662): the channel
         // grids are read from the resident pool through one table. Named
         // before the generic field gate so the reason is the image's.
-        if series.render_type.rgb_image().is_some() {
+        if series.render_type.image_grid_count() > 0 {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: streaming_runtime::STREAMED_IMAGE_REASON.into(),
@@ -279,6 +279,14 @@ impl PrepareContext<'_> {
                 kind: crate::RuleKind::StreamedLineFillOrStep,
             });
         }
+        // Nor to edge series (#669, rule 8): their edges read the node
+        // series' resident columns.
+        if series.render_type.edges().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedEdges,
+            });
+        }
         // Streaming is not extended to vector series: their shader reads the
         // resident pool as storage.
         if has_vector(&series.render_type) {
@@ -358,6 +366,13 @@ impl PrepareContext<'_> {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: streaming_runtime::STREAMED_HEXAGONAL_REASON.into(),
+            });
+        }
+        // Nor to diagonal fields (#663): streaming is not extended to them.
+        if crate::data_render::field_is_diagonal(&series.render_type) {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedDiagonal,
             });
         }
         // Nor to ternary series: a sample reads its third component from the

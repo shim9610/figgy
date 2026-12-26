@@ -1704,13 +1704,8 @@ fn size_legend_markers_use_the_marker_shader_sizing() {
     assert_eq!(model, shader, "visual_shape_radius factors");
     assert!(marker.contains("const STAR_INNER_RATIO: f32 = 0.5;"));
     assert!(marker.contains("const STROKE_HALF_PX: f32 = 0.75;"));
-    let legend =
-        fs::read_to_string(workspace_root().join("../model/src/internal/chrome/size_legend.rs"))
-            .unwrap();
-    assert!(legend.contains("const MARKER_STROKE_HALF_PX: f32 = 0.75;"));
-    assert!(legend.contains("rv * 0.5"), "the star's inner ratio");
-    assert!(
-        legend.contains("(rv * 0.32).max(MARKER_STROKE_HALF_PX)"),
-        "the filled arms"
-    );
+    // The legend's side of the inner ratio and the half width is pinned to
+    // the same numbers by `the_legend_markers_keep_the_marker_shader_sizing`
+    // in figgy-model, which reads its own source: this test also runs from
+    // the packaged crate, where the model's sources are not beside it.
 }

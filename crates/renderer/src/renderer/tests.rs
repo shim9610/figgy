@@ -7909,6 +7909,21 @@ fn streamed_series_are_rejected_per_family() {
             streamed_series(streamed_field(&["z0", "z1"], GridLayout::Hexagonal), "y"),
             RuleKind::StreamedHexagonal,
         ),
+        // Streaming is not extended to diagonal fields (#663).
+        (
+            "diagonal field",
+            base.clone(),
+            streamed_series(
+                match streamed_field(&["z0", "z1"], GridLayout::Centers) {
+                    DataRenderType::Field(field) => DataRenderType::Field(
+                        field.with_projection(crate::data_config::FieldProjection::Diagonal),
+                    ),
+                    other => other,
+                },
+                "y",
+            ),
+            RuleKind::StreamedDiagonal,
+        ),
         (
             "ternary",
             base.clone(),
@@ -17954,6 +17969,117 @@ fn parallel_polygon_picks_answer_as_the_single_workgroup_kernel() {
         }
     }
     assert!(picked > 0, "the requests hit polygons");
+}
+
+/// #669: the edge pick spread over `ceil(N / 64)` workgroups answers
+/// exactly what one workgroup striding over every edge answers, at 1, 63,
+/// 64, 65, 5k and 70k edges, straight and bent: vertical edges between
+/// node pairs, every fifth doubled (the later row wins the tie), every
+/// third reversed, a reach and a miss.
+#[cfg(feature = "network")]
+#[test]
+fn parallel_edge_picks_answer_as_the_single_workgroup_kernel() {
+    let Some(mut oracle) = state_test_renderer_with_capacity(16 * 1024 * 1024) else {
+        return;
+    };
+    let mut parallel = state_test_renderer_with_capacity(16 * 1024 * 1024).unwrap();
+    oracle.enable_gpu_picking_now().unwrap();
+    parallel.enable_gpu_picking_now().unwrap();
+    oracle.picker.data_kernels.single_workgroup = true;
+    parallel.picker.data_kernels.max_groups_per_dimension = Some(16);
+    let mut picked = 0;
+    for n in [1usize, 63, 64, 65, 5_000, 70_000] {
+        // Node 2k at (k, 0), node 2k + 1 at (k, 10); edge rows join them.
+        let (mut xs, mut ys) = (Vec::new(), Vec::new());
+        for k in 0..n {
+            xs.extend_from_slice(&[k as f64, k as f64]);
+            ys.extend_from_slice(&[0.0, 10.0]);
+        }
+        let (mut src, mut dst) = (Vec::new(), Vec::new());
+        for k in 0..n as u32 {
+            let (a, b) = if k % 3 == 0 {
+                (2 * k + 1, 2 * k)
+            } else {
+                (2 * k, 2 * k + 1)
+            };
+            src.push(a);
+            dst.push(b);
+            if k % 5 == 0 {
+                src.push(a);
+                dst.push(b);
+            }
+        }
+        for renderer in [&mut oracle, &mut parallel] {
+            renderer.upsert_column("node.x", &xs).unwrap();
+            renderer.upsert_column("node.y", &ys).unwrap();
+            renderer.upsert_column("edge.src", &src).unwrap();
+            renderer.upsert_column("edge.dst", &dst).unwrap();
+        }
+        let config = typed_pick_config((-0.5, n as f64 + 1.0), (-1.0, 11.0));
+        for bend in [0.0, 0.3] {
+            let series = vec![
+                SeriesConfig::new(
+                    "edges",
+                    "edge.src",
+                    "edge.dst",
+                    DataRenderType::Edges(
+                        crate::EdgeSeries::new("nodes", Color::BLACK, 2.0)
+                            .with_head(crate::EdgeHead::Arrow)
+                            .with_bend(bend),
+                    ),
+                ),
+                SeriesConfig::new(
+                    "nodes",
+                    "node.x",
+                    "node.y",
+                    DataRenderType::Xy(crate::data_config::XySeries::scatter(
+                        crate::data_config::DataScatterStyleConfig::new().with_point_size(2.0),
+                    )),
+                ),
+            ];
+            let a = oracle
+                .register_chart(config.clone(), series.clone())
+                .unwrap();
+            let b = parallel.register_chart(config.clone(), series).unwrap();
+            // The edge kernels are what this test reads, not the nodes'
+            // ink (#498): both charts count as prepared on screen.
+            oracle.chart_states.get_mut(&a).unwrap().inked = true;
+            parallel.chart_states.get_mut(&b).unwrap().inked = true;
+            for (x, y) in [
+                (0.0, 5.0),
+                (0.2, 5.0),
+                ((n / 2) as f64, 3.0),
+                ((n / 2) as f64 + 0.1, 6.0),
+                (n as f64 - 1.0, 8.0),
+                (n as f64 + 0.7, 5.0),
+                (0.5, 10.8),
+            ] {
+                for reach in [0.0, 24.0] {
+                    let mut request =
+                        typed_pick_request(&config, typed_pick_position(&config, x, y));
+                    request.max_distance_px = reach;
+                    let expected = oracle
+                        .pick_chart_data(a, request)
+                        .unwrap()
+                        .resolve_full_blocking()
+                        .unwrap();
+                    let actual = parallel
+                        .pick_chart_data(b, request)
+                        .unwrap()
+                        .resolve_full_blocking()
+                        .unwrap();
+                    assert_eq!(actual, expected, "{n} edges, bend {bend}, at {request:?}");
+                    picked += usize::from(matches!(
+                        expected.data,
+                        Some(crate::PickedData::Edge { .. })
+                    ));
+                }
+            }
+            oracle.remove_chart(a).unwrap();
+            parallel.remove_chart(b).unwrap();
+        }
+    }
+    assert!(picked > 0, "the requests hit edges");
 }
 
 /// #674: the fish pick spread over `ceil(bands / 64)` workgroups answers

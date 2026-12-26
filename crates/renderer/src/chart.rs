@@ -208,6 +208,30 @@ pub struct FitExtent {
     pub min_positive: Option<f64>,
 }
 
+/// What a diagonal field (#663) draws, from the extents of its x and y
+/// coordinates: cell `(i, j)` sits at `(x_i + y_j) / 2`, `y_j − x_i` high,
+/// and nothing below the diagonal is drawn. Empty where the matrix lies
+/// wholly below it.
+pub(crate) fn diagonal_fit_extents(x: FitExtent, y: FitExtent) -> (FitExtent, FitExtent) {
+    let top = y.max - x.min;
+    if !(x.min <= x.max && y.min <= y.max) || !(top >= 0.0) {
+        return (FitExtent::EMPTY, FitExtent::EMPTY);
+    }
+    let across = |min: f64, max: f64| FitExtent {
+        min,
+        max,
+        min_positive: if min > 0.0 {
+            Some(min)
+        } else {
+            (max > 0.0).then_some(max)
+        },
+    };
+    (
+        across(0.5 * (x.min + y.min), 0.5 * (x.max + y.max)),
+        across((y.min - x.max).max(0.0), top),
+    )
+}
+
 impl FitExtent {
     /// Neutral element for [`Self::union`] — folds away.
     pub const EMPTY: Self = Self {
@@ -2146,6 +2170,11 @@ impl Chart {
             if cfg.render_type.range_links().is_some() {
                 continue;
             }
+            // Edges join their nodes (#669): their columns are node rows,
+            // not coordinates, and the node series fits the axes.
+            if cfg.render_type.edges().is_some() {
+                continue;
+            }
             // A category bar series fits its value axis to its group's bars;
             // its category positions sit on a categorical axis no fit moves.
             // The group's extent is one for all its members, read at the
@@ -2271,6 +2300,21 @@ impl Chart {
                 }
                 if fit_y {
                     y.union(&Self::slot_extent(pool, &cfg.y_column)?);
+                }
+                continue;
+            }
+            // A diagonal field (#663) fits the diamonds it draws, from both
+            // coordinate columns.
+            if crate::data_render::field_is_diagonal(&cfg.render_type) && (fit_x || fit_y) {
+                let (own_x, own_y) = diagonal_fit_extents(
+                    Self::slot_extent(pool, &cfg.x_column)?,
+                    Self::slot_extent(pool, &cfg.y_column)?,
+                );
+                if fit_x {
+                    x.union(&own_x);
+                }
+                if fit_y {
+                    y.union(&own_y);
                 }
                 continue;
             }

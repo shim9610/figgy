@@ -48,8 +48,9 @@ fn coverage(pixel: vec2<f32>) -> Coverage {
     }
     return Coverage(winner,h);
 }
-// The lit material colour of sector `s` where `h` hits it.
-fn sector_surface(h: Hit,s: Sector) -> vec3<f32> {
+// The lit material colour of sector `s` where `h` hits it at frame pixel
+// `pixel`, with the sector's fill pattern over it (#790).
+fn sector_surface(h: Hit,s: Sector,pixel: vec2<f32>) -> vec3<f32> {
     let cs=cos(s.arc.z);let sn=sin(s.arc.z);
     let rd=vec3(0.0,-sn,-cs);
     // The brush of BrushedMetal and SatinMetal runs around the
@@ -59,8 +60,9 @@ fn sector_surface(h: Hit,s: Sector) -> vec3<f32> {
     let turned=vec2(h.p.x*ca-h.p.y*sa,h.p.x*sa+h.p.y*ca)*s.material.params.w;
     let direction=vec3(-h.p.y*ca-h.p.x*sa,-h.p.y*sa+h.p.x*ca,0.0);
     let tangent=normalize(direction-h.n*dot(h.n,direction)+vec3(0.000001,0.0,0.0));
-    return material_surface(s.material,s.color.rgb,h.p,h.n,-rd,normalize(s.light.xyz),tangent,
+    let lit=material_surface(s.material,s.color.rgb,h.p,h.n,-rd,normalize(s.light.xyz),tangent,
         vec2(length(h.p.xy),atan2(turned.y,turned.x)*2.0),s.geometry.z,s.effects.x);
+    return fill_pattern_apply(lit,pixel,s.effects.x,s.pattern,s.pattern_color);
 }
 // `surface` inked with the outline of sector `s` where the sample at `pixel`
 // hits it at `h`. Taken per sample, so the ink keeps its antialiasing.
@@ -138,7 +140,7 @@ fn flat_pixel(pixel: vec2<f32>,margin: f32) -> FlatPixel {
         // so the width keeps at least 1; at most 1.5 keeps its smoothing
         // inside `margin`.
         let aa=clamp(fwidth(d),1.0,1.5);
-        let flat=min(s.color.rgb+vec3(s.material.finish.w),vec3(1.0));
+        let flat=fill_pattern_apply(min(s.color.rgb+vec3(s.material.finish.w),vec3(1.0)),pixel,s.effects.x,s.pattern,s.pattern_color);
         // `outlined` at a level Flat hit: the rim's band or half the
         // separators', the hit inked where one of its four neighbours that
         // far along x or y misses the sector. `ink` is the largest of their
@@ -369,7 +371,7 @@ fn material_pixel(pixel: vec2<f32>,margin: f32) -> FlatPixel {
         if a>0.0 || on_top {
             var h=hit_pixel(first,s);
             if h.t>=9999.0 { h=top_hit(first,s); }
-            let surface=sector_surface(h,s);
+            let surface=sector_surface(h,s,first);
             if on_top { shaded=surface; }
             let inked=select(surface,mix(surface,s.outline_color.rgb,s.outline_color.a*amount),inks);
             // Ink adds its difference from the fill over its band.
@@ -502,7 +504,7 @@ fn frame_pixel(at:vec4<f32>,region:vec2<f32>)->vec4<f32> {
             let s=sectors[c.winner-1u];
             // Every slot is filled: the test is not transitive, so a later
             // sample may share with one that shared with an earlier one.
-            if first==k { surfaces[k]=sector_surface(c.hit,s); } else { surfaces[k]=surfaces[first]; }
+            if first==k { surfaces[k]=sector_surface(c.hit,s,at); } else { surfaces[k]=surfaces[first]; }
             color+=vec4(outlined(at,c.hit,s,surfaces[k]),1.0);
         }}
     }

@@ -34,6 +34,8 @@ struct State {
     join: LineJoin,
     dash: Option<(Vec<f32>, f32)>,
     clip: Option<Mask>,
+    /// The fill pattern `scn` set (#790), until a colour replaces it.
+    pattern: Option<String>,
 }
 
 fn rgb(v: &[f32]) -> [u8; 3] {
@@ -54,6 +56,7 @@ pub fn rasterize(file: &PdfFile, size: (u32, u32)) -> renderer::RasterImage {
         join: LineJoin::Miter,
         dash: None,
         clip: None,
+        pattern: None,
     };
     paint(file, &file.content, state, &mut page, true);
     let mut rgba = Vec::with_capacity((width * height * 4) as usize);
@@ -182,7 +185,9 @@ fn paint(file: &PdfFile, content: &[u8], mut state: State, page: &mut Pixmap, pa
                 };
                 let c = if t == "f" { state.fill } else { state.stroke };
                 paint.set_color_rgba8(c[0], c[1], c[2], state.alpha);
-                if t == "f" {
+                if let (Some(name), "f") = (&state.pattern, t) {
+                    fill_pattern(file, &file.patterns[name], &p, &state, page, page_stream);
+                } else if t == "f" {
                     page.fill_path(
                         &p,
                         &paint,
@@ -204,7 +209,12 @@ fn paint(file: &PdfFile, content: &[u8], mut state: State, page: &mut Pixmap, pa
                     page.stroke_path(&p, &paint, &stroke, state.ctm, state.clip.as_ref());
                 }
             }
-            "rg" => state.fill = rgb(o),
+            "rg" => {
+                state.fill = rgb(o);
+                state.pattern = None;
+            }
+            "cs" => assert_eq!(name.take(), Some("Pattern"), "a pattern colour space"),
+            "scn" => state.pattern = Some(name.take().expect("a named pattern").to_owned()),
             "RG" => state.stroke = rgb(o),
             "gs" => {
                 let n = name.take().expect("a named ExtGState");
@@ -291,6 +301,42 @@ fn paint(file: &PdfFile, content: &[u8], mut state: State, page: &mut Pixmap, pa
         operands.clear();
     }
     assert!(saved.is_empty(), "unbalanced saves");
+}
+
+/// Fill `p` with the tiling pattern `pattern` (#790): its cell content
+/// painted once into a cell picture, tiled through its matrix. The matrix
+/// maps the cell to the default space where it paints: the page's points
+/// in the page's stream (onto pixels through the page transform's
+/// inverse), pixels in a form's.
+fn fill_pattern(
+    file: &PdfFile,
+    pattern: &super::pdf_structure::PdfPattern,
+    p: &tiny_skia::Path,
+    state: &State,
+    page: &mut Pixmap,
+    page_stream: bool,
+) {
+    use super::svg_raster::{Cell, fill_tiled};
+    let mut cell = Cell::new(pattern.size);
+    let inner = State {
+        ctm: cell.transform(),
+        alpha: 255,
+        clip: None,
+        pattern: None,
+        ..state.clone()
+    };
+    paint(file, &pattern.content, inner, &mut cell.pixmap, false);
+    let m = pattern.matrix;
+    let (origin, unit) = if page_stream {
+        let (w, h) = (page.width() as f32, page.height() as f32);
+        let (sx, sy) = (file.page[0] / w, file.page[1] / h);
+        assert!(m[1] == 0.0 && m[2] == 0.0 && (m[0] - sx).abs() < 1e-3 && (m[3] + sy).abs() < 1e-3);
+        ([m[4] / sx, (file.page[1] - m[5]) / sy], 1.0)
+    } else {
+        assert!(m[0] == 1.0 && m[1] == 0.0 && m[2] == 0.0 && m[3] == 1.0);
+        ([m[4], m[5]], 1.0)
+    };
+    fill_tiled(page, p, state.ctm, state.clip.as_ref(), &cell, origin, unit);
 }
 
 /// The PDF export of `chart` with data marks at `scale`, painted, after

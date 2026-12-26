@@ -264,6 +264,15 @@ pub enum DataRenderType {
     /// cell with a non-finite value in any channel is unpainted. Drawn flat
     /// only; see `Config::validate_rgb_image_series`.
     RgbImage(RgbImageSeries),
+    /// Grayscale matrices drawn as one image, each in its own colour and
+    /// added (a multichannel fluorescence image, #662). The channels share
+    /// one lattice (the series' coordinate columns), as an RGB image's do;
+    /// each maps its `window` to 0..1, clamped and raised to its `gamma`,
+    /// and adds its colour times that value. The sum is clamped to 1. A
+    /// non-finite value adds nothing; a pixel where no visible channel has a
+    /// value is unpainted. Drawn flat only; see
+    /// `Config::validate_rgb_image_series`.
+    ChannelImage(ChannelImageSeries),
     /// A vector field (quiver plot): one arrow per sample, with the direction
     /// and length given by the host's `u` / `v` components.
     ///
@@ -567,6 +576,13 @@ pub enum DataRenderType {
     /// out and smooths them; it computes nothing the reader reads as data.
     /// See [`crate::fish`] and `Config::validate_fish_series`.
     Fish(crate::fish::FishSeries),
+    /// The edges of a node-link diagram (#669): `x_column` and `y_column`
+    /// are `u32` index columns naming each edge's source and target rows
+    /// of the node series [`EdgeSeries::nodes`](crate::network::EdgeSeries::nodes),
+    /// whose x and y columns place both ends on every draw. The renderer
+    /// computes nothing the reader reads as data. See [`crate::network`]
+    /// and `Config::validate_edge_series`.
+    Edges(crate::network::EdgeSeries),
 }
 
 /// The fields of a [`DataRenderType::Parallel`] series.
@@ -645,11 +661,15 @@ impl SeriesConfig {
             }
             return;
         }
-        // A tree reads its distance column; its tree column is a composite
-        // (#646), visited by `visit_composite_columns`.
+        // A tree reads its distance column and its node colour column; its
+        // tree column is a composite (#646), visited by
+        // `visit_composite_columns`.
         if let DataRenderType::Tree(tree) = &self.render_type {
             if let Some(column) = tree.distance_column(self) {
                 visit(column);
+            }
+            if let Some(colors) = &tree.node_colors {
+                visit(&colors.column);
             }
             return;
         }
@@ -740,6 +760,12 @@ impl SeriesConfig {
             // Visited above (#648).
             | DataRenderType::TileMatrix(_) => {}
             DataRenderType::Ternary(TernarySeries { c_column, .. }) => visit(c_column),
+            // Its colour and width columns, one row per edge (#669).
+            DataRenderType::Edges(edges) => {
+                for column in edges.edge_columns() {
+                    visit(column);
+                }
+            }
             // Its value or category column, one row per polygon (#650).
             DataRenderType::Polygons(polygons) => {
                 if let Some(column) = polygons.polygon_column() {
@@ -814,6 +840,13 @@ impl SeriesConfig {
                     .chain(&blue.columns)
                 {
                     visit(column);
+                }
+            }
+            DataRenderType::ChannelImage(image) => {
+                for channel in &image.channels {
+                    for column in &channel.matrix.columns {
+                        visit(column);
+                    }
                 }
             }
             DataRenderType::Vector(VectorSeries { components, style }) => {
@@ -954,9 +987,13 @@ impl DataRenderType {
     }
 
     /// Whether this kind is gated by the `field` feature (#620): a field
-    /// (heatmap, contours, or a 3D surface of one) or an RGB image.
+    /// (heatmap, contours, or a 3D surface of one), an RGB image or a
+    /// channel image (#662).
     pub(crate) fn is_field_kind(&self) -> bool {
-        matches!(self, Self::Field(_) | Self::RgbImage(_))
+        matches!(
+            self,
+            Self::Field(_) | Self::RgbImage(_) | Self::ChannelImage(_)
+        )
     }
 
     /// Whether this kind is gated by the `radial` feature (#620): a radar
@@ -999,6 +1036,24 @@ impl DataRenderType {
     /// polygon series.
     pub(crate) fn is_polygon_kind(&self) -> bool {
         matches!(self, Self::Polygons(_))
+    }
+
+    /// Whether this kind is gated by the `network` feature (#669): an edge
+    /// series.
+    pub(crate) fn is_network_kind(&self) -> bool {
+        matches!(self, Self::Edges(_))
+    }
+
+    /// The edge series' fields, or `None`; always `None` without the
+    /// `network` feature (#669).
+    pub fn edges(&self) -> Option<&crate::network::EdgeSeries> {
+        if !cfg!(feature = "network") {
+            return None;
+        }
+        match self {
+            Self::Edges(edges) => Some(edges),
+            _ => None,
+        }
     }
 
     /// Whether this series draws error bars, which the `errorbar` feature

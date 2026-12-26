@@ -67,12 +67,22 @@ struct CategoryBarParams {
     /// (#647, a `u32` index column): a bar at category position `c` is
     /// drawn in slot `table[c]`. `CATEGORY_NO_ORDER` for none.
     category_order: u32,
-    _reserved2: u32,
+    /// `CATEGORY_STACK_*`: the order of a stack's bars in a category
+    /// (#671).
+    stack_order: u32,
+    /// The series' fill pattern and its colour (#790, §5.37).
+    pattern: vec4<f32>,
+    pattern_color: vec4<f32>,
 };
 
 const CATEGORY_BAR_MODE_GROUPED: u32 = 0u;
 const CATEGORY_BAR_MODE_STACKED: u32 = 1u;
 const CATEGORY_BAR_MODE_PERCENT: u32 = 2u;
+/// `CategoryBarParams::stack_order`: series order.
+const CATEGORY_STACK_SERIES: u32 = 0u;
+/// `CategoryBarParams::stack_order`: each category's bars by size, the
+/// smallest magnitude nearest the zero line (#671).
+const CATEGORY_STACK_ASCENDING: u32 = 1u;
 /// Vertices per bar: one quad.
 const CATEGORY_BAR_VERTICES: u32 = 6u;
 /// A stack's top that is not exposed shares its edge with the next bar.
@@ -164,6 +174,51 @@ fn category_stack(row: u32, end: u32) -> CategoryStack {
         }
     }
     return stack;
+}
+
+/// Whether member `k` of value `xk` stands below member `m` of value `xm`
+/// (both of one sign) in a stack: earlier in series order, or, in an
+/// ascending stack (#671), of a smaller magnitude, equal ones in series
+/// order. A strict total order, so every bar of a category agrees on it.
+fn category_below(xk: f32, k: u32, xm: f32, m: u32) -> bool {
+    if (category_params.stack_order != CATEGORY_STACK_ASCENDING) {
+        return k < m;
+    }
+    let a = abs(xk);
+    let b = abs(xm);
+    return a < b || (a == b && k < m);
+}
+
+/// The stack start of member `member` of value `v` in row `row` (the sum
+/// of the same-signed values below it, `category_below`) and whether its
+/// end is exposed (no same-signed value above it).
+struct CategoryPlace {
+    start: vec2<f32>,
+    exposed: bool,
+};
+
+fn category_place(row: u32, member: u32, v: vec2<f32>) -> CategoryPlace {
+    let xm = v.x + v.y;
+    var place = CategoryPlace(vec2<f32>(0.0), true);
+    for (var k = 0u; k < category_params.members; k = k + 1u) {
+        if (k == member) {
+            continue;
+        }
+        let x = category_value(k, row);
+        if (!category_finite(x)) {
+            continue;
+        }
+        let xv = x.x + x.y;
+        if (xv == 0.0 || (xv < 0.0) != (xm < 0.0)) {
+            continue;
+        }
+        if (category_below(xv, k, xm, member)) {
+            place.start = place.start + x;
+        } else {
+            place.exposed = false;
+        }
+    }
+    return place;
 }
 
 /// One bar as the draw, the pick and the selection see it, in chart-area
@@ -335,6 +390,8 @@ fn category_wedge_sector(bar: CategoryBar) -> Sector {
         vec4<f32>(0.0),
         vec4<f32>(0.0),
         vec4<f32>(0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
     );
 }
 
@@ -368,6 +425,8 @@ fn category_base_style() -> ResolvedBarStyle {
         category_params.group_width,
         style.dash[1],
         vec4<f32>(category_params.corner_radius_px, category_params.emphasis, 0.0, 0.0),
+        category_params.pattern,
+        category_params.pattern_color,
     );
 }
 
@@ -382,6 +441,8 @@ fn category_geometry_style() -> ResolvedBarStyle {
         category_params.group_width,
         vec4<f32>(0.0),
         vec4<f32>(category_params.corner_radius_px, category_params.emphasis, 0.0, 0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
     );
 }
 
@@ -440,12 +501,12 @@ fn category_bar(row: u32, resolved: ResolvedBarStyle) -> CategoryBar {
         var below = 0.0;
         for (var k = 0u; k < category_params.members; k = k + 1u) {
             let x = category_value(k, row);
-            if (!category_finite(x) || !(x.x + x.y > 0.0)) {
+            if (k == member || !category_finite(x) || !(x.x + x.y > 0.0)) {
                 continue;
             }
-            if (k < member) {
+            if (category_below(x.x + x.y, k, value, member)) {
                 below = below + (x.x + x.y) / largest / total * 100.0;
-            } else if (k > member) {
+            } else {
                 exposed = false;
             }
         }
@@ -455,19 +516,11 @@ fn category_bar(row: u32, resolved: ResolvedBarStyle) -> CategoryBar {
         end = vec2<f32>(select(below + value / largest / total * 100.0, 100.0, exposed), 0.0);
     } else if (mode == CATEGORY_BAR_MODE_STACKED) {
         // Positive and negative values stack away from zero independently
-        // (`category_stack`); a later bar of the same sign covers the end.
-        let stack = category_stack(row, member);
-        for (var k = member + 1u; k < category_params.members; k = k + 1u) {
-            let x = category_value(k, row);
-            if (!category_finite(x)) {
-                continue;
-            }
-            let xv = x.x + x.y;
-            if (xv != 0.0 && (xv < 0.0) == (value < 0.0)) {
-                exposed = false;
-            }
-        }
-        start = select(stack.positive, stack.negative, value < 0.0);
+        // (`category_place`, the members' order of `category_below`); a
+        // bar above it of the same sign covers the end.
+        let place = category_place(row, member, v);
+        exposed = place.exposed;
+        start = place.start;
         end = start + v;
     }
 
@@ -630,6 +683,9 @@ struct CategoryVsOut {
     /// A rose wedge's centre, radii and arc (`CategoryBar.wedge`, `.arc`).
     @location(7) @interpolate(flat) wedge: vec4<f32>,
     @location(8) @interpolate(flat) arc: vec4<f32>,
+    /// The bar's fill pattern and its colour (#790, §5.37).
+    @location(9) @interpolate(flat) pattern: vec4<f32>,
+    @location(10) @interpolate(flat) pattern_color: vec4<f32>,
 };
 
 /// One corner of the bar's quad, one pixel past the rect so the edge's
@@ -646,6 +702,8 @@ fn category_vertex(vi: u32, row: u32, resolved: ResolvedBarStyle) -> CategoryVsO
     out.fill = resolved.fill_color_premul;
     out.outline_color = resolved.border_color_premul;
     out.material = resolved.material;
+    out.pattern = resolved.pattern;
+    out.pattern_color = resolved.pattern_color;
     let seed = (category_params.seed ^ (row * 2654435761u)) % 4096u;
     out.metrics = vec4<f32>(resolved.border_width_px, resolved.finish.y, f32(seed), f32(bar.edges));
     if (!bar.valid) {

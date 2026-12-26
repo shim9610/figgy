@@ -514,6 +514,12 @@ pub struct RadialStyle {
     pub gloss: f32,
     /// Finite pattern rotation in degrees, reduced modulo 360 by the renderer.
     pub texture_angle_degrees: f32,
+    /// A line or dot pattern over the fill and material (#790).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub pattern: Option<crate::FillPattern>,
 }
 
 impl RadialStyle {
@@ -626,6 +632,12 @@ impl RadialStyle {
         self.texture_angle_degrees = texture_angle_degrees;
         self
     }
+
+    /// Sets [`Self::pattern`], for chained construction.
+    pub fn with_pattern(mut self, pattern: Option<crate::FillPattern>) -> Self {
+        self.pattern = pattern;
+        self
+    }
 }
 
 impl RadialStyle {
@@ -652,6 +664,7 @@ impl RadialStyle {
             hover_brightness,
             gloss,
             texture_angle_degrees,
+            pattern,
         } = crate::defaults::radial_style();
         Self {
             material: Material::Ceramic,
@@ -671,6 +684,7 @@ impl RadialStyle {
             hover_brightness,
             gloss,
             texture_angle_degrees,
+            pattern,
         }
     }
 
@@ -704,6 +718,7 @@ impl RadialStyle {
             hover_brightness,
             gloss,
             texture_angle_degrees,
+            pattern,
         } = crate::defaults::radial_style();
         let RadialOutline {
             rim: _,
@@ -736,6 +751,7 @@ impl RadialStyle {
             hover_brightness,
             gloss,
             texture_angle_degrees,
+            pattern,
         }
     }
 }
@@ -765,6 +781,7 @@ impl RadialStyle {
             hover_brightness: _,
             gloss: _,
             texture_angle_degrees: _,
+            pattern: _,
         } = self;
         let RadialStyle {
             tilt_degrees: _,
@@ -784,6 +801,7 @@ impl RadialStyle {
             hover_brightness,
             gloss,
             texture_angle_degrees,
+            pattern,
         } = crate::defaults::radial_style();
         Self {
             material,
@@ -803,6 +821,7 @@ impl RadialStyle {
             hover_brightness,
             gloss,
             texture_angle_degrees,
+            pattern,
         }
     }
 }
@@ -1265,6 +1284,7 @@ fn validate_style(s: &RadialStyle) -> Result<(), crate::RuleKind> {
         || !range(s.hover_brightness, 0.0, 0.5)
         || !range(s.gloss, 0.0, 1.0)
         || !s.texture_angle_degrees.is_finite()
+        || !s.pattern.as_ref().is_none_or(crate::FillPattern::is_valid)
         || !range(s.outline.width, 0.0, 8.0)
         || !color(s.outline.color)
         || s.light.iter().map(|x| x * x).sum::<f32>() < 0.0001

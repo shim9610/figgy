@@ -81,6 +81,7 @@ pub(super) fn extract_line(rt: &DataRenderType) -> Option<Cow<'_, DataLineStyleC
         | DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
@@ -121,6 +122,7 @@ pub(super) fn extract_scatter(rt: &DataRenderType) -> Option<Cow<'_, DataScatter
         | DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         // Arrows are not markers: they have their own pipeline, pick radius
         // and legend mark (`extract_vector`).
         | DataRenderType::Vector(_)
@@ -173,6 +175,7 @@ pub(super) fn extract_bar(rt: &DataRenderType) -> Option<&crate::data_config::Da
         DataRenderType::Xy(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
@@ -216,6 +219,7 @@ pub(super) fn extract_field_fill(
         // An image paints cells but has no fill config: `has_field` names
         // it beside this match.
         DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Field(crate::data_config::FieldSeries { fill: None, .. })
         | DataRenderType::Xy(_)
         | DataRenderType::Histogram(_)
@@ -240,7 +244,7 @@ pub(super) fn extract_field_fill(
 }
 
 pub(super) fn has_field(rt: &DataRenderType) -> bool {
-    extract_field_fill(rt).is_some() || (cfg!(feature = "field") && rt.rgb_image().is_some())
+    extract_field_fill(rt).is_some() || (cfg!(feature = "field") && rt.image_grid_count() > 0)
 }
 
 /// Whether this render type draws implicit contour lines. A `Heatmap` with no contour
@@ -260,6 +264,7 @@ pub(crate) fn extract_contour(rt: &DataRenderType) -> Option<&crate::data_config
         }) if cfg!(feature = "field") => Some(contour),
         DataRenderType::Field(crate::data_config::FieldSeries { contour: None, .. })
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Xy(_)
         | DataRenderType::Histogram(_)
         | DataRenderType::Vector(_)
@@ -301,6 +306,7 @@ pub(super) fn extract_vector(
         | DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
@@ -321,7 +327,7 @@ pub(super) fn extract_vector(
 }
 
 pub(super) fn has_vector(rt: &DataRenderType) -> bool {
-    extract_vector(rt).is_some()
+    extract_vector(rt).is_some() || rt.edges().is_some()
 }
 
 /// `SeriesDrawInfo` for one series against current logical column lengths.
@@ -348,6 +354,16 @@ pub(super) fn series_draw_info_from_pool(
     let paired = |lengths: &[u64]| -> (u64, bool) {
         let low = lengths.iter().copied().min().unwrap_or(0);
         (low, lengths.iter().any(|value| *value > low))
+    };
+
+    let field_info = |matrix: &crate::data_config::MatrixRef| {
+        let extent = matrix_extent(matrix, x as usize, y as usize, |id| len(id) as usize);
+        SeriesDrawInfo {
+            drawn_count: (extent.cols as u64).saturating_mul(extent.rows as u64),
+            cols: Some(extent.cols as u64),
+            rows: Some(extent.rows as u64),
+            truncated: extent.truncated,
+        }
     };
 
     match &series.render_type {
@@ -427,6 +443,21 @@ pub(super) fn series_draw_info_from_pool(
                 cols: None,
                 rows: None,
                 truncated: x < times || short_color,
+            }
+        }
+        // An edge series counts its edges (#669): its source and target
+        // columns and the colour and width columns it maps, index-aligned,
+        // so the shortest decides. An edge naming a node the node series
+        // does not draw is dropped by the draw.
+        DataRenderType::Edges(edges) => {
+            let lengths = || [x, y].into_iter().chain(edges.edge_columns().map(len));
+            let count = lengths().min().unwrap_or(0);
+            let truncated = lengths().any(|value| value > count);
+            SeriesDrawInfo {
+                drawn_count: count,
+                cols: None,
+                rows: None,
+                truncated,
             }
         }
         // A molecule counts its atoms (#560): every per-atom column it
@@ -642,15 +673,18 @@ pub(super) fn series_draw_info_from_pool(
         // grid the declaration and the data agreed on, which is the only way a
         // host can tell a 10x10 grid drawn as 10x9 from one drawn whole.
         DataRenderType::Field(crate::data_config::FieldSeries { matrix, .. })
-        | DataRenderType::RgbImage(RgbImageSeries { red: matrix, .. }) => {
-            let extent = matrix_extent(matrix, x as usize, y as usize, |id| len(id) as usize);
-            SeriesDrawInfo {
-                drawn_count: (extent.cols as u64).saturating_mul(extent.rows as u64),
-                cols: Some(extent.cols as u64),
-                rows: Some(extent.rows as u64),
-                truncated: extent.truncated,
-            }
-        }
+        | DataRenderType::RgbImage(RgbImageSeries { red: matrix, .. }) => field_info(matrix),
+        // A channel image's lattice is its first channel's (#662); one
+        // without channels is refused by rule and draws nothing.
+        DataRenderType::ChannelImage(image) => match image.channels.first() {
+            Some(channel) => field_info(&channel.matrix),
+            None => SeriesDrawInfo {
+                drawn_count: 0,
+                cols: Some(0),
+                rows: Some(0),
+                truncated: false,
+            },
+        },
         // One box per row of the position column; the record holds one row
         // per category (checked when the boxes are prepared).
         DataRenderType::BoxPlot(_) => {
@@ -806,6 +840,10 @@ pub(super) fn extract_matrix(rt: &DataRenderType) -> Option<&crate::data_config:
         {
             Some(matrix)
         }
+        // A channel image's is its first channel's (#662).
+        DataRenderType::ChannelImage(image) if cfg!(feature = "field") => {
+            image.channels.first().map(|channel| &channel.matrix)
+        }
         DataRenderType::Xy(_)
         | DataRenderType::Histogram(_)
         // A vector's grids are not "the matrix": they are components, not z.
@@ -839,7 +877,7 @@ pub(super) fn extract_matrix(rt: &DataRenderType) -> Option<&crate::data_config:
 /// Derived from `extract_matrix` rather than matched again; an image's
 /// colours are its data, so it reads no colourbar.
 pub(super) fn requires_colorbar(rt: &DataRenderType) -> bool {
-    extract_matrix(rt).is_some() && rt.rgb_image().is_none()
+    extract_matrix(rt).is_some() && rt.image_grid_count() == 0
 }
 
 pub(super) fn extract_errorbar_style(rt: &DataRenderType) -> Option<&DataErrorBarStyleConfig> {
@@ -848,6 +886,7 @@ pub(super) fn extract_errorbar_style(rt: &DataRenderType) -> Option<&DataErrorBa
         DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
@@ -876,6 +915,7 @@ pub(super) fn extract_err_y(rt: &DataRenderType) -> Option<&ErrorRef> {
         DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
@@ -904,6 +944,7 @@ pub(super) fn extract_err_x(rt: &DataRenderType) -> Option<&ErrorRef> {
         DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
@@ -1198,6 +1239,9 @@ pub(super) fn build_tree_data(
     if tree.align_tips {
         flags |= data_render::TREE_ALIGN_TIPS;
     }
+    if tree.tip_leaders.is_some() {
+        flags |= data_render::TREE_LEADERS;
+    }
     let line_color = tree.line.line_color;
     let (node_radius_px, node_color) = match &tree.nodes {
         Some(dots) => {
@@ -1214,6 +1258,28 @@ pub(super) fn build_tree_data(
         None => (0.0, [0.0; 4]),
     };
     let collapsed: &[u32] = tree.collapsed.as_deref().unwrap_or(&[]);
+    // Colours by node (#664): the index column's lane and rows, the table
+    // after the collapsed rows. The wedge is its node's colour times the
+    // fill alpha unless the series sets its own.
+    let mut wedge_color = super::style::premul_rgba(tree.effective_wedge_color());
+    let (mut color_base, mut color_rows) = (0, 0);
+    let palette: &[crate::Color] = match &tree.node_colors {
+        Some(colors) => {
+            let handle = lookup(&colors.column)?;
+            color_base = lane(&handle)?;
+            color_rows = u32::try_from(handle.len_values).unwrap_or(u32::MAX);
+            flags |= data_render::TREE_NODE_COLORS;
+            if tree.nodes.as_ref().is_some_and(|dots| dots.color.is_none()) {
+                flags |= data_render::TREE_DOTS_BY_NODE;
+            }
+            if tree.wedge_color.is_none() {
+                flags |= data_render::TREE_WEDGE_BY_NODE;
+                wedge_color = [model::data_config::DataLineStyleConfig::DEFAULT_FILL_ALPHA; 4];
+            }
+            &colors.table
+        }
+        None => &[],
+    };
     let params = data_render::TreeParamsGpu {
         nodes,
         record_base: lane(&record)?,
@@ -1228,9 +1294,16 @@ pub(super) fn build_tree_data(
         max_depth: stats.max_depth,
         node_radius_px,
         tip_depth,
-        _pad: [0.0; 2],
+        color_base,
+        colors: u32::try_from(palette.len()).map_err(|_| FiggyError::GpuResourceLimit {
+            resource: "tree colour table",
+            requested: palette.len() as u64,
+            limit: u64::from(u32::MAX),
+        })?,
         node_color,
-        wedge_color: super::style::premul_rgba(tree.effective_wedge_color()),
+        wedge_color,
+        color_rows,
+        _pad: [0; 3],
     };
     data_render::create_tree_data_bind_group(
         device,
@@ -1239,6 +1312,9 @@ pub(super) fn build_tree_data(
         pool_buffer,
         &params,
         collapsed,
+        palette
+            .iter()
+            .map(|&color| super::style::premul_rgba(color)),
     )
 }
 
@@ -1349,6 +1425,8 @@ pub(super) fn category_bar_params<'c>(
     params.group_width = groups.group_width.clamp(0.0, 1.0);
     params.corner_radius_px = bars.style.corner_radius.max(0.0) * display_scale;
     params.emphasis = bars.style.emphasis_brightness;
+    [params.pattern, params.pattern_color] =
+        data_render::fill_pattern_lanes(bars.style.pattern.as_ref());
     params.scale = display_scale;
     params.seed = crate::sketch::fnv1a(&series.series_id);
     params.slot_half = data_render::CATEGORY_SLOT_HALF;
@@ -1359,8 +1437,66 @@ pub(super) fn category_bar_params<'c>(
         CategoryBarDirection::Horizontal => &config.left_y,
     };
     params.category_order = category_order_lane(pool, category_axis)?.unwrap_or(0);
+    params.stack_order = match groups.stack_order {
+        crate::data_config::StackOrder::Series => data_render::CATEGORY_STACK_SERIES,
+        crate::data_config::StackOrder::Ascending => data_render::CATEGORY_STACK_ASCENDING,
+        // #551: an order this renderer does not know; covered by
+        // `StackOrder::ALL`.
+        _ => {
+            return Err(FiggyError::internal(
+                "a stack order this renderer does not know",
+            ));
+        }
+    };
     params.place(slots.of(&series.series_id))?;
     Ok(params)
+}
+
+/// The lane table words a category bar series with a letter (#671) adds
+/// after its group's value lanes: its segment count, then four `f32` words
+/// per segment of the letter's outline (`bar_letter_entry.wgsl`). 0 for a
+/// series without a letter. A letter the bundled face has no outline for
+/// is refused.
+#[cfg(feature = "bar")]
+pub(super) fn category_bar_letter_words(series: &SeriesConfig) -> Result<usize> {
+    let Some(_letter) = series.render_type.category_bars().and_then(|b| b.letter) else {
+        return Ok(0);
+    };
+    #[cfg(feature = "sequence")]
+    {
+        let (count, _) =
+            crate::text_render::letter_outline(_letter, &mut |_| {}).ok_or_else(|| {
+                FiggyError::InvalidSeriesConfig {
+                    series_id: series.series_id.clone(),
+                    kind: crate::RuleKind::CategoryBarLetter,
+                }
+            })?;
+        Ok(1 + count.saturating_mul(4))
+    }
+    // The model refuses a letter without the `sequence` feature.
+    #[cfg(not(feature = "sequence"))]
+    Err(FiggyError::InvalidSeriesConfig {
+        series_id: series.series_id.clone(),
+        kind: crate::RuleKind::FeatureDisabled {
+            feature: "sequence".into(),
+        },
+    })
+}
+
+/// Pushes the words [`category_bar_letter_words`] counts.
+#[cfg(feature = "bar")]
+pub(super) fn push_category_bar_letter(series: &SeriesConfig, push: &mut dyn FnMut(u32)) {
+    #[cfg(feature = "sequence")]
+    if let Some(letter) = series.render_type.category_bars().and_then(|b| b.letter) {
+        let mut segments = 0u32;
+        let _ = crate::text_render::letter_outline(letter, &mut |_| segments += 1);
+        push(segments);
+        crate::text_render::letter_outline(letter, &mut |segment| {
+            segment.iter().for_each(|v| push(v.to_bits()));
+        });
+    }
+    #[cfg(not(feature = "sequence"))]
+    let _ = (series, push);
 }
 
 /// The params, the lane table and the vertex count a box plot series of the
@@ -1945,6 +2081,8 @@ pub(super) fn range_bar_params<'c>(
     params.group_width = groups.group_width.clamp(0.0, 1.0);
     params.corner_radius_px = bars.style.corner_radius.max(0.0) * display_scale;
     params.emphasis = bars.style.emphasis_brightness;
+    [params.pattern, params.pattern_color] =
+        data_render::fill_pattern_lanes(bars.style.pattern.as_ref());
     params.scale = display_scale;
     params.seed = crate::sketch::fnv1a(&series.series_id);
     // A genomic value axis (#645): the segment column of the axis the
@@ -2330,6 +2468,20 @@ pub(super) fn tile_matrix_data(
         }
     }
     header[TILE_LANE_BACKGROUND] = background;
+    header[TILE_LANE_LETTER_MIN] = tiles.letter_min_px.max(0.0).to_bits();
+    // Each letter glyph's outline follows the header, in glyph order, four
+    // words per segment (#672); a letter the bundled face has no outline
+    // for is refused.
+    #[allow(unused_mut)]
+    let mut outline_words = 0usize;
+    #[cfg(feature = "sequence")]
+    for glyph in tiles.glyphs.iter() {
+        if let crate::data_config::TileShape::Letter(letter) = glyph.shape {
+            let (count, _) = crate::text_render::letter_outline(letter, &mut |_| {})
+                .ok_or_else(|| invalid(crate::RuleKind::TileGlyphStyle))?;
+            outline_words = outline_words.saturating_add(count.saturating_mul(4));
+        }
+    }
     let mut params: data_render::CategoryBarParamsGpu = bytemuck::Zeroable::zeroed();
     params.count = count;
     params.scale = display_scale;
@@ -2347,9 +2499,17 @@ pub(super) fn tile_matrix_data(
         data_bgl,
         pool_buffer,
         &params,
-        TILE_HEADER,
+        TILE_HEADER.saturating_add(outline_words),
         |push| {
             header.iter().for_each(|&word| push(word));
+            #[cfg(feature = "sequence")]
+            for glyph in tiles.glyphs.iter() {
+                if let crate::data_config::TileShape::Letter(letter) = glyph.shape {
+                    crate::text_render::letter_outline(letter, &mut |segment| {
+                        segment.iter().for_each(|v| push(v.to_bits()));
+                    });
+                }
+            }
             Ok(())
         },
         style_map,

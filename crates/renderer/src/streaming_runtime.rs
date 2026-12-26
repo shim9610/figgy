@@ -115,6 +115,7 @@ pub(super) fn is_stream_heatmap(rt: &DataRenderType) -> bool {
     match rt {
         DataRenderType::Field(crate::data_config::FieldSeries { contour: None, .. }) => true,
         DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Xy(_)
         | DataRenderType::Histogram(_)
         | DataRenderType::Field(crate::data_config::FieldSeries {
@@ -811,12 +812,14 @@ fn stream_draw_phases(
         }
         // Streaming is not extended to images; `validate_stream_series`
         // rejects them before a cursor exists, so this is a backstop.
-        DataRenderType::RgbImage(_) if primitives.field => Err(FiggyError::InvalidSeriesConfig {
-            series_id: series.series_id.clone(),
-            kind: STREAMED_IMAGE_REASON.into(),
+        DataRenderType::RgbImage(_) | DataRenderType::ChannelImage(_) if primitives.field => {
+            Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: STREAMED_IMAGE_REASON.into(),
+            }
+            .into())
         }
-        .into()),
-        DataRenderType::RgbImage(_) => Ok(&[]),
+        DataRenderType::RgbImage(_) | DataRenderType::ChannelImage(_) => Ok(&[]),
         // Streaming is not extended to vectors; `validate_stream_series`
         // rejects them before a cursor exists, so this is a backstop.
         DataRenderType::Vector(_) if primitives.vector => Err(FiggyError::InvalidSeriesConfig {

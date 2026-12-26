@@ -34,6 +34,17 @@ pub(crate) const fn material() -> Material {
     Material::Flat
 }
 
+/// The documented default of [`FillPattern`]: the value a document that
+/// omits a field of it takes (#790).
+pub(crate) const fn fill_pattern() -> FillPattern {
+    FillPattern {
+        kind: FillPatternKind::Diagonal,
+        spacing: 8.0,
+        line_width: 1.5,
+        color: None,
+    }
+}
+
 /// The documented default of [`MathStyle`]: the value a document that
 /// omits it takes.
 pub(crate) const fn math_style() -> MathStyle {

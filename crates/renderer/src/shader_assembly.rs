@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 138;
+pub const FRAGMENT_COUNT: usize = 144;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -110,6 +110,7 @@ fragment_table!(
     "data_render/bar_columnar.wgsl",
     "data_render/bar_emit.wgsl",
     "data_render/bar_entry.wgsl",
+    "data_render/bar_letter_entry.wgsl",
     "data_render/cartoon/cartoon_entry.wgsl",
     "data_render/cartoon/cartoon_input.wgsl",
     "data_render/common/arc_pair.wgsl",
@@ -136,6 +137,7 @@ fragment_table!(
     "data_render/common/field_paint.wgsl",
     "data_render/common/field_polar.wgsl",
     "data_render/common/field_polar_basic.wgsl",
+    "data_render/common/fill_pattern.wgsl",
     "data_render/common/genomic.wgsl",
     "data_render/common/genomic_draw_binding.wgsl",
     "data_render/common/grid_pair.wgsl",
@@ -161,6 +163,8 @@ fragment_table!(
     "data_render/common/ramp.wgsl",
     "data_render/common/range_bars.wgsl",
     "data_render/common/range_bars_entry.wgsl",
+    "data_render/common/range_bars_polar.wgsl",
+    "data_render/common/range_bars_polar_entry.wgsl",
     "data_render/common/range_links.wgsl",
     "data_render/common/range_place.wgsl",
     "data_render/common/range_place_genomic.wgsl",
@@ -212,11 +216,13 @@ fragment_table!(
     "data_render/tri_mesh/mesh_entry.wgsl",
     "data_render/tri_mesh/mesh_floor.wgsl",
     "data_render/tri_mesh/mesh_input.wgsl",
+    "data_render/vector/edge_entry.wgsl",
     "data_render/vector/project_box3d.wgsl",
     "data_render/vector/project_cartesian2d.wgsl",
     "data_render/vector/vector_entry.wgsl",
     "data_render/vector/vector_entry_3d.wgsl",
     "data_render/vector/vector_input_common.wgsl",
+    "data_render/vector/vector_input_edges.wgsl",
     "data_render/vector/vector_input_grid.wgsl",
     "data_render/vector/vector_input_path.wgsl",
     "data_render/vector/vector_input_points.wgsl",
@@ -468,6 +474,15 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "bar_range_genomic",
         crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET.full,
     ),
+    (
+        "bar_range_polar",
+        crate::data_render::RANGE_BAR_POLAR_SHADER_BY_SET.full,
+    ),
+    #[cfg(feature = "genomic")]
+    (
+        "bar_range_polar_genomic",
+        crate::data_render::RANGE_BAR_POLAR_GENOMIC_SHADER_BY_SET.full,
+    ),
     #[cfg(feature = "ribbon")]
     (
         "ribbon",
@@ -485,6 +500,8 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ),
     ("bar", crate::data_render::BAR_SHADER),
     ("bar_emit", crate::data_render::BAR_EMIT_SHADER_BY_SET.full),
+    #[cfg(feature = "sequence")]
+    ("bar_letter", crate::data_render::BAR_LETTER_SHADER),
     ("field", crate::data_render::FIELD_SHADER),
     ("tri_mesh", crate::data_render::tri_mesh::TRI_MESH_SHADER),
     ("polygon", crate::data_render::polygon::POLYGON_SHADER),
@@ -538,6 +555,11 @@ pub const MODULES: &[(&str, Assembled)] = &[
     (
         "vector_path",
         crate::data_render::vector::VECTOR_PATH_SHADER,
+    ),
+    #[cfg(feature = "network")]
+    (
+        "vector_edges",
+        crate::data_render::vector::VECTOR_EDGES_SHADER,
     ),
     ("pick_gate", crate::gpu_pick::PickShader::Gate.assembled()),
     (
@@ -598,6 +620,15 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "bar_range_genomic",
         crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET,
     ),
+    (
+        "bar_range_polar",
+        crate::data_render::RANGE_BAR_POLAR_SHADER_BY_SET,
+    ),
+    #[cfg(feature = "genomic")]
+    (
+        "bar_range_polar_genomic",
+        crate::data_render::RANGE_BAR_POLAR_GENOMIC_SHADER_BY_SET,
+    ),
     #[cfg(feature = "ribbon")]
     ("ribbon", crate::data_render::ribbon::RIBBON_SHADER_BY_SET),
     #[cfg(all(feature = "ribbon", feature = "genomic"))]
@@ -612,6 +643,8 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     ),
     ("bar", crate::data_render::BAR_SHADER_BY_SET),
     ("bar_emit", crate::data_render::BAR_EMIT_SHADER_BY_SET),
+    #[cfg(feature = "sequence")]
+    ("bar_letter", crate::data_render::BAR_LETTER_SHADER_BY_SET),
     ("field", crate::data_render::FIELD_SHADER_BY_SET),
     (
         "tri_mesh",
@@ -675,6 +708,11 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     (
         "vector_points_3d",
         crate::data_render::vector::VECTOR_POINTS_3D_SHADER_BY_SET,
+    ),
+    #[cfg(feature = "network")]
+    (
+        "vector_edges",
+        crate::data_render::vector::VECTOR_EDGES_SHADER_BY_SET,
     ),
     ("pick_gate", crate::gpu_pick::PickShader::Gate.by_set()),
     ("pick_marker", crate::gpu_pick::PickShader::Marker.by_set()),
@@ -1254,6 +1292,12 @@ mod tests {
                 "{entry}"
             );
         }
+        // The contour pick's cell sample reads its four corners directly,
+        // not through `GridColumnRef`s: with them Chromium's SwiftShader
+        // compiled the full set's contour pick in 86 s instead of 9 s.
+        for entry in ["pick_field_contour", "fs_contour", "fs_floor_contour"] {
+            assert_eq!(inlined_copies(&full, entry, "grid_column_in"), 0, "{entry}");
+        }
     }
 
     /// Each value label entry reaches only its own label kind's placement
@@ -1434,6 +1478,7 @@ mod tests {
             ("FIELD_RGB", dr::FIELD_FLAG_RGB),
             ("FIELD_MESH", dr::FIELD_FLAG_MESH),
             ("FIELD_FACE_VALUES", dr::FIELD_FLAG_FACE_VALUES),
+            ("FIELD_DIAGONAL", dr::FIELD_FLAG_DIAGONAL),
             ("MESH_VALUES", dr::tri_mesh::MESH_TABLE_VALUES as u32),
             ("MESH_INDICES", dr::tri_mesh::MESH_TABLE_INDICES as u32),
             ("VECTOR_FLAG_GRID", vector::VECTOR_FLAG_GRID),
@@ -1519,6 +1564,7 @@ mod tests {
             ("MATERIAL_HATCH", dr::MATERIAL_HATCH),
             ("MATERIAL_PEARL", dr::MATERIAL_PEARL),
             ("BAR_STYLE_MASK_MATERIAL", dr::BAR_STYLE_MASK_MATERIAL),
+            ("BAR_STYLE_MASK_PATTERN", dr::BAR_STYLE_MASK_PATTERN),
             ("CATEGORY_BAR_MODE_GROUPED", dr::CATEGORY_BAR_MODE_GROUPED),
             ("CATEGORY_BAR_MODE_STACKED", dr::CATEGORY_BAR_MODE_STACKED),
             ("CATEGORY_BAR_MODE_PERCENT", dr::CATEGORY_BAR_MODE_PERCENT),
@@ -1755,6 +1801,32 @@ mod tests {
         };
     }
 
+    /// A tile matrix reads the bar style map's slots as glyphs (#648): its
+    /// `TileGlyphSlot` keeps the slot's stride, so a slot that grows
+    /// (#790) grows the glyph too.
+    #[cfg(feature = "tile_matrix")]
+    #[test]
+    fn tile_glyph_slots_keep_the_bar_slot_stride() {
+        let source = super::module("tile_matrix").unwrap();
+        let module = parse("tile_matrix", &source);
+        let span = module
+            .types
+            .iter()
+            .find_map(|(_, ty)| match &ty.inner {
+                wgpu::naga::TypeInner::Struct { span, .. }
+                    if ty.name.as_deref() == Some("TileGlyphSlot") =>
+                {
+                    Some(*span as usize)
+                }
+                _ => None,
+            })
+            .expect("TileGlyphSlot");
+        assert_eq!(
+            span,
+            std::mem::size_of::<crate::data_render::BarStyleSlotGpu>()
+        );
+    }
+
     /// Every uniform and storage struct the Rust side mirrors has, in the
     /// WGSL module that declares it, the same member names at the same byte
     /// offsets (as naga lays the struct out) and the same size as the
@@ -1826,6 +1898,8 @@ mod tests {
                     outline_color,
                     effects,
                     light,
+                    pattern,
+                    pattern_color,
                 }
             )
             .with(module, "Sector")
@@ -1998,10 +2072,13 @@ mod tests {
                     params,
                     material,
                     finish,
+                    pattern,
+                    pattern_color,
                 }
             ),
             mirror!("bar", "BarStyleOverride", BarStyleOverrideGpu {
                 bin_index, fill_color_premul, border_color_premul, params, material, finish,
+                pattern, pattern_color,
             }; "_pad0" = _pad + 0, "_pad1" = _pad + 4, "_pad2" = _pad + 8),
             meta("bar", "BarStyleMapMeta"),
             mirror!(
@@ -2026,7 +2103,10 @@ mod tests {
                     slots,
                     genomic_segment,
                     category_order,
-                }; "_reserved2" = _reserved + 0
+                    stack_order,
+                    pattern,
+                    pattern_color,
+                }
             ),
             transform("bar", "Transform"),
             mirror!(

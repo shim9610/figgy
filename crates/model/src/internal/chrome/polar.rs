@@ -111,13 +111,8 @@ fn stroke_arc(
 
 /// The pixel radius of a radius-axis `value`: the inner ring at the axis
 /// start, the outer ring at its end.
-fn ring_radius(
-    polar: &PolarOptions,
-    geometry: &PolarGeometry,
-    axis: &AxisOptions,
-    value: f64,
-) -> f32 {
-    let inner = geometry.radius * polar.inner_radius_fraction;
+fn ring_radius(geometry: &PolarGeometry, axis: &AxisOptions, value: f64) -> f32 {
+    let inner = geometry.inner_radius;
     inner + (geometry.radius - inner) * crate::layout::axis_fraction(value, axis, geometry.radius)
 }
 
@@ -211,7 +206,7 @@ pub(crate) fn emit_polar_grid(
     };
     let g = &config.grid;
     let corners = polygon_corners(polar, &config.bottom_x);
-    let inner = geometry.radius * polar.inner_radius_fraction;
+    let inner = geometry.inner_radius;
     let rings = |sink: &mut dyn Sink,
                  values: Vec<f64>,
                  color: &Color,
@@ -219,7 +214,7 @@ pub(crate) fn emit_polar_grid(
                  style: &LineStylePreset,
                  prefix: &str| {
         for (i, value) in values.into_iter().enumerate() {
-            let radius = ring_radius(polar, &geometry, &config.left_y, value);
+            let radius = ring_radius(&geometry, &config.left_y, value);
             if radius > inner + 0.5 && radius <= geometry.radius + 0.5 {
                 let tag = format!("{prefix}_{i}");
                 stroke_ring(
@@ -500,11 +495,13 @@ fn emit_polar_ring(config: &Config, da: &DataArea, measure: &dyn MeasureText, si
                 continue;
             }
             let angle = map.screen_angle(value);
+            // Past the rings docked outside the chart (#666).
+            let edge = geometry.radius + config.docked_ring_band();
             let (inside, outside) = match axis.tick {
                 TickVisibility::None => continue,
-                TickVisibility::Outside => (geometry.radius, geometry.radius + length),
-                TickVisibility::Inside => (geometry.radius - length, geometry.radius),
-                TickVisibility::Both => (geometry.radius - length, geometry.radius + length),
+                TickVisibility::Outside => (edge, edge + length),
+                TickVisibility::Inside => (edge - length, edge),
+                TickVisibility::Both => (edge - length, edge + length),
             };
             let tag = format!("tick_bottom_{i}");
             let a = point(&geometry, angle, inside);
@@ -549,7 +546,7 @@ fn polar_chrome_bounds(config: &Config, measure: &dyn MeasureText) -> Option<Rec
         &geometry,
         &map,
         polygon_corners(polar, &config.bottom_x),
-        geometry.radius + outward_tick(&config.bottom_x),
+        geometry.radius + config.docked_ring_band() + outward_tick(&config.bottom_x),
         &StrokeStyle {
             width: 0.0,
             color: Color::BLACK,
@@ -627,7 +624,7 @@ pub(crate) fn emit_polar_angle_labels(
     let ls = &axis.label_style;
     each_angle_label(
         &map,
-        &geometry,
+        &angle_label_geometry(config, geometry),
         axis,
         &majors,
         measure,
@@ -657,7 +654,7 @@ pub(crate) fn emit_polar_category_label(
     let ls = &axis.label_style;
     each_angle_label(
         &map,
-        &geometry,
+        &angle_label_geometry(config, geometry),
         axis,
         &majors,
         measure,
@@ -682,7 +679,12 @@ pub(crate) fn polar_angle_label_ring(config: &Config) -> Option<([f32; 2], f32)>
     if !(ls.visible && ls.label_visible) {
         return None;
     }
-    let radius = geometry.radius + outward_tick(axis) + 4.0 + PolarOptions::angle_label_offset(ls);
+    // Past the rings docked outside the chart (#666).
+    let radius = geometry.radius
+        + config.docked_ring_band()
+        + outward_tick(axis)
+        + 4.0
+        + PolarOptions::angle_label_offset(ls);
     Some((geometry.center, radius.max(0.0)))
 }
 
@@ -778,7 +780,7 @@ fn radius_label_walk(
     if let Some(map) = &map {
         each_angle_label(
             map,
-            &geometry,
+            &angle_label_geometry(config, geometry),
             &config.bottom_x,
             &angle_majors,
             measure,
@@ -875,7 +877,6 @@ fn arcs_meet(a: (f64, f64), b: (f64, f64)) -> bool {
 /// it draws nothing: the slot of its positions, the centred `width_ratio`
 /// share of it, between the radii of its values.
 fn row_wedge(
-    polar: &PolarOptions,
     geometry: &PolarGeometry,
     map: &AngleMap,
     axis: &AxisOptions,
@@ -900,8 +901,8 @@ fn row_wedge(
         lo
     };
     let inner = geometry.inner_radius;
-    let r0 = ring_radius(polar, geometry, axis, v0).max(inner);
-    let r1 = ring_radius(polar, geometry, axis, v1).max(inner);
+    let r0 = ring_radius(geometry, axis, v0).max(inner);
+    let r1 = ring_radius(geometry, axis, v1).max(inner);
     let (r_in, r_out) = (r0.min(r1), r0.max(r1));
     (share > 0.0 && r_out > r_in).then_some(((start, share + extra), r_in, r_out))
 }
@@ -932,7 +933,7 @@ pub fn choose_radial_label_ray(
     let n = config.bottom_x.category_count().filter(|n| *n > 0)?;
     let da = config.data_area().ok()?;
     let axis = &config.left_y;
-    let wedge = |row| row_wedge(polar, &geometry, &map, axis, width_ratio, row);
+    let wedge = |row| row_wedge(&geometry, &map, axis, width_ratio, row);
     let mut any = false;
     rows(&mut |row| any |= wedge(row).is_some());
     if !any {
@@ -1134,6 +1135,15 @@ impl AngleLabelText<'_> {
     }
 }
 
+/// The circle the angle labels stand outside: the chart's ring pushed
+/// past the rings docked outside it (#666).
+fn angle_label_geometry(config: &Config, geometry: PolarGeometry) -> PolarGeometry {
+    PolarGeometry {
+        radius: geometry.radius + config.docked_ring_band(),
+        ..geometry
+    }
+}
+
 /// The angle axis' tick labels as [`emit_polar_angle_labels`] places them: `place`
 /// gets each kept label's text, its centre on screen and its extents. A
 /// categorical axis' labels are its category labels at the categories (its
@@ -1320,7 +1330,7 @@ fn each_radius_label(
         axis,
         measure,
         majors,
-        |value| point(geometry, ray, ring_radius(polar, geometry, axis, value)),
+        |value| point(geometry, ray, ring_radius(geometry, axis, value)),
         |position, m| centered_rect(center(position, m), m),
     );
     let radius_of = |position: (f32, f32)| {
@@ -1387,7 +1397,7 @@ fn each_radius_axis_stroke(
         .chain(minors.iter().map(|v| (*v, axis.minor_tick_length)))
         .enumerate()
     {
-        let radius = ring_radius(polar, geometry, axis, value);
+        let radius = ring_radius(geometry, axis, value);
         if radius < inner - 0.5 || radius > geometry.radius + 0.5 {
             continue;
         }

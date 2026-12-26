@@ -111,21 +111,22 @@ fn vector_emit_bar_selection(@builtin(global_invocation_id) id: vec3<u32>) {
     bar_emit_quad(id.x, q.rect, q.color);
 }
 
-// The body of category bar `first + id.x / 2` (`emit_params.per` is 2):
+// The body of category bar `first + id.x / 3` (`emit_params.per` is 3):
 // its rounded rect, fill and outline, as `fs_category_bars` shades a flat
-// body.
+// body, then its shape record (its fill pattern).
 @compute @workgroup_size(64)
 fn vector_emit_category_bars(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (id.x >= emit_params.count * 2u || id.x % 2u != 0u) {
+    if (id.x >= emit_params.count * 3u || id.x % 3u != 0u) {
         return;
     }
-    let row = emit_params.first + id.x / 2u;
+    let row = emit_params.first + id.x / 3u;
     let resolved = resolve_bar_style(category_base_style(), row);
     let bar = category_bar(row, resolved);
     bar_emit_body(
         id.x, bar.valid, bar.rect, bar.radii, resolved.fill_color_premul,
         resolved.border_color_premul, resolved.border_width_px, vec4<f32>(0.0),
     );
+    bar_emit_shape(id.x + 2u, vec4<f32>(0.0), false, resolved.pattern, resolved.pattern_color);
 }
 
 /// A picked highlight's three records from record `r`: the bar's rounded
@@ -162,20 +163,25 @@ fn vector_emit_category_bar_selection(@builtin(global_invocation_id) id: vec3<u3
     );
 }
 
-// Range bar `first + id.x / 4` (`emit_params.per` is 4), in the draw's
+// Range bar `first + id.x / 5` (`emit_params.per` is 5), in the draw's
 // quad order: its whisker (record 0), its body (records 1 and 2) and its
-// connector (record 3).
+// connector (record 3); then its body's shape record (4: its fill
+// pattern).
 @compute @workgroup_size(64)
 fn vector_emit_range_bars(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (id.x >= emit_params.count * 4u) {
+    if (id.x >= emit_params.count * 5u) {
         return;
     }
-    let k = id.x % 4u;
+    let k = id.x % 5u;
     if (k == 2u) {
         return;
     }
-    let row = emit_params.first + id.x / 4u;
+    let row = emit_params.first + id.x / 5u;
     let resolved = resolve_bar_style(category_base_style(), row);
+    if (k == 4u) {
+        bar_emit_shape(id.x, vec4<f32>(0.0), false, resolved.pattern, resolved.pattern_color);
+        return;
+    }
     let bar = range_bar(row, resolved);
     if (!bar.valid) {
         if (k == 1u) {
@@ -238,15 +244,25 @@ fn vector_emit_range_bar_selection(@builtin(global_invocation_id) id: vec3<u32>)
 // (`common/marker_emit.wgsl`), so `emit_params.per` is the draw's quads
 // per box plus two.
 
-/// A box body's notch record at record `r`: `(low CI, median, high CI,
-/// depth)` along the value axis in render pixels (depth 0 for a plain box),
-/// then 1 in its second vec4's first lane: the body keeps its fill's alpha
-/// (`box_body_color`), where a category bar's flat body is opaque.
-fn bar_emit_notch(r: u32, notch: vec4<f32>) {
+/// A body's shape record at record `r` (#790): a box's notch `(low CI,
+/// median, high CI, depth)` along the value axis in render pixels (depth 0
+/// for none); then flags (bit 0: the body keeps its fill's alpha, as
+/// `box_body_color` does, where a flat bar's body is opaque; bit 1: the
+/// fill pattern has a colour of its own), the pattern's kind (0 for none)
+/// and its spacing and line width in render pixels, as
+/// `fill_pattern_apply` scales them; then the pattern's premultiplied
+/// colour.
+fn bar_emit_shape(r: u32, notch: vec4<f32>, keeps_alpha: bool, pattern: vec4<f32>, color: vec4<f32>) {
     let at = emit_record_vec4(r);
+    let k = max(category_params.scale, 0.0001);
     emit_out[at] = bitcast<vec4<u32>>(notch);
-    emit_out[at + 1u] = vec4<u32>(1u, 0u, 0u, 0u);
-    emit_out[at + 2u] = vec4<u32>(0u);
+    emit_out[at + 1u] = vec4<u32>(
+        select(0u, 1u, keeps_alpha) | select(0u, 2u, pattern.w > 0.5),
+        u32(pattern.x + 0.5),
+        bitcast<u32>(pattern.y * k),
+        bitcast<u32>(pattern.z * k),
+    );
+    emit_out[at + 2u] = bitcast<vec4<u32>>(color);
 }
 
 /// Stroke quad `stroke` of a box (`box_stroke`) as a quad record: its
@@ -314,7 +330,7 @@ fn vector_emit_box_plots(@builtin(global_invocation_id) id: vec3<u32>) {
     if (!s.valid || !place.valid) {
         if (j == 4u) {
             bar_emit_body(id.x, false, z, z, z, z, 0.0, z);
-            bar_emit_notch(id.x + 2u, z);
+            bar_emit_shape(id.x + 2u, z, true, z, z);
         } else if (j >= 8u) {
             emit_none(id.x);
         } else {
@@ -328,7 +344,7 @@ fn vector_emit_box_plots(@builtin(global_invocation_id) id: vec3<u32>) {
             id.x, body.valid, body.rect, body.radii, resolved.fill_color_premul,
             resolved.border_color_premul, resolved.border_width_px, z,
         );
-        bar_emit_notch(id.x + 2u, body.notch);
+        bar_emit_shape(id.x + 2u, body.notch, true, resolved.pattern, resolved.pattern_color);
         return;
     }
     if (j >= 8u) {
@@ -349,7 +365,8 @@ fn vector_emit_box_plots(@builtin(global_invocation_id) id: vec3<u32>) {
 // The picked highlight of box `first + id.x / 4` (`emit_params.per` is 4):
 // the inside ring around its body over its emphasis brightness, as
 // `fs_box_plot_selection` draws it (`bar_emit_highlight`'s three records),
-// then its notch (`bar_emit_notch`).
+// then its shape record (`bar_emit_shape`: the notch; no pattern, the
+// layers under the highlight are written again).
 @compute @workgroup_size(64)
 fn vector_emit_box_plot_selection(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= emit_params.count * 4u || id.x % 4u != 0u) {
@@ -362,14 +379,14 @@ fn vector_emit_box_plot_selection(@builtin(global_invocation_id) id: vec3<u32>) 
     let place = box_layout(s, resolved);
     if (!s.valid || !place.valid) {
         bar_emit_highlight(id.x, false, z, z, 0.0, z, z);
-        bar_emit_notch(id.x + 3u, z);
+        bar_emit_shape(id.x + 3u, z, true, z, z);
         return;
     }
     let body = box_body(s, place, resolved);
     bar_emit_highlight(
         id.x, body.valid, body.rect, body.radii, resolved.finish.y, resolved.fill_color_premul, z,
     );
-    bar_emit_notch(id.x + 3u, body.notch);
+    bar_emit_shape(id.x + 3u, body.notch, true, vec4<f32>(0.0), vec4<f32>(0.0));
 }
 
 /// A violin segment's two records from record `r` (`violin_vertex`'s

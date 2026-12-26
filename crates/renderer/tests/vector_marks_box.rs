@@ -359,6 +359,47 @@ fn boxes_are_written_as_the_png_draws_them() {
     }
 }
 
+/// A box's fill pattern (#790) is written as a tiling pattern over its
+/// fill, under its outline and without one, plain and notched, and under
+/// a pick: painted as the PNG draws it at 1x and 2x.
+#[test]
+fn patterned_boxes_are_written_as_the_png_draws_them() {
+    use renderer::{FillPattern, FillPatternKind};
+    let mut r = renderer();
+    let direction = CategoryBarDirection::Vertical;
+    for notched in [false, true] {
+        let style = box_style().with_notched(notched).with_notch_depth(0.25);
+        let series = vec![
+            boxes(
+                "one",
+                Color::from_rgb8(220, 60, 50),
+                style.clone().with_pattern(Some(
+                    FillPattern::new(FillPatternKind::DiagonalCross)
+                        .with_spacing(7.0)
+                        .with_line_width(2.0),
+                )),
+            ),
+            boxes(
+                "two",
+                Color::from_rgb8(60, 110, 220),
+                style.clone().with_outline(false).with_pattern(Some(
+                    FillPattern::new(FillPatternKind::Horizontal)
+                        .with_spacing(5.0)
+                        .with_color(Some(Color::from_rgb8(250, 250, 250))),
+                )),
+            ),
+        ];
+        let mut chart = chart(direction);
+        let name = format!(
+            "pattern_boxes_{}",
+            if notched { "notched" } else { "plain" }
+        );
+        assert_written_as_drawn(&mut r, &chart, &series, &name);
+        chart.config_mut().picked_data = Some(picked(vec![bin("one", 1, None)]));
+        assert_written_as_drawn(&mut r, &chart, &series, &format!("{name}_picked"));
+    }
+}
+
 fn violin_renderer() -> Renderer {
     let mut r = renderer();
     let peaks = [(50.0, 40.0), (45.0, 30.0), (60.0, 35.0)];

@@ -909,6 +909,19 @@ fn picked_data_json_string(picked: &renderer::PickedData) -> serde_json::Result<
             "polygon_index": polygon_index,
             "distance_px": distance_px,
         }),
+        // An edge names its row of the edge columns (#669).
+        renderer::PickedData::Edge {
+            source_id,
+            series_id,
+            edge_index,
+            distance_px,
+        } => serde_json::json!({
+            "kind": "edge",
+            "source_id": source_id.as_ref(),
+            "series_id": series_id,
+            "edge_index": edge_index,
+            "distance_px": distance_px,
+        }),
         // A pick kind this wrapper does not know yet reports its kind only.
         _ => serde_json::json!({ "kind": "unknown" }),
     };
@@ -1068,7 +1081,8 @@ fn prepare_demo_declarations(
                     contour: None, ..
                 })
                 | DataRenderType::TriMesh(renderer::TriMeshSeries { contour: None, .. })
-                | DataRenderType::RgbImage(_) => cycle.color(index),
+                | DataRenderType::RgbImage(_)
+                | DataRenderType::ChannelImage(_) => cycle.color(index),
                 // A molecule in one colour shows it (#560); element, chain,
                 // residue and value colours have no swatch.
                 DataRenderType::Molecule(molecule) => match molecule.resolved_style().color {
@@ -1091,6 +1105,8 @@ fn prepare_demo_declarations(
                 DataRenderType::Polygons(polygons) => polygons.color,
                 // A fish series too (#674).
                 DataRenderType::Fish(fish) => fish.color,
+                // An edge series shows its stroke colour (#669).
+                DataRenderType::Edges(edges) => edges.color,
                 DataRenderType::Tree(tree) => tree.line.line_color,
                 DataRenderType::Ternary(TernarySeries { scatter, line, .. }) => scatter
                     .as_ref()
@@ -1541,7 +1557,7 @@ fn config_layout_json(
 }
 
 /// An annotation preview's shape as JSON: `{ shape, points | rect, bounds }`
-/// with `shape` one of `line`, `span`, `text`, `arrow`, `polygon`, every
+/// with `shape` one of `line`, `span`, `text`, `table`, `arrow`, `polygon`, every
 /// coordinate multiplied by `scale` (1 keeps the preview's own pixels; the
 /// radial chart's canvas is its logical placement times the display scale,
 /// #334).
@@ -1563,6 +1579,7 @@ fn annotation_preview_json(preview: &renderer::AnnotationPreview, scale: f32) ->
         }
         G::Span(r) => serde_json::json!({ "shape": "span", "rect": rect(*r) }),
         G::Text(r) => serde_json::json!({ "shape": "text", "rect": rect(*r) }),
+        G::Table(r) => serde_json::json!({ "shape": "table", "rect": rect(*r) }),
         G::Arrow { from, to } => {
             serde_json::json!({ "shape": "arrow", "points": [point(*from), point(*to)] })
         }
@@ -4382,9 +4399,9 @@ mod web {
                 VectorScale, VectorStyle, Violin, ViolinBody, ViolinHalf, ViolinStyle,
             };
             use renderer::{
-                BoxSeries, CategoryBarSeries, Color, DataRenderType, HistogramSeries,
-                ParallelSeries, RangeBarSeries, RgbImageSeries, SeriesConfig, TernarySeries,
-                VectorSeries,
+                BoxSeries, CategoryBarSeries, ChannelImageSeries, Color, DataRenderType,
+                HistogramSeries, ImageChannel, ParallelSeries, RangeBarSeries, RgbImageSeries,
+                SeriesConfig, TernarySeries, VectorSeries,
             };
 
             const AXES: usize = 20;
@@ -5058,6 +5075,40 @@ mod web {
                     pick: cell("image", 1, 2),
                     keys: keys(&["x", "y", "red", "green", "blue"]),
                 },
+                SelectionScene {
+                    name: "channel image",
+                    columns: vec![
+                        column("cx", &[0.0, 1.0]),
+                        column("cy", &[0.0, 1.0, 2.0]),
+                        column("d0", &[100.0, 200.0, 300.0]),
+                        column("d1", &[400.0, 500.0, 600.0]),
+                        column("f0", &[1.0, 2.0, 3.0]),
+                        column("f1", &[4.0, 5.0, 6.0]),
+                    ],
+                    record: None,
+                    ragged: vec![],
+                    edit: |_| {},
+                    series: series(
+                        "channels",
+                        "cx",
+                        "cy",
+                        DataRenderType::ChannelImage(ChannelImageSeries::new(vec![
+                            ImageChannel::new(
+                                matrix(&["d0", "d1"], GridLayout::Centers),
+                                Color::from_rgb8(0, 0, 255),
+                                [0.0, 600.0],
+                            ),
+                            ImageChannel::new(
+                                matrix(&["f0", "f1"], GridLayout::Centers),
+                                Color::from_rgb8(255, 0, 255),
+                                [0.0, 6.0],
+                            )
+                            .with_visible(false),
+                        ])),
+                    ),
+                    pick: cell("channels", 1, 2),
+                    keys: keys(&["x", "y", "channels"]),
+                },
             ]
         }
 
@@ -5278,6 +5329,14 @@ mod web {
                 }
                 if scene.name.starts_with("parallel") {
                     assert_eq!(details["values"].as_array().map(Vec::len), Some(20));
+                }
+                // Every channel's value at the cell, the hidden one too (#662).
+                if scene.name == "channel image" {
+                    let channels: Vec<f64> = details["channels"]
+                        .as_array()
+                        .map(|values| values.iter().filter_map(|v| v.as_f64()).collect())
+                        .unwrap_or_default();
+                    assert_eq!(channels, [600.0, 6.0]);
                 }
                 if scene.name.starts_with("3D point vector") {
                     for (key, value) in [("z", 0.4), ("u", 0.0), ("v", 0.1), ("w", 0.3)] {

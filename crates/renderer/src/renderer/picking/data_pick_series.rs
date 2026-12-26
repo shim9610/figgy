@@ -215,6 +215,7 @@ impl Renderer {
                     data,
                     rows: count,
                     genomic,
+                    polar: display_config.polar().is_some(),
                 },
             });
         }
@@ -511,6 +512,7 @@ impl Renderer {
     pub(super) fn vector_data_pick(
         &mut self,
         config: &Config,
+        series: &[SeriesConfig],
         request: GpuPickRequest,
         cfg: &SeriesConfig,
         paint_order: u32,
@@ -519,8 +521,10 @@ impl Renderer {
         // A grid vector picks the arrows it draws, as the cells they
         // are drawn for: the vector shader's own pick entry walks
         // them with the draw's group 2 at the pick's display scale.
-        // A point vector is a point pick (`pick_chart`).
-        self.ensure_vector_scratch(&config, cfg, request.display_scale)?;
+        // A point vector is a point pick (`pick_chart`). An edge series
+        // picks its edges the same way (#669).
+        let nodes = crate::renderer::prepare::edge_nodes(cfg, series.iter());
+        self.ensure_vector_scratch(&config, cfg, nodes, request.display_scale)?;
         let scratch = self
             .vector_cache
             .get(cfg.series_id.as_str())
@@ -533,6 +537,24 @@ impl Renderer {
                 geometry: crate::gpu_data_pick::GpuDataPickGeometry::VectorGrid {
                     vector_bg: scratch.vector_bg.clone(),
                     charge: Arc::clone(&scratch.charge),
+                },
+            });
+        }
+        #[cfg(feature = "network")]
+        if scratch.input == data_render::vector::VectorInput::Edges && scratch.count != 0 {
+            let pieces = scratch
+                .signature
+                .grid
+                .get(3)
+                .map_or(1, |entry| entry.len.max(1));
+            data_series.push(crate::gpu_data_pick::GpuDataPickSeries {
+                source_id: cfg.source_id.clone(),
+                series_id: cfg.series_id.clone(),
+                paint_order,
+                geometry: crate::gpu_data_pick::GpuDataPickGeometry::VectorEdges {
+                    vector_bg: scratch.vector_bg.clone(),
+                    charge: Arc::clone(&scratch.charge),
+                    edges: scratch.count / pieces,
                 },
             });
         }

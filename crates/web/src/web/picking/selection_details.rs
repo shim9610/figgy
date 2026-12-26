@@ -189,6 +189,12 @@ impl ChartCtx<'_> {
             PickedDataRef::Polygon { polygon_index, .. } => {
                 self.polygon_details(known, &series, polygon_index, &mut result)?;
             }
+            // An edge (#669) reports its row, its source and target node
+            // rows and, when it maps them, its colour and width values,
+            // read back from the GPU columns the draw used.
+            PickedDataRef::Edge { edge_index, .. } => {
+                self.edge_details(known, &series, edge_index, &mut result)?;
+            }
             // A molecule bond (#560) reports its two atom rows and its
             // order, read back from the bond columns the draw used.
             PickedDataRef::MoleculeBond { bond_index, .. } => {
@@ -1149,6 +1155,51 @@ impl ChartCtx<'_> {
     }
 }
 
+impl ChartCtx<'_> {
+    fn edge_details(
+        &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        edge_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let edges = series
+            .render_type
+            .edges()
+            .ok_or_else(|| web_error("wrong_kind", "selected series is not an edge series"))?;
+        result["index"] = serde_json::json!(edge_index);
+        result["nodes"] = serde_json::json!(edges.nodes);
+        let rows = self.renderer.web_read_selection_samples(
+            known,
+            &[
+                (series.x_column.clone(), *edge_index),
+                (series.y_column.clone(), *edge_index),
+            ],
+        )?;
+        let row = |value: f64| {
+            (value.is_finite() && value >= 0.0 && value.fract() == 0.0).then_some(value as u64)
+        };
+        result["source"] = serde_json::json!(row(rows[0]));
+        result["target"] = serde_json::json!(row(rows[1]));
+        let maps = [
+            ("value", edges.color_map.as_ref().map(|map| &map.column)),
+            (
+                "width_value",
+                edges.width_map.as_ref().map(|map| &map.column),
+            ),
+        ];
+        for (key, column) in maps {
+            if let Some(column) = column {
+                let value = self
+                    .renderer
+                    .web_read_selection_samples(known, &[(column.clone(), *edge_index)])?[0];
+                result[key] = serde_json::json!(value.is_finite().then_some(value));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The page-level calls of this file (#722): they read and write the
 /// renderer only, never a chart's state.
 pub(in crate::web) trait SelectionDetailsPage {
@@ -1252,6 +1303,12 @@ impl SelectionDetailsPage for WindowedRenderer<'static> {
             // An image's lattice is its red grid's; the green and
             // blue values are read beside it (#139).
             DataRenderType::RgbImage(RgbImageSeries { red, .. }) => (red, None),
+            // A channel image's is its first channel's; every channel's
+            // value is read beside it (#662).
+            DataRenderType::ChannelImage(channel_image) => match channel_image.channels.first() {
+                Some(channel) => (&channel.matrix, None),
+                None => return Err(web_error("stale", "selected image has no channel")),
+            },
             rt => match vector_columns(rt) {
                 Some(VectorColumns::Grid { u, v, color }) => (u, Some((v, color))),
                 _ => return Err(web_error("wrong_kind", "selected series is not a grid")),
@@ -1294,6 +1351,15 @@ impl SelectionDetailsPage for WindowedRenderer<'static> {
             samples.push((grid_column(green)?, sample_index));
             samples.push((grid_column(blue)?, sample_index));
         }
+        let channels = match &series.render_type {
+            DataRenderType::ChannelImage(channel_image) => channel_image.channels.len(),
+            _ => 0,
+        };
+        for k in 1..channels {
+            if let Some(grid) = series.render_type.image_grid(k) {
+                samples.push((grid_column(grid)?, sample_index));
+            }
+        }
         // A surface coloured by a second grid also reports the value
         // its colour came from.
         let surface_color = series
@@ -1321,6 +1387,12 @@ impl SelectionDetailsPage for WindowedRenderer<'static> {
         });
         let mut next = if edges || hexagonal { 5 } else { 3 };
         match vector {
+            None if channels > 0 => {
+                // Every channel's value, hidden ones too, in channel order.
+                result["channels"] = std::iter::once(values[2])
+                    .chain(values[next..next + channels - 1].iter().copied())
+                    .collect();
+            }
             None if image.is_some() => {
                 result["red"] = serde_json::json!(values[2]);
                 result["green"] = serde_json::json!(values[next]);
