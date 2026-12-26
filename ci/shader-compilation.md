@@ -2958,6 +2958,62 @@ browser's linear later frame and peak, which this change cannot reach: the
 linear scene compiles no genomic module, so those are the order of the
 runs (the after runs came last), not the shader.
 
+## Trees and dendrograms (#646)
+
+The tree series adds one module, compiled only when a tree is first drawn
+or picked (and by the full prewarm): the tree module, the line module's
+functions without `line_entry.wgsl` and `parallel_columnar.wgsl`, plus
+`data_render/tree_columnar.wgsl`. Per shader set that is four render
+pipelines (edges, node dots, collapsed wedges, the selected subtree), each
+at the two sample counts the contract lists, and two compute pipelines
+(the tree pick and its reduction): ten new contract entries, none removed.
+No other module's source changes; no binding, layout, lane or pipeline of
+an existing chart changes.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Tree (`TREE_SHADER_BY_SET`), WGSL bytes | – | 100,858 | – | 118,249 |
+| Every other module | unchanged | unchanged | unchanged | unchanged |
+
+Scenes `points-linear` (1,000 markers, the control) and the new `tree` (a
+balanced binary tree of 512 leaves, 1,023 nodes, elbow edges with the
+depth along x) of `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`. Before is integration/0.20 at
+799ef363, after is this change; runs alternate before and after, each in
+a fresh process or browser (lavapipe, Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360; headed Chromium with
+SwiftShader under Xvfb, 800 × 500, the GPU process's peak RSS sampled every
+0.1 s). Medians (min–max), measured on 2026-12-26: seven runs of each
+`points-linear` build on lavapipe, five in the browser; three `tree` runs
+on lavapipe, six in the browser (three with the memory sampler).
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Points, linear, before | 0.352 s (0.346–0.374) | 0.279 s (0.273–0.282) | 0.395 s (0.392–0.410) | 125 MiB (123–126) |
+| Points, linear, after | 0.349 s (0.344–0.354) | 0.277 s (0.272–0.288) | 0.396 s (0.385–0.541) | 124 MiB (124–125) |
+| Tree | 0.430 s (0.430–0.464) | 0.355 s (0.342–0.355) | 0.366 s (0.359–0.374) | 132 MiB (132–132) |
+
+Chromium + SwiftShader:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Points, linear, before | 0.87 s (0.80–0.92) | 0.20 s (0.16–0.24) | 0.44 s (0.38–0.51) | 395 MiB (394–398) |
+| Points, linear, after | 0.88 s (0.86–0.94) | 0.21 s (0.20–0.22) | 0.47 s (0.41–0.51) | 396 MiB (394–397) |
+| Tree | 0.92 s (0.89–0.98) | 0.19 s (0.18–0.21) | 1.18 s (0.98–1.29) | 410 MiB (405–413) |
+
+The control scene's medians lie inside each other's ranges on both
+adapters. The tree's first browser pick is about 0.7 s dearer than the
+markers': it compiles the tree module's pick kernel, which no other chart
+needs (the browser compiles a module per pipeline, and the kernel carries
+the polar arc pieces and the collapsed-table search). Its first frame
+compiles the tree's render pipelines; its later frame is within the
+spread of the markers'. The `picker_ms` line of the browser scene (the
+picker's own gate and reduce pipelines, before the timed pick) is 0.27 s
+for the tree and under 0.02 s for the markers; it is not part of the
+first pick above.
+
 ## Bar slots across layers (#770)
 
 `CategoryBarParams` gains `slot` and `slots` (the uniform grows from 64
