@@ -455,7 +455,7 @@ pub use model::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
     AnnotationKind, AnnotationLayer, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap,
     AxisSpace, BoxStyle, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, NoteAlign,
-    OverlayLayer, PixelSpace, ShapeStyle, Subplot, SubplotTextScale, TrackDock,
+    OverlayLayer, PixelSpace, ShapeArea, ShapeStyle, Subplot, SubplotTextScale, TrackDock,
 };
 pub mod decoration;
 

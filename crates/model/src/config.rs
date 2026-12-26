@@ -1259,6 +1259,11 @@ impl Config {
 
     /// Multiply every **pixel-based visual dim** by `scale`. Data ranges, colors,
     /// and scale enums are untouched. For resolution-invariant high-DPI export.
+    ///
+    /// The result is a drawing at `scale`, not a document: its sizes may fall
+    /// outside the limits a document is validated against, such as the 6..160
+    /// px of an annotation text (#799). To show a document smaller or larger,
+    /// use a display or export scale, which scales after validation.
     pub fn scaled(&self, scale: f32) -> Self {
         let mut c = self.clone();
         c.scale_in_place(scale);
