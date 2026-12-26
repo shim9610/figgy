@@ -3827,6 +3827,14 @@ export class FiggyChartElement extends HTMLElement {
   upsertRowSet(id, rows) { return this.#mutateChart("upsertRowSet", id, rows); }
   removeRowSet(id) { return this.#mutateChart("removeRowSet", id); }
   selectedRows(seriesId) { return this.#kernelForCall().selectedRows(seriesId); }
+  // Lasso and box selection (#684): the rows of `seriesId` drawn inside a
+  // polygon (or a box, given as two corners) in canvas pixels.
+  async selectRegion(seriesId, points, options) {
+    return this.#runKernelOperation(
+      "pick",
+      (kernel) => kernel.selectRegion(seriesId, points, options),
+    );
+  }
   setAnnotationsVisible(visible) {
     return this.#mutateChart("setAnnotationsVisible", visible);
   }

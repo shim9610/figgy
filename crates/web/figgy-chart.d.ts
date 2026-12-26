@@ -247,6 +247,7 @@ export declare class FiggyChartElement extends HTMLElement {
   upsertRowSet(id: string, rows: Uint32Array): void;
   removeRowSet(id: string): boolean;
   selectedRows(seriesId: string): Uint32Array;
+  selectRegion(seriesId: string, points: Float32Array | number[], options?: FiggyRegionOptions): Promise<Uint32Array>;
   columnRevision(id: string): number | undefined;
   beginColumnUpload(column: FiggyColumnUpload): FiggyColumnUploadHandle;
   beginColumnsTransaction(maxChunkBytes: number): FiggyColumnTransaction;

@@ -659,8 +659,7 @@ fn a_million_rows_with_large_lassos() {
 #[ignore = "measurement"]
 fn measure_region_selection() {
     for set in [renderer::ShaderSet::Basic, renderer::ShaderSet::Full] {
-        let source =
-            renderer::shader_assembly::module_by_set("pick_select_region", set).unwrap();
+        let source = renderer::shader_assembly::module_by_set("pick_select_region", set).unwrap();
         eprintln!("measure: module {set:?} {} bytes", source.len());
     }
     let mut r = renderer();
@@ -680,8 +679,15 @@ fn measure_region_selection() {
         .collect();
     for label in ["first", "later"] {
         let started = std::time::Instant::now();
-        let selection =
-            select(&mut r, id, &config, "m", SelectionRegion::Lasso(&lasso), 1.0).unwrap();
+        let selection = select(
+            &mut r,
+            id,
+            &config,
+            "m",
+            SelectionRegion::Lasso(&lasso),
+            1.0,
+        )
+        .unwrap();
         eprintln!(
             "measure: {label} selection {:.3} s ({} rows)",
             started.elapsed().as_secs_f64(),
