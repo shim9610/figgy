@@ -153,6 +153,7 @@ impl TargetPipelines {
             cartoon: Default::default(),
             cartoon_indices: None,
             lighting: None,
+            marks: None,
             ternary_region_shader: None,
             ternary_region: Default::default(),
             ternary_region_scan: None,

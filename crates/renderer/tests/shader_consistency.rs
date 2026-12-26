@@ -887,6 +887,16 @@ const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
         ],
         &["pick_nearest_offset"],
     ),
+    // The range bar value placement (#645): the bar modules splice the
+    // plain one, the genomic range bar module the genomic one, before the
+    // range bar entries.
+    (
+        &[
+            "data_render/common/range_place.wgsl",
+            "data_render/common/range_place_genomic.wgsl",
+        ],
+        &["range_place"],
+    ),
     // The shader sets' interfaces (#299): each full fragment and its
     // basic twin, of which `assembled_by_set!` splices one into each
     // assembly of a module (`shader_assembly::SET_FRAGMENTS`).

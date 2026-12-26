@@ -3512,7 +3512,8 @@ export class FiggyChartElement extends HTMLElement {
   // `start + i * interval`: one typed array per channel, or one
   // interleaved array with a stride. Four calls move a group's x-to-pixel
   // mapping and each takes its source: `setMonotonic` (the only call that
-  // sets the x range: `[xMin, xMax]` or "autoscale"), `appendMonotonic`
+  // sets the x range: `[xMin, xMax]`, "autoscale" or `{ trailing: span }`,
+  // which then follows the newest samples, #587), `appendMonotonic`
   // (the new samples, `{ group, data, stride?, columns? }`),
   // `resizeMonotonic` and `fitLayout`. Every other setting needs no
   // source. A canvas resize of a chart with monotonic series waits for the

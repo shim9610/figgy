@@ -79,6 +79,7 @@ impl Renderer {
                 contour_cache: &mut self.contour_cache,
                 arc_cache: &mut self.arc_cache,
                 texture_bgl: &self.texture_bgl,
+                mark_bindings: &self.mark_bindings,
                 target_sample_count: self.target_sample_count,
                 resident_displays: &mut self.resident_displays,
                 resident_display_serial: &mut self.resident_display_serial,
@@ -666,6 +667,7 @@ impl Renderer {
                             .content_revision
                             .load(std::sync::atomic::Ordering::Acquire),
                         state.config.annotations.visible,
+                        self.pipelines.marks.as_ref(),
                     ),
                     data_area: state
                         .config

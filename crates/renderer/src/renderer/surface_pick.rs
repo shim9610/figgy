@@ -845,6 +845,7 @@ impl Renderer {
                     value_map: None,
                     third: Some(pick.z),
                     view3d: Some(line),
+                    genomic: false,
                 },
             );
         }

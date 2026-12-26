@@ -98,6 +98,7 @@ pub(in crate::renderer) struct PreparedAreaLayer {
     pub(in crate::renderer) base: ColumnHandle,
     pub(in crate::renderer) verts_per_instance: u32,
     pub(in crate::renderer) closed: bool,
+    pub(in crate::renderer) segment: Option<ColumnHandle>,
 }
 
 /// A tree series' layers and its picked subtree's redraw (#646).
@@ -207,6 +208,7 @@ pub(in crate::renderer) struct PreparedLineLayer {
     pub(in crate::renderer) value_map: Option<(ColumnHandle, wgpu::BindGroup, wgpu::BindGroup)>,
     pub(in crate::renderer) third: Option<ColumnHandle>,
     pub(in crate::renderer) view3d: Option<data_render::surface_mesh::View3dBinding>,
+    pub(in crate::renderer) genomic: bool,
 }
 
 impl PreparedLineLayer {
@@ -227,6 +229,7 @@ impl PreparedLineLayer {
                 .map(|map| (map.column, map.neutral_bg.clone(), map.value_map_bg.clone())),
             third: layer.third,
             view3d: layer.view3d,
+            genomic: layer.genomic,
         }
     }
 
@@ -234,15 +237,17 @@ impl PreparedLineLayer {
         self.borrow_with(None)
     }
 
-    /// The layer as drawn with `transform` in place of its own transform
-    /// bind group when given: a `Panels` piece's moved map (#200).
+    /// The layer as drawn with the piece's group 0 in place of its own
+    /// transform bind group when given: a `Panels` piece's moved map (#200),
+    /// the genomic one for a genomic stroke (#645).
     pub(super) fn borrow_with<'a>(
         &'a self,
-        transform: Option<&'a wgpu::BindGroup>,
+        piece: Option<super::prepared::PieceBinding<'a>>,
     ) -> ColumnLineLayer<'a> {
         ColumnLineLayer {
             pipeline: &self.pipeline,
-            transform_bg: transform.unwrap_or(&self.transform_bg),
+            transform_bg: super::prepared::piece_transform(piece, self.genomic)
+                .unwrap_or(&self.transform_bg),
             style_bg: &self.style_bg,
             pool_buffer: &self.pool_buffer,
             x: self.x,
@@ -260,6 +265,7 @@ impl PreparedLineLayer {
             }),
             third: self.third,
             view3d: self.view3d.clone(),
+            genomic: self.genomic,
         }
     }
 }
@@ -620,6 +626,8 @@ pub(in crate::renderer) struct PreparedBarLayer {
 pub(in crate::renderer) struct PreparedCategoryBarLayer {
     pub(in crate::renderer) kind: data_render::BarLayerKind,
     pub(in crate::renderer) pipeline: wgpu::RenderPipeline,
+    /// Whether the layer binds the panel's genomic group 0 (#645).
+    pub(in crate::renderer) genomic: bool,
     pub(in crate::renderer) transform_bg: wgpu::BindGroup,
     pub(in crate::renderer) style_bg: wgpu::BindGroup,
     pub(in crate::renderer) data: data_render::CategoryBarData,
@@ -632,6 +640,7 @@ impl PreparedCategoryBarLayer {
         Self {
             kind: layer.kind,
             pipeline: layer.pipeline.clone(),
+            genomic: layer.genomic,
             transform_bg: layer.transform_bg.clone(),
             style_bg: layer.style_bg.clone(),
             data: layer.data,
@@ -640,16 +649,19 @@ impl PreparedCategoryBarLayer {
         }
     }
 
-    /// The layer bound to `transform`, or its own transform when `None`
-    /// (a shifted `Panels` piece, #200).
+    /// The layer bound to `piece`'s transform, its genomic group 0 for a
+    /// genomic layer, or its own transform when `None` (a shifted `Panels`
+    /// piece, #200).
     pub(super) fn layer_with<'a>(
         &'a self,
-        transform: Option<&'a wgpu::BindGroup>,
+        piece: Option<super::prepared::PieceBinding<'a>>,
     ) -> data_render::ColumnCategoryBarLayer<'a> {
         data_render::ColumnCategoryBarLayer {
             kind: self.kind,
             pipeline: &self.pipeline,
-            transform_bg: transform.unwrap_or(&self.transform_bg),
+            genomic: self.genomic,
+            transform_bg: super::prepared::piece_transform(piece, self.genomic)
+                .unwrap_or(&self.transform_bg),
             style_bg: &self.style_bg,
             data: self.data.clone(),
             count: self.count,

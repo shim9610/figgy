@@ -434,6 +434,8 @@ pub struct Renderer {
 
     // Bind group layouts (exposed so callers can build per-panel bind groups).
     texture_bgl: wgpu::BindGroupLayout,
+    /// The annotation marks' layout and empty atlas (#603).
+    mark_bindings: crate::annotation_marks::MarkBindings,
     transform_bgl: wgpu::BindGroupLayout,
     style_bgl: wgpu::BindGroupLayout,
     per_point_style_map_bgl: wgpu::BindGroupLayout,

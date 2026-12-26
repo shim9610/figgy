@@ -1709,7 +1709,9 @@ impl FiggyPage {
     /// `"autoscale"` to fit the x range to the samples' span and each y axis
     /// the group draws on to the values every monotonic series on that axis
     /// keeps, this group's and any other's (the general auto-fit refuses the
-    /// chart). Returns `{ len, truncated, dropped, x_range, pixel_offset }`.
+    /// chart), or `{ trailing: span }` for the last `span` x units, after
+    /// which every append slides the window until a full call with another
+    /// range (#587). Returns `{ len, truncated, dropped, x_range, pixel_offset }`.
     /// JS: `chart.setMonotonic({ group: "daq", start: 0, interval: 1e-3, data: [ch0, ch1] }, "autoscale")`
     #[wasm_bindgen(js_name = setMonotonic, unchecked_return_type = "FiggyMonotonicUpdate")]
     #[cfg(feature = "monotonic")]

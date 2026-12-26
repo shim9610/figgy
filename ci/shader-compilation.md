@@ -1866,6 +1866,7 @@ measured.
 The labelled frame is 0.3 ms slower in the median, with overlapping
 ranges; nothing else moved.
 
+
 ## 한국어 요약
 
 소프트웨어 GPU(lavapipe, SwiftShader)는 파이프라인의 첫 draw나 dispatch 때 코드를 생성하므로, 실행되지 않더라도
@@ -1994,6 +1995,8 @@ SwiftShader에서 8.3~19.9 ms 걸린다. lavapipe의 1920 × 1080 비행 벤치�
 반투명 선은 연속한 두 선분이 겹치는 이음매 픽셀을 한 선분에만 그린다. 선 파이프라인 컴파일은 SwiftShader에서 약 12 ms(1x)와
 9 ms(4x) 늘었고, lavapipe에서 1~4 ms 늘었다. 지도 차트를 처음 등록할 때 한 번만 든다. 불투명 도로 프레임은 변경 전과 같고, 국가
 외곽선은 lavapipe에서 프레임당 약 22 ms가 든다.
+
+#603에서는 주석 레이어를 CPU 래스터 두 장 대신 GPU 마크로 그린다. 새 모듈 `annotation marks`(4,446바이트)와 대상 형식·샘플 수마다 파이프라인 하나가 생기며, 대상에 주석을 처음 그리는 프레임이 만든다. 컴파일은 대상마다 한 번, lavapipe 모듈 0.7 ms + 파이프라인 2.3 ms, SwiftShader 1.5 + 12.9 ms다. 1920 × 1080, 주석 60개의 팬에서 레이어 비용은 프레임당 26.3 ms에서 7.3 ms로 줄었고(lavapipe), 최대 RSS는 257에서 247 MiB로 줄었다. 주석이 있는 첫 프레임은 약 12 ms 늘었다.
 
 ## Web Mercator low lanes joined last (#699)
 
@@ -3071,3 +3074,196 @@ runs put the after side's first frame at 2226 against 1760 ms with the
 median just past the before side's range; three more runs in the
 opposite order closed the gap. The candles' first frame and first pick
 spread widely on both sides, as in the earlier candle measurements.
+
+## Radial visible window (#615)
+
+`radial.wgsl` reads the corner of the frame's window in the chart from the
+two unused lanes of `Globals.shadow` (the uniform stays 112 bytes): the
+frame pixel adds it after the region's origin is subtracted, and the label
+texture is read at the chart pixel minus it. A frame of the whole chart
+has the corner at zero, so it draws as before. No binding, bind group
+layout, entry point or pipeline is added or removed; the prewarm contract
+is regenerated (only the radial module's source key moves).
+
+| Module | WGSL bytes |
+|---|---:|
+| `radial` | 39,310 → 39,683 |
+| `radial_pick` | 13,562 → 13,562 |
+
+Scenes: `pie` (six slices, outside labels, a title and the floor shadow)
+and `donut` (the same slices as a donut with inside labels) of
+`crates/renderer/tests/radial_measure.rs` and
+`crates/web/tests/radial_timing.rs`, at 480 × 360 and 1x. Before is
+this branch before #615 (on integration/0.20 799ef363 with #587); after
+is this change. Measured on 2026-12-26 (lavapipe, Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`, release, each run in a fresh process;
+headed Chromium with SwiftShader under Xvfb, the GPU process's peak RSS
+sampled every 0.1 s, each run in a fresh browser), before and after
+alternating, median (min–max).
+
+lavapipe, 3 runs a side:
+
+| Scene | First frame | Later frame | First pick | Peak RSS at the end |
+|---|---:|---:|---:|---:|
+| Pie, before | 2.085 s (2.036–2.176) | 0.019 s (0.018–0.020) | 0.068 s (0.064–0.086) | 188 MiB (188–189) |
+| Pie, after | 2.027 s (2.012–2.158) | 0.020 s (0.015–0.022) | 0.064 s (0.064–0.073) | 189 MiB (188–189) |
+| Donut, before | 2.275 s (2.121–2.343) | 0.018 s (0.018–0.019) | 0.067 s (0.066–0.069) | 188 MiB (188–188) |
+| Donut, after | 2.120 s (2.088–2.148) | 0.018 s (0.018–0.020) | 0.066 s (0.063–0.068) | 189 MiB (188–189) |
+
+Chromium + SwiftShader, pie, 6 runs a side (three in each order; the
+first frame counts from the page's creation, the radial pipelines'
+compile included; the later frame follows a slice value edit):
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Pie, before | 10703 ms (10493–10890) | 1454 ms (1267–1645) | 5.5 ms (3.5–5.6) | 541 MiB (539–554) |
+| Pie, after | 10597 ms (10233–10670) | 1575 ms (1404–1698) | 5.0 ms (3.5–6.9) | 546 MiB (538–550) |
+
+Every median is inside the other side's range. The first three browser
+runs put the after side's GPU peak at 547 against 540 MiB, just past the
+before side's range; three more runs in the opposite order closed the
+gap (the before side reached 554 MiB). The window path adds no pipeline
+and a frame of the whole chart takes the same texture as before; a
+windowed frame's label texture is the window's size instead of the
+chart's.
+
+## Annotation marks (#603)
+
+The annotation layer is drawn as GPU marks instead of two uploaded CPU
+rasters (`crates/renderer/ARCHITECTURE.md`, "Annotation marks"). One
+module is new, `annotation marks` (4,446 bytes: `annotation_marks.wgsl`),
+with one render pipeline per target format and sample count: created by
+the first frame that draws an annotation on the target, never with the
+renderer and never prewarmed. A renderer drawing annotations on one
+target compiles one pipeline more than before; the radial and map charts'
+annotation layers use the same pair (single-sample and the target's
+multisampled one) in place of their fullscreen texture pipeline, which the
+map keeps for its decoration raster. No existing module, pipeline or bind
+group layout changed. The Cartesian layer used to draw with the panel's
+fullscreen textured pipeline, so on that path there is no "before" for the
+compile.
+
+Compile times, median of three runs (min–max). Lavapipe (Mesa, shader
+cache off) from `all_shader_compilation_times_and_entry_coverage`, the
+1x and 4x pipelines of both shader sets; SwiftShader from
+`ci/shader_compile.cjs` over the module and its two pipelines alone
+(Chromium, `--use-angle=vulkan --enable-unsafe-swiftshader`):
+
+| Item | lavapipe | SwiftShader |
+|---|---:|---:|
+| Module `annotation marks` | 0.74 ms (0.60–1.29) | 1.5 ms (1.5–10.2) |
+| Marks pipeline, 1x | 2.36 ms (2.26–2.87) | 12.9 ms (12.2–31.0) |
+| Marks pipeline, 4x | 2.25 ms (2.14–2.44) | 10.2 ms (9.9–15.2) |
+
+Frames, from `cargo run --release -p figgy-renderer --example
+annotation_pan_bench` on lavapipe (shader cache off) at 1920 × 1080: a
+line of 2,000 points and 60 data-anchored annotation items (boxed notes,
+labelled arrows, dashed reference lines, ellipses, dotted polygons,
+spans), panned by 0.37 of an x unit per frame through one kept view, 20
+frames after 3 warm-up frames. Before is 718a2c18, after is the same with
+this change, alternating, median of three runs (min–max):
+
+| Measure | before | after |
+|---|---:|---:|
+| Pan frame with the layer | 56.10 ms (54.67–57.10) | 36.25 ms (36.20–38.82) |
+| Pan frame without annotations | 29.82 ms (29.06–30.41) | 30.23 ms (28.92–30.32) |
+| The layer's share of a pan frame | 26.28 ms (25.62–26.69) | 7.29 ms (6.02–8.50) |
+| First annotated frame (view, prepare, paint, compiles) | 282.7 ms (278.5–286.4) | 294.2 ms (282.5–299.8) |
+| Peak RSS of the run | 257 MiB (256–257) | 247 MiB (245–247) |
+
+A pan frame pays the placement on the CPU (outlines and tiles) and one
+instanced draw instead of a full-document canvas paint and texture upload;
+the first annotated frame pays the marks pipeline and the text atlas, about
+12 ms more, once per target. A pick is unchanged: the annotation hit map
+is the same CPU map, and the GPU pick pass draws no annotation. The SwiftShader
+browser frames were not measured; the compile table above is the browser
+side.
+
+
+## Genomic lines, fills and range bars (#645)
+
+Part 2 of the genomic axis draws lines, fills to a baseline, dashed
+strokes and range bars on a genomic axis. It adds no binding and no
+layout an existing chart uses: a line or fill reads its segment column at
+the stroke's free vertex slots 6/7, the dash scan reads the axis from the
+former padding word of `ArcParams`, and range bars read the segment lane
+base from `CategoryBarParams`' former reserved word. Two modules are new,
+each compiled only when a genomic chart first draws or picks the family
+(and by the full prewarm): the genomic line module
+(`line_genomic_entry.wgsl` over the line functions) and the genomic range
+bar module (`range_place_genomic.wgsl` with the range bar entries, also
+the source of its pick kernel). Per shader set that is six line and fill
+render pipelines (x or y genomic), the genomic dash scan, two range bar
+render pipelines (draw and selection) and one compute pipeline (the range
+bar pick). The prewarm contract goes from 326 to 340 pipelines and from
+65 to 68 layouts.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Line (`LINE_SHADER_BY_SET`), WGSL bytes | 114,188 | 114,685 | 131,579 | 132,076 |
+| Line emit, WGSL bytes | 86,670 | 88,258 | 104,061 | 105,649 |
+| Line arc (dash scan), WGSL bytes | 45,765 | 51,505 | 63,156 | 68,896 |
+| Bar (`BAR_SHADER_BY_SET`), WGSL bytes | 288,680 | 289,650 | 306,071 | 307,041 |
+| Bar emit, WGSL bytes | 222,877 | 223,847 | 240,268 | 241,238 |
+| Genomic line, WGSL bytes | – | 86,248 | – | 103,639 |
+| Genomic range bar, WGSL bytes | – | 176,281 | – | 193,672 |
+
+Sizes are integration/0.20 at 799ef363 (with the genomic two-sum of
+#776) before and this change after. The line modules grow by the fragment bodies moved, unchanged, into
+`line_fragment`, `area_vertex` and `area_fragment` (the emit splices
+`line_columnar.wgsl` but not the entries); the dash scan by
+`line_arc_genomic.wgsl` and its entry; the bar modules by
+`range_place.wgsl`, an identity the compiler inlines.
+
+Scenes of `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`: `track-linear` and
+`track-genomic`, one dashed line of 4,096 samples filled to its baseline,
+on a linear x and on a genomic x of four segments; `genes-linear` and
+`genes-genomic`, 1,000 horizontal range bars with whiskers on four
+tracks, the same two x axes. Before is PR #767 at cf57a529, after is this
+change on that base, before the two-sum of #776 (whose own section shows
+no timing change); runs alternate before and after, each in a fresh
+process or
+browser (lavapipe, Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`,
+release, 480 × 360; headed Chromium with SwiftShader under Xvfb, 800 ×
+500, the GPU process's peak RSS sampled every 0.1 s). Medians (min–max)
+of three runs, six for `genes-linear` on SwiftShader, measured on
+2026-12-25.
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Track, linear, before | 0.437 s (0.431–0.447) | 0.278 s (0.274–0.284) | 0.229 s (0.223–0.251) | 136 MiB (134–136) |
+| Track, linear, after | 0.440 s (0.430–0.443) | 0.276 s (0.273–0.297) | 0.235 s (0.230–0.245) | 136 MiB (136–137) |
+| Track, genomic | 0.479 s (0.473–0.484) | 0.300 s (0.296–0.306) | 0.219 s (0.216–0.220) | 140 MiB (137–140) |
+| Genes, linear, before | 0.475 s (0.469–0.477) | 0.419 s (0.417–0.429) | 0.264 s (0.261–0.270) | 139 MiB (139–139) |
+| Genes, linear, after | 0.474 s (0.468–0.478) | 0.420 s (0.418–0.425) | 0.265 s (0.263–0.269) | 139 MiB (139–139) |
+| Genes, genomic | 0.502 s (0.501–0.510) | 0.457 s (0.451–0.459) | 0.313 s (0.306–0.314) | 140 MiB (140–140) |
+
+Chromium + SwiftShader:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Track, linear, before | 1.09 s (1.06–1.15) | 0.36 s (0.36–0.38) | 0.35 s (0.32–0.38) | 375 MiB (373–375) |
+| Track, linear, after | 1.12 s (1.09–1.14) | 0.36 s (0.34–0.36) | 0.33 s (0.32–0.35) | 377 MiB (375–377) |
+| Track, genomic | 1.37 s (1.30–1.50) | 0.37 s (0.36–0.38) | 0.55 s (0.49–0.61) | 403 MiB (384–409) |
+| Genes, linear, before | 1.49 s (1.47–1.54) | 0.16 s (0.15–0.18) | 0.28 s (0.28–0.30) | 381 MiB (378–383) |
+| Genes, linear, after | 1.45 s (1.29–1.51) | 0.17 s (0.14–0.23) | 0.29 s (0.26–0.34) | 381 MiB (375–385) |
+| Genes, genomic | 0.98 s (0.98–1.04) | 0.14 s (0.14–0.15) | 0.99 s (0.95–1.01) | 413 MiB (409–414) |
+
+The linear scenes' medians lie inside each other's ranges on both
+drivers; the browser's `genes-linear` later frame overlaps background
+compilation by a varying amount (its first three after runs read
+0.19–0.23 s, the next three 0.14–0.16 s), so it was run six times. A
+genomic chart pays for its own modules once. On lavapipe that is about
+40 ms of first frame for a track and 30 ms of first frame plus 50 ms of
+first pick for range bars. In the browser a genomic track's first frame
+is about 0.25 s dearer (the genomic dash scan and line pipelines) and
+its first pick 0.2 s (its genomic pick kernel). Genomic range bars draw
+their first frame sooner than linear ones (their module is 40 % smaller
+than the bar module), but their first pick is about 0.7 s dearer: the pick kernel
+compiles from the genomic range bar module, which no other chart has
+compiled, where a linear chart's kernel comes from the bar module already
+in use. Later frames of a genomic chart are within the spread of a linear
+one, and no pipeline of a chart without a genomic axis changes.

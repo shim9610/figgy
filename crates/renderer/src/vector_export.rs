@@ -40,7 +40,7 @@ use std::ops::Range;
 
 use swash::FontRef;
 
-use crate::annotation::{RasterRequest, emit_annotation_layer, pixel_space_for_config};
+use crate::annotation::{RasterRequest, emit_annotation_layer};
 use crate::axis_render::{draw_space_background, emit_chart_chrome};
 use crate::color::Color;
 use crate::config::{ColorBarOptions, Config, DrawStyle};
@@ -1223,22 +1223,10 @@ impl Passes {
     }
 }
 
-/// The annotation layer of `document` as the raster draws it
-/// (`frame::annotation_raster_for_chart`).
+/// The annotation layer of `document` as a frame draws it, without a
+/// selection or snap guides (#440).
 fn annotation_request(document: &Config) -> RasterRequest<'_> {
-    let area = document.document_area();
-    RasterRequest {
-        layer: &document.annotations,
-        space: pixel_space_for_config(document),
-        origin: [area.x as f32, area.y as f32],
-        size: (area.width.max(1), area.height.max(1)),
-        scale: 1.0,
-        selected: None,
-        // An export draws no selection and no snap guide (#440).
-        guides: crate::layout::SnapGuides::NONE,
-        policy: FontPolicy::for_style(&document.draw_style),
-        markers: Some(document),
-    }
+    crate::renderer::annotation_request_for_config(document, None, crate::layout::SnapGuides::NONE)
 }
 
 /// Run every non-data pass's emit into `sink`: the chrome of a panel for
