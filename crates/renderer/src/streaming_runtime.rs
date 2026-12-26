@@ -934,6 +934,12 @@ fn stream_draw_phases(
             kind: STREAMED_CARTOON_REASON.into(),
         }
         .into()),
+        // Nor to tile matrices (#648, rule 8); a backstop as for meshes.
+        DataRenderType::TileMatrix(_) => Err(FiggyError::InvalidSeriesConfig {
+            series_id: series.series_id.clone(),
+            kind: crate::RuleKind::StreamedTileMatrix,
+        }
+        .into()),
         // Nor to monotonic series (M5, #271): their own calls feed them.
         DataRenderType::MonotonicLine(_) => Err(FiggyError::InvalidSeriesConfig {
             series_id: series.series_id.clone(),

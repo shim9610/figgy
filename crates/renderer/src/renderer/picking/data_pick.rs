@@ -17,6 +17,8 @@ pub(super) enum DataPickRoute {
     RangeLinks,
     #[cfg(feature = "bar")]
     CategoryBars,
+    #[cfg(feature = "tile_matrix")]
+    TileMatrix,
     Parallel,
     Vector,
     Mesh,
@@ -39,6 +41,11 @@ impl DataPickRoute {
             return Self::RangeLinks;
         } else if primitives.category_bars {
             return Self::CategoryBars;
+        }
+        // Without the `tile_matrix` feature no series is a tile matrix.
+        #[cfg(feature = "tile_matrix")]
+        if primitives.tile_matrix {
+            return Self::TileMatrix;
         }
         // Without the `parallel` feature no series is a parallel one (#620).
         if cfg!(feature = "parallel") && primitives.parallel {
@@ -71,6 +78,8 @@ impl DataPickRoute {
             Self::RangeLinks => Set::EMPTY.with(K::RangeLink),
             #[cfg(feature = "bar")]
             Self::CategoryBars => Set::EMPTY.with(K::CategoryBar),
+            #[cfg(feature = "tile_matrix")]
+            Self::TileMatrix => Set::EMPTY.with(K::TileMatrix),
             Self::Parallel => Set::EMPTY.with(K::Parallel),
             Self::Vector => Set::EMPTY.with(K::VectorCell),
             Self::Mesh => Set::EMPTY.with(K::TriMesh),
@@ -679,6 +688,14 @@ impl Renderer {
                     &display_config,
                     &series,
                     slots,
+                    request,
+                    cfg,
+                    paint_order,
+                    &mut data_series,
+                )?,
+                #[cfg(feature = "tile_matrix")]
+                DataPickRoute::TileMatrix => self.tile_matrix_data_pick(
+                    &display_config,
                     request,
                     cfg,
                     paint_order,

@@ -430,7 +430,9 @@ impl crate::config::Config {
             let dense = tiles.dense_columns.is_some();
             let named = !item.x_column.is_empty() && !item.y_column.is_empty();
             let empty = item.x_column.is_empty() && item.y_column.is_empty();
-            if (dense && !empty) || (!dense && !named) {
+            // A dense series counts its entries by its value columns.
+            let valued = tiles.extra_columns().next().is_some();
+            if (dense && (!empty || !valued)) || (!dense && !named) {
                 return Err(RuleKind::TileMatrixColumns);
             }
             if item.z_column.is_some()

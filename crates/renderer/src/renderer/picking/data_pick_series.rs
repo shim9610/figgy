@@ -212,6 +212,47 @@ impl Renderer {
         Ok(())
     }
 
+    /// A tile matrix series' entries for the typed data pick (#648), at
+    /// the pick's display transform, from the same group 3 and glyph table
+    /// as the draw.
+    #[cfg(feature = "tile_matrix")]
+    pub(super) fn tile_matrix_data_pick(
+        &mut self,
+        display_config: &Config,
+        request: GpuPickRequest,
+        cfg: &SeriesConfig,
+        paint_order: u32,
+        data_series: &mut Vec<crate::gpu_data_pick::GpuDataPickSeries>,
+    ) -> Result<()> {
+        let (data, counts) = tile_matrix_data(
+            &self.device,
+            &self.gpu_ledger,
+            &self.category_bar_data_bgl,
+            &self.per_point_style_map_bgl,
+            self.pool.buffer(),
+            display_config,
+            cfg,
+            request.display_scale,
+            |id| {
+                self.pool
+                    .handle_for(id)
+                    .ok_or_else(|| FiggyError::UnknownColumn { id: id.into() })
+            },
+        )?;
+        if counts.entries != 0 {
+            data_series.push(crate::gpu_data_pick::GpuDataPickSeries {
+                source_id: cfg.source_id.clone(),
+                series_id: cfg.series_id.clone(),
+                paint_order,
+                geometry: crate::gpu_data_pick::GpuDataPickGeometry::TileMatrix {
+                    data,
+                    rows: counts.entries,
+                },
+            });
+        }
+        Ok(())
+    }
+
     /// A range link series' links for the typed data pick (#357), at the
     /// pick's display transform: the routes of the draw, from the same
     /// group 3 of the bars they join.

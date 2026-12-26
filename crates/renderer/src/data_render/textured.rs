@@ -434,6 +434,9 @@ pub(crate) struct ShaderModules {
     /// chart's markers.
     #[cfg(feature = "genomic")]
     scatter_genomic: Option<wgpu::ShaderModule>,
+    /// The tile matrix module (#648), compiled by the first tile matrix.
+    #[cfg(feature = "tile_matrix")]
+    tile_matrix: Option<wgpu::ShaderModule>,
 }
 
 impl ShaderModules {
@@ -450,6 +453,8 @@ impl ShaderModules {
             vectors: [None, None, None, None],
             #[cfg(feature = "genomic")]
             scatter_genomic: None,
+            #[cfg(feature = "tile_matrix")]
+            tile_matrix: None,
         }
     }
 
@@ -480,6 +485,14 @@ impl ShaderModules {
                 },
             )
         })
+    }
+
+    /// The tile matrix module (#648), compiled if missing.
+    #[cfg(feature = "tile_matrix")]
+    pub(crate) fn tile_matrix(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.tile_matrix
+            .get_or_insert_with(|| super::tile_matrix::shader_module(device, set))
     }
 
     pub(crate) fn errorbar(&mut self) -> &wgpu::ShaderModule {

@@ -1591,6 +1591,23 @@ impl Renderer {
                         )?);
                     }
                 }
+                // A tile matrix fits a numeric axis to its cells (#648), as
+                // `Chart::auto_fit_layer_union` fits it.
+                #[cfg(feature = "tile_matrix")]
+                for item in &state.series {
+                    if item.render_type.tile_matrix().is_none() {
+                        continue;
+                    }
+                    let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
+                    let (own_x, own_y) =
+                        crate::chart::tile_matrix_extents(&self.pool, &state.config, item)?;
+                    if x {
+                        x_extent.union(&own_x);
+                    }
+                    if y {
+                        y_extent.union(&own_y);
+                    }
+                }
                 chart.auto_fit_layer_extent(layer, &x_extent, &y_extent, padding);
                 // A Feynman diagram's labels keep inside the fitted plot
                 // (#517), as `Chart::auto_fit_layer_union` keeps them.

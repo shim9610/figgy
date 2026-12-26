@@ -152,6 +152,16 @@ pub(crate) enum GpuDataPickGeometry {
         /// The rows its kernel tests, which size its dispatch (#445).
         rows: u32,
     },
+    /// A tile matrix series' entries (#648), picked by its module's entry
+    /// (`pick_tile_matrix`) over the draw's group 3 and glyph table at the
+    /// pick's display scale: an entry's glyph box answers as a point whose
+    /// index is the entry.
+    #[cfg(feature = "tile_matrix")]
+    TileMatrix {
+        data: crate::data_render::CategoryBarData,
+        /// The entries its kernel tests, which size its dispatch (#445).
+        rows: u32,
+    },
     /// A range link series' links (#357), picked by the range link entry
     /// (`pick_range_links`) over the group 3 of the bars they join, at the
     /// pick's display scale: a link's segments and head answer it as a
@@ -530,6 +540,8 @@ pub(crate) enum DataPickKernel {
     Violin,
     Parallel,
     TriMesh,
+    /// A tile matrix series' entries (#648), through its own module.
+    TileMatrix,
     /// The value labels of a category bar series, through their own entry
     /// (#626); [`Self::value_labels`] picks a series' kernel.
     ValueLabelsBars,
@@ -556,10 +568,12 @@ pub(crate) enum DataPickKernel {
     /// The second pass of a triangle mesh pick (#445), with its contour
     /// test.
     ReduceTriMesh,
+    /// The second pass of a tile matrix pick (#648).
+    ReduceTileMatrix,
 }
 
 impl DataPickKernel {
-    pub(crate) const ALL: [Self; 22] = [
+    pub(crate) const ALL: [Self; 24] = [
         Self::Histogram,
         Self::FieldContour,
         Self::FieldCell,
@@ -571,6 +585,7 @@ impl DataPickKernel {
         Self::Violin,
         Self::Parallel,
         Self::TriMesh,
+        Self::TileMatrix,
         Self::ValueLabelsBars,
         Self::ValueLabelsBoxes,
         Self::ValueLabelsRadar,
@@ -582,6 +597,7 @@ impl DataPickKernel {
         Self::ReduceValueLabels,
         Self::ReduceParallel,
         Self::ReduceTriMesh,
+        Self::ReduceTileMatrix,
     ];
 
     /// The second pass that folds this body kernel's workgroup partials
@@ -598,6 +614,7 @@ impl DataPickKernel {
             | Self::ValueLabelsRange => Some(Self::ReduceValueLabels),
             Self::Parallel => Some(Self::ReduceParallel),
             Self::TriMesh => Some(Self::ReduceTriMesh),
+            Self::TileMatrix => Some(Self::ReduceTileMatrix),
             _ => None,
         }
     }
@@ -643,6 +660,7 @@ impl DataPickKernel {
             Self::Violin => "pick_violin",
             Self::Parallel => "pick_parallel",
             Self::TriMesh => "pick_tri_mesh",
+            Self::TileMatrix => "pick_tile_matrix",
             Self::ValueLabelsBars => "pick_value_labels_bars",
             Self::ValueLabelsBoxes => "pick_value_labels_boxes",
             Self::ValueLabelsRadar => "pick_value_labels_radar",
@@ -654,6 +672,7 @@ impl DataPickKernel {
             }
             Self::ReduceParallel => "pick_reduce_parallel",
             Self::ReduceTriMesh => "pick_reduce_tri_mesh",
+            Self::ReduceTileMatrix => "pick_reduce_tile_matrix",
         }
     }
 
@@ -671,6 +690,7 @@ impl DataPickKernel {
             Self::Violin => "figgy violin data pick pipeline",
             Self::Parallel => "figgy parallel data pick pipeline",
             Self::TriMesh => "figgy triangle mesh data pick pipeline",
+            Self::TileMatrix => "figgy tile matrix data pick pipeline",
             Self::ValueLabelsBars => "figgy bar value label data pick pipeline",
             Self::ValueLabelsBoxes => "figgy box plot value label data pick pipeline",
             Self::ValueLabelsRadar => "figgy radar value label data pick pipeline",
@@ -682,6 +702,7 @@ impl DataPickKernel {
             Self::ReduceValueLabels => "figgy value label data pick reduction pipeline",
             Self::ReduceParallel => "figgy parallel data pick reduction pipeline",
             Self::ReduceTriMesh => "figgy triangle mesh data pick reduction pipeline",
+            Self::ReduceTileMatrix => "figgy tile matrix data pick reduction pipeline",
         }
     }
 
@@ -717,6 +738,16 @@ impl DataPickKernel {
                     .of(set)
                     .source()
             }
+            #[cfg(feature = "tile_matrix")]
+            Self::TileMatrix | Self::ReduceTileMatrix => {
+                crate::data_render::tile_matrix::TILE_MATRIX_SHADER_BY_SET
+                    .of(set)
+                    .source()
+            }
+            // Without the `tile_matrix` feature no series picks a tile
+            // matrix (#648).
+            #[cfg(not(feature = "tile_matrix"))]
+            Self::TileMatrix | Self::ReduceTileMatrix => String::new(),
             Self::StreamReduceData | Self::StreamReducePoint => STREAM_REDUCE_SHADER.to_owned(),
         }
     }
@@ -900,6 +931,10 @@ pub(crate) struct DataPickKernels {
     /// The bundle's own triangle mesh module: the draw compiles its own
     /// only when a mesh is drawn.
     tri_mesh_module: Option<wgpu::ShaderModule>,
+    /// The bundle's own tile matrix module (#648): the draw compiles its
+    /// own only when a tile matrix is drawn.
+    #[cfg(feature = "tile_matrix")]
+    tile_matrix_module: Option<wgpu::ShaderModule>,
     /// The streamed typed pick's reduction module, shared by both reducers.
     stream_module: Option<wgpu::ShaderModule>,
     /// Tests: compile every body kernel as the single-workgroup kernel it
@@ -939,6 +974,8 @@ impl DataPickKernels {
         let Self {
             pipelines,
             tri_mesh_module,
+            #[cfg(feature = "tile_matrix")]
+            tile_matrix_module,
             stream_module,
             ..
         } = self;
@@ -983,6 +1020,21 @@ impl DataPickKernels {
                 | DataPickKernel::ValueLabelsBoxes
                 | DataPickKernel::ValueLabelsRadar
                 | DataPickKernel::ValueLabelsRange => (&bundle.value_label_layout, &bundle.bar),
+                #[cfg(feature = "tile_matrix")]
+                DataPickKernel::TileMatrix | DataPickKernel::ReduceTileMatrix => (
+                    &bundle.category_layout,
+                    &*tile_matrix_module.get_or_insert_with(|| {
+                        crate::data_render::tile_matrix::shader_module(device, bundle.set)
+                    }),
+                ),
+                // Without the `tile_matrix` feature no series picks a tile
+                // matrix (#648).
+                #[cfg(not(feature = "tile_matrix"))]
+                DataPickKernel::TileMatrix | DataPickKernel::ReduceTileMatrix => {
+                    return Err(crate::gpu_pick::GpuPickError::Internal(
+                        "a tile matrix pick without the tile_matrix feature",
+                    ));
+                }
                 DataPickKernel::StreamReduceData | DataPickKernel::StreamReducePoint => (
                     &bundle.stream_reduce_layout,
                     &*stream_module.get_or_insert_with(|| {
@@ -1867,6 +1919,18 @@ impl DataPickPipelineBundle {
                         PreparedKind::RangeBars(data),
                     )
                 }
+                #[cfg(feature = "tile_matrix")]
+                GpuDataPickGeometry::TileMatrix { data, rows: count } => {
+                    rows = count;
+                    field_charges.push(FieldPickHold {
+                        _charge: Arc::clone(&data.charge),
+                        _label: None,
+                    });
+                    (
+                        category_axis_pick_query(cursor, max_distance_px, item.paint_order),
+                        PreparedKind::TileMatrix(data),
+                    )
+                }
                 #[cfg(feature = "bar")]
                 GpuDataPickGeometry::RangeLinks { data, rows: count } => {
                     rows = count;
@@ -1975,6 +2039,8 @@ impl DataPickPipelineBundle {
                 PreparedKind::RangeBars(_) => DataPickKernel::RangeBar,
                 #[cfg(feature = "bar")]
                 PreparedKind::RangeLinks(_) => DataPickKernel::RangeLink,
+                #[cfg(feature = "tile_matrix")]
+                PreparedKind::TileMatrix(_) => DataPickKernel::TileMatrix,
                 #[cfg(feature = "bar")]
                 PreparedKind::Violin(_) => DataPickKernel::Violin,
                 PreparedKind::ValueLabels(_, kernel) => *kernel,
@@ -2043,6 +2109,11 @@ impl DataPickPipelineBundle {
                     | PreparedKind::RangeBars(data)
                     | PreparedKind::RangeLinks(data)
                     | PreparedKind::Violin(data) => {
+                        pass.set_bind_group(2, &data.style_map, &[]);
+                        pass.set_bind_group(3, &data.bind_group, &[]);
+                    }
+                    #[cfg(feature = "tile_matrix")]
+                    PreparedKind::TileMatrix(data) => {
                         pass.set_bind_group(2, &data.style_map, &[]);
                         pass.set_bind_group(3, &data.bind_group, &[]);
                     }
@@ -2358,6 +2429,8 @@ enum PreparedKind {
     RangeLinks(crate::data_render::CategoryBarData),
     #[cfg(feature = "bar")]
     Violin(crate::data_render::CategoryBarData),
+    #[cfg(feature = "tile_matrix")]
+    TileMatrix(crate::data_render::CategoryBarData),
     ValueLabels(crate::data_render::CategoryBarData, DataPickKernel),
     Parallel(crate::data_render::ParallelData),
     TriMesh(wgpu::BindGroup),

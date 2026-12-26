@@ -251,6 +251,9 @@ pub enum BarLayerKind {
     RangeBars,
     /// A range link series' links (#357).
     RangeLinks,
+    /// A tile matrix series' background cells and glyphs (#648), drawn by
+    /// its own module over the same layout.
+    TileMatrix,
 }
 
 /// Bars drawable from an `(edges, values)` pair.

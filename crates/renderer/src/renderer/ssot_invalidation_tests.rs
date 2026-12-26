@@ -2224,6 +2224,7 @@ fn config_fields_are_classified() {
         category_bands: _, // category_edits(): bottom Changed, top Unchanged
         genomic: _, // genomic_axis_edits(): segments/order/gap rewrite the start table, no upload
         extra_ticks: _, // extra_tick_edits(): Prefix
+        category_order: _, // ssot_category_order_edits_*: rewrites the lane table, no upload
     } = model::internal::fields::axis_options(top_x);
     let model::internal::fields::LabelStyleFields {
         visible: _,
