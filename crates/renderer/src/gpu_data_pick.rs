@@ -234,9 +234,13 @@ pub(crate) enum GpuDataPickGeometry {
     /// outline within its ink.
     Polygon {
         polygon_bg: wgpu::BindGroup,
+        /// The edge index build's group 2, recorded before the kernel.
+        build_bind_group: wgpu::BindGroup,
         charge: SharedCharge,
         /// The polygons its kernel tests, which size its dispatch.
         polygons: u32,
+        /// The vertices the edge index covers.
+        vertices: u32,
     },
 }
 
@@ -1081,6 +1085,9 @@ pub(crate) struct DataPickKernels {
     /// The bundle's own polygon module (#650), compiled by the first pick
     /// of a polygon series.
     polygon_module: Option<wgpu::ShaderModule>,
+    /// The polygon edge index build (#650), from the same module, created
+    /// with the first polygon pick.
+    polygon_index: Option<crate::data_render::polygon::PolygonIndexPipelines>,
     /// The bundle's own tree module (#646), compiled by the first tree
     /// pick.
     tree_module: Option<wgpu::ShaderModule>,
@@ -1111,6 +1118,31 @@ pub(crate) struct DataPickKernels {
 }
 
 impl DataPickKernels {
+    /// The polygon edge index build (#650), created from `bundle`'s polygon
+    /// module if it is not yet.
+    fn ensure_polygon_index(
+        &mut self,
+        bundle: &DataPickPipelineBundle,
+    ) -> &crate::data_render::polygon::PolygonIndexPipelines {
+        let Self {
+            polygon_module,
+            polygon_index,
+            ..
+        } = self;
+        polygon_index.get_or_insert_with(|| {
+            let device = &bundle.device;
+            let module = polygon_module.get_or_insert_with(|| {
+                crate::data_render::polygon::shader_module(device, bundle.set)
+            });
+            crate::data_render::polygon::create_polygon_index_pipelines(
+                device,
+                bundle.pipeline_cache.as_ref(),
+                module,
+                &bundle.transform_bgl,
+            )
+        })
+    }
+
     /// The pipeline of `kernel`, created from `bundle` if it is not yet.
     pub(crate) fn ensure(
         &mut self,
@@ -2292,8 +2324,10 @@ impl DataPickPipelineBundle {
                 }
                 GpuDataPickGeometry::Polygon {
                     polygon_bg,
+                    build_bind_group,
                     charge,
                     polygons,
+                    vertices,
                 } => {
                     rows = polygons;
                     field_charges.push(FieldPickHold {
@@ -2308,7 +2342,16 @@ impl DataPickPipelineBundle {
                             bases: [0; 4],
                             baseline: [0.0; 4],
                         },
-                        PreparedKind::Polygon(polygon_bg),
+                        PreparedKind::Polygon(PolygonPick {
+                            polygon_bg,
+                            build_bind_group,
+                            // A series whose polygons hold no run builds
+                            // no index and compiles no build.
+                            index: (vertices > 0)
+                                .then(|| kernels.ensure_polygon_index(self).clone()),
+                            vertices,
+                            max_groups,
+                        }),
                     )
                 }
                 GpuDataPickGeometry::ValueLabels {
@@ -2361,7 +2404,7 @@ impl DataPickPipelineBundle {
                 PreparedKind::ValueLabels(_, kernel) => *kernel,
                 PreparedKind::Parallel(_) => DataPickKernel::Parallel,
                 PreparedKind::TriMesh(_) => DataPickKernel::TriMesh,
-                PreparedKind::Polygon(_) => DataPickKernel::Polygon,
+                PreparedKind::Polygon(..) => DataPickKernel::Polygon,
                 PreparedKind::Tree(_) => DataPickKernel::Tree,
             };
             let pipeline = kernels.ensure(self, kernel)?.clone();
@@ -2455,8 +2498,24 @@ impl DataPickPipelineBundle {
                     PreparedKind::TriMesh(field_bg) => {
                         pass.set_bind_group(2, field_bg, &[]);
                     }
-                    PreparedKind::Polygon(polygon_bg) => {
-                        pass.set_bind_group(2, polygon_bg, &[]);
+                    PreparedKind::Polygon(polygon) => {
+                        // The edge index in the pick's frame, then the
+                        // kernel over the draw's group 2. The build binds
+                        // the same transform as group 0. Every `u32`
+                        // vertex count fits the grid of any adapter
+                        // (2^21 workgroups at most), so the build is
+                        // always recorded.
+                        if let Some(index) = &polygon.index {
+                            let _recorded = crate::data_render::polygon::record_polygon_index(
+                                &mut pass,
+                                index,
+                                &prepared.transform_bg,
+                                &polygon.build_bind_group,
+                                polygon.vertices,
+                                polygon.max_groups,
+                            );
+                        }
+                        pass.set_bind_group(2, &polygon.polygon_bg, &[]);
                     }
                 }
                 pass.set_pipeline(&item.pipeline);
@@ -2780,8 +2839,17 @@ enum PreparedKind {
     ValueLabels(crate::data_render::CategoryBarData, DataPickKernel),
     Parallel(crate::data_render::ParallelData),
     TriMesh(wgpu::BindGroup),
-    Polygon(wgpu::BindGroup),
+    Polygon(PolygonPick),
     Tree(crate::data_render::TreeData),
+}
+/// A polygon series' pick (#650): its group 2, and the edge index build
+/// recorded before its kernel.
+struct PolygonPick {
+    polygon_bg: wgpu::BindGroup,
+    build_bind_group: wgpu::BindGroup,
+    index: Option<crate::data_render::polygon::PolygonIndexPipelines>,
+    vertices: u32,
+    max_groups: u32,
 }
 struct PreparedSeries {
     query_bg: wgpu::BindGroup,

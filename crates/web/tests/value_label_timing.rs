@@ -32,7 +32,8 @@
 //! `genes-genomic` (#645) are a dashed filled line and horizontal range
 //! bars on a linear and on a genomic x, as in `value_label_measure.rs`.
 //! `cells` (#650) is 2,000 hexagonal polygons coloured by category with an
-//! outline, as in `value_label_measure.rs`.
+//! outline, and `polygon-ring` one polygon of 5,000 vertices with a hole of
+//! 500, as in `value_label_measure.rs`.
 //! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10 genes.
 //! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
 //! drawn as elbow edges.
@@ -273,6 +274,7 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "candles" | "candles-inked" => candles(name, config),
         "hexbin" => hexbin(config),
         "cells" => cells(config),
+        "polygon-ring" => polygon_ring(config),
         "xy" => xy(config),
         "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
             points(name, config)
@@ -731,6 +733,41 @@ fn cells(mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, vec![series])
 }
 
+/// The `polygon-ring` scene's vertices (#650): one ring of 5,000 vertices
+/// of radius 18 around `(25, 20)` and a hole of 500 of radius 6, joined by
+/// a NaN vertex, as one polygon.
+fn polygon_ring_columns() -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let (mut xs, mut ys) = (Vec::new(), Vec::new());
+    for (n, radius) in [(5_000usize, 18.0f64), (500, 6.0)] {
+        if !xs.is_empty() {
+            xs.push(f64::NAN);
+            ys.push(f64::NAN);
+        }
+        for v in 0..n {
+            let a = std::f64::consts::TAU * v as f64 / n as f64;
+            xs.push(25.0 + radius * a.cos());
+            ys.push(20.0 + radius * a.sin());
+        }
+    }
+    let offsets = vec![0.0, xs.len() as f64];
+    (xs, offsets, ys)
+}
+
+fn polygon_ring(config: Config) -> (Config, Vec<SeriesConfig>) {
+    let (config, _) = cells(config);
+    let series = SeriesConfig::new(
+        "ring",
+        "ring.x",
+        "ring.y",
+        DataRenderType::Polygons(
+            renderer::PolygonSeries::new(Color::from_rgb8(40, 110, 200))
+                .with_fill_opacity(0.8)
+                .with_outline(Some(renderer::PolygonOutline::new(1.0))),
+        ),
+    );
+    (config, vec![series])
+}
+
 /// The `tiles` scene's columns (#648): 200 entries over 40 samples and 10
 /// genes, three glyphs.
 fn tile_columns() -> Vec<(&'static str, Vec<f64>)> {
@@ -830,6 +867,11 @@ async fn first_frame_and_first_pick() {
         chart.register_ragged("cells.x", &xs, &offsets).unwrap();
         chart.register_column_f64("cells.y", &ys).unwrap();
         chart.register_column_f64("cells.cat", &cat).unwrap();
+    }
+    if name == "polygon-ring" {
+        let (xs, offsets, ys) = polygon_ring_columns();
+        chart.register_ragged("ring.x", &xs, &offsets).unwrap();
+        chart.register_column_f64("ring.y", &ys).unwrap();
     }
     if name == "tree" {
         let (parents, distances) = tree_columns();

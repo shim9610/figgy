@@ -3395,6 +3395,75 @@ browser background noise. The cells scene's later frame is the fragment
 walk over each hexagon's 6 or 12 edges at 800 × 500 on a software
 rasterizer; a polygon's cost is its box pixels times its edges (§5.35).
 
+## Polygon edge index (#650)
+
+A polygon's fragment walked every edge of its polygon, so a polygon of many
+vertices over much of the plot cost its box pixels times its edges: on an
+Apple M4 (Metal) a polygon of 100,000 vertices took 5.5 s to export at 1x
+and 20.9 s at 2x, and one of 1,000,000 was not drawn at all (the GPU
+stopped the draw). Each draw and pick now first builds an edge index on the
+GPU, in its own pixel frame, and the walk skips the runs of vertices whose
+box misses the pixel's rows (SHADER_COMMON §5.35). The image is the full
+walk's, bit for bit (`the_edge_index_draws_the_same_pixels_wherever_the_runs_fall`).
+
+The `polygon` module gains one compute entry, `polygon_index_build`, one
+pipeline for its three levels (the dispatch's depth names the level), and
+one read binding (4) in its group 2; the build binds its own group 2 (the
+pool, the params and the index it writes at binding 5). The prewarm
+contract goes from 364 to 365 pipelines (93 → 94 compute) and from 74 to
+75 layouts. The screen's target and the exports share the index pipeline;
+the pick bundle creates its own with the first polygon pick. Scratch per
+draw: 32 B per 32, per 1,024 and per 32,768 vertices, about one byte per
+vertex, dropped after the draw.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Polygon, WGSL bytes | 39,564 | 50,327 | 56,955 | 67,718 |
+
+Pipeline compile times on lavapipe (`all_shader_compilation_times_and_entry_coverage`,
+release, Mesa's cache off, one run each; for a polygon series the full
+set is the module of a chart with a probability axis, as polygons refuse
+axis breaks and polar coordinates):
+
+| Pipeline | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Fill | 12 ms | 17 ms | 55–60 ms | 76–93 ms |
+| Highlight | 9 ms | 14–15 ms | 49 ms | 72–86 ms |
+| Pick | 14 ms | 23 ms | 35 ms | 85 ms |
+| Index build (new) | – | 5–7 ms | – | 22–27 ms |
+
+Scenes of `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`: `cells` (2,000 hexagons, as in the
+polygon series section), `polygon-ring` (new: one polygon of 5,000 vertices
+with a hole of 500 over most of the plot) and `points-linear` (no polygon),
+before (663e41be) and after, alternating, each in a fresh process (lavapipe,
+Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360). Medians
+(min–max) of three runs, measured on 2026-12-26.
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Cells, before | 0.265 s (0.248–0.285) | 0.196 s (0.195–0.197) | 0.166 s (0.164–0.216) | 128 MiB (126–128) |
+| Cells, after | 0.348 s (0.337–0.451) | 0.239 s (0.231–0.334) | 0.248 s (0.245–0.258) | 129 MiB (129–130) |
+| One ring of 5,500 vertices, before | 1.016 s (1.003–1.046) | 0.949 s (0.936–0.993) | 0.164 s (0.161–0.165) | 127 MiB (127–127) |
+| One ring of 5,500 vertices, after | 0.367 s (0.362–0.377) | 0.274 s (0.269–0.280) | 0.242 s (0.240–0.310) | 130 MiB (130–130) |
+| Points, linear, before | 0.232 s (0.226–0.232) | 0.178 s (0.173–0.179) | 0.242 s (0.239–0.277) | 126 MiB (126–126) |
+| Points, linear, after | 0.227 s (0.225–0.230) | 0.175 s (0.169–0.186) | 0.254 s (0.254–0.262) | 124 MiB (124–125) |
+
+BROWSER_TABLE
+
+**Regression, for the maintainer.** A scene of many small polygons pays
+for the index without using it: the hexagons are shorter than a run, so
+their walk is the old one, but the fill pipeline that holds the skipping
+code compiles slower, and every export compiles its own render pipelines
+(#795), so each `cells` export is about 40 ms later on lavapipe whatever
+its size (the same at 3x). The index build itself costs nothing measurable
+there (the same export without it: 0.224–0.240 s). The first pick adds the
+index pipeline and a larger pick kernel (+80 ms). Polygons of many vertices
+gain several times over, and a polygon of a million vertices draws at all.
+The points scene, which draws no polygon, is unchanged.
+
 ## Export fixes (#790, #792, #795)
 
 `material_surface` and `material_texture` (`common/material.wgsl`) take the

@@ -100,6 +100,9 @@ pub(in crate::renderer) struct TargetPipelines {
     pub(in crate::renderer) polygon_shader: Option<wgpu::ShaderModule>,
     pub(in crate::renderer) polygon:
         [Option<wgpu::RenderPipeline>; data_render::polygon::PolygonPass::ALL.len()],
+    /// The polygon edge index build every polygon draw records first, from
+    /// the same module; compiled with the first polygon pipeline.
+    pub(in crate::renderer) polygon_index: Option<data_render::polygon::PolygonIndexPipelines>,
     /// The histogram envelope's fill and scan, created with the first
     /// precise or mapped histogram.
     pub(in crate::renderer) bar_envelope: Option<data_render::bar_envelope::Pipelines>,
@@ -981,6 +984,14 @@ impl TargetPipelines {
         let shader = self
             .polygon_shader
             .get_or_insert_with(|| data_render::polygon::shader_module(device, variant));
+        if self.polygon_index.is_none() {
+            self.polygon_index = Some(data_render::polygon::create_polygon_index_pipelines(
+                device,
+                cache,
+                shader,
+                transform_bgl,
+            ));
+        }
         self.polygon[pass as usize] = Some(data_render::polygon::create_polygon_pipeline(
             device,
             cache,

@@ -1271,3 +1271,233 @@ fn a_million_vertex_polygon_and_a_hundred_thousand_categories() {
     );
     renderer.chart_mut(id).unwrap().remove().unwrap();
 }
+
+// ───── Edge index ───────────────────────────────────────────────────────────
+
+/// One polygon of many rings whose ends fall on, before and after the edge
+/// index's runs (32 and 1,024 vertices): an outer star of 3,000 vertices, a
+/// hole of 1,100, an island in the hole, a triangle and a two-vertex ring,
+/// joined by one or two NaN vertices.
+fn many_ring_polygon() -> Vec<(f64, f64)> {
+    let mut verts = Vec::new();
+    let ring = |verts: &mut Vec<(f64, f64)>, n: usize, f: &dyn Fn(f64) -> (f64, f64)| {
+        for k in 0..n {
+            verts.push(f(std::f64::consts::TAU * k as f64 / n as f64));
+        }
+    };
+    let nan = (f64::NAN, f64::NAN);
+    ring(&mut verts, 3_000, &|a| {
+        let r = 3.6 + 0.4 * (a * 37.0).sin();
+        (5.0 + r * a.cos(), 5.0 + r * a.sin())
+    });
+    verts.push(nan);
+    ring(&mut verts, 1_100, &|a| {
+        (5.0 + 1.6 * a.cos(), 5.0 + 1.6 * a.sin())
+    });
+    verts.push(nan);
+    verts.push(nan);
+    verts.extend(square(4.6, 4.6, 5.4, 5.4));
+    verts.push(nan);
+    verts.extend([(8.5, 8.5), (9.5, 8.5), (9.0, 9.6)]);
+    verts.push(nan);
+    verts.extend([(1.0, 9.0), (2.0, 9.5)]);
+    verts
+}
+
+/// Upload `polygon` after `lead` vertices of a first polygon far outside
+/// the view, so the polygon's vertices fall at other places in the edge
+/// index's runs.
+fn upload_shifted(renderer: &mut Renderer, polygon: &[(f64, f64)], lead: usize) {
+    let mut xs = Vec::with_capacity(lead + polygon.len());
+    let mut ys = Vec::with_capacity(lead + polygon.len());
+    let mut offsets = vec![0.0];
+    if lead > 0 {
+        for k in 0..lead {
+            let a = std::f64::consts::TAU * k as f64 / lead as f64;
+            xs.push(-50.0 + a.cos());
+            ys.push(-50.0 + a.sin());
+        }
+        offsets.push(lead as f64);
+    }
+    for &(x, y) in polygon {
+        xs.push(x);
+        ys.push(y);
+    }
+    offsets.push(xs.len() as f64);
+    renderer
+        .upsert_ragged(
+            "px",
+            &RaggedSource {
+                values: &xs,
+                offsets: &offsets,
+            },
+        )
+        .unwrap();
+    renderer.upsert_column("py", &ys).unwrap();
+}
+
+/// The edge index only skips edges that give a pixel nothing: the same
+/// polygon draws byte-equal wherever its vertices fall in the index's
+/// runs, with its fill, its outline and its picked highlight, at 1x and
+/// 2x, and the pick answers it the same.
+#[test]
+fn the_edge_index_draws_the_same_pixels_wherever_the_runs_fall() {
+    let mut renderer = picking_renderer();
+    let polygon = many_ring_polygon();
+    let chart = chart(None);
+    let styled = || {
+        series(
+            PolygonSeries::new(BLUE)
+                .with_fill_opacity(0.8)
+                .with_outline(Some(PolygonOutline::new(3.0).with_color(Some(BLACK_FILL)))),
+        )
+    };
+    let mut reference: Vec<RasterImage> = Vec::new();
+    for lead in [0usize, 1, 17, 31, 32, 33, 1_000, 1_023, 1_025] {
+        upload_shifted(&mut renderer, &polygon, lead);
+        let index = usize::from(lead > 0);
+        let mut selected = Chart::new(chart.config().clone());
+        selected.config_mut().picked_data = Some(
+            renderer::DataSelectionsConfig::new()
+                .with_refs(vec![renderer::PickedDataRef::Polygon {
+                    source_id: None,
+                    series_id: "poly".into(),
+                    polygon_index: index,
+                }])
+                .with_outline_width_px(2.0),
+        );
+        let series = [styled()];
+        for (k, scale) in [1.0f32, 2.0].into_iter().enumerate() {
+            let img = export(&mut renderer, &chart, &series, scale);
+            let highlighted = export(&mut renderer, &selected, &series, scale);
+            if lead == 0 {
+                save_probe(&format!("index-runs-{scale}x"), &img);
+                assert_colour(
+                    &img,
+                    data_to_px(&chart, 5.0, 7.5, f64::from(scale)),
+                    Color { a: 0.8, ..BLUE },
+                    40,
+                    "the ring's fill",
+                );
+                assert_ne!(
+                    pixel_at(&img, data_to_px(&chart, 4.0, 5.0, f64::from(scale))),
+                    pixel_at(&img, data_to_px(&chart, 5.0, 7.5, f64::from(scale))),
+                    "the hole"
+                );
+                assert_ne!(img.rgba, highlighted.rgba, "the highlight draws");
+                reference.push(img);
+                reference.push(highlighted);
+            } else {
+                assert!(
+                    img.rgba == reference[2 * k].rgba,
+                    "{lead} leading vertices at {scale}x: the fill moved"
+                );
+                assert!(
+                    highlighted.rgba == reference[2 * k + 1].rgba,
+                    "{lead} leading vertices at {scale}x: the highlight moved"
+                );
+            }
+        }
+        let id = renderer
+            .register_chart(chart.config().clone(), vec![styled()])
+            .unwrap();
+        assert_eq!(
+            expect_polygon(
+                pick_data_point(&mut renderer, id, &chart, (5.0, 7.5), 0.0),
+                "the ring"
+            ),
+            index
+        );
+        assert_eq!(
+            pick_data_point(&mut renderer, id, &chart, (4.0, 5.0), 0.0),
+            None,
+            "the hole"
+        );
+        assert_eq!(
+            expect_polygon(
+                pick_data_point(&mut renderer, id, &chart, (5.0, 5.0), 0.0),
+                "the island"
+            ),
+            index
+        );
+        renderer.chart_mut(id).unwrap().remove().unwrap();
+    }
+}
+
+/// A polygon of a million vertices that fills most of the plot draws and
+/// picks at 1x and 2x: through the edge index each pixel walks the runs
+/// near its row, not every edge (#650; a real GPU's watchdog stopped the
+/// full walk).
+#[test]
+fn a_large_million_vertex_polygon_with_a_hole_draws_and_picks() {
+    const V: usize = 1_000_000;
+    let mut renderer = renderer_with_pool(256 * 1024 * 1024);
+    renderer
+        .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let (mut xs, mut ys) = (Vec::with_capacity(V + 1_001), Vec::with_capacity(V + 1_001));
+    for k in 0..V {
+        let a = std::f64::consts::TAU * k as f64 / V as f64;
+        xs.push(5.0 + 4.5 * a.cos());
+        ys.push(5.0 + 4.5 * a.sin());
+    }
+    xs.push(f64::NAN);
+    ys.push(f64::NAN);
+    for k in 0..1_000 {
+        let a = std::f64::consts::TAU * k as f64 / 1_000.0;
+        xs.push(5.0 + 1.5 * a.cos());
+        ys.push(5.0 + 1.5 * a.sin());
+    }
+    let len = xs.len() as f64;
+    renderer
+        .upsert_ragged(
+            "px",
+            &RaggedSource {
+                values: &xs,
+                offsets: &vec![0.0, len],
+            },
+        )
+        .unwrap();
+    renderer.upsert_column("py", &ys).unwrap();
+    let chart = chart(None);
+    let series = vec![series(
+        PolygonSeries::new(BLUE).with_outline(Some(PolygonOutline::new(2.0))),
+    )];
+    for scale in [1.0f32, 2.0] {
+        let s = f64::from(scale);
+        let start = std::time::Instant::now();
+        let img = export(&mut renderer, &chart, &series, scale);
+        println!(
+            "{V} vertices over the plot: export at {scale}x in {:.1} ms",
+            start.elapsed().as_secs_f64() * 1e3
+        );
+        save_probe(&format!("large-million-{scale}x"), &img);
+        assert_colour(&img, data_to_px(&chart, 5.0, 8.0, s), BLUE, 1, "the fill");
+        assert_colour(&img, data_to_px(&chart, 1.5, 5.0, s), BLUE, 1, "the fill");
+        let blank = export(&mut renderer, &chart, &[], scale);
+        for (x, y, what) in [(5.0, 5.0, "the hole"), (9.8, 9.8, "outside")] {
+            let at = data_to_px(&chart, x, y, s);
+            assert_eq!(pixel_at(&img, at), pixel_at(&blank, at), "{what}");
+        }
+    }
+    let id = renderer
+        .register_chart(chart.config().clone(), series)
+        .unwrap();
+    assert_eq!(
+        expect_polygon(
+            pick_data_point(&mut renderer, id, &chart, (5.0, 8.0), 0.0),
+            "the fill"
+        ),
+        0
+    );
+    assert_eq!(
+        pick_data_point(&mut renderer, id, &chart, (5.0, 5.0), 0.0),
+        None,
+        "the hole"
+    );
+    // Within reach of the outer edge, outside it.
+    let (ex, ey) = data_to_pxf(&chart, 9.5, 5.0, 1.0);
+    let hit = pick_at(&mut renderer, id, (ex as f32 + 3.0, ey as f32), 1.0, 5.0);
+    assert_eq!(expect_polygon(hit, "near the edge"), 0);
+    renderer.chart_mut(id).unwrap().remove().unwrap();
+}

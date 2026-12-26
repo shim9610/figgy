@@ -10,7 +10,7 @@ mod markers;
 pub(in crate::renderer) use markers::{genomic_group0, genomic_segments};
 mod molecule;
 mod polygon;
-pub(in crate::renderer) use polygon::polygon_params;
+pub(in crate::renderer) use polygon::{polygon_indexed, polygon_params};
 mod surface;
 mod vector;
 

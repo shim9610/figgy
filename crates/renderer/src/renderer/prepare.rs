@@ -19,7 +19,9 @@ pub(in crate::renderer) use cartoon::*;
 pub(in crate::renderer) use contour::*;
 pub(in crate::renderer) use energy_levels::*;
 pub(in crate::renderer) use field::*;
-pub(in crate::renderer) use layers::{genomic_group0, genomic_segments, polygon_params};
+pub(in crate::renderer) use layers::{
+    genomic_group0, genomic_segments, polygon_indexed, polygon_params,
+};
 pub(in crate::renderer) use molecule::*;
 pub(in crate::renderer) use value_label::*;
 pub(in crate::renderer) use value_map::*;

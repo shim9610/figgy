@@ -89,6 +89,14 @@ pub(in crate::renderer) fn polygon_params(
     }))
 }
 
+/// Whether a polygon of `cfg` can hold a run of the edge index: the walks
+/// of shorter polygons read no entry, so a series without one builds none.
+pub(in crate::renderer) fn polygon_indexed(pool: &ColumnPool, cfg: &SeriesConfig) -> bool {
+    pool.ragged(&cfg.x_column).is_some_and(|ragged| {
+        ragged.stats().max_group > data_render::polygon::POLYGON_INDEX_CHUNK + 1
+    })
+}
+
 impl PrepareContext<'_> {
     /// A polygon series' layers: its fill and the highlight of each of its
     /// polygons the visible selection names. Resident only: a streamed
@@ -118,14 +126,59 @@ impl PrepareContext<'_> {
             Some(scratch) => &scratch.buffers,
             None => self.neutral_point_value_map_buffers,
         };
-        let (polygon_bg, charge) = data_render::polygon::create_polygon_bind_group(
+        let index = pipelines
+            .polygon_index
+            .as_ref()
+            .ok_or(FiggyError::internal(
+                "prepare ensured the polygon index pipelines",
+            ))?;
+        let indexed = polygon_indexed(&self.pool, cfg);
+        let data_render::polygon::PolygonBindGroups {
+            bind_group: polygon_bg,
+            build_bind_group,
+            charge,
+        } = data_render::polygon::create_polygon_bind_group(
             &self.gpu_ledger,
             &self.device,
             self.polygon_bgl,
+            &index.bgl,
             column_buffer,
             &params,
             color_map,
+            indexed,
         )?;
+        // The edge index in this draw's pixel frame, written before the
+        // draw reads it: the transform uniform this prepare wrote is the
+        // one the draw reads.
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("figgy polygon index"),
+            });
+        let recorded = !indexed || {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("figgy polygon index"),
+                timestamp_writes: None,
+            });
+            data_render::polygon::record_polygon_index(
+                &mut pass,
+                index,
+                &view.transform_bg,
+                &build_bind_group,
+                params.color[2],
+                self.caps.max_compute_workgroups_per_dimension,
+            )
+        };
+        if !recorded {
+            // 2^32 vertices make 2^21 workgroups of chunks: a grid of
+            // 65,535 by 33 covers them on any adapter.
+            return Err(FiggyError::internal(
+                "the polygon index grid covers every vertex count",
+            ));
+        }
+        if indexed {
+            self.queue.submit([encoder.finish()]);
+        }
         let pipeline = |pass: data_render::polygon::PolygonPass| {
             pipelines.polygon[pass as usize]
                 .as_ref()
