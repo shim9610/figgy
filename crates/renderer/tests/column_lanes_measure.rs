@@ -164,9 +164,87 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
                 DataRenderType::Field(FieldSeries::new(matrix).with_fill(Some(fill))),
             )]
         }
+        // Measurement-only scenes (#651): the families whose selection
+        // entries read a highlight's row set. `surface` is the heatmap's
+        // matrix on a 3D chart; `trimesh` the same values on the grid's
+        // vertices, two triangles per cell; `parallel` the scatter's rows
+        // across three axes. `*-highlight` adds a row set of every 8th row
+        // to the scene's series (the after build only).
+        "surface" | "surface-highlight" => {
+            let (mut config, mut series) = scene("heatmap");
+            config.set_view_3d(Some(renderer::View3d::default()));
+            if name.ends_with("-highlight") {
+                series[0] = series[0].clone().with_highlight_rows(Some("hl".into()));
+            }
+            return (config, series);
+        }
+        "trimesh" | "trimesh-highlight" => {
+            config.bottom_x.min = 0.0;
+            config.bottom_x.max = (GRID - 1) as f64;
+            config.left_y.min = 0.0;
+            config.left_y.max = (GRID - 1) as f64;
+            let mut bar = renderer::default::default_colorbar_options();
+            bar.axis.min = -1.0;
+            bar.axis.max = 1.0;
+            bar.axis.major_spacing = 0.5;
+            config.colorbar = Some(bar);
+            let fill = FieldFillConfig::new()
+                .with_mode(FillMode::Continuous)
+                .with_shading(Shading::Interpolated)
+                .with_opacity(1.0);
+            let series = SeriesConfig::new(
+                "mesh",
+                "mx",
+                "my",
+                DataRenderType::TriMesh(
+                    renderer::TriMeshSeries::new(
+                        "tris",
+                        renderer::MeshValues::new("mv", renderer::MeshValueLocation::Vertices),
+                    )
+                    .with_fill(Some(fill)),
+                ),
+            );
+            vec![highlighted(name, series)]
+        }
+        "parallel" | "parallel-highlight" => {
+            config.bottom_x.categories = Some(
+                ["x", "y", "err"]
+                    .iter()
+                    .map(|id| Category::new(*id, id.to_uppercase()))
+                    .collect(),
+            );
+            config.left_y.min = 0.0;
+            config.left_y.max = 1.0;
+            config.set_parallel(Some(renderer::ParallelOptions::new().with_axes(vec![
+                renderer::ParallelAxis::new(0.0, POINTS as f64),
+                renderer::ParallelAxis::new(-1.5, 1.5),
+                renderer::ParallelAxis::new(0.0, 0.2),
+            ])));
+            vec![highlighted(
+                name,
+                SeriesConfig::parallel("rows", ["x", "y", "err"]),
+            )]
+        }
+        "scatter-highlight" | "histogram-highlight" => {
+            let (config, series) = scene(name.trim_end_matches("-highlight"));
+            let series = series
+                .into_iter()
+                .map(|series| highlighted(name, series))
+                .collect();
+            return (config, series);
+        }
         other => panic!("scene {other}"),
     };
     (config, series)
+}
+
+/// `series` highlighting the row set `hl` in a `*-highlight` scene.
+fn highlighted(name: &str, series: SeriesConfig) -> SeriesConfig {
+    if name.ends_with("-highlight") {
+        series.with_highlight_rows(Some("hl".into()))
+    } else {
+        series
+    }
 }
 
 /// The process's peak resident memory, in MiB (Linux).
@@ -263,6 +341,45 @@ fn add_columns(r: &mut Renderer, lanes: Lanes) {
                 .collect(),
         );
     }
+}
+
+/// The `trimesh` scenes' vertices (the grid's, row by row, with the
+/// heatmap's values) and their triangles, two per cell.
+fn add_mesh(r: &mut Renderer, lanes: Lanes) {
+    let n = GRID * GRID;
+    add(
+        r,
+        "mx",
+        (0..n).map(|i| (i % GRID) as f64).collect(),
+        lanes,
+        0,
+    );
+    add(
+        r,
+        "my",
+        (0..n).map(|i| (i / GRID) as f64).collect(),
+        lanes,
+        1,
+    );
+    add(
+        r,
+        "mv",
+        (0..n)
+            .map(|i| ((i % GRID * (i / GRID)) as f64 / n as f64 * 9.0).cos())
+            .collect(),
+        lanes,
+        2,
+    );
+    let mut indices = Vec::new();
+    for row in 0..GRID as u32 - 1 {
+        for col in 0..GRID as u32 - 1 {
+            let v = row * GRID as u32 + col;
+            let g = GRID as u32;
+            indices.extend([v, v + 1, v + g + 1, v, v + g + 1, v + g]);
+        }
+    }
+    r.upsert_triangles("tris", &renderer::TriangleSource { indices: &indices })
+        .unwrap();
 }
 
 const SCENES: [&str; 9] = [
@@ -376,6 +493,14 @@ fn first_frame_and_first_pick() {
     )
     .expect("renderer init");
     add_columns(&mut r, lanes);
+    if name.starts_with("trimesh") {
+        add_mesh(&mut r, lanes);
+    }
+    if name.ends_with("-highlight") {
+        let rows: Vec<u32> = (0..POINTS as u32).step_by(8).collect();
+        r.upsert_row_set("hl", &renderer::RowSetSource { rows: &rows })
+            .unwrap();
+    }
     let pool_bytes = r.pool().used_bytes();
     let (config, series) = scene(&name);
     let chart = Chart::new(config.clone());
