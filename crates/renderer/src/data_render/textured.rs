@@ -370,6 +370,22 @@ impl RenderPipelineSpec<'_> {
         device: &wgpu::Device,
         cache: Option<&wgpu::PipelineCache>,
     ) -> wgpu::RenderPipeline {
+        self.create_with(device, cache, &[])
+    }
+
+    /// [`Self::create`] with the module's override `constants` set in both
+    /// stages: a compressed genomic axis' pipelines (#670,
+    /// `GENOMIC_COMPRESSED_CONSTANTS`).
+    pub(crate) fn create_with(
+        self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        constants: &[(&str, f64)],
+    ) -> wgpu::RenderPipeline {
+        let options = || wgpu::PipelineCompilationOptions {
+            constants,
+            ..Default::default()
+        };
         crate::gpu_compile::render_pipeline(
             device,
             cache,
@@ -379,7 +395,7 @@ impl RenderPipelineSpec<'_> {
                 vertex: wgpu::VertexState {
                     module: self.shader,
                     entry_point: Some(self.entries.0),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    compilation_options: options(),
                     buffers: self.buffers,
                 },
                 primitive: wgpu::PrimitiveState {
@@ -396,7 +412,7 @@ impl RenderPipelineSpec<'_> {
                 fragment: Some(wgpu::FragmentState {
                     module: self.shader,
                     entry_point: Some(self.entries.1),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    compilation_options: options(),
                     targets: &[Some(self.target)],
                 }),
                 multiview_mask: None,

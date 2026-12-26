@@ -155,7 +155,10 @@ impl PrepareContext<'_> {
             // at its row's segment start (#645).
             let pipeline = if crate::renderer::device::series_on_genomic_axis(cfg) {
                 pipelines
-                    .genomic_lanes(GenomicPipeline::RangeBar)
+                    .genomic_lanes(
+                        GenomicPipeline::RangeBar
+                            .on(crate::data_render::genomic_compressed(chart_config)),
+                    )
                     .ok_or(FiggyError::internal(
                         "prepare ensured the genomic range bar pipeline",
                     ))?
@@ -227,7 +230,11 @@ impl PrepareContext<'_> {
                     series.style.display_scale,
                     &mut lookup,
                 )?;
-                let kind = crate::renderer::device::RibbonPipeline::for_series(false, cfg);
+                let kind = crate::renderer::device::RibbonPipeline::for_series(
+                    false,
+                    cfg,
+                    crate::data_render::genomic_compressed(chart_config),
+                );
                 Some((
                     ribbon.data,
                     ribbon.count,

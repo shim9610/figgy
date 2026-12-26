@@ -25,10 +25,10 @@
 // A compressed axis (#670) has kept records after both axes' starts, the
 // x axis' then the y axis', four pairs each, sorted by segment and start:
 //
-//     (segment as u32 bits, scale)  start  end  drawn
+//     (segment as u32 bits, scale)  start  end  end_drawn
 //
-// A record keeps `start..end` of its segment at full scale, drawn from
-// `drawn` past the segment's start, and squeezes the span after it, up to
+// A record keeps `start..end` of its segment at full scale, its end drawn
+// `end_drawn` past the segment's start, and squeezes the span after it, up to
 // the next record of its segment or the segment's end, by `scale` (drawn
 // width over length, f32: a squeezed span's place is appearance). Each
 // compressed segment leads with a zero-length record at 0 for the span
@@ -100,16 +100,21 @@ fn genomic_compress(first: u32, n: u32, index: u32, v: vec2<f32>, one: f32) -> v
     if (bitcast<u32>(head.x) != index) {
         return v;
     }
-    let start = genomic_starts[at + 1u];
-    let end = genomic_starts[at + 2u];
-    let drawn = genomic_starts[at + 3u];
-    if (genomic_pair_le(v, end)) {
-        return genomic_pair_add(drawn, genomic_pair_add(v, -start, one), one);
-    }
-    let kept = genomic_pair_add(drawn, genomic_pair_add(end, -start, one), one);
-    let past = genomic_pair_add(v, -end, one);
-    return genomic_pair_add(kept, vec2<f32>((past.x + past.y) * head.y, 0.0), one);
+    // Both sides measure from the record's end: `v - end` exactly in the
+    // kept interval, scaled in the squeezed span after it (one pair add
+    // each, so the body stays small where every call site inlines it).
+    let past = genomic_pair_add(v, -genomic_starts[at + 2u], one);
+    let squeezed = (past.x > 0.0) | ((past.x == 0.0) & (past.y > 0.0));
+    let step = select(past, vec2<f32>((past.x + past.y) * head.y, 0.0), squeezed);
+    return genomic_pair_add(genomic_starts[at + 3u], step, one);
 }
+
+// Whether this pipeline places positions through a compressed axis' kept
+// records (#670). Only a chart with a compressed axis creates its genomic
+// pipelines with it on (`GENOMIC_COMPRESSED_CONSTANTS`): with it off the
+// compiler drops `genomic_compress`, which on lavapipe slowed every genomic
+// draw by about a tenth even when no axis had records.
+override GENOMIC_COMPRESSED: bool = false;
 
 /// The drawn genome coordinate of value `v` on axis `axis` (0 = x, 1 = y)
 /// whose row names segment `seg`: `v` itself on an axis that is not
@@ -131,7 +136,7 @@ fn genomic_axis_value(axis: u32, seg: vec2<f32>, v: vec2<f32>) -> vec2<f32> {
     let records = bitcast<vec2<u32>>(genomic_starts[2]);
     let n = select(records.y, records.x, axis == 0u);
     var position = v;
-    if (n > 0u) {
+    if (GENOMIC_COMPRESSED && n > 0u) {
         let first = 3u + x_count + y_count + select(records.x * 4u, 0u, axis == 0u);
         position = genomic_compress(first, n, index, v, one);
     }

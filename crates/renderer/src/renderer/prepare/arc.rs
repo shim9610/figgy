@@ -67,7 +67,8 @@ pub(in crate::renderer) enum ArcThird<'a> {
     /// A genomic line's segment column, its axis (0 = x, 1 = y) and the
     /// panel's start table: its stamp and buffer (#645).
     #[cfg_attr(not(feature = "genomic"), allow(dead_code))]
-    Genomic(&'a str, u32, u64, &'a wgpu::Buffer),
+    /// Its last field: whether an axis of the table compresses (#670).
+    Genomic(&'a str, u32, u64, &'a wgpu::Buffer, bool),
 }
 
 impl<'a> ArcThird<'a> {
@@ -86,8 +87,12 @@ impl<'a> ArcThird<'a> {
 
     fn genomic(self) -> Option<data_render::line_arc::ArcGenomic<'a>> {
         match self {
-            ArcThird::Genomic(_, axis, _, starts) => {
-                Some(data_render::line_arc::ArcGenomic { starts, axis })
+            ArcThird::Genomic(_, axis, _, starts, compressed) => {
+                Some(data_render::line_arc::ArcGenomic {
+                    starts,
+                    axis,
+                    compressed,
+                })
             }
             ArcThird::Ternary(_) | ArcThird::Height(..) => None,
         }
@@ -145,6 +150,7 @@ fn genomic_arc_third<'a>(cfg: &'a SeriesConfig, item: &'a PanelDraw<'_>) -> Opti
             axis,
             starts.stamp(),
             starts.buffer(),
+            data_render::genomic_compressed(item.chart_config),
         ))
     }
     #[cfg(not(feature = "genomic"))]
@@ -364,7 +370,7 @@ impl PrepareContext<'_> {
             probability_transform_bits,
             c,
             genomic: match third {
-                Some(ArcThird::Genomic(_, axis, stamp, _)) => Some((axis, stamp)),
+                Some(ArcThird::Genomic(_, axis, stamp, ..)) => Some((axis, stamp)),
                 _ => None,
             },
             view3d_bits: third
@@ -423,11 +429,12 @@ impl PrepareContext<'_> {
         }
         // Only a genomic line measures through the start table (#645).
         #[cfg(feature = "genomic")]
-        if third.is_some_and(|third| third.genomic().is_some()) {
+        if let Some(genomic) = third.and_then(|third| third.genomic()) {
             arc_pipelines.ensure_seg_init_genomic(
                 &self.device,
                 self.pipeline_cache.as_ref(),
                 &mut |_| {},
+                genomic.compressed,
             );
         }
         let arc_pipelines: &data_render::line_arc::ArcScanPipelines = arc_pipelines;

@@ -19,7 +19,8 @@ const HEADER_PAIRS: u64 = 3;
 
 /// Pairs per kept record of a compressed axis (#670): `(segment as u32
 /// bits, scale of the squeezed span after it)`, its start, its end and
-/// where it is drawn from its segment's start, each a `(hi, lo)` pair.
+/// where its end is drawn from its segment's start, each a `(hi, lo)`
+/// pair.
 const RECORD_PAIRS: u64 = 4;
 
 /// The kept records of `axis` (#670), in table order: per compressed
@@ -144,6 +145,19 @@ pub fn genomic_axes(config: &Config) -> Option<[Option<&model::genomic::GenomicA
     (axes[0].is_some() || axes[1].is_some()).then_some(axes)
 }
 
+/// Whether a genomic axis of `config` compresses (#670): its genomic
+/// pipelines are then the compressed ones, created with
+/// [`GENOMIC_COMPRESSED_CONSTANTS`]. A chart without one never creates them.
+pub(crate) fn genomic_compressed(config: &Config) -> bool {
+    genomic_axes(config)
+        .is_some_and(|axes| axes.iter().flatten().any(|axis| axis.compress.is_some()))
+}
+
+/// The override constants of a compressed axis' genomic pipelines (#670):
+/// `common/genomic.wgsl` places positions through the kept records only
+/// with `GENOMIC_COMPRESSED` on.
+pub(crate) const GENOMIC_COMPRESSED_CONSTANTS: &[(&str, f64)] = &[("GENOMIC_COMPRESSED", 1.0)];
+
 /// The byte size of the start table of `axes`: the header and one pair per
 /// segment of each table. `None` past the address space.
 pub fn starts_table_bytes(axes: [Option<&model::genomic::GenomicAxis>; 2]) -> Option<u64> {
@@ -208,7 +222,7 @@ pub fn write_starts(
             put(record, [segment, scale.to_bits()]);
             put(record + 1, pair(start));
             put(record + 2, pair(end));
-            put(record + 3, pair(drawn));
+            put(record + 3, pair(drawn + (end - start)));
             record += RECORD_PAIRS as usize;
         });
     }

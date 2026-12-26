@@ -848,10 +848,36 @@ pub(crate) fn create_category_axis_pipeline(
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,
     shader: &wgpu::ShaderModule,
+    layouts: [&wgpu::BindGroupLayout; 4],
+    target_format: wgpu::TextureFormat,
+    sample_count: u32,
+    entries: (&str, &str, &str),
+) -> wgpu::RenderPipeline {
+    create_category_axis_pipeline_with(
+        device,
+        cache,
+        shader,
+        layouts,
+        target_format,
+        sample_count,
+        entries,
+        &[],
+    )
+}
+
+/// [`create_category_axis_pipeline`] with the module's override
+/// `constants` (range bars and ribbons on a compressed genomic axis,
+/// #670).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn create_category_axis_pipeline_with(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shader: &wgpu::ShaderModule,
     [transform_bgl, style_bgl, style_map_bgl, data_bgl]: [&wgpu::BindGroupLayout; 4],
     target_format: wgpu::TextureFormat,
     sample_count: u32,
     (vertex_entry, fragment_entry, label): (&str, &str, &str),
+    constants: &[(&str, f64)],
 ) -> wgpu::RenderPipeline {
     let layout = RenderPipelineSpec::layout(
         device,
@@ -877,7 +903,7 @@ pub(crate) fn create_category_axis_pipeline(
             wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
         ),
     }
-    .create(device, cache)
+    .create_with(device, cache, constants)
 }
 
 /// One category bar series (`count` instances of `CATEGORY_BAR_VERTICES`),

@@ -341,6 +341,7 @@ pub(crate) fn create_scatter_genomic_pipeline(
     sample_count: u32,
     (vs_entry, fs_entry, label): (&str, &str, &str),
     lanes: SlotLanes,
+    constants: &[(&str, f64)],
 ) -> wgpu::RenderPipeline {
     let groups: [Option<&wgpu::BindGroupLayout>; 4] = std::array::from_fn(|i| bgls.get(i).copied());
     let layout = RenderPipelineSpec::layout(device, label, &groups[..bgls.len().min(4)]);
@@ -383,7 +384,7 @@ pub(crate) fn create_scatter_genomic_pipeline(
         sample_count,
         None,
     )
-    .create(device, cache)
+    .create_with(device, cache, constants)
 }
 
 /// The genomic entries' slots (#645): the quad, x, y, then the x and y

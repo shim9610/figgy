@@ -130,10 +130,13 @@ impl PrepareContext<'_> {
             // A genomic series' markers: the genomic entries with its
             // segment columns and the panel's start table (#645).
             let segments = genomic_segments(cfg, x_h, &mut lookup)?;
+            let compressed = crate::data_render::genomic_compressed(s.chart_config);
             let genomic = |kind: GenomicPipeline| {
-                pipelines.genomic_lanes(kind).ok_or(FiggyError::internal(
-                    "prepare ensured the genomic scatter pipeline",
-                ))
+                pipelines
+                    .genomic_lanes(kind.on(compressed))
+                    .ok_or(FiggyError::internal(
+                        "prepare ensured the genomic scatter pipeline",
+                    ))
             };
             let pipeline = match (precise_style_map, ternary_c, scatter_3d.is_some()) {
                 _ if segments.is_some() && precise_style_map.is_some() => {

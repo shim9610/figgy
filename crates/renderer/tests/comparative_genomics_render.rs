@@ -731,6 +731,92 @@ fn compressed_introns_draw_every_series_through_the_compression() {
     }
 }
 
+/// #670: a pick on a compressed axis finds each junction's arc at its
+/// compressed apex (the compressed pick kernels), at 1x and 2x, and a
+/// dashed coverage line measures its dashes through the compression (the
+/// compressed dash scan): its ink stays over the exons.
+#[test]
+fn compressed_junctions_pick_and_dash_through_the_compression() {
+    let mut r = renderer();
+    upload_sashimi(&mut r);
+    let genomic = compressed_window();
+    let mut config = sashimi_config();
+    config.bottom_x.min = genomic.locate(1, 1_000.0).unwrap();
+    config.bottom_x.max = genomic.locate(1, 3_000.0).unwrap();
+    config.bottom_x.genomic = Some(genomic.clone());
+    let chart = Chart::new(config.clone());
+    let mut series = sashimi_series();
+    if let DataRenderType::Xy(xy) = &mut series[0].render_type
+        && let Some(line) = xy.line.as_mut()
+    {
+        line.line_style = renderer::line::LineStylePreset::Dash;
+        line.line_width = 3.0;
+        line.fill = None;
+    }
+    let compressed_apex = |k: usize, scale: f64| {
+        let (donor, acceptor, base) = JUNCTIONS[k];
+        let p = data_to_px(&chart, genomic.locate(1, donor).unwrap(), base, scale);
+        let q = data_to_px(&chart, genomic.locate(1, acceptor).unwrap(), base, scale);
+        let lift = 0.75 * f64::from(CURVATURE) * (q.0 - p.0).abs();
+        ((p.0 + q.0) / 2.0, p.1 - lift)
+    };
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    for scale in [1.0f32, 2.0] {
+        let s = f64::from(scale);
+        let img = export(&mut r, &chart, &series, scale);
+        save(&format!("sashimi-compressed-dashed-{scale}x"), &img);
+        // Some red dash ink over the exon at 2,500-2,800 bp.
+        let red = (0..30).any(|k| {
+            let at = data_to_px(
+                &chart,
+                genomic.locate(1, 2_510.0 + 10.0 * f64::from(k)).unwrap(),
+                40.0,
+                s,
+            );
+            is_red(&pixel_at(&img, at)[..])
+        });
+        assert!(red, "dashed coverage over the third exon at {scale}x");
+        let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
+        for k in 0..JUNCTIONS.len() {
+            let top = compressed_apex(k, s);
+            let request = renderer::GpuPickRequest::new(
+                [top.0 as f32, top.1 as f32],
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: (WIDTH as f32 * scale) as u32,
+                    height: (HEIGHT as f32 * scale) as u32,
+                },
+                scale,
+                4.0,
+            );
+            let hit = test_gpu::block_on(
+                r.shown(id, &request)
+                    .chart_mut(id)
+                    .unwrap()
+                    .pick_data(request)
+                    .unwrap()
+                    .resolve(),
+            )
+            .unwrap();
+            match hit {
+                Some(renderer::PickedData::HistogramBin {
+                    series_id,
+                    bin_index,
+                    ..
+                }) => assert_eq!(
+                    (series_id.as_str(), bin_index),
+                    ("junctions", k),
+                    "{scale}x"
+                ),
+                other => panic!("compressed junction {k} at {scale}x picked {other:?}"),
+            }
+        }
+        r.chart_mut(id).unwrap().remove().unwrap();
+    }
+}
+
 /// #670: the ticks inside a compressed segment stand only in kept
 /// intervals and print base pairs, and a compressed axis survives a JSON
 /// round trip.

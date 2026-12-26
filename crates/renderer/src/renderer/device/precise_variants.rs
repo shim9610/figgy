@@ -84,7 +84,8 @@ impl PreciseNeeds {
                     } else {
                         GenomicPipeline::AreaY
                     };
-                    needs.genomic[kind as usize] |= fill;
+                    let compressed = crate::data_render::genomic_compressed(item.chart_config);
+                    needs.genomic[kind.on(compressed) as usize] |= fill;
                 } else {
                     needs.add(K::Area, fill);
                 }
@@ -278,34 +279,42 @@ impl PreciseNeeds {
                 }
                 // A series on a genomic axis draws through the genomic
                 // entries (#645).
+                let compressed = crate::data_render::genomic_compressed(item.chart_config);
                 if series_on_genomic_axis(series.config) {
                     let mapped = series.style.scatter_map.is_some();
                     let ring = typed_point;
                     let genomic = &mut needs.genomic;
-                    genomic[GenomicPipeline::Scatter as usize] |= primitives.scatter && !mapped;
-                    genomic[GenomicPipeline::ScatterMapped as usize] |=
+                    genomic[GenomicPipeline::Scatter.on(compressed) as usize] |=
+                        primitives.scatter && !mapped;
+                    genomic[GenomicPipeline::ScatterMapped.on(compressed) as usize] |=
                         primitives.scatter && mapped;
                     // A line-only series' anchors ring through the same
                     // entries as markers do.
                     let anchors = primitives.scatter || primitives.line;
-                    genomic[GenomicPipeline::Ring as usize] |= anchors && !mapped && ring;
-                    genomic[GenomicPipeline::RingMapped as usize] |= anchors && mapped && ring;
+                    genomic[GenomicPipeline::Ring.on(compressed) as usize] |=
+                        anchors && !mapped && ring;
+                    genomic[GenomicPipeline::RingMapped.on(compressed) as usize] |=
+                        anchors && mapped && ring;
                     let line = if series.config.x_segment_column.is_some() {
                         GenomicPipeline::LineX
                     } else {
                         GenomicPipeline::LineY
                     };
-                    genomic[line as usize] |= primitives.line;
-                    genomic[GenomicPipeline::RangeBar as usize] |= primitives.range_bars;
-                    genomic[GenomicPipeline::RangeBarSelection as usize] |=
+                    genomic[line.on(compressed) as usize] |= primitives.line;
+                    genomic[GenomicPipeline::RangeBar.on(compressed) as usize] |=
+                        primitives.range_bars;
+                    genomic[GenomicPipeline::RangeBarSelection.on(compressed) as usize] |=
                         primitives.range_bars && typed_bin;
                 }
                 // A ribbon draws through its own module (#649), the genomic
                 // one along a genomic axis; its highlight when a link is
                 // picked.
                 if primitives.ribbon {
-                    needs.ribbon[RibbonPipeline::for_series(false, series.config) as usize] = true;
-                    needs.ribbon[RibbonPipeline::for_series(true, series.config) as usize] |=
+                    needs.ribbon
+                        [RibbonPipeline::for_series(false, series.config, compressed) as usize] =
+                        true;
+                    needs.ribbon
+                        [RibbonPipeline::for_series(true, series.config, compressed) as usize] |=
                         typed_bin;
                 }
                 needs.add(

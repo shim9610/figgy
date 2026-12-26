@@ -448,6 +448,56 @@ fn ribbon_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
 
 /// A coverage track or gene models (#645) on a linear x over 0..10 or on a
 /// genomic x of four segments of 2.5 (the same drawn coordinates).
+/// The `flow-sankey` scene's links (#678): each node of stages 0-2 sends
+/// 20 links to nodes of the next stage.
+#[cfg(feature = "ribbon")]
+fn flow_columns() -> (Vec<u32>, Vec<u32>, Vec<f64>) {
+    let (mut from, mut to, mut weight) = (Vec::new(), Vec::new(), Vec::new());
+    for stage in 0..3u32 {
+        for node in 0..50u32 {
+            for k in 0..20u32 {
+                from.push(stage * 50 + node);
+                to.push((stage + 1) * 50 + (node * 7 + k * 3) % 50);
+                weight.push(1.0 + f64::from((node + k) % 5));
+            }
+        }
+    }
+    (from, to, weight)
+}
+
+/// A Sankey of [`flow_columns`] (#678): links in their source's colour,
+/// named nodes.
+#[cfg(feature = "ribbon")]
+fn flow_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::{FlowColor, FlowLayout, FlowNode, FlowPart, RibbonSeries, SankeyLayout};
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 3.2;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = 700.0;
+    }
+    let nodes: Vec<FlowNode> = (0..200u32)
+        .map(|k| FlowNode::new(Color::from_rgb8((k * 37 % 255) as u8, 90, 160)).with_stage(k / 50))
+        .collect();
+    let mut links = RibbonSeries::flow_links("flow", "nodes", Color::from_rgb8(40, 90, 200));
+    if let Some(flow) = links.flow.as_mut()
+        && let FlowPart::Links { color, .. } = &mut flow.part
+    {
+        *color = FlowColor::Source;
+    }
+    let names = (0..200).map(|k| format!("n{k}")).collect();
+    let node_series =
+        RibbonSeries::flow_nodes("flow", nodes, FlowLayout::Sankey(SankeyLayout::new()))
+            .with_flow_names(names);
+    (
+        config,
+        vec![
+            SeriesConfig::of_kind("links", "", "", DataRenderType::Ribbon(links)),
+            SeriesConfig::of_kind("nodes", "", "", DataRenderType::Ribbon(node_series)),
+        ],
+    )
+}
+
 fn genomic_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
     use renderer::data_config::{DataLineStyleConfig, RangeBarSeries, XySeries};
     use renderer::genomic::{GenomicAxis, GenomicSegment};
@@ -821,6 +871,8 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         "ribbon-bands" | "ribbon-genomic" | "ribbon-chords" | "ribbon-arcs" => {
             ribbon_scene(name, base_config())
         }
+        #[cfg(feature = "ribbon")]
+        "flow-sankey" => flow_scene(base_config()),
         "tree" => tree_scene(base_config()),
         // Flat bars without labels, which the SVG export with marks writes
         // (#752): `bars-flat` the `bars-labels` bars with rounded corners
@@ -1181,6 +1233,20 @@ fn first_frame_and_first_pick() {
         for (id, values) in hex_columns() {
             r.add_column(id.as_str(), &values).unwrap();
         }
+    }
+    // #678: 4,000 links between 4 stages of 50 nodes.
+    #[cfg(feature = "ribbon")]
+    if name == "flow-sankey" {
+        let (from, to, weight) = flow_columns();
+        r.upsert_flow(
+            "flow",
+            &renderer::FlowSource {
+                from: &from,
+                to: &to,
+                weight: &weight,
+            },
+        )
+        .unwrap();
     }
     if name == "tree" {
         let (parents, distances) = tree_columns();

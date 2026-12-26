@@ -121,6 +121,7 @@ pub(crate) fn create_line_area_pipeline_with_sample_count(
         sample_count,
         ("vs_area", "fs_area", "figgy line area pipeline"),
         lanes,
+        &[],
     )
 }
 
@@ -158,6 +159,7 @@ fn create_area_pipeline(
     sample_count: u32,
     (vs_entry, fs_entry, label): (&str, &str, &str),
     lanes: SlotLanes,
+    constants: &[(&str, f64)],
 ) -> wgpu::RenderPipeline {
     let layout = RenderPipelineSpec::layout(
         device,
@@ -190,7 +192,7 @@ fn create_area_pipeline(
             wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
         ),
     }
-    .create(device, cache)
+    .create_with(device, cache, constants)
 }
 
 /// The genomic area fill (#645): `vs_area_genomic_x` or `_y` over the
@@ -207,6 +209,7 @@ pub(crate) fn create_line_area_genomic_pipeline(
     sample_count: u32,
     entries: (&str, &str, &str),
     lanes: SlotLanes,
+    constants: &[(&str, f64)],
 ) -> wgpu::RenderPipeline {
     create_area_pipeline(
         device,
@@ -218,6 +221,7 @@ pub(crate) fn create_line_area_genomic_pipeline(
         sample_count,
         entries,
         lanes,
+        constants,
     )
 }
 
@@ -289,11 +293,46 @@ pub(crate) fn create_line_pipeline(
     slots: usize,
     target_format: wgpu::TextureFormat,
     sample_count: u32,
+    entries: (&str, &str, &str),
+    blend: wgpu::BlendState,
+    topology: wgpu::PrimitiveTopology,
+    three_d: Option<super::View3dPass>,
+    lanes: SlotLanes,
+) -> wgpu::RenderPipeline {
+    create_line_pipeline_with(
+        device,
+        cache,
+        shader,
+        layouts,
+        slots,
+        target_format,
+        sample_count,
+        entries,
+        blend,
+        topology,
+        three_d,
+        lanes,
+        &[],
+    )
+}
+
+/// [`create_line_pipeline`] with the module's override `constants` (a
+/// compressed genomic axis' stroke, #670).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn create_line_pipeline_with(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shader: &wgpu::ShaderModule,
+    layouts: &[Option<&wgpu::BindGroupLayout>],
+    slots: usize,
+    target_format: wgpu::TextureFormat,
+    sample_count: u32,
     (vs_entry, fs_entry, label): (&str, &str, &str),
     blend: wgpu::BlendState,
     topology: wgpu::PrimitiveTopology,
     three_d: Option<super::View3dPass>,
     lanes: SlotLanes,
+    constants: &[(&str, f64)],
 ) -> wgpu::RenderPipeline {
     let layout = RenderPipelineSpec::layout(device, "figgy line columnar layout", layouts);
     const _: () = assert!(
@@ -340,7 +379,7 @@ pub(crate) fn create_line_pipeline(
             None => blended_target(target_format, blend),
         },
     }
-    .create(device, cache)
+    .create_with(device, cache, constants)
 }
 
 /// Bundle of handles for drawing one columnar line series. `pool_buffer` is

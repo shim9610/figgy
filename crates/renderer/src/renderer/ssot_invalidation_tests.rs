@@ -4363,6 +4363,40 @@ fn ssot_genomic_axis_edits_rewrite_the_start_table_without_upload() {
     );
 }
 
+/// A genomic chart without a compressed axis creates only the plain
+/// genomic pipelines: the compressed ones (#670), which place through the
+/// kept records, are created by the first frame of a chart with one, and
+/// the frame then draws through them.
+#[cfg(feature = "genomic")]
+#[test]
+fn compressed_genomic_pipelines_are_created_only_for_a_compressed_axis() {
+    use crate::renderer::device::GenomicPipeline;
+    let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
+        .lock()
+        .unwrap();
+    let c = baseline_with_genomic();
+    let (mut r, id) = genomic_fixture(&c);
+    let _ = frame(&mut r, id, true);
+    let created =
+        |r: &Renderer, kind: GenomicPipeline| r.pipelines.genomic[kind as usize].is_some();
+    assert!(created(&r, GenomicPipeline::Scatter));
+    for kind in GenomicPipeline::ALL
+        .into_iter()
+        .filter(|kind| kind.compressed())
+    {
+        assert!(!created(&r, kind), "{kind:?} without a compressed axis");
+    }
+    let mut next = c.clone();
+    next.bottom_x.genomic.as_mut().unwrap().compress =
+        Some(crate::genomic::GenomicCompression::new(vec![
+            crate::genomic::GenomicInterval::new(0, 0.2, 0.5),
+        ]));
+    r.set_chart_config(id, next).unwrap();
+    let _ = frame(&mut r, id, true);
+    assert!(created(&r, GenomicPipeline::ScatterCompressed));
+    drop(_fonts);
+}
+
 #[cfg(feature = "tile_matrix")]
 fn tile_matrix_fixture(config: &Config) -> (Renderer, ChartId) {
     use crate::data_config::{TileGlyph, TileMatrixSeries};

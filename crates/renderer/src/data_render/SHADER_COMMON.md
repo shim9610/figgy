@@ -3018,9 +3018,11 @@ changes on the GPU.
 
 **Compression (#670).** A compressed axis (`GenomicAxis::compress`)
 writes kept records after the starts, sorted by segment and start:
-`(segment bits, scale)`, the kept interval's start and end, and where it
-is drawn from its segment's start, each a `(hi, lo)` pair (32 B a
-record). Each compressed segment leads with a zero-length record at 0
+`(segment bits, scale)`, the kept interval's start and end, and where its
+end is drawn from its segment's start, each a `(hi, lo)` pair (32 B a
+record). A position is placed from the record's end, `v - end` exactly in
+the kept interval and scaled past it, so the inlined body costs two pair
+additions. Each compressed segment leads with a zero-length record at 0
 for the span before its first kept interval; `scale` is the squeezed
 span after a record (drawn width over length, `f32`, appearance only).
 `genomic_compress` finds the last record of the row's segment at or
@@ -3030,7 +3032,8 @@ or by `scale` past it; a segment with no record, and every axis with no
 records (`n` 0, read from the header, uniform across a draw), skip it.
 The same placement serves every genomic module, so lines, fills, markers,
 range bars, ribbons, picks and the dash arc scan follow the compression.
-CPU twins: `GenomicAxis::compress_position` and `expand_position`. The NaN and the 1.0 live in the table
+CPU twins: `GenomicAxis::compress_position` and `expand_position`.
+The NaN and the 1.0 live in the table
 because a browser refuses a NaN constant in WGSL and because the 1.0 must
 not be known to the compiler (below).
 

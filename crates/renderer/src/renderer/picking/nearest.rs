@@ -467,14 +467,20 @@ impl Renderer {
                     .filter_map(|view| view.genomic.as_ref())
                     .find(|held| held.matches(panel))
             {
-                return Ok(Some(crate::gpu_pick::NearestStarts::held(held.buffer())));
+                return Ok(Some(crate::gpu_pick::NearestStarts::held(
+                    held.buffer(),
+                    data_render::genomic_compressed(panel),
+                )));
             }
             let Some(axes) = data_render::genomic_axes(panel) else {
                 return Ok(None);
             };
             let table = data_render::create_starts_table(&self.device, &self.gpu_ledger, axes)
                 .map_err(crate::gpu_pick::GpuPickError::from_figgy)?;
-            Ok(Some(crate::gpu_pick::NearestStarts::written(table)))
+            Ok(Some(crate::gpu_pick::NearestStarts::written(
+                table,
+                data_render::genomic_compressed(panel),
+            )))
         }
         #[cfg(not(feature = "genomic"))]
         Ok(None)

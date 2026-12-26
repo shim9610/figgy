@@ -167,8 +167,12 @@ pub(super) fn create_ternary_pipeline(
     }
 }
 
-/// The genomic pipelines (`TargetPipelines::genomic`, #645).
-pub(in crate::renderer) const GENOMIC_PIPELINES: usize = 10;
+/// The genomic pipelines (`TargetPipelines::genomic`, #645): each kind
+/// plain and, for a chart with a compressed axis (#670), compressed.
+pub(in crate::renderer) const GENOMIC_PIPELINES: usize = 20;
+
+/// The plain genomic kinds; the compressed ones follow in the same order.
+const GENOMIC_BASE_KINDS: usize = GENOMIC_PIPELINES / 2;
 
 /// One of the pipelines of a series on a genomic axis
 /// (`TargetPipelines::genomic`, #645): the markers and the picked ring,
@@ -176,7 +180,10 @@ pub(in crate::renderer) const GENOMIC_PIPELINES: usize = 10;
 /// the plain pipeline with the segment columns' vertex slots and the start
 /// table beside the transform in group 0, and range bars and their picked
 /// bar on a genomic value axis (the segment column's lane base in their
-/// params).
+/// params). The `Compressed` kinds are the same pipelines with
+/// `GENOMIC_COMPRESSED` on (#670), created only for a chart with a
+/// compressed axis: the code that places through kept records slowed every
+/// genomic draw on lavapipe by about a tenth when compiled in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::renderer) enum GenomicPipeline {
     Scatter = 0,
@@ -189,11 +196,22 @@ pub(in crate::renderer) enum GenomicPipeline {
     AreaY = 7,
     RangeBar = 8,
     RangeBarSelection = 9,
+    ScatterCompressed = 10,
+    ScatterMappedCompressed = 11,
+    RingCompressed = 12,
+    RingMappedCompressed = 13,
+    LineXCompressed = 14,
+    LineYCompressed = 15,
+    AreaXCompressed = 16,
+    AreaYCompressed = 17,
+    RangeBarCompressed = 18,
+    RangeBarSelectionCompressed = 19,
 }
 
 // `TargetPipelines::genomic` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(GenomicPipeline::RangeBarSelection as usize + 1 == GENOMIC_PIPELINES);
+const _: () =
+    assert!(GenomicPipeline::RangeBarSelectionCompressed as usize + 1 == GENOMIC_PIPELINES);
 
 impl GenomicPipeline {
     pub(in crate::renderer) const ALL: [Self; GENOMIC_PIPELINES] = [
@@ -207,7 +225,33 @@ impl GenomicPipeline {
         Self::AreaY,
         Self::RangeBar,
         Self::RangeBarSelection,
+        Self::ScatterCompressed,
+        Self::ScatterMappedCompressed,
+        Self::RingCompressed,
+        Self::RingMappedCompressed,
+        Self::LineXCompressed,
+        Self::LineYCompressed,
+        Self::AreaXCompressed,
+        Self::AreaYCompressed,
+        Self::RangeBarCompressed,
+        Self::RangeBarSelectionCompressed,
     ];
+
+    /// The plain kind this one is, or is the compressed form of.
+    pub(in crate::renderer) fn base(self) -> Self {
+        Self::ALL[self as usize % GENOMIC_BASE_KINDS]
+    }
+
+    /// Whether the kind places through a compressed axis (#670).
+    pub(in crate::renderer) fn compressed(self) -> bool {
+        self as usize >= GENOMIC_BASE_KINDS
+    }
+
+    /// This kind for a chart whose axis compresses or not
+    /// (`genomic_compressed`, #670).
+    pub(in crate::renderer) fn on(self, compressed: bool) -> Self {
+        Self::ALL[self.base() as usize + if compressed { GENOMIC_BASE_KINDS } else { 0 }]
+    }
 
     #[cfg_attr(not(feature = "genomic"), allow(dead_code))]
     pub(super) fn stage(self) -> &'static str {
@@ -222,6 +266,16 @@ impl GenomicPipeline {
             Self::AreaY => "genomic y line area fill",
             Self::RangeBar => "genomic range bars",
             Self::RangeBarSelection => "selected genomic range bar",
+            Self::ScatterCompressed => "compressed genomic scatter",
+            Self::ScatterMappedCompressed => "compressed mapped genomic scatter",
+            Self::RingCompressed => "compressed genomic picked point ring",
+            Self::RingMappedCompressed => "compressed mapped genomic picked point ring",
+            Self::LineXCompressed => "compressed genomic x line",
+            Self::LineYCompressed => "compressed genomic y line",
+            Self::AreaXCompressed => "compressed genomic x line area fill",
+            Self::AreaYCompressed => "compressed genomic y line area fill",
+            Self::RangeBarCompressed => "compressed genomic range bars",
+            Self::RangeBarSelectionCompressed => "compressed selected genomic range bar",
         }
     }
 
@@ -239,24 +293,39 @@ impl GenomicPipeline {
             Self::AreaY => "figgy line area genomic y pipeline",
             Self::RangeBar => "figgy range bar genomic pipeline",
             Self::RangeBarSelection => "figgy selected range bar genomic pipeline",
+            Self::ScatterCompressed => "figgy scatter compressed genomic pipeline",
+            Self::ScatterMappedCompressed => "figgy scatter compressed genomic mapped pipeline",
+            Self::RingCompressed => "figgy picked point compressed genomic ring pipeline",
+            Self::RingMappedCompressed => {
+                "figgy picked point compressed genomic mapped ring pipeline"
+            }
+            Self::LineXCompressed => "figgy line compressed genomic x pipeline",
+            Self::LineYCompressed => "figgy line compressed genomic y pipeline",
+            Self::AreaXCompressed => "figgy line area compressed genomic x pipeline",
+            Self::AreaYCompressed => "figgy line area compressed genomic y pipeline",
+            Self::RangeBarCompressed => "figgy range bar compressed genomic pipeline",
+            Self::RangeBarSelectionCompressed => {
+                "figgy selected range bar compressed genomic pipeline"
+            }
         }
     }
 
     /// Whether the kind reads the mapped layouts and slots.
     #[cfg_attr(not(feature = "genomic"), allow(dead_code))]
     pub(in crate::renderer) fn mapped(self) -> bool {
-        matches!(self, Self::ScatterMapped | Self::RingMapped)
+        matches!(self.base(), Self::ScatterMapped | Self::RingMapped)
     }
 }
 
 /// The ribbon pipelines (`TargetPipelines::ribbon`, #649).
-pub(in crate::renderer) const RIBBON_PIPELINES: usize = 6;
+pub(in crate::renderer) const RIBBON_PIPELINES: usize = 8;
 
 /// One of a ribbon series' pipelines (`TargetPipelines::ribbon`, #649):
 /// its links and the picked link's highlight, from the ribbon module, and
 /// the same two from the genomic ribbon module for a series whose
 /// intervals run along a genomic axis (the start table beside the
-/// transform in group 0). Each binds the category bar data layout as group
+/// transform in group 0), with `GENOMIC_COMPRESSED` on for a chart with a
+/// compressed axis (#670). Each binds the category bar data layout as group
 /// 3 and has no vertex buffers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::renderer) enum RibbonPipeline {
@@ -267,10 +336,13 @@ pub(in crate::renderer) enum RibbonPipeline {
     /// A flow series' links or nodes (#678), from the flow ribbon module.
     FlowDraw = 4,
     FlowSelection = 5,
+    /// The genomic kinds on a compressed axis (#670).
+    GenomicCompressedDraw = 6,
+    GenomicCompressedSelection = 7,
 }
 
 // `TargetPipelines::ribbon` is indexed by `kind as usize` (#152).
-const _: () = assert!(RibbonPipeline::FlowSelection as usize + 1 == RIBBON_PIPELINES);
+const _: () = assert!(RibbonPipeline::GenomicCompressedSelection as usize + 1 == RIBBON_PIPELINES);
 
 impl RibbonPipeline {
     pub(in crate::renderer) const ALL: [Self; RIBBON_PIPELINES] = [
@@ -280,14 +352,18 @@ impl RibbonPipeline {
         Self::GenomicSelection,
         Self::FlowDraw,
         Self::FlowSelection,
+        Self::GenomicCompressedDraw,
+        Self::GenomicCompressedSelection,
     ];
 
-    /// The draw or highlight of `series`: the flow kinds for a flow series
-    /// (#678), the genomic kinds along a genomic axis, the plain ones else.
+    /// The draw or highlight of `series` in a chart whose genomic axis
+    /// compresses or not (#670): the flow kinds for a flow series (#678),
+    /// the genomic kinds along a genomic axis, the plain ones else.
     #[cfg_attr(not(feature = "ribbon"), allow(dead_code))]
     pub(in crate::renderer) fn for_series(
         selection: bool,
         series: &crate::data_config::SeriesConfig,
+        compressed: bool,
     ) -> Self {
         if super::ribbon_is_flow(series) {
             return if selection {
@@ -296,7 +372,11 @@ impl RibbonPipeline {
                 Self::FlowDraw
             };
         }
-        Self::of(selection, super::ribbon_on_genomic_axis(series))
+        match Self::of(selection, super::ribbon_on_genomic_axis(series)) {
+            Self::GenomicDraw if compressed => Self::GenomicCompressedDraw,
+            Self::GenomicSelection if compressed => Self::GenomicCompressedSelection,
+            kind => kind,
+        }
     }
 
     /// The draw or highlight of a series on a genomic axis or not.
@@ -320,12 +400,20 @@ impl RibbonPipeline {
             Self::GenomicSelection => "figgy selected ribbon genomic pipeline",
             Self::FlowDraw => "figgy ribbon flow pipeline",
             Self::FlowSelection => "figgy selected ribbon flow pipeline",
+            Self::GenomicCompressedDraw => "figgy ribbon compressed genomic pipeline",
+            Self::GenomicCompressedSelection => "figgy selected ribbon compressed genomic pipeline",
         }
     }
 
     #[cfg(feature = "ribbon")]
     fn genomic(self) -> bool {
-        matches!(self, Self::GenomicDraw | Self::GenomicSelection)
+        matches!(
+            self,
+            Self::GenomicDraw
+                | Self::GenomicSelection
+                | Self::GenomicCompressedDraw
+                | Self::GenomicCompressedSelection
+        )
     }
 }
 
@@ -347,12 +435,16 @@ pub(super) fn create_ribbon_pipeline(
     sample_count: u32,
 ) -> Option<wgpu::RenderPipeline> {
     let entries = match kind {
-        RibbonPipeline::Draw | RibbonPipeline::GenomicDraw | RibbonPipeline::FlowDraw => {
-            ("vs_ribbon", "fs_ribbon")
-        }
+        RibbonPipeline::Draw
+        | RibbonPipeline::GenomicDraw
+        | RibbonPipeline::FlowDraw
+        | RibbonPipeline::GenomicCompressedDraw => ("vs_ribbon", "fs_ribbon"),
         RibbonPipeline::Selection
         | RibbonPipeline::GenomicSelection
-        | RibbonPipeline::FlowSelection => ("vs_ribbon_selection", "fs_ribbon_selection"),
+        | RibbonPipeline::FlowSelection
+        | RibbonPipeline::GenomicCompressedSelection => {
+            ("vs_ribbon_selection", "fs_ribbon_selection")
+        }
     };
     if kind.genomic() {
         #[cfg(feature = "genomic")]
@@ -360,7 +452,11 @@ pub(super) fn create_ribbon_pipeline(
             // The layout the panels' genomic bind groups were made with
             // (see `create_genomic_pipeline`).
             let genomic_bgl = data_render::create_genomic_transform_bind_group_layout(device);
-            return Some(data_render::create_category_axis_pipeline(
+            let compressed = matches!(
+                kind,
+                RibbonPipeline::GenomicCompressedDraw | RibbonPipeline::GenomicCompressedSelection
+            );
+            return Some(data_render::create_category_axis_pipeline_with(
                 device,
                 cache,
                 shaders.ribbon_genomic(),
@@ -373,6 +469,11 @@ pub(super) fn create_ribbon_pipeline(
                 surface_format,
                 sample_count,
                 (entries.0, entries.1, kind.label()),
+                if compressed {
+                    data_render::GENOMIC_COMPRESSED_CONSTANTS
+                } else {
+                    &[]
+                },
             ));
         }
         #[cfg(not(feature = "genomic"))]
@@ -430,14 +531,32 @@ pub(super) fn create_genomic_pipeline(
     let transform_bgl = data_render::create_genomic_transform_bind_group_layout(device);
     let bgls = [&transform_bgl, style_bgl, style_map_bgl, value_map_bgl];
     let label = kind.label();
+    // A compressed axis' kind is its plain kind with the override on.
+    let constants: &[(&str, f64)] = if kind.compressed() {
+        data_render::GENOMIC_COMPRESSED_CONSTANTS
+    } else {
+        &[]
+    };
+    let kind = kind.base();
     let line = |vs: &'static str| (vs, "fs_line_genomic", label);
     let area = |vs: &'static str| (vs, "fs_area_genomic", label);
     let (vs, fs) = match kind {
-        GenomicPipeline::Scatter => ("vs_genomic", "fs_genomic"),
-        GenomicPipeline::ScatterMapped => ("vs_genomic_mapped", "fs_genomic_mapped"),
-        GenomicPipeline::Ring => ("vs_pick_ring_genomic", "fs_pick_ring_genomic"),
-        GenomicPipeline::RingMapped => ("vs_pick_ring_genomic_mapped", "fs_pick_ring_genomic"),
-        GenomicPipeline::LineX | GenomicPipeline::LineY => {
+        GenomicPipeline::Scatter | GenomicPipeline::ScatterCompressed => {
+            ("vs_genomic", "fs_genomic")
+        }
+        GenomicPipeline::ScatterMapped | GenomicPipeline::ScatterMappedCompressed => {
+            ("vs_genomic_mapped", "fs_genomic_mapped")
+        }
+        GenomicPipeline::Ring | GenomicPipeline::RingCompressed => {
+            ("vs_pick_ring_genomic", "fs_pick_ring_genomic")
+        }
+        GenomicPipeline::RingMapped | GenomicPipeline::RingMappedCompressed => {
+            ("vs_pick_ring_genomic_mapped", "fs_pick_ring_genomic")
+        }
+        GenomicPipeline::LineX
+        | GenomicPipeline::LineY
+        | GenomicPipeline::LineXCompressed
+        | GenomicPipeline::LineYCompressed => {
             let vs = if kind == GenomicPipeline::LineX {
                 "vs_line_genomic_x"
             } else {
@@ -445,7 +564,7 @@ pub(super) fn create_genomic_pipeline(
             };
             // The precise stroke's slots with the segment column at 6/7,
             // as the ternary stroke reads its third component there.
-            return data_render::create_line_pipeline(
+            return data_render::create_line_pipeline_with(
                 device,
                 cache,
                 shaders.line_genomic(),
@@ -458,9 +577,13 @@ pub(super) fn create_genomic_pipeline(
                 wgpu::PrimitiveTopology::TriangleStrip,
                 None,
                 lanes,
+                constants,
             );
         }
-        GenomicPipeline::RangeBar | GenomicPipeline::RangeBarSelection => {
+        GenomicPipeline::RangeBar
+        | GenomicPipeline::RangeBarSelection
+        | GenomicPipeline::RangeBarCompressed
+        | GenomicPipeline::RangeBarSelectionCompressed => {
             let entries = if kind == GenomicPipeline::RangeBar {
                 ("vs_range_bars", "fs_range_bars")
             } else {
@@ -468,7 +591,7 @@ pub(super) fn create_genomic_pipeline(
             };
             // No vertex buffers: the plain range bar pipeline's layouts with
             // the genomic group 0.
-            return data_render::create_category_axis_pipeline(
+            return data_render::create_category_axis_pipeline_with(
                 device,
                 cache,
                 shaders.range_bar_genomic(),
@@ -481,9 +604,13 @@ pub(super) fn create_genomic_pipeline(
                 surface_format,
                 sample_count,
                 (entries.0, entries.1, label),
+                constants,
             );
         }
-        GenomicPipeline::AreaX | GenomicPipeline::AreaY => {
+        GenomicPipeline::AreaX
+        | GenomicPipeline::AreaY
+        | GenomicPipeline::AreaXCompressed
+        | GenomicPipeline::AreaYCompressed => {
             let vs = if kind == GenomicPipeline::AreaX {
                 "vs_area_genomic_x"
             } else {
@@ -498,6 +625,7 @@ pub(super) fn create_genomic_pipeline(
                 sample_count,
                 area(vs),
                 lanes,
+                constants,
             );
         }
     };
@@ -512,6 +640,7 @@ pub(super) fn create_genomic_pipeline(
         sample_count,
         (vs, fs, label),
         lanes,
+        constants,
     )
 }
 

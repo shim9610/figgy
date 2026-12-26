@@ -282,6 +282,10 @@ pub struct ArcScanPipelines {
     /// ([`Self::ensure_seg_init_genomic`]).
     #[cfg(feature = "genomic")]
     seg_init_genomic: Option<wgpu::ComputePipeline>,
+    /// `seg_init_genomic` on a compressed axis (#670): `GENOMIC_COMPRESSED`
+    /// on, created only with the first dashed line on one.
+    #[cfg(feature = "genomic")]
+    seg_init_genomic_compressed: Option<wgpu::ComputePipeline>,
     /// Group 0 of `seg_init_genomic`: the genomic transform layout.
     #[cfg(feature = "genomic")]
     genomic_transform_bgl: wgpu::BindGroupLayout,
@@ -313,6 +317,11 @@ pub(crate) const ARC_SCAN_3D_LABEL: &str = "figgy arc scan 3D pipeline";
 #[cfg(feature = "genomic")]
 pub(crate) const ARC_SCAN_GENOMIC_LABEL: &str = "figgy arc scan genomic pipeline";
 
+/// The label of `seg_init_genomic` on a compressed axis (#670).
+#[cfg(feature = "genomic")]
+pub(crate) const ARC_SCAN_GENOMIC_COMPRESSED_LABEL: &str =
+    "figgy arc scan compressed genomic pipeline";
+
 /// The arc scan compute pipelines from the module assembled for `set`
 /// (#299): the renderer's own scan follows its shader set. Every entry,
 /// `seg_init_3d` included: the prewarms, the preparations and the streaming
@@ -326,7 +335,7 @@ pub(crate) fn create_arc_scan_pipelines_by_set(
     let mut pipelines = create_arc_scan_pipelines_2d_by_set(device, cache, set, observer);
     pipelines.ensure_seg_init_3d(device, cache, observer);
     #[cfg(feature = "genomic")]
-    pipelines.ensure_seg_init_genomic(device, cache, observer);
+    pipelines.ensure_seg_init_genomic(device, cache, observer, false);
     pipelines
 }
 
@@ -516,6 +525,8 @@ pub(crate) fn create_arc_scan_pipelines_2d_by_set(
         #[cfg(feature = "genomic")]
         seg_init_genomic: None,
         #[cfg(feature = "genomic")]
+        seg_init_genomic_compressed: None,
+        #[cfg(feature = "genomic")]
         genomic_transform_bgl,
         #[cfg(feature = "genomic")]
         layout_genomic,
@@ -591,44 +602,65 @@ impl ArcScanPipelines {
     }
 
     /// Create `seg_init_genomic`, which a genomic dashed line dispatches,
-    /// unless it exists (#645).
+    /// unless it exists (#645); with `compressed`, its form on a compressed
+    /// axis (#670).
     #[cfg(feature = "genomic")]
     pub(crate) fn ensure_seg_init_genomic(
         &mut self,
         device: &wgpu::Device,
         cache: Option<&wgpu::PipelineCache>,
         observer: &mut dyn FnMut(InitEvent),
+        compressed: bool,
     ) {
-        if self.seg_init_genomic.is_some() {
+        let (slot, label, constants): (_, _, &[(&str, f64)]) = if compressed {
+            (
+                &mut self.seg_init_genomic_compressed,
+                ARC_SCAN_GENOMIC_COMPRESSED_LABEL,
+                super::GENOMIC_COMPRESSED_CONSTANTS,
+            )
+        } else {
+            (&mut self.seg_init_genomic, ARC_SCAN_GENOMIC_LABEL, &[])
+        };
+        if slot.is_some() {
             return;
         }
+        let (layout, shader) = (&self.layout_genomic, &self.shader);
         let pipeline = observe_value(observer, INIT_SCOPE, "seg_init_genomic", || {
             crate::gpu_compile::compute_pipeline(
                 device,
                 cache,
                 &wgpu::ComputePipelineDescriptor {
-                    label: Some(ARC_SCAN_GENOMIC_LABEL),
-                    layout: Some(&self.layout_genomic),
-                    module: &self.shader,
+                    label: Some(label),
+                    layout: Some(layout),
+                    module: shader,
                     entry_point: Some("seg_init_genomic"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants,
+                        ..Default::default()
+                    },
                     cache: None,
                 },
             )
         });
-        self.seg_init_genomic = Some(pipeline);
+        *slot = Some(pipeline);
     }
 
-    /// Whether `seg_init_genomic` exists; never without the `genomic`
-    /// feature.
-    pub(crate) fn has_seg_init_genomic(&self) -> bool {
-        self.seg_init_genomic().is_some()
+    /// Whether `seg_init_genomic`, or its compressed form, exists; never
+    /// without the `genomic` feature.
+    pub(crate) fn has_seg_init_genomic(&self, compressed: bool) -> bool {
+        self.seg_init_genomic(compressed).is_some()
     }
 
-    /// `seg_init_genomic`, when it was created (#645).
-    fn seg_init_genomic(&self) -> Option<&wgpu::ComputePipeline> {
+    /// `seg_init_genomic` (#645), or its form on a compressed axis (#670),
+    /// when it was created.
+    #[cfg_attr(not(feature = "genomic"), allow(unused_variables))]
+    fn seg_init_genomic(&self, compressed: bool) -> Option<&wgpu::ComputePipeline> {
         #[cfg(feature = "genomic")]
-        return self.seg_init_genomic.as_ref();
+        return if compressed {
+            self.seg_init_genomic_compressed.as_ref()
+        } else {
+            self.seg_init_genomic.as_ref()
+        };
         #[cfg(not(feature = "genomic"))]
         None
     }
@@ -841,6 +873,8 @@ pub struct ArcScratch {
     /// A genomic line's group 0 (#645): the scan's transform beside the
     /// panel's start table, bound for `seg_init_genomic` only.
     genomic: Option<wgpu::BindGroup>,
+    /// Whether `genomic`'s table compresses (#670).
+    genomic_compressed: bool,
     /// Constellation star pass state — built only for styles that draw the
     /// arc-driven star pass (`build`'s `star_data_bgl` argument).
     pub star: Option<StarPass>,
@@ -902,6 +936,9 @@ pub(crate) const ARC_FLAG_GENOMIC: u32 = 2;
 pub struct ArcGenomic<'a> {
     pub starts: &'a wgpu::Buffer,
     pub axis: u32,
+    /// Whether an axis of the table compresses (#670): the scan places
+    /// through `seg_init_genomic`'s compressed form.
+    pub compressed: bool,
 }
 
 const _: () = assert!(std::mem::size_of::<ArcParams>() == 32);
@@ -1142,7 +1179,7 @@ impl ArcScratch {
                 "a 3D arc scan's caller ensured seg_init_3d",
             ));
         }
-        if genomic.is_some() && !pipelines.has_seg_init_genomic() {
+        if genomic.is_some_and(|genomic| !pipelines.has_seg_init_genomic(genomic.compressed)) {
             return Err(crate::FiggyError::internal(
                 "a genomic arc scan's caller ensured seg_init_genomic",
             ));
@@ -1252,6 +1289,7 @@ impl ArcScratch {
             }],
         });
 
+        let genomic_compressed = genomic.is_some_and(|genomic| genomic.compressed);
         let genomic = genomic.and_then(|genomic| {
             pipelines.genomic_bind_group(device, &transform_buf, genomic.starts)
         });
@@ -1427,6 +1465,7 @@ impl ArcScratch {
             chunks,
             view3d,
             genomic,
+            genomic_compressed,
             star,
             charge: shared_charge(tally, ledger, GpuResourceKind::ArcScan),
         }))
@@ -1488,7 +1527,9 @@ impl ArcScratch {
                 // A genomic line's ends are placed with the start table,
                 // bound beside the transform for this entry only (#645).
                 (None, _, Some(genomic)) => {
-                    let Some(seg_init_genomic) = pipelines.seg_init_genomic() else {
+                    let Some(seg_init_genomic) =
+                        pipelines.seg_init_genomic(self.genomic_compressed)
+                    else {
                         // `build` refuses a genomic scratch without it.
                         return;
                     };

@@ -107,11 +107,14 @@ impl PrepareContext<'_> {
             };
             let pipeline = if let Some((_, axis)) = segment {
                 pipelines
-                    .genomic_lanes(if axis == 0 {
-                        GenomicPipeline::LineX
-                    } else {
-                        GenomicPipeline::LineY
-                    })
+                    .genomic_lanes(
+                        if axis == 0 {
+                            GenomicPipeline::LineX
+                        } else {
+                            GenomicPipeline::LineY
+                        }
+                        .on(crate::data_render::genomic_compressed(chart_config)),
+                    )
                     .ok_or(FiggyError::internal(
                         "prepare ensured the genomic line pipeline",
                     ))?
@@ -248,11 +251,14 @@ impl PrepareContext<'_> {
             let segment = genomic_line_segment(cfg, &mut lookup)?;
             let pipeline = match segment {
                 Some((_, axis)) => pipelines
-                    .genomic_lanes(if axis == 0 {
-                        GenomicPipeline::AreaX
-                    } else {
-                        GenomicPipeline::AreaY
-                    })
+                    .genomic_lanes(
+                        if axis == 0 {
+                            GenomicPipeline::AreaX
+                        } else {
+                            GenomicPipeline::AreaY
+                        }
+                        .on(crate::data_render::genomic_compressed(chart_config)),
+                    )
                     .ok_or(FiggyError::internal(
                         "prepare ensured the genomic line area pipeline",
                     ))?,

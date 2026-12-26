@@ -160,6 +160,10 @@ pub(crate) struct NearestPickPipelines {
     /// A genomic series (#645) and its group 3 layout.
     #[cfg(feature = "genomic")]
     genomic: Option<(wgpu::ComputePipeline, wgpu::BindGroupLayout)>,
+    /// The same kernel on a compressed axis (#670), over that layout:
+    /// created only by a pick of a series on one.
+    #[cfg(feature = "genomic")]
+    genomic_compressed: Option<wgpu::ComputePipeline>,
 }
 
 impl NearestPickPipelines {
@@ -171,6 +175,8 @@ impl NearestPickPipelines {
             bonds_3d: None,
             #[cfg(feature = "genomic")]
             genomic: None,
+            #[cfg(feature = "genomic")]
+            genomic_compressed: None,
         }
     }
 
@@ -185,6 +191,18 @@ impl NearestPickPipelines {
         module: (&str, AssembledBySet),
         layout: &wgpu::PipelineLayout,
     ) -> wgpu::ComputePipeline {
+        Self::create_with(bundle, set, module, layout, false)
+    }
+
+    /// [`Self::create`] with `GENOMIC_COMPRESSED` on when `compressed`
+    /// (#670), for the genomic module.
+    fn create_with(
+        bundle: &PickPipelineBundle,
+        set: ShaderSet,
+        module: (&str, AssembledBySet),
+        layout: &wgpu::PipelineLayout,
+        compressed: bool,
+    ) -> wgpu::ComputePipeline {
         let device = &bundle.device;
         let shader = crate::gpu_compile::shader_module(
             device,
@@ -193,7 +211,7 @@ impl NearestPickPipelines {
                 source: wgpu::ShaderSource::Wgsl(module.1.of(set).source().into()),
             },
         );
-        let base = crate::gpu_compile::workgroup_options(device);
+        let base = crate::gpu_compile::genomic_workgroup_options(device, compressed);
         crate::gpu_compile::compute_pipeline(
             device,
             bundle.pipeline_cache.as_ref(),
@@ -284,6 +302,32 @@ impl NearestPickPipelines {
         })
     }
 
+    /// The genomic kernel on a compressed axis (#670), over the genomic
+    /// kernel's layout, created on the first pick of a series on one.
+    #[cfg(feature = "genomic")]
+    pub(crate) fn ensure_genomic_compressed(
+        &mut self,
+        bundle: &PickPipelineBundle,
+    ) -> &wgpu::ComputePipeline {
+        let set = self.set;
+        let bgl = self.ensure_genomic(bundle).1.clone();
+        self.genomic_compressed.get_or_insert_with(|| {
+            let layout = crate::gpu_compile::pipeline_layout(
+                &bundle.device,
+                &wgpu::PipelineLayoutDescriptor {
+                    label: Some("figgy GPU pick nearest-datum genomic layout"),
+                    bind_group_layouts: &[
+                        Some(&bundle.query_data_bgl),
+                        Some(&bundle.query_work_bgl),
+                        Some(&bgl),
+                    ],
+                    immediate_size: 0,
+                },
+            );
+            Self::create_with(bundle, set, NEAREST_PICK_GENOMIC_MODULE, &layout, true)
+        })
+    }
+
     /// The 3D kernels' layout over the camera group `view_bgl`.
     fn layout_3d(
         bundle: &PickPipelineBundle,
@@ -364,24 +408,34 @@ pub(crate) struct NearestGenomic {
 pub(crate) struct NearestStarts {
     buffer: wgpu::Buffer,
     _charge: Option<crate::gpu_memory::SharedCharge>,
+    /// Whether an axis of the table compresses (#670): its kernels are the
+    /// compressed ones.
+    compressed: bool,
 }
 
 #[cfg_attr(not(feature = "genomic"), allow(dead_code))]
 impl NearestStarts {
     /// A table a view holds and charges.
-    pub(crate) fn held(buffer: &wgpu::Buffer) -> Self {
+    pub(crate) fn held(buffer: &wgpu::Buffer, compressed: bool) -> Self {
         Self {
             buffer: buffer.clone(),
             _charge: None,
+            compressed,
         }
     }
 
     /// A table written for this pick.
-    pub(crate) fn written(table: crate::gpu_memory::TrackedBuffer) -> Self {
+    pub(crate) fn written(table: crate::gpu_memory::TrackedBuffer, compressed: bool) -> Self {
         Self {
             buffer: (*table).clone(),
             _charge: Some(table.shared_charge()),
+            compressed,
         }
+    }
+
+    /// Whether an axis of the table compresses (#670).
+    pub(crate) fn compressed(&self) -> bool {
+        self.compressed
     }
 
     /// The table's buffer, for a range bar pick's group 0.
@@ -1021,13 +1075,28 @@ impl GpuPickEngine {
             .iter()
             .any(|slot| slot.view3d.is_none() && slot.genomic.is_none())
             .then(|| pipelines.ensure(&self.bundle).clone());
+        // A slot on a compressed axis takes the compressed kernel (#670),
+        // created only when one is picked.
+        let on_genomic = |compressed: bool| {
+            slots.iter().any(|slot| {
+                slot.genomic
+                    .as_ref()
+                    .is_some_and(|genomic| genomic.starts.compressed() == compressed)
+            })
+        };
         #[cfg(feature = "genomic")]
-        let genomic = slots
-            .iter()
-            .any(|slot| slot.genomic.is_some())
-            .then(|| pipelines.ensure_genomic(&self.bundle).0.clone());
+        let genomic = on_genomic(false).then(|| pipelines.ensure_genomic(&self.bundle).0.clone());
+        #[cfg(feature = "genomic")]
+        let genomic_compressed =
+            on_genomic(true).then(|| pipelines.ensure_genomic_compressed(&self.bundle).clone());
         #[cfg(not(feature = "genomic"))]
-        let genomic: Option<wgpu::ComputePipeline> = None;
+        let (genomic, genomic_compressed): (
+            Option<wgpu::ComputePipeline>,
+            Option<wgpu::ComputePipeline>,
+        ) = {
+            let _ = on_genomic;
+            (None, None)
+        };
         let view3d = slots
             .iter()
             .any(|slot| slot.view3d.is_some() && slot.bonds.is_none())
@@ -1121,9 +1190,13 @@ impl GpuPickEngine {
             {
                 let series = &registered.gpu;
                 let pipeline = match (&slot.view3d, slot.bonds, &flat, &view3d, &bonds_3d) {
-                    _ if slot.genomic.is_some() => {
-                        genomic.as_ref().ok_or(GpuPickError::InvalidGpuResult)?
+                    _ if let Some(on) = &slot.genomic => if on.starts.compressed() {
+                        &genomic_compressed
+                    } else {
+                        &genomic
                     }
+                    .as_ref()
+                    .ok_or(GpuPickError::InvalidGpuResult)?,
                     (Some(_), Some(_), _, _, Some(bonds)) => bonds,
                     (None, None, Some(flat), _, _) => flat,
                     (Some(_), None, _, Some(view3d), _) => view3d,

@@ -140,10 +140,13 @@ impl PrepareContext<'_> {
         // A genomic point's ring: the genomic ring entries with its
         // segment columns and the panel's start table (#645).
         let segments = crate::renderer::prepare::genomic_segments(cfg, x_h, &mut lookup)?;
+        let compressed = crate::data_render::genomic_compressed(chart_config);
         let genomic_ring = |kind: GenomicPipeline| {
-            pipelines.genomic_lanes(kind).ok_or(FiggyError::internal(
-                "prepare ensured the genomic pick ring pipeline",
-            ))
+            pipelines
+                .genomic_lanes(kind.on(compressed))
+                .ok_or(FiggyError::internal(
+                    "prepare ensured the genomic pick ring pipeline",
+                ))
         };
         let (third, view3d, pipeline) = match &columns.view3d {
             None if segments.is_some() => (
