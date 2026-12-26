@@ -1359,7 +1359,8 @@ A bar, range bar, box or radial style takes an optional `"pattern"`
 (#790, omitted when unset): `{ "kind": "DiagonalCross", "spacing": 6.0,
 "line_width": 1.5, "color": … }`, drawn over the fill and under the
 outline. `kind` is one of `"Diagonal"`, `"AntiDiagonal"`, `"Horizontal"`,
-`"Vertical"`, `"Cross"`, `"DiagonalCross"`, `"Dots"`; `spacing` (2 to 64,
+`"Vertical"`, `"Cross"`, `"DiagonalCross"`, `"Dots"` (`"Diagonal"`
+falls to the right on screen, `"AntiDiagonal"` rises); `spacing` (2 to 64,
 default 8) and `line_width` (0.25 to the spacing, default 1.5) are logical
 pixels; without `"color"` the lines darken the fill (lighten a fill darker
 than luminance 0.2). A legend symbol segment of a patterned series carries

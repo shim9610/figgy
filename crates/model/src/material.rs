@@ -91,9 +91,9 @@ impl Material {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum FillPatternKind {
-    /// Lines rising to the right, at 45 degrees.
+    /// Lines falling to the right on screen, at 45 degrees (`\`).
     Diagonal,
-    /// Lines falling to the right, at 45 degrees.
+    /// Lines rising to the right on screen, at 45 degrees (`/`).
     AntiDiagonal,
     Horizontal,
     Vertical,
