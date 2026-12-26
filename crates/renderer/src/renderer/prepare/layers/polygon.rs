@@ -263,6 +263,7 @@ impl PrepareContext<'_> {
                     drawable: true,
                     vertices: data_render::polygon::POLYGON_VERTICES,
                     instances: 0..count,
+                    emit_cell: None,
                 },
             );
         }
