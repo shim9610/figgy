@@ -176,15 +176,29 @@ impl PreciseNeeds {
                 // a point is picked (#141).
                 needs.add(K::LineParallel, primitives.parallel);
                 needs.add(K::LineParallelSelection, primitives.parallel && typed_point);
-                // A tree's edges, markers and wedges, and the picked
-                // subtree's redraw (#646).
-                needs.add(K::Tree, primitives.tree);
+                // A tree's edges (coloured by node from their own entry,
+                // #664), its tip leaders (their own entry, #664), markers
+                // and wedges, and the picked subtree's redraw (#646).
+                let tree = series.config.render_type.tree();
+                let colored = tree.is_some_and(|tree| tree.node_colors.is_some());
+                let leaders = tree.is_some_and(|tree| tree.tip_leaders.is_some());
+                needs.add(K::Tree, primitives.tree && !colored);
+                needs.add(K::TreeLeader, primitives.tree && leaders);
+                needs.add(K::TreeColored, primitives.tree && colored);
                 needs.add(K::TreeDot, primitives.tree);
                 needs.add(K::TreeWedge, primitives.tree);
                 needs.add(K::TreeSelection, primitives.tree && typed_point);
                 needs.add(K::Scatter, primitives.scatter && planar_series);
                 needs.add(K::Bar, primitives.bar);
-                needs.add(K::CategoryBar, primitives.category_bars);
+                // A letter bar series draws through the letter bar module
+                // (#671); its pick and highlight are the bars'.
+                let letter = series
+                    .config
+                    .render_type
+                    .category_bars()
+                    .is_some_and(|b| b.letter.is_some());
+                needs.add(K::CategoryBar, primitives.category_bars && !letter);
+                needs.add(K::CategoryBarLetter, primitives.category_bars && letter);
                 needs.add(
                     K::CategoryBarSelection,
                     primitives.category_bars && typed_bin,
@@ -238,6 +252,20 @@ impl PreciseNeeds {
                     // A selected grid cell draws through the field selection
                     // pipeline; a selected point anchor through the ring.
                 }
+                // An edge series' edges, and the picked edge's redraw
+                // (#669).
+                let edges = primitives.vector && series.config.render_type.edges().is_some();
+                needs.add(K::VectorEdges, edges);
+                needs.add(
+                    K::VectorEdgesSelection,
+                    edges
+                        && typed_picks.is_some_and(|config| {
+                            config.refs.iter().any(|picked| {
+                                matches!(picked, PickedDataRef::Edge { series_id, .. }
+                                    if *series_id == series.config.series_id)
+                            })
+                        }),
+                );
                 field_selection |= primitives.vector
                     && typed_picks.is_some_and(|config| {
                         config

@@ -141,6 +141,7 @@ impl PreparationFeature {
                 // storage and share the colourbar.
                 DataRenderType::Field(_)
                 | DataRenderType::RgbImage(_)
+                | DataRenderType::ChannelImage(_)
                 | DataRenderType::Vector(_)
                 // Streamline lines draw through the line pipelines (always
                 // prepared) and their arrowheads through a vector pipeline.

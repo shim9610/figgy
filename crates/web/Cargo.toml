@@ -17,7 +17,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "polygon", "ribbon"]
+default = ["feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "polygon", "ribbon", "network", "sequence"]
 # Series kinds (#620), forwarded to the renderer; on by default.
 # Feynman diagrams.
 feynman = ["renderer/feynman"]
@@ -53,10 +53,13 @@ ribbon = ["renderer/ribbon"]
 hierarchy = ["renderer/hierarchy"]
 # Tile matrix series (#648).
 tile_matrix = ["renderer/tile_matrix"]
+sequence = ["renderer/sequence"]
 # Annotation tracks docked beside a plot (#647).
 tracks = ["renderer/tracks"]
 # Polygon series (#650).
 polygon = ["renderer/polygon"]
+# Pathway and interaction networks: the edge series (#669).
+network = ["renderer/network"]
 # Streamed sources and streaming charts (#620).
 streaming = ["renderer/streaming"]
 # Map charts on the page (#699): PMTiles archives read over byte ranges.
@@ -80,7 +83,7 @@ font-dashboard = ["renderer/font-dashboard"]
 wasm-opt = false
 
 [dependencies]
-renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.8", default-features = false, features = ["serde", "helpers", "bundled-fonts"] }
+renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.20.0", default-features = false, features = ["serde", "helpers", "bundled-fonts"] }
 serde = "1"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 wgpu = "30"
@@ -109,7 +112,7 @@ model = { package = "figgy-model", path = "../model", version = "=0.14.0", defau
 [dev-dependencies]
 # The wrapper's unit tests build a standalone column pool and ledger, which
 # the renderer exposes only to tests (`test-internals`, #497).
-renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.19.8", features = ["serde", "test-internals"] }
+renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.20.0", features = ["serde", "test-internals"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"

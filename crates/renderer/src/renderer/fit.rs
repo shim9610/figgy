@@ -86,6 +86,9 @@ pub(super) enum FitExtentParams {
         dense_columns: Option<u32>,
         categorical: [bool; 2],
     },
+    /// A diagonal field (#663): the extent of the cells as measured is
+    /// turned into the diamonds' (`chart::diagonal_fit_extents`).
+    Diagonal,
 }
 
 impl FitExtentParams {
@@ -345,7 +348,10 @@ pub(super) fn build_fit_token_from_state(
                     }
                 }
             }
-        } else if !item.is_dataless() && item.render_type.range_links().is_none() {
+        } else if !item.is_dataless()
+            && item.render_type.range_links().is_none()
+            && item.render_type.edges().is_none()
+        {
             push_fit_column_stamp(
                 pool,
                 streaming_sources,
@@ -458,6 +464,9 @@ pub(super) fn build_fit_token_from_state(
                     dense_columns: tiles.dense_columns,
                     categorical: [x_axis.categories.is_some(), y_axis.categories.is_some()],
                 }
+            }
+            render_type if crate::data_render::field_is_diagonal(render_type) => {
+                FitExtentParams::Diagonal
             }
             _ => FitExtentParams::Columns,
         };
@@ -1480,6 +1489,9 @@ impl Renderer {
                     // a line offset member's shift.
                     let (stem_x, stem_y) = stamp.params.stem_extents();
                     let (mut x_own, mut y_own) = (fit_extent_of(extent.x), fit_extent_of(extent.y));
+                    if stamp.params == FitExtentParams::Diagonal {
+                        (x_own, y_own) = crate::chart::diagonal_fit_extents(x_own, y_own);
+                    }
                     x_own.union(&stem_x);
                     y_own.union(&stem_y);
                     // A line offset member fits where it is drawn.

@@ -752,18 +752,21 @@ mod serde_tests {
                 fill: Some(fill.clone()),
                 contour: None,
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
             DataRenderType::Field(crate::data_config::FieldSeries {
                 matrix: matrix.clone(),
                 fill: None,
                 contour: Some(contour.clone()),
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
             DataRenderType::Field(crate::data_config::FieldSeries {
                 matrix,
                 fill: Some(fill),
                 contour: Some(contour),
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
         ];
         for case in cases {
@@ -1316,6 +1319,7 @@ mod category_bar_tests {
             x_segment_column: None,
             y_segment_column: None,
             render_type: DataRenderType::CategoryBars(CategoryBarSeries {
+                letter: None,
                 color: Color::from_rgb8(40, 120, 200),
                 style: crate::defaults::category_bar_style(),
                 labels: crate::defaults::category_bar_series_labels(),
@@ -1894,6 +1898,7 @@ mod category_bar_tests {
         assert!(json["bottom_x"].get("cross_at").is_none());
         let mut edited = config.clone();
         edited.bar_groups = Some(BarGroups {
+            stack_order: crate::data_config::StackOrder::Series,
             mode: CategoryBarMode::PercentStacked,
             direction: CategoryBarDirection::Horizontal,
             group_width: 0.5,
@@ -1947,6 +1952,7 @@ mod category_bar_tests {
     fn the_bar_gap_scales_and_the_rest_of_the_groups_stay() {
         let mut config = chart(3);
         config.bar_groups = Some(BarGroups {
+            stack_order: crate::data_config::StackOrder::Series,
             mode: CategoryBarMode::Stacked,
             direction: CategoryBarDirection::Vertical,
             group_width: 0.6,
@@ -2128,6 +2134,7 @@ mod box_plot_tests {
         let config = chart(3);
         let bars = SeriesConfig {
             render_type: DataRenderType::CategoryBars(CategoryBarSeries {
+                letter: None,
                 color: Color::from_rgb8(1, 2, 3),
                 style: crate::defaults::category_bar_style(),
                 labels: crate::defaults::category_bar_series_labels(),
@@ -2971,6 +2978,7 @@ mod step_selection_tests {
 
     fn bars() -> DataRenderType {
         DataRenderType::CategoryBars(CategoryBarSeries {
+            letter: None,
             color: Color::BLACK,
             style: crate::defaults::category_bar_style(),
             labels: crate::defaults::category_bar_series_labels(),
@@ -3222,6 +3230,7 @@ mod step_selection_tests {
             }),
             contour: None,
             surface: None,
+            projection: crate::data_config::FieldProjection::Grid,
         });
         let grid = vector(VectorComponents::Grid {
             u: matrix(
@@ -3741,6 +3750,7 @@ mod range_bar_tests {
         // A layer draws one kind of bars.
         let mut bars = ranges("bars");
         bars.render_type = DataRenderType::CategoryBars(CategoryBarSeries {
+            letter: None,
             color: Color::BLACK,
             style: crate::defaults::category_bar_style(),
             labels: crate::defaults::category_bar_series_labels(),
@@ -4433,6 +4443,7 @@ mod hexagonal_tests {
             fill: Some(fill(shading)),
             contour: None,
             surface: None,
+            projection: crate::data_config::FieldProjection::Grid,
         }))
     }
 
@@ -4474,7 +4485,8 @@ mod hexagonal_tests {
                     matrix: matrix(GridLayout::Hexagonal),
                     fill: None,
                     contour: Some(contour()),
-                    surface: None
+                    surface: None,
+                    projection: crate::data_config::FieldProjection::Grid,
                 }
             ))]),
             Err(crate::RuleKind::HexagonalContours)
@@ -4485,7 +4497,8 @@ mod hexagonal_tests {
                     matrix: matrix(GridLayout::Hexagonal),
                     fill: Some(fill(Shading::Flat)),
                     contour: Some(contour()),
-                    surface: None
+                    surface: None,
+                    projection: crate::data_config::FieldProjection::Grid,
                 }
             ))]),
             Err(crate::RuleKind::HexagonalContours)
@@ -4549,6 +4562,130 @@ mod hexagonal_tests {
             three_d.validate_view3d_series(&hex),
             Err(crate::RuleKind::View3dHexagonalGrid),
             "the 3D rules reject it too, whichever runs first"
+        );
+    }
+
+    fn diagonal(layout: GridLayout) -> crate::data_config::FieldSeries {
+        crate::data_config::FieldSeries::new(matrix(layout))
+            .with_fill(Some(fill(Shading::Flat)))
+            .with_projection(crate::data_config::FieldProjection::Diagonal)
+    }
+
+    /// A diagonal field (#663) is a heatmap of a rectangular lattice on
+    /// linear, unbroken axes of a flat rectangular chart; every other
+    /// reading of it is named.
+    #[test]
+    fn a_diagonal_field_names_each_rejection() {
+        use crate::data_config::FieldProjection;
+        assert_eq!(diagonal(GridLayout::Centers).validate_rule(), Ok(()));
+        assert_eq!(diagonal(GridLayout::Edges).validate_rule(), Ok(()));
+        assert_eq!(
+            diagonal(GridLayout::Centers)
+                .with_fill(Some(fill(Shading::Interpolated)))
+                .validate_rule(),
+            Ok(()),
+            "interpolated shading reads the same back-mapped cells"
+        );
+        assert_eq!(
+            diagonal(GridLayout::Hexagonal).validate_rule(),
+            Err(crate::RuleKind::DiagonalHexagonalGrid)
+        );
+        assert_eq!(
+            diagonal(GridLayout::Centers)
+                .with_contour(Some(contour()))
+                .validate_rule(),
+            Err(crate::RuleKind::DiagonalContours)
+        );
+        assert_eq!(
+            diagonal(GridLayout::Centers)
+                .with_fill(None)
+                .with_contour(Some(contour()))
+                .validate_rule(),
+            Err(crate::RuleKind::DiagonalContours)
+        );
+
+        let config = crate::defaults::config();
+        let one = [series(DataRenderType::Field(diagonal(GridLayout::Centers)))];
+        assert_eq!(config.validate_diagonal_series(&one), Ok(()));
+        assert_eq!(config.validate_series(&one), Ok(()));
+        let mut inverted = config.clone();
+        inverted.left_y.inverted = true;
+        inverted.bottom_x.inverted = true;
+        assert_eq!(inverted.validate_diagonal_series(&one), Ok(()));
+        for axis in [0, 1] {
+            let mut log = config.clone();
+            let target = if axis == 0 {
+                &mut log.bottom_x
+            } else {
+                &mut log.left_y
+            };
+            target.scale = AxisScale::Logarithmic;
+            assert_eq!(
+                log.validate_diagonal_series(&one),
+                Err(crate::RuleKind::DiagonalAxes)
+            );
+        }
+        for style in [
+            crate::config::AxisBreakStyle::Continuous,
+            crate::config::AxisBreakStyle::Panels,
+        ] {
+            let mut broken = config.clone();
+            broken.left_y.breaks = Some(crate::config::AxisBreaks {
+                ranges: vec![crate::config::AxisBreak::new(0.2, 0.4)],
+                style,
+                ..crate::defaults::axis_breaks()
+            });
+            assert_eq!(
+                broken.validate_diagonal_series(&one),
+                Err(crate::RuleKind::DiagonalAxes),
+                "{style:?}"
+            );
+        }
+        let mut three_d = config.clone();
+        three_d.set_view_3d(Some(crate::defaults::view3d()));
+        assert_eq!(
+            three_d.validate_diagonal_series(&one),
+            Err(crate::RuleKind::DiagonalChart)
+        );
+        let mut polar = config.clone();
+        polar.set_polar(Some(crate::defaults::polar_options()));
+        assert_eq!(
+            polar.validate_diagonal_series(&one),
+            Err(crate::RuleKind::DiagonalChart)
+        );
+        let grid = [heatmap(GridLayout::Centers, Shading::Flat)];
+        assert_eq!(
+            polar.validate_diagonal_series(&grid),
+            Ok(()),
+            "a grid field keeps its freedoms"
+        );
+        assert!(FieldProjection::default().is_grid());
+    }
+
+    /// A diagonal heatmap writes its projection; a grid one writes nothing
+    /// new, so documents of earlier releases read back unchanged.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_diagonal_heatmap_round_trips() {
+        let grid = heatmap(GridLayout::Centers, Shading::Flat);
+        let json = serde_json::to_value(&grid).unwrap();
+        assert!(json["render_type"]["Heatmap"].get("projection").is_none());
+        assert_eq!(serde_json::from_value::<SeriesConfig>(json).unwrap(), grid);
+
+        let turned = series(DataRenderType::Field(diagonal(GridLayout::Edges)));
+        let json = serde_json::to_value(&turned).unwrap();
+        assert_eq!(json["render_type"]["Heatmap"]["projection"], "Diagonal");
+        assert_eq!(
+            serde_json::from_value::<SeriesConfig>(json).unwrap(),
+            turned
+        );
+
+        let contoured = series(DataRenderType::Field(
+            diagonal(GridLayout::Centers).with_contour(Some(contour())),
+        ));
+        assert!(
+            serde_json::to_value(&contoured).is_err(),
+            "refused, not written as a grid"
         );
     }
 }
@@ -4647,6 +4784,136 @@ mod image_tests {
             three_d.validate_view3d_series(&flat),
             Err(crate::RuleKind::View3dImage),
             "the 3D rules reject it too, whichever runs first"
+        );
+    }
+}
+
+#[cfg(test)]
+mod channel_image_tests {
+    use super::{
+        ChannelImageSeries, DataRenderType, GridLayout, ImageChannel, MatrixOrientation, MatrixRef,
+        SeriesConfig,
+    };
+    use crate::color::Color;
+
+    fn channel(k: usize) -> ImageChannel {
+        ImageChannel::new(
+            MatrixRef {
+                columns: vec![format!("c{k}_0"), format!("c{k}_1")],
+                orientation: MatrixOrientation::ColumnsAreX,
+                grid_layout: GridLayout::Centers,
+            },
+            Color::new(0.0, 1.0, 0.0, 1.0),
+            [0.0, 4095.0],
+        )
+    }
+
+    fn image(channels: Vec<ImageChannel>) -> SeriesConfig {
+        SeriesConfig::new(
+            "img",
+            "x",
+            "y",
+            DataRenderType::ChannelImage(ChannelImageSeries::new(channels)),
+        )
+    }
+
+    /// The rules name an image without channels, channels on different
+    /// lattices, a bad window or gamma, and an opacity past 1 (#662).
+    #[test]
+    fn the_rules_name_each_rejection() {
+        let config = crate::defaults::config();
+        let check =
+            |channels: Vec<ImageChannel>| config.validate_rgb_image_series(&[image(channels)]);
+        assert_eq!(check(vec![channel(0), channel(1)]), Ok(()));
+        assert_eq!(check(vec![]), Err(crate::RuleKind::ImageNoChannels));
+        let mut short = channel(1);
+        short.matrix.columns.pop();
+        assert_eq!(
+            check(vec![channel(0), short]),
+            Err(crate::RuleKind::ImageChannelColumns)
+        );
+        let mut edges = channel(1);
+        edges.matrix.grid_layout = GridLayout::Edges;
+        assert_eq!(
+            check(vec![channel(0), edges]),
+            Err(crate::RuleKind::ImageChannelLattice)
+        );
+        for window in [[1.0, 1.0], [2.0, 1.0], [0.0, f64::INFINITY]] {
+            let mut bad = channel(0);
+            bad.window = window;
+            assert_eq!(
+                check(vec![bad]),
+                Err(crate::RuleKind::ImageChannelWindow),
+                "{window:?}"
+            );
+        }
+        for gamma in [0.0, -1.0, f32::INFINITY, f32::NAN] {
+            assert_eq!(
+                check(vec![channel(0).with_gamma(gamma)]),
+                Err(crate::RuleKind::ImageChannelGamma),
+                "{gamma}"
+            );
+        }
+        let mut opaque = image(vec![channel(0)]);
+        if let DataRenderType::ChannelImage(series) = &mut opaque.render_type {
+            series.opacity = 1.5;
+        }
+        assert_eq!(
+            config.validate_rgb_image_series(&[opaque]),
+            Err(crate::RuleKind::ImageOpacity)
+        );
+    }
+
+    /// Every channel's columns are visited, and the image accessors count
+    /// and name the channels in order.
+    #[test]
+    fn every_channel_is_visited_and_counted() {
+        let series = image(vec![channel(0), channel(1), channel(2)]);
+        let mut visited = Vec::new();
+        series.visit_columns(&mut |id| visited.push(id.to_owned()));
+        for k in 0..3 {
+            assert!(visited.contains(&format!("c{k}_1")), "channel {k}");
+        }
+        assert_eq!(series.render_type.image_grid_count(), 3);
+        assert_eq!(
+            series
+                .render_type
+                .image_grid(2)
+                .map(|m| m.columns[0].as_str()),
+            Some("c2_0")
+        );
+        assert_eq!(series.render_type.image_grid(3), None);
+    }
+
+    /// A channel image round trips, writing a channel's name, gamma and
+    /// visibility only when they differ from the defaults.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_channel_image_round_trips_and_omits_its_defaults() {
+        let plain = image(vec![channel(0)]);
+        let json = serde_json::to_value(&plain).unwrap();
+        let written = &json["render_type"]["ChannelImage"]["channels"][0];
+        for key in ["name", "gamma", "visible"] {
+            assert!(written.get(key).is_none(), "{key} is a default");
+        }
+        assert!(json["render_type"]["ChannelImage"].get("shading").is_none());
+        assert_eq!(serde_json::from_value::<SeriesConfig>(json).unwrap(), plain);
+        let edited = image(vec![
+            channel(0).with_name("DAPI").with_gamma(0.5),
+            channel(1).with_visible(false),
+        ]);
+        let json = serde_json::to_value(&edited).unwrap();
+        assert_eq!(
+            json["render_type"]["ChannelImage"]["channels"][0]["name"],
+            "DAPI"
+        );
+        assert_eq!(
+            json["render_type"]["ChannelImage"]["channels"][1]["visible"],
+            false
+        );
+        assert_eq!(
+            serde_json::from_value::<SeriesConfig>(json).unwrap(),
+            edited
         );
     }
 }

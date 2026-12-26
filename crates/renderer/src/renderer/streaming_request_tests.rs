@@ -15,6 +15,10 @@ mod overlay_layers;
 #[path = "range_link_readiness_tests.rs"]
 mod range_link_readiness;
 
+#[cfg(feature = "network")]
+#[path = "edge_readiness_tests.rs"]
+mod edge_readiness;
+
 #[path = "subplot_tests.rs"]
 mod subplots;
 

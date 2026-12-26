@@ -24,7 +24,8 @@ pub mod layer;
 pub use annotation::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
     AnnotationKind, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap, AxisSpace, BoxStyle,
-    MeasuredText, NoteAlign, PixelSpace, ShapeArea, ShapeStyle,
+    MeasuredText, NoteAlign, PixelSpace, ShapeArea, ShapeStyle, TableAnnotation, TableLine,
+    TableMetrics, TableStyle,
 };
 pub use layer::{
     AnnotationLayer, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, OverlayLayer, Subplot,
@@ -71,15 +72,15 @@ pub use config::{
 pub use data::ColumnId;
 pub use data_config::{
     BarGroups, BoxPlotSeriesLabels, BoxSeries, CategoryBarSeries, CategoryBarSeriesLabels,
-    DataBarBinStyleConfig, DataBarStyleOverride, DataErrorBarPointStyleConfig,
+    ChannelImageSeries, DataBarBinStyleConfig, DataBarStyleOverride, DataErrorBarPointStyleConfig,
     DataErrorBarPointStyleOverride, DataErrorBarStyleConfig, DataLineStyleConfig, DataRenderType,
     DataScatterPointStyleConfig, DataScatterPointStyleOverride, DataScatterStyleConfig, ErrorBars,
-    ErrorRef, FieldSeries, HistogramSeries, LineFill, LineInterpolation, LineOffsets,
-    MAX_CONTOUR_LABEL_ANCHORS, MAX_CONTOUR_LEVELS, ParallelSeries, PointColorMap, PointSizeMap,
-    RadarPolygonSeries, RadarSeriesLabels, RangeBarSeries, RgbImageSeries, ScatterShape,
-    SeriesConfig, SeriesRef, SizeScale, StreamlineArrows, StreamlineSeries, TernarySeries,
-    VectorColorMap, VectorComponents, VectorPivot, VectorScale, VectorSeries, VectorStyle,
-    XySeries,
+    ErrorRef, FieldProjection, FieldSeries, HistogramSeries, ImageChannel, LineFill,
+    LineInterpolation, LineOffsets, MAX_CONTOUR_LABEL_ANCHORS, MAX_CONTOUR_LEVELS, ParallelSeries,
+    PointColorMap, PointSizeMap, RadarPolygonSeries, RadarSeriesLabels, RangeBarSeries,
+    RgbImageSeries, ScatterShape, SeriesConfig, SeriesRef, SizeScale, StreamlineArrows,
+    StreamlineSeries, TernarySeries, VectorColorMap, VectorComponents, VectorPivot, VectorScale,
+    VectorSeries, VectorStyle, XySeries,
 };
 pub use drag::Draggable;
 pub use preset::{AxisPreset, ColorCycle};
@@ -129,6 +130,7 @@ pub mod hierarchy;
 /// kept as readers for documents written before 0.13 (#496).
 pub mod legacy;
 pub mod molecule;
+pub mod network;
 pub mod parallel;
 pub mod polar;
 pub mod polygon;
@@ -147,10 +149,13 @@ pub use feynman::{
     FeynmanVertex, MomentumArrow, MomentumSide, ParticleLine, Propagator, TimeDirection,
     VertexMarker, VertexRole, Wiggle,
 };
-pub use hierarchy::{TreeAxis, TreeDepth, TreeNodeSet, TreeNodes, TreeSeries, TreeShape};
+pub use hierarchy::{
+    TreeAxis, TreeColors, TreeDepth, TreeNodeSet, TreeNodes, TreeSeries, TreeShape,
+};
 pub use molecule::{
     MoleculeBonds, MoleculeColor, MoleculeRepresentation, MoleculeSeries, MoleculeStyle,
 };
+pub use network::{EdgeHead, EdgeSeries};
 pub use parallel::{ParallelAxis, ParallelOptions};
 pub use polar::{
     AngleMap, AngleUnit, GridShape, MAX_POLAR_ARC_PIECES, PolarGeometry, PolarInterpolation,

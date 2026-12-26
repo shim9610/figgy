@@ -124,7 +124,7 @@ impl Renderer {
                 ctx.ensure_mesh_scratch(config, cfg, request.display_scale)?;
             }
             for cfg in vectors() {
-                ctx.ensure_vector_scratch(config, cfg, request.display_scale)?;
+                ctx.ensure_vector_scratch(config, cfg, None, request.display_scale)?;
             }
         }
         let (px, py) = (

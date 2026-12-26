@@ -870,6 +870,7 @@ impl Config {
         };
 
         config.bar_groups = Some(BarGroups {
+            stack_order: crate::data_config::StackOrder::Series,
             mode: chart.mode,
             direction: chart.direction,
             group_width: chart.group_width,
@@ -900,6 +901,7 @@ impl Config {
                 x_segment_column: None,
                 y_segment_column: None,
                 render_type: DataRenderType::CategoryBars(CategoryBarSeries {
+                    letter: None,
                     color: s.color,
                     style: s.style.clone().unwrap_or_else(|| chart.style.clone()),
                     labels: CategoryBarSeriesLabels {
@@ -1330,6 +1332,7 @@ impl Config {
             twin.minor_count = fitted.minor_count;
         }
         config.bar_groups = Some(BarGroups {
+            stack_order: crate::data_config::StackOrder::Series,
             mode: CategoryBarMode::Grouped,
             direction: if horizontal {
                 CategoryBarDirection::Horizontal
@@ -2024,6 +2027,7 @@ mod tests {
         assert_eq!(
             config.bar_groups,
             Some(BarGroups {
+                stack_order: crate::data_config::StackOrder::Series,
                 mode: CategoryBarMode::Stacked,
                 direction: CategoryBarDirection::Horizontal,
                 group_width: 0.5,
@@ -2471,6 +2475,7 @@ mod box_tests {
         assert_eq!(
             config.bar_groups,
             Some(BarGroups {
+                stack_order: crate::data_config::StackOrder::Series,
                 mode: CategoryBarMode::Grouped,
                 direction: CategoryBarDirection::Horizontal,
                 group_width: 0.5,

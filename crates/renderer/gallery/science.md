@@ -110,7 +110,7 @@ A 400 kb window of chromosome 7 on a genomic x axis (#665): gene models from exi
 
 <a href="../examples/phylo_tree.rs"><img src="../assets/gallery-phylo-tracks.png" alt="Dated phylogeny of 48 genomes with region and mutation tracks" width="760"></a>
 
-A dated phylogeny of 48 synthetic genomes (#664) from existing parts: a tree series (#646) with each node at its date on a calendar axis, the tip names as the leaf axis' categories, and one clade collapsed into a wedge. Two tracks docked beside the tips (#647) share the leaf axis: the sampling region as a one-column tile matrix and the mutation count from the root as bars. The host gives the nodes in pre-order and the tracks' rows in the same leaf order, so they line up.
+A dated phylogeny of 48 synthetic genomes (#664) from existing parts: a tree series (#646) with each node at its date on a calendar axis, the tip names just past the deepest tip with dotted leaders from each tip (`TreeSeries::tip_leaders`; the names are the leaf categories on the right axis, its `cross_at` set to the latest date and its labels on that line), each branch in its region's colour (`TreeSeries::node_colors`, codes the host gives per node), and one clade collapsed into a wedge in its colour. Two tracks docked beside the tips (#647) share the leaf axis: the sampling region as a one-column tile matrix and the mutation count from the root as bars. The host gives the nodes in pre-order and the tracks' rows in the same leaf order, so they line up.
 
 **Code:** [phylo_tree.rs](../examples/phylo_tree.rs), `rectangular`
 
@@ -122,7 +122,7 @@ A dated phylogeny of 48 synthetic genomes (#664) from existing parts: a tree ser
 
 <a href="../examples/phylo_tree.rs"><img src="../assets/gallery-phylo-circular.png" alt="The same tree drawn as a circular tree" width="760"></a>
 
-The same tree on a polar chart: the dates along the radius, the tip names round the rim, the elbows as arcs.
+The same tree on a polar chart, its branches coloured by region: the dates along the radius, the tip names round the rim with leaders out to it, the elbows as arcs.
 
 **Code:** [phylo_tree.rs](../examples/phylo_tree.rs), `circular`
 
@@ -262,6 +262,30 @@ The same patients' change in the sum of target lesions at each scan (#683). Each
 
 **Run:** `cargo run --locked -p figgy-renderer --example clinical_trials -- target/clinical-trials`
 
+## Kaplan-Meier survival
+
+<a href="../examples/survival_forest.rs"><img src="../assets/gallery-kaplan-meier.png" alt="Kaplan-Meier survival of two trial arms with a number-at-risk table" width="760"></a>
+
+Two synthetic arms of 120 patients (#655). The host computes each arm's Kaplan-Meier estimate: a `StepPost` line series per arm and a marker series of crosses at the censored patients. The number at risk every six months is one table annotation (`AnnotationKind::Table`) under the time axis: each cell is centred on its month, a cell zoomed out of view is not drawn, and the fitted layout keeps room for the table past the axis title.
+
+**Code:** [survival_forest.rs](../examples/survival_forest.rs), `kaplan_meier`
+
+**Theme:** the documented look (`Theme::default()`), with the arms' colours
+
+**Run:** `cargo run --locked -p figgy-renderer --example survival_forest -- target/survival-forest`
+
+## Forest plot
+
+<a href="../examples/survival_forest.rs"><img src="../assets/gallery-forest.png" alt="Forest plot of nine studies' hazard ratios with estimate and weight columns" width="760"></a>
+
+Nine synthetic studies and their pooled estimate (#676) on a logarithmic hazard-ratio axis with labelled extra ticks. The intervals are one line series broken by NaN, the estimates a square marker series on a categorical study axis, the pooled estimate a polygon annotation and the line of no effect a reference line. The ratios and the weights are a table annotation right of the plot, one column per line, each cell on its study's row.
+
+**Code:** [survival_forest.rs](../examples/survival_forest.rs), `forest`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked -p figgy-renderer --example survival_forest -- target/survival-forest`
+
 ## Clustered heatmap
 
 <a href="../examples/bio_matrices.rs"><img src="../assets/gallery-clustered-heatmap.png" alt="Clustered heatmap of 30 genes in 16 samples with dendrograms and sample strips" width="760"></a>
@@ -288,12 +312,24 @@ One synthetic tumour's single base substitutions in the 96 trinucleotide context
 
 ## Multiple sequence alignment
 
-<a href="../examples/bio_matrices.rs"><img src="../assets/gallery-msa.png" alt="Multiple sequence alignment of 24 protein sequences coloured by residue with a conservation track" width="760"></a>
+<a href="../examples/bio_matrices.rs"><img src="../assets/gallery-msa.png" alt="Multiple sequence alignment of 24 protein sequences with residue letters coloured by residue, and a conservation track" width="760"></a>
 
-24 synthetic sequences of a protein family over 120 alignment columns (#672): a dense tile matrix whose glyph column is the host's residue code, one glyph per amino acid coloured by property class in the manner of the ClustalX scheme, and a gap's code past the glyph table, so it leaves the background cell. The host's conservation score (the share of the column's most common residue) is a step line with a fill in a track docked above the alignment (#647). The x axis prints columns from 1 through its unit. Residue letters inside the cells wait for the letter glyphs of #671.
+24 synthetic sequences of a protein family over 120 alignment columns (#672): a dense tile matrix whose glyph column is the host's residue code, one glyph per amino acid coloured by property class in the manner of the ClustalX scheme, and a gap's code past the glyph table, so it leaves the background cell. The host's conservation score (the share of the column's most common residue) is a step line with a fill in a track docked above the alignment (#647). The x axis prints columns from 1 through its unit. The residue letters are a second tile matrix over the same code column, with `TileShape::Letter` glyphs in dark ink: each letter is as tall as its cell and hidden where the cell is shorter than `letter_min_px`.
 
 **Code:** [bio_matrices.rs](../examples/bio_matrices.rs), `alignment`
 
 **Theme:** the documented look (`Theme::default()`), with the residue colours
 
 **Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`
+
+## Sequence logo
+
+<a href="../examples/sequence_logo.rs"><img src="../assets/gallery-sequence-logo.png" alt="Sequence logo of a 16-position transcription factor binding motif" width="760"></a>
+
+A synthetic transcription factor motif of 16 positions (#671). The host computes each position's information content (2 bits minus the entropy of its base frequencies) and each base's height, its frequency times that content. Each base is one category bar series whose bars draw its letter (`CategoryBarSeries::letter`), stretched to the bar, and the group stacks each position's bars by size (`StackOrder::Ascending`), so the most frequent base stands on top. Picks, the highlight and the value labels are the bars'.
+
+**Code:** [sequence_logo.rs](../examples/sequence_logo.rs)
+
+**Theme:** the documented look (`Theme::default()`), with the bases' conventional colours
+
+**Run:** `cargo run --locked -p figgy-renderer --example sequence_logo -- target/sequence-logo`
