@@ -69,3 +69,27 @@ A 120-run hyperparameter sweep across six axes (two of them logarithmic), each r
 **Theme:** the `midnight` family
 
 **Run:** `cargo run --locked -p figgy-renderer --example parallel -- target/parallel`
+
+## Manhattan plot
+
+<a href="../examples/manhattan_qq.rs"><img src="../assets/gallery-manhattan.png" alt="Manhattan plot of a genome-wide association study" width="760"></a>
+
+A synthetic genome-wide association study of 1,000,000 SNPs over GRCh38's chromosomes 1–22 and X on a genomic x axis (#645): each SNP is a chromosome index and a position, the host splits the rows by chromosome parity into two marker series for the alternating colours, and reference lines mark genome-wide (5 × 10⁻⁸) and suggestive (10⁻⁵) significance.
+
+**Code:** [manhattan_qq.rs](../examples/manhattan_qq.rs), `manhattan`
+
+**Theme:** the `gallery` family, with a two-blue palette
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example manhattan_qq -- target/manhattan-qq`
+
+## QQ plot
+
+<a href="../examples/manhattan_qq.rs"><img src="../assets/gallery-qq.png" alt="QQ plot of the association p-values" width="760"></a>
+
+The same study's observed −log10 p against the expected uniform quantiles, both computed and sorted by the host, with the y = x line as a two-row line series.
+
+**Code:** [manhattan_qq.rs](../examples/manhattan_qq.rs), `qq`
+
+**Theme:** the `gallery` family
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example manhattan_qq -- target/manhattan-qq`
