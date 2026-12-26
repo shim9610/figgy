@@ -698,6 +698,72 @@ fn a_box_override_restyles_its_categorys_violin() {
     assert!(span_at(&img, &chart, direction, 2, 50.0, 1.0, is_red).is_some());
 }
 
+/// A box override's own violin style (#796) outlines one category's violin
+/// in its colour and width, over the box style's outline, and its fill
+/// wins over the override's colour; the other violins keep the series'
+/// halves. At 1x and 2x.
+#[test]
+fn a_violin_override_outlines_and_fills_one_category() {
+    let mut r = renderer();
+    let direction = CategoryBarDirection::Vertical;
+    let chart = chart(direction);
+    let mut series = violin_series("v", ViolinBody::Symmetric(half("sym", RED)), 0.0);
+    let DataRenderType::BoxPlot(BoxSeries { overrides, .. }) = &mut series.render_type else {
+        unreachable!()
+    };
+    let thick = ViolinStyle::new()
+        .with_outline(true)
+        .with_outline_width(4.0)
+        .with_outline_color(BLUE);
+    *overrides = Some(vec![
+        // A box style outline the violin style replaces.
+        BoxPlotOverride::new(BoxPlotTarget::new("b", "v"))
+            .with_style(Some(
+                flat_style()
+                    .with_outline(true)
+                    .with_outline_width(1.0)
+                    .with_outline_color(ORANGE),
+            ))
+            .with_violin(Some(thick)),
+        BoxPlotOverride::new(BoxPlotTarget::new("c", "v"))
+            .with_color(Some(BLUE))
+            .with_violin(Some(
+                ViolinStyle::new().with_fill(Some(CYAN)).with_outline(false),
+            )),
+    ]);
+    for scale in [1.0f32, 2.0] {
+        let img = r
+            .export_rgba(
+                renderer::ExportSource::chart(&chart, std::slice::from_ref(&series)),
+                renderer::ExportOptions::panel(scale),
+            )
+            .block_on()
+            .unwrap();
+        let at = |k, pred| span_at(&img, &chart, direction, k, 50.0, scale, pred);
+        // a: the series' half, unoutlined.
+        assert!(at(0, is_red).is_some());
+        assert_eq!(at(0, is_blue), None);
+        // b: red fill inside a 4 px blue ring, no orange.
+        let (centre, full) = member(&chart, direction, 1, scale);
+        let ring = at(1, is_blue).expect("outline");
+        let fill = at(1, is_red).expect("fill");
+        assert!(
+            (ring.1 as f32 - (centre + full)).abs() <= 2.5 * scale,
+            "{scale}x {ring:?}"
+        );
+        let width = fill.0 as f32 - ring.0 as f32;
+        assert!(
+            (width - 4.0 * scale).abs() <= 1.5 * scale,
+            "{scale}x: a ring {width} px wide"
+        );
+        assert_eq!(at(1, is_orange), None);
+        // c: the violin style's fill over the override's colour.
+        assert!(at(2, is_cyan).is_some());
+        assert_eq!(at(2, is_blue), None);
+        assert_eq!(at(2, is_red), None);
+    }
+}
+
 /// A violin without a record draws no box, and an outline draws round the
 /// body; the series validates without its `y_column`.
 #[test]

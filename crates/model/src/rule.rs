@@ -323,6 +323,7 @@ rule_kinds! {
         ExtraTickValue => "an extra tick needs a finite value",
         ExtraTickText => "an extra tick's text is out of the rich text limits",
         StreamedExtraTicks => "extra ticks are not drawn on a streamed chart; streamed sources are not supported",
+        StreamedAxisPlace => "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
         BreakCategorical => "a categorical axis cannot be broken",
         BreakCount => "an axis can cut out at most three ranges",
         BreakRange => "a cut range needs finite bounds with from < to",
@@ -428,6 +429,7 @@ rule_kinds! {
         RangeBarLabelFormat => "range bar labels need 0..=6 decimals and a one-line suffix of at most 24 characters",
         RangeBarLabel => "a range bar label is one line of at most 160 characters",
         RangeBarContrastInk => "a range bar's contrast ink colours must be opaque",
+        RangeBarOverrideColor => "a range bar override's colour needs the series' RangeColor::Single: direction, state and row colours stay the series' own",
         ContrastInkSeries => "only range bar labels take contrast ink",
         CategoryBandsFill => "a category band fill has every channel in 0..=1",
         RangeLinkBars => "a range link series names a range bar series of its own layer",
@@ -2027,6 +2029,10 @@ mod tests {
                 "extra ticks are not drawn on a streamed chart; streamed sources are not supported",
             ),
             (
+                RuleKind::StreamedAxisPlace,
+                "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
+            ),
+            (
                 RuleKind::BreakCategorical,
                 "a categorical axis cannot be broken",
             ),
@@ -2427,6 +2433,10 @@ mod tests {
             (
                 RuleKind::RangeBarContrastInk,
                 "a range bar's contrast ink colours must be opaque",
+            ),
+            (
+                RuleKind::RangeBarOverrideColor,
+                "a range bar override's colour needs the series' RangeColor::Single: direction, state and row colours stay the series' own",
             ),
             (
                 RuleKind::ContrastInkSeries,

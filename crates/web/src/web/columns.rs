@@ -279,7 +279,10 @@ impl ChartCtx<'_> {
     /// monotonic chart's legend, written now through its editor (#468,
     /// #271), with the config it replaced. The renderer removes the series
     /// that read the column with the column.
-    fn legend_before_removal(&mut self, id: &str) -> Result<LegendEdit, JsValue> {
+    fn legend_before_removal(
+        &mut self,
+        removed: &dyn Fn(&str) -> bool,
+    ) -> Result<LegendEdit, JsValue> {
         // The general chart's legend follows its cascade whether or not it
         // is shown, so it is current when a monotonic chart ends.
         let config = self
@@ -293,7 +296,7 @@ impl ChartCtx<'_> {
                 .chart(self.c.chart_id)
                 .map(|chart| chart.series())
                 .map_err(js_err)?,
-            id,
+            removed,
             self.c.legend_auto_managed,
         )?
         .map(|next| (config.clone(), next));
@@ -312,7 +315,7 @@ impl ChartCtx<'_> {
                     .monotonic_chart_ref(monotonic)
                     .map(|chart| chart.series())
                     .map_err(js_err)?,
-                id,
+                removed,
                 self.c.legend_auto_managed,
             )? {
                 let previous = previous.clone();
@@ -355,6 +358,54 @@ impl FiggyPage {
         if self.renderer.logical_column(id).is_none() {
             return Ok(false);
         }
+        let removed = self.remove_page_columns_with(&|column| column == id, |renderer| {
+            renderer.remove_column(id).map(usize::from)
+        })?;
+        if removed == 0 {
+            return Ok(false);
+        }
+        if self.renderer.pool().slot(id).is_some() {
+            return Err(web_error(
+                "internal",
+                "internal: the renderer reported a removed column that is still in the pool",
+            ));
+        }
+        Ok(true)
+    }
+
+    /// Remove columns `ids` from the page in one renderer transaction
+    /// (#794), with [`Self::remove_page_column`]'s cascade and legend
+    /// edits, each chart's legend edited once. All or nothing: an id twice,
+    /// a reserved column or a streamed source refuses the call. Returns how
+    /// many of the ids were registered and removed.
+    pub(crate) fn remove_page_columns(&mut self, ids: &[&str]) -> Result<usize, JsValue> {
+        if !ids
+            .iter()
+            .any(|id| self.renderer.logical_column(id).is_some())
+        {
+            // Nothing registered: the renderer still refuses an id twice.
+            return self.renderer.remove_columns(ids).map_err(js_err);
+        }
+        let removed = self
+            .remove_page_columns_with(&|column| ids.contains(&column), |renderer| {
+                renderer.remove_columns(ids)
+            })?;
+        if ids.iter().any(|id| self.renderer.pool().slot(id).is_some()) {
+            return Err(web_error(
+                "internal",
+                "internal: the renderer reported a removed column that is still in the pool",
+            ));
+        }
+        Ok(removed)
+    }
+
+    /// The legend edits of every chart for the columns `removed`
+    /// recognizes, then `remove`; every edit is undone when either fails.
+    fn remove_page_columns_with(
+        &mut self,
+        removed: &dyn Fn(&str) -> bool,
+        remove: impl FnOnce(&mut renderer::Renderer) -> renderer::Result<usize>,
+    ) -> Result<usize, JsValue> {
         // One edit per chart: the one `Vec` this call names, sized by the
         // charts on the page.
         let mut edits = Vec::new();
@@ -363,7 +414,7 @@ impl FiggyPage {
         for index in 0..self.charts.len() {
             // A radial chart draws no column: its edit changes nothing.
             let edit = match self.chart_at(index) {
-                Some(mut chart) => chart.legend_before_removal(id),
+                Some(mut chart) => chart.legend_before_removal(removed),
                 None => Ok(LegendEdit {
                     general: None,
                     shown: None,
@@ -395,12 +446,12 @@ impl FiggyPage {
                 }
             }
         }
-        let removed = match failed {
+        let result = match failed {
             Some(error) => Err(error),
-            None => self.renderer.remove_column(id).map_err(js_err),
+            None => remove(&mut self.renderer).map_err(js_err),
         };
-        let removed = match removed {
-            Ok(removed) => removed,
+        match result {
+            Ok(count) => Ok(count),
             Err(error) => {
                 // Every chart's document goes back as it was.
                 for (index, edit) in edits.into_iter().enumerate() {
@@ -408,19 +459,9 @@ impl FiggyPage {
                         chart.undo_legend_edit(edit)?;
                     }
                 }
-                return Err(error);
+                Err(error)
             }
-        };
-        if !removed {
-            return Ok(false);
         }
-        if self.renderer.pool().slot(id).is_some() {
-            return Err(web_error(
-                "internal",
-                "internal: the renderer reported a removed column that is still in the pool",
-            ));
-        }
-        Ok(true)
     }
 }
 
@@ -516,7 +557,7 @@ impl ChartCtx<'_> {
 fn legend_after_removal(
     config: &renderer::Config,
     series: &[SeriesConfig],
-    id: &str,
+    removed: &dyn Fn(&str) -> bool,
     auto_managed: bool,
 ) -> Result<Option<renderer::Config>, JsValue> {
     let mut keep = Vec::new();
@@ -524,7 +565,7 @@ fn legend_after_removal(
     keep.extend(
         series
             .iter()
-            .map(|cfg| !referenced_columns(cfg).contains(&id)),
+            .map(|cfg| !referenced_columns(cfg).into_iter().any(removed)),
     );
     if keep.iter().all(|keep| *keep) {
         return Ok(None);

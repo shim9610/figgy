@@ -3339,6 +3339,7 @@ export class FiggyChartElement extends HTMLElement {
     return this.#mutateChart("updateRegisterColumnF64", id, data);
   }
   removeColumn(id) { return this.#mutateChart("removeColumn", id); }
+  removeColumns(ids) { return this.#mutateChart("removeColumns", ids); }
   setSeriesLabel(seriesId, label) { return this.#mutateChart("setSeriesLabel", seriesId, label); }
   removeSeries(seriesId) { return this.#mutateChart("removeSeries", seriesId); }
   autoFitX(column, padding) { return this.#mutateChart("autoFitX", column, padding); }
