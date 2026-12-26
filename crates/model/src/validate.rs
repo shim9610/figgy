@@ -1317,6 +1317,7 @@ mod error_tests {
     /// Energy levels and Feynman diagrams are drawn from the configuration,
     /// so they refuse a row set to highlight by name (#651).
     #[test]
+    #[cfg(all(feature = "helpers", feature = "energy_levels", feature = "feynman"))]
     fn cpu_drawn_series_refuse_highlighted_rows() {
         let config = crate::Config::default();
         for series in [

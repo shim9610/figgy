@@ -202,7 +202,7 @@ pub(crate) fn create_bar_pipeline(
 /// slots: every value is read from the pool by lane base, so one pipeline
 /// serves every lane format.
 #[allow(clippy::too_many_arguments)]
-#[cfg(any(test, feature = "bar"))]
+#[cfg(feature = "bar")]
 pub(crate) fn create_bar_highlight_pipeline(
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,
