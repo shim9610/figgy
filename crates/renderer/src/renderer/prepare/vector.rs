@@ -594,11 +594,18 @@ impl PrepareContext<'_> {
             _ => {}
         }
         words[3] = flags;
-        // A straight edge is one instance; a bent one its pieces.
-        let pieces = if edges.bend == 0.0 {
-            1
-        } else {
+        // A straight edge without a head is one instance. A straight edge
+        // with a head is two, its shaft and its head, so the shaft's quad
+        // is as wide as the stroke rather than the head along the whole
+        // edge. A bent edge is its pieces.
+        let pieces = if edges.bend != 0.0 {
             vector_render::EDGE_BEND_PIECES
+        } else if flags & (vector_render::EDGE_FLAG_HEAD_ARROW | vector_render::EDGE_FLAG_HEAD_BAR)
+            != 0
+        {
+            2
+        } else {
+            1
         };
         words[7] = pieces;
         params.width_px = edges.width_px * scale;

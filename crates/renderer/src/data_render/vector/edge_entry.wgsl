@@ -1,10 +1,12 @@
 // Entry layer, edge form (#669): the edge draw and the edge pick.
 //
 // Instance `p·e + k` draws piece `k` of edge `e`, `p = edge_pieces()`. A
-// straight edge is one piece: the arrow glyph from its cut source end to
-// its cut target end, with its head. A bent edge is `EDGE_BEND_PIECES`
-// shaft pieces along its curve up to the head's base, and one more piece,
-// the head alone, along the curve's tangent at the target. Each piece is
+// straight edge without a head is one piece: the glyph's shaft from its
+// cut source end to its cut target end. Any other edge is `p - 1` shaft
+// pieces along its curve up to the head's base (one for a straight edge,
+// `EDGE_BEND_PIECES` for a bent one), and one more piece, the head alone,
+// along the curve's tangent at the target, so no shaft quad is as wide as
+// the head. Each piece is
 // one oriented quad (`arrow_quad_corner`) whose fragments take the glyph's
 // signed distance, so edges are analytic at any zoom. The head is the
 // arrow's triangle, or a bar (`EDGE_FLAG_HEAD_BAR`) across the end,
@@ -68,7 +70,7 @@ fn edge_piece_on(path: EdgePath, width: f32, k: u32) -> EdgePiece {
     }
     let pieces = edge_pieces();
     if (pieces <= 1u) {
-        // Straight: the whole edge and its head in one glyph.
+        // Straight without a head: the whole edge in one glyph.
         piece.tail = path.a;
         piece.tip = path.b;
         piece.head_length = head;
@@ -77,8 +79,10 @@ fn edge_piece_on(path: EdgePath, width: f32, k: u32) -> EdgePiece {
         piece.valid = true;
         return piece;
     }
-    // Bent: the shaft runs to the head's base along the curve.
-    let shaft_end = 1.0 - head / max(path.length, 1e-6);
+    // The shaft runs along the curve to the head's base: an arrow's
+    // length, or a bar's thickness, back from the tip.
+    let back = select(head, head / 3.0, kind == 2.0);
+    let shaft_end = 1.0 - back / max(path.length, 1e-6);
     if (k + 1u < pieces) {
         let n = f32(pieces - 1u);
         piece.tail = edge_curve(path, shaft_end * f32(k) / n);

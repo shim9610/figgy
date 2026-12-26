@@ -804,9 +804,12 @@ width column `w`. The form keeps its table in the grid table (binding 1),
 node radius, the gap, the bend, the pieces per edge, the node size map and
 the width map. `edge_path` cuts each end at the node's marker radius plus
 the gap plus half the stroke (the round cap; the target skips it under a
-head). A straight edge is one instance: the arrow glyph from cut end to cut
-end. A bent edge (`bend` > 0, a quadratic curve bowing to the right of its
-direction) is `EDGE_BEND_PIECES` = 16 shaft instances and one head
+head). A straight edge without a head is one instance: the glyph's shaft
+from cut end to cut end. A straight edge with a head is two, its shaft up
+to the head's base (an arrow's length or a bar's thickness back from the
+tip) and the head alone, so the shaft's quad is as wide as the stroke, not
+the head. A bent edge (`bend` > 0, a quadratic curve bowing to the right of
+its direction) is `EDGE_BEND_PIECES` = 16 shaft instances and one head
 instance along the tangent at the target, so `count` is edges × pieces.
 `vs_edge_selected` redraws the selected edge's instances in the selection
 colour, `line_width_px` wider. `pick_vector_edge` lays each edge out once
