@@ -435,3 +435,58 @@ fn lifted_label_matches(r: &mut RadialCache, c: &RadialChart) {
         );
     }
 }
+
+/// A windowed annotation layer answers the pointer across the whole chart,
+/// as the whole chart's layer does: a host may hit-test the last frame's
+/// layer after a scroll moved the shown part past its window (#615).
+#[test]
+fn a_windowed_annotation_layer_answers_across_the_chart() {
+    let mut r = cache(None);
+    let c = chart();
+    for scale in [1.0, 2.0] {
+        let frame = r.prepare(&c, SIZE, scale).unwrap();
+        let full = r
+            .prepare_frame_annotations(&frame, &c, crate::layout::SnapGuides::NONE)
+            .unwrap();
+        let (w, h) = frame.size();
+        let hits = |layer: &crate::annotation::BoundedAnnotationFrame| {
+            let map = layer.annotations();
+            (0..SIZE.1)
+                .step_by(2)
+                .flat_map(|y| (0..SIZE.0).step_by(2).map(move |x| [x as f32, y as f32]))
+                .map(|at| {
+                    map.hit_test(at)
+                        .and_then(|id| map.element(id))
+                        .map(|e| e.index)
+                })
+                .collect::<Vec<_>>()
+        };
+        let want = hits(&full);
+        assert!(
+            want.iter().any(Option::is_some),
+            "the fixture's arrow answers"
+        );
+        for window in [
+            Rect {
+                x: 0,
+                y: 0,
+                width: 64,
+                height: 64,
+            },
+            Rect {
+                x: w - 64,
+                y: h - 64,
+                width: 64,
+                height: 64,
+            },
+        ] {
+            let f = r
+                .prepare_visible(&c, SIZE, scale, window, crate::layout::SnapGuides::NONE)
+                .unwrap();
+            let layer = r
+                .prepare_frame_annotations(&f, &c, crate::layout::SnapGuides::NONE)
+                .unwrap();
+            assert!(hits(&layer) == want, "{scale}x {window:?}");
+        }
+    }
+}

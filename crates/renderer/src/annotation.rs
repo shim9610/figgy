@@ -1058,6 +1058,11 @@ pub struct BoundedAnnotationFrame {
 #[cfg(feature = "map")]
 /// The whole of a chart of `size` physical pixels, as a window.
 pub(crate) fn whole(size: (u32, u32)) -> crate::layout::Rect {
+    whole_window(size)
+}
+
+#[cfg(any(feature = "radial", feature = "map"))]
+fn whole_window(size: (u32, u32)) -> crate::layout::Rect {
     crate::layout::Rect {
         x: 0,
         y: 0,
@@ -1409,7 +1414,19 @@ impl RadialAnnotationCache {
                 };
                 // Never written in place: a frame still drawn holds the
                 // previous layer.
-                let map = place_marks(&key.request(), &mut self.marks, mark_gpu, false, admit)?;
+                let mut map = place_marks(&key.request(), &mut self.marks, mark_gpu, false, admit)?;
+                // A pointer reaches the items across the whole chart, as on
+                // a frame of the whole chart: a window cuts only what is
+                // drawn (#615), and a host may hit-test the last frame's
+                // layer after a scroll moved the shown part past it.
+                if window != whole_window(size) && map.reach.width > 0.0 {
+                    map.reach = RectF {
+                        x: 0.0,
+                        y: 0.0,
+                        width: size.0 as f32 / scale,
+                        height: size.1 as f32 / scale,
+                    };
+                }
                 // The radial space has no value axes: a span is skipped
                 // with a warning and the layer has no underlay.
                 self.marks.underlay = None;
