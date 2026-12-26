@@ -83,6 +83,17 @@ fn range_polar_bar(row: u32, resolved: ResolvedBarStyle) -> RangePolar {
     // sector arc from −a1, brought into [0, 2π).
     let arc_start = -a1 - floor(-a1 / TAU) * TAU;
     let r = min(min(max(resolved.finish.x, 0.0), (r_outer - r_inner) * 0.5), span * r_outer * 0.5) / r_outer;
+    // The ends along the value axis as their own values give them, for the
+    // half-open test of `range_polar_coverage`: a bar's end and the next
+    // bar's start from the same value are the same bits, so bars that meet
+    // tile without a gap or an overlap at any width. Angles (horizontal
+    // bars) are the polar angles brought into [0, 2π); radii (vertical
+    // bars) are the render-pixel radii.
+    let ends = select(
+        vec2<f32>(r_inner, r_outer),
+        vec2<f32>(range_polar_turn(min(arcs.x, arcs.y) / ring), range_polar_turn(max(arcs.x, arcs.y) / ring)),
+        horizontal,
+    );
     out.ends.valid = true;
     out.ends.position = position;
     out.ends.start = v0;
@@ -90,7 +101,7 @@ fn range_polar_bar(row: u32, resolved: ResolvedBarStyle) -> RangePolar {
     out.shape = CategoryBar(
         true,
         range_sector_bounds(centre, r_inner, r_outer, arc_start, span),
-        vec4<f32>(0.0),
+        vec4<f32>(ends, 0.0, 0.0),
         0u,
         abs(along.y - along.x),
         true,
@@ -98,6 +109,11 @@ fn range_polar_bar(row: u32, resolved: ResolvedBarStyle) -> RangePolar {
         vec4<f32>(arc_start, span, r, r),
     );
     return out;
+}
+
+/// `a` brought into [0, 2π).
+fn range_polar_turn(a: f32) -> f32 {
+    return a - floor(a / TAU) * TAU;
 }
 
 /// The bounding box `(x0, y0, x1, y1)` of the annular sector between
@@ -123,18 +139,20 @@ fn range_sector_bounds(centre: vec2<f32>, r_inner: f32, r_outer: f32, start: f32
 /// A polar body vertex: the sector's bounding quad, one pixel past it,
 /// with `fill`, outline and material as a body vertex has. The sector's arc
 /// rides in `radii` and its centre and radii in `progress`, which a polar
-/// bar has no use for (`range_polar_shape` reads them back).
+/// bar has no use for (`range_polar_shape` reads them back); its exact ends
+/// along the value axis in `radii.w` and `metrics.w`
+/// (`range_polar_coverage`).
 fn range_polar_vertex(vi: u32, row: u32, shape: CategoryBar, resolved: ResolvedBarStyle, fill: vec4<f32>) -> RangeVsOut {
     var out = range_vs_empty();
     out.draws = RANGE_DRAW_BODY;
     out.rect = shape.rect;
-    out.radii = shape.arc;
+    out.radii = vec4<f32>(shape.arc.xyz, shape.radii.x);
     out.progress = shape.wedge;
     out.fill = fill;
     out.outline_color = resolved.border_color_premul;
     out.material = resolved.material;
     let seed = (category_params.seed ^ (row * 2654435761u)) % 4096u;
-    out.metrics = vec4<f32>(resolved.border_width_px, resolved.finish.y, f32(seed), 0.0);
+    out.metrics = vec4<f32>(resolved.border_width_px, resolved.finish.y, f32(seed), shape.radii.y);
     if (!shape.valid) {
         return out;
     }
@@ -146,12 +164,64 @@ fn range_polar_vertex(vi: u32, row: u32, shape: CategoryBar, resolved: ResolvedB
 
 /// The sector a polar fragment covers (`range_polar_vertex`).
 fn range_polar_shape(in: RangeVsOut) -> CategoryBar {
-    return CategoryBar(true, in.rect, vec4<f32>(0.0), 0u, 0.0, true, in.progress, in.radii);
+    return CategoryBar(true, in.rect, vec4<f32>(0.0), 0u, 0.0, true, in.progress, in.radii.xyzz);
+}
+
+/// The `(body, outline)` coverage of a polar body over the pixel at `p`,
+/// four samples as `category_coverage` takes them. Along the value axis a
+/// sample is inside by a half-open test against the bar's exact ends
+/// (`[start, end)` in angle or radius), so bars that meet end to start
+/// claim each sample once, however narrow: a million intervals round a
+/// ring leave no gap where the sector's edge lines, built from sines and
+/// cosines of each bar's own angles, would disagree at their shared end.
+/// Across, and for the outline band and rounded corners wider than half a
+/// pixel, the sector's distance decides as for a rose wedge.
+fn range_polar_coverage(in: RangeVsOut) -> vec2<f32> {
+    let bar = range_polar_shape(in);
+    let band = in.metrics.x;
+    let centre = in.progress.xy;
+    let r_outer = in.progress.z;
+    let r_inner = in.progress.w * r_outer;
+    let horizontal = category_params.horizontal != 0u;
+    let ends = vec2<f32>(in.radii.w, in.metrics.w);
+    let full = in.radii.y >= TAU;
+    let rounded = in.radii.z * r_outer >= 0.5;
+    var coverage = 0.0;
+    var outline = 0.0;
+    for (var y = 0u; y < 2u; y = y + 1u) {
+        for (var x = 0u; x < 2u; x = x + 1u) {
+            let sample = category_bar_sample(in.local + (vec2<f32>(f32(x), f32(y)) + 0.5) * 0.5 - 0.5, bar);
+            let q = sample - centre;
+            let r = length(q);
+            let d = category_wedge_distance(sample, bar);
+            var inside = false;
+            if (horizontal) {
+                // Along the angle the half-open test (the pixel frame has
+                // y down: the polar angle is the negated screen angle);
+                // across, the lane's radii.
+                let t = range_polar_turn(-atan2(q.y, q.x));
+                let after_start = t >= ends.x;
+                let before_end = t < ends.y;
+                let wraps = ends.y < ends.x;
+                let along = full || select(after_start && before_end, after_start || before_end, wraps);
+                inside = along && r >= r_inner && r <= r_outer;
+            } else {
+                // Along the radius the half-open test; across, the slot's
+                // angular edges alone.
+                let slot = edges(q / r_outer, category_wedge_sector(bar)).z;
+                inside = r >= ends.x && r < ends.y && slot <= 0.0;
+            }
+            inside = inside && (!rounded || d <= 0.0);
+            coverage = coverage + select(0.0, 0.25, inside);
+            outline = outline + select(0.0, 0.25, inside && d >= -band && band > 0.0);
+        }
+    }
+    return vec2<f32>(coverage, outline);
 }
 
 /// A polar body's colour: the sector's coverage, then the body's shading.
 fn range_polar_color(in: RangeVsOut) -> vec4<f32> {
-    let cover = category_coverage(in.local, range_polar_shape(in), in.metrics.x);
+    let cover = range_polar_coverage(in);
     if (cover.x <= 0.0) {
         return vec4<f32>(0.0);
     }

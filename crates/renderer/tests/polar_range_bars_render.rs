@@ -369,8 +369,12 @@ fn a_million_intervals_draw() {
     let img = export(&mut r, &chart, &[series], 1.0);
     harness::save_png("polar_range_bars_million", &img);
     let config = chart.config().clone();
-    for angle in (0..36).map(|k| f64::from(k) * 10.0 + 3.0) {
-        for lane in [1.0, 2.0] {
+    // Every pixel inside each ring, every half degree round it and across
+    // the middle of its lane: the intervals meet end to start, so none is
+    // left out (on WARP, whose sines are coarse, the sectors' edge lines
+    // left most pixels empty before the ends were tested exactly).
+    for angle in (0..720).map(|k| f64::from(k) * 0.5 + 0.25) {
+        for lane in [0.8, 1.0, 1.2, 1.8, 2.0, 2.2] {
             // Each interval is far under a pixel wide: its coverage
             // blends with its neighbours', so the ring is red, not pure.
             let p = probe(&img, at(&config, angle, lane), 1.0);

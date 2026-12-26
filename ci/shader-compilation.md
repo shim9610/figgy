@@ -4815,6 +4815,29 @@ after; min–max over the variants): polar range bar draw 94–119 ms
 typed pick 52–61 ms (rectangular 77–440); the genomic polar draw
 100–176 ms, its picked bar 59–129 ms, its pick 57–62 ms; each new module
 16–34 ms.
+### Exact ends for meeting polar intervals (#666 fix)
+
+`range_polar_coverage` tests a sample's angle (or radius) half-open
+against each polar range bar's exact ends instead of the sector's edge
+lines, so a million intervals round a ring leave no gap on WARP. Only
+`range_bars_polar.wgsl` changes: 3,450 bytes more source in each of the
+two polar range bar modules; no other module, pipeline, binding or
+contract entry changes. lavapipe (Mesa 25.2.8, release, 480 × 360,
+`MESA_SHADER_CACHE_DISABLE=true`), three runs a side, medians (min–max),
+measured on 2026-12-26:
+
+| Scene | First frame | Later frame | First pick | Peak RSS at the end |
+|---|---:|---:|---:|---:|
+| Genes polar, before | 0.658 s (0.53–0.75) | 0.023 s (0.022–0.027) | 0.357 s (0.29–0.42) | 176 MiB (176–177) |
+| Genes polar, after | 0.579 s (0.55–0.66) | 0.023 s (0.023–0.026) | 0.402 s (0.29–0.45) | 177 MiB (177–178) |
+| Genes linear, before | 0.837 s (0.69–0.87) | 0.023 s (0.021–0.029) | 0.357 s (0.35–0.45) | 170 MiB |
+| Genes linear, after | 0.662 s (0.65–0.85) | 0.023 s (0.021–0.025) | 0.349 s (0.34–0.44) | 170 MiB (169–170) |
+
+Every median lies inside the other side's range; the polar scene's peak
+grows by about 1 MiB. The rectangular scene does not compile the changed
+modules. SwiftShader was not measured for this fix; it runs with the
+final measurement of the release.
+
 ## Flow layout, stacked rows and compressed introns (#678, #668, #670)
 
 Before = integration/0.20 at 4848167a (ribbons, #649), after = this

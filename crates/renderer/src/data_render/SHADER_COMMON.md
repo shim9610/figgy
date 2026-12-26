@@ -2202,6 +2202,21 @@ selection); the shading is the rectangular body's (`range_surface`) with
 no progress fade. Only the body draws: whiskers, connectors, progress and
 labels are refused on a polar chart (`RuleKind::PolarRangeBars`).
 
+A polar body's coverage (`range_polar_coverage`) takes the four samples of
+`category_coverage`, but along the value axis it tests each sample
+half-open against the bar's exact ends: the polar angles of its start and
+end brought into [0, 2π) (horizontal bars), or their radii in render
+pixels (vertical bars), set by `range_polar_bar` in the shape's `radii`
+and carried in `radii.w` and `metrics.w`. One bar's end and the next
+bar's start come from the same value, so they are the same bits, and bars
+that meet claim each sample once however narrow they are. The sector's
+edge lines, built from each bar's own sines and cosines of its own angles,
+disagree where two bars meet by the trigonometric error: on WARP, whose
+sines are coarse, a million intervals round a ring left most pixels empty
+(#666, Windows CI). Across the value axis the lane's radii or the slot's
+angular edges decide, and the distance still draws the outline band and
+any rounded corner wider than half a pixel.
+
 #### Dependency links
 
 The links of a `DataRenderType::RangeLinks` series (#357) are drawn by
