@@ -34,7 +34,9 @@ struct VectorEmitParams {
 @group(3) @binding(5) var<storage, read> emit_arc: array<vec2<u32>>;
 
 const VECTOR_EMIT_HEADER_VEC4S: u32 = 256u;
-const VECTOR_EMIT_RECORD_VEC4S: u32 = 3u;
+// Five vec4s: a marker record uses all five (its outline and ground,
+// #821); every other record the first three.
+const VECTOR_EMIT_RECORD_VEC4S: u32 = 5u;
 
 /// Lane base `k` of the dispatch.
 fn emit_base(k: u32) -> u32 {

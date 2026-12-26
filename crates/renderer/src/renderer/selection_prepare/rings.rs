@@ -111,6 +111,15 @@ impl PrepareContext<'_> {
             // overrides (a stylized style, or none exist).
             ring_style.point_radius_px = series.style.scatter_radius_px;
             ring_style.shape_id = data_render::shape_id(&scatter.point_shape);
+            // The marker's stroke at the render scale, and whether a filled
+            // marker is outlined (#821, #822): the ring clears the outline.
+            ring_style.cap_width_px = crate::renderer::style::marker_stroke_half_px(
+                scatter.outline_width,
+                series.style.display_scale,
+            );
+            if scatter.outline_color.is_some() || scatter.outline_width.is_some() {
+                ring_style.primitive_flags |= data_render::RING_OUTLINED;
+            }
         } else {
             ring_style.point_radius_px = vector_points.map_or(0.0, |style| {
                 crate::data_render::vector::vector_anchor_radius_px(style)

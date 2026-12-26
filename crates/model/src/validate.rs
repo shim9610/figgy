@@ -909,6 +909,9 @@ mod tests {
             y_segment_column: None,
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: Some(DataScatterStyleConfig {
+                    outline_color: None,
+                    outline_width: None,
+                    ground: None,
                     point_color: Color::BLACK,
                     point_shape: ScatterShape::CircleFilled,
                     point_size: 3.0,

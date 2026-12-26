@@ -408,6 +408,10 @@ pub(super) fn same_pick_size_map(
 pub(in crate::renderer) struct OwnedGpuPickScatter {
     pub(in crate::renderer) base_radius_px: f32,
     pub(in crate::renderer) base_shape_id: u32,
+    /// The marker outline's half-width in logical pixels and whether a
+    /// filled marker is outlined (#821, #822).
+    pub(in crate::renderer) outline_half_px: f32,
+    pub(in crate::renderer) outlined: bool,
     pub(in crate::renderer) style_index_column: Option<ColumnId>,
     /// The marker rows (`style_meta.style_count` of them), then the error
     /// bars' slot rows.
@@ -424,6 +428,8 @@ impl PartialEq for OwnedGpuPickScatter {
         let Self {
             base_radius_px,
             base_shape_id,
+            outline_half_px,
+            outlined,
             style_index_column,
             style_slots,
             style_overrides,
@@ -433,6 +439,8 @@ impl PartialEq for OwnedGpuPickScatter {
         let Self {
             base_radius_px: other_base_radius_px,
             base_shape_id: other_base_shape_id,
+            outline_half_px: other_outline_half_px,
+            outlined: other_outlined,
             style_index_column: other_style_index_column,
             style_slots: other_style_slots,
             style_overrides: other_style_overrides,
@@ -441,6 +449,8 @@ impl PartialEq for OwnedGpuPickScatter {
         } = other;
         base_radius_px.to_bits() == other_base_radius_px.to_bits()
             && base_shape_id == other_base_shape_id
+            && outline_half_px.to_bits() == other_outline_half_px.to_bits()
+            && outlined == other_outlined
             && style_index_column == other_style_index_column
             && bytemuck::cast_slice::<_, u8>(style_slots)
                 == bytemuck::cast_slice::<_, u8>(other_style_slots)
@@ -469,6 +479,8 @@ impl OwnedGpuPickScatter {
         let Self {
             base_radius_px,
             base_shape_id,
+            outline_half_px,
+            outlined,
             style_index_column,
             style_slots,
             style_overrides,
@@ -479,6 +491,8 @@ impl OwnedGpuPickScatter {
         crate::gpu_pick::GpuPickScatter {
             base_radius_px: *base_radius_px,
             base_shape_id: *base_shape_id,
+            outline_half_px: *outline_half_px,
+            outlined: *outlined,
             style_map: style_meta.map(|style_meta| crate::gpu_pick::GpuPickScatterStyle {
                 style_index_column: style_index_column.clone(),
                 style_slots: &style_slots[..marker_slots],
@@ -625,6 +639,8 @@ pub(super) fn box_points_pick_descriptor(
                 style_overrides: Vec::new(),
                 style_meta: None,
                 size_map: None,
+                outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                outlined: false,
             }),
             line_width_px: None,
             line_interpolation: LineInterpolation::Linear,

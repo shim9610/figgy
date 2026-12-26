@@ -186,6 +186,9 @@ pub(crate) fn data_scatter_point_style_config() -> DataScatterPointStyleConfig {
         point_color: None,
         point_shape: None,
         point_size: None,
+        outline_color: None,
+        outline_width: None,
+        ground: None,
     }
 }
 
@@ -358,6 +361,9 @@ pub(crate) fn data_scatter_style_config() -> DataScatterStyleConfig {
         point_style_overrides: None,
         point_color_map: None,
         point_size_map: None,
+        outline_color: None,
+        outline_width: None,
+        ground: None,
     }
 }
 

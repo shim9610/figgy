@@ -496,6 +496,8 @@ struct BoxMarker {
     radius: f32,
     shape: u32,
     filled: bool,
+    // An open marker's stroke half-width in render pixels (#822).
+    half: f32,
 };
 
 fn box_marker_at(s: BoxStats, place: BoxLayout, v: vec2<f32>, radius: f32, shape: u32, filled: bool) -> BoxMarker {
@@ -506,6 +508,7 @@ fn box_marker_at(s: BoxStats, place: BoxLayout, v: vec2<f32>, radius: f32, shape
     out.radius = radius;
     out.shape = shape;
     out.filled = filled;
+    out.half = STROKE_HALF_PX;
     return out;
 }
 
@@ -548,12 +551,16 @@ fn box_outlier(s: BoxStats, place: BoxLayout, markers: ResolvedBarStyle, row: u3
         return out;
     }
     let shape = select(BOX_MARKER_CIRCLE, BOX_MARKER_SQUARE, markers.material.z > 0.5);
-    return box_marker_at(s, place, v, max(markers.material.y, 0.0) * 0.5, shape, markers.material.w > 0.5);
+    var marker = box_marker_at(s, place, v, max(markers.material.y, 0.0) * 0.5, shape, markers.material.w > 0.5);
+    // The markers slot's border width is the open outlier's stroke at the
+    // render scale (#822).
+    marker.half = max(markers.border_width_px, 0.0) * 0.5;
+    return marker;
 }
 
 /// The marker's hit distance: 0 where it paints at full coverage.
 fn box_marker_distance(p: vec2<f32>, m: BoxMarker) -> f32 {
-    return max(marker_edge(shape_distance(m.shape, p - m.centre, m.radius, m.filled), m.filled), 0.0);
+    return max(marker_edge(shape_distance(m.shape, p - m.centre, m.radius, m.filled), m.filled, m.half), 0.0);
 }
 
 // ───── Draw ─────
@@ -568,7 +575,8 @@ struct BoxVsOut {
     @location(3) @interpolate(flat) fill: vec4<f32>,
     @location(4) @interpolate(flat) outline_color: vec4<f32>,
     @location(5) @interpolate(flat) material: vec4<f32>,
-    /// x = outline width, y = emphasis, z = grain seed, w = marker filled.
+    /// x = outline width, y = emphasis, z = grain seed (a marker's stroke
+    /// half-width), w = marker filled.
     @location(6) @interpolate(flat) metrics: vec4<f32>,
     @location(7) @interpolate(flat) notch: vec4<f32>,
     /// `BOX_DRAW_*`.
@@ -630,11 +638,11 @@ fn box_marker_vertex(vi: u32, m: BoxMarker, color: vec4<f32>) -> BoxVsOut {
     out.draws = BOX_DRAW_MARKER;
     out.rect = vec4<f32>(m.centre, m.radius, f32(m.shape));
     out.fill = color;
-    out.metrics = vec4<f32>(0.0, 0.0, 0.0, select(0.0, 1.0, m.filled));
+    out.metrics = vec4<f32>(0.0, 0.0, m.half, select(0.0, 1.0, m.filled));
     if (!m.valid) {
         return out;
     }
-    let reach = m.radius + QUAD_MARGIN_PX;
+    let reach = m.radius + marker_quad_margin(m.half);
     let p = box_quad_corner(vi, vec4<f32>(m.centre - vec2<f32>(reach), m.centre + vec2<f32>(reach)), 0.0);
     out.local = p;
     out.pos = box_px_to_clip(p);

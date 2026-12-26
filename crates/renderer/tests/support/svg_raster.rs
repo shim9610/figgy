@@ -223,8 +223,9 @@ fn rect_mask(width: u32, height: u32, rect: [f32; 4]) -> Mask {
     mask
 }
 
-/// Fill or stroke `p` under `ts` as an element's `fill` / `stroke`
-/// attributes say: a stroke when `fill="none"`, else a fill.
+/// Fill and stroke `p` under `ts` as an element's `fill` / `stroke`
+/// attributes say: the fill unless `fill="none"`, then the stroke over it
+/// when there is one (a marker's outline over its fill or ground, #821).
 fn paint_shape(
     pixmap: &mut Pixmap,
     tag: &Tag<'_>,
@@ -236,8 +237,17 @@ fn paint_shape(
         anti_alias: true,
         ..Paint::default()
     };
+    if tag.get("fill") != Some("none") {
+        if let Some(c) = tag
+            .get("fill")
+            .and_then(|f| color(f, tag.get("fill-opacity")))
+        {
+            paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
+            pixmap.fill_path(p, &paint, FillRule::Winding, ts, mask);
+        }
+    }
     match tag.get("stroke") {
-        Some(stroke) if tag.get("fill") == Some("none") => {
+        Some(stroke) => {
             let Some(c) = color(stroke, tag.get("stroke-opacity")) else {
                 return;
             };
@@ -265,16 +275,7 @@ fn paint_shape(
             };
             pixmap.stroke_path(p, &paint, &stroke, ts, mask);
         }
-        _ => {
-            let Some(c) = tag
-                .get("fill")
-                .and_then(|f| color(f, tag.get("fill-opacity")))
-            else {
-                return;
-            };
-            paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
-            pixmap.fill_path(p, &paint, FillRule::Winding, ts, mask);
-        }
+        None => {}
     }
 }
 

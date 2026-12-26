@@ -10,17 +10,25 @@ fn pick_valid_style_index(v: f32) -> bool {
     return pick_is_finite(v) && v >= 0.0 && v <= 16777216.0 && abs(v - round(v)) <= 0.001;
 }
 
-fn pick_apply_style(radius_in: f32, shape_in: u32, slot: PickScatterStyleSlot) -> vec2<f32> {
+fn pick_apply_style(marker_in: PickMarker, slot: PickScatterStyleSlot) -> PickMarker {
     let mask = u32(slot.params.z);
-    var radius = radius_in;
-    var shape = shape_in;
+    var marker = marker_in;
     if (mask & PICK_STYLE_MASK_RADIUS) != 0u {
-        radius = pick_nonnegative(slot.params.x);
+        marker.radius = pick_nonnegative(slot.params.x);
     }
     if (mask & PICK_STYLE_MASK_SHAPE) != 0u {
-        shape = u32(pick_nonnegative(slot.params.y));
+        marker.shape = u32(pick_nonnegative(slot.params.y));
     }
-    return vec2<f32>(radius, f32(shape));
+    // The outline (#821): a width or a colour of its own outlines a filled
+    // shape, and a width sets the stroke.
+    if (mask & PICK_STYLE_MASK_OUTLINE_COLOR) != 0u {
+        marker.outlined = true;
+    }
+    if (mask & PICK_STYLE_MASK_OUTLINE_WIDTH) != 0u {
+        marker.half = pick_nonnegative(slot.params.w);
+        marker.outlined = true;
+    }
+    return marker;
 }
 
 // The marker radius a size value maps to, or a negative number when the value
@@ -43,30 +51,36 @@ fn pick_size_map_radius(point_index: u32) -> f32 {
 
 // One marker as the scatter shader resolves it before drawing: the radius
 // in canvas pixels (the display scale applied, like `point_radius_px`), the
-// shape code, and whether the size map hides the point.
+// shape code, whether the size map hides the point, the outline's
+// half-width (#822, canvas pixels once resolved) and whether a filled shape
+// is outlined (#821).
 struct PickMarker {
     radius: f32,
     shape: u32,
     hidden: bool,
+    half: f32,
+    outlined: bool,
 };
 
 // Precedence per channel, as in `resolve_mapped_style`: sparse override >
 // size map > style table slot > series base. A hidden point stays hidden
 // unless an override sets its radius.
 fn pick_resolve_scatter_marker(point_index: u32) -> PickMarker {
-    var radius = pick_nonnegative(pick_query_params.scatter_line.x);
-    var shape = pick_query_params.series.z;
+    var marker = PickMarker(
+        pick_nonnegative(pick_query_params.scatter_line.x),
+        pick_query_params.series.z,
+        false,
+        pick_nonnegative(pick_query_params.size_px.z),
+        pick_query_params.size_px.w > 0.5,
+    );
     let flags = pick_query_params.style.x;
-    var hidden = false;
     if (flags & PICK_FLAG_STYLE_MAP) != 0u {
         if (flags & PICK_FLAG_STYLE_INDEX) != 0u && point_index < pick_query_params.style.w {
             let style_index = pick_read_pair(pick_query_params.data.w, point_index).x;
             if pick_valid_style_index(style_index) {
                 let slot_index = u32(round(style_index));
                 if slot_index < pick_query_params.style.y {
-                    let resolved = pick_apply_style(radius, shape, pick_style_slots[slot_index]);
-                    radius = resolved.x;
-                    shape = u32(resolved.y);
+                    marker = pick_apply_style(marker, pick_style_slots[slot_index]);
                 }
             }
         }
@@ -74,26 +88,32 @@ fn pick_resolve_scatter_marker(point_index: u32) -> PickMarker {
     if (flags & PICK_FLAG_SIZE_MAP) != 0u {
         let mapped = pick_size_map_radius(point_index);
         if mapped < 0.0 {
-            hidden = true;
+            marker.hidden = true;
         } else {
-            radius = mapped;
+            marker.radius = mapped;
         }
     }
     if (flags & PICK_FLAG_STYLE_MAP) != 0u {
         for (var i = 0u; i < pick_query_params.style.z; i = i + 1u) {
             let override_row = pick_style_overrides[i];
             if override_row.point_index == point_index + pick_query_params.stream.x {
-                let slot = PickScatterStyleSlot(override_row.color_premul, override_row.params);
-                let resolved = pick_apply_style(radius, shape, slot);
+                let slot = PickScatterStyleSlot(
+                    override_row.color_premul,
+                    override_row.params,
+                    override_row.outline_premul,
+                    override_row.ground_premul,
+                );
+                marker = pick_apply_style(marker, slot);
                 if (u32(slot.params.z) & PICK_STYLE_MASK_RADIUS) != 0u {
-                    hidden = false;
+                    marker.hidden = false;
                 }
-                radius = resolved.x;
-                shape = u32(resolved.y);
             }
         }
     }
-    return PickMarker(radius * pick_query_params.scatter_line.z, shape, hidden);
+    let scale = pick_query_params.scatter_line.z;
+    marker.radius = marker.radius * scale;
+    marker.half = marker.half * scale;
+    return marker;
 }
 
 // A Milkyway planet's hit distance at `p_screen` (pixels from its centre, y
@@ -178,7 +198,7 @@ fn pick_marker_distance(marker_in: PickMarker, center_px: vec2<f32>, point_index
     } else {
         d = shape_distance(base, p, visual_r, filled);
     }
-    return max(marker_edge(d, filled), 0.0);
+    return max(marker_hit_edge(d, filled, marker.outlined, marker.half), 0.0);
 }
 
 fn pick_marker_candidate(

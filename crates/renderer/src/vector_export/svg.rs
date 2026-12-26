@@ -314,27 +314,43 @@ impl SvgOut {
     /// marker of `color`. A stroke has round caps and joins: the draw
     /// strokes the outline's distance field, whose ends and outer corners
     /// are round.
-    fn marker_paint(&mut self, color: Color, stroke: Option<f32>) {
+    /// A marker's paint: its fill (or `fill="none"`) and its stroke, if
+    /// any (#821: a filled shape's outline, an open shape's ground).
+    fn marker_paint(&mut self, fill: Option<Color>, stroke: Option<(Color, f32)>) {
         let svg = &mut self.svg;
-        match stroke {
-            None => {
+        match fill {
+            Some(color) => {
                 svg.push_str(" fill=\"");
                 push_color(svg, color);
                 svg.push('"');
                 push_opacity(svg, "fill-opacity", color);
             }
-            Some(width) => {
-                svg.push_str(" fill=\"none\" stroke=\"");
-                push_color(svg, color);
-                svg.push_str("\" stroke-width=\"");
-                push_num(svg, width);
-                svg.push_str("\" stroke-linecap=\"round\" stroke-linejoin=\"round\"");
-                push_opacity(svg, "stroke-opacity", color);
-            }
+            None => svg.push_str(" fill=\"none\""),
+        }
+        if let Some((color, width)) = stroke {
+            svg.push_str(" stroke=\"");
+            push_color(svg, color);
+            svg.push_str("\" stroke-width=\"");
+            push_num(svg, width);
+            svg.push_str("\" stroke-linecap=\"round\" stroke-linejoin=\"round\"");
+            push_opacity(svg, "stroke-opacity", color);
         }
     }
 
     fn circle(&mut self, center: [f32; 2], radius: f32, color: Color, stroke: Option<f32>) {
+        let paint = match stroke {
+            Some(width) => (None, Some((color, width))),
+            None => (Some(color), None),
+        };
+        self.circle_paint(center, radius, paint);
+    }
+
+    fn circle_paint(
+        &mut self,
+        center: [f32; 2],
+        radius: f32,
+        (fill, stroke): (Option<Color>, Option<(Color, f32)>),
+    ) {
         self.svg.push_str("<circle cx=\"");
         push_num(&mut self.svg, center[0]);
         self.svg.push_str("\" cy=\"");
@@ -342,7 +358,7 @@ impl SvgOut {
         self.svg.push_str("\" r=\"");
         push_num(&mut self.svg, radius);
         self.svg.push('"');
-        self.marker_paint(color, stroke);
+        self.marker_paint(fill, stroke);
         self.svg.push_str("/>\n");
     }
 }
@@ -380,6 +396,8 @@ impl VectorOut for SvgOut {
                 return;
             }
             marker.color = emphasis.color(marker.color);
+            marker.outline = marker.outline.map(|c| emphasis.color(c));
+            marker.ground = marker.ground.map(|c| emphasis.color(c));
         }
         // A marker ends the path run a stroke could join.
         self.last = None;
@@ -393,24 +411,25 @@ impl VectorOut for SvgOut {
                 outline,
                 radius,
                 arm,
-                filled,
-                stroke_half,
+                ..
             } => {
                 if !(radius.is_finite() && radius >= 0.0 && arm.is_finite()) {
                     return;
                 }
-                let stroke = (!filled || outline.segments).then_some(2.0 * stroke_half);
+                let Some((fill, stroke)) = marker.shape_paint() else {
+                    return;
+                };
                 if radius == 0.0 {
                     // The stroke of an outline shrunk to its centre is a
                     // disc of the stroke's half width; a fill covers
                     // nothing.
-                    if stroke.is_some() {
-                        self.circle(marker.center, stroke_half, marker.color, None);
+                    if let Some((color, width)) = stroke {
+                        self.circle(marker.center, width * 0.5, color, None);
                     }
                     return;
                 }
                 if outline.circle {
-                    self.circle(marker.center, radius, marker.color, stroke);
+                    self.circle_paint(marker.center, radius, (fill, stroke));
                     return;
                 }
                 let unit_arm = if outline.radius_only() {
@@ -431,7 +450,7 @@ impl VectorOut for SvgOut {
                 self.svg.push(' ');
                 push_num(&mut self.svg, y);
                 self.svg.push_str(")\"");
-                self.marker_paint(marker.color, stroke.map(|w| w / radius));
+                self.marker_paint(fill, stroke.map(|(c, w)| (c, w / radius)));
                 self.svg.push_str("/>\n");
             }
         }

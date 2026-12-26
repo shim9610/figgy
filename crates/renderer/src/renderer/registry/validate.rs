@@ -220,6 +220,12 @@ pub(in crate::renderer) fn validate_renderer_series(
             if let Some(column) = scatter.point_style_index_column.as_deref() {
                 validate_registered_column(pool, column)?;
             }
+            scatter
+                .validate_outline()
+                .map_err(|kind| FiggyError::InvalidSeriesConfig {
+                    series_id: item.series_id.clone(),
+                    kind,
+                })?;
             if let Some(map) = scatter.point_color_map.as_ref() {
                 validate_registered_column(pool, &map.column)?;
                 if config.series_chart(&item.series_id).colorbar.is_none() {

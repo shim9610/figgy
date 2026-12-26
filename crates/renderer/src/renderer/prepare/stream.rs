@@ -393,6 +393,13 @@ impl PrepareContext<'_> {
                 kind: crate::RuleKind::StreamedPointMaps,
             });
         }
+        // Nor to marker outlines, grounds and the tick (#821, rule 8).
+        if extract_scatter(&series.render_type).is_some_and(|s| uses_marker_paint(&s)) {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedMarkerPaint,
+            });
+        }
         Ok(())
     }
 
@@ -560,4 +567,28 @@ impl PrepareContext<'_> {
         prepared._column_charge = Some(chunk.work.shared_charge());
         Ok(prepared)
     }
+}
+
+/// Whether a scatter style uses a marker paint that streaming does not draw
+/// (#821, rule 8): an outline colour or width, a ground or the tick, on the
+/// series or any style table row or override.
+fn uses_marker_paint(style: &crate::data_config::DataScatterStyleConfig) -> bool {
+    use crate::data_config::DataScatterPointStyleConfig as Row;
+    let tick = |shape: Option<&crate::ScatterShape>| shape == Some(&crate::ScatterShape::Tick);
+    let row = |r: &Row| {
+        r.outline_color.is_some()
+            || r.outline_width.is_some()
+            || r.ground.is_some()
+            || tick(r.point_shape.as_ref())
+    };
+    style.outline_color.is_some()
+        || style.outline_width.is_some()
+        || style.ground.is_some()
+        || tick(Some(&style.point_shape))
+        || style.point_style_table.iter().flatten().any(row)
+        || style
+            .point_style_overrides
+            .iter()
+            .flatten()
+            .any(|o| row(&o.style))
 }

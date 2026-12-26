@@ -1235,6 +1235,8 @@ mod tests {
             scatter: Some(GpuPickScatter {
                 base_radius_px: 3.0,
                 base_shape_id: 5,
+                outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                outlined: false,
                 style_map: None,
                 size_map: None,
             }),

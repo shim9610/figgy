@@ -83,7 +83,9 @@ fn fs_tile_matrix(in: TileVsOut) -> @location(0) vec4<f32> {
         return in.fill;
     }
     let filled = shape.y > 0.5;
-    var fill_cover = 1.0 - smoothstep(-aa, aa, marker_edge(d, filled));
+    // An open marker glyph's stroke is the default at 1x: a tile glyph is
+    // sized by its cell, and its outline (`width`) is the scaled stroke.
+    var fill_cover = 1.0 - smoothstep(-aa, aa, marker_edge(d, filled, STROKE_HALF_PX));
     if (in.metrics.z == TILE_KIND_RECT) {
         // A box's edge is axis aligned: its coverage is the pixel's.
         fill_cover = clamp(0.5 - d, 0.0, 1.0);

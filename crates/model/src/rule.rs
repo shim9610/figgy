@@ -416,6 +416,7 @@ rule_kinds! {
         VectorScale => "vector scale must be finite and non-zero",
         PointSizeMapDomain => "point size map domain must be finite with domain_min < domain_max",
         PointSizeMapPixels => "point size map min_px and max_px must be finite, non-negative and min_px <= max_px",
+        MarkerOutlineWidth => "a marker's outline width is finite and non-negative",
         ContourLabelSpacing => "contour label spacing_px must be finite and greater than zero",
         ContourLabelAnchors => "contour label anchors exceed the supported maximum of 1024",
         ValueLabelOffsetCount => "value label offsets need one entry per category",
@@ -622,6 +623,7 @@ rule_kinds! {
         StreamedLineFillOrStep => "line fill and step interpolation require GPU-resident columns; streamed sources are not supported",
         Streamed3d => "3D chart series require GPU-resident columns; streamed sources are not supported",
         StreamedPointMaps => "point colour and size maps require GPU-resident columns; streamed sources are not supported",
+        StreamedMarkerPaint => "marker outlines, grounds and ticks are not drawn from streamed sources",
         StreamedFieldExecutor => "streamed field requires the bounded tile executor",
         StreamedLineArcPrefix => "streamed line requires a prepared canonical arc prefix",
         StreamedPrimitiveColumns => "streamed primitive has no supplied columns",
@@ -2447,6 +2449,10 @@ mod tests {
                 "point size map min_px and max_px must be finite, non-negative and min_px <= max_px",
             ),
             (
+                RuleKind::MarkerOutlineWidth,
+                "a marker's outline width is finite and non-negative",
+            ),
+            (
                 RuleKind::ContourLabelSpacing,
                 "contour label spacing_px must be finite and greater than zero",
             ),
@@ -3227,6 +3233,10 @@ mod tests {
             (
                 RuleKind::StreamedPointMaps,
                 "point colour and size maps require GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::StreamedMarkerPaint,
+                "marker outlines, grounds and ticks are not drawn from streamed sources",
             ),
             (
                 RuleKind::StreamedFieldExecutor,

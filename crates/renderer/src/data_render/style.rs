@@ -248,6 +248,7 @@ pub fn shape_id(shape: &ScatterShape) -> u32 {
         ScatterShape::HexagonFilled => 23,
         ScatterShape::OctagonFilled => 24,
         ScatterShape::StarFilled => 25,
+        ScatterShape::Tick => 26,
         // A shape this renderer does not know draws as a circle.
         _ => 0,
     }
@@ -308,6 +309,21 @@ pub(crate) const STYLE_MASK_RADIUS: u32 = 2;
 /// The slot sets the shape (`STYLE_MASK_SHAPE`; the picker's
 /// `PICK_STYLE_MASK_SHAPE`).
 pub(crate) const STYLE_MASK_SHAPE: u32 = 4;
+/// The slot sets the outline colour (#821; `STYLE_MASK_OUTLINE_COLOR`).
+pub(crate) const STYLE_MASK_OUTLINE_COLOR: u32 = 8;
+/// The slot sets the outline width (#821; `STYLE_MASK_OUTLINE_WIDTH`; the
+/// picker's `PICK_STYLE_MASK_OUTLINE_WIDTH`).
+pub(crate) const STYLE_MASK_OUTLINE_WIDTH: u32 = 16;
+/// The slot sets the ground (#821; `STYLE_MASK_GROUND`).
+pub(crate) const STYLE_MASK_GROUND: u32 = 32;
+/// `Style.primitive_flags` bits of a precise marker (#821), the shader's
+/// `MARKER_OUTLINED` and `MARKER_OUTLINE_COLOR`: a filled shape draws its
+/// outline; the outline has its own colour.
+pub(crate) const MARKER_OUTLINED: u32 = 1;
+pub(crate) const MARKER_OUTLINE_COLOR: u32 = 2;
+/// The pick ring's `Style.primitive_flags` bit `RING_OUTLINED`: the series
+/// outlines its filled markers.
+pub(crate) const RING_OUTLINED: u32 = 4;
 
 /// GPU kinds of `model::Material`, in variant order. The WGSL constants of
 /// `common/material.wgsl` (SHADER_COMMON.md §5.9).
@@ -408,11 +424,18 @@ impl MaterialGpu {
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct ScatterStyleSlotGpu {
     pub color_premul: [f32; 4],
-    /// `(radius_px, shape_id as f32, mask_bits as f32, 0)`.
+    /// `(radius_px, shape_id as f32, mask_bits as f32, outline half-width
+    /// px)`.
     pub meta: [f32; 4],
+    /// The outline colour, premultiplied, under `STYLE_MASK_OUTLINE_COLOR`
+    /// (#821).
+    pub outline_premul: [f32; 4],
+    /// The ground of an open shape, premultiplied, under
+    /// `STYLE_MASK_GROUND` (#821).
+    pub ground_premul: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<ScatterStyleSlotGpu>() == 32);
+const _: () = assert!(std::mem::size_of::<ScatterStyleSlotGpu>() == 64);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -420,11 +443,16 @@ pub struct ScatterStyleOverrideGpu {
     pub point_index: u32,
     pub _pad: [u32; 3],
     pub color_premul: [f32; 4],
-    /// `(radius_px, shape_id as f32, mask_bits as f32, 0)`.
+    /// `(radius_px, shape_id as f32, mask_bits as f32, outline half-width
+    /// px)`.
     pub meta: [f32; 4],
+    /// As [`ScatterStyleSlotGpu::outline_premul`].
+    pub outline_premul: [f32; 4],
+    /// As [`ScatterStyleSlotGpu::ground_premul`].
+    pub ground_premul: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<ScatterStyleOverrideGpu>() == 48);
+const _: () = assert!(std::mem::size_of::<ScatterStyleOverrideGpu>() == 80);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -495,9 +523,29 @@ impl ScatterStyleMap {
     }
 }
 
-pub type ErrorBarStyleSlotGpu = ScatterStyleSlotGpu;
+/// An error-bar style table slot: `color_premul` and `(width px, cap half
+/// px, mask bits, cap width px)`, 32 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ErrorBarStyleSlotGpu {
+    pub color_premul: [f32; 4],
+    pub meta: [f32; 4],
+}
 
-pub type ErrorBarStyleOverrideGpu = ScatterStyleOverrideGpu;
+const _: () = assert!(std::mem::size_of::<ErrorBarStyleSlotGpu>() == 32);
+
+/// An error-bar style override: the point index, three pads and a slot,
+/// 48 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ErrorBarStyleOverrideGpu {
+    pub point_index: u32,
+    pub _pad: [u32; 3],
+    pub color_premul: [f32; 4],
+    pub meta: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<ErrorBarStyleOverrideGpu>() == 48);
 
 pub type ErrorBarStyleMapMeta = ScatterStyleMapMeta;
 
@@ -599,23 +647,18 @@ pub fn create_per_point_style_map_bind_group_layout(
     )
 }
 
-pub fn create_scatter_style_map(
+/// A per-point style map of scatter slots ([`ScatterStyleSlotGpu`],
+/// [`ScatterStyleOverrideGpu`]) or error-bar slots
+/// ([`ErrorBarStyleSlotGpu`], [`ErrorBarStyleOverrideGpu`]).
+pub fn create_scatter_style_map<S: bytemuck::Pod, O: bytemuck::Pod>(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
-    style_slots: &[ScatterStyleSlotGpu],
-    overrides: &[ScatterStyleOverrideGpu],
+    style_slots: &[S],
+    overrides: &[O],
     meta: ScatterStyleMapMeta,
 ) -> crate::Result<ScatterStyleMap> {
-    let dummy_style = [ScatterStyleSlotGpu {
-        color_premul: [0.0; 4],
-        meta: [0.0; 4],
-    }];
-    let dummy_override = [ScatterStyleOverrideGpu {
-        point_index: 0,
-        _pad: [0; 3],
-        color_premul: [0.0; 4],
-        meta: [0.0; 4],
-    }];
+    let dummy_style = [S::zeroed()];
+    let dummy_override = [O::zeroed()];
     let style_slots = if style_slots.is_empty() {
         &dummy_style[..]
     } else {

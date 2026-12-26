@@ -767,6 +767,9 @@ pub struct DataScatterStyleConfigFields<'a> {
     pub point_style_overrides: &'a Option<Vec<DataScatterPointStyleOverride>>,
     pub point_color_map: &'a Option<PointColorMap>,
     pub point_size_map: &'a Option<PointSizeMap>,
+    pub outline_color: &'a Option<Color>,
+    pub outline_width: &'a Option<f32>,
+    pub ground: &'a Option<Color>,
 }
 
 /// Borrow every field of `value`.
@@ -782,6 +785,9 @@ pub fn data_scatter_style_config(
         point_style_overrides,
         point_color_map,
         point_size_map,
+        outline_color,
+        outline_width,
+        ground,
     } = value;
     DataScatterStyleConfigFields {
         point_color,
@@ -792,6 +798,9 @@ pub fn data_scatter_style_config(
         point_style_overrides,
         point_color_map,
         point_size_map,
+        outline_color,
+        outline_width,
+        ground,
     }
 }
 
@@ -806,6 +815,9 @@ pub struct DataScatterStyleConfigFieldsMut<'a> {
     pub point_style_overrides: &'a mut Option<Vec<DataScatterPointStyleOverride>>,
     pub point_color_map: &'a mut Option<PointColorMap>,
     pub point_size_map: &'a mut Option<PointSizeMap>,
+    pub outline_color: &'a mut Option<Color>,
+    pub outline_width: &'a mut Option<f32>,
+    pub ground: &'a mut Option<Color>,
 }
 
 /// Mutably borrow every field of `value`.
@@ -821,6 +833,9 @@ pub fn data_scatter_style_config_mut(
         point_style_overrides,
         point_color_map,
         point_size_map,
+        outline_color,
+        outline_width,
+        ground,
     } = value;
     DataScatterStyleConfigFieldsMut {
         point_color,
@@ -831,6 +846,9 @@ pub fn data_scatter_style_config_mut(
         point_style_overrides,
         point_color_map,
         point_size_map,
+        outline_color,
+        outline_width,
+        ground,
     }
 }
 
@@ -840,6 +858,9 @@ pub struct DataScatterPointStyleConfigFields<'a> {
     pub point_color: &'a Option<Color>,
     pub point_shape: &'a Option<ScatterShape>,
     pub point_size: &'a Option<f32>,
+    pub outline_color: &'a Option<Color>,
+    pub outline_width: &'a Option<f32>,
+    pub ground: &'a Option<Color>,
 }
 
 /// Borrow every field of `value`.
@@ -850,11 +871,17 @@ pub fn data_scatter_point_style_config(
         point_color,
         point_shape,
         point_size,
+        outline_color,
+        outline_width,
+        ground,
     } = value;
     DataScatterPointStyleConfigFields {
         point_color,
         point_shape,
         point_size,
+        outline_color,
+        outline_width,
+        ground,
     }
 }
 
@@ -864,6 +891,9 @@ pub struct DataScatterPointStyleConfigFieldsMut<'a> {
     pub point_color: &'a mut Option<Color>,
     pub point_shape: &'a mut Option<ScatterShape>,
     pub point_size: &'a mut Option<f32>,
+    pub outline_color: &'a mut Option<Color>,
+    pub outline_width: &'a mut Option<f32>,
+    pub ground: &'a mut Option<Color>,
 }
 
 /// Mutably borrow every field of `value`.
@@ -874,11 +904,17 @@ pub fn data_scatter_point_style_config_mut(
         point_color,
         point_shape,
         point_size,
+        outline_color,
+        outline_width,
+        ground,
     } = value;
     DataScatterPointStyleConfigFieldsMut {
         point_color,
         point_shape,
         point_size,
+        outline_color,
+        outline_width,
+        ground,
     }
 }
 

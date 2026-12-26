@@ -1647,6 +1647,14 @@ export interface FiggyDataScatterStyleConfig {
     point_style_overrides?: FiggyDataScatterPointStyleOverride[] | null;
     point_color_map?: FiggyPointColorMap | null;
     point_size_map?: FiggyPointSizeMap | null;
+    /** The outline's colour (#821); the point colour when omitted. A
+     * filled shape is outlined only when this or `outline_width` is set. */
+    outline_color?: FiggyColor | null;
+    /** The stroke width in logical px (#821, #822); 1.5 when omitted,
+     * scaled by the display and export scale like `point_size`. */
+    outline_width?: number | null;
+    /** The inside of an open closed shape, under its stroke (#821). */
+    ground?: FiggyColor | null;
 }
 
 export interface FiggyEnergyLevelSeries {
@@ -2430,6 +2438,9 @@ export interface FiggyDataScatterPointStyleConfig {
     point_color?: FiggyColor | null;
     point_shape?: FiggyScatterShape | null;
     point_size?: number | null;
+    outline_color?: FiggyColor | null;
+    outline_width?: number | null;
+    ground?: FiggyColor | null;
 }
 
 export type FiggyDataScatterPointStyleOverride = {
@@ -2475,7 +2486,8 @@ export type FiggyScatterShape =
     | "PentagonFilled"
     | "HexagonFilled"
     | "OctagonFilled"
-    | "StarFilled";
+    | "StarFilled"
+    | "Tick";
 
 export interface FiggyEnergyLevel {
     id: string;
