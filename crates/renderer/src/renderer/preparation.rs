@@ -962,6 +962,8 @@ impl TargetPipelines {
             ternary_region_scan: source.ternary_region_scan.clone(),
             polygon_shader: source.polygon_shader.clone(),
             polygon: Default::default(),
+            // Compute pipelines: the target's format does not enter them.
+            polygon_index: source.polygon_index.clone(),
             bar_envelope: None,
             // A compute pipeline: the target's format does not enter it.
             category_stack_fit: source.category_stack_fit.clone(),
@@ -1030,6 +1032,9 @@ impl TargetPipelines {
         }
         if self.polygon_shader.is_none() {
             self.polygon_shader = other.polygon_shader;
+        }
+        if self.polygon_index.is_none() {
+            self.polygon_index = other.polygon_index;
         }
         for (slot, other) in self.polygon.iter_mut().zip(other.polygon) {
             if slot.is_none() {
