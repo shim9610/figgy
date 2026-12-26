@@ -71,6 +71,9 @@ impl SubplotElement {
                 // document's below.
                 layout_state: _,
                 snap_to_guides: _,
+                // Derived from the docks by `subplot_config` (#647); the
+                // stored chart keeps none.
+                docked_bands: _,
             } = chart;
             *stored = Config {
                 chart_area,
@@ -99,6 +102,7 @@ impl SubplotElement {
                 layout_state: stored.layout_state,
                 // The document owns the drag option; the stored one stays.
                 snap_to_guides: stored.snap_to_guides,
+                docked_bands: stored.docked_bands,
             };
             // The user moved part of the document's layout: a later draw
             // keeps it (#357).
@@ -151,6 +155,45 @@ impl Selectable for SubplotElement {
     }
 }
 
+impl SubplotElement {
+    /// Whether this is the plot area of a docked track (#647), whose drag
+    /// and resize edit the dock like its frame's: across the side only.
+    fn docked_plot(&self, cfg: &Config) -> bool {
+        cfg.subplots
+            .get(self.subplot)
+            .is_some_and(|subplot| subplot.placed_dock().is_some())
+            && self
+                .inner
+                .as_draggable()
+                .is_some_and(|drag| drag.nudge_element() == Element::DataArea)
+    }
+
+    /// Resize a docked track's plot through its frame's edges (#647).
+    fn resize_docked(
+        &self,
+        cfg: &mut Config,
+        measure: &dyn MeasureText,
+        handle: crate::resize::ResizeHandle,
+        at: Option<[f32; 2]>,
+        dx: f32,
+        dy: f32,
+    ) -> NudgeResult {
+        let (horizontal, vertical) = self.resize_targets(handle);
+        let mut moved = false;
+        for (target, (ex, ey)) in [(horizontal, (dx, 0.0)), (vertical, (0.0, dy))] {
+            if let Some(Element::DataAreaEdge(side)) = target {
+                let edge = Element::SubplotFrameEdge(self.subplot, side);
+                moved |= cfg.nudge_from(edge, measure, at, ex, ey) == NudgeResult::Moved;
+            }
+        }
+        if moved {
+            NudgeResult::Moved
+        } else {
+            NudgeResult::Rejected(NudgeReject::OutOfBounds)
+        }
+    }
+}
+
 impl Draggable for SubplotElement {
     fn nudge_element(&self) -> Element {
         self.inner
@@ -168,6 +211,10 @@ impl Draggable for SubplotElement {
         let Some(drag) = self.inner.as_draggable() else {
             return NudgeResult::Rejected(NudgeReject::OutOfBounds);
         };
+        if self.docked_plot(cfg) {
+            let frame = Element::SubplotFrame(self.subplot);
+            return cfg.nudge_from(frame, measure, None, dx, dy);
+        }
         self.edit(cfg, |chart| drag.drag_by(chart, measure, dx, dy))
     }
 
@@ -182,6 +229,10 @@ impl Draggable for SubplotElement {
         let Some(drag) = self.inner.as_draggable() else {
             return NudgeResult::Rejected(NudgeReject::OutOfBounds);
         };
+        if self.docked_plot(cfg) {
+            let frame = Element::SubplotFrame(self.subplot);
+            return cfg.nudge_from(frame, measure, Some(at), dx, dy);
+        }
         // A subplot's chart keeps document coordinates, so the pointer
         // passes through unchanged.
         self.edit(cfg, |chart| drag.drag_from(chart, measure, at, dx, dy))
@@ -237,6 +288,9 @@ impl Resizable for SubplotElement {
         let Some(resize) = self.inner.as_resizable() else {
             return NudgeResult::Rejected(NudgeReject::OutOfBounds);
         };
+        if self.docked_plot(cfg) {
+            return self.resize_docked(cfg, measure, handle, None, dx, dy);
+        }
         self.edit(cfg, |chart| {
             resize.resize_by(chart, measure, handle, dx, dy)
         })
@@ -254,6 +308,9 @@ impl Resizable for SubplotElement {
         let Some(resize) = self.inner.as_resizable() else {
             return NudgeResult::Rejected(NudgeReject::OutOfBounds);
         };
+        if self.docked_plot(cfg) {
+            return self.resize_docked(cfg, measure, handle, Some(at), dx, dy);
+        }
         self.edit(cfg, |chart| {
             resize.resize_from(chart, measure, handle, at, dx, dy)
         })

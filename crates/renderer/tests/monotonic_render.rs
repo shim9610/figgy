@@ -2667,6 +2667,28 @@ fn autoscale_keeps_every_group_on_a_shared_y_axis_in_view() {
     assert_eq!(config.bottom_x.max, 7_999.0);
 }
 
+/// A monotonic chart has no docked tracks (#647): a track's frame follows
+/// its parent's plot, which only the chart's own calls may move (M4).
+#[test]
+fn a_monotonic_chart_refuses_a_docked_track() {
+    let mut r = renderer();
+    let mut config = bare_config(320, 200, (0.0, 1.0), (0.0, 1.0));
+    let track = bare_config(320, 200, (0.0, 1.0), (0.0, 1.0));
+    config.subplots.push(renderer::Subplot::docked(
+        track,
+        renderer::CellRef::Parent,
+        renderer::DockSide::Top,
+        24.0,
+    ));
+    assert!(matches!(
+        r.register_monotonic_chart(config, vec![monotonic_series(1.0)]),
+        Err(FiggyError::InvalidConfig {
+            kind: renderer::RuleKind::SubplotDockMonotonic,
+            ..
+        })
+    ));
+}
+
 /// A monotonic chart takes no Feynman series (#468): registration and a
 /// series replacement refuse one, and the chart keeps its series.
 #[test]

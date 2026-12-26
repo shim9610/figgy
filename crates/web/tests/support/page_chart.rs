@@ -459,6 +459,14 @@ impl PageChart {
         self.page.subplot_area(&self.id, index)
     }
 
+    pub fn set_subplot_dock(&mut self, index: usize, dock: JsValue) -> Result<(), JsValue> {
+        self.page.set_subplot_dock(&self.id, index, dock)
+    }
+
+    pub fn subplot_dock(&mut self, index: usize) -> Result<JsValue, JsValue> {
+        self.page.subplot_dock(&self.id, index)
+    }
+
     pub fn set_background(&mut self, color: JsValue) -> Result<(), JsValue> {
         self.page.set_background(&self.id, color)
     }
