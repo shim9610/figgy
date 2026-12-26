@@ -6359,6 +6359,18 @@
       "descriptor": {
         "compute": {
           "constants": {},
+          "entryPoint": "pick_fish"
+        },
+        "label": "figgy fish data pick pipeline",
+        "layout": 52
+      },
+      "kind": "compute",
+      "source": "3ee022cea0287265"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
           "entryPoint": "pick_gate_x"
         },
         "label": "figgy GPU pick X gate pipeline",
@@ -6461,7 +6473,7 @@
         "layout": 52
       },
       "kind": "compute",
-      "source": "9eb79adf9c03dcdd"
+      "source": "605b5db3c71c98b2"
     },
     {
       "descriptor": {
@@ -6473,7 +6485,7 @@
         "layout": 52
       },
       "kind": "compute",
-      "source": "9eb79adf9c03dcdd"
+      "source": "605b5db3c71c98b2"
     },
     {
       "descriptor": {
@@ -6587,6 +6599,18 @@
       "descriptor": {
         "compute": {
           "constants": {},
+          "entryPoint": "pick_reduce_fish"
+        },
+        "label": "figgy fish data pick reduction pipeline",
+        "layout": 52
+      },
+      "kind": "compute",
+      "source": "3ee022cea0287265"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
           "entryPoint": "pick_reduce_parallel"
         },
         "label": "figgy parallel data pick reduction pipeline",
@@ -6605,7 +6629,7 @@
         "layout": 52
       },
       "kind": "compute",
-      "source": "9eb79adf9c03dcdd"
+      "source": "605b5db3c71c98b2"
     },
     {
       "descriptor": {
@@ -6809,7 +6833,7 @@
         "layout": 63
       },
       "kind": "compute",
-      "source": "9eb79adf9c03dcdd"
+      "source": "605b5db3c71c98b2"
     },
     {
       "descriptor": {
@@ -12202,6 +12226,190 @@
       },
       "kind": "render",
       "source": "4976de5d4e06fff3"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_fish",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy fish pipeline",
+        "layout": 64,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_fish"
+        }
+      },
+      "kind": "render",
+      "source": "3ee022cea0287265"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_fish",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy fish pipeline",
+        "layout": 64,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_fish"
+        }
+      },
+      "kind": "render",
+      "source": "3ee022cea0287265"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_fish_selection",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy selected fish pipeline",
+        "layout": 62,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_fish_selection"
+        }
+      },
+      "kind": "render",
+      "source": "3ee022cea0287265"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_fish_selection",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy selected fish pipeline",
+        "layout": 62,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_fish_selection"
+        }
+      },
+      "kind": "render",
+      "source": "3ee022cea0287265"
     },
     {
       "descriptor": {
@@ -23769,7 +23977,7 @@
         }
       },
       "kind": "render",
-      "source": "9eb79adf9c03dcdd"
+      "source": "605b5db3c71c98b2"
     },
     {
       "descriptor": {
@@ -23815,7 +24023,7 @@
         }
       },
       "kind": "render",
-      "source": "9eb79adf9c03dcdd"
+      "source": "605b5db3c71c98b2"
     },
     {
       "descriptor": {
@@ -23861,7 +24069,7 @@
         }
       },
       "kind": "render",
-      "source": "9eb79adf9c03dcdd"
+      "source": "605b5db3c71c98b2"
     },
     {
       "descriptor": {
@@ -23907,7 +24115,7 @@
         }
       },
       "kind": "render",
-      "source": "9eb79adf9c03dcdd"
+      "source": "605b5db3c71c98b2"
     },
     {
       "descriptor": {
@@ -23953,7 +24161,7 @@
         }
       },
       "kind": "render",
-      "source": "9eb79adf9c03dcdd"
+      "source": "605b5db3c71c98b2"
     },
     {
       "descriptor": {
@@ -23999,7 +24207,7 @@
         }
       },
       "kind": "render",
-      "source": "9eb79adf9c03dcdd"
+      "source": "605b5db3c71c98b2"
     },
     {
       "descriptor": {
@@ -24045,7 +24253,7 @@
         }
       },
       "kind": "render",
-      "source": "9eb79adf9c03dcdd"
+      "source": "605b5db3c71c98b2"
     },
     {
       "descriptor": {
@@ -24091,7 +24299,7 @@
         }
       },
       "kind": "render",
-      "source": "9eb79adf9c03dcdd"
+      "source": "605b5db3c71c98b2"
     },
     {
       "descriptor": {

@@ -80,7 +80,7 @@ fn reference(v: &str) -> u32 {
     n
 }
 
-fn inflate(data: &[u8]) -> Vec<u8> {
+pub fn inflate(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     flate2::read::ZlibDecoder::new(data)
         .read_to_end(&mut out)

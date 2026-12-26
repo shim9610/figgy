@@ -591,6 +591,13 @@ pub enum DataRenderType {
     /// The renderer computes nothing the reader reads as data. See
     /// [`crate::polygon`] and `Config::validate_polygon_series`.
     Polygons(crate::polygon::PolygonSeries),
+    /// Clone frequencies over time as nested smooth bands, a fish or Muller
+    /// plot (#674). `x_column` holds the times; `y_column` is a fish column
+    /// (`Renderer::upsert_fish`): one row per clone in pre-order, its
+    /// parent and its fraction at each time. The renderer lays the bands
+    /// out and smooths them; it computes nothing the reader reads as data.
+    /// See [`crate::fish`] and `Config::validate_fish_series`.
+    Fish(crate::fish::FishSeries),
     /// The edges of a node-link diagram (#669): `x_column` and `y_column`
     /// are `u32` index columns naming each edge's source and target rows
     /// of the node series [`EdgeSeries::nodes`](crate::network::EdgeSeries::nodes),
@@ -704,7 +711,9 @@ impl SeriesConfig {
         if self.render_type.polygons().is_none() {
             visit(&self.x_column);
         }
-        if self.render_type.box_plot().is_none() {
+        // A fish series' `y_column` is its fish column (#674), visited by
+        // `visit_composite_columns`.
+        if self.render_type.box_plot().is_none() && self.render_type.fish().is_none() {
             visit(&self.y_column);
         }
         // A 3D series' height column (#132). A flat chart keeps it unused,
@@ -782,6 +791,12 @@ impl SeriesConfig {
             // Its value or category column, one row per polygon (#650).
             DataRenderType::Polygons(polygons) => {
                 if let Some(column) = polygons.polygon_column() {
+                    visit(column);
+                }
+            }
+            // Its value or category column, one row per clone (#674).
+            DataRenderType::Fish(fish) => {
+                if let Some(column) = fish.clone_column() {
                     visit(column);
                 }
             }
@@ -892,6 +907,10 @@ impl SeriesConfig {
     pub fn visit_composite_columns<'a>(&'a self, visit: &mut impl FnMut(&'a str)) {
         if self.render_type.polygons().is_some() && !self.x_column.is_empty() {
             visit(&self.x_column);
+        }
+        // A fish series' fish column (#674).
+        if self.render_type.fish().is_some() && !self.y_column.is_empty() {
+            visit(&self.y_column);
         }
         // A tree's tree column (#646).
         if let DataRenderType::Tree(tree) = &self.render_type {
@@ -1026,7 +1045,7 @@ impl DataRenderType {
     /// Whether this kind is gated by the `hierarchy` feature (#620): a tree
     /// series (#646).
     pub(crate) fn is_hierarchy_kind(&self) -> bool {
-        matches!(self, Self::Tree(_))
+        matches!(self, Self::Tree(_) | Self::Fish(_))
     }
 
     /// Whether this kind is gated by the `ternary` feature (#620): a

@@ -292,6 +292,23 @@ pub enum FiggyError {
         reason: &'static str,
     },
 
+    /// A vector export that embeds its text's faces (`VectorText::Text`,
+    /// #793; a PDF always does) uses a face whose OS/2 `fsType` forbids
+    /// embedding it (a
+    /// restricted licence, or bitmap embedding only): `family` names it.
+    /// Nothing is written; the host exports with `VectorText::Outlines` or
+    /// draws the text with another face.
+    FontEmbeddingRestricted {
+        family: String,
+    },
+
+    /// A vector export with text written as text (`VectorText::Text`,
+    /// #793) in a build without the `vector-text` feature: `reason` says
+    /// so. Nothing is written.
+    VectorTextUnsupported {
+        reason: &'static str,
+    },
+
     /// A monotonic call (#271) on group `group` was refused by the
     /// envelope core: an invalid grid or mapping, an x axis that is not
     /// linear and unbroken, an append before a full call or with another
@@ -440,6 +457,14 @@ impl std::fmt::Display for FiggyError {
                 f,
                 "series {series_id} cannot be exported as vector marks: {reason}"
             ),
+            Self::FontEmbeddingRestricted { family } => write!(
+                f,
+                "the font {family:?} may not be embedded (its OS/2 fsType restricts it): \
+                 export its text as outlines"
+            ),
+            Self::VectorTextUnsupported { reason } => {
+                write!(f, "text cannot be written as text: {reason}")
+            }
             Self::Monotonic { group, error } => write!(f, "monotonic group {group}: {error}"),
             Self::UnknownMonotonicGroup { group } => {
                 write!(f, "no series of the chart names monotonic group {group}")

@@ -1514,6 +1514,27 @@ left out. The colourbar ramp and the
 Milkyway backdrop are images too; the Milkyway glow is not drawn. Selection
 boxes are never drawn, as in the PNG export.
 
+`ExportOptions::with_text(VectorText::Text { embed_fonts })` writes the
+text of an SVG or PDF export as text instead of glyph outlines
+([#793](https://github.com/shim9610/figgy/issues/793)), so a reader
+selects, searches and copies it. Each glyph is placed at the pen the layout
+computed, so the page looks as the outlines do apart from glyph hinting
+(an edge moves by under a pixel at 1x). A PDF embeds each face the text
+uses once, as a subset of the glyphs the page draws (TrueType or CFF,
+through the `subsetter` crate, behind the default `vector-text` feature),
+with a `ToUnicode` map, whatever `embed_fonts` says. An SVG writes each
+run as a `<text>` with an `x` and a `y` per character; with `embed_fonts`
+each face is that subset made into a web font (with a `cmap` and the
+face's `OS/2` added) in an `@font-face` data URI, and without it the runs
+only name the face's family, weight and style, so a reader without the
+face draws them in another one at the same positions. Glyphs a formula's
+math layout assembles (stretched delimiters, radicals) stay outlines, as
+does a character an SVG already shows with another glyph of the same face.
+A face whose OS/2 `fsType` forbids embedding fails an embedding export
+with `FiggyError::FontEmbeddingRestricted` naming its family; a build
+without `vector-text` fails with `FiggyError::VectorTextUnsupported`. The
+default `VectorText::Outlines` writes the bytes of earlier releases.
+
 `ExportOptions::with_vector_data(VectorData::Marks)` writes the data marks
 of an SVG or PDF export as vector content instead of the data image
 ([#752](https://github.com/shim9610/figgy/issues/752)). The GPU places and
@@ -2705,6 +2726,8 @@ std::fs::write("/tmp/out.pdf", pdf)?;
 데이터 층(채움, 선, 마커, 막대, 필드, 등고선, 벡터, 선택 강조, 값 라벨)은 `scale`배 해상도의 이미지로 넣으며, 이미지의 픽셀은 PNG 출력의 픽셀과 같다. 차트와 그 오버레이가 이미지 한 장이고, 서브플롯마다 한 장씩 더해진다. 에너지 준위 도표처럼 설정만으로 정의되는 시리즈도 PNG와 같은 배치로 벡터로 기록한다([#234](https://github.com/shim9610/figgy/issues/234)). 이 시리즈는 아래쪽의 다른 데이터와 위쪽 값 라벨 사이에 놓이므로, 이런 시리즈가 있는 차트나 서브플롯은 아래 데이터 이미지, 시리즈, 라벨 이미지 순으로 기록한다. 다른 시리즈가 하나도 없는 이미지는 넣지 않는다. 색상 막대의 색 띠와 Milkyway 배경도 이미지로 넣으며, Milkyway의 발광 효과는 그리지 않는다. PNG 출력과 마찬가지로 선택 상자는 그리지 않는다.
 
 SVG의 `viewBox`는 실제 픽셀 단위이고 `width`·`height`는 PDF 페이지처럼 논리 크기를 포인트로 나타낸다(1 px = 0.75 pt). 따라서 2배 출력은 페이지 크기가 같고 이미지 해상도만 두 배가 된다. `scale`은 PNG 출력과 같은 범위로 제한한다. `ExportOptions::with_clear`로 정한 배경색은 맨 아래에 사각형으로 그린다. 두 출력은 문서 전체를 받으며 `ExportOptions::panel`은 `FiggyError::InvalidConfig`로 거부한다. 출력 함수는 모두 비동기이고, 네이티브 호스트는 `_blocking` 함수도 쓸 수 있다([GPU 결과](#gpu-결과-비동기-동기-확인)). `WindowedRenderer`에도 같은 메서드가 있다. 스트리밍 원본을 쓰는 시리즈는 PNG 출력처럼 `FiggyError::ColumnNotResident`로 거부한다.
+
+`ExportOptions::with_text(VectorText::Text { embed_fonts })`를 주면 SVG와 PDF 출력의 글자를 글리프 윤곽선 대신 글자로 쓴다([#793](https://github.com/shim9610/figgy/issues/793)). 그래서 뷰어에서 글자를 선택하고 검색하고 복사할 수 있다. 글리프는 레이아웃이 계산한 펜 위치에 놓으므로, 글리프 힌팅 차이(1x에서 1픽셀 미만)를 빼면 윤곽선과 같은 모습이다. PDF는 `embed_fonts` 값과 상관없이, 글자에 쓰인 글꼴마다 페이지에 그린 글리프만 남긴 부분 집합(TrueType 또는 CFF, 기본 기능 `vector-text`의 `subsetter` 크레이트)을 한 번 넣고 `ToUnicode` 표를 붙인다. SVG는 글자 묶음마다 글자별 `x`, `y`가 있는 `<text>`를 쓴다. `embed_fonts`를 주면 같은 부분 집합에 `cmap`과 원래 글꼴의 `OS/2`를 더한 웹 글꼴을 `@font-face` 데이터 URI로 넣고, 주지 않으면 패밀리, 굵기, 기울임만 적는다. 이때 그 글꼴이 없는 뷰어는 같은 위치에 다른 글꼴로 그린다. 수식 레이아웃이 조립한 글리프(늘인 괄호, 근호)와, SVG에서 같은 글꼴의 다른 글리프로 이미 쓴 문자는 윤곽선으로 남는다. OS/2 `fsType`이 넣기를 금지한 글꼴을 넣으려 하면 그 패밀리 이름과 함께 `FiggyError::FontEmbeddingRestricted`로 실패한다. `vector-text`가 없는 빌드는 `FiggyError::VectorTextUnsupported`로 실패한다. 기본값 `VectorText::Outlines`는 이전 릴리스와 같은 바이트를 쓴다. 웹 페이지에서는 `exportSvg(scale, { text: "text" })`로 요청한다([WASM.md](WASM.md)).
 
 `ExportOptions::with_vector_data(VectorData::Marks)`를 주면 SVG와 PDF 출력이 데이터 이미지 대신 데이터 마크를 벡터로 쓴다([#752](https://github.com/shim9610/figgy/issues/752)). 마크의 위치와 스타일은 그리기와 같은 셰이더 코드로 GPU가 정하므로, 파일에는 PNG에 그려지는 모습이 그대로 담긴다. 마크로 쓰는 시리즈는 xy 시리즈의 마커(모든 모양, 스타일 표, 개별 지정, 색·크기 매핑, 선택 링), 선(실선과 점선, 직선과 계단, 빠진 값은 끊김), 기준선이나 다른 시리즈까지의 면적 채우기, 에러바(스타일 표 포함), 줄기(stem), 히스토그램(테두리가 있는 막대와, 한 픽셀보다 좁은 막대의 외곽선), 범주 막대와 범위 막대(둥근 모서리, 테두리, 수염, 연결선, 진행 페이드), 박스 플롯(노치가 있는 몸통, 수염, 캡, 중앙값, 평균, 이상치), 바이올린(대칭과 반쪽, 외곽선 포함)과 원시 점, 그리고 각각의 선택 강조다. 불투명한 실선은 경로 하나로 쓴다. 반투명한 선과 에러바는 조각마다 경로를 따로 써서, PNG처럼 겹친 곳이 두 번 섞인다. 면적 채우기는 청크마다 경로 하나라서, 다른 시리즈까지의 채우기가 서로 교차해 겹치는 곳은 PNG와 달리 한 번만 섞인다. 막대는 평면 재질로 쓰며, `Material::Flat`이 아닌 재질은 `FiggyError::VectorDataUnsupported`로 거부한다. 채우기 무늬(#790)는 평면 채우기 위, 외곽선 아래에 SVG `<pattern>`이나 PDF 타일링 패턴으로 쓴다. 선택한 막대, 박스, 바이올린의 강조는 그 안쪽 아래에 있는 것을 안쪽으로 잘라 다시 쓰면서 모든 색을 강조 밝기만큼 밝게 해서 쓴다. 그래서 위에 그려진 중앙값, 평균, 원시 점이 가려지지 않고, 겹친 강조는 PNG처럼 밝기가 더해진다. 겹친 이전 강조 하나마다 패널의 레이어를 다시 쓰는 횟수가 두 배가 된다. 직사각형 격자에 평면 연속 채우기를 쓰는 히트맵(`Field`)은 사각형으로 쓴다(#792). 칸의 경계와 색은 필드 그리기의 함수로 정하고, 한 행에서 같은 색이 이어지는 칸은 사각형 하나로 합친다. 불투명한 칸은 오른쪽과 아래 이웃 밑으로 출력 픽셀 반만큼 더 뻗어서 뷰어에 이음매가 보이지 않는다. 선택한 칸의 외곽선은 칸 안쪽의 사각형 네 개로 쓴다. 보간 셰이딩, 구간 채우기, 육각 격자, 등고선은 `FiggyError::VectorDataUnsupported`로 거부한다. 파일 크기는 서로 다른 칸 묶음 수에 비례하며(SVG에서 하나에 약 60바이트), 칸 수 제한은 없다. 박스 플롯은 평면 재질로, 값 라벨 없이 쓰며, `Material::Flat`이 아닌 재질이나 글자가 있는 값 라벨은 `FiggyError::VectorDataUnsupported`로 거부한다. 범위 막대의 진행 분할 너머처럼 배경이 비치는 곳은 강조 밝기를 불투명도로 한 흰색으로 써서, 밝은 색 위에서는 PNG보다 조금 덜 밝다. 마크는 `VECTOR_MARKS_CHUNK_BYTES`(4 MiB) 단위로 나눠 읽으므로 길이와 상관없이 모든 점을 쓴다. 그 밖의 시리즈 종류, 극좌표·삼원·3D 차트, `Precise`가 아닌 그리기 스타일이 있으면 `FiggyError::VectorDataUnsupported`로 실패한다. 원형 차트는 평면 조각을 경로로 쓴다(#792). 조각마다 호 두 개와 변 두 개(한 바퀴 전체면 고리)를 explode만큼 옮겨, 강조만큼 밝힌 색으로 채우고, 그 위에 채우기 무늬, 그 위에 외곽선 띠를 쓴다. 테두리 띠는 외곽선 너비, 구분선 띠는 그 절반이다. 화면의 띠는 대각선 방향에서 너비의 1/√2까지 좁아지고 파일의 띠는 어디서나 같은 너비라서, 보통 너비에서는 1픽셀 미만으로 다르다. 평면이 아닌 조각(`Flat`이 아닌 재질, 기울기, 두께, 그림자, 둥근 모서리)은 같은 오류로 실패한다(`series_id`는 빈 문자열). 기본값 `VectorData::Image`는 이전과 같은 바이트를 쓰되, 시리즈가 없는 패널 묶음에는 빈 데이터 이미지를 더 이상 넣지 않는다. PDF에는 SVG와 같은 마크가 들어간다. 마커는 윤곽선 경로로 쓰고, 강조를 다시 쓰는 단계 하나하나는 선택한 영역의 클립 안에 그리는 투명 그룹이라서, SVG가 그룹을 자르듯 클립의 안티에일리어싱 가장자리가 그 단계 전체에 한 번만 적용된다. 웹 페이지에서는 `exportSvg(scale, { vectorData: "marks" })`와 `exportPdf(scale, { vectorData: "marks" })`로 같은 출력을 요청한다([WASM.md](WASM.md)).
 

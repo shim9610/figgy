@@ -17,7 +17,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "polygon", "ribbon", "network", "sequence"]
+default = ["feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "polygon", "ribbon", "network", "sequence", "vector-text"]
 # Series kinds (#620), forwarded to the renderer; on by default.
 # Feynman diagrams.
 feynman = ["renderer/feynman"]
@@ -60,6 +60,9 @@ tracks = ["renderer/tracks"]
 polygon = ["renderer/polygon"]
 # Pathway and interaction networks: the edge series (#669).
 network = ["renderer/network"]
+# Text written as text in SVG and PDF exports (#793): the `text` export
+# option. Without it, text other than "outlines" is refused.
+vector-text = ["renderer/vector-text"]
 # Streamed sources and streaming charts (#620).
 streaming = ["renderer/streaming"]
 # Map charts on the page (#699): PMTiles archives read over byte ranges.

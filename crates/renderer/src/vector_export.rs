@@ -50,7 +50,7 @@ use crate::decoration_render::draw_colorbar_strip;
 use crate::error::{FiggyError, Result};
 use crate::layout::{Rect, RectF};
 use crate::raster::Canvas;
-use crate::renderer::{DataSteps, ExportFrame, RasterImage, Renderer};
+use crate::renderer::{DataSteps, ExportFrame, RasterImage, Renderer, VectorText};
 use crate::sink::{Border, PlacedText, Sink, Slot, StrokeStyle, TextRef};
 use crate::sketch::{DecoStroker, PathSegment};
 use crate::text_render::{FontPolicy, GlyphSink, place_plain_text, place_rich_text};
@@ -58,6 +58,8 @@ use crate::text_render::{FontPolicy, GlyphSink, place_plain_text, place_rich_tex
 mod marks;
 mod pdf;
 mod svg;
+#[cfg(feature = "vector-text")]
+mod text_fonts;
 
 pub use marks::VECTOR_MARKS_CHUNK_BYTES;
 #[cfg(feature = "radial")]
@@ -502,11 +504,15 @@ pub(crate) trait VectorOut {
     ///
     /// With `outline` (#357, its colour and stroke width in output units),
     /// the glyph is stroked that wide along its outline under its fill.
+    ///
+    /// `text` is the character the glyph draws, when a text placement gave
+    /// one (#793): a writer in text mode writes the glyph as that text.
     #[allow(clippy::too_many_arguments)]
     fn glyph(
         &mut self,
         font: FontRef<'static>,
         glyph: u16,
+        text: Option<char>,
         size: f32,
         hint: bool,
         pen: [f32; 2],
@@ -857,6 +863,8 @@ pub(crate) struct VectorSink<'a> {
     /// The outline of the text being written (#357): its colour and its
     /// reach past the glyph edges, output pixels.
     text_outline: Option<(Color, f32)>,
+    /// The character the next glyph draws, from the text placement (#793).
+    source: Option<char>,
     /// The first image that could not be written.
     pub(crate) error: Option<FiggyError>,
 }
@@ -880,6 +888,7 @@ impl<'a> VectorSink<'a> {
             clip,
             text_origin: [0.0, 0.0],
             text_outline: None,
+            source: None,
             error: None,
         }
     }
@@ -1205,8 +1214,13 @@ impl GlyphSink for VectorSink<'_> {
         // The stroke is centred on the edge: twice the reach, the inner
         // half under the fill.
         let outline = self.text_outline.map(|(c, reach)| (c, 2.0 * reach));
+        let text = self.source.take();
         self.out
-            .glyph(font, glyph, size, hint, pen, *color, outline);
+            .glyph(font, glyph, text, size, hint, pen, *color, outline);
+    }
+
+    fn source_char(&mut self, ch: char) {
+        self.source = Some(ch);
     }
 
     fn rect(&mut self, r: RectF, color: &Color) {
@@ -2081,24 +2095,43 @@ pub(crate) fn write_background(out: &mut dyn VectorOut, size: (u32, u32), clear:
 /// pixels shown at `page` points, and the file it finishes into.
 pub(crate) trait VectorFile: VectorOut + Sized {
     type Output;
-    fn create(size: (u32, u32), page: [f32; 2]) -> Self;
+    /// The writer, writing text as `text` says (#793), or the error that
+    /// refuses that text mode for this format or build.
+    fn create(size: (u32, u32), page: [f32; 2], text: VectorText) -> Result<Self>;
     fn finish_file(self) -> Result<Self::Output>;
 }
 
 impl VectorFile for SvgOut {
     type Output = String;
-    fn create(size: (u32, u32), page: [f32; 2]) -> Self {
-        SvgOut::new(size, page)
+    fn create(size: (u32, u32), page: [f32; 2], text: VectorText) -> Result<Self> {
+        match text {
+            VectorText::Outlines => Ok(SvgOut::new(size, page)),
+            #[cfg(feature = "vector-text")]
+            VectorText::Text { embed_fonts } => Ok(SvgOut::new(size, page).with_text(embed_fonts)),
+            #[cfg(not(feature = "vector-text"))]
+            _ => Err(FiggyError::VectorTextUnsupported {
+                reason: "this build has no `vector-text` feature",
+            }),
+        }
     }
-    fn finish_file(self) -> Result<String> {
+    fn finish_file(mut self) -> Result<String> {
+        self.finish_text()?;
         Ok(self.finish())
     }
 }
 
 impl VectorFile for PdfOut {
     type Output = Vec<u8>;
-    fn create(size: (u32, u32), page: [f32; 2]) -> Self {
-        PdfOut::new(size, page)
+    fn create(size: (u32, u32), page: [f32; 2], text: VectorText) -> Result<Self> {
+        match text {
+            VectorText::Outlines => Ok(PdfOut::new(size, page)),
+            #[cfg(feature = "vector-text")]
+            _ => Ok(PdfOut::new(size, page).with_text()),
+            #[cfg(not(feature = "vector-text"))]
+            _ => Err(FiggyError::VectorTextUnsupported {
+                reason: "this build has no `vector-text` feature",
+            }),
+        }
     }
     fn finish_file(self) -> Result<Vec<u8>> {
         self.finish()
@@ -2113,20 +2146,30 @@ pub(crate) enum VectorFileOut {
 
 impl VectorFileOut {
     /// A writer for `frame`'s page, with `clear` under everything.
-    pub(crate) fn create(pdf: bool, frame: &ExportFrame, clear: Color) -> Self {
-        let mut out = Self::new(pdf, frame.size, page_points(frame.logical));
+    pub(crate) fn create(
+        pdf: bool,
+        frame: &ExportFrame,
+        clear: Color,
+        text: VectorText,
+    ) -> Result<Self> {
+        let mut out = Self::new(pdf, frame.size, page_points(frame.logical), text)?;
         write_background(out.out(), frame.size, clear);
-        out
+        Ok(out)
     }
 
     /// A writer for a page of `size` physical pixels shown at `page`
     /// points, with nothing written yet.
-    pub(crate) fn new(pdf: bool, size: (u32, u32), page: [f32; 2]) -> Self {
-        if pdf {
-            Self::Pdf(PdfOut::create(size, page))
+    pub(crate) fn new(
+        pdf: bool,
+        size: (u32, u32),
+        page: [f32; 2],
+        text: VectorText,
+    ) -> Result<Self> {
+        Ok(if pdf {
+            Self::Pdf(PdfOut::create(size, page, text)?)
         } else {
-            Self::Svg(SvgOut::create(size, page))
-        }
+            Self::Svg(SvgOut::create(size, page, text)?)
+        })
     }
 
     pub(crate) fn out(&mut self) -> &mut dyn VectorOut {
@@ -2151,8 +2194,9 @@ pub(crate) async fn document_file<F: VectorFile>(
     series: &[SeriesConfig],
     clear: Color,
     marks: bool,
+    text: VectorText,
 ) -> Result<F::Output> {
-    let mut out = F::create(frame.size, page_points(frame.logical));
+    let mut out = F::create(frame.size, page_points(frame.logical), text)?;
     write_background(&mut out, frame.size, clear);
     write_document(renderer, frame, series, marks, &mut out).await?;
     out.finish_file()
@@ -2166,8 +2210,9 @@ pub(crate) fn document_file_blocking<F: VectorFile>(
     series: &[SeriesConfig],
     clear: Color,
     marks: bool,
+    text: VectorText,
 ) -> Result<F::Output> {
-    let mut out = F::create(frame.size, page_points(frame.logical));
+    let mut out = F::create(frame.size, page_points(frame.logical), text)?;
     write_background(&mut out, frame.size, clear);
     write_document_blocking(renderer, frame, series, marks, &mut out)?;
     out.finish_file()
@@ -3103,6 +3148,7 @@ mod tests {
                     &[],
                     clear,
                     false,
+                    VectorText::Outlines,
                 ));
                 assert!(svg.unwrap().ends_with("</svg>\n"));
                 assert_eq!(frame.panels().len(), n);
@@ -3112,6 +3158,7 @@ mod tests {
                     &[],
                     clear,
                     false,
+                    VectorText::Outlines,
                 ));
                 assert!(pdf.unwrap().ends_with(b"%%EOF\n"));
                 assert_eq!(frame.panels().len(), n);

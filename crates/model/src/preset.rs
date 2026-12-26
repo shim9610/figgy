@@ -689,6 +689,10 @@ pub(crate) fn recolor_series(series: &mut SeriesConfig, c: Color) {
         DataRenderType::Polygons(polygons) => {
             polygons.color = c;
         }
+        // The same for a fish series' clones (#674).
+        DataRenderType::Fish(fish) => {
+            fish.color = c;
+        }
         // The edge colour joins the cycle; a colour map still colours its
         // edges (#669).
         DataRenderType::Edges(edges) => {

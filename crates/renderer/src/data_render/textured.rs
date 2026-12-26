@@ -1161,21 +1161,21 @@ pub(crate) fn browser_on_demand_compute_source(
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn browser_every_render_source(
     set: ShaderSet,
-) -> [crate::browser_compile::RenderSource<'static>; 19] {
+) -> [crate::browser_compile::RenderSource<'static>; 20] {
     let [a, b, c, d, e, f, g] = browser_render_sources(set);
-    let [h, i, j, k, l, m, n, o, p, q, r, s] = browser_on_demand_sources(set);
-    [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s]
+    let [h, i, j, k, l, m, n, o, p, q, r, s, t] = browser_on_demand_sources(set);
+    [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t]
 }
 
 /// The modules compiled on demand (#299): vector, 3D surface, ternary
 /// region, molecule (#560), cartoon (#562) and the 3D lighting pass
 /// (#564), whose two assemblies (a single-sample and a multisampled
 /// target's) carry different labels, so a target schedules only its own,
-/// and the polygon module (#650).
+/// the polygon module (#650) and the fish module (#674).
 #[cfg(target_arch = "wasm32")]
 fn browser_on_demand_sources(
     set: ShaderSet,
-) -> [crate::browser_compile::RenderSource<'static>; 12] {
+) -> [crate::browser_compile::RenderSource<'static>; 13] {
     use super::cartoon::CartoonPass;
     use super::molecule::MoleculePass;
     const CARTOON: [(&str, &str); 2] = [
@@ -1303,6 +1303,23 @@ fn browser_on_demand_sources(
             &[]
         },
     );
+    // The fish module (#674), with the `hierarchy` feature.
+    const FISH: [(&str, &str); 2] = [
+        ("fish", PolygonPass::FishFill.label()),
+        ("selected fish", PolygonPass::FishSelection.label()),
+    ];
+    #[cfg(feature = "hierarchy")]
+    let fish_source: String = super::polygon::FISH_SHADER_BY_SET.of(set).source();
+    #[cfg(not(feature = "hierarchy"))]
+    let fish_source = String::new();
+    let fish: crate::browser_compile::RenderSource<'static> = (
+        fish_source.into(),
+        if cfg!(feature = "hierarchy") {
+            &FISH
+        } else {
+            &[]
+        },
+    );
     [
         a,
         b,
@@ -1316,6 +1333,7 @@ fn browser_on_demand_sources(
         lighting,
         lighting_msaa,
         polygon,
+        fish,
     ]
 }
 
