@@ -537,6 +537,49 @@ impl FiggyContext {
         self.with_state(|state| state.upload_attempts.get(&id).copied().unwrap_or(0))
     }
 
+    /// The rows of series `series_id` that a lasso or box selected in
+    /// the plot `id` ([`DragAction::Lasso`](crate::DragAction::Lasso),
+    /// #684), lent to `f`. Series ids are the ones
+    /// [`DataIndex::series_id`](crate::DataIndex::series_id) reports:
+    /// `item{index}` in the order the items were added. The rows count
+    /// from 0 in the item's data. `None` when the series holds no
+    /// selection. The selection is the widget's one bit per row; nothing
+    /// is copied.
+    /// [`Interaction::region_selected`](crate::Interaction::region_selected)
+    /// says when to read it again.
+    ///
+    /// ```
+    /// # fn ui(ui: &mut egui::Ui) -> Result<(), egui_figure::Error> {
+    /// use egui_figure::{DragAction, FiggyContext, Plot};
+    ///
+    /// let response = Plot::new("cells")
+    ///     .primary_drag(DragAction::Lasso)
+    ///     .show(ui, |_plot_ui| {});
+    /// if response.interaction.region_selected
+    ///     && let Some(figgy) = FiggyContext::get(ui.ctx())
+    /// {
+    ///     // The first item's rows inside the lasso.
+    ///     let rows = figgy.region_selection(response.id, "item0", |rows| rows.len())?;
+    ///     println!("{} rows selected", rows.unwrap_or(0));
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn region_selection<R>(
+        &self,
+        id: egui::Id,
+        series_id: &str,
+        f: impl FnOnce(&renderer::RowSelection) -> R,
+    ) -> Result<Option<R>, Error> {
+        self.with_state(|state| {
+            state
+                .widgets
+                .get(&id)
+                .and_then(|slot| slot.regions.get(series_id))
+                .map(f)
+        })
+    }
+
     /// Removes the plot `id`'s chart, its columns and its registry entry,
     /// and what `ctx`'s memory keeps for it (its bounds, hidden items,
     /// tool, selection and refused upload). A plot shown again is created

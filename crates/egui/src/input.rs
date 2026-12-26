@@ -116,6 +116,7 @@ pub(crate) fn handle(
     }
     if events.escape {
         clear_selection(renderer, &mut slot.pointer, target)?;
+        clear_region(renderer, slot)?;
     }
     if drawn {
         outcome.repaint = hover(renderer, slot, target, events)?;
@@ -708,4 +709,135 @@ fn hover(
 /// and holds items.
 pub(crate) fn routes_annotations(config: &Config) -> bool {
     config.annotations.visible && !config.annotations.items.is_empty()
+}
+
+/// The rows of the plot's series drawn inside a released lasso (`lasso`)
+/// or box (the first and last of `vertices`), in document pixels, joined
+/// into the plot's region selection by `mode` (#684). Each series the
+/// region selection takes (points and lines on flat axes) is asked; one it
+/// refuses (bars, a genomic axis, 3D) keeps no selection. The rows are
+/// read back now, as a press pick is. A live plot selects nothing.
+pub(crate) fn select_region(
+    renderer: &mut Renderer,
+    slot: &mut WidgetSlot,
+    vertices: &[[f32; 2]],
+    lasso: bool,
+    mode: renderer::SelectionMode,
+) -> Result<(), Error> {
+    let Target::Chart(id) = slot.target else {
+        return Ok(());
+    };
+    // Picks read the ink of the chart's first prepare.
+    if slot.view.is_none() || vertices.len() < 2 {
+        return Ok(());
+    }
+    let region = if lasso {
+        renderer::SelectionRegion::Lasso(vertices)
+    } else {
+        let ([x0, y0], [x1, y1]) = (vertices[0], vertices[vertices.len() - 1]);
+        renderer::SelectionRegion::Box([x0, y0, x1, y1])
+    };
+    let document = renderer.chart(id)?.config().document_area();
+    let mut changed = Vec::new();
+    for index in 0..renderer.chart(id)?.series().len() {
+        let series = renderer.chart(id)?.series()[index].series_id.clone();
+        let request = renderer::RegionSelectRequest::new(&series, region, document, 1.0);
+        let picked = match renderer.chart_mut(id)?.select_region(request) {
+            Ok(ticket) => {
+                slot.picks += 1;
+                ticket
+                    .resolve_blocking()
+                    .map_err(|error| Error::from(renderer::FiggyError::from(error)))?
+            }
+            Err(renderer::FiggyError::GpuPick(renderer::GpuPickError::RegionNotSupported {
+                ..
+            })) => {
+                // A series the selection does not take holds none.
+                if slot.regions.remove(&series).is_some() {
+                    changed.push(series);
+                }
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let before = slot.regions.remove(&series);
+        let held = before.is_some();
+        // A selection made before the series' data changed length starts
+        // afresh. The mask is joined in place: no second copy.
+        let mut next = match before {
+            Some(before) if before.series_len() == picked.series_len() => before,
+            _ => renderer::RowSelection::empty(picked.series_len())
+                .map_err(|error| Error::from(renderer::FiggyError::from(error)))?,
+        };
+        next.combine(&picked, mode)
+            .map_err(|error| Error::from(renderer::FiggyError::from(error)))?;
+        if held || !next.is_empty() {
+            changed.push(series.clone());
+        }
+        if !next.is_empty() {
+            slot.regions.insert(series, next);
+        }
+    }
+    write_region_highlights(renderer, slot, &changed)
+}
+
+/// Drops the plot's region selection: Escape, or data uploaded again.
+pub(crate) fn clear_region(renderer: &mut Renderer, slot: &mut WidgetSlot) -> Result<(), Error> {
+    if slot.regions.is_empty() {
+        return Ok(());
+    }
+    let changed: Vec<String> = slot.regions.drain().map(|(series, _)| series).collect();
+    write_region_highlights(renderer, slot, &changed)
+}
+
+/// Uploads the row sets of the `changed` series' selections (and removes
+/// those of series that hold none now), then points each series'
+/// `highlight_rows` at its set.
+fn write_region_highlights(
+    renderer: &mut Renderer,
+    slot: &mut WidgetSlot,
+    changed: &[String],
+) -> Result<(), Error> {
+    if changed.is_empty() {
+        return Ok(());
+    }
+    slot.region_changed = true;
+    let target = slot.target;
+    for series in changed {
+        let row_set = crate::slot::region_row_set(target, series);
+        match slot.regions.get(series) {
+            Some(rows) => {
+                renderer.upsert_row_set(row_set, &renderer::RowSetSource { rows })?;
+            }
+            None => {
+                renderer.remove_row_set(&row_set)?;
+            }
+        }
+    }
+    let mut series = target.series(renderer)?.to_vec();
+    if region_highlights(target, &slot.regions, &mut series) {
+        target.write_series(renderer, series)?;
+    }
+    Ok(())
+}
+
+/// Points each series' `highlight_rows` at its region selection's row set,
+/// or at none: the series a plot writes carry the selection (#684).
+/// `true` when a series changed.
+pub(crate) fn region_highlights(
+    target: Target,
+    regions: &std::collections::HashMap<String, renderer::RowSelection>,
+    series: &mut [renderer::SeriesConfig],
+) -> bool {
+    let mut changed = false;
+    for series in series {
+        let wanted = regions
+            .contains_key(&series.series_id)
+            .then(|| crate::slot::region_row_set(target, &series.series_id));
+        if series.highlight_rows != wanted {
+            series.highlight_rows = wanted;
+            changed = true;
+        }
+    }
+    changed
 }
