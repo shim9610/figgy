@@ -1490,3 +1490,195 @@ fn marginal_bars_dock_beside_the_reordered_rows() {
         r.chart_mut(id).unwrap().remove().unwrap();
     }
 }
+
+/// A clustered heatmap (#659): a dense matrix whose rows and columns the
+/// host's clusterings order, a dendrogram docked to the left whose leaf `r`
+/// sits in row slot `r`, and a sample strip docked on top that follows the
+/// column order. Every cell picks its own entry from the ordered slot it
+/// is drawn in, each leaf's edge meets the middle of its row and not the
+/// boundary between rows, and each strip cell's colour is its sample's, at
+/// 1x and 2x.
+#[cfg(all(feature = "tracks", feature = "hierarchy"))]
+#[test]
+fn a_clustered_heatmap_aligns_its_dendrogram_and_strip_with_the_order() {
+    use renderer::hierarchy::{TreeAxis, TreeSeries};
+    use renderer::{CellRef, DockSide, Subplot, TREE_ROOT, TrackDock};
+    const GENES: usize = 4;
+    const SAMPLES: usize = 3;
+    // Slot -> gene (bottom row first) and slot -> sample: the leaves of
+    // the host's trees in order.
+    const ROWS: [u32; GENES] = [3, 1, 0, 2];
+    const COLS: [u32; SAMPLES] = [2, 0, 1];
+    let mut r = renderer();
+    let values: Vec<f32> = (0..GENES * SAMPLES).map(|i| i as f32).collect();
+    r.add_column("z", &values).unwrap();
+    // Root (0); A (1) over leaves 2, 3; B (4) over leaves 5, 6.
+    let parent = vec![TREE_ROOT, 0, 1, 1, 0, 4, 4];
+    r.upsert_tree("tree", &renderer::TreeSource { parent: &parent })
+        .unwrap();
+    r.add_column("height", &vec![2.0f32, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+        .unwrap();
+    r.add_column("strip.sample", &(0..SAMPLES as u32).collect::<Vec<_>>())
+        .unwrap();
+    r.add_column("strip.row", &vec![0u32; SAMPLES]).unwrap();
+    // Sample 0 red, 1 blue, 2 yellow.
+    r.add_column("strip.glyph", &vec![0u32, 1, 2]).unwrap();
+    let series = [
+        SeriesConfig::new(
+            "heat",
+            "",
+            "",
+            DataRenderType::TileMatrix(
+                TileMatrixSeries::new(vec![TileGlyph::new("value", GREY)])
+                    .with_dense_columns(Some(SAMPLES as u32))
+                    .with_color_map(Some(renderer::data_config::PointColorMap::new("z"))),
+            ),
+        ),
+        SeriesConfig::new(
+            "tree",
+            "height",
+            "tree",
+            DataRenderType::Tree(
+                TreeSeries::new(
+                    renderer::data_config::DataLineStyleConfig::new()
+                        .with_line_style(renderer::line::LineStylePreset::Solid)
+                        .with_line_color(GREEN)
+                        .with_line_width(3.0)
+                        .with_fill(None),
+                )
+                .with_depth_axis(TreeAxis::X),
+            ),
+        ),
+        SeriesConfig::new(
+            "strip",
+            "strip.sample",
+            "strip.row",
+            DataRenderType::TileMatrix(
+                TileMatrixSeries::new(vec![
+                    TileGlyph::new("s0", RED),
+                    TileGlyph::new("s1", BLUE),
+                    TileGlyph::new("s2", YELLOW),
+                ])
+                .with_glyph_column(Some("strip.glyph".into())),
+            ),
+        ),
+    ];
+    let bare = |max: f64, categories: Option<Arc<[Category]>>| {
+        let mut track = renderer::default::default_config();
+        track.legend.visible = false;
+        track.chart_title.visible = false;
+        for axis in [
+            &mut track.bottom_x,
+            &mut track.top_x,
+            &mut track.left_y,
+            &mut track.right_y,
+        ] {
+            axis.out_margin = 0.0;
+            axis.label_style.visible = false;
+            axis.line_visible = false;
+            axis.tick = renderer::config::TickVisibility::None;
+        }
+        track.grid.show_major_x = false;
+        track.grid.show_major_y = false;
+        track.grid.show_minor_x = false;
+        track.grid.show_minor_y = false;
+        track.bottom_x.min = 0.0;
+        track.bottom_x.max = max;
+        track.left_y.categories = categories;
+        track
+    };
+    let mut config = chart(SAMPLES, GENES).config().clone();
+    config.bottom_x.category_order = Some(COLS.to_vec().into());
+    config.left_y.category_order = Some(ROWS.to_vec().into());
+    config.left_y.out_margin = 110.0;
+    config.top_x.out_margin = 50.0;
+    config.colorbar = Some(colorbar());
+    config.colorbar.as_mut().unwrap().axis.max = (GENES * SAMPLES - 1) as f64;
+    config.colorbar.as_mut().unwrap().visible = false;
+    config.subplots.push(
+        Subplot::docked(bare(2.0, None), CellRef::Parent, DockSide::Left, 80.0)
+            .with_dock(Some(
+                TrackDock::new(CellRef::Parent, DockSide::Left, 80.0).with_gap(4.0),
+            ))
+            .with_series(vec!["tree".into()]),
+    );
+    config.subplots.push(
+        Subplot::docked(
+            bare(1.0, Some(names("strip", 1))),
+            CellRef::Parent,
+            DockSide::Top,
+            20.0,
+        )
+        .with_dock(Some(
+            TrackDock::new(CellRef::Parent, DockSide::Top, 20.0).with_gap(4.0),
+        ))
+        .with_series(vec!["strip".into()]),
+    );
+    let document = Chart::new(config);
+    let mut placed = document.config().clone();
+    placed.place_docked_tracks();
+    assert_eq!(placed.document_area(), document.config().document_area());
+    let da = placed.data_area().unwrap().0;
+    let tree = placed.subplot_config(0).unwrap().data_area().unwrap().0;
+    let strip = placed.subplot_config(1).unwrap().data_area().unwrap().0;
+    for scale in [1.0f32, 2.0] {
+        let img = r
+            .export_rgba(
+                renderer::ExportSource::chart(&document, &series),
+                renderer::ExportOptions::document(scale),
+            )
+            .block_on()
+            .unwrap();
+        harness::save(&format!("tile_clustered_heatmap_{scale}x"), &img);
+        let s = |v: f32| (v * scale) as u32;
+        let row_h = da.height as f32 / GENES as f32;
+        // Halfway along each leaf's edge (height 0.5 of 2).
+        let edge_x = s(tree.x as f32 + tree.width as f32 * 0.25);
+        for slot in 0..GENES {
+            let mid = da.y as f32 + row_h * (GENES - 1 - slot) as f32 + row_h * 0.5;
+            let leaf = bbox(
+                &img,
+                (edge_x - 1, s(mid - 4.0), edge_x + 2, s(mid + 4.0)),
+                is_green,
+            );
+            assert!(leaf.is_some(), "{scale}x leaf in slot {slot}");
+            if slot > 0 {
+                let between = da.y as f32 + row_h * (GENES - slot) as f32;
+                assert!(
+                    bbox(
+                        &img,
+                        (edge_x - 1, s(between - 2.0), edge_x + 2, s(between + 2.0)),
+                        is_green
+                    )
+                    .is_none(),
+                    "{scale}x no leaf between slots {} and {slot}",
+                    slot - 1
+                );
+            }
+        }
+        let col_w = da.width as f32 / SAMPLES as f32;
+        let strip_y = s(strip.y as f32 + strip.height as f32 * 0.5);
+        for (slot, &sample) in COLS.iter().enumerate() {
+            let x = s(da.x as f32 + col_w * (slot as f32 + 0.5));
+            let p = pixel(&img, x, strip_y);
+            let ok = [is_red, is_blue, is_yellow][sample as usize](p);
+            assert!(ok, "{scale}x strip slot {slot}: {p:?}");
+        }
+    }
+    // Each ordered slot picks its gene's and sample's entry.
+    for (sy, &gene) in ROWS.iter().enumerate() {
+        for (sx, &sample) in COLS.iter().enumerate() {
+            assert_eq!(
+                pick(
+                    &mut r,
+                    &document,
+                    &series,
+                    1.0,
+                    at(&document, sx as f64, sy as f64, 1.0)
+                ),
+                Some(("heat".into(), gene as usize * SAMPLES + sample as usize)),
+                "slot ({sx}, {sy})"
+            );
+        }
+    }
+}

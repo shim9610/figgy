@@ -189,3 +189,15 @@ Eight marker genes in six cell types (#654): each dot's area follows the fractio
 **Theme:** the documented look (`Theme::default()`)
 
 **Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`
+
+## Clustered heatmap
+
+<a href="../examples/bio_matrices.rs"><img src="../assets/gallery-clustered-heatmap.png" alt="Clustered heatmap of 30 genes in 16 samples with dendrograms and sample strips" width="760"></a>
+
+The z-scores of 30 synthetic genes in 16 samples (#659) as a dense tile matrix through a blue-to-red colourbar, with the host's average-linkage clusterings of the genes and the samples as dendrograms (#646) in tracks docked to the left and the top (#647), and the samples' tissue and batch as two strips between the sample tree and the matrix. Each tree's leaf order is its axis' `category_order`, so the matrix keeps the host's gene-major value column and the trees, strips and labels line up with its reordered rows and columns.
+
+**Code:** [bio_matrices.rs](../examples/bio_matrices.rs), `clustered_heatmap`
+
+**Theme:** the documented look (`Theme::default()`), with a custom diverging ramp
+
+**Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`

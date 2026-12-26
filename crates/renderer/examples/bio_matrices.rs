@@ -17,10 +17,16 @@
 //! - `gallery-dotplot.png`: 8 marker genes in 6 cell types, each dot sized
 //!   by the fraction of cells expressing the gene and coloured by its mean
 //!   expression, with a size key of four dots.
+//! - `gallery-clustered-heatmap.png` (#659): the z-scores of 30 genes in 16
+//!   samples as a dense tile matrix, the host's clusterings of the genes
+//!   and the samples as dendrograms in docked tracks, and tissue and batch
+//!   strips. Both axes' `category_order` is the trees' leaf order, so the
+//!   value column stays in the host's gene-major order.
 //!
 //! The host computes every value read as data (CLAUDE.md rule 1): the
 //! alterations, the gene frequencies in the gene labels, the sample order,
-//! the intersection memberships and sizes, the fractions and the means. The
+//! the intersection memberships and sizes, the fractions and the means, the
+//! z-scores and the clusterings (topology, merge heights, leaf order). The
 //! renderer places, sizes and colours the glyphs. The data is synthetic.
 //! The marginal bars are category bars in tracks docked to the matrix
 //! (#647); they keep their gene and sample indices and the order the
@@ -42,6 +48,7 @@ use renderer::data_config::{
     BarGroups, CategoryBarDirection, CategoryBarMode, CategoryBarStyle, PointColorMap,
     ScatterShape, TileGlyph, TileMatrixSeries, TileShape, TileSizeMap, XySeries,
 };
+use renderer::hierarchy::{TreeAxis, TreeSeries};
 use renderer::legend::{SYMBOL_FIELD_EM, append_legend_entry_rich, scatter_shape_char};
 use renderer::text::{RichSegment, RichText};
 use renderer::{
@@ -645,6 +652,385 @@ fn dot_plot(r: &mut Renderer) -> Result<(Chart, Vec<SeriesConfig>)> {
     Ok((chart, series))
 }
 
+/// A host's average-linkage (UPGMA) clustering of `n` items under the
+/// distance `d`, as a tree in pre-order: each node's parent row
+/// (`TREE_ROOT` for the root), its merge height (leaves 0) and the leaf
+/// order, item indices in the order the tree's leaves are visited.
+struct Clustering {
+    parent: Vec<u32>,
+    height: Vec<f32>,
+    leaves: Vec<u32>,
+}
+
+fn cluster(n: usize, d: impl Fn(usize, usize) -> f64) -> Clustering {
+    // Nodes 0..n are the items; each merge adds a node with two children.
+    let mut children: Vec<Option<(usize, usize)>> = vec![None; n];
+    let mut height = vec![0.0f64; n];
+    let mut size = vec![1usize; n];
+    let mut active: Vec<usize> = (0..n).collect();
+    let mut dist: Vec<Vec<f64>> = (0..n).map(|i| (0..n).map(|j| d(i, j)).collect()).collect();
+    while active.len() > 1 {
+        let (mut a, mut b, mut best) = (0, 1, f64::INFINITY);
+        for i in 0..active.len() {
+            for j in i + 1..active.len() {
+                let v = dist[active[i]][active[j]];
+                if v < best {
+                    (a, b, best) = (i, j, v);
+                }
+            }
+        }
+        let (x, y) = (active[a], active[b]);
+        let node = children.len();
+        children.push(Some((x, y)));
+        height.push(best / 2.0);
+        size.push(size[x] + size[y]);
+        let row: Vec<f64> = (0..node)
+            .map(|k| {
+                (dist[x][k] * size[x] as f64 + dist[y][k] * size[y] as f64)
+                    / (size[x] + size[y]) as f64
+            })
+            .collect();
+        for (k, v) in row.iter().enumerate() {
+            dist[k].push(*v);
+        }
+        dist.push(row);
+        dist[node].push(0.0);
+        active.remove(b);
+        active[a] = node;
+    }
+    // Pre-order: each node after its parent, the first child's subtree
+    // before the second's.
+    let mut out = Clustering {
+        parent: Vec::new(),
+        height: Vec::new(),
+        leaves: Vec::new(),
+    };
+    let mut stack = vec![(active[0], renderer::TREE_ROOT)];
+    while let Some((node, parent)) = stack.pop() {
+        let row = out.parent.len() as u32;
+        out.parent.push(parent);
+        out.height.push(height[node] as f32);
+        match children[node] {
+            Some((first, second)) => {
+                stack.push((second, row));
+                stack.push((first, row));
+            }
+            None => out.leaves.push(node as u32),
+        }
+    }
+    out
+}
+
+/// A dendrogram over the leaves of the axis it shares with the matrix,
+/// its depth along the other axis.
+fn dendrogram(id: &str, tree: &str, height: &str, depth: TreeAxis) -> SeriesConfig {
+    let (x, y) = match depth {
+        TreeAxis::X => (height, tree),
+        _ => (tree, height),
+    };
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::Tree(
+            TreeSeries::new(
+                DataLineStyleConfig::new()
+                    .with_line_style(renderer::line::LineStylePreset::Solid)
+                    .with_line_color(Color::from_rgb8(50, 50, 60))
+                    .with_line_width(1.2)
+                    .with_fill(None),
+            )
+            .with_depth_axis(depth),
+        ),
+    )
+}
+
+/// A docked track with no decorations of its own: its plot is the whole
+/// frame, its value axis `0..max` (inverted when `inverted`).
+fn bare_track(
+    parent: CellRef,
+    side: DockSide,
+    thickness: f32,
+    gap: f32,
+    max: f64,
+    inverted: bool,
+    series: &str,
+) -> Subplot {
+    let mut config = renderer::default::default_config();
+    config.legend.visible = false;
+    config.chart_title.visible = false;
+    config.grid.show_major_x = false;
+    config.grid.show_major_y = false;
+    config.grid.show_minor_x = false;
+    config.grid.show_minor_y = false;
+    for axis in [
+        &mut config.bottom_x,
+        &mut config.top_x,
+        &mut config.left_y,
+        &mut config.right_y,
+    ] {
+        axis.out_margin = 0.0;
+        axis.label_style.visible = false;
+        axis.line_visible = false;
+        axis.tick = renderer::config::TickVisibility::None;
+        axis.minor_count = 0;
+    }
+    let value = if matches!(side, DockSide::Left | DockSide::Right) {
+        &mut config.bottom_x
+    } else {
+        &mut config.left_y
+    };
+    value.min = 0.0;
+    value.max = max;
+    value.inverted = inverted;
+    Subplot::docked(config, parent, side, thickness)
+        .with_dock(Some(TrackDock::new(parent, side, thickness).with_gap(gap)))
+        .with_series(vec![series.into()])
+}
+
+const HEAT_GENES: usize = 30;
+const HEAT_SAMPLES: usize = 16;
+
+/// Registers the clustered heatmap's columns and trees and returns its
+/// chart and series: a dense tile matrix of z-scores, the host's gene and
+/// sample clusterings as dendrograms in docked tracks, and the sample
+/// groups as a strip under the sample tree.
+fn clustered_heatmap(r: &mut Renderer) -> Result<(Chart, Vec<SeriesConfig>)> {
+    let mut rng = Rng(0x00c1_a55e_d0_4ea7);
+    // Samples 0..8 are tumours, 8..16 normal tissue; every other sample is
+    // from batch B. Genes fall into three modules: up in tumours, down in
+    // tumours, and up in batch B.
+    let tumour = |s: usize| s < HEAT_SAMPLES / 2;
+    let batch_b = |s: usize| s % 2 == 1;
+    let mut z = vec![[0f64; HEAT_SAMPLES]; HEAT_GENES];
+    for (g, row) in z.iter_mut().enumerate() {
+        for (s, v) in row.iter_mut().enumerate() {
+            let signal = match g % 3 {
+                0 if tumour(s) => 1.6,
+                1 if !tumour(s) => 1.4,
+                2 if batch_b(s) => 1.0,
+                _ => 0.0,
+            };
+            *v = signal + 0.8 * (rng.unit() - 0.5) * 2.0;
+        }
+        // The host's z-score per gene.
+        let mean = row.iter().sum::<f64>() / HEAT_SAMPLES as f64;
+        let sd = (row.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / HEAT_SAMPLES as f64)
+            .sqrt()
+            .max(1e-9);
+        for v in row.iter_mut() {
+            *v = (*v - mean) / sd;
+        }
+    }
+    let euclid = |a: &[f64], b: &[f64]| {
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| (x - y).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    };
+    let genes = cluster(HEAT_GENES, |i, j| euclid(&z[i], &z[j]));
+    let columns: Vec<[f64; HEAT_GENES]> = (0..HEAT_SAMPLES)
+        .map(|s| std::array::from_fn(|g| z[g][s]))
+        .collect();
+    let samples = cluster(HEAT_SAMPLES, |i, j| euclid(&columns[i], &columns[j]));
+    // The matrix in gene-major order, as the host holds it: entry
+    // `g * HEAT_SAMPLES + s` is gene `g` in sample `s`.
+    let values: Vec<f32> = z.iter().flatten().map(|&v| v as f32).collect();
+    r.add_column("heat.z", &values)?;
+    r.upsert_tree(
+        "heat.gene.tree",
+        &renderer::TreeSource {
+            parent: &genes.parent,
+        },
+    )?;
+    r.add_column("heat.gene.height", &genes.height)?;
+    r.upsert_tree(
+        "heat.sample.tree",
+        &renderer::TreeSource {
+            parent: &samples.parent,
+        },
+    )?;
+    r.add_column("heat.sample.height", &samples.height)?;
+    let group: Vec<u32> = (0..HEAT_SAMPLES as u32).collect();
+    let tissue: Vec<u32> = (0..HEAT_SAMPLES).map(|s| u32::from(!tumour(s))).collect();
+    let batch: Vec<u32> = (0..HEAT_SAMPLES).map(|s| u32::from(batch_b(s))).collect();
+    r.add_column("heat.strip.sample", &group)?;
+    r.add_column("heat.strip.row", &vec![0u32; HEAT_SAMPLES])?;
+    r.add_column("heat.strip.tissue", &tissue)?;
+    r.add_column("heat.strip.batch", &batch)?;
+    let strip = |id: &str, glyph: &str, colors: [(&str, Color); 2]| {
+        SeriesConfig::new(
+            id,
+            "heat.strip.sample",
+            "heat.strip.row",
+            DataRenderType::TileMatrix(
+                TileMatrixSeries::new(
+                    colors
+                        .iter()
+                        .map(|&(name, color)| TileGlyph::new(name, color))
+                        .collect::<Vec<_>>(),
+                )
+                .with_glyph_column(Some(glyph.into()))
+                .with_cell_gap([1.0, 0.0]),
+            ),
+        )
+    };
+    let series = vec![
+        SeriesConfig::new(
+            "expression",
+            "",
+            "",
+            DataRenderType::TileMatrix(
+                TileMatrixSeries::new(vec![TileGlyph::new(
+                    "z-score",
+                    Color::from_rgb8(90, 90, 90),
+                )])
+                .with_dense_columns(Some(HEAT_SAMPLES as u32))
+                .with_color_map(Some(PointColorMap::new("heat.z"))),
+            ),
+        ),
+        dendrogram(
+            "gene tree",
+            "heat.gene.tree",
+            "heat.gene.height",
+            TreeAxis::X,
+        ),
+        dendrogram(
+            "sample tree",
+            "heat.sample.tree",
+            "heat.sample.height",
+            TreeAxis::Y,
+        ),
+        strip(
+            "tissue",
+            "heat.strip.tissue",
+            [
+                ("Tumour", Color::from_rgb8(200, 80, 60)),
+                ("Normal", Color::from_rgb8(90, 160, 110)),
+            ],
+        ),
+        strip(
+            "batch",
+            "heat.strip.batch",
+            [
+                ("Batch A", Color::from_rgb8(120, 120, 200)),
+                ("Batch B", Color::from_rgb8(230, 190, 80)),
+            ],
+        ),
+    ];
+    let gene_names: Vec<String> = (0..HEAT_GENES)
+        .map(|g| format!("Gene {:02}", g + 1))
+        .collect();
+    let sample_names: Vec<String> = (0..HEAT_SAMPLES)
+        .map(|s| {
+            if tumour(s) {
+                format!("T{}", s + 1)
+            } else {
+                format!("N{}", s + 1 - HEAT_SAMPLES / 2)
+            }
+        })
+        .collect();
+    let mut chart = Chart::sized(900, 860).with_title("Clustered expression of 30 genes");
+    {
+        let config = chart.config_mut();
+        config.bottom_x.categories = Some(categories(&sample_names));
+        // Each tree's leaves in slot order place the matrix's columns and
+        // rows under and beside them (slot 0 is the left column and the
+        // bottom row).
+        config.bottom_x.category_order = Some(samples.leaves.clone().into());
+        config.bottom_x.tick = renderer::config::TickVisibility::None;
+        config.left_y.categories = Some(categories(&gene_names));
+        config.left_y.category_order = Some(genes.leaves.clone().into());
+        config.left_y.tick = renderer::config::TickVisibility::None;
+        config.left_y.label_style.font_size = 12.0;
+        // The tracks frame the matrix: no axis lines past them.
+        for axis in [
+            &mut config.bottom_x,
+            &mut config.top_x,
+            &mut config.left_y,
+            &mut config.right_y,
+        ] {
+            axis.line_visible = false;
+            axis.tick = renderer::config::TickVisibility::None;
+        }
+        config.bottom_x.label_style.font_size = 12.0;
+        config.grid.show_major_x = false;
+        config.grid.show_major_y = false;
+        config.grid.show_minor_x = false;
+        config.grid.show_minor_y = false;
+        config.legend.visible = true;
+        config.legend.content = RichText::plain("", Color::BLACK, 13.0, "");
+        for (name, color) in [
+            ("Tumour", Color::from_rgb8(200, 80, 60)),
+            ("Normal", Color::from_rgb8(90, 160, 110)),
+            ("Batch A", Color::from_rgb8(120, 120, 200)),
+            ("Batch B", Color::from_rgb8(230, 190, 80)),
+        ] {
+            glyph_entry(&mut config.legend.content, &TileGlyph::new(name, color));
+        }
+        let mut bar = renderer::default::default_colorbar_options();
+        // Blue for low, red for high (ColorBrewer RdBu, from its blue end).
+        bar.colormap = ColorMap::Custom {
+            stops: vec![
+                Color::from_rgb8(33, 102, 172),
+                Color::from_rgb8(103, 169, 207),
+                Color::from_rgb8(247, 247, 247),
+                Color::from_rgb8(239, 138, 98),
+                Color::from_rgb8(178, 24, 43),
+            ],
+        };
+        bar.axis.min = -2.5;
+        bar.axis.max = 2.5;
+        config.colorbar = Some(bar);
+        let gene_top = f64::from(genes.height[0]);
+        let sample_top = f64::from(samples.height[0]);
+        let subplots = &mut config.subplots;
+        subplots.push(bare_track(
+            CellRef::Parent,
+            DockSide::Left,
+            110.0,
+            4.0,
+            gene_top,
+            true,
+            "gene tree",
+        ));
+        subplots.push(bare_track(
+            CellRef::Parent,
+            DockSide::Top,
+            14.0,
+            3.0,
+            1.0,
+            false,
+            "tissue",
+        ));
+        subplots.push(bare_track(
+            CellRef::Parent,
+            DockSide::Top,
+            14.0,
+            2.0,
+            1.0,
+            false,
+            "batch",
+        ));
+        subplots.push(bare_track(
+            CellRef::Parent,
+            DockSide::Top,
+            90.0,
+            4.0,
+            sample_top,
+            false,
+            "sample tree",
+        ));
+        for strip in [1, 2] {
+            subplots[strip].config.left_y.categories = Some(categories(&[""]));
+        }
+    }
+    let mut chart = chart.with_colorbar_title("z-score").with_x_title("Sample");
+    styled::legend_row_under_x_title(&mut chart, 1.5);
+    Ok((chart, series))
+}
+
 fn save(r: &mut Renderer, chart: &Chart, series: &[SeriesConfig], path: &Path) -> Result {
     r.save_blocking(
         ExportSource::chart(chart, series),
@@ -667,5 +1053,12 @@ fn main() -> Result {
     save(&mut r, &chart, &series, &out.join("gallery-upset.png"))?;
     let (chart, series) = dot_plot(&mut r)?;
     save(&mut r, &chart, &series, &out.join("gallery-dotplot.png"))?;
+    let (chart, series) = clustered_heatmap(&mut r)?;
+    save(
+        &mut r,
+        &chart,
+        &series,
+        &out.join("gallery-clustered-heatmap.png"),
+    )?;
     Ok(())
 }
