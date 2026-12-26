@@ -329,7 +329,7 @@ fn fs_range_links(in: RangeLinkVsOut) -> @location(0) vec4<f32> {
 @vertex
 fn vs_range_link_selection(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> RangeLinkVsOut {
     let half = range_link_width_px() * 0.5 + max(style.line_width_px, 0.0);
-    return range_link_vertex(vi, i, half, style.color_premul);
+    return range_link_vertex(vi, category_selection_row(i), half, style.color_premul);
 }
 
 @fragment

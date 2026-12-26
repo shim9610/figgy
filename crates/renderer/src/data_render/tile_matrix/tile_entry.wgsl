@@ -104,11 +104,24 @@ fn fs_tile_matrix(in: TileVsOut) -> @location(0) vec4<f32> {
 // The picked entry's highlight: a ring just outside its glyph box in the
 // selection's colour (`style.color_premul`) and width
 // (`style.line_width_px`). The caller draws only the selected entry's
-// instance, offset past the background cells by `instance` itself.
+// instance, offset past the background cells by `instance` itself. A
+// highlight's style (`style.shape_id == SELECTION_ROWS_SHAPE`, #651,
+// SHADER_COMMON.md §5.39) draws instance `i` at entry `rows[i]` of the row
+// set it highlights instead: `style.cap_half_px` holds (as bits) the set's
+// `u32` lane base in the pool. The tile matrix reads neither lane
+// otherwise. The rows are the host's row set, read in place.
+
+/// The entry instance `i` outlines: `i`, or a highlight's row `i` of its set.
+fn tile_selection_row(i: u32) -> u32 {
+    if (style.shape_id != SELECTION_ROWS_SHAPE) {
+        return i;
+    }
+    return bitcast<u32>(tile_pool[bitcast<u32>(style.cap_half_px) + i]);
+}
 
 @vertex
-fn vs_tile_matrix_selection(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> TileVsOut {
-    let draw = tile_entry_draw(row);
+fn vs_tile_matrix_selection(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> TileVsOut {
+    let draw = tile_entry_draw(tile_selection_row(i));
     let width = max(style.line_width_px, 0.0);
     var out = tile_vertex(vi, draw, width + 1.0);
     out.fill = style.color_premul;

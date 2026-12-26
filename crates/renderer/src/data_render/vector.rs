@@ -711,6 +711,15 @@ pub struct ColumnVectorLayer<'a> {
         wgpu::BindGroup,
         std::ops::Range<u32>,
     )>,
+    /// [`VectorInput::Edges`]: the edges a row set highlights (#651),
+    /// through the same entry with its style marked
+    /// (`SELECTION_ROWS_SHAPE`), drawn under the picked edge: the set's
+    /// rows times the pieces per edge.
+    pub highlighted: Option<(
+        &'a wgpu::RenderPipeline,
+        wgpu::BindGroup,
+        std::ops::Range<u32>,
+    )>,
 }
 
 #[cfg(test)]

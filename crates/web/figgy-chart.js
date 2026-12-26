@@ -48,6 +48,7 @@ const PAGE_CALLS = new Set([
   "registerRagged",
   "registerRecord",
   "registerTree",
+  "removeRowSet",
   "registerTriangles",
   "removeTree",
   "removeTriangles",
@@ -58,6 +59,7 @@ const PAGE_CALLS = new Set([
   "themeNames",
   "updateRegisterColumnF32",
   "updateRegisterColumnF64",
+  "upsertRowSet",
   "waitSubmittedWork",
 ]);
 
@@ -3777,6 +3779,13 @@ export class FiggyChartElement extends HTMLElement {
     return this.#mutateChart("selectAnnotation", id ?? undefined);
   }
   selectedAnnotation() { return this.#kernelForCall().selectedAnnotation() ?? null; }
+
+  // Linked selection (#651): a row set column (a Uint32Array of rows) that
+  // a series highlights through `highlight_rows`, and the rows a series has
+  // selected, to pass to another chart's row set.
+  upsertRowSet(id, rows) { return this.#mutateChart("upsertRowSet", id, rows); }
+  removeRowSet(id) { return this.#mutateChart("removeRowSet", id); }
+  selectedRows(seriesId) { return this.#kernelForCall().selectedRows(seriesId); }
   setAnnotationsVisible(visible) {
     return this.#mutateChart("setAnnotationsVisible", visible);
   }

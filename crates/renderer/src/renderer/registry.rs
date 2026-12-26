@@ -17,7 +17,7 @@ mod view_state;
 
 #[cfg(feature = "monotonic")]
 pub(super) use charts::refuse_feynman_series;
-pub(super) use charts::{kept_layout, refuse_monotonic_series};
+pub(super) use charts::{SelectionRowSpace, kept_layout, matrix_x_cells, refuse_monotonic_series};
 pub(super) use column_checks::*;
 pub use pool::{ColumnWordsRead, PoolRelease};
 pub(super) use state::*;

@@ -50,6 +50,10 @@ const POLYGON_COLOR_VALUE: u32 = 1u;
 const POLYGON_COLOR_CATEGORY: u32 = 2u;
 /// `DataSelection.indices.x` of a picked polygon (`DATA_SELECTION_KIND_POLYGON`).
 const DATA_SELECTION_KIND_POLYGON: u32 = 6u;
+/// `DataSelection.indices.x` of a highlighted row set's polygons (#651,
+/// SHADER_COMMON.md §5.39): `indices.y` is the set's `u32` lane base in the
+/// pool; instance `i` outlines polygon `rows[i]`, read in place.
+const DATA_SELECTION_KIND_POLYGON_ROWS: u32 = 9u;
 /// `DataPickCandidate.kind` of a picked polygon (`DATA_PICK_KIND_POLYGON`).
 const DATA_PICK_KIND_POLYGON: u32 = 6u;
 
@@ -598,19 +602,30 @@ fn polygon_selection_half() -> f32 {
     return polygon.look.y + width * 0.5;
 }
 
-@vertex
-fn vs_polygon_selection(@builtin(instance_index) p: u32, @builtin(vertex_index) vertex: u32) -> PolygonOut {
-    return polygon_quad(p, vertex, polygon_selection_half() + 1.0, false);
+/// The polygon instance `i` outlines: `i` for a picked polygon, row `i` of
+/// the highlighted row set otherwise.
+fn polygon_selection_row(i: u32) -> u32 {
+    if (data_selection.indices.x != DATA_SELECTION_KIND_POLYGON_ROWS) {
+        return i;
+    }
+    return bitcast<u32>(polygon_pool[data_selection.indices.y + i]);
 }
 
 @vertex
-fn vs_polygon_selection_indexed(@builtin(instance_index) p: u32, @builtin(vertex_index) vertex: u32) -> PolygonOut {
-    return polygon_quad(p, vertex, polygon_selection_half() + 1.0, true);
+fn vs_polygon_selection(@builtin(instance_index) i: u32, @builtin(vertex_index) vertex: u32) -> PolygonOut {
+    return polygon_quad(polygon_selection_row(i), vertex, polygon_selection_half() + 1.0, false);
 }
 
-/// Whether the selection strokes a polygon at all.
+@vertex
+fn vs_polygon_selection_indexed(@builtin(instance_index) i: u32, @builtin(vertex_index) vertex: u32) -> PolygonOut {
+    return polygon_quad(polygon_selection_row(i), vertex, polygon_selection_half() + 1.0, true);
+}
+
+/// Whether the selection strokes a polygon at all: the picked one, or each
+/// highlighted one.
 fn polygon_selection_drawn(half: f32) -> bool {
-    return data_selection.indices.x == DATA_SELECTION_KIND_POLYGON && half > 0.0;
+    let kind = data_selection.indices.x;
+    return (kind == DATA_SELECTION_KIND_POLYGON || kind == DATA_SELECTION_KIND_POLYGON_ROWS) && half > 0.0;
 }
 
 /// The highlight's colour from the polygon's `shade`.
@@ -621,7 +636,8 @@ fn polygon_selection_stroke(shade: vec3<f32>, half: f32) -> vec4<f32> {
     return data_selection.color_premul * clamp(half + 0.5 - shade.y, 0.0, 1.0);
 }
 
-/// The picked polygon's highlight: a stroke along every ring in the
+
+/// The picked polygon's highlight, or each highlighted one's: a stroke along every ring in the
 /// selection's colour, as wide as the outline plus the selection's outline
 /// width.
 @fragment

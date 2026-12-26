@@ -296,6 +296,10 @@ pub struct ColumnTreeLayer<'a> {
     /// Triangle vertices per wedge: one triangle per polar arc piece.
     pub wedge_vertices: u32,
     pub selected: Option<TreeSelection<'a>>,
+    /// The nodes of the row set the series highlights (#651) and the set's
+    /// length: each node's own pieces through the picked subtree's entry,
+    /// its style marked (`SELECTION_ROWS_SHAPE`).
+    pub highlighted: Option<(TreeSelection<'a>, u32)>,
     pub leaders: Option<TreeLeaders<'a>>,
 }
 
@@ -325,16 +329,28 @@ pub(crate) fn draw_tree_layer(pass: &mut wgpu::RenderPass<'_>, l: &ColumnTreeLay
     }
 }
 
-/// Issue the picked node's subtree in the selection's style: every edge
-/// instance, the ones outside the subtree masked by the shader (the CPU
-/// does not know where the subtree ends).
+/// Issue the highlighted nodes' pieces (#651), then the picked node's
+/// subtree in the selection's style: every edge instance, the ones outside
+/// the subtree masked by the shader (the CPU does not know where the
+/// subtree ends).
 pub(crate) fn draw_tree_selection(pass: &mut wgpu::RenderPass<'_>, l: &ColumnTreeLayer<'_>) {
-    let Some(selected) = &l.selected else {
-        return;
-    };
     if l.data.nodes == 0 {
         return;
     }
+    if let Some((highlighted, rows)) = &l.highlighted {
+        // Three piece instances per highlighted node; prepare refuses a set
+        // whose pieces pass a draw's instance range.
+        if let Some(instances) = rows.checked_mul(3) {
+            pass.set_pipeline(highlighted.pipeline);
+            pass.set_bind_group(0, l.transform_bg, &[]);
+            pass.set_bind_group(1, &highlighted.style_bg, &[]);
+            pass.set_bind_group(3, &l.data.bind_group, &[]);
+            pass.draw(0..l.vertices, 0..instances);
+        }
+    }
+    let Some(selected) = &l.selected else {
+        return;
+    };
     pass.set_pipeline(selected.pipeline);
     pass.set_bind_group(0, l.transform_bg, &[]);
     pass.set_bind_group(1, &selected.style_bg, &[]);

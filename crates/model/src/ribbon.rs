@@ -1052,6 +1052,7 @@ mod tests {
             z_column: None,
             x_segment_column: None,
             y_segment_column: None,
+            highlight_rows: None,
             render_type: DataRenderType::Ribbon(ribbon),
         }
     }

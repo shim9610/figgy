@@ -239,7 +239,7 @@ pub use data_config::{
 pub use data_render::{
     AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnPool, DefragPolicy, FlowSource,
     FlowStats, GrowthPolicy, MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource,
-    TREE_ROOT, TreeSource, TriangleSource,
+    RowSetSource, TREE_ROOT, TreeSource, TriangleSource,
 };
 // Where a paint call draws: the target's size and the host's clip (#581).
 pub use data_render::PaintTarget;
@@ -281,7 +281,7 @@ pub use renderer::{
     ResolvedAutoFitAll, ResolvedLinkExitFit, ResolvedRadialLabelFit, Series, SeriesDrawInfo,
     StreamingOperation, StreamingSelectionRequest, StreamingSelectionTicket, StyleOptions,
     VECTOR_MARKS_CHUNK_BYTES, VectorData, VectorDocument, VectorExport, VectorExportStep,
-    VectorMarks, VectorMarksTicket, ViewOptions, WindowOptions, WindowedRenderer,
+    VectorMarks, VectorMarksTicket, VectorText, ViewOptions, WindowOptions, WindowedRenderer,
     clamp_export_scale, display_config_for_surface, dpi_to_scale, draw_style_supports, encode_png,
     energy_level_records, fit_display_panel, place_document,
 };

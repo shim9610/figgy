@@ -378,17 +378,21 @@ pub(crate) struct RadialCache {
 #[cfg(test)]
 mod pick_module_tests {
     use super::*;
-    /// The draw and the pick splice one sector fragment after the material,
-    /// so the pick answers with the draw's own ray-march.
+    /// The draw and the pick splice one sector fragment after the material
+    /// (the draw's fill pattern between them, #790), so the pick answers
+    /// with the draw's own ray-march.
     #[test]
     fn draw_and_pick_splice_the_same_sector_fragment() {
         let shared = [
             "data_render/common/material.wgsl",
             "data_render/common/radial_sector.wgsl",
         ];
-        assert_eq!(RADIAL_SHADER.fragments[..2], shared);
+        assert_eq!(
+            RADIAL_SHADER.fragments[..3],
+            [shared[0], "data_render/common/fill_pattern.wgsl", shared[1]]
+        );
         assert_eq!(RADIAL_PICK_SHADER.fragments[..2], shared);
-        assert_eq!(RADIAL_SHADER.fragments.len(), 3);
+        assert_eq!(RADIAL_SHADER.fragments.len(), 4);
         assert_eq!(RADIAL_PICK_SHADER.fragments.len(), 3);
         // The draw's own file keeps no sector definition, only the markers
         // of the blocks the fragment holds.

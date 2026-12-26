@@ -487,6 +487,12 @@ Compared with a chart that draws the same samples as an ordinary line:
   the series and reports the nearest kept point.
 - **The picked highlight** rings the kept point with the selected sample
   index. A sample the envelope does not keep has no ring.
+- **Highlighted rows** (#651): a series naming a row set
+  (`SeriesConfig::highlight_rows`) draws each sample index of the set as
+  the envelope span of the pixel column that holds it, in the picked
+  selection's colour, the stroke's width plus the outline on each side.
+  Every sample of the set draws, kept or not; an index past the samples
+  draws nothing. No source is read.
 - **`step_selection`** steps through the kept points.
 - **The legend** shows a line swatch in the series' colour, with a band
   of the fill colour under it when the line is filled, and a theme's
@@ -914,6 +920,10 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
   포인터는 시리즈에 적중하고 가장 가까운 남긴 점을 알려 준다.
 - **선택 강조**는 선택한 샘플 번호의 남긴 점에 고리를 그린다. 엔벌로프가 남기지 않은 샘플에는
   고리가 없다.
+- **행 강조**(#651): 행 집합을 지정한 시리즈(`SeriesConfig::highlight_rows`)는 집합의 샘플 번호마다
+  그 샘플이 속한 픽셀 열의 엔벌로프 범위를 선택 강조 색으로 그린다. 너비는 선 굵기에 양쪽 외곽선을
+  더한 만큼이다. 남긴 점이든 아니든 집합의 모든 샘플을 그리고, 샘플 수를 넘는 번호는 그리지 않는다.
+  소스는 읽지 않는다.
 - **`step_selection`**은 남긴 점을 따라 이동한다.
 - **범례**에는 시리즈 색의 선 기호가 나오고, 선을 채우면 그 아래에 채움 색 띠가 붙는다. 테마의
   색 순환과 채움 불투명도가 둘 다 바꾼다.

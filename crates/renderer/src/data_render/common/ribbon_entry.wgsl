@@ -54,10 +54,12 @@ fn fs_ribbon(in: RibbonVsOut) -> @location(0) vec4<f32> {
 // The picked link's highlight in the selection's colour
 // (`style.color_premul` of the selection style): a ring of the selection's
 // width (`style.line_width_px`) around a band's edges, or the stroke
-// widened by it on either side.
+// widened by it on either side. A highlight's style draws instance `i` at
+// row `rows[i]` of its row set (#651, SHADER_COMMON.md §5.39).
 
 @vertex
-fn vs_ribbon_selection(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> RibbonVsOut {
+fn vs_ribbon_selection(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> RibbonVsOut {
+    let row = category_selection_row(i);
     if (vi >= ribbon_vertices()) {
         return ribbon_vs_empty();
     }

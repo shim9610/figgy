@@ -52,6 +52,13 @@ impl MonotonicState {
         Ok(())
     }
 
+    pub(in crate::renderer) fn highlight_scalars(
+        &self,
+        _: &SeriesConfig,
+    ) -> Option<super::MonotonicHighlightScalars> {
+        None
+    }
+
     pub(in crate::renderer) fn rows_of_visuals(
         &self,
         _: &SeriesConfig,
