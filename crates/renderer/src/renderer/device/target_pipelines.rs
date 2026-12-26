@@ -195,9 +195,21 @@ pub(in crate::renderer) fn draws_molecule_pass(
                 })
             })
     };
+    // A series that highlights rows draws them through the picked pass
+    // (#651).
+    let highlighted = || {
+        item.chart_config
+            .picked_data
+            .as_ref()
+            .is_none_or(|selection| selection.visible)
+            && item.series.iter().any(|series| {
+                series.config.render_type.molecule().is_some()
+                    && series.config.highlight_rows.is_some()
+            })
+    };
     match pass {
         MoleculePass::Draw => true,
-        MoleculePass::Picked => picked(),
+        MoleculePass::Picked => picked() || highlighted(),
     }
 }
 
@@ -236,9 +248,21 @@ pub(in crate::renderer) fn draws_cartoon_pass(
                 })
             })
     };
+    // A series that highlights rows draws them through the picked pass
+    // (#651).
+    let highlighted = || {
+        item.chart_config
+            .picked_data
+            .as_ref()
+            .is_none_or(|selection| selection.visible)
+            && item.series.iter().any(|series| {
+                series.config.render_type.cartoon().is_some()
+                    && series.config.highlight_rows.is_some()
+            })
+    };
     match pass {
         CartoonPass::Draw => true,
-        CartoonPass::Picked => picked(),
+        CartoonPass::Picked => picked() || highlighted(),
     }
 }
 

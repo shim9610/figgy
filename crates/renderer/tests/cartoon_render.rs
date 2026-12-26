@@ -886,3 +886,22 @@ fn the_complex_draws_beside_licorice_bases() {
         }
     }
 }
+
+/// A row set highlights its residues (#651) exactly as the same residues
+/// picked, at 1x and 2x; a row past the residues draws nothing.
+#[test]
+fn highlighted_rows_draw_as_picked_residues() {
+    let mut r = renderer();
+    let t = two_chains();
+    upload(&mut r, &t);
+    let chart = renderer::Chart::new(two_chain_chart());
+    let series = vec![cartoon(CartoonStyle::new().with_tube_radius(0.8))];
+    harness::assert_highlight_draws_as_picked(
+        &mut r,
+        &chart,
+        &series,
+        "cartoon",
+        &[2, 7, 999],
+        harness::RowRefs::Points,
+    );
+}

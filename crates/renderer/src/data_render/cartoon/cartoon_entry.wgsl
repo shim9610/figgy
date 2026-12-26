@@ -162,13 +162,17 @@ fn cartoon_band_needed(joining: bool, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, 
 }
 
 fn cartoon_vertex(index: u32, chunk: u32, live: bool) -> CartoonVertex {
+    let i = chunk * CARTOON_DRAW_RESIDUES + index / CARTOON_RESIDUE_VERTICES;
+    return cartoon_residue_vertex(i, index % CARTOON_RESIDUE_VERTICES, live);
+}
+
+/// Vertex `w` of residue `i`'s piece of the ribbon.
+fn cartoon_residue_vertex(i: u32, w: u32, live: bool) -> CartoonVertex {
     var out: CartoonVertex;
     out.position = molecule_culled();
-    let i = chunk * CARTOON_DRAW_RESIDUES + index / CARTOON_RESIDUE_VERTICES;
     if i >= cartoon.residue_count {
         return out;
     }
-    let w = index % CARTOON_RESIDUE_VERTICES;
     let thin = cartoon_flag(CARTOON_FLAG_THIN);
     var slot = w / CARTOON_RING;
     var around = w % CARTOON_RING;
@@ -447,9 +451,18 @@ fn fs_cartoon(in: CartoonVertex) -> @location(0) vec4<f32> {
     return depth_cue(vec4<f32>(shaded.rgb * a, a), in.position.z);
 }
 
+/// The live highlight's residues: the picked one's, or for a highlight's
+/// style (`SELECTION_ROWS_SHAPE`, #651) residue `rows[q]` for piece `q`,
+/// the row set read in place at the lane base the style's `cap_half_px`
+/// holds. The cartoon reads no other style lane.
 @vertex
 fn vs_cartoon_live(@builtin(vertex_index) vertex: u32, @builtin(instance_index) i: u32) -> CartoonVertex {
-    return cartoon_vertex(vertex, i, true);
+    if (style.shape_id != SELECTION_ROWS_SHAPE) {
+        return cartoon_vertex(vertex, i, true);
+    }
+    let q = i * CARTOON_DRAW_RESIDUES + vertex / CARTOON_RESIDUE_VERTICES;
+    let residue = bitcast<u32>(cartoon_pool[bitcast<u32>(style.cap_half_px) + q]);
+    return cartoon_residue_vertex(residue, vertex % CARTOON_RESIDUE_VERTICES, true);
 }
 
 @fragment

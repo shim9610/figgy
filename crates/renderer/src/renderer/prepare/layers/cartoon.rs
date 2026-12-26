@@ -37,11 +37,14 @@ impl PrepareContext<'_> {
             .ok_or(FiggyError::internal(
                 "prepare ensured the cartoon index buffer",
             ))?;
-        let layer = |pass: CartoonPass, residues: std::ops::Range<u32>| -> Result<_> {
+        let layer_with = |pass: CartoonPass,
+                          residues: std::ops::Range<u32>,
+                          style_bg: wgpu::BindGroup|
+         -> Result<_> {
             Ok(ColumnCartoonLayer {
                 pipeline: pipeline(pass)?,
                 transform_bg: s.view.transform_bg.clone(),
-                style_bg: scratch.style_bg.clone(),
+                style_bg,
                 data_bg: scratch.data_bg.clone(),
                 charge: Arc::clone(&scratch.charge),
                 residues,
@@ -49,6 +52,9 @@ impl PrepareContext<'_> {
                 indices: indices.clone(),
                 thin: scratch.thin,
             })
+        };
+        let layer = |pass: CartoonPass, residues: std::ops::Range<u32>| {
+            layer_with(pass, residues, scratch.style_bg.clone())
         };
         let draw = layer(CartoonPass::Draw, 0..scratch.residues)?;
         // The picked residues (points) of the visible selection.
@@ -58,6 +64,30 @@ impl PrepareContext<'_> {
             .picked_data
             .as_ref()
             .filter(|config| config.visible);
+        // The residues of the row set the series highlights (#651), under
+        // the picked ones: one live draw, its style marked, piece `q` the
+        // residue of row `rows[q]`.
+        let visible = s
+            .chart_config
+            .picked_data
+            .as_ref()
+            .is_none_or(|config| config.visible);
+        if visible
+            && let Some(id) = s.cfg.highlight_rows.as_deref()
+            && let Some((base, count)) = self.row_set_lanes(s.cfg, id, |id| {
+                self.pool
+                    .handle_for(id)
+                    .ok_or(FiggyError::UnknownColumn { id: id.to_string() })
+            })?
+        {
+            let mut style = PrimitiveStyle::from_color_with_width(Color::BLACK, 0.0);
+            style.shape_id = data_render::SELECTION_ROWS_SHAPE;
+            style.cap_half_px = f32::from_bits(base);
+            let buffer = data_render::create_style_uniform_buffer(&self.device, &style);
+            let style_bg =
+                data_render::create_style_bind_group(&self.device, self.style_bgl, &buffer);
+            picked.push(layer_with(CartoonPass::Picked, 0..count, style_bg)?);
+        }
         for picked_ref in selections.iter().flat_map(|config| config.refs.iter()) {
             if !picked_data_ref_matches_series(s.cfg, picked_ref) {
                 continue;

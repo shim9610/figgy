@@ -75,9 +75,12 @@ fn bond_order(bond: u32) -> u32 {
 }
 
 fn molecule_vertex(index: u32, chunk: u32, live: bool) -> MoleculeVertex {
+    return molecule_quad_vertex(chunk * MOLECULE_DRAW_QUADS + index / 6u, index % 6u, live);
+}
+
+/// Vertex `vertex` of quad `instance`: an atom's, or a bond slot's.
+fn molecule_quad_vertex(instance: u32, vertex: u32, live: bool) -> MoleculeVertex {
     var out: MoleculeVertex;
-    let instance = chunk * MOLECULE_DRAW_QUADS + index / 6u;
-    let vertex = index % 6u;
     out.position = molecule_culled();
     let is_atom = instance < molecule.atom_count;
     // The atom rows of the ends: the atom itself, or the bond's two.
@@ -261,9 +264,23 @@ fn fs_molecule(in: MoleculeVertex) -> MoleculeFragment {
     return MoleculeFragment(depth_cue(vec4<f32>(molecule_hit_shade(hit) * a, a), depth), depth);
 }
 
+/// The live highlight's quads: the picked atom's or bond's, or for a
+/// highlight's style (`SELECTION_ROWS_SHAPE`, #651) the atom of row
+/// `rows[q]` for quad `q`, the row set read in place at the lane base the
+/// style's `cap_half_px` holds. The molecule reads no other style lane.
 @vertex
 fn vs_molecule_live(@builtin(vertex_index) vertex: u32, @builtin(instance_index) i: u32) -> MoleculeVertex {
-    return molecule_vertex(vertex, i, true);
+    if (style.shape_id != SELECTION_ROWS_SHAPE) {
+        return molecule_vertex(vertex, i, true);
+    }
+    let q = i * MOLECULE_DRAW_QUADS + vertex / 6u;
+    let atom = bitcast<u32>(molecule_pool[bitcast<u32>(style.cap_half_px) + q]);
+    if (atom >= molecule.atom_count) {
+        var out: MoleculeVertex;
+        out.position = molecule_culled();
+        return out;
+    }
+    return molecule_quad_vertex(atom, vertex % 6u, true);
 }
 
 @fragment

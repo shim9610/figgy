@@ -51,6 +51,40 @@ impl PrepareContext<'_> {
             .picked_data
             .as_ref()
             .filter(|config| config.visible);
+        // The atoms of the row set the series highlights (#651), under the
+        // picked ones: one live draw, its style marked, quad `q` the atom
+        // of row `rows[q]`.
+        let visible = s
+            .chart_config
+            .picked_data
+            .as_ref()
+            .is_none_or(|config| config.visible);
+        if visible
+            && let Some(id) = s.cfg.highlight_rows.as_deref()
+            && let Some((base, count)) = self.row_set_lanes(s.cfg, id, |id| {
+                self.pool
+                    .handle_for(id)
+                    .ok_or(FiggyError::UnknownColumn { id: id.to_string() })
+            })?
+        {
+            let mut style = PrimitiveStyle::from_color_with_width(Color::BLACK, 0.0);
+            style.shape_id = data_render::SELECTION_ROWS_SHAPE;
+            style.cap_half_px = f32::from_bits(base);
+            let buffer = data_render::create_style_uniform_buffer(&self.device, &style);
+            picked.push(ColumnMoleculePickedLayer {
+                pipeline: pipeline(MoleculePass::Picked)?,
+                transform_bg: s.view.transform_bg.clone(),
+                style_bg: data_render::create_style_bind_group(
+                    &self.device,
+                    self.style_bgl,
+                    &buffer,
+                ),
+                data_bg: scratch.data_bg.clone(),
+                charge: Arc::clone(&scratch.charge),
+                quads: 0..count,
+                view3d: view3d.clone(),
+            });
+        }
         for picked_ref in selections.iter().flat_map(|config| config.refs.iter()) {
             if !picked_data_ref_matches_series(s.cfg, picked_ref) {
                 continue;
