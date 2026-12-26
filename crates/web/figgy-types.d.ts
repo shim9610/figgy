@@ -987,7 +987,8 @@ export type FiggyDataRenderType =
     | { MonotonicLine: FiggyMonotonicLineSeries }
     | { Molecule: FiggyMoleculeSeries }
     | { Cartoon: FiggyCartoonSeries }
-    | { Polygons: FiggyPolygonSeries };
+    | { Polygons: FiggyPolygonSeries }
+    | { Fish: FiggyFishSeries };
 
 export type FiggyAnnotationKind =
     | { ReferenceLine: { axis: FiggyAnnotationAxis; value: number; style: FiggyAnnotationLineStyle; label?: FiggyRichText | null; below?: boolean; } }
@@ -1823,6 +1824,19 @@ export interface FiggyPolygonOutline {
     width_px: number;
     color?: FiggyColor | null;
     opacity?: number;
+}
+
+/**
+ * A fish or Muller plot (#674): the series' `x_column` holds the times and
+ * `y_column` is a fish column (`registerFish`). Its clones pick and select
+ * as `polygon` with the clone row as `polygon_index`.
+ */
+export interface FiggyFishSeries {
+    color: FiggyColor;
+    color_by?: FiggyPolygonColor;
+    fill_opacity?: number;
+    outline?: FiggyPolygonOutline | null;
+    layout?: "Centered" | "Stacked";
 }
 
 /** A molecule on a 3D chart (#560): atoms from the series' x, y and z columns. */

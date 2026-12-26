@@ -140,6 +140,7 @@ macro_rules! test_internals_pub {
 
 mod alloc;
 mod expand;
+mod fish_layout;
 mod monitor;
 mod transactions;
 mod tree_layout;
@@ -158,6 +159,9 @@ use alloc::{checked_column_raw_bytes, coalesce_regions, column_header, column_ra
 use alloc::{column_region_bytes, out_of_space};
 use alloc::{plan_batch_chunks, streamed_batch_region_bytes, try_align_up};
 use expand::StagedLanes;
+#[cfg_attr(not(feature = "hierarchy"), allow(unused_imports))]
+pub(crate) use fish_layout::fish_block_pairs;
+use fish_layout::{FishLayoutError, FishLayoutSource};
 pub use monitor::GpuAllocCtx;
 pub(crate) use monitor::PoolIdentity;
 use monitor::{buffer_ceiling, create_buffer_checked};
@@ -334,6 +338,28 @@ pub struct TreeSource<'a> {
 /// The parent of a root in a [`TreeSource`]: `u32::MAX`.
 pub const TREE_ROOT: u32 = u32::MAX;
 
+/// A fish column (#674): the clones of a fish or Muller plot, one row per
+/// clone in pre-order (a clone comes before its descendants), each row
+/// `times + 1` values long: the row of the clone's parent, or
+/// [`TREE_ROOT`] for a root, then the clone's fraction at each of the
+/// `times` times. A fraction includes the clone's descendants, so a
+/// clone's children sum to at most its own fraction at every time.
+///
+/// The source writes every value once, in order. [`crate::Renderer::upsert_fish`]
+/// reads it once, while it lays the clones out, and rejects with an explicit
+/// error a source that is empty, has fewer than two times or a length that
+/// is not a multiple of `times + 1`, is out of order, names a parent that is
+/// not an integer or not on the current root path, does not start with a
+/// root, holds a fraction that is not finite and non-negative, or whose
+/// children sum to more than their parent. The pool keeps nothing on the
+/// CPU: the fish column's one member, its layout record, holds the
+/// fractions and the renderer's layout sums (`SHADER_COMMON.md` §5.36).
+#[derive(Clone, Copy)]
+pub struct FishSource<'a> {
+    pub rows: &'a dyn ColumnSource,
+    pub times: usize,
+}
+
 /// One upload of a batch transaction (#311,
 /// `crate::ChartMut::begin_replace_sources`): a plain column, a record or a
 /// ragged column, inserted under its id or replacing what the id holds of
@@ -422,6 +448,24 @@ pub struct TreeStats {
     pub max_depth: u32,
 }
 
+/// The scalar statistics of a fish column (#674), measured while it was
+/// laid out: no clone is kept, only these.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FishStats {
+    /// The clones: the fish column's rows.
+    pub clones: u32,
+    /// The times each clone has a fraction at.
+    pub times: u32,
+    /// The roots: 1 for a single founder.
+    pub roots: u32,
+    /// The largest edge count from a clone to its root, counting a root
+    /// as 1.
+    pub max_depth: u32,
+    /// The roots' largest total over the times: the height of the band
+    /// they share, which a fit spans from 0.
+    pub extent: f64,
+}
+
 /// A resident record: its member columns in schema order, a fixed array with
 /// no `Vec`. `epoch` is the allocation epoch of its first member column; a
 /// replacement always has a larger one.
@@ -473,6 +517,9 @@ pub(crate) struct TreeSlot {
     /// The allocation epoch of this upload: a fit's stamp (#570).
     pub epoch: u64,
     pub stats: TreeStats,
+    /// A fish column's statistics (#674): it shares the tree columns'
+    /// registry, and a tree lookup does not see it.
+    pub fish: Option<FishStats>,
 }
 
 /// A record looked up in the pool ([`ColumnPool::record`]).
@@ -556,6 +603,30 @@ impl<'a> TreeRef<'a> {
     /// The layout record column: [`TREE_RECORD_PAIRS`] pairs per node.
     /// `None` only if the member was removed from under its tree column,
     /// which the pool's own remove and upsert reject.
+    pub fn record(&self) -> Option<ColumnHandle> {
+        self.pool.handle_for(&self.slot.record)
+    }
+}
+
+/// A fish column looked up in the pool ([`ColumnPool::fish`], #674).
+#[derive(Clone, Copy)]
+pub struct FishRef<'a> {
+    pool: &'a ColumnPool,
+    slot: &'a TreeSlot,
+    stats: FishStats,
+}
+
+impl<'a> FishRef<'a> {
+    pub(crate) fn slot(&self) -> &'a TreeSlot {
+        self.slot
+    }
+
+    pub fn stats(&self) -> FishStats {
+        self.stats
+    }
+
+    /// The layout record column: a block per clone and the virtual root's
+    /// (`fish_layout.rs`).
     pub fn record(&self) -> Option<ColumnHandle> {
         self.pool.handle_for(&self.slot.record)
     }

@@ -628,6 +628,7 @@ impl Renderer {
                 polygon_bg,
                 charge,
                 polygons: params.bases[3],
+                fish: cfg.render_type.fish().is_some(),
             },
         });
         Ok(())

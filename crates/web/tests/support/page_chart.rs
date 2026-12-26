@@ -246,6 +246,15 @@ impl PageChart {
         self.page.remove_tree(id)
     }
 
+    pub fn register_fish(&mut self, id: &str, rows: &[f64], times: u32) -> Result<(), JsValue> {
+        self.page
+            .register_fish(id, js_sys::Float64Array::from(rows), times)
+    }
+
+    pub fn remove_fish(&mut self, id: &str) -> Result<bool, JsValue> {
+        self.page.remove_fish(id)
+    }
+
     pub fn remove_column(&mut self, id: &str) -> Result<bool, JsValue> {
         self.page.remove_column(id)
     }

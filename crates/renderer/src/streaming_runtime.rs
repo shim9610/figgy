@@ -942,6 +942,12 @@ fn stream_draw_phases(
             kind: STREAMED_POLYGON_REASON.into(),
         }
         .into()),
+        // Nor to fish series (rule 8, #674); a backstop as for meshes.
+        DataRenderType::Fish(_) => Err(FiggyError::InvalidSeriesConfig {
+            series_id: series.series_id.clone(),
+            kind: crate::RuleKind::StreamedFish.into(),
+        }
+        .into()),
         // Nor to molecules (rule 8, #560); a backstop as for meshes.
         DataRenderType::Molecule(_) => Err(FiggyError::InvalidSeriesConfig {
             series_id: series.series_id.clone(),

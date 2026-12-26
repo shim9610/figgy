@@ -87,6 +87,8 @@ impl Renderer {
                             })
                             // A tree column (#646) holds one row per node.
                             .or_else(|| pool.tree(column).map(|tree| tree.stats().nodes as usize))
+                            // A fish column (#674): one row per clone.
+                            .or_else(|| pool.fish_stats(column).map(|stats| stats.clones as usize))
                     })
                     .map_err(|kind| FiggyError::InvalidConfig {
                         field: "picked_data",

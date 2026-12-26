@@ -248,8 +248,12 @@ pub(crate) enum GpuDataPickGeometry {
     Polygon {
         polygon_bg: wgpu::BindGroup,
         charge: SharedCharge,
-        /// The polygons its kernel tests, which size its dispatch.
+        /// The polygons its kernel tests, which size its dispatch: for a
+        /// fish series its bands.
         polygons: u32,
+        /// A fish series' bands (#674), picked by the fish module's entry
+        /// (`pick_fish`) over the same group.
+        fish: bool,
     },
 }
 
@@ -624,10 +628,14 @@ pub(crate) enum DataPickKernel {
     Polygon,
     /// The second pass of a polygon pick (#650).
     ReducePolygon,
+    /// The bands of a fish series (#674), over the polygon layout.
+    Fish,
+    /// The second pass of a fish pick (#674).
+    ReduceFish,
 }
 
 impl DataPickKernel {
-    pub(crate) const ALL: [Self; 31] = [
+    pub(crate) const ALL: [Self; 33] = [
         Self::Histogram,
         Self::FieldContour,
         Self::FieldCell,
@@ -659,6 +667,8 @@ impl DataPickKernel {
         Self::RibbonGenomic,
         Self::Polygon,
         Self::ReducePolygon,
+        Self::Fish,
+        Self::ReduceFish,
     ];
 
     /// The second pass that folds this body kernel's workgroup partials
@@ -681,6 +691,7 @@ impl DataPickKernel {
             Self::Parallel => Some(Self::ReduceParallel),
             Self::TriMesh => Some(Self::ReduceTriMesh),
             Self::Polygon => Some(Self::ReducePolygon),
+            Self::Fish => Some(Self::ReduceFish),
             Self::Tree => Some(Self::ReduceTree),
             Self::TileMatrix => Some(Self::ReduceTileMatrix),
             _ => None,
@@ -743,6 +754,8 @@ impl DataPickKernel {
             Self::ReduceTriMesh => "pick_reduce_tri_mesh",
             Self::Polygon => "pick_polygon",
             Self::ReducePolygon => "pick_reduce_polygon",
+            Self::Fish => "pick_fish",
+            Self::ReduceFish => "pick_reduce_fish",
             Self::Tree => "pick_tree",
             Self::ReduceTree => "pick_reduce_tree",
             Self::ReduceTileMatrix => "pick_reduce_tile_matrix",
@@ -780,6 +793,8 @@ impl DataPickKernel {
             Self::ReduceTriMesh => "figgy triangle mesh data pick reduction pipeline",
             Self::Polygon => "figgy polygon data pick pipeline",
             Self::ReducePolygon => "figgy polygon data pick reduction pipeline",
+            Self::Fish => "figgy fish data pick pipeline",
+            Self::ReduceFish => "figgy fish data pick reduction pipeline",
             Self::Tree => "figgy tree data pick pipeline",
             Self::ReduceTree => "figgy tree data pick reduction pipeline",
             Self::ReduceTileMatrix => "figgy tile matrix data pick reduction pipeline",
@@ -840,6 +855,12 @@ impl DataPickKernel {
             }
             #[cfg(not(feature = "hierarchy"))]
             Self::Tree | Self::ReduceTree => String::new(),
+            #[cfg(feature = "hierarchy")]
+            Self::Fish | Self::ReduceFish => crate::data_render::polygon::FISH_SHADER_BY_SET
+                .of(set)
+                .source(),
+            #[cfg(not(feature = "hierarchy"))]
+            Self::Fish | Self::ReduceFish => String::new(),
             #[cfg(feature = "genomic")]
             Self::RangeBarGenomic => crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET
                 .of(set)
@@ -952,6 +973,10 @@ fn oracle_{entry}(@builtin(local_invocation_index) local_index: u32) {{
                 .source(),
             #[cfg(feature = "hierarchy")]
             DataPickKernel::Tree => crate::data_render::TREE_SHADER_BY_SET.of(set).source(),
+            #[cfg(feature = "hierarchy")]
+            DataPickKernel::Fish => crate::data_render::polygon::FISH_SHADER_BY_SET
+                .of(set)
+                .source(),
             _ => crate::data_render::BAR_SHADER_BY_SET.of(set).source(),
         };
         let oracle = match kernel {
@@ -1059,6 +1084,27 @@ fn oracle_pick_polygon(@builtin(local_invocation_index) local_index: u32) {
 }
 "#
             .to_owned(),
+            DataPickKernel::Fish => r#"
+@compute @workgroup_size(64)
+fn oracle_pick_fish(@builtin(local_invocation_index) local_index: u32) {
+    figgy_zero_workgroup(local_index);
+    let cursor = polygon_pick_cursor(transform);
+    var best = polygon_pick_invalid();
+    var p = local_index;
+    while (p < polygon.bases.w) {
+        let candidate = fish_pick_candidate(p, cursor);
+        if (polygon_pick_better(candidate, best)) {
+            best = candidate;
+        }
+        p = p + 64u;
+    }
+    let folded = polygon_pick_fold(local_index, best);
+    if (local_index == 0u) {
+        data_pick_partials[0] = folded;
+    }
+}
+"#
+            .to_owned(),
             DataPickKernel::Tree => r#"
 @compute @workgroup_size(64)
 fn oracle_pick_tree(@builtin(local_invocation_index) local_index: u32) {
@@ -1091,7 +1137,10 @@ fn oracle_pick_tree(@builtin(local_invocation_index) local_index: u32) {
 /// A set of [`DataPickKernel`]s, one bit each: the kernels a pick of one
 /// chart dispatches (#327).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DataPickKernelSet(u32);
+pub(crate) struct DataPickKernelSet(u64);
+
+// One bit per kernel.
+const _: () = assert!(DataPickKernel::ALL.len() <= u64::BITS as usize);
 
 impl DataPickKernelSet {
     pub(crate) const EMPTY: Self = Self(0);
@@ -1100,10 +1149,10 @@ impl DataPickKernelSet {
     /// (#445), which every dispatch of it runs.
     pub(crate) const fn with(self, kernel: DataPickKernel) -> Self {
         let reducer = match kernel.reducer() {
-            Some(reducer) => 1 << reducer.index(),
+            Some(reducer) => 1u64 << reducer.index(),
             None => 0,
         };
-        Self(self.0 | (1 << kernel.index()) | reducer)
+        Self(self.0 | (1u64 << kernel.index()) | reducer)
     }
 
     pub(crate) const fn union(self, other: Self) -> Self {
@@ -1111,7 +1160,7 @@ impl DataPickKernelSet {
     }
 
     pub(crate) const fn contains(self, kernel: DataPickKernel) -> bool {
-        self.0 & (1 << kernel.index()) != 0
+        self.0 & (1u64 << kernel.index()) != 0
     }
 
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -1122,13 +1171,37 @@ impl DataPickKernelSet {
     }
 }
 
+/// One pipeline slot per [`DataPickKernel`], all empty by default (more
+/// slots than `Default` derives for an array).
+pub(crate) struct KernelPipelines([Option<wgpu::ComputePipeline>; DataPickKernel::ALL.len()]);
+
+impl Default for KernelPipelines {
+    fn default() -> Self {
+        Self(std::array::from_fn(|_| None))
+    }
+}
+
+impl std::ops::Deref for KernelPipelines {
+    type Target = [Option<wgpu::ComputePipeline>];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for KernelPipelines {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
 /// The typed data pick kernels created so far (#327). Each is created on
 /// the first pick that dispatches it and kept for the renderer's
 /// lifetime; owned by the renderer's picker next to its exact pipelines
 /// (`PickExactPipelines`) and passed to each pick, so no lock guards it.
 #[derive(Default)]
 pub(crate) struct DataPickKernels {
-    pipelines: [Option<wgpu::ComputePipeline>; DataPickKernel::ALL.len()],
+    pipelines: KernelPipelines,
     /// The bundle's own triangle mesh module: the draw compiles its own
     /// only when a mesh is drawn.
     tri_mesh_module: Option<wgpu::ShaderModule>,
@@ -1138,6 +1211,9 @@ pub(crate) struct DataPickKernels {
     /// The bundle's own tree module (#646), compiled by the first tree
     /// pick.
     tree_module: Option<wgpu::ShaderModule>,
+    /// The bundle's own fish module (#674), compiled by the first pick of
+    /// a fish series.
+    fish_module: Option<wgpu::ShaderModule>,
     /// The bundle's own tile matrix module (#648): the draw compiles its
     /// own only when a tile matrix is drawn.
     #[cfg(feature = "tile_matrix")]
@@ -1193,6 +1269,7 @@ impl DataPickKernels {
             tri_mesh_module,
             polygon_module,
             tree_module,
+            fish_module,
             #[cfg(feature = "tile_matrix")]
             tile_matrix_module,
             stream_module,
@@ -1255,6 +1332,22 @@ impl DataPickKernels {
                     &bundle.tree_layout,
                     &*tree_module.get_or_insert_with(|| tree_pick_module(device, bundle.set)),
                 ),
+                #[cfg(feature = "hierarchy")]
+                DataPickKernel::Fish | DataPickKernel::ReduceFish => (
+                    &bundle.polygon_layout,
+                    &*fish_module.get_or_insert_with(|| {
+                        crate::data_render::polygon::fish_shader_module(device, bundle.set)
+                    }),
+                ),
+                // Without the `hierarchy` feature no series picks a fish
+                // band (#674).
+                #[cfg(not(feature = "hierarchy"))]
+                DataPickKernel::Fish | DataPickKernel::ReduceFish => {
+                    let _ = fish_module;
+                    return Err(crate::gpu_pick::GpuPickError::Internal(
+                        "a fish pick without the hierarchy feature",
+                    ));
+                }
                 #[cfg(feature = "tile_matrix")]
                 DataPickKernel::TileMatrix | DataPickKernel::ReduceTileMatrix => (
                     &bundle.category_layout,
@@ -2437,6 +2530,7 @@ impl DataPickPipelineBundle {
                     polygon_bg,
                     charge,
                     polygons,
+                    fish,
                 } => {
                     rows = polygons;
                     field_charges.push(FieldPickHold {
@@ -2451,7 +2545,7 @@ impl DataPickPipelineBundle {
                             bases: [0; 4],
                             baseline: [0.0; 4],
                         },
-                        PreparedKind::Polygon(polygon_bg),
+                        PreparedKind::Polygon(polygon_bg, fish),
                     )
                 }
                 GpuDataPickGeometry::ValueLabels {
@@ -2508,7 +2602,8 @@ impl DataPickPipelineBundle {
                 PreparedKind::ValueLabels(_, kernel) => *kernel,
                 PreparedKind::Parallel(_) => DataPickKernel::Parallel,
                 PreparedKind::TriMesh(_) => DataPickKernel::TriMesh,
-                PreparedKind::Polygon(_) => DataPickKernel::Polygon,
+                PreparedKind::Polygon(_, false) => DataPickKernel::Polygon,
+                PreparedKind::Polygon(_, true) => DataPickKernel::Fish,
                 PreparedKind::Tree(_) => DataPickKernel::Tree,
             };
             let pipeline = kernels.ensure(self, kernel)?.clone();
@@ -2615,7 +2710,7 @@ impl DataPickPipelineBundle {
                     PreparedKind::TriMesh(field_bg) => {
                         pass.set_bind_group(2, field_bg, &[]);
                     }
-                    PreparedKind::Polygon(polygon_bg) => {
+                    PreparedKind::Polygon(polygon_bg, _) => {
                         pass.set_bind_group(2, polygon_bg, &[]);
                     }
                 }
@@ -2954,7 +3049,9 @@ enum PreparedKind {
     ValueLabels(crate::data_render::CategoryBarData, DataPickKernel),
     Parallel(crate::data_render::ParallelData),
     TriMesh(wgpu::BindGroup),
-    Polygon(wgpu::BindGroup),
+    /// The polygon group, and whether it draws a fish series' bands
+    /// (#674).
+    Polygon(wgpu::BindGroup, bool),
     Tree(crate::data_render::TreeData),
 }
 struct PreparedSeries {

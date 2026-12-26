@@ -103,8 +103,11 @@ pub(in crate::renderer) struct TargetPipelines {
     /// its pipelines, indexed by [`data_render::polygon::PolygonPass`].
     /// Compiled only when a polygon series is drawn.
     pub(in crate::renderer) polygon_shader: Option<wgpu::ShaderModule>,
+    /// A fish series' module (#674), compiled only when a fish series is
+    /// drawn; its pipelines are the fish slots of `polygon`.
+    pub(in crate::renderer) fish_shader: Option<wgpu::ShaderModule>,
     pub(in crate::renderer) polygon:
-        [Option<wgpu::RenderPipeline>; data_render::polygon::PolygonPass::ALL.len()],
+        [Option<wgpu::RenderPipeline>; data_render::polygon::PolygonPass::SLOTS],
     /// The histogram envelope's fill and scan, created with the first
     /// precise or mapped histogram.
     pub(in crate::renderer) bar_envelope: Option<data_render::bar_envelope::Pipelines>,
@@ -175,7 +178,7 @@ pub(in crate::renderer) fn draws_molecule(item: &PanelDraw<'_>) -> bool {
 /// Whether polygon pass `pass` is drawn for `item` (#650): the fill
 /// wherever the panel draws a polygon series (precise mode only), the
 /// highlight only when the panel's visible selection names one of its
-/// polygons.
+/// polygons; the fish passes the same for a fish series (#674).
 pub(in crate::renderer) fn draws_polygon_pass(
     item: &PanelDraw<'_>,
     pass: data_render::polygon::PolygonPass,
@@ -184,13 +187,14 @@ pub(in crate::renderer) fn draws_polygon_pass(
         item.series.iter().any(|series| {
             effective_series_primitives(&item.chart_config.draw_style, &series.config.render_type)
                 .polygon
+                && series.config.render_type.fish().is_some() == pass.is_fish()
                 && series_id.is_none_or(|id| series.config.series_id == id)
         })
     };
-    match pass {
-        data_render::polygon::PolygonPass::Fill => polygons(None),
-        data_render::polygon::PolygonPass::Selection => item
-            .chart_config
+    if !pass.is_selection() {
+        polygons(None)
+    } else {
+        item.chart_config
             .picked_data
             .as_ref()
             .filter(|selection| selection.visible)
@@ -199,7 +203,7 @@ pub(in crate::renderer) fn draws_polygon_pass(
                     matches!(picked, crate::config::PickedDataRef::Polygon { .. })
                         && polygons(Some(picked.series_id()))
                 })
-            }),
+            })
     }
 }
 
@@ -1005,6 +1009,16 @@ impl TargetPipelines {
         }
         let variant = self.shaders.set;
         let sample_count = self.sample_count;
+        #[cfg(feature = "hierarchy")]
+        let shader = if pass.is_fish() {
+            self.fish_shader
+                .get_or_insert_with(|| data_render::polygon::fish_shader_module(device, variant))
+        } else {
+            self.polygon_shader
+                .get_or_insert_with(|| data_render::polygon::shader_module(device, variant))
+        };
+        // Without the `hierarchy` feature no series draws a fish pass.
+        #[cfg(not(feature = "hierarchy"))]
         let shader = self
             .polygon_shader
             .get_or_insert_with(|| data_render::polygon::shader_module(device, variant));

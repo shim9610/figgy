@@ -487,6 +487,12 @@ impl ChartCtx<'_> {
                         union(column)?;
                     }
                 }
+                // A fish series coloured by value (#674).
+                DataRenderType::Fish(fish) => {
+                    if let renderer::PolygonColor::Value { column } = &fish.color_by {
+                        union(column)?;
+                    }
+                }
                 // A molecule coloured by value (#560).
                 DataRenderType::Molecule(molecule) => {
                     if let Some(value) = &molecule.value {

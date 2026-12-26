@@ -1116,19 +1116,27 @@ impl ChartCtx<'_> {
         polygon_index: &usize,
         result: &mut serde_json::Value,
     ) -> Result<(), JsValue> {
-        let polygons = series
-            .render_type
-            .polygons()
-            .ok_or_else(|| web_error("wrong_kind", "selected series is not a polygon series"))?;
+        // A fish series' clone selects as a polygon (#674): its row of
+        // the fish column, and its colour column the same way.
+        let (color_by, column) = match (series.render_type.polygons(), series.render_type.fish()) {
+            (Some(polygons), _) => (&polygons.color_by, polygons.polygon_column()),
+            (_, Some(fish)) => (&fish.color_by, fish.clone_column()),
+            _ => {
+                return Err(web_error(
+                    "wrong_kind",
+                    "selected series is not a polygon or fish series",
+                ));
+            }
+        };
         result["index"] = serde_json::json!(polygon_index);
-        let Some(column) = polygons.polygon_column() else {
+        let Some(column) = column else {
             return Ok(());
         };
         let value = self
             .renderer
             .web_read_selection_samples(known, &[(column.to_string(), *polygon_index)])?[0];
         let finite = value.is_finite().then_some(value);
-        match &polygons.color_by {
+        match color_by {
             renderer::PolygonColor::Category { categories, .. } => {
                 let index = finite.map(f64::round).filter(|k| *k >= 0.0);
                 let category = index.and_then(|k| categories.get(k as usize));

@@ -304,6 +304,26 @@ rule_kinds! {
         PolygonVertices => "a polygon series' x_column is a ragged column and its y_column has one value per vertex",
         PolygonColumnLength => "a polygon series' value or category column has one row per polygon",
         StreamedPolygons => "polygon series require GPU-resident columns; streamed sources are not supported",
+        FishFillOpacity => "a fish series' fill_opacity is in 0..=1",
+        FishOutlineWidth => "a fish outline's width_px is finite and positive",
+        FishOutlineOpacity => "a fish outline's opacity is in 0..=1",
+        FishNothingDrawn => "a fish series draws a fill (fill_opacity above 0), an outline or both",
+        FishColorColumn => "a fish series coloured by value or category names its column",
+        FishColumns => "a fish series names its time column (x_column) and its fish column (y_column)",
+        FishNeedsColorbar => "a fish series coloured by value needs Config.colorbar",
+        FishCoordinates => "a fish series is drawn on a flat chart, not a polar, 3D, ternary or parallel one",
+        FishAxisScale => "a fish series' axes are linear",
+        FishAxisBreaks => "a fish series' axes have no breaks",
+        FishGenomicAxis => "a fish series is not placed on a genomic axis",
+        FishMissing => "a fish series names a fish column that is registered (Renderer::upsert_fish)",
+        FishTimeColumn => "a fish series' x_column holds one time per time of its fish column",
+        FishColumnLength => "a fish series' value or category column has one row per clone",
+        StreamedFish => "fish series require GPU-resident columns; streamed sources are not supported",
+        FishEmpty => "a fish column needs at least one clone",
+        FishTimes => "a fish column has at least two times",
+        FishRowsOrder => "the fish row source must write every value once, in row order: its parent, then one fraction per time, for each clone",
+        FishFirstNotRoot => "a fish column's first row is a root (parent u32::MAX)",
+        FishLayoutAllocation => "the fish layout's root path stack could not grow",
         MoleculeElements => "a molecule names its element column",
         MoleculeColumnEmpty => "a molecule's optional columns are named when given (radius, chain, residue, value)",
         MoleculeBondColumns => "molecule bonds name both atom index columns (from, to) and a named order column when given",
@@ -864,6 +884,18 @@ rule_kinds! {
         /// A tree's leaf axis has a category order, and the tree has not
         /// one leaf per category of that axis (#647).
         TreeCategoryOrderLeaves { leaves: u64, categories: u64 },
+        /// A fish parent is not an integer in `0..=u32::MAX` (#674).
+        FishParentIndex { row: u64 },
+        /// A fish row names a parent that is not on the current root path:
+        /// the rows are not in pre-order (#674).
+        FishNotPreOrder { row: u64 },
+        /// A clone's fraction is NaN, infinite or negative (#674).
+        FishFraction { row: u64, time: u64 },
+        /// A clone's children sum to more than its own fraction (#674).
+        FishChildrenExceed { row: u64, time: u64 },
+        /// A fish column's layout record needs more pairs than the GPU
+        /// index space (#674).
+        FishOverflow { max: u64, count: u64 },
         /// A record id is not a box plot record.
         NotBoxPlotRecord { id: String },
         /// A box plot record does not hold one row per category.
@@ -1132,6 +1164,26 @@ impl RuleKind {
             Self::TreeCategoryOrderLeaves { leaves, categories } => write!(
                 f,
                 "a tree on an axis with a category order has one leaf per category: {leaves} leaves for {categories} categories"
+            ),
+            Self::FishParentIndex { row } => write!(
+                f,
+                "fish row {row}'s parent is not an integer row index (u32::MAX for a root)"
+            ),
+            Self::FishNotPreOrder { row } => write!(
+                f,
+                "fish row {row} names a parent that is not on its root path: the rows must be in pre-order"
+            ),
+            Self::FishFraction { row, time } => write!(
+                f,
+                "fish row {row}'s fraction at time {time} is not finite and non-negative"
+            ),
+            Self::FishChildrenExceed { row, time } => write!(
+                f,
+                "the children of fish row {row} sum to more than its fraction at time {time}"
+            ),
+            Self::FishOverflow { max, count } => write!(
+                f,
+                "a fish column's layout record holds at most {max} pairs; it needs {count}"
             ),
             Self::TriangleIndicesOverflow { max, count } => write!(
                 f,
@@ -2069,6 +2121,80 @@ mod tests {
             (
                 RuleKind::StreamedPolygons,
                 "polygon series require GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::FishFillOpacity,
+                "a fish series' fill_opacity is in 0..=1",
+            ),
+            (
+                RuleKind::FishOutlineWidth,
+                "a fish outline's width_px is finite and positive",
+            ),
+            (
+                RuleKind::FishOutlineOpacity,
+                "a fish outline's opacity is in 0..=1",
+            ),
+            (
+                RuleKind::FishNothingDrawn,
+                "a fish series draws a fill (fill_opacity above 0), an outline or both",
+            ),
+            (
+                RuleKind::FishColorColumn,
+                "a fish series coloured by value or category names its column",
+            ),
+            (
+                RuleKind::FishColumns,
+                "a fish series names its time column (x_column) and its fish column (y_column)",
+            ),
+            (
+                RuleKind::FishNeedsColorbar,
+                "a fish series coloured by value needs Config.colorbar",
+            ),
+            (
+                RuleKind::FishCoordinates,
+                "a fish series is drawn on a flat chart, not a polar, 3D, ternary or parallel one",
+            ),
+            (RuleKind::FishAxisScale, "a fish series' axes are linear"),
+            (
+                RuleKind::FishAxisBreaks,
+                "a fish series' axes have no breaks",
+            ),
+            (
+                RuleKind::FishGenomicAxis,
+                "a fish series is not placed on a genomic axis",
+            ),
+            (
+                RuleKind::FishMissing,
+                "a fish series names a fish column that is registered (Renderer::upsert_fish)",
+            ),
+            (
+                RuleKind::FishTimeColumn,
+                "a fish series' x_column holds one time per time of its fish column",
+            ),
+            (
+                RuleKind::FishColumnLength,
+                "a fish series' value or category column has one row per clone",
+            ),
+            (
+                RuleKind::StreamedFish,
+                "fish series require GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::FishEmpty,
+                "a fish column needs at least one clone",
+            ),
+            (RuleKind::FishTimes, "a fish column has at least two times"),
+            (
+                RuleKind::FishRowsOrder,
+                "the fish row source must write every value once, in row order: its parent, then one fraction per time, for each clone",
+            ),
+            (
+                RuleKind::FishFirstNotRoot,
+                "a fish column's first row is a root (parent u32::MAX)",
+            ),
+            (
+                RuleKind::FishLayoutAllocation,
+                "the fish layout's root path stack could not grow",
             ),
             (
                 RuleKind::SubplotNested,
@@ -3887,6 +4013,26 @@ mod tests {
                     categories: 8,
                 },
                 "a tree on an axis with a category order has one leaf per category: 6 leaves for 8 categories",
+            ),
+            (
+                RuleKind::FishParentIndex { row: 3 },
+                "fish row 3's parent is not an integer row index (u32::MAX for a root)",
+            ),
+            (
+                RuleKind::FishNotPreOrder { row: 4 },
+                "fish row 4 names a parent that is not on its root path: the rows must be in pre-order",
+            ),
+            (
+                RuleKind::FishFraction { row: 5, time: 1 },
+                "fish row 5's fraction at time 1 is not finite and non-negative",
+            ),
+            (
+                RuleKind::FishChildrenExceed { row: 6, time: 2 },
+                "the children of fish row 6 sum to more than its fraction at time 2",
+            ),
+            (
+                RuleKind::FishOverflow { max: 10, count: 12 },
+                "a fish column's layout record holds at most 10 pairs; it needs 12",
             ),
             (
                 RuleKind::TriangleIndexCount { count: 3795 },

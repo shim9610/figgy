@@ -960,6 +960,7 @@ impl TargetPipelines {
             // Compute pipelines: the target's format does not enter them.
             ternary_region_scan: source.ternary_region_scan.clone(),
             polygon_shader: source.polygon_shader.clone(),
+            fish_shader: source.fish_shader.clone(),
             polygon: Default::default(),
             bar_envelope: None,
             // A compute pipeline: the target's format does not enter it.
@@ -1029,6 +1030,9 @@ impl TargetPipelines {
         }
         if self.polygon_shader.is_none() {
             self.polygon_shader = other.polygon_shader;
+        }
+        if self.fish_shader.is_none() {
+            self.fish_shader = other.fish_shader;
         }
         for (slot, other) in self.polygon.iter_mut().zip(other.polygon) {
             if slot.is_none() {

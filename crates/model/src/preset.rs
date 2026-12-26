@@ -687,6 +687,10 @@ pub(crate) fn recolor_series(series: &mut SeriesConfig, c: Color) {
         DataRenderType::Polygons(polygons) => {
             polygons.color = c;
         }
+        // The same for a fish series' clones (#674).
+        DataRenderType::Fish(fish) => {
+            fish.color = c;
+        }
         // The series fill joins the cycle; direction and state colours
         // stay, since they carry the bars' meaning.
         DataRenderType::RangeBars(RangeBarSeries { color, .. }) => {

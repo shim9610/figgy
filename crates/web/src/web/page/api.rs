@@ -728,6 +728,36 @@ impl FiggyPage {
         self.renderer.web_remove_tree(id)
     }
 
+    /// Register or replace the fish column `id` (#674): one row per clone,
+    /// in pre-order (every clone before its descendants), each row
+    /// `times + 1` values: the row of its parent or `0xFFFFFFFF`
+    /// (`u32::MAX`) for a root, then the clone's fraction (its descendants
+    /// included) at each time. A fish series names this column as its
+    /// `y_column` and a column of the `times` times as its `x_column`.
+    ///
+    /// Rows out of pre-order, a fraction that is not finite and
+    /// non-negative, children that sum to more than their parent, fewer
+    /// than two times or a length that is not a multiple of `times + 1` are
+    /// errors and nothing is registered. The renderer reads the array once
+    /// while it lays the clones out; the GPU record is its only copy.
+    /// Resident only, as `registerRecord`.
+    #[wasm_bindgen(js_name = registerFish)]
+    pub fn register_fish(
+        &mut self,
+        id: &str,
+        rows: js_sys::Float64Array,
+        times: u32,
+    ) -> Result<(), JsValue> {
+        self.renderer.web_register_fish(id, rows, times)
+    }
+
+    /// Unregister the fish column `id` and free its GPU memory. Returns
+    /// `true` when it existed.
+    #[wasm_bindgen(js_name = removeFish)]
+    pub fn remove_fish(&mut self, id: &str) -> Result<bool, JsValue> {
+        self.renderer.web_remove_fish(id)
+    }
+
     /// Unregister a page column (#722). Every series of every chart that
     /// reads it is removed too, so no chart can point at freed data.
     /// Auto-managed legends remove the corresponding rows; freely edited

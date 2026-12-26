@@ -22,6 +22,10 @@ pub(in crate::renderer) trait ColumnRegistration {
     /// `id` is not one. Tree columns are resident only.
     fn tree_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TreeStats>;
 
+    /// The statistics of resident fish column `id` (#674); `None` when `id`
+    /// is not one. Fish columns are resident only.
+    fn fish_stats(&self, id: &str) -> Option<crate::data_render::column_pool::FishStats>;
+
     /// The smallest and largest finite value of resident column `id` (its
     /// scalar statistics); `None` for a streamed or unknown column.
     fn value_range(&self, id: &str) -> Option<(f64, f64)>;
@@ -59,6 +63,10 @@ impl ColumnRegistration for ColumnPool {
         ColumnPool::tree_stats(self, id)
     }
 
+    fn fish_stats(&self, id: &str) -> Option<crate::data_render::column_pool::FishStats> {
+        ColumnPool::fish_stats(self, id)
+    }
+
     fn value_range(&self, id: &str) -> Option<(f64, f64)> {
         self.slot(id)
             .filter(|_| !self.is_member_column(id))
@@ -88,6 +96,10 @@ impl ColumnRegistration for (&ColumnPool, &HashMap<ColumnId, RegisteredStreamCol
 
     fn tree_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TreeStats> {
         self.0.tree_stats(id)
+    }
+
+    fn fish_stats(&self, id: &str) -> Option<crate::data_render::column_pool::FishStats> {
+        self.0.fish_stats(id)
     }
 
     fn value_range(&self, id: &str) -> Option<(f64, f64)> {

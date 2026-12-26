@@ -14,6 +14,11 @@
 //! the colour map's params (2) and colours (3). The fill binds no group 1;
 //! the selection binds the data selection uniform as group 1, and the pick
 //! its query (`gpu_data_pick.rs`).
+//!
+//! A fish series (#674) draws over the same group 2 from a module of its
+//! own (`fish.wgsl`, §5.36), [`PolygonPass::FishFill`] and
+//! [`PolygonPass::FishSelection`], so a chart that draws polygons compiles
+//! none of the fish code.
 
 /// The assembled polygon module.
 pub(crate) const POLYGON_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
@@ -25,6 +30,8 @@ pub(crate) const POLYGON_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
     "data_render/common/ramp.wgsl",
     "data_render/common/data_pick.wgsl",
     "data_render/common/area_coverage.wgsl",
+    "data_render/common/polygon_params.wgsl",
+    "data_render/common/polygon_pick.wgsl",
     "data_render/polygon.wgsl",
 );
 /// The full assembly of [`POLYGON_SHADER_BY_SET`]: the module a chart with
@@ -32,8 +39,32 @@ pub(crate) const POLYGON_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
 #[cfg(any(test, feature = "test-internals"))]
 pub(crate) const POLYGON_SHADER: crate::shader_assembly::Assembled = POLYGON_SHADER_BY_SET.full;
 
+/// The assembled fish module (#674, SHADER_COMMON.md §5.36): a fish
+/// series' bands over the polygon group 2, a module of its own so a chart
+/// that draws polygons compiles none of it.
+#[cfg(feature = "hierarchy")]
+pub(crate) const FISH_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/sample_validity.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/data_pick.wgsl",
+    "data_render/common/polygon_params.wgsl",
+    "data_render/common/polygon_pick.wgsl",
+    "data_render/fish.wgsl",
+);
+
 /// Vertices per polygon instance: two triangles over its box.
 pub const POLYGON_VERTICES: u32 = 6;
+
+/// `PolygonParamsGpu::look[3]` of a fish series (#674): children centred in
+/// their parent (`fish.wgsl::FISH_LAYOUT_CENTERED`).
+pub(crate) const FISH_LAYOUT_CENTERED: f32 = 0.0;
+/// `PolygonParamsGpu::look[3]` of a fish series: children stacked from the
+/// parent's lower edge (`fish.wgsl::FISH_LAYOUT_STACKED`).
+pub(crate) const FISH_LAYOUT_STACKED: f32 = 1.0;
 
 /// `PolygonParamsGpu::color[1]`: every polygon in the series colour.
 pub(crate) const POLYGON_COLOR_SINGLE: u32 = 0;
@@ -58,7 +89,9 @@ pub struct PolygonParamsGpu {
     /// columns hold, the colour column's rows.
     pub color: [u32; 4],
     /// Fill opacity, outline half width in render pixels, outline opacity,
-    /// unused.
+    /// and a fish series' layout (`FISH_LAYOUT_*`, #674; 0 for polygons).
+    /// Under the fish module `bases` is the layout record's lane base, the
+    /// time column's, the times and the bands, and `color[2]` the clones.
     pub look: [f32; 4],
 }
 
@@ -73,19 +106,53 @@ pub enum PolygonPass {
     /// The picked polygon's highlight (`vs_polygon_selection` /
     /// `fs_polygon_selection`), with the data selection uniform as group 1.
     Selection,
+    /// A fish series' bands (#674), from the fish module (`vs_fish` /
+    /// `fs_fish`).
+    FishFill,
+    /// A picked clone's highlight (`vs_fish_selection` /
+    /// `fs_fish_selection`), with the data selection uniform as group 1.
+    FishSelection,
 }
 
-// `TargetPipelines::polygon` has `ALL.len()` slots indexed by
-// `pass as usize`: the last discriminant is the last slot.
-const _: () = assert!(PolygonPass::Selection as usize + 1 == PolygonPass::ALL.len());
+// `TargetPipelines::polygon` has `SLOTS` slots indexed by `pass as usize`:
+// the last discriminant is the last slot.
+const _: () = assert!(PolygonPass::FishSelection as usize + 1 == PolygonPass::SLOTS);
 
 impl PolygonPass {
+    /// The pipeline slots, one per pass whether or not the build draws it.
+    pub const SLOTS: usize = 4;
+
+    /// The passes this build draws: the fish passes only with the
+    /// `hierarchy` feature (#674).
+    #[cfg(feature = "hierarchy")]
+    pub const ALL: [PolygonPass; 4] = [
+        PolygonPass::Fill,
+        PolygonPass::Selection,
+        PolygonPass::FishFill,
+        PolygonPass::FishSelection,
+    ];
+    /// The passes this build draws: the fish passes only with the
+    /// `hierarchy` feature (#674).
+    #[cfg(not(feature = "hierarchy"))]
     pub const ALL: [PolygonPass; 2] = [PolygonPass::Fill, PolygonPass::Selection];
+
+    /// Whether the pass is the fish module's.
+    pub const fn is_fish(self) -> bool {
+        matches!(self, PolygonPass::FishFill | PolygonPass::FishSelection)
+    }
+
+    /// Whether the pass highlights the selection (group 1 holds the data
+    /// selection uniform).
+    pub const fn is_selection(self) -> bool {
+        matches!(self, PolygonPass::Selection | PolygonPass::FishSelection)
+    }
 
     fn entries(self) -> (&'static str, &'static str) {
         match self {
             PolygonPass::Fill => ("vs_polygon", "fs_polygon"),
             PolygonPass::Selection => ("vs_polygon_selection", "fs_polygon_selection"),
+            PolygonPass::FishFill => ("vs_fish", "fs_fish"),
+            PolygonPass::FishSelection => ("vs_fish_selection", "fs_fish_selection"),
         }
     }
 
@@ -93,6 +160,8 @@ impl PolygonPass {
         match self {
             PolygonPass::Fill => "figgy polygon pipeline",
             PolygonPass::Selection => "figgy selected polygon pipeline",
+            PolygonPass::FishFill => "figgy fish pipeline",
+            PolygonPass::FishSelection => "figgy selected fish pipeline",
         }
     }
 }
@@ -107,6 +176,21 @@ pub(crate) fn shader_module(
         wgpu::ShaderModuleDescriptor {
             label: Some("figgy polygon shader"),
             source: wgpu::ShaderSource::Wgsl(POLYGON_SHADER_BY_SET.of(set).source().into()),
+        },
+    )
+}
+
+/// The fish module (#674), assembled for `set`.
+#[cfg(feature = "hierarchy")]
+pub(crate) fn fish_shader_module(
+    device: &wgpu::Device,
+    set: crate::shader_assembly::ShaderSet,
+) -> wgpu::ShaderModule {
+    crate::gpu_compile::shader_module(
+        device,
+        wgpu::ShaderModuleDescriptor {
+            label: Some("figgy fish shader"),
+            source: wgpu::ShaderSource::Wgsl(FISH_SHADER_BY_SET.of(set).source().into()),
         },
     )
 }
@@ -139,8 +223,8 @@ pub fn create_polygon_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGrou
     )
 }
 
-/// One polygon pipeline: the transform, the data selection uniform for
-/// [`PolygonPass::Selection`] (no group 1 for the fill) and the polygon
+/// One polygon or fish pipeline: the transform, the data selection uniform
+/// for a selection pass (no group 1 for a fill) and the polygon
 /// group, premultiplied blending into `target_format` at `sample_count`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn create_polygon_pipeline(
@@ -154,10 +238,7 @@ pub(crate) fn create_polygon_pipeline(
     sample_count: u32,
     pass: PolygonPass,
 ) -> wgpu::RenderPipeline {
-    let group1 = match pass {
-        PolygonPass::Fill => None,
-        PolygonPass::Selection => Some(selection_bgl),
-    };
+    let group1 = pass.is_selection().then_some(selection_bgl);
     let layout = super::RenderPipelineSpec::layout(
         device,
         "figgy polygon layout",

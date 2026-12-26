@@ -17956,6 +17956,97 @@ fn parallel_polygon_picks_answer_as_the_single_workgroup_kernel() {
     assert!(picked > 0, "the requests hit polygons");
 }
 
+/// #674: the fish pick spread over `ceil(bands / 64)` workgroups answers
+/// exactly what one workgroup striding over every band answers, at 1, 32,
+/// 33, 2,500 and 35,000 clones (twice as many bands): stacked roots, each
+/// with every other one a child, inside, on an edge's reach and a miss.
+#[cfg(feature = "hierarchy")]
+#[test]
+fn parallel_fish_picks_answer_as_the_single_workgroup_kernel() {
+    let Some(mut oracle) = state_test_renderer_with_capacity(16 * 1024 * 1024) else {
+        return;
+    };
+    let mut parallel = state_test_renderer_with_capacity(16 * 1024 * 1024).unwrap();
+    oracle.enable_gpu_picking_now().unwrap();
+    parallel.enable_gpu_picking_now().unwrap();
+    oracle.picker.data_kernels.single_workgroup = true;
+    parallel.picker.data_kernels.max_groups_per_dimension = Some(16);
+    let mut picked = 0;
+    for n in [1usize, 32, 33, 2_500, 35_000] {
+        // Root k holds 1 / n at times 0, 1 and 2; after an even root, its
+        // child holds half of it from time 1.
+        let share = 1.0 / n as f64;
+        let mut rows = Vec::new();
+        for k in 0..n {
+            let row = rows.len() / 4;
+            rows.extend_from_slice(&[f64::from(crate::TREE_ROOT), share, share, share]);
+            if k % 2 == 0 {
+                rows.extend_from_slice(&[row as f64, 0.0, share * 0.5, share * 0.5]);
+            }
+        }
+        for renderer in [&mut oracle, &mut parallel] {
+            renderer
+                .upsert_fish(
+                    "fish",
+                    &crate::FishSource {
+                        rows: &rows,
+                        times: 3,
+                    },
+                )
+                .unwrap();
+            renderer
+                .upsert_column("time", &[0.0, 1.0, 2.0].as_slice())
+                .unwrap();
+        }
+        let config = typed_pick_config((0.0, 2.0), (0.0, 1.0));
+        for outline in [None, Some(crate::PolygonOutline::new(3.0))] {
+            let series = vec![SeriesConfig::new(
+                "fish",
+                "time",
+                "fish",
+                DataRenderType::Fish(
+                    crate::FishSeries::new(Color::BLACK)
+                        .with_layout(crate::FishLayout::Stacked)
+                        .with_outline(outline),
+                ),
+            )];
+            let a = oracle
+                .register_chart(config.clone(), series.clone())
+                .unwrap();
+            let b = parallel.register_chart(config.clone(), series).unwrap();
+            for (x, y) in [
+                (0.5, share * 0.5),
+                (1.5, share * 0.2),
+                (1.5, 0.5),
+                (1.8, 1.0 - share * 0.5),
+                (1.2, 0.999),
+                (2.5, 0.5),
+            ] {
+                for reach in [0.0, 24.0] {
+                    let mut request =
+                        typed_pick_request(&config, typed_pick_position(&config, x, y));
+                    request.max_distance_px = reach;
+                    let expected = oracle
+                        .pick_chart_data(a, request)
+                        .unwrap()
+                        .resolve_full_blocking()
+                        .unwrap();
+                    let actual = parallel
+                        .pick_chart_data(b, request)
+                        .unwrap()
+                        .resolve_full_blocking()
+                        .unwrap();
+                    assert_eq!(actual, expected, "{n} clones at {request:?}");
+                    picked += usize::from(expected.data.is_some());
+                }
+            }
+            oracle.remove_chart(a).unwrap();
+            parallel.remove_chart(b).unwrap();
+        }
+    }
+    assert!(picked > 0, "the requests hit bands");
+}
+
 /// #445: repeated typed picks reuse the prepared work and the readback
 /// ring: after the first two picks no readback buffer is created, a pick
 /// at another cursor keeps the prepared scratch, and an edit of the chart

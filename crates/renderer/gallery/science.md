@@ -344,3 +344,27 @@ The same cells' expression of three genes against pseudotime, faint: a progenito
 **Theme:** the documented look (`Theme::default()`), with the genes' own colours
 
 **Run:** `cargo run --locked --release -p figgy-renderer --example trajectory -- target/trajectory`
+
+## Clonal evolution (fish plot)
+
+<a href="../examples/fish_plot.rs"><img src="../assets/gallery-fish.png" alt="A tumour's clones over 100 weeks as a fish plot, a resistant subclone taking over after therapy" width="760"></a>
+
+Eight synthetic clones of a tumour over 100 weeks (#674), drawn by one fish series. The host gives each clone's parent and its cancer cell fraction at every time, its descendants included; the renderer lays every clone out inside its parent, centred, once when the fish column is registered, and draws each edge as a monotone curve through the samples. Therapy starts at week 60: the sensitive clones shrink and a resistant subclone that was barely present takes over.
+
+**Code:** [fish_plot.rs](../examples/fish_plot.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), clones coloured by category
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example fish_plot -- target/fish-plot`
+
+## Clonal evolution (Muller plot)
+
+<a href="../examples/fish_plot.rs"><img src="../assets/gallery-muller.png" alt="The same clones stacked from their parents' bottom edge as a Muller plot" width="760"></a>
+
+The same clones with `FishLayout::Stacked`: each clone sits on its parent's lower edge, after its earlier siblings, so the bands fill the tumour from the bottom up.
+
+**Code:** [fish_plot.rs](../examples/fish_plot.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), clones coloured by category
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example fish_plot -- target/fish-plot`

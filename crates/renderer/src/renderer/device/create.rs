@@ -184,6 +184,7 @@ impl TargetPipelines {
             ternary_region: Default::default(),
             ternary_region_scan: None,
             polygon_shader: None,
+            fish_shader: None,
             polygon: Default::default(),
             bar_envelope: None,
             category_stack_fit: None,

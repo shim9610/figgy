@@ -526,6 +526,13 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
             }
             _ => scatter_symbol(&ScatterShape::SquareFilled, polygons.color),
         },
+        // A fish series reads as its polygons do (#674).
+        DataRenderType::Fish(fish) => match fish.color_by {
+            crate::polygon::PolygonColor::Value { .. } => {
+                colormap.map_or_else(blank_symbol, colormap_symbol)
+            }
+            _ => scatter_symbol(&ScatterShape::SquareFilled, fish.color),
+        },
         // A level reads as its stroke (#203).
         DataRenderType::EnergyLevels(levels) => line_symbol(
             levels.style.level.color,
