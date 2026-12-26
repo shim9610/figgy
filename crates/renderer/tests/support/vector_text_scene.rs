@@ -21,10 +21,9 @@ pub const X_TITLE: &str = "Time (s)";
 /// A chart whose title is drawn with a TrueType face that has Hangul and
 /// whose x axis title with a CFF face.
 pub fn chart(title_font: &str) -> Chart {
-    let korean = renderer::register_font_bytes(
-        include_bytes!("../../../web/tests/fonts/NotoSansKR-Subset.ttf").to_vec(),
-    )
-    .unwrap();
+    let korean =
+        renderer::register_font_bytes(include_bytes!("../fonts/NotoSansKR-Subset.ttf").to_vec())
+            .unwrap();
     let pen = renderer::register_font_bytes(
         include_bytes!("../../fonts/DewdropPen-Regular.otf").to_vec(),
     )
