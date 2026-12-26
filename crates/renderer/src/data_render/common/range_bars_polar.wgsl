@@ -91,7 +91,7 @@ fn range_polar_bar(row: u32, resolved: ResolvedBarStyle) -> RangePolar {
     // bars) are the render-pixel radii.
     let ends = select(
         vec2<f32>(r_inner, r_outer),
-        vec2<f32>(range_polar_turn(min(arcs.x, arcs.y) / ring), range_polar_turn(max(arcs.x, arcs.y) / ring)),
+        vec2<f32>(category_turn(min(arcs.x, arcs.y) / ring), category_turn(max(arcs.x, arcs.y) / ring)),
         horizontal,
     );
     out.ends.valid = true;
@@ -109,11 +109,6 @@ fn range_polar_bar(row: u32, resolved: ResolvedBarStyle) -> RangePolar {
         vec4<f32>(arc_start, span, r, r),
     );
     return out;
-}
-
-/// `a` brought into [0, 2π).
-fn range_polar_turn(a: f32) -> f32 {
-    return a - floor(a / TAU) * TAU;
 }
 
 /// The bounding box `(x0, y0, x1, y1)` of the annular sector between
@@ -178,6 +173,9 @@ fn range_polar_shape(in: RangeVsOut) -> CategoryBar {
 /// pixel, the sector's distance decides as for a rose wedge.
 fn range_polar_coverage(in: RangeVsOut) -> vec2<f32> {
     let bar = range_polar_shape(in);
+    // The pixel's exact centre: the interpolated `in.local` differs a
+    // little from bar to bar (`category_wedge_coverage`).
+    let pixel = floor(in.local) + 0.5;
     let band = in.metrics.x;
     let centre = in.progress.xy;
     let r_outer = in.progress.z;
@@ -190,7 +188,7 @@ fn range_polar_coverage(in: RangeVsOut) -> vec2<f32> {
     var outline = 0.0;
     for (var y = 0u; y < 2u; y = y + 1u) {
         for (var x = 0u; x < 2u; x = x + 1u) {
-            let sample = category_bar_sample(in.local + (vec2<f32>(f32(x), f32(y)) + 0.5) * 0.5 - 0.5, bar);
+            let sample = category_bar_sample(pixel + (vec2<f32>(f32(x), f32(y)) + 0.5) * 0.5 - 0.5, bar);
             let q = sample - centre;
             let r = length(q);
             let d = category_wedge_distance(sample, bar);
@@ -199,7 +197,7 @@ fn range_polar_coverage(in: RangeVsOut) -> vec2<f32> {
                 // Along the angle the half-open test (the pixel frame has
                 // y down: the polar angle is the negated screen angle);
                 // across, the lane's radii.
-                let t = range_polar_turn(-atan2(q.y, q.x));
+                let t = category_turn(-atan2(q.y, q.x));
                 let after_start = t >= ends.x;
                 let before_end = t < ends.y;
                 let wraps = ends.y < ends.x;

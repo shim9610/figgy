@@ -362,6 +362,17 @@ fn category_wedge(resolved: ResolvedBarStyle, position: vec2<f32>, start: vec2<f
     }
     let first = a_low + dir * ((slot_span - span) * 0.5
         + f32(category_params.slot) * (thickness + gap));
+    // The wedge's polar ends for the half-open test of
+    // `category_wedge_coverage`, each from the value its neighbour takes
+    // the same end from: the next wedge's `first` (less the gap, which is
+    // exact when there is none) or, for the last wedge of a full slot, the
+    // slot's edge, which the next category's slot starts from. So wedges
+    // that meet tile without a gap at any width (#666).
+    let last = category_params.slot + 1u >= category_params.slots && span >= slot_span;
+    let next = a_low + dir * ((slot_span - span) * 0.5
+        + f32(category_params.slot + 1u) * (thickness + gap)) - dir * gap;
+    let to = select(next, a_high, last);
+    let ends = vec2<f32>(category_turn(min(first, to)), category_turn(max(first, to)));
     let centre = category_px((transform.data_to_panel_offset + transform.data_to_panel_scale * 0.5) * 2.0 - 1.0);
     // The pixel frame has y down: the polar arc [θ, θ + thickness] is the
     // sector arc from −(θ + thickness), brought into [0, 2π).
@@ -393,7 +404,7 @@ fn category_wedge(resolved: ResolvedBarStyle, position: vec2<f32>, start: vec2<f
     return CategoryBar(
         true,
         rect,
-        vec4<f32>(0.0),
+        vec4<f32>(ends, 0.0, 0.0),
         edges,
         r_end,
         exposed,
@@ -770,8 +781,58 @@ fn category_fragment_bar(in: CategoryVsOut) -> CategoryBar {
     return CategoryBar(true, in.rect, in.radii, u32(in.metrics.w), 0.0, true, in.wedge, in.arc);
 }
 
+/// `a` brought into [0, 2π).
+fn category_turn(a: f32) -> f32 {
+    return a - floor(a / TAU) * TAU;
+}
+
+/// Four subpixel samples of a rose wedge: `(coverage, outline coverage)`.
+/// Along the angle a sample is inside by a half-open test against the
+/// wedge's exact polar ends (`bar.radii.xy`, `[start, end)`), so wedges
+/// that meet claim each sample once, however narrow: the sector's edge
+/// lines, built from sines and cosines of each wedge's own angles, disagree
+/// where two wedges meet by the sine's error, which DX12 allows up to
+/// 0.0008 and WARP reaches (#666). Across, the sector's radii decide as the
+/// footprint does; rounded corners wider than half a pixel and the outline
+/// band take the sector's distance. The samples are placed from the
+/// pixel's exact centre, not from the interpolated `p`, which each wedge's
+/// quad interpolates a little differently: a sample at one place for every
+/// wedge is owned by one.
+fn category_wedge_coverage(p: vec2<f32>, bar: CategoryBar, band: f32) -> vec2<f32> {
+    let pixel = floor(p) + 0.5;
+    let centre = bar.wedge.xy;
+    let r_outer = bar.wedge.z;
+    let full = bar.arc.y >= TAU;
+    let rounded = max(bar.arc.z, bar.arc.w) * r_outer >= 0.5;
+    var coverage = 0.0;
+    var outline = 0.0;
+    for (var y = 0u; y < 2u; y = y + 1u) {
+        for (var x = 0u; x < 2u; x = x + 1u) {
+            let sample = category_bar_sample(pixel + (vec2<f32>(f32(x), f32(y)) + 0.5) * 0.5 - 0.5, bar);
+            let q = sample - centre;
+            let r = length(q / r_outer);
+            let d = category_wedge_distance(sample, bar);
+            // The pixel frame has y down: the polar angle is the negated
+            // screen angle.
+            let t = category_turn(-atan2(q.y, q.x));
+            let after_start = t >= bar.radii.x;
+            let before_end = t < bar.radii.y;
+            let wraps = bar.radii.y < bar.radii.x;
+            let along = full || select(after_start && before_end, after_start || before_end, wraps);
+            let radial = r <= 1.0 && (bar.wedge.w <= 0.0 || r >= bar.wedge.w);
+            let inside = along && radial && (!rounded || d <= 0.0);
+            coverage = coverage + select(0.0, 0.25, inside);
+            outline = outline + select(0.0, 0.25, inside && d >= -band && band > 0.0);
+        }
+    }
+    return vec2<f32>(coverage, outline);
+}
+
 /// Four subpixel samples of the rounded rect: `(coverage, outline coverage)`.
 fn category_coverage(p: vec2<f32>, bar: CategoryBar, band: f32) -> vec2<f32> {
+    if (bar.wedge.z > 0.0) {
+        return category_wedge_coverage(p, bar, band);
+    }
     var coverage = 0.0;
     var outline = 0.0;
     for (var y = 0u; y < 2u; y = y + 1u) {

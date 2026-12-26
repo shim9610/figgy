@@ -4838,6 +4838,32 @@ grows by about 1 MiB. The rectangular scene does not compile the changed
 modules. SwiftShader was not measured for this fix; it runs with the
 final measurement of the release.
 
+### Exact ends for meeting rose wedges (#666 fix, second part)
+
+`category_wedge_coverage` gives rose wedges the same half-open test of
+exact ends, and both it and `range_polar_coverage` place their samples from
+the pixel's exact centre. `category_bars.wgsl` grows by 3,214 bytes (about
+half of it comments), spliced into the six bar modules and the three ribbon
+modules; `range_bars_polar.wgsl` and its entry change by under 50 bytes.
+No pipeline, binding or contract entry changes. lavapipe (Mesa 25.2.8,
+release, 480 × 360, `MESA_SHADER_CACHE_DISABLE=true`), before = 913e8888
+(the first part), nine runs a side in alternating order, medians
+(min–max), measured on 2026-12-26:
+
+| Scene | First frame | Later frame | First pick | Peak RSS at the end |
+|---|---:|---:|---:|---:|
+| Bars flat, before | 0.721 s (0.64–0.95) | 0.024 s (0.022–0.029) | 0.475 s (0.42–0.78) | 171 MiB |
+| Bars flat, after | 0.805 s (0.66–0.99) | 0.025 s (0.022–0.028) | 0.444 s (0.38–0.65) | 171 MiB |
+| Rose with labels, before | 1.629 s (1.28–2.68) | 0.030 s (0.025–0.035) | 1.245 s (1.15–1.65) | 208 MiB (208–209) |
+| Rose with labels, after | 1.456 s (1.33–1.99) | 0.030 s (0.025–0.034) | 1.262 s (1.11–1.73) | 208 MiB (208–209) |
+| Genes polar, before | 0.687 s (0.65–0.75) | 0.026 s (0.024–0.032) | 0.394 s (0.31–0.49) | 177 MiB |
+| Genes polar, after | 0.820 s (0.49–1.01) | 0.028 s (0.023–0.034) | 0.324 s (0.28–0.46) | 178 MiB |
+
+Every median lies inside the other side's range, and the first frame moves
+both ways (bars and genes up, the rose down), so the change is within the
+spread on lavapipe; peak memory moves by at most 1 MiB. SwiftShader was not
+measured for this fix; it runs with the final measurement of the release.
+
 ## Flow layout, stacked rows and compressed introns (#678, #668, #670)
 
 Before = integration/0.20 at 4848167a (ribbons, #649), after = this

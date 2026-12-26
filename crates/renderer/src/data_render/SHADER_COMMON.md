@@ -1726,6 +1726,24 @@ The shared arcs of a stack have one owner as the shared edges do
 of a wedge (`value_label_wedge`, §5.17) sits past the exposed arc along the
 wedge's middle direction or at its middle radius.
 
+A wedge's coverage (`category_wedge_coverage`, which `category_coverage`
+hands a wedge to) tests each of the four samples half-open against the
+wedge's exact polar ends, `[start, end)` brought into [0, 2π), which
+`category_wedge` sets in the bar's `radii.xy` (a wedge has no corner
+radii; a polar chart emits no vector marks). Each end comes from the value
+the neighbour takes the same end from: a wedge ends at the next grouped
+wedge's start less the gap (exact when there is none), and the last wedge
+of a full slot at the slot's edge, the next category's start. So wedges
+that meet claim each sample once however narrow they are; the sector's
+edge lines, built from each wedge's own sines and cosines, disagreed at a
+shared end by the sine's error, which DX12 allows up to 0.0008 and WARP
+reaches (#666). Across, the sector's radii decide; the distance still
+draws the outline band and any rounded corner wider than half a pixel.
+The samples are placed from the pixel's exact centre (`floor(p) + 0.5`),
+not from the interpolated `local`, which each wedge's quad interpolates a
+little differently: on lavapipe that alone left about one pixel in a
+hundred of a quarter-million-wedge rose a sample short.
+
 `category_bar(row, resolved)` builds the bar on every draw, and the draw,
 the selection and the pick all call it:
 
@@ -2215,7 +2233,9 @@ disagree where two bars meet by the trigonometric error: on WARP, whose
 sines are coarse, a million intervals round a ring left most pixels empty
 (#666, Windows CI). Across the value axis the lane's radii or the slot's
 angular edges decide, and the distance still draws the outline band and
-any rounded corner wider than half a pixel.
+any rounded corner wider than half a pixel. Its samples are placed from the
+pixel's exact centre as a rose wedge's are, and the selection ring takes
+the same coverage.
 
 #### Dependency links
 
