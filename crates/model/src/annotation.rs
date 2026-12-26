@@ -1161,6 +1161,31 @@ mod png_base64 {
         }
         Some(out)
     }
+
+    #[cfg(test)]
+    #[test]
+    fn base64_reads_and_writes_the_rfc_vectors() {
+        for (bytes, text) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            let json = serde_json::to_string(&Wrap(Arc::from(bytes.as_bytes()))).unwrap();
+            assert_eq!(json, format!("\"{text}\""));
+            assert_eq!(decode(text).as_deref(), Some(bytes.as_bytes()));
+        }
+        for bad in ["Zg=", "Z===", "Zg==Zg==", "Zm9*"] {
+            assert_eq!(decode(bad), None, "{bad}");
+        }
+    }
+
+    #[cfg(test)]
+    #[derive(serde::Serialize)]
+    struct Wrap(#[serde(serialize_with = "serialize")] Arc<[u8]>);
 }
 
 fn validate_color(c: Color) -> Result<(), crate::RuleKind> {
