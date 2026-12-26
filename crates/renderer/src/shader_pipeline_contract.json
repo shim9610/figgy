@@ -5967,6 +5967,48 @@
       "descriptor": {
         "compute": {
           "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "pick_range_bar"
+        },
+        "label": "figgy range bar compressed genomic data pick pipeline",
+        "layout": 18
+      },
+      "kind": "compute",
+      "source": "14c8589859dad74a"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "pick_range_bar_polar"
+        },
+        "label": "figgy polar range bar compressed genomic data pick pipeline",
+        "layout": 18
+      },
+      "kind": "compute",
+      "source": "4d3451e615ed88d1"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "pick_ribbon"
+        },
+        "label": "figgy ribbon compressed genomic data pick pipeline",
+        "layout": 18
+      },
+      "kind": "compute",
+      "source": "da80d810f6c2d348"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {
             "PICK_VARIANT": 1022.0
           },
           "entryPoint": "pick_exact_candidates"
@@ -6053,7 +6095,7 @@
         "layout": 8
       },
       "kind": "compute",
-      "source": "4d4d58be44f7b5ad"
+      "source": "3059c729f0db1887"
     },
     {
       "descriptor": {
@@ -6065,7 +6107,7 @@
         "layout": 10
       },
       "kind": "compute",
-      "source": "4d4d58be44f7b5ad"
+      "source": "3059c729f0db1887"
     },
     {
       "descriptor": {
@@ -6125,7 +6167,7 @@
         "layout": 10
       },
       "kind": "compute",
-      "source": "4d4d58be44f7b5ad"
+      "source": "3059c729f0db1887"
     },
     {
       "descriptor": {
@@ -6149,7 +6191,7 @@
         "layout": 8
       },
       "kind": "compute",
-      "source": "4d4d58be44f7b5ad"
+      "source": "3059c729f0db1887"
     },
     {
       "descriptor": {
@@ -6317,7 +6359,7 @@
         "layout": 53
       },
       "kind": "compute",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -6329,7 +6371,7 @@
         "layout": 53
       },
       "kind": "compute",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -6413,7 +6455,7 @@
         "layout": 54
       },
       "kind": "compute",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -6461,7 +6503,7 @@
         "layout": 2
       },
       "kind": "compute",
-      "source": "68731f5ab8e8302e"
+      "source": "500fef64ba5ae54c"
     },
     {
       "descriptor": {
@@ -6509,7 +6551,7 @@
         "layout": 53
       },
       "kind": "compute",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -6521,7 +6563,7 @@
         "layout": 18
       },
       "kind": "compute",
-      "source": "547c1df4abf3ae18"
+      "source": "14c8589859dad74a"
     },
     {
       "descriptor": {
@@ -6545,7 +6587,7 @@
         "layout": 18
       },
       "kind": "compute",
-      "source": "861fc689c7876157"
+      "source": "4d3451e615ed88d1"
     },
     {
       "descriptor": {
@@ -6557,7 +6599,7 @@
         "layout": 53
       },
       "kind": "compute",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -6581,7 +6623,7 @@
         "layout": 53
       },
       "kind": "compute",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -6593,7 +6635,7 @@
         "layout": 54
       },
       "kind": "compute",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -6605,7 +6647,7 @@
         "layout": 49
       },
       "kind": "compute",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -6701,7 +6743,19 @@
         "layout": 53
       },
       "kind": "compute",
-      "source": "b7384b0758e3889f"
+      "source": "47fa5a8411afda09"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
+          "entryPoint": "pick_ribbon"
+        },
+        "label": "figgy ribbon flow data pick pipeline",
+        "layout": 53
+      },
+      "kind": "compute",
+      "source": "d4c9048689be294b"
     },
     {
       "descriptor": {
@@ -6713,7 +6767,7 @@
         "layout": 18
       },
       "kind": "compute",
-      "source": "2b2dad8472f05736"
+      "source": "da80d810f6c2d348"
     },
     {
       "descriptor": {
@@ -6761,7 +6815,7 @@
         "layout": 49
       },
       "kind": "compute",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -6773,7 +6827,19 @@
         "layout": 49
       },
       "kind": "compute",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
+          "entryPoint": "pick_value_labels_flow"
+        },
+        "label": "figgy flow node name data pick pipeline",
+        "layout": 49
+      },
+      "kind": "compute",
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -6785,7 +6851,7 @@
         "layout": 49
       },
       "kind": "compute",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -6797,7 +6863,7 @@
         "layout": 49
       },
       "kind": "compute",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -6833,7 +6899,7 @@
         "layout": 53
       },
       "kind": "compute",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -6857,7 +6923,7 @@
         "layout": 39
       },
       "kind": "compute",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -6869,7 +6935,7 @@
         "layout": 83
       },
       "kind": "compute",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -6941,7 +7007,7 @@
         "layout": 10
       },
       "kind": "compute",
-      "source": "4d4d58be44f7b5ad"
+      "source": "3059c729f0db1887"
     },
     {
       "descriptor": {
@@ -6953,7 +7019,7 @@
         "layout": 10
       },
       "kind": "compute",
-      "source": "4d4d58be44f7b5ad"
+      "source": "3059c729f0db1887"
     },
     {
       "descriptor": {
@@ -6965,7 +7031,7 @@
         "layout": 9
       },
       "kind": "compute",
-      "source": "4d4d58be44f7b5ad"
+      "source": "3059c729f0db1887"
     },
     {
       "descriptor": {
@@ -6977,7 +7043,7 @@
         "layout": 12
       },
       "kind": "compute",
-      "source": "4d4d58be44f7b5ad"
+      "source": "3059c729f0db1887"
     },
     {
       "descriptor": {
@@ -6989,7 +7055,7 @@
         "layout": 7
       },
       "kind": "compute",
-      "source": "4d4d58be44f7b5ad"
+      "source": "3059c729f0db1887"
     },
     {
       "descriptor": {
@@ -7001,7 +7067,7 @@
         "layout": 10
       },
       "kind": "compute",
-      "source": "4d4d58be44f7b5ad"
+      "source": "3059c729f0db1887"
     },
     {
       "descriptor": {
@@ -9450,6 +9516,2698 @@
     {
       "descriptor": {
         "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_area_genomic",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line area compressed genomic x pipeline",
+        "layout": 17,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_area_genomic_x"
+        }
+      },
+      "kind": "render",
+      "source": "3765f0e3685115c7"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_area_genomic",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line area compressed genomic x pipeline",
+        "layout": 17,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_area_genomic_x"
+        }
+      },
+      "kind": "render",
+      "source": "3765f0e3685115c7"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_area_genomic",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line area compressed genomic y pipeline",
+        "layout": 17,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_area_genomic_y"
+        }
+      },
+      "kind": "render",
+      "source": "3765f0e3685115c7"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_area_genomic",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line area compressed genomic y pipeline",
+        "layout": 17,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_area_genomic_y"
+        }
+      },
+      "kind": "render",
+      "source": "3765f0e3685115c7"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_genomic",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy scatter compressed genomic pipeline",
+        "layout": 17,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "vertex"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_genomic"
+        }
+      },
+      "kind": "render",
+      "source": "d1cfe1523e4b840e"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_genomic",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy scatter compressed genomic pipeline",
+        "layout": 17,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "vertex"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_genomic"
+        }
+      },
+      "kind": "render",
+      "source": "d1cfe1523e4b840e"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_genomic_mapped",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy scatter compressed genomic mapped pipeline",
+        "layout": 15,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "vertex"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_genomic_mapped"
+        }
+      },
+      "kind": "render",
+      "source": "d1cfe1523e4b840e"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_genomic_mapped",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy scatter compressed genomic mapped pipeline",
+        "layout": 15,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "vertex"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_genomic_mapped"
+        }
+      },
+      "kind": "render",
+      "source": "d1cfe1523e4b840e"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_line_genomic",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line compressed genomic x pipeline",
+        "layout": 17,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_line_genomic_x"
+        }
+      },
+      "kind": "render",
+      "source": "3765f0e3685115c7"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_line_genomic",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line compressed genomic x pipeline",
+        "layout": 17,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_line_genomic_x"
+        }
+      },
+      "kind": "render",
+      "source": "3765f0e3685115c7"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_line_genomic",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line compressed genomic y pipeline",
+        "layout": 17,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_line_genomic_y"
+        }
+      },
+      "kind": "render",
+      "source": "3765f0e3685115c7"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_line_genomic",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line compressed genomic y pipeline",
+        "layout": 17,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_line_genomic_y"
+        }
+      },
+      "kind": "render",
+      "source": "3765f0e3685115c7"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_pick_ring_genomic",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy picked point compressed genomic mapped ring pipeline",
+        "layout": 15,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "vertex"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_pick_ring_genomic_mapped"
+        }
+      },
+      "kind": "render",
+      "source": "d1cfe1523e4b840e"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_pick_ring_genomic",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy picked point compressed genomic mapped ring pipeline",
+        "layout": 15,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "vertex"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_pick_ring_genomic_mapped"
+        }
+      },
+      "kind": "render",
+      "source": "d1cfe1523e4b840e"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_pick_ring_genomic",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy picked point compressed genomic ring pipeline",
+        "layout": 17,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "vertex"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_pick_ring_genomic"
+        }
+      },
+      "kind": "render",
+      "source": "d1cfe1523e4b840e"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_pick_ring_genomic",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy picked point compressed genomic ring pipeline",
+        "layout": 17,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "vertex"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_pick_ring_genomic"
+        }
+      },
+      "kind": "render",
+      "source": "d1cfe1523e4b840e"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_range_bar_selection",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy selected range bar compressed genomic pipeline",
+        "layout": 16,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_range_bar_selection"
+        }
+      },
+      "kind": "render",
+      "source": "14c8589859dad74a"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_range_bar_selection",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy selected range bar compressed genomic pipeline",
+        "layout": 16,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_range_bar_selection"
+        }
+      },
+      "kind": "render",
+      "source": "14c8589859dad74a"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_range_bar_selection_polar",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy selected polar range bar compressed genomic pipeline",
+        "layout": 16,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_range_bar_selection_polar"
+        }
+      },
+      "kind": "render",
+      "source": "4d3451e615ed88d1"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_range_bar_selection_polar",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy selected polar range bar compressed genomic pipeline",
+        "layout": 16,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_range_bar_selection_polar"
+        }
+      },
+      "kind": "render",
+      "source": "4d3451e615ed88d1"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_range_bars",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy range bar compressed genomic pipeline",
+        "layout": 16,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_range_bars"
+        }
+      },
+      "kind": "render",
+      "source": "14c8589859dad74a"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_range_bars",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy range bar compressed genomic pipeline",
+        "layout": 16,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_range_bars"
+        }
+      },
+      "kind": "render",
+      "source": "14c8589859dad74a"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_range_bars_polar",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy polar range bar compressed genomic pipeline",
+        "layout": 16,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_range_bars_polar"
+        }
+      },
+      "kind": "render",
+      "source": "4d3451e615ed88d1"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_range_bars_polar",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy polar range bar compressed genomic pipeline",
+        "layout": 16,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_range_bars_polar"
+        }
+      },
+      "kind": "render",
+      "source": "4d3451e615ed88d1"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_ribbon",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy ribbon compressed genomic pipeline",
+        "layout": 16,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_ribbon"
+        }
+      },
+      "kind": "render",
+      "source": "da80d810f6c2d348"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_ribbon",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy ribbon compressed genomic pipeline",
+        "layout": 16,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_ribbon"
+        }
+      },
+      "kind": "render",
+      "source": "da80d810f6c2d348"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_ribbon_selection",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy selected ribbon compressed genomic pipeline",
+        "layout": 16,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_ribbon_selection"
+        }
+      },
+      "kind": "render",
+      "source": "da80d810f6c2d348"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "fs_ribbon_selection",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy selected ribbon compressed genomic pipeline",
+        "layout": 16,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {
+            "GENOMIC_COMPRESSED": 1.0
+          },
+          "entryPoint": "vs_ribbon_selection"
+        }
+      },
+      "kind": "render",
+      "source": "da80d810f6c2d348"
+    },
+    {
+      "descriptor": {
+        "fragment": {
           "constants": {},
           "entryPoint": "fs",
           "targets": [
@@ -10124,7 +12882,7 @@
         }
       },
       "kind": "render",
-      "source": "59ec598fd5b5bf51"
+      "source": "3765f0e3685115c7"
     },
     {
       "descriptor": {
@@ -10259,7 +13017,7 @@
         }
       },
       "kind": "render",
-      "source": "59ec598fd5b5bf51"
+      "source": "3765f0e3685115c7"
     },
     {
       "descriptor": {
@@ -10394,7 +13152,7 @@
         }
       },
       "kind": "render",
-      "source": "59ec598fd5b5bf51"
+      "source": "3765f0e3685115c7"
     },
     {
       "descriptor": {
@@ -10529,7 +13287,7 @@
         }
       },
       "kind": "render",
-      "source": "59ec598fd5b5bf51"
+      "source": "3765f0e3685115c7"
     },
     {
       "descriptor": {
@@ -10575,7 +13333,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -10621,7 +13379,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -10667,7 +13425,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -10713,7 +13471,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -10759,7 +13517,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -10805,7 +13563,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -10851,7 +13609,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -10897,7 +13655,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -10943,7 +13701,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -10989,7 +13747,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -11219,7 +13977,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -11265,7 +14023,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -11311,7 +14069,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -11357,7 +14115,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -12615,7 +15373,7 @@
         }
       },
       "kind": "render",
-      "source": "7f7f0d8d6f69c44c"
+      "source": "d1cfe1523e4b840e"
     },
     {
       "descriptor": {
@@ -12717,7 +15475,7 @@
         }
       },
       "kind": "render",
-      "source": "7f7f0d8d6f69c44c"
+      "source": "d1cfe1523e4b840e"
     },
     {
       "descriptor": {
@@ -12852,7 +15610,7 @@
         }
       },
       "kind": "render",
-      "source": "7f7f0d8d6f69c44c"
+      "source": "d1cfe1523e4b840e"
     },
     {
       "descriptor": {
@@ -12987,7 +15745,7 @@
         }
       },
       "kind": "render",
-      "source": "7f7f0d8d6f69c44c"
+      "source": "d1cfe1523e4b840e"
     },
     {
       "descriptor": {
@@ -13277,7 +16035,7 @@
         }
       },
       "kind": "render",
-      "source": "8d55f9b235bec5e0"
+      "source": "5e6aee9fc6067a22"
     },
     {
       "descriptor": {
@@ -13335,7 +16093,7 @@
         }
       },
       "kind": "render",
-      "source": "8d55f9b235bec5e0"
+      "source": "5e6aee9fc6067a22"
     },
     {
       "descriptor": {
@@ -13393,7 +16151,7 @@
         }
       },
       "kind": "render",
-      "source": "8d55f9b235bec5e0"
+      "source": "5e6aee9fc6067a22"
     },
     {
       "descriptor": {
@@ -13451,7 +16209,7 @@
         }
       },
       "kind": "render",
-      "source": "8d55f9b235bec5e0"
+      "source": "5e6aee9fc6067a22"
     },
     {
       "descriptor": {
@@ -14678,7 +17436,7 @@
         }
       },
       "kind": "render",
-      "source": "59ec598fd5b5bf51"
+      "source": "3765f0e3685115c7"
     },
     {
       "descriptor": {
@@ -14813,7 +17571,7 @@
         }
       },
       "kind": "render",
-      "source": "59ec598fd5b5bf51"
+      "source": "3765f0e3685115c7"
     },
     {
       "descriptor": {
@@ -14948,7 +17706,7 @@
         }
       },
       "kind": "render",
-      "source": "59ec598fd5b5bf51"
+      "source": "3765f0e3685115c7"
     },
     {
       "descriptor": {
@@ -15083,7 +17841,7 @@
         }
       },
       "kind": "render",
-      "source": "59ec598fd5b5bf51"
+      "source": "3765f0e3685115c7"
     },
     {
       "descriptor": {
@@ -15289,7 +18047,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -15369,7 +18127,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -15449,7 +18207,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -15529,7 +18287,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -16593,7 +19351,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -16639,7 +19397,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -16685,7 +19443,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -16731,7 +19489,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -17759,7 +20517,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -17839,7 +20597,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -17919,7 +20677,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -17999,7 +20757,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -18581,7 +21339,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -18661,7 +21419,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -18741,7 +21499,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -18821,7 +21579,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -18901,7 +21659,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -18981,7 +21739,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -19061,7 +21819,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -19141,7 +21899,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -23318,7 +26076,7 @@
         }
       },
       "kind": "render",
-      "source": "7f7f0d8d6f69c44c"
+      "source": "d1cfe1523e4b840e"
     },
     {
       "descriptor": {
@@ -23453,7 +26211,7 @@
         }
       },
       "kind": "render",
-      "source": "7f7f0d8d6f69c44c"
+      "source": "d1cfe1523e4b840e"
     },
     {
       "descriptor": {
@@ -23555,7 +26313,7 @@
         }
       },
       "kind": "render",
-      "source": "7f7f0d8d6f69c44c"
+      "source": "d1cfe1523e4b840e"
     },
     {
       "descriptor": {
@@ -23657,7 +26415,7 @@
         }
       },
       "kind": "render",
-      "source": "7f7f0d8d6f69c44c"
+      "source": "d1cfe1523e4b840e"
     },
     {
       "descriptor": {
@@ -24449,7 +27207,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -24495,7 +27253,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -24541,7 +27299,7 @@
         }
       },
       "kind": "render",
-      "source": "547c1df4abf3ae18"
+      "source": "14c8589859dad74a"
     },
     {
       "descriptor": {
@@ -24587,7 +27345,7 @@
         }
       },
       "kind": "render",
-      "source": "547c1df4abf3ae18"
+      "source": "14c8589859dad74a"
     },
     {
       "descriptor": {
@@ -24725,7 +27483,7 @@
         }
       },
       "kind": "render",
-      "source": "861fc689c7876157"
+      "source": "4d3451e615ed88d1"
     },
     {
       "descriptor": {
@@ -24771,7 +27529,7 @@
         }
       },
       "kind": "render",
-      "source": "861fc689c7876157"
+      "source": "4d3451e615ed88d1"
     },
     {
       "descriptor": {
@@ -24817,7 +27575,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -24863,7 +27621,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -24909,7 +27667,7 @@
         }
       },
       "kind": "render",
-      "source": "547c1df4abf3ae18"
+      "source": "14c8589859dad74a"
     },
     {
       "descriptor": {
@@ -24955,7 +27713,7 @@
         }
       },
       "kind": "render",
-      "source": "547c1df4abf3ae18"
+      "source": "14c8589859dad74a"
     },
     {
       "descriptor": {
@@ -25093,7 +27851,7 @@
         }
       },
       "kind": "render",
-      "source": "861fc689c7876157"
+      "source": "4d3451e615ed88d1"
     },
     {
       "descriptor": {
@@ -25139,7 +27897,7 @@
         }
       },
       "kind": "render",
-      "source": "861fc689c7876157"
+      "source": "4d3451e615ed88d1"
     },
     {
       "descriptor": {
@@ -25185,7 +27943,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -25231,7 +27989,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -25277,7 +28035,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -25323,7 +28081,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -25575,6 +28333,98 @@
             }
           ]
         },
+        "label": "figgy ribbon flow pipeline",
+        "layout": 43,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_ribbon"
+        }
+      },
+      "kind": "render",
+      "source": "d4c9048689be294b"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_ribbon",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy ribbon flow pipeline",
+        "layout": 43,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_ribbon"
+        }
+      },
+      "kind": "render",
+      "source": "d4c9048689be294b"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_ribbon",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
         "label": "figgy ribbon genomic pipeline",
         "layout": 16,
         "multisample": {
@@ -25595,7 +28445,7 @@
         }
       },
       "kind": "render",
-      "source": "2b2dad8472f05736"
+      "source": "da80d810f6c2d348"
     },
     {
       "descriptor": {
@@ -25641,7 +28491,7 @@
         }
       },
       "kind": "render",
-      "source": "2b2dad8472f05736"
+      "source": "da80d810f6c2d348"
     },
     {
       "descriptor": {
@@ -25687,7 +28537,7 @@
         }
       },
       "kind": "render",
-      "source": "b7384b0758e3889f"
+      "source": "47fa5a8411afda09"
     },
     {
       "descriptor": {
@@ -25733,7 +28583,99 @@
         }
       },
       "kind": "render",
-      "source": "b7384b0758e3889f"
+      "source": "47fa5a8411afda09"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_ribbon_selection",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy selected ribbon flow pipeline",
+        "layout": 43,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_ribbon_selection"
+        }
+      },
+      "kind": "render",
+      "source": "d4c9048689be294b"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_ribbon_selection",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy selected ribbon flow pipeline",
+        "layout": 43,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_ribbon_selection"
+        }
+      },
+      "kind": "render",
+      "source": "d4c9048689be294b"
     },
     {
       "descriptor": {
@@ -25779,7 +28721,7 @@
         }
       },
       "kind": "render",
-      "source": "2b2dad8472f05736"
+      "source": "da80d810f6c2d348"
     },
     {
       "descriptor": {
@@ -25825,7 +28767,7 @@
         }
       },
       "kind": "render",
-      "source": "2b2dad8472f05736"
+      "source": "da80d810f6c2d348"
     },
     {
       "descriptor": {
@@ -25871,7 +28813,7 @@
         }
       },
       "kind": "render",
-      "source": "b7384b0758e3889f"
+      "source": "47fa5a8411afda09"
     },
     {
       "descriptor": {
@@ -25917,7 +28859,7 @@
         }
       },
       "kind": "render",
-      "source": "b7384b0758e3889f"
+      "source": "47fa5a8411afda09"
     },
     {
       "descriptor": {
@@ -28181,7 +31123,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -28227,7 +31169,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -28273,7 +31215,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -28319,7 +31261,99 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_value_label",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy flow node name pipeline",
+        "layout": 59,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_value_label_flow"
+        }
+      },
+      "kind": "render",
+      "source": "ce6eb8af7ee00589"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_value_label",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy flow node name pipeline",
+        "layout": 59,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_value_label_flow"
+        }
+      },
+      "kind": "render",
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -28365,7 +31399,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -28411,7 +31445,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -28457,7 +31491,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -28503,7 +31537,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -28549,7 +31583,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -28595,7 +31629,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -28641,7 +31675,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -28687,7 +31721,99 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_value_label_selection",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy flow node name selection pipeline",
+        "layout": 59,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_value_label_selection_flow"
+        }
+      },
+      "kind": "render",
+      "source": "ce6eb8af7ee00589"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_value_label_selection",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy flow node name selection pipeline",
+        "layout": 59,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_value_label_selection_flow"
+        }
+      },
+      "kind": "render",
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -28733,7 +31859,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -28779,7 +31905,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -28825,7 +31951,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -28871,7 +31997,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -28917,7 +32043,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -28963,7 +32089,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -29009,7 +32135,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
@@ -29055,7 +32181,7 @@
         }
       },
       "kind": "render",
-      "source": "50722d1077a0c44c"
+      "source": "ce6eb8af7ee00589"
     },
     {
       "descriptor": {
