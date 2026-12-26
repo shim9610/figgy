@@ -1,6 +1,7 @@
 //! The SVG and PDF exports and their recorded parts.
 
 use super::*;
+use crate::sketch::PathSegment;
 
 impl RadialCache {
     /// The vector export of `chart` at logical `size` and `scale` into
@@ -16,15 +17,19 @@ impl RadialCache {
         size: (u32, u32),
         scale: f32,
         clear: crate::color::Color,
+        vector_data: crate::VectorData,
         out: &mut dyn crate::vector_export::VectorOut,
     ) -> crate::Result<()> {
-        let frame = self.vector_frame(chart, size, scale)?;
+        let frame = self.vector_frame(chart, size, scale, vector_data)?;
+        if frame.gpu.is_none() {
+            return self.write_vector_rest(chart, size, scale, &frame, None, clear, out);
+        }
         let image = self
             .render_rgba(frame.size, clear, |pass| {
                 self.draw_vector_frame(pass, &frame)
             })
             .await?;
-        self.write_vector_rest(chart, size, scale, &frame, image, out)
+        self.write_vector_rest(chart, size, scale, &frame, Some(image), clear, out)
     }
 
     /// [`Self::write_vector`], polling the device on this thread.
@@ -35,28 +40,49 @@ impl RadialCache {
         size: (u32, u32),
         scale: f32,
         clear: crate::color::Color,
+        vector_data: crate::VectorData,
         out: &mut dyn crate::vector_export::VectorOut,
     ) -> crate::Result<()> {
-        let frame = self.vector_frame(chart, size, scale)?;
+        let frame = self.vector_frame(chart, size, scale, vector_data)?;
+        if frame.gpu.is_none() {
+            return self.write_vector_rest(chart, size, scale, &frame, None, clear, out);
+        }
         let image = self.render_rgba_blocking(frame.size, clear, |pass| {
             self.draw_vector_frame(pass, &frame)
         })?;
-        self.write_vector_rest(chart, size, scale, &frame, image, out)
+        self.write_vector_rest(chart, size, scale, &frame, Some(image), clear, out)
     }
 
     /// The vector export's frame: laid out without labels, bound to a
-    /// zeroed label texture.
+    /// zeroed label texture. With [`crate::VectorData::Marks`] the slices
+    /// are written as paths and nothing is bound: a chart whose slices are
+    /// not flat ([`marks_refusal`]) is refused.
     pub(super) fn vector_frame(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
         scale: f32,
+        vector_data: crate::VectorData,
     ) -> crate::Result<RadialVectorFrame> {
         // A lost device refuses here, before any buffer is created: wgpu's
         // `create_buffer_init` panics on a destroyed device (#469), as in
         // `prepare`.
         self.gpu.health().check()?;
         let (width, height) = self.frame_size(chart, size, scale)?;
+        if vector_data == crate::VectorData::Marks {
+            let l = layout::layout(chart, size, scale, layout::Labels::None)?;
+            if let Some(reason) = marks_refusal(&l.sectors) {
+                return Err(crate::FiggyError::VectorDataUnsupported {
+                    series_id: String::new(),
+                    reason,
+                });
+            }
+            return Ok(RadialVectorFrame {
+                size: (width, height),
+                layout: l,
+                gpu: None,
+            });
+        }
         let count = chart.node_count();
         self.admit(
             u64::from(width) * u64::from(height) * 4
@@ -96,10 +122,12 @@ impl RadialCache {
         Ok(RadialVectorFrame {
             size: (width, height),
             layout: l,
-            bind_group,
-            _labels: labels,
-            _uniform: uniform,
-            _sectors: sectors,
+            gpu: Some(RadialVectorFrameGpu {
+                bind_group,
+                _labels: labels,
+                _uniform: uniform,
+                _sectors: sectors,
+            }),
         })
     }
 
@@ -108,11 +136,14 @@ impl RadialCache {
         pass: &mut wgpu::RenderPass<'_>,
         frame: &RadialVectorFrame,
     ) {
+        let Some(gpu) = &frame.gpu else {
+            return;
+        };
         let (width, height) = frame.size;
         pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
         pass.set_scissor_rect(0, 0, width, height);
         pass.set_pipeline(&self.pipelines.pipeline);
-        pass.set_bind_group(0, &frame.bind_group, &[]);
+        pass.set_bind_group(0, &gpu.bind_group, &[]);
         pass.draw(0..3, 0..1);
     }
 
@@ -124,14 +155,23 @@ impl RadialCache {
         size: (u32, u32),
         scale: f32,
         frame: &RadialVectorFrame,
-        image: RasterImage,
+        image: Option<RasterImage>,
+        clear: crate::color::Color,
         out: &mut dyn crate::vector_export::VectorOut,
     ) -> crate::Result<()> {
         let (width, height) = frame.size;
         let l = &frame.layout;
         let failed = std::convert::identity::<crate::FiggyError>;
-        out.image([0, 0], &image).map_err(failed)?;
-        drop(image);
+        match image {
+            Some(image) => out.image([0, 0], &image).map_err(failed)?,
+            // The slices as marks (#792): the clear colour and the
+            // chart's background under them, as the frame image has.
+            None => {
+                crate::vector_export::write_background(out, frame.size, clear);
+                crate::vector_export::write_background(out, frame.size, chart.background);
+                write_sectors(out, &l.sectors);
+            }
+        }
         let canvas = crate::layout::Rect {
             x: 0,
             y: 0,
@@ -242,10 +282,16 @@ impl RadialCache {
         size: (u32, u32),
         options: crate::ExportOptions,
     ) -> crate::Result<F::Output> {
-        check_vector_data(options)?;
         let physical = self.frame_size(chart, size, options.scale)?;
         let mut out = F::create(physical, crate::vector_export::page_points(size));
-        self.write_vector_blocking(chart, size, options.scale, options.clear, &mut out)?;
+        self.write_vector_blocking(
+            chart,
+            size,
+            options.scale,
+            options.clear,
+            options.vector_data,
+            &mut out,
+        )?;
         out.finish_file()
     }
 
@@ -255,27 +301,19 @@ impl RadialCache {
         size: (u32, u32),
         options: crate::ExportOptions,
     ) -> crate::Result<F::Output> {
-        check_vector_data(options)?;
         let physical = self.frame_size(chart, size, options.scale)?;
         let mut out = F::create(physical, crate::vector_export::page_points(size));
-        self.write_vector(chart, size, options.scale, options.clear, &mut out)
-            .await?;
+        self.write_vector(
+            chart,
+            size,
+            options.scale,
+            options.clear,
+            options.vector_data,
+            &mut out,
+        )
+        .await?;
         out.finish_file()
     }
-}
-
-/// A radial chart's slices are written as one image (#792): with
-/// [`crate::VectorData::Marks`] the export is refused, as for a chart's
-/// series that cannot be written as marks, instead of falling back to the
-/// image. The error's series id is empty: a radial chart has no series.
-pub(crate) fn check_vector_data(options: crate::ExportOptions) -> crate::Result<()> {
-    if options.vector_data == crate::VectorData::Marks {
-        return Err(crate::FiggyError::VectorDataUnsupported {
-            series_id: String::new(),
-            reason: "a radial chart's slices",
-        });
-    }
-    Ok(())
 }
 
 /// Every part [`crate::RadialChartMut::export_svg`] and
@@ -334,4 +372,310 @@ pub fn written_vector_parts(
         );
     }
     Ok(())
+}
+
+/// Why a radial chart's slices cannot be written as vector marks (#792),
+/// or `None` when each is flat: the Flat material, level, without depth,
+/// shadow or rounded corners, which the frame draws as its footprint in
+/// one colour with its outline bands (`flat_pixel`).
+pub(super) fn marks_refusal(sectors: &[Sector]) -> Option<&'static str> {
+    for s in sectors {
+        if s.material.params[0] as u32 != crate::data_render::MATERIAL_FLAT {
+            return Some("a radial chart's lit material");
+        }
+        if s.arc[2] != 0.0 {
+            return Some("a tilted radial chart");
+        }
+        if s.arc[3] > 0.0 {
+            return Some("a radial chart with depth");
+        }
+        if s.light[3] > 0.0 {
+            return Some("a radial chart's shadow");
+        }
+        if s.arc[1] < std::f32::consts::TAU - 0.00001
+            && (s.rounding[0] > 0.0 || s.rounding[1] > 0.0)
+        {
+            return Some("rounded slice corners");
+        }
+    }
+    None
+}
+
+/// Write `sectors` as vector marks (#792): each slice's footprint (two arcs
+/// and two edges, or a ring for a whole turn) in its colour, its fill
+/// pattern over it, and its outline as bands of the ink colour over the
+/// fill (the rims, then the separators between them), in the order the
+/// frame shows them: a lifted slice above, the first of equals on top.
+/// Every slice is flat ([`marks_refusal`]); positions are the frame's, in
+/// physical pixels.
+pub(super) fn write_sectors(out: &mut dyn crate::vector_export::VectorOut, sectors: &[Sector]) {
+    use crate::vector_export::PathPaint;
+    let mut order: Vec<usize> = (0..sectors.len()).collect();
+    // Painter's order: the lowest lift first, and of equal lifts the last
+    // sector first, so the frame's nearest (first) sector ends on top.
+    order.sort_by(|&i, &j| {
+        sectors[i].rounding[2]
+            .total_cmp(&sectors[j].rounding[2])
+            .then(j.cmp(&i))
+    });
+    for i in order {
+        let s = &sectors[i];
+        let wedge = SectorFrame::of(s);
+        if !wedge.is_finite() {
+            continue;
+        }
+        let emphasis = s.material.finish[3];
+        let flat = crate::color::Color::new(
+            (s.color[0] + emphasis).min(1.0),
+            (s.color[1] + emphasis).min(1.0),
+            (s.color[2] + emphasis).min(1.0),
+            1.0,
+        );
+        let [rim, separators, emphasis_ink, width] = s.outline;
+        let ink = |amount: f32| {
+            let amount = amount.max(emphasis_ink);
+            let a = s.outline_color[3] * amount;
+            (amount > 0.0 && width > 0.0 && a > 0.0).then(|| {
+                crate::color::Color::new(
+                    s.outline_color[0],
+                    s.outline_color[1],
+                    s.outline_color[2],
+                    a.min(1.0),
+                )
+            })
+        };
+        let (rim_ink, separator_ink) = (ink(rim), ink(separators).filter(|_| !wedge.whole));
+        // The rim's band is the outline's width inside the outer edge and
+        // the hole's edge; a separator's is half of it inside a radial edge.
+        let band = width / wedge.radius;
+        let outer = (1.0 - band).max(wedge.hole);
+        let inner = if wedge.hole > 0.0 {
+            (wedge.hole + band).min(outer)
+        } else {
+            0.0
+        };
+        // Under an opaque band the fill stops half a pixel inside the
+        // band's inner edge, so each edge of the slice is drawn by one
+        // path only: a fill antialiased under a band's antialiased edge
+        // would show through it.
+        let half_px = 0.5 / wedge.radius;
+        let opaque = |ink: Option<crate::color::Color>| ink.is_some_and(|c| c.a >= 1.0);
+        let fill_out = if opaque(rim_ink) {
+            (outer + half_px).min(1.0)
+        } else {
+            1.0
+        };
+        let fill_in = if opaque(rim_ink) && wedge.hole > 0.0 {
+            (inner - half_px).max(wedge.hole)
+        } else {
+            wedge.hole
+        };
+        let fill_offset = if opaque(separator_ink) {
+            (band * 0.5 - half_px).max(0.0)
+        } else {
+            0.0
+        };
+        let body = |out: &mut dyn crate::vector_export::VectorOut, paint: PathPaint<'_>| {
+            out.begin_path(paint);
+            if fill_offset > 0.0 {
+                wedge.inset(fill_out, fill_in, fill_offset, &mut |segment| {
+                    out.segment(segment)
+                });
+            } else {
+                wedge.band(fill_out, fill_in, &mut |segment| out.segment(segment));
+            }
+            out.end_path();
+        };
+        body(out, PathPaint::Fill(flat));
+        if let Some(tile) = pattern_tile(s, flat) {
+            body(out, PathPaint::Pattern(tile));
+        }
+        if let Some(color) = rim_ink {
+            out.begin_path(PathPaint::Fill(color));
+            wedge.band(1.0, outer, &mut |segment| out.segment(segment));
+            if wedge.hole > 0.0 {
+                wedge.band(inner, wedge.hole, &mut |segment| out.segment(segment));
+            }
+            out.end_path();
+        }
+        if let Some(color) = separator_ink {
+            out.begin_path(PathPaint::Fill(color));
+            wedge.band(outer, inner, &mut |segment| out.segment(segment));
+            wedge.inset(outer, inner, band * 0.5, &mut |segment| {
+                out.segment(segment)
+            });
+            out.end_path();
+        }
+    }
+}
+
+/// The fill pattern's tile over a slice of fill `flat` (#790), as
+/// `fill_pattern_apply` colours it; `None` without a pattern.
+fn pattern_tile(s: &Sector, flat: crate::color::Color) -> Option<crate::vector_export::FillTile> {
+    let [kind, spacing, width, has_color] = s.pattern;
+    let kind = kind.round();
+    if !(kind >= 1.0) {
+        return None;
+    }
+    let ink = if has_color > 0.5 {
+        crate::vector_export::straight(s.pattern_color)
+    } else {
+        crate::data_render::fill_pattern_auto_ink(flat)
+    };
+    let k = s.effects[0].max(0.0001);
+    let tile = crate::vector_export::FillTile {
+        kind: kind as u32,
+        spacing: spacing * k,
+        width: width * k,
+        origin: [0.0, 0.0],
+        color: ink,
+    };
+    tile.is_drawn().then_some(tile)
+}
+
+/// A sector's footprint in the frame: its centre (moved out by its
+/// explode), radius and hole (a fraction of the radius), and its edges'
+/// angles inside its angular gap.
+struct SectorFrame {
+    center: [f32; 2],
+    radius: f32,
+    hole: f32,
+    a: f32,
+    b: f32,
+    /// A whole turn: a disc or a ring, without radial edges.
+    whole: bool,
+}
+
+impl SectorFrame {
+    fn of(s: &Sector) -> Self {
+        let [x, y, radius, hole] = s.geometry;
+        let [start, span, ..] = s.arc;
+        let [explode, gap, ..] = s.detail;
+        let mid = start + span * 0.5;
+        let whole = span >= std::f32::consts::TAU - 0.00001;
+        Self {
+            center: [
+                x + explode * radius * mid.cos(),
+                y + explode * radius * mid.sin(),
+            ],
+            radius,
+            hole: hole.max(0.0),
+            a: if whole { 0.0 } else { start + gap * 0.5 },
+            b: if whole {
+                std::f32::consts::TAU
+            } else {
+                start + span - gap * 0.5
+            },
+            whole,
+        }
+    }
+
+    fn is_finite(&self) -> bool {
+        self.center.iter().all(|v| v.is_finite())
+            && self.radius.is_finite()
+            && self.radius > 0.0
+            && self.hole.is_finite()
+            && self.a.is_finite()
+            && self.b.is_finite()
+            && self.b > self.a
+    }
+
+    /// The point at angle `t` and `rho` radii from the centre.
+    fn at(&self, t: f32, rho: f32) -> (f32, f32) {
+        let r = rho * self.radius;
+        (self.center[0] + r * t.cos(), self.center[1] + r * t.sin())
+    }
+
+    /// The point `rho` radii out along the bisector of the edges.
+    fn on_bisector(&self, rho: f32) -> (f32, f32) {
+        self.at((self.a + self.b) * 0.5, rho)
+    }
+
+    /// The part of the sector between `rho_out` and `rho_in` radii (`rho_in`
+    /// zero for the apex): outer arc from the first edge to the second, the
+    /// inner arc back. A whole turn is two circles, the inner one reversed,
+    /// so the non-zero rule leaves the ring.
+    fn band(&self, rho_out: f32, rho_in: f32, segment: &mut dyn FnMut(PathSegment)) {
+        if rho_out <= rho_in {
+            return;
+        }
+        if self.whole {
+            self.arc(rho_out, self.a, self.b, true, segment);
+            segment(PathSegment::Close);
+            if rho_in > 0.0 {
+                self.arc(rho_in, self.b, self.a, true, segment);
+                segment(PathSegment::Close);
+            }
+            return;
+        }
+        self.arc(rho_out, self.a, self.b, true, segment);
+        if rho_in > 0.0 {
+            self.arc(rho_in, self.b, self.a, false, segment);
+        } else {
+            segment(PathSegment::Line(self.at(0.0, 0.0)));
+        }
+        segment(PathSegment::Close);
+    }
+
+    /// The part of [`Self::band`] farther than `offset` radii inside both
+    /// radial edges, wound the other way, so that under the band it leaves
+    /// the separators' bands: the edges moved in meet circle `rho` at
+    /// `±atan(offset / √(rho² - offset²))` from their angles, and each other
+    /// on the bisector, `offset / sin(half the span)` out. Nothing when the
+    /// bands cover the whole part.
+    fn inset(&self, rho_out: f32, rho_in: f32, offset: f32, segment: &mut dyn FnMut(PathSegment)) {
+        let half = (self.b - self.a) * 0.5;
+        let meet = offset / half.sin();
+        let turn = |rho: f32| (offset / (rho * rho - offset * offset).max(0.0).sqrt()).atan();
+        if !(offset > 0.0) || !(rho_out > offset) || !(meet < rho_out) || !meet.is_finite() {
+            return;
+        }
+        let out_turn = turn(rho_out);
+        if !(self.b - out_turn > self.a + out_turn) {
+            return;
+        }
+        segment(PathSegment::Move(self.at(self.a + out_turn, rho_out)));
+        if rho_in > offset && rho_in > meet {
+            let in_turn = turn(rho_in);
+            self.arc(rho_in, self.a + in_turn, self.b - in_turn, false, segment);
+        } else {
+            segment(PathSegment::Line(self.on_bisector(meet)));
+        }
+        segment(PathSegment::Line(self.at(self.b - out_turn, rho_out)));
+        self.arc(
+            rho_out,
+            self.b - out_turn,
+            self.a + out_turn,
+            false,
+            segment,
+        );
+        segment(PathSegment::Close);
+    }
+
+    /// An arc of circle `rho` from angle `from` to `to`, as cubics of at
+    /// most a quarter turn each; `start` moves to its first point, else a
+    /// line joins it.
+    fn arc(&self, rho: f32, from: f32, to: f32, start: bool, segment: &mut dyn FnMut(PathSegment)) {
+        let first = self.at(from, rho);
+        segment(if start {
+            PathSegment::Move(first)
+        } else {
+            PathSegment::Line(first)
+        });
+        let pieces = ((to - from).abs() / std::f32::consts::FRAC_PI_2)
+            .ceil()
+            .max(1.0);
+        let step = (to - from) / pieces;
+        // The control arm of a cubic arc of `step` radians.
+        let k = 4.0 / 3.0 * (step / 4.0).tan() * rho * self.radius;
+        let mut t = from;
+        for _ in 0..pieces as u32 {
+            let next = t + step;
+            let (p0, p3) = (self.at(t, rho), self.at(next, rho));
+            let c1 = (p0.0 - k * t.sin(), p0.1 + k * t.cos());
+            let c2 = (p3.0 + k * next.sin(), p3.1 - k * next.cos());
+            segment(PathSegment::Cubic(c1, c2, p3));
+            t = next;
+        }
+    }
 }

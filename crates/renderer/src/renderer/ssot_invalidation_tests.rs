@@ -1114,6 +1114,18 @@ fn log_tick_edits() -> Vec<Edit> {
             streams: true,
         });
     }
+    // #820: powers of 2 tick and label the log axis anew. The stream pass
+    // refuses a base other than 10 (rule 8), so it is no stream case.
+    cases.push(Edit {
+        name: "top_x.log_base (log axis)",
+        apply: |c| c.top_x.log_base = crate::config::LogBase::Two,
+        work: Work::Prefix,
+        differs: true,
+        raster: true,
+        annotation: false,
+        pixels: Pixels::Changed,
+        streams: false,
+    });
     cases
 }
 
@@ -2419,6 +2431,7 @@ fn config_fields_are_classified() {
         category_window: _, // category_edits(): bottom Packed, top Prefix
         cross_at: _,   // axis!(...).cross_at: Prefix
         log_ticks: _,  // axis!(...).log_ticks + log_tick_edits(): Prefix
+        log_base: _,   // log_tick_edits(): Prefix
         breaks: _, // breaks (None -> Some) + break_edits(): ranges/style/gap Packed, mark/frames Prefix
         unit: _,   // axis!(...).unit + bar!/overlay! + log_unit_edits(): Prefix
         category_bands: _, // category_edits(): bottom Changed, top Unchanged

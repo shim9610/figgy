@@ -225,6 +225,7 @@ impl PrepareContext<'_> {
                     drawable: true,
                     vertices: data_render::polygon::POLYGON_VERTICES,
                     instances: index..index + 1,
+                    emit_cell: None,
                 });
             }
         }

@@ -490,8 +490,12 @@ impl FiggyPage {
         background: JsValue,
     ) -> Result<FiggyExportStep, JsValue> {
         let background = export_background(&background)?;
-        self.radial(chart)?
-            .begin_export(ExportFormat::Png, scale, background)
+        self.radial(chart)?.begin_export(
+            ExportFormat::Png,
+            scale,
+            background,
+            renderer::VectorData::Image,
+        )
     }
 }
 
@@ -579,14 +583,16 @@ impl RadialCtx<'_> {
         Ok((Some(key.element_id()), data_area))
     }
 
-    /// Begin the chart's export as `format` at `scale ×` its logical size.
+    /// Begin the chart's export as `format` at `scale ×` its logical size,
+    /// its slices written as `vector_data` in SVG and PDF (#792).
     fn begin_export(
         &mut self,
         format: ExportFormat,
         scale: f32,
         background: RadialExportBackground,
+        vector_data: renderer::VectorData,
     ) -> Result<FiggyExportStep, JsValue> {
-        let options = renderer::ExportOptions::document(scale);
+        let options = renderer::ExportOptions::document(scale).with_vector_data(vector_data);
         let size = self.s.size;
         let mut chart = self.renderer.radial_chart(self.s.radial).map_err(js_err)?;
         let state = match format {
@@ -605,13 +611,15 @@ impl RadialCtx<'_> {
     }
 
     /// [`Self::begin_export`] over the document's own background: what
-    /// the page's `_beginExport` begins for a radial chart.
+    /// the page's `_beginExport` (slices as an image) and
+    /// `_beginExportMarks` (slices as paths) begin for a radial chart.
     pub(super) fn begin_document_export(
         &mut self,
         format: ExportFormat,
         scale: f32,
+        vector_data: renderer::VectorData,
     ) -> Result<FiggyExportStep, JsValue> {
-        self.begin_export(format, scale, RadialExportBackground::Document)
+        self.begin_export(format, scale, RadialExportBackground::Document, vector_data)
     }
 }
 

@@ -72,7 +72,7 @@ To change shared shader code:
 | `molecule/molecule_input.wgsl` (§5.26) | the molecule module (with `molecule_entry.wgsl`) |
 | `molecule/molecule_shared.wgsl` (§5.26, §5.27) | the molecule and cartoon modules |
 | `cartoon/cartoon_input.wgsl` (§5.27) | the cartoon module (with `cartoon_entry.wgsl`) |
-| `vector_emit.wgsl` (§5.30) | the vector export's emit modules: marker, line, error bar and bar |
+| `vector_emit.wgsl` (§5.30) | the vector export's emit modules: marker, line, error bar, bar and field |
 | `genomic.wgsl` (§5.31) | the genomic scatter module (with `genomic_draw_binding.wgsl` and `scatter_genomic_entry.wgsl`), the genomic line module (with `genomic_draw_binding.wgsl` and `line_genomic_entry.wgsl`), the line arc module (with `genomic_draw_binding.wgsl` and `line_arc_genomic.wgsl`), the genomic range bar module (with `genomic_draw_binding.wgsl` and `range_place_genomic.wgsl`), the genomic ribbon module (with `genomic_draw_binding.wgsl` and `ribbon_place_genomic.wgsl`), the genomic nearest-datum pick module (with `gpu_pick/nearest_project_genomic.wgsl`) |
 | `ribbon.wgsl` (§5.36) | the ribbon module (with `ribbon_place.wgsl` and `ribbon_entry.wgsl`) and the genomic ribbon module (with `ribbon_place_genomic.wgsl` and `ribbon_entry.wgsl`) |
 
@@ -110,7 +110,7 @@ with a conservative pad, and the exact pass decides.
 
 ### Module notes
 
-`field_columnar.wgsl::fs_contour`가 격자에서 등고선을 직접 그리고, `contour_anchor.wgsl`이 뉴턴 투영으로 앵커를 구한다. 따라서 두 셰이더가 격자 샘플링 블록을 공유한다.
+`field_entry.wgsl::fs_contour`가 격자에서 등고선을 직접 그리고, `contour_anchor.wgsl`이 뉴턴 투영으로 앵커를 구한다. 따라서 두 셰이더가 격자 샘플링 블록을 공유한다.
 라벨 투영은 `anchor_seed` → `anchor_step` 4회 → `anchor_project`의 최종 샘플·검증 →
 `anchor_select` 순서로 실행한다. `anchor_step`은 뉴턴 보정 한 번이며 호스트가 같은
 파이프라인을 네 번 dispatch한다. 격자 검색을 셰이더 안의 반복문으로 감싸면 소프트웨어 Vulkan
@@ -2364,7 +2364,9 @@ form).
 [`common/field_paint.wgsl`](common/field_paint.wgsl) holds the colour a
 field paints: `z_ramp_t`, `field_fill_color` (continuous or banded) over
 `field_value_color` (a placed value's colour, shared with the triangle
-mesh, §5.25), the contour level search (`contour_block_candidates`), the
+mesh, §5.25; its continuous colour is `field_continuous_color`, which
+reads no group 2 binding 6, so the vector export's cell emit, a compute
+entry, can call it, §5.30), the contour level search (`contour_block_candidates`), the
 stroke compositing (`contour_level_over`, `ContourPaint`) and the lookup
 metadata at group 2 binding 6. The heatmap fill (`field_columnar.wgsl`),
 the surface and the triangle mesh splice it, so a surface is coloured
@@ -3088,6 +3090,26 @@ emphases; the writer writes a region's layers once for each subset of the
 earlier regions it meets, clipped to those too and brightened by their sum
 (a highlight written again is brightened only by the regions after it), so
 every point ends as bright as the draw makes it.
+
+The field emit (`field_emit.wgsl`, #792) is the field module without its
+entry fragment (`field_entry.wgsl`: the draw's, pick's, selection's and
+streaming entries), then this fragment and the emit. Its layout is the
+field draw's groups 0 to 2 (the field's own group 2 at 2) and a group 3
+of the shared bindings with, at 12, a picked cell's `DataSelection`, the
+uniform the cell outline's draw binds (the draw's binding is visible to
+the vertex and fragment stages only, so the export writes it again into
+a uniform of its own). `vector_emit_field_cells` writes one record per
+cell of a rectangular lattice: its rect in NDC from `boundary_t`, its
+colour from `field_continuous_color(field_fill_value(..))` (a NaN or
+unplaced cell has a zero alpha) and its column and row with the lattice
+size, from which the writer merges each row's runs of one colour into a
+rectangle. `vector_emit_field_selection` writes the picked cell's outline
+as four quads inside its rect, `width` pixels wide, as
+`selected_cell_coverage` draws it. A banded fill is refused: `band_t`
+reads the contour lookup metadata at group 2 binding 6, which the field
+layout leaves to the fragment stage, since a compute stage there would
+pass WebGPU's eight storage buffers per stage. Interpolated shading, a
+hexagonal lattice, contour lines and polar coordinates are refused too.
 
 A flat bar is written; a bar material other than `Flat` is refused
 (`FiggyError::VectorDataUnsupported`), since its texture and lighting are

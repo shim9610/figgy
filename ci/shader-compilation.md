@@ -4319,6 +4319,44 @@ series order (the path every stacked chart takes before this change),
 lost it the same way, so the limit is the software device's with this
 many stacked bars, not the letters'.
 
+## Heat maps and radial slices as vector marks (#792)
+
+What changed in WGSL: the field module's entry points moved unchanged into
+`field_entry.wgsl` (spliced after `field_columnar.wgsl`), `field_paint.wgsl`
+split `field_continuous_color` and `field_ramp_color` out of
+`field_value_color` (same colours), and a new module, the field emit
+(`field_emit.wgsl` with `vector_emit_field_cells` and
+`vector_emit_field_selection`), compiled only by the first SVG or PDF export
+with `VectorData::Marks` of a heat map. No draw pipeline, bind group layout
+or pipeline count of a draw changes; the export adds one module and two
+compute pipelines. Radial slices are written from the layout's sectors and
+change no shader.
+
+| Module | Before (Basic / Full) | After (Basic / Full) |
+| --- | ---: | ---: |
+| `field` | 141,430 / 164,350 B | 142,228 / 165,148 B |
+| `field_emit` (new) | none | 142,094 / 165,014 B |
+
+lavapipe (Mesa shader cache off, release, `value_label_measure`, median of
+three, before = 88d51b72):
+
+| Scene | First frame | Later frame | First pick | Peak after first frame |
+| --- | ---: | ---: | ---: | ---: |
+| `hexbin` (200 × 150 hexagons) | 0.434 → 0.442 s | 0.022 → 0.022 s | 0.659 → 0.667 s | 152 → 152 MiB |
+| `heatmap-cells` (200 × 150 rectangles) | 0.426 → 0.438 s | 0.023 → 0.024 s | 0.660 → 0.664 s | 152 → 152 MiB |
+
+Spread of the three runs: first frame ±0.017 s, later frame ±0.003 s.
+`heatmap-cells` with marks: the first SVG export (compiles the field emit)
+0.151 s, a later one 0.035 s, the PDF 0.078 s; SVG 325,187 B, PDF 79,871 B
+for 30,000 cells. Peak at the end of that run 207 → 213 MiB (the emit's
+module, pipelines and 4 MiB chunk). These numbers were taken before the
+entry split, which leaves the draw module's text the same apart from the
+order of its functions.
+
+Still to measure in the final run on `integration/0.20`: Chromium with
+SwiftShader (each changed module's compile, the field emit pipelines,
+first frame and peak GPU process memory) and Metal.
+
 ## Fill patterns (#790)
 
 A fill pattern (`FillPattern`, §5.37 of `SHADER_COMMON.md`) is drawn in the

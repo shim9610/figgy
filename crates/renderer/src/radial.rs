@@ -323,6 +323,8 @@ pub(crate) struct RadialVectorJob {
     scale: f32,
     frame: RadialVectorFrame,
     out: crate::vector_export::VectorFileOut,
+    /// The export's clear colour, which the written image already holds.
+    clear: crate::color::Color,
 }
 
 #[cfg(feature = "radial")]
@@ -330,6 +332,15 @@ pub(crate) struct RadialVectorJob {
 struct RadialVectorFrame {
     size: (u32, u32),
     layout: layout::Layout,
+    /// What the frame image is drawn with; `None` when the slices are
+    /// written as vector marks (#792) and no image is drawn.
+    gpu: Option<RadialVectorFrameGpu>,
+}
+
+#[cfg(feature = "radial")]
+/// A vector export's frame image bindings: the frame's uniform and sectors
+/// and a zeroed label texture.
+struct RadialVectorFrameGpu {
     bind_group: wgpu::BindGroup,
     _labels: TrackedTexture,
     _uniform: TrackedBuffer,

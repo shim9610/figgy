@@ -940,6 +940,7 @@ impl Config {
                 cross_at: _,
                 // The hidden left axis draws no ticks.
                 log_ticks: _,
+                log_base: _,
                 // The hidden left axis maps the overlay's range, cut by the
                 // overlay's own breaks (`hidden_axis` below).
                 breaks: _,
@@ -1245,6 +1246,7 @@ fn hidden_colorbar(bar: &ColorBarOptions) -> ColorBarOptions {
         cross_at: _,
         // The hidden colourbar draws no ticks.
         log_ticks: _,
+        log_base: _,
         // A colourbar axis has no breaks (validation refuses them).
         breaks: _,
         // The hidden colourbar prints no labels.
@@ -1323,6 +1325,7 @@ fn copy_axis_range(from: &AxisOptions, to: &mut AxisOptions) {
         cross_at: _,
         // The log tick ladder is tick spacing too.
         log_ticks,
+        log_base,
         // The cut ranges are part of the mapping, so a linked axis maps
         // exactly like its target.
         breaks,
@@ -1348,6 +1351,7 @@ fn copy_axis_range(from: &AxisOptions, to: &mut AxisOptions) {
     to.major_spacing = *major_spacing;
     to.minor_count = *minor_count;
     to.log_ticks = *log_ticks;
+    to.log_base = *log_base;
     to.extra_ticks.clone_from(extra_ticks);
     // A category's own label offset (#309) is the chart's own style, like
     // `label_style`: each member keeps its offset for the same category id.
@@ -1422,6 +1426,7 @@ fn same_axis_range(a: &AxisOptions, b: &AxisOptions) -> bool {
             cross_at: _,
             // Tick spacing travels with the edited range (see above).
             log_ticks: _,
+            log_base: _,
             // The cut ranges are part of the mapping.
             breaks,
             // Printing only; it travels with the spacing (see above).
@@ -1500,6 +1505,7 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         cross_at: _,
         // A hidden axis draws no ticks, so its tick policy is the template's.
         log_ticks: _,
+        log_base: _,
         // The cut ranges are part of the transform the hidden axis carries.
         breaks,
         // A hidden axis prints no labels.
@@ -1541,6 +1547,7 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         category_order: _,
         cross_at: _,
         log_ticks,
+        log_base,
         breaks: _,
         unit: _,
         category_bands: _,
@@ -1577,6 +1584,7 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         category_order: category_order.clone(),
         cross_at: None,
         log_ticks,
+        log_base,
         breaks: breaks.clone(),
         unit: None,
         category_bands: None,

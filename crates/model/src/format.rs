@@ -365,6 +365,110 @@ pub struct PlainNumberFormat {
     /// With fixed decimals, drop trailing fractional zeros and a bare point.
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "std::ops::Not::not"))]
     pub trim_zeros: bool,
+    /// The sign between groups of three integer digits, such as `,` (`1,234`)
+    /// or a narrow space; `None` writes no separator (#820). Not applied to
+    /// the exponent form.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub thousands: Option<char>,
+    /// The decimal sign in place of `.`, such as `,` (`2,5`); `None` keeps
+    /// `.` (#820).
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub decimal: Option<char>,
+    /// Text written before the number, after a minus sign: `$` gives `-$5`
+    /// (#820).
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub prefix: Option<NumberAffix>,
+    /// Text written after the number, such as `%` or ` kg` (#820).
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub suffix: Option<NumberAffix>,
+    /// Write the value as elapsed time in this unit (#820): `h:mm:ss` from
+    /// an hour on, `m:ss` below it, with `decimals` decimals of the seconds
+    /// (none when `None`). `90.0` in minutes writes `1:30:00`.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub duration: Option<DurationUnit>,
+}
+
+/// The unit of a value written as elapsed time ([`PlainNumberFormat::duration`],
+/// #820).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum DurationUnit {
+    Seconds,
+    Minutes,
+    Hours,
+}
+
+impl DurationUnit {
+    fn seconds(self) -> f64 {
+        match self {
+            DurationUnit::Seconds => 1.0,
+            DurationUnit::Minutes => 60.0,
+            DurationUnit::Hours => 3600.0,
+        }
+    }
+}
+
+/// A short text before or after a number ([`PlainNumberFormat::prefix`] and
+/// [`PlainNumberFormat::suffix`], #820): at most [`NumberAffix::MAX_BYTES`]
+/// bytes of UTF-8 with no control character, held inline so the format
+/// stays `Copy`. JSON writes it as a string.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct NumberAffix {
+    bytes: [u8; NumberAffix::MAX_BYTES],
+    len: u8,
+}
+
+impl NumberAffix {
+    /// The most bytes an affix holds: room for a currency sign or a short
+    /// unit such as ` mmHg`.
+    pub const MAX_BYTES: usize = 16;
+
+    /// `text` as an affix, `None` when it is longer than
+    /// [`Self::MAX_BYTES`] bytes or holds a control character.
+    pub fn new(text: &str) -> Option<Self> {
+        if text.len() > Self::MAX_BYTES || text.chars().any(char::is_control) {
+            return None;
+        }
+        let mut bytes = [0; Self::MAX_BYTES];
+        bytes[..text.len()].copy_from_slice(text.as_bytes());
+        Some(Self {
+            bytes,
+            len: text.len() as u8,
+        })
+    }
+
+    /// The text.
+    pub fn as_str(&self) -> &str {
+        // Built from a `&str` cut at its own length: always UTF-8.
+        std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or_default()
+    }
+}
+
+impl std::fmt::Debug for NumberAffix {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.as_str().fmt(f)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for NumberAffix {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for NumberAffix {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = <std::borrow::Cow<'de, str>>::deserialize(deserializer)?;
+        NumberAffix::new(&text).ok_or_else(|| {
+            serde::de::Error::custom(format_args!(
+                "a number prefix or suffix holds at most {} bytes and no control character",
+                NumberAffix::MAX_BYTES
+            ))
+        })
+    }
 }
 
 impl PlainNumberFormat {
@@ -386,6 +490,36 @@ impl PlainNumberFormat {
         self.trim_zeros = trim_zeros;
         self
     }
+
+    /// Sets [`Self::thousands`], for chained construction.
+    pub fn with_thousands(mut self, thousands: Option<char>) -> Self {
+        self.thousands = thousands;
+        self
+    }
+
+    /// Sets [`Self::decimal`], for chained construction.
+    pub fn with_decimal(mut self, decimal: Option<char>) -> Self {
+        self.decimal = decimal;
+        self
+    }
+
+    /// Sets [`Self::prefix`], for chained construction.
+    pub fn with_prefix(mut self, prefix: Option<NumberAffix>) -> Self {
+        self.prefix = prefix;
+        self
+    }
+
+    /// Sets [`Self::suffix`], for chained construction.
+    pub fn with_suffix(mut self, suffix: Option<NumberAffix>) -> Self {
+        self.suffix = suffix;
+        self
+    }
+
+    /// Sets [`Self::duration`], for chained construction.
+    pub fn with_duration(mut self, duration: Option<DurationUnit>) -> Self {
+        self.duration = duration;
+        self
+    }
 }
 
 impl PlainNumberFormat {
@@ -393,6 +527,11 @@ impl PlainNumberFormat {
     pub const AUTO: Self = Self {
         decimals: None,
         trim_zeros: false,
+        thousands: None,
+        decimal: None,
+        prefix: None,
+        suffix: None,
+        duration: None,
     };
 
     /// Exactly `decimals` decimals, saturated to the `u8` field: the label
@@ -401,11 +540,97 @@ impl PlainNumberFormat {
         Self {
             decimals: Some(u8::try_from(decimals).unwrap_or(u8::MAX)),
             trim_zeros,
+            ..Self::AUTO
         }
     }
 
-    /// `value` written in this form.
+    /// `value` written in this form: the number (or the elapsed time),
+    /// its digits grouped and its decimal sign replaced as set, between the
+    /// prefix and the suffix, a minus sign first.
     pub fn format(&self, value: f64) -> String {
+        let plain = self.thousands.is_none()
+            && self.decimal.is_none()
+            && self.prefix.is_none()
+            && self.suffix.is_none()
+            && self.duration.is_none();
+        if plain {
+            return self.number(value);
+        }
+        let body = match self.duration {
+            Some(unit) if value.is_finite() => self.elapsed(value * unit.seconds()),
+            _ => self.number(value),
+        };
+        let (minus, digits) = match body.strip_prefix('-') {
+            Some(rest) => ("-", rest),
+            None => ("", body.as_str()),
+        };
+        let mut out = String::with_capacity(body.len() + 8);
+        out.push_str(minus);
+        if let Some(prefix) = &self.prefix {
+            out.push_str(prefix.as_str());
+        }
+        // An exponent form or a non-finite value keeps its digits as written.
+        let numeric = digits.bytes().next().is_some_and(|b| b.is_ascii_digit())
+            && !digits.contains(['e', 'E']);
+        let (int, frac) = match digits.find('.') {
+            Some(i) => (&digits[..i], Some(&digits[i + 1..])),
+            None => (digits, None),
+        };
+        match self.thousands {
+            Some(sep) if numeric && self.duration.is_none() => {
+                for (i, c) in int.chars().enumerate() {
+                    if i > 0 && (int.len() - i) % 3 == 0 {
+                        out.push(sep);
+                    }
+                    out.push(c);
+                }
+            }
+            _ => out.push_str(int),
+        }
+        if let Some(frac) = frac {
+            out.push(self.decimal.unwrap_or('.'));
+            out.push_str(frac);
+        }
+        if let Some(suffix) = &self.suffix {
+            out.push_str(suffix.as_str());
+        }
+        out
+    }
+
+    /// `seconds` as `h:mm:ss` from an hour on and `m:ss` below it, the
+    /// seconds with `decimals` decimals (none when `None`), rounded once so
+    /// `59.96` s at no decimals reads `1:00`.
+    fn elapsed(&self, seconds: f64) -> String {
+        let decimals = usize::from(self.decimals.unwrap_or(0)).min(9);
+        let scale = 10f64.powi(decimals as i32);
+        let units = (seconds.abs() * scale).round();
+        let minus = if seconds < 0.0 && units > 0.0 {
+            "-"
+        } else {
+            ""
+        };
+        let whole = (units / scale).floor();
+        let frac = units - whole * scale;
+        let (h, m, sec) = (
+            (whole / 3600.0).floor(),
+            ((whole % 3600.0) / 60.0).floor(),
+            whole % 60.0,
+        );
+        let mut text = if h > 0.0 {
+            format!("{minus}{h}:{m:02}:{sec:02}")
+        } else {
+            format!("{minus}{m}:{sec:02}")
+        };
+        if decimals > 0 {
+            text.push('.');
+            text.push_str(&format!("{:0width$}", frac as u64, width = decimals));
+        }
+        text
+    }
+
+    /// The number in the automatic or the fixed form, with `.` and no
+    /// separator.
+    fn number(&self, value: f64) -> String {
         match self.decimals {
             None => {
                 if value == 0.0 {
@@ -817,8 +1042,8 @@ mod tests {
         );
         // `trim_zeros` does not change the automatic form.
         let trimmed = PlainNumberFormat {
-            decimals: None,
             trim_zeros: true,
+            ..PlainNumberFormat::AUTO
         };
         assert_eq!(trimmed.format(2.5), "2.5");
         assert_eq!(trimmed.format(1e7), "1.00e7");
@@ -829,6 +1054,7 @@ mod tests {
         let fixed = |decimals, trim_zeros| PlainNumberFormat {
             decimals: Some(decimals),
             trim_zeros,
+            ..PlainNumberFormat::AUTO
         };
         for (format, value, text) in [
             (fixed(2, false), 2.5, "2.50"),
@@ -847,6 +1073,55 @@ mod tests {
         }
     }
 
+    /// Thousands separator, decimal sign, prefix and suffix (#820): the
+    /// minus sign comes first, the exponent form keeps its digits, and an
+    /// affix too long or with a control character is refused.
+    #[test]
+    fn plain_format_groups_digits_and_adds_affixes() {
+        let base = PlainNumberFormat::AUTO;
+        let money = base
+            .with_decimals(Some(2))
+            .with_thousands(Some(','))
+            .with_prefix(NumberAffix::new("$"));
+        assert_eq!(money.format(1_234_567.891), "$1,234,567.89");
+        assert_eq!(money.format(-1234.5), "-$1,234.50");
+        assert_eq!(money.format(999.0), "$999.00");
+        assert_eq!(money.format(0.0), "$0.00");
+        let european = base
+            .with_decimals(Some(1))
+            .with_thousands(Some('.'))
+            .with_decimal(Some(','))
+            .with_suffix(NumberAffix::new(" %"));
+        assert_eq!(european.format(12345.67), "12.345,7 %");
+        let grouped = base.with_thousands(Some('\u{202f}'));
+        assert_eq!(grouped.format(2.5e7), "2.50e7", "the exponent form");
+        assert_eq!(grouped.format(123456.0), "123\u{202f}456");
+        assert_eq!(grouped.format(f64::NAN), "NaN");
+        assert!(NumberAffix::new("0123456789abcdefg").is_none());
+        assert!(NumberAffix::new("a\nb").is_none());
+        assert_eq!(NumberAffix::new(" mmHg").unwrap().as_str(), " mmHg");
+    }
+
+    /// Elapsed time (#820): `h:mm:ss` from an hour on, `m:ss` below it,
+    /// decimals on the seconds, a negative duration with one minus sign.
+    #[test]
+    fn plain_format_writes_elapsed_time() {
+        let minutes = PlainNumberFormat::AUTO.with_duration(Some(DurationUnit::Minutes));
+        assert_eq!(minutes.format(90.0), "1:30:00");
+        assert_eq!(minutes.format(5.5), "5:30");
+        assert_eq!(minutes.format(-5.5), "-5:30");
+        let seconds = PlainNumberFormat::AUTO.with_duration(Some(DurationUnit::Seconds));
+        assert_eq!(seconds.format(59.96), "1:00");
+        assert_eq!(seconds.format(3725.0), "1:02:05");
+        assert_eq!(seconds.format(0.0), "0:00");
+        assert_eq!(seconds.with_decimals(Some(2)).format(61.257), "1:01.26");
+        let hours = PlainNumberFormat::AUTO
+            .with_duration(Some(DurationUnit::Hours))
+            .with_suffix(NumberAffix::new(" h"));
+        assert_eq!(hours.format(1.5), "1:30:00 h");
+        assert_eq!(hours.format(f64::INFINITY), "inf h");
+    }
+
     #[cfg(feature = "serde")]
     #[test]
     fn plain_format_serde_writes_only_what_is_set() {
@@ -859,15 +1134,33 @@ mod tests {
         let fixed = LabelFormat::Plain(PlainNumberFormat {
             decimals: Some(1),
             trim_zeros: true,
+            ..PlainNumberFormat::AUTO
         });
         let json = serde_json::to_string(&fixed).unwrap();
         assert_eq!(json, r#"{"Plain":{"decimals":1,"trim_zeros":true}}"#);
         assert_eq!(serde_json::from_str::<LabelFormat>(&json).unwrap(), fixed);
+        // The #820 options write only when set, and an affix as a string.
+        let money = LabelFormat::Plain(
+            PlainNumberFormat::AUTO
+                .with_thousands(Some(','))
+                .with_prefix(NumberAffix::new("$"))
+                .with_duration(Some(DurationUnit::Minutes)),
+        );
+        let json = serde_json::to_string(&money).unwrap();
+        assert_eq!(
+            json,
+            r#"{"Plain":{"thousands":",","prefix":"$","duration":"Minutes"}}"#
+        );
+        assert_eq!(serde_json::from_str::<LabelFormat>(&json).unwrap(), money);
+        assert!(
+            serde_json::from_str::<LabelFormat>(r#"{"Plain":{"suffix":"far too long a suffix"}}"#)
+                .is_err()
+        );
         assert_eq!(
             serde_json::from_str::<LabelFormat>(r#"{"Plain":{"decimals":2}}"#).unwrap(),
             LabelFormat::Plain(PlainNumberFormat {
                 decimals: Some(2),
-                trim_zeros: false,
+                ..PlainNumberFormat::AUTO
             })
         );
     }

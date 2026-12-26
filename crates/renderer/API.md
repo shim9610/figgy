@@ -79,6 +79,19 @@ and registers its faces before it draws:
 renderer::register_font_bytes(std::fs::read("Inter-Regular.ttf")?)?;
 ```
 
+A font that lives for the whole program (built in with `include_bytes!`, or
+kept by the host for its own interface) registers without a copy through
+`renderer::register_font_static(bytes: &'static [u8])`, with the same rules
+and errors (#833):
+
+```rust,ignore
+static NOTO_KR: &[u8] = include_bytes!("NotoSansKR-Regular.otf");
+renderer::register_font_static(NOTO_KR)?;
+```
+
+In a browser the bytes come from JavaScript and are copied into wasm memory
+once by `registerFont`; that copy cannot be avoided.
+
 Without `font-sans`, an empty or unresolvable family draws with the first
 registered family, then, on native, the system's sans-serif face. Without
 `font-math`, a formula draws from the family's face when it has an OpenType

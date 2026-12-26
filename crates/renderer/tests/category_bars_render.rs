@@ -2398,3 +2398,299 @@ fn fill_patterns_change_no_pick() {
         "{ring:?} around {bar:?}"
     );
 }
+
+/// Export `series` of `chart` at `scale`.
+fn export(r: &mut Renderer, chart: &Chart, series: &[SeriesConfig], scale: f32) -> RasterImage {
+    r.export_rgba(
+        renderer::ExportSource::chart(chart, series),
+        renderer::ExportOptions::panel(scale),
+    )
+    .block_on()
+    .unwrap()
+}
+
+/// #826: bars start from the group's baseline, up or down; a stack stacks
+/// away from it; superimposed bars share the whole slot, later series in
+/// front, and the front bar wins the pick; the fit takes the baseline in.
+#[test]
+fn bars_start_from_the_baseline_and_superimpose_in_series_order() {
+    let mut r = renderer(&ONE, &TWO);
+    for direction in DIRECTIONS {
+        let series = [bars("one", RED, direction), bars("two", BLUE, direction)];
+        for scale in [1.0f32, 2.0] {
+            // Grouped from 8: up to 10 and 20, down to 5.
+            let mut grouped = chart(CategoryBarMode::Grouped, direction, (0.0, 25.0));
+            grouped.config_mut().bar_groups_mut().baseline = Some(8.0);
+            let img = export(&mut r, &grouped, &series, scale);
+            let slack = 2.0 * scale;
+            for k in 0..3 {
+                let case = format!("grouped {direction:?} {scale}x category {k}");
+                let region = slot(&grouped, direction, k, scale);
+                for (pred, value) in [(is_red as fn(&[u8]) -> bool, ONE[k]), (is_blue, TWO[k])] {
+                    let (a, b) = value_span(bbox(&img, region, pred).expect(&case), direction);
+                    let (from, to) = (
+                        value_px(&grouped, direction, 8.0, scale),
+                        value_px(&grouped, direction, value, scale),
+                    );
+                    assert!(
+                        (a.min(b) - from.min(to)).abs() <= slack
+                            && (a.max(b) - from.max(to)).abs() <= slack,
+                        "{case}: {a}..{b}, expected {from}..{to}"
+                    );
+                }
+            }
+            // Stacked from 5: one 5..5+ONE, two on top.
+            let mut stacked = chart(CategoryBarMode::Stacked, direction, (0.0, 45.0));
+            stacked.config_mut().bar_groups_mut().baseline = Some(5.0);
+            let img = export(&mut r, &stacked, &series, scale);
+            for k in 0..3 {
+                let case = format!("stacked {direction:?} {scale}x category {k}");
+                let region = slot(&stacked, direction, k, scale);
+                for (pred, from, to) in [
+                    (is_red as fn(&[u8]) -> bool, 5.0, 5.0 + ONE[k]),
+                    (is_blue, 5.0 + ONE[k], 5.0 + ONE[k] + TWO[k]),
+                ] {
+                    let (a, b) = value_span(bbox(&img, region, pred).expect(&case), direction);
+                    let (from, to) = (
+                        value_px(&stacked, direction, from, scale),
+                        value_px(&stacked, direction, to, scale),
+                    );
+                    assert!(
+                        (a - from).abs() <= slack && (b - to).abs() <= slack,
+                        "{case}: {a}..{b}, expected {from}..{to}"
+                    );
+                }
+            }
+            // Superimposed: one column, blue in front. In a, blue (20)
+            // hides red (10); in b, red shows past blue (10) up to 20.
+            let sup = chart(CategoryBarMode::Superimposed, direction, (0.0, 25.0));
+            let img = export(&mut r, &sup, &series, scale);
+            let case = format!("superimposed {direction:?} {scale}x");
+            assert_eq!(
+                bbox(&img, slot(&sup, direction, 0, scale), is_red),
+                None,
+                "{case}"
+            );
+            let region = slot(&sup, direction, 1, scale);
+            let red = bbox(&img, region, is_red).expect(&case);
+            let blue = bbox(&img, region, is_blue).expect(&case);
+            let (ra, rb) = (across_span(red, direction), across_span(blue, direction));
+            assert!(
+                ra.0.abs_diff(rb.0) <= 1 && ra.1.abs_diff(rb.1) <= 1,
+                "{case}: {ra:?} {rb:?}"
+            );
+            let (_, red_end) = value_span(red, direction);
+            let want = value_px(&sup, direction, 20.0, scale);
+            assert!(
+                (red_end - want).abs() <= slack,
+                "{case}: {red_end} vs {want}"
+            );
+        }
+    }
+    // The fit takes the baseline in as it takes in 0.
+    let fit = |mode, baseline| {
+        let mut c = chart(mode, CategoryBarDirection::Vertical, (0.0, 1.0));
+        c.config_mut().bar_groups_mut().baseline = Some(baseline);
+        let series = [
+            bars("one", RED, CategoryBarDirection::Vertical),
+            bars("two", BLUE, CategoryBarDirection::Vertical),
+        ];
+        c.auto_fit_layer_union(&r, LayerRef::Base, &series, 0.0)
+            .unwrap();
+        (c.config().left_y.min, c.config().left_y.max)
+    };
+    let (min, max) = fit(CategoryBarMode::Grouped, 30.0);
+    assert!(min <= 5.0 && max >= 30.0, "grouped {min}..{max}");
+    // The stacked fit is the one without a baseline, moved by it.
+    let (min, max) = fit(CategoryBarMode::Stacked, 0.0);
+    assert_eq!(fit(CategoryBarMode::Stacked, 5.0), (min + 5.0, max + 5.0));
+    let (min, max) = fit(CategoryBarMode::Superimposed, -3.0);
+    assert!(min <= -3.0 && max >= 20.0, "superimposed {min}..{max}");
+}
+
+/// #826: where superimposed bars overlap, the pick names the series drawn
+/// in front, the later one.
+#[test]
+fn the_front_superimposed_bar_wins_the_pick() {
+    let mut r = renderer(&ONE, &TWO);
+    let direction = CategoryBarDirection::Vertical;
+    let chart = chart(CategoryBarMode::Superimposed, direction, (0.0, 25.0));
+    let series = [bars("one", RED, direction), bars("two", BLUE, direction)];
+    let img = export(&mut r, &chart, &series, 1.0);
+    let blue = bbox(&img, slot(&chart, direction, 1, 1.0), is_blue).unwrap();
+    let red = bbox(&img, slot(&chart, direction, 1, 1.0), is_red).unwrap();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let id = r
+        .register_chart(chart.config().clone(), series.to_vec())
+        .unwrap();
+    let mut pick = |x: u32, y: u32| {
+        let request = renderer::GpuPickRequest::new(
+            [x as f32 + 0.5, y as f32 + 0.5],
+            Rect {
+                x: 0,
+                y: 0,
+                width: WIDTH,
+                height: HEIGHT,
+            },
+            1.0,
+            0.0,
+        );
+        match test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap()
+        {
+            Some(renderer::PickedData::HistogramBin { series_id, .. }) => Some(series_id),
+            _ => None,
+        }
+    };
+    let x = (blue.0 + blue.2) / 2;
+    // Inside both bars: the front one.
+    assert_eq!(pick(x, blue.3 - 2).as_deref(), Some("two"));
+    // Above blue, inside red alone.
+    assert_eq!(pick(x, red.1 + 2).as_deref(), Some("one"));
+}
+
+/// #826: a gap given as a share of a bar's slot keeps the bars' look at any
+/// plot size, where the pixel gap does not.
+#[test]
+fn a_gap_fraction_keeps_its_share_at_any_size() {
+    let mut r = renderer(&ONE, &TWO);
+    let direction = CategoryBarDirection::Vertical;
+    let series = [bars("one", RED, direction), bars("two", BLUE, direction)];
+    let ratio = |r: &mut Renderer, width: u32, fraction: Option<f32>| {
+        let mut c = chart(CategoryBarMode::Grouped, direction, (0.0, 25.0));
+        c.config_mut().chart_area = ChartArea(Rect {
+            x: 0,
+            y: 0,
+            width,
+            height: HEIGHT,
+        });
+        c.config_mut().bar_groups_mut().bar_gap_fraction = fraction;
+        let img = export(r, &c, &series, 1.0);
+        let da = c.config().data_area().unwrap();
+        let region = (da.x, da.y, da.x + da.width / 3, da.y + da.height);
+        let red = bbox(&img, region, is_red).unwrap();
+        let blue = bbox(&img, region, is_blue).unwrap();
+        let gap = (blue.0 - red.2 - 1) as f32;
+        gap / (red.2 - red.0 + 1) as f32
+    };
+    let (small, large) = (
+        ratio(&mut r, 360, Some(0.25)),
+        ratio(&mut r, 960, Some(0.25)),
+    );
+    assert!((small - large).abs() < 0.05, "{small} vs {large}");
+    // gap = 0.25 of a bar's slot: gap / bar = 0.25 / (1 - 0.125).
+    assert!((large - 0.25 / 0.875).abs() < 0.03, "{large}");
+    let (small, large) = (ratio(&mut r, 360, None), ratio(&mut r, 960, None));
+    assert!(small > large + 0.05, "the pixel gap: {small} vs {large}");
+}
+
+/// #826: the baseline, the gap fraction and the superimposed mode round
+/// trip through JSON, and are omitted while unset, so older documents read
+/// and save unchanged.
+#[test]
+fn baselines_and_gap_fractions_round_trip() {
+    let off = BarGroups::new();
+    let json = serde_json::to_value(off).unwrap();
+    assert!(
+        json.get("baseline").is_none() && json.get("bar_gap_fraction").is_none(),
+        "{json}"
+    );
+    let on = BarGroups::new()
+        .with_mode(CategoryBarMode::Superimposed)
+        .with_baseline(Some(100.0))
+        .with_bar_gap_fraction(Some(0.2));
+    let text = serde_json::to_string(&on).unwrap();
+    assert!(
+        text.contains("\"Superimposed\"") && text.contains("\"baseline\":100.0"),
+        "{text}"
+    );
+    assert_eq!(serde_json::from_str::<BarGroups>(&text).unwrap(), on);
+    let released: BarGroups = serde_json::from_str(
+        r#"{"mode":"Grouped","direction":"Vertical","group_width":0.7,"bar_gap":3.0}"#,
+    )
+    .unwrap();
+    assert_eq!(released, off);
+}
+
+/// #823: a translucent fill keeps its alpha; where an opaque outline
+/// overlaps its own fill the ring is the outline once; and two translucent
+/// segments of a stack meet with no doubled seam. At 1x and 2x.
+#[test]
+fn translucent_fills_blend_once() {
+    let mut r = renderer(&ONE, &TWO);
+    let direction = CategoryBarDirection::Vertical;
+    let half_red = Color::new(1.0, 0.0, 0.0, 0.5);
+    let half_blue = Color::new(0.0, 0.0, 1.0, 0.5);
+    let translucent = |id: &str, color: Color, outline: bool| {
+        let mut s = bars(id, color, direction);
+        if let DataRenderType::CategoryBars(b) = &mut s.render_type {
+            b.style = flat_style()
+                .with_outline(outline)
+                .with_outline_width(3.0)
+                .with_outline_color(Color::new(1.0, 0.0, 0.0, 1.0));
+        }
+        s
+    };
+    for scale in [1.0f32, 2.0] {
+        // A stack of two half-transparent segments over white.
+        let chart = chart(CategoryBarMode::Stacked, direction, (0.0, 40.0));
+        let series = [
+            translucent("one", half_red, false),
+            translucent("two", half_blue, false),
+        ];
+        let img = export(&mut r, &chart, &series, scale);
+        let region = slot(&chart, direction, 0, scale);
+        let cx = (region.0 + region.2) / 2;
+        let y_of = |v: f64| value_px(&chart, direction, v, scale).round() as u32;
+        let red_mid = pixel(&img, cx, y_of(ONE[0] * 0.5));
+        let blue_mid = pixel(&img, cx, y_of(ONE[0] + TWO[0] * 0.5));
+        // The panel export is transparent: straight colour at the fill's
+        // alpha.
+        let near = |p: &[u8], want: [u8; 4]| p.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 3);
+        assert!(near(red_mid, [255, 0, 0, 128]), "{scale}x red {red_mid:?}");
+        assert!(
+            near(blue_mid, [0, 0, 255, 128]),
+            "{scale}x blue {blue_mid:?}"
+        );
+        // Across the shared edge each pixel belongs to one segment: its
+        // alpha stays the fill's, with no doubled seam.
+        let seam = y_of(ONE[0]);
+        for y in seam.saturating_sub(2)..=seam + 2 {
+            let p = pixel(&img, cx, y);
+            assert!(p[3].abs_diff(128) <= 3, "{scale}x seam row {y}: {p:?}");
+        }
+        // An opaque outline of the fill's own hue over a translucent fill:
+        // the ring is the outline, the inside the blended fill.
+        let grouped = chart_with_outline(&mut r, scale, &[translucent("one", half_red, true)]);
+        let (img, chart) = grouped;
+        let region = slot(&chart, direction, 1, scale);
+        let red = bbox(&img, region, |p| p[0] > 200 && p[3] > 100).expect("bar");
+        let inside = pixel(&img, (red.0 + red.2) / 2, (red.1 + red.3) / 2);
+        assert!(near(inside, [255, 0, 0, 128]), "{scale}x inside {inside:?}");
+        // The ring is the opaque outline once, not the outline over a
+        // second coat of fill.
+        let ring = pixel(&img, red.0 + (scale as u32), (red.1 + red.3) / 2);
+        assert!(near(ring, [255, 0, 0, 255]), "{scale}x ring {ring:?}");
+    }
+}
+
+/// A grouped chart of `series` exported at `scale`, with the chart.
+fn chart_with_outline(
+    r: &mut Renderer,
+    scale: f32,
+    series: &[SeriesConfig],
+) -> (RasterImage, Chart) {
+    let chart = chart(
+        CategoryBarMode::Grouped,
+        CategoryBarDirection::Vertical,
+        (0.0, 25.0),
+    );
+    (export(r, &chart, series, scale), chart)
+}

@@ -790,6 +790,8 @@ export interface FiggyAxisOptions {
     category_groups?: FiggyCategoryGroups | null;
     cross_at?: number | null;
     log_ticks?: FiggyLogTickPolicy;
+    /** The base of a logarithmic axis' ticks and power labels (#820). */
+    log_base?: FiggyLogBase;
     breaks?: FiggyAxisBreaks | null;
     unit?: FiggyAxisUnit | null;
     category_bands?: FiggyCategoryBands | null;
@@ -838,6 +840,10 @@ export interface FiggyBarGroups {
     across_layers?: boolean;
     /** The order of a stack's bars in each category (#671): `"Ascending"` stacks them by size, smallest first. Omitted while `"Series"`. */
     stack_order?: "Series" | "Ascending";
+    /** The value bars start from (#826); 0 when omitted. */
+    baseline?: number;
+    /** The gap as a share of a bar's slot, 0..1 (#826); replaces `bar_gap`. */
+    bar_gap_fraction?: number;
 }
 
 export type FiggyChartArea = FiggyRect;
@@ -1264,7 +1270,8 @@ export type FiggyCategoryBarLabels =
 export type FiggyCategoryBarMode =
     | "Grouped"
     | "Stacked"
-    | "PercentStacked";
+    | "PercentStacked"
+    | "Superimposed";
 
 export interface FiggyCategoryBarOverride {
     target: FiggyCategoryBarTarget;
@@ -2038,6 +2045,8 @@ export interface FiggyShapeStyle {
     below: boolean;
     /** The area the shape is clipped to (#799); omitted while "Plot". */
     area?: FiggyShapeArea;
+    /** A line or dot pattern drawn inside the shape (#830); omitted while unset. */
+    pattern?: FiggyFillPattern | null;
 }
 
 export type FiggyShapeArea = "Plot" | "Panel";
@@ -2340,6 +2349,8 @@ export type FiggyRadarMarker =
 export interface FiggyAxisBreak {
     from: number;
     to: number;
+    /** Major tick interval of the piece above this cut, in shown units (#831). */
+    interval_after?: number;
 }
 
 export type FiggyAxisBreakStyle =
@@ -2780,7 +2791,21 @@ export interface FiggyAutoNumberFormat {
 export interface FiggyPlainNumberFormat {
     decimals?: number | null;
     trim_zeros?: boolean;
+    /** One character between groups of three digits, such as "," (#820). */
+    thousands?: string | null;
+    /** One character in place of ".", such as "," (#820). */
+    decimal?: string | null;
+    /** Text before the number, at most 16 bytes (#820). */
+    prefix?: string | null;
+    /** Text after the number, at most 16 bytes (#820). */
+    suffix?: string | null;
+    /** Write the value as elapsed time in this unit (#820). */
+    duration?: FiggyDurationUnit | null;
 }
+
+export type FiggyDurationUnit = "Seconds" | "Minutes" | "Hours";
+
+export type FiggyLogBase = "Ten" | "Two" | "E";
 
 export interface FiggyTimestampLabelFormat {
     unit: FiggyTimestampUnit;

@@ -63,6 +63,9 @@
 //! `contours-mercator` is a 64 x 48 grid filled and contoured at five
 //! levels on a Web Mercator y axis (the full shader set): its first pick
 //! compiles the field contour pick.
+//! `heatmap-cells` (#792) is the `hexbin` counts as a flat
+//! heat map of 200 × 150 rectangular cells; with `FIGGY_MEASURE_MARKS` it
+//! times the SVG and PDF exports with marks too.
 
 use test_gpu::BlockOn as _;
 #[path = "support/gpu.rs"]
@@ -217,6 +220,18 @@ fn hexbin(mut config: Config) -> (Config, Vec<SeriesConfig>) {
         ),
     );
     (config, vec![series])
+}
+
+/// The `heatmap-cells` scene (#792): the `hexbin` counts as a flat heat map of
+/// rectangular cells centred on uniform coordinates.
+fn heatmap_cells(config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{DataRenderType as D, GridLayout};
+    let (config, mut series) = hexbin(config);
+    if let D::Field(field) = &mut series[0].render_type {
+        field.matrix = field.matrix.clone().with_grid_layout(GridLayout::Centers);
+    }
+    series[0].y_column = "hy.rect".into();
+    (config, series)
 }
 
 /// The `heatmap` and `hic-diagonal` scenes' matrix (#663): `HIC_BINS`
@@ -1065,6 +1080,7 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         "vector-fit" => vector_fit(base_config()),
         "candles" | "candles-inked" => candles(name, base_config()),
         "hexbin" => hexbin(base_config()),
+        "heatmap-cells" => heatmap_cells(base_config()),
         "heatmap" => hic(base_config(), false),
         "hic-diagonal" => hic(base_config(), true),
         "rgb-image" => image_scene(base_config(), false),
@@ -1592,10 +1608,12 @@ fn first_frame_and_first_pick() {
         .unwrap();
         r.add_column("ring.y", &ys).unwrap();
     }
-    if name == "hexbin" {
+    if name == "hexbin" || name == "heatmap-cells" {
         for (id, values) in hex_columns() {
             r.add_column(id.as_str(), &values).unwrap();
         }
+        let rows: Vec<f64> = (0..HEX_ROWS).map(|r| r as f64).collect();
+        r.add_column("hy.rect", &rows).unwrap();
     }
     if name == "contours-mercator" {
         for (id, values) in contour_columns() {
@@ -1692,7 +1710,13 @@ fn first_frame_and_first_pick() {
     let bar_marks = std::env::var_os("FIGGY_MEASURE_MARKS").is_some()
         && matches!(
             name.as_str(),
-            "bars-flat" | "bars-stacked" | "histogram-bins" | "candles" | "box-plots" | "violins"
+            "bars-flat"
+                | "bars-stacked"
+                | "histogram-bins"
+                | "candles"
+                | "box-plots"
+                | "violins"
+                | "heatmap-cells"
         );
     let marks = if (name.starts_with("points-") && name != "points-genomic")
         || name.starts_with("xy-")

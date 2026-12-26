@@ -1538,6 +1538,40 @@ mod category_bar_tests {
         assert_eq!(crate::defaults::bar_groups().validate_rule(), Ok(()));
     }
 
+    /// #826: a baseline is finite and not on a percent stack; a gap
+    /// fraction is in `0..1`; a superimposed group with both is valid.
+    #[test]
+    fn bar_baselines_and_gap_fractions_are_validated() {
+        let g = crate::defaults::bar_groups;
+        let rule = |groups: BarGroups| groups.validate_rule();
+        assert_eq!(
+            rule(g().with_baseline(Some(f64::NAN))),
+            Err(crate::RuleKind::BarBaseline)
+        );
+        assert_eq!(
+            rule(
+                g().with_mode(CategoryBarMode::PercentStacked)
+                    .with_baseline(Some(1.0))
+            ),
+            Err(crate::RuleKind::BarBaselinePercent)
+        );
+        for f in [-0.1, 1.0, f32::NAN] {
+            assert_eq!(
+                rule(g().with_bar_gap_fraction(Some(f))),
+                Err(crate::RuleKind::BarGapFraction),
+                "{f}"
+            );
+        }
+        assert_eq!(
+            rule(
+                g().with_mode(CategoryBarMode::Superimposed)
+                    .with_baseline(Some(-3.5))
+                    .with_bar_gap_fraction(Some(0.0))
+            ),
+            Ok(())
+        );
+    }
+
     #[test]
     fn overlays_and_subplots_hold_groups_of_their_own() {
         let mut config = chart(3);
@@ -1634,7 +1668,10 @@ mod category_bar_tests {
         let cats = categories(2);
         assert_eq!(validate_category_bar_series(&bars("a"), &cats), Ok(()));
         let mut s = bars("a");
+        // A translucent fill is drawn (#823); a channel past 1 is not.
         edit(&mut s, |_, c| c.a = 0.5);
+        assert_eq!(validate_category_bar_series(&s, &cats), Ok(()));
+        edit(&mut s, |_, c| c.a = 1.5);
         assert!(validate_category_bar_series(&s, &cats).is_err());
         let mut s = bars("a");
         edit(&mut s, |style, _| style.material = Material::Toon);
@@ -1694,6 +1731,11 @@ mod category_bar_tests {
         let mut s = bars("a");
         let mut o = CategoryBarOverride::new(CategoryBarTarget::new("c1", "a"));
         o.color = Some(Color::new(1.0, 0.0, 0.0, 0.5));
+        overrides(&mut s).push(o.clone());
+        // A translucent override is drawn (#823); a channel past 1 is not.
+        assert_eq!(validate_category_bar_series(&s, &cats), Ok(()));
+        let mut s = bars("a");
+        o.color = Some(Color::new(1.0, 0.0, 0.0, 1.5));
         overrides(&mut s).push(o);
         assert!(validate_category_bar_series(&s, &cats).is_err());
     }
@@ -1904,6 +1946,8 @@ mod category_bar_tests {
             group_width: 0.5,
             bar_gap: 2.0,
             across_layers: false,
+            baseline: None,
+            bar_gap_fraction: None,
         });
         edited.bottom_x.cross_at = Some(0.0);
         let text = serde_json::to_string(&edited).unwrap();
@@ -1958,6 +2002,8 @@ mod category_bar_tests {
             group_width: 0.6,
             bar_gap: 3.0,
             across_layers: false,
+            baseline: None,
+            bar_gap_fraction: None,
         });
         config.bottom_x.cross_at = Some(1.5);
         let scaled = config.scaled(2.0);
@@ -2217,7 +2263,13 @@ mod box_plot_tests {
         let DataRenderType::BoxPlot(BoxSeries { color, .. }) = render(&mut s) else {
             unreachable!()
         };
+        // A translucent fill is drawn (#823); a channel past 1 is not.
         color.a = 0.5;
+        assert_eq!(validate_box_plot_series(&s, &cats), Ok(()));
+        let DataRenderType::BoxPlot(BoxSeries { color, .. }) = render(&mut s) else {
+            unreachable!()
+        };
+        color.a = 1.5;
         assert!(validate_box_plot_series(&s, &cats).is_err());
         let mut s = boxes("a");
         labels(&mut s).decimals = 7;
@@ -2438,8 +2490,12 @@ mod box_plot_tests {
         assert!(bad_half(|h| h.density_scale = f64::NAN));
         assert!(bad_half(|h| h.density = h.curve.clone()));
         assert!(bad_half(|h| h.style.outline_width = 9.0));
-        assert!(bad_half(
+        // A translucent fill is drawn (#823); a channel past 1 is not.
+        assert!(!bad_half(
             |h| h.style.fill = Some(Color::new(1.0, 0.0, 0.0, 0.5))
+        ));
+        assert!(bad_half(
+            |h| h.style.fill = Some(Color::new(1.0, 0.0, 0.0, 1.5))
         ));
         let bad_points = |edit: fn(&mut BoxPoints)| {
             let mut s = boxes("b");
@@ -3858,7 +3914,7 @@ mod range_bar_tests {
                     *color_by = RangeColor::State {
                         column: "one.state".into(),
                         styles: vec![RangeStateStyle {
-                            color: Color::from_rgba8(0, 0, 0, 10),
+                            color: Color::new(0.0, 0.0, 0.0, f32::NAN),
                         }],
                     };
                 }
@@ -3979,9 +4035,12 @@ mod range_bar_tests {
         assert_eq!(config.validate_range_bars(&[by_row(Vec::new())]), Ok(()));
         let many = by_row((0..1000).map(|k| Color::from_rgb8(k as u8, 0, 0)).collect());
         assert_eq!(config.validate_range_bars(&[many]), Ok(()));
+        // Translucent row colours are drawn (#823); a channel past 1 is not.
         let translucent = by_row(vec![Color::new(1.0, 0.0, 0.0, 0.5)]);
+        assert_eq!(config.validate_range_bars(&[translucent]), Ok(()));
+        let out_of_range = by_row(vec![Color::new(1.0, 0.0, 0.0, 1.5)]);
         assert_eq!(
-            config.validate_range_bars(&[translucent]),
+            config.validate_range_bars(&[out_of_range]),
             Err(crate::RuleKind::RangeBarStateColors)
         );
         let bars = rows.render_type.range_bars().unwrap();
@@ -5029,10 +5088,11 @@ mod group_style_override_tests {
         assert_eq!(validate_range_bar_series(&style_only), Ok(()));
         let translucent = series(
             Some(vec![
-                RangeBarOverride::new(0).with_color(Some(Color::new(0.0, 1.0, 0.0, 0.5))),
+                RangeBarOverride::new(0).with_color(Some(Color::new(0.0, 1.0, 0.0, 1.5))),
             ]),
             RangeColor::Single,
         );
+        // A translucent override is drawn (#823); a channel past 1 is not.
         assert_eq!(
             validate_range_bar_series(&translucent),
             Err(crate::RuleKind::RangeBarColor)
