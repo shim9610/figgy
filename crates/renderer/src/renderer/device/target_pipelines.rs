@@ -79,6 +79,9 @@ pub(in crate::renderer) struct TargetPipelines {
     /// occlusion, its module, layout and one pipeline for this target.
     /// Compiled only when a 3D panel turns either on; never prewarmed.
     pub(in crate::renderer) lighting: Option<data_render::lighting::LightingPipeline>,
+    /// The annotation layer's marks (#603) for this target: compiled by the
+    /// first frame that draws an annotation on it; never prewarmed.
+    pub(in crate::renderer) marks: Option<wgpu::RenderPipeline>,
     /// A ternary series' region fill: the module and its stencil and cover
     /// pipelines, indexed by
     /// [`data_render::ternary_region::TernaryRegionPass`], drawn into the
@@ -259,6 +262,43 @@ impl TargetPipelines {
         }
     }
 
+    /// Compile the annotation marks pipeline (#603) when a view among
+    /// `items` draws marks.
+    pub(in crate::renderer) fn ensure_mark_pipeline(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        bindings: &crate::annotation_marks::MarkBindings,
+        surface_format: wgpu::TextureFormat,
+        items: &[PanelDraw<'_>],
+    ) {
+        if items
+            .iter()
+            .any(|item| item.view.annotation_marks.draws_any())
+        {
+            self.ensure_marks(device, cache, bindings, surface_format);
+        }
+    }
+
+    /// Compile the annotation marks pipeline (#603) for this target, once.
+    pub(in crate::renderer) fn ensure_marks(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        bindings: &crate::annotation_marks::MarkBindings,
+        surface_format: wgpu::TextureFormat,
+    ) {
+        if self.marks.is_none() {
+            self.marks = Some(crate::annotation_marks::create_mark_pipeline(
+                device,
+                cache,
+                bindings,
+                surface_format,
+                self.sample_count,
+            ));
+        }
+    }
+
     /// Compile the lighting post pass (#564) for this target, once.
     pub(in crate::renderer) fn ensure_lighting(
         &mut self,
@@ -419,7 +459,7 @@ impl TargetPipelines {
                     layouts.device,
                     layouts.cache,
                     &mut self.shaders,
-                    layouts.ternary(),
+                    layouts.genomic(),
                     layouts.surface_format,
                     self.sample_count,
                     lanes,
@@ -558,7 +598,7 @@ impl TargetPipelines {
                 layouts.device,
                 layouts.cache,
                 &mut self.shaders,
-                layouts.ternary(),
+                layouts.genomic(),
                 layouts.surface_format,
                 self.sample_count,
                 data_render::SlotLanes::PAIRS,

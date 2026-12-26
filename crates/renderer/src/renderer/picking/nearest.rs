@@ -311,7 +311,9 @@ impl Renderer {
                         ) else {
                             continue;
                         };
-                        let Some(starts) = self.genomic_pick_starts(state, panel)? else {
+                        let Some(starts) =
+                            self.genomic_pick_starts(state.ink_view.as_ref(), panel)?
+                        else {
                             continue;
                         };
                         Some(crate::gpu_pick::NearestGenomic {
@@ -447,19 +449,19 @@ impl Renderer {
 
 impl Renderer {
     /// The start table a pick of a series on `panel`'s genomic axes reads
-    /// (#645): the chart's ink view's when one of its panels was written
-    /// from the same tables, else one written for this pick. `None` when
-    /// the panel has no genomic axis.
+    /// (#645): the chart's ink view's (`ink_view`) when one of its panels
+    /// was written from the same tables, else one written for this pick.
+    /// `None` when the panel has no genomic axis.
     #[cfg_attr(not(feature = "genomic"), allow(unused_variables))]
     pub(in crate::renderer) fn genomic_pick_starts(
         &self,
-        state: &ChartRenderState,
+        ink_view: Option<&ChartView>,
         panel: &Config,
     ) -> std::result::Result<Option<crate::gpu_pick::NearestStarts>, crate::gpu_pick::GpuPickError>
     {
         #[cfg(feature = "genomic")]
         {
-            if let Some(view) = state.ink_view.as_ref()
+            if let Some(view) = ink_view
                 && let Some(held) = std::iter::once(view)
                     .chain(&view.overlay_views)
                     .filter_map(|view| view.genomic.as_ref())

@@ -66,19 +66,9 @@ impl RadialCache {
         let space = frame.annotation_space();
         // The layer covers the frame's window, as its labels do (#615).
         let window = frame.window;
-        if self.annotation_layer.needs_raster(
-            &chart.annotations,
-            space,
-            window,
-            scale,
-            selected,
-            guides,
-        ) {
-            self.admit(
-                self.annotation_layer
-                    .bytes_needed(&chart.annotations, (window.width, window.height)),
-            )?;
-        }
+        // The admission `Self::admit` makes, for the bytes new marks
+        // allocate: asked once they are placed, before any is allocated.
+        let ledger = Arc::clone(self.gpu.ledger());
         self.annotation_layer.prepare(
             &self.gpu,
             self.gpu.ledger(),
@@ -90,6 +80,14 @@ impl RadialCache {
             selected,
             guides,
             keep,
+            &mut |bytes| {
+                let needed = ledger.total_bytes().saturating_add(bytes);
+                let limit = ledger.budget_limit();
+                if needed > limit {
+                    return Err(RadialError::Budget { needed, limit }.into());
+                }
+                Ok(())
+            },
         )
     }
 }

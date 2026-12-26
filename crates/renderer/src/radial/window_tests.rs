@@ -89,7 +89,12 @@ fn windowed(r: &mut RadialCache, chart: &RadialChart, scale: f32, window: Rect) 
     let annotations = r
         .prepare_frame_annotations(&frame, chart, crate::layout::SnapGuides::NONE)
         .unwrap();
-    assert!(annotations.draws_overlay(), "the fixture draws an arrow");
+    // A window clear of the arrow has no marks to draw; the whole
+    // chart's window has (`a_window_holds_the_whole_charts_pixels`).
+    assert!(
+        annotations.draws_overlay() || window != whole_chart(frame.size()),
+        "the fixture draws an arrow"
+    );
     assert_eq!(annotations.window(), frame.window());
     let size = (window.width, window.height);
     let corner = [-(window.x as i32), -(window.y as i32)];
@@ -102,6 +107,16 @@ fn windowed(r: &mut RadialCache, chart: &RadialChart, scale: f32, window: Rect) 
     .rgba
 }
 
+/// The window of the whole chart of `size` physical pixels.
+fn whole_chart(size: (u32, u32)) -> Rect {
+    Rect {
+        x: 0,
+        y: 0,
+        width: size.0,
+        height: size.1,
+    }
+}
+
 /// The pixel at `(x, y)` of a `width`-wide RGBA8 image.
 fn px(rgba: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
     let i = (y as usize * width as usize + x as usize) * 4;
@@ -111,11 +126,12 @@ fn px(rgba: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
 /// Asserts that `got`, the window's image, is `full` cut at `window`; `what`
 /// names the case. The frame's sectors and its label raster match byte for
 /// byte. A stroke of the annotation layer that the window cuts may round
-/// its antialiasing differently at a few pixels: the raster clips the path
-/// at the canvas edge, which moves the edge coverage of the cut stroke.
-/// Measured on lavapipe over the windows of
-/// [`a_window_holds_the_whole_charts_pixels`]: at most 3 pixels of a
-/// window, 13 levels, each on a stroke's edge. Nothing else moves.
+/// its antialiasing differently at a few pixels: its marks are placed in
+/// the window, which moves the edge coverage of the cut stroke. Measured
+/// on lavapipe over the windows of [`a_window_holds_the_whole_charts_pixels`]
+/// with the layer's earlier CPU raster: at most 3 pixels of a window, 13
+/// levels, each on a stroke's edge; the bound holds for the GPU marks
+/// (#603). Nothing else moves.
 fn assert_cut(got: &[u8], full: &[u8], full_width: u32, window: Rect, what: &str) {
     let full_height = (full.len() / 4) as u32 / full_width;
     let mut ink = 0usize;

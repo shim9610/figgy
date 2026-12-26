@@ -407,7 +407,7 @@ impl Renderer {
                     |config, series, display_config, styles, layer| {
                         self.typed_pick_encode(
                             (config, series, display_config, styles, layer),
-                            (&state.config, &state.series),
+                            (&state.config, &state.series, state.ink_view.as_ref()),
                             request,
                             (id, desired, labels),
                         )
@@ -487,7 +487,7 @@ impl Renderer {
             &[Option<super::surface_pick::PickStyle3d>],
             crate::LayerRef,
         ),
-        (chart, all_series): (&Config, &[SeriesConfig]),
+        (chart, all_series, ink_view): (&Config, &[SeriesConfig], Option<&ChartView>),
         given: GpuPickRequest,
         (id, desired, labels): (ChartId, RenderRevision, ValueLabelSource),
     ) -> Result<TypedPick> {
@@ -518,7 +518,7 @@ impl Renderer {
             display_config,
             request,
             moved,
-            labels,
+            (labels, ink_view),
         )?;
         Ok(TypedPick::Encoded {
             encoded,
@@ -542,7 +542,7 @@ impl Renderer {
         display_config: &Config,
         request: GpuPickRequest,
         moved: [f32; 2],
-        labels: ValueLabelSource,
+        (labels, ink_view): (ValueLabelSource, Option<&ChartView>),
     ) -> Result<crate::gpu_data_pick::EncodedDataPick> {
         // `desired` is read by the caller: the registry is lent while a
         // typed pick encodes (#443).
@@ -566,7 +566,7 @@ impl Renderer {
                     slots,
                     display_config,
                     request,
-                    labels,
+                    (labels, ink_view),
                 )?;
                 let data_bundle = self.picker.ready_data_bundle()?;
                 let prepared =
@@ -606,7 +606,9 @@ impl Renderer {
     }
 
     /// Every series' typed geometry and value labels of one layer, for
-    /// [`Self::encode_typed_layer`] to prepare.
+    /// [`Self::encode_typed_layer`] to prepare. The ink view lends its
+    /// genomic start table to range bars, the only family here that reads it.
+    #[cfg_attr(not(feature = "bar"), allow(unused_variables))]
     fn typed_layer_series(
         &mut self,
         config: &Config,
@@ -614,7 +616,7 @@ impl Renderer {
         slots: BarSlotScope<'_>,
         display_config: &Config,
         request: GpuPickRequest,
-        labels: ValueLabelSource,
+        (labels, ink_view): (ValueLabelSource, Option<&ChartView>),
     ) -> Result<Vec<crate::gpu_data_pick::GpuDataPickSeries>> {
         let mut data_series = Vec::new();
         // One entry per series and one per series' value labels.
@@ -653,8 +655,7 @@ impl Renderer {
                 )?,
                 #[cfg(feature = "bar")]
                 DataPickRoute::RangeBars => self.range_bar_data_pick(
-                    &config,
-                    &display_config,
+                    (&config, &display_config, ink_view),
                     &series,
                     slots,
                     request,
@@ -877,7 +878,7 @@ impl Renderer {
                                 display_config,
                                 request,
                                 moved,
-                                labels,
+                                (labels, state.ink_view.as_ref()),
                             )
                             .map(Some)
                         },
@@ -1033,6 +1034,13 @@ fn series_data_pick_kernels(
 ) -> crate::gpu_data_pick::DataPickKernelSet {
     let primitives = effective_series_primitives(&panel.draw_style, &cfg.render_type);
     let mut needed = DataPickRoute::of(primitives).kernels(primitives);
+    // Range bars on a genomic value axis pick through their genomic entry
+    // (#645).
+    #[cfg(feature = "bar")]
+    if primitives.range_bars && crate::renderer::device::series_on_genomic_axis(cfg) {
+        use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
+        needed = Set::EMPTY.with(K::RangeBarGenomic);
+    }
     let placed = primitives.category_bars
         || primitives.box_plot
         || primitives.range_bars

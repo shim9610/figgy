@@ -131,6 +131,8 @@ pub(super) struct PrepareContext<'a> {
     pub(super) contour_cache: &'a mut HashMap<String, ScratchEntry>,
     pub(super) arc_cache: &'a mut HashMap<String, Vec<ArcResultEntry>>,
     pub(super) texture_bgl: &'a wgpu::BindGroupLayout,
+    /// The annotation marks' layout (#603).
+    pub(super) mark_bindings: &'a crate::annotation_marks::MarkBindings,
     pub(super) target_sample_count: u32,
     pub(super) resident_displays: &'a mut Vec<ResidentDisplay>,
     pub(super) resident_display_serial: &'a mut u64,
@@ -292,6 +294,13 @@ impl PrepareContext<'_> {
                 items,
             );
         }
+        self.pipelines.ensure_mark_pipeline(
+            self.device,
+            self.pipeline_cache.as_ref(),
+            self.mark_bindings,
+            self.surface_format,
+            items,
+        );
         self.pipelines.ensure_ternary_region_pipelines(
             &self.device,
             self.pipeline_cache.as_ref(),
@@ -1043,6 +1052,7 @@ impl PrepareContext<'_> {
                     item.view,
                     prepared_arc.view_revision,
                     item.chart_config.annotations.visible,
+                    pipelines.marks.as_ref(),
                 ),
                 data_area: item
                     .chart_config

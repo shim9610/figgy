@@ -1641,6 +1641,13 @@ impl Renderer {
             items,
             Some(&panels),
         );
+        export_target_pipelines.ensure_mark_pipeline(
+            &self.device,
+            self.pipeline_cache.as_ref(),
+            &self.mark_bindings,
+            export_format,
+            items,
+        );
         let _ = self.ensure_mesh_scratches(items, scale)?;
         self.prepare_arc_items(items, &mut panels)?;
         // A layer asked for a lane variant (#630) not created yet: create

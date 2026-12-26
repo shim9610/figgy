@@ -94,7 +94,7 @@ console_error_panic_hook = "0.1"
 figgy-geo = { path = "../geo", version = "=0.1.0", default-features = false, features = ["source"], optional = true }
 bytes = { version = "1.10", optional = true }
 # The map camera's projection (`mercator`), shared with the renderer.
-model = { package = "figgy-model", path = "../model", version = "=0.13.4", default-features = false, features = ["map"], optional = true }
+model = { package = "figgy-model", path = "../model", version = "=0.14.0", default-features = false, features = ["map"], optional = true }
 
 [dev-dependencies]
 # The wrapper's unit tests build a standalone column pool and ledger, which

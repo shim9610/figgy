@@ -127,6 +127,7 @@ impl Renderer {
         })?;
 
         let texture_bgl = data_render::create_texture_bind_group_layout(&device);
+        let mark_bindings = crate::annotation_marks::MarkBindings::new(&device, &gpu_ledger);
         let transform_bgl = data_render::create_scatter_transform_bind_group_layout(&device);
         let style_bgl = data_render::create_style_bind_group_layout(&device);
         let per_point_style_map_bgl =
@@ -210,6 +211,7 @@ impl Renderer {
             errorbar_extent_engine: None,
             target_sample_count,
             target_pipeline_generation: 1,
+            mark_bindings,
             texture_bgl,
             transform_bgl,
             style_bgl,
@@ -329,6 +331,7 @@ impl Renderer {
         .await?;
 
         let texture_bgl = data_render::create_texture_bind_group_layout(&device);
+        let mark_bindings = crate::annotation_marks::MarkBindings::new(&device, &gpu_ledger);
         let transform_bgl = data_render::create_scatter_transform_bind_group_layout(&device);
         let style_bgl = data_render::create_style_bind_group_layout(&device);
         let per_point_style_map_bgl =
@@ -411,6 +414,7 @@ impl Renderer {
             errorbar_extent_engine: None,
             target_sample_count,
             target_pipeline_generation: 1,
+            mark_bindings,
             texture_bgl,
             transform_bgl,
             style_bgl,

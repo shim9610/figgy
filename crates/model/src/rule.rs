@@ -212,6 +212,9 @@ rule_kinds! {
         GenomicSegmentColumnMissing => "a series on a genomic axis names a segment column for it",
         GenomicSegmentColumnUnused => "a segment column is only read on a genomic axis",
         GenomicSeriesKind => "this series kind is not drawn on a genomic axis",
+        GenomicLineTwoAxes => "a line or fill is drawn on one genomic axis; markers take two",
+        GenomicRangeBarPosition => "range bars run along a genomic axis; their position axis is not genomic",
+        GenomicRangeBarLabels => "range bars on a genomic axis draw no value labels",
         GenomicDrawStyle => "a chart with a genomic axis is drawn in the Precise style",
         AxisUnitTimestamp => "an axis with timestamp labels cannot have a unit",
         AxisUnitCategorical => "a categorical axis cannot have a unit",
@@ -1633,6 +1636,18 @@ mod tests {
             (
                 RuleKind::GenomicSeriesKind,
                 "this series kind is not drawn on a genomic axis",
+            ),
+            (
+                RuleKind::GenomicLineTwoAxes,
+                "a line or fill is drawn on one genomic axis; markers take two",
+            ),
+            (
+                RuleKind::GenomicRangeBarPosition,
+                "range bars run along a genomic axis; their position axis is not genomic",
+            ),
+            (
+                RuleKind::GenomicRangeBarLabels,
+                "range bars on a genomic axis draw no value labels",
             ),
             (
                 RuleKind::GenomicDrawStyle,

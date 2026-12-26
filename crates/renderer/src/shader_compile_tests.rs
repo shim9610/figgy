@@ -125,6 +125,14 @@ fn all_shader_compilation_times_and_entry_coverage() {
                 pass,
             );
         }
+        // The annotation marks (#603), created by the first frame that
+        // draws an annotation on the target.
+        renderer.pipelines.ensure_marks(
+            &device,
+            renderer.pipeline_cache.as_ref(),
+            &renderer.mark_bindings,
+            wgpu::TextureFormat::Rgba8Unorm,
+        );
         // The 3D lighting pass (#564), created when a 3D panel turns
         // outlines or ambient occlusion on: the single-sample or the
         // multisampled assembly, by the target's sample count.

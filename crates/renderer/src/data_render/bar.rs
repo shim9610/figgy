@@ -37,6 +37,7 @@ pub(crate) const BAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cra
     "data_render/common/box_plot.wgsl",
     "data_render/common/box_plot_entry.wgsl",
     "data_render/common/range_bars.wgsl",
+    "data_render/common/range_place.wgsl",
     "data_render/common/range_bars_entry.wgsl",
     "data_render/common/range_links.wgsl",
     "data_render/common/violin.wgsl",
@@ -46,6 +47,37 @@ pub(crate) const BAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cra
     "data_render/common/contour_label_box.wgsl",
     "data_render/common/label_quad.wgsl",
     "data_render/common/value_label.wgsl",
+);
+/// The genomic range bar module (#645): the range bar fragment and what it
+/// reads, with the genomic value placement (`range_place_genomic.wgsl`)
+/// and the start table beside the transform at group 0 binding 1
+/// (`genomic_draw_binding.wgsl`). Its entries are the range bar draw,
+/// selection and pick (`range_bars_entry.wgsl`). Its own module, so a
+/// renderer that draws no genomic range bar never compiles it.
+#[cfg(feature = "genomic")]
+pub(crate) const RANGE_BAR_GENOMIC_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    "data_render/common/style.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/data_pick.wgsl",
+    "data_render/common/material.wgsl",
+    "data_render/common/bounded_shading.wgsl",
+    "data_render/common/radial_sector.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/category_bars.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/sketch_noise.wgsl",
+    "data_render/common/category_jitter.wgsl",
+    "data_render/common/marker.wgsl",
+    "data_render/common/errorbar_segment.wgsl",
+    "data_render/common/box_plot.wgsl",
+    "data_render/common/range_bars.wgsl",
+    "data_render/common/genomic.wgsl",
+    "data_render/common/genomic_draw_binding.wgsl",
+    "data_render/common/range_place_genomic.wgsl",
+    "data_render/common/range_bars_entry.wgsl",
+    "data_render/bar_columnar.wgsl",
 );
 /// The vector export's bar module (#752): the bar module's histogram,
 /// category bar, box plot, range bar, violin and raw point functions
@@ -73,6 +105,7 @@ pub(crate) const BAR_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet 
     "data_render/common/errorbar_segment.wgsl",
     "data_render/common/box_plot.wgsl",
     "data_render/common/range_bars.wgsl",
+    "data_render/common/range_place.wgsl",
     "data_render/common/violin.wgsl",
     "data_render/bar_columnar.wgsl",
     "data_render/common/vector_emit.wgsl",
@@ -497,7 +530,10 @@ pub struct CategoryBarParamsGpu {
     /// Slots across a category: [`Self::members`] in a grouped layer, 1 in
     /// a stack; with `BarGroups::across_layers` the chart's.
     pub slots: u32,
-    pub _reserved: [u32; 3],
+    /// Lane base of a genomic range bar series' segment column (#645);
+    /// 0 and unread elsewhere.
+    pub genomic_segment: u32,
+    pub _reserved: [u32; 2],
 }
 
 const _: () = assert!(std::mem::size_of::<CategoryBarParamsGpu>() == 80);
@@ -844,6 +880,10 @@ pub struct ColumnCategoryBarLayer<'a> {
     /// What the layer draws.
     pub kind: BarLayerKind,
     pub pipeline: &'a wgpu::RenderPipeline,
+    /// Whether `transform_bg` is the panel's genomic group 0 (a range bar
+    /// series on a genomic value axis, #645): a `Panels` piece binds its
+    /// own genomic group in its place.
+    pub genomic: bool,
     pub transform_bg: &'a wgpu::BindGroup,
     pub style_bg: &'a wgpu::BindGroup,
     pub data: CategoryBarData,

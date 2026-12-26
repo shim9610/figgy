@@ -628,21 +628,8 @@ fn annotations(
     let scale = frame.scale;
     let gpu = cache.gpu().clone();
     let whole = crate::annotation::whole(frame.size);
-    if cache
-        .annotations
-        .needs_raster(&config.annotations, space, whole, scale, selected, guides)
-    {
-        let ledger = gpu.ledger();
-        let needed = ledger.total_bytes().saturating_add(
-            cache
-                .annotations
-                .bytes_needed(&config.annotations, frame.size),
-        );
-        let limit = ledger.budget_limit();
-        if needed > limit {
-            return Err(MapError::Budget { needed, limit }.into());
-        }
-    }
+    let ledger = gpu.ledger();
+    let (used, limit) = (ledger.total_bytes(), ledger.budget_limit());
     cache.annotations.prepare(
         &gpu,
         gpu.ledger(),
@@ -654,6 +641,13 @@ fn annotations(
         selected,
         guides,
         keep,
+        &mut |bytes| {
+            let needed = used.saturating_add(bytes);
+            if needed > limit {
+                return Err(MapError::Budget { needed, limit }.into());
+            }
+            Ok(())
+        },
     )
 }
 
