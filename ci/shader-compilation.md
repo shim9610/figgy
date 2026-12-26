@@ -4749,3 +4749,36 @@ after; min–max over the variants): polar range bar draw 94–119 ms
 typed pick 52–61 ms (rectangular 77–440); the genomic polar draw
 100–176 ms, its picked bar 59–129 ms, its pick 57–62 ms; each new module
 16–34 ms.
+
+## Region selection (#684)
+
+The lasso and box selection adds one module, `pick_select_region`
+(`REGION_SELECT_MODULE`: the nearest-datum pick's 2D fragments and
+`gpu_pick/region_entry.wgsl`), and one compute pipeline per shader set,
+created by the first region selection and never prewarmed, so a chart that
+never selects compiles nothing new. No existing WGSL fragment changed, so
+every other module is byte for byte what it was, and no bind group or
+pipeline layout is added: the kernel runs on the point picker's exact
+layout. The prewarm contract gains the new pipeline in both sets.
+
+| Module | Basic | Full |
+|---|---:|---:|
+| Region selection, WGSL bytes | 52,769 | 70,160 |
+
+`crates/renderer/tests/region_select.rs`, `measure_region_selection`
+(ignored; run alone with `--ignored --nocapture`): 100,000 rows, a
+64-vertex lasso, three fresh processes on lavapipe (Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`), 2026-12-26. The first selection of a
+process includes the picker registry, the pipeline's compile and the
+dispatch.
+
+| | Median (min–max) |
+|---|---:|
+| First selection | 0.192 s (0.155–0.231) |
+| Later selection | 0.008 s (0.006–0.008) |
+| Peak RSS of the process | 186.7 MiB (186.4–187.1) |
+
+Cost with the data (`a_million_rows_with_large_lassos`, lavapipe): one
+million rows take 40–46 ms with a 64-vertex lasso and 0.51–0.68 s with a
+1024-vertex one (rows times vertices; nothing is capped, rule 10). Chromium
+with SwiftShader is measured in the 0.20 final run.

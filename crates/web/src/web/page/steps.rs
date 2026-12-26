@@ -1197,9 +1197,7 @@ impl FiggyPage {
                     }
                     if let Some(id) = step.row_set.as_deref() {
                         let source = renderer::RowSetSource { rows: &selection };
-                        self.renderer
-                            .upsert_row_set(id, &source)
-                            .map_err(js_err)?;
+                        self.renderer.upsert_row_set(id, &source).map_err(js_err)?;
                     }
                     let rows = js_sys::Uint32Array::new_with_length(selection.len());
                     for (index, row) in selection.rows().enumerate() {

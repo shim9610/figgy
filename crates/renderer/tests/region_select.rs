@@ -649,3 +649,47 @@ fn a_million_rows_with_large_lassos() {
         assert_matches(&selection, &points, &lasso, &format!("{vertices} vertices"));
     }
 }
+
+/// The measurement for `ci/shader-compilation.md` (run alone, in a fresh
+/// process each time, `--ignored --nocapture`): the module's size in both
+/// sets, the first selection of a process (the picker registry, the
+/// pipeline's compile and the dispatch), a later one, and the process's
+/// peak RSS after them, over 100,000 rows with a 64-vertex lasso.
+#[test]
+#[ignore = "measurement"]
+fn measure_region_selection() {
+    for set in [renderer::ShaderSet::Basic, renderer::ShaderSet::Full] {
+        let source =
+            renderer::shader_assembly::module_by_set("pick_select_region", set).unwrap();
+        eprintln!("measure: module {set:?} {} bytes", source.len());
+    }
+    let mut r = renderer();
+    let (xs, ys) = scatter(100_000, 5);
+    upload(&mut r, "x", xs);
+    upload(&mut r, "y", ys);
+    let config = bare();
+    let id = r
+        .register_chart(config.clone(), vec![markers("m", "x", "y", BLUE)])
+        .unwrap();
+    let [cx, cy] = placed(&config, base_axes, 5.0, 50.0, 1.0);
+    let lasso: Vec<[f32; 2]> = (0..64)
+        .map(|k| {
+            let angle = k as f32 / 64.0 * std::f32::consts::TAU;
+            [cx + 150.0 * angle.cos(), cy + 120.0 * angle.sin()]
+        })
+        .collect();
+    for label in ["first", "later"] {
+        let started = std::time::Instant::now();
+        let selection =
+            select(&mut r, id, &config, "m", SelectionRegion::Lasso(&lasso), 1.0).unwrap();
+        eprintln!(
+            "measure: {label} selection {:.3} s ({} rows)",
+            started.elapsed().as_secs_f64(),
+            selection.len()
+        );
+    }
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    if let Some(line) = status.lines().find(|line| line.starts_with("VmHWM")) {
+        eprintln!("measure: peak {line}");
+    }
+}
