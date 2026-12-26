@@ -677,3 +677,352 @@ fn the_series_round_trips_through_json() {
         "{plain}"
     );
 }
+
+fn axis_px(
+    config: &renderer::Config,
+    y_axis: &renderer::config::AxisOptions,
+    x: f64,
+    y: f64,
+    scale: f32,
+) -> (f64, f64) {
+    let da = config.scaled(scale).data_area().unwrap().0;
+    let fx = renderer::layout::axis_fraction(x, &config.scaled(scale).bottom_x, da.width as f32);
+    let fy = renderer::layout::axis_fraction(y, y_axis, da.height as f32);
+    (
+        da.x as f64 + da.width as f64 * f64::from(fx),
+        da.y as f64 + da.height as f64 * (1.0 - f64::from(fy)),
+    )
+}
+
+fn chrome_px(config: &renderer::Config, x: f64, y: f64, scale: f32) -> (f64, f64) {
+    axis_px(config, &config.left_y, x, y, scale)
+}
+
+/// Points on edge 0 (`A → B`) and edge 1 (`C → D`), away from the nodes.
+const ON_EDGES: [((f64, f64), usize); 2] = [((3.5, 5.0), 0), ((5.0, 3.5), 1)];
+
+/// A moved and resized plot area, an overlay layer and a subplot cell each
+/// draw and pick the edges where their axes put them, at 1x and 2x.
+#[test]
+fn plot_area_drags_overlays_and_subplots_draw_and_pick() {
+    use renderer::layout::{Element, NudgeResult, Side};
+    let mut renderer = picking_renderer();
+    upload(&mut renderer, &[(0, 1), (2, 3)]);
+    let series = scene(EdgeSeries::new("nodes", BLUE, 3.0));
+
+    // A moved and resized plot area.
+    let mut moved = chart(None);
+    let measure = renderer::CpuTextMeasure::for_style(&moved.config().draw_style);
+    let config = moved.config_mut();
+    assert_eq!(
+        config.nudge(Element::DataArea, &measure, 12.0, -8.0),
+        NudgeResult::Moved
+    );
+    assert_eq!(
+        config.nudge(Element::DataAreaEdge(Side::Right), &measure, -40.0, 0.0),
+        NudgeResult::Moved
+    );
+    let id = renderer
+        .register_chart(moved.config().clone(), series.clone())
+        .unwrap();
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut renderer, &moved, &series, scale);
+        for ((x, y), want) in ON_EDGES {
+            let at = chrome_px(moved.config(), x, y, scale);
+            assert_colour(&img, at, BLUE, 4, &format!("moved ({x}, {y}) {scale}x"));
+            let hit = pick_at(&mut renderer, id, at, scale, 0.0);
+            assert_eq!(expect_edge(hit, "moved"), want);
+        }
+    }
+    renderer.chart_mut(id).unwrap().remove().unwrap();
+
+    // An overlay layer with its own y axis.
+    let mut over = chart(None);
+    let mut overlay =
+        renderer::OverlayLayer::new().with_series(vec!["edges".into(), "nodes".into()]);
+    overlay.y_axis.min = -10.0;
+    overlay.y_axis.max = 10.0;
+    overlay.y_axis.out_margin = 60.0;
+    over.config_mut().overlays.push(overlay);
+    let axis = over.config().overlays[0].y_axis.clone();
+    let mut active = over.config().clone();
+    active.set_active_layer(renderer::LayerRef::Overlay(0));
+    let id = renderer.register_chart(active, series.clone()).unwrap();
+    for scale in [1.0f32, 2.0] {
+        let img = renderer
+            .export_rgba(
+                renderer::ExportSource::chart(&over, &series),
+                renderer::ExportOptions::document(scale),
+            )
+            .block_on()
+            .unwrap();
+        save_probe(&format!("overlay-{scale}x"), &img);
+        // Edge 0 is horizontal at y = 5 on the overlay's axis; edge 1
+        // spans y = 2..8, so its point at 3.5 is on it too.
+        for ((x, y), want) in ON_EDGES {
+            let at = axis_px(over.config(), &axis, x, y, scale);
+            assert_colour(&img, at, BLUE, 4, &format!("overlay ({x}, {y}) {scale}x"));
+            let request = pick_request(at.0 as f32, at.1 as f32, scale, 0.0);
+            harness::show_for_pick(&mut renderer, id, &request);
+            let hit = renderer
+                .chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve()
+                .block_on()
+                .unwrap();
+            assert_eq!(expect_edge(hit, "overlay"), want);
+        }
+    }
+    renderer.chart_mut(id).unwrap().remove().unwrap();
+
+    // A subplot cell below the root.
+    let parent = chart(None);
+    let mut cell = chart(None).config().clone();
+    cell.chart_area = ChartArea(Rect {
+        x: 0,
+        y: HEIGHT,
+        width: WIDTH,
+        height: HEIGHT,
+    });
+    let mut document = parent.config().clone();
+    document.subplots.push(
+        renderer::Subplot::new(cell.clone(), &["edges", "nodes"])
+            .with_text_scale(Default::default()),
+    );
+    let doc = Chart::new(document.clone());
+    document.set_active_layer(renderer::LayerRef::Subplot(0));
+    let id = renderer.register_chart(document, series.clone()).unwrap();
+    for scale in [1.0f32, 2.0] {
+        let img = renderer
+            .export_rgba(
+                renderer::ExportSource::chart(&doc, &series),
+                renderer::ExportOptions::document(scale),
+            )
+            .block_on()
+            .unwrap();
+        for ((x, y), want) in ON_EDGES {
+            let at = chrome_px(&cell, x, y, scale);
+            assert_colour(&img, at, BLUE, 4, &format!("subplot ({x}, {y}) {scale}x"));
+            let request = renderer::GpuPickRequest::new(
+                [at.0 as f32, at.1 as f32],
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: (WIDTH as f32 * scale).round() as u32,
+                    height: (2.0 * HEIGHT as f32 * scale).round() as u32,
+                },
+                scale,
+                0.0,
+            );
+            harness::show_for_pick(&mut renderer, id, &request);
+            let hit = renderer
+                .chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve()
+                .block_on()
+                .unwrap();
+            assert_eq!(expect_edge(hit, "subplot"), want);
+        }
+    }
+    renderer.chart_mut(id).unwrap().remove().unwrap();
+}
+
+/// An annotation draws over the edges, and dragging the axis titles and
+/// detaching an axis line leave the edges in place.
+#[test]
+fn annotations_and_decoration_drags_leave_the_edges_in_place() {
+    use renderer::layout::{Element, NudgeResult, Side};
+    use renderer::{Anchor, Annotation, AnnotationKind, BoxStyle};
+    let mut renderer = renderer();
+    upload(&mut renderer, &[(0, 1), (2, 3)]);
+    let series = scene(EdgeSeries::new("nodes", BLUE, 3.0));
+    let mut noted = chart(None);
+    noted.config_mut().annotations.items = vec![Annotation::new(AnnotationKind::Text {
+        anchor: Anchor::Data { x: 3.5, y: 5.0 },
+        text: renderer::text::RichText::plain("note", Color::BLACK, 14.0, ""),
+        box_style: Some(
+            BoxStyle::new()
+                .with_fill(Color::WHITE)
+                .with_border_color(Color::BLACK)
+                .with_border_width(1.0)
+                .with_padding(6.0),
+        ),
+        align: Default::default(),
+    })];
+    let mut dragged = chart(None);
+    let base = chart(None);
+    let measure = renderer::CpuTextMeasure::for_style(&dragged.config().draw_style);
+    let config = dragged.config_mut();
+    for (element, dx, dy) in [
+        (Element::AxisLabel(Side::Left), -6.0, 0.0),
+        (Element::AxisLabel(Side::Bottom), 0.0, 6.0),
+        (Element::Axis(Side::Left), -4.0, 0.0),
+    ] {
+        assert_eq!(
+            config.nudge(element.clone(), &measure, dx, dy),
+            NudgeResult::Moved,
+            "{element:?}"
+        );
+    }
+    for scale in [1.0f32, 2.0] {
+        let img = renderer
+            .export_rgba(
+                renderer::ExportSource::chart(&noted, &series),
+                renderer::ExportOptions::document(scale),
+            )
+            .block_on()
+            .unwrap();
+        // The note's white box at its anchor, over the plot.
+        let (cx, cy) = chrome_px(noted.config(), 3.5, 5.0, scale);
+        let reach = (20.0 * scale) as i64;
+        let white = (-reach..=reach).any(|dy| {
+            (-reach..=reach).any(|dx| {
+                let (x, y) = ((cx as i64 + dx) as u32, (cy as i64 + dy) as u32);
+                pixel(&img, x, y).iter().all(|c| *c > 240)
+            })
+        });
+        assert!(white, "the note's white box over the edge at {scale}x");
+        let before = export(&mut renderer, &base, &series, scale);
+        let after = export(&mut renderer, &dragged, &series, scale);
+        assert!(
+            before.rgba != after.rgba,
+            "the drags moved something at {scale}x"
+        );
+        for ((x, y), _) in ON_EDGES {
+            let at = chrome_px(base.config(), x, y, scale);
+            assert_eq!(
+                px_at(&after, at),
+                px_at(&before, at),
+                "({x}, {y}) at {scale}x"
+            );
+        }
+    }
+}
+
+/// The legend shows the edge series as a line in its colour.
+#[test]
+fn the_legend_shows_the_edges() {
+    let edges = edges(EdgeSeries::new("nodes", BLUE, 3.0));
+    let symbol = renderer::legend::series_legend_entry(&edges, None);
+    assert!(
+        symbol
+            .iter()
+            .any(|segment| format!("{segment:?}").contains("b: 1.0")),
+        "{symbol:?}"
+    );
+}
+
+// ───── Sizes past any cap (rule 10) ─────────────────────────────────────────
+
+/// Six million edges, past STRING's 5.4 million human links, draw from
+/// `f32` index columns and the pick answers the last one; the series
+/// reports every edge drawn.
+#[test]
+fn six_million_edges_draw_and_pick_the_last() {
+    const N: usize = 6_000_000;
+    const NODES_N: usize = 20_000;
+    let mut renderer = renderer_with_pool(512 * 1024 * 1024);
+    renderer
+        .enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    // Nodes on a 200 × 100 lattice over 0..10 × 0..10; edge k joins node
+    // k mod 20000 to its right neighbour (the last column to the first).
+    let xs: Vec<f32> = (0..NODES_N).map(|i| (i % 200) as f32 * 0.05).collect();
+    let ys: Vec<f32> = (0..NODES_N).map(|i| (i / 200) as f32 * 0.1).collect();
+    let src: Vec<f32> = (0..N).map(|k| (k % NODES_N) as f32).collect();
+    let dst: Vec<f32> = (0..N)
+        .map(|k| {
+            let i = k % NODES_N;
+            (if i % 200 == 199 { i - 199 } else { i + 1 }) as f32
+        })
+        .collect();
+    renderer.upsert_column("nx", &xs).unwrap();
+    renderer.upsert_column("ny", &ys).unwrap();
+    renderer.upsert_column("src", &src).unwrap();
+    renderer.upsert_column("dst", &dst).unwrap();
+    drop((xs, ys, src, dst));
+    let mut chart = chart(None);
+    let mut node_series = nodes(CLEAR);
+    if let DataRenderType::Xy(xy) = &mut node_series.render_type {
+        xy.scatter.as_mut().unwrap().point_size = 0.0;
+    }
+    let series = vec![
+        edges(EdgeSeries::new("nodes", BLUE, 1.0).with_gap_px(0.0)),
+        node_series,
+    ];
+    let id = renderer
+        .register_chart(chart.config().clone(), series.clone())
+        .unwrap();
+    assert_eq!(
+        renderer
+            .chart(id)
+            .unwrap()
+            .series_draw_info("edges")
+            .unwrap()
+            .drawn_count,
+        N as u64
+    );
+    let start = std::time::Instant::now();
+    let img = export(&mut renderer, &chart, &series, 1.0);
+    println!(
+        "{N} edges: export at 1x in {:.1} ms",
+        start.elapsed().as_secs_f64() * 1e3
+    );
+    save_probe("six-million", &img);
+    // The top row of nodes is joined: blue between its nodes.
+    let top = px_at(&img, data_to_pxf(&chart, 5.025, 9.9, 1.0));
+    assert!(
+        top[2] > 200 && top[3] > 200,
+        "the top row is drawn: {top:?}"
+    );
+    renderer.chart_mut(id).unwrap().remove().unwrap();
+
+    // Zoomed onto the top row between two nodes: the row's edge and the
+    // last row's (which wraps from the row's end to its start) both lie
+    // there, and the pick answers the later, the last edge.
+    let last = N - 1;
+    chart.set_x_range(5.0, 5.05);
+    chart.set_y_range(9.85, 9.95);
+    let id = renderer
+        .register_chart(chart.config().clone(), series)
+        .unwrap();
+    let start = std::time::Instant::now();
+    let at = data_to_pxf(&chart, 5.025, 9.9, 1.0);
+    let hit = pick_at(&mut renderer, id, at, 1.0, 2.0);
+    println!(
+        "{N} edges: pick in {:.1} ms",
+        start.elapsed().as_secs_f64() * 1e3
+    );
+    assert_eq!(expect_edge(hit, "last"), last);
+    renderer.chart_mut(id).unwrap().remove().unwrap();
+}
+
+/// A streamed edge column is refused (rule 8).
+#[cfg(feature = "streaming")]
+#[test]
+fn a_streamed_column_is_refused() {
+    let mut renderer = renderer();
+    upload(&mut renderer, &[(0, 1)]);
+    renderer
+        .register_streamed_columns(vec![renderer::StreamColumn {
+            id: "st_dst".into(),
+            len: 10,
+            revision: 1,
+            encoding: renderer::StreamEncoding::ScalarF32,
+            replay: renderer::StreamReplay::RandomAccess,
+            statistics: renderer::StreamStatistics::Unknown,
+        }])
+        .unwrap();
+    let mut streamed = scene(EdgeSeries::new("nodes", BLUE, 2.0));
+    streamed[0].y_column = "st_dst".into();
+    match renderer.register_chart(chart(None).config().clone(), streamed) {
+        Err(FiggyError::InvalidSeriesConfig { kind, .. }) => {
+            assert_eq!(kind, RuleKind::StreamedEdges)
+        }
+        other => panic!("expected the streamed refusal, got {:?}", other.map(|_| ())),
+    }
+}
