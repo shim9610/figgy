@@ -3129,3 +3129,57 @@ fn strokes_a_pixel_apart_draw_the_same_bytes() {
         assert!(each.1 == merged.1, "{n} categories: the decoration changed");
     }
 }
+
+/// A dash pattern is in logical pixels at 1x: a sink whose config already
+/// carries the export scale draws it as long as a sink that scales a
+/// logical config, so an export at 2x is the 1x picture doubled for dotted
+/// grid lines too (#829). Before the fix the carried sink drew the 1x
+/// pattern in output pixels: dots half as far apart.
+#[test]
+fn dash_pattern_scales_with_carried_export_scale() {
+    let draw = |scale: f32, carried: f32| {
+        let mut canvas = Canvas::new(200, 8).unwrap();
+        let mut sink = CanvasSink::placed(
+            None,
+            Some(&mut canvas),
+            crate::sketch::DecoStroker::Precise,
+            FontPolicy::Standard,
+            [0.0, 0.0],
+            scale,
+        )
+        .carrying(carried);
+        // The carried config holds positions and widths already scaled:
+        // the line lands on output row 4, 4 px wide, in both sinks.
+        let y = 4.0 / scale;
+        sink.stroke(
+            Slot::Above,
+            [0.0, y],
+            [200.0 / scale, y],
+            &StrokeStyle {
+                width: 2.0 * carried,
+                color: Color::BLACK,
+                dash: LineStylePreset::Dot.pattern(),
+                tag: "grid",
+            },
+        );
+        sink.finish().unwrap();
+        canvas
+            .into_rgba()
+            .chunks_exact(4)
+            .skip(4 * 200)
+            .take(200)
+            .map(|px| px[3] > 127)
+            .collect::<Vec<bool>>()
+    };
+    // A logical config at scale 2, and the same config scaled by 2 drawn
+    // at scale 1 (an export's scaled config).
+    let logical = draw(2.0, 1.0);
+    let carried = draw(1.0, 2.0);
+    let runs = |row: &[bool]| row.windows(2).filter(|w| w[0] && !w[1]).count();
+    assert!(runs(&logical) > 10, "the dotted line draws dots");
+    assert_eq!(
+        runs(&logical),
+        runs(&carried),
+        "the carried sink draws the pattern at the export scale"
+    );
+}

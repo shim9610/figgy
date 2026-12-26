@@ -658,13 +658,16 @@ impl<'a> VectorSink<'a> {
     ) {
         // `Paint::stroke` raises a width under one pixel to one.
         let width = (width * self.scale).max(1.0);
+        // The dash is in logical pixels at 1x: it takes the carried scale
+        // too, which the width already holds (#829).
+        let dash_scale = self.scale * self.carried;
         let mut scaled = [0.0f32; 8];
-        let dash = if dash.is_empty() || self.scale == 1.0 {
+        let dash = if dash.is_empty() || dash_scale == 1.0 {
             dash
         } else {
             let n = dash.len().min(scaled.len());
             for (slot, value) in scaled.iter_mut().zip(dash) {
-                *slot = value * self.scale;
+                *slot = value * dash_scale;
             }
             &scaled[..n]
         };
@@ -833,10 +836,11 @@ impl Sink for VectorSink<'_> {
         // As the canvas: one path, a width under a pixel raised to one, the
         // dash scaled, the shape as placed in every style.
         let width = (style.width * self.scale).max(1.0);
+        let dash_scale = self.scale * self.carried;
         let mut scaled = [0.0f32; 8];
         let n = style.dash.len().min(scaled.len());
         for (slot, value) in scaled.iter_mut().zip(style.dash) {
-            *slot = value * self.scale;
+            *slot = value * dash_scale;
         }
         let dash = valid_dash(&scaled[..n]);
         self.out.begin_path(PathPaint::Stroke {
