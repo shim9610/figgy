@@ -35,14 +35,15 @@ use std::sync::Arc;
 
 use renderer::config::Category;
 use renderer::data_config::{
-    BarGroups, PointColorMap, ScatterShape, TileGlyph, TileMatrixSeries, TileShape, TileSizeMap,
-    XySeries,
+    BarGroups, CategoryBarDirection, CategoryBarMode, CategoryBarStyle, PointColorMap,
+    ScatterShape, TileGlyph, TileMatrixSeries, TileShape, TileSizeMap, XySeries,
 };
 use renderer::legend::{SYMBOL_FIELD_EM, append_legend_entry_rich, scatter_shape_char};
 use renderer::text::{RichSegment, RichText};
 use renderer::{
-    CellRef, Chart, Color, ColorMap, DataLineStyleConfig, DataRenderType, ExportOptions,
-    ExportSource, Renderer, SeriesConfig, Subplot,
+    CategoryBarSeries, CellRef, Chart, Color, ColorMap, Config, DataLineStyleConfig,
+    DataRenderType, DockSide, ExportOptions, ExportSource, Material, Renderer, SeriesConfig,
+    Subplot, TrackDock,
 };
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -86,6 +87,93 @@ fn glyph_entry(content: &mut RichText, glyph: &TileGlyph) {
         symbol,
         glyph.name.chars().map(RichSegment::plain).collect(),
     );
+}
+
+/// Category bars in one flat colour, without rounded corners or outlines.
+fn flat_bars(id: &str, x: &str, y: &str, color: Color) -> SeriesConfig {
+    SeriesConfig::new(
+        id,
+        x,
+        y,
+        DataRenderType::CategoryBars(
+            CategoryBarSeries::new(color).with_style(
+                CategoryBarStyle::new()
+                    .with_material(Material::Flat)
+                    .with_corner_radius(0.0)
+                    .with_outline(false),
+            ),
+        ),
+    )
+}
+
+/// A track of category bars docked to `side` of `parent`'s plot (#647),
+/// `thickness` logical pixels thick and `gap` pixels from it, values `0..max` across it, drawing
+/// `series`. Bars stand on the shared axis (horizontal on the left and
+/// right, vertical on the top and bottom); `inverted` grows them toward
+/// the left or down. `title` names the value axis (empty for none). The shared axis is linked, so its categories come
+/// from the parent; the value axis keeps its ticks and labels.
+fn bar_track(
+    parent: CellRef,
+    side: DockSide,
+    thickness: f32,
+    gap: f32,
+    max: f64,
+    spacing: f64,
+    inverted: bool,
+    title: &str,
+    series: &str,
+) -> Subplot {
+    let horizontal = matches!(side, DockSide::Left | DockSide::Right);
+    let titled = Chart::new(renderer::default::default_config());
+    let titled = if horizontal {
+        titled.with_x_title(title)
+    } else {
+        titled.with_y_title(title)
+    };
+    let mut config: Config = titled.config().clone();
+    config.legend.visible = false;
+    config.chart_title.visible = false;
+    config.grid.show_major_x = false;
+    config.grid.show_major_y = false;
+    config.grid.show_minor_x = false;
+    config.grid.show_minor_y = false;
+    for axis in [
+        &mut config.bottom_x,
+        &mut config.top_x,
+        &mut config.left_y,
+        &mut config.right_y,
+    ] {
+        axis.minor_count = 0;
+    }
+    config.top_x.tick = renderer::config::TickVisibility::None;
+    config.right_y.tick = renderer::config::TickVisibility::None;
+    let (value, shared) = if horizontal {
+        (&mut config.bottom_x, &mut config.left_y)
+    } else {
+        (&mut config.left_y, &mut config.bottom_x)
+    };
+    value.min = 0.0;
+    value.max = max;
+    value.inverted = inverted;
+    value.major_spacing = spacing;
+    value.minor_count = 0;
+    value.label_style.font_size = 12.0;
+    value.label_style.significant_digits = 1;
+    shared.label_style.visible = false;
+    shared.tick = renderer::config::TickVisibility::None;
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(CategoryBarMode::Grouped)
+            .with_direction(if horizontal {
+                CategoryBarDirection::Horizontal
+            } else {
+                CategoryBarDirection::Vertical
+            })
+            .with_group_width(0.7),
+    ));
+    Subplot::docked(config, parent, side, thickness)
+        .with_dock(Some(TrackDock::new(parent, side, thickness).with_gap(gap)))
+        .with_series(vec![series.into()])
 }
 
 const GENES: [(&str, f64); 12] = [
@@ -134,6 +222,8 @@ struct Alterations {
     glyph: Vec<u32>,
     /// Each gene's share of altered samples, as the host counts it.
     frequency: [f64; 12],
+    /// Each sample's count of altered genes, as the host counts it.
+    altered: [u32; SAMPLES],
     /// The display order of the samples: `order[slot]` is the sample drawn
     /// in slot `slot`.
     order: Vec<u32>,
@@ -178,6 +268,10 @@ fn alterations() -> Alterations {
     }
     // The host's sorts. Genes by frequency, the most frequent on top: the
     // entries keep their gene index and the y axis' order places them.
+    let mut per_sample = [0u32; SAMPLES];
+    for (s, count) in per_sample.iter_mut().enumerate() {
+        *count = altered.iter().filter(|gene| gene[s]).count() as u32;
+    }
     let mut genes: Vec<u32> = (0..12).collect();
     genes.sort_by(|&a, &b| frequency[b as usize].total_cmp(&frequency[a as usize]));
     // Samples by their altered genes in that order (a memo sort), so the
@@ -195,6 +289,7 @@ fn alterations() -> Alterations {
         row,
         glyph,
         frequency,
+        altered: per_sample,
         order,
         genes,
     }
@@ -206,8 +301,27 @@ fn oncoprint(r: &mut Renderer) -> Result<(Chart, Vec<SeriesConfig>)> {
     r.add_column("onco.sample", &data.sample)?;
     r.add_column("onco.gene", &data.row)?;
     r.add_column("onco.glyph", &data.glyph)?;
+    // The marginal bars, as the host counts them: the altered genes of
+    // each sample over the matrix and each gene's share of altered samples
+    // beside it. A bar stands at its row's or column's display slot, the
+    // inverse of the axis' order, so it lines up with the reordered cells.
+    let mut slot_of_sample = vec![0f32; SAMPLES];
+    for (slot, &sample) in data.order.iter().enumerate() {
+        slot_of_sample[sample as usize] = slot as f32;
+    }
+    let mut slot_of_gene = vec![0f32; GENES.len()];
+    for (slot, &gene) in data.genes.iter().enumerate() {
+        slot_of_gene[gene as usize] = slot as f32;
+    }
+    let per_sample: Vec<f32> = (0..SAMPLES).map(|s| data.altered[s] as f32).collect();
+    let percent: Vec<f32> = data.frequency.iter().map(|f| (f * 100.0) as f32).collect();
+    r.add_column("onco.sample.slot", &slot_of_sample)?;
+    r.add_column("onco.sample.count", &per_sample)?;
+    r.add_column("onco.gene.slot", &slot_of_gene)?;
+    r.add_column("onco.gene.percent", &percent)?;
     let glyphs = alteration_glyphs();
-    let series = SeriesConfig::new(
+    let bar_color = Color::from_rgb8(110, 110, 120);
+    let alterations = SeriesConfig::new(
         "alterations",
         "onco.sample",
         "onco.gene",
@@ -218,6 +332,21 @@ fn oncoprint(r: &mut Renderer) -> Result<(Chart, Vec<SeriesConfig>)> {
                 .with_cell_gap([1.5, 3.0]),
         ),
     );
+    let series = vec![
+        alterations,
+        flat_bars(
+            "altered genes",
+            "onco.sample.slot",
+            "onco.sample.count",
+            bar_color,
+        ),
+        flat_bars(
+            "altered samples",
+            "onco.gene.percent",
+            "onco.gene.slot",
+            bar_color,
+        ),
+    ];
     // Gene labels carry the host's frequencies, in gene index order.
     let genes: Vec<String> = GENES
         .iter()
@@ -247,8 +376,32 @@ fn oncoprint(r: &mut Renderer) -> Result<(Chart, Vec<SeriesConfig>)> {
             glyph_entry(&mut config.legend.content, glyph);
         }
     }
+    let max_count = per_sample.iter().copied().fold(0.0f32, f32::max);
+    let subplots = &mut chart.config_mut().subplots;
+    subplots.push(bar_track(
+        CellRef::Parent,
+        DockSide::Top,
+        70.0,
+        4.0,
+        f64::from(max_count.ceil()),
+        2.0,
+        false,
+        "",
+        "altered genes",
+    ));
+    subplots.push(bar_track(
+        CellRef::Parent,
+        DockSide::Right,
+        110.0,
+        6.0,
+        50.0,
+        25.0,
+        false,
+        "Altered (%)",
+        "altered samples",
+    ));
     styled::legend_row_under_x_title(&mut chart, 1.5);
-    Ok((chart, vec![series]))
+    Ok((chart, series))
 }
 
 const SETS: [&str; 4] = ["Liver", "Kidney", "Heart", "Lung"];
@@ -319,6 +472,7 @@ fn upset(r: &mut Renderer) -> Result<(Chart, Vec<SeriesConfig>)> {
                 .with_glyph_column(Some("upset.member".into())),
             ),
         ),
+        flat_bars("set sizes", "upset.set.size", "upset.set.row", ink),
         SeriesConfig::new(
             "connectors",
             "upset.link.x",
@@ -343,22 +497,24 @@ fn upset(r: &mut Renderer) -> Result<(Chart, Vec<SeriesConfig>)> {
         config.set_bar_groups(Some(BarGroups::new().with_group_width(0.6)));
     }
     bars.set_y_range(0.0, 450.0);
-    // Set sizes as the host counts them, in the set labels.
-    let set_sizes: Vec<String> = (0..SETS.len())
+    // Set sizes as the host counts them, drawn as bars left of the matrix.
+    let set_sizes: Vec<f32> = (0..SETS.len())
         .map(|k| {
-            let total: u32 = intersections
+            intersections
                 .iter()
                 .filter(|(bits, _)| bits >> k & 1 == 1)
-                .map(|&(_, n)| n)
-                .sum();
-            format!("{} ({total})", SETS[k])
+                .map(|&(_, n)| n as f32)
+                .sum()
         })
         .collect();
+    let set_rows: Vec<f32> = (0..SETS.len()).map(|k| k as f32).collect();
+    r.add_column("upset.set.size", &set_sizes)?;
+    r.add_column("upset.set.row", &set_rows)?;
     let mut matrix = Chart::placed(0, 360, 900, 220).with_x_title("Intersection");
     {
         let config = matrix.config_mut();
         config.bottom_x.categories = Some(categories(&labels));
-        config.left_y.categories = Some(categories(&set_sizes));
+        config.left_y.categories = Some(categories(&SETS));
         config.left_y.tick = renderer::config::TickVisibility::None;
         config.bottom_x.tick = renderer::config::TickVisibility::None;
         config.legend.visible = false;
@@ -370,6 +526,17 @@ fn upset(r: &mut Renderer) -> Result<(Chart, Vec<SeriesConfig>)> {
     let mut cell = Subplot::new(matrix.config().clone(), &["membership", "connectors"]);
     cell.link_x = Some(CellRef::Parent);
     bars.config_mut().subplots.push(cell);
+    bars.config_mut().subplots.push(bar_track(
+        CellRef::Subplot(0),
+        DockSide::Left,
+        150.0,
+        8.0,
+        600.0,
+        300.0,
+        true,
+        "Set size",
+        "set sizes",
+    ));
     bars.fit_layout();
     Ok((bars, series))
 }

@@ -1313,3 +1313,168 @@ fn a_dot_plot_key_draws_each_fraction_as_the_plot_does() {
         );
     }
 }
+
+/// An oncoprint's frequency bars and an UpSet plot's set-size bars (#660)
+/// dock beside a reordered matrix as a track of category bars (#647): each
+/// gene's bar stands at its row's display slot, so it covers the row its
+/// cells are drawn in, is as long as its value says, grows away from the
+/// plot (to the right, or to the left on an inverted axis) at 1x and 2x,
+/// and its pick reports the gene's bar.
+#[cfg(feature = "tracks")]
+#[test]
+fn marginal_bars_dock_beside_the_reordered_rows() {
+    use renderer::data_config::{BarGroups, CategoryBarDirection, CategoryBarMode};
+    use renderer::{CellRef, DockSide, LayerRef, Subplot, TrackDock};
+    const GENES: usize = 4;
+    // Slot -> gene, bottom slot first.
+    const ORDER: [u32; GENES] = [2, 0, 3, 1];
+    let mut r = renderer();
+    // One full red cell per gene, in sample 0.
+    r.add_column("mcol", &vec![0u32; GENES]).unwrap();
+    r.add_column("mrow", &(0..GENES as u32).collect::<Vec<_>>())
+        .unwrap();
+    let mut slot = [0f32; GENES];
+    for (s, &g) in ORDER.iter().enumerate() {
+        slot[g as usize] = s as f32;
+    }
+    r.add_column("slot", &slot.to_vec()).unwrap();
+    // Gene g's value is g + 1 of 4.
+    r.add_column("value", &(1..=GENES).map(|v| v as f32).collect::<Vec<_>>())
+        .unwrap();
+    let cells = SeriesConfig::new(
+        "cells",
+        "mcol",
+        "mrow",
+        DataRenderType::TileMatrix(TileMatrixSeries::new(vec![TileGlyph::new("cell", RED)])),
+    );
+    let bars = SeriesConfig::new(
+        "bars",
+        "value",
+        "slot",
+        DataRenderType::CategoryBars(
+            renderer::CategoryBarSeries::new(BLUE).with_style(harness::flat_style()),
+        ),
+    );
+    let series = [cells, bars];
+    for (side, inverted) in [(DockSide::Right, false), (DockSide::Left, true)] {
+        let mut config = chart(1, GENES).config().clone();
+        config.left_y.category_order = Some(ORDER.to_vec().into());
+        config.left_y.out_margin = 90.0;
+        config.right_y.out_margin = 90.0;
+        let mut track = renderer::default::default_config();
+        track.legend.visible = false;
+        track.chart_title.visible = false;
+        track.bottom_x.min = 0.0;
+        track.bottom_x.max = 4.0;
+        track.bottom_x.inverted = inverted;
+        track.set_bar_groups(Some(
+            BarGroups::new()
+                .with_mode(CategoryBarMode::Grouped)
+                .with_direction(CategoryBarDirection::Horizontal)
+                .with_group_width(0.5),
+        ));
+        config.subplots.push(
+            Subplot::docked(track, CellRef::Parent, side, 60.0)
+                .with_dock(Some(
+                    TrackDock::new(CellRef::Parent, side, 60.0).with_gap(4.0),
+                ))
+                .with_series(vec!["bars".into()]),
+        );
+        let document = Chart::new(config);
+        let mut placed = document.config().clone();
+        placed.place_docked_tracks();
+        let origin = placed.document_area();
+        let da = placed.data_area().unwrap().0;
+        let ta = placed.subplot_config(0).unwrap().data_area().unwrap().0;
+        for scale in [1.0f32, 2.0] {
+            let img = r
+                .export_rgba(
+                    renderer::ExportSource::chart(&document, &series),
+                    renderer::ExportOptions::document(scale),
+                )
+                .block_on()
+                .unwrap();
+            harness::save(&format!("tile_marginal_bars_{side:?}_{scale}x"), &img);
+            let s = |v: i64| (v as f32 * scale).round() as u32;
+            let (tx0, tx1) = (
+                s(i64::from(ta.x) - i64::from(origin.x)),
+                s(i64::from(ta.x + ta.width) - i64::from(origin.x)),
+            );
+            let (px0, px1) = (
+                s(i64::from(da.x) - i64::from(origin.x)),
+                s(i64::from(da.x + da.width) - i64::from(origin.x)),
+            );
+            for gene in 0..GENES {
+                let row = slot[gene] as f64;
+                // The gene's cell, found where its slot is drawn.
+                let (_, cy) = to_px(&document, 0.0, row, scale);
+                let cy = cy as u32 - s(i64::from(origin.y));
+                let red = bbox(&img, (px0, cy - s(3), px1, cy + s(3)), is_red);
+                assert!(red.is_some(), "{side:?} {scale}x gene {gene} cell");
+                let bar = bbox(&img, (tx0, cy - s(3), tx1, cy + s(3)), is_blue)
+                    .unwrap_or_else(|| panic!("{side:?} {scale}x gene {gene} bar"));
+                let want = (gene as f32 + 1.0) / 4.0 * (tx1 - tx0) as f32;
+                let got = (bar.2 + 1 - bar.0) as f32;
+                assert!(
+                    (got - want).abs() <= 2.0 * scale,
+                    "{side:?} {scale}x gene {gene}: {got} vs {want}"
+                );
+                // The bar starts at the plot side of the track.
+                let base = if inverted {
+                    tx1 - 1 - bar.2
+                } else {
+                    bar.0 - tx0
+                };
+                assert!(
+                    base <= 2 * scale as u32,
+                    "{side:?} {scale}x gene {gene} base {bar:?}"
+                );
+            }
+        }
+        // The pick of the top slot's bar reports its gene.
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
+        let id = r
+            .register_chart(document.config().clone(), series.to_vec())
+            .unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_active_layer(LayerRef::Subplot(0))
+            .unwrap();
+        let stored = r.chart(id).unwrap().config().clone();
+        let ta = stored.subplot_config(0).unwrap().data_area().unwrap().0;
+        let row_h = ta.height as f32 / GENES as f32;
+        let x = if inverted {
+            (ta.x + ta.width) as f32 - 3.0
+        } else {
+            ta.x as f32 + 3.0
+        };
+        let request = renderer::GpuPickRequest::new(
+            [x, ta.y as f32 + row_h * 0.5],
+            stored.document_area(),
+            1.0,
+            0.0,
+        );
+        harness::show_for_pick(&mut r, id, &request);
+        let picked = test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap();
+        match picked {
+            Some(renderer::PickedData::HistogramBin {
+                series_id,
+                bin_index,
+                ..
+            }) => {
+                assert_eq!(series_id, "bars");
+                assert_eq!(bin_index, ORDER[GENES - 1] as usize, "{side:?}");
+            }
+            other => panic!("{side:?}: expected the top bar, got {other:?}"),
+        }
+        r.chart_mut(id).unwrap().remove().unwrap();
+    }
+}
