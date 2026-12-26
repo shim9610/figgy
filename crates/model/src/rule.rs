@@ -365,6 +365,7 @@ rule_kinds! {
         SizeLegendGeometry => "a size legend's padding must be finite and not negative, its offsets finite and its label size positive",
         StreamedSizeLegend => "a size legend is not drawn on a streamed chart; streamed sources are not supported",
         StreamedAxisPlace => "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
+        StreamedTickNumbers => "log bases other than 10 and plain number separators, signs, affixes and elapsed time are not drawn on a streamed chart; streamed sources are not supported",
         BreakCategorical => "a categorical axis cannot be broken",
         BreakCount => "an axis can cut out at most three ranges",
         BreakRange => "a cut range needs finite bounds with from < to",
@@ -2250,6 +2251,10 @@ mod tests {
             (
                 RuleKind::StreamedAxisPlace,
                 "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
+            ),
+            (
+                RuleKind::StreamedTickNumbers,
+                "log bases other than 10 and plain number separators, signs, affixes and elapsed time are not drawn on a streamed chart; streamed sources are not supported",
             ),
             (
                 RuleKind::BreakCategorical,

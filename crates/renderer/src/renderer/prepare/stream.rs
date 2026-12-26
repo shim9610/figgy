@@ -259,6 +259,39 @@ impl PrepareContext<'_> {
                 kind: crate::RuleKind::StreamedAxisPlace,
             });
         }
+        // Streaming is not extended to log bases of 2 and e or to plain
+        // number separators, signs, affixes and elapsed time on axis labels
+        // (#820, rule 8).
+        let plain_extended = |format: &crate::format::LabelFormat| {
+            matches!(format, crate::format::LabelFormat::Plain(plain)
+                if plain.thousands.is_some()
+                    || plain.decimal.is_some()
+                    || plain.prefix.is_some()
+                    || plain.suffix.is_some()
+                    || plain.duration.is_some())
+        };
+        if [
+            &config.top_x,
+            &config.bottom_x,
+            &config.left_y,
+            &config.right_y,
+        ]
+        .into_iter()
+        .chain(
+            config
+                .overlays
+                .iter()
+                .flat_map(|overlay| [&overlay.y_axis, &overlay.x_axis]),
+        )
+        .chain(config.colorbar.as_ref().map(|colorbar| &colorbar.axis))
+        .any(|axis| {
+            axis.log_base != crate::config::LogBase::Ten || plain_extended(&axis.label_style.format)
+        }) {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedTickNumbers,
+            });
+        }
         // Streaming is not extended to the size legend (#798, rule 8).
         if config.size_legend.is_some() {
             return Err(FiggyError::InvalidSeriesConfig {
