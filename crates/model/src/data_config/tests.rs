@@ -1316,6 +1316,7 @@ mod category_bar_tests {
             x_segment_column: None,
             y_segment_column: None,
             render_type: DataRenderType::CategoryBars(CategoryBarSeries {
+                letter: None,
                 color: Color::from_rgb8(40, 120, 200),
                 style: crate::defaults::category_bar_style(),
                 labels: crate::defaults::category_bar_series_labels(),
@@ -1894,6 +1895,7 @@ mod category_bar_tests {
         assert!(json["bottom_x"].get("cross_at").is_none());
         let mut edited = config.clone();
         edited.bar_groups = Some(BarGroups {
+            stack_order: crate::data_config::StackOrder::Series,
             mode: CategoryBarMode::PercentStacked,
             direction: CategoryBarDirection::Horizontal,
             group_width: 0.5,
@@ -1947,6 +1949,7 @@ mod category_bar_tests {
     fn the_bar_gap_scales_and_the_rest_of_the_groups_stay() {
         let mut config = chart(3);
         config.bar_groups = Some(BarGroups {
+            stack_order: crate::data_config::StackOrder::Series,
             mode: CategoryBarMode::Stacked,
             direction: CategoryBarDirection::Vertical,
             group_width: 0.6,
@@ -2128,6 +2131,7 @@ mod box_plot_tests {
         let config = chart(3);
         let bars = SeriesConfig {
             render_type: DataRenderType::CategoryBars(CategoryBarSeries {
+                letter: None,
                 color: Color::from_rgb8(1, 2, 3),
                 style: crate::defaults::category_bar_style(),
                 labels: crate::defaults::category_bar_series_labels(),
@@ -2971,6 +2975,7 @@ mod step_selection_tests {
 
     fn bars() -> DataRenderType {
         DataRenderType::CategoryBars(CategoryBarSeries {
+            letter: None,
             color: Color::BLACK,
             style: crate::defaults::category_bar_style(),
             labels: crate::defaults::category_bar_series_labels(),
@@ -3741,6 +3746,7 @@ mod range_bar_tests {
         // A layer draws one kind of bars.
         let mut bars = ranges("bars");
         bars.render_type = DataRenderType::CategoryBars(CategoryBarSeries {
+            letter: None,
             color: Color::BLACK,
             style: crate::defaults::category_bar_style(),
             labels: crate::defaults::category_bar_series_labels(),

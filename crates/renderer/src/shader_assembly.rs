@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 135;
+pub const FRAGMENT_COUNT: usize = 136;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -110,6 +110,7 @@ fragment_table!(
     "data_render/bar_columnar.wgsl",
     "data_render/bar_emit.wgsl",
     "data_render/bar_entry.wgsl",
+    "data_render/bar_letter_entry.wgsl",
     "data_render/cartoon/cartoon_entry.wgsl",
     "data_render/cartoon/cartoon_input.wgsl",
     "data_render/common/arc_pair.wgsl",
@@ -482,6 +483,8 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ),
     ("bar", crate::data_render::BAR_SHADER),
     ("bar_emit", crate::data_render::BAR_EMIT_SHADER_BY_SET.full),
+    #[cfg(feature = "sequence")]
+    ("bar_letter", crate::data_render::BAR_LETTER_SHADER),
     ("field", crate::data_render::FIELD_SHADER),
     ("tri_mesh", crate::data_render::tri_mesh::TRI_MESH_SHADER),
     ("polygon", crate::data_render::polygon::POLYGON_SHADER),
@@ -607,6 +610,8 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     ),
     ("bar", crate::data_render::BAR_SHADER_BY_SET),
     ("bar_emit", crate::data_render::BAR_EMIT_SHADER_BY_SET),
+    #[cfg(feature = "sequence")]
+    ("bar_letter", crate::data_render::BAR_LETTER_SHADER_BY_SET),
     ("field", crate::data_render::FIELD_SHADER_BY_SET),
     (
         "tri_mesh",
@@ -2019,7 +2024,8 @@ mod tests {
                     slots,
                     genomic_segment,
                     category_order,
-                }; "_reserved2" = _reserved + 0
+                    stack_order,
+                }
             ),
             transform("bar", "Transform"),
             mirror!(

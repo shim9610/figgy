@@ -347,6 +347,7 @@ impl SeriesConfig {
             positions,
             values,
             DataRenderType::CategoryBars(CategoryBarSeries {
+                letter: None,
                 color: SERIES_INK,
                 style: crate::defaults::category_bar_style(),
                 labels: crate::defaults::category_bar_series_labels(),

@@ -184,7 +184,15 @@ impl PreciseNeeds {
                 needs.add(K::TreeSelection, primitives.tree && typed_point);
                 needs.add(K::Scatter, primitives.scatter && planar_series);
                 needs.add(K::Bar, primitives.bar);
-                needs.add(K::CategoryBar, primitives.category_bars);
+                // A letter bar series draws through the letter bar module
+                // (#671); its pick and highlight are the bars'.
+                let letter = series
+                    .config
+                    .render_type
+                    .category_bars()
+                    .is_some_and(|b| b.letter.is_some());
+                needs.add(K::CategoryBar, primitives.category_bars && !letter);
+                needs.add(K::CategoryBarLetter, primitives.category_bars && letter);
                 needs.add(
                     K::CategoryBarSelection,
                     primitives.category_bars && typed_bin,

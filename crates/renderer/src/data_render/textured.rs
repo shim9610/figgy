@@ -437,6 +437,9 @@ pub(crate) struct ShaderModules {
     /// The tile matrix module (#648), compiled by the first tile matrix.
     #[cfg(feature = "tile_matrix")]
     tile_matrix: Option<wgpu::ShaderModule>,
+    /// The letter bar module (#671), compiled by the first letter bar.
+    #[cfg(feature = "sequence")]
+    bar_letter: Option<wgpu::ShaderModule>,
     /// The genomic line module (#645), compiled by the first genomic
     /// chart's line or fill.
     #[cfg(feature = "genomic")]
@@ -473,6 +476,8 @@ impl ShaderModules {
             scatter_genomic: None,
             #[cfg(feature = "tile_matrix")]
             tile_matrix: None,
+            #[cfg(feature = "sequence")]
+            bar_letter: None,
             #[cfg(feature = "genomic")]
             line_genomic: None,
             #[cfg(feature = "genomic")]
@@ -556,6 +561,23 @@ impl ShaderModules {
         let (device, set) = (&self.device, self.set);
         self.tile_matrix
             .get_or_insert_with(|| super::tile_matrix::shader_module(device, set))
+    }
+
+    /// The letter bar module (#671), compiled if missing.
+    #[cfg(feature = "sequence")]
+    pub(crate) fn bar_letter(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.bar_letter.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy letter bar shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::BAR_LETTER_SHADER_BY_SET.of(set).source().into(),
+                    ),
+                },
+            )
+        })
     }
 
     /// The genomic line module (#645), compiled if missing.

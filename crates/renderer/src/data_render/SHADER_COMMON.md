@@ -57,7 +57,7 @@ To change shared shader code:
 | `material.wgsl` (§5.9) | bar (category bars, box plots, range bars), radial, field (the polar cell outline, §5), surface mesh, triangle surface, the molecule and cartoon modules, the radial pick module |
 | `radial_sector.wgsl` (§5.12) | radial, bar (the rose wedge), field (the polar cell outline, §5), the radial pick module |
 | `bounded_shading.wgsl` (§5.9 bars) | bar (category bars, box plots, range bars) |
-| `category_bars.wgsl` (§2.4, §5.13) | bar (with `category_bars_entry.wgsl`), the bar emit (§5.30), the ribbon modules (§5.36, for its group 3 bindings) |
+| `category_bars.wgsl` (§2.4, §5.13) | bar (with `category_bars_entry.wgsl`), the bar emit (§5.30), the letter bar (with `bar_letter_entry.wgsl`, #671), the ribbon modules (§5.36, for its group 3 bindings) |
 | `box_plot.wgsl` (§2.5, §5.15) | bar (with `box_plot_entry.wgsl`), the bar emit (§5.30) |
 | `range_bars.wgsl` (§2.6, §5.18) | bar (with `range_bars_entry.wgsl` and `range_place.wgsl`), the bar emit (§5.30, with `range_place.wgsl`), the genomic range bar module (§5.31, with `range_place_genomic.wgsl` and `range_bars_entry.wgsl`) |
 | `range_links.wgsl` (§5.18) | bar |
@@ -1579,7 +1579,7 @@ pipeline never reads group 3 bindings 8 to 10.
 struct CategoryBarParams { positions, count, member, members, mode,
     horizontal: u32, gap_px, group_width, corner_radius_px, emphasis,
     scale: f32, seed: u32, slot_half: vec2<f32>, wedge: u32,
-    slot: u32, slots: u32, genomic_segment: u32, category_order: u32, _reserved2: u32 };   // 80 bytes
+    slot: u32, slots: u32, genomic_segment: u32, category_order: u32, stack_order: u32 };   // 80 bytes
 @group(3) @binding(8) var<storage, read> category_pool: array<f32>;
 @group(3) @binding(9) var<uniform> category_params: CategoryBarParams;
 @group(3) @binding(10) var<storage, read> category_lanes: array<u32>;
@@ -1590,7 +1590,12 @@ it holds: for a category bar series the f32 lane bases of the
 group's value columns in group order, entry `k` member `k`'s, `members`
 entries; a box plot (§5.15) and a radar series' labels (§5.17) keep their
 own lanes there. No count in the layout bounds the group: a group of any
-number of series is one storage array of that many `u32`s.
+number of series is one storage array of that many `u32`s. A series with a
+letter (#671) appends its outline after the group's lanes: word `members`
+is its segment count, then four `f32` words `(x0, y0, x1, y1)` per segment
+in the letter's ink box mapped to `0..1` with y up, flattened from the
+bundled bold face on each write (`text_render::letter_outline`, as the
+tile matrix letters of §5.32).
 
 | Member | Meaning |
 |---|---|
@@ -1608,6 +1613,7 @@ number of series is one storage array of that many `u32`s.
 | `slot`, `slots` | where the geometry places the series across a category, of how many slots (#770): `member` of `members` in a grouped layer, 0 of 1 in a stack, or `Config::bar_slot`'s answer when `BarGroups::across_layers` counts the chart's overlays in. Only the geometry (`category_bar`, `category_wedge`, `box_slot`) reads them; `member` / `members` keep indexing the lane table and the stack |
 | `genomic_segment` | the lane base of a genomic range bar series' segment column (#645); 0 elsewhere |
 | `category_order` | the pool lane base of the category axis' shared inverse order table (#647, §5.32), 0 (`CATEGORY_NO_ORDER`) without an order: `category_bar` draws the bar at category position `c` in slot `table[c]` (`category_order_slot`, exact for every `u32` category), and a position that is not a category of the axis draws nothing. A pool column's values never start at lane 0, its header's word, so 0 cannot name a table |
+| `stack_order` | `CATEGORY_STACK_SERIES` (0) or `CATEGORY_STACK_ASCENDING` (1, `BarGroups::stack_order`, #671): the order of a stack's bars in each category (`category_below`) |
 
 Rust twin: `data_render::CategoryBarParamsGpu` (`bar.rs`), written by
 `renderer/series.rs::category_bar_params`; the lane table is written by
@@ -1650,17 +1656,35 @@ the selection and the pick all call it:
   side in series order, `gap_px` apart, inside the centred `group_width`
   share of the category slot (position ± 0.5).
 - Stacked: positive and negative values stack away from zero separately,
-  each from the sum of the earlier members' values of the same sign at the
-  same row, read by their lanes in a loop over the members before it
-  (`category_stack(row, member)`).
+  each from the sum of the values of the same sign at the same row that
+  stand below it, read by their lanes in a loop over the members
+  (`category_place(row, member, v)`); a value of the same sign above it
+  covers its end. Below means earlier in series order, or, with
+  `stack_order` ascending (#671), of a smaller magnitude, equal ones in
+  series order (`category_below`, a strict total order every bar of the
+  row agrees on). The loop is over the group's members, with no bound but
+  that count; an ascending stack costs no more than a series one. The
+  stacked fit sums every member (`category_stack(row, members)`), which no
+  order changes.
 - Percent: every value is divided by the row's total of positive values,
-  normalized by the largest value first so the total stays finite; the
-  top of a stack is exactly 100. A row without a positive total, or a
+  normalized by the largest value first so the total stays finite, and
+  stacked in `category_below`'s order; the top of a stack is exactly 100. A row without a positive total, or a
   negative value, draws nothing.
 - A missing (non-finite) or zero value, or a slot too narrow for the group,
   draws no bar. Only the exposed end of a bar is rounded, on its own side
   of zero; an edge a stacked bar shares with its neighbour has one pixel
   owner (`CATEGORY_EDGE_*`), so no background shows through the seam.
+
+**Letter bars (#671).** A series with a letter draws through its own
+module, `bar_letter` (`bar.rs::BAR_LETTER_SHADER_BY_SET`: the bar module's
+category bar fragments, `area_coverage.wgsl` and `bar_letter_entry.wgsl`),
+compiled only when a letter bar is first drawn, over the same pipeline
+layout. `vs_category_bar_letter` is `category_vertex`, so the bar's place,
+stack order and fill are the bar's; `fs_category_bar_letter` replaces the
+shaded rect with the letter's outline stretched to the bar's rect,
+covered exactly by `edge_cover` (§5.34, non-zero rule) and filled with the
+resolved fill. The pick, the highlight and the value labels are the bar
+module's, on the bar's rect.
 
 The fill is `bar_surface` (§5.9 bars) over a `Bar` built in registers from
 the flat vertex outputs, sampled at 2×2 subpixels against `sdf`; the outline
@@ -3220,7 +3244,8 @@ the sum (even-odd, §5.35).
 
 The annotation marks (#603) sum a coverage tile's clipped edges; the
 polygon series (#650) sums every edge of its polygon; a tile matrix letter
-(#672, §5.32) every segment of its outline. The fragment moved
+(#672, §5.32) and a letter bar (#671, §5.13) every segment of their
+outline. The fragment moved
 here from `annotation_marks.wgsl` unchanged, so the annotation layer draws
 the same pixels.
 

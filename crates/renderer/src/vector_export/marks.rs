@@ -157,6 +157,11 @@ pub(crate) fn check_marks_series(panel: &Config, series: &SeriesConfig) -> Resul
         // A histogram's bins and their pixel column envelope.
         DataRenderType::Histogram(_) => Ok(()),
         DataRenderType::CategoryBars(bars) => {
+            // A letter bar's outline is drawn into the data image; the
+            // emit writes rectangles (#671).
+            if bars.letter.is_some() {
+                return refuse("letter bars");
+            }
             let mut overrides = bars.overrides.iter().flatten();
             if !flat(&bars.style)
                 || overrides

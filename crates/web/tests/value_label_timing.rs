@@ -271,6 +271,34 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
             ];
             (config, series)
         }
+        // Two flat bar series stacked (#671's stack order): the stack
+        // path of every stacked chart.
+        "bars-stacked" => {
+            config.bottom_x.categories = Some(categories(3));
+            config.set_bar_groups(Some(BarGroups::new().with_mode(CategoryBarMode::Stacked)));
+            for axis in [&mut config.left_y, &mut config.right_y] {
+                axis.min = 0.0;
+                axis.max = 40.0;
+            }
+            let style = renderer::CategoryBarStyle::new()
+                .with_material(renderer::Material::Flat)
+                .with_corner_radius(0.0)
+                .with_outline(false);
+            let bars = |id: &str| {
+                SeriesConfig::new(
+                    id,
+                    "pos",
+                    id,
+                    DataRenderType::CategoryBars(
+                        CategoryBarSeries::new(Color::from_rgb8(40, 80, 200))
+                            .with_style(style.clone()),
+                    ),
+                )
+            };
+            (config, vec![bars("one"), bars("two")])
+        }
+        "logo" | "logo-large" => logo(name, config),
+        "tile-letters" => tile_letters(config),
         "vector-fit" => vector_fit(config),
         "tiles" => tiles(config),
         "candles" | "candles-inked" => candles(name, config),
@@ -869,6 +897,102 @@ fn tiles(mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, vec![series])
 }
 
+/// The logos' positions and letters (#671).
+fn logo_size(name: &str) -> (usize, usize) {
+    if name == "logo" {
+        (16, 4)
+    } else {
+        (30_000, 20)
+    }
+}
+
+/// The logos' columns: the positions and each letter's heights, a
+/// different order at each position.
+fn logo_columns(name: &str) -> Vec<(String, Vec<f64>)> {
+    let (positions, letters) = logo_size(name);
+    let mut columns = vec![(
+        "logo.pos".to_string(),
+        (0..positions).map(|p| p as f64).collect(),
+    )];
+    for k in 0..letters {
+        columns.push((
+            format!("logo.{k}"),
+            (0..positions)
+                .map(|p| (((p * 7 + k * 13) % letters) + 1) as f64 / (letters * 5) as f64)
+                .collect(),
+        ));
+    }
+    columns
+}
+
+/// `logo` and `logo-large` (#671): letter bar series stacked by size.
+fn logo(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::StackOrder;
+    let (positions, letters) = logo_size(name);
+    config.bottom_x.categories = Some(categories(positions));
+    config.bottom_x.label_style.visible = false;
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_mode(CategoryBarMode::Stacked)
+            .with_group_width(0.95)
+            .with_stack_order(StackOrder::Ascending),
+    ));
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = 2.2;
+    }
+    let series = "ACDEFGHIKLMNPQRSTVWY"
+        .chars()
+        .take(letters)
+        .enumerate()
+        .map(|(k, letter)| {
+            SeriesConfig::new(
+                letter.to_string(),
+                "logo.pos",
+                format!("logo.{k}"),
+                DataRenderType::CategoryBars(
+                    CategoryBarSeries::new(Color::from_rgb8((k * 12) as u8, 60, 200))
+                        .with_style(
+                            renderer::CategoryBarStyle::new()
+                                .with_material(renderer::Material::Flat)
+                                .with_corner_radius(0.0)
+                                .with_outline(false),
+                        )
+                        .with_letter(Some(letter)),
+                ),
+            )
+        })
+        .collect();
+    (config, series)
+}
+
+/// `tile-letters` (#672): a dense tile matrix of 60 by 12 residue letters.
+fn tile_letters(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{TileGlyph, TileMatrixSeries, TileShape};
+    config.bottom_x.categories = Some(categories(60));
+    config.left_y.categories = Some(categories(12));
+    config.bottom_x.label_style.visible = false;
+    let series = SeriesConfig::new(
+        "letters",
+        "",
+        "",
+        DataRenderType::TileMatrix(
+            TileMatrixSeries::new(
+                "ACDEFGHIKLMNPQRSTVWY"
+                    .chars()
+                    .map(|c| {
+                        TileGlyph::new(c.to_string(), Color::from_rgb8(30, 30, 40))
+                            .with_shape(TileShape::Letter(c))
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .with_glyph_column(Some("tile.residue".into()))
+            .with_dense_columns(Some(60)),
+        ),
+    );
+    (config, vec![series])
+}
+
 fn now() -> f64 {
     js_sys::eval("performance.now()").unwrap().as_f64().unwrap()
 }
@@ -916,6 +1040,17 @@ async fn first_frame_and_first_pick() {
     .chain(candle_columns())
     {
         chart.register_column_f64(id, &values).unwrap();
+    }
+    if name == "logo" || name == "logo-large" {
+        for (id, values) in logo_columns(name) {
+            chart.register_column_f64(&id, &values).unwrap();
+        }
+    }
+    if name == "tile-letters" {
+        let residues: Vec<f64> = (0..720).map(|i| f64::from((i * 7) % 20)).collect();
+        chart
+            .register_column_f64("tile.residue", &residues)
+            .unwrap();
     }
     if name == "cells" {
         let (xs, offsets, ys, cat) = cells_columns();

@@ -297,3 +297,15 @@ One synthetic tumour's single base substitutions in the 96 trinucleotide context
 **Theme:** the documented look (`Theme::default()`), with the residue colours
 
 **Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`
+
+## Sequence logo
+
+<a href="../examples/sequence_logo.rs"><img src="../assets/gallery-sequence-logo.png" alt="Sequence logo of a 16-position transcription factor binding motif" width="760"></a>
+
+A synthetic transcription factor motif of 16 positions (#671). The host computes each position's information content (2 bits minus the entropy of its base frequencies) and each base's height, its frequency times that content. Each base is one category bar series whose bars draw its letter (`CategoryBarSeries::letter`), stretched to the bar, and the group stacks each position's bars by size (`StackOrder::Ascending`), so the most frequent base stands on top. Picks, the highlight and the value labels are the bars'.
+
+**Code:** [sequence_logo.rs](../examples/sequence_logo.rs)
+
+**Theme:** the documented look (`Theme::default()`), with the bases' conventional colours
+
+**Run:** `cargo run --locked -p figgy-renderer --example sequence_logo -- target/sequence-logo`

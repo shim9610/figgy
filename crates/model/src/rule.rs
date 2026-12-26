@@ -429,6 +429,7 @@ rule_kinds! {
         CategoryBarsAxis => "category bars need a categorical axis: bottom_x for vertical bars, left_y for horizontal ones",
         CategoryBarsValueAxis => "category bars need a linear numeric value axis",
         CategoryBarsValueColumns => "the category bar series of a group need distinct value columns",
+        CategoryBarLetter => "a category bar letter is a drawable character the bundled face has, on a rectangular chart",
         BoxMaterial => "material not supported by boxes",
         BoxStyle => "invalid boxplot style",
         BoxColor => "a box colour must be opaque with channels in 0..=1",
@@ -1789,7 +1790,7 @@ mod tests {
             ),
             (
                 RuleKind::TileGlyphStyle,
-                "a tile glyph's colours have every channel in 0..=1 and its outline a width in 0..=24",
+                "a tile glyph's colours have every channel in 0..=1, its outline a width in 0..=24 and its letter is a drawable character; the letter threshold is in 0..=256 px",
             ),
             (
                 RuleKind::TileMatrixDenseColumns,
@@ -2474,6 +2475,10 @@ mod tests {
             (
                 RuleKind::CategoryBarsValueColumns,
                 "the category bar series of a group need distinct value columns",
+            ),
+            (
+                RuleKind::CategoryBarLetter,
+                "a category bar letter is a drawable character the bundled face has, on a rectangular chart",
             ),
             (RuleKind::BoxMaterial, "material not supported by boxes"),
             (RuleKind::BoxStyle, "invalid boxplot style"),

@@ -1497,6 +1497,7 @@ impl Config {
         // The gap between grouped bars is a pixel dim; the mode, the
         // direction and the group width (a fraction of the slot) are not.
         if let Some(crate::data_config::BarGroups {
+            stack_order: _,
             mode: _,
             direction: _,
             group_width: _,

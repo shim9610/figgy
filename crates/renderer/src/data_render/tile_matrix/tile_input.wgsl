@@ -108,7 +108,7 @@ struct CategoryBarParams {
     slots: u32,
     _reserved0: u32,
     category_order: u32,
-    _reserved2: u32,
+    stack_order: u32,
 };
 
 fn tile_lane(word: u32) -> u32 {
