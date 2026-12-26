@@ -199,6 +199,7 @@ pub struct PipelinePreparation {
     surface: wgpu::BindGroupLayout,
     view3d_value_map: wgpu::BindGroupLayout,
     region: wgpu::BindGroupLayout,
+    polygon: wgpu::BindGroupLayout,
     /// Whether a picking job enables the picker: false when the renderer's
     /// picker is enabled already and the job only adds pick kernels.
     enable_picker: bool,
@@ -345,6 +346,7 @@ impl PipelinePreparation {
                         &self.vector,
                         &self.category_bar,
                         &self.parallel,
+                        &self.polygon,
                         observer,
                     )
                     .map_err(failure)?;
@@ -364,6 +366,7 @@ impl PipelinePreparation {
                         &self.vector,
                         &self.category_bar,
                         &self.parallel,
+                        &self.polygon,
                         observer,
                     )
                     .await
@@ -483,6 +486,7 @@ impl PipelinePreparation {
                     &self.vector,
                     &self.category_bar,
                     &self.parallel,
+                    &self.polygon,
                     observer,
                 )
                 .map_err(failure)?;
@@ -825,6 +829,7 @@ impl Renderer {
             surface: self.surface_bgl.clone(),
             view3d_value_map: self.view3d_value_map_bgl.clone(),
             region: self.region_bgl.clone(),
+            polygon: self.polygon_bgl.clone(),
             enable_picker: true,
             pick: None,
             stack_fit: feature == PreparationFeature::Basic && self.category_stack_fit_missing(),
@@ -953,6 +958,8 @@ impl TargetPipelines {
             ternary_region: Default::default(),
             // Compute pipelines: the target's format does not enter them.
             ternary_region_scan: source.ternary_region_scan.clone(),
+            polygon_shader: source.polygon_shader.clone(),
+            polygon: Default::default(),
             bar_envelope: None,
             // A compute pipeline: the target's format does not enter it.
             category_stack_fit: source.category_stack_fit.clone(),
@@ -1013,6 +1020,14 @@ impl TargetPipelines {
         }
         if self.tri_surface_shader.is_none() {
             self.tri_surface_shader = other.tri_surface_shader;
+        }
+        if self.polygon_shader.is_none() {
+            self.polygon_shader = other.polygon_shader;
+        }
+        for (slot, other) in self.polygon.iter_mut().zip(other.polygon) {
+            if slot.is_none() {
+                *slot = other;
+            }
         }
         for (slot, other) in self.ternary_region.iter_mut().zip(other.ternary_region) {
             if slot.is_none() {

@@ -540,6 +540,47 @@ impl Renderer {
         Ok(())
     }
 
+    /// A polygon series' polygons for the typed data pick (#650), at the
+    /// pick's display scale: the polygon entry walks them over a group 2
+    /// built as the draw's, with the neutral colour map (a pick reads no
+    /// colour).
+    pub(super) fn polygon_data_pick(
+        &mut self,
+        request: GpuPickRequest,
+        cfg: &SeriesConfig,
+        paint_order: u32,
+        data_series: &mut Vec<crate::gpu_data_pick::GpuDataPickSeries>,
+    ) -> Result<()> {
+        let pool = &self.pool;
+        let Some(params) =
+            crate::renderer::prepare::polygon_params(pool, cfg, request.display_scale, |id| {
+                pool.handle_for(id)
+                    .ok_or_else(|| FiggyError::UnknownColumn { id: id.into() })
+            })?
+        else {
+            return Ok(());
+        };
+        let (polygon_bg, charge) = data_render::polygon::create_polygon_bind_group(
+            &self.gpu_ledger,
+            &self.device,
+            &self.polygon_bgl,
+            pool.buffer(),
+            &params,
+            &self.neutral_point_value_map_buffers,
+        )?;
+        data_series.push(crate::gpu_data_pick::GpuDataPickSeries {
+            source_id: cfg.source_id.clone(),
+            series_id: cfg.series_id.clone(),
+            paint_order,
+            geometry: crate::gpu_data_pick::GpuDataPickGeometry::Polygon {
+                polygon_bg,
+                charge,
+                polygons: params.bases[3],
+            },
+        });
+        Ok(())
+    }
+
     /// A field or contour series' cells and levels for the typed data pick, at the pick's display transform.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn field_data_pick(

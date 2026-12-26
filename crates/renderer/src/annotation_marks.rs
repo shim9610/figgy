@@ -39,8 +39,10 @@ const TILE: u32 = 16;
 const TILE_F: f32 = TILE as f32;
 
 /// The marks' WGSL module.
-pub(crate) const ANNOTATION_MARKS_SHADER: crate::shader_assembly::Assembled =
-    crate::shader_assembly::assembled!("annotation_marks.wgsl");
+pub(crate) const ANNOTATION_MARKS_SHADER: crate::shader_assembly::Assembled = crate::shader_assembly::assembled!(
+    "data_render/common/area_coverage.wgsl",
+    "annotation_marks.wgsl"
+);
 
 /// One drawn piece. GPU twin: `Piece` in `annotation_marks.wgsl` (48 B).
 #[repr(C)]

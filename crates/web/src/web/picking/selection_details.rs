@@ -170,6 +170,14 @@ impl ChartCtx<'_> {
             PickedDataRef::MeshTriangle { triangle_index, .. } => {
                 self.mesh_triangle_details(known, &series, triangle_index, &mut result)?;
             }
+            // A polygon (#650) reports its row and, when the series colours
+            // by value or category, the value or the category (index and
+            // name) its colour column holds, read back from the GPU column
+            // the draw used. Never an area or a centroid: those are the
+            // host's to derive.
+            PickedDataRef::Polygon { polygon_index, .. } => {
+                self.polygon_details(known, &series, polygon_index, &mut result)?;
+            }
             // A molecule bond (#560) reports its two atom rows and its
             // order, read back from the bond columns the draw used.
             PickedDataRef::MoleculeBond { bond_index, .. } => {
@@ -1019,6 +1027,39 @@ impl ChartCtx<'_> {
             result["z"] = triple(at);
         }
         result["at"] = serde_json::json!(mesh.values.at);
+        Ok(())
+    }
+}
+
+impl ChartCtx<'_> {
+    fn polygon_details(
+        &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        polygon_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let polygons = series
+            .render_type
+            .polygons()
+            .ok_or_else(|| web_error("wrong_kind", "selected series is not a polygon series"))?;
+        result["index"] = serde_json::json!(polygon_index);
+        let Some(column) = polygons.polygon_column() else {
+            return Ok(());
+        };
+        let value = self
+            .renderer
+            .web_read_selection_samples(known, &[(column.to_string(), *polygon_index)])?[0];
+        let finite = value.is_finite().then_some(value);
+        match &polygons.color_by {
+            renderer::PolygonColor::Category { categories, .. } => {
+                let index = finite.map(f64::round).filter(|k| *k >= 0.0);
+                let category = index.and_then(|k| categories.get(k as usize));
+                result["category_index"] = serde_json::json!(index.map(|k| k as u64));
+                result["category"] = serde_json::json!(category.map(|c| c.name.as_str()));
+            }
+            _ => result["value"] = serde_json::json!(finite),
+        }
         Ok(())
     }
 }

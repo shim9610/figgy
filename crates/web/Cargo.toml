@@ -17,7 +17,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks"]
+default = ["feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "polygon"]
 # Series kinds (#620), forwarded to the renderer; on by default.
 # Feynman diagrams.
 feynman = ["renderer/feynman"]
@@ -53,6 +53,8 @@ hierarchy = ["renderer/hierarchy"]
 tile_matrix = ["renderer/tile_matrix"]
 # Annotation tracks docked beside a plot (#647).
 tracks = ["renderer/tracks"]
+# Polygon series (#650).
+polygon = ["renderer/polygon"]
 # Streamed sources and streaming charts (#620).
 streaming = ["renderer/streaming"]
 # Map charts on the page (#699): PMTiles archives read over byte ranges.

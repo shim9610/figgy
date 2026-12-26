@@ -9,6 +9,8 @@ mod lines;
 mod markers;
 pub(in crate::renderer) use markers::{genomic_group0, genomic_segments};
 mod molecule;
+mod polygon;
+pub(in crate::renderer) use polygon::polygon_params;
 mod surface;
 mod vector;
 
@@ -356,6 +358,24 @@ impl PrepareContext<'_> {
                 },
                 None => cfg,
             };
+            // A polygon series' x column is its ragged vertex column
+            // (#650): its layers read the pool through their own group.
+            if rt.polygons().is_some() {
+                if !primitives.polygon {
+                    out.push(data_render::SeriesLayers::empty());
+                    continue;
+                }
+                out.push(self.polygon_layers(
+                    view,
+                    chart_config,
+                    series,
+                    pipelines,
+                    column_buffer,
+                    phase,
+                    &mut lookup,
+                )?);
+                continue;
+            }
             // A dense tile matrix names no index column (#648): its layer
             // reads its own columns, so the generic handles are its first
             // value column's.
@@ -490,6 +510,7 @@ impl PrepareContext<'_> {
                 field,
                 mesh,
                 mesh_contour,
+                polygon: None,
                 bar,
                 violin,
                 category_bars,

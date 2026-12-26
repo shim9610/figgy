@@ -81,6 +81,10 @@ pub(crate) const STREAMED_PARALLEL_REASON: crate::RuleKind = crate::RuleKind::St
 /// columns, and its indices are a resident triangle index column.
 pub(crate) const STREAMED_TRI_MESH_REASON: crate::RuleKind = crate::RuleKind::StreamedTriMesh;
 
+/// Why a streamed polygon series is rejected (CLAUDE.md rule 8, #650): a
+/// polygon reads its vertices anywhere in its resident ragged column.
+pub(crate) const STREAMED_POLYGON_REASON: crate::RuleKind = crate::RuleKind::StreamedPolygons;
+
 /// Why a streamed molecule series is rejected (CLAUDE.md rule 8, #560): a
 /// bond reads its two atoms anywhere in the resident columns.
 pub(crate) const STREAMED_MOLECULE_REASON: crate::RuleKind = crate::RuleKind::StreamedMolecule;
@@ -920,6 +924,12 @@ fn stream_draw_phases(
         DataRenderType::Feynman(_) => Err(FiggyError::InvalidSeriesConfig {
             series_id: series.series_id.clone(),
             kind: STREAMED_FEYNMAN_REASON.into(),
+        }
+        .into()),
+        // Nor to polygons (rule 8, #650); a backstop as for meshes.
+        DataRenderType::Polygons(_) => Err(FiggyError::InvalidSeriesConfig {
+            series_id: series.series_id.clone(),
+            kind: STREAMED_POLYGON_REASON.into(),
         }
         .into()),
         // Nor to molecules (rule 8, #560); a backstop as for meshes.
