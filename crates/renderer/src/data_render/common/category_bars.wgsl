@@ -19,7 +19,7 @@
 /// The group a series' bars belong to and how they are laid out.
 ///
 /// CPU twin: `data_render/bar.rs::CategoryBarParamsGpu`
-/// (`#[repr(C)]`, 80 B).
+/// (`#[repr(C)]`, 128 B).
 struct CategoryBarParams {
     /// f32 lane base of this series' category position column.
     positions: u32,
@@ -73,6 +73,14 @@ struct CategoryBarParams {
     /// The series' fill pattern and its colour (#790, §5.37).
     pattern: vec4<f32>,
     pattern_color: vec4<f32>,
+    /// The gap between grouped bars as a share of a bar's slot (#826),
+    /// read when `flags` has `CATEGORY_FLAG_GAP_FRACTION`.
+    gap_fraction: f32,
+    /// `CATEGORY_FLAG_*` bits.
+    flags: u32,
+    /// The value the bars start from (#826), a `(hi, lo)` pair: 0 without
+    /// `BarGroups::baseline`.
+    baseline: vec2<f32>,
 };
 
 const CATEGORY_BAR_MODE_GROUPED: u32 = 0u;
@@ -83,6 +91,25 @@ const CATEGORY_STACK_SERIES: u32 = 0u;
 /// `CategoryBarParams::stack_order`: each category's bars by size, the
 /// smallest magnitude nearest the zero line (#671).
 const CATEGORY_STACK_ASCENDING: u32 = 1u;
+const CATEGORY_BAR_MODE_SUPERIMPOSED: u32 = 3u;
+/// `CategoryBarParams::flags`: the gap is `gap_fraction` of a bar's slot.
+const CATEGORY_FLAG_GAP_FRACTION: u32 = 1u;
+
+/// Whether the group's bars stack, sharing the edges between them.
+fn category_stacks() -> bool {
+    return category_params.mode == CATEGORY_BAR_MODE_STACKED
+        || category_params.mode == CATEGORY_BAR_MODE_PERCENT;
+}
+
+/// The gap between the bars of a slot `span` wide (pixels, or an angle
+/// for a wedge) holding `per_slot` bars: `gap_fraction` of a bar's slot
+/// when the group gives one (#826), else `pixel_gap`.
+fn category_gap(pixel_gap: f32, span: f32, per_slot: f32) -> f32 {
+    if ((category_params.flags & CATEGORY_FLAG_GAP_FRACTION) != 0u) {
+        return clamp(category_params.gap_fraction, 0.0, 1.0) * span / per_slot;
+    }
+    return max(pixel_gap, 0.0);
+}
 /// Vertices per bar: one quad.
 const CATEGORY_BAR_VERTICES: u32 = 6u;
 /// A stack's top that is not exposed shares its edge with the next bar.
@@ -324,10 +351,9 @@ fn category_wedge(resolved: ResolvedBarStyle, position: vec2<f32>, start: vec2<f
     if (!bar_finite(r_start) || !bar_finite(r_end) || !bar_finite(slot_span)) {
         return category_invalid();
     }
-    let grouped = category_params.mode == CATEGORY_BAR_MODE_GROUPED;
     let per_slot = f32(category_params.slots);
     let span = slot_span * clamp(resolved.width_ratio, 0.0, 1.0);
-    let gap = max(resolved.gap_px, 0.0) / ring;
+    let gap = category_gap(resolved.gap_px / ring, span, per_slot);
     let thickness = (span - gap * (per_slot - 1.0)) / per_slot;
     let r_outer = max(r_start, r_end);
     let r_inner = min(r_start, r_end);
@@ -354,7 +380,7 @@ fn category_wedge(resolved: ResolvedBarStyle, position: vec2<f32>, start: vec2<f
     // A stack's shared arcs have one pixel owner, as a stack's shared edges
     // do: the inner arc is the bar's bottom, the outer its top.
     var edges = 0u;
-    if (!grouped) {
+    if (category_stacks()) {
         let start_edge = select(CATEGORY_EDGE_TOP, CATEGORY_EDGE_BOTTOM, outward);
         let end_edge = select(CATEGORY_EDGE_BOTTOM, CATEGORY_EDGE_TOP, outward);
         if (start.x + start.y != 0.0) {
@@ -471,11 +497,16 @@ fn category_bar(row: u32, resolved: ResolvedBarStyle) -> CategoryBar {
         position = category_u32_pair(slot);
     }
     let value = v.x + v.y;
-    if (value == 0.0) {
+    let mode = category_params.mode;
+    // The bars start from the group's baseline (#826), 0 without one.
+    let base = category_params.baseline;
+    let stacked = category_stacks();
+    // A stack skips a zero share; a bar ends where it starts at its
+    // baseline value.
+    if (select(value - (base.x + base.y), value, stacked) == 0.0) {
         return category_invalid();
     }
-    let mode = category_params.mode;
-    var start = vec2<f32>(0.0);
+    var start = base;
     var end = v;
     var exposed = true;
     if (mode == CATEGORY_BAR_MODE_PERCENT) {
@@ -520,7 +551,7 @@ fn category_bar(row: u32, resolved: ResolvedBarStyle) -> CategoryBar {
         // bar above it of the same sign covers the end.
         let place = category_place(row, member, v);
         exposed = place.exposed;
-        start = place.start;
+        start = base + place.start;
         end = start + v;
     }
 
@@ -552,11 +583,10 @@ fn category_bar(row: u32, resolved: ResolvedBarStyle) -> CategoryBar {
     // The category slot along the other axis: the group covers its centred
     // `group_width`, grouped bars side by side `gap_px` apart in series
     // order from the slot's left (or top) edge.
-    let grouped = mode == CATEGORY_BAR_MODE_GROUPED;
     let per_slot = f32(category_params.slots);
     let slot = abs(slot_b - slot_a);
     let span = slot * clamp(resolved.width_ratio, 0.0, 1.0);
-    let gap = max(resolved.gap_px, 0.0);
+    let gap = category_gap(resolved.gap_px, span, per_slot);
     let thickness = (span - gap * (per_slot - 1.0)) / per_slot;
     if (!(thickness > 0.0) || !bar_finite(a) || !bar_finite(b)) {
         return category_invalid();
@@ -574,10 +604,10 @@ fn category_bar(row: u32, resolved: ResolvedBarStyle) -> CategoryBar {
         return category_invalid();
     }
 
-    // Only the exposed end is rounded, on its own side of the zero line.
+    // Only the exposed end is rounded, on its own side of the baseline.
     let r = min(min(max(resolved.finish.x, 0.0), thickness * 0.5), extent * 0.5);
     var radii = vec4<f32>(0.0);
-    let positive_value = value >= 0.0;
+    let positive_value = (end.x - start.x) + (end.y - start.y) >= 0.0;
     if (exposed) {
         if (horizontal) {
             radii = select(vec4<f32>(r, 0.0, 0.0, r), vec4<f32>(0.0, r, r, 0.0), positive_value);
@@ -588,7 +618,7 @@ fn category_bar(row: u32, resolved: ResolvedBarStyle) -> CategoryBar {
     // A shared stack edge has one pixel owner: blending two partial
     // coverages there would let the background through the seam.
     var edges = 0u;
-    if (!grouped) {
+    if (stacked) {
         var start_edge = CATEGORY_EDGE_BOTTOM;
         var end_edge = CATEGORY_EDGE_TOP;
         if (horizontal) {
@@ -598,7 +628,7 @@ fn category_bar(row: u32, resolved: ResolvedBarStyle) -> CategoryBar {
             start_edge = select(CATEGORY_EDGE_TOP, CATEGORY_EDGE_BOTTOM, positive_value);
             end_edge = select(CATEGORY_EDGE_BOTTOM, CATEGORY_EDGE_TOP, positive_value);
         }
-        if (start.x + start.y != 0.0) {
+        if (any(start != base)) {
             edges = edges | start_edge;
         }
         if (!exposed) {

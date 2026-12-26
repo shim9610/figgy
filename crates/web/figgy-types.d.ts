@@ -831,6 +831,10 @@ export interface FiggyBarGroups {
     across_layers?: boolean;
     /** The order of a stack's bars in each category (#671): `"Ascending"` stacks them by size, smallest first. Omitted while `"Series"`. */
     stack_order?: "Series" | "Ascending";
+    /** The value bars start from (#826); 0 when omitted. */
+    baseline?: number;
+    /** The gap as a share of a bar's slot, 0..1 (#826); replaces `bar_gap`. */
+    bar_gap_fraction?: number;
 }
 
 export type FiggyChartArea = FiggyRect;
@@ -1255,7 +1259,8 @@ export type FiggyCategoryBarLabels =
 export type FiggyCategoryBarMode =
     | "Grouped"
     | "Stacked"
-    | "PercentStacked";
+    | "PercentStacked"
+    | "Superimposed";
 
 export interface FiggyCategoryBarOverride {
     target: FiggyCategoryBarTarget;

@@ -423,6 +423,10 @@ rule_kinds! {
         ValueLabelOffset => "a value label offset is finite and at most 4096 px along either axis",
         BarStyle => "invalid bar style",
         BarGroups => "bar groups need a group width in 0.1..=0.95 and a bar gap in 0..=24 px",
+        BarGapFraction => "a bar gap fraction is finite and in 0..1",
+        BarBaseline => "a bar baseline is finite",
+        BarBaselinePercent => "a percent-stacked bar group has no baseline: its stacks run from 0 to 100",
+        RoseBaseline => "a rose's bars start at the centre: a polar chart's bar group has no baseline",
         LineOffsetSteps => "line offset steps must be finite",
         LineOffsetMember => "a line offset member is a non-empty series id, listed once",
         LineOffsetMemberLayer => "a line offset member must be drawn by the chart that lists it",
@@ -2471,6 +2475,19 @@ mod tests {
             (
                 RuleKind::BarGroups,
                 "bar groups need a group width in 0.1..=0.95 and a bar gap in 0..=24 px",
+            ),
+            (
+                RuleKind::BarGapFraction,
+                "a bar gap fraction is finite and in 0..1",
+            ),
+            (RuleKind::BarBaseline, "a bar baseline is finite"),
+            (
+                RuleKind::BarBaselinePercent,
+                "a percent-stacked bar group has no baseline: its stacks run from 0 to 100",
+            ),
+            (
+                RuleKind::RoseBaseline,
+                "a rose's bars start at the centre: a polar chart's bar group has no baseline",
             ),
             (
                 RuleKind::LineOffsetSteps,

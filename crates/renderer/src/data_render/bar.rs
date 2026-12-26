@@ -587,6 +587,14 @@ pub(crate) const CATEGORY_BAR_MODE_STACKED: u32 = 1;
 /// total.
 #[cfg(any(test, feature = "bar"))]
 pub(crate) const CATEGORY_BAR_MODE_PERCENT: u32 = 2;
+/// `CategoryBarParamsGpu::mode`: every bar over the whole slot, from the
+/// baseline, later series in front (#826).
+#[cfg(any(test, feature = "bar"))]
+pub(crate) const CATEGORY_BAR_MODE_SUPERIMPOSED: u32 = 3;
+/// `CategoryBarParamsGpu::flags`: the gap is `gap_fraction` of a bar's
+/// slot (#826).
+#[cfg(any(test, feature = "bar"))]
+pub(crate) const CATEGORY_FLAG_GAP_FRACTION: u32 = 1;
 
 /// The group one category bar series belongs to and its layout: what the
 /// category bar fragment reads beside `Transform`, `Style`, the override
@@ -653,6 +661,14 @@ pub struct CategoryBarParamsGpu {
     pub pattern: [f32; 4],
     /// The pattern's premultiplied colour when `pattern[3]` is 1.
     pub pattern_color: [f32; 4],
+    /// The gap between grouped bars as a share of a bar's slot (#826),
+    /// read with [`CATEGORY_FLAG_GAP_FRACTION`].
+    pub gap_fraction: f32,
+    /// `CATEGORY_FLAG_*` bits.
+    pub flags: u32,
+    /// The value the bars start from (#826) as a `(hi, lo)` pair; 0 for
+    /// none.
+    pub baseline: [f32; 2],
 }
 
 /// [`CategoryBarParamsGpu::stack_order`]: series order.
@@ -663,7 +679,7 @@ pub const CATEGORY_STACK_SERIES: u32 = 0;
 #[cfg(any(test, feature = "bar"))]
 pub const CATEGORY_STACK_ASCENDING: u32 = 1;
 
-const _: () = assert!(std::mem::size_of::<CategoryBarParamsGpu>() == 112);
+const _: () = assert!(std::mem::size_of::<CategoryBarParamsGpu>() == 128);
 
 #[cfg(feature = "bar")]
 impl CategoryBarParamsGpu {

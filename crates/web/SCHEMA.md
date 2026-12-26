@@ -1172,8 +1172,8 @@ figgy-model 0.12.1 and earlier ignore the key.
 }
 ```
 
-`mode`는 `"Grouped"`·`"Stacked"`·`"PercentStacked"`, `direction`은 `"Vertical"`·`"Horizontal"`이다.
-`group_width`는 0.1~0.95, `bar_gap`은 0~24 논리 픽셀이다. `across_layers`(기본 `false`, 생략)를 `true`로 두면 오버레이 막대도 기본 레이어 막대와 같은 칸 배치를 함께 써서 왼쪽 축과 오른쪽 축의 막대가 나란히 선다. `stack_order`(기본 `"Series"`, 생략)를 `"Ascending"`으로 두면 쌓은 막대를 범주마다 크기 순서로 쌓는다(#671). 시리즈의 `letter`(문자 하나, 생략 가능)는 막대마다 그 글자를 막대 크기로 늘여 그린다(서열 로고). `cross_at`은 수직인 축(위·아래 축은 `left_y`,
+`mode`는 `"Grouped"`·`"Stacked"`·`"PercentStacked"`·`"Superimposed"`(#826, 모든 시리즈를 칸 전체 폭으로 기준값에서 겹쳐 그리며 뒤 시리즈가 앞에 온다), `direction`은 `"Vertical"`·`"Horizontal"`이다.
+`group_width`는 0.1~0.95, `bar_gap`은 0~24 논리 픽셀이다. `baseline`(#826, 생략하면 0)은 막대가 시작하는 값이고 비율 쌓기와 극좌표 차트에서는 거부한다. `bar_gap_fraction`(#826, 생략 가능)은 막대 한 칸에 대한 간격 비율(0 이상 1 미만)이며 값이 있으면 `bar_gap` 대신 쓴다. `across_layers`(기본 `false`, 생략)를 `true`로 두면 오버레이 막대도 기본 레이어 막대와 같은 칸 배치를 함께 써서 왼쪽 축과 오른쪽 축의 막대가 나란히 선다. `stack_order`(기본 `"Series"`, 생략)를 `"Ascending"`으로 두면 쌓은 막대를 범주마다 크기 순서로 쌓는다(#671). 시리즈의 `letter`(문자 하나, 생략 가능)는 막대마다 그 글자를 막대 크기로 늘여 그린다(서열 로고). `cross_at`은 수직인 축(위·아래 축은 `left_y`,
 왼쪽·오른쪽 축은 `bottom_x`)의 값이며 유한해야 한다. 가로 막대의 범주 축은 `inverted`로 뒤집어 첫 범주를
 위에 둘 수 있다. 선택한 막대의 `selectionDetails()`에는 `category_id`, `category_label`, `value`,
 `direction`, `mode`가 더해지고, `stepSelection(dx, dy)`는 범주 축 방향의 값으로 범주를, 다른 값으로

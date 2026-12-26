@@ -667,10 +667,13 @@ pub(crate) fn category_bar_value_extent_measured(
             s.render_type.category_bars().is_some() && config.layer_of_series(&s.series_id) == layer
         })
     };
+    // The bars start from the baseline (#826), 0 without one: the range
+    // takes it in.
+    let base = groups.effective_baseline();
     let zero = FitExtent {
-        min: 0.0,
-        max: 0.0,
-        min_positive: None,
+        min: base,
+        max: base,
+        min_positive: (base > 0.0).then_some(base),
     };
     let mut extent = FitExtent::EMPTY;
     if members().next().is_none() {
@@ -678,7 +681,7 @@ pub(crate) fn category_bar_value_extent_measured(
     }
     extent.union(&zero);
     match groups.mode {
-        CategoryBarMode::Grouped => {
+        CategoryBarMode::Grouped | CategoryBarMode::Superimposed => {
             for item in members() {
                 extent.union(&Chart::slot_extent(
                     pool,
@@ -707,8 +710,9 @@ pub(crate) fn category_bar_value_extent_measured(
                 };
             }
             if let Some([min, max]) = measured {
-                stack.min = min.min(0.0);
-                stack.max = max.max(0.0);
+                // The measured stacks run from 0: they start at the base.
+                stack.min = base + min.min(0.0);
+                stack.max = base + max.max(0.0);
             }
             extent.union(&stack);
         }

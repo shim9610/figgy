@@ -942,10 +942,12 @@ Consequences:
 ### `BarGroups` (`Config::bar_groups`)
 | Field | Type | Meaning |
 |---|---|---|
-| `mode` | `CategoryBarMode` | `Grouped` (side by side in series order), `Stacked` (positive and negative values stack away from zero independently) or `PercentStacked` (shares of the category total, `0..=100`; negative values are rejected) |
+| `mode` | `CategoryBarMode` | `Grouped` (side by side in series order), `Stacked` (positive and negative values stack away from zero independently) `PercentStacked` (shares of the category total, `0..=100`; negative values are rejected) or `Superimposed` (#826: every series over the whole slot from the baseline, in series order, a later series in front and winning the pick where bars overlap; value labels go outside as for grouped bars) |
 | `direction` | `CategoryBarDirection` | `Vertical`: categories on `bottom_x`, values on `left_y`; `Horizontal`: categories on `left_y`, values on `bottom_x` (base panel only). On a polar chart the bars are a rose ([POLAR.md](POLAR.md#roses-polar-bars)): `Vertical` only, the categories on the angle axis and the values on the radius |
 | `group_width` | f32 | Share of a category slot the bars of the slot cover, `0.1..=0.95` (default 0.7) |
 | `bar_gap` | f32 | Logical pixels between grouped bars, `0..=24` (default 3) |
+| `baseline` | `Option<f64>` | The value bars start from (#826): grouped and superimposed bars run from it to their values, up or down, stacks stack away from it, and the fitted range takes it in. Finite; `BarBaselinePercent` on a percent stack, `RoseBaseline` on a polar chart. `None` (default, omitted) is 0 |
+| `bar_gap_fraction` | `Option<f32>` | The gap between grouped bars as a share of a bar's slot (the group width over its bars), `0..1` (`BarGapFraction`), so the bars keep their look at any plot size (#826). Replaces `bar_gap` when set; `None` (default, omitted) keeps the pixel gap |
 | `across_layers` | bool | `true`: the chart's overlays count their bars into the same slots as the base layer's, so bars on the left and the right Y axis stand side by side (#770); `false` (default, omitted): each layer places its own |
 | `stack_order` | `StackOrder` | The order of a `Stacked` or `PercentStacked` group's bars in each category (#671): `Series` (default, omitted) or `Ascending`, by size with the smallest magnitude nearest zero, as a sequence logo stacks its letters. The renderer orders the bars on every draw; a grouped layer ignores it |
 
@@ -2262,10 +2264,12 @@ pub struct Config {
 ### `BarGroups` (`Config::bar_groups`)
 | 필드 | 타입 | 의미 |
 |---|---|---|
-| `mode` | `CategoryBarMode` | `Grouped`(시리즈 순서대로 나란히), `Stacked`(양수와 음수를 0에서부터 따로 쌓음), `PercentStacked`(범주 합계에 대한 비율, `0..=100`, 음수는 거부) |
+| `mode` | `CategoryBarMode` | `Grouped`(시리즈 순서대로 나란히), `Stacked`(양수와 음수를 0에서부터 따로 쌓음), `PercentStacked`(범주 합계에 대한 비율, `0..=100`, 음수는 거부), `Superimposed`(#826, 모든 시리즈를 칸 전체 폭으로 기준값에서부터 시리즈 순서대로 겹쳐 그린다. 뒤 시리즈가 앞에 오고, 겹친 곳의 선택도 앞 막대가 받는다. 값 라벨은 묶음 막대처럼 바깥에 놓인다) |
 | `direction` | `CategoryBarDirection` | `Vertical`은 범주가 `bottom_x`, 값이 `left_y`, `Horizontal`은 범주가 `left_y`, 값이 `bottom_x`(기본 패널에서만). 극좌표 차트에서는 막대가 로즈([POLAR.md](POLAR.md#로즈극좌표-막대))가 되며 `Vertical`만 허용한다 |
 | `group_width` | f32 | 범주 칸에서 막대 묶음이 차지하는 비율, `0.1..=0.95`(기본 0.7) |
 | `bar_gap` | f32 | 묶음 안 막대 사이의 논리 픽셀, `0..=24`(기본 3) |
+| `baseline` | `Option<f64>` | 막대가 시작하는 값(#826). 묶음·겹침 막대는 이 값에서 자기 값까지 위나 아래로 뻗고, 쌓기 막대는 이 값에서부터 쌓으며, 자동 범위도 이 값을 포함한다. 유한해야 하며 비율 쌓기에서는 `BarBaselinePercent`, 극좌표 차트에서는 `RoseBaseline`으로 거부한다. `None`(기본, 생략)은 0이다 |
+| `bar_gap_fraction` | `Option<f32>` | 묶음 막대 사이 간격을 막대 한 칸(묶음 폭을 막대 수로 나눈 폭)에 대한 비율로 준다. `0..1`(`BarGapFraction`)이라서 플롯 크기가 바뀌어도 막대 모양이 그대로다(#826). 값이 있으면 `bar_gap` 대신 쓰고, `None`(기본, 생략)이면 픽셀 간격을 쓴다 |
 | `across_layers` | bool | `true`면 차트의 오버레이 막대도 기본 레이어 막대와 같은 칸 배치를 함께 써서 왼쪽 축과 오른쪽 축의 막대가 나란히 선다(#770). `false`(기본, 생략)면 레이어마다 따로 배치한다 |
 | `stack_order` | `StackOrder` | `Stacked`·`PercentStacked` 묶음에서 범주마다 막대를 쌓는 순서(#671). `Series`(기본, 생략)는 시리즈 순서, `Ascending`은 크기 순서로 절댓값이 가장 작은 막대를 0에 가장 가깝게 둔다(서열 로고처럼). 렌더러가 그릴 때마다 순서를 정하며 `Grouped` 레이어는 무시한다 |
 

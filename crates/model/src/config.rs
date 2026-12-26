@@ -1506,6 +1506,9 @@ impl Config {
             bar_gap,
             // A switch, not a pixel dim.
             across_layers: _,
+            // A value and a share of the slot, not pixel dims (#826).
+            baseline: _,
+            bar_gap_fraction: _,
         }) = bar_groups.as_mut()
         {
             *bar_gap *= s;

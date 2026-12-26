@@ -876,6 +876,8 @@ impl Config {
             group_width: chart.group_width,
             bar_gap: chart.bar_gap,
             across_layers: false,
+            baseline: None,
+            bar_gap_fraction: None,
         });
 
         let mut series = Vec::with_capacity(chart.series.len());
@@ -1342,6 +1344,8 @@ impl Config {
             group_width: chart.group_width,
             bar_gap: chart.box_gap,
             across_layers: false,
+            baseline: None,
+            bar_gap_fraction: None,
         });
         let sizes = chart.resolved_text_sizes();
         let text = |s: &str| {
@@ -2033,6 +2037,8 @@ mod tests {
                 group_width: 0.5,
                 bar_gap: 6.0,
                 across_layers: false,
+                baseline: None,
+                bar_gap_fraction: None,
             })
         );
     }
@@ -2481,6 +2487,8 @@ mod box_tests {
                 group_width: 0.5,
                 bar_gap: 6.0,
                 across_layers: false,
+                baseline: None,
+                bar_gap_fraction: None,
             })
         );
     }
