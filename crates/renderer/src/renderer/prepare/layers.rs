@@ -120,6 +120,8 @@ struct FieldLayers<'a> {
     mesh_contour: Option<data_render::tri_mesh::ColumnTriMeshLayer<'a>>,
     surface: Option<data_render::surface_mesh::ColumnSurfaceLayer<'a>>,
     selected_surface: Option<data_render::surface_mesh::ColumnSurfaceLayer<'a>>,
+    /// The patches of the rows a row set highlights (#651).
+    highlighted_surface: Option<data_render::surface_mesh::ColumnSurfaceLayer<'a>>,
     floor: Option<data_render::surface_mesh::ColumnSurfaceLayer<'a>>,
     contour: Option<data_render::ColumnContourLayer<'a>>,
 }
@@ -398,6 +400,7 @@ impl PrepareContext<'_> {
                 mesh_contour,
                 surface,
                 selected_surface,
+                highlighted_surface,
                 floor,
                 contour,
             } = self.field_layers(&s)?;
@@ -479,6 +482,7 @@ impl PrepareContext<'_> {
                 energy_levels: None,
                 surface,
                 selected_surface,
+                highlighted_surface,
                 floor,
                 region,
             });

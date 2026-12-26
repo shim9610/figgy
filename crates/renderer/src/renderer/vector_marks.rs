@@ -1280,6 +1280,7 @@ impl Renderer {
                 || s.surface.is_some()
                 || s.floor.is_some()
                 || s.selected_surface.is_some()
+                || s.highlighted_surface.is_some()
                 || s.region.is_some()
                 || s.category_bars.as_ref().is_some_and(|l| !bar_kind(l.kind))
                 || s.contour.is_some()

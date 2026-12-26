@@ -3218,3 +3218,66 @@ fn a_wide_3d_chart_draws_its_colour_bar_next_to_the_box() {
         }
     }
 }
+
+/// A row set highlights a surface's samples and a mesh surface's triangles
+/// (#651) as the same sample or triangle picked, at 1x and 2x; a set of
+/// several rows draws the patch of each.
+#[test]
+fn highlighted_rows_draw_as_picked_patches_in_3d() {
+    let mut r = renderer();
+    upload_grid(&mut r, 21, 17, ridge);
+    let chart = renderer::Chart::new(chart_3d());
+    let surface = [surface_series(21, Shading::Interpolated, None)];
+    harness::assert_highlight_draws_as_picked(
+        &mut r,
+        &chart,
+        &surface,
+        "ridge",
+        &[3 * 21 + 10],
+        harness::RowRefs::Cells { x_cells: 21 },
+    );
+    const N: usize = 11;
+    upload_mesh(&mut r, N, ridge);
+    let mesh = [mesh_surface_series(None, true, None)];
+    harness::assert_highlight_draws_as_picked(
+        &mut r,
+        &chart,
+        &mesh,
+        "mesh",
+        &[lower_triangle(5, 1, N) as u32],
+        harness::RowRefs::Triangles,
+    );
+    let mut draw = |series: &SeriesConfig, rows: &[u32]| {
+        r.upsert_row_set(
+            "set",
+            &renderer::RowSetSource {
+                rows: &rows.to_vec(),
+            },
+        )
+        .unwrap();
+        let linked = [series.clone().with_highlight_rows(Some("set".into()))];
+        export(&mut r, chart.config(), &linked, 1.0).rgba
+    };
+    for (series, rows) in [
+        (&surface[0], [3 * 21 + 10, 12 * 21 + 4]),
+        (
+            &mesh[0],
+            [
+                lower_triangle(5, 1, N) as u32,
+                lower_triangle(2, 7, N) as u32,
+            ],
+        ),
+    ] {
+        let both = draw(series, &rows);
+        assert!(
+            both != draw(series, &rows[..1]),
+            "{}: the second row draws",
+            series.series_id
+        );
+        assert!(
+            both != draw(series, &rows[1..]),
+            "{}: the first row draws",
+            series.series_id
+        );
+    }
+}

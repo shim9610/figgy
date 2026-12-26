@@ -30,6 +30,9 @@ pub struct SeriesLayers<'a> {
     /// The picked sample's patch of the surface, or a mesh's picked
     /// triangle, in the live highlight slot.
     pub selected_surface: Option<super::surface_mesh::ColumnSurfaceLayer<'a>>,
+    /// The patches of the rows a row set highlights (#651), under the
+    /// picked one.
+    pub highlighted_surface: Option<super::surface_mesh::ColumnSurfaceLayer<'a>>,
     /// A ternary series' region fill, drawn into the panel composite's
     /// stencil attachment before every series' fill and body
     /// (`issue_series_regions`), never by `issue_series_data`.
@@ -106,6 +109,7 @@ impl SeriesLayers<'_> {
             surface: None,
             floor: None,
             selected_surface: None,
+            highlighted_surface: None,
             region: None,
             bar: None,
             violin: None,
@@ -666,6 +670,9 @@ pub(crate) fn set_segment_slots(
 pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &SeriesLayers<'_>) {
     // The picked surface sample's patch (or a mesh's picked triangle, #210),
     // over whatever is in front of it (#49 D4): the live slot has no depth.
+    if let Some(patch) = &series.highlighted_surface {
+        super::surface_mesh::issue_surface_layer(pass, patch);
+    }
     if let Some(patch) = &series.selected_surface {
         super::surface_mesh::issue_surface_layer(pass, patch);
     }

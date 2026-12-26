@@ -130,6 +130,8 @@ struct SurfaceVertex {
     t: vec3<f32>,
     normal: vec3<f32>,
     valid: bool,
+    /// The picked patch's sample, which `vs_selected` passes on.
+    picked: vec2<u32>,
 };
 
 fn surface_vertex(quad_index: u32, vertex: u32) -> SurfaceVertex {
@@ -214,15 +216,30 @@ fn surface_picked_ij() -> vec2<u32> {
 
 /// The picked sample's patch: the halves of the up to four quads around it
 /// nearest the sample, instance `k` the quad at offset `(k % 2, k / 2)` left
-/// and below of it.
+/// and below of it. A highlight (#651, the style marked
+/// `SELECTION_ROWS_SHAPE`) draws the patch of row `rows[k / 4]` of its row
+/// set, at `(row % x_cells, row / x_cells)` (`x_cells` in `style.dash_len`),
+/// with instance `k % 4` of it.
 fn surface_selected_vertex(k: u32, vertex: u32) -> SurfaceVertex {
     var none: SurfaceVertex;
     none.valid = false;
-    if (surface.picked_c == SURFACE_NO_PICK) {
-        return none;
+    var ij = vec2<u32>(0u);
+    var part = k;
+    if (style.shape_id == SELECTION_ROWS_SHAPE) {
+        let x_cells = style.dash_len;
+        if (x_cells == 0u) {
+            return none;
+        }
+        let row = bitcast<u32>(field_pool[bitcast<u32>(style.cap_half_px) + k / 4u]);
+        ij = vec2<u32>(row % x_cells, row / x_cells);
+        part = k % 4u;
+    } else {
+        if (surface.picked_c == SURFACE_NO_PICK) {
+            return none;
+        }
+        ij = surface_picked_ij();
     }
-    let ij = surface_picked_ij();
-    let offset = vec2<u32>(k % 2u, k / 2u);
+    let offset = vec2<u32>(part % 2u, part / 2u);
     if (ij.x + offset.x == 0u || ij.y + offset.y == 0u) {
         return none;
     }
@@ -231,7 +248,9 @@ fn surface_selected_vertex(k: u32, vertex: u32) -> SurfaceVertex {
     if (quad.x >= q.x || quad.y >= q.y) {
         return none;
     }
-    return surface_vertex(quad.x + quad.y * q.x, vertex);
+    var v = surface_vertex(quad.x + quad.y * q.x, vertex);
+    v.picked = ij;
+    return v;
 }
 
 /// Whether the fragment lies in the patch (the half of its quad nearest the
@@ -239,7 +258,7 @@ fn surface_selected_vertex(k: u32, vertex: u32) -> SurfaceVertex {
 /// patch's border.
 fn surface_patch(in: SurfaceOut) -> SurfacePatch {
     var out: SurfacePatch;
-    let corner = vec2<f32>(surface_picked_ij()) - vec2<f32>(in.quad);
+    let corner = vec2<f32>(in.picked) - vec2<f32>(in.quad);
     let d = abs(in.frac.xy - corner);
     let fw = max(fwidth(in.frac.xy), vec2<f32>(1e-6));
     out.inside = d.x <= 0.5 && d.y <= 0.5;

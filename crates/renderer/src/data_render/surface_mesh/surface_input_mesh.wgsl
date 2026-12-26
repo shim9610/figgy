@@ -69,6 +69,8 @@ struct SurfaceVertex {
     t: vec3<f32>,
     normal: vec3<f32>,
     valid: bool,
+    /// The picked patch's sample, which `vs_selected` passes on.
+    picked: vec2<u32>,
 };
 
 fn surface_vertex(tri: u32, vertex: u32) -> SurfaceVertex {
@@ -142,6 +144,15 @@ fn surface_pick_ids(in: SurfaceOut) -> vec4<u32> {
 fn surface_selected_vertex(k: u32, vertex: u32) -> SurfaceVertex {
     var none: SurfaceVertex;
     none.valid = false;
+    // A highlight (#651, the style marked `SELECTION_ROWS_SHAPE`): instance
+    // `k` is triangle `rows[k]` of its row set.
+    if (style.shape_id == SELECTION_ROWS_SHAPE) {
+        let tri = bitcast<u32>(field_pool[bitcast<u32>(style.cap_half_px) + k]);
+        if (tri >= mesh_triangle_count()) {
+            return none;
+        }
+        return surface_vertex(tri, vertex);
+    }
     if (k != 0u || surface.picked_c == SURFACE_NO_PICK) {
         return none;
     }

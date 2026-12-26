@@ -18,6 +18,7 @@ pub(in crate::renderer) struct PreparedSeries {
     pub(in crate::renderer) surface: Option<PreparedSurfaceLayer>,
     pub(in crate::renderer) floor: Option<PreparedSurfaceLayer>,
     pub(in crate::renderer) selected_surface: Option<PreparedSurfaceLayer>,
+    pub(in crate::renderer) highlighted_surface: Option<PreparedSurfaceLayer>,
     pub(in crate::renderer) region: Option<PreparedTernaryRegionLayer>,
     pub(in crate::renderer) bar: Option<PreparedBarLayer>,
     pub(in crate::renderer) violin: Option<PreparedCategoryBarLayer>,
@@ -299,6 +300,7 @@ impl PreparedSeries {
             surface: layers.surface.map(PreparedSurfaceLayer::own),
             floor: layers.floor.map(PreparedSurfaceLayer::own),
             selected_surface: layers.selected_surface.map(PreparedSurfaceLayer::own),
+            highlighted_surface: layers.highlighted_surface.map(PreparedSurfaceLayer::own),
             region: layers.region.map(PreparedTernaryRegionLayer::own),
             field: layers.field.map(|layer| PreparedFieldLayer {
                 pipeline: layer.pipeline.clone(),
@@ -466,6 +468,10 @@ impl PreparedSeries {
             floor: self.floor.as_ref().map(PreparedSurfaceLayer::borrow),
             selected_surface: self
                 .selected_surface
+                .as_ref()
+                .map(PreparedSurfaceLayer::borrow),
+            highlighted_surface: self
+                .highlighted_surface
                 .as_ref()
                 .map(PreparedSurfaceLayer::borrow),
             region: self.region.as_ref().map(PreparedTernaryRegionLayer::borrow),

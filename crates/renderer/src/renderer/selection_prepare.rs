@@ -116,6 +116,7 @@ impl<'a> SelectionLayers<'a> {
             energy_levels: None,
             surface: None,
             selected_surface: None,
+            highlighted_surface: None,
             floor: None,
             region: None,
         }
