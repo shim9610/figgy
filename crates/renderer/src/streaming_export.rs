@@ -215,6 +215,7 @@ impl Renderer {
                 view: &chart_view,
                 chart_config: &config,
                 series: &series,
+                bar_slots: BarSlotScope::Panel,
             }],
             // Streaming keeps its plain contour pass (rule 8).
             None,
@@ -231,6 +232,7 @@ impl Renderer {
                 view: &chart_view,
                 chart_config: &config,
                 series: &series,
+                bar_slots: BarSlotScope::Panel,
             }],
         );
         let transfer = StreamTransfer::new(&self.device, format, sample_count)?;

@@ -294,6 +294,10 @@ rule_kinds! {
         CategoryGroupOverlap => "category groups run in axis order without overlapping",
         CategoryGroupLabel => "invalid category group label",
         CategoryGroupOffset => "invalid category group offset",
+        ExtraTicksAxis => "extra ticks are drawn on linear and logarithmic axes of a rectangular chart, not on a categorical, probability, Web Mercator or timestamp axis or the colourbar",
+        ExtraTickValue => "an extra tick needs a finite value",
+        ExtraTickText => "an extra tick's text is out of the rich text limits",
+        StreamedExtraTicks => "extra ticks are not drawn on a streamed chart; streamed sources are not supported",
         BreakCategorical => "a categorical axis cannot be broken",
         BreakCount => "an axis can cut out at most three ranges",
         BreakRange => "a cut range needs finite bounds with from < to",
@@ -361,6 +365,7 @@ rule_kinds! {
         BarLabel => "a bar label is one line of at most 160 characters",
         BarOverride => "a bar override names a category of the axis and its own series, once",
         HorizontalBarsOnOverlay => "horizontal category bars cannot sit on an overlay layer: its own axis is a value axis on y",
+        BarLayersOwnX => "bars counted across layers need every layer that holds them on the chart's X axis: an overlay with its own X axis has categories of its own",
         RoseDirection => "a rose fans its bars around the centre: the group direction on a polar chart is vertical",
         CategoryBarsAxis => "category bars need a categorical axis: bottom_x for vertical bars, left_y for horizontal ones",
         CategoryBarsValueAxis => "category bars need a linear numeric value axis",
@@ -1863,6 +1868,22 @@ mod tests {
                 "invalid category group offset",
             ),
             (
+                RuleKind::ExtraTicksAxis,
+                "extra ticks are drawn on linear and logarithmic axes of a rectangular chart, not on a categorical, probability, Web Mercator or timestamp axis or the colourbar",
+            ),
+            (
+                RuleKind::ExtraTickValue,
+                "an extra tick needs a finite value",
+            ),
+            (
+                RuleKind::ExtraTickText,
+                "an extra tick's text is out of the rich text limits",
+            ),
+            (
+                RuleKind::StreamedExtraTicks,
+                "extra ticks are not drawn on a streamed chart; streamed sources are not supported",
+            ),
+            (
                 RuleKind::BreakCategorical,
                 "a categorical axis cannot be broken",
             ),
@@ -2117,6 +2138,10 @@ mod tests {
             (
                 RuleKind::HorizontalBarsOnOverlay,
                 "horizontal category bars cannot sit on an overlay layer: its own axis is a value axis on y",
+            ),
+            (
+                RuleKind::BarLayersOwnX,
+                "bars counted across layers need every layer that holds them on the chart's X axis: an overlay with its own X axis has categories of its own",
             ),
             (
                 RuleKind::RoseDirection,

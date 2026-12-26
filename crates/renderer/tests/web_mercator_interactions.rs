@@ -254,6 +254,7 @@ fn annotations_place_and_round_trip_on_a_web_mercator_axis() {
                     .with_color(BLUE)
                     .with_width(3.0),
                 label: None,
+                below: false,
             }),
         ];
         for scale in [1.0f32, 2.0] {

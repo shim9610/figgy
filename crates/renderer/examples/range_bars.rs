@@ -398,6 +398,7 @@ fn timeline(r: &mut Renderer, out: &Path) -> Result {
         value: today,
         style: line(red, 1.5),
         label: Some(RichText::plain("Today", red, 14.0, font)),
+        below: false,
     }));
 
     let mut chart = Chart::sized(1200, 640).with_title("Release plan");

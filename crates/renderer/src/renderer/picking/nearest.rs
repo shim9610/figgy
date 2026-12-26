@@ -141,7 +141,11 @@ impl Renderer {
             // base panel when the document fell back to it.
             let layer = drawn_as.unwrap_or(layer);
             let inputs = layer_pick_inputs(&displayed, layer, &series)?;
-            let plan = PickChartPlan::new(&inputs.panel, &inputs.series)?;
+            let plan = PickChartPlan::new_in(
+                &inputs.panel,
+                &inputs.series,
+                BarSlotScope::Declared(&displayed, &series),
+            )?;
             let first_member = inputs.series.len() - inputs.member_count();
             for descriptor in plan.descriptors {
                 // A line offset member is placed where its own panel draws

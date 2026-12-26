@@ -874,6 +874,7 @@ impl Config {
             direction: chart.direction,
             group_width: chart.group_width,
             bar_gap: chart.bar_gap,
+            across_layers: false,
         });
 
         let mut series = Vec::with_capacity(chart.series.len());
@@ -1337,6 +1338,7 @@ impl Config {
             },
             group_width: chart.group_width,
             bar_gap: chart.box_gap,
+            across_layers: false,
         });
         let sizes = chart.resolved_text_sizes();
         let text = |s: &str| {
@@ -2026,6 +2028,7 @@ mod tests {
                 direction: CategoryBarDirection::Horizontal,
                 group_width: 0.5,
                 bar_gap: 6.0,
+                across_layers: false,
             })
         );
     }
@@ -2472,6 +2475,7 @@ mod box_tests {
                 direction: CategoryBarDirection::Horizontal,
                 group_width: 0.5,
                 bar_gap: 6.0,
+                across_layers: false,
             })
         );
     }

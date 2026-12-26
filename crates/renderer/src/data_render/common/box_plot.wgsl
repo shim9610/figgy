@@ -232,7 +232,7 @@ fn box_slot(position: vec2<f32>, at: vec2<f32>, resolved: ResolvedBarStyle) -> B
     }
     let slot_a = slot.x;
     let slot_b = slot.y;
-    let m = category_member(slot_a, slot_b, category_params.members, category_params.member, resolved.width_ratio, resolved.gap_px);
+    let m = category_member(slot_a, slot_b, category_params.slots, category_params.slot, resolved.width_ratio, resolved.gap_px);
     if (m.x < 0.5) {
         return out;
     }

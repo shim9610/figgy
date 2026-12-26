@@ -859,6 +859,8 @@ impl Config {
                 // The hidden left axis carries the segment table through
                 // `hidden_axis` below.
                 genomic: _,
+                // The hidden left axis draws no ticks.
+                extra_ticks: _,
             } = left_y;
             let mut left = hidden_axis(followed_y, crate::defaults::axis_options_y());
             left.out_margin = *out_margin;
@@ -1145,6 +1147,8 @@ fn hidden_colorbar(bar: &ColorBarOptions) -> ColorBarOptions {
         category_bands: _,
         // A colourbar axis is never genomic (validation refuses it).
         genomic: _,
+        // The hidden colourbar draws no ticks.
+        extra_ticks: _,
     } = axis;
     let mut hidden = crate::defaults::color_bar_options();
     hidden.visible = false;
@@ -1217,6 +1221,8 @@ fn copy_axis_range(from: &AxisOptions, to: &mut AxisOptions) {
         category_bands: _,
         // The segment table is part of the mapping (#645), like the cuts.
         genomic,
+        // Chosen ticks are ticks too (#772): linked axes place the same.
+        extra_ticks,
     } = from;
     to.scale = scale.clone();
     to.min = *min;
@@ -1225,6 +1231,7 @@ fn copy_axis_range(from: &AxisOptions, to: &mut AxisOptions) {
     to.major_spacing = *major_spacing;
     to.minor_count = *minor_count;
     to.log_ticks = *log_ticks;
+    to.extra_ticks.clone_from(extra_ticks);
     // A category's own label offset (#309) is the chart's own style, like
     // `label_style`: each member keeps its offset for the same category id.
     let kept = to.categories.take();
@@ -1303,6 +1310,8 @@ fn same_axis_range(a: &AxisOptions, b: &AxisOptions) -> bool {
             category_bands: _,
             // The segment table is part of the mapping (#645).
             genomic,
+            // Ticks, not the range: they travel with the edited range.
+            extra_ticks: _,
         } = axis;
         (
             scale.clone(),
@@ -1373,6 +1382,8 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         // The segment table places the data (#645): part of the transform
         // the hidden axis carries.
         genomic,
+        // A hidden axis draws no ticks.
+        extra_ticks: _,
     } = axis;
     let AxisOptions {
         scale: _,
@@ -1401,6 +1412,7 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         unit: _,
         category_bands: _,
         genomic: _,
+        extra_ticks: _,
     } = template;
     let (min, max) = axis.data_range();
     with_hidden_text(AxisOptions {
@@ -1430,6 +1442,7 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         unit: None,
         category_bands: None,
         genomic: genomic.clone(),
+        extra_ticks: Vec::new(),
     })
 }
 

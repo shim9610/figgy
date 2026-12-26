@@ -70,6 +70,7 @@ pub struct Config {
 | `breaks` | `Option<AxisBreaks>` | Ranges cut out of the axis ([#200](https://github.com/shim9610/figgy/issues/200)): see [`AxisBreaks`](#axisbreaks). `None` (default, omitted from JSON) draws the axis whole. Allowed on `bottom_x`, `left_y` and an overlay's `x_axis` and `y_axis` of a rectangular chart; `top_x` and `right_y` take their partner's cuts at the same fractions of their own range when drawn (`layout::mirrored_breaks`), and a colourbar axis, a polar, ternary, 3D or parallel chart refuse them. The range helpers and a view state keep it, and a subplot link copies it with the range |
 | `unit` | `Option<AxisUnit>` | The unit the axis prints its values in ([#273](https://github.com/shim9610/figgy/issues/273)): `AxisUnit { scale, offset }`, a tick label reads `scale * value + offset`, so 16-bit ADC counts print as volts (`scale = 5/32768`) or kelvin as degrees Celsius (`offset = -273.15`) while the data stays raw. `min`, `max`, `breaks`, `cross_at`, annotations and picks stay in data units. The ticks are planned in shown units over `[scale·min + offset, scale·max + offset]` (`AxisOptions::shown_range`), so the labels are round numbers after the conversion (`0, 0.5, 1.0 V`), and each tick sits at `(shown − offset) / scale`; a negative scale prints values that decrease along the axis. `major_spacing` is read in shown units, and the range helpers, `auto_ticks` and a view state choose it for the shown range. The label format applies to the shown value; a log axis walks decades of the shown value. `scale` must be finite and non-zero and `offset` finite; a log axis takes only `offset = 0` and `scale > 0`; a probability axis, an axis with `Timestamp` labels and a categorical axis refuse a unit (`RuleKind::AxisUnit*`). A subplot link copies it with the tick spacing. `None` (default, omitted from JSON) prints the data values. `AxisOptions::unit(scale, offset)` (`helpers`) sets it |
 | `category_bands` | `Option<CategoryBands>` | Bands across the plot behind alternate categories (#357), for row striping: `CategoryBands { fill, every }` with `every: CategoryBandEvery::Alternate` (indices 1, 3, 5, …; the first row stays clear). Drawn on a categorical `bottom_x` or `left_y` of a rectangular chart, under the grid and the data; any other axis draws none. A `fill` channel outside `0..=1` is refused (`CategoryBandsFill`). No count limit. `None` (default, omitted from JSON) draws no bands |
+| `extra_ticks` | `Vec<ExtraTick>` | Ticks at chosen values (#772), on top of the walked ones: `ExtraTick { value, text, mark, grid }` (`ExtraTick::new(value)`, `with_text`, `with_mark`, `with_grid`). An extra tick at a walked tick's value (within `1e-9` of the spacing) replaces it; `text: None` prints the value in the axis' format, an empty text draws no label (so it hides one label); `mark` and `grid` (both `true` by default) switch its tick mark and its major grid line. Its label is always kept and a walked label that crowds it is left out; `fit_layout` measures it. A value outside the range, in a cut or not positive on a log axis is not drawn. Linear and logarithmic axes of a rectangular chart only: a categorical, genomic, probability, Web Mercator or timestamp axis, the colourbar and non-Cartesian charts refuse a non-empty list (`ExtraTicksAxis`); a non-finite value is `ExtraTickValue`, a text out of the rich text limits `ExtraTickText`; a streamed series on such a chart is `StreamedExtraTicks`. No count limit. Empty (default, omitted from JSON) adds none |
 
 <a id="axisbreaks"></a>
 ### `AxisBreaks`
@@ -475,7 +476,7 @@ Overlay elements are addressed as `DecorationId::Overlay { layer, inner }`
 
 | `AnnotationKind` | Fields | Where and how it is drawn |
 |---|---|---|
-| `ReferenceLine` | `axis: AnnotationAxis`, `value: f64`, `style: AnnotationLineStyle`, `label: Option<RichText>` | Overlay. A line across the whole plot area at `value`: vertical for `X`, horizontal for `Y`. The label sits inside the plot at the line's top (`X`) or left (`Y`) end |
+| `ReferenceLine` | `axis: AnnotationAxis`, `value: f64`, `style: AnnotationLineStyle`, `label: Option<RichText>`, `below: bool` | Overlay, or the underlay with `below` (#771; `false` is omitted from JSON). A line across the whole plot area at `value`: vertical for `X`, horizontal for `Y`. The label sits inside the plot at the line's top (`X`) or left (`Y`) end, always above the data |
 | `Span` | `axis: AnnotationAxis`, `from: f64`, `to: f64`, `fill: Color` | Underlay, below the data, so a translucent fill never tints it. The band between `from` and `to`, clipped to the plot area; a band partly outside is clipped, one entirely outside is skipped |
 | `Text` | `anchor: Anchor`, `text: RichText`, `box_style: Option<BoxStyle>`, `align: NoteAlign` | Overlay. The point of the text block (the frame when boxed) that `align` names sits at the anchor, anywhere in the panel; a block that would leave the panel is skipped. `align` (#258) is `TopLeft` by default (omitted) or `Top`, `TopRight`, `Left`, `Center`, `Right`, `BottomLeft`, `Bottom`, `BottomRight`, so a ratio anchor of `(1, 1)` with `BottomRight` puts the block in the plot's lower-right corner. `AnnotationLayer::add_corner_note(text, corner)` adds such a note at a corner or edge of the plot and returns its index; the note owns its text (for example the unit of the chart's values) and is moved, selected, hidden and edited as any text item |
 | `Arrow` | `from: Anchor`, `to: Anchor`, `style: ArrowStyle`, `text: Option<RichText>` | Overlay. A shaft from `from` to `to` with a filled triangular head at `to`; the label is centred beside the shaft's midpoint, on its upper side |
@@ -833,6 +834,7 @@ Consequences:
 | `direction` | `CategoryBarDirection` | `Vertical`: categories on `bottom_x`, values on `left_y`; `Horizontal`: categories on `left_y`, values on `bottom_x` (base panel only). On a polar chart the bars are a rose ([POLAR.md](POLAR.md#roses-polar-bars)): `Vertical` only, the categories on the angle axis and the values on the radius |
 | `group_width` | f32 | Share of a category slot the bars of the slot cover, `0.1..=0.95` (default 0.7) |
 | `bar_gap` | f32 | Logical pixels between grouped bars, `0..=24` (default 3) |
+| `across_layers` | bool | `true`: the chart's overlays count their bars into the same slots as the base layer's, so bars on the left and the right Y axis stand side by side (#770); `false` (default, omitted): each layer places its own |
 
 The `CategoryBars` series of one layer (the base chart, an overlay, a
 subplot) form its bar group, any number of series and of bars. A subplot reads
@@ -841,6 +843,14 @@ form its box group the same way (any number of series and of boxes); their mode
 must be `Grouped` and `bar_gap` is the gap between boxes, and the
 `RangeBars` series of a layer form its range group the same way. A layer
 holds category bars, box plots or range bars, one kind.
+
+With `across_layers` on (`Config::bar_slot`), each kind keeps slots of its
+own, and a series' slot is its place among the series of its kind on the
+chart's layers, in series list order, whichever layer owns it. Stacked and
+percent stacked bars take one slot per layer that holds them, ordered by each
+layer's first bar series, and each layer stacks only its own series. Every
+bar keeps its layer's value axis. An overlay with an X axis of its own
+(`link_x` off) holding bars is refused (`BarLayersOwnX`).
 
 ### `LineOffsets` (`Config::line_offsets`)
 
@@ -1644,6 +1654,7 @@ pub struct Config {
 | `category_groups` | `Option<CategoryGroups>` | 범주형 `top_x`·`bottom_x`의 이웃한 범주 묶음 위에 다는 그룹 머리글([#203](https://github.com/shim9610/figgy/issues/203)). `CategoryGroups { groups: Vec<CategoryGroup { label: RichText, first, last, bracket }>, offset: [f32; 2] }` 형태다. 머리글은 눈금 라벨 바깥(라벨이 여러 줄로 엇갈려 있으면 가장 바깥 줄 너머, #205), `first`부터 `last`까지 범주의 가운데에 놓이고, `bracket`이면 묶음을 따라 괄호선을 긋는다. 묶음은 축 순서대로 겹치지 않아야 하며 개수 상한은 없다. 머리글 전체가 요소 하나(`Element::CategoryGroupLabel`)이고 드래그하면 `offset`에 기록된다. 수치 축과 y축에는 지정할 수 없다 |
 | `category_window` | `Option<[f64; 2]>` | 범주형 축이 보여 주는 칸의 범위([#205](https://github.com/shim9610/figgy/issues/205)). 범주 좌표의 `[from, to]`이며, 범주 `i`는 `i`에 중심을 두고 그 칸은 `i - 0.5..i + 0.5`다. `None`(기본값, JSON에서 생략)이면 모든 칸(`-0.5..n - 0.5`)을 보여 준다. 수치 축에서는 무시하며 그때는 `min` / `max`가 범위다. 뷰를 움직이는 도우미(`Chart::set_x_range` / `set_y_range`, 서브플롯·오버레이 setter, 뷰 상태, 확대·이동)가 이 값을 쓰고 전체 범위는 지운다. `auto_fit_*` 계열은 범주형 축을 바꾸지 않는다. 눈금·라벨·격자·데이터·피킹·주석은 `AxisOptions::data_range`를 통해 이 범위를 따르고, 라벨과 그룹 머리글은 범위 안의 칸에만 그린다 |
 | `category_bands` | `Option<CategoryBands>` | 하나 건너 하나의 범주 칸 뒤에 플롯을 가로지르는 띠(#357). 행 줄무늬에 쓴다. `CategoryBands { fill, every }`이고 `every`는 `CategoryBandEvery::Alternate`(인덱스 1, 3, 5, …. 첫 행은 비운다)다. 직교 차트의 범주형 `bottom_x`·`left_y`에서만 격자와 데이터 아래에 그리며 다른 축은 그리지 않는다. `fill`의 채널이 `0..=1`을 벗어나면 거부한다(`CategoryBandsFill`). 개수 상한은 없다. `None`(기본값, JSON에서 생략)이면 띠가 없다 |
+| `extra_ticks` | `Vec<ExtraTick>` | 지정한 값의 눈금(#772). 자동 눈금에 더해진다. `ExtraTick { value, text, mark, grid }`(`ExtraTick::new(value)`, `with_text`, `with_mark`, `with_grid`). 자동 눈금과 같은 값(간격의 `1e-9` 이내)이면 그 눈금을 대신한다. `text: None`이면 축 형식으로 값을 쓰고, 빈 텍스트면 라벨을 그리지 않는다(라벨 하나 숨기기). `mark`·`grid`(기본값 `true`)는 눈금 표시와 주 격자선을 켜고 끈다. 지정 눈금의 라벨은 항상 남고, 겹치는 자동 라벨이 빠진다. `fit_layout`이 이 라벨도 잰다. 범위 밖, 잘린 구간 안, 로그 축의 0 이하 값은 그리지 않는다. 직교 차트의 선형·로그 축에서만 쓰며 범주형·유전체·확률·웹 메르카토르·타임스탬프 축, 컬러바, 직교가 아닌 차트는 비어 있지 않은 목록을 거부한다(`ExtraTicksAxis`). 유한하지 않은 값은 `ExtraTickValue`, 한도를 넘는 텍스트는 `ExtraTickText`, 이런 차트의 스트리밍 시리즈는 `StreamedExtraTicks`다. 개수 상한은 없다. 비어 있으면(기본값, JSON에서 생략) 추가하지 않는다 |
 
 <a id="axisbreaks-ko"></a>
 ### `AxisBreaks`
@@ -1815,7 +1826,7 @@ pub struct Config {
 
 | `AnnotationKind` | 필드 | 그리는 위치와 방식 |
 |---|---|---|
-| `ReferenceLine` | `axis: AnnotationAxis`, `value: f64`, `style: AnnotationLineStyle`, `label: Option<RichText>` | 장식 위 층. 플롯 영역 전체를 가로지르는 선. `X`면 세로선, `Y`면 가로선이며 라벨은 선의 위쪽(`X`) 또는 왼쪽(`Y`) 끝 안쪽에 둔다 |
+| `ReferenceLine` | `axis: AnnotationAxis`, `value: f64`, `style: AnnotationLineStyle`, `label: Option<RichText>`, `below: bool` | 장식 위 층. `below`이면 데이터 아래 층(#771, `false`는 JSON에서 생략). 플롯 영역 전체를 가로지르는 선. `X`면 세로선, `Y`면 가로선이며 라벨은 선의 위쪽(`X`) 또는 왼쪽(`Y`) 끝 안쪽에 두고 언제나 데이터 위에 그린다 |
 | `Span` | `axis: AnnotationAxis`, `from: f64`, `to: f64`, `fill: Color` | 데이터 아래 층. 반투명 채움이 데이터를 물들이지 않는다. `from`과 `to` 사이의 띠를 플롯 영역에 잘라 그리며, 일부만 벗어나면 잘라 그리고 전부 벗어나면 건너뛴다 |
 | `Text` | `anchor: Anchor`, `text: RichText`, `box_style: Option<BoxStyle>`, `align: NoteAlign` | 장식 위 층. 텍스트 블록(상자가 있으면 상자)에서 `align`이 가리키는 점을 앵커에 두며 패널 안이면 어디든 놓을 수 있다. 패널을 벗어나는 블록은 건너뛴다. `align`(#258)의 기본값은 `TopLeft`(생략)이고 `Top`, `TopRight`, `Left`, `Center`, `Right`, `BottomLeft`, `Bottom`, `BottomRight`를 쓸 수 있다. `Ratio` 앵커 `(1, 1)`과 `BottomRight`이면 플롯의 오른쪽 아래 모서리에 놓인다. `AnnotationLayer::add_corner_note(text, corner)`가 플롯의 모서리나 변 가운데에 이런 메모를 추가하고 그 인덱스를 돌려준다. 메모는 자기 글을 직접 가지며(예: 차트 값의 단위) 다른 텍스트 항목처럼 옮기고, 선택하고, 숨기고, 고칠 수 있다 |
 | `Arrow` | `from: Anchor`, `to: Anchor`, `style: ArrowStyle`, `text: Option<RichText>` | 장식 위 층. `from`에서 `to`로 향하는 선과 `to` 끝의 채운 삼각형 머리. 라벨은 선 중점 옆 위쪽에 가운데 정렬한다 |
@@ -2032,11 +2043,18 @@ pub struct Config {
 | `direction` | `CategoryBarDirection` | `Vertical`은 범주가 `bottom_x`, 값이 `left_y`, `Horizontal`은 범주가 `left_y`, 값이 `bottom_x`(기본 패널에서만). 극좌표 차트에서는 막대가 로즈([POLAR.md](POLAR.md#로즈극좌표-막대))가 되며 `Vertical`만 허용한다 |
 | `group_width` | f32 | 범주 칸에서 막대 묶음이 차지하는 비율, `0.1..=0.95`(기본 0.7) |
 | `bar_gap` | f32 | 묶음 안 막대 사이의 논리 픽셀, `0..=24`(기본 3) |
+| `across_layers` | bool | `true`면 차트의 오버레이 막대도 기본 레이어 막대와 같은 칸 배치를 함께 써서 왼쪽 축과 오른쪽 축의 막대가 나란히 선다(#770). `false`(기본, 생략)면 레이어마다 따로 배치한다 |
 
 한 레이어(기본 차트, 오버레이, 서브플롯)의 `CategoryBars` 시리즈가 그 레이어의 묶음이며 시리즈 수와
 막대 수에는 상한이 없다. 서브플롯은 자기 `bar_groups`를, 오버레이는 부모 차트의 것을 쓴다.
 `BoxPlot` 시리즈도 같은 방식으로 레이어의 상자 묶음(시리즈 수와 상자 수 상한 없음)을 이루며 `mode`는
 `Grouped`여야 하고 `bar_gap`은 상자 사이 간격이다. `RangeBars` 시리즈도 같은 방식으로 레이어의 범위 막대 묶음을 이룬다. 한 레이어에는 범주형 막대, 박스플롯, 범위 막대 중 한 종류만 둔다.
+
+`across_layers`를 켜면(`Config::bar_slot`) 종류마다 칸을 따로 쓰고, 시리즈의 칸은 어느 레이어에 속하든
+차트 레이어 전체에서 같은 종류 시리즈 중 목록 순서로 정한다. 누적과 백분율 누적 막대는 막대가 있는
+레이어마다 한 칸을 쓰며, 칸 순서는 각 레이어의 첫 막대 시리즈 순서를 따르고 레이어마다 자기 시리즈만
+쌓는다. 막대는 모두 자기 레이어의 값 축을 그대로 쓴다. 자기 X축이 있는(`link_x` 꺼짐) 오버레이에 막대가
+있으면 거부한다(`BarLayersOwnX`).
 
 ### `LineOffsets` (`Config::line_offsets`)
 

@@ -583,6 +583,10 @@ pub fn each_axis_stroke(
         .chain(minors.iter().map(|v| (*v, axis.minor_tick_length)));
     let map = crate::layout::BreakMap::of(axis, axis_len(&side, plot));
     for (i, (value, length)) in ticks.enumerate() {
+        // An extra tick without its mark (#772): majors come first.
+        if i < majors.len() && extra_tick_at(axis, value).is_some_and(|tick| !tick.mark) {
+            continue;
+        }
         let mut pos = value_to_screen(value, axis, side.clone(), plot);
         // A tick on a piece's end stands on that piece's frame row (#249).
         let f = f64::from(axis_fraction(value, axis, &side, plot));

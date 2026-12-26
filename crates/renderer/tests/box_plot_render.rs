@@ -1058,6 +1058,7 @@ fn the_annotation_layer_maps_categories_and_values() {
                     .with_color(Color::from_rgb8(0, 0, 0))
                     .with_width(2.0),
                 label: None,
+                below: false,
             }),
         ];
         let series = [boxes("one", RED), boxes("two", BLUE)];

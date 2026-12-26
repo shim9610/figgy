@@ -1882,8 +1882,9 @@ mod tests {
                     seed,
                     slot_half,
                     wedge,
-                    _reserved,
-                }
+                    slot,
+                    slots,
+                }; "_reserved0" = _reserved + 0, "_reserved1" = _reserved + 4, "_reserved2" = _reserved + 8
             ),
             transform("bar", "Transform"),
             mirror!(

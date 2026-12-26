@@ -805,6 +805,7 @@ async fn an_annotation_preview_is_where_the_layer_draws_the_item() {
                 value: 1.0,
                 style: Default::default(),
                 label: None,
+                below: false,
             }))
             .unwrap();
         let skipped = json(&support::text_of(

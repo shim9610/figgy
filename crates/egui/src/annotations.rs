@@ -530,6 +530,7 @@ fn reference(
         value,
         style,
         label,
+        below: false,
     })
     .with_id(name.to_owned())
 }

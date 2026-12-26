@@ -173,6 +173,7 @@ impl Renderer {
             view: &*item.view,
             chart_config: item.chart.config(),
             series: item.series,
+            bar_slots: BarSlotScope::Panel,
         }));
         self.prepare_unreported(&panels)
     }
@@ -526,6 +527,7 @@ impl Renderer {
                 view: item.view,
                 chart_config,
                 series,
+                bar_slots: BarSlotScope::Panel,
             });
         }
         // A pick's ink preparation draws each chart's stale ink masks

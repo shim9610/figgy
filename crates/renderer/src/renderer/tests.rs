@@ -8002,6 +8002,16 @@ fn streamed_series_are_rejected_per_family() {
             line.clone(),
             RuleKind::StreamedCategoricalAxis,
         ),
+        (
+            "extra ticks (#772)",
+            {
+                let mut config = base.clone();
+                config.left_y.extra_ticks = vec![crate::config::ExtraTick::new(0.5)];
+                config
+            },
+            line.clone(),
+            RuleKind::StreamedExtraTicks,
+        ),
     ];
     for (family, config, series, want) in refused {
         let result = PrepareContext::validate_stream_series(&config, &series);
@@ -16494,6 +16504,7 @@ fn panel_storage_is_parallel_to_its_source_items() {
                 view,
                 chart_config,
                 series,
+                bar_slots: BarSlotScope::Panel,
             })
             .collect();
         let storage = PanelDrawStorage::expand(&source).unwrap();

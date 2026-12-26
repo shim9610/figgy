@@ -721,6 +721,7 @@ fn an_inset_covers_its_parent_and_takes_the_pointer() {
                     .with_width(6.0)
                     .with_style(renderer::line::LineStylePreset::Solid),
                 label: None,
+                below: false,
             })
             .with_id("through".into()),
         );

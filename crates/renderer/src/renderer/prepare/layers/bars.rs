@@ -14,6 +14,7 @@ impl PrepareContext<'_> {
             view,
             chart_config,
             series_specs,
+            bar_slots,
             pipelines,
             column_buffer,
             phase,
@@ -42,6 +43,7 @@ impl PrepareContext<'_> {
                 chart_config,
                 group.clone(),
                 cfg,
+                bar_slots,
                 series.style.display_scale,
                 &mut lookup,
                 |id| self.pool.slot(id).map(|slot| slot.min),
@@ -92,6 +94,7 @@ impl PrepareContext<'_> {
                     })
                     .map(|s| s.config),
                 cfg,
+                bar_slots,
                 series.style.display_scale,
                 self.pool,
                 &mut lookup,
@@ -144,6 +147,7 @@ impl PrepareContext<'_> {
                     })
                     .map(|s| s.config),
                 cfg,
+                bar_slots,
                 series.style.display_scale,
                 &mut lookup,
             )?;
@@ -174,6 +178,7 @@ impl PrepareContext<'_> {
                     })
                     .map(|s| s.config),
                 cfg,
+                bar_slots,
                 series.style.display_scale,
                 &mut lookup,
             )?;
@@ -214,6 +219,7 @@ impl PrepareContext<'_> {
             view,
             chart_config,
             series_specs,
+            bar_slots,
             pipelines,
             column_buffer,
             phase,
@@ -249,6 +255,7 @@ impl PrepareContext<'_> {
                 chart_config,
                 box_group(),
                 cfg,
+                bar_slots,
                 series.style.display_scale,
                 &mut lookup,
                 points,

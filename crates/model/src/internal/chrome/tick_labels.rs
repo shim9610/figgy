@@ -74,8 +74,42 @@ pub fn prune_numeric_labels(
     bounds: impl Fn((f32, f32), TextExtents) -> RectF,
 ) -> Vec<NumericTickLabel> {
     let ls = &axis.label_style;
+    // The chosen ticks' labels (#772) are placed apart from the walk: they
+    // are always kept, and the walked labels make way for them below.
+    let mut extras: Vec<NumericTickLabel> = Vec::new();
+    if !axis.extra_ticks.is_empty() {
+        for &value in majors {
+            let Some(tick) = super::extra_tick_at(axis, value) else {
+                continue;
+            };
+            if tick.hides_label() {
+                continue;
+            }
+            let (text, metrics) = match &tick.text {
+                Some(text) => (
+                    NumericTickText::Power(text.clone()),
+                    measure.measure_rich(text),
+                ),
+                None => super::polar::tick_text(axis, value, measure),
+            };
+            let position = position(value);
+            let bounds = bounds(position, metrics);
+            if [bounds.x, bounds.y, bounds.width, bounds.height]
+                .into_iter()
+                .all(f32::is_finite)
+            {
+                extras.push(NumericTickLabel {
+                    value,
+                    position,
+                    bounds,
+                    text,
+                });
+            }
+        }
+    }
     let labels: Vec<_> = majors
         .iter()
+        .filter(|&&value| super::extra_tick_at(axis, value).is_none())
         .filter_map(|&value| {
             // The one numeric label text (shown units with a unit, #273).
             let (text, metrics) = super::polar::tick_text(axis, value, measure);
@@ -179,7 +213,7 @@ pub fn prune_numeric_labels(
     };
     let gap = ls.font_size * 0.5;
     let mut previous: Option<RectF> = None;
-    labels
+    let walked = labels
         .into_iter()
         .filter(|label| kept(ladder, label))
         .enumerate()
@@ -192,8 +226,27 @@ pub fn prune_numeric_labels(
             }
             previous = Some(label.bounds);
             Some(label)
+        });
+    if extras.is_empty() {
+        return walked.collect();
+    }
+    // A walked label that comes within the visual gap of a chosen tick's
+    // label is left out; the chosen ones all stay, in value order with
+    // the rest.
+    let font = |label: &NumericTickLabel| match &label.text {
+        NumericTickText::Power(text) => text.font_size,
+        NumericTickText::Plain(_) => ls.font_size,
+    };
+    let mut kept_labels: Vec<NumericTickLabel> = walked
+        .filter(|label| {
+            !extras.iter().any(|extra| {
+                boxes_touch((&label.bounds, font(label)), (&extra.bounds, font(extra)))
+            })
         })
-        .collect()
+        .collect();
+    kept_labels.append(&mut extras);
+    kept_labels.sort_by(|a, b| a.value.total_cmp(&b.value));
+    kept_labels
 }
 
 /// Whether boxes `a` and `b` stand `gap` clear of each other, either

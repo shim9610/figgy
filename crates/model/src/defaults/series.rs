@@ -15,6 +15,7 @@ pub(crate) fn bar_groups() -> BarGroups {
         direction: CategoryBarDirection::Vertical,
         group_width: 0.7,
         bar_gap: 3.0,
+        across_layers: false,
     }
 }
 

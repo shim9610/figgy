@@ -1041,6 +1041,7 @@ fn a_diagram_draws_under_the_annotation_layer() {
                     .with_width(3.0)
                     .with_style(renderer::line::LineStylePreset::Solid),
                 label: None,
+                below: false,
             },
         ));
     let list = [series("d", labelled())];

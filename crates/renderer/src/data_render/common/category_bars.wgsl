@@ -19,7 +19,7 @@
 /// The group a series' bars belong to and how they are laid out.
 ///
 /// CPU twin: `data_render/bar.rs::CategoryBarParamsGpu`
-/// (`#[repr(C)]`, 64 B).
+/// (`#[repr(C)]`, 80 B).
 struct CategoryBarParams {
     /// f32 lane base of this series' category position column.
     positions: u32,
@@ -52,7 +52,17 @@ struct CategoryBarParams {
     /// 1 on a polar chart: the bars are wedges of the angle axis along the
     /// radius, a rose (#133), built by `category_wedge`.
     wedge: u32,
-    _reserved: u32,
+    /// The series' slot across a category, of `slots` (#770): `member` in
+    /// a grouped layer, 0 in a stack, or its place among the chart's layers
+    /// with `BarGroups::across_layers`. Only the geometry reads it;
+    /// `member` / `members` index the lane table and the stack.
+    slot: u32,
+    /// Slots across a category: `members` in a grouped layer, 1 in a stack,
+    /// or the chart's with `BarGroups::across_layers`.
+    slots: u32,
+    _reserved0: u32,
+    _reserved1: u32,
+    _reserved2: u32,
 };
 
 const CATEGORY_BAR_MODE_GROUPED: u32 = 0u;
@@ -222,7 +232,7 @@ fn category_wedge(resolved: ResolvedBarStyle, position: vec2<f32>, start: vec2<f
         return category_invalid();
     }
     let grouped = category_params.mode == CATEGORY_BAR_MODE_GROUPED;
-    let per_slot = select(1.0, f32(category_params.members), grouped);
+    let per_slot = f32(category_params.slots);
     let span = slot_span * clamp(resolved.width_ratio, 0.0, 1.0);
     let gap = max(resolved.gap_px, 0.0) / ring;
     let thickness = (span - gap * (per_slot - 1.0)) / per_slot;
@@ -232,7 +242,7 @@ fn category_wedge(resolved: ResolvedBarStyle, position: vec2<f32>, start: vec2<f
         return category_invalid();
     }
     let first = a_low + dir * ((slot_span - span) * 0.5
-        + select(0.0, f32(category_params.member) * (thickness + gap), grouped));
+        + f32(category_params.slot) * (thickness + gap));
     let centre = category_px((transform.data_to_panel_offset + transform.data_to_panel_scale * 0.5) * 2.0 - 1.0);
     // The pixel frame has y down: the polar arc [θ, θ + thickness] is the
     // sector arc from −(θ + thickness), brought into [0, 2π).
@@ -443,7 +453,7 @@ fn category_bar(row: u32, resolved: ResolvedBarStyle) -> CategoryBar {
     // `group_width`, grouped bars side by side `gap_px` apart in series
     // order from the slot's left (or top) edge.
     let grouped = mode == CATEGORY_BAR_MODE_GROUPED;
-    let per_slot = select(1.0, f32(category_params.members), grouped);
+    let per_slot = f32(category_params.slots);
     let slot = abs(slot_b - slot_a);
     let span = slot * clamp(resolved.width_ratio, 0.0, 1.0);
     let gap = max(resolved.gap_px, 0.0);
@@ -452,7 +462,7 @@ fn category_bar(row: u32, resolved: ResolvedBarStyle) -> CategoryBar {
         return category_invalid();
     }
     let across = (slot_a + slot_b) * 0.5 - span * 0.5
-        + select(0.0, f32(member) * (thickness + gap), grouped);
+        + f32(category_params.slot) * (thickness + gap);
     var rect: vec4<f32>;
     if (horizontal) {
         rect = vec4<f32>(min(a, b), across, max(a, b), across + thickness);

@@ -564,6 +564,7 @@ impl Renderer {
                     config: series_config,
                     style,
                 }],
+                bar_slots: BarSlotScope::Panel,
             }],
             // Streaming keeps its plain contour pass (rule 8).
             None,
@@ -793,6 +794,7 @@ impl Renderer {
                         config: series_config,
                         style,
                     }],
+                    bar_slots: BarSlotScope::Panel,
                 }],
                 // Streaming keeps its plain contour pass (rule 8).
                 None,
