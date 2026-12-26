@@ -563,6 +563,7 @@ impl ChartCtx<'_> {
                 | DataRenderType::BoxPlot(_)
                 | DataRenderType::RangeBars(_)
                 | DataRenderType::RangeLinks(_)
+                | DataRenderType::Ribbon(_)
                 | DataRenderType::Radar(_)
                 | DataRenderType::Ternary(TernarySeries { scatter: None, .. }) => {}
                 _ => {}

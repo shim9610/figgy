@@ -89,6 +89,17 @@ impl ChartCtx<'_> {
                 result["to"] = serde_json::json!(link.map(|l| l.to));
                 result["exit_fraction"] = serde_json::json!(link.and_then(|l| l.exit_fraction));
             }
+            // A ribbon (#649) reports the values its columns hold for its
+            // link, read back from the GPU columns the draw used: each end's
+            // start, end, segment and lane, its weight and its mapped
+            // colour and size values. Never a flow total: that is the
+            // host's to derive.
+            #[cfg(feature = "ribbon")]
+            PickedDataRef::HistogramBin { bin_index, .. }
+                if series.render_type.ribbon().is_some() =>
+            {
+                self.ribbon_details(known, &series, bin_index, &mut result)?;
+            }
             // A category bar reports its category and its value, read back
             // from the GPU column the draw used.
             PickedDataRef::HistogramBin { bin_index, .. }
@@ -547,6 +558,72 @@ impl ChartCtx<'_> {
             result[*name] = serde_json::json!(value.is_finite().then_some(*value));
         }
         result["direction"] = serde_json::json!(groups.direction);
+        Ok(())
+    }
+
+    /// The pick details of a ribbon link (#649): the columns' values at
+    /// its row, and a fixed lane as it is configured.
+    #[cfg(feature = "ribbon")]
+    fn ribbon_details(
+        &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        bin_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        use renderer::RibbonLane;
+        let Some(ribbon) = series.render_type.ribbon() else {
+            return Err(web_error(
+                "internal",
+                "internal: the guard matched a ribbon series",
+            ));
+        };
+        let [source, target] = ribbon.ends();
+        fn lane<'a>(end: &'static str, lane: &'a RibbonLane) -> Option<(&'static str, &'a str)> {
+            match lane {
+                RibbonLane::Column(id) => Some((end, id.as_str())),
+                _ => None,
+            }
+        }
+        let roles = [
+            Some(("source_start", source.start.as_str())),
+            source.end.as_deref().map(|c| ("source_end", c)),
+            source.segment.as_deref().map(|c| ("source_segment", c)),
+            lane("source_lane", &source.lane),
+            Some(("target_start", target.start.as_str())),
+            target.end.as_deref().map(|c| ("target_end", c)),
+            target.segment.as_deref().map(|c| ("target_segment", c)),
+            lane("target_lane", &target.lane),
+            ribbon.weight.as_deref().map(|c| ("weight", c)),
+            ribbon
+                .color_map
+                .as_ref()
+                .map(|m| ("color_value", m.column.as_str())),
+            ribbon
+                .size_map
+                .as_ref()
+                .map(|m| ("size_value", m.column.as_str())),
+        ];
+        let mut names = [""; 11];
+        let mut samples: [(String, usize); 11] = Default::default();
+        let mut count = 0;
+        for (name, column) in roles.into_iter().flatten() {
+            names[count] = name;
+            samples[count] = (column.to_owned(), *bin_index);
+            count += 1;
+        }
+        let values = self
+            .renderer
+            .web_read_selection_samples(known, &samples[..count])?;
+        result["index"] = serde_json::json!(bin_index);
+        for (name, value) in names.iter().zip(&values) {
+            result[*name] = serde_json::json!(value.is_finite().then_some(*value));
+        }
+        for (name, end) in [("source_lane", source), ("target_lane", target)] {
+            if let RibbonLane::Fixed(value) = end.lane {
+                result[name] = serde_json::json!(value.is_finite().then_some(value));
+            }
+        }
         Ok(())
     }
 
