@@ -3158,3 +3158,81 @@ compiles from the genomic range bar module, which no other chart has
 compiled, where a linear chart's kernel comes from the bar module already
 in use. Later frames of a genomic chart are within the spread of a linear
 one, and no pipeline of a chart without a genomic axis changes.
+
+## Ribbons and arcs (#649)
+
+Ribbons add two modules and no binding, layout or pipeline any other chart
+uses. The ribbon module (`common/ribbon.wgsl`, `ribbon_place.wgsl` and
+`ribbon_entry.wgsl` over the category bar group 3 and the bar pick
+plumbing) and the genomic ribbon module (the same with
+`ribbon_place_genomic.wgsl` and the genomic binding fragment) are each
+compiled when a chart first draws or picks ribbons; neither is prewarmed,
+so the prewarm contract is unchanged. Per shader set and target that is
+two render pipelines per module (draw and the picked highlight), and one
+compute pipeline per module (the typed pick).
+
+| Module | Basic | Full |
+|---|---:|---:|
+| Ribbon, WGSL bytes | 151,716 | 169,107 |
+| Genomic ribbon, WGSL bytes | 156,085 | 173,476 |
+
+Every other module is byte for byte the size it was at 0cd3310b (the
+measurement binary prints them all; they match the "after" column of
+"Genomic lines, fills and range bars" above).
+
+Scenes of `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`: `ribbon-bands`, 1,000
+translucent bands between two lanes on a linear x; `ribbon-genomic`, the
+same on a genomic x of four segments; `ribbon-chords`, 1,000 chords on a
+polar chart; `ribbon-arcs`, 1,000 dashed arcs over one lane. The controls
+`genes-linear` and `points-linear` (lavapipe only for the latter) run
+before (integration/0.20 at 0cd3310b) and after, alternating, each in a
+fresh process or browser (lavapipe, Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360; headed Chromium
+with SwiftShader under Xvfb, 800 × 500, the GPU process's peak RSS sampled
+every 0.1 s). Medians (min–max) of three runs, six for the browser
+control, measured on 2026-12-26.
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Genes, linear, before | 0.665 s (0.647–0.687) | 0.581 s (0.580–0.587) | 0.365 s (0.363–0.376) | 141 MiB (140–142) |
+| Genes, linear, after | 0.671 s (0.651–0.676) | 0.579 s (0.576–0.606) | 0.371 s (0.364–0.381) | 141 MiB (140–141) |
+| Points, linear, before | 0.299 s (0.294–0.304) | 0.233 s (0.231–0.234) | 0.342 s (0.340–0.343) | 126 MiB (126–127) |
+| Points, linear, after | 0.308 s (0.305–0.314) | 0.235 s (0.232–0.241) | 0.343 s (0.334–0.434) | 126 MiB (125–126) |
+| Ribbon bands | 0.578 s (0.559–0.599) | 0.476 s (0.471–0.482) | 0.428 s (0.423–0.433) | 160 MiB (160–161) |
+| Ribbon bands, genomic | 0.641 s (0.627–0.671) | 0.555 s (0.543–0.579) | 0.485 s (0.480–0.507) | 161 MiB (161–162) |
+| Ribbon chords | 1.170 s (1.164–1.198) | 1.072 s (1.067–1.076) | 1.280 s (1.254–1.283) | 198 MiB (198–198) |
+| Ribbon arcs, dashed | 0.602 s (0.592–0.618) | 0.510 s (0.488–0.515) | 0.470 s (0.467–0.476) | 160 MiB (160–160) |
+
+Chromium + SwiftShader:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Genes, linear, before | 2.01 s (1.62–2.31) | 0.25 s (0.24–0.45) | 0.87 s (0.35–1.52) | 420 MiB (416–427) |
+| Genes, linear, after | 1.81 s (1.46–1.96) | 0.25 s (0.22–0.36) | 0.50 s (0.38–0.73) | 426 MiB (410–434) |
+| Ribbon bands | 1.18 s (1.16–1.19) | 0.64 s (0.63–0.67) | 1.33 s (1.18–1.36) | 433 MiB (432–433) |
+| Ribbon bands, genomic | 1.25 s (1.21–1.25) | 0.65 s (0.62–0.67) | 1.30 s (1.26–1.32) | 443 MiB (442–447) |
+| Ribbon chords | 3.00 s (2.93–3.13) | 1.75 s (1.73–1.80) | 4.63 s (4.49–5.00) | 556 MiB (552–558) |
+| Ribbon arcs, dashed | 1.16 s (1.08–1.17) | 0.67 s (0.67–0.70) | 1.34 s (1.21–1.35) | 440 MiB (437–442) |
+
+The controls' before and after medians lie inside each other's ranges on
+lavapipe; in the browser the control is noisy (its first pick spans 0.35
+to 1.52 s before) and the after runs are no slower. A ribbon chart pays
+for its module once, about the cost of the bar module's first use.
+
+Cost that grows with the data (rule 10: measured, not capped). Every link
+is `6 × (K + caps)` vertices, `K` 32 to 256 from the plot's size, so the
+vertex work is proportional to the links: on lavapipe 2,000,000 bands
+export in 92 s and 2,000,000 strokes in 151 s at 480 × 320
+(`two_million_links_draw_and_pick`). The pick walks each link's outline
+(`2K + 2` points, plus `K / 2` cap points through the polar transform on a
+polar chart): a rectangular link outside the cursor's reach leaves after
+its control polygons' box, while a polar chord walks its outline whole.
+The chord scene's pick lands where all 1,000 chords cross, which is its
+worst case: about 0.8 s more than the band scene on lavapipe and 3.3 s on
+SwiftShader. A box for the polar caps was tried; it made the kernel's
+compile dearer (lavapipe first pick 2.1 s) than the walks it saved, so it
+was not kept. The chord scene's later frame is fill-bound: each of the
+1,000 translucent chords crosses the circle.

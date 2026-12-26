@@ -8013,6 +8013,27 @@ fn streamed_series_are_rejected_per_family() {
             RuleKind::StreamedExtraTicks,
         ),
     ];
+    // Ribbons (#649, rule 8) read every column they name by its pool lane.
+    #[cfg(feature = "ribbon")]
+    let refused = {
+        let mut refused = refused;
+        let end = |start: &str| crate::RibbonEnd::new(start, None, crate::RibbonLane::Fixed(0.0));
+        refused.push((
+            "ribbons",
+            base.clone(),
+            streamed_series(
+                DataRenderType::Ribbon(crate::RibbonSeries::new(
+                    end("x"),
+                    end("y"),
+                    crate::RibbonMode::Stroke,
+                    Color::BLACK,
+                )),
+                "y",
+            ),
+            RuleKind::StreamedRibbon,
+        ));
+        refused
+    };
     for (family, config, series, want) in refused {
         let result = PrepareContext::validate_stream_series(&config, &series);
         assert!(

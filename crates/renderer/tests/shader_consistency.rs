@@ -897,6 +897,16 @@ const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
         ],
         &["range_place"],
     ),
+    // The ribbon end placement (#649): the ribbon module splices the plain
+    // one, the genomic ribbon module the genomic one, before the ribbon
+    // entries.
+    (
+        &[
+            "data_render/common/ribbon_place.wgsl",
+            "data_render/common/ribbon_place_genomic.wgsl",
+        ],
+        &["ribbon_place"],
+    ),
     // The shader sets' interfaces (#299): each full fragment and its
     // basic twin, of which `assembled_by_set!` splices one into each
     // assembly of a module (`shader_assembly::SET_FRAGMENTS`).
