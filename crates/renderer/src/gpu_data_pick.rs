@@ -44,6 +44,9 @@ pub(crate) const DATA_PICK_KIND_MESH_TRIANGLE: u32 = 5;
 /// A polygon series' polygon (`polygon.wgsl::pick_polygon`, #650):
 /// `index0` is the polygon.
 pub(crate) const DATA_PICK_KIND_POLYGON: u32 = 6;
+/// An edge series' edge (`edge_entry.wgsl::pick_vector_edge`, #669):
+/// `index0` is the edge's row.
+pub(crate) const DATA_PICK_KIND_EDGE: u32 = 7;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -250,6 +253,16 @@ pub(crate) enum GpuDataPickGeometry {
         charge: SharedCharge,
         /// The polygons its kernel tests, which size its dispatch.
         polygons: u32,
+    },
+    /// An edge series' edges (#669), picked by the vector module's edge
+    /// entry (`pick_vector_edge`) over the draw's group 2 at the pick's
+    /// display scale: the edge whose drawn shaft or head is nearest.
+    #[cfg_attr(not(feature = "network"), allow(dead_code))]
+    VectorEdges {
+        vector_bg: wgpu::BindGroup,
+        charge: SharedCharge,
+        /// The edges its kernel tests, which size its dispatch.
+        edges: u32,
     },
 }
 
@@ -624,10 +637,14 @@ pub(crate) enum DataPickKernel {
     Polygon,
     /// The second pass of a polygon pick (#650).
     ReducePolygon,
+    /// An edge series' edges (#669), in the vector module's edge form.
+    VectorEdge,
+    /// The second pass of an edge pick (#669).
+    ReduceVectorEdge,
 }
 
 impl DataPickKernel {
-    pub(crate) const ALL: [Self; 31] = [
+    pub(crate) const ALL: [Self; 33] = [
         Self::Histogram,
         Self::FieldContour,
         Self::FieldCell,
@@ -659,6 +676,8 @@ impl DataPickKernel {
         Self::RibbonGenomic,
         Self::Polygon,
         Self::ReducePolygon,
+        Self::VectorEdge,
+        Self::ReduceVectorEdge,
     ];
 
     /// The second pass that folds this body kernel's workgroup partials
@@ -683,6 +702,7 @@ impl DataPickKernel {
             Self::Polygon => Some(Self::ReducePolygon),
             Self::Tree => Some(Self::ReduceTree),
             Self::TileMatrix => Some(Self::ReduceTileMatrix),
+            Self::VectorEdge => Some(Self::ReduceVectorEdge),
             _ => None,
         }
     }
@@ -746,6 +766,8 @@ impl DataPickKernel {
             Self::Tree => "pick_tree",
             Self::ReduceTree => "pick_reduce_tree",
             Self::ReduceTileMatrix => "pick_reduce_tile_matrix",
+            Self::VectorEdge => "pick_vector_edge",
+            Self::ReduceVectorEdge => "pick_reduce_vector_edge",
         }
     }
 
@@ -783,6 +805,8 @@ impl DataPickKernel {
             Self::Tree => "figgy tree data pick pipeline",
             Self::ReduceTree => "figgy tree data pick reduction pipeline",
             Self::ReduceTileMatrix => "figgy tile matrix data pick reduction pipeline",
+            Self::VectorEdge => "figgy vector edge data pick pipeline",
+            Self::ReduceVectorEdge => "figgy vector edge data pick reduction pipeline",
         }
     }
 
@@ -862,6 +886,17 @@ impl DataPickKernel {
             Self::Ribbon => String::new(),
             #[cfg(not(all(feature = "ribbon", feature = "genomic")))]
             Self::RibbonGenomic => String::new(),
+            #[cfg(feature = "network")]
+            Self::VectorEdge | Self::ReduceVectorEdge => {
+                crate::data_render::vector::assemble_by_set(
+                    crate::data_render::vector::VectorInput::Edges,
+                    set,
+                )
+            }
+            // Never dispatched without the feature: no series is an edge
+            // series.
+            #[cfg(not(feature = "network"))]
+            Self::VectorEdge | Self::ReduceVectorEdge => String::new(),
         }
     }
 }
@@ -952,6 +987,11 @@ fn oracle_{entry}(@builtin(local_invocation_index) local_index: u32) {{
                 .source(),
             #[cfg(feature = "hierarchy")]
             DataPickKernel::Tree => crate::data_render::TREE_SHADER_BY_SET.of(set).source(),
+            #[cfg(feature = "network")]
+            DataPickKernel::VectorEdge => crate::data_render::vector::assemble_by_set(
+                crate::data_render::vector::VectorInput::Edges,
+                set,
+            ),
             _ => crate::data_render::BAR_SHADER_BY_SET.of(set).source(),
         };
         let oracle = match kernel {
@@ -1079,6 +1119,26 @@ fn oracle_pick_tree(@builtin(local_invocation_index) local_index: u32) {
 }
 "#
             .to_owned(),
+            DataPickKernel::VectorEdge => r#"
+@compute @workgroup_size(64)
+fn oracle_pick_vector_edge(@builtin(local_invocation_index) local_index: u32) {
+    edge_zero_workgroup(local_index);
+    var best = edge_pick_invalid();
+    var index = local_index;
+    while (index < edge_count()) {
+        let candidate = edge_pick_candidate(index);
+        if (edge_pick_better(candidate, best)) {
+            best = candidate;
+        }
+        index = index + 64u;
+    }
+    let folded = edge_pick_fold(local_index, best);
+    if (local_index == 0u) {
+        data_pick_partials[0] = folded;
+    }
+}
+"#
+            .to_owned(),
             _ => panic!("{kernel:?} has no single-workgroup oracle"),
         };
         (
@@ -1091,7 +1151,7 @@ fn oracle_pick_tree(@builtin(local_invocation_index) local_index: u32) {
 /// A set of [`DataPickKernel`]s, one bit each: the kernels a pick of one
 /// chart dispatches (#327).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DataPickKernelSet(u32);
+pub(crate) struct DataPickKernelSet(u64);
 
 impl DataPickKernelSet {
     pub(crate) const EMPTY: Self = Self(0);
@@ -1126,7 +1186,6 @@ impl DataPickKernelSet {
 /// the first pick that dispatches it and kept for the renderer's
 /// lifetime; owned by the renderer's picker next to its exact pipelines
 /// (`PickExactPipelines`) and passed to each pick, so no lock guards it.
-#[derive(Default)]
 pub(crate) struct DataPickKernels {
     pipelines: [Option<wgpu::ComputePipeline>; DataPickKernel::ALL.len()],
     /// The bundle's own triangle mesh module: the draw compiles its own
@@ -1138,6 +1197,10 @@ pub(crate) struct DataPickKernels {
     /// The bundle's own tree module (#646), compiled by the first tree
     /// pick.
     tree_module: Option<wgpu::ShaderModule>,
+    /// The bundle's own vector edge module (#669), compiled by the first
+    /// edge pick.
+    #[cfg(feature = "network")]
+    edge_module: Option<wgpu::ShaderModule>,
     /// The bundle's own tile matrix module (#648): the draw compiles its
     /// own only when a tile matrix is drawn.
     #[cfg(feature = "tile_matrix")]
@@ -1170,6 +1233,35 @@ pub(crate) struct DataPickKernels {
     pub(crate) max_groups_per_dimension: Option<u32>,
 }
 
+// `Default` by hand: arrays past 32 entries derive none.
+impl Default for DataPickKernels {
+    fn default() -> Self {
+        Self {
+            pipelines: std::array::from_fn(|_| None),
+            tri_mesh_module: None,
+            polygon_module: None,
+            tree_module: None,
+            #[cfg(feature = "network")]
+            edge_module: None,
+            #[cfg(feature = "tile_matrix")]
+            tile_matrix_module: None,
+            stream_module: None,
+            #[cfg(feature = "genomic")]
+            range_bar_genomic_module: None,
+            #[cfg(feature = "ribbon")]
+            ribbon_module: None,
+            #[cfg(all(feature = "ribbon", feature = "genomic"))]
+            ribbon_genomic_module: None,
+            #[cfg(test)]
+            single_workgroup: false,
+            #[cfg(test)]
+            value_label_oracle: false,
+            #[cfg(test)]
+            max_groups_per_dimension: None,
+        }
+    }
+}
+
 impl DataPickKernels {
     /// The pipeline of `kernel`, created from `bundle` if it is not yet.
     pub(crate) fn ensure(
@@ -1193,6 +1285,8 @@ impl DataPickKernels {
             tri_mesh_module,
             polygon_module,
             tree_module,
+            #[cfg(feature = "network")]
+            edge_module,
             #[cfg(feature = "tile_matrix")]
             tile_matrix_module,
             stream_module,
@@ -1255,6 +1349,25 @@ impl DataPickKernels {
                     &bundle.tree_layout,
                     &*tree_module.get_or_insert_with(|| tree_pick_module(device, bundle.set)),
                 ),
+                #[cfg(feature = "network")]
+                DataPickKernel::VectorEdge | DataPickKernel::ReduceVectorEdge => (
+                    &bundle.vector_edge_layout,
+                    &*edge_module.get_or_insert_with(|| {
+                        crate::data_render::vector::shader_module(
+                            device,
+                            crate::data_render::vector::VectorInput::Edges,
+                            bundle.set,
+                        )
+                    }),
+                ),
+                // Without the `network` feature no series picks an edge
+                // (#669).
+                #[cfg(not(feature = "network"))]
+                DataPickKernel::VectorEdge | DataPickKernel::ReduceVectorEdge => {
+                    return Err(crate::gpu_pick::GpuPickError::Internal(
+                        "an edge pick without the network feature",
+                    ));
+                }
                 #[cfg(feature = "tile_matrix")]
                 DataPickKernel::TileMatrix | DataPickKernel::ReduceTileMatrix => (
                     &bundle.category_layout,
@@ -1501,6 +1614,10 @@ pub(crate) struct DataPickPipelineBundle {
     polygon_layout: wgpu::PipelineLayout,
     /// The tree pick over the tree data layout as group 3 (#646).
     tree_layout: wgpu::PipelineLayout,
+    /// The edge pick (#669): the vector layout as group 2 with the
+    /// partials query as group 1.
+    #[cfg_attr(not(feature = "network"), allow(dead_code))]
+    vector_edge_layout: wgpu::PipelineLayout,
     /// Group 1 of the value label pick: the query (1, 2), its workgroup
     /// partials (3), the series' label uniform (4), its label cells (7)
     /// and its answer (8).
@@ -1676,6 +1793,18 @@ impl DataPickPipelineBundle {
                 immediate_size: 0,
             },
         );
+        let vector_edge_layout = crate::gpu_compile::pipeline_layout(
+            &device,
+            &wgpu::PipelineLayoutDescriptor {
+                label: Some("figgy vector edge data pick layout"),
+                bind_group_layouts: &[
+                    Some(transform_bgl),
+                    Some(&partials_query_bgl),
+                    Some(vector_bgl),
+                ],
+                immediate_size: 0,
+            },
+        );
         let polygon_layout = crate::gpu_compile::pipeline_layout(
             &device,
             &wgpu::PipelineLayoutDescriptor {
@@ -1759,6 +1888,7 @@ impl DataPickPipelineBundle {
             genomic_category_layout,
             parallel_layout,
             tree_layout,
+            vector_edge_layout,
             tri_mesh_layout,
             polygon_layout,
             value_label_query_bgl,
@@ -2454,6 +2584,27 @@ impl DataPickPipelineBundle {
                         PreparedKind::Polygon(polygon_bg),
                     )
                 }
+                GpuDataPickGeometry::VectorEdges {
+                    vector_bg,
+                    charge,
+                    edges,
+                } => {
+                    rows = edges;
+                    field_charges.push(FieldPickHold {
+                        _charge: charge,
+                        _label: None,
+                    });
+                    (
+                        DataPickQueryGpu {
+                            cursor_ndc_t: cursor,
+                            limits: [max_distance_px, 0.0, 0.0, 0.0],
+                            data: [0, item.paint_order, 0, 0],
+                            bases: [0; 4],
+                            baseline: [0.0; 4],
+                        },
+                        PreparedKind::VectorEdges(vector_bg),
+                    )
+                }
                 GpuDataPickGeometry::ValueLabels {
                     data,
                     labels,
@@ -2510,6 +2661,7 @@ impl DataPickPipelineBundle {
                 PreparedKind::TriMesh(_) => DataPickKernel::TriMesh,
                 PreparedKind::Polygon(_) => DataPickKernel::Polygon,
                 PreparedKind::Tree(_) => DataPickKernel::Tree,
+                PreparedKind::VectorEdges(_) => DataPickKernel::VectorEdge,
             };
             let pipeline = kernels.ensure(self, kernel)?.clone();
             let (reduce, dispatch) = match kernel.reducer() {
@@ -2617,6 +2769,9 @@ impl DataPickPipelineBundle {
                     }
                     PreparedKind::Polygon(polygon_bg) => {
                         pass.set_bind_group(2, polygon_bg, &[]);
+                    }
+                    PreparedKind::VectorEdges(vector_bg) => {
+                        pass.set_bind_group(2, vector_bg, &[]);
                     }
                 }
                 pass.set_pipeline(&item.pipeline);
@@ -2956,6 +3111,7 @@ enum PreparedKind {
     TriMesh(wgpu::BindGroup),
     Polygon(wgpu::BindGroup),
     Tree(crate::data_render::TreeData),
+    VectorEdges(wgpu::BindGroup),
 }
 struct PreparedSeries {
     query_bg: wgpu::BindGroup,
@@ -3170,6 +3326,12 @@ fn decode_candidate(
             source_id,
             series_id,
             polygon_index: candidate.index0 as usize,
+            distance_px,
+        },
+        DATA_PICK_KIND_EDGE => PickedData::Edge {
+            source_id,
+            series_id,
+            edge_index: candidate.index0 as usize,
             distance_px,
         },
         DATA_PICK_KIND_VALUE_LABEL => PickedData::ValueLabel {

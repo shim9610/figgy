@@ -77,6 +77,31 @@ pub(in crate::renderer) fn validate_renderer_series(
             validate_polygon_series(pool, config, item, polygons)?;
             continue;
         }
+        // An edge series (#669): its index columns and the colour and
+        // width columns it maps are resident; a streamed one is refused
+        // (rule 8), and so is a node series whose coordinates stream: the
+        // edges read them from the pool on every draw.
+        if let Some(edges) = item.render_type.edges() {
+            let nodes = series
+                .iter()
+                .find(|s| s.series_id == edges.nodes)
+                .into_iter()
+                .flat_map(|nodes| [nodes.x_column.as_str(), nodes.y_column.as_str()]);
+            let named = [item.x_column.as_str(), item.y_column.as_str()]
+                .into_iter()
+                .chain(edges.edge_columns())
+                .chain(nodes);
+            for id in named {
+                if pool.is_streamed(id) {
+                    return Err(FiggyError::InvalidSeriesConfig {
+                        series_id: item.series_id.clone(),
+                        kind: crate::RuleKind::StreamedEdges,
+                    });
+                }
+                validate_registered_column(pool, id)?;
+            }
+            continue;
+        }
         // A tree reads a resident tree column, its distance column unless
         // it is a cladogram, and collapses rows of its own tree (#646).
         if let Some(tree) = item.render_type.tree() {

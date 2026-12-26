@@ -86,6 +86,20 @@ fn every_series() -> Vec<SeriesConfig> {
                 .with_weight(Some("w".into())),
             ),
         ),
+        SeriesConfig::of_kind(
+            "edges",
+            "from",
+            "to",
+            renderer::DataRenderType::Edges(
+                renderer::EdgeSeries::new("scatter", renderer::Color::BLACK, 1.5)
+                    .with_head(renderer::EdgeHead::Arrow)
+                    .with_bend(0.25)
+                    .with_color_map(Some(renderer::data_config::PointColorMap::new("score")))
+                    .with_width_map(Some(renderer::data_config::PointSizeMap::new(
+                        "weight", 0.0, 1.0, 0.5, 4.0,
+                    ))),
+            ),
+        ),
         SeriesConfig::radar("radar", "categories", "values"),
         SeriesConfig::ternary("ternary", "a", "b", "c"),
         SeriesConfig::parallel("parallel", ["p0", "p1", "p2"]),
@@ -395,6 +409,12 @@ fn samples() -> Vec<(String, &'static str, Value)> {
             series_id: "cells".into(),
             polygon_index: 3,
             distance_px: 0.0,
+        },
+        renderer::PickedData::Edge {
+            source_id: None,
+            series_id: "links".into(),
+            edge_index: 7,
+            distance_px: 0.5,
         },
     ];
     for (index, picked) in picks.iter().enumerate() {

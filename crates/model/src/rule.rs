@@ -304,6 +304,16 @@ rule_kinds! {
         PolygonVertices => "a polygon series' x_column is a ragged column and its y_column has one value per vertex",
         PolygonColumnLength => "a polygon series' value or category column has one row per polygon",
         StreamedPolygons => "polygon series require GPU-resident columns; streamed sources are not supported",
+        EdgeNodes => "an edge series names an x-y series with markers of its own layer as its nodes",
+        EdgeColumns => "an edge series names its source and target columns in x_column and y_column, and no z_column",
+        EdgeSize => "an edge series' width, head and gap are finite and in range",
+        EdgeBend => "an edge series' bend is in 0..=1",
+        EdgeColorColumn => "an edge series' colour map names its column",
+        EdgeColorbar => "an edge series coloured by value needs Config.colorbar",
+        EdgeWidthMap => "an edge series' width map names its column, a finite non-empty domain and widths in range",
+        EdgeCoordinates => "an edge series is drawn on a flat rectangular chart",
+        EdgeAxis => "an edge series' axes have no breaks and are not genomic",
+        StreamedEdges => "edge series require GPU-resident columns; streamed sources are not supported",
         MoleculeElements => "a molecule names its element column",
         MoleculeColumnEmpty => "a molecule's optional columns are named when given (radius, chain, residue, value)",
         MoleculeBondColumns => "molecule bonds name both atom index columns (from, to) and a named order column when given",
@@ -2070,6 +2080,43 @@ mod tests {
             (
                 RuleKind::StreamedPolygons,
                 "polygon series require GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::EdgeNodes,
+                "an edge series names an x-y series with markers of its own layer as its nodes",
+            ),
+            (
+                RuleKind::EdgeColumns,
+                "an edge series names its source and target columns in x_column and y_column, and no z_column",
+            ),
+            (
+                RuleKind::EdgeSize,
+                "an edge series' width, head and gap are finite and in range",
+            ),
+            (RuleKind::EdgeBend, "an edge series' bend is in 0..=1"),
+            (
+                RuleKind::EdgeColorColumn,
+                "an edge series' colour map names its column",
+            ),
+            (
+                RuleKind::EdgeColorbar,
+                "an edge series coloured by value needs Config.colorbar",
+            ),
+            (
+                RuleKind::EdgeWidthMap,
+                "an edge series' width map names its column, a finite non-empty domain and widths in range",
+            ),
+            (
+                RuleKind::EdgeCoordinates,
+                "an edge series is drawn on a flat rectangular chart",
+            ),
+            (
+                RuleKind::EdgeAxis,
+                "an edge series' axes have no breaks and are not genomic",
+            ),
+            (
+                RuleKind::StreamedEdges,
+                "edge series require GPU-resident columns; streamed sources are not supported",
             ),
             (
                 RuleKind::SubplotNested,

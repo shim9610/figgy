@@ -584,6 +584,10 @@ pub(in crate::renderer) struct PreparedVectorLayer {
     pub(in crate::renderer) indirect: Option<(wgpu::Buffer, wgpu::BindGroup)>,
     /// A 3D chart's arrows (#211): the camera group.
     pub(in crate::renderer) view3d: Option<data_render::surface_mesh::View3dBinding>,
+    /// An edge series' picked edge (#669): its redraw pipeline, the
+    /// selection style and the edge's instances.
+    pub(in crate::renderer) selected:
+        Option<(wgpu::RenderPipeline, wgpu::BindGroup, std::ops::Range<u32>)>,
 }
 
 impl PreparedVectorLayer {
@@ -599,6 +603,9 @@ impl PreparedVectorLayer {
                 .indirect
                 .map(|(buffer, slots)| (buffer.clone(), slots.clone())),
             view3d: layer.view3d,
+            selected: layer
+                .selected
+                .map(|(pipeline, style_bg, instances)| (pipeline.clone(), style_bg, instances)),
         }
     }
 
@@ -622,6 +629,12 @@ impl PreparedVectorLayer {
                 .as_ref()
                 .map(|(buffer, slots)| (buffer, slots)),
             view3d: self.view3d.clone(),
+            selected: self
+                .selected
+                .as_ref()
+                .map(|(pipeline, style_bg, instances)| {
+                    (pipeline, style_bg.clone(), instances.clone())
+                }),
         }
     }
 }

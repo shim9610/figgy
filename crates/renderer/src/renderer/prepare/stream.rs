@@ -279,6 +279,14 @@ impl PrepareContext<'_> {
                 kind: crate::RuleKind::StreamedLineFillOrStep,
             });
         }
+        // Nor to edge series (#669, rule 8): their edges read the node
+        // series' resident columns.
+        if series.render_type.edges().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedEdges,
+            });
+        }
         // Streaming is not extended to vector series: their shader reads the
         // resident pool as storage.
         if has_vector(&series.render_type) {

@@ -429,7 +429,7 @@ pub(crate) struct ShaderModules {
     /// The assembled vector modules (`vector.rs`), one per input form, in
     /// [`vector::VectorInput`] order: points, grid, the streamline
     /// arrowheads' path and a 3D chart's arrows (#211).
-    vectors: [Option<wgpu::ShaderModule>; 4],
+    vectors: [Option<wgpu::ShaderModule>; 5],
     /// The genomic scatter module (#645), compiled by the first genomic
     /// chart's markers.
     #[cfg(feature = "genomic")]
@@ -468,7 +468,7 @@ impl ShaderModules {
             errorbar: None,
             bar: None,
             field: None,
-            vectors: [None, None, None, None],
+            vectors: [None, None, None, None, None],
             #[cfg(feature = "genomic")]
             scatter_genomic: None,
             #[cfg(feature = "tile_matrix")]
@@ -707,6 +707,8 @@ impl ShaderModules {
             vector::VectorInput::Grid => 1,
             vector::VectorInput::Path => 2,
             vector::VectorInput::Points3d => 3,
+            #[cfg(feature = "network")]
+            vector::VectorInput::Edges => 4,
         };
         self.vectors[slot].get_or_insert_with(|| vector::shader_module(device, input, set))
     }

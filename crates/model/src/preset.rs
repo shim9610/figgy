@@ -687,6 +687,11 @@ pub(crate) fn recolor_series(series: &mut SeriesConfig, c: Color) {
         DataRenderType::Polygons(polygons) => {
             polygons.color = c;
         }
+        // The edge colour joins the cycle; a colour map still colours its
+        // edges (#669).
+        DataRenderType::Edges(edges) => {
+            edges.color = c;
+        }
         // The series fill joins the cycle; direction and state colours
         // stay, since they carry the bars' meaning.
         DataRenderType::RangeBars(RangeBarSeries { color, .. }) => {

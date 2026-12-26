@@ -488,6 +488,12 @@ impl ChartCtx<'_> {
                         union(column)?;
                     }
                 }
+                // An edge series coloured by value (#669).
+                DataRenderType::Edges(edges) => {
+                    if let Some(map) = &edges.color_map {
+                        union(&map.column)?;
+                    }
+                }
                 // A molecule coloured by value (#560).
                 DataRenderType::Molecule(molecule) => {
                     if let Some(value) = &molecule.value {

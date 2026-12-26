@@ -130,6 +130,7 @@ pub mod hierarchy;
 /// kept as readers for documents written before 0.13 (#496).
 pub mod legacy;
 pub mod molecule;
+pub mod network;
 pub mod parallel;
 pub mod polar;
 pub mod polygon;
@@ -152,6 +153,7 @@ pub use hierarchy::{TreeAxis, TreeDepth, TreeNodeSet, TreeNodes, TreeSeries, Tre
 pub use molecule::{
     MoleculeBonds, MoleculeColor, MoleculeRepresentation, MoleculeSeries, MoleculeStyle,
 };
+pub use network::{EdgeHead, EdgeSeries};
 pub use parallel::{ParallelAxis, ParallelOptions};
 pub use polar::{
     AngleMap, AngleUnit, GridShape, MAX_POLAR_ARC_PIECES, PolarGeometry, PolarInterpolation,

@@ -526,6 +526,17 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
             }
             _ => scatter_symbol(&ScatterShape::SquareFilled, polygons.color),
         },
+        // An edge series reads as its stroke, or the colourbar's ramp when a
+        // value colours it (#669).
+        DataRenderType::Edges(edges) => match edges.color_map {
+            Some(_) => colormap.map_or_else(blank_symbol, colormap_symbol),
+            None => line_symbol(
+                edges.color,
+                LineStylePreset::Solid,
+                None,
+                Some(edges.width_px),
+            ),
+        },
         // A level reads as its stroke (#203).
         DataRenderType::EnergyLevels(levels) => line_symbol(
             levels.style.level.color,

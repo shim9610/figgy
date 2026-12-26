@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 135;
+pub const FRAGMENT_COUNT: usize = 137;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -209,11 +209,13 @@ fragment_table!(
     "data_render/tri_mesh/mesh_entry.wgsl",
     "data_render/tri_mesh/mesh_floor.wgsl",
     "data_render/tri_mesh/mesh_input.wgsl",
+    "data_render/vector/edge_entry.wgsl",
     "data_render/vector/project_box3d.wgsl",
     "data_render/vector/project_cartesian2d.wgsl",
     "data_render/vector/vector_entry.wgsl",
     "data_render/vector/vector_entry_3d.wgsl",
     "data_render/vector/vector_input_common.wgsl",
+    "data_render/vector/vector_input_edges.wgsl",
     "data_render/vector/vector_input_grid.wgsl",
     "data_render/vector/vector_input_path.wgsl",
     "data_render/vector/vector_input_points.wgsl",
@@ -534,6 +536,11 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "vector_path",
         crate::data_render::vector::VECTOR_PATH_SHADER,
     ),
+    #[cfg(feature = "network")]
+    (
+        "vector_edges",
+        crate::data_render::vector::VECTOR_EDGES_SHADER,
+    ),
     ("pick_gate", crate::gpu_pick::PickShader::Gate.assembled()),
     (
         "pick_marker",
@@ -668,6 +675,11 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     (
         "vector_points_3d",
         crate::data_render::vector::VECTOR_POINTS_3D_SHADER_BY_SET,
+    ),
+    #[cfg(feature = "network")]
+    (
+        "vector_edges",
+        crate::data_render::vector::VECTOR_EDGES_SHADER_BY_SET,
     ),
     ("pick_gate", crate::gpu_pick::PickShader::Gate.by_set()),
     ("pick_marker", crate::gpu_pick::PickShader::Marker.by_set()),

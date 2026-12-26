@@ -345,7 +345,10 @@ pub(super) fn build_fit_token_from_state(
                     }
                 }
             }
-        } else if !item.is_dataless() && item.render_type.range_links().is_none() {
+        } else if !item.is_dataless()
+            && item.render_type.range_links().is_none()
+            && item.render_type.edges().is_none()
+        {
             push_fit_column_stamp(
                 pool,
                 streaming_sources,

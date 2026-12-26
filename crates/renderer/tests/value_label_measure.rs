@@ -44,6 +44,8 @@
 //! over one lane.
 //! `cells` (#650) is 2,000 hexagonal polygons (every fifth with a
 //! hexagonal hole) coloured by eight categories, with an outline.
+//! `edges` (#669) is 1,000 nodes and 3,000 edges: 2,000 straight with a
+//! bar head and 1,000 bent with an arrow head.
 //! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10
 //! genes: 200 entries of three glyphs over grey background cells.
 //! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
@@ -799,6 +801,7 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
             points(name, base_config())
         }
         "xy-linear" | "xy-probability" => xy(name, base_config()),
+        "edges" => edges_scene(base_config()),
         "cells" => cells(base_config()),
         "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" => {
             genomic_scene(name, base_config())
@@ -1017,6 +1020,55 @@ fn cells(mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, vec![series])
 }
 
+/// The `edges` scene's columns (#669): 1,000 nodes on a 40 × 25 grid, and
+/// edges as `f32` node rows: 2,000 straight with a bar head, 1,000 bent
+/// with an arrow head.
+fn edge_columns() -> (Vec<f64>, Vec<f64>, [Vec<f32>; 4]) {
+    let xs: Vec<f64> = (0..1000).map(|k| (k % 40) as f64 + 0.5).collect();
+    let ys: Vec<f64> = (0..1000).map(|k| (k / 40) as f64 + 0.5).collect();
+    let mut rows: [Vec<f32>; 4] = Default::default();
+    for k in 0..3000usize {
+        let (a, b) = (k % 1000, (k * 37 + 11) % 1000);
+        let (s, t) = if k < 2000 { (0, 1) } else { (2, 3) };
+        rows[s].push(a as f32);
+        rows[t].push(b as f32);
+    }
+    (xs, ys, rows)
+}
+
+fn edges_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 40.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = 25.0;
+    }
+    let edges = |id: &str, style: renderer::EdgeSeries| {
+        SeriesConfig::new(
+            id,
+            format!("{id}.src"),
+            format!("{id}.dst"),
+            DataRenderType::Edges(style),
+        )
+    };
+    let series = vec![
+        edges(
+            "edges.links",
+            renderer::EdgeSeries::new("edges.nodes", Color::from_rgb8(60, 70, 90), 1.2)
+                .with_head(renderer::EdgeHead::Bar),
+        ),
+        edges(
+            "edges.bent",
+            renderer::EdgeSeries::new("edges.nodes", Color::from_rgb8(200, 40, 40), 1.2)
+                .with_head(renderer::EdgeHead::Arrow)
+                .with_bend(0.3),
+        ),
+        SeriesConfig::scatter("edges.nodes", "edges.x", "edges.y")
+            .marker(renderer::data_config::ScatterShape::CircleFilled, 6.0),
+    ];
+    (config, series)
+}
+
 /// The categories of the `box-plots` and `violins` scenes.
 const BOX_GROUPS: usize = 8;
 
@@ -1163,6 +1215,22 @@ fn first_frame_and_first_pick() {
     if name == "cells" {
         upload_cells(&mut r);
     }
+    if name == "edges" {
+        let (xs, ys, rows) = edge_columns();
+        r.add_column("edges.x", &xs).unwrap();
+        r.add_column("edges.y", &ys).unwrap();
+        for (id, values) in [
+            "edges.links.src",
+            "edges.links.dst",
+            "edges.bent.src",
+            "edges.bent.dst",
+        ]
+        .into_iter()
+        .zip(&rows)
+        {
+            r.add_column(id, values).unwrap();
+        }
+    }
     if name == "hexbin" {
         for (id, values) in hex_columns() {
             r.add_column(id.as_str(), &values).unwrap();
@@ -1214,7 +1282,11 @@ fn first_frame_and_first_pick() {
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
         .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
-    if name.starts_with("points-") || name.starts_with("xy-") || name.starts_with("track-") {
+    if name.starts_with("points-")
+        || name.starts_with("xy-")
+        || name.starts_with("track-")
+        || name == "edges"
+    {
         // A marker's pick reads the ink an on-screen prepare drew (#381):
         // show the chart once, outside the timed pick.
         let mut view = r

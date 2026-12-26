@@ -238,6 +238,20 @@ impl PreciseNeeds {
                     // A selected grid cell draws through the field selection
                     // pipeline; a selected point anchor through the ring.
                 }
+                // An edge series' edges, and the picked edge's redraw
+                // (#669).
+                let edges = primitives.vector && series.config.render_type.edges().is_some();
+                needs.add(K::VectorEdges, edges);
+                needs.add(
+                    K::VectorEdgesSelection,
+                    edges
+                        && typed_picks.is_some_and(|config| {
+                            config.refs.iter().any(|picked| {
+                                matches!(picked, PickedDataRef::Edge { series_id, .. }
+                                    if *series_id == series.config.series_id)
+                            })
+                        }),
+                );
                 field_selection |= primitives.vector
                     && typed_picks.is_some_and(|config| {
                         config

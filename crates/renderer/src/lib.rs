@@ -418,6 +418,9 @@ pub use model::ribbon::{
 };
 // Polygon series (#650): many filled polygons from a ragged vertex column.
 pub use model::polygon::{PolygonCategory, PolygonColor, PolygonOutline, PolygonSeries};
+// Pathway and interaction networks (#669): the `DataRenderType::Edges`
+// series between the rows of a node scatter series, and its heads.
+pub use model::network::{EdgeHead, EdgeSeries, MAX_EDGE_GAP, MAX_EDGE_WIDTH};
 // Molecules on a 3D chart (#560): the `DataRenderType::Molecule` series,
 // its bonds and look.
 // Cartoons on a 3D chart (#562): the `DataRenderType::Cartoon` series,
