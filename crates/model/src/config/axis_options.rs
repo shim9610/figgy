@@ -683,6 +683,12 @@ pub struct AxisOptions {
     /// values of the drawn genome coordinate ([`crate::genomic`]). `None`
     /// (the default, omitted from JSON) is an ordinary axis.
     ///
+    /// Over two or more segments the axis ticks their boundaries and names
+    /// each at its midpoint. When its range overlaps one drawn segment only
+    /// (#665) it ticks positions in that segment at nice steps, labelled in
+    /// Mb, kb or bp, the first led by the segment's name (`chr7:55.10 Mb`);
+    /// `major_spacing` is not read.
+    ///
     /// Taken by `bottom_x` and `left_y` of a rectangular chart and by the
     /// angle axis (`bottom_x`) of a polar one, on a linear scale, with no
     /// categories, breaks or unit; streamed series refuse it.

@@ -830,9 +830,12 @@ pub(crate) fn each_placed_axis_tick_label(
         );
         return;
     }
-    // A genomic axis names its segments at their midpoints (#645).
+    // A genomic axis names its segments at their midpoints (#645); inside
+    // one segment its positions are labelled as numbers are (#665).
     #[cfg(feature = "genomic")]
-    if let Some(genomic) = &axis.genomic {
+    if let Some(genomic) = &axis.genomic
+        && crate::tick::genomic_position_grid(axis).is_none()
+    {
         each_measured_genomic_tick_label(
             axis,
             genomic,
@@ -847,7 +850,9 @@ pub(crate) fn each_placed_axis_tick_label(
         let placement = tick_label_placement(&text, at, side.clone(), axis, measure);
         each(text, at, placement);
     };
-    if let LabelFormat::Timestamp(_) = &ls.format {
+    if let LabelFormat::Timestamp(_) = &ls.format
+        && axis.genomic.is_none()
+    {
         for label in visible_timestamp_labels(axis, side.clone(), plot, measure, majors, plan) {
             let pos = value_to_screen(label.value, axis, side.clone(), plot);
             each(TickText::Plain(&label.text), pos);

@@ -44,6 +44,8 @@ pub use polar::{PolarBarRow, RadialLabelRay, choose_radial_label_ray};
 pub(crate) use polar::{label_title_gap, polar_title_shift};
 #[cfg(test)]
 mod extra_ticks_tests;
+#[cfg(all(test, feature = "genomic"))]
+mod genomic_ticks_tests;
 mod ternary;
 pub(crate) use ternary::ternary_label_reach;
 
