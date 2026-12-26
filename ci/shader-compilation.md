@@ -3562,7 +3562,9 @@ Chromium + SwiftShader:
 
 Apple M4 (Metal, `cargo run --release -p figgy-renderer --example
 polygon_bench`, 1200 × 900, medians of three runs, later export at 1x /
-2x). Before is 663e41be (the polygon series without the index):
+2x), on 3cda137e (before the plain and indexed entries were split, which
+changes no indexed draw). Before is 663e41be (the polygon series without
+the index):
 
 | Case | Before | After |
 |---|---:|---:|
