@@ -343,6 +343,8 @@ rule_kinds! {
         MonotonicMappingEdit => "a monotonic chart's x range, x scale, breaks, direction and plot area change only through its monotonic calls",
         MonotonicRange => "a monotonic series' x range must be finite and increasing",
         MonotonicGroupRepeated => "a call that takes several monotonic groups names each group once",
+        MonotonicFollowSpan => "a monotonic follow span must be finite and greater than zero",
+        MonotonicFollowMixed => "the series of one monotonic group follow alike: all with the same span or none",
         VectorPixels => "vector width_px, head_length_px, head_width_px and min_length_px must be finite and non-negative",
         VectorScale => "vector scale must be finite and non-zero",
         PointSizeMapDomain => "point size map domain must be finite with domain_min < domain_max",
@@ -2053,6 +2055,14 @@ mod tests {
             (
                 RuleKind::MonotonicGroupRepeated,
                 "a call that takes several monotonic groups names each group once",
+            ),
+            (
+                RuleKind::MonotonicFollowSpan,
+                "a monotonic follow span must be finite and greater than zero",
+            ),
+            (
+                RuleKind::MonotonicFollowMixed,
+                "the series of one monotonic group follow alike: all with the same span or none",
             ),
             (
                 RuleKind::VectorPixels,
