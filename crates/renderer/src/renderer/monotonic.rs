@@ -65,6 +65,21 @@ mod state;
 #[cfg(feature = "monotonic")]
 pub use state::*;
 
+/// What a monotonic series' highlight reads of its envelope (#651):
+/// sample `i` is in envelope column `floor(a + i × b)`, whose centre is
+/// at `x0 + (column − margin + 0.5) × x_per_pixel`. Scalars only (M3).
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(feature = "monotonic"), allow(dead_code))]
+pub(crate) struct MonotonicHighlightScalars {
+    pub(crate) a: f64,
+    pub(crate) b: f64,
+    pub(crate) x0: f64,
+    pub(crate) x_per_pixel: f64,
+    pub(crate) margin: usize,
+    pub(crate) width: usize,
+    pub(crate) len: usize,
+}
+
 #[cfg(not(feature = "monotonic"))]
 mod off;
 #[cfg(not(feature = "monotonic"))]

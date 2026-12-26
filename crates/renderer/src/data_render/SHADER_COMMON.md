@@ -73,7 +73,9 @@ To change shared shader code:
 | `molecule/molecule_shared.wgsl` (§5.26, §5.27) | the molecule and cartoon modules |
 | `cartoon/cartoon_input.wgsl` (§5.27) | the cartoon module (with `cartoon_entry.wgsl`) |
 | `vector_emit.wgsl` (§5.30) | the vector export's emit modules: marker, line, error bar, bar and field |
-| `genomic.wgsl` (§5.31) | the genomic scatter module (with `genomic_draw_binding.wgsl` and `scatter_genomic_entry.wgsl`), the genomic line module (with `genomic_draw_binding.wgsl` and `line_genomic_entry.wgsl`), the line arc module (with `genomic_draw_binding.wgsl` and `line_arc_genomic.wgsl`), the genomic range bar module (with `genomic_draw_binding.wgsl` and `range_place_genomic.wgsl`), the genomic ribbon module (with `genomic_draw_binding.wgsl` and `ribbon_place_genomic.wgsl`), the genomic nearest-datum pick module (with `gpu_pick/nearest_project_genomic.wgsl`) |
+| `genomic.wgsl` (§5.31) | the genomic scatter module (with `genomic_draw_binding.wgsl` and `scatter_genomic_entry.wgsl`), the genomic line module (with `genomic_draw_binding.wgsl` and `line_genomic_entry.wgsl`), the line arc module (with `genomic_draw_binding.wgsl` and `line_arc_genomic.wgsl`), the genomic range bar module (with `genomic_draw_binding.wgsl` and `range_place_genomic.wgsl`), the genomic nearest-datum pick module (with `gpu_pick/nearest_project_genomic.wgsl`) |
+| `highlight_rows.wgsl` (§5.38) | the scatter highlight module (with `scatter_highlight_input.wgsl` and `scatter_highlight_entry.wgsl`), the genomic scatter highlight module (with `scatter_highlight_input.wgsl` and `scatter_genomic_highlight_entry.wgsl`), bar (the histogram highlight entries in `bar_entry.wgsl`), the monotonic highlight module (with `monotonic_highlight_entry.wgsl`) |
+| `selection_rows.wgsl` (§5.39) | bar (the category bar, box plot, range bar, range link and violin selection entries), the genomic range bar module, the ribbon modules (plain and genomic) |
 | `ribbon.wgsl` (§5.36) | the ribbon module (with `ribbon_place.wgsl` and `ribbon_entry.wgsl`) and the genomic ribbon module (with `ribbon_place_genomic.wgsl` and `ribbon_entry.wgsl`) |
 
 The module lists are the `assembled!` invocations next to each pipeline
@@ -3627,6 +3629,87 @@ Carried by a bar style slot and override (`BarStyleSlot.pattern`,
 `.pattern_color`, under `BAR_STYLE_MASK_PATTERN`), a category bar series'
 params (`CategoryBarParams.pattern`, `.pattern_color`) and a sector's
 record (§5.9 `Sector.pattern`, `.pattern_color`).
+
+### 5.38 Highlighted rows (`common/highlight_rows.wgsl`, #651)
+
+A series that names a row set (`SeriesConfig::highlight_rows`) draws the
+rows of the set as its picked selection draws them: same colour, widths and
+shape, under the picked selection. A row set is a pool column of `u32`
+lanes (§5.14, §5.29), the host's rows in any order with duplicates allowed;
+the renderer stores nothing per row and copies nothing (rules 1, 2 and 10).
+
+Families whose picked entry reads its row's values from vertex slots (the
+point ring and the histogram bin outline) cannot jump to a row: a vertex
+slot steps by instance. They draw a highlight through their own entries,
+one instance per row of the set, reading the row and every column of that
+row from the pool by lane base. Group 1 is binding 0 the style
+(`style.wgsl`), 1 the pool and 2 `HighlightRows`:
+
+| Field | Contents |
+|---|---|
+| `bases[0..3]` | lane bases by `HIGHLIGHT_BASE_*`: rows, x, y, the third component (a ternary `c`, a 3D height), style index, colour, size, x segment, y segment; a column the series does not read takes the x base |
+| `counts.x` | the rows in the set: the instance count |
+| `counts.y` | the rows the series draws; a row at or past it draws nothing |
+
+That layout is the one new bind group layout of #651. Its pipelines
+(`HighlightPipeline`, 11) are the ring kinds plain, mapped, ternary,
+ternary mapped, 3D, 3D mapped, genomic and genomic mapped, the
+histogram's plain and mapped bin outlines, and the monotonic line's
+column spans. Each is created by the first
+frame that draws it and is never prewarmed, so a chart without a highlight
+compiles nothing more. The histogram's two entries are separate functions
+(`vs_bar_highlight`, `vs_bar_highlight_mapped`) so the plain one makes no
+static use of the style map binding, which its layout does not have.
+
+A monotonic line (#271) keeps only its M4 envelope, so a highlighted
+sample has no point of its own: `monotonic_highlight_entry.wgsl` draws it
+as the envelope span of the pixel column that holds it, widened by the
+stroke and the selection outline on each side. The column is
+`floor(a + i × b)`, from the envelope's scalars, and the entry reads the
+column's kept values from the envelope's y column (rule M3: no per-sample
+data). It reads `HighlightRows` its own way:
+
+| Field | Contents |
+|---|---|
+| `bases[0]` | the row set's lane base |
+| `bases[2]` | the envelope's y lane base |
+| `bases[3..5]`, `bases[5..7]` | `a` and `b` as `(hi, lo)` f32 pairs: `a = (start − x₀) / x_per_pixel + margin`, `b = interval / x_per_pixel` |
+| `bases[7..9]` | `x₀`, the x of the aligned envelope's left edge, as a pair |
+| `bases[9]` | `x_per_pixel` (f32 bits) |
+| `bases[10]`, `bases[11]` | the margin and the plot width in columns |
+| `counts.x`, `counts.y` | the rows in the set; the samples the envelope covers |
+
+A sample whose column is outside `0..=width` draws nothing.
+
+### 5.39 Selection rows (`common/selection_rows.wgsl`, #651)
+
+Every other family draws a highlight through its existing selection or
+picked entry, with no new pipeline or binding: the entry already reads the
+pool, so a style flag sends instance `i` to row `rows[i]`. A highlight's
+style has `shape_id == SELECTION_ROWS_SHAPE` (`0xfffffffe`, which no marker
+shape takes; `style.rs` holds the Rust twin), `cap_half_px` holds (as bits)
+the row set's lane base, and `dash_len` the set's length or, where the
+entry needs it, the grid's x cell count. The flagged families do not read
+those two fields otherwise.
+
+| Family | Entry | Row |
+|---|---|---|
+| category bars, box plots, range bars, range links, violin raw points (bar module, genomic range bars) | the selection entries, through `category_selection_row` | a category or row index |
+| violin outline | `selection_rows_hold`: instances are outline segments, so each scans the set; its cost grows with the segments times the set's length, measured and never capped (rule 10) | a category |
+| heatmap, hexbin, polar heatmap, diagonal heatmap, channel image, grid vectors (`field_columnar.wgsl`) | `vs_field_selection`, `DATA_SELECTION_KIND_CELL_ROWS` (7): the cell `y * x_cells + x`, `x_cells` in `dash_len`; the quad is the cell's bounds, or the full quad for a polar or diagonal cell | a cell |
+| edges (`vector/edge_entry.wgsl`) | `vs_edge_selected` through `edge_selection_instance`: instance `k` draws piece `k % pieces` of edge `rows[k / pieces]` | an edge |
+| triangle mesh (`tri_mesh/mesh_entry.wgsl`) | `vs_tri_selection`, `DATA_SELECTION_KIND_TRIANGLE_ROWS` (8) | a triangle |
+| parallel coordinates (`parallel_columnar.wgsl`) | `vs_parallel_selected` reads `parallel_pool[base + segment row]`; the instance count is rows times segments | a row |
+| molecule, cartoon (`molecule_entry.wgsl`, `cartoon_entry.wgsl`) | `vs_molecule_live`, `vs_cartoon_live`: quad or piece `q` maps to `rows[q]` | an atom, a residue |
+| ribbons (`ribbon_entry.wgsl`, plain and genomic) | `vs_ribbon_selection`, through `category_selection_row` | a link |
+| tile matrix (`tile_matrix/tile_entry.wgsl`) | `vs_tile_matrix_selection`, through `tile_selection_row`, which reads `tile_pool` (the tile module binds the pool under its own name) | an entry |
+| polygons (`polygon.wgsl`) | `vs_polygon_selection`, `DATA_SELECTION_KIND_POLYGON_ROWS` (9): instance `i` outlines polygon `rows[i]` | a polygon |
+| fish (`fish.wgsl`) | `vs_fish_selection` through `fish_selection_band`, `DATA_SELECTION_KIND_POLYGON_ROWS` (9): instance `i` outlines band `i % (times - 1)` of clone `rows[i / (times - 1)]`; the instance count is rows times bands per clone | a clone |
+| tree (`tree_columnar.wgsl`) | `vs_tree_selected` in row mode: instance `k` draws piece `k % 3` of node `rows[k / 3]`, the node's own edge, riser and tip extension; a clade's rows draw what picking its root draws | a node |
+| 3D surface, mesh surface (`surface_input_grid.wgsl`, `surface_input_mesh.wgsl`) | `surface_selected_vertex` in row mode: grid vertex `k` reads `rows[k / 4]` with `x_cells` in `dash_len`; mesh triangle `k` reads `rows[k]`; `SurfaceOut.picked` (location 4, flat) carries the patch to the fragment | a cell, a triangle |
+
+A row past the series' rows draws nothing. A highlight draws under the
+picked selection, so a row both picked and highlighted shows as picked.
 
 ## Checklist
 

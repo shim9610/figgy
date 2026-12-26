@@ -573,6 +573,81 @@ fn the_highlight_redraws_the_picked_edge_and_steps() {
 
 /// A new upload of a node column moves the edges with it (SSOT
 /// invalidation), and a new edge column rewires them.
+/// The edges a row set highlights (#651) redraw exactly as the same edge
+/// picked, straight and bent, at 1x and 2x; a row past the edges draws
+/// nothing, a hidden selection layer hides the highlight, and the picked
+/// edge exports as its row.
+#[test]
+fn highlighted_edges_redraw_as_the_picked_edge() {
+    let mut renderer = renderer();
+    upload(&mut renderer, &[(0, 1), (2, 3)]);
+    let look = renderer::DataSelectionsConfig::new()
+        .with_highlight_color(Color {
+            r: 1.0,
+            g: 0.5,
+            b: 0.0,
+            a: 1.0,
+        })
+        .with_outline_width_px(3.0);
+    let picked = |edge_index: usize| {
+        let mut chart = chart(None);
+        chart.config_mut().picked_data =
+            Some(look.clone().with_refs(vec![renderer::PickedDataRef::Edge {
+                source_id: None,
+                series_id: "edges".into(),
+                edge_index,
+            }]));
+        chart
+    };
+    let mut linked = chart(None);
+    linked.config_mut().picked_data = Some(look.clone());
+    let mut hidden = chart(None);
+    hidden.config_mut().picked_data = Some(look.clone().with_visible(false));
+    for style in [
+        EdgeSeries::new("nodes", BLUE, 2.0),
+        EdgeSeries::new("nodes", BLUE, 2.0).with_bend(0.2),
+    ] {
+        let plain = scene(style);
+        let mut highlighted = plain.clone();
+        highlighted[0].highlight_rows = Some("sel".into());
+        for edge in [0u32, 1] {
+            renderer
+                .upsert_row_set(
+                    "sel",
+                    &renderer::RowSetSource {
+                        rows: &&[edge, 7][..],
+                    },
+                )
+                .unwrap();
+            for scale in [1.0f32, 2.0] {
+                let want = export(&mut renderer, &picked(edge as usize), &plain, scale);
+                let before = export(&mut renderer, &chart(None), &plain, scale);
+                assert!(want.rgba != before.rgba, "{scale}x: the picked edge draws");
+                let got = export(&mut renderer, &linked, &highlighted, scale);
+                assert!(
+                    got.rgba == want.rgba,
+                    "{scale}x: highlighted edge {edge} redraws as the picked one"
+                );
+                let got = export(&mut renderer, &hidden, &highlighted, scale);
+                assert!(got.rgba == before.rgba, "{scale}x: a hidden layer hides it");
+            }
+        }
+    }
+    let id = renderer
+        .register_chart(
+            picked(1).config().clone(),
+            scene(EdgeSeries::new("nodes", BLUE, 2.0)),
+        )
+        .unwrap();
+    let rows: Vec<u32> = renderer
+        .chart(id)
+        .unwrap()
+        .selected_rows("edges")
+        .unwrap()
+        .collect();
+    assert_eq!(rows, [1]);
+}
+
 #[test]
 fn moving_a_node_moves_its_edges() {
     let mut renderer = renderer();

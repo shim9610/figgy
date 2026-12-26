@@ -309,18 +309,38 @@ fn fs_fish(in: FishOut) -> @location(0) vec4<f32> {
     return s + fill * (1.0 - s.a);
 }
 
-@vertex
-fn vs_fish_selection(@builtin(instance_index) p: u32, @builtin(vertex_index) vertex: u32) -> FishOut {
-    return fish_quad(p, vertex, polygon_selection_half() + 1.0);
+/// The band instance `i` outlines: `i` for the picked clone's bands; for a
+/// highlighted row set (#651) band `i % (times - 1)` of clone
+/// `rows[i / (times - 1)]`, a row past the clones naming no band.
+fn fish_selection_band(i: u32) -> u32 {
+    if (data_selection.indices.x != DATA_SELECTION_KIND_POLYGON_ROWS) {
+        return i;
+    }
+    let times = polygon.bases.z;
+    if (times < 2u) {
+        return polygon.bases.w;
+    }
+    let per = times - 1u;
+    let clone = bitcast<u32>(polygon_pool[data_selection.indices.y + i / per]);
+    if (clone >= polygon.color.z) {
+        return polygon.bases.w;
+    }
+    return clone * per + i % per;
 }
 
-/// The picked clone's highlight: a stroke along its band's edges in the
-/// selection's colour, as wide as the outline plus the selection's outline
-/// width.
+@vertex
+fn vs_fish_selection(@builtin(instance_index) i: u32, @builtin(vertex_index) vertex: u32) -> FishOut {
+    return fish_quad(fish_selection_band(i), vertex, polygon_selection_half() + 1.0);
+}
+
+/// The picked clone's highlight, or each highlighted one's: a stroke along
+/// its bands' edges in the selection's colour, as wide as the outline plus
+/// the selection's outline width.
 @fragment
 fn fs_fish_selection(in: FishOut) -> @location(0) vec4<f32> {
     let half = polygon_selection_half();
-    if (data_selection.indices.x != DATA_SELECTION_KIND_POLYGON || half <= 0.0) {
+    let kind = data_selection.indices.x;
+    if ((kind != DATA_SELECTION_KIND_POLYGON && kind != DATA_SELECTION_KIND_POLYGON_ROWS) || half <= 0.0) {
         return vec4<f32>(0.0);
     }
     let band = fish_shade(in.x, in.y, in.m, in.px);

@@ -1085,6 +1085,7 @@ fn annotations_and_decoration_drags_leave_the_bands_in_place() {
                 .with_padding(6.0),
         ),
         align: Default::default(),
+        angle_degrees: None,
     })];
     let plain = chart();
     let mut dragged = chart();
@@ -1210,4 +1211,78 @@ fn a_million_clones_draw_and_pick_the_last() {
     );
     assert_eq!(expect_clone(hit, "last"), N - 1);
     renderer.chart_mut(id).unwrap().remove().unwrap();
+}
+
+/// A row set a fish series highlights (#651) strokes each named clone's
+/// bands: at 1x exactly as picking it does, at 2x too (picked or not);
+/// a row past the clones draws nothing, and `selected_rows` reports a
+/// picked clone's row.
+#[test]
+fn highlighted_clones_draw_as_picked_clones() {
+    let mut renderer = renderer();
+    upload_scene(&mut renderer);
+    let rows = vec![1u32, 99, 3];
+    renderer
+        .upsert_row_set("sel", &renderer::RowSetSource { rows: &rows })
+        .unwrap();
+    let series = coloured(FishLayout::Centered);
+    let linked_series = series.clone().with_highlight_rows(Some("sel".into()));
+    let mut picked_chart = chart();
+    picked_chart.config_mut().picked_data = Some(
+        renderer::DataSelectionsConfig::new().with_refs(
+            [1, 3]
+                .into_iter()
+                .map(|polygon_index| renderer::PickedDataRef::Polygon {
+                    source_id: None,
+                    series_id: "clones".into(),
+                    polygon_index,
+                })
+                .collect(),
+        ),
+    );
+    let mut picked_none = chart();
+    picked_none.config_mut().picked_data = Some(renderer::DataSelectionsConfig::new());
+    let picked = renderer
+        .register_chart(picked_chart.config().clone(), vec![series.clone()])
+        .unwrap();
+    let linked = renderer
+        .register_chart(chart().config().clone(), vec![linked_series.clone()])
+        .unwrap();
+    // The same look, with the chart's own (empty) selection.
+    let linked_look = renderer
+        .register_chart(picked_none.config().clone(), vec![linked_series])
+        .unwrap();
+    let plain = renderer
+        .register_chart(chart().config().clone(), vec![series])
+        .unwrap();
+    for scale in [1.0, 2.0] {
+        let want = export_registered(&mut renderer, picked, scale);
+        let bare = export_registered(&mut renderer, plain, scale);
+        let got = export_registered(&mut renderer, linked, scale);
+        save_probe(&format!("row_set_{scale}x"), &got);
+        assert!(
+            want.rgba != bare.rgba,
+            "the picked clones are stroked at {scale}x"
+        );
+        assert!(
+            got.rgba != bare.rgba,
+            "the highlighted clones are stroked at {scale}x"
+        );
+        assert!(
+            want.rgba == export_registered(&mut renderer, linked_look, scale).rgba,
+            "highlighted clones draw as picked clones at {scale}x"
+        );
+        if scale == 1.0 {
+            assert!(want.rgba == got.rgba, "the default look at 1x");
+        }
+    }
+    assert_eq!(
+        renderer
+            .chart(picked)
+            .unwrap()
+            .selected_rows("clones")
+            .unwrap()
+            .collect::<Vec<_>>(),
+        [1, 3]
+    );
 }

@@ -201,8 +201,8 @@ fn fish_params(
 pub(in crate::renderer) fn polygon_indexed(pool: &ColumnPool, cfg: &SeriesConfig) -> bool {
     cfg.render_type.fish().is_none()
         && pool.ragged(&cfg.x_column).is_some_and(|ragged| {
-        ragged.stats().max_group > data_render::polygon::POLYGON_INDEX_CHUNK + 1
-    })
+            ragged.stats().max_group > data_render::polygon::POLYGON_INDEX_CHUNK + 1
+        })
 }
 
 impl PrepareContext<'_> {
@@ -218,13 +218,14 @@ impl PrepareContext<'_> {
         pipelines: &'a TargetPipelines,
         column_buffer: &'a wgpu::Buffer,
         phase: Option<streaming_runtime::StreamDrawPhase>,
-        lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+        mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     ) -> Result<data_render::SeriesLayers<'a>> {
         let cfg = series.config;
         if phase.is_some() {
             return Ok(data_render::SeriesLayers::empty());
         }
-        let Some(params) = polygon_params(&self.pool, cfg, series.style.display_scale, lookup)?
+        let Some(params) =
+            polygon_params(&self.pool, cfg, series.style.display_scale, &mut lookup)?
         else {
             return Ok(data_render::SeriesLayers::empty());
         };
@@ -354,6 +355,44 @@ impl PrepareContext<'_> {
                     emit_cell: None,
                 });
             }
+        }
+        // The polygons a row set highlights (#651): one instanced draw of
+        // the selection entry, instance `i` outlining polygon `rows[i]`
+        // (`polygon.wgsl`), read in place from the pool, under the picked
+        // polygons. A fish series' rows are clones, each drawn as its
+        // bands (`fish.wgsl::fish_selection_band`).
+        if let Some((base, count, visual)) =
+            self.series_highlight_lanes(chart_config, series, &mut lookup)?
+        {
+            let mut selection = data_render::DataSelectionGpu::from_color(visual.color);
+            selection.metrics[0] = visual.width_px.max(0.0)
+                * if chart_config.picked_data.is_some() {
+                    series.style.display_scale
+                } else {
+                    1.0
+                };
+            selection.indices = [data_render::DATA_SELECTION_KIND_POLYGON_ROWS, base, 0, 0];
+            let (selection_bg, selection_charge) = data_render::create_data_selection_bind_group(
+                &self.gpu_ledger,
+                &self.device,
+                self.data_selection_bgl,
+                &selection,
+            )?;
+            selected_fields.insert(
+                0,
+                data_render::ColumnFieldSelectionLayer {
+                    pipeline: pipeline(highlight)?,
+                    transform_bg: &view.transform_bg,
+                    selection_bg,
+                    selection_charge,
+                    field_bg: polygon_bg.clone(),
+                    charge: charge.clone(),
+                    drawable: true,
+                    vertices: data_render::polygon::POLYGON_VERTICES,
+                    instances: 0..count.saturating_mul(per),
+                    emit_cell: None,
+                },
+            );
         }
         Ok(data_render::SeriesLayers {
             polygon: Some(data_render::polygon::ColumnPolygonLayer {

@@ -60,6 +60,7 @@ impl PrepareContext<'_> {
         let mut mesh_contour = None;
         let mut mesh_surface = None;
         let mut mesh_selected = None;
+        let mut mesh_highlighted = None;
         let mut mesh_floor = None;
         if (primitives.mesh || primitives.mesh_contour) && phase.is_none() {
             let scratch = self
@@ -73,7 +74,7 @@ impl PrepareContext<'_> {
             };
             if chart_config.view_3d().is_some() {
                 if primitives.mesh {
-                    let (surface, selected) = self.mesh_surface_layers(
+                    let (surface, selected, highlighted) = self.mesh_surface_layers(
                         view,
                         chart_config,
                         series,
@@ -83,6 +84,7 @@ impl PrepareContext<'_> {
                     )?;
                     mesh_surface = surface;
                     mesh_selected = selected;
+                    mesh_highlighted = highlighted;
                 }
                 if primitives.mesh_contour {
                     mesh_floor = self
@@ -120,17 +122,18 @@ impl PrepareContext<'_> {
 
         // The surface reads the field's group 2 under its own camera and
         // look as group 3.
-        let (surface, selected_surface) = if primitives.field && to_surface {
+        let (surface, selected_surface, highlighted_surface) = if primitives.field && to_surface {
             let scratch = self
                 .field_cache
                 .get(cfg.series_id.as_str())
                 .ok_or(FiggyError::internal("prepare ensured this field's scratch"))?;
             self.surface_layers(view, chart_config, series, pipelines, scratch, idx)?
         } else {
-            (None, None)
+            (None, None, None)
         };
         let surface = surface.or(mesh_surface);
         let selected_surface = selected_surface.or(mesh_selected);
+        let highlighted_surface = highlighted_surface.or(mesh_highlighted);
 
         // A contour on a 3D chart draws on the box floor
         // (`vs_floor`), never as flat isolines over the box.
@@ -204,6 +207,7 @@ impl PrepareContext<'_> {
             mesh_contour,
             surface,
             selected_surface,
+            highlighted_surface,
             floor,
             contour,
         })

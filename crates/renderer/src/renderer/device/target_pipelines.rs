@@ -30,6 +30,11 @@ pub(in crate::renderer) struct TargetPipelines {
     pub(in crate::renderer) genomic: [Option<wgpu::RenderPipeline>; GENOMIC_PIPELINES],
     /// The genomic kinds' single-lane variants, as `precise_lanes`.
     pub(in crate::renderer) genomic_lanes: [data_render::LaneVariants; GENOMIC_PIPELINES],
+    /// The highlight ring entries (#651), indexed by [`HighlightPipeline`]:
+    /// the rings of the rows a series highlights, one instanced draw per
+    /// series. Created by the first frame that draws a highlight; never
+    /// prewarmed.
+    pub(in crate::renderer) highlight: [Option<wgpu::RenderPipeline>; HIGHLIGHT_PIPELINES],
     /// A ribbon series' pipelines (#649), indexed by [`RibbonPipeline`]:
     /// the links and the picked link, plain and genomic. Each is created
     /// by the first frame that draws it; never prewarmed. Empty without
@@ -182,7 +187,8 @@ pub(in crate::renderer) fn draws_molecule(item: &PanelDraw<'_>) -> bool {
 /// Whether polygon pass `pass` is drawn for `item` (#650): the fill
 /// wherever the panel draws a polygon series (precise mode only), the
 /// highlight only when the panel's visible selection names one of its
-/// polygons; the fish passes the same for a fish series (#674).
+/// polygons or one of its polygon series highlights a row set (#651); the
+/// fish passes the same for a fish series and its clones (#674).
 pub(in crate::renderer) fn draws_polygon_pass(
     item: &PanelDraw<'_>,
     pass: data_render::polygon::PolygonPass,
@@ -196,9 +202,22 @@ pub(in crate::renderer) fn draws_polygon_pass(
         })
     };
     if !pass.is_selection() {
-        polygons(None)
-    } else {
-        item.chart_config
+        return polygons(None);
+    }
+    let visible = item
+        .chart_config
+        .picked_data
+        .as_ref()
+        .is_none_or(|selection| selection.visible);
+    // A row set's highlight (#651) draws through the same entry.
+    let highlighted = visible
+        && item.series.iter().any(|series| {
+            series.config.highlight_rows.is_some()
+                && polygons(Some(series.config.series_id.as_str()))
+        });
+    highlighted
+        || item
+            .chart_config
             .picked_data
             .as_ref()
             .filter(|selection| selection.visible)
@@ -208,7 +227,6 @@ pub(in crate::renderer) fn draws_polygon_pass(
                         && polygons(Some(picked.series_id()))
                 })
             })
-    }
 }
 
 /// Whether molecule pass `pass` is drawn for `item` (#560): the atoms and
@@ -240,9 +258,21 @@ pub(in crate::renderer) fn draws_molecule_pass(
                 })
             })
     };
+    // A series that highlights rows draws them through the picked pass
+    // (#651).
+    let highlighted = || {
+        item.chart_config
+            .picked_data
+            .as_ref()
+            .is_none_or(|selection| selection.visible)
+            && item.series.iter().any(|series| {
+                series.config.render_type.molecule().is_some()
+                    && series.config.highlight_rows.is_some()
+            })
+    };
     match pass {
         MoleculePass::Draw => true,
-        MoleculePass::Picked => picked(),
+        MoleculePass::Picked => picked() || highlighted(),
     }
 }
 
@@ -281,9 +311,21 @@ pub(in crate::renderer) fn draws_cartoon_pass(
                 })
             })
     };
+    // A series that highlights rows draws them through the picked pass
+    // (#651).
+    let highlighted = || {
+        item.chart_config
+            .picked_data
+            .as_ref()
+            .is_none_or(|selection| selection.visible)
+            && item.series.iter().any(|series| {
+                series.config.render_type.cartoon().is_some()
+                    && series.config.highlight_rows.is_some()
+            })
+    };
     match pass {
         CartoonPass::Draw => true,
-        CartoonPass::Picked => picked(),
+        CartoonPass::Picked => picked() || highlighted(),
     }
 }
 
@@ -675,6 +717,29 @@ impl TargetPipelines {
                 self.sample_count,
                 data_render::SlotLanes::PAIRS,
             ));
+        }
+    }
+
+    /// Create the highlight entry `kind` when it is missing (#651), over
+    /// the layouts [`create_highlight_pipeline`] takes.
+    pub(in crate::renderer) fn ensure_highlight(
+        &mut self,
+        kind: HighlightPipeline,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        layouts: [&wgpu::BindGroupLayout; 5],
+        surface_format: wgpu::TextureFormat,
+    ) {
+        if self.highlight[kind as usize].is_none() {
+            self.highlight[kind as usize] = create_highlight_pipeline(
+                kind,
+                device,
+                cache,
+                &mut self.shaders,
+                layouts,
+                surface_format,
+                self.sample_count,
+            );
         }
     }
 

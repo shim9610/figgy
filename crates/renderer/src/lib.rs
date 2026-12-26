@@ -238,8 +238,8 @@ pub use data_config::{
 // and errors. The rest of `data_render` is the renderer's machinery.
 pub use data_render::{
     AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnPool, DefragPolicy, FishSource,
-    GrowthPolicy, MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource, TREE_ROOT,
-    TreeSource, TriangleSource,
+    GrowthPolicy, MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource, RowSetSource,
+    TREE_ROOT, TreeSource, TriangleSource,
 };
 // Where a paint call draws: the target's size and the host's clip (#581).
 pub use data_render::PaintTarget;

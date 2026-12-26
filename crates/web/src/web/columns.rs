@@ -1055,6 +1055,8 @@ pub(in crate::web) trait ColumnsPage {
         times: u32,
     ) -> Result<(), JsValue>;
     fn web_remove_fish(&mut self, id: &str) -> Result<bool, JsValue>;
+    fn web_upsert_row_set(&mut self, id: &str, rows: js_sys::Uint32Array) -> Result<(), JsValue>;
+    fn web_remove_row_set(&mut self, id: &str) -> Result<bool, JsValue>;
 }
 
 impl ColumnsPage for WindowedRenderer<'static> {
@@ -1402,7 +1404,19 @@ impl ColumnsPage for WindowedRenderer<'static> {
         Ok(())
     }
 
+    fn web_upsert_row_set(&mut self, id: &str, rows: js_sys::Uint32Array) -> Result<(), JsValue> {
+        let rows = JsU32Column::new(rows);
+        let source = renderer::RowSetSource { rows: &rows };
+        self.upsert_row_set(id, &source)
+            .map_err(column_registration_error)?;
+        Ok(())
+    }
+
     fn web_remove_fish(&mut self, id: &str) -> Result<bool, JsValue> {
         self.remove_fish(id).map_err(column_registration_error)
+    }
+
+    fn web_remove_row_set(&mut self, id: &str) -> Result<bool, JsValue> {
+        self.remove_row_set(id).map_err(column_registration_error)
     }
 }

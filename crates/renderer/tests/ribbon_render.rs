@@ -634,6 +634,75 @@ fn the_picked_link_is_outlined_and_steps() {
     ));
 }
 
+/// The links a row set highlights (#651) are outlined exactly as the same
+/// links picked, bands and strokes, at 1x and 2x; a row past the series
+/// draws nothing, a hidden selection layer hides the highlight, and the
+/// picked links export as their rows.
+#[test]
+fn highlighted_rows_outline_as_picked_links() {
+    let mut r = renderer();
+    let links = [
+        (5.0, 15.0, 5.0, 15.0),
+        (40.0, 45.0, 40.0, 45.0),
+        (70.0, 90.0, 70.0, 90.0),
+    ];
+    upload(&mut r, &links);
+    let rows = [2u32, 0, 9];
+    r.upsert_row_set("sel", &renderer::RowSetSource { rows: &&rows[..] })
+        .unwrap();
+    let look = DataSelectionsConfig::new()
+        .with_highlight_color(MAGENTA)
+        .with_outline_width_px(3.0);
+    let mut picked = bare_config();
+    picked.picked_data = Some(
+        look.clone().with_refs(
+            [0, 2]
+                .into_iter()
+                .map(|bin_index| PickedDataRef::HistogramBin {
+                    source_id: None,
+                    series_id: "links".into(),
+                    bin_index,
+                    half: None,
+                })
+                .collect(),
+        ),
+    );
+    let mut linked = bare_config();
+    linked.picked_data = Some(look.clone());
+    let mut hidden = bare_config();
+    hidden.picked_data = Some(look.with_visible(false));
+    let stroke = bands(20.0, 80.0, BLUE)
+        .with_mode(RibbonMode::Stroke)
+        .with_width(4.0);
+    for ribbon in [bands(20.0, 80.0, BLUE), stroke] {
+        let plain = [ribbon_series(ribbon)];
+        let mut highlighted = plain.clone();
+        highlighted[0].highlight_rows = Some("sel".into());
+        for scale in [1.0f32, 2.0] {
+            let want = export(&mut r, &Chart::new(picked.clone()), &plain, scale);
+            let before = export(&mut r, &Chart::new(bare_config()), &plain, scale);
+            assert!(count(&want, is_magenta) > 100, "{scale}x: picked outlines");
+            let got = export(&mut r, &Chart::new(linked.clone()), &highlighted, scale);
+            assert!(
+                got.rgba == want.rgba,
+                "{scale}x: highlighted links outline as picked ones"
+            );
+            let got = export(&mut r, &Chart::new(hidden.clone()), &highlighted, scale);
+            assert!(got.rgba == before.rgba, "{scale}x: a hidden layer hides it");
+        }
+    }
+    let id = r
+        .register_chart(picked, vec![ribbon_series(bands(20.0, 80.0, BLUE))])
+        .unwrap();
+    let exported: Vec<u32> = r
+        .chart(id)
+        .unwrap()
+        .selected_rows("links")
+        .unwrap()
+        .collect();
+    assert_eq!(exported, [0, 2]);
+}
+
 /// A colour map colours each link by its value through the colourbar; a
 /// size map widens each stroke by its value.
 #[test]

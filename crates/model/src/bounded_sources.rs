@@ -902,6 +902,7 @@ impl Config {
                 z_column: None,
                 x_segment_column: None,
                 y_segment_column: None,
+                highlight_rows: None,
                 render_type: DataRenderType::CategoryBars(CategoryBarSeries {
                     letter: None,
                     color: s.color,
@@ -1383,6 +1384,7 @@ impl Config {
                 z_column: None,
                 x_segment_column: None,
                 y_segment_column: None,
+                highlight_rows: None,
                 render_type: DataRenderType::BoxPlot(BoxSeries {
                     color: s.color,
                     style: s.style.clone().unwrap_or_else(|| chart.style.clone()),
@@ -1660,6 +1662,7 @@ impl Config {
                 z_column: None,
                 x_segment_column: None,
                 y_segment_column: None,
+                highlight_rows: None,
                 render_type: DataRenderType::Radar(RadarPolygonSeries {
                     color: s.color,
                     style: s

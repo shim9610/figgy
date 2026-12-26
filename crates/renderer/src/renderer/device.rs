@@ -25,6 +25,8 @@ pub(crate) use browser::*;
 pub(super) use create::*;
 pub(crate) use health::*;
 pub(super) use pipeline_kinds::*;
+#[cfg(feature = "bar")]
+pub(super) use precise_variants::bar_highlight_kind;
 #[cfg(target_arch = "wasm32")]
 pub(super) use precise_variants::series_pipeline_labels;
 // Read by the bar layers and the ribbon paths (#649), all behind `bar`.

@@ -488,19 +488,30 @@ fn fs_polygon_indexed(in: PolygonOut) -> @location(0) vec4<f32> {
     return polygon_fill(in.polygon, polygon_shade(tf, in.polygon, in.px, polygon.look.y + 1.0));
 }
 
-@vertex
-fn vs_polygon_selection(@builtin(instance_index) p: u32, @builtin(vertex_index) vertex: u32) -> PolygonOut {
-    return polygon_quad(p, vertex, polygon_selection_half() + 1.0, false);
+/// The polygon instance `i` outlines: `i` for a picked polygon, row `i` of
+/// the highlighted row set otherwise.
+fn polygon_selection_row(i: u32) -> u32 {
+    if (data_selection.indices.x != DATA_SELECTION_KIND_POLYGON_ROWS) {
+        return i;
+    }
+    return bitcast<u32>(polygon_pool[data_selection.indices.y + i]);
 }
 
 @vertex
-fn vs_polygon_selection_indexed(@builtin(instance_index) p: u32, @builtin(vertex_index) vertex: u32) -> PolygonOut {
-    return polygon_quad(p, vertex, polygon_selection_half() + 1.0, true);
+fn vs_polygon_selection(@builtin(instance_index) i: u32, @builtin(vertex_index) vertex: u32) -> PolygonOut {
+    return polygon_quad(polygon_selection_row(i), vertex, polygon_selection_half() + 1.0, false);
 }
 
-/// Whether the selection strokes a polygon at all.
+@vertex
+fn vs_polygon_selection_indexed(@builtin(instance_index) i: u32, @builtin(vertex_index) vertex: u32) -> PolygonOut {
+    return polygon_quad(polygon_selection_row(i), vertex, polygon_selection_half() + 1.0, true);
+}
+
+/// Whether the selection strokes a polygon at all: the picked one, or each
+/// highlighted one.
 fn polygon_selection_drawn(half: f32) -> bool {
-    return data_selection.indices.x == DATA_SELECTION_KIND_POLYGON && half > 0.0;
+    let kind = data_selection.indices.x;
+    return (kind == DATA_SELECTION_KIND_POLYGON || kind == DATA_SELECTION_KIND_POLYGON_ROWS) && half > 0.0;
 }
 
 /// The highlight's colour from the polygon's `shade`.
@@ -511,9 +522,9 @@ fn polygon_selection_stroke(shade: vec3<f32>, half: f32) -> vec4<f32> {
     return data_selection.color_premul * clamp(half + 0.5 - shade.y, 0.0, 1.0);
 }
 
-/// The picked polygon's highlight: a stroke along every ring in the
-/// selection's colour, as wide as the outline plus the selection's outline
-/// width.
+/// The picked polygon's highlight, or each highlighted one's: a stroke
+/// along every ring in the selection's colour, as wide as the outline plus
+/// the selection's outline width.
 @fragment
 fn fs_polygon_selection(in: PolygonOut) -> @location(0) vec4<f32> {
     let half = polygon_selection_half();

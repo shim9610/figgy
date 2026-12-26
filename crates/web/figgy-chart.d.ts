@@ -231,6 +231,9 @@ export declare class FiggyChartElement extends HTMLElement {
   removeColumn(id: string): void;
   /** Remove several columns in one step (#794); returns how many were registered. */
   removeColumns(ids: string[]): number;
+  upsertRowSet(id: string, rows: Uint32Array): void;
+  removeRowSet(id: string): boolean;
+  selectedRows(seriesId: string): Uint32Array;
   columnRevision(id: string): number | undefined;
   beginColumnUpload(column: FiggyColumnUpload): FiggyColumnUploadHandle;
   beginColumnsTransaction(maxChunkBytes: number): FiggyColumnTransaction;

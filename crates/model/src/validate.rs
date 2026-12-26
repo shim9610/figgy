@@ -512,6 +512,21 @@ impl Config {
             {
                 return Err(fail(crate::RuleKind::SeriesIdDuplicate));
             }
+            // Energy levels and Feynman diagrams are drawn on the CPU from
+            // the configuration; a row set lives only in the GPU pool, so
+            // they refuse highlighted rows by name (#651).
+            if item.highlight_rows.is_some()
+                && matches!(
+                    item.render_type,
+                    crate::DataRenderType::EnergyLevels(_) | crate::DataRenderType::Feynman(_)
+                )
+            {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "highlight_rows",
+                    kind: crate::RuleKind::HighlightRowsNotDrawn,
+                });
+            }
             // A build without the `bar` feature draws no histogram, category
             // bar, box plot, violin, range bar or range link, so it refuses
             // them by name (#620).
@@ -956,6 +971,7 @@ mod tests {
             z_column: None,
             x_segment_column: None,
             y_segment_column: None,
+            highlight_rows: None,
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: Some(DataScatterStyleConfig {
                     point_color: Color::BLACK,
@@ -1433,6 +1449,25 @@ mod tests {
 mod error_tests {
     use super::ConfigError;
     use crate::RuleKind;
+
+    /// Energy levels and Feynman diagrams are drawn from the configuration,
+    /// so they refuse a row set to highlight by name (#651).
+    #[test]
+    #[cfg(all(feature = "helpers", feature = "energy_levels", feature = "feynman"))]
+    fn cpu_drawn_series_refuse_highlighted_rows() {
+        let config = crate::Config::default();
+        for series in [
+            crate::SeriesConfig::energy_levels("e", crate::defaults::energy_level_series()),
+            crate::SeriesConfig::feynman("d", crate::defaults::feynman_series()),
+        ] {
+            let linked = series.with_highlight_rows(Some("rows".into()));
+            let error = config
+                .validate_series(&[linked])
+                .expect_err("highlighted rows are refused");
+            assert_eq!(error.field(), "highlight_rows");
+            assert_eq!(error.kind(), &RuleKind::HighlightRowsNotDrawn);
+        }
+    }
 
     #[test]
     fn a_public_validator_names_its_field_and_keeps_the_rule() {

@@ -11,6 +11,17 @@ pub(crate) const DATA_SELECTION_KIND_MESH_TRIANGLE: u32 = 5;
 
 /// A polygon series' picked polygon (#650): `indices.y` is the polygon.
 pub(crate) const DATA_SELECTION_KIND_POLYGON: u32 = 6;
+/// A highlighted row set's cells (#651): `indices.y` is the set's lane base
+/// in the pool, `indices.z` the cells per matrix row. One instance per row.
+pub(crate) const DATA_SELECTION_KIND_CELL_ROWS: u32 = 7;
+
+/// A highlighted row set's triangles (#651): `indices.y` is the set's lane
+/// base in the pool. One instance per row.
+pub(crate) const DATA_SELECTION_KIND_TRIANGLE_ROWS: u32 = 8;
+
+/// A highlighted row set's polygons (#651): `indices.y` is the set's lane
+/// base in the pool. One instance per row.
+pub(crate) const DATA_SELECTION_KIND_POLYGON_ROWS: u32 = 9;
 
 /// Small typed-selection uniform of the field overlay entries (a selected
 /// cell or contour level). A selected histogram bin uses its bar `Style`

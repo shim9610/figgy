@@ -502,6 +502,56 @@ fn the_pick_steps_and_outlines_the_cell() {
     }
 }
 
+/// The cells a row set highlights (#651), as `y * x_cells + x`, are
+/// outlined exactly as the same cells picked, at 1x and 2x; a row past the
+/// lattice draws nothing, and a picked cell exports as its row.
+#[test]
+fn highlighted_cells_outline_as_picked_cells() {
+    let mut r = renderer();
+    let ids = upload(&mut r, "img", COLS, ROWS, 3, value);
+    let rows = [2u32, 3, 99];
+    r.upsert_row_set("sel", &renderer::RowSetSource { rows: &&rows[..] })
+        .unwrap();
+    let plain = vec![image("img", card_channels(&ids))];
+    let mut highlighted = plain.clone();
+    highlighted[0].highlight_rows = Some("sel".into());
+    let look = DataSelectionsConfig::new()
+        .with_highlight_color(Color::new(1.0, 0.5, 0.0, 1.0))
+        .with_outline_width_px(3.0);
+    let cells = [(2, 0), (0, 1)];
+    let mut picked = chart();
+    picked.config_mut().picked_data = Some(
+        look.clone().with_refs(
+            cells
+                .iter()
+                .map(|&(x_index, y_index)| PickedDataRef::MatrixCell {
+                    source_id: None,
+                    series_id: "img".into(),
+                    x_index,
+                    y_index,
+                })
+                .collect(),
+        ),
+    );
+    let mut linked = chart();
+    linked.config_mut().picked_data = Some(look);
+    for scale in [1.0f32, 2.0] {
+        let want = export(&mut r, &picked, &plain, scale);
+        assert!(
+            want.rgba != export(&mut r, &chart(), &plain, scale).rgba,
+            "{scale}x: the picked outlines draw"
+        );
+        let got = export(&mut r, &linked, &highlighted, scale);
+        assert!(
+            got.rgba == want.rgba,
+            "{scale}x: highlighted cells outline as picked ones"
+        );
+    }
+    let id = r.register_chart(picked.config().clone(), plain).unwrap();
+    let exported: Vec<u32> = r.chart(id).unwrap().selected_rows("img").unwrap().collect();
+    assert_eq!(exported, [2, 3]);
+}
+
 /// Registration names what a channel image cannot read: no channel,
 /// channels on different lattices, a bad window or gamma, an opacity past
 /// 1, a 3D view, a polar chart, an unregistered column of a later channel

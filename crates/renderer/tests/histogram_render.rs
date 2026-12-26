@@ -1215,3 +1215,40 @@ fn a_logarithmic_count_axis_still_draws_every_bar() {
     assert!(tops[1] < tops[2], "100 must reach above 10");
     assert!(tops[2] < tops[0], "10 must reach above 1");
 }
+
+/// A row set outlines its bins (#651) exactly as the same bins picked, at
+/// 1x and 2x, with and without per-bin overrides (the mapped entry); a row
+/// past the bins draws nothing.
+#[test]
+fn highlighted_rows_outline_as_picked_bins() {
+    let Some(mut renderer) = try_renderer() else {
+        return;
+    };
+    let (chart, series) = vertical_fixture(&mut renderer);
+    harness::assert_highlight_draws_as_picked(
+        &mut renderer,
+        &chart,
+        &series,
+        "hist",
+        &[3, 0, 9],
+        harness::RowRefs::Bins,
+    );
+    let mut mapped = series[0].clone();
+    let DataRenderType::Histogram(HistogramSeries { bar, .. }) = &mut mapped.render_type else {
+        unreachable!()
+    };
+    bar.bar_style_overrides = Some(vec![DataBarStyleOverride {
+        index: 3,
+        style: DataBarBinStyleConfig::new()
+            .with_gap_px(Some(8.0))
+            .with_width_ratio(Some(0.5)),
+    }]);
+    harness::assert_highlight_draws_as_picked(
+        &mut renderer,
+        &chart,
+        &[mapped],
+        "hist",
+        &[3, 1],
+        harness::RowRefs::Bins,
+    );
+}

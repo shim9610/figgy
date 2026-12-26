@@ -938,6 +938,7 @@ impl TargetPipelines {
             ternary_lanes: std::array::from_fn(|_| data_render::LaneVariants::default()),
             genomic_lanes: std::array::from_fn(|_| data_render::LaneVariants::default()),
             genomic: Default::default(),
+            highlight: Default::default(),
             ribbon: Default::default(),
             view3d_lanes: std::array::from_fn(|_| data_render::LaneVariants::default()),
             ternary: Default::default(),
@@ -1003,6 +1004,11 @@ impl TargetPipelines {
             }
         }
         for (slot, other) in self.genomic.iter_mut().zip(other.genomic) {
+            if slot.is_none() {
+                *slot = other;
+            }
+        }
+        for (slot, other) in self.highlight.iter_mut().zip(other.highlight) {
             if slot.is_none() {
                 *slot = other;
             }
