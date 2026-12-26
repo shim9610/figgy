@@ -4864,3 +4864,81 @@ uncompressed, +8 MiB peak. The chord scene's first pick on SwiftShader is
 232 ms (4%) slower after this branch alone, outside the before spread:
 the ribbon module carries the flow hooks (+1.3 KB of WGSL). That is the
 one regression left and needs the maintainer's approval.
+
+## Fish and Muller plots (#674)
+
+The fish series draws from a module of its own, `fish`
+(`FISH_SHADER_BY_SET`, SHADER_COMMON §5.36), over the polygon series' bind
+group layout and pipeline layouts: a fill and a highlight render pipeline
+per target and a pick kernel with its reduction, compiled only when a
+panel first draws or picks a fish series. The polygon module's params,
+colour and selection width moved unchanged into
+`data_render/common/polygon_params.wgsl`, and its pick bindings, fold and
+second pass into `data_render/common/polygon_pick.wgsl`; both modules
+splice the two fragments. The prewarm contract goes from 396 to 402
+pipelines (297 → 301 render, 99 → 101 compute); the layouts stay at 75.
+
+A first build drew the bands through the polygon module's own entries,
+behind a branch on the source. It made every polygon chart compile the
+fish code: the polygon module and its six pipelines alone took 1,594 ms
+(1,547–1,693) on lavapipe against 315 ms (315–415) before, and 100.4 MiB
+(100.3–100.5) of peak memory against 17.9 MiB (17.8–18.0); the cells
+scene's first pick went from 0.244 s to 0.419 s. That build is not kept.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Polygon, WGSL bytes | 39,564 | 40,696 | 56,955 | 58,087 |
+| Fish, WGSL bytes | – | 43,093 | – | 60,484 |
+
+The polygon module grows by the two fragments' header comments and the
+reduction's helper call; its functions are the same.
+
+Each module alone, compiled in a fresh process with its six pipelines
+(fill and highlight at 1 and 4 samples, the pick and its reduction, the
+full set), alternating before and after, three runs: on lavapipe
+(`MESA_SHADER_CACHE_DISABLE=true`, release, a throwaway probe that creates
+the module and the pipelines and reads `VmHWM` before and after); on
+Chromium 159 with SwiftShader from `ci/shader_compile.cjs` over the
+module's captured pipelines in both sets (twelve), the GPU process's peak
+RSS sampled every 0.1 s. Medians (min–max), measured on 2026-12-26.
+
+| Module | lavapipe, compile | lavapipe, peak memory | SwiftShader, compile | SwiftShader, GPU process peak |
+|---|---:|---:|---:|---:|
+| Polygon, before | 457 ms (332–506) | +18.0 MiB (17.9–18.0) | 4,761 ms (4,644–5,158) | 159 MiB (158–159) |
+| Polygon, after | 339 ms (329–368) | +17.9 MiB (17.8–18.0) | 5,039 ms (4,812–5,363) | 159 MiB (159–162) |
+| Fish | 339 ms (328–546) | +25.9 MiB (25.9–26.0) | 5,612 ms (5,248–5,759) | 169 MiB (168–170) |
+
+Scenes `cells` (#650) and `fish` of `crates/renderer/tests/value_label_measure.rs`
+and `crates/web/tests/value_label_timing.rs`; `fish` is 364 clones of a
+six-level ternary tree over 24 times as one centred fish series (8,372
+bands). Before is integration/0.20 at ec37b35c, after is this change, each
+run in a fresh process or browser (lavapipe, release; headed Chromium 159
+with SwiftShader under Xvfb, the test's debug build, the GPU process's
+peak RSS sampled every 0.1 s). lavapipe five runs, the browser three, before
+and after interleaved, medians (min–max), measured on 2026-12-26. This
+machine ran about twice as slow as for the earlier sections' tables.
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Cells, before | 0.543 s (0.513–0.582) | 0.407 s (0.373–0.501) | 0.406 s (0.327–0.462) | 127 MiB (126–127) |
+| Cells, after | 0.501 s (0.375–0.549) | 0.388 s (0.292–0.489) | 0.342 s (0.255–0.406) | 128 MiB (127–128) |
+| Points, linear, before | 0.471 s (0.379–0.614) | 0.332 s (0.299–0.455) | 0.573 s (0.504–0.900) | 125 MiB (125–125) |
+| Points, linear, after | 0.364 s (0.359–0.502) | 0.304 s (0.263–0.453) | 0.630 s (0.426–0.862) | 126 MiB (126–127) |
+| Fish | 0.607 s (0.554–0.616) | 0.443 s (0.322–0.509) | 0.372 s (0.280–0.502) | 129 MiB (128–129) |
+
+Chromium + SwiftShader:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Cells, before | 1.75 s (1.70–1.89) | 0.99 s (0.94–1.03) | 0.95 s (0.56–0.97) | 389 MiB (389–399) |
+| Cells, after | 1.71 s (1.69–1.94) | 0.98 s (0.85–1.11) | 0.96 s (0.90–1.07) | 399 MiB (387–399) |
+| Fish | 1.87 s (1.82–2.01) | 1.26 s (1.12–1.26) | 1.62 s (1.52–1.78) | 401 MiB (400–402) |
+
+Every after range of the polygon module and the existing scenes holds or
+overlaps its before range: the split leaves polygon charts as they were.
+The fish module costs about what the polygon module does, once, when a
+chart first draws a fish series. A fish band's vertex walks its clone's
+depth at four times and its fragment shades two cubic edges; the browser
+later frame is that work over 8,372 bands on a software rasterizer.

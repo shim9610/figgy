@@ -362,7 +362,8 @@ impl PrepareContext<'_> {
             };
             // A polygon series' x column is its ragged vertex column
             // (#650): its layers read the pool through their own group.
-            if rt.polygons().is_some() {
+            // A fish series draws through the same layers (#674).
+            if rt.polygons().is_some() || rt.fish().is_some() {
                 if !primitives.polygon {
                     out.push(data_render::SeriesLayers::empty());
                     continue;

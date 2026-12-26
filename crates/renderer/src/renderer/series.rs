@@ -427,6 +427,24 @@ pub(super) fn series_draw_info_from_pool(
                 truncated: y < total || short_color,
             }
         }
+        // A fish series counts its clones (#674). It is truncated when its
+        // time column or its colour column no longer holds what its fish
+        // column names: the draw then draws nothing, or colours a clone
+        // past the colour column as a value that cannot be placed.
+        DataRenderType::Fish(fish) => {
+            let stats = pool.fish_stats(&series.y_column);
+            let clones = stats.map_or(0, |stats| u64::from(stats.clones));
+            let times = stats.map_or(0, |stats| u64::from(stats.times));
+            let short_color = fish
+                .clone_column()
+                .is_some_and(|column| len(column) < clones);
+            SeriesDrawInfo {
+                drawn_count: if x < times { 0 } else { clones },
+                cols: None,
+                rows: None,
+                truncated: x < times || short_color,
+            }
+        }
         // An edge series counts its edges (#669): its source and target
         // columns and the colour and width columns it maps, index-aligned,
         // so the shortest decides. An edge naming a node the node series

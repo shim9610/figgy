@@ -1683,6 +1683,26 @@ impl Renderer {
                         y_extent.union(&own_y);
                     }
                 }
+                // A fish series fits its time column and, from 0, its fish
+                // column's shared band (#674).
+                for item in &state.series {
+                    if item.render_type.fish().is_none() {
+                        continue;
+                    }
+                    let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
+                    if x {
+                        x_extent.union(&crate::chart::Chart::slot_extent(
+                            &self.pool,
+                            &item.x_column,
+                        )?);
+                    }
+                    if y {
+                        y_extent.union(&crate::chart::Chart::fish_extent(
+                            &self.pool,
+                            &item.y_column,
+                        )?);
+                    }
+                }
                 // A polygon series fits from its vertex columns' statistics
                 // (#650): its ragged column's finite x values and its y
                 // column's, every registered vertex.

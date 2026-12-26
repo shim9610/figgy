@@ -99,6 +99,10 @@ pub(in crate::renderer) fn validate_renderer_series(
             validate_polygon_series(pool, config, item, polygons)?;
             continue;
         }
+        if let Some(fish) = item.render_type.fish() {
+            validate_fish_series(pool, config, item, fish)?;
+            continue;
+        }
         // An edge series (#669): its index columns and the colour and
         // width columns it maps are resident; a streamed one is refused
         // (rule 8), and so is a node series whose coordinates stream: the
@@ -404,6 +408,50 @@ pub(in crate::renderer) fn validate_tri_mesh_series(
             len: len(&mesh.values.column),
             triangles: u64::from(stats.triangles),
         }));
+    }
+    Ok(())
+}
+
+/// A fish series' registration rules (#674), after the model's: its fish
+/// column is resident (`y_column`), its time column (`x_column`) holds one
+/// value per time, its value or category column one row per clone, and a
+/// value colouring has a colourbar. A streamed column is refused (rule 8). Only the statistics
+/// and the lengths are read, never a value.
+pub(in crate::renderer) fn validate_fish_series(
+    pool: &impl ColumnRegistration,
+    config: &Config,
+    item: &SeriesConfig,
+    fish: &crate::FishSeries,
+) -> Result<()> {
+    let fail = |reason: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: item.series_id.clone(),
+        kind: reason,
+    };
+    let column = fish.clone_column();
+    for id in std::iter::once(item.x_column.as_str()).chain(column.map(|c| c.as_str())) {
+        if pool.is_streamed(id) {
+            return Err(fail(crate::RuleKind::StreamedFish));
+        }
+        validate_registered_column(pool, id)?;
+    }
+    if pool.is_streamed(&item.y_column) {
+        return Err(fail(crate::RuleKind::StreamedFish));
+    }
+    let stats = pool
+        .fish_stats(&item.y_column)
+        .ok_or_else(|| fail(crate::RuleKind::FishMissing))?;
+    if pool.column_len(&item.x_column) != Some(u64::from(stats.times)) {
+        return Err(fail(crate::RuleKind::FishTimeColumn));
+    }
+    if let Some(column) = column
+        && pool.column_len(column) != Some(u64::from(stats.clones))
+    {
+        return Err(fail(crate::RuleKind::FishColumnLength));
+    }
+    if matches!(fish.color_by, crate::PolygonColor::Value { .. })
+        && config.series_chart(&item.series_id).colorbar.is_none()
+    {
+        return Err(fail(crate::RuleKind::FishNeedsColorbar));
     }
     Ok(())
 }

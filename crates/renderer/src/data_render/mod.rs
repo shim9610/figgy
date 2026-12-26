@@ -80,13 +80,13 @@ mod stream_point_style_tests;
 pub mod vector;
 pub use column_pool::{
     AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnId, ColumnPool, DefragPolicy,
-    FlowSource, FlowStats, GpuAllocCtx, GrowthPolicy, MAX_RECORD_FIELDS, RaggedSource,
+    FishSource, FlowSource, FlowStats, GpuAllocCtx, GrowthPolicy, MAX_RECORD_FIELDS, RaggedSource,
     RecordSchema, RecordSource, RowSetSource, TREE_ROOT, TreeSource, TriangleSource,
 };
 #[cfg(feature = "test-internals")]
 pub use column_pool::{
-    ColumnSlot, FreeRegion, RaggedRef, RaggedStats, RecordRef, RecordStats, RowSetRef, RowSetStats,
-    TreeRef, TreeStats, TriangleRef, TriangleStats,
+    ColumnSlot, FishRef, FishStats, FreeRegion, RaggedRef, RaggedStats, RecordRef, RecordStats,
+    RowSetRef, RowSetStats, TreeRef, TreeStats, TriangleRef, TriangleStats,
 };
 pub(crate) use column_pool::{
     ColumnStaging, ColumnStagingError, FlowId, RaggedId, RecordId, TreeId, TriangleId,

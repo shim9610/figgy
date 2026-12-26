@@ -25,6 +25,9 @@ pub(in crate::renderer) trait ColumnRegistration {
     /// The nodes resident flow column `id` names (#678); `None` when `id`
     /// is not one. Flow columns are resident only.
     fn flow_nodes(&self, id: &str) -> Option<u32>;
+    /// The statistics of resident fish column `id` (#674); `None` when `id`
+    /// is not one. Fish columns are resident only.
+    fn fish_stats(&self, id: &str) -> Option<crate::data_render::column_pool::FishStats>;
 
     /// The smallest and largest finite value of resident column `id` (its
     /// scalar statistics); `None` for a streamed or unknown column.
@@ -67,6 +70,10 @@ impl ColumnRegistration for ColumnPool {
         self.flow(id).map(|flow| flow.stats().nodes)
     }
 
+    fn fish_stats(&self, id: &str) -> Option<crate::data_render::column_pool::FishStats> {
+        ColumnPool::fish_stats(self, id)
+    }
+
     fn value_range(&self, id: &str) -> Option<(f64, f64)> {
         self.slot(id)
             .filter(|_| !self.is_member_column(id))
@@ -100,6 +107,10 @@ impl ColumnRegistration for (&ColumnPool, &HashMap<ColumnId, RegisteredStreamCol
 
     fn flow_nodes(&self, id: &str) -> Option<u32> {
         self.0.flow_nodes(id)
+    }
+
+    fn fish_stats(&self, id: &str) -> Option<crate::data_render::column_pool::FishStats> {
+        self.0.fish_stats(id)
     }
 
     fn value_range(&self, id: &str) -> Option<(f64, f64)> {

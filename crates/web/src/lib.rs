@@ -1103,6 +1103,8 @@ fn prepare_demo_declarations(
                 DataRenderType::MonotonicLine(series) => series.line.line_color,
                 // A polygon series shows its series colour (#650).
                 DataRenderType::Polygons(polygons) => polygons.color,
+                // A fish series too (#674).
+                DataRenderType::Fish(fish) => fish.color,
                 // An edge series shows its stroke colour (#669).
                 DataRenderType::Edges(edges) => edges.color,
                 DataRenderType::Tree(tree) => tree.line.line_color,

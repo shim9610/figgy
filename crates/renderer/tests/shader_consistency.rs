@@ -1055,8 +1055,8 @@ const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
         &[
             "data_render/bar_columnar.wgsl",
             "data_render/line_arc.wgsl",
+            "data_render/common/polygon_pick.wgsl",
             "data_render/parallel_columnar.wgsl",
-            "data_render/polygon.wgsl",
             "data_render/ternary_region.wgsl",
             "data_render/tree_columnar.wgsl",
             "data_render/tile_matrix/tile_entry.wgsl",

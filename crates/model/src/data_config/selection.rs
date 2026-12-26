@@ -47,6 +47,8 @@ impl DataRenderType {
             | DataRenderType::TriMesh(_)
             // Its polygons step by their own rule (#650).
             | DataRenderType::Polygons(_)
+            // Its clones step as polygons do (#674).
+            | DataRenderType::Fish(_)
             // Its edges step by their own rule (#669).
             | DataRenderType::Edges(_)
             // Its vertices and propagators step by their own rule (#234).
@@ -439,14 +441,24 @@ impl crate::config::Config {
                 polygon_index,
                 ..
             } => {
-                let polygons = || series.iter().filter(|s| s.render_type.polygons().is_some());
+                // A fish series' clones step as polygons (#674): its fish
+                // column answers its clone count.
+                let polygons = || {
+                    series.iter().filter(|s| {
+                        s.render_type.polygons().is_some() || s.render_type.fish().is_some()
+                    })
+                };
                 let Some(index) = polygons().position(|s| s.series_id == *series_id) else {
                     return Ok(None);
                 };
                 let Some(next) = polygons().nth(shift(index, dy, polygons().count())) else {
                     return Ok(None);
                 };
-                let count = len(&next.x_column);
+                let column = match next.render_type.fish() {
+                    Some(_) => &next.y_column,
+                    None => &next.x_column,
+                };
+                let count = len(column);
                 if count == 0 {
                     return Ok(None);
                 }

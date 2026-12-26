@@ -1056,6 +1056,13 @@ pub(in crate::web) trait ColumnsPage {
         weight: js_sys::Float64Array,
     ) -> Result<(), JsValue>;
     fn web_remove_flow(&mut self, id: &str) -> Result<bool, JsValue>;
+    fn web_register_fish(
+        &mut self,
+        id: &str,
+        rows: js_sys::Float64Array,
+        times: u32,
+    ) -> Result<(), JsValue>;
+    fn web_remove_fish(&mut self, id: &str) -> Result<bool, JsValue>;
     fn web_upsert_row_set(&mut self, id: &str, rows: js_sys::Uint32Array) -> Result<(), JsValue>;
     fn web_remove_row_set(&mut self, id: &str) -> Result<bool, JsValue>;
 }
@@ -1413,12 +1420,38 @@ impl ColumnsPage for WindowedRenderer<'static> {
         self.remove_flow(id).map_err(column_registration_error)
     }
 
+    fn web_register_fish(
+        &mut self,
+        id: &str,
+        rows: js_sys::Float64Array,
+        times: u32,
+    ) -> Result<(), JsValue> {
+        if self.logical_column(id).is_some() {
+            return Err(web_error(
+                "duplicate_id",
+                format!("fish column '{id}': the id is a registered column"),
+            ));
+        }
+        let rows = JsF64StreamSource::new(rows);
+        let source = renderer::FishSource {
+            rows: &rows,
+            times: times as usize,
+        };
+        self.upsert_fish(id, &source)
+            .map_err(column_registration_error)?;
+        Ok(())
+    }
+
     fn web_upsert_row_set(&mut self, id: &str, rows: js_sys::Uint32Array) -> Result<(), JsValue> {
         let rows = JsU32Column::new(rows);
         let source = renderer::RowSetSource { rows: &rows };
         self.upsert_row_set(id, &source)
             .map_err(column_registration_error)?;
         Ok(())
+    }
+
+    fn web_remove_fish(&mut self, id: &str) -> Result<bool, JsValue> {
+        self.remove_fish(id).map_err(column_registration_error)
     }
 
     fn web_remove_row_set(&mut self, id: &str) -> Result<bool, JsValue> {

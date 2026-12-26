@@ -73,6 +73,19 @@ export interface FiggyExportVectorOptions {
    * marks do not cover rejects with `vector_data_unsupported`.
    */
   vectorData?: "image" | "marks";
+  /**
+   * `"outlines"` (the default) writes each glyph as a path; `"text"`
+   * writes the labels as text a reader can select, search and copy
+   * (#793), in the faces they are drawn with. A face whose licence forbids
+   * embedding rejects with `font_embedding_restricted`.
+   */
+  text?: "outlines" | "text";
+  /**
+   * With `text: "text"`: embed each face as a subset of the glyphs drawn
+   * (the default) or, `false`, name its family only (SVG; a PDF always
+   * embeds its faces).
+   */
+  embedFonts?: boolean;
 }
 
 export interface FiggyMapLink {
@@ -246,6 +259,9 @@ export declare class FiggyChartElement extends HTMLElement {
   /** A Sankey or chord diagram's links (#678, #677): `from`, `to` and `weight` per link. */
   registerFlow(id: string, from: Uint32Array, to: Uint32Array, weight: Float64Array): void;
   removeFlow(id: string): boolean;
+  /** Fish column (#674): per clone `[parent, fraction at each time]`, `times + 1` values. */
+  registerFish(id: string, rows: Float64Array, times: number): void;
+  removeFish(id: string): boolean;
 
   // The document.
   getConfig(): FiggyConfig;

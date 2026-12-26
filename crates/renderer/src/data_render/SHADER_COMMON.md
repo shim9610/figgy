@@ -3511,6 +3511,47 @@ each pixel (plus one test per span). The index build costs one vertex
 read per vertex. Both grow with the data and are the host's to budget
 (rule 10); the renderer caps nothing.
 
+### 5.36 Fish bands (`fish.wgsl`, #674)
+
+A fish series draws from a module of its own over §5.35's group 2 and
+layouts: the polygon module's params, colour and selection width are the
+shared fragment `common/polygon_params.wgsl`, and the pick's bindings,
+workgroup fold and second pass `common/polygon_pick.wgsl`, which both
+modules splice. A chart that draws polygons compiles none of the fish
+code. The passes are `PolygonPass::FishFill` (`vs_fish`/`fs_fish`) and
+`PolygonPass::FishSelection`, the pick kernels `pick_fish` and
+`pick_reduce_fish`. Under the fish module `bases` is `[record lane base,
+time column lane base, times T, bands = clones × (T − 1)]`, `color.z` the
+clone count and `look.w` the layout (`FISH_LAYOUT_CENTERED` 0,
+`FISH_LAYOUT_STACKED` 1); colour, selection and the pick keep §5.35's
+contracts, with the clone as the polygon.
+
+**Layout record.** Written once by `upsert_fish`
+(`column_pool/fish_layout.rs`), one member of `u32`/`f32` pairs: a block
+of `2 + 2T` pairs per clone and one for the virtual root after them.
+Pair 0 holds the parent row (`clones` for a root, `u32::MAX` for the
+virtual root) and the depth, pair 1 the index among the siblings and the
+child count, both as `u32` bits. Then per time `t` the fraction as the
+host gave it, split `(hi, lo)`, and `(earlier siblings' sum, children's
+sum)` in `f32`. The virtual root's fraction is the extent, the largest
+total of the roots.
+
+**Draw.** Instance `p` is clone `p / (T − 1)` between times `p mod (T − 1)`
+and the next. `fish_lower` walks the root path (O(depth)) adding each
+clone's earlier siblings' sum and, centred, its parent's free room shared
+in equal gaps. `fish_segment` places the band's two edges at both times
+and at the times on either side (one call site in a loop of four, so the
+walk is compiled once), and gives each edge the Fritsch–Butland
+slope (the harmonic mean of the secants on either side when they agree in
+sign, flat at a turn and at the first and last time). The fragment's
+`fish_shade` follows each edge's cubic Hermite curve, so it passes through
+every sample and never leaves the range of the two levels around a
+segment, and returns the coverage from the vertical distances over the
+slopes. A band with no fraction at either time hides its instance.
+
+**Cost.** A vertex walks its clone's depth four times; a fragment shades
+two cubics. Nothing is stored per draw and no count is capped (rule 10).
+
 ## Checklist
 
 When shared shader code changes:
@@ -3735,6 +3776,7 @@ those two fields otherwise.
 | ribbons (`ribbon_entry.wgsl`, plain and genomic) | `vs_ribbon_selection`, through `category_selection_row` | a link |
 | tile matrix (`tile_matrix/tile_entry.wgsl`) | `vs_tile_matrix_selection`, through `tile_selection_row`, which reads `tile_pool` (the tile module binds the pool under its own name) | an entry |
 | polygons (`polygon.wgsl`) | `vs_polygon_selection`, `DATA_SELECTION_KIND_POLYGON_ROWS` (9): instance `i` outlines polygon `rows[i]` | a polygon |
+| fish (`fish.wgsl`) | `vs_fish_selection` through `fish_selection_band`, `DATA_SELECTION_KIND_POLYGON_ROWS` (9): instance `i` outlines band `i % (times - 1)` of clone `rows[i / (times - 1)]`; the instance count is rows times bands per clone | a clone |
 | tree (`tree_columnar.wgsl`) | `vs_tree_selected` in row mode: instance `k` draws piece `k % 3` of node `rows[k / 3]`, the node's own edge, riser and tip extension; a clade's rows draw what picking its root draws | a node |
 | 3D surface, mesh surface (`surface_input_grid.wgsl`, `surface_input_mesh.wgsl`) | `surface_selected_vertex` in row mode: grid vertex `k` reads `rows[k / 4]` with `x_cells` in `dash_len`; mesh triangle `k` reads `rows[k]`; `SurfaceOut.picked` (location 4, flat) carries the patch to the fragment | a cell, a triangle |
 

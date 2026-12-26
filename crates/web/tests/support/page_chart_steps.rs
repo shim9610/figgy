@@ -170,6 +170,22 @@ pub async fn run_export_marks(
     .await
 }
 
+/// The steps of `page.exportSvg` / `exportPdf(chart, scale, options)`
+/// with `marks` and `text` as `_beginExportVector` takes them (#793).
+pub async fn run_export_vector(
+    page: &mut FiggyPage,
+    chart: &str,
+    format: &str,
+    scale: f32,
+    marks: bool,
+    text: &str,
+) -> Result<JsValue, JsValue> {
+    run_export_steps(page, |page: &mut FiggyPage| {
+        page.begin_export_vector(chart, format, scale, marks, text)
+    })
+    .await
+}
+
 /// An export's steps after `begin`, which begins it (again while the
 /// pipelines compile).
 async fn run_export_steps(
