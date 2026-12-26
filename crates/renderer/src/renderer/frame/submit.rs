@@ -164,7 +164,7 @@ impl Renderer {
             self.ensure_category_orders(item.chart.config())?;
         }
         for item in items.iter_mut() {
-            self.refresh_stale_view(item.view, item.chart)?;
+            self.refresh_stale_view(item.view, item.chart, item.series)?;
             let series = item.series.iter().map(|series| series.config);
             refresh_lattice_warnings(&mut self.field_cache, item.view, series);
         }
@@ -186,8 +186,13 @@ impl Renderer {
 
     /// Redraw `view`'s raster from `chart` when it was drawn from other
     /// content: another raster stamp, panel rect or scale, or font
-    /// generation.
-    fn refresh_stale_view(&mut self, view: &mut ChartView, chart: &Chart) -> Result<()> {
+    /// generation, or a size legend whose series changed (#798).
+    fn refresh_stale_view(
+        &mut self,
+        view: &mut ChartView,
+        chart: &Chart,
+        series: &[Series<'_>],
+    ) -> Result<()> {
         let panel_rect = chart.config().chart_area.0;
         let scale = view.display_scale;
         let stamp = chart.raster_stamp().ok_or(FiggyError::CounterExhausted {
@@ -199,12 +204,28 @@ impl Renderer {
             panel_rect,
             scale,
         });
-        if view.raster_source == source {
+        // The size legend reads one series, the one it names: borrowed as
+        // a one-element slice, so the draw items are not collected.
+        let sized = chart
+            .config()
+            .size_legend
+            .as_ref()
+            .and_then(|legend| {
+                series
+                    .iter()
+                    .find(|series| series.config.series_id == legend.series_id)
+            })
+            .map_or(&[][..], |series| std::slice::from_ref(series.config));
+        let legend_current = view.raster_key.as_ref().is_none_or(|key| {
+            key.size_legend == super::chart_view::size_legend_key(&key.config, sized)
+        });
+        if view.raster_source == source && legend_current {
             return Ok(());
         }
         self.refresh_axis_with_selection_unreported(
             view,
             chart,
+            sized,
             panel_rect,
             chart.selected(),
             scale,
@@ -234,11 +255,14 @@ impl Renderer {
         if view.raster_source == Some(source) {
             return Ok(());
         }
-        let selected = state.selected.and_then(|hit| {
-            crate::select::HitMap::for_active_layer(&state.config)
-                .get(hit)
-                .map(|element| element.element_id())
-        });
+        let selected = match state.size_legend_selected {
+            Some(part) => Some(part.element_id()),
+            None => state.selected.and_then(|hit| {
+                crate::select::HitMap::for_active_layer(&state.config)
+                    .get(hit)
+                    .map(|element| element.element_id())
+            }),
+        };
         // The guides are in the document's frame; the display draws the
         // document placed at `scale` (#440).
         let guides = {
@@ -256,13 +280,27 @@ impl Renderer {
         let legend_warnings = legend_render_warnings(&state.config, &state.series);
         let mut chart = Chart::stored(config.into_owned());
         chart.set_snap_guides(guides);
-        self.refresh_axis_with_selection_unreported(
+        // The size legend borrows the stored series (#798): moved out of the
+        // state for the refresh, which needs the renderer, and back.
+        let series = std::mem::take(
+            &mut self
+                .chart_states
+                .get_mut(&id)
+                .ok_or(FiggyError::UnknownChart { id })?
+                .series,
+        );
+        let refreshed = self.refresh_axis_with_selection_unreported(
             view,
             &chart,
+            &series,
             panel_rect,
             selected.as_deref(),
             scale,
-        )?;
+        );
+        if let Some(state) = self.chart_states.get_mut(&id) {
+            state.series = series;
+        }
+        refreshed?;
         view.legend_warnings = legend_warnings;
         view.rebuild_render_warnings();
         view.raster_source = Some(source);

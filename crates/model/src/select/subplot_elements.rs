@@ -29,91 +29,105 @@ impl std::fmt::Debug for SubplotElement {
 }
 
 impl SubplotElement {
-    /// Run `edit` on the subplot's chart and store what it moved. The linked
-    /// axis ranges stay their targets' and the subplot's own active layer
-    /// and annotation layer are not part of the edit.
+    /// Run `edit` on the subplot's chart and store what it moved
+    /// ([`edit_subplot`]).
     fn edit(&self, cfg: &mut Config, edit: impl FnOnce(&mut Config) -> NudgeResult) -> NudgeResult {
-        let Some(mut chart) = cfg.subplot_config(self.subplot) else {
-            return NudgeResult::Rejected(NudgeReject::OutOfBounds);
-        };
-        let before = cfg.has_insets().then(|| crate::layout::PanelAreas::of(cfg));
-        let result = edit(&mut chart);
-        if result == NudgeResult::Moved {
-            let stored = &mut cfg.subplots[self.subplot].config;
-            // The chart was edited at its drawn text sizes (#292); the
-            // stored ones stay.
-            chart.scale_text_sizes(Some(stored), 1.0);
-            // Every field of the edited chart is named: a new one is stored
-            // from the edit unless it is one `subplot_config` overrides.
-            let Config {
-                chart_area,
-                top_x,
-                bottom_x,
-                left_y,
-                right_y,
-                chart_title,
-                grid,
-                legend,
-                picked_data,
-                colorbar,
-                draw_style,
-                coordinates,
-                overlays,
-                subplots,
-                // `subplot_config` resets these two; the stored ones stay.
-                active_layer: _,
-                annotations: _,
-                bar_groups,
-                line_offsets,
-                plot_background,
-                background,
-                // A subplot's layout is the document's: the drag fixes the
-                // document's below.
-                layout_state: _,
-                snap_to_guides: _,
-                // Derived from the docks by `subplot_config` (#647); the
-                // stored chart keeps none.
-                docked_bands: _,
-            } = chart;
-            *stored = Config {
-                chart_area,
-                top_x,
-                bottom_x,
-                left_y,
-                right_y,
-                chart_title,
-                grid,
-                legend,
-                picked_data,
-                colorbar,
-                draw_style,
-                coordinates,
-                overlays,
-                subplots,
-                active_layer: stored.active_layer,
-                annotations: std::mem::replace(
-                    &mut stored.annotations,
-                    crate::layer::AnnotationLayer::empty(),
-                ),
-                bar_groups,
-                line_offsets,
-                plot_background,
-                background,
-                layout_state: stored.layout_state,
-                // The document owns the drag option; the stored one stays.
-                snap_to_guides: stored.snap_to_guides,
-                docked_bands: stored.docked_bands,
-            };
-            // The user moved part of the document's layout: a later draw
-            // keeps it (#357).
-            cfg.layout_state = crate::config::LayoutState::Fixed;
-            // An inset nested in this subplot's plot follows it (#392).
-            if let Some(before) = before {
-                cfg.follow_parent_areas_from(&before, None);
-            }
-        }
-        result
+        edit_subplot(cfg, self.subplot, edit)
     }
+}
+
+/// Run `edit` on subplot `subplot`'s chart ([`Config::subplot_config`]) and
+/// store what it moved in `subplots[subplot].config`. The linked axis ranges
+/// stay their targets' and the subplot's own active layer and annotation
+/// layer are not part of the edit. Every subplot element's drag and the
+/// subplot size legend's (#798) go through here.
+pub(crate) fn edit_subplot(
+    cfg: &mut Config,
+    subplot: usize,
+    edit: impl FnOnce(&mut Config) -> NudgeResult,
+) -> NudgeResult {
+    let Some(mut chart) = cfg.subplot_config(subplot) else {
+        return NudgeResult::Rejected(NudgeReject::OutOfBounds);
+    };
+    let before = cfg.has_insets().then(|| crate::layout::PanelAreas::of(cfg));
+    let result = edit(&mut chart);
+    if result == NudgeResult::Moved {
+        let stored = &mut cfg.subplots[subplot].config;
+        // The chart was edited at its drawn text sizes (#292); the
+        // stored ones stay.
+        chart.scale_text_sizes(Some(stored), 1.0);
+        // Every field of the edited chart is named: a new one is stored
+        // from the edit unless it is one `subplot_config` overrides.
+        let Config {
+            chart_area,
+            top_x,
+            bottom_x,
+            left_y,
+            right_y,
+            chart_title,
+            grid,
+            legend,
+            picked_data,
+            colorbar,
+            size_legend,
+            draw_style,
+            coordinates,
+            overlays,
+            subplots,
+            // `subplot_config` resets these two; the stored ones stay.
+            active_layer: _,
+            annotations: _,
+            bar_groups,
+            line_offsets,
+            plot_background,
+            background,
+            // A subplot's layout is the document's: the drag fixes the
+            // document's below.
+            layout_state: _,
+            snap_to_guides: _,
+            // Derived from the docks by `subplot_config` (#647); the
+            // stored chart keeps none.
+            docked_bands: _,
+        } = chart;
+        *stored = Config {
+            chart_area,
+            top_x,
+            bottom_x,
+            left_y,
+            right_y,
+            chart_title,
+            grid,
+            legend,
+            picked_data,
+            colorbar,
+            size_legend,
+            draw_style,
+            coordinates,
+            overlays,
+            subplots,
+            active_layer: stored.active_layer,
+            annotations: std::mem::replace(
+                &mut stored.annotations,
+                crate::layer::AnnotationLayer::empty(),
+            ),
+            bar_groups,
+            line_offsets,
+            plot_background,
+            background,
+            layout_state: stored.layout_state,
+            // The document owns the drag option; the stored one stays.
+            snap_to_guides: stored.snap_to_guides,
+            docked_bands: stored.docked_bands,
+        };
+        // The user moved part of the document's layout: a later draw
+        // keeps it (#357).
+        cfg.layout_state = crate::config::LayoutState::Fixed;
+        // An inset nested in this subplot's plot follows it (#392).
+        if let Some(before) = before {
+            cfg.follow_parent_areas_from(&before, None);
+        }
+    }
+    result
 }
 
 impl Selectable for SubplotElement {

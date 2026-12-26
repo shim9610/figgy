@@ -863,6 +863,14 @@ pub struct Config {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub colorbar: Option<ColorBarOptions>,
+    /// The size legend (#798): sample markers explaining one series'
+    /// `point_size_map`, read from the series where it is drawn. `None`
+    /// (key absent in JSON) draws none.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub size_legend: Option<crate::size_legend::SizeLegend>,
     /// Chart-global render style. `Precise` (default, key absent in JSON) is
     /// identical to current rendering; every other variant is an opt-in
     /// stylized mode. No per-series mixing.
@@ -1287,6 +1295,7 @@ impl Config {
             legend,
             picked_data,
             colorbar,
+            size_legend,
             draw_style,
             // A ternary switch, a 3D camera (angles, a distance in box
             // half-diagonals, relative lengths) and the polar options hold
@@ -1411,6 +1420,9 @@ impl Config {
         *minor_y_width *= s;
 
         scale_legend_in_place(legend, s);
+        if let Some(size_legend) = size_legend.as_mut() {
+            scale_size_legend_in_place(size_legend, s);
+        }
 
         // Overlay layers carry their own axis and optional legend; both are
         // pixel-dimensioned like the parent's and scale by the same rules.
@@ -1728,6 +1740,42 @@ fn scale_legend_in_place(legend: &mut crate::legend::Legend, s: f32) {
     scale_legend_inset(legend, s);
 }
 
+/// [`scale_legend_in_place`] for the size legend (#798). Its markers'
+/// radii come from the series' size map in logical pixels and are drawn at
+/// the scale the chrome is given, so nothing here holds them.
+fn scale_size_legend_in_place(legend: &mut crate::size_legend::SizeLegend, s: f32) {
+    let crate::size_legend::SizeLegend {
+        visible: _,
+        series_id: _,
+        title,
+        values: _,
+        count: _,
+        direction: _,
+        corner,
+        offset_x,
+        offset_y,
+        title_offset_x,
+        title_offset_y,
+        padding,
+        bg_color: _,
+        border_color: _,
+        color: _,
+        label_style,
+    } = legend;
+    *offset_x *= s;
+    *offset_y *= s;
+    *title_offset_x *= s;
+    *title_offset_y *= s;
+    *padding *= s;
+    scale_rich_text(title, s);
+    label_style.font_size *= s;
+    label_style.label_offset_x *= s;
+    label_style.label_offset_y *= s;
+    let (dx, dy) = legend_inset_shift(*corner, s);
+    *offset_x += dx;
+    *offset_y += dy;
+}
+
 /// The tick-label gap ([`crate::layout::LABEL_GAP`]) is a fixed pixel
 /// distance of the shared layout, not a config field, so scaling cannot
 /// multiply it. A scaled config moves the labels outward by the extra
@@ -1753,16 +1801,23 @@ fn scale_label_gap(axis: &mut AxisOptions, side: &Side, polar: bool, s: f32) {
 /// `(s − 1) × LEGEND_INSET` through its offset, as [`scale_label_gap`] does
 /// for tick labels.
 fn scale_legend_inset(legend: &mut crate::legend::Legend, s: f32) {
+    let (dx, dy) = legend_inset_shift(legend.corner, s);
+    legend.offset_x += dx;
+    legend.offset_y += dy;
+}
+
+/// The offset that makes up a legend box's fixed inset at scale `s`
+/// ([`scale_legend_inset`]), away from its corner.
+fn legend_inset_shift(corner: crate::legend::LegendCorner, s: f32) -> (f32, f32) {
     use crate::legend::LegendCorner;
     let extra = (s - 1.0) * crate::layout::LEGEND_INSET;
-    let (sx, sy) = match legend.corner {
+    let (sx, sy) = match corner {
         LegendCorner::TopLeft => (1.0, 1.0),
         LegendCorner::TopRight => (-1.0, 1.0),
         LegendCorner::BottomLeft => (1.0, -1.0),
         LegendCorner::BottomRight => (-1.0, -1.0),
     };
-    legend.offset_x += sx * extra;
-    legend.offset_y += sy * extra;
+    (sx * extra, sy * extra)
 }
 
 impl Config {
@@ -1806,6 +1861,12 @@ impl Config {
         if let Some(bar) = self.colorbar.as_mut() {
             let from = stored.and_then(|c| c.colorbar.as_ref());
             axis_text_sizes(&mut bar.axis, from.map(|b| &b.axis), s);
+        }
+        if let Some(legend) = self.size_legend.as_mut() {
+            let from = stored.and_then(|c| c.size_legend.as_ref());
+            rich_text_sizes(&mut legend.title, from.map(|l| &l.title), s);
+            legend.label_style.font_size =
+                from.map_or(legend.label_style.font_size, |l| l.label_style.font_size) * s;
         }
     }
 }

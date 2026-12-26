@@ -1315,3 +1315,172 @@ async fn the_dashboard_dark_theme_draws_and_exports() {
     );
     assert_ne!(chart_config(&mut chart).background, themed.background);
 }
+
+/// The marker size legend (#798) on `PageChart`: drawn from the bubble
+/// series' size map, it answers `hitTest` as `size_legend` and
+/// `size_legend_title`, a press selects it, a move drags it by the pointer
+/// delta, `decorationBounds` follows it, and a press elsewhere clears it.
+#[wasm_bindgen_test(async)]
+async fn the_size_legend_hits_selects_and_drags() {
+    use renderer::data_config::{
+        DataRenderType, DataScatterStyleConfig, PointSizeMap, ScatterShape, SeriesConfig, XySeries,
+    };
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
+    chart.register_column_f32("bx", &[2.0, 5.0, 8.0]).unwrap();
+    chart.register_column_f32("by", &[2.0, 5.0, 8.0]).unwrap();
+    chart
+        .register_column_f32("bs", &[0.0, 50.0, 100.0])
+        .unwrap();
+    let series = SeriesConfig::new(
+        "bubbles",
+        "bx",
+        "by",
+        DataRenderType::Xy(XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size_map(Some(PointSizeMap::new("bs", 0.0, 100.0, 3.0, 20.0))),
+        )),
+    );
+    chart
+        .set_series_json(&serde_json::to_string(&[series]).unwrap())
+        .unwrap();
+    let mut config = chart_config(&mut chart);
+    config.chart_area = ChartArea(Rect {
+        x: 0,
+        y: 0,
+        width: 960,
+        height: 640,
+    });
+    config.legend.visible = false;
+    config.size_legend = Some(
+        renderer::size_legend::SizeLegend::new("bubbles").with_title(
+            renderer::text::RichText::plain("size", renderer::Color::BLACK, 14.0, ""),
+        ),
+    );
+    for axis in [&mut config.bottom_x, &mut config.left_y] {
+        axis.min = 0.0;
+        axis.max = 10.0;
+    }
+    chart
+        .set_config_json(&serde_json::to_string(&config).unwrap())
+        .unwrap();
+    chart.series_ready().await.expect("the bubbles draw");
+    let bounds = |chart: &mut PageChart, id: &str| -> [f64; 4] {
+        let bounds: serde_json::Value =
+            serde_json::from_str(&support::text_of(&chart.decoration_bounds(id).expect(id)))
+                .unwrap();
+        let r = &bounds["rect"];
+        [0, 1, 2, 3].map(|i| r[i].as_f64().unwrap())
+    };
+    let [x, y, w, h] = bounds(&mut chart, "size_legend");
+    let title = bounds(&mut chart, "size_legend_title");
+    let (tx, ty) = (
+        (title[0] + title[2] * 0.5) as f32,
+        (title[1] + title[3] * 0.5) as f32,
+    );
+    assert_eq!(
+        chart.hit_test(tx, ty).unwrap().as_deref(),
+        Some("size_legend_title")
+    );
+    let (bx, by) = ((x + w - 8.0) as f32, (y + h - 8.0) as f32);
+    assert_eq!(
+        chart.hit_test(bx, by).unwrap().as_deref(),
+        Some("size_legend")
+    );
+    chart.set_snap_modifier(true).unwrap();
+    assert!(chart.on_press(bx, by).expect("press the legend"));
+    assert!(chart.has_selection().unwrap());
+    chart.on_move(-40.0, -30.0).expect("drag the legend");
+    chart.on_release().unwrap();
+    let moved = chart_config(&mut chart);
+    let legend = moved.size_legend.as_ref().unwrap();
+    assert_eq!((legend.offset_x, legend.offset_y), (-40.0, -30.0));
+    let [x2, y2, _, _] = bounds(&mut chart, "size_legend");
+    assert!((x2 - x + 40.0).abs() < 0.5 && (y2 - y + 30.0).abs() < 0.5);
+    // The frame draws with the legend selected.
+    chart.frame().expect("a frame");
+    // A press on empty chart space clears the selection.
+    chart.on_press(4.0, 4.0).expect("press outside");
+    chart.on_release().unwrap();
+    assert!(!chart.has_selection().unwrap());
+}
+
+/// A subplot's own size legend (#798) answers as `subplot_0:size_legend`
+/// on the base layer, has its bounds, and a drag moves the subplot's
+/// stored legend, not the chart's.
+#[wasm_bindgen_test(async)]
+async fn a_subplot_size_legend_hits_and_drags() {
+    use renderer::data_config::{
+        DataRenderType, DataScatterStyleConfig, PointSizeMap, ScatterShape, SeriesConfig, XySeries,
+    };
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
+    chart.register_column_f32("sx", &[2.0, 5.0, 8.0]).unwrap();
+    chart.register_column_f32("sy", &[2.0, 5.0, 8.0]).unwrap();
+    chart
+        .register_column_f32("ss", &[0.0, 50.0, 100.0])
+        .unwrap();
+    let series = SeriesConfig::new(
+        "sub",
+        "sx",
+        "sy",
+        DataRenderType::Xy(XySeries::scatter(
+            DataScatterStyleConfig::new()
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size_map(Some(PointSizeMap::new("ss", 0.0, 100.0, 3.0, 20.0))),
+        )),
+    );
+    chart
+        .set_series_json(&serde_json::to_string(&[series]).unwrap())
+        .unwrap();
+    let mut config = chart_config(&mut chart);
+    config.chart_area = ChartArea(Rect {
+        x: 0,
+        y: 0,
+        width: 960,
+        height: 320,
+    });
+    config.legend.visible = false;
+    for axis in [&mut config.bottom_x, &mut config.left_y] {
+        axis.min = 0.0;
+        axis.max = 10.0;
+    }
+    let mut inner = config.clone();
+    inner.chart_area = ChartArea(Rect {
+        x: 0,
+        y: 320,
+        width: 960,
+        height: 320,
+    });
+    inner.size_legend = Some(renderer::size_legend::SizeLegend::new("sub"));
+    config
+        .subplots
+        .push(renderer::Subplot::new(inner, &["sub"]));
+    chart
+        .set_config_json(&serde_json::to_string(&config).unwrap())
+        .unwrap();
+    chart.series_ready().await.expect("the bubbles draw");
+    let bounds: serde_json::Value = serde_json::from_str(&support::text_of(
+        &chart
+            .decoration_bounds("subplot_0:size_legend")
+            .expect("bounds"),
+    ))
+    .unwrap();
+    let r = &bounds["rect"];
+    let [x, y, w, h] = [0, 1, 2, 3].map(|i| r[i].as_f64().unwrap());
+    assert!(y >= 320.0, "in the subplot: {y}");
+    let (bx, by) = ((x + w - 8.0) as f32, (y + h - 8.0) as f32);
+    assert_eq!(
+        chart.hit_test(bx, by).unwrap().as_deref(),
+        Some("subplot_0:size_legend")
+    );
+    chart.set_snap_modifier(true).unwrap();
+    assert!(chart.on_press(bx, by).expect("press the legend"));
+    assert!(chart.has_selection().unwrap());
+    chart.on_move(-40.0, -30.0).expect("drag the legend");
+    chart.on_release().unwrap();
+    let moved = chart_config(&mut chart);
+    assert!(moved.size_legend.is_none());
+    let legend = moved.subplots[0].config.size_legend.as_ref().unwrap();
+    assert_eq!((legend.offset_x, legend.offset_y), (-40.0, -30.0));
+    chart.frame().expect("a frame");
+}

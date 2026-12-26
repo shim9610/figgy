@@ -516,6 +516,20 @@ fn edits() -> Vec<Edit> {
         pixels: Pixels::Changed,
         streams: true,
     });
+    // A size legend (#798) is decoration: the raster is redone and the data
+    // stays. The baseline names a series without a size map, so the legend
+    // draws nothing; tests/size_legend_render.rs draws one. Streamed
+    // charts refuse it (rule 8).
+    cases.push(Edit {
+        name: "size_legend (None -> Some)",
+        apply: |c| c.size_legend = Some(crate::size_legend::SizeLegend::new("a")),
+        work: Work::Prefix,
+        differs: true,
+        raster: true,
+        annotation: false,
+        pixels: Pixels::Unchanged,
+        streams: false,
+    });
     cases
 }
 
@@ -2326,6 +2340,7 @@ fn config_fields_are_classified() {
         legend: _,      // legend.*: Prefix (Legend fields listed inline)
         picked_data: _, // ssot_selection_edits_replace_only_the_overlay
         colorbar,       // colorbar_edits(): band fields Packed, the rest Prefix
+        size_legend: _, // "size_legend (None -> Some)" + size_legend_series_edit_redraws
         draw_style: _,  // Sketch / Milkyway / Constellation: Replay
         // the coordinate system: geometry (Packed/Replay) and raster; a 3D
         // camera and parallel axes are covered by tests/surface_render.rs and

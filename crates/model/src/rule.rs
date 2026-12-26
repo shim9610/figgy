@@ -350,6 +350,10 @@ rule_kinds! {
         ExtraTickValue => "an extra tick needs a finite value",
         ExtraTickText => "an extra tick's text is out of the rich text limits",
         StreamedExtraTicks => "extra ticks are not drawn on a streamed chart; streamed sources are not supported",
+        SizeLegendCount => "a size legend chooses 2 to 5 values",
+        SizeLegendValues => "a size legend's values must be finite and not empty",
+        SizeLegendGeometry => "a size legend's padding must be finite and not negative, its offsets finite and its label size positive",
+        StreamedSizeLegend => "a size legend is not drawn on a streamed chart; streamed sources are not supported",
         StreamedAxisPlace => "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
         BreakCategorical => "a categorical axis cannot be broken",
         BreakCount => "an axis can cut out at most three ranges",
@@ -2166,6 +2170,22 @@ mod tests {
             (
                 RuleKind::StreamedExtraTicks,
                 "extra ticks are not drawn on a streamed chart; streamed sources are not supported",
+            ),
+            (
+                RuleKind::SizeLegendCount,
+                "a size legend chooses 2 to 5 values",
+            ),
+            (
+                RuleKind::SizeLegendValues,
+                "a size legend's values must be finite and not empty",
+            ),
+            (
+                RuleKind::SizeLegendGeometry,
+                "a size legend's padding must be finite and not negative, its offsets finite and its label size positive",
+            ),
+            (
+                RuleKind::StreamedSizeLegend,
+                "a size legend is not drawn on a streamed chart; streamed sources are not supported",
             ),
             (
                 RuleKind::StreamedAxisPlace,

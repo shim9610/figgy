@@ -8046,6 +8046,16 @@ fn streamed_series_are_rejected_per_family() {
             line.clone(),
             RuleKind::StreamedAxisPlace,
         ),
+        (
+            "size legend (#798)",
+            {
+                let mut config = base.clone();
+                config.size_legend = Some(crate::size_legend::SizeLegend::new(&*line.series_id));
+                config
+            },
+            line.clone(),
+            RuleKind::StreamedSizeLegend,
+        ),
     ];
     // Ribbons (#649, rule 8) read every column they name by its pool lane.
     #[cfg(feature = "ribbon")]

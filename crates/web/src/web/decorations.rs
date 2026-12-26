@@ -963,7 +963,7 @@ impl ChartCtx<'_> {
     }
 
     pub(crate) fn decoration_bounds(&self, target: &str) -> Result<JsValue, JsValue> {
-        let (config, _, _) = self.display_config()?;
+        let (config, _, scale) = self.display_config()?;
         let annotations = self.c.view.annotation_map();
         if let Some(b) = annotations
             .entries()
@@ -977,8 +977,24 @@ impl ChartCtx<'_> {
             });
             return to_js(&value);
         }
-        let id = self.c.hitmap.find(target);
         let measure = CpuTextMeasure::for_style(&config.draw_style);
+        // The size legend reads its series (#798), drawn at the display's
+        // scale.
+        if let Some(part) = renderer::size_legend::SizeLegendRef::from_element_id(target) {
+            let value = renderer::size_legend::size_legend_selection_box(
+                &config,
+                self.chart_series()?,
+                part,
+                &measure,
+                scale,
+            )
+            .map(|b| {
+                let r = b.rect();
+                serde_json::json!({ "rect": [r.x, r.y, r.width, r.height], "handles": [] })
+            });
+            return to_js(&value);
+        }
+        let id = self.c.hitmap.find(target);
         let value = id
                 .and_then(|id| self.c.hitmap.selection_box(id, &config, &measure))
                 .map(|b| {
