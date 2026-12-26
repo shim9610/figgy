@@ -56,6 +56,9 @@ pub struct SeriesLayers<'a> {
     /// The rows of a parallel coordinates series (#141), drawn where a line
     /// is; its picked row is redrawn with the picked highlights.
     pub parallel: Option<ColumnParallelLayer<'a>>,
+    /// A tree series' wedges, edges and markers (#646), drawn where a line
+    /// is; its picked subtree is redrawn with the picked highlights.
+    pub tree: Option<ColumnTreeLayer<'a>>,
     /// Constellation star pass over the same polyline as `line` — drawn
     /// right after it, before `scatter`. `None` everywhere else.
     pub line_extra: Option<ColumnStarLayer<'a>>,
@@ -117,6 +120,7 @@ impl SeriesLayers<'_> {
             stem: None,
             line: None,
             parallel: None,
+            tree: None,
             line_extra: None,
             scatter: None,
             line_3d: None,
@@ -554,6 +558,9 @@ pub(crate) fn issue_series_data(pass: &mut wgpu::RenderPass<'_>, series: &Series
     if let Some(p) = series.parallel.as_ref() {
         draw_parallel_layer(pass, p);
     }
+    if let Some(t) = series.tree.as_ref() {
+        draw_tree_layer(pass, t);
+    }
     if let Some(s) = series.line_extra.as_ref() {
         // Constellation star pass: indirect draw — the instance count was
         // computed on the GPU from the polyline's total arc (line_arc.wgsl
@@ -696,6 +703,9 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
     // The picked row of a parallel coordinates series, over every row.
     if let Some(p) = series.parallel.as_ref() {
         draw_parallel_selection(pass, p);
+    }
+    if let Some(t) = series.tree.as_ref() {
+        draw_tree_selection(pass, t);
     }
 
     for selection in series.selected_fields.iter().filter(|layer| layer.drawable) {

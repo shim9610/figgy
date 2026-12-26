@@ -1142,6 +1142,7 @@ mod tests {
                                 errorbar: None,
                                 line_extra: None,
                                 parallel: None,
+                                tree: None,
                                 line_3d: None,
                                 scatter_3d: None,
                                 vector_3d: None,

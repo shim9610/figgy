@@ -2693,6 +2693,60 @@
       null,
       [
         {
+          "binding": 2,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "read-only-storage"
+          },
+          "visibility": 7
+        },
+        {
+          "binding": 3,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "uniform"
+          },
+          "visibility": 7
+        },
+        {
+          "binding": 4,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "read-only-storage"
+          },
+          "visibility": 7
+        }
+      ]
+    ],
+    [
+      [
+        {
+          "binding": 0,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "uniform"
+          },
+          "visibility": 7
+        }
+      ],
+      [
+        {
+          "binding": 0,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "uniform"
+          },
+          "visibility": 7
+        }
+      ],
+      null,
+      [
+        {
           "binding": 4,
           "buffer": {
             "hasDynamicOffset": false,
@@ -3267,6 +3321,87 @@
         },
         {
           "binding": 5,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "read-only-storage"
+          },
+          "visibility": 7
+        }
+      ]
+    ],
+    [
+      [
+        {
+          "binding": 0,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "uniform"
+          },
+          "visibility": 7
+        }
+      ],
+      [
+        {
+          "binding": 1,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "uniform"
+          },
+          "visibility": 4
+        },
+        {
+          "binding": 2,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "read-only-storage"
+          },
+          "visibility": 4
+        },
+        {
+          "binding": 3,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "storage"
+          },
+          "visibility": 4
+        },
+        {
+          "binding": 8,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "storage"
+          },
+          "visibility": 4
+        }
+      ],
+      null,
+      [
+        {
+          "binding": 2,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "read-only-storage"
+          },
+          "visibility": 7
+        },
+        {
+          "binding": 3,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "uniform"
+          },
+          "visibility": 7
+        },
+        {
+          "binding": 4,
           "buffer": {
             "hasDynamicOffset": false,
             "minBindingSize": 0,
@@ -4653,7 +4788,7 @@
           "entryPoint": "cs_label_gather"
         },
         "label": "map label gather",
-        "layout": 50
+        "layout": 52
       },
       "kind": "compute",
       "source": "2764ff205a4b1200"
@@ -4665,7 +4800,7 @@
           "entryPoint": "cs_label_place"
         },
         "label": "map label place",
-        "layout": 50
+        "layout": 52
       },
       "kind": "compute",
       "source": "2764ff205a4b1200"
@@ -4677,7 +4812,7 @@
           "entryPoint": "cs_label_sort"
         },
         "label": "map label sort",
-        "layout": 50
+        "layout": 52
       },
       "kind": "compute",
       "source": "2764ff205a4b1200"
@@ -4773,7 +4908,7 @@
           "entryPoint": "mask"
         },
         "label": "stream replay mask",
-        "layout": 55
+        "layout": 57
       },
       "kind": "compute",
       "source": "f95a2e6c23dd3d9e"
@@ -4785,7 +4920,7 @@
           "entryPoint": "mask"
         },
         "label": "stream replay mask",
-        "layout": 59
+        "layout": 61
       },
       "kind": "compute",
       "source": "71ff5525f44eb84d"
@@ -4797,7 +4932,7 @@
           "entryPoint": "pick"
         },
         "label": "radial pick",
-        "layout": 47
+        "layout": 49
       },
       "kind": "compute",
       "source": "959541c934b6333a"
@@ -4809,7 +4944,7 @@
           "entryPoint": "pick_box_plot"
         },
         "label": "figgy box plot data pick pipeline",
-        "layout": 38
+        "layout": 39
       },
       "kind": "compute",
       "source": "f2568683e20b8022"
@@ -4821,7 +4956,7 @@
           "entryPoint": "pick_category_bar"
         },
         "label": "figgy category bar data pick pipeline",
-        "layout": 38
+        "layout": 39
       },
       "kind": "compute",
       "source": "f2568683e20b8022"
@@ -4833,7 +4968,7 @@
           "entryPoint": "pick_field_cell"
         },
         "label": "figgy field cell data pick pipeline",
-        "layout": 41
+        "layout": 43
       },
       "kind": "compute",
       "source": "064e1ca3de9050ec"
@@ -4845,7 +4980,7 @@
           "entryPoint": "pick_field_contour"
         },
         "label": "figgy field contour data pick pipeline",
-        "layout": 41
+        "layout": 43
       },
       "kind": "compute",
       "source": "064e1ca3de9050ec"
@@ -4881,7 +5016,7 @@
           "entryPoint": "pick_histogram_bin"
         },
         "label": "figgy histogram data pick pipeline",
-        "layout": 39
+        "layout": 40
       },
       "kind": "compute",
       "source": "f2568683e20b8022"
@@ -4941,7 +5076,7 @@
           "entryPoint": "pick_parallel"
         },
         "label": "figgy parallel data pick pipeline",
-        "layout": 40
+        "layout": 41
       },
       "kind": "compute",
       "source": "7275270a580a7d2d"
@@ -4953,7 +5088,7 @@
           "entryPoint": "pick_range_bar"
         },
         "label": "figgy range bar data pick pipeline",
-        "layout": 38
+        "layout": 39
       },
       "kind": "compute",
       "source": "f2568683e20b8022"
@@ -4965,7 +5100,7 @@
           "entryPoint": "pick_range_links"
         },
         "label": "figgy range link data pick pipeline",
-        "layout": 38
+        "layout": 39
       },
       "kind": "compute",
       "source": "f2568683e20b8022"
@@ -4977,7 +5112,7 @@
           "entryPoint": "pick_reduce_candidates"
         },
         "label": "figgy GPU pick candidate reduction pipeline",
-        "layout": 62
+        "layout": 64
       },
       "kind": "compute",
       "source": "d4f4eb4537d07a74"
@@ -4989,18 +5124,6 @@
           "entryPoint": "pick_reduce_data"
         },
         "label": "figgy category data pick reduction pipeline",
-        "layout": 38
-      },
-      "kind": "compute",
-      "source": "f2568683e20b8022"
-    },
-    {
-      "descriptor": {
-        "compute": {
-          "constants": {},
-          "entryPoint": "pick_reduce_data"
-        },
-        "label": "figgy histogram data pick reduction pipeline",
         "layout": 39
       },
       "kind": "compute",
@@ -5012,8 +5135,20 @@
           "constants": {},
           "entryPoint": "pick_reduce_data"
         },
+        "label": "figgy histogram data pick reduction pipeline",
+        "layout": 40
+      },
+      "kind": "compute",
+      "source": "f2568683e20b8022"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
+          "entryPoint": "pick_reduce_data"
+        },
         "label": "figgy value label data pick reduction pipeline",
-        "layout": 36
+        "layout": 37
       },
       "kind": "compute",
       "source": "f2568683e20b8022"
@@ -5025,7 +5160,7 @@
           "entryPoint": "pick_reduce_parallel"
         },
         "label": "figgy parallel data pick reduction pipeline",
-        "layout": 40
+        "layout": 41
       },
       "kind": "compute",
       "source": "7275270a580a7d2d"
@@ -5034,10 +5169,22 @@
       "descriptor": {
         "compute": {
           "constants": {},
+          "entryPoint": "pick_reduce_tree"
+        },
+        "label": "figgy tree data pick reduction pipeline",
+        "layout": 42
+      },
+      "kind": "compute",
+      "source": "b162d46431328bba"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
           "entryPoint": "pick_reduce_tri_mesh"
         },
         "label": "figgy triangle mesh data pick reduction pipeline",
-        "layout": 37
+        "layout": 38
       },
       "kind": "compute",
       "source": "da588417077022ca"
@@ -5046,10 +5193,22 @@
       "descriptor": {
         "compute": {
           "constants": {},
+          "entryPoint": "pick_tree"
+        },
+        "label": "figgy tree data pick pipeline",
+        "layout": 42
+      },
+      "kind": "compute",
+      "source": "b162d46431328bba"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
           "entryPoint": "pick_tri_mesh"
         },
         "label": "figgy triangle mesh data pick pipeline",
-        "layout": 37
+        "layout": 38
       },
       "kind": "compute",
       "source": "da588417077022ca"
@@ -5061,7 +5220,7 @@
           "entryPoint": "pick_value_labels_bars"
         },
         "label": "figgy bar value label data pick pipeline",
-        "layout": 36
+        "layout": 37
       },
       "kind": "compute",
       "source": "f2568683e20b8022"
@@ -5073,7 +5232,7 @@
           "entryPoint": "pick_value_labels_boxes"
         },
         "label": "figgy box plot value label data pick pipeline",
-        "layout": 36
+        "layout": 37
       },
       "kind": "compute",
       "source": "f2568683e20b8022"
@@ -5085,7 +5244,7 @@
           "entryPoint": "pick_value_labels_radar"
         },
         "label": "figgy radar value label data pick pipeline",
-        "layout": 36
+        "layout": 37
       },
       "kind": "compute",
       "source": "f2568683e20b8022"
@@ -5097,7 +5256,7 @@
           "entryPoint": "pick_value_labels_range"
         },
         "label": "figgy range bar value label data pick pipeline",
-        "layout": 36
+        "layout": 37
       },
       "kind": "compute",
       "source": "f2568683e20b8022"
@@ -5109,7 +5268,7 @@
           "entryPoint": "pick_vector_cell"
         },
         "label": "figgy vector grid data pick pipeline",
-        "layout": 42
+        "layout": 44
       },
       "kind": "compute",
       "source": "4663d5563eb201a3"
@@ -5121,7 +5280,7 @@
           "entryPoint": "pick_violin"
         },
         "label": "figgy violin data pick pipeline",
-        "layout": 38
+        "layout": 39
       },
       "kind": "compute",
       "source": "f2568683e20b8022"
@@ -5145,7 +5304,7 @@
           "entryPoint": "reduce_category_stacks"
         },
         "label": "category stack extent",
-        "layout": 64
+        "layout": 66
       },
       "kind": "compute",
       "source": "f2568683e20b8022"
@@ -5181,7 +5340,7 @@
           "entryPoint": "ring_apply"
         },
         "label": "figgy ternary ring scan pipeline",
-        "layout": 63
+        "layout": 65
       },
       "kind": "compute",
       "source": "373067975cd33a6b"
@@ -5193,7 +5352,7 @@
           "entryPoint": "ring_init"
         },
         "label": "figgy ternary ring scan pipeline",
-        "layout": 63
+        "layout": 65
       },
       "kind": "compute",
       "source": "373067975cd33a6b"
@@ -5205,7 +5364,7 @@
           "entryPoint": "ring_scan_block"
         },
         "label": "figgy ternary ring scan pipeline",
-        "layout": 63
+        "layout": 65
       },
       "kind": "compute",
       "source": "373067975cd33a6b"
@@ -6316,7 +6475,7 @@
           ]
         },
         "label": "figgy line 3D pipeline",
-        "layout": 34,
+        "layout": 35,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -6456,7 +6615,7 @@
           ]
         },
         "label": "figgy line 3D pipeline",
-        "layout": 34,
+        "layout": 35,
         "multisample": {
           "alphaToCoverageEnabled": true,
           "count": 4,
@@ -6596,7 +6755,7 @@
           ]
         },
         "label": "figgy scatter 3D pipeline",
-        "layout": 34,
+        "layout": 35,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -6692,7 +6851,7 @@
           ]
         },
         "label": "figgy scatter 3D pipeline",
-        "layout": 34,
+        "layout": 35,
         "multisample": {
           "alphaToCoverageEnabled": true,
           "count": 4,
@@ -7151,7 +7310,7 @@
           ]
         },
         "label": "figgy line 3D pick pipeline",
-        "layout": 34,
+        "layout": 35,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -7279,7 +7438,7 @@
           ]
         },
         "label": "figgy scatter 3D pick pipeline",
-        "layout": 34,
+        "layout": 35,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -7715,7 +7874,7 @@
           ]
         },
         "label": "radial surfaces",
-        "layout": 46,
+        "layout": 48,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -7761,7 +7920,7 @@
           ]
         },
         "label": "radial surfaces",
-        "layout": 46,
+        "layout": 48,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -7807,7 +7966,7 @@
           ]
         },
         "label": "figgy line area pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -7920,7 +8079,7 @@
           ]
         },
         "label": "figgy line area pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -8033,7 +8192,7 @@
           ]
         },
         "label": "figgy line area pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -8146,7 +8305,7 @@
           ]
         },
         "label": "figgy line area pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -8995,7 +9154,7 @@
           ]
         },
         "label": "figgy point constellation line pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -9108,7 +9267,7 @@
           ]
         },
         "label": "figgy point constellation line pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -9565,7 +9724,7 @@
           ]
         },
         "label": "figgy selected field data pipeline",
-        "layout": 45,
+        "layout": 47,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -9611,7 +9770,7 @@
           ]
         },
         "label": "figgy selected field data pipeline",
-        "layout": 45,
+        "layout": 47,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -9657,7 +9816,7 @@
           ]
         },
         "label": "figgy selected labelled field data pipeline",
-        "layout": 44,
+        "layout": 46,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -9703,7 +9862,7 @@
           ]
         },
         "label": "figgy selected labelled field data pipeline",
-        "layout": 44,
+        "layout": 46,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -9749,7 +9908,7 @@
           ]
         },
         "label": "map fill",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -9795,7 +9954,7 @@
           ]
         },
         "label": "map fill",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -9829,7 +9988,7 @@
           ]
         },
         "label": "map fill pick",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -10349,7 +10508,7 @@
           ]
         },
         "label": "figgy milkyway jets pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -10462,7 +10621,7 @@
           ]
         },
         "label": "figgy milkyway jets pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -10575,7 +10734,7 @@
           ]
         },
         "label": "map label",
-        "layout": 48,
+        "layout": 50,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -10621,7 +10780,7 @@
           ]
         },
         "label": "map label",
-        "layout": 48,
+        "layout": 50,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -10655,7 +10814,7 @@
           ]
         },
         "label": "map label pick",
-        "layout": 48,
+        "layout": 50,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -10701,7 +10860,7 @@
           ]
         },
         "label": "figgy lighting post msaa pipeline",
-        "layout": 56,
+        "layout": 58,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -10747,7 +10906,7 @@
           ]
         },
         "label": "figgy lighting post pipeline",
-        "layout": 51,
+        "layout": 53,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -10793,7 +10952,7 @@
           ]
         },
         "label": "map line highlight",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -10839,7 +10998,7 @@
           ]
         },
         "label": "map line",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -10885,7 +11044,7 @@
           ]
         },
         "label": "map line highlight",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -10931,7 +11090,7 @@
           ]
         },
         "label": "map line",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -10977,7 +11136,7 @@
           ]
         },
         "label": "map line joined",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -11023,7 +11182,7 @@
           ]
         },
         "label": "map line joined",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -11057,7 +11216,7 @@
           ]
         },
         "label": "map line pick",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -11103,7 +11262,7 @@
           ]
         },
         "label": "figgy bar columnar pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -11183,7 +11342,7 @@
           ]
         },
         "label": "figgy bar columnar pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -11263,7 +11422,7 @@
           ]
         },
         "label": "figgy bar columnar pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -11343,7 +11502,7 @@
           ]
         },
         "label": "figgy bar columnar pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -11579,7 +11738,7 @@
           ]
         },
         "label": "figgy errorbar columnar pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -11692,7 +11851,7 @@
           ]
         },
         "label": "figgy errorbar columnar pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -11805,7 +11964,7 @@
           ]
         },
         "label": "figgy errorbar columnar pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -11918,7 +12077,7 @@
           ]
         },
         "label": "figgy errorbar columnar pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -12031,7 +12190,7 @@
           ]
         },
         "label": "figgy errorbar styled pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -12144,7 +12303,7 @@
           ]
         },
         "label": "figgy errorbar styled pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -12349,7 +12508,7 @@
           ]
         },
         "label": "figgy fullscreen textured pipeline",
-        "layout": 52,
+        "layout": 54,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -12395,7 +12554,7 @@
           ]
         },
         "label": "figgy fullscreen textured pipeline",
-        "layout": 52,
+        "layout": 54,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -12441,7 +12600,7 @@
           ]
         },
         "label": "figgy line columnar pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -12554,7 +12713,7 @@
           ]
         },
         "label": "figgy line columnar pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -12667,7 +12826,7 @@
           ]
         },
         "label": "figgy line columnar pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -12780,7 +12939,7 @@
           ]
         },
         "label": "figgy line columnar pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -12893,7 +13052,7 @@
           ]
         },
         "label": "figgy line styled pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -13006,7 +13165,7 @@
           ]
         },
         "label": "figgy line styled pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -13119,7 +13278,7 @@
           ]
         },
         "label": "figgy line ternary pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -13254,7 +13413,7 @@
           ]
         },
         "label": "figgy line ternary pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -13709,7 +13868,7 @@
           ]
         },
         "label": "figgy scatter columnar pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -13789,7 +13948,7 @@
           ]
         },
         "label": "figgy scatter columnar pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -13869,7 +14028,7 @@
           ]
         },
         "label": "figgy scatter columnar pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -13949,7 +14108,7 @@
           ]
         },
         "label": "figgy scatter columnar pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -14029,7 +14188,7 @@
           ]
         },
         "label": "figgy scatter ternary pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -14120,7 +14279,7 @@
           ]
         },
         "label": "figgy scatter ternary pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -14211,7 +14370,7 @@
           ]
         },
         "label": "figgy selected histogram bin pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -14291,7 +14450,7 @@
           ]
         },
         "label": "figgy selected histogram bin pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -14371,7 +14530,7 @@
           ]
         },
         "label": "figgy selected histogram bin pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -14451,7 +14610,7 @@
           ]
         },
         "label": "figgy selected histogram bin pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -17117,7 +17276,7 @@
           ]
         },
         "label": "figgy picked point 3D ring pipeline",
-        "layout": 34,
+        "layout": 35,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -17208,7 +17367,7 @@
           ]
         },
         "label": "figgy picked point 3D ring pipeline",
-        "layout": 34,
+        "layout": 35,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -17751,7 +17910,7 @@
           ]
         },
         "label": "figgy picked point ring pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -17831,7 +17990,7 @@
           ]
         },
         "label": "figgy picked point ring pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -17911,7 +18070,7 @@
           ]
         },
         "label": "figgy picked point ring pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -17991,7 +18150,7 @@
           ]
         },
         "label": "figgy picked point ring pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -18319,7 +18478,7 @@
           ]
         },
         "label": "figgy picked point ternary ring pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -18410,7 +18569,7 @@
           ]
         },
         "label": "figgy picked point ternary ring pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -19135,7 +19294,7 @@
           ]
         },
         "label": "map point highlight",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -19181,7 +19340,7 @@
           ]
         },
         "label": "map point",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -19227,7 +19386,7 @@
           ]
         },
         "label": "map point highlight",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -19273,7 +19432,7 @@
           ]
         },
         "label": "map point",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -19307,7 +19466,7 @@
           ]
         },
         "label": "map point pick",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -20131,7 +20290,7 @@
           ]
         },
         "label": "figgy scatter styled pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -20211,7 +20370,7 @@
           ]
         },
         "label": "figgy scatter styled pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -20383,7 +20542,7 @@
           ]
         },
         "label": "figgy stem pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -20496,7 +20655,7 @@
           ]
         },
         "label": "figgy stem pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -20609,7 +20768,7 @@
           ]
         },
         "label": "figgy stem pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -20722,7 +20881,7 @@
           ]
         },
         "label": "figgy stem pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -20835,7 +20994,7 @@
           ]
         },
         "label": "figgy stem pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -20948,7 +21107,7 @@
           ]
         },
         "label": "figgy stem pipeline",
-        "layout": 35,
+        "layout": 36,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -21127,6 +21286,374 @@
       },
       "kind": "render",
       "source": "064e1ca3de9050ec"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_tree",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy selected tree clade pipeline",
+        "layout": 34,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_tree_selected"
+        }
+      },
+      "kind": "render",
+      "source": "b162d46431328bba"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_tree",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy selected tree clade pipeline",
+        "layout": 34,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_tree_selected"
+        }
+      },
+      "kind": "render",
+      "source": "b162d46431328bba"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_tree",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy tree edge pipeline",
+        "layout": 34,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_tree"
+        }
+      },
+      "kind": "render",
+      "source": "b162d46431328bba"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_tree",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy tree edge pipeline",
+        "layout": 34,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_tree"
+        }
+      },
+      "kind": "render",
+      "source": "b162d46431328bba"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_tree_dot",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy tree node pipeline",
+        "layout": 34,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_tree_dot"
+        }
+      },
+      "kind": "render",
+      "source": "b162d46431328bba"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_tree_dot",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy tree node pipeline",
+        "layout": 34,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_tree_dot"
+        }
+      },
+      "kind": "render",
+      "source": "b162d46431328bba"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_tree_wedge",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy tree wedge pipeline",
+        "layout": 34,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_tree_wedge"
+        }
+      },
+      "kind": "render",
+      "source": "b162d46431328bba"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_tree_wedge",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy tree wedge pipeline",
+        "layout": 34,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_tree_wedge"
+        }
+      },
+      "kind": "render",
+      "source": "b162d46431328bba"
     },
     {
       "descriptor": {
@@ -21337,7 +21864,7 @@
           ]
         },
         "label": "figgy selected triangle mesh pipeline",
-        "layout": 45,
+        "layout": 47,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -21383,7 +21910,7 @@
           ]
         },
         "label": "figgy selected triangle mesh pipeline",
-        "layout": 45,
+        "layout": 47,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -21429,7 +21956,7 @@
           ]
         },
         "label": "figgy bar value label pipeline",
-        "layout": 43,
+        "layout": 45,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -21475,7 +22002,7 @@
           ]
         },
         "label": "figgy bar value label pipeline",
-        "layout": 43,
+        "layout": 45,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -21521,7 +22048,7 @@
           ]
         },
         "label": "figgy box plot value label pipeline",
-        "layout": 43,
+        "layout": 45,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -21567,7 +22094,7 @@
           ]
         },
         "label": "figgy box plot value label pipeline",
-        "layout": 43,
+        "layout": 45,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -21613,7 +22140,7 @@
           ]
         },
         "label": "figgy radar value label pipeline",
-        "layout": 43,
+        "layout": 45,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -21659,7 +22186,7 @@
           ]
         },
         "label": "figgy radar value label pipeline",
-        "layout": 43,
+        "layout": 45,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -21705,7 +22232,7 @@
           ]
         },
         "label": "figgy range bar value label pipeline",
-        "layout": 43,
+        "layout": 45,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -21751,7 +22278,7 @@
           ]
         },
         "label": "figgy range bar value label pipeline",
-        "layout": 43,
+        "layout": 45,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -21797,7 +22324,7 @@
           ]
         },
         "label": "figgy bar value label selection pipeline",
-        "layout": 43,
+        "layout": 45,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -21843,7 +22370,7 @@
           ]
         },
         "label": "figgy bar value label selection pipeline",
-        "layout": 43,
+        "layout": 45,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -21889,7 +22416,7 @@
           ]
         },
         "label": "figgy box plot value label selection pipeline",
-        "layout": 43,
+        "layout": 45,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -21935,7 +22462,7 @@
           ]
         },
         "label": "figgy box plot value label selection pipeline",
-        "layout": 43,
+        "layout": 45,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -21981,7 +22508,7 @@
           ]
         },
         "label": "figgy radar value label selection pipeline",
-        "layout": 43,
+        "layout": 45,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -22027,7 +22554,7 @@
           ]
         },
         "label": "figgy radar value label selection pipeline",
-        "layout": 43,
+        "layout": 45,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -22073,7 +22600,7 @@
           ]
         },
         "label": "figgy range bar value label selection pipeline",
-        "layout": 43,
+        "layout": 45,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -22119,7 +22646,7 @@
           ]
         },
         "label": "figgy range bar value label selection pipeline",
-        "layout": 43,
+        "layout": 45,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -22337,7 +22864,7 @@
           ]
         },
         "label": "figgy ink mask pipeline",
-        "layout": 54,
+        "layout": 56,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -22371,7 +22898,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 53,
+        "layout": 55,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -22405,7 +22932,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 57,
+        "layout": 59,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -22439,7 +22966,7 @@
           ]
         },
         "label": "stream replay restore",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -22473,7 +23000,7 @@
           ]
         },
         "label": "stream replay restore",
-        "layout": 61,
+        "layout": 63,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -22519,7 +23046,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 54,
+        "layout": 56,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -22565,7 +23092,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 58,
+        "layout": 60,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -22599,7 +23126,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 54,
+        "layout": 56,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -22633,7 +23160,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 58,
+        "layout": 60,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,

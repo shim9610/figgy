@@ -30,6 +30,8 @@ mod selection;
 pub(crate) use selection::*;
 mod line;
 pub use line::*;
+mod tree;
+pub use tree::*;
 mod stylized;
 pub use stylized::*;
 mod scatter;
@@ -77,7 +79,7 @@ pub use column_pool::{
     TriangleRef, TriangleStats,
 };
 pub(crate) use column_pool::{
-    ColumnStaging, ColumnStagingError, RaggedId, RecordId, TREE_RECORD_PAIRS, TreeId, TriangleId,
+    ColumnStaging, ColumnStagingError, RaggedId, RecordId, TreeId, TriangleId,
 };
 
 // Instance, adapter, surface, and device setup.

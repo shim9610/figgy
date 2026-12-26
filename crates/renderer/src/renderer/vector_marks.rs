@@ -1292,6 +1292,7 @@ impl Renderer {
                         || l.view3d.is_some()
                 })
                 || s.parallel.is_some()
+                || s.tree.is_some()
                 || s.line_extra.is_some()
                 || s.line_3d.is_some()
                 || s.scatter_3d.is_some()

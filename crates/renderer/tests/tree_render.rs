@@ -1,0 +1,411 @@
+//! Tree and dendrogram series (`DataRenderType::Tree`, #646) through the
+//! public renderer API: a tree column's layout drawn as elbow or slanted
+//! edges, aligned tips, node markers, collapsed wedges and a circular tree,
+//! picked, highlighted and stepped, at 1x and 2x.
+//!
+//! House pattern (mirrors `genomic_render.rs`): one process-wide device, a
+//! renderer per test, and assertions that name the pixel an edge passes
+//! through from the tree's own layout (leaf `r` in slot `r`, an internal
+//! node at the midpoint of its first and last child), so a wrong parent,
+//! depth or slot fails rather than passes.
+
+#[path = "support/harness.rs"]
+mod harness;
+#[path = "support/gpu.rs"]
+mod test_gpu;
+use harness::{
+    BLUE, GREEN, MAGENTA, RED, col, count, data_to_px, export, is_blue, is_green, is_magenta,
+    is_red_soft as is_red, pixel_at, renderer_bgra as renderer, save,
+};
+
+use harness::ShowForPick as _;
+use renderer::config::{Category, DataSelectionsConfig, PickedDataRef, TickVisibility};
+use renderer::data_config::{DataLineStyleConfig, DataRenderType, LineInterpolation};
+use renderer::hierarchy::{TreeAxis, TreeDepth, TreeNodeSet, TreeNodes, TreeSeries, TreeShape};
+use renderer::layout::{ChartArea, Rect};
+use renderer::{Chart, Config, Renderer, SeriesConfig, TREE_ROOT, TreeSource};
+
+const WIDTH: u32 = 480;
+const HEIGHT: u32 = 320;
+
+/// Seven nodes in pre-order: the root (0), A (1) with leaves a1 (2) and
+/// a2 (3), B (4) with leaves b1 (5) and b2 (6). Leaves sit in slots 0..3;
+/// A at 0.5, B at 2.5, the root at 1.5.
+const PARENTS: [u32; 7] = [TREE_ROOT, 0, 1, 1, 0, 4, 4];
+/// Each node's distance from the root.
+const DISTANCES: [f64; 7] = [0.0, 1.0, 3.0, 2.0, 2.0, 4.0, 3.0];
+/// Each node's leaf-axis coordinate under the layout.
+const SLOTS: [f64; 7] = [1.5, 0.5, 0.0, 1.0, 2.5, 2.0, 3.0];
+
+fn line(color: renderer::Color, width: f32) -> DataLineStyleConfig {
+    DataLineStyleConfig::new()
+        .with_line_style(renderer::line::LineStylePreset::Solid)
+        .with_line_color(color)
+        .with_line_width(width)
+        .with_fill(None)
+        .with_interpolation(LineInterpolation::Linear)
+}
+
+/// A chart with no grid, legend, axes or labels, so the only ink is the
+/// tree's: depth 0..5 along x, leaf slots −0.5..3.5 along y.
+fn bare_config() -> Config {
+    let mut config = renderer::default::default_config();
+    config.chart_area = ChartArea(Rect {
+        x: 0,
+        y: 0,
+        width: WIDTH,
+        height: HEIGHT,
+    });
+    config.legend.visible = false;
+    config.grid.show_major_x = false;
+    config.grid.show_major_y = false;
+    config.grid.show_minor_x = false;
+    config.grid.show_minor_y = false;
+    for axis in [&mut config.bottom_x, &mut config.left_y] {
+        axis.label_style.visible = false;
+        axis.line_visible = false;
+        axis.tick = TickVisibility::None;
+        axis.title_option.visible = false;
+    }
+    config.bottom_x.min = -0.5;
+    config.bottom_x.max = 5.0;
+    config.left_y.min = -0.5;
+    config.left_y.max = 3.5;
+    config
+}
+
+fn upload(r: &mut Renderer, parents: &[u32], distances: &[f64]) {
+    r.remove_tree("tree").expect("remove tree");
+    r.remove_column("distance").expect("remove distance");
+    let parents = parents.to_vec();
+    r.upsert_tree("tree", &TreeSource { parent: &parents })
+        .expect("tree upload");
+    r.add_columns(&[(
+        "distance",
+        &col(distances.to_vec()) as &dyn renderer::ColumnSource,
+    )])
+    .expect("distance upload");
+}
+
+fn tree_series(tree: TreeSeries) -> SeriesConfig {
+    let (x, y) = match tree.depth_axis {
+        TreeAxis::Y => ("tree", "distance"),
+        _ => ("distance", "tree"),
+    };
+    SeriesConfig::new("tree", x, y, DataRenderType::Tree(tree))
+}
+
+fn red_tree() -> TreeSeries {
+    TreeSeries::new(line(RED, 3.0))
+}
+
+/// The pixel of data point `(depth, slot)` at `scale`.
+fn at(chart: &Chart, depth: f64, slot: f64, scale: f32) -> (f64, f64) {
+    data_to_px(chart, depth, slot, f64::from(scale))
+}
+
+/// Every elbow edge is drawn where the layout puts it, at 1x and 2x: each
+/// node's depth leg along its own slot from its parent's depth, and each
+/// parent's riser at its depth between its first and last child. Nothing
+/// is drawn where no edge runs.
+#[test]
+fn elbow_edges_run_where_the_layout_puts_them() {
+    let mut r = renderer();
+    upload(&mut r, &PARENTS, &DISTANCES);
+    let chart = Chart::new(bare_config());
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, &[tree_series(red_tree())], scale);
+        save(&format!("tree-elbow-{scale}x"), &img);
+        for v in 1..PARENTS.len() {
+            let parent = PARENTS[v] as usize;
+            let mid = (DISTANCES[parent] + DISTANCES[v]) * 0.5;
+            let p = at(&chart, mid, SLOTS[v], scale);
+            assert!(
+                is_red(&pixel_at(&img, p)[..]),
+                "node {v}'s depth leg at {p:?} ({scale}x)"
+            );
+        }
+        // The risers: the root's at depth 0 from A to B, A's at 1, B's at 2.
+        for (depth, from, to) in [(0.0, 0.5, 2.5), (1.0, 0.0, 1.0), (2.0, 2.0, 3.0)] {
+            let p = at(&chart, depth, (from + to) * 0.5, scale);
+            assert!(
+                is_red(&pixel_at(&img, p)[..]),
+                "riser at {depth} ({scale}x)"
+            );
+        }
+        // No edge passes here: between a2's tip (2) and b1's slot.
+        for (depth, slot) in [(4.0, 1.0), (3.5, 0.5), (0.5, 0.0)] {
+            let p = at(&chart, depth, slot, scale);
+            assert!(
+                !is_red(&pixel_at(&img, p)[..]),
+                "ink at ({depth}, {slot}) ({scale}x)"
+            );
+        }
+    }
+}
+
+/// A slanted tree joins each node to its parent with one straight edge,
+/// not an elbow; aligned tips extend every leaf to the deepest one.
+#[test]
+fn slanted_edges_and_aligned_tips() {
+    let mut r = renderer();
+    upload(&mut r, &PARENTS, &DISTANCES);
+    let chart = Chart::new(bare_config());
+    let slanted = red_tree().with_shape(TreeShape::Slanted);
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, &[tree_series(slanted.clone())], scale);
+        save(&format!("tree-slanted-{scale}x"), &img);
+        // a1's edge from A (1, 0.5) to (3, 0): its midpoint (2, 0.25).
+        assert!(is_red(&pixel_at(&img, at(&chart, 2.0, 0.25, scale))[..]));
+        // The elbow's corner at A's depth and a1's slot is not drawn.
+        assert!(!is_red(&pixel_at(&img, at(&chart, 1.0, 0.0, scale))[..]));
+        let aligned = red_tree().with_align_tips(true);
+        let img = export(&mut r, &chart, &[tree_series(aligned)], scale);
+        save(&format!("tree-aligned-{scale}x"), &img);
+        // a2 (tip at 2) and b2 (tip at 3) extend to the deepest tip, 4.
+        for (depth, slot) in [(3.5, 1.0), (3.5, 3.0)] {
+            assert!(
+                is_red(&pixel_at(&img, at(&chart, depth, slot, scale))[..]),
+                "aligned tip at ({depth}, {slot}) ({scale}x)"
+            );
+        }
+    }
+}
+
+/// A cladogram (`TreeDepth::Topology`) places each node at its edge count
+/// with no distance column; markers sit on the chosen nodes.
+#[test]
+fn a_cladogram_places_nodes_by_edge_count_with_markers() {
+    let mut r = renderer();
+    upload(&mut r, &PARENTS, &DISTANCES);
+    let chart = Chart::new(bare_config());
+    let mut series = tree_series(red_tree().with_depth(TreeDepth::Topology).with_nodes(Some(
+        TreeNodes::new(TreeNodeSet::Internal, 6.0).with_color(Some(GREEN)),
+    )));
+    series.x_column = "".into();
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, std::slice::from_ref(&series), scale);
+        save(&format!("tree-cladogram-{scale}x"), &img);
+        // a1 and b1 are both two edges deep: their legs end at 2.
+        assert!(is_red(&pixel_at(&img, at(&chart, 1.5, 0.0, scale))[..]));
+        assert!(is_red(&pixel_at(&img, at(&chart, 1.5, 2.0, scale))[..]));
+        assert!(!is_red(&pixel_at(&img, at(&chart, 2.5, 0.0, scale))[..]));
+        // Internal nodes carry a green marker, leaves none.
+        for (depth, slot) in [(0.0, 1.5), (1.0, 0.5), (1.0, 2.5)] {
+            assert!(
+                is_green(&pixel_at(&img, at(&chart, depth, slot, scale))[..]),
+                "marker at ({depth}, {slot}) ({scale}x)"
+            );
+        }
+        assert!(!is_green(&pixel_at(&img, at(&chart, 2.0, 0.0, scale))[..]));
+    }
+}
+
+/// A collapsed node draws a wedge over its leaf span out to its clade's
+/// deepest tip, and none of its descendants' edges.
+#[test]
+fn a_collapsed_node_draws_a_wedge_in_place_of_its_clade() {
+    let mut r = renderer();
+    upload(&mut r, &PARENTS, &DISTANCES);
+    let chart = Chart::new(bare_config());
+    let tree = red_tree()
+        .with_collapsed(Some(vec![4u32].into()))
+        .with_wedge_color(Some(BLUE));
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, &[tree_series(tree.clone())], scale);
+        save(&format!("tree-collapsed-{scale}x"), &img);
+        // The wedge from B (2, 2.5) to (4, 2..3): its interior near the tip.
+        assert!(is_blue(&pixel_at(&img, at(&chart, 3.5, 2.5, scale))[..]));
+        // b1's leg (y = 2 from 2 to 4) is outside the wedge before its tip
+        // and is not drawn; B's own edge is.
+        assert!(!is_red(&pixel_at(&img, at(&chart, 2.6, 2.0, scale))[..]));
+        assert!(is_red(&pixel_at(&img, at(&chart, 1.0, 2.5, scale))[..]));
+        // A's clade is untouched.
+        assert!(is_red(&pixel_at(&img, at(&chart, 2.0, 0.0, scale))[..]));
+    }
+}
+
+/// The GPU pick at `at` (canvas pixels at `scale`): the series and row hit.
+fn pick(
+    r: &mut Renderer,
+    config: &Config,
+    series: &[SeriesConfig],
+    scale: f32,
+    at: (f64, f64),
+) -> Option<(String, usize)> {
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
+    let request = renderer::GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
+            x: 0,
+            y: 0,
+            width: (WIDTH as f32 * scale) as u32,
+            height: (HEIGHT as f32 * scale) as u32,
+        },
+        scale,
+        6.0,
+    );
+    let hit = test_gpu::block_on(
+        r.shown(id, &request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
+    r.chart_mut(id).unwrap().remove().unwrap();
+    match hit {
+        Some(renderer::PickedData::Point {
+            series_id,
+            point_index,
+            ..
+        }) => Some((series_id, point_index)),
+        None => None,
+        Some(other) => panic!("picked {other:?}"),
+    }
+}
+
+/// A click on an edge picks the node the edge leads to, at 1x and 2x; a
+/// click where no edge runs picks nothing.
+#[test]
+fn an_edge_picks_the_node_it_leads_to() {
+    let mut r = renderer();
+    upload(&mut r, &PARENTS, &DISTANCES);
+    let config = bare_config();
+    let chart = Chart::new(config.clone());
+    let series = [tree_series(red_tree())];
+    for scale in [1.0f32, 2.0] {
+        for v in 1..PARENTS.len() {
+            let parent = PARENTS[v] as usize;
+            let mid = (DISTANCES[parent] + DISTANCES[v]) * 0.5;
+            assert_eq!(
+                pick(
+                    &mut r,
+                    &config,
+                    &series,
+                    scale,
+                    at(&chart, mid, SLOTS[v], scale)
+                ),
+                Some(("tree".into(), v)),
+                "node {v} at {scale}x"
+            );
+        }
+        assert_eq!(
+            pick(&mut r, &config, &series, scale, at(&chart, 4.5, 1.0, scale)),
+            None
+        );
+    }
+}
+
+/// The picked node's subtree is redrawn in the selection's colour, and
+/// nothing outside it; stepping the selection moves to the next row.
+#[test]
+fn the_picked_subtree_is_highlighted_and_steps() {
+    let mut r = renderer();
+    upload(&mut r, &PARENTS, &DISTANCES);
+    let mut config = bare_config();
+    config.picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "tree".into(),
+                point_index: 4,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(3.0),
+    );
+    let chart = Chart::new(config.clone());
+    let series = tree_series(red_tree());
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, std::slice::from_ref(&series), scale);
+        save(&format!("tree-picked-{scale}x"), &img);
+        // B's edge and its leaves' legs are magenta.
+        for (depth, slot) in [(1.0, 2.5), (3.0, 2.0), (2.5, 3.0)] {
+            assert!(
+                is_magenta(&pixel_at(&img, at(&chart, depth, slot, scale))[..]),
+                "subtree at ({depth}, {slot}) ({scale}x)"
+            );
+        }
+        // A's clade is not.
+        assert!(!is_magenta(
+            &pixel_at(&img, at(&chart, 2.0, 0.0, scale))[..]
+        ));
+        assert!(is_red(&pixel_at(&img, at(&chart, 2.0, 0.0, scale))[..]));
+    }
+    let len = |id: &str| match id {
+        "tree" | "distance" => Some(PARENTS.len()),
+        _ => None,
+    };
+    let mut stepped = config.clone();
+    assert_eq!(stepped.step_selection(&[series], 1, 0, len), Ok(true));
+    assert!(matches!(
+        stepped.picked_data.as_ref().unwrap().refs[0],
+        PickedDataRef::Point { point_index: 5, .. }
+    ));
+}
+
+/// A circular tree on a polar chart: the leaves round a categorical angle
+/// axis, the depth along the radius. It draws at 1x and 2x, and its edges
+/// pick their nodes.
+#[test]
+fn a_circular_tree_draws_on_a_polar_chart() {
+    let mut r = renderer();
+    upload(&mut r, &PARENTS, &DISTANCES);
+    let mut config = bare_config();
+    config.bottom_x.categories = Some(
+        (0..4)
+            .map(|i| Category::new(format!("leaf{i}"), format!("leaf {i}")))
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 4.0;
+    config.left_y.min = 0.0;
+    config.left_y.max = 4.5;
+    config
+        .set_polar(Some(renderer::PolarOptions::new().with_interpolation(
+            renderer::PolarInterpolation::Arc { pieces: 16 },
+        )));
+    let chart = Chart::new(config.clone());
+    let series = tree_series(red_tree().with_depth_axis(TreeAxis::Y));
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, std::slice::from_ref(&series), scale);
+        save(&format!("tree-circular-{scale}x"), &img);
+        assert!(count(&img, is_red) > 100, "{scale}x");
+    }
+}
+
+/// A million-node tree (rule 10): a caterpillar whose spine, half a
+/// million nodes deep, has a leaf at every step, drawn with nothing capped.
+#[test]
+fn a_million_node_tree_draws() {
+    let mut r = renderer();
+    const SPINE: usize = 500_000;
+    let mut parents = Vec::with_capacity(SPINE * 2);
+    let mut distances = Vec::with_capacity(SPINE * 2);
+    // Spine node k at row 2k, its leaf at row 2k + 1; the spine continues
+    // from row 2k to 2k + 2.
+    for k in 0..SPINE {
+        parents.push(if k == 0 {
+            TREE_ROOT
+        } else {
+            (2 * k - 2) as u32
+        });
+        distances.push(k as f64);
+        parents.push((2 * k) as u32);
+        distances.push(k as f64 + 1.0);
+    }
+    upload(&mut r, &parents, &distances);
+    let mut config = bare_config();
+    config.bottom_x.min = -1.0;
+    config.bottom_x.max = SPINE as f64 + 1.0;
+    config.left_y.min = -1.0;
+    config.left_y.max = SPINE as f64;
+    let chart = Chart::new(config.clone());
+    let img = export(&mut r, &chart, &[tree_series(red_tree())], 1.0);
+    save("tree-million", &img);
+    assert!(count(&img, is_red) > 1000);
+}

@@ -277,6 +277,19 @@ pub(super) fn build_fit_token_from_state(
             for id in read {
                 push_fit_column_stamp(pool, streaming_sources, &mut columns, FIT_ROLE_Y, id)?;
             }
+        } else if let Some(tree) = item.render_type.tree() {
+            // A tree reads its tree column and, unless it is a cladogram,
+            // its distance column (#646): each stamps the token.
+            push_fit_column_stamp(
+                pool,
+                streaming_sources,
+                &mut columns,
+                FIT_ROLE_Y,
+                tree.tree_column(item),
+            )?;
+            if let Some(distance) = tree.distance_column(item) {
+                push_fit_column_stamp(pool, streaming_sources, &mut columns, FIT_ROLE_X, distance)?;
+            }
         } else if !item.is_dataless() && item.render_type.range_links().is_none() {
             push_fit_column_stamp(
                 pool,

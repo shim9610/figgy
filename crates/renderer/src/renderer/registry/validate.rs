@@ -51,6 +51,31 @@ pub(in crate::renderer) fn validate_renderer_series(
             validate_tri_mesh_series(pool, config, item, mesh)?;
             continue;
         }
+        // A tree reads a resident tree column, its distance column unless
+        // it is a cladogram, and collapses rows of its own tree (#646).
+        if let Some(tree) = item.render_type.tree() {
+            let invalid = |kind| FiggyError::InvalidSeriesConfig {
+                series_id: item.series_id.clone(),
+                kind,
+            };
+            let stats = pool
+                .tree_stats(tree.tree_column(item))
+                .ok_or_else(|| invalid(crate::RuleKind::TreeMissing))?;
+            if tree.depth == model::hierarchy::TreeDepth::Distance
+                && let Some(column) = tree.distance_column(item)
+            {
+                validate_registered_column(pool, column)?;
+            }
+            if let Some(&row) = tree.collapsed.as_deref().and_then(<[u32]>::last)
+                && row >= stats.nodes
+            {
+                return Err(invalid(crate::RuleKind::TreeCollapsedRow {
+                    row: u64::from(row),
+                    nodes: u64::from(stats.nodes),
+                }));
+            }
+            continue;
+        }
         validate_registered_column(pool, &item.x_column)?;
         if let Some(boxes) = item.render_type.box_plot() {
             // A box plot reads a record and ragged columns, not columns,

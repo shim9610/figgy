@@ -239,6 +239,8 @@ fn all_shader_compilation_times_and_entry_coverage() {
                     | "pick_reduce_data"
                     | "pick_reduce_parallel"
                     | "pick_reduce_tri_mesh"
+                    | "pick_tree"
+                    | "pick_reduce_tree"
                     | "scan_block"
             )
         ) {

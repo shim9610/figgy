@@ -474,6 +474,7 @@ rule_kinds! {
         TreeGenomicAxis => "a tree series is not placed on a genomic axis",
         StreamedTree => "tree series require GPU-resident columns; streamed sources are not supported",
         TreeMissing => "a tree series names a tree column that is registered (Renderer::upsert_tree)",
+        TreeCollapsedOrder => "a tree series' collapsed rows are strictly ascending",
         TernaryAxisScale => "ternary axes (bottom_x, left_y, right_y) must be linear",
         TernaryAxisInverted => "ternary axes cannot be inverted: each increases clockwise",
         TernaryAxisCategorical => "ternary axes cannot be categorical",
@@ -789,6 +790,8 @@ rule_kinds! {
         TreeNotPreOrder { row: u64 },
         /// A tree column has more nodes than its layout record can index.
         TreeNodesOverflow { max: u64, count: u64 },
+        /// A collapsed row names no node of the series' tree (#646).
+        TreeCollapsedRow { row: u64, nodes: u64 },
         /// A record id is not a box plot record.
         NotBoxPlotRecord { id: String },
         /// A box plot record does not hold one row per category.
@@ -1041,6 +1044,10 @@ impl RuleKind {
             Self::TreeNodesOverflow { max, count } => write!(
                 f,
                 "a tree column holds at most {max} nodes; it was given {count}"
+            ),
+            Self::TreeCollapsedRow { row, nodes } => write!(
+                f,
+                "collapsed row {row} names no node of a tree with {nodes} nodes"
             ),
             Self::TriangleIndicesOverflow { max, count } => write!(
                 f,
@@ -2595,6 +2602,10 @@ mod tests {
                 "a tree series names a tree column that is registered (Renderer::upsert_tree)",
             ),
             (
+                RuleKind::TreeCollapsedOrder,
+                "a tree series' collapsed rows are strictly ascending",
+            ),
+            (
                 RuleKind::TernaryAxisScale,
                 "ternary axes (bottom_x, left_y, right_y) must be linear",
             ),
@@ -3525,6 +3536,10 @@ mod tests {
             (
                 RuleKind::TreeNodesOverflow { max: 10, count: 11 },
                 "a tree column holds at most 10 nodes; it was given 11",
+            ),
+            (
+                RuleKind::TreeCollapsedRow { row: 12, nodes: 5 },
+                "collapsed row 12 names no node of a tree with 5 nodes",
             ),
             (
                 RuleKind::TriangleIndexCount { count: 3795 },

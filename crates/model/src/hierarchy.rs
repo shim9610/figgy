@@ -63,8 +63,8 @@ pub struct TreeSeries {
     )]
     pub depth_axis: TreeAxis,
     /// Draw every leaf at the depth of the farthest one, its own edge
-    /// continued by a dotted guide (the distance column's maximum, or the
-    /// deepest edge count). `false` (omitted from JSON) by default.
+    /// continued in the same stroke (to the distance column's maximum, or
+    /// the deepest edge count). `false` (omitted from JSON) by default.
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "crate::annotation::is_false")
@@ -314,7 +314,9 @@ impl TreeSeries {
     ///   depth is [`TreeDepth::Topology`];
     /// - its line is solid and linear, without a fill, with a finite,
     ///   non-negative width;
-    /// - a dot radius is finite and non-negative.
+    /// - a dot radius is finite and non-negative;
+    /// - its collapsed rows are strictly ascending (the renderer checks
+    ///   that each names a node).
     pub fn validate(&self, series: &SeriesConfig) -> Result<(), crate::ConfigError> {
         self.validate_rule(series)
             .map_err(|kind| crate::ConfigError::chart("render_type", kind))
@@ -344,6 +346,11 @@ impl TreeSeries {
             && !(nodes.radius_px.is_finite() && nodes.radius_px >= 0.0)
         {
             return Err(crate::RuleKind::TreeNodeRadius);
+        }
+        if let Some(rows) = &self.collapsed
+            && rows.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err(crate::RuleKind::TreeCollapsedOrder);
         }
         Ok(())
     }
