@@ -177,7 +177,7 @@ impl PrepareContext<'_> {
         column_buffer: &'a wgpu::Buffer,
         series: Series<'a>,
         tree: &model::hierarchy::TreeSeries,
-        lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+        mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     ) -> Result<Option<data_render::ColumnTreeLayer<'a>>> {
         // Edges coloured by node draw from their own entry (#664).
         let edge_kind = if tree.node_colors.is_some() {
@@ -217,7 +217,7 @@ impl PrepareContext<'_> {
             tree,
             scale,
             selected_row,
-            lookup,
+            &mut lookup,
         )?;
         let selected = visual
             .zip(pipelines.precise(PrecisePipeline::TreeSelection))
@@ -234,6 +234,55 @@ impl PrepareContext<'_> {
                     ),
                 }
             });
+        // The nodes a row set highlights (#651): each node's own pieces in
+        // one draw through the picked subtree's entry, its style marked.
+        let highlighted = match cfg.highlight_rows.as_deref() {
+            Some(id)
+                if chart_config
+                    .picked_data
+                    .as_ref()
+                    .is_none_or(|look| look.visible) =>
+            {
+                match self.row_set_lanes(cfg, id, &mut lookup)? {
+                    Some((base, count)) => {
+                        if count.checked_mul(3).is_none() {
+                            return Err(FiggyError::GpuResourceLimit {
+                                resource: "figgy highlighted tree pieces",
+                                requested: u64::from(count) * 3,
+                                limit: u64::from(u32::MAX),
+                            });
+                        }
+                        let look = chart_config
+                            .picked_data
+                            .clone()
+                            .unwrap_or_else(crate::DataSelectionsConfig::new);
+                        let mut style = PrimitiveStyle::from_color_with_width(
+                            look.highlight_color,
+                            look.outline_width_px * scale,
+                        );
+                        style.shape_id = data_render::SELECTION_ROWS_SHAPE;
+                        style.cap_half_px = f32::from_bits(base);
+                        let buffer = data_render::create_style_uniform_buffer(&self.device, &style);
+                        let pipeline = pipelines.precise(PrecisePipeline::TreeSelection).ok_or(
+                            FiggyError::internal("prepare ensured the tree selection pipeline"),
+                        )?;
+                        Some((
+                            data_render::TreeSelection {
+                                pipeline,
+                                style_bg: data_render::create_style_bind_group(
+                                    &self.device,
+                                    self.style_bgl,
+                                    &buffer,
+                                ),
+                            },
+                            count,
+                        ))
+                    }
+                    None => None,
+                }
+            }
+            _ => None,
+        };
         // The tip leaders (#664): their own entry in the leader's colour,
         // width and dash.
         let leaders = match &tree.tip_leaders {
@@ -270,6 +319,7 @@ impl PrepareContext<'_> {
             vertices: crate::line_step::strip_vertex_count(4, mode),
             wedge_vertices: 3 * arcs.max(1),
             selected,
+            highlighted,
             leaders,
         }))
     }
@@ -347,6 +397,57 @@ impl PrepareContext<'_> {
                     row,
                 })
             });
+            // The rows a row set highlights (#651): every row's segments in
+            // one draw through the picked row's entry, its style marked.
+            let highlighted = match cfg.highlight_rows.as_deref() {
+                Some(id)
+                    if chart_config
+                        .picked_data
+                        .as_ref()
+                        .is_none_or(|look| look.visible) =>
+                {
+                    match self.row_set_lanes(cfg, id, &mut lookup)? {
+                        Some((base, count)) => {
+                            let segments = data.segments();
+                            if u64::from(count) * u64::from(segments) > u64::from(u32::MAX) {
+                                return Err(FiggyError::GpuResourceLimit {
+                                    resource: "figgy highlighted parallel segments",
+                                    requested: u64::from(count) * u64::from(segments),
+                                    limit: u64::from(u32::MAX),
+                                });
+                            }
+                            let look = chart_config
+                                .picked_data
+                                .clone()
+                                .unwrap_or_else(crate::DataSelectionsConfig::new);
+                            let mut style = PrimitiveStyle::from_color_with_width(
+                                look.highlight_color,
+                                look.outline_width_px * series.style.display_scale,
+                            );
+                            style.shape_id = data_render::SELECTION_ROWS_SHAPE;
+                            style.cap_half_px = f32::from_bits(base);
+                            let buffer =
+                                data_render::create_style_uniform_buffer(&self.device, &style);
+                            let pipeline = pipelines
+                                .precise(PrecisePipeline::LineParallelSelection)
+                                .ok_or(FiggyError::internal(
+                                    "prepare ensured the parallel selection pipeline",
+                                ))?;
+                            Some(data_render::ParallelSelection {
+                                pipeline,
+                                style_bg: data_render::create_style_bind_group(
+                                    &self.device,
+                                    self.style_bgl,
+                                    &buffer,
+                                ),
+                                row: count,
+                            })
+                        }
+                        None => None,
+                    }
+                }
+                _ => None,
+            };
             Some(data_render::ColumnParallelLayer {
                 pipeline: pipelines.precise(PrecisePipeline::LineParallel).ok_or(
                     FiggyError::internal("prepare ensured the parallel pipeline"),
@@ -355,6 +456,7 @@ impl PrepareContext<'_> {
                 style_bg: &series.style.line_bg,
                 data,
                 selected,
+                highlighted,
             })
         } else {
             None

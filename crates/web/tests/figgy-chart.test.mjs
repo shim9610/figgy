@@ -3736,6 +3736,7 @@ test("the element forwards what hosts reached through element.kernel (#499)", as
     annotationVertex: undefined, addCornerNote: "annotation-1", selectedAnnotation: undefined,
     dragAnnotation: true, zoomView: true, pressFeynman: true, pressRangeLink: true,
     pressEnergyLabel: true, setLinkExitOffset: true, removeTriangles: true, removeTree: true,
+    removeRowSet: true, selectedRows: new Uint32Array([4, 2]),
   };
   const names = [
     "annotations", "addAnnotation", "setAnnotation", "removeAnnotation", "dragAnnotation",
@@ -3746,7 +3747,8 @@ test("the element forwards what hosts reached through element.kernel (#499)", as
     "registerTriangles", "removeTriangles", "registerTree", "removeTree",
     "setSnapModifier", "decorationBounds",
     "autoFitSubplot", "zoomView", "pressFeynman", "pressRangeLink",
-    "pressEnergyLabel", "setLinkExitOffset",
+    "pressEnergyLabel", "setLinkExitOffset", "upsertRowSet", "removeRowSet",
+    "selectedRows",
   ];
   for (const name of names) {
     kernel[name] = (...args) => {
@@ -3800,6 +3802,10 @@ test("the element forwards what hosts reached through element.kernel (#499)", as
   assert.equal(element.pressRangeLink("l", 0, 40), true);
   assert.equal(element.pressEnergyLabel("e", "level", 2), true);
   assert.equal(element.setLinkExitOffset("l", 0, null), true);
+  const rows = new Uint32Array([3, 1]);
+  element.upsertRowSet("rs", rows);
+  assert.deepEqual([...element.selectedRows("s")], [4, 2]);
+  assert.equal(element.removeRowSet("rs"), true);
   const calls = kernel.calls.filter(([name]) => names.includes(name));
   assert.deepEqual(plain(calls), [
     ["annotations"],
@@ -3833,11 +3839,15 @@ test("the element forwards what hosts reached through element.kernel (#499)", as
     ["pressRangeLink", "l", 0, 40],
     ["pressEnergyLabel", "e", "level", 2],
     ["setLinkExitOffset", "l", 0, null],
+    ["upsertRowSet", "rs", { 0: 3, 1: 1 }],
+    ["selectedRows", "s"],
+    ["removeRowSet", "rs"],
   ]);
   // Typed arrays reach the kernel as they were passed, not copied.
   assert.equal(calls.find(([name]) => name === "registerRecord")[2], fields);
   assert.equal(calls.find(([name]) => name === "registerRagged")[2], values64);
   assert.equal(calls.find(([name]) => name === "registerTriangles")[2], indices);
+  assert.equal(calls.find(([name]) => name === "upsertRowSet")[2], rows);
   assert.equal(calls.find(([name]) => name === "registerTree")[2], parents);
   // Objects only: JSON text is refused before the kernel is called.
   kernel.calls.length = 0;

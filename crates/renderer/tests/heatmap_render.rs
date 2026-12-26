@@ -1057,3 +1057,32 @@ fn save_probe(name: &str, img: &RasterImage) {
     let png = encode_png(img).expect("encode png");
     std::fs::write(format!("{}/probe_heatmap_{name}.png", probe_dir()), png).expect("write png");
 }
+
+/// A row set outlines its cells (#651), row `y * x_cells + x`, exactly as
+/// the same cells picked, at 1x and 2x, in either matrix orientation; a row
+/// past the matrix draws nothing.
+#[test]
+fn highlighted_rows_outline_as_picked_cells() {
+    let Some(mut renderer) = try_renderer() else {
+        return;
+    };
+    edges_fixture(&mut renderer);
+    let bar = colorbar(0.0, 5.0, AxisScale::Linear);
+    let chart = ranged_chart(bar);
+    let series = vec![heatmap(
+        &["z0", "z1", "z2"],
+        MatrixOrientation::ColumnsAreX,
+        GridLayout::Edges,
+        Shading::Flat,
+        FillMode::Continuous,
+        Vec::new(),
+    )];
+    harness::assert_highlight_draws_as_picked(
+        &mut renderer,
+        &chart,
+        &series,
+        "field",
+        &[4, 0, 2, 99],
+        harness::RowRefs::Cells { x_cells: 3 },
+    );
+}

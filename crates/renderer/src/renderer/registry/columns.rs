@@ -28,7 +28,9 @@ impl Renderer {
                 .chart_states
                 .get(chart_id)
                 .ok_or(FiggyError::UnknownChart { id: *chart_id })?;
-            if series_list_references_any_column(&state.series, ids.clone()) {
+            if series_list_references_any_column(&state.series, ids.clone())
+                || series_list_highlights_any_row_set(&state.series, ids.clone())
+            {
                 charts.push(ChartColumnInvalidation {
                     id: *chart_id,
                     desired: state

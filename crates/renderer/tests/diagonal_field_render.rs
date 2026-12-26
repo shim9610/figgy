@@ -423,6 +423,57 @@ fn the_selected_diamond_outlines_its_four_edges() {
 /// The fit covers the diamonds: x from the first bin's left edge to the
 /// last one's right edge, y from the diagonal to the top corner of the
 /// corner cell, whose distance is the span.
+/// The cells a row set highlights (#651) on a turned heatmap are outlined
+/// exactly as the same cells picked, at 1x and 2x: each diamond keeps the
+/// full quad, since its grid bounds are not where it lies on screen.
+#[test]
+fn highlighted_diamonds_outline_as_picked_ones() {
+    let mut r = renderer();
+    let ids = upload(&mut r);
+    let cells = [(1usize, 4usize), (3, 3), (0, 5)];
+    let rows: Vec<u32> = cells
+        .iter()
+        .map(|&(x, y)| (y * N + x) as u32)
+        .chain([10_000])
+        .collect();
+    r.upsert_row_set("sel", &renderer::RowSetSource { rows: &rows })
+        .unwrap();
+    let plain = vec![diagonal(&ids, GridLayout::Centers, Shading::Flat)];
+    let mut highlighted = plain.clone();
+    highlighted[0].highlight_rows = Some("sel".into());
+    let look = DataSelectionsConfig::new()
+        .with_highlight_color(Color::new(1.0, 0.0, 1.0, 1.0))
+        .with_outline_width_px(3.0);
+    let mut picked = chart();
+    picked.config_mut().picked_data = Some(
+        look.clone().with_refs(
+            cells
+                .iter()
+                .map(|&(x_index, y_index)| PickedDataRef::MatrixCell {
+                    source_id: None,
+                    series_id: "hic".into(),
+                    x_index,
+                    y_index,
+                })
+                .collect(),
+        ),
+    );
+    let mut linked = chart();
+    linked.config_mut().picked_data = Some(look);
+    for scale in [1.0f32, 2.0] {
+        let want = export(&mut r, &picked, &plain, scale);
+        assert!(
+            want.rgba != export(&mut r, &chart(), &plain, scale).rgba,
+            "{scale}x: the picked outlines draw"
+        );
+        let got = export(&mut r, &linked, &highlighted, scale);
+        assert!(
+            got.rgba == want.rgba,
+            "{scale}x: highlighted diamonds outline as picked ones"
+        );
+    }
+}
+
 #[test]
 fn the_fit_covers_the_triangle() {
     let mut r = renderer();

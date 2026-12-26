@@ -709,6 +709,54 @@ fn picks_highlight_and_steps_report_entries() {
     assert_eq!(selected(&r), 0);
 }
 
+/// The entries a row set highlights (#651) are ringed exactly as the same
+/// entries picked, at 1x and 2x; a row past the series draws nothing and a
+/// hidden selection layer hides the highlight.
+#[test]
+fn highlighted_rows_ring_as_picked_entries() {
+    let mut r = renderer();
+    let plain = oncoprint(&mut r);
+    let rows = [3u32, 2, 40];
+    r.upsert_row_set("sel", &renderer::RowSetSource { rows: &&rows[..] })
+        .unwrap();
+    let mut highlighted = plain.clone();
+    highlighted.highlight_rows = Some("sel".into());
+    let look = DataSelectionsConfig::new()
+        .with_highlight_color(MAGENTA)
+        .with_outline_width_px(3.0);
+    let with = |look: DataSelectionsConfig| {
+        let mut chart = chart(5, 4);
+        chart.config_mut().picked_data = Some(look);
+        chart
+    };
+    let picked = with(
+        look.clone().with_refs(
+            [2, 3]
+                .into_iter()
+                .map(|point_index| PickedDataRef::Point {
+                    source_id: None,
+                    series_id: "onco".into(),
+                    point_index,
+                })
+                .collect(),
+        ),
+    );
+    let linked = with(look.clone());
+    let hidden = with(look.with_visible(false));
+    for scale in [1.0f32, 2.0] {
+        let want = export(&mut r, &picked, std::slice::from_ref(&plain), scale);
+        let before = export(&mut r, &chart(5, 4), std::slice::from_ref(&plain), scale);
+        assert!(want.rgba != before.rgba, "{scale}x: the picked rings draw");
+        let got = export(&mut r, &linked, std::slice::from_ref(&highlighted), scale);
+        assert!(
+            got.rgba == want.rgba,
+            "{scale}x: highlighted entries ring as picked ones"
+        );
+        let got = export(&mut r, &hidden, std::slice::from_ref(&highlighted), scale);
+        assert!(got.rgba == before.rgba, "{scale}x: a hidden layer hides it");
+    }
+}
+
 /// A tile matrix document survives a JSON round trip: the series (glyph
 /// table, glyph column, background, gap) and the chart's category order
 /// read back equal and export the same image at 1x and 2x.

@@ -11,6 +11,7 @@ struct PreciseNeeds {
     genomic: [bool; GENOMIC_PIPELINES],
     ribbon: [bool; RIBBON_PIPELINES],
     view3d: [bool; VIEW3D_PIPELINES],
+    highlight: [bool; HIGHLIGHT_PIPELINES],
     tri_mesh: [bool; data_render::tri_mesh::TriMeshPass::ALL.len()],
 }
 
@@ -38,6 +39,7 @@ impl PreciseNeeds {
             genomic: [false; GENOMIC_PIPELINES],
             ribbon: [false; RIBBON_PIPELINES],
             view3d: [false; VIEW3D_PIPELINES],
+            highlight: [false; HIGHLIGHT_PIPELINES],
             tri_mesh: [false; TriMeshPass::ALL.len()],
         };
         // A selected grid cell or contour level draws through the field
@@ -89,6 +91,20 @@ impl PreciseNeeds {
                     needs.add(K::Area, fill);
                 }
             }
+            // A series that highlights rows rings them through the
+            // highlight entry its point rings take (#651), as
+            // `point_highlight_layer` picks it.
+            let stylized = style_variant(&item.chart_config.draw_style).is_some();
+            for series in item.series {
+                if series.config.highlight_rows.is_some() {
+                    if let Some(kind) = highlight_kind(item.chart_config, series, stylized) {
+                        needs.highlight[kind as usize] = true;
+                    }
+                    if let Some(kind) = bar_highlight_kind(item.chart_config, series) {
+                        needs.highlight[kind as usize] = true;
+                    }
+                }
+            }
             if style_variant(&item.chart_config.draw_style).is_some() {
                 continue;
             }
@@ -137,15 +153,21 @@ impl PreciseNeeds {
                 needs.tri_mesh[TriMeshPass::Selection as usize] |= (primitives.mesh
                     || primitives.mesh_contour)
                     && mesh_flat
-                    && typed_picks.is_some_and(|config| {
-                        config.refs.iter().any(|picked| {
-                            matches!(
-                                picked,
-                                PickedDataRef::MeshTriangle { .. }
-                                    | PickedDataRef::ContourLevel { .. }
-                            )
-                        })
-                    });
+                    && (series.config.highlight_rows.is_some()
+                        || typed_picks.is_some_and(|config| {
+                            config.refs.iter().any(|picked| {
+                                matches!(
+                                    picked,
+                                    PickedDataRef::MeshTriangle { .. }
+                                        | PickedDataRef::ContourLevel { .. }
+                                )
+                            })
+                        }));
+                // A field or grid vector outlines the cells it highlights
+                // through the field selection entries (#651).
+                field_selection |= series.config.highlight_rows.is_some()
+                    && registry::SelectionRowSpace::of(&series.config.render_type)
+                        == registry::SelectionRowSpace::Cells;
                 // A genomic series' stroke draws through its genomic entry
                 // (#645).
                 let genomic_series = series_on_genomic_axis(series.config);
@@ -175,10 +197,14 @@ impl PreciseNeeds {
                 // A parallel series' rows, and the picked row's redraw when
                 // a point is picked (#141).
                 needs.add(K::LineParallel, primitives.parallel);
-                needs.add(K::LineParallelSelection, primitives.parallel && typed_point);
+                needs.add(
+                    K::LineParallelSelection,
+                    primitives.parallel && (typed_point || series.config.highlight_rows.is_some()),
+                );
                 // A tree's edges (coloured by node from their own entry,
                 // #664), its tip leaders (their own entry, #664), markers
-                // and wedges, and the picked subtree's redraw (#646).
+                // and wedges, and the picked subtree's or highlighted nodes'
+                // redraw (#646, #651).
                 let tree = series.config.render_type.tree();
                 let colored = tree.is_some_and(|tree| tree.node_colors.is_some());
                 let leaders = tree.is_some_and(|tree| tree.tip_leaders.is_some());
@@ -187,7 +213,10 @@ impl PreciseNeeds {
                 needs.add(K::TreeColored, primitives.tree && colored);
                 needs.add(K::TreeDot, primitives.tree);
                 needs.add(K::TreeWedge, primitives.tree);
-                needs.add(K::TreeSelection, primitives.tree && typed_point);
+                needs.add(
+                    K::TreeSelection,
+                    primitives.tree && (typed_point || series.config.highlight_rows.is_some()),
+                );
                 needs.add(K::Scatter, primitives.scatter && planar_series);
                 needs.add(K::Bar, primitives.bar);
                 // A letter bar series draws through the letter bar module
@@ -199,12 +228,15 @@ impl PreciseNeeds {
                     .is_some_and(|b| b.letter.is_some());
                 needs.add(K::CategoryBar, primitives.category_bars && !letter);
                 needs.add(K::CategoryBarLetter, primitives.category_bars && letter);
+                // A category family series outlines the rows it highlights
+                // through its selection entries (#651).
+                let outlined = typed_bin || series.config.highlight_rows.is_some();
                 needs.add(
                     K::CategoryBarSelection,
-                    primitives.category_bars && typed_bin,
+                    primitives.category_bars && outlined,
                 );
                 needs.add(K::BoxPlot, primitives.box_plot);
-                needs.add(K::BoxPlotSelection, primitives.box_plot && typed_bin);
+                needs.add(K::BoxPlotSelection, primitives.box_plot && outlined);
                 // Range bars on a genomic value axis draw through their
                 // genomic entries (#645).
                 // On a polar chart they are sectors, through entries of their
@@ -214,23 +246,24 @@ impl PreciseNeeds {
                 needs.add(K::RangeBar, plain_range && !polar_range);
                 needs.add(
                     K::RangeBarSelection,
-                    plain_range && !polar_range && typed_bin,
+                    plain_range && !polar_range && outlined,
                 );
                 needs.add(K::RangeBarPolar, plain_range && polar_range);
                 needs.add(
                     K::RangeBarPolarSelection,
-                    plain_range && polar_range && typed_bin,
+                    plain_range && polar_range && outlined,
                 );
                 needs.add(K::RangeLink, primitives.range_links);
-                needs.add(K::RangeLinkSelection, primitives.range_links && typed_bin);
+                needs.add(K::RangeLinkSelection, primitives.range_links && outlined);
                 needs.add(K::Violin, primitives.violin);
-                needs.add(K::ViolinSelection, primitives.violin && typed_bin);
+                needs.add(K::ViolinSelection, primitives.violin && outlined);
                 needs.add(K::BoxPoints, primitives.box_points);
                 needs.add(K::BoxPointSelection, primitives.box_points && typed_point);
                 needs.add(K::TileMatrix, primitives.tile_matrix);
                 needs.add(
                     K::TileMatrixSelection,
-                    primitives.tile_matrix && typed_point,
+                    primitives.tile_matrix
+                        && (typed_point || series.config.highlight_rows.is_some()),
                 );
                 // Value labels compile with any label the series can show;
                 // `Emphasized` radar labels with or without a selection.
@@ -270,12 +303,13 @@ impl PreciseNeeds {
                 needs.add(
                     K::VectorEdgesSelection,
                     edges
-                        && typed_picks.is_some_and(|config| {
-                            config.refs.iter().any(|picked| {
-                                matches!(picked, PickedDataRef::Edge { series_id, .. }
+                        && (series.config.highlight_rows.is_some()
+                            || typed_picks.is_some_and(|config| {
+                                config.refs.iter().any(|picked| {
+                                    matches!(picked, PickedDataRef::Edge { series_id, .. }
                                     if *series_id == series.config.series_id)
-                            })
-                        }),
+                                })
+                            })),
                 );
                 field_selection |= primitives.vector
                     && typed_picks.is_some_and(|config| {
@@ -310,10 +344,11 @@ impl PreciseNeeds {
                     ternary[TernaryPipeline::Scatter as usize] |= primitives.scatter && !mapped;
                     ternary[TernaryPipeline::ScatterMapped as usize] |=
                         primitives.scatter && mapped;
-                    ternary[TernaryPipeline::Ring as usize] |=
-                        primitives.scatter && !mapped && ring;
-                    ternary[TernaryPipeline::RingMapped as usize] |=
-                        primitives.scatter && mapped && ring;
+                    // A line-only series' anchors ring through the same
+                    // entries as markers do.
+                    let anchors = primitives.scatter || primitives.line;
+                    ternary[TernaryPipeline::Ring as usize] |= anchors && !mapped && ring;
+                    ternary[TernaryPipeline::RingMapped as usize] |= anchors && mapped && ring;
                 }
                 // A series on a genomic axis draws through the genomic
                 // entries (#645).
@@ -348,7 +383,7 @@ impl PreciseNeeds {
                         )
                     };
                     genomic[bars as usize] |= primitives.range_bars;
-                    genomic[selection as usize] |= primitives.range_bars && typed_bin;
+                    genomic[selection as usize] |= primitives.range_bars && outlined;
                 }
                 // A ribbon draws through its own module (#649), the genomic
                 // one along a genomic axis; its highlight when a link is
@@ -356,7 +391,8 @@ impl PreciseNeeds {
                 if primitives.ribbon {
                     let genomic = ribbon_on_genomic_axis(series.config);
                     needs.ribbon[RibbonPipeline::of(false, genomic) as usize] = true;
-                    needs.ribbon[RibbonPipeline::of(true, genomic) as usize] |= typed_bin;
+                    needs.ribbon[RibbonPipeline::of(true, genomic) as usize] |=
+                        typed_bin || series.config.highlight_rows.is_some();
                 }
                 needs.add(
                     K::ErrorbarMapped,
@@ -389,6 +425,54 @@ impl PreciseNeeds {
         needs.add(K::ContourLabel, contour_label);
         needs
     }
+}
+
+/// The highlight entry (#651) the point rings of `series` take on a chart
+/// of `config`, as `point_highlight_layer` picks it: `None` when the series
+/// draws no point anchor (a marker, a line vertex or a point vector's
+/// anchor).
+pub(in crate::renderer) fn highlight_kind(
+    config: &Config,
+    series: &Series<'_>,
+    stylized: bool,
+) -> Option<HighlightPipeline> {
+    let rt = &series.config.render_type;
+    let primitives = effective_series_primitives(&config.draw_style, rt);
+    let vector_points = primitives.vector
+        && extract_vector(rt).is_some_and(|(components, _)| components.grid().is_none());
+    if !(primitives.line || primitives.scatter || vector_points) {
+        return None;
+    }
+    // A monotonic line's samples: their pixel columns' spans (#271).
+    if series.config.monotonic().is_some() {
+        return Some(HighlightPipeline::Monotonic);
+    }
+    let mapped = !stylized && series.style.scatter_map.is_some();
+    let view3d = config.view_matrix().is_some()
+        && series.config.z_column.is_some()
+        && (primitives.scatter || primitives.vector);
+    Some(HighlightPipeline::of(
+        mapped,
+        !view3d && rt.ternary_c_column().is_some(),
+        view3d,
+        !view3d && series_on_genomic_axis(series.config),
+    ))
+}
+
+/// The highlight entry a histogram's highlighted bins take (#651), as
+/// `histogram_highlight_layer` picks it; `None` for any other series.
+pub(in crate::renderer) fn bar_highlight_kind(
+    config: &Config,
+    series: &Series<'_>,
+) -> Option<HighlightPipeline> {
+    let primitives = effective_series_primitives(&config.draw_style, &series.config.render_type);
+    primitives.bar.then(|| {
+        if series.style.bar_map.is_some() {
+            HighlightPipeline::BarMapped
+        } else {
+            HighlightPipeline::Bar
+        }
+    })
 }
 
 /// Whether `series` is placed on a genomic axis (#645): it names a segment
@@ -481,6 +565,23 @@ impl TargetPipelines {
         for kind in GenomicPipeline::ALL {
             if needs.genomic[kind as usize] {
                 self.ensure_genomic(kind, &layouts);
+            }
+        }
+        for kind in HighlightPipeline::ALL {
+            if needs.highlight[kind as usize] {
+                self.ensure_highlight(
+                    kind,
+                    device,
+                    cache,
+                    [
+                        transform_bgl,
+                        per_point_style_map_bgl,
+                        point_value_map_bgl,
+                        surface_bgl,
+                        view3d_value_map_bgl,
+                    ],
+                    surface_format,
+                );
             }
         }
         for kind in RibbonPipeline::ALL {
@@ -633,6 +734,11 @@ impl PreciseNeeds {
         }
         for kind in View3dPipeline::ALL {
             if self.view3d[kind as usize] {
+                each(kind.label());
+            }
+        }
+        for kind in HighlightPipeline::ALL {
+            if self.highlight[kind as usize] {
                 each(kind.label());
             }
         }

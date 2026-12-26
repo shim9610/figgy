@@ -2125,6 +2125,27 @@ fn hatch_stripes_keep_their_spacing_at_every_scale_and_show_on_black() {
     }
 }
 
+/// The rows a category bar series highlights (#651) are outlined as picked
+/// rows are, in every mode and direction, at 1x and 2x.
+#[test]
+fn highlighted_rows_outline_as_picked_rows() {
+    let mut r = renderer(&ONE, &TWO);
+    for mode in [CategoryBarMode::Grouped, CategoryBarMode::Stacked] {
+        for direction in DIRECTIONS {
+            let chart = chart(mode, direction, (0.0, 40.0));
+            let series = [bars("one", RED, direction), bars("two", BLUE, direction)];
+            harness::assert_highlight_draws_as_picked(
+                &mut r,
+                &chart,
+                &series,
+                "two",
+                &[2, 0],
+                harness::RowRefs::Bins,
+            );
+        }
+    }
+}
+
 /// The bar of category b (value 20) at `scale`, and its stripe count across
 /// its middle row (#790).
 fn patterned_bar(
