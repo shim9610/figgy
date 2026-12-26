@@ -31,7 +31,7 @@ use renderer::layout::{ChartArea, Rect};
 use renderer::{
     ChartId, Color, ExportOptions, ExportSource, FiggyError, MappingChange, MonotonicAppend,
     MonotonicChartId, MonotonicInterleaved, MonotonicSlices, MonotonicSource, MonotonicUpdate,
-    RasterImage, Renderer, SeriesConfig,
+    RasterImage, Renderer, RowSetSource, SeriesConfig,
 };
 use renderer::{MonotonicGroupRef, MonotonicRange};
 
@@ -5033,4 +5033,153 @@ fn the_follow_round_trips_and_a_group_follows_alike() {
         ),
         "{refused:?}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Highlighted rows (#651)
+// ---------------------------------------------------------------------------
+
+/// The image columns where `a` and `b` differ.
+fn differing_columns(a: &RasterImage, b: &RasterImage) -> Vec<u32> {
+    assert_eq!((a.width, a.height), (b.width, b.height));
+    let w = a.width as usize;
+    (0..a.width)
+        .filter(|&x| {
+            (0..a.height as usize).any(|y| {
+                let i = (y * w + x as usize) * 4;
+                a.rgba[i..i + 4] != b.rgba[i..i + 4]
+            })
+        })
+        .collect()
+}
+
+/// Two monotonic charts of `values` on one renderer, one plain and one
+/// highlighting row set `rows`: `(renderer, plain, highlighted)`.
+fn highlight_pair(values: &[f64]) -> (Renderer, MonotonicChartId, MonotonicChartId) {
+    let mut r = renderer();
+    let config = bare_config(600, 300, (0.0, (values.len() - 1) as f64), (-1.6, 1.6));
+    let plain = r
+        .register_monotonic_chart(config.clone(), vec![monotonic_series(1.0)])
+        .expect("plain chart");
+    let lit = r
+        .register_monotonic_chart(
+            config,
+            vec![named_monotonic("h", 1.0).with_highlight_rows(Some("rows".into()))],
+        )
+        .expect("highlighted chart");
+    set(&mut r, plain, values, 0.0, 1.0);
+    set(&mut r, lit, values, 0.0, 1.0);
+    (r, plain, lit)
+}
+
+fn image_at(r: &mut Renderer, id: MonotonicChartId, scale: f32, values: &[f64]) -> RasterImage {
+    if scale == 1.0 {
+        return export(r, id, scale).expect("export");
+    }
+    let channels = [values];
+    let source = MonotonicSlices::new(0.0, 1.0, &channels);
+    export_with(r, id, scale, &[MonotonicGroupRef::new("g", &source)])
+}
+
+/// A highlighted sample paints the envelope span of the pixel column that
+/// holds it, in the stroke's width plus the selection outline, and nothing
+/// else changes: sparse and dense views, at 1x and 2x.
+#[test]
+fn highlighted_samples_paint_their_pixel_columns() {
+    for n in [600usize, 200_000] {
+        let values = signal_values(0..n);
+        let (mut r, plain, lit) = highlight_pair(&values);
+        let rows = [(n / 6) as u32, (n * 2 / 3) as u32];
+        r.upsert_row_set("rows", &RowSetSource { rows: &&rows[..] })
+            .expect("row set");
+        for scale in [1.0f32, 2.0] {
+            let base = image_at(&mut r, plain, scale, &values);
+            let lit_image = image_at(&mut r, lit, scale, &values);
+            harness::save(&format!("monotonic-highlight-{n}-{scale}x"), &lit_image);
+            let columns = differing_columns(&base, &lit_image);
+            let half = base.width / 2;
+            let (left, right): (Vec<u32>, Vec<u32>) = columns.iter().partition(|&&x| x < half);
+            for (cluster, what) in [(&left, "first"), (&right, "second")] {
+                assert!(
+                    !cluster.is_empty(),
+                    "n {n} at {scale}x: {what} sample unpainted"
+                );
+                let span = cluster.last().unwrap() - cluster.first().unwrap() + 1;
+                assert!(
+                    span as f32 <= 12.0 * scale,
+                    "n {n} at {scale}x: {what} sample paints {span} columns: {cluster:?}"
+                );
+            }
+            // The clusters sit where the samples are: a sixth and two thirds
+            // of the way along the plot.
+            let (a, b) = (left[0] as f32, right[0] as f32);
+            let ratio = (b - a) / base.width as f32;
+            assert!(
+                (0.35..0.55).contains(&ratio),
+                "n {n} at {scale}x: clusters at {a} and {b}"
+            );
+        }
+    }
+}
+
+/// Rows past the series and an empty set draw nothing; a row set write
+/// redraws the charts that name it.
+#[test]
+fn highlighted_rows_past_the_samples_draw_nothing() {
+    let values = signal_values(0..5_000);
+    let (mut r, plain, lit) = highlight_pair(&values);
+    let base = export(&mut r, plain, 1.0).expect("plain");
+    let past = [5_000u32, 70_000, u32::MAX];
+    r.upsert_row_set("rows", &RowSetSource { rows: &&past[..] })
+        .expect("row set");
+    assert_identical(
+        &base,
+        &export(&mut r, lit, 1.0).unwrap(),
+        "rows past the samples",
+    );
+    let some = [2_500u32];
+    r.upsert_row_set("rows", &RowSetSource { rows: &&some[..] })
+        .expect("row set");
+    assert!(
+        differing(&base, &export(&mut r, lit, 1.0).unwrap()) > 0,
+        "a row set write redraws"
+    );
+    let empty: [u32; 0] = [];
+    r.upsert_row_set("rows", &RowSetSource { rows: &&empty[..] })
+        .expect("row set");
+    assert_identical(&base, &export(&mut r, lit, 1.0).unwrap(), "an empty set");
+}
+
+/// Every row of a set larger than any count the code once capped draws
+/// (rule 10): all of a dense series' samples highlighted cover its line.
+#[test]
+fn every_highlighted_row_draws() {
+    let n = 300_000usize;
+    let values = signal_values(0..n);
+    let (mut r, plain, lit) = highlight_pair(&values);
+    let all: Vec<u32> = (0..n as u32).collect();
+    r.upsert_row_set("rows", &RowSetSource { rows: &all })
+        .expect("row set");
+    let base = export(&mut r, plain, 1.0).expect("plain");
+    let lit_image = export(&mut r, lit, 1.0).expect("highlighted");
+    // Every column the blue line paints is covered by the highlight.
+    let blue = |x: u32, y: u32| {
+        let i = ((y * base.width + x) * 4) as usize;
+        let p = &base.rgba[i..i + 4];
+        p[3] > 0 && p[2] > 120 && p[0] < 80
+    };
+    let line_columns: Vec<u32> = (0..base.width)
+        .filter(|&x| (0..base.height).any(|y| blue(x, y)))
+        .collect();
+    let changed = differing_columns(&base, &lit_image);
+    let missing = line_columns
+        .iter()
+        .filter(|x| changed.binary_search(x).is_err())
+        .count();
+    assert!(
+        line_columns.len() > 400,
+        "{} line columns",
+        line_columns.len()
+    );
+    assert_eq!(missing, 0, "every column of the line is highlighted");
 }

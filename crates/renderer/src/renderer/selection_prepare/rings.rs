@@ -43,6 +43,9 @@ impl PrepareContext<'_> {
         let Some((rows, count, visual)) = self.highlighted_rows(s, &mut lookup)? else {
             return Ok(());
         };
+        if s.cfg.monotonic().is_some() {
+            return self.monotonic_highlight_layer(s, &visual, rows, count, picked);
+        }
         self.ring_layer(
             s,
             &visual,
@@ -51,6 +54,92 @@ impl PrepareContext<'_> {
             picked,
             lookup,
         )
+    }
+
+    /// A monotonic line's highlighted samples (#651, #271): one draw, each
+    /// sample over the envelope span of the pixel column that holds it
+    /// (`monotonic_highlight_entry.wgsl`), in the stroke's width plus the
+    /// selection outline on each side. The rows are logical sample indices;
+    /// the column comes from the envelope's scalars, no source is read.
+    fn monotonic_highlight_layer<'a>(
+        &'a self,
+        s: &SelectionInputs<'a, '_>,
+        visual: &PointSelectionVisual,
+        rows: ColumnHandle,
+        count: u32,
+        picked: &mut Vec<ColumnPickRingLayer<'a>>,
+    ) -> Result<()> {
+        let Some(scalars) = self.monotonic.highlight_scalars(s.cfg) else {
+            return Ok(());
+        };
+        let pipeline = s.pipelines.highlight[HighlightPipeline::Monotonic as usize]
+            .as_ref()
+            .ok_or(FiggyError::internal(
+                "prepare ensured the monotonic highlight pipeline",
+            ))?;
+        let base = |h: &ColumnHandle| -> Result<u32> {
+            if h.first() != 0 {
+                return Err(FiggyError::internal(
+                    "a resident column starts at its first value",
+                ));
+            }
+            u32::try_from(h.column_offset() / 4).map_err(|_| FiggyError::GpuResourceLimit {
+                resource: "figgy highlighted rows pool word",
+                requested: h.column_offset() / 4,
+                limit: u64::from(u32::MAX),
+            })
+        };
+        // An f64 as the `(hi, lo)` pair's bits.
+        let pair = |v: f64| {
+            let hi = v as f32;
+            [hi.to_bits(), ((v - f64::from(hi)) as f32).to_bits()]
+        };
+        let lane = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
+        let mut bases = [base(&s.x_h)?; 12];
+        bases[data_render::HIGHLIGHT_BASE_ROWS] = base(&rows)?;
+        bases[data_render::HIGHLIGHT_BASE_Y] = base(&s.y_h)?;
+        [bases[3], bases[4]] = pair(scalars.a);
+        [bases[5], bases[6]] = pair(scalars.b);
+        [bases[7], bases[8]] = pair(scalars.x0);
+        bases[9] = (scalars.x_per_pixel as f32).to_bits();
+        bases[10] = lane(scalars.margin);
+        bases[11] = lane(scalars.width);
+        let params = data_render::HighlightRowsGpu {
+            bases,
+            counts: [count, lane(scalars.len), 0, 0],
+        };
+        let stroke_px =
+            extract_line(s.rt).map_or(0.0, |line| line.line_width) * s.series.style.display_scale;
+        let style =
+            PrimitiveStyle::from_color_with_width(visual.color, stroke_px + 2.0 * visual.width_px);
+        let style_buf = data_render::create_style_uniform_buffer(&self.device, &style);
+        let params_buf = data_render::create_highlight_params_buffer(&self.device, &params);
+        picked.push(ColumnPickRingLayer {
+            pipeline,
+            third: None,
+            view3d: None,
+            transform_bg: &s.view.transform_bg,
+            segments: None,
+            style_bg: data_render::create_highlight_bind_group(
+                &self.device,
+                &style_buf,
+                s.column_buffer,
+                &params_buf,
+            ),
+            style_map_bg: None,
+            value_map_bg: None,
+            value_map: None,
+            quad_vb: &self.quad_vb,
+            pool_buffer: s.column_buffer,
+            x: s.x_h,
+            y: s.y_h,
+            style_index: None,
+            color_value: None,
+            size_value: None,
+            instance: 0,
+            highlight: Some(count),
+        });
+        Ok(())
     }
 
     /// A ring layer of `rows`, in `visual`'s look.

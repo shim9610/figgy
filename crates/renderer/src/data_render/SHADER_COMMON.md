@@ -74,7 +74,7 @@ To change shared shader code:
 | `cartoon/cartoon_input.wgsl` (§5.27) | the cartoon module (with `cartoon_entry.wgsl`) |
 | `vector_emit.wgsl` (§5.30) | the vector export's emit modules: marker, line, error bar and bar |
 | `genomic.wgsl` (§5.31) | the genomic scatter module (with `genomic_draw_binding.wgsl` and `scatter_genomic_entry.wgsl`), the genomic line module (with `genomic_draw_binding.wgsl` and `line_genomic_entry.wgsl`), the line arc module (with `genomic_draw_binding.wgsl` and `line_arc_genomic.wgsl`), the genomic range bar module (with `genomic_draw_binding.wgsl` and `range_place_genomic.wgsl`), the genomic nearest-datum pick module (with `gpu_pick/nearest_project_genomic.wgsl`) |
-| `highlight_rows.wgsl` (§5.32) | the scatter highlight module (with `scatter_highlight_input.wgsl` and `scatter_highlight_entry.wgsl`), the genomic scatter highlight module (with `scatter_highlight_input.wgsl` and `scatter_genomic_highlight_entry.wgsl`), bar (the histogram highlight entries in `bar_entry.wgsl`) |
+| `highlight_rows.wgsl` (§5.32) | the scatter highlight module (with `scatter_highlight_input.wgsl` and `scatter_highlight_entry.wgsl`), the genomic scatter highlight module (with `scatter_highlight_input.wgsl` and `scatter_genomic_highlight_entry.wgsl`), bar (the histogram highlight entries in `bar_entry.wgsl`), the monotonic highlight module (with `monotonic_highlight_entry.wgsl`) |
 | `selection_rows.wgsl` (§5.33) | bar (the category bar, box plot, range bar, range link and violin selection entries), the genomic range bar module |
 
 The module lists are the `assembled!` invocations next to each pipeline
@@ -3090,13 +3090,34 @@ row from the pool by lane base. Group 1 is binding 0 the style
 | `counts.y` | the rows the series draws; a row at or past it draws nothing |
 
 That layout is the one new bind group layout of #651. Its pipelines
-(`HighlightPipeline`, 10) are the ring kinds plain, mapped, ternary,
-ternary mapped, 3D, 3D mapped, genomic and genomic mapped, and the
-histogram's plain and mapped bin outlines. Each is created by the first
+(`HighlightPipeline`, 11) are the ring kinds plain, mapped, ternary,
+ternary mapped, 3D, 3D mapped, genomic and genomic mapped, the
+histogram's plain and mapped bin outlines, and the monotonic line's
+column spans. Each is created by the first
 frame that draws it and is never prewarmed, so a chart without a highlight
 compiles nothing more. The histogram's two entries are separate functions
 (`vs_bar_highlight`, `vs_bar_highlight_mapped`) so the plain one makes no
 static use of the style map binding, which its layout does not have.
+
+A monotonic line (#271) keeps only its M4 envelope, so a highlighted
+sample has no point of its own: `monotonic_highlight_entry.wgsl` draws it
+as the envelope span of the pixel column that holds it, widened by the
+stroke and the selection outline on each side. The column is
+`floor(a + i × b)`, from the envelope's scalars, and the entry reads the
+column's kept values from the envelope's y column (rule M3: no per-sample
+data). It reads `HighlightRows` its own way:
+
+| Field | Contents |
+|---|---|
+| `bases[0]` | the row set's lane base |
+| `bases[2]` | the envelope's y lane base |
+| `bases[3..5]`, `bases[5..7]` | `a` and `b` as `(hi, lo)` f32 pairs: `a = (start − x₀) / x_per_pixel + margin`, `b = interval / x_per_pixel` |
+| `bases[7..9]` | `x₀`, the x of the aligned envelope's left edge, as a pair |
+| `bases[9]` | `x_per_pixel` (f32 bits) |
+| `bases[10]`, `bases[11]` | the margin and the plot width in columns |
+| `counts.x`, `counts.y` | the rows in the set; the samples the envelope covers |
+
+A sample whose column is outside `0..=width` draws nothing.
 
 ### 5.33 Selection rows (`common/selection_rows.wgsl`, #651)
 

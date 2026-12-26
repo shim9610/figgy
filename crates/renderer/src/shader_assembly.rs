@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 131;
+pub const FRAGMENT_COUNT: usize = 132;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -189,6 +189,7 @@ fragment_table!(
     "data_render/molecule/molecule_entry.wgsl",
     "data_render/molecule/molecule_input.wgsl",
     "data_render/molecule/molecule_shared.wgsl",
+    "data_render/monotonic_highlight_entry.wgsl",
     "data_render/parallel_columnar.wgsl",
     "data_render/scatter_columnar.wgsl",
     "data_render/scatter_emit.wgsl",
@@ -453,6 +454,11 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "scatter_genomic_highlight",
         crate::data_render::SCATTER_GENOMIC_HIGHLIGHT_SHADER_BY_SET.full,
     ),
+    #[cfg(feature = "monotonic")]
+    (
+        "monotonic_highlight",
+        crate::data_render::MONOTONIC_HIGHLIGHT_SHADER_BY_SET.full,
+    ),
     ("line", crate::data_render::LINE_SHADER),
     #[cfg(feature = "genomic")]
     (
@@ -574,6 +580,11 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     (
         "scatter_genomic_highlight",
         crate::data_render::SCATTER_GENOMIC_HIGHLIGHT_SHADER_BY_SET,
+    ),
+    #[cfg(feature = "monotonic")]
+    (
+        "monotonic_highlight",
+        crate::data_render::MONOTONIC_HIGHLIGHT_SHADER_BY_SET,
     ),
     ("line", crate::data_render::LINE_SHADER_BY_SET),
     #[cfg(feature = "genomic")]

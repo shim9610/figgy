@@ -440,6 +440,9 @@ pub(crate) struct ShaderModules {
     /// Its genomic twin (#651, #645).
     #[cfg(feature = "genomic")]
     scatter_genomic_highlight: Option<wgpu::ShaderModule>,
+    /// The monotonic highlight module (#651, #271).
+    #[cfg(feature = "monotonic")]
+    monotonic_highlight: Option<wgpu::ShaderModule>,
     /// The genomic line module (#645), compiled by the first genomic
     /// chart's line or fill.
     #[cfg(feature = "genomic")]
@@ -467,6 +470,8 @@ impl ShaderModules {
             scatter_highlight: None,
             #[cfg(feature = "genomic")]
             scatter_genomic_highlight: None,
+            #[cfg(feature = "monotonic")]
+            monotonic_highlight: None,
             #[cfg(feature = "genomic")]
             line_genomic: None,
             #[cfg(feature = "genomic")]
@@ -513,6 +518,26 @@ impl ShaderModules {
                     label: Some("figgy scatter highlight shader"),
                     source: wgpu::ShaderSource::Wgsl(
                         super::SCATTER_HIGHLIGHT_SHADER_BY_SET
+                            .of(set)
+                            .source()
+                            .into(),
+                    ),
+                },
+            )
+        })
+    }
+
+    /// The monotonic highlight module (#651, #271), compiled if missing.
+    #[cfg(feature = "monotonic")]
+    pub(crate) fn monotonic_highlight(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.monotonic_highlight.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy monotonic highlight shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::MONOTONIC_HIGHLIGHT_SHADER_BY_SET
                             .of(set)
                             .source()
                             .into(),

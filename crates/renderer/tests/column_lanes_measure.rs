@@ -507,7 +507,14 @@ fn first_frame_and_first_pick() {
         add_mesh(&mut r, lanes);
     }
     if name.ends_with("-highlight") {
-        let rows: Vec<u32> = (0..POINTS as u32).step_by(std::env::var("FIGGY_HL_STEP").ok().and_then(|s| s.parse().ok()).unwrap_or(8)).collect();
+        let rows: Vec<u32> = (0..POINTS as u32)
+            .step_by(
+                std::env::var("FIGGY_HL_STEP")
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(8),
+            )
+            .collect();
         r.upsert_row_set("hl", &renderer::RowSetSource { rows: &rows })
             .unwrap();
     }

@@ -365,6 +365,10 @@ pub(in crate::renderer) fn highlight_kind(
     if !(primitives.line || primitives.scatter || vector_points) {
         return None;
     }
+    // A monotonic line's samples: their pixel columns' spans (#271).
+    if series.config.monotonic().is_some() {
+        return Some(HighlightPipeline::Monotonic);
+    }
     let mapped = !stylized && series.style.scatter_map.is_some();
     let view3d = config.view_matrix().is_some()
         && series.config.z_column.is_some()

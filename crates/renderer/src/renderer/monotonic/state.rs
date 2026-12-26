@@ -375,6 +375,28 @@ impl MonotonicState {
         Ok(())
     }
 
+    /// The scalars monotonic series `cfg`'s highlight places its samples
+    /// with (#651), from the envelope it is drawn from; `None` while it has
+    /// none.
+    pub(in crate::renderer) fn highlight_scalars(
+        &self,
+        cfg: &SeriesConfig,
+    ) -> Option<super::MonotonicHighlightScalars> {
+        let (envelope, _) = self.envelope_of(cfg)?;
+        let grid = envelope.grid()?;
+        let xpp = grid.x_per_pixel();
+        let (x0, _) = grid.aligned_range();
+        Some(super::MonotonicHighlightScalars {
+            a: (grid.start() - x0) / xpp + grid.margin() as f64,
+            b: grid.interval() / xpp,
+            x0,
+            x_per_pixel: xpp,
+            margin: grid.margin(),
+            width: grid.width(),
+            len: envelope.len(),
+        })
+    }
+
     /// The selection visuals of monotonic series `cfg` with each logical
     /// sample index replaced by the row its kept point was uploaded to; a
     /// point the envelope does not keep is not highlighted.

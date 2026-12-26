@@ -363,7 +363,7 @@ pub(super) fn create_genomic_pipeline(
 }
 
 /// The highlight ring pipelines (`TargetPipelines::highlight`, #651).
-pub(in crate::renderer) const HIGHLIGHT_PIPELINES: usize = 10;
+pub(in crate::renderer) const HIGHLIGHT_PIPELINES: usize = 11;
 
 /// One highlight ring pipeline (#651): the rings of the rows a series
 /// highlights (`SeriesConfig::highlight_rows`), one instance per row, each
@@ -371,8 +371,9 @@ pub(in crate::renderer) const HIGHLIGHT_PIPELINES: usize = 10;
 /// kind per picked ring entry: plain, mapped, ternary, 3D and genomic; and
 /// a histogram's bin outlines, plain and mapped (their picked entries read
 /// edges and values as vertex slots, which step by instance and cannot
-/// jump to a row). Created by the first frame that draws a highlight;
-/// never prewarmed.
+/// jump to a row); and a monotonic line's highlighted samples, each over
+/// its pixel column's envelope span. Created by the first frame that draws
+/// a highlight; never prewarmed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::renderer) enum HighlightPipeline {
     Ring = 0,
@@ -385,9 +386,10 @@ pub(in crate::renderer) enum HighlightPipeline {
     GenomicMapped = 7,
     Bar = 8,
     BarMapped = 9,
+    Monotonic = 10,
 }
 
-const _: () = assert!(HighlightPipeline::BarMapped as usize + 1 == HIGHLIGHT_PIPELINES);
+const _: () = assert!(HighlightPipeline::Monotonic as usize + 1 == HIGHLIGHT_PIPELINES);
 
 impl HighlightPipeline {
     pub(in crate::renderer) const ALL: [Self; HIGHLIGHT_PIPELINES] = [
@@ -401,6 +403,7 @@ impl HighlightPipeline {
         Self::GenomicMapped,
         Self::Bar,
         Self::BarMapped,
+        Self::Monotonic,
     ];
 
     /// The kind of a ring that is `mapped`, of a series that is ternary,
@@ -437,6 +440,7 @@ impl HighlightPipeline {
             Self::GenomicMapped => "figgy highlighted rows genomic mapped ring pipeline",
             Self::Bar => "figgy highlighted rows histogram bin pipeline",
             Self::BarMapped => "figgy highlighted rows mapped histogram bin pipeline",
+            Self::Monotonic => "figgy highlighted rows monotonic line pipeline",
         }
     }
 
@@ -452,6 +456,14 @@ impl HighlightPipeline {
             Self::GenomicMapped => "vs_highlight_ring_genomic_mapped",
             Self::Bar => "vs_bar_highlight",
             Self::BarMapped => "vs_bar_highlight_mapped",
+            Self::Monotonic => "vs_monotonic_highlight",
+        }
+    }
+
+    fn fragment_entry(self) -> &'static str {
+        match self {
+            Self::Monotonic => "fs_monotonic_highlight",
+            _ => "fs_highlight_ring",
         }
     }
 }
@@ -478,7 +490,7 @@ pub(super) fn create_highlight_pipeline(
 ) -> Option<wgpu::RenderPipeline> {
     use HighlightPipeline as K;
     let highlight_bgl = data_render::create_highlight_bind_group_layout(device);
-    let entries = (kind.vertex_entry(), "fs_highlight_ring", kind.label());
+    let entries = (kind.vertex_entry(), kind.fragment_entry(), kind.label());
     let (groups, three_d): ([Option<&wgpu::BindGroupLayout>; 4], _) = match kind {
         K::Ring | K::Ternary => (
             [Some(transform_bgl), Some(&highlight_bgl), None, None],
@@ -532,6 +544,21 @@ pub(super) fn create_highlight_pipeline(
                 ));
             }
             #[cfg(not(feature = "bar"))]
+            return None;
+        }
+        K::Monotonic => {
+            #[cfg(feature = "monotonic")]
+            return Some(data_render::create_highlight_ring_pipeline(
+                device,
+                cache,
+                shaders.monotonic_highlight(),
+                &[Some(transform_bgl), Some(&highlight_bgl)],
+                surface_format,
+                sample_count,
+                entries,
+                None,
+            ));
+            #[cfg(not(feature = "monotonic"))]
             return None;
         }
         K::Genomic | K::GenomicMapped => {
