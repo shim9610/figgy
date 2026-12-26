@@ -385,6 +385,7 @@ rule_kinds! {
         SizeLegendGeometry => "a size legend's padding must be finite and not negative, its offsets finite and its label size positive",
         StreamedSizeLegend => "a size legend is not drawn on a streamed chart; streamed sources are not supported",
         StreamedAxisPlace => "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
+        StreamedTickNumbers => "log bases other than 10 and plain number separators, signs, affixes and elapsed time are not drawn on a streamed chart; streamed sources are not supported",
         BreakCategorical => "a categorical axis cannot be broken",
         BreakCount => "an axis can cut out at most three ranges",
         BreakRange => "a cut range needs finite bounds with from < to",
@@ -442,13 +443,17 @@ rule_kinds! {
         ValueLabelOffset => "a value label offset is finite and at most 4096 px along either axis",
         BarStyle => "invalid bar style",
         BarGroups => "bar groups need a group width in 0.1..=0.95 and a bar gap in 0..=24 px",
+        BarGapFraction => "a bar gap fraction is finite and in 0..1",
+        BarBaseline => "a bar baseline is finite",
+        BarBaselinePercent => "a percent-stacked bar group has no baseline: its stacks run from 0 to 100",
+        RoseBaseline => "a rose's bars start at the centre: a polar chart's bar group has no baseline",
         LineOffsetSteps => "line offset steps must be finite",
         LineOffsetMember => "a line offset member is a non-empty series id, listed once",
         LineOffsetMemberLayer => "a line offset member must be drawn by the chart that lists it",
         LineOffsetMemberUnknown => "a line offset member names no series of the chart",
         LineOffsetMemberNotLine => "a line offset member must draw a line: Line, ScatterLine or a LineScatterErrorbar kind",
         LineOffsetFill => "a ToSeries fill cannot join series with different line offsets",
-        BarColor => "a bar colour must be opaque with channels in 0..=1",
+        BarColor => "a bar colour needs channels in 0..=1",
         BarLabelFormat => "bar labels need 0..=6 decimals and a one-line suffix of at most 24 characters",
         BarLabelTextCount => "bar label text needs one string per category",
         BarLabel => "a bar label is one line of at most 160 characters",
@@ -462,7 +467,7 @@ rule_kinds! {
         CategoryBarLetter => "a category bar letter is a drawable character the bundled face has, on a rectangular chart",
         BoxMaterial => "material not supported by boxes",
         BoxStyle => "invalid boxplot style",
-        BoxColor => "a box colour must be opaque with channels in 0..=1",
+        BoxColor => "a box colour needs channels in 0..=1",
         BoxLabelFormat => "box labels need 0..=6 decimals and a one-line suffix of at most 24 characters",
         BoxLabelTextCount => "box label text needs one string per category",
         BoxLabel => "a box label is one line of at most 160 characters",
@@ -480,12 +485,12 @@ rule_kinds! {
         HorizontalBoxPlotsOnOverlay => "horizontal box plots cannot sit on an overlay layer: its own axis is a value axis on y",
         BoxPlotsAxis => "box plots need a categorical axis: bottom_x for vertical boxes, left_y for horizontal ones",
         BoxPlotsValueAxis => "box plots need a linear numeric value axis",
-        RangeBarColor => "a range bar colour must be opaque with channels in 0..=1",
+        RangeBarColor => "a range bar colour needs channels in 0..=1",
         RangeBarColumns => "a range bar series names its positions (x_column), its end values (y_column), its start values and every optional column",
         RangeBarColumnsDistinct => "the columns of a range bar series are distinct",
         RangeBarWhiskers => "range bar whiskers are 0..=24 px wide, in an opaque colour",
         RangeBarConnector => "a range bar connector is 0..=24 px wide, its colour channels in 0..=1",
-        RangeBarStateColors => "range bar direction, state and row colours must be opaque",
+        RangeBarStateColors => "range bar direction, state and row colours need channels in 0..=1",
         RangeBarRemainingOpacity => "a range bar's remaining opacity is in 0..=1",
         RangeBarSlotWidth => "a range bar slot width is finite and greater than 0",
         RangeBarLabelFormat => "range bar labels need 0..=6 decimals and a one-line suffix of at most 24 characters",
@@ -593,8 +598,11 @@ rule_kinds! {
         TernaryChartSeriesKind => "a ternary chart draws only ternary series",
         AnnotationId => "annotation id must be at most 160 characters without control characters",
         AnnotationBox => "annotation box border width and padding must be 0..64",
+        TextAngle => "a text angle is finite and within -90..=90 degrees",
+        TextAngleChart => "tick label angles are drawn on a rectangular chart and its colourbar, axis title angles on a rectangular chart's own axes",
         AnnotationArrowHead => "annotation arrow head must be 0..256 logical pixels",
         AnnotationPolygon => "annotation polygon needs at least three vertices",
+        AnnotationPattern => "an annotation shape's fill pattern needs a spacing of 2..64 and a line width of 0.25..spacing logical pixels, and a finite 0..1 colour",
         AnnotationTable => "an annotation table needs a side on its axis (Bottom or Top for X, Left or Right for Y), an offset of 0..4096, a font size of 6..160 and a line gap of 0..1024 logical pixels, finite 0..1 colours, one cell per position in every line, and single-line labels and cells of at most 160 characters",
         AnnotationColor => "annotation colors must be finite 0..1 RGBA",
         AnnotationLineWidth => "annotation line width must be 0..64 logical pixels",
@@ -2378,6 +2386,10 @@ mod tests {
                 "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
             ),
             (
+                RuleKind::StreamedTickNumbers,
+                "log bases other than 10 and plain number separators, signs, affixes and elapsed time are not drawn on a streamed chart; streamed sources are not supported",
+            ),
+            (
                 RuleKind::BreakCategorical,
                 "a categorical axis cannot be broken",
             ),
@@ -2594,6 +2606,19 @@ mod tests {
                 "bar groups need a group width in 0.1..=0.95 and a bar gap in 0..=24 px",
             ),
             (
+                RuleKind::BarGapFraction,
+                "a bar gap fraction is finite and in 0..1",
+            ),
+            (RuleKind::BarBaseline, "a bar baseline is finite"),
+            (
+                RuleKind::BarBaselinePercent,
+                "a percent-stacked bar group has no baseline: its stacks run from 0 to 100",
+            ),
+            (
+                RuleKind::RoseBaseline,
+                "a rose's bars start at the centre: a polar chart's bar group has no baseline",
+            ),
+            (
                 RuleKind::LineOffsetSteps,
                 "line offset steps must be finite",
             ),
@@ -2617,10 +2642,7 @@ mod tests {
                 RuleKind::LineOffsetFill,
                 "a ToSeries fill cannot join series with different line offsets",
             ),
-            (
-                RuleKind::BarColor,
-                "a bar colour must be opaque with channels in 0..=1",
-            ),
+            (RuleKind::BarColor, "a bar colour needs channels in 0..=1"),
             (
                 RuleKind::BarLabelFormat,
                 "bar labels need 0..=6 decimals and a one-line suffix of at most 24 characters",
@@ -2667,10 +2689,7 @@ mod tests {
             ),
             (RuleKind::BoxMaterial, "material not supported by boxes"),
             (RuleKind::BoxStyle, "invalid boxplot style"),
-            (
-                RuleKind::BoxColor,
-                "a box colour must be opaque with channels in 0..=1",
-            ),
+            (RuleKind::BoxColor, "a box colour needs channels in 0..=1"),
             (
                 RuleKind::BoxLabelFormat,
                 "box labels need 0..=6 decimals and a one-line suffix of at most 24 characters",
@@ -2741,7 +2760,7 @@ mod tests {
             ),
             (
                 RuleKind::RangeBarColor,
-                "a range bar colour must be opaque with channels in 0..=1",
+                "a range bar colour needs channels in 0..=1",
             ),
             (
                 RuleKind::RangeBarColumns,
@@ -2761,7 +2780,7 @@ mod tests {
             ),
             (
                 RuleKind::RangeBarStateColors,
-                "range bar direction, state and row colours must be opaque",
+                "range bar direction, state and row colours need channels in 0..=1",
             ),
             (
                 RuleKind::RangeBarRemainingOpacity,
@@ -3177,12 +3196,24 @@ mod tests {
                 "annotation box border width and padding must be 0..64",
             ),
             (
+                RuleKind::TextAngle,
+                "a text angle is finite and within -90..=90 degrees",
+            ),
+            (
+                RuleKind::TextAngleChart,
+                "tick label angles are drawn on a rectangular chart and its colourbar, axis title angles on a rectangular chart's own axes",
+            ),
+            (
                 RuleKind::AnnotationArrowHead,
                 "annotation arrow head must be 0..256 logical pixels",
             ),
             (
                 RuleKind::AnnotationPolygon,
                 "annotation polygon needs at least three vertices",
+            ),
+            (
+                RuleKind::AnnotationPattern,
+                "an annotation shape's fill pattern needs a spacing of 2..64 and a line width of 0.25..spacing logical pixels, and a finite 0..1 colour",
             ),
             (
                 RuleKind::AnnotationTable,

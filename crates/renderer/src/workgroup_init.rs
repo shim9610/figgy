@@ -37,6 +37,7 @@ pub(super) const EXPLICIT_ZERO_ENTRIES: &[&str] = &[
     "pick_reduce_parallel",
     "pick_reduce_tri_mesh",
     "pick_polygon",
+    "pick_polygon_indexed",
     "pick_reduce_polygon",
     "pick_fish",
     "pick_reduce_fish",

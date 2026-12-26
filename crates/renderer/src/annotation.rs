@@ -1671,6 +1671,7 @@ mod tests {
                 text: RichText::plain("", Color::BLACK, 10., ""),
                 box_style: None,
                 align: Default::default(),
+                angle_degrees: None,
             }),
             Annotation::new(AnnotationKind::Arrow {
                 from: Anchor::Data { x: 1., y: 0.1 },
@@ -1683,6 +1684,7 @@ mod tests {
                 text: RichText::plain("hidden", Color::BLACK, 10., ""),
                 box_style: None,
                 align: Default::default(),
+                angle_degrees: None,
             })
             .with_visible(false),
         ]);
@@ -1771,12 +1773,14 @@ mod tests {
                 text: RichText::plain("data", Color::BLACK, 10., ""),
                 box_style: None,
                 align: Default::default(),
+                angle_degrees: None,
             }),
             Annotation::new(AnnotationKind::Text {
                 anchor: Anchor::Ratio { x: 0.2, y: 0.2 },
                 text: RichText::plain("ratio", Color::BLACK, 10., ""),
                 box_style: Some(BoxStyle::default()),
                 align: Default::default(),
+                angle_degrees: None,
             }),
             Annotation::new(AnnotationKind::Span {
                 axis: AnnotationAxis::X,
@@ -1836,6 +1840,7 @@ mod tests {
                 text: RichText::plain("note", Color::BLACK, 12., ""),
                 box_style: Some(BoxStyle::default()),
                 align: Default::default(),
+                angle_degrees: None,
             }),
             Annotation::new(AnnotationKind::Arrow {
                 from: Anchor::Ratio { x: 0.1, y: 0.9 },
@@ -1896,6 +1901,7 @@ mod tests {
             text: RichText::plain("", Color::BLACK, 10., ""),
             box_style: None,
             align: Default::default(),
+            angle_degrees: None,
         });
         assert_eq!(
             preview_annotation(&empty, space(), 1., FontPolicy::Standard),
@@ -1963,6 +1969,7 @@ mod tests {
                 text: RichText::plain("Note", Color::BLACK, 12., ""),
                 box_style: None,
                 align: Default::default(),
+                angle_degrees: None,
             })]);
         let guides = crate::layout::SnapGuides::new(
             Some(crate::layout::SnapGuide {

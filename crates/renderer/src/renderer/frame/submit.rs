@@ -55,6 +55,7 @@ impl Renderer {
                 surface_bgl: &self.surface_bgl,
                 region_bgl: &self.region_bgl,
                 polygon_bgl: &self.polygon_bgl,
+                polygon_index_bgl: &self.polygon_index_bgl,
                 vector_bgl: &self.vector_bgl,
                 molecule_bgl: &self.molecule_bgl,
                 category_bar_data_bgl: &self.category_bar_data_bgl,

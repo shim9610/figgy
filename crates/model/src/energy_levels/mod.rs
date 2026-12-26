@@ -2204,6 +2204,8 @@ impl crate::config::Config {
                     line: line.clone(),
                     head_length: 0.0,
                     head_width: 0.0,
+                    head: crate::annotation::ArrowHead::Filled,
+                    tail: crate::annotation::ArrowHead::None,
                 },
                 text: None,
             },
@@ -2220,6 +2222,7 @@ impl crate::config::Config {
                         border: line.clone(),
                         below: false,
                         area: crate::annotation::ShapeArea::Plot,
+                        pattern: None,
                     },
                 },
             },
@@ -2957,7 +2960,7 @@ mod wavelength_label_tests {
         WavelengthLabels {
             format: PlainNumberFormat {
                 decimals,
-                trim_zeros: false,
+                ..PlainNumberFormat::AUTO
             },
             unit: unit.map(Into::into),
             text: RichText::plain("", Color::from_rgb8(150, 90, 0), 11.0, "serif"),
@@ -3020,6 +3023,7 @@ mod wavelength_label_tests {
             format: PlainNumberFormat {
                 decimals: Some(4),
                 trim_zeros: true,
+                ..PlainNumberFormat::AUTO
             },
             ..labels(None, None)
         };

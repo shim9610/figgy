@@ -995,7 +995,8 @@ pub fn log_label_ladders(axis: &AxisOptions) -> &'static [u16] {
             _ => &[],
         };
     }
-    if axis.scale != AxisScale::Logarithmic {
+    // Powers of 2 or e are thinned by stride alone (#820).
+    if axis.scale != AxisScale::Logarithmic || axis.log_base != crate::config::LogBase::Ten {
         return &[];
     }
     match log_ladder(axis) {
@@ -1203,6 +1204,13 @@ enum MajorWalk {
         decades: LogDecades,
         left: usize,
     },
+    /// Whole powers `base^k` of a logarithmic axis of base 2 or e (#820),
+    /// `decades` walking the exponents.
+    Powers {
+        decades: LogDecades,
+        base: f64,
+        left: usize,
+    },
     LogMultiples(LogMultiples),
     Probability(ProbabilityTicks),
     /// A genomic axis' segment boundaries inside the range (#645).
@@ -1234,9 +1242,12 @@ pub struct PieceTicks {
 }
 
 /// The pieces of a broken linear axis whose pieces have scales of their
-/// own (#205), each with the spacing its ticks walk, in axis order; `None`
-/// when the pieces share one scale (they walk the axis' one grid) or the
-/// axis is not a walkable linear one. A piece's target is its share of
+/// own (#205) or whose cuts set tick intervals (#831), each with the
+/// spacing its ticks walk, in axis order; `None` when the pieces share one
+/// scale and no cut sets an interval (they walk the axis' one grid) or the
+/// axis is not a walkable linear one. A piece above a cut that sets a
+/// walkable interval walks it, and with intervals on the cuts the lowest
+/// piece walks the axis' `major_spacing` when it can. A piece's target is its share of
 /// `AXIS_LINEAR_TARGET` majors, at least two. It walks the axis'
 /// `major_spacing` when that places between half and twice its target in
 /// it, otherwise the nice step for its own span and target: a short span
@@ -1248,7 +1259,9 @@ pub fn piece_ticks(
         return None;
     }
     let map = crate::layout::BreakMap::cuts(axis);
-    if !map.is_broken() || !map.per_piece() {
+    let cuts = axis.breaks.as_ref().map_or(&[][..], |b| &b.ranges[..]);
+    let own_intervals = cuts.iter().any(|cut| cut.interval_after.is_some());
+    if !map.is_broken() || !(map.per_piece() || own_intervals) {
         return None;
     }
     let span = axis.max - axis.min;
@@ -1260,6 +1273,7 @@ pub fn piece_ticks(
     let mut count = 0;
     for (drawn, raw) in map.pieces().zip(map.raw_pieces()) {
         let (a, b) = (axis.min + raw.0 * span, axis.min + raw.1 * span);
+        let given = interval_after_cut_below(cuts, a.min(b), span.abs());
         let (a, b) = axis.shown_interval(a, b);
         let (low, high) = (a.min(b), a.max(b));
         if !(high > low) {
@@ -1275,14 +1289,43 @@ pub fn piece_ticks(
                 let n = grid.last_index() - grid.first_index() + 1.0;
                 n >= (target as f64 / 2.0).max(1.0) && n <= 2.0 * target as f64
             });
+        let walks = |step: f64| {
+            step.is_finite()
+                && step > 0.0
+                && LinearGrid::new(low, high, step, MAX_MAJOR_INTERVALS).is_some()
+        };
         out[count] = PieceTicks {
             low,
             high,
-            spacing: if fits { host } else { own },
+            spacing: match given {
+                Some(Some(step)) if walks(step) => step,
+                // With intervals set on the cuts, the axis' own interval is
+                // the lowest piece's (#831).
+                None if own_intervals && walks(host) => host,
+                _ if fits => host,
+                _ => own,
+            },
         };
         count += 1;
     }
     (count > 0).then_some((out, count))
+}
+
+/// The interval the cut below a piece sets for it (#831): `Some` with the
+/// interval of the highest cut whose upper edge is at or below `low`, the
+/// piece's lower edge in data units, or `None` for the lowest piece, which
+/// has no cut below. Matching by value keeps the pairing on a reversed axis
+/// and when a cut outside the range is dropped from the map.
+fn interval_after_cut_below(
+    cuts: &[crate::config::AxisBreak],
+    low: f64,
+    span: f64,
+) -> Option<Option<f64>> {
+    let tolerance = 1e-9 * span.max(f64::MIN_POSITIVE);
+    cuts.iter()
+        .filter(|cut| cut.from.max(cut.to) <= low + tolerance)
+        .max_by(|x, y| x.from.max(x.to).total_cmp(&y.from.max(y.to)))
+        .map(|cut| cut.interval_after)
 }
 
 /// The majors of `ladder` over the guarded log range `min..max`: whole
@@ -1302,6 +1345,37 @@ fn log_major_walk(ladder: LogLadder, min: f64, max: f64) -> MajorWalk {
             MajorWalk::LogMultiples(LogMultiples::new(min, max, ladder.multiples()))
         }
     }
+}
+
+/// The fewest powers inside the range at which a logarithmic axis of base
+/// 2 or e under [`LogTickPolicy::Adaptive`](crate::config::LogTickPolicy)
+/// takes every power; a wider range takes every `n`-th, so about this many
+/// majors show (#820).
+const LOG_POWER_TARGET: f64 = 8.0;
+
+/// The majors of a logarithmic axis of `base` (2 or e) over the guarded
+/// range `min..max` (#820): whole powers `base^k`, every
+/// [`effective_log_decade_step`]-th under `Decades`, or every `n`-th so
+/// about [`LOG_POWER_TARGET`] show under `Adaptive`. At most
+/// [`MAX_LOG_DECADES`] are walked.
+fn log_power_walk(axis: &AxisOptions, base: f64, min: f64, max: f64) -> MajorWalk {
+    let ln_base = base.ln();
+    let first = clamped_exponent((min.ln() / ln_base - 1e-9).ceil());
+    let last = clamped_exponent((max.ln() / ln_base + 1e-9).floor());
+    let step = match axis.log_ticks {
+        crate::config::LogTickPolicy::Adaptive => {
+            let count = (f64::from(last) - f64::from(first) + 1.0).max(1.0);
+            (count / LOG_POWER_TARGET)
+                .ceil()
+                .clamp(1.0, f64::from(MAX_LOG_DECADE_STEP)) as i32
+        }
+        _ => effective_log_decade_step(axis),
+    };
+    LogDecades::new(first, last, step).map_or(MajorWalk::Empty, |decades| MajorWalk::Powers {
+        decades,
+        base,
+        left: MAX_LOG_DECADES,
+    })
 }
 
 /// The major tick values of an axis, from [`major_ticks`].
@@ -1349,6 +1423,21 @@ impl MajorWalk {
                 }
                 *left -= 1;
                 let (_, value) = decades.next()?;
+                if value.is_finite() && value > 0.0 {
+                    return Some(value);
+                }
+            },
+            MajorWalk::Powers {
+                decades,
+                base,
+                left,
+            } => loop {
+                if *left == 0 {
+                    return None;
+                }
+                *left -= 1;
+                let (exponent, _) = decades.next()?;
+                let value = base.powf(f64::from(exponent));
                 if value.is_finite() && value > 0.0 {
                     return Some(value);
                 }
@@ -1498,7 +1587,10 @@ pub fn major_ticks(axis: &AxisOptions) -> MajorTicks {
             // Decades of the shown value; a log unit's scale is positive.
             let (min, max) = axis.shown_range();
             let (min, max) = guarded_log_range(min, max);
-            log_major_walk(log_ladder(axis), min, max)
+            match axis.log_base {
+                crate::config::LogBase::Ten => log_major_walk(log_ladder(axis), min, max),
+                base => log_power_walk(axis, base.value(), min, max),
+            }
         }
         AxisScale::Probability(_) => {
             let (min, max) = guarded_probability_range(axis.min, axis.max);
@@ -1717,6 +1809,8 @@ pub(crate) fn minor_ticks(axis: &AxisOptions) -> MinorTicks {
                 })
             }
         }
+        // A logarithmic axis of base 2 or e draws no minors (#820).
+        AxisScale::Logarithmic if axis.log_base != crate::config::LogBase::Ten => MinorWalk::Empty,
         AxisScale::Logarithmic => {
             let (min, max) = axis.shown_range();
             let (min, max) = guarded_log_range(min, max);
@@ -2241,6 +2335,41 @@ mod tests {
         for value in LogMinors::new(1e-5, 1e5) {
             assert!(all.contains(&value.to_bits()), "{value:?}");
         }
+    }
+
+    /// A logarithmic axis of base 2 or e (#820) ticks whole powers of its
+    /// base, every `major_spacing`-th under `Decades` and about eight under
+    /// `Adaptive`, with no minors and stride-only label thinning; base 10 is
+    /// unchanged.
+    #[test]
+    fn log_axes_of_base_two_and_e_tick_powers_of_their_base() {
+        use crate::config::{LogBase, LogTickPolicy};
+        let two = axis(AxisScale::Logarithmic, 0.2, 70.0, 1.0, 8).with_log_base(LogBase::Two);
+        let majors: Vec<f64> = major_ticks(&two).collect();
+        assert_eq!(majors, [0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]);
+        assert_eq!(minor_ticks(&two).count(), 0);
+        assert!(log_label_ladders(&two).is_empty());
+        let every_other =
+            axis(AxisScale::Logarithmic, 1.0, 1024.0, 2.0, 8).with_log_base(LogBase::Two);
+        let majors: Vec<f64> = major_ticks(&every_other).collect();
+        assert_eq!(majors, [1.0, 4.0, 16.0, 64.0, 256.0, 1024.0]);
+        let adaptive = axis(AxisScale::Logarithmic, 1.0, 2f64.powi(40), 1.0, 8)
+            .with_log_base(LogBase::Two)
+            .with_log_ticks(LogTickPolicy::Adaptive);
+        let majors: Vec<f64> = major_ticks(&adaptive).collect();
+        assert!((5..=9).contains(&majors.len()), "{majors:?}");
+        assert!(majors.iter().all(|v| v.log2().fract() == 0.0));
+        let e = axis(AxisScale::Logarithmic, 0.5, 100.0, 1.0, 8).with_log_base(LogBase::E);
+        let majors: Vec<f64> = major_ticks(&e).collect();
+        let exponents: Vec<f64> = majors.iter().map(|v| v.ln().round()).collect();
+        assert_eq!(exponents, [0.0, 1.0, 2.0, 3.0, 4.0]);
+        // Base 10 walks its decades and minors as before.
+        let ten = axis(AxisScale::Logarithmic, 1.0, 1000.0, 1.0, 8);
+        assert_eq!(
+            major_ticks(&ten).collect::<Vec<_>>(),
+            [1.0, 10.0, 100.0, 1000.0]
+        );
+        assert!(minor_ticks(&ten).count() > 0);
     }
 
     #[test]

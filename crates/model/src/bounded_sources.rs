@@ -876,6 +876,8 @@ impl Config {
             group_width: chart.group_width,
             bar_gap: chart.bar_gap,
             across_layers: false,
+            baseline: None,
+            bar_gap_fraction: None,
         });
 
         let mut series = Vec::with_capacity(chart.series.len());
@@ -1023,6 +1025,7 @@ fn legacy_config(chrome: &LegacyChrome<'_>) -> Config {
             visible: !title.is_empty(),
             offset_x: 0.0,
             offset_y: 0.0,
+            angle_degrees: None,
         };
         axis.line_color = chrome.text_color;
         axis.line_width = 1.0;
@@ -1342,6 +1345,8 @@ impl Config {
             group_width: chart.group_width,
             bar_gap: chart.box_gap,
             across_layers: false,
+            baseline: None,
+            bar_gap_fraction: None,
         });
         let sizes = chart.resolved_text_sizes();
         let text = |s: &str| {
@@ -1552,6 +1557,7 @@ impl Config {
                 visible: false,
                 offset_x: 0.0,
                 offset_y: 0.0,
+                angle_degrees: None,
             };
             axis.line_width = 1.0;
         };
@@ -2033,6 +2039,8 @@ mod tests {
                 group_width: 0.5,
                 bar_gap: 6.0,
                 across_layers: false,
+                baseline: None,
+                bar_gap_fraction: None,
             })
         );
     }
@@ -2481,6 +2489,8 @@ mod box_tests {
                 group_width: 0.5,
                 bar_gap: 6.0,
                 across_layers: false,
+                baseline: None,
+                bar_gap_fraction: None,
             })
         );
     }

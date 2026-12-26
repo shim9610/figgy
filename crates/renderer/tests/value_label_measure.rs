@@ -44,7 +44,9 @@
 //! linear and on a genomic x, chords on a polar chart, and dashed arcs
 //! over one lane.
 //! `cells` (#650) is 2,000 hexagonal polygons (every fifth with a
-//! hexagonal hole) coloured by eight categories, with an outline.
+//! hexagonal hole) coloured by eight categories, with an outline;
+//! `polygon-ring` (#650) one polygon of 5,000 vertices with a hole of 500
+//! over most of the plot, which the edge index serves.
 //! `edges` (#669) is 1,000 nodes and 3,000 edges: 2,000 straight with a
 //! bar head and 1,000 bent with an arrow head.
 //! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10
@@ -64,6 +66,9 @@
 //! `contours-mercator` is a 64 x 48 grid filled and contoured at five
 //! levels on a Web Mercator y axis (the full shader set): its first pick
 //! compiles the field contour pick.
+//! `heatmap-cells` (#792) is the `hexbin` counts as a flat
+//! heat map of 200 × 150 rectangular cells; with `FIGGY_MEASURE_MARKS` it
+//! times the SVG and PDF exports with marks too.
 
 use test_gpu::BlockOn as _;
 #[path = "support/gpu.rs"]
@@ -218,6 +223,18 @@ fn hexbin(mut config: Config) -> (Config, Vec<SeriesConfig>) {
         ),
     );
     (config, vec![series])
+}
+
+/// The `heatmap-cells` scene (#792): the `hexbin` counts as a flat heat map of
+/// rectangular cells centred on uniform coordinates.
+fn heatmap_cells(config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{DataRenderType as D, GridLayout};
+    let (config, mut series) = hexbin(config);
+    if let D::Field(field) = &mut series[0].render_type {
+        field.matrix = field.matrix.clone().with_grid_layout(GridLayout::Centers);
+    }
+    series[0].y_column = "hy.rect".into();
+    (config, series)
 }
 
 /// The `heatmap` and `hic-diagonal` scenes' matrix (#663): `HIC_BINS`
@@ -1143,6 +1160,7 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         "vector-fit" => vector_fit(base_config()),
         "candles" | "candles-inked" => candles(name, base_config()),
         "hexbin" => hexbin(base_config()),
+        "heatmap-cells" => heatmap_cells(base_config()),
         "heatmap" => hic(base_config(), false),
         "hic-diagonal" => hic(base_config(), true),
         "rgb-image" => image_scene(base_config(), false),
@@ -1154,6 +1172,7 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         "xy-linear" | "xy-probability" => xy(name, base_config()),
         "edges" => edges_scene(base_config()),
         "cells" => cells(base_config()),
+        "polygon-ring" => polygon_ring(base_config()),
         "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" | "genes-polar" => {
             genomic_scene(name, base_config())
         }
@@ -1427,6 +1446,41 @@ fn edges_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, series)
 }
 
+/// The `polygon-ring` scene's vertices (#650): one ring of 5,000 vertices
+/// of radius 18 around `(25, 20)` and a hole of 500 of radius 6, joined by
+/// a NaN vertex, as one polygon.
+fn polygon_ring_columns() -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let (mut xs, mut ys) = (Vec::new(), Vec::new());
+    for (n, radius) in [(5_000usize, 18.0f64), (500, 6.0)] {
+        if !xs.is_empty() {
+            xs.push(f64::NAN);
+            ys.push(f64::NAN);
+        }
+        for v in 0..n {
+            let a = std::f64::consts::TAU * v as f64 / n as f64;
+            xs.push(25.0 + radius * a.cos());
+            ys.push(20.0 + radius * a.sin());
+        }
+    }
+    let offsets = vec![0.0, xs.len() as f64];
+    (xs, offsets, ys)
+}
+
+fn polygon_ring(config: Config) -> (Config, Vec<SeriesConfig>) {
+    let (config, _) = cells(config);
+    let series = SeriesConfig::new(
+        "ring",
+        "ring.x",
+        "ring.y",
+        DataRenderType::Polygons(
+            renderer::PolygonSeries::new(Color::from_rgb8(40, 110, 200))
+                .with_fill_opacity(0.8)
+                .with_outline(Some(renderer::PolygonOutline::new(1.0))),
+        ),
+    );
+    (config, vec![series])
+}
+
 /// The categories of the `box-plots` and `violins` scenes.
 const BOX_GROUPS: usize = 8;
 
@@ -1623,10 +1677,24 @@ fn first_frame_and_first_pick() {
         )
         .unwrap();
     }
-    if name == "hexbin" {
+    if name == "polygon-ring" {
+        let (xs, offsets, ys) = polygon_ring_columns();
+        r.upsert_ragged(
+            "ring.x",
+            &RaggedSource {
+                values: &xs,
+                offsets: &offsets,
+            },
+        )
+        .unwrap();
+        r.add_column("ring.y", &ys).unwrap();
+    }
+    if name == "hexbin" || name == "heatmap-cells" {
         for (id, values) in hex_columns() {
             r.add_column(id.as_str(), &values).unwrap();
         }
+        let rows: Vec<f64> = (0..HEX_ROWS).map(|r| r as f64).collect();
+        r.add_column("hy.rect", &rows).unwrap();
     }
     if name == "contours-mercator" {
         for (id, values) in contour_columns() {
@@ -1697,6 +1765,7 @@ fn first_frame_and_first_pick() {
     let started = std::time::Instant::now();
     let _ = export(&mut r);
     let later_frame = started.elapsed();
+
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
         .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
@@ -1738,7 +1807,13 @@ fn first_frame_and_first_pick() {
     let bar_marks = std::env::var_os("FIGGY_MEASURE_MARKS").is_some()
         && matches!(
             name.as_str(),
-            "bars-flat" | "bars-stacked" | "histogram-bins" | "candles" | "box-plots" | "violins"
+            "bars-flat"
+                | "bars-stacked"
+                | "histogram-bins"
+                | "candles"
+                | "box-plots"
+                | "violins"
+                | "heatmap-cells"
         );
     let marks = if (name.starts_with("points-") && name != "points-genomic")
         || name.starts_with("xy-")

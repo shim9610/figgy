@@ -1506,6 +1506,9 @@ impl Config {
             bar_gap,
             // A switch, not a pixel dim.
             across_layers: _,
+            // A value and a share of the slot, not pixel dims (#826).
+            baseline: _,
+            bar_gap_fraction: _,
         }) = bar_groups.as_mut()
         {
             *bar_gap *= s;
@@ -1649,6 +1652,7 @@ fn scale_axis_in_place(axis: &mut AxisOptions, s: f32) {
         cross_at: _,
         // A tick policy, not pixels.
         log_ticks: _,
+        log_base: _,
         // The gap and the mark are in pixels (#249).
         breaks,
         // Shown units, not pixels.
@@ -1703,6 +1707,7 @@ fn scale_axis_in_place(axis: &mut AxisOptions, s: f32) {
         format: _,
         significant_digits: _,
         clearance: _,
+        angle_degrees: _,
     } = label_style;
     *font_size *= s;
     *label_offset_x *= s;
@@ -1712,6 +1717,7 @@ fn scale_axis_in_place(axis: &mut AxisOptions, s: f32) {
         visible: _,
         offset_x,
         offset_y,
+        angle_degrees: _,
     } = title_option;
     scale_rich_text(text, s);
     *offset_x *= s;

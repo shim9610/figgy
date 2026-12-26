@@ -34,6 +34,13 @@ pub(crate) const RADIAL_PICK_SHADER: crate::shader_assembly::Assembled = crate::
 #[path = "radial_layout.rs"]
 mod layout;
 
+/// The layout of `chart` at logical `size` (#832): see
+/// [`crate::RadialChartRef::layout`].
+#[cfg(feature = "radial")]
+pub(crate) fn layout_of(chart: &RadialChart, size: (u32, u32)) -> crate::Result<RadialLayout> {
+    layout::query(chart, size)
+}
+
 #[cfg(feature = "radial")]
 mod bind;
 #[cfg(feature = "radial")]
@@ -242,6 +249,30 @@ pub struct RadialFrame {
     space: model::annotation::PixelSpace,
 }
 #[cfg(feature = "radial")]
+/// Where a radial chart is drawn at a size (#832), from
+/// [`crate::RadialChartRef::layout`]: the layout its frames draw with, in
+/// logical pixels of the chart, so a host can place its own marks clear of
+/// the circle and the labels without repeating the layout. The circle is
+/// the main one at rest (before any slice's explode or lift); on a
+/// sunburst it is the whole circle, from the hole to the outermost ring.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct RadialLayout {
+    /// The main circle's centre.
+    pub center: [f32; 2],
+    /// The radius of the hole: 0 for a pie.
+    pub inner_radius: f32,
+    /// The outer radius.
+    pub outer_radius: f32,
+    /// Every drawn slice label, in slice order (main circle, then a split's
+    /// detail circle or a sunburst's rings outward): the slice and the
+    /// label's drawn bounds with its leader line and any drag offset. A
+    /// slice without a drawn label (hidden, without a value, with labels
+    /// off or too small to read) has no entry.
+    pub labels: Vec<(RadialTarget, crate::layout::RectF)>,
+}
+
+#[cfg(feature = "radial")]
 /// An asynchronous radial pick, from [`RadialFrame::pick`] or
 /// [`RadialFrame::pick_at_rest`]: the request is submitted, and
 /// [`Self::resolve`] reads the GPU's answer back. The ticket keeps its frame
@@ -292,6 +323,8 @@ pub(crate) struct RadialVectorJob {
     scale: f32,
     frame: RadialVectorFrame,
     out: crate::vector_export::VectorFileOut,
+    /// The export's clear colour, which the written image already holds.
+    clear: crate::color::Color,
 }
 
 #[cfg(feature = "radial")]
@@ -299,6 +332,15 @@ pub(crate) struct RadialVectorJob {
 struct RadialVectorFrame {
     size: (u32, u32),
     layout: layout::Layout,
+    /// What the frame image is drawn with; `None` when the slices are
+    /// written as vector marks (#792) and no image is drawn.
+    gpu: Option<RadialVectorFrameGpu>,
+}
+
+#[cfg(feature = "radial")]
+/// A vector export's frame image bindings: the frame's uniform and sectors
+/// and a zeroed label texture.
+struct RadialVectorFrameGpu {
     bind_group: wgpu::BindGroup,
     _labels: TrackedTexture,
     _uniform: TrackedBuffer,

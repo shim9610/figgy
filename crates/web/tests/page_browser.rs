@@ -231,6 +231,86 @@ async fn a_vector_export_writes_vector_data_marks_on_request() {
     assert_eq!(support::code(&error).as_deref(), Some("invalid_argument"));
 }
 
+/// A radial chart's flat slices are written as paths with vector data
+/// marks (#792), in SVG and PDF; slices that are not flat are refused with
+/// `vector_data_unsupported`, and the default still embeds an image.
+#[wasm_bindgen_test(async)]
+async fn a_radial_chart_writes_flat_slices_as_marks() {
+    let mut page = page_with(&[]).await;
+    let slices = vec![
+        renderer::RadialSlice::new("a", 3.0, renderer::Color::new(0.8, 0.2, 0.2, 1.0)),
+        renderer::RadialSlice::new("b", 5.0, renderer::Color::new(0.2, 0.3, 0.8, 1.0)),
+    ];
+    let flat = renderer::RadialChart::new()
+        .with_labels(renderer::RadialLabels::None)
+        .with_slices(slices.clone())
+        .with_style(renderer::RadialStyle::sunburst());
+    let document = support::js_text(&serde_json::to_string(&flat).unwrap());
+    support::add_radial(
+        &mut page,
+        "pie",
+        canvas_320x240(),
+        "radial",
+        document,
+        320,
+        240,
+    )
+    .await
+    .unwrap();
+    let svg = run_export_marks(&mut page, "pie", "svg", 2.0)
+        .await
+        .unwrap()
+        .as_string()
+        .expect("an SVG document");
+    assert!(!svg.contains("<image"), "the slices are vector content");
+    assert!(svg.contains("<path"), "the slices are paths");
+    let pdf = js_sys::Uint8Array::new(
+        &run_export_marks(&mut page, "pie", "pdf", 1.0)
+            .await
+            .unwrap(),
+    )
+    .to_vec();
+    let has = |needle: &[u8]| pdf.windows(needle.len()).any(|w| w == needle);
+    assert!(
+        pdf.starts_with(b"%PDF-") && !has(b"/Subtype /Image"),
+        "the PDF's slices are paths"
+    );
+    let image = support::export_chart(&mut page, "pie", "svg", 1.0)
+        .await
+        .unwrap()
+        .as_string()
+        .expect("an SVG document");
+    assert!(
+        image.contains("<image"),
+        "the default writes the slices as an image"
+    );
+
+    // A lit material is not flat: refused.
+    let lit = renderer::RadialChart::new()
+        .with_labels(renderer::RadialLabels::None)
+        .with_slices(slices)
+        .with_style(renderer::RadialStyle::sunburst().with_material(renderer::Material::Ceramic));
+    let document = support::js_text(&serde_json::to_string(&lit).unwrap());
+    support::add_radial(
+        &mut page,
+        "lit",
+        canvas_320x240(),
+        "radial",
+        document,
+        320,
+        240,
+    )
+    .await
+    .unwrap();
+    let error = run_export_marks(&mut page, "lit", "svg", 1.0)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        support::code(&error).as_deref(),
+        Some("vector_data_unsupported")
+    );
+}
+
 /// A fill pattern (#790) set through the wrapper's JSON draws in the PNG,
 /// round-trips through the page's series, writes a tiling pattern in the
 /// SVG and PDF data marks, and its legend swatch carries it.

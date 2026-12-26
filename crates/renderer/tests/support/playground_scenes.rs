@@ -2354,6 +2354,7 @@ fn annotations(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             .expect("valid TeX"),
             box_style: Some(Default::default()),
             align: Default::default(),
+            angle_degrees: None,
         }),
         Annotation::new(AnnotationKind::Arrow {
             from: Anchor::Ratio { x: 0.55, y: 0.45 },
@@ -2513,6 +2514,7 @@ fn offset_spectra(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                 text: RichText::plain(&format!("{} K", 300 + 25 * k), Color::BLACK, 12.0, ""),
                 box_style: None,
                 align: Default::default(),
+                angle_degrees: None,
             })
         })
         .collect();
@@ -4836,6 +4838,7 @@ fn feynman(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                 text: tex(text, 20.0),
                 box_style: None,
                 align: Default::default(),
+                angle_degrees: None,
             }));
     }
     let config = with_math_title(config, "Feynman diagrams");

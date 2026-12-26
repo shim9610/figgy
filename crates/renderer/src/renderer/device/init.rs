@@ -154,6 +154,8 @@ impl Renderer {
         let region_bgl =
             data_render::ternary_region::create_ternary_region_bind_group_layout(&device);
         let polygon_bgl = data_render::polygon::create_polygon_bind_group_layout(&device);
+        let polygon_index_bgl =
+            data_render::polygon::create_polygon_index_bind_group_layout(&device);
         let vector_bgl = data_render::vector::create_vector_data_bind_group_layout(&device);
         let molecule_bgl = data_render::molecule::create_molecule_data_bind_group_layout(&device);
         let category_bar_data_bgl =
@@ -230,6 +232,7 @@ impl Renderer {
             surface_bgl,
             region_bgl,
             polygon_bgl,
+            polygon_index_bgl,
             vector_bgl,
             molecule_bgl,
             category_bar_data_bgl,
@@ -361,6 +364,8 @@ impl Renderer {
         let region_bgl =
             data_render::ternary_region::create_ternary_region_bind_group_layout(&device);
         let polygon_bgl = data_render::polygon::create_polygon_bind_group_layout(&device);
+        let polygon_index_bgl =
+            data_render::polygon::create_polygon_index_bind_group_layout(&device);
         let vector_bgl = data_render::vector::create_vector_data_bind_group_layout(&device);
         let molecule_bgl = data_render::molecule::create_molecule_data_bind_group_layout(&device);
         let category_bar_data_bgl =
@@ -436,6 +441,7 @@ impl Renderer {
             surface_bgl,
             region_bgl,
             polygon_bgl,
+            polygon_index_bgl,
             vector_bgl,
             molecule_bgl,
             category_bar_data_bgl,

@@ -91,9 +91,9 @@ impl Material {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum FillPatternKind {
-    /// Lines rising to the right, at 45 degrees.
+    /// Lines falling to the right on screen, at 45 degrees (`\`).
     Diagonal,
-    /// Lines falling to the right, at 45 degrees.
+    /// Lines rising to the right on screen, at 45 degrees (`/`).
     AntiDiagonal,
     Horizontal,
     Vertical,
@@ -172,6 +172,37 @@ impl FillPattern {
     pub fn with_color(mut self, color: Option<crate::color::Color>) -> Self {
         self.color = color;
         self
+    }
+
+    /// The pattern's ink over a fill of `base`: its colour, or
+    /// [`Self::auto_ink`]. Not a host API.
+    #[doc(hidden)]
+    pub fn ink(&self, base: crate::color::Color) -> crate::color::Color {
+        self.color.unwrap_or_else(|| Self::auto_ink(base))
+    }
+
+    /// The automatic contrast of a pattern without a colour over `base`
+    /// (#790): `base` darkened by 45 %, or lightened by 45 % toward white
+    /// when `base` is darker than luminance 0.2, as `fill_pattern.wgsl`
+    /// applies it per pixel. Not a host API.
+    #[doc(hidden)]
+    pub fn auto_ink(base: crate::color::Color) -> crate::color::Color {
+        const AMOUNT: f32 = 0.45;
+        const DARK: f32 = 0.2;
+        let luma = 0.2126 * base.r + 0.7152 * base.g + 0.0722 * base.b;
+        let to = |c: f32| {
+            if luma < DARK {
+                c + (1.0 - c) * AMOUNT
+            } else {
+                c * (1.0 - AMOUNT)
+            }
+        };
+        crate::color::Color {
+            r: to(base.r),
+            g: to(base.g),
+            b: to(base.b),
+            a: base.a,
+        }
     }
 
     /// The pattern's rules: a spacing in `2..=64`, a line width in

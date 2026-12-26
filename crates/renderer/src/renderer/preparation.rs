@@ -963,6 +963,8 @@ impl TargetPipelines {
             polygon_shader: source.polygon_shader.clone(),
             fish_shader: source.fish_shader.clone(),
             polygon: Default::default(),
+            // Compute pipelines: the target's format does not enter them.
+            polygon_index: source.polygon_index.clone(),
             bar_envelope: None,
             // A compute pipeline: the target's format does not enter it.
             category_stack_fit: source.category_stack_fit.clone(),
@@ -1034,6 +1036,9 @@ impl TargetPipelines {
         }
         if self.fish_shader.is_none() {
             self.fish_shader = other.fish_shader;
+        }
+        if self.polygon_index.is_none() {
+            self.polygon_index = other.polygon_index;
         }
         for (slot, other) in self.polygon.iter_mut().zip(other.polygon) {
             if slot.is_none() {

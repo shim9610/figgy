@@ -576,28 +576,13 @@ pub(crate) fn fill_pattern_lanes(pattern: Option<&model::FillPattern>) -> [[f32;
 /// `FILL_PATTERN_DARK`. For the geometry a legend swatch and a vector
 /// export draw the pattern with; the draw's fill computes it per pixel.
 pub(crate) fn fill_pattern_ink(pattern: &model::FillPattern, base: model::Color) -> model::Color {
-    pattern.color.unwrap_or_else(|| fill_pattern_auto_ink(base))
+    pattern.ink(base)
 }
 
 /// The automatic contrast of a fill pattern without a colour over `base`
 /// ([`fill_pattern_ink`]).
 pub(crate) fn fill_pattern_auto_ink(base: model::Color) -> model::Color {
-    const AMOUNT: f32 = 0.45;
-    const DARK: f32 = 0.2;
-    let luma = 0.2126 * base.r + 0.7152 * base.g + 0.0722 * base.b;
-    let to = |c: f32| {
-        if luma < DARK {
-            c + (1.0 - c) * AMOUNT
-        } else {
-            c * (1.0 - AMOUNT)
-        }
-    };
-    model::Color {
-        r: to(base.r),
-        g: to(base.g),
-        b: to(base.b),
-        a: base.a,
-    }
+    model::FillPattern::auto_ink(base)
 }
 
 /// `BarStyleSlotGpu::params[3]` bits of `bar_columnar.wgsl`: the record sets

@@ -42,6 +42,7 @@ fn boxed_text(anchor: Anchor) -> Annotation {
                 .with_padding(10.),
         ),
         align: Default::default(),
+        angle_degrees: None,
     })
 }
 /// A point on the first part the raster places for an item: a stroke's

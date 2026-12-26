@@ -100,6 +100,40 @@ fn mercator_forward(value: f64) -> Option<f64> {
     (value.abs() < 90.0).then(|| value.to_radians().sin().atanh())
 }
 
+/// The base of a logarithmic axis' ticks and labels ([`AxisOptions::log_base`],
+/// #820). Positions do not depend on it: a logarithm of any base places
+/// the values on the same line, so only the ticks (whole powers of the base)
+/// and the power labels (`2³`, `e²`) follow it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum LogBase {
+    /// Decades, `10^k`: every axis before the option existed.
+    #[default]
+    Ten,
+    /// Powers of two, `2^k`: fold changes on log2.
+    Two,
+    /// Powers of e, `e^k`: natural logarithms.
+    E,
+}
+
+impl LogBase {
+    /// The base as a number.
+    pub fn value(self) -> f64 {
+        match self {
+            LogBase::Ten => 10.0,
+            LogBase::Two => 2.0,
+            LogBase::E => std::f64::consts::E,
+        }
+    }
+
+    /// Whether this is [`LogBase::Ten`], omitted from JSON.
+    #[cfg(feature = "serde")]
+    fn is_ten(&self) -> bool {
+        *self == LogBase::Ten
+    }
+}
+
 /// Which major ticks a logarithmic axis draws ([`AxisOptions::log_ticks`]).
 ///
 /// The major set is a function of the axis range alone, so linked charts and
@@ -330,11 +364,35 @@ impl PieceSizing {
 pub struct AxisBreak {
     pub from: f64,
     pub to: f64,
+    /// The major tick interval of the piece above this cut in value, in the
+    /// units the axis shows (#831). Once any cut of a linear axis sets one,
+    /// every piece walks ticks of its own: a piece whose cut sets an
+    /// interval walks it, the lowest piece walks the axis'
+    /// `major_spacing` when that suits its length, and any other piece the
+    /// nice step for its own span. An interval the piece cannot walk
+    /// (non-finite, not positive, or too many ticks) falls back the same
+    /// way. `None` (the default, omitted from JSON) leaves the axis'
+    /// tick plan as it was.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub interval_after: Option<f64>,
 }
 
 impl AxisBreak {
     pub fn new(from: f64, to: f64) -> Self {
-        Self { from, to }
+        Self {
+            from,
+            to,
+            interval_after: None,
+        }
+    }
+
+    /// This cut with the tick interval of the piece above it (#831).
+    pub fn with_interval_after(mut self, interval: f64) -> Self {
+        self.interval_after = Some(interval);
+        self
     }
 }
 
@@ -393,6 +451,19 @@ pub struct AxisTitleOptions {
     pub visible: bool,
     pub offset_x: f32,
     pub offset_y: f32,
+    /// The title's angle in degrees, clockwise on screen, `-90..=90`
+    /// (#819): `0` stands the title upright, `-90` reads it bottom to top.
+    /// `None` (the default, omitted from JSON) keeps the side's own angle:
+    /// level on an x axis, `-90` on the left and `90` on the right. The
+    /// title turns about its centre; its offsets keep the side's frame, so
+    /// a drag moves a turned title as it moves an untouched one. Drawn on a
+    /// rectangular chart's own axes; the colourbar's title keeps its side's
+    /// angle.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub angle_degrees: Option<f32>,
 }
 
 impl AxisTitleOptions {
@@ -412,6 +483,12 @@ impl AxisTitleOptions {
     /// Sets [`Self::visible`], for chained construction.
     pub fn with_visible(mut self, visible: bool) -> Self {
         self.visible = visible;
+        self
+    }
+
+    /// Sets [`Self::angle_degrees`], for chained construction.
+    pub fn with_angle_degrees(mut self, angle_degrees: Option<f32>) -> Self {
+        self.angle_degrees = angle_degrees;
         self
     }
 
@@ -453,6 +530,19 @@ pub struct LabelStyle {
         serde(default, skip_serializing_if = "LabelClearanceMode::is_auto")
     )]
     pub clearance: LabelClearanceMode,
+    /// The tick labels' angle in degrees, clockwise on screen, `-90..=90`
+    /// (#819). Each turned label meets its tick with the end nearest it:
+    /// on an x axis, `-45` reads up toward the tick from the lower left
+    /// (the usual look for long category names) and `45` reads down from
+    /// it; on a y axis the labels turn about their end at the tick. `None`
+    /// or `0` (the default, omitted from JSON when `None`) keeps them
+    /// level. The margins hold the turned labels. Drawn on a rectangular
+    /// chart and its colourbar only.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub angle_degrees: Option<f32>,
 }
 
 impl LabelStyle {
@@ -495,6 +585,12 @@ impl LabelStyle {
     /// Sets [`Self::label_font`], for chained construction.
     pub fn with_label_font(mut self, label_font: String) -> Self {
         self.label_font = label_font;
+        self
+    }
+
+    /// Sets [`Self::angle_degrees`], for chained construction.
+    pub fn with_angle_degrees(mut self, angle_degrees: Option<f32>) -> Self {
+        self.angle_degrees = angle_degrees;
         self
     }
 
@@ -713,6 +809,19 @@ pub struct AxisOptions {
         )
     )]
     pub log_ticks: LogTickPolicy,
+
+    /// The base of a logarithmic axis' ticks and power labels (#820):
+    /// majors at whole powers of the base (every `major_spacing`-th power
+    /// under [`LogTickPolicy::Decades`], a step from the range under
+    /// [`LogTickPolicy::Adaptive`]), no minor ticks for base 2 and e, and
+    /// `Power` labels written `2³` or `e²`. [`LogBase::Ten`] (the default,
+    /// omitted from JSON) is every axis before the option. A linear axis
+    /// ignores it.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "LogBase::is_ten")
+    )]
+    pub log_base: LogBase,
 
     /// Ranges cut out of a value axis (#200). `None` (the default, omitted
     /// from JSON) draws the whole range. Allowed on `bottom_x`, `left_y` and
@@ -1108,6 +1217,12 @@ impl AxisOptions {
     /// Sets [`Self::crossing_label`], for chained construction.
     pub fn with_crossing_label(mut self, crossing_label: CrossingLabel) -> Self {
         self.crossing_label = crossing_label;
+        self
+    }
+
+    /// Sets [`Self::log_base`], for chained construction (#820).
+    pub fn with_log_base(mut self, log_base: LogBase) -> Self {
+        self.log_base = log_base;
         self
     }
 

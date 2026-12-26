@@ -346,6 +346,40 @@ impl Config {
         {
             return Err(ConfigError::chart(field, crate::RuleKind::ExtraTicksAxis));
         }
+        // Text angles (#819) are finite and within -90..=90 degrees. Tick
+        // labels and axis titles turn on a rectangular chart and on the
+        // colourbar; the other coordinate systems place their labels by
+        // their own geometry.
+        let cartesian = matches!(self.coordinates, crate::coordinates::Coordinates::Cartesian);
+        for (field, axis, plain) in axes
+            .into_iter()
+            .map(|(field, axis)| (field, axis, cartesian))
+            .chain(colorbar_axis.map(|axis| ("colorbar.axis", axis, true)))
+            .chain(self.overlays.iter().flat_map(|o| {
+                [
+                    ("overlays.y_axis", &o.y_axis, cartesian),
+                    ("overlays.x_axis", &o.x_axis, cartesian),
+                ]
+            }))
+        {
+            let angles = [
+                axis.label_style.angle_degrees,
+                axis.title_option.angle_degrees,
+            ];
+            if angles
+                .into_iter()
+                .flatten()
+                .any(|a| !text_angle_in_range(a))
+            {
+                return Err(ConfigError::chart(field, crate::RuleKind::TextAngle));
+            }
+            // The colourbar's title keeps its side's angle: its place past
+            // the labels is measured on the level block.
+            let title_turned = field == "colorbar.axis" && angles[1].is_some();
+            if (!plain || title_turned) && angles.iter().any(Option::is_some) {
+                return Err(ConfigError::chart(field, crate::RuleKind::TextAngleChart));
+            }
+        }
         let broken = self.bottom_x.breaks.is_some()
             || self.left_y.breaks.is_some()
             || self
@@ -1455,4 +1489,10 @@ mod error_tests {
             "the layout needs 120.5 px across but the chart area has 100 px"
         );
     }
+}
+
+/// Whether `degrees` is a text angle a chart draws (#819): finite and
+/// within `-90..=90`.
+pub(crate) fn text_angle_in_range(degrees: f32) -> bool {
+    degrees.is_finite() && (-90.0..=90.0).contains(&degrees)
 }

@@ -332,6 +332,18 @@ pub(crate) fn tick_text(
         return (NumericTickText::Plain(text), metrics);
     }
     let shown = crate::tick::shown_tick_value(axis, value);
+    // A logarithmic axis of base 2 or e writes its powers as `2³` or `e²`
+    // in the power forms (#820).
+    if axis.scale == AxisScale::Logarithmic
+        && axis.log_base != crate::config::LogBase::Ten
+        && (matches!(ls.format, LabelFormat::Power)
+            || matches!(&ls.format, LabelFormat::Auto(auto)
+                if auto.notation == crate::format::ExponentNotation::Power))
+        && let Some(text) = format_tick_base_power(shown, axis.log_base, ls)
+    {
+        let metrics = measure.measure_rich(&text);
+        return (NumericTickText::Power(text), metrics);
+    }
     if matches!(ls.format, LabelFormat::Power) {
         let text = format_tick_power(shown, ls.significant_digits, ls);
         let metrics = measure.measure_rich(&text);
@@ -1428,6 +1440,47 @@ mod tests {
     use super::*;
     use crate::layout::{Element, auto_layout};
     use crate::polar::{AngleUnit, PolarOptions};
+
+    /// A logarithmic axis of base 2 or e writes its powers in the power
+    /// forms as `2^k` and `e^k` (#820): the base in the script's base slot
+    /// and the exponent in its superscript slot; a value between powers
+    /// keeps the decimal power form and the plain formats their text.
+    #[test]
+    fn log_base_powers_write_their_base() {
+        use crate::config::LogBase;
+        let text = |axis: &AxisOptions, value: f64| -> (String, String) {
+            match tick_text(axis, value, &HalfEm).0 {
+                NumericTickText::Power(rich) => {
+                    let slot = |k: u8| -> String {
+                        rich.segments
+                            .iter()
+                            .filter(|seg| seg.math_parent.is_some_and(|p| p.slot == k))
+                            .map(|seg| seg.text.clone())
+                            .collect()
+                    };
+                    (slot(0), slot(1))
+                }
+                NumericTickText::Plain(text) => (text, String::new()),
+            }
+        };
+        let mut axis = crate::defaults::config().left_y;
+        axis.scale = AxisScale::Logarithmic;
+        axis.label_style.format = LabelFormat::Power;
+        axis.log_base = LogBase::Two;
+        assert_eq!(text(&axis, 8.0), ("2".into(), "3".into()));
+        assert_eq!(text(&axis, 0.5), ("2".into(), "-1".into()));
+        assert_ne!(text(&axis, 3.0).0, "2", "between powers: not a power of 2");
+        axis.log_base = LogBase::E;
+        assert_eq!(
+            text(&axis, std::f64::consts::E.powi(2)),
+            ("e".into(), "2".into())
+        );
+        axis.log_base = LogBase::Ten;
+        assert_eq!(text(&axis, 1000.0), ("10".into(), "3".into()));
+        axis.log_base = LogBase::Two;
+        axis.label_style.format = LabelFormat::Decimal;
+        assert_eq!(text(&axis, 8.0), ("8".into(), String::new()));
+    }
 
     /// Half an em per character, 0.8 em above the baseline and 0.2 below.
     struct HalfEm;

@@ -554,6 +554,7 @@ async fn a_decoration_position_resets_to_the_layout() {
         text: renderer::text::RichText::plain("note", Color::BLACK, 14.0, ""),
         box_style: None,
         align: Default::default(),
+        angle_degrees: None,
     });
     let added = chart
         .add_annotation(support::js_text(&serde_json::to_string(&item).unwrap()))
@@ -700,6 +701,7 @@ fn note(anchor: renderer::Anchor, text: &str) -> renderer::Annotation {
         text: renderer::text::RichText::plain(text, Color::BLACK, 14.0, ""),
         box_style: Some(Default::default()),
         align: Default::default(),
+        angle_degrees: None,
     })
 }
 
@@ -967,6 +969,7 @@ async fn a_radial_document_without_annotation_ids_stays_editable() {
         text: renderer::text::RichText::plain("note", Color::BLACK, 14.0, ""),
         box_style: None,
         align: Default::default(),
+        angle_degrees: None,
     });
     doc.annotations.items.push(item.clone());
     doc.annotations.items.push(item);
