@@ -326,6 +326,16 @@ impl BandMeasure {
     /// title, and the edge padding alone for a band with neither. A legend
     /// past the data area moves the title past it, and the band holds the
     /// legend and its padding too.
+    /// Hold the tracks docked to this side (#647), which reach `reach` past
+    /// the band's inner edge: the labels and the title are placed past them
+    /// already, and a side with no labels still keeps them clear of the
+    /// chart edge.
+    fn hold_tracks(&mut self, reach: f32) {
+        if reach > 0.0 {
+            self.reach = Some(self.reach.map_or(reach, |labels| labels.max(reach)));
+        }
+    }
+
     fn required(&self) -> f32 {
         let reach = self.reach.unwrap_or(0.0);
         let held = match self.title {
@@ -792,6 +802,7 @@ fn axis_band_measure(
     };
     let label_size = axis.label_style.font_size;
     let mut band = BandMeasure::of(side, inner, held, &title, label_size, bare);
+    band.hold_tracks(panel.docked_band(side) - tick);
     if let Some(doc) = doc {
         let legend = Probe::of(panel, &Element::Legend, measure);
         band.hold_legend(side, inner, tick, &legend, &title);

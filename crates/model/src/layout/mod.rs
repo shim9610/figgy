@@ -50,6 +50,14 @@ pub enum Side {
     Right,
 }
 
+/// The dock sides in the order of `Config::docked_bands` (#647).
+pub(crate) const DOCK_SIDES: [crate::layer::DockSide; 4] = [
+    crate::layer::DockSide::Top,
+    crate::layer::DockSide::Bottom,
+    crate::layer::DockSide::Left,
+    crate::layer::DockSide::Right,
+];
+
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum LayoutError {
@@ -459,6 +467,9 @@ fn axis_dims_feasible(axis: &AxisOptions) -> Result<(), LayoutError> {
 }
 
 // Invariant tests (data_area / margins / validate).
+
+#[cfg(test)]
+mod dock_tests;
 
 #[cfg(test)]
 mod inset_order_tests {

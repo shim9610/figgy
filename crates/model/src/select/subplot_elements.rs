@@ -71,6 +71,9 @@ impl SubplotElement {
                 // document's below.
                 layout_state: _,
                 snap_to_guides: _,
+                // Derived from the docks by `subplot_config` (#647); the
+                // stored chart keeps none.
+                docked_bands: _,
             } = chart;
             *stored = Config {
                 chart_area,
@@ -99,6 +102,7 @@ impl SubplotElement {
                 layout_state: stored.layout_state,
                 // The document owns the drag option; the stored one stays.
                 snap_to_guides: stored.snap_to_guides,
+                docked_bands: stored.docked_bands,
             };
             // The user moved part of the document's layout: a later draw
             // keeps it (#357).
@@ -106,6 +110,10 @@ impl SubplotElement {
             // An inset nested in this subplot's plot follows it (#392).
             if let Some(before) = before {
                 cfg.follow_parent_areas_from(&before, None);
+            } else {
+                // Its tracks follow its plot, and a docked track keeps its
+                // place (#647).
+                cfg.place_docked_tracks();
             }
         }
         result

@@ -284,6 +284,12 @@ rule_kinds! {
         SubplotNested => "a subplot cannot have subplots of its own",
         SubplotAnnotations => "the document's annotation layer belongs to the parent, not a subplot",
         SubplotLink => "a subplot link must point at the parent or an earlier subplot",
+        SubplotDockParent => "a docked track docks to the parent or an earlier subplot, not to itself",
+        SubplotDockLink => "a docked track links the axis it shares to the panel it docks to (link_y on the left or right, link_x on the top or bottom)",
+        SubplotDockAnchor => "a docked track has no inset anchor: the dock places it",
+        SubplotDockSize => "a docked track's gap is finite and at least 0, and its thickness finite and at least TrackDock::MIN_THICKNESS",
+        SubplotDockChart => "tracks dock only to rectangular charts (not polar, ternary, parallel or 3D)",
+        SubplotDockStreamed => "a docked track does not draw streamed series",
         SeriesInManyLayers => "a series id may belong to at most one subplot or overlay layer",
         SeriesInManyOverlays => "a series id may belong to at most one overlay layer",
         LayerSeriesUnknown => "a layer names a series the chart has not registered",
@@ -1832,6 +1838,30 @@ mod tests {
             (
                 RuleKind::SubplotLink,
                 "a subplot link must point at the parent or an earlier subplot",
+            ),
+            (
+                RuleKind::SubplotDockParent,
+                "a docked track docks to the parent or an earlier subplot, not to itself",
+            ),
+            (
+                RuleKind::SubplotDockLink,
+                "a docked track links the axis it shares to the panel it docks to (link_y on the left or right, link_x on the top or bottom)",
+            ),
+            (
+                RuleKind::SubplotDockAnchor,
+                "a docked track has no inset anchor: the dock places it",
+            ),
+            (
+                RuleKind::SubplotDockSize,
+                "a docked track's gap is finite and at least 0, and its thickness finite and at least TrackDock::MIN_THICKNESS",
+            ),
+            (
+                RuleKind::SubplotDockChart,
+                "tracks dock only to rectangular charts (not polar, ternary, parallel or 3D)",
+            ),
+            (
+                RuleKind::SubplotDockStreamed,
+                "a docked track does not draw streamed series",
             ),
             (
                 RuleKind::SeriesInManyLayers,

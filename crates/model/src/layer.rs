@@ -420,6 +420,20 @@ pub struct Subplot {
     /// frame from the anchor again.
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub anchor: Option<InsetAnchor>,
+    /// `Some`: this subplot is a track docked to one side of another panel's
+    /// plot (#647), such as an annotation strip, a bar track or a dendrogram
+    /// beside a heatmap. Its frame (`config.chart_area`) is then derived from
+    /// that plot and the dock by every call that moves the parent's plot
+    /// ([`Config::follow_parent_areas`](crate::config::Config::follow_parent_areas)):
+    /// along the side its plot spans the parent's plot exactly, across it the
+    /// track sits past the tracks docked before it on the same side. The
+    /// parent's decorations on that side (axis, ticks, labels, axis title)
+    /// are drawn past the docked tracks. A dock needs the link of the shared
+    /// axis to the same parent (`link_y` on the left and right, `link_x` on
+    /// the top and bottom) and no `anchor`. `None` (default, omitted): the
+    /// frame or the anchor owns the placement.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub dock: Option<TrackDock>,
 }
 
 impl Subplot {
@@ -445,6 +459,153 @@ impl Subplot {
     pub fn with_anchor(mut self, anchor: Option<InsetAnchor>) -> Self {
         self.anchor = anchor;
         self
+    }
+
+    /// Sets [`Self::dock`], for chained construction. Sets no link: see
+    /// [`Self::docked`].
+    pub fn with_dock(mut self, dock: Option<TrackDock>) -> Self {
+        self.dock = dock;
+        self
+    }
+
+    /// A track drawing `config`, docked to `side` of `parent`'s plot,
+    /// `thickness` logical pixels thick, with no gap (#647). The shared
+    /// axis is linked to `parent` (`link_y` on the left and right, `link_x`
+    /// on the top and bottom), so the track shares its categories, order,
+    /// range and direction.
+    pub fn docked(
+        config: crate::config::Config,
+        parent: CellRef,
+        side: DockSide,
+        thickness: f32,
+    ) -> Self {
+        let mut subplot = crate::defaults::subplot()
+            .with_config(config)
+            .with_dock(Some(TrackDock::new(parent, side, thickness)));
+        if side.shares_x() {
+            subplot.link_x = Some(parent);
+        } else {
+            subplot.link_y = Some(parent);
+        }
+        subplot
+    }
+}
+
+/// The side of a plot a track is docked to ([`TrackDock::side`], #647).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum DockSide {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl DockSide {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads: the list the renderer's tests drive through each `match`
+    /// that takes a wildcard arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Left, Self::Right, Self::Top, Self::Bottom];
+
+    /// Whether a track on this side shares the parent's X axis (top and
+    /// bottom); a track on the left or right shares its Y axis.
+    pub fn shares_x(self) -> bool {
+        matches!(self, Self::Top | Self::Bottom)
+    }
+
+    /// The layout side of the same name.
+    pub fn side(self) -> crate::layout::Side {
+        match self {
+            Self::Left => crate::layout::Side::Left,
+            Self::Right => crate::layout::Side::Right,
+            Self::Top => crate::layout::Side::Top,
+            Self::Bottom => crate::layout::Side::Bottom,
+        }
+    }
+}
+
+/// [`DockSide::ALL`] lists every variant once, in declaration order (#551).
+#[cfg(test)]
+#[test]
+fn dock_side_all_lists_every_variant() {
+    const ARMS: usize = 4;
+    let position = |value: &DockSide| match value {
+        DockSide::Left => 0,
+        DockSide::Right => 1,
+        DockSide::Top => 2,
+        DockSide::Bottom => 3,
+    };
+    let positions: Vec<usize> = DockSide::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
+}
+
+/// Where a docked track sits ([`Subplot::dock`], #647).
+///
+/// Tracks docked to the same side of the same parent stack outward in
+/// subplot order: the first sits `gap` past the parent's plot edge, each
+/// next one `gap` past the plot of the one before. The track's plot is
+/// `thickness` across the side and spans the parent's plot along it; its
+/// frame adds its own margins around that plot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(default = "crate::defaults::track_dock")
+)]
+#[non_exhaustive]
+pub struct TrackDock {
+    /// The panel whose plot the track hugs: the document or a subplot with
+    /// a lower index than the track.
+    pub parent: CellRef,
+    pub side: DockSide,
+    /// Logical pixels between the previous track's plot on this side (or
+    /// the parent's plot edge, for the first) and this track's plot, at
+    /// least 0. Default 0, omitted from JSON.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "is_zero"))]
+    pub gap: f32,
+    /// The track's plot thickness across the side in logical pixels, at
+    /// least [`TrackDock::MIN_THICKNESS`].
+    pub thickness: f32,
+}
+
+#[cfg(feature = "serde")]
+fn is_zero(value: &f32) -> bool {
+    *value == 0.0
+}
+
+impl TrackDock {
+    /// The thinnest plot a track keeps, in logical pixels: what a plot
+    /// keeps visible to be grabbed elsewhere.
+    pub const MIN_THICKNESS: f32 = crate::layout::MIN_VISIBLE_DATA_AREA_PX as f32;
+
+    /// A track on `side` of `parent`'s plot, `thickness` thick, with no gap.
+    pub fn new(parent: CellRef, side: DockSide, thickness: f32) -> Self {
+        Self {
+            parent,
+            side,
+            gap: 0.0,
+            thickness,
+        }
+    }
+
+    /// Sets [`Self::gap`], for chained construction.
+    pub fn with_gap(mut self, gap: f32) -> Self {
+        self.gap = gap;
+        self
+    }
+
+    /// Sets [`Self::thickness`], for chained construction.
+    pub fn with_thickness(mut self, thickness: f32) -> Self {
+        self.thickness = thickness;
+        self
+    }
+
+    /// Logical pixels the track takes from the parent's plot edge outward:
+    /// its gap and its thickness.
+    pub fn extent(&self) -> f32 {
+        self.gap + self.thickness
     }
 }
 
@@ -647,7 +808,7 @@ mod tests {
     fn subplots_round_trip_and_omit_their_defaults() {
         let json = serde_json::to_value(crate::defaults::subplot()).unwrap();
         assert!(json.get("config").is_some());
-        for key in ["series", "link_x", "link_y", "marker", "text_scale"] {
+        for key in ["series", "link_x", "link_y", "marker", "text_scale", "dock"] {
             assert!(json.get(key).is_none(), "{key}: {json}");
         }
         let subplot = Subplot {

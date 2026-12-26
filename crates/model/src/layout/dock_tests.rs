@@ -1,0 +1,387 @@
+//! Docked tracks (#647): frames derived from the parent's plot, stacking,
+//! the parent's decorations moved past them, and the dock rules.
+
+use crate::config::{Category, Config};
+use crate::layer::{CellRef, DockSide, Subplot, TrackDock};
+use crate::layout::ChartArea;
+use crate::layout::{Rect, Side};
+
+fn categories(n: usize) -> Option<std::sync::Arc<[Category]>> {
+    Some(
+        (0..n)
+            .map(|i| Category::new(format!("g{i}"), format!("Gene {i}")))
+            .collect(),
+    )
+}
+
+/// An 800x600 heatmap-like parent with categorical axes.
+fn parent() -> Config {
+    let mut cfg = crate::defaults::config();
+    cfg.chart_area = ChartArea(Rect {
+        x: 200,
+        y: 150,
+        width: 800,
+        height: 600,
+    });
+    cfg.bottom_x.categories = categories(12);
+    cfg.left_y.categories = categories(30);
+    cfg
+}
+
+fn track(side: DockSide, thickness: f32) -> Subplot {
+    let mut chart = crate::defaults::config();
+    // A strip: no axes or labels of its own on the shared side.
+    for axis in [
+        &mut chart.top_x,
+        &mut chart.bottom_x,
+        &mut chart.left_y,
+        &mut chart.right_y,
+    ] {
+        axis.out_margin = 0.0;
+        axis.major_tick_length = 0.0;
+    }
+    chart.chart_title.top_margin = 0.0;
+    Subplot::docked(chart, CellRef::Parent, side, thickness)
+}
+
+fn plot_of(cfg: &Config, index: usize) -> Rect {
+    cfg.subplot_config(index)
+        .expect("subplot")
+        .data_area()
+        .expect("track plot")
+        .0
+}
+
+#[test]
+fn tracks_on_every_side_span_the_parent_plot_and_stack_outward() {
+    let mut cfg = parent();
+    cfg.subplots.push(track(DockSide::Right, 12.0));
+    cfg.subplots
+        .push(track(DockSide::Right, 20.0).with_dock(Some(
+            TrackDock::new(CellRef::Parent, DockSide::Right, 20.0).with_gap(3.0),
+        )));
+    cfg.subplots.push(track(DockSide::Left, 16.0));
+    cfg.subplots.push(track(DockSide::Top, 10.0));
+    cfg.subplots.push(track(DockSide::Bottom, 14.0));
+    assert_eq!(cfg.validate_subplots(), Ok(()));
+    cfg.place_docked_tracks();
+    let p = cfg.data_area().unwrap().0;
+    let right = p.x + p.width;
+    let bottom = p.y + p.height;
+    assert_eq!(
+        plot_of(&cfg, 0),
+        Rect {
+            x: right,
+            y: p.y,
+            width: 12,
+            height: p.height
+        }
+    );
+    assert_eq!(
+        plot_of(&cfg, 1),
+        Rect {
+            x: right + 12 + 3,
+            y: p.y,
+            width: 20,
+            height: p.height
+        }
+    );
+    assert_eq!(
+        plot_of(&cfg, 2),
+        Rect {
+            x: p.x - 16,
+            y: p.y,
+            width: 16,
+            height: p.height
+        }
+    );
+    assert_eq!(
+        plot_of(&cfg, 3),
+        Rect {
+            x: p.x,
+            y: p.y - 10,
+            width: p.width,
+            height: 10
+        }
+    );
+    assert_eq!(
+        plot_of(&cfg, 4),
+        Rect {
+            x: p.x,
+            y: bottom,
+            width: p.width,
+            height: 14
+        }
+    );
+    // Placing again changes nothing.
+    let placed = cfg.clone();
+    cfg.place_docked_tracks();
+    assert_eq!(cfg, placed);
+    assert_eq!(cfg.docked_extent(CellRef::Parent, DockSide::Right), 35.0);
+}
+
+#[test]
+fn a_track_with_margins_of_its_own_keeps_its_plot_on_the_parent_edge() {
+    let mut cfg = parent();
+    let mut strip = track(DockSide::Top, 18.0);
+    // A track label on its left (its own categorical y axis) and fractional
+    // margins.
+    strip.config.left_y.out_margin = 47.5;
+    strip.config.left_y.major_tick_length = 4.25;
+    strip.config.right_y.out_margin = 3.3;
+    strip.config.chart_title.top_margin = 2.6;
+    cfg.subplots.push(strip);
+    cfg.place_docked_tracks();
+    let p = cfg.data_area().unwrap().0;
+    assert_eq!(
+        plot_of(&cfg, 0),
+        Rect {
+            x: p.x,
+            y: p.y - 18,
+            width: p.width,
+            height: 18
+        }
+    );
+}
+
+#[test]
+fn tracks_follow_the_parent_plot_when_it_moves() {
+    let mut cfg = parent();
+    cfg.subplots.push(track(DockSide::Left, 16.0));
+    cfg.subplots.push(track(DockSide::Top, 10.0));
+    cfg.place_docked_tracks();
+    let before = cfg.clone();
+    cfg.chart_area.0.x += 37;
+    cfg.chart_area.0.height -= 50;
+    cfg.left_y.out_margin += 9.0;
+    cfg.follow_parent_areas(&before, None);
+    let p = cfg.data_area().unwrap().0;
+    assert_eq!(plot_of(&cfg, 0).x + 16, p.x);
+    assert_eq!(plot_of(&cfg, 0).height, p.height);
+    assert_eq!(plot_of(&cfg, 1).width, p.width);
+    assert_eq!(plot_of(&cfg, 1).y + 10, p.y);
+    // A link sync places them too: a host that only wrote the dock sees
+    // the track placed by the next call that takes the document.
+    cfg.subplots[0].dock = Some(TrackDock::new(CellRef::Parent, DockSide::Left, 40.0));
+    cfg.sync_subplot_links(None);
+    assert_eq!(plot_of(&cfg, 0).x + 40, p.x);
+}
+
+#[test]
+fn a_track_docks_to_a_subplot_and_its_decorations_move_past_the_tracks() {
+    let mut cfg = parent();
+    let mut heatmap = crate::defaults::subplot();
+    heatmap.config.chart_area = ChartArea(Rect {
+        x: 1100,
+        y: 150,
+        width: 500,
+        height: 400,
+    });
+    heatmap.config.left_y.categories = categories(8);
+    cfg.subplots.push(heatmap);
+    let mut strip = track(DockSide::Right, 25.0);
+    strip.dock = Some(TrackDock::new(CellRef::Subplot(0), DockSide::Right, 25.0).with_gap(5.0));
+    strip.link_y = Some(CellRef::Subplot(0));
+    cfg.subplots.push(strip);
+    assert_eq!(cfg.validate_subplots(), Ok(()));
+    cfg.place_docked_tracks();
+    let host = cfg.subplot_config(0).unwrap();
+    let p = host.data_area().unwrap().0;
+    assert_eq!(plot_of(&cfg, 1).x, p.x + p.width + 5);
+    // The subplot's right decorations are drawn past its track; the
+    // parent's are not moved.
+    assert_eq!(host.docked_band(&Side::Right), 30.0);
+    assert_eq!(cfg.docked_band(&Side::Right), 0.0);
+    let right = crate::chrome::drawn_axis(&host, &Side::Right);
+    assert_eq!(right.line_offset, host.right_y.line_offset + 30.0);
+    // The stored subplot keeps no band.
+    assert_eq!(cfg.subplots[0].config.docked_bands, [0.0; 4]);
+}
+
+#[test]
+fn the_parent_axis_on_a_docked_side_is_drawn_past_the_tracks() {
+    let mut cfg = parent();
+    cfg.left_y.line_offset = -2.0;
+    cfg.subplots.push(track(DockSide::Left, 16.0));
+    cfg.subplots.push(track(DockSide::Left, 9.0).with_dock(Some(
+        TrackDock::new(CellRef::Parent, DockSide::Left, 9.0).with_gap(4.0),
+    )));
+    cfg.subplots.push(track(DockSide::Top, 10.0));
+    let left = crate::chrome::drawn_axis(&cfg, &Side::Left);
+    assert_eq!(left.line_offset, -2.0 - 29.0);
+    let top = crate::chrome::drawn_axis(&cfg, &Side::Top);
+    assert_eq!(top.line_offset, cfg.top_x.line_offset - 10.0);
+    assert_eq!(
+        crate::chrome::drawn_axis(&cfg, &Side::Right).line_offset,
+        cfg.right_y.line_offset
+    );
+    // The expanded base panel carries the bands, so the renderer draws the
+    // same as the hit map measures.
+    let expansion = cfg.expand().expect("expands");
+    let base = &expansion.panels[0].config;
+    assert_eq!(base.docked_band(&Side::Left), 29.0);
+    assert_eq!(
+        crate::chrome::drawn_axis(base, &Side::Left).line_offset,
+        -2.0 - 29.0
+    );
+    // An axis crossing the plot stays where it crosses.
+    cfg.left_y.cross_at = Some(3.0);
+    assert_eq!(
+        crate::chrome::drawn_axis(&cfg, &Side::Left).line_offset,
+        -2.0
+    );
+}
+
+#[test]
+fn dock_rules() {
+    let mut cfg = parent();
+    cfg.subplots.push(track(DockSide::Left, 16.0));
+    let check = |edit: &dyn Fn(&mut Config)| {
+        let mut broken = cfg.clone();
+        edit(&mut broken);
+        broken.validate_subplots()
+    };
+    assert_eq!(check(&|_| {}), Ok(()));
+    assert_eq!(
+        check(&|c| c.subplots[0].dock.as_mut().unwrap().parent = CellRef::Subplot(0)),
+        Err(crate::RuleKind::SubplotDockParent)
+    );
+    assert_eq!(
+        check(&|c| c.subplots[0].link_y = None),
+        Err(crate::RuleKind::SubplotDockLink)
+    );
+    assert_eq!(
+        check(&|c| {
+            // A top track shares the x axis: its y link is not enough.
+            c.subplots[0].dock.as_mut().unwrap().side = DockSide::Top;
+        }),
+        Err(crate::RuleKind::SubplotDockLink)
+    );
+    assert_eq!(
+        check(&|c| {
+            c.subplots[0].anchor = Some(crate::layer::InsetAnchor::new(
+                CellRef::Parent,
+                [[0.1, 0.2], [0.1, 0.2]],
+            ))
+        }),
+        Err(crate::RuleKind::SubplotDockAnchor)
+    );
+    for (gap, thickness) in [
+        (-1.0, 10.0),
+        (f32::NAN, 10.0),
+        (0.0, 2.0),
+        (0.0, f32::INFINITY),
+    ] {
+        assert_eq!(
+            check(&|c| {
+                let dock = c.subplots[0].dock.as_mut().unwrap();
+                dock.gap = gap;
+                dock.thickness = thickness;
+            }),
+            Err(crate::RuleKind::SubplotDockSize),
+            "{gap} {thickness}"
+        );
+    }
+    assert_eq!(
+        check(&|c| c.coordinates = crate::coordinates::Coordinates::Polar(Default::default())),
+        Err(crate::RuleKind::SubplotDockChart)
+    );
+    // Many tracks on one side: no limit (rule 10).
+    let mut many = parent();
+    many.chart_area.0.x = 20_000;
+    for _ in 0..200 {
+        many.subplots.push(track(DockSide::Left, 9.0));
+    }
+    assert_eq!(many.validate_subplots(), Ok(()));
+    many.place_docked_tracks();
+    let p = many.data_area().unwrap().0;
+    assert_eq!(plot_of(&many, 199).x, p.x - 200 * 9);
+}
+
+#[test]
+fn docked_tracks_keep_their_text_size() {
+    let mut cfg = parent();
+    cfg.subplots.push(track(DockSide::Top, 10.0));
+    cfg.place_docked_tracks();
+    assert_eq!(cfg.subplot_text_factor(0), 1.0);
+}
+
+#[test]
+fn scaling_scales_the_dock() {
+    let mut cfg = parent();
+    cfg.subplots.push(track(DockSide::Top, 10.0).with_dock(Some(
+        TrackDock::new(CellRef::Parent, DockSide::Top, 10.0).with_gap(2.5),
+    )));
+    let scaled = cfg.scaled(2.0);
+    let dock = scaled.subplots[0].dock.unwrap();
+    assert_eq!((dock.gap, dock.thickness), (5.0, 20.0));
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn a_dock_round_trips_and_a_missing_one_is_omitted() {
+    let mut cfg = parent();
+    cfg.subplots
+        .push(track(DockSide::Bottom, 14.0).with_dock(Some(
+            TrackDock::new(CellRef::Parent, DockSide::Bottom, 14.0).with_gap(2.0),
+        )));
+    let json = serde_json::to_value(&cfg.subplots[0]).unwrap();
+    assert_eq!(
+        json["dock"],
+        serde_json::json!({"parent": "Parent", "side": "Bottom", "gap": 2.0, "thickness": 14.0})
+    );
+    let back: Subplot = serde_json::from_value(json).unwrap();
+    assert_eq!(back, cfg.subplots[0]);
+    // No gap is omitted.
+    let mut plain = cfg.subplots[0].clone();
+    plain.dock.as_mut().unwrap().gap = 0.0;
+    let json = serde_json::to_value(&plain).unwrap();
+    assert!(json["dock"].get("gap").is_none(), "{json}");
+    // The bands of a resolved chart are never written.
+    let resolved = cfg.subplot_config(0).unwrap();
+    let json = serde_json::to_string(&resolved).unwrap();
+    assert!(!json.contains("docked_bands"), "{json}");
+}
+
+/// Every glyph half its text's size wide, 0.8 up and 0.2 down.
+struct EmMeasure;
+impl crate::text::MeasureText for EmMeasure {
+    fn measure_rich(&self, rt: &crate::text::RichText) -> crate::text::TextExtents {
+        crate::text::TextExtents {
+            width: rt.segments.len() as f32 * rt.font_size * 0.5,
+            ascent: rt.font_size * 0.8,
+            descent: rt.font_size * 0.2,
+        }
+    }
+}
+
+#[test]
+fn auto_layout_makes_room_for_the_tracks_and_the_labels_past_them() {
+    let lone = crate::layout::auto_layout(&parent(), &EmMeasure);
+    let mut cfg = parent();
+    cfg.subplots.push(track(DockSide::Left, 40.0));
+    cfg.subplots.push(track(DockSide::Top, 24.0));
+    cfg.place_docked_tracks();
+    let fitted = crate::layout::auto_layout(&cfg, &EmMeasure);
+    let (a, b) = (lone.margins(), fitted.margins());
+    assert!(
+        (b.left - a.left - 40.0).abs() <= 1.0,
+        "left {} -> {}",
+        a.left,
+        b.left
+    );
+    // The top side has no labels: its band holds the track, past the chart
+    // title's band and inside the chart area.
+    assert!(
+        b.top >= 24.0 + fitted.chart_title.top_margin,
+        "top {} -> {}",
+        a.top,
+        b.top
+    );
+    // The tracks sit on the fitted plot.
+    let p = fitted.data_area().unwrap().0;
+    assert_eq!(plot_of(&fitted, 0).x + 40, p.x);
+    assert_eq!(plot_of(&fitted, 1).y + 24, p.y);
+    // The fit is a fixed point.
+    assert_eq!(crate::layout::auto_layout(&fitted, &EmMeasure), fitted);
+}
