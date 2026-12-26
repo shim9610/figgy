@@ -36,11 +36,17 @@ pub(crate) const VALUE_LABEL_KIND_FLOW: u32 = 4;
 /// `RIBBON_LANE_FLOW_NODE_COUNT`, `RIBBON_LANE_FLAGS`,
 /// `RIBBON_FLOW_NODE_WORDS`, `RIBBON_FLAG_ALONG_Y` and `RIBBON_FLAG_POLAR`,
 /// which `data_render/ribbon.rs` asserts equal.
+#[cfg(any(test, feature = "ribbon"))]
 pub(crate) const VALUE_LABEL_FLOW_LANE_NODES: u32 = 1;
+#[cfg(any(test, feature = "ribbon"))]
 pub(crate) const VALUE_LABEL_FLOW_LANE_NODE_COUNT: u32 = 2;
+#[cfg(any(test, feature = "ribbon"))]
 pub(crate) const VALUE_LABEL_FLOW_LANE_FLAGS: u32 = 10;
+#[cfg(any(test, feature = "ribbon"))]
 pub(crate) const VALUE_LABEL_FLOW_NODE_WORDS: u32 = 18;
+#[cfg(any(test, feature = "ribbon"))]
 pub(crate) const VALUE_LABEL_FLOW_ALONG_Y: u32 = 2;
+#[cfg(any(test, feature = "ribbon"))]
 pub(crate) const VALUE_LABEL_FLOW_POLAR: u32 = 256;
 /// A label's placement (`VALUE_LABEL_OUTSIDE` / `_INSIDE` / `_AUTO`).
 pub(crate) const VALUE_LABEL_OUTSIDE: u32 = 0;

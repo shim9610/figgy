@@ -15,10 +15,13 @@ pub use geometry::{
     guarded_probability_range, label_origin, label_rect, legend_rect, mirrored_breaks,
     point_on_rect_side, value_in_cut,
 };
+// The cross of a stacked genomic row's axis (#668).
+#[cfg(feature = "genomic")]
+pub(crate) use geometry::axis_cross_at;
 pub(crate) use geometry::{
-    LEGEND_BORDER_WIDTH, LEGEND_INSET, axis_cross, axis_cross_at, axis_offset,
-    axis_title_offset_to_screen, chart_title_placement_in, drawn_colorbar_options,
-    placed_colorbar_rect, screen_offset_to_axis_title, span_fraction, visible_colorbar_rect,
+    LEGEND_BORDER_WIDTH, LEGEND_INSET, axis_cross, axis_offset, axis_title_offset_to_screen,
+    chart_title_placement_in, drawn_colorbar_options, placed_colorbar_rect,
+    screen_offset_to_axis_title, span_fraction, visible_colorbar_rect,
 };
 pub use nudge::{Element, NudgeReject, NudgeResult};
 pub use rect::{ChartArea, DataArea, Rect, RectF, inset_paint_order, inset_parent};

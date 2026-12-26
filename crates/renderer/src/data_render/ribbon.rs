@@ -110,15 +110,22 @@ pub(crate) const RIBBON_FLAG_FLOW_NODES: u32 = 512;
 
 // A flow node name reads the node table through the value label's own
 // copies of these entries (`value_label.wgsl`).
-const _: () = {
-    use crate::data_render::value_label as vl;
-    assert!(RIBBON_LANE_FLOW_NODES as u32 == vl::VALUE_LABEL_FLOW_LANE_NODES);
-    assert!(RIBBON_LANE_FLOW_NODE_COUNT as u32 == vl::VALUE_LABEL_FLOW_LANE_NODE_COUNT);
-    assert!(RIBBON_LANE_FLAGS as u32 == vl::VALUE_LABEL_FLOW_LANE_FLAGS);
-    assert!(RIBBON_FLOW_NODE_WORDS as u32 == vl::VALUE_LABEL_FLOW_NODE_WORDS);
-    assert!(RIBBON_FLAG_ALONG_Y == vl::VALUE_LABEL_FLOW_ALONG_Y);
-    assert!(RIBBON_FLAG_POLAR == vl::VALUE_LABEL_FLOW_POLAR);
-};
+const _: () = assert!(
+    RIBBON_LANE_FLOW_NODES as u32 == crate::data_render::value_label::VALUE_LABEL_FLOW_LANE_NODES
+);
+const _: () = assert!(
+    RIBBON_LANE_FLOW_NODE_COUNT as u32
+        == crate::data_render::value_label::VALUE_LABEL_FLOW_LANE_NODE_COUNT
+);
+const _: () = assert!(
+    RIBBON_LANE_FLAGS as u32 == crate::data_render::value_label::VALUE_LABEL_FLOW_LANE_FLAGS
+);
+const _: () = assert!(
+    RIBBON_FLOW_NODE_WORDS as u32 == crate::data_render::value_label::VALUE_LABEL_FLOW_NODE_WORDS
+);
+const _: () =
+    assert!(RIBBON_FLAG_ALONG_Y == crate::data_render::value_label::VALUE_LABEL_FLOW_ALONG_Y);
+const _: () = assert!(RIBBON_FLAG_POLAR == crate::data_render::value_label::VALUE_LABEL_FLOW_POLAR);
 
 /// Lane table entries (`common/ribbon.wgsl`'s `RIBBON_LANE_*`).
 pub(crate) const RIBBON_LANE_SOURCE: usize = 0;
@@ -387,8 +394,7 @@ impl<'a> FlowPlaces<'a> {
 pub(crate) fn polar_turn(config: &crate::config::Config) -> f64 {
     let unit = config
         .polar()
-        .map(|polar| polar.angle_unit)
-        .unwrap_or_default();
+        .map_or(model::polar::AngleUnit::Degrees, |polar| polar.angle_unit);
     std::f64::consts::TAU / unit.radians_per_unit()
 }
 

@@ -22,6 +22,11 @@ pub use transform::*;
 mod genomic;
 #[cfg(feature = "genomic")]
 pub use genomic::*;
+/// Without `genomic` no axis compresses (#670).
+#[cfg(not(feature = "genomic"))]
+pub(crate) fn genomic_compressed(_config: &model::Config) -> bool {
+    false
+}
 mod style;
 pub use style::*;
 mod value_map;

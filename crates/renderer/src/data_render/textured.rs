@@ -468,6 +468,7 @@ pub(crate) struct ShaderModules {
     /// ribbon drawn along a genomic axis.
     #[cfg(all(feature = "ribbon", feature = "genomic"))]
     ribbon_genomic: Option<wgpu::ShaderModule>,
+    #[cfg(feature = "ribbon")]
     ribbon_flow: Option<wgpu::ShaderModule>,
     /// The tree module (#646), compiled the first time a tree is drawn.
     #[cfg(feature = "hierarchy")]
@@ -498,6 +499,7 @@ impl ShaderModules {
             ribbon: None,
             #[cfg(all(feature = "ribbon", feature = "genomic"))]
             ribbon_genomic: None,
+            #[cfg(feature = "ribbon")]
             ribbon_flow: None,
             #[cfg(feature = "hierarchy")]
             tree: None,

@@ -243,6 +243,7 @@ impl GenomicPipeline {
     }
 
     /// Whether the kind places through a compressed axis (#670).
+    #[cfg_attr(not(feature = "genomic"), allow(dead_code))]
     pub(in crate::renderer) fn compressed(self) -> bool {
         self as usize >= GENOMIC_BASE_KINDS
     }
@@ -365,14 +366,17 @@ impl RibbonPipeline {
         series: &crate::data_config::SeriesConfig,
         compressed: bool,
     ) -> Self {
-        if super::ribbon_is_flow(series) {
+        if super::precise_variants::ribbon_is_flow(series) {
             return if selection {
                 Self::FlowSelection
             } else {
                 Self::FlowDraw
             };
         }
-        match Self::of(selection, super::ribbon_on_genomic_axis(series)) {
+        match Self::of(
+            selection,
+            super::precise_variants::ribbon_on_genomic_axis(series),
+        ) {
             Self::GenomicDraw if compressed => Self::GenomicCompressedDraw,
             Self::GenomicSelection if compressed => Self::GenomicCompressedSelection,
             kind => kind,

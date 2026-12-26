@@ -3032,6 +3032,12 @@ before its position by binary search (log2 of the record count per call,
 no bound) and places the position at full scale inside the kept interval
 or by `scale` past it; a segment with no record, and every axis with no
 records (`n` 0, read from the header, uniform across a draw), skip it.
+The search is reached only with the override constant
+`GENOMIC_COMPRESSED` on: a chart with a compressed axis creates its
+genomic pipelines with it (`GENOMIC_COMPRESSED_CONSTANTS`, the
+`*Compressed` pipeline kinds), every other chart without, so their
+pipelines compile none of it (compiled in, it slowed every genomic draw
+on lavapipe by about a tenth).
 The same placement serves every genomic module, so lines, fills, markers,
 range bars, ribbons, picks and the dash arc scan follow the compression.
 CPU twins: `GenomicAxis::compress_position` and `expand_position`.
@@ -3379,7 +3385,12 @@ draws through the third ribbon module, `ribbon_flow`, which splices
 `ribbon_place_flow.wgsl` in place of the plain placement; the plain and
 genomic placements answer its hooks (`ribbon_ends_from_flow`,
 `ribbon_flow_nodes`, `ribbon_flow_end_values`, `ribbon_flow_color`) with
-constants, so their modules fold the flow branches away. Its ends come
+constants, so their modules fold the flow branches away. Code that only
+a flow node draws (its box, `ribbon_flow_node_cross`, and its outline
+edge, `ribbon_edge_at`) lives in the flow placement too, with a trivial
+twin in the others: behind a constant `false` in `ribbon.wgsl` lavapipe
+still inlined the polar cap walk it calls and the chord scene's peak
+memory rose by a fifth. Its ends come
 from its flow column's layout record (`column_pool/flow_layout.rs`, four
 pairs per link: the nodes as `u32` bits, the weight, the offset in the
 source's outflow and in the target's inflow, written once at upload) and

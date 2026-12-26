@@ -3743,3 +3743,119 @@ cheap; `prepareExport` moves most of the first export's cost ahead of it.
 
 Cost: the kept pipelines stay in driver memory until
 `release_export_pipelines`; the end RSS above does not move.
+
+## Flow layout, stacked rows and compressed introns (#678, #668, #670)
+
+Before = integration/0.20 at 4848167a (ribbons, #649), after = this
+branch at 25f0a9f7, before its merge with the 0.20 batch (#817), so the
+numbers show these changes only. No binding or bind group layout is
+added.
+
+**What compiles.** The flow layout (#678) adds a third ribbon module,
+`ribbon_flow` (`ribbon_place_flow.wgsl` in place of the plain end
+placement), compiled when a chart first draws or picks a flow, with two
+render pipelines (draw, picked highlight) and its pick kernel. The node
+names are value labels of a new kind in the bar module: two pipelines
+(`ValueLabelFlow`, `ValueLabelFlowSelection`), which the full prewarm
+creates as it does every value label kind, and a pick kernel
+(`pick_value_labels_flow`). Stacked rows (#668) add no shader code. The
+compression (#670) adds `genomic_compress` to `common/genomic.wgsl`,
+reached only with the override `GENOMIC_COMPRESSED` on; every genomic
+pipeline kind has a compressed form from the same module (ten genomic
+draw kinds, two genomic ribbon kinds, two typed pick kernels, the nearest
+pick and the dash scan's `seg_init_genomic`). A compressed form is
+created only by a chart whose genomic axis compresses, one per kind that
+chart draws (the `track-compressed` scene: stroke, fill, dash scan and
+nearest pick), and never prewarmed;
+`compressed_genomic_pipelines_are_created_only_for_a_compressed_axis`
+checks that a chart without one creates none.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| bar | 290,357 | 294,813 | 307,748 | 312,204 |
+| ribbon | 152,546 | 153,827 | 169,937 | 171,218 |
+| ribbon_flow (new) | | 160,556 | | 177,947 |
+| ribbon_genomic | 156,915 | 161,528 | 174,306 | 178,919 |
+| scatter_genomic | 73,380 | 76,712 | 90,771 | 94,103 |
+| line_genomic | 86,248 | 89,580 | 103,639 | 106,971 |
+| bar_range_genomic | 176,988 | 180,320 | 194,379 | 197,711 |
+| line_arc | 51,505 | 54,837 | 68,896 | 72,228 |
+| pick_nearest_genomic | 51,082 | 54,414 | 68,473 | 71,805 |
+
+Every other module is byte for byte the size it was.
+
+**Two regressions found and fixed while measuring.** (1) With
+`genomic_compress` compiled into every genomic pipeline behind a uniform
+branch (`n > 0`), lavapipe drew every genomic chart about a tenth slower
+even with no axis compressed: `track-genomic`, five alternating runs,
+first frame 0.771 s before and 0.893 s after (medians), later frame
+0.476 s and 0.533 s. With the search switched off by a constant, two
+alternating runs gave 0.65–0.68 s and 0.39–0.41 s on both sides, hence
+the compressed pipeline forms. (2) The flow node box and outline edge
+sat in `common/ribbon.wgsl` behind `ribbon_flow_nodes()`, a constant
+`false` outside the flow module; lavapipe still inlined the polar cap
+walk they call before folding it, and `ribbon-chords` peaked at 240 MiB
+(after the first frame) instead of 199 MiB. They are now hooks of the end
+placement fragments (`ribbon_edge_at`, `ribbon_flow_node_cross`): 198 MiB
+below.
+
+Scenes of `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`: the earlier ones as described
+above (#645, #649, #752), `bars-flat`, `radar-labels` and `box-plots`
+for the bar module; new: `track-compressed`, the `track-genomic` line on
+an axis keeping two intervals of each segment, and `flow-sankey`, a
+Sankey of 200 named nodes in four stages and 3,000 links in their
+source's colour. Lavapipe (Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`,
+release, 480 × 360), before and after alternating, each in a fresh
+process, medians (min–max) of five runs, measured on 2026-12-26. The
+container was busy during this run (the `track-linear` control spans
+0.68–1.07 s for one binary), so the times overlap throughout; the peak
+memory, which does not vary with load, is the comparison to read.
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame | RSS at the end |
+|---|---:|---:|---:|---:|---:|
+| `track-linear`, before | 0.827 s (0.684–0.895) | 0.558 s (0.422–0.800) | 0.671 s (0.347–0.725) | 139 MiB (139–139) | 169 MiB (168–169) |
+| `track-linear`, after | 0.882 s (0.831–1.065) | 0.563 s (0.427–0.689) | 0.761 s (0.442–0.930) | 138 MiB (138–139) | 170 MiB (169–170) |
+| `track-genomic`, before | 0.992 s (0.731–1.265) | 0.546 s (0.421–0.672) | 0.483 s (0.342–0.546) | 142 MiB (141–142) | 168 MiB (168–170) |
+| `track-genomic`, after | 1.002 s (0.734–1.231) | 0.656 s (0.441–0.854) | 0.573 s (0.328–1.218) | 142 MiB (142–143) | 171 MiB (170–171) |
+| `track-compressed`, after | 1.052 s (0.958–1.439) | 0.650 s (0.518–0.708) | 0.548 s (0.378–0.622) | 144 MiB (144–145) | 173 MiB (172–174) |
+| `genes-genomic`, before | 1.301 s (0.902–1.564) | 0.842 s (0.682–1.473) | 0.626 s (0.480–0.944) | 142 MiB (141–142) | 178 MiB (177–180) |
+| `genes-genomic`, after | 1.059 s (0.764–1.275) | 1.024 s (0.689–1.245) | 0.723 s (0.459–0.956) | 144 MiB (144–144) | 181 MiB (180–181) |
+| `bars-flat`, before | 0.829 s (0.623–1.454) | 0.666 s (0.547–0.932) | 0.570 s (0.442–0.915) | 139 MiB (138–139) | 168 MiB (168–169) |
+| `bars-flat`, after | 1.144 s (0.740–1.240) | 0.779 s (0.570–0.919) | 0.586 s (0.463–0.846) | 139 MiB (138–139) | 168 MiB (168–169) |
+| `radar-labels`, before | 3.834 s (2.839–5.283) | 3.497 s (2.534–4.667) | 2.365 s (1.785–2.953) | 190 MiB (188–190) | 228 MiB (227–229) |
+| `radar-labels`, after | 4.019 s (2.786–4.294) | 3.209 s (3.039–3.724) | 2.025 s (1.911–2.477) | 190 MiB (189–190) | 228 MiB (226–230) |
+| `box-plots`, before | 1.279 s (0.856–1.501) | 0.881 s (0.756–1.364) | 0.847 s (0.614–1.053) | 146 MiB (146–146) | 189 MiB (189–189) |
+| `box-plots`, after | 1.110 s (0.949–1.715) | 0.959 s (0.797–1.185) | 0.858 s (0.754–0.992) | 146 MiB (145–147) | 189 MiB (188–190) |
+| `ribbon-bands`, before | 0.829 s (0.748–0.921) | 0.600 s (0.515–0.820) | 0.643 s (0.498–0.854) | 160 MiB (160–160) | 190 MiB (190–190) |
+| `ribbon-bands`, after | 0.955 s (0.619–0.992) | 0.592 s (0.560–1.000) | 0.630 s (0.495–0.771) | 160 MiB (160–161) | 190 MiB (190–191) |
+| `ribbon-genomic`, before | 0.734 s (0.702–1.157) | 0.660 s (0.574–0.880) | 0.695 s (0.636–0.837) | 161 MiB (161–162) | 192 MiB (192–192) |
+| `ribbon-genomic`, after | 0.848 s (0.710–1.089) | 0.721 s (0.596–0.963) | 0.643 s (0.550–0.687) | 163 MiB (163–163) | 194 MiB (194–194) |
+| `ribbon-chords`, before | 1.448 s (1.311–1.681) | 1.316 s (1.243–1.871) | 1.641 s (1.376–2.326) | 198 MiB (197–198) | 253 MiB (253–254) |
+| `ribbon-chords`, after | 1.788 s (1.342–1.982) | 1.543 s (1.216–1.906) | 1.519 s (1.390–2.383) | 198 MiB (198–199) | 254 MiB (254–255) |
+| `flow-sankey`, after | 1.103 s (0.855–1.282) | 0.828 s (0.681–1.203) | 0.997 s (0.987–1.233) | 154 MiB (153–154) | 186 MiB (186–187) |
+
+Chromium with SwiftShader (headed under Xvfb, `--use-angle=vulkan
+--enable-unsafe-swiftshader`, 800 × 500), the GPU process's peak RSS
+sampled every 0.1 s, medians (min–max) of three runs alternating. For
+`ribbon-chords` a third build, this branch merged with the 0.20 batch
+(#817), separates the batch's own effect.
+
+| Scene | First frame | Later frame | First pick | GPU process peak RSS |
+|---|---:|---:|---:|---:|
+| `track-genomic`, before | 2611 ms (2597–2657) | 681 ms (679–752) | 1062 ms (1006–1175) | 436 MiB (430–436) |
+| `track-genomic`, after (merged) | 2638 ms (2568–2716) | 690 ms (620–716) | 1193 ms (1132–1226) | 437 MiB (435–443) |
+| `track-compressed`, after (merged) | 2799 ms (2666–2825) | 663 ms (642–708) | 1474 ms (1218–1593) | 445 MiB (443–450) |
+| `ribbon-chords`, before | 4261 ms (4231–4334) | 2515 ms (2489–2647) | 5672 ms (5449–5772) | 569 MiB (565–577) |
+| `ribbon-chords`, after | 4094 ms (3920–4695) | 2568 ms (2548–2606) | 5904 ms (5803–6133) | 554 MiB (552–557) |
+| `ribbon-chords`, after (merged) | 4306 ms (3834–4423) | 2584 ms (2297–2923) | 5862 ms (5839–6934) | 578 MiB (571–588) |
+
+Reading: a genomic chart without a compressed axis compiles and draws as
+before; its first pick on SwiftShader is within the spread
+(pick_nearest_genomic is 3.3 KB larger in WGSL, the override off). A
+compressed axis costs its own pipelines once: on SwiftShader about
++160 ms first frame and +280 ms first pick over the same chart
+uncompressed, +8 MiB peak. The chord scene's first pick on SwiftShader is
+232 ms (4%) slower after this branch alone, outside the before spread:
+the ribbon module carries the flow hooks (+1.3 KB of WGSL). That is the
+one regression left and needs the maintainer's approval.

@@ -360,11 +360,9 @@ pub(in crate::renderer) fn series_on_genomic_axis(
         && (series.x_segment_column.is_some() || series.y_segment_column.is_some())
 }
 
-/// Whether `series` is a ribbon whose intervals run along a genomic axis
-/// (#649, #645): its ends name segment columns, which validation accepts
-/// only for a genomic axis. Always `false` without both features.
 /// Whether `series` is a ribbon series placed by a flow (#678): it draws
 /// through the flow ribbon module.
+#[cfg_attr(not(feature = "ribbon"), allow(dead_code))]
 pub(in crate::renderer) fn ribbon_is_flow(series: &crate::data_config::SeriesConfig) -> bool {
     cfg!(feature = "ribbon")
         && series
@@ -373,6 +371,9 @@ pub(in crate::renderer) fn ribbon_is_flow(series: &crate::data_config::SeriesCon
             .is_some_and(|ribbon| ribbon.flow.is_some())
 }
 
+/// Whether `series` is a ribbon whose intervals run along a genomic axis
+/// (#649, #645): its ends name segment columns, which validation accepts
+/// only for a genomic axis. Always `false` without both features.
 pub(in crate::renderer) fn ribbon_on_genomic_axis(
     series: &crate::data_config::SeriesConfig,
 ) -> bool {
