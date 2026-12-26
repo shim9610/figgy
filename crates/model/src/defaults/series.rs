@@ -438,6 +438,9 @@ pub(crate) fn field_fill_config() -> FieldFillConfig {
         mode: FillMode::Continuous,
         shading: Shading::Flat,
         opacity: 1.0,
+        cell_border: None,
+        cell_gaps: None,
+        outlined_cells: None,
     }
 }
 

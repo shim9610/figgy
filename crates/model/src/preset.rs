@@ -1098,6 +1098,9 @@ mod tests {
             mode: FillMode::Continuous,
             shading: Shading::Flat,
             opacity: 1.0,
+            cell_border: None,
+            cell_gaps: None,
+            outlined_cells: None,
         };
         let contour = || ContourConfig {
             levels: vec![1.0],

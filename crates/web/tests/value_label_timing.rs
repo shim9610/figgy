@@ -324,6 +324,7 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "rgb-image" => image_scene(config, false),
         "channel-image" => image_scene(config, true),
         "contours-mercator" => contours(config),
+        "heatmap-cells" | "heatmap-styled" => heatmap(name, config),
         "cells" => cells(config),
         "polygon-ring" => polygon_ring(config),
         "xy" => xy(config),
@@ -655,6 +656,37 @@ fn contours(mut config: Config) -> (Config, Vec<SeriesConfig>) {
         ),
     );
     (config, vec![series])
+}
+
+/// The `heatmap-cells` scene (#827): the `hexbin` scene's columns as a
+/// rectangular heat map of cell centres; `heatmap-styled` adds a border, a
+/// gap after every tenth column and row, and 50 outlined cells.
+fn heatmap(name: &str, config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{FieldSeries, GridLayout, MatrixOrientation, MatrixRef};
+    let (config, mut series) = hexbin(config);
+    let field = &mut series[0];
+    if let DataRenderType::Field(FieldSeries { matrix, fill, .. }) = &mut field.render_type {
+        *matrix = MatrixRef::new(matrix.columns.clone(), MatrixOrientation::ColumnsAreX)
+            .with_grid_layout(GridLayout::Centers);
+        if name == "heatmap-styled"
+            && let Some(plain) = fill.take()
+        {
+            use renderer::data_config::{CellBorder, CellGaps, CellOutlines};
+            let every_tenth = |n: usize| (9..n as u32).step_by(10).collect();
+            let cells = (0..50u32).map(|k| [k * 4, k % 20]).collect();
+            *fill = Some(
+                plain
+                    .with_cell_border(Some(CellBorder::new(Color::WHITE, 1.0)))
+                    .with_cell_gaps(Some(CellGaps::new(
+                        every_tenth(HEX_COLS),
+                        every_tenth(HEX_ROWS),
+                        3.0,
+                    )))
+                    .with_outlined_cells(Some(CellOutlines::new(cells, Color::BLACK, 2.0))),
+            );
+        }
+    }
+    (config, series)
 }
 
 /// The `tree` scene's tree (#646): a balanced binary tree of 512 leaves
@@ -1492,7 +1524,7 @@ async fn first_frame_and_first_pick() {
             .upsert_row_set("hl", js_sys::Uint32Array::from(&rows[..]))
             .unwrap();
     }
-    if name == "hexbin" {
+    if matches!(name, "hexbin" | "heatmap-cells" | "heatmap-styled") {
         for (k, (id, values)) in hex_columns().into_iter().enumerate() {
             if lanes == "f32" || (lanes == "mixed" && k % 2 == 1) {
                 let values: Vec<f32> = values.iter().map(|&v| v as f32).collect();

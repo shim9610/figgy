@@ -974,7 +974,7 @@ thread_local! {
 }
 
 /// The precise pipelines (`TargetPipelines::precise`, #341).
-pub(in crate::renderer) const PRECISE_PIPELINES: usize = 58;
+pub(in crate::renderer) const PRECISE_PIPELINES: usize = 59;
 
 /// One of a target's precise (unstyled) pipelines (`TargetPipelines::precise`,
 /// #341): the one table that frame preparation, the prewarm and the format
@@ -1074,11 +1074,14 @@ pub(in crate::renderer) enum PrecisePipeline {
     RangeBarPolar = 56,
     /// The picked polar range bar's ring.
     RangeBarPolarSelection = 57,
+    /// A heat map with a cell style (#827): the field quad through
+    /// `fs_field_cell_style`, so a plain heat map compiles none of it.
+    FieldCellStyle = 58,
 }
 
 // `TargetPipelines::precise` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(PrecisePipeline::RangeBarPolarSelection as usize + 1 == PRECISE_PIPELINES);
+const _: () = assert!(PrecisePipeline::FieldCellStyle as usize + 1 == PRECISE_PIPELINES);
 
 impl PrecisePipeline {
     /// Every kind, in the order the prewarm creates them.
@@ -1141,6 +1144,7 @@ impl PrecisePipeline {
         Self::CategoryBarLetter,
         Self::RangeBarPolar,
         Self::RangeBarPolarSelection,
+        Self::FieldCellStyle,
     ];
 
     /// The prewarm's progress stage for this kind (#299).
@@ -1201,6 +1205,7 @@ impl PrecisePipeline {
             Self::VectorEdgesSelection => "selected network edge",
             Self::TreeColored => "tree edges by node colour",
             Self::TreeLeader => "tree tip leaders",
+            Self::FieldCellStyle => "heat map cell style",
             Self::TileMatrix => "tile matrix",
             Self::TileMatrixSelection => "selected tile matrix entry",
             Self::CategoryBarLetter => "letter bars",
@@ -1267,6 +1272,7 @@ impl PrecisePipeline {
             Self::VectorEdgesSelection => "figgy vector edges selection pipeline",
             Self::TreeColored => "figgy tree coloured edge pipeline",
             Self::TreeLeader => "figgy tree tip leader pipeline",
+            Self::FieldCellStyle => "figgy field cell style pipeline",
             Self::TileMatrix => "figgy tile matrix pipeline",
             Self::TileMatrixSelection => "figgy selected tile matrix entry pipeline",
             Self::CategoryBarLetter => "figgy letter bar pipeline",
@@ -1314,6 +1320,7 @@ impl PrecisePipeline {
                 || !matches!(
                     self,
                     Self::Field
+                        | Self::FieldCellStyle
                         | Self::Contour
                         | Self::ContourLabelled
                         | Self::FieldSelection
@@ -1411,6 +1418,7 @@ impl PrecisePipeline {
             | Self::ValueLabelRange
             | Self::ValueLabelRangeSelection => "bar_value_label",
             Self::Field => "field",
+            Self::FieldCellStyle => "field_cell_style",
             Self::VectorPoints => "vector_points",
             Self::VectorPath => "vector_path",
             Self::VectorGrid => "vector_grid",
@@ -2024,6 +2032,12 @@ pub(super) fn create_precise_pipeline(
             )
         }
         K::Field => field(shaders.field(), style_bgl, None, ("vs_main", "fs_main")),
+        K::FieldCellStyle => field(
+            shaders.field(),
+            style_bgl,
+            None,
+            ("vs_main", "fs_field_cell_style"),
+        ),
         K::Contour => field(shaders.field(), style_bgl, None, ("vs_main", "fs_contour")),
         K::ContourLabelled => field(
             shaders.field(),

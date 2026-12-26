@@ -1117,6 +1117,15 @@ fn series_data_pick_kernels(
         use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
         needed = Set::EMPTY.with(K::RibbonGenomic);
     }
+    // A heat map with a cell style picks its cells through its own entry
+    // (#827), so a plain heat map's kernel compiles none of it.
+    if primitives.field
+        && crate::renderer::series::extract_field_fill(&cfg.render_type)
+            .is_some_and(|fill| fill.has_cell_style())
+    {
+        use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
+        needed = Set::EMPTY.with(K::FieldContour).with(K::FieldCellStyle);
+    }
     let placed = primitives.category_bars
         || primitives.box_plot
         || primitives.range_bars

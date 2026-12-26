@@ -179,6 +179,10 @@ impl Renderer {
             z_min: bound(bar.axis.min),
             z_max: bound(bar.axis.max),
             image: [0; 4],
+            cell: [0; 4],
+            cell_px: [0.0; 4],
+            border_color: [0.0; 4],
+            outline_color: [0.0; 4],
         };
         let size = (draw.target.width(), draw.target.height());
         let data_rect = config.data_area().map_err(|_| StreamError::InvalidRange)?.0;

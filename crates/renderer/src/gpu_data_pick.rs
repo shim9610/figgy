@@ -112,6 +112,9 @@ pub(crate) enum GpuDataPickGeometry {
         charge: SharedCharge,
         has_fill: bool,
         has_contour: bool,
+        /// The fill has a cell style (#827): its cells pick through
+        /// [`DataPickKernel::FieldCellStyle`].
+        cell_style: bool,
         contour_width_px: f32,
         /// The fill's premultiplied `nan_color` (the fill's group-1 style),
         /// so the cell pick sees the colour the fill paints.
@@ -666,10 +669,13 @@ pub(crate) enum DataPickKernel {
     /// Polar range bars on a genomic value axis (#666, #645): the polar
     /// entry of the genomic range bar module.
     RangeBarPolarGenomic,
+    /// The cells of a heat map with a cell style (#827): `pick_field_cell`
+    /// with the gap test, so a plain heat map's kernel compiles none of it.
+    FieldCellStyle,
 }
 
 impl DataPickKernel {
-    pub(crate) const ALL: [Self; 38] = [
+    pub(crate) const ALL: [Self; 39] = [
         Self::Histogram,
         Self::FieldContour,
         Self::FieldCell,
@@ -708,6 +714,7 @@ impl DataPickKernel {
         Self::ReduceVectorEdge,
         Self::RangeBarPolar,
         Self::RangeBarPolarGenomic,
+        Self::FieldCellStyle,
     ];
 
     /// The second pass that folds this body kernel's workgroup partials
@@ -773,6 +780,7 @@ impl DataPickKernel {
             Self::Histogram => "pick_histogram_bin",
             Self::FieldContour => "pick_field_contour",
             Self::FieldCell => "pick_field_cell",
+            Self::FieldCellStyle => "pick_field_cell_style",
             Self::VectorCell => "pick_vector_cell",
             Self::CategoryBar => "pick_category_bar",
             Self::BoxPlot => "pick_box_plot",
@@ -814,6 +822,7 @@ impl DataPickKernel {
             Self::Histogram => "figgy histogram data pick pipeline",
             Self::FieldContour => "figgy field contour data pick pipeline",
             Self::FieldCell => "figgy field cell data pick pipeline",
+            Self::FieldCellStyle => "figgy field cell style data pick pipeline",
             Self::VectorCell => "figgy vector grid data pick pipeline",
             Self::CategoryBar => "figgy category bar data pick pipeline",
             Self::BoxPlot => "figgy box plot data pick pipeline",
@@ -869,7 +878,7 @@ impl DataPickKernel {
             | Self::ReduceHistogram
             | Self::ReduceCategory
             | Self::ReduceValueLabels => crate::data_render::BAR_SHADER_BY_SET.of(set).source(),
-            Self::FieldContour | Self::FieldCell => {
+            Self::FieldContour | Self::FieldCell | Self::FieldCellStyle => {
                 crate::data_render::FIELD_SHADER_BY_SET.of(set).source()
             }
             Self::VectorCell => crate::data_render::vector::assemble_by_set(
@@ -1434,9 +1443,9 @@ impl DataPickKernels {
             };
             let (layout, module) = match kernel {
                 DataPickKernel::Histogram => (&bundle.histogram_layout, &bundle.bar),
-                DataPickKernel::FieldContour | DataPickKernel::FieldCell => {
-                    (&bundle.field_layout, &bundle.field)
-                }
+                DataPickKernel::FieldContour
+                | DataPickKernel::FieldCell
+                | DataPickKernel::FieldCellStyle => (&bundle.field_layout, &bundle.field),
                 DataPickKernel::VectorCell => (&bundle.vector_layout, &bundle.vector_grid),
                 DataPickKernel::CategoryBar
                 | DataPickKernel::BoxPlot
@@ -1647,6 +1656,7 @@ impl DataPickKernels {
             let compilation_options = match kernel {
                 DataPickKernel::FieldContour
                 | DataPickKernel::FieldCell
+                | DataPickKernel::FieldCellStyle
                 | DataPickKernel::VectorCell
                 | DataPickKernel::StreamReduceData
                 | DataPickKernel::StreamReducePoint => wgpu::PipelineCompilationOptions::default(),
@@ -2530,6 +2540,7 @@ impl DataPickPipelineBundle {
                     charge,
                     has_fill,
                     has_contour,
+                    cell_style,
                     contour_width_px,
                     nan_color_premul,
                     label,
@@ -2561,6 +2572,7 @@ impl DataPickPipelineBundle {
                             field_bg,
                             label_gap,
                             kernels.ensure(self, DataPickKernel::FieldContour)?.clone(),
+                            cell_style,
                         ),
                     )
                 }
@@ -2823,6 +2835,7 @@ impl DataPickPipelineBundle {
             let kernel = match &kind {
                 #[cfg(feature = "bar")]
                 PreparedKind::Histogram(_) => DataPickKernel::Histogram,
+                PreparedKind::Field(.., true) => DataPickKernel::FieldCellStyle,
                 PreparedKind::Field(..) => DataPickKernel::FieldCell,
                 PreparedKind::VectorGrid(_) => DataPickKernel::VectorCell,
                 #[cfg(feature = "bar")]
@@ -2904,7 +2917,7 @@ impl DataPickPipelineBundle {
                     PreparedKind::Histogram(style_map) => {
                         pass.set_bind_group(2, style_map, &[]);
                     }
-                    PreparedKind::Field(field_bg, label_gap, contour) => {
+                    PreparedKind::Field(field_bg, label_gap, contour, _) => {
                         // The contour first; the cell dispatch below reads
                         // its candidate and keeps it when it is valid.
                         pass.set_pipeline(contour);
@@ -3286,7 +3299,14 @@ enum PreparedKind {
     Histogram(wgpu::BindGroup),
     /// The field and label gap groups, and the contour kernel
     /// dispatched before the cell kernel.
-    Field(wgpu::BindGroup, wgpu::BindGroup, wgpu::ComputePipeline),
+    /// The field group, the label gap group, the contour kernel and whether
+    /// the cells pick through the cell style's kernel (#827).
+    Field(
+        wgpu::BindGroup,
+        wgpu::BindGroup,
+        wgpu::ComputePipeline,
+        bool,
+    ),
     VectorGrid(wgpu::BindGroup),
     #[cfg(feature = "bar")]
     CategoryBars(crate::data_render::CategoryBarData),

@@ -232,6 +232,7 @@ rule_kinds! {
         CategoryOrderSeries => "only tile matrix, category bar and tree series are drawn on an axis with a category order (a tree's on its leaf axis)",
         CategoryOrderGroups => "an axis with a category order has no category groups",
         StreamedTileMatrix => "tile matrix series require GPU-resident columns; streamed sources are not supported",
+        StreamedHeatmapCellStyle => "a heat map's cell borders, gaps and outlines require GPU-resident columns; streamed sources are not supported",
         AxisUnitTimestamp => "an axis with timestamp labels cannot have a unit",
         AxisUnitCategorical => "a categorical axis cannot have a unit",
         SeriesIdEmpty => "series_id must not be empty",
@@ -413,6 +414,8 @@ rule_kinds! {
         StemsWithoutMarkers => "stems are drawn with markers",
         FieldNothingDrawn => "a field draws a fill, contour lines or both",
         FieldSurfaceWithoutFill => "a surface look needs the field's fill",
+        HeatmapCellStyle => "a heat map's cell border and outline are 0..=64 logical pixels wide, its gaps 0..=64, its colours have every channel in 0..=1, and its gap and outline lists are strictly increasing",
+        HeatmapCellStyleLattice => "cell borders, gaps and outlines are drawn on a flat-shaded heat map of rectangular cells on a flat, rectangular chart",
         XyWireNothingDrawn => "an xy series draws markers or a line",
         StreamlineArrows => "streamline arrows need a finite spacing_px > 0, finite non-negative head_length_px and head_width_px, and spacing_px >= head_length_px",
         StreamlineInterpolation => "streamlines are polylines: the line interpolation must be Linear",
@@ -2515,6 +2518,18 @@ mod tests {
             (
                 RuleKind::FieldSurfaceWithoutFill,
                 "a surface look needs the field's fill",
+            ),
+            (
+                RuleKind::StreamedHeatmapCellStyle,
+                "a heat map's cell borders, gaps and outlines require GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::HeatmapCellStyle,
+                "a heat map's cell border and outline are 0..=64 logical pixels wide, its gaps 0..=64, its colours have every channel in 0..=1, and its gap and outline lists are strictly increasing",
+            ),
+            (
+                RuleKind::HeatmapCellStyleLattice,
+                "cell borders, gaps and outlines are drawn on a flat-shaded heat map of rectangular cells on a flat, rectangular chart",
             ),
             (
                 RuleKind::XyWireNothingDrawn,

@@ -1722,6 +1722,29 @@ export interface FiggyFieldFillConfig {
     mode: FiggyFillMode;
     shading: FiggyShading;
     opacity: number;
+    /** A line along every cell edge (#827). */
+    cell_border?: FiggyCellBorder | null;
+    /** Clear bands after chosen cells along x and y (#827). */
+    cell_gaps?: FiggyCellGaps | null;
+    /** Outlines inside chosen `[x, y]` cells (#827). */
+    outlined_cells?: FiggyCellOutlines | null;
+}
+
+export interface FiggyCellBorder {
+    color: FiggyColor;
+    width: number;
+}
+
+export interface FiggyCellGaps {
+    after_x?: number[];
+    after_y?: number[];
+    width: number;
+}
+
+export interface FiggyCellOutlines {
+    cells: [number, number][];
+    color: FiggyColor;
+    width: number;
 }
 
 export interface FiggyHistogramSeries {
