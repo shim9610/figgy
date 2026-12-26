@@ -379,3 +379,21 @@ fn the_table_round_trips_through_the_config() {
     let back: renderer::Config = serde_json::from_str(&json).unwrap();
     assert_eq!(back.annotations, chart.config().annotations);
 }
+
+/// A table at the largest allowed font exports at 2x: the rule reads the
+/// stored sizes, not the scaled ones.
+#[test]
+fn a_large_font_table_exports_at_2x() {
+    let mut r = renderer();
+    let mut t = at_risk(10.0);
+    t.style.font_size = 160.0;
+    t.style.line_gap = 1024.0;
+    t.offset = 4096.0;
+    let mut t2 = at_risk(10.0);
+    t2.style.font_size = 160.0;
+    let chart = chart(vec![table(t), table(t2)], LayoutState::Fixed);
+    r.register_chart(chart.config().clone(), Vec::new())
+        .expect("the stored sizes are in range");
+    let img = export(&mut r, &chart, 2.0);
+    assert_eq!(img.width, 2 * WIDTH);
+}
