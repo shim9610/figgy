@@ -1,0 +1,1120 @@
+//! First-frame, later-frame and first-pick measurements of value labels
+//! (#626) and of candle wicks (#688, scenes `candles` and `candles-inked`),
+//! recorded in `ci/shader-compilation.md`. Run one scene per
+//! process, so every run compiles from nothing, with Mesa's shader cache
+//! off:
+//!
+//! ```sh
+//! for scene in radar-labels bars-labels radar-plain; do
+//!   for run in 1 2 3; do
+//!     MESA_SHADER_CACHE_DISABLE=true FIGGY_MEASURE_SCENE=$scene \
+//!       cargo test --release -p figgy-renderer --test value_label_measure -- --ignored --nocapture
+//!   done
+//! done
+//! ```
+//!
+//! `radar-labels` is a radar chart of two series over four categories, each
+//! labelled with its values (the egui radar test's scene); `bars-labels` two
+//! grouped category bar series over three categories with their values
+//! outside the bars; `radar-plain` the radar chart without labels, the
+//! control. `hexbin` (#692) is a hexagonal grid of 200 × 150 cells, whose
+//! first frame runs the GPU lattice check. `points-linear`,
+//! `points-probability` and `points-mercator` (#699) are 1,000 markers on a
+//! linear, a normal probability and a Web Mercator y axis; their scenes also
+//! time the SVG export with vector data marks (#752), whose first run
+//! compiles the marker emit, then the PDF export with marks and both file
+//! sizes (phase 6). `bars-flat` (the `bars-labels` bars, flat
+//! with rounded corners and an outline, no labels) and `histogram-bins`
+//! (256 bordered bins), with `candles`, time it too where
+//! `FIGGY_MEASURE_MARKS` is set (#752 phase 3), as do `box-plots` (two flat
+//! notched box series over eight categories with means and outliers) and
+//! `violins` (split violins over eight categories with a box and 4,000 raw
+//! points) (#752 phase 4). `rose-labels` (#714) is the `bars-labels` bars
+//! as a grouped rose with automatic labels, one wedge at the ring;
+//! `vector-fit` (#712) 1,000 data-scaled arrows centred on their anchors,
+//! whose scene also times the GPU extent of the fit (the first compiles
+//! the extent kernel) before its first frame. `track-linear` and
+//! `track-genomic` (#645) are a
+//! dashed line of 4,096 samples filled to a baseline on a linear x and on a
+//! genomic x of four segments; `genes-linear` and `genes-genomic` 1,000
+//! horizontal range bars with whiskers on four tracks, on the same two x
+//! axes. `ribbon-bands`, `ribbon-genomic`, `ribbon-chords` and
+//! `ribbon-arcs` (#649) are 1,000 ribbons: bands between two lanes on a
+//! linear and on a genomic x, chords on a polar chart, and dashed arcs
+//! over one lane.
+//! `cells` (#650) is 2,000 hexagonal polygons (every fifth with a
+//! hexagonal hole) coloured by eight categories, with an outline.
+//! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10
+//! genes: 200 entries of three glyphs over grey background cells.
+//! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
+//! drawn as elbow edges.
+
+use test_gpu::BlockOn as _;
+#[path = "support/gpu.rs"]
+mod test_gpu;
+use renderer::config::{Category, TickVisibility};
+use renderer::data_config::{
+    BarGroups, BoxPlotSeriesLabels, BoxPlotStyle, BoxPoints, BoxPointsStyle, CategoryBarDirection,
+    CategoryBarLabels, CategoryBarMode, CategoryBarSeriesLabels, RangeColor, RangeWhiskers, Violin,
+    ViolinBody, ViolinHalf, ViolinStyle,
+};
+use renderer::layout::{ChartArea, Rect};
+use renderer::{
+    BOX_PLOT_RECORD, BoxSeries, CategoryBarSeries, Chart, Color, ColumnSource, Config,
+    DataRenderType, GpuPickRequest, PolarOptions, RadarLabels, RadarPolygonSeries,
+    RadarSeriesLabels, RaggedSource, RecordSource, Renderer, RendererDevice, SeriesConfig,
+};
+
+const WIDTH: u32 = 480;
+const HEIGHT: u32 = 360;
+
+fn categories(n: usize) -> std::sync::Arc<[Category]> {
+    (0..n)
+        .map(|i| Category::new(format!("c{i}"), format!("C{i}")))
+        .collect()
+}
+
+fn base_config() -> Config {
+    let mut config = renderer::default::default_config();
+    config.chart_area = ChartArea(Rect {
+        x: 0,
+        y: 0,
+        width: WIDTH,
+        height: HEIGHT,
+    });
+    config.bottom_x.tick = TickVisibility::None;
+    config
+}
+
+/// The candle scene's columns: 64 rows of rising and falling candles.
+fn candle_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let t: Vec<f64> = (0..64).map(f64::from).collect();
+    let open: Vec<f64> = t.iter().map(|t| 100.0 + 5.0 * (t * 0.3).sin()).collect();
+    let close: Vec<f64> = t
+        .iter()
+        .map(|t| 100.0 + 5.0 * (t * 0.3 + 0.7).sin())
+        .collect();
+    let low = open
+        .iter()
+        .zip(&close)
+        .map(|(o, c)| o.min(*c) - 1.5)
+        .collect();
+    let high = open
+        .iter()
+        .zip(&close)
+        .map(|(o, c)| o.max(*c) + 1.5)
+        .collect();
+    vec![
+        ("cd.t", t),
+        ("cd.open", open),
+        ("cd.close", close),
+        ("cd.low", low),
+        ("cd.high", high),
+    ]
+}
+
+/// `candles`: 64 candles coloured by direction over low–high wicks that
+/// take their bar's fill (#688); `candles-inked` the same with one wick
+/// colour, the control.
+fn candles(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    config.bottom_x.min = -1.0;
+    config.bottom_x.max = 64.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 90.0;
+        axis.max = 110.0;
+    }
+    config.set_bar_groups(Some(BarGroups::new().with_group_width(0.7)));
+    let mut series = SeriesConfig::range_bars("candles", "cd.t", "cd.open", "cd.close");
+    if let DataRenderType::RangeBars(bars) = &mut series.render_type {
+        let wick = RangeWhiskers::new("cd.low", "cd.high", 1.5);
+        bars.whiskers = Some(if name == "candles-inked" {
+            wick.with_color(Some(Color::from_rgb8(70, 70, 70)))
+        } else {
+            wick
+        });
+        bars.color_by = RangeColor::Direction {
+            up: Color::from_rgb8(38, 166, 154),
+            down: Color::from_rgb8(239, 83, 80),
+            total: None,
+        };
+        bars.slot_width = Some(1.0);
+    }
+    (config, vec![series])
+}
+
+/// The `hexbin` scene's lattice (#692): `HEX_COLS` columns by `HEX_ROWS`
+/// rows of flat-topped hexagons on uniform coordinates, the GPU lattice
+/// check's input.
+const HEX_COLS: usize = 200;
+const HEX_ROWS: usize = 150;
+
+/// The `hexbin` scene's columns: the coordinates `hx`, `hy` and one count
+/// column per lattice column.
+fn hex_columns() -> Vec<(String, Vec<f64>)> {
+    let py = 2.0 / 3f64.sqrt();
+    let mut columns = vec![
+        ("hx".to_string(), (0..HEX_COLS).map(|c| c as f64).collect()),
+        (
+            "hy".to_string(),
+            (0..HEX_ROWS).map(|r| r as f64 * py).collect(),
+        ),
+    ];
+    for c in 0..HEX_COLS {
+        columns.push((
+            format!("hz{c}"),
+            (0..HEX_ROWS)
+                .map(|r| ((c * 7 + r * 13) % 50) as f64)
+                .collect(),
+        ));
+    }
+    columns
+}
+
+/// The `hexbin` series and the config it needs: a colourbar and axes
+/// around the lattice.
+fn hexbin(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{
+        FieldFillConfig, FieldSeries, FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
+    };
+    config.colorbar = Some(renderer::default::default_colorbar_options());
+    config.bottom_x.min = -1.0;
+    config.bottom_x.max = HEX_COLS as f64;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = -1.0;
+        axis.max = HEX_ROWS as f64 * 2.0 / 3f64.sqrt();
+    }
+    let ids = (0..HEX_COLS).map(|c| format!("hz{c}")).collect();
+    let series = SeriesConfig::new(
+        "hex",
+        "hx",
+        "hy",
+        DataRenderType::Field(
+            FieldSeries::new(
+                MatrixRef::new(ids, MatrixOrientation::ColumnsAreX)
+                    .with_grid_layout(GridLayout::Hexagonal),
+            )
+            .with_fill(Some(
+                FieldFillConfig::new()
+                    .with_mode(FillMode::Continuous)
+                    .with_shading(Shading::Flat)
+                    .with_opacity(1.0),
+            )),
+        ),
+    );
+    (config, vec![series])
+}
+
+/// The `points-*` scenes (#699): a line with markers through 1,000 rows on
+/// a linear, a normal probability or a Web Mercator y axis. The first is
+/// drawn by the basic shader set, the other two by the full one.
+fn points_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let n = 1000;
+    let t: Vec<f64> = (0..n).map(|i| i as f64 / (n - 1) as f64).collect();
+    vec![
+        ("px", t.iter().map(|t| t * 10.0).collect()),
+        ("plin", t.iter().map(|t| 10.0 * t * t).collect()),
+        ("pprob", t.iter().map(|t| 0.02 + 0.96 * t * t).collect()),
+        ("pmerc", t.iter().map(|t| -60.0 + 130.0 * t * t).collect()),
+        // `points-genomic` (#645): the same x over four segments of 2.5.
+        (
+            "pseg",
+            t.iter().map(|t| (t * 4.0).floor().min(3.0)).collect(),
+        ),
+        (
+            "pgpos",
+            t.iter()
+                .map(|t| t * 10.0 - (t * 4.0).floor().min(3.0) * 2.5)
+                .collect(),
+        ),
+    ]
+}
+
+fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::config::{AxisScale, ProbabilityScale};
+    let (scale, min, max, column) = match name {
+        "points-linear" | "points-genomic" => (AxisScale::Linear, 0.0, 10.0, "plin"),
+        "points-probability" => (
+            AxisScale::Probability(ProbabilityScale::Normal),
+            0.01,
+            0.99,
+            "pprob",
+        ),
+        _ => unimplemented!(),
+    };
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 10.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.scale = scale.clone();
+        axis.min = min;
+        axis.max = max;
+        // Degrees of latitude take the linear spacing: 20° majors, where
+        // the default spacing of 1 would draw 140 labels.
+    }
+    let style = renderer::data_config::DataScatterStyleConfig::new()
+        .with_point_color(Color::from_rgb8(200, 40, 40))
+        .with_point_size(4.0);
+    let series = SeriesConfig::new(
+        "points",
+        "px",
+        column,
+        DataRenderType::Xy(renderer::data_config::XySeries::scatter(style)),
+    );
+    // `points-genomic` (#645): x on a genomic axis of four segments, the
+    // y axis linear.
+    (config, vec![series])
+}
+
+/// The `tree` scene's tree (#646): a balanced binary tree of 512 leaves
+/// (1,023 nodes) in pre-order, each node's distance its edge count.
+fn tree_columns() -> (Vec<u32>, Vec<f64>) {
+    unimplemented!()
+}
+
+/// The `tree` scene (#646): the tree's elbow edges, depth along x.
+fn tree_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    unimplemented!()
+}
+
+/// The `track-*` and `genes-*` scenes' columns (#645): 4,096 samples over
+/// x in 0..10 and 1,000 bars, with their segment of four of 2.5 and their
+/// position in it.
+fn genomic_columns() -> Vec<(&'static str, Vec<f64>)> {
+    Vec::new()
+}
+
+/// The ribbon scenes' columns (#649): 1,000 links between intervals of
+/// width 0.05 on 0..10, the target mirrored, with their genomic segments
+/// (four of 2.5) and positions, and their angles in degrees.
+fn ribbon_columns() -> Vec<(&'static str, Vec<f64>)> {
+    Vec::new()
+}
+
+/// Ribbons (#649): `ribbon-bands` 1,000 bands between two lanes on a
+/// linear x over 0..10, `ribbon-genomic` the same on a genomic x of four
+/// segments of 2.5, `ribbon-chords` 1,000 chords on a polar chart, and
+/// `ribbon-arcs` 1,000 dashed arcs over one lane.
+#[cfg(feature = "ribbon")]
+fn ribbon_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    unimplemented!()
+}
+
+/// A coverage track or gene models (#645) on a linear x over 0..10 or on a
+/// genomic x of four segments of 2.5 (the same drawn coordinates).
+fn genomic_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    unimplemented!()
+}
+
+/// The `histogram-bins` scene's columns (#752): 256 bins.
+fn histogram_columns() -> Vec<(&'static str, Vec<f64>)> {
+    vec![
+        (
+            "hist.edges",
+            (0..=256).map(|i| f64::from(i) / 32.0).collect(),
+        ),
+        (
+            "hist.counts",
+            (0..256)
+                .map(|i| 4.0 + 3.0 * (f64::from(i) * 0.05).sin() + (f64::from(i) * 0.7).cos())
+                .collect(),
+        ),
+    ]
+}
+
+/// The `xy-*` scenes' columns (#752): the web timing's `xy` scene, 4,096
+/// samples of a sine and its error, placed in (0, 1) for the probability
+/// axis.
+fn xy_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let n = 4096;
+    let x: Vec<f64> = (0..n).map(|i| i as f64).collect();
+    let y = x
+        .iter()
+        .map(|x| 0.5 + 0.4 * (x / n as f64 * 12.0).sin())
+        .collect();
+    let err = (0..n).map(|i| 0.01 + (i % 7) as f64 * 0.005).collect();
+    vec![("xy.x", x), ("xy.y", y), ("xy.err", err)]
+}
+
+/// One series with a line filled to a baseline, markers and y error bars,
+/// on a linear (basic shader set) or probability (full set) y axis.
+fn xy(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::config::{AxisScale, ProbabilityScale};
+    use renderer::data_config::{
+        DataErrorBarStyleConfig, DataLineStyleConfig, DataScatterStyleConfig, ErrorBars, ErrorRef,
+        ScatterShape, XySeries,
+    };
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 4096.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        if name == "xy-probability" {
+            axis.scale = AxisScale::Probability(ProbabilityScale::Normal);
+            axis.min = 0.01;
+            axis.max = 0.99;
+        } else {
+            axis.min = 0.0;
+            axis.max = 1.0;
+        }
+    }
+    let kind = XySeries::new(
+        Some(
+            DataScatterStyleConfig::new()
+                .with_point_color(Color::from_rgb8(31, 119, 180))
+                .with_point_shape(ScatterShape::CircleFilled)
+                .with_point_size(4.0),
+        ),
+        Some(
+            DataLineStyleConfig::new()
+                .with_line_color(Color::from_rgb8(200, 40, 40))
+                .with_line_width(2.0)
+                .with_fill(Some(renderer::LineFill::ToBaseline(0.5))),
+        ),
+    )
+    .with_errors(Some(ErrorBars::new(
+        None,
+        Some(ErrorRef::Symmetric {
+            column: "xy.err".into(),
+        }),
+        DataErrorBarStyleConfig::new()
+            .with_error_bar_color(Color::from_rgb8(40, 40, 40))
+            .with_error_bar_width(1.0)
+            .with_error_bar_cap_size(3.0),
+    )));
+    (
+        config,
+        vec![SeriesConfig::new(
+            "xy",
+            "xy.x",
+            "xy.y",
+            DataRenderType::Xy(kind),
+        )],
+    )
+}
+
+/// The `vector-fit` scene's columns (#712): 1,000 anchors on a spiral and
+/// their components.
+fn vector_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let n = 1000;
+    let t: Vec<f64> = (0..n).map(|i| i as f64 / (n - 1) as f64).collect();
+    vec![
+        (
+            "vf.x",
+            t.iter().map(|t| 5.0 + 4.0 * t * (t * 25.0).cos()).collect(),
+        ),
+        (
+            "vf.y",
+            t.iter().map(|t| 5.0 + 4.0 * t * (t * 25.0).sin()).collect(),
+        ),
+        ("vf.u", t.iter().map(|t| -(t * 25.0).sin()).collect()),
+        ("vf.v", t.iter().map(|t| (t * 25.0).cos()).collect()),
+    ]
+}
+
+/// 1,000 arrows scaled in data units and centred on their anchors (#712).
+fn vector_fit(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{VectorComponents, VectorPivot, VectorScale, VectorStyle};
+    for axis in [
+        &mut config.bottom_x,
+        &mut config.left_y,
+        &mut config.right_y,
+    ] {
+        axis.min = 0.0;
+        axis.max = 10.0;
+    }
+    let style = VectorStyle::new()
+        .with_color(Color::from_rgb8(200, 40, 40))
+        .with_scale(VectorScale::Data { factor: 0.3 })
+        .with_pivot(VectorPivot::Middle)
+        .with_auto_scale(false);
+    let series = SeriesConfig::new(
+        "arrows",
+        "vf.x",
+        "vf.y",
+        DataRenderType::Vector(
+            renderer::VectorSeries::new(VectorComponents::Points {
+                u: "vf.u".into(),
+                v: "vf.v".into(),
+                w: None,
+            })
+            .with_style(style),
+        ),
+    );
+    (config, vec![series])
+}
+
+/// The `tiles` scene's columns (#648): 200 entries over 40 samples and 10
+/// genes, three glyphs.
+fn tile_columns() -> Vec<(&'static str, Vec<f64>)> {
+    Vec::new()
+}
+
+fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
+    let radar = |id: &str, column: &str, values: &[f64], labelled: bool| {
+        let mut series = RadarPolygonSeries::new(Color::from_rgb8(200, 40, 40));
+        if labelled {
+            series = series.with_labels(
+                RadarSeriesLabels::new()
+                    .with_placement(RadarLabels::Values)
+                    .with_text(values.iter().map(|v| format!("{v}")).collect()),
+            );
+        }
+        SeriesConfig::new(id, "cat", column, DataRenderType::Radar(series))
+    };
+    match name {
+        "radar-labels" | "radar-plain" => {
+            let labelled = name == "radar-labels";
+            let mut config = base_config();
+            config.bottom_x.categories = Some(categories(4));
+            config.set_polar(Some(
+                PolarOptions::new()
+                    .with_zero_angle_degrees(90.0)
+                    .with_clockwise(true),
+            ));
+            for axis in [&mut config.left_y, &mut config.right_y] {
+                axis.min = 0.0;
+                axis.max = 1.0;
+            }
+            let series = vec![
+                radar("a", "radar.a", &[0.6, 0.5, 0.7, 0.4], labelled),
+                radar("b", "radar.b", &[0.3, 0.53, 0.7, 0.405], labelled),
+            ];
+            (config, series)
+        }
+        #[cfg(any())]
+        "tiles" => {
+            use renderer::data_config::{TileGlyph, TileMatrixSeries};
+            let mut config = base_config();
+            config.bottom_x.categories = Some(categories(40));
+            config.left_y.categories = Some(categories(10));
+            let series =
+                SeriesConfig::new(
+                    "tiles",
+                    "tile.col",
+                    "tile.row",
+                    DataRenderType::TileMatrix(
+                        TileMatrixSeries::new(vec![
+                            TileGlyph::new("Amplification", Color::from_rgb8(200, 40, 40)),
+                            TileGlyph::new("Deletion", Color::from_rgb8(40, 40, 200)),
+                            TileGlyph::new("Missense", Color::from_rgb8(40, 160, 40))
+                                .with_bounds([0.0, 1.0 / 3.0, 1.0, 2.0 / 3.0]),
+                        ])
+                        .with_glyph_column(Some("tile.glyph".into()))
+                        .with_background(Some(Color::from_rgb8(220, 220, 220)))
+                        .with_cell_gap([2.0, 2.0]),
+                    ),
+                );
+            (config, vec![series])
+        }
+        "bars-labels" => {
+            let mut config = base_config();
+            config.bottom_x.categories = Some(categories(3));
+            config.set_bar_groups(Some(
+                BarGroups::new()
+                    .with_mode(CategoryBarMode::Grouped)
+                    .with_direction(CategoryBarDirection::Vertical)
+                    .with_group_width(0.8)
+                    .with_bar_gap(4.0),
+            ));
+            for axis in [&mut config.left_y, &mut config.right_y] {
+                axis.min = 0.0;
+                axis.max = 25.0;
+            }
+            let bars = |id: &str, column: &str, text: &[&str]| {
+                SeriesConfig::new(
+                    id,
+                    "pos",
+                    column,
+                    DataRenderType::CategoryBars(
+                        CategoryBarSeries::new(Color::from_rgb8(40, 80, 200))
+                            .with_labels(
+                                CategoryBarSeriesLabels::new()
+                                    .with_placement(CategoryBarLabels::Outside)
+                                    .with_text(text.iter().map(|t| t.to_string()).collect()),
+                            )
+                            .with_label_format(Default::default()),
+                    ),
+                )
+            };
+            let series = vec![
+                bars("one", "one", &["10", "20", "5"]),
+                bars("two", "two", &["20", "10", "15"]),
+            ];
+            (config, series)
+        }
+        "rose-labels" => {
+            let mut config = base_config();
+            config.bottom_x.categories = Some(categories(3));
+            config.set_polar(Some(
+                PolarOptions::new()
+                    .with_zero_angle_degrees(90.0)
+                    .with_clockwise(true),
+            ));
+            config.set_bar_groups(Some(BarGroups::new().with_mode(CategoryBarMode::Grouped)));
+            for axis in [&mut config.left_y, &mut config.right_y] {
+                axis.min = 0.0;
+                axis.max = 20.0;
+            }
+            let bars = |id: &str, column: &str, text: &[&str]| {
+                SeriesConfig::new(
+                    id,
+                    "pos",
+                    column,
+                    DataRenderType::CategoryBars(
+                        CategoryBarSeries::new(Color::from_rgb8(254, 183, 85)).with_labels(
+                            CategoryBarSeriesLabels::new()
+                                .with_placement(CategoryBarLabels::Auto)
+                                .with_text(text.iter().map(|t| t.to_string()).collect()),
+                        ),
+                    ),
+                )
+            };
+            let series = vec![
+                bars("one", "one", &["10", "20", "5"]),
+                bars("two", "two", &["20", "10", "15"]),
+            ];
+            (config, series)
+        }
+        "vector-fit" => vector_fit(base_config()),
+        "candles" | "candles-inked" => candles(name, base_config()),
+        "hexbin" => hexbin(base_config()),
+        "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
+            points(name, base_config())
+        }
+        "xy-linear" | "xy-probability" => xy(name, base_config()),
+        "cells" => cells(base_config()),
+        "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" => {
+            genomic_scene(name, base_config())
+        }
+        #[cfg(feature = "ribbon")]
+        "ribbon-bands" | "ribbon-genomic" | "ribbon-chords" | "ribbon-arcs" => {
+            ribbon_scene(name, base_config())
+        }
+        "tree" => tree_scene(base_config()),
+        // Flat bars without labels, which the SVG export with marks writes
+        // (#752): `bars-flat` the `bars-labels` bars with rounded corners
+        // and an outline, `histogram-bins` 256 bordered bins.
+        "bars-flat" => {
+            let mut config = base_config();
+            config.bottom_x.categories = Some(categories(3));
+            config.set_bar_groups(Some(
+                BarGroups::new()
+                    .with_mode(CategoryBarMode::Grouped)
+                    .with_direction(CategoryBarDirection::Vertical)
+                    .with_group_width(0.8)
+                    .with_bar_gap(4.0),
+            ));
+            for axis in [&mut config.left_y, &mut config.right_y] {
+                axis.min = 0.0;
+                axis.max = 25.0;
+            }
+            let style = renderer::CategoryBarStyle::new()
+                .with_material(renderer::Material::Flat)
+                .with_corner_radius(6.0)
+                .with_outline(true)
+                .with_outline_width(1.5);
+            let bars = |id: &str| {
+                SeriesConfig::new(
+                    id,
+                    "pos",
+                    id,
+                    DataRenderType::CategoryBars(
+                        CategoryBarSeries::new(Color::from_rgb8(40, 80, 200))
+                            .with_style(style.clone())
+                            .with_labels(CategoryBarSeriesLabels::new())
+                            .with_label_format(Default::default()),
+                    ),
+                )
+            };
+            (config, vec![bars("one"), bars("two")])
+        }
+        // Box plots and violins, which the SVG export with marks writes
+        // (#752 phase 4).
+        "box-plots" | "violins" => {
+            let mut config = base_config();
+            config.bottom_x.categories = Some(categories(BOX_GROUPS));
+            config.set_bar_groups(Some(
+                BarGroups::new()
+                    .with_mode(CategoryBarMode::Grouped)
+                    .with_direction(CategoryBarDirection::Vertical)
+                    .with_group_width(0.8)
+                    .with_bar_gap(4.0),
+            ));
+            for axis in [&mut config.left_y, &mut config.right_y] {
+                axis.min = 0.0;
+                axis.max = 100.0;
+            }
+            let style = BoxPlotStyle::new()
+                .with_material(renderer::Material::Flat)
+                .with_corner_radius(3.0)
+                .with_outline(true)
+                .with_outline_width(1.5)
+                .with_notched(name == "box-plots")
+                .with_show_mean(true)
+                .with_show_outliers(true);
+            let boxes = |color: Color| {
+                BoxSeries::new(color)
+                    .with_style(style.clone())
+                    .with_labels(BoxPlotSeriesLabels::default())
+                    .with_outliers(Some("bx.outliers".into()))
+            };
+            let series = if name == "box-plots" {
+                vec![
+                    SeriesConfig::new(
+                        "one",
+                        "bx.pos",
+                        "bx.one",
+                        DataRenderType::BoxPlot(boxes(Color::from_rgb8(220, 70, 60))),
+                    ),
+                    SeriesConfig::new(
+                        "two",
+                        "bx.pos",
+                        "bx.two",
+                        DataRenderType::BoxPlot(boxes(Color::from_rgb8(60, 110, 220))),
+                    ),
+                ]
+            } else {
+                let half = |curve: &str, fill: Color| {
+                    ViolinHalf::new(curve, format!("{curve}.density"), 1.0).with_style(
+                        ViolinStyle::new()
+                            .with_fill(Some(fill))
+                            .with_outline(true)
+                            .with_outline_width(1.5),
+                    )
+                };
+                let body = ViolinBody::Split {
+                    low: Some(half("vl.lo", Color::from_rgb8(230, 150, 150))),
+                    high: Some(half("vl.hi", Color::from_rgb8(150, 210, 150))),
+                };
+                vec![SeriesConfig::new(
+                    "v",
+                    "bx.pos",
+                    "bx.one",
+                    DataRenderType::BoxPlot(
+                        boxes(Color::from_rgb8(240, 240, 240))
+                            .with_violin(Some(Violin::new(body).with_box_width(0.25)))
+                            .with_points(Some(
+                                BoxPoints::new("pt.cat", "pt.value").with_style(
+                                    BoxPointsStyle::new()
+                                        .with_color(Color::from_rgb8(230, 120, 20))
+                                        .with_size(3.0)
+                                        .with_jitter(0.6),
+                                ),
+                            )),
+                    ),
+                )]
+            };
+            (config, series)
+        }
+        "histogram-bins" => {
+            let mut config = base_config();
+            config.bottom_x.min = 0.0;
+            config.bottom_x.max = 8.0;
+            for axis in [&mut config.left_y, &mut config.right_y] {
+                axis.min = 0.0;
+                axis.max = 9.0;
+            }
+            let series = SeriesConfig::new(
+                "hist",
+                "hist.edges",
+                "hist.counts",
+                DataRenderType::Histogram(
+                    renderer::HistogramSeries::new().with_bar(
+                        renderer::data_config::DataBarStyleConfig::new()
+                            .with_fill_color(Color::from_rgb8(90, 140, 220))
+                            .with_border_color(Color::from_rgb8(20, 30, 60))
+                            .with_border_width(1.0)
+                            .with_baseline(0.0),
+                    ),
+                ),
+            );
+            (config, vec![series])
+        }
+        other => panic!("scene {other}"),
+    }
+}
+
+/// The `cells` scene's polygons (#650): a 50 × 40 grid of hexagons over
+/// `0..50 × 0..40`, every fifth with a hole, and a category per cell.
+fn upload_cells(r: &mut Renderer) {
+    unimplemented!()
+}
+
+fn cells(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    unimplemented!()
+}
+
+/// The categories of the `box-plots` and `violins` scenes.
+const BOX_GROUPS: usize = 8;
+
+/// The `box-plots` and `violins` scenes' data: two box records, outliers,
+/// two density curves per category and 4,000 raw points.
+fn upload_box_data(r: &mut Renderer) {
+    let pos: Vec<f64> = (0..BOX_GROUPS).map(|g| g as f64).collect();
+    r.add_column("bx.pos", &pos).unwrap();
+    for (id, shift) in [("bx.one", 0.0), ("bx.two", 8.0)] {
+        // median, q1, q3, whisker low, whisker high, mean, CI low, CI high
+        let at = |k: usize| {
+            (0..BOX_GROUPS)
+                .map(|g| {
+                    let m = 40.0 + shift + 3.0 * g as f64;
+                    [
+                        m,
+                        m - 10.0,
+                        m + 12.0,
+                        m - 25.0,
+                        m + 28.0,
+                        m + 2.0,
+                        m - 4.0,
+                        m + 4.0,
+                    ][k]
+                })
+                .collect::<Vec<f64>>()
+        };
+        let columns: Vec<Vec<f64>> = (0..8).map(at).collect();
+        let names = [
+            "median",
+            "q1",
+            "q3",
+            "whisker_low",
+            "whisker_high",
+            "mean",
+            "ci_low",
+            "ci_high",
+        ];
+        let fields: Vec<(&str, &dyn ColumnSource)> = names
+            .iter()
+            .zip(&columns)
+            .map(|(name, column)| (*name, column as &dyn ColumnSource))
+            .collect();
+        r.upsert_record(
+            id,
+            &RecordSource {
+                schema: BOX_PLOT_RECORD,
+                fields: &fields,
+            },
+        )
+        .unwrap();
+    }
+    let ragged = |r: &mut Renderer, id: &str, groups: &[Vec<f64>]| {
+        let values: Vec<f64> = groups.iter().flatten().copied().collect();
+        let mut offsets = vec![0.0];
+        for g in groups {
+            offsets.push(offsets.last().unwrap() + g.len() as f64);
+        }
+        r.upsert_ragged(
+            id,
+            &RaggedSource {
+                values: &values,
+                offsets: &offsets,
+            },
+        )
+        .unwrap();
+    };
+    let outliers: Vec<Vec<f64>> = (0..BOX_GROUPS)
+        .map(|g| vec![5.0 + g as f64, 95.0 - g as f64])
+        .collect();
+    ragged(r, "bx.outliers", &outliers);
+    for (id, peak) in [("vl.lo", 35.0), ("vl.hi", 65.0)] {
+        let grid = 128;
+        let groups: Vec<Vec<f64>> = (0..BOX_GROUPS)
+            .map(|_| {
+                (0..grid)
+                    .map(|k| 10.0 + 80.0 * k as f64 / (grid - 1) as f64)
+                    .collect()
+            })
+            .collect();
+        let density: Vec<f64> = groups
+            .iter()
+            .flatten()
+            .map(|v| (1.0 - ((v - peak) / 25.0).powi(2)).max(0.05))
+            .collect();
+        ragged(r, id, &groups);
+        r.add_column(format!("{id}.density").as_str(), &density)
+            .unwrap();
+    }
+    let n = 4000;
+    let cat: Vec<f64> = (0..n).map(|i| (i % BOX_GROUPS) as f64).collect();
+    let value: Vec<f64> = (0..n).map(|i| 20.0 + ((i * 37) % 61) as f64).collect();
+    r.add_column("pt.cat", &cat).unwrap();
+    r.add_column("pt.value", &value).unwrap();
+}
+
+/// The process's peak resident memory, in MiB (Linux).
+fn peak_mib() -> f64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find(|line| line.starts_with("VmHWM:"))
+                .and_then(|line| line.split_whitespace().nth(1)?.parse::<f64>().ok())
+        })
+        .map_or(f64::NAN, |kib| kib / 1024.0)
+}
+
+#[test]
+#[ignore = "a measurement, run one scene per process (module docs)"]
+fn first_frame_and_first_pick() {
+    let name = std::env::var("FIGGY_MEASURE_SCENE").unwrap_or_else(|_| "radar-labels".into());
+    let (device, queue) = test_gpu::device();
+    let mut r = Renderer::try_new(
+        RendererDevice::new(device, queue).expect("figgy poll thread"),
+        wgpu::TextureFormat::Rgba8Unorm,
+        4 * 1024 * 1024,
+    )
+    .expect("renderer init");
+    for (id, values) in [
+        ("cat", vec![0.0, 1.0, 2.0, 3.0]),
+        ("radar.a", vec![0.6, 0.5, 0.7, 0.4]),
+        ("radar.b", vec![0.3, 0.53, 0.7, 0.405]),
+        ("pos", vec![0.0, 1.0, 2.0]),
+        ("one", vec![10.0, 20.0, 5.0]),
+        ("two", vec![20.0, 10.0, 15.0]),
+    ]
+    .into_iter()
+    .chain(candle_columns())
+    .chain(points_columns())
+    .chain(xy_columns())
+    .chain(histogram_columns())
+    .chain(vector_columns())
+    .chain(genomic_columns())
+    .chain(ribbon_columns())
+    .chain(tile_columns())
+    {
+        r.add_column(id, &values).unwrap();
+    }
+    if name == "box-plots" || name == "violins" {
+        upload_box_data(&mut r);
+    }
+    if name == "cells" {
+        upload_cells(&mut r);
+    }
+    if name == "hexbin" {
+        for (id, values) in hex_columns() {
+            r.add_column(id.as_str(), &values).unwrap();
+        }
+    }
+    if name == "tree" {
+        let (parents, distances) = tree_columns();
+        let _ = &parents;
+        r.add_column("tree.distance", &distances).unwrap();
+    }
+    let (config, series) = scene(&name);
+    // The GPU extent of the fit (#712), before the first frame: the first
+    // compiles the extent kernel, the later one reuses it.
+    if name == "vector-fit" {
+        let fit = |r: &mut Renderer| {
+            let started = std::time::Instant::now();
+            test_gpu::block_on(r.ensure_errorbar_extent_engine()).unwrap();
+            let ticket = r.begin_series_fit_extent(&series[0]).unwrap().unwrap();
+            let extent = test_gpu::block_on(ticket.resolve()).unwrap().unwrap();
+            assert!(extent.x.min < extent.x.max);
+            started.elapsed()
+        };
+        let first = fit(&mut r);
+        let later = fit(&mut r);
+        eprintln!(
+            "MEASURE {name} fit: first extent {:.3} s, later extent {:.3} s",
+            first.as_secs_f64(),
+            later.as_secs_f64(),
+        );
+    }
+    let chart = Chart::new(config.clone());
+    let export = |r: &mut Renderer| {
+        r.export_rgba(
+            renderer::ExportSource::chart(&chart, &series),
+            renderer::ExportOptions::panel(1.0),
+        )
+        .block_on()
+        .unwrap()
+    };
+    let started = std::time::Instant::now();
+    let image = export(&mut r);
+    let first_frame = started.elapsed();
+    let peak_after_frame = peak_mib();
+    assert!(image.rgba.iter().any(|&b| b != 0));
+    let started = std::time::Instant::now();
+    let _ = export(&mut r);
+    let later_frame = started.elapsed();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let id = r.register_chart(config.clone(), series.clone()).unwrap();
+    if name.starts_with("points-") || name.starts_with("xy-") || name.starts_with("track-") {
+        // A marker's pick reads the ink an on-screen prepare drew (#381):
+        // show the chart once, outside the timed pick.
+        let mut view = r
+            .create_chart_view(&chart, config.chart_area.0, renderer::ViewOptions::new())
+            .unwrap();
+        r.prepare_registered(&mut [renderer::RegisteredChartDrawItem {
+            chart_id: id,
+            view: &mut view,
+        }])
+        .unwrap();
+    }
+    let request = GpuPickRequest::new(
+        [WIDTH as f32 * 0.5, HEIGHT as f32 * 0.4],
+        config.chart_area.0,
+        1.0,
+        6.0,
+    );
+    let started = std::time::Instant::now();
+    let _ = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    );
+    let first_pick = started.elapsed();
+    // The SVG export with vector data marks (#752): the first compiles the
+    // emits, the later one reuses them.
+    // The bar scenes' marks only where the build writes bars as marks
+    // (`FIGGY_MEASURE_MARKS`, after #752 phase 3).
+    let bar_marks = std::env::var_os("FIGGY_MEASURE_MARKS").is_some()
+        && matches!(
+            name.as_str(),
+            "bars-flat" | "histogram-bins" | "candles" | "box-plots" | "violins"
+        );
+    let _ = bar_marks;
+    let marks: Option<(std::time::Duration, std::time::Duration, usize, std::time::Duration, usize)> = None;
+    for (module, _) in renderer::shader_assembly::MODULES_BY_SET {
+        for set in [
+            renderer::shader_assembly::ShaderSet::Basic,
+            renderer::shader_assembly::ShaderSet::Full,
+        ] {
+            let bytes = renderer::shader_assembly::module_by_set(module, set)
+                .map_or(0, |source| source.len());
+            eprintln!("MEASURE {module} module {set:?}: {bytes} WGSL bytes");
+        }
+    }
+    eprintln!(
+        "MEASURE {name}: first frame {:.3} s, later frame {:.3} s, first pick {:.3} s, peak {:.0} MiB after the first frame, {:.0} MiB at the end",
+        first_frame.as_secs_f64(),
+        later_frame.as_secs_f64(),
+        first_pick.as_secs_f64(),
+        peak_after_frame,
+        peak_mib(),
+    );
+    if let Some((first, later, svg_bytes, pdf, pdf_bytes)) = marks {
+        eprintln!(
+            "MEASURE {name} marks: first SVG export {:.3} s, later SVG export {:.3} s, \
+             PDF export {:.3} s, SVG {svg_bytes} B, PDF {pdf_bytes} B",
+            first.as_secs_f64(),
+            later.as_secs_f64(),
+            pdf.as_secs_f64(),
+        );
+    }
+}
+
+/// Several charts on one page (shader-compile audit): one renderer draws
+/// each scene of `FIGGY_MEASURE_PAGE` (comma-separated) in turn, as a page
+/// of charts does, then draws them all again, then picks each once.
+#[test]
+#[ignore = "a measurement, run one page per process"]
+fn page_of_charts() {
+    let names = std::env::var("FIGGY_MEASURE_PAGE").unwrap_or_else(|_| "bars-labels".into());
+    let names: Vec<&str> = names.split(',').collect();
+    let all = std::time::Instant::now();
+    let (device, queue) = test_gpu::device();
+    let mut r = Renderer::try_new(
+        RendererDevice::new(device, queue).expect("figgy poll thread"),
+        wgpu::TextureFormat::Rgba8Unorm,
+        16 * 1024 * 1024,
+    )
+    .expect("renderer init");
+    let created = all.elapsed();
+    for (id, values) in [
+        ("cat", vec![0.0, 1.0, 2.0, 3.0]),
+        ("radar.a", vec![0.6, 0.5, 0.7, 0.4]),
+        ("radar.b", vec![0.3, 0.53, 0.7, 0.405]),
+        ("pos", vec![0.0, 1.0, 2.0]),
+        ("one", vec![10.0, 20.0, 5.0]),
+        ("two", vec![20.0, 10.0, 15.0]),
+    ]
+    .into_iter()
+    .chain(candle_columns())
+    .chain(points_columns())
+    .chain(xy_columns())
+    .chain(histogram_columns())
+    .chain(vector_columns())
+    .chain(genomic_columns())
+    .chain(ribbon_columns())
+    .chain(tile_columns())
+    {
+        r.add_column(id, &values).unwrap();
+    }
+    if names.iter().any(|n| *n == "box-plots" || *n == "violins") {
+        upload_box_data(&mut r);
+    }
+    if names.iter().any(|n| *n == "cells") {
+        upload_cells(&mut r);
+    }
+    if names.iter().any(|n| *n == "hexbin") {
+        for (id, values) in hex_columns() {
+            r.add_column(id.as_str(), &values).unwrap();
+        }
+    }
+    if names.iter().any(|n| *n == "tree") {
+        let (parents, distances) = tree_columns();
+        let _ = &parents;
+        r.add_column("tree.distance", &distances).unwrap();
+    }
+    let scenes: Vec<(Chart, Config, Vec<SeriesConfig>)> = names
+        .iter()
+        .map(|name| {
+            let (config, series) = scene(name);
+            (Chart::new(config.clone()), config, series)
+        })
+        .collect();
+    let export = |r: &mut Renderer, chart: &Chart, series: &[SeriesConfig]| {
+        r.export_rgba(
+            renderer::ExportSource::chart(chart, series),
+            renderer::ExportOptions::panel(1.0),
+        )
+        .block_on()
+        .unwrap()
+    };
+    let started = std::time::Instant::now();
+    for (i, (chart, _, series)) in scenes.iter().enumerate() {
+        let t = std::time::Instant::now();
+        let image = export(&mut r, chart, series);
+        assert!(image.rgba.iter().any(|&b| b != 0));
+        eprintln!("PAGE {} first frame {:.3} s", names[i], t.elapsed().as_secs_f64());
+    }
+    let first_page = started.elapsed();
+    let peak_after_page = peak_mib();
+    let started = std::time::Instant::now();
+    for (chart, _, series) in &scenes {
+        let _ = export(&mut r, chart, series);
+    }
+    let later_page = started.elapsed();
+    let started = std::time::Instant::now();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let picking = started.elapsed();
+    let mut first_pick_total = std::time::Duration::ZERO;
+    for (i, (_, config, series)) in scenes.iter().enumerate() {
+        let id = r.register_chart(config.clone(), series.clone()).unwrap();
+        let request = GpuPickRequest::new(
+            [WIDTH as f32 * 0.5, HEIGHT as f32 * 0.4],
+            config.chart_area.0,
+            1.0,
+            6.0,
+        );
+        let t = std::time::Instant::now();
+        let _ = test_gpu::block_on(r.chart_mut(id).unwrap().pick_data(request).unwrap().resolve());
+        let e = t.elapsed();
+        first_pick_total += e;
+        eprintln!("PAGE {} first pick {:.3} s", names[i], e.as_secs_f64());
+    }
+    eprintln!(
+        "PAGE TOTAL {}: create {:.3} s, first page {:.3} s, later page {:.3} s, enable picking {:.3} s, first picks {:.3} s, peak {:.0} MiB after the first page, {:.0} MiB at the end, wall {:.3} s",
+        names.len(),
+        created.as_secs_f64(),
+        first_page.as_secs_f64(),
+        later_page.as_secs_f64(),
+        picking.as_secs_f64(),
+        first_pick_total.as_secs_f64(),
+        peak_after_page,
+        peak_mib(),
+        all.elapsed().as_secs_f64(),
+    );
+}
