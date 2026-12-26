@@ -1640,6 +1640,11 @@ fn scale_axis_in_place(axis: &mut AxisOptions, s: f32) {
         // Values in data units; an own text's size is pixels, scaled
         // below.
         extra_ticks,
+        // Placements, not pixels (#797).
+        tick_place: _,
+        label_place: _,
+        title_place: _,
+        crossing_label: _,
     } = axis;
     for tick in extra_ticks.iter_mut() {
         if let Some(text) = &mut tick.text {

@@ -3062,3 +3062,128 @@ fn whiskers_without_a_colour_follow_every_colour_mode() {
         );
     }
 }
+
+/// Per-bar overrides (#796): one bar takes its own fill and a thick
+/// outline, another a hatch pattern; the rest keep the series' style. The
+/// overridden bars pick and highlight as before, at 1x and 2x, and an
+/// override colour under a colour mode other than `Single` is refused.
+#[test]
+fn overrides_restyle_single_bars_and_keep_every_interaction() {
+    use renderer::data_config::RangeBarOverride;
+    let mut r = renderer();
+    let direction = CategoryBarDirection::Vertical;
+    let mut chart = chart(direction);
+    let mut series = ranges("one", RED);
+    if let DataRenderType::RangeBars(RangeBarSeries { overrides, .. }) = &mut series.render_type {
+        *overrides = Some(vec![
+            RangeBarOverride::new(1)
+                .with_color(Some(GREEN))
+                .with_style(Some(
+                    flat_style()
+                        .with_outline(true)
+                        .with_outline_width(4.0)
+                        .with_outline_color(BLUE),
+                )),
+            RangeBarOverride::new(2).with_style(Some(
+                flat_style()
+                    .with_material(renderer::Material::Hatch)
+                    .with_texture_strength(1.0),
+            )),
+            // A row past the data draws nothing.
+            RangeBarOverride::new(99).with_color(Some(CYAN)),
+        ]);
+    }
+    let series = [series];
+    for scale in [1.0f32, 2.0] {
+        chart.config_mut().picked_data = None;
+        let img = r
+            .export_rgba(
+                renderer::ExportSource::chart(&chart, &series),
+                renderer::ExportOptions::panel(scale),
+            )
+            .block_on()
+            .unwrap();
+        // Row 0 keeps the series' look.
+        let a = bbox(&img, slot(&chart, direction, 0, scale), is_red).expect("row 0");
+        assert_eq!(bbox(&img, slot(&chart, direction, 0, scale), is_blue), None);
+        // Row 1: green inside a blue ring about 4 px wide.
+        let ring = bbox(&img, slot(&chart, direction, 1, scale), is_blue).expect("outline");
+        let fill = bbox(&img, slot(&chart, direction, 1, scale), is_green).expect("fill");
+        let width = fill.0 as f32 - ring.0 as f32;
+        assert!(
+            (width - 4.0 * scale).abs() <= 1.5 * scale,
+            "{scale}x ring {width}"
+        );
+        assert_eq!(bbox(&img, slot(&chart, direction, 1, scale), is_red), None);
+        // Row 2: the hatch leaves the body two-toned.
+        let c = bbox(&img, slot(&chart, direction, 2, scale), |p| p[3] > 200).expect("row 2");
+        let mut tones = std::collections::BTreeSet::new();
+        for y in c.1 + 2..c.3.saturating_sub(2) {
+            for x in c.0 + 2..c.2.saturating_sub(2) {
+                tones.insert(pixel(&img, x, y)[..3].to_vec());
+            }
+        }
+        assert!(tones.len() > 1, "{scale}x: the hatched bar is flat");
+        assert!(bbox(&img, (0, 0, img.width, img.height), is_cyan).is_none());
+        // The geometry is the data's: an override moves no end.
+        let plain = r
+            .export_rgba(
+                renderer::ExportSource::chart(&chart, &[ranges("one", RED)]),
+                renderer::ExportOptions::panel(scale),
+            )
+            .block_on()
+            .unwrap();
+        let plain_b = bbox(&plain, slot(&chart, direction, 1, scale), is_red).unwrap();
+        assert_eq!(
+            (ring.1, ring.3),
+            (plain_b.1, plain_b.3),
+            "{scale}x row 1 ends"
+        );
+        assert_eq!(
+            a,
+            bbox(&plain, slot(&chart, direction, 0, scale), is_red).unwrap()
+        );
+
+        // The overridden bar picks and highlights.
+        let middle = (
+            (ring.0 + ring.2) as f32 / 2.0,
+            (ring.1 + ring.3) as f32 / 2.0,
+        );
+        assert_eq!(
+            registered_pick(&mut r, &chart, &series, scale, middle, 0.0),
+            Some(("one".into(), 1))
+        );
+        chart.config_mut().picked_data = Some(selection("one", 1));
+        let outlined = r
+            .export_rgba(
+                renderer::ExportSource::chart(&chart, &series),
+                renderer::ExportOptions::panel(scale),
+            )
+            .block_on()
+            .unwrap();
+        let full = (0, 0, outlined.width, outlined.height);
+        let mark = bbox(&outlined, full, is_magenta).expect("the selected bar is outlined");
+        assert!(
+            mark.0 <= ring.0 + 2 && mark.2 + 2 >= ring.2,
+            "{scale}x {mark:?} {ring:?}"
+        );
+    }
+
+    let mut refused = ranges("two", RED);
+    if let DataRenderType::RangeBars(RangeBarSeries {
+        overrides,
+        color_by,
+        ..
+    }) = &mut refused.render_type
+    {
+        *color_by = RangeColor::ByRow { colors: vec![BLUE] };
+        *overrides = Some(vec![RangeBarOverride::new(0).with_color(Some(GREEN))]);
+    }
+    let error = r
+        .register_chart(chart.config().clone(), vec![refused])
+        .unwrap_err();
+    assert!(
+        format!("{error:?}").contains("RangeBarOverrideColor"),
+        "{error:?}"
+    );
+}

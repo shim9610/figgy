@@ -43,6 +43,8 @@ pub(crate) use polar::polar_angle_label_ring;
 pub use polar::{PolarBarRow, RadialLabelRay, choose_radial_label_ray};
 pub(crate) use polar::{label_title_gap, polar_title_shift};
 #[cfg(test)]
+mod cross_place_tests;
+#[cfg(test)]
 mod extra_ticks_tests;
 #[cfg(all(test, feature = "genomic"))]
 mod genomic_ticks_tests;

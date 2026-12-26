@@ -136,7 +136,8 @@ pub(crate) struct Sector {
     pub(crate) rounding: [f32; 4], // inner corner, outer corner, vertical lift, reserved (0, gloss moved)
     pub(crate) outline: [f32; 4],
     pub(crate) outline_color: [f32; 4],
-    // reserved (0, highlight moved), reserved (0, texture angle moved),
+    // the display scale (output pixels per logical pixel, which the
+    // material reads, #790), reserved (0, texture angle moved),
     // inside-label flag, inside-label lift: how far the lifted top face moves
     // up the screen in physical pixels (`rounding[2] * sin(arc[2]) *
     // geometry[2]`), computed once where the sector is built
