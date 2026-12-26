@@ -3589,7 +3589,8 @@ repeat it, and each range holds the other's median.
 
 ## Annotation marks: edge coverage on Metal (#603)
 
-`annotation_marks.wgsl`'s `edge_cover` now settles a part of an edge that
+`edge_cover` (now in the shared fragment
+`data_render/common/area_coverage.wgsl`) settles a part of an edge that
 lies wholly right of the pixel (coverage 1) or wholly left of it (coverage
 0) before the general formula, and the general formula takes the part's
 ends in order, so its divisor is positive. On Metal, one pixel row of a
@@ -3617,6 +3618,24 @@ module's four compiles and the pipeline's four variants; SwiftShader from
 | SwiftShader, pipeline 4x | 12.1 ms (11.9–15.4) | 12.3 ms (12.1–12.7) |
 
 Within the spread of the runs.
+
+The polygon series (#650) moved `edge_cover` into the shared
+`area_coverage.wgsl` fragment while this fix was open, so the fix lands
+there and reaches the polygon module too: its two modules grow by the same
+365 bytes (39,564 to 39,929 and 56,955 to 57,320; the annotation marks
+module, now with the fragment's header comment, 5,029 to 5,394). Lavapipe,
+same test, median of three runs (range), before is 57958a60:
+
+| Item | before | after |
+|---|---:|---:|
+| lavapipe, polygon module | 6.01 ms (5.49–6.60) | 5.35 ms (4.73–5.60) |
+| lavapipe, polygon pipeline | 49.9 ms (43.4–51.7) | 41.7 ms (41.5–48.8) |
+| lavapipe, selected polygon pipeline | 39.2 ms (38.1–39.7) | 36.4 ms (36.0–36.4) |
+| lavapipe, polygon pick pipeline | 34.5 ms (27.9–35.7) | 31.9 ms (31.0–34.3) |
+| lavapipe, polygon pick reduction | 8.8 ms (7.8–10.0) | 7.9 ms (7.5–8.5) |
+
+Within the spread of the runs; SwiftShader was not run again for the
+polygon module.
 
 ## Shared category order tables and ordered category bars (#647)
 
