@@ -718,6 +718,7 @@ impl Renderer {
                     &display_config,
                     ink_view,
                     request,
+                    &series,
                     cfg,
                     paint_order,
                     &mut data_series,
@@ -1098,6 +1099,12 @@ fn series_data_pick_kernels(
     if primitives.ribbon && crate::renderer::device::ribbon_on_genomic_axis(cfg) {
         use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
         needed = Set::EMPTY.with(K::RibbonGenomic);
+    }
+    // A flow series (#678) picks through the flow ribbon module.
+    #[cfg(feature = "ribbon")]
+    if primitives.ribbon && crate::renderer::device::ribbon_is_flow(cfg) {
+        use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
+        needed = Set::EMPTY.with(K::RibbonFlow);
     }
     let placed = primitives.category_bars
         || primitives.box_plot

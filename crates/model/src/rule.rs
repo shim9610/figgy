@@ -289,6 +289,15 @@ rule_kinds! {
         RibbonAxisBreaks => "ribbons are not drawn on an axis with breaks: a curve across a cut has no defined shape",
         RibbonColorbar => "a ribbon colour map needs Config.colorbar",
         RibbonGenomicLane => "a ribbon's lanes are not on a genomic axis: only the axis its intervals run along may be genomic",
+        FlowParts => "a flow series draws bands: no stroke, size map, colour map, weight, segment or lane column, and its ends name no column",
+        FlowColumn => "a flow series names its flow column, and a flow links series its node series",
+        FlowLayoutRange => "a flow layout's node width is in (0, 1], its gap fraction in 0..1, a chord's radii finite with the inner below the outer, and every node colour channel in 0..=1",
+        FlowNodesSeries => "a flow links series names a flow node series of the same chart over the same flow column",
+        FlowChartKind => "a chord layout is drawn on a polar chart and a Sankey layout on a rectangular one, neither on a genomic axis",
+        FlowEmpty => "a flow column needs at least one link",
+        FlowSourcesLength => "a flow column's from, to and weight sources have the same length",
+        FlowSourcesWritten => "the flow sources must write every value once",
+        FlowLayoutAllocation => "the flow layout's node totals could not be allocated",
         PolygonFillOpacity => "a polygon series' fill_opacity is in 0..=1",
         PolygonOutlineWidth => "a polygon outline's width_px is finite and positive",
         PolygonOutlineOpacity => "a polygon outline's opacity is in 0..=1",
@@ -707,6 +716,7 @@ rule_kinds! {
         StreamedEnergyLevels => "energy-level series are DataLess (SSOT only); streamed displays do not draw them",
         StreamedFeynman => "Feynman series are DataLess (SSOT only); streamed displays do not draw them",
         StreamedRibbon => "ribbon series require GPU-resident columns; streamed sources are not supported",
+        StreamedFlow => "flow columns require GPU-resident columns; streamed sources are not supported",
     }
     fielded {
         /// A packed lane of a streamed view pick could not be read.
@@ -855,6 +865,15 @@ rule_kinds! {
         TreeNotPreOrder { row: u64 },
         /// A tree column has more nodes than its layout record can index.
         TreeNodesOverflow { max: u64, count: u64 },
+        /// A flow link names a node that is not an integer in
+        /// `0..u32::MAX` (#678).
+        FlowNodeIndex { row: u64 },
+        /// A flow link's weight is negative or not finite (#678).
+        FlowWeight { row: u64 },
+        /// A flow column has more links than its layout record can index.
+        FlowLinksOverflow { max: u64, count: u64 },
+        /// A flow node series lists fewer nodes than its flow column names.
+        FlowNodeCount { nodes: u64, needed: u64 },
         /// A collapsed row names no node of the series' tree (#646).
         TreeCollapsedRow { row: u64, nodes: u64 },
         /// A record id is not a box plot record.
@@ -1117,6 +1136,21 @@ impl RuleKind {
             Self::TreeNodesOverflow { max, count } => write!(
                 f,
                 "a tree column holds at most {max} nodes; it was given {count}"
+            ),
+            Self::FlowNodeIndex { row } => write!(
+                f,
+                "flow link {row} names a node that is not an integer in 0..u32::MAX"
+            ),
+            Self::FlowWeight { row } => {
+                write!(f, "flow link {row}'s weight is negative or not finite")
+            }
+            Self::FlowLinksOverflow { max, count } => write!(
+                f,
+                "a flow column holds at most {max} links; it was given {count}"
+            ),
+            Self::FlowNodeCount { nodes, needed } => write!(
+                f,
+                "the flow node series lists {nodes} nodes but its flow column names {needed}"
             ),
             Self::TreeCollapsedRow { row, nodes } => write!(
                 f,
@@ -3546,6 +3580,43 @@ mod tests {
                 RuleKind::StreamedRibbon,
                 "ribbon series require GPU-resident columns; streamed sources are not supported",
             ),
+            (
+                RuleKind::FlowParts,
+                "a flow series draws bands: no stroke, size map, colour map, weight, segment or lane column, and its ends name no column",
+            ),
+            (
+                RuleKind::FlowColumn,
+                "a flow series names its flow column, and a flow links series its node series",
+            ),
+            (
+                RuleKind::FlowLayoutRange,
+                "a flow layout's node width is in (0, 1], its gap fraction in 0..1, a chord's radii finite with the inner below the outer, and every node colour channel in 0..=1",
+            ),
+            (
+                RuleKind::FlowNodesSeries,
+                "a flow links series names a flow node series of the same chart over the same flow column",
+            ),
+            (
+                RuleKind::FlowChartKind,
+                "a chord layout is drawn on a polar chart and a Sankey layout on a rectangular one, neither on a genomic axis",
+            ),
+            (RuleKind::FlowEmpty, "a flow column needs at least one link"),
+            (
+                RuleKind::FlowSourcesLength,
+                "a flow column's from, to and weight sources have the same length",
+            ),
+            (
+                RuleKind::FlowSourcesWritten,
+                "the flow sources must write every value once",
+            ),
+            (
+                RuleKind::FlowLayoutAllocation,
+                "the flow layout's node totals could not be allocated",
+            ),
+            (
+                RuleKind::StreamedFlow,
+                "flow columns require GPU-resident columns; streamed sources are not supported",
+            ),
         ];
         for (kind, sentence) in pinned {
             assert_eq!(kind.to_string(), *sentence, "{}", kind.code());
@@ -3849,6 +3920,25 @@ mod tests {
             (
                 RuleKind::TreeNodesOverflow { max: 10, count: 11 },
                 "a tree column holds at most 10 nodes; it was given 11",
+            ),
+            (
+                RuleKind::FlowNodeIndex { row: 3 },
+                "flow link 3 names a node that is not an integer in 0..u32::MAX",
+            ),
+            (
+                RuleKind::FlowWeight { row: 4 },
+                "flow link 4's weight is negative or not finite",
+            ),
+            (
+                RuleKind::FlowLinksOverflow { max: 10, count: 11 },
+                "a flow column holds at most 10 links; it was given 11",
+            ),
+            (
+                RuleKind::FlowNodeCount {
+                    nodes: 2,
+                    needed: 5,
+                },
+                "the flow node series lists 2 nodes but its flow column names 5",
             ),
             (
                 RuleKind::TreeCollapsedRow { row: 12, nodes: 5 },

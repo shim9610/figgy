@@ -757,6 +757,7 @@ pub fn range_bar_extents(
 #[cfg(feature = "ribbon")]
 pub(crate) fn ribbon_extents(
     pool: &(impl AsRef<ColumnPool> + ?Sized),
+    config: &Config,
     item: &SeriesConfig,
 ) -> Result<(FitExtent, FitExtent)> {
     let pool = pool.as_ref();
@@ -765,6 +766,30 @@ pub(crate) fn ribbon_extents(
     let Some(ribbon) = item.render_type.ribbon() else {
         return Ok((along, lane));
     };
+    // A flow (#678, #677): the node series spans the layout, from its
+    // column's node totals; its links stay inside it.
+    if let Some(flow) = &ribbon.flow {
+        let Some((nodes, layout)) = ribbon.flow_node_part() else {
+            return Ok((along, lane));
+        };
+        let Some(resident) = pool.flow(&flow.column) else {
+            return Ok((along, lane));
+        };
+        let turn = crate::data_render::ribbon::polar_turn(config);
+        let places =
+            crate::data_render::ribbon::FlowPlaces::new(resident.stats(), nodes, layout, turn);
+        let ((x0, x1), (y0, y1)) = places.extents();
+        let extent = |min: f64, max: f64| FitExtent {
+            min,
+            max,
+            min_positive: if min > 0.0 {
+                Some(min)
+            } else {
+                (max > 0.0).then_some(max)
+            },
+        };
+        return Ok((extent(x0, x1), extent(y0, y1)));
+    }
     for end in ribbon.ends() {
         along.union(&Chart::slot_extent(pool, &end.start)?);
         if let Some(id) = &end.end {
@@ -2175,7 +2200,7 @@ impl Chart {
             // axis to its lanes (#649).
             #[cfg(feature = "ribbon")]
             if cfg.render_type.ribbon().is_some() {
-                let (own_x, own_y) = ribbon_extents(pool, cfg)?;
+                let (own_x, own_y) = ribbon_extents(pool, &self.config, cfg)?;
                 if fit_x {
                     x.union(&own_x);
                 }

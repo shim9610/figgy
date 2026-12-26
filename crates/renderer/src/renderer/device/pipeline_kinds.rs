@@ -250,7 +250,7 @@ impl GenomicPipeline {
 }
 
 /// The ribbon pipelines (`TargetPipelines::ribbon`, #649).
-pub(in crate::renderer) const RIBBON_PIPELINES: usize = 4;
+pub(in crate::renderer) const RIBBON_PIPELINES: usize = 6;
 
 /// One of a ribbon series' pipelines (`TargetPipelines::ribbon`, #649):
 /// its links and the picked link's highlight, from the ribbon module, and
@@ -264,10 +264,13 @@ pub(in crate::renderer) enum RibbonPipeline {
     Selection = 1,
     GenomicDraw = 2,
     GenomicSelection = 3,
+    /// A flow series' links or nodes (#678), from the flow ribbon module.
+    FlowDraw = 4,
+    FlowSelection = 5,
 }
 
 // `TargetPipelines::ribbon` is indexed by `kind as usize` (#152).
-const _: () = assert!(RibbonPipeline::GenomicSelection as usize + 1 == RIBBON_PIPELINES);
+const _: () = assert!(RibbonPipeline::FlowSelection as usize + 1 == RIBBON_PIPELINES);
 
 impl RibbonPipeline {
     pub(in crate::renderer) const ALL: [Self; RIBBON_PIPELINES] = [
@@ -275,7 +278,26 @@ impl RibbonPipeline {
         Self::Selection,
         Self::GenomicDraw,
         Self::GenomicSelection,
+        Self::FlowDraw,
+        Self::FlowSelection,
     ];
+
+    /// The draw or highlight of `series`: the flow kinds for a flow series
+    /// (#678), the genomic kinds along a genomic axis, the plain ones else.
+    #[cfg_attr(not(feature = "ribbon"), allow(dead_code))]
+    pub(in crate::renderer) fn for_series(
+        selection: bool,
+        series: &crate::data_config::SeriesConfig,
+    ) -> Self {
+        if super::ribbon_is_flow(series) {
+            return if selection {
+                Self::FlowSelection
+            } else {
+                Self::FlowDraw
+            };
+        }
+        Self::of(selection, super::ribbon_on_genomic_axis(series))
+    }
 
     /// The draw or highlight of a series on a genomic axis or not.
     #[cfg_attr(not(feature = "ribbon"), allow(dead_code))]
@@ -296,6 +318,8 @@ impl RibbonPipeline {
             Self::Selection => "figgy selected ribbon pipeline",
             Self::GenomicDraw => "figgy ribbon genomic pipeline",
             Self::GenomicSelection => "figgy selected ribbon genomic pipeline",
+            Self::FlowDraw => "figgy ribbon flow pipeline",
+            Self::FlowSelection => "figgy selected ribbon flow pipeline",
         }
     }
 
@@ -323,10 +347,12 @@ pub(super) fn create_ribbon_pipeline(
     sample_count: u32,
 ) -> Option<wgpu::RenderPipeline> {
     let entries = match kind {
-        RibbonPipeline::Draw | RibbonPipeline::GenomicDraw => ("vs_ribbon", "fs_ribbon"),
-        RibbonPipeline::Selection | RibbonPipeline::GenomicSelection => {
-            ("vs_ribbon_selection", "fs_ribbon_selection")
+        RibbonPipeline::Draw | RibbonPipeline::GenomicDraw | RibbonPipeline::FlowDraw => {
+            ("vs_ribbon", "fs_ribbon")
         }
+        RibbonPipeline::Selection
+        | RibbonPipeline::GenomicSelection
+        | RibbonPipeline::FlowSelection => ("vs_ribbon_selection", "fs_ribbon_selection"),
     };
     if kind.genomic() {
         #[cfg(feature = "genomic")]
@@ -352,10 +378,18 @@ pub(super) fn create_ribbon_pipeline(
         #[cfg(not(feature = "genomic"))]
         return None;
     }
+    let module = if matches!(
+        kind,
+        RibbonPipeline::FlowDraw | RibbonPipeline::FlowSelection
+    ) {
+        shaders.ribbon_flow()
+    } else {
+        shaders.ribbon()
+    };
     Some(data_render::create_category_axis_pipeline(
         device,
         cache,
-        shaders.ribbon(),
+        module,
         [
             transform_bgl,
             style_bgl,

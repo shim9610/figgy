@@ -238,7 +238,12 @@ impl crate::config::Config {
                     // either pointer axis; it stays in its series. The rows
                     // drawn are bounded by the shortest column it reads.
                     let next = &series[position];
-                    let count = ribbon.columns().map(|c| len(c)).min().unwrap_or(0);
+                    // A flow's node series (#678) steps over its nodes;
+                    // a flow's links over its flow column's links.
+                    let count = match ribbon.flow_node_part() {
+                        Some((nodes, _)) => nodes.len(),
+                        None => ribbon.columns().map(|c| len(c)).min().unwrap_or(0),
+                    };
                     if count == 0 {
                         return Ok(None);
                     }

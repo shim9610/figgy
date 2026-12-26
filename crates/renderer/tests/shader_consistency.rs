@@ -904,6 +904,7 @@ const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
         &[
             "data_render/common/ribbon_place.wgsl",
             "data_render/common/ribbon_place_genomic.wgsl",
+            "data_render/common/ribbon_place_flow.wgsl",
         ],
         &["ribbon_place"],
     ),

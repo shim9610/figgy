@@ -456,7 +456,7 @@ impl PrepareContext<'_> {
         highlight.line_width_px = selection_cfg.outline_width_px;
         let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
         let style_bg = data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer);
-        let kind = crate::renderer::device::RibbonPipeline::of(true, genomic);
+        let kind = crate::renderer::device::RibbonPipeline::for_series(true, cfg);
         selected_bars.push(ColumnBarSelectionLayer {
             kind: data_render::BarLayerKind::Ribbons,
             pipeline: pipelines.ribbon[kind as usize]

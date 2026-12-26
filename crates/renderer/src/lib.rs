@@ -236,9 +236,9 @@ pub use data_config::{
 // defragmentation policies, the pool a renderer reads from and its handles
 // and errors. The rest of `data_render` is the renderer's machinery.
 pub use data_render::{
-    AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnPool, DefragPolicy, GrowthPolicy,
-    MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource, TREE_ROOT, TreeSource,
-    TriangleSource,
+    AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnPool, DefragPolicy, FlowSource,
+    FlowStats, GrowthPolicy, MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource,
+    TREE_ROOT, TreeSource, TriangleSource,
 };
 // Where a paint call draws: the target's size and the host's clip (#581).
 pub use data_render::PaintTarget;
@@ -412,8 +412,9 @@ pub use model::tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
 // series, its ends and look; with the `ribbon` feature.
 #[cfg(feature = "ribbon")]
 pub use model::ribbon::{
-    ArcSide, MAX_RIBBON_STROKE_WIDTH, RibbonAxis, RibbonEnd, RibbonLane, RibbonMode, RibbonOutline,
-    RibbonSeries,
+    ArcSide, ChordLayout, FlowColor, FlowLayout, FlowNode, FlowPart, MAX_RIBBON_STROKE_WIDTH,
+    RibbonAxis, RibbonEnd, RibbonFlow, RibbonLane, RibbonMode, RibbonOutline, RibbonSeries,
+    SankeyLayout,
 };
 // Polygon series (#650): many filled polygons from a ragged vertex column.
 pub use model::polygon::{PolygonCategory, PolygonColor, PolygonOutline, PolygonSeries};

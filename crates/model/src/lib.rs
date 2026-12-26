@@ -157,8 +157,9 @@ pub use polar::{
 };
 pub use polygon::{PolygonCategory, PolygonColor, PolygonOutline, PolygonSeries};
 pub use ribbon::{
-    ArcSide, MAX_RIBBON_STROKE_WIDTH, RibbonAxis, RibbonEnd, RibbonLane, RibbonMode, RibbonOutline,
-    RibbonSeries,
+    ArcSide, ChordLayout, FlowColor, FlowLayout, FlowNode, FlowPart, MAX_RIBBON_STROKE_WIDTH,
+    RibbonAxis, RibbonEnd, RibbonFlow, RibbonLane, RibbonMode, RibbonOutline, RibbonSeries,
+    SankeyLayout,
 };
 pub use tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
 pub mod radar;

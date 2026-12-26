@@ -67,6 +67,47 @@ pub(crate) const RIBBON_GENOMIC_SHADER_BY_SET: crate::shader_assembly::Assembled
     "data_render/bar_columnar.wgsl",
 );
 
+/// The flow ribbon module (#678): the ribbon module with the flow
+/// placement (`common/ribbon_place_flow.wgsl`), whose ends come from a
+/// flow column's layout record and the series' node table.
+pub(crate) const RIBBON_FLOW_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    "data_render/common/style.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/data_pick.wgsl",
+    "data_render/common/material.wgsl",
+    "data_render/common/bounded_shading.wgsl",
+    "data_render/common/radial_sector.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/category_bars.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/sketch_noise.wgsl",
+    "data_render/common/category_jitter.wgsl",
+    "data_render/common/errorbar_segment.wgsl",
+    "data_render/common/arc_pair.wgsl",
+    "data_render/common/line_stroke.wgsl",
+    "data_render/common/ribbon.wgsl",
+    "data_render/common/ribbon_place_flow.wgsl",
+    "data_render/common/ribbon_entry.wgsl",
+    "data_render/bar_columnar.wgsl",
+);
+
+/// Lane table entries of a flow series (`common/ribbon_place_flow.wgsl`):
+/// the record's lane base, the node table's first entry, the node count
+/// and the colour source, in place of the ends' entries.
+pub(crate) const RIBBON_LANE_FLOW_RECORD: usize = 0;
+pub(crate) const RIBBON_LANE_FLOW_NODES: usize = 1;
+pub(crate) const RIBBON_LANE_FLOW_NODE_COUNT: usize = 2;
+pub(crate) const RIBBON_LANE_FLOW_COLOR: usize = 3;
+/// The weight-to-length factor ([`FlowPlaces::scale`]), an `f32`.
+pub(crate) const RIBBON_LANE_FLOW_SCALE: usize = 4;
+/// Entries per node in a flow series' node table.
+pub(crate) const RIBBON_FLOW_NODE_WORDS: usize = 18;
+pub(crate) const RIBBON_FLOW_COLOR_SOURCE: u32 = 1;
+pub(crate) const RIBBON_FLOW_COLOR_TARGET: u32 = 2;
+pub(crate) const RIBBON_FLAG_FLOW_NODES: u32 = 512;
+
 /// Lane table entries (`common/ribbon.wgsl`'s `RIBBON_LANE_*`).
 pub(crate) const RIBBON_LANE_SOURCE: usize = 0;
 pub(crate) const RIBBON_LANE_TARGET: usize = 4;
@@ -132,12 +173,230 @@ pub(crate) fn ribbon_pieces(width: f32, height: f32) -> u32 {
 /// Vertices per link: six per quad, `pieces` quads, and on a polar band
 /// two caps of `pieces / 4` quads (`ribbon_vertices` in the shader).
 pub(crate) fn ribbon_vertices(pieces: u32, polar_band: bool) -> u32 {
+    // A flow node's box has no caps: pass `polar_band` false for it.
     let caps = if polar_band {
         2 * (pieces / RIBBON_CAP_DIVISOR)
     } else {
         0
     };
     6 * (pieces + caps)
+}
+
+/// One node's place in a flow layout (#678 Sankey, #677 chord), in data
+/// units: its interval on the along axis (`start`, `size`), the lanes its
+/// outgoing and incoming links end at, its box's two lanes and where its
+/// inflow starts past `start`. The node table of a flow series holds one
+/// per node (`common/ribbon_place_flow.wgsl`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FlowNodePlace {
+    pub start: f64,
+    pub size: f64,
+    pub out_lane: f64,
+    pub in_lane: f64,
+    pub box_lanes: [f64; 2],
+    pub in_base: f64,
+}
+
+/// The places of a flow's nodes (#678, #677), from the node totals of its
+/// column (`FlowStats`) and the node series' layout: the layout the
+/// maintainer gave the renderer (sizes are sums of weights, read only as
+/// lengths). Sankey: stage `s` spans `x = s .. s + node_width`, its nodes
+/// stacked down from the top in node order, each as tall as the larger of
+/// its inflow and outflow, a stage centred on the tallest. Chord: nodes in
+/// order along the angle axis from half a gap, each as long as its inflow
+/// plus outflow, outflow first, the gaps sharing `gap_fraction` of the
+/// turn.
+///
+/// The one transient map is sized by the Sankey stages in use, never
+/// stored.
+pub(crate) struct FlowPlaces<'a> {
+    stats: &'a crate::data_render::column_pool::FlowStats,
+    nodes: &'a [model::ribbon::FlowNode],
+    layout: &'a model::ribbon::FlowLayout,
+    /// Sankey: the space between two nodes of a stage, and the height of
+    /// the tallest stage; chord: the space between two sectors, and the
+    /// turn.
+    gap: f64,
+    extent: f64,
+    /// See [`Self::scale`].
+    scale: f64,
+    /// Sankey: each stage's `(sum of sizes, nodes)`.
+    stages: std::collections::HashMap<u32, (f64, u32)>,
+}
+
+impl<'a> FlowPlaces<'a> {
+    /// `turn` is one turn of a polar chart's angle axis in its unit, which
+    /// a chord fills; a Sankey layout does not read it.
+    pub(crate) fn new(
+        stats: &'a crate::data_render::column_pool::FlowStats,
+        nodes: &'a [model::ribbon::FlowNode],
+        layout: &'a model::ribbon::FlowLayout,
+        turn: f64,
+    ) -> Self {
+        use model::ribbon::FlowLayout;
+        let mut stages = std::collections::HashMap::new();
+        let mut scale = 1.0;
+        let (gap, extent) = match layout {
+            FlowLayout::Sankey(sankey) => {
+                for (k, node) in nodes.iter().enumerate() {
+                    let (inflow, outflow) = stats.node_totals(k);
+                    let entry = stages.entry(node.stage).or_insert((0.0, 0u32));
+                    entry.0 += inflow.max(outflow);
+                    entry.1 += 1;
+                }
+                let largest = stages.values().fold(0.0f64, |m, &(sum, _)| m.max(sum));
+                let gap = sankey.gap_fraction * largest;
+                let tallest = stages.values().fold(0.0f64, |m, &(sum, n)| {
+                    m.max(sum + gap * f64::from(n.saturating_sub(1)))
+                });
+                (gap, tallest)
+            }
+            FlowLayout::Chord(chord) => {
+                let total: f64 = (0..nodes.len())
+                    .map(|k| {
+                        let (inflow, outflow) = stats.node_totals(k);
+                        inflow + outflow
+                    })
+                    .sum();
+                // Weights to angle units: the nodes and gaps fill a turn.
+                let spanned = total / (1.0 - chord.gap_fraction);
+                scale = if spanned > 0.0 && spanned.is_finite() {
+                    turn / spanned
+                } else {
+                    0.0
+                };
+                let gap = if nodes.is_empty() {
+                    0.0
+                } else {
+                    chord.gap_fraction * turn / nodes.len() as f64
+                };
+                (gap, turn)
+            }
+            // #551: a layout this renderer does not know places nothing.
+            #[allow(unreachable_patterns)]
+            _ => (0.0, 0.0),
+        };
+        Self {
+            stats,
+            nodes,
+            layout,
+            gap,
+            extent,
+            scale,
+            stages,
+        }
+    }
+
+    /// The factor from a weight to a length on the along axis: 1 for a
+    /// Sankey layout, a turn over the weights and gaps for a chord.
+    pub(crate) fn scale(&self) -> f64 {
+        self.scale
+    }
+
+    /// The x and y extents the layout covers: `(min, max)` each.
+    pub(crate) fn extents(&self) -> ((f64, f64), (f64, f64)) {
+        use model::ribbon::FlowLayout;
+        match self.layout {
+            FlowLayout::Sankey(sankey) => {
+                let mut x = (f64::INFINITY, f64::NEG_INFINITY);
+                for &stage in self.stages.keys() {
+                    x.0 = x.0.min(f64::from(stage));
+                    x.1 = x.1.max(f64::from(stage) + sankey.node_width);
+                }
+                if x.0 > x.1 {
+                    x = (0.0, sankey.node_width);
+                }
+                (x, (0.0, self.extent))
+            }
+            FlowLayout::Chord(chord) => ((0.0, self.extent), (0.0, chord.outer)),
+            #[allow(unreachable_patterns)]
+            _ => ((0.0, 0.0), (0.0, 0.0)),
+        }
+    }
+
+    /// Every node's place, in node order.
+    pub(crate) fn places(&self) -> impl Iterator<Item = FlowNodePlace> + '_ {
+        use model::ribbon::FlowLayout;
+        // Sankey: each stage's next top, from its centred top.
+        let mut tops: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
+        let mut cursor = self.gap / 2.0;
+        self.nodes.iter().enumerate().map(move |(k, node)| {
+            let (inflow, outflow) = self.stats.node_totals(k);
+            match self.layout {
+                FlowLayout::Sankey(sankey) => {
+                    let size = inflow.max(outflow);
+                    let top = tops.entry(node.stage).or_insert_with(|| {
+                        let (sum, n) = self.stages.get(&node.stage).copied().unwrap_or((0.0, 0));
+                        let height = sum + self.gap * f64::from(n.saturating_sub(1));
+                        self.extent - (self.extent - height) / 2.0
+                    });
+                    let start = *top - size;
+                    *top = start - self.gap;
+                    let left = f64::from(node.stage);
+                    let right = left + sankey.node_width;
+                    FlowNodePlace {
+                        start,
+                        size,
+                        out_lane: right,
+                        in_lane: left,
+                        box_lanes: [left, right],
+                        in_base: 0.0,
+                    }
+                }
+                FlowLayout::Chord(chord) => {
+                    let size = (inflow + outflow) * self.scale;
+                    let start = cursor;
+                    cursor += size + self.gap;
+                    FlowNodePlace {
+                        start,
+                        size,
+                        out_lane: chord.inner,
+                        in_lane: chord.inner,
+                        box_lanes: [chord.inner, chord.outer],
+                        in_base: outflow * self.scale,
+                    }
+                }
+                #[allow(unreachable_patterns)]
+                _ => FlowNodePlace {
+                    start: f64::NAN,
+                    size: f64::NAN,
+                    out_lane: f64::NAN,
+                    in_lane: f64::NAN,
+                    box_lanes: [f64::NAN; 2],
+                    in_base: 0.0,
+                },
+            }
+        })
+    }
+}
+
+/// One turn of `config`'s polar angle axis in its unit (a full turn in
+/// degrees when it is not polar): the span a chord layout fills.
+pub(crate) fn polar_turn(config: &crate::config::Config) -> f64 {
+    let unit = config
+        .polar()
+        .map(|polar| polar.angle_unit)
+        .unwrap_or_default();
+    std::f64::consts::TAU / unit.radians_per_unit()
+}
+
+/// Push node `place`'s node table entry of `RIBBON_FLOW_NODE_WORDS` words
+/// in fill `color` (premultiplied).
+pub(crate) fn push_flow_node(place: &FlowNodePlace, color: [f32; 4], push: &mut impl FnMut(u32)) {
+    for value in [
+        place.start,
+        place.size,
+        place.out_lane,
+        place.in_lane,
+        place.box_lanes[0],
+        place.box_lanes[1],
+        place.in_base,
+    ] {
+        let (hi, lo) = crate::data::split_f64_to_f32_pair(value);
+        push(hi.to_bits());
+        push(lo.to_bits());
+    }
+    color.into_iter().for_each(|v| push(v.to_bits()));
 }
 
 #[cfg(test)]

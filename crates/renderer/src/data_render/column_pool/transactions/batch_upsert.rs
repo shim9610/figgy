@@ -552,7 +552,17 @@ impl ColumnPool {
                 .iter()
                 .map(|(id, slot)| (id.clone(), slot.clone())),
         );
+        let mut flows = HashMap::new();
+        flows
+            .try_reserve(self.flows.len())
+            .map_err(reserve_failed("batch flow registry"))?;
+        flows.extend(
+            self.flows
+                .iter()
+                .map(|(id, slot)| (id.clone(), slot.clone())),
+        );
         for id in removals {
+            flows.remove(*id);
             records.remove(*id);
             raggeds.remove(*id);
             triangles.remove(*id);
@@ -678,6 +688,7 @@ impl ColumnPool {
             raggeds,
             triangles,
             trees,
+            flows,
             free: planned_free,
             generation: next_generation,
             allocation_epochs: planned_allocation_epochs,

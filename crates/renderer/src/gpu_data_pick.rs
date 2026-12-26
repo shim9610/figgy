@@ -191,6 +191,8 @@ pub(crate) enum GpuDataPickGeometry {
         /// The panel's start table when the links run along a genomic
         /// axis (#645), beside the pick's transform in group 0.
         genomic: Option<crate::gpu_pick::NearestStarts>,
+        /// A flow series (#678): picked by the flow ribbon module.
+        flow: bool,
     },
     /// A box plot series' violins, picked by the violin entry
     /// (`pick_violin`) over the violin draw's group 3 and style map at the
@@ -620,6 +622,9 @@ pub(crate) enum DataPickKernel {
     /// genomic ribbon module's entry, with the start table beside the
     /// transform in group 0.
     RibbonGenomic,
+    /// A flow series' links or nodes (#678): the flow ribbon module's
+    /// entry over the category layout.
+    RibbonFlow,
     /// The polygons of a polygon series (#650), over the polygon layout.
     Polygon,
     /// The second pass of a polygon pick (#650).
@@ -627,7 +632,7 @@ pub(crate) enum DataPickKernel {
 }
 
 impl DataPickKernel {
-    pub(crate) const ALL: [Self; 31] = [
+    pub(crate) const ALL: [Self; 32] = [
         Self::Histogram,
         Self::FieldContour,
         Self::FieldCell,
@@ -657,6 +662,7 @@ impl DataPickKernel {
         Self::RangeBarGenomic,
         Self::Ribbon,
         Self::RibbonGenomic,
+        Self::RibbonFlow,
         Self::Polygon,
         Self::ReducePolygon,
     ];
@@ -673,6 +679,7 @@ impl DataPickKernel {
             | Self::RangeLink
             | Self::Ribbon
             | Self::RibbonGenomic
+            | Self::RibbonFlow
             | Self::Violin => Some(Self::ReduceCategory),
             Self::ValueLabelsBars
             | Self::ValueLabelsBoxes
@@ -725,7 +732,7 @@ impl DataPickKernel {
             Self::BoxPlot => "pick_box_plot",
             Self::RangeBar | Self::RangeBarGenomic => "pick_range_bar",
             Self::RangeLink => "pick_range_links",
-            Self::Ribbon | Self::RibbonGenomic => "pick_ribbon",
+            Self::Ribbon | Self::RibbonGenomic | Self::RibbonFlow => "pick_ribbon",
             Self::Violin => "pick_violin",
             Self::Parallel => "pick_parallel",
             Self::TriMesh => "pick_tri_mesh",
@@ -763,6 +770,7 @@ impl DataPickKernel {
             Self::RangeLink => "figgy range link data pick pipeline",
             Self::Ribbon => "figgy ribbon data pick pipeline",
             Self::RibbonGenomic => "figgy ribbon genomic data pick pipeline",
+            Self::RibbonFlow => "figgy ribbon flow data pick pipeline",
             Self::Violin => "figgy violin data pick pipeline",
             Self::Parallel => "figgy parallel data pick pipeline",
             Self::TriMesh => "figgy triangle mesh data pick pipeline",
@@ -856,10 +864,14 @@ impl DataPickKernel {
             Self::RibbonGenomic => crate::data_render::ribbon::RIBBON_GENOMIC_SHADER_BY_SET
                 .of(set)
                 .source(),
+            #[cfg(feature = "ribbon")]
+            Self::RibbonFlow => crate::data_render::ribbon::RIBBON_FLOW_SHADER_BY_SET
+                .of(set)
+                .source(),
             // Never dispatched without the features: validation refuses
             // the series or its axis.
             #[cfg(not(feature = "ribbon"))]
-            Self::Ribbon => String::new(),
+            Self::Ribbon | Self::RibbonFlow => String::new(),
             #[cfg(not(all(feature = "ribbon", feature = "genomic")))]
             Self::RibbonGenomic => String::new(),
         }
@@ -947,6 +959,10 @@ fn oracle_{entry}(@builtin(local_invocation_index) local_index: u32) {{
                     .of(set)
                     .source()
             }
+            #[cfg(feature = "ribbon")]
+            DataPickKernel::RibbonFlow => crate::data_render::ribbon::RIBBON_FLOW_SHADER_BY_SET
+                .of(set)
+                .source(),
             DataPickKernel::Polygon => crate::data_render::polygon::POLYGON_SHADER_BY_SET
                 .of(set)
                 .source(),
@@ -962,7 +978,7 @@ fn oracle_{entry}(@builtin(local_invocation_index) local_index: u32) {{
                 bar("category_params.count", "range_pick_row(row)")
             }
             DataPickKernel::RangeLink => bar("range_link_count()", "range_link_pick(row)"),
-            DataPickKernel::Ribbon | DataPickKernel::RibbonGenomic => {
+            DataPickKernel::Ribbon | DataPickKernel::RibbonGenomic | DataPickKernel::RibbonFlow => {
                 bar("ribbon_count()", "ribbon_pick(row)")
             }
             DataPickKernel::Violin => bar("category_params.count", "violin_pick_row(row)"),
@@ -1154,6 +1170,8 @@ pub(crate) struct DataPickKernels {
     ribbon_module: Option<wgpu::ShaderModule>,
     #[cfg(all(feature = "ribbon", feature = "genomic"))]
     ribbon_genomic_module: Option<wgpu::ShaderModule>,
+    #[cfg(feature = "ribbon")]
+    ribbon_flow_module: Option<wgpu::ShaderModule>,
     /// Tests: compile every body kernel as the single-workgroup kernel it
     /// replaced (#445), one workgroup striding over every row, to compare
     /// the parallel picks with. Set before any kernel is created.
@@ -1202,6 +1220,8 @@ impl DataPickKernels {
             ribbon_module,
             #[cfg(all(feature = "ribbon", feature = "genomic"))]
             ribbon_genomic_module,
+            #[cfg(feature = "ribbon")]
+            ribbon_flow_module,
             ..
         } = self;
         let slot =
@@ -1330,8 +1350,26 @@ impl DataPickKernels {
                         )
                     }),
                 ),
+                #[cfg(feature = "ribbon")]
+                DataPickKernel::RibbonFlow => (
+                    &bundle.category_layout,
+                    &*ribbon_flow_module.get_or_insert_with(|| {
+                        crate::gpu_compile::shader_module(
+                            device,
+                            wgpu::ShaderModuleDescriptor {
+                                label: Some("figgy ribbon flow pick shader"),
+                                source: wgpu::ShaderSource::Wgsl(
+                                    crate::data_render::ribbon::RIBBON_FLOW_SHADER_BY_SET
+                                        .of(bundle.set)
+                                        .source()
+                                        .into(),
+                                ),
+                            },
+                        )
+                    }),
+                ),
                 #[cfg(not(feature = "ribbon"))]
-                DataPickKernel::Ribbon => {
+                DataPickKernel::Ribbon | DataPickKernel::RibbonFlow => {
                     return Err(crate::gpu_pick::GpuPickError::Internal(
                         "a ribbon pick needs the ribbon feature",
                     ));
@@ -2351,6 +2389,7 @@ impl DataPickPipelineBundle {
                     data,
                     rows: count,
                     genomic,
+                    flow,
                 } => {
                     rows = count;
                     field_charges.push(FieldPickHold {
@@ -2360,6 +2399,7 @@ impl DataPickPipelineBundle {
                     let kind = match genomic {
                         // Its group 0 is written with the pick's transform.
                         Some(starts) => PreparedKind::GenomicRibbon(data, starts, None),
+                        None if flow => PreparedKind::FlowRibbon(data),
                         None => PreparedKind::Ribbon(data),
                     };
                     (
@@ -2500,6 +2540,8 @@ impl DataPickPipelineBundle {
                 #[cfg(feature = "ribbon")]
                 PreparedKind::Ribbon(_) => DataPickKernel::Ribbon,
                 #[cfg(feature = "ribbon")]
+                PreparedKind::FlowRibbon(_) => DataPickKernel::RibbonFlow,
+                #[cfg(feature = "ribbon")]
                 PreparedKind::GenomicRibbon(..) => DataPickKernel::RibbonGenomic,
                 #[cfg(feature = "tile_matrix")]
                 PreparedKind::TileMatrix(_) => DataPickKernel::TileMatrix,
@@ -2584,7 +2626,7 @@ impl DataPickPipelineBundle {
                         pass.set_bind_group(3, &data.bind_group, &[]);
                     }
                     #[cfg(feature = "ribbon")]
-                    PreparedKind::Ribbon(data) => {
+                    PreparedKind::Ribbon(data) | PreparedKind::FlowRibbon(data) => {
                         pass.set_bind_group(2, &data.style_map, &[]);
                         pass.set_bind_group(3, &data.bind_group, &[]);
                     }
@@ -2940,6 +2982,9 @@ enum PreparedKind {
     /// A ribbon series' links (#649).
     #[cfg(feature = "ribbon")]
     Ribbon(crate::data_render::CategoryBarData),
+    /// A flow series' links or nodes (#678).
+    #[cfg(feature = "ribbon")]
+    FlowRibbon(crate::data_render::CategoryBarData),
     /// A ribbon's links along a genomic axis: as `GenomicRangeBars`.
     #[cfg(feature = "ribbon")]
     GenomicRibbon(

@@ -215,15 +215,19 @@ impl PrepareContext<'_> {
                     self.category_bar_data_bgl,
                     self.per_point_style_map_bgl,
                     column_buffer,
+                    self.pool,
                     chart_config,
                     cfg,
+                    &|id| {
+                        series_specs
+                            .iter()
+                            .map(|s| s.config)
+                            .find(|s| s.series_id == id)
+                    },
                     series.style.display_scale,
                     &mut lookup,
                 )?;
-                let kind = crate::renderer::device::RibbonPipeline::of(
-                    false,
-                    crate::renderer::device::ribbon_on_genomic_axis(cfg),
-                );
+                let kind = crate::renderer::device::RibbonPipeline::for_series(false, cfg);
                 Some((
                     ribbon.data,
                     ribbon.count,

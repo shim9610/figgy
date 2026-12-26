@@ -304,9 +304,9 @@ impl PreciseNeeds {
                 // one along a genomic axis; its highlight when a link is
                 // picked.
                 if primitives.ribbon {
-                    let genomic = ribbon_on_genomic_axis(series.config);
-                    needs.ribbon[RibbonPipeline::of(false, genomic) as usize] = true;
-                    needs.ribbon[RibbonPipeline::of(true, genomic) as usize] |= typed_bin;
+                    needs.ribbon[RibbonPipeline::for_series(false, series.config) as usize] = true;
+                    needs.ribbon[RibbonPipeline::for_series(true, series.config) as usize] |=
+                        typed_bin;
                 }
                 needs.add(
                     K::ErrorbarMapped,
@@ -354,6 +354,16 @@ pub(in crate::renderer) fn series_on_genomic_axis(
 /// Whether `series` is a ribbon whose intervals run along a genomic axis
 /// (#649, #645): its ends name segment columns, which validation accepts
 /// only for a genomic axis. Always `false` without both features.
+/// Whether `series` is a ribbon series placed by a flow (#678): it draws
+/// through the flow ribbon module.
+pub(in crate::renderer) fn ribbon_is_flow(series: &crate::data_config::SeriesConfig) -> bool {
+    cfg!(feature = "ribbon")
+        && series
+            .render_type
+            .ribbon()
+            .is_some_and(|ribbon| ribbon.flow.is_some())
+}
+
 pub(in crate::renderer) fn ribbon_on_genomic_axis(
     series: &crate::data_config::SeriesConfig,
 ) -> bool {

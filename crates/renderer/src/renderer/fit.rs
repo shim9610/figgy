@@ -1607,7 +1607,8 @@ impl Renderer {
                     if !(x || y) {
                         continue;
                     }
-                    let (along_x, along_y) = crate::chart::ribbon_extents(&self.pool, item)?;
+                    let (along_x, along_y) =
+                        crate::chart::ribbon_extents(&self.pool, &state.config, item)?;
                     if x {
                         x_extent.union(&along_x);
                     }

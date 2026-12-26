@@ -87,6 +87,8 @@ impl Renderer {
                             })
                             // A tree column (#646) holds one row per node.
                             .or_else(|| pool.tree(column).map(|tree| tree.stats().nodes as usize))
+                            // A flow column (#678) holds one row per link.
+                            .or_else(|| pool.flow(column).map(|flow| flow.stats().links as usize))
                     })
                     .map_err(|kind| FiggyError::InvalidConfig {
                         field: "picked_data",

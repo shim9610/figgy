@@ -379,9 +379,16 @@ impl PrepareContext<'_> {
             // A ribbon names no x or y column (#649): its columns are its
             // ends', read by its own group 3; the generic handles are its
             // source start's.
-            let (x_id, y_id) = match rt.ribbon() {
-                Some(ribbon) => (&ribbon.source.start, &ribbon.source.start),
-                None => (&columns.x_column, &columns.y_column),
+            // A flow series (#678) names no end column: its flow record's.
+            let flow_record = rt
+                .ribbon()
+                .and_then(|ribbon| ribbon.flow.as_ref())
+                .and_then(|flow| self.pool.flow(&flow.column))
+                .map(|flow| &flow.slot().record);
+            let (x_id, y_id) = match (rt.ribbon(), flow_record) {
+                (Some(_), Some(record)) => (record, record),
+                (Some(ribbon), None) => (&ribbon.source.start, &ribbon.source.start),
+                (None, _) => (&columns.x_column, &columns.y_column),
             };
             // A dense tile matrix names no index column (#648): its layer
             // reads its own columns, so the generic handles are its first

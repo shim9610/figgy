@@ -123,6 +123,15 @@ pub struct RibbonSeries {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub size_map: Option<PointSizeMap>,
+    /// A flow layout (#678 Sankey, #677 chord): the renderer places the
+    /// ends from a flow column ([`RibbonFlow`]) in place of
+    /// [`Self::source`] and [`Self::target`], whose columns stay empty.
+    /// None (omitted from JSON) by default.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub flow: Option<RibbonFlow>,
 }
 
 #[cfg(feature = "serde")]
@@ -166,7 +175,58 @@ impl RibbonSeries {
             weight: None,
             color_map: None,
             size_map: None,
+            flow: None,
         }
+    }
+
+    /// The links of the flow column `column`, placed by the node series
+    /// `nodes` (a series whose [`Self::flow`] is [`FlowPart::Nodes`] over
+    /// the same column), as bands in `color`.
+    pub fn flow_links(column: impl Into<ColumnId>, nodes: impl Into<String>, color: Color) -> Self {
+        let mut series = Self::new(
+            RibbonEnd::flow(),
+            RibbonEnd::flow(),
+            RibbonMode::Band,
+            color,
+        );
+        series.flow = Some(RibbonFlow {
+            column: column.into(),
+            part: FlowPart::Links {
+                nodes: nodes.into(),
+                color: FlowColor::Series,
+            },
+        });
+        series
+    }
+
+    /// The nodes of the flow column `column` laid out by `layout`: one bar
+    /// (Sankey) or ring sector (chord) per node, in each node's colour.
+    pub fn flow_nodes(
+        column: impl Into<ColumnId>,
+        nodes: impl Into<std::sync::Arc<[FlowNode]>>,
+        layout: FlowLayout,
+    ) -> Self {
+        let mut series = Self::new(
+            RibbonEnd::flow(),
+            RibbonEnd::flow(),
+            RibbonMode::Band,
+            Color::BLACK,
+        );
+        series.curvature = Some(0.0);
+        series.flow = Some(RibbonFlow {
+            column: column.into(),
+            part: FlowPart::Nodes {
+                nodes: nodes.into(),
+                layout,
+            },
+        });
+        series
+    }
+
+    /// Sets [`Self::flow`], for chained construction.
+    pub fn with_flow(mut self, flow: Option<RibbonFlow>) -> Self {
+        self.flow = flow;
+        self
     }
 
     /// Sets [`Self::source`], for chained construction.
@@ -266,9 +326,15 @@ impl RibbonSeries {
     /// bounds, segment and lane columns, then the weight and the colour and
     /// size map columns.
     pub fn columns(&self) -> impl Iterator<Item = &ColumnId> {
-        self.ends()
-            .into_iter()
+        // A flow series reads its flow column, not its (empty) ends.
+        let ends = match &self.flow {
+            None => Some(self.ends()),
+            Some(_) => None,
+        };
+        ends.into_iter()
+            .flatten()
             .flat_map(RibbonEnd::columns)
+            .chain(self.flow.as_ref().map(|flow| &flow.column))
             .chain(self.weight.as_ref())
             .chain(self.color_map.as_ref().map(|map| &map.column))
             .chain(self.size_map.as_ref().map(|map| &map.column))
@@ -290,6 +356,9 @@ impl RibbonSeries {
 
     /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
     pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
+        if let Some(flow) = &self.flow {
+            return self.validate_flow(flow);
+        }
         if self.ends().iter().any(|end| end.start.is_empty()) {
             return Err(crate::RuleKind::RibbonStartColumns);
         }
@@ -386,6 +455,12 @@ impl RibbonEnd {
     pub fn with_end(mut self, end: Option<ColumnId>) -> Self {
         self.end = end;
         self
+    }
+
+    /// The empty end of a flow series ([`RibbonSeries::flow`]): no
+    /// columns, the flow places it.
+    pub fn flow() -> Self {
+        Self::new(String::new(), None, RibbonLane::Fixed(0.0))
     }
 
     /// Sets [`Self::segment`], for chained construction.
@@ -494,6 +569,255 @@ impl RibbonOutline {
     }
 }
 
+/// A ribbon series placed by a flow layout (#678 Sankey, #677 chord): its
+/// flow column, registered with the renderer's `upsert_flow`, holds one
+/// link per row (a source node, a target node and a weight). The renderer
+/// sums the weights into each node's size and stacks each link inside its
+/// nodes in row order (the layout the maintainer assigned to the renderer
+/// on #678); the host gives every node and weight.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct RibbonFlow {
+    /// The flow column's id.
+    pub column: ColumnId,
+    /// What this series draws of the flow.
+    pub part: FlowPart,
+}
+
+impl RibbonFlow {
+    /// The `part` of the flow column `column`.
+    pub fn new(column: impl Into<ColumnId>, part: FlowPart) -> Self {
+        Self {
+            column: column.into(),
+            part,
+        }
+    }
+}
+
+/// The part of a flow a ribbon series draws.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
+pub enum FlowPart {
+    /// One band per link, between its nodes as the node series `nodes`
+    /// places them.
+    Links {
+        /// The id of the chart's node series over the same flow column.
+        nodes: String,
+        /// Where each band takes its colour.
+        color: FlowColor,
+    },
+    /// One bar (Sankey) or ring sector (chord) per node. The node list is
+    /// the flow's only node SSOT: its names, colours and Sankey stages.
+    Nodes {
+        /// Node `k` of the flow column, by index: at least as many as the
+        /// column names.
+        nodes: std::sync::Arc<[FlowNode]>,
+        layout: FlowLayout,
+    },
+}
+
+/// Where a flow band takes its colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
+pub enum FlowColor {
+    /// The series' [`RibbonSeries::color`].
+    #[default]
+    Series,
+    /// Its source node's colour, at the series colour's alpha.
+    Source,
+    /// Its target node's colour, at the series colour's alpha.
+    Target,
+}
+
+/// One node of a flow.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct FlowNode {
+    /// The name drawn beside the node.
+    pub name: String,
+    /// Its fill; channels in `0..=1`.
+    pub color: Color,
+    /// Its column in a Sankey layout, from 0 at the left; unread by a
+    /// chord layout. 0 (omitted from JSON) by default.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_zero"))]
+    pub stage: u32,
+}
+
+#[cfg(feature = "serde")]
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
+
+impl FlowNode {
+    /// A node named `name` in `color`, in stage 0.
+    pub fn new(name: impl Into<String>, color: Color) -> Self {
+        Self {
+            name: name.into(),
+            color,
+            stage: 0,
+        }
+    }
+
+    /// Sets [`Self::stage`], for chained construction.
+    pub fn with_stage(mut self, stage: u32) -> Self {
+        self.stage = stage;
+        self
+    }
+}
+
+/// How a flow's nodes are laid out.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
+pub enum FlowLayout {
+    /// Stages left to right on a rectangular chart: stage `s` spans
+    /// `x = s .. s + node_width`, its nodes stacked down `y` in node order,
+    /// each as tall as the larger of its inflow and outflow. Links run from
+    /// a node's right side to its target's left side.
+    Sankey(SankeyLayout),
+    /// Nodes as ring sectors around a polar chart, in node order from the
+    /// angle axis' start, each as long as its inflow plus outflow; links
+    /// run through the centre from the outflow part of the source's sector
+    /// to the inflow part of the target's.
+    Chord(ChordLayout),
+}
+
+/// A Sankey layout's look.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct SankeyLayout {
+    /// A node bar's width in stages, in `(0, 1]`.
+    pub node_width: f64,
+    /// The space between two nodes of a stage, as a fraction of the
+    /// largest stage's total, in `0..1`.
+    pub gap_fraction: f64,
+}
+
+impl SankeyLayout {
+    /// Bars a fifth of a stage wide, gaps of 5 % of the largest stage.
+    pub fn new() -> Self {
+        Self {
+            node_width: 0.2,
+            gap_fraction: 0.05,
+        }
+    }
+}
+
+impl Default for SankeyLayout {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A chord layout's look.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct ChordLayout {
+    /// The space between two node sectors, as a fraction of the turn
+    /// shared equally among them, in `0..1`.
+    pub gap_fraction: f64,
+    /// The sectors' inner and outer radius, on the radius axis. Links end
+    /// at the inner radius.
+    pub inner: f64,
+    pub outer: f64,
+}
+
+impl ChordLayout {
+    /// Sectors from radius 90 to 100 with 10 % of the turn in gaps.
+    pub fn new() -> Self {
+        Self {
+            gap_fraction: 0.1,
+            inner: 90.0,
+            outer: 100.0,
+        }
+    }
+}
+
+impl Default for ChordLayout {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RibbonSeries {
+    /// The rules of a flow series: a band with no column of its own (its
+    /// ends empty, no weight, colour, size, segment or lane column), a
+    /// named flow column and node series, and a layout in range.
+    fn validate_flow(&self, flow: &RibbonFlow) -> Result<(), crate::RuleKind> {
+        let fixed = |end: &RibbonEnd| {
+            end.start.is_empty()
+                && end.end.is_none()
+                && end.segment.is_none()
+                && matches!(end.lane, RibbonLane::Fixed(_))
+        };
+        if self.mode != RibbonMode::Band
+            || !self.ends().into_iter().all(fixed)
+            || self.weight.is_some()
+            || self.color_map.is_some()
+            || self.size_map.is_some()
+        {
+            return Err(crate::RuleKind::FlowParts);
+        }
+        if flow.column.is_empty() {
+            return Err(crate::RuleKind::FlowColumn);
+        }
+        let in_range = |v: f32, max: f32| v.is_finite() && (0.0..=max).contains(&v);
+        let outline_ok = self.outline.as_ref().is_none_or(|outline| {
+            in_range(outline.width, MAX_RIBBON_STROKE_WIDTH) && color_ok(outline.color)
+        });
+        if !outline_ok || !color_ok(self.color) || !self.curvature.is_none_or(|c| in_range(c, 1.0))
+        {
+            return Err(crate::RuleKind::RibbonStyle);
+        }
+        match &flow.part {
+            FlowPart::Links { nodes, .. } => {
+                if nodes.is_empty() {
+                    return Err(crate::RuleKind::FlowColumn);
+                }
+            }
+            FlowPart::Nodes { nodes, layout } => {
+                let fraction = |v: f64| v.is_finite() && (0.0..1.0).contains(&v);
+                let layout_ok = match layout {
+                    FlowLayout::Sankey(sankey) => {
+                        sankey.node_width.is_finite()
+                            && sankey.node_width > 0.0
+                            && sankey.node_width <= 1.0
+                            && fraction(sankey.gap_fraction)
+                    }
+                    FlowLayout::Chord(chord) => {
+                        fraction(chord.gap_fraction)
+                            && chord.inner.is_finite()
+                            && chord.outer.is_finite()
+                            && chord.inner < chord.outer
+                    }
+                };
+                if !layout_ok || !nodes.iter().all(|node| color_ok(node.color)) {
+                    return Err(crate::RuleKind::FlowLayoutRange);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The flow node series' part: its nodes and layout, or `None` for a
+    /// series that draws no flow nodes.
+    pub fn flow_node_part(&self) -> Option<(&std::sync::Arc<[FlowNode]>, &FlowLayout)> {
+        match &self.flow.as_ref()?.part {
+            FlowPart::Nodes { nodes, layout } => Some((nodes, layout)),
+            FlowPart::Links { .. } => None,
+        }
+    }
+}
+
 impl DataRenderType {
     /// The fields of a ribbon series, or `None` for every other kind.
     pub fn ribbon(&self) -> Option<&RibbonSeries> {
@@ -533,6 +857,9 @@ impl Config {
             if !item.x_column.is_empty() || !item.y_column.is_empty() {
                 return Err(crate::RuleKind::RibbonColumns);
             }
+            if let Some(flow) = &ribbon.flow {
+                self.validate_flow_series(item, flow, series)?;
+            }
             if self.view_3d().is_some() || self.ternary().is_some() || self.parallel().is_some() {
                 return Err(crate::RuleKind::RibbonChartKind);
             }
@@ -549,6 +876,40 @@ impl Config {
             if ribbon.color_map.is_some() && self.colorbar.is_none() {
                 return Err(crate::RuleKind::RibbonColorbar);
             }
+        }
+        Ok(())
+    }
+
+    /// The chart rules of a flow series (#678, #677): a links series names
+    /// a node series of the same chart over the same flow column; a chord
+    /// layout is drawn on a polar chart, a Sankey layout on a rectangular
+    /// one, and neither on a genomic axis.
+    fn validate_flow_series(
+        &self,
+        item: &SeriesConfig,
+        flow: &RibbonFlow,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
+        let layout = match &flow.part {
+            FlowPart::Nodes { layout, .. } => layout,
+            FlowPart::Links { nodes, .. } => {
+                let node_series = series
+                    .iter()
+                    .find(|other| other.series_id == *nodes)
+                    .and_then(|other| other.render_type.ribbon())
+                    .and_then(|ribbon| ribbon.flow.as_ref())
+                    .filter(|other| other.column == flow.column);
+                match node_series.map(|other| &other.part) {
+                    Some(FlowPart::Nodes { layout, .. }) => layout,
+                    _ => return Err(crate::RuleKind::FlowNodesSeries),
+                }
+            }
+        };
+        let polar = self.polar().is_some();
+        let wanted_polar = matches!(layout, FlowLayout::Chord(_));
+        let genomic = self.genomic_axes_of(item).iter().any(Option::is_some);
+        if polar != wanted_polar || genomic {
+            return Err(crate::RuleKind::FlowChartKind);
         }
         Ok(())
     }

@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 135;
+pub const FRAGMENT_COUNT: usize = 136;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -166,6 +166,7 @@ fragment_table!(
     "data_render/common/ribbon_entry.wgsl",
     "data_render/common/ribbon_place.wgsl",
     "data_render/common/ribbon_place_genomic.wgsl",
+    "data_render/common/ribbon_place_flow.wgsl",
     "data_render/common/sample_validity.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/style.wgsl",
@@ -470,6 +471,11 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "ribbon",
         crate::data_render::ribbon::RIBBON_SHADER_BY_SET.full,
     ),
+    #[cfg(feature = "ribbon")]
+    (
+        "ribbon_flow",
+        crate::data_render::ribbon::RIBBON_FLOW_SHADER_BY_SET.full,
+    ),
     #[cfg(all(feature = "ribbon", feature = "genomic"))]
     (
         "ribbon_genomic",
@@ -595,6 +601,11 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     ),
     #[cfg(feature = "ribbon")]
     ("ribbon", crate::data_render::ribbon::RIBBON_SHADER_BY_SET),
+    #[cfg(feature = "ribbon")]
+    (
+        "ribbon_flow",
+        crate::data_render::ribbon::RIBBON_FLOW_SHADER_BY_SET,
+    ),
     #[cfg(all(feature = "ribbon", feature = "genomic"))]
     (
         "ribbon_genomic",
@@ -1678,6 +1689,37 @@ mod tests {
                 ("RIBBON_FLAG_POLAR", ribbon::RIBBON_FLAG_POLAR),
                 ("RIBBON_LANE_ABSENT", ribbon::RIBBON_LANE_ABSENT),
                 ("RIBBON_CAP_DIVISOR", ribbon::RIBBON_CAP_DIVISOR),
+                (
+                    "RIBBON_LANE_FLOW_RECORD",
+                    ribbon::RIBBON_LANE_FLOW_RECORD as u32,
+                ),
+                (
+                    "RIBBON_LANE_FLOW_NODES",
+                    ribbon::RIBBON_LANE_FLOW_NODES as u32,
+                ),
+                (
+                    "RIBBON_LANE_FLOW_NODE_COUNT",
+                    ribbon::RIBBON_LANE_FLOW_NODE_COUNT as u32,
+                ),
+                (
+                    "RIBBON_LANE_FLOW_COLOR",
+                    ribbon::RIBBON_LANE_FLOW_COLOR as u32,
+                ),
+                (
+                    "RIBBON_LANE_FLOW_SCALE",
+                    ribbon::RIBBON_LANE_FLOW_SCALE as u32,
+                ),
+                (
+                    "RIBBON_FLOW_NODE_WORDS",
+                    ribbon::RIBBON_FLOW_NODE_WORDS as u32,
+                ),
+                (
+                    "RIBBON_FLOW_RECORD_PAIRS",
+                    crate::data_render::column_pool::FLOW_RECORD_PAIRS as u32,
+                ),
+                ("RIBBON_FLOW_COLOR_SOURCE", ribbon::RIBBON_FLOW_COLOR_SOURCE),
+                ("RIBBON_FLOW_COLOR_TARGET", ribbon::RIBBON_FLOW_COLOR_TARGET),
+                ("RIBBON_FLAG_FLOW_NODES", ribbon::RIBBON_FLAG_FLOW_NODES),
             ]
         };
         #[cfg(not(feature = "ribbon"))]
