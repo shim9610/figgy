@@ -41,6 +41,9 @@ pub(crate) const DATA_PICK_KIND_VALUE_LABEL: u32 = 4;
 /// A triangle mesh series' triangle (`mesh_entry.wgsl::pick_tri_mesh`,
 /// #210): `index0` is the triangle, `index1` its vertex nearest the cursor.
 pub(crate) const DATA_PICK_KIND_MESH_TRIANGLE: u32 = 5;
+/// A polygon series' polygon (`polygon.wgsl::pick_polygon`, #650):
+/// `index0` is the polygon.
+pub(crate) const DATA_PICK_KIND_POLYGON: u32 = 6;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -209,6 +212,16 @@ pub(crate) enum GpuDataPickGeometry {
         contour_width_px: f32,
         /// The fill's premultiplied `nan_color`, as for a field.
         nan_color_premul: [f32; 4],
+    },
+    /// A polygon series' polygons (#650), picked by the polygon module's
+    /// entry (`pick_polygon`) over the draw's group 2 at the pick's display
+    /// scale: the fill where its even-odd coverage holds the cursor, the
+    /// outline within its ink.
+    Polygon {
+        polygon_bg: wgpu::BindGroup,
+        charge: SharedCharge,
+        /// The polygons its kernel tests, which size its dispatch.
+        polygons: u32,
     },
 }
 
@@ -564,10 +577,14 @@ pub(crate) enum DataPickKernel {
     /// range bar entry of the genomic range bar module, over the category
     /// layout with the start table beside the transform in group 0.
     RangeBarGenomic,
+    /// The polygons of a polygon series (#650), over the polygon layout.
+    Polygon,
+    /// The second pass of a polygon pick (#650).
+    ReducePolygon,
 }
 
 impl DataPickKernel {
-    pub(crate) const ALL: [Self; 23] = [
+    pub(crate) const ALL: [Self; 25] = [
         Self::Histogram,
         Self::FieldContour,
         Self::FieldCell,
@@ -591,6 +608,8 @@ impl DataPickKernel {
         Self::ReduceParallel,
         Self::ReduceTriMesh,
         Self::RangeBarGenomic,
+        Self::Polygon,
+        Self::ReducePolygon,
     ];
 
     /// The second pass that folds this body kernel's workgroup partials
@@ -610,6 +629,7 @@ impl DataPickKernel {
             | Self::ValueLabelsRange => Some(Self::ReduceValueLabels),
             Self::Parallel => Some(Self::ReduceParallel),
             Self::TriMesh => Some(Self::ReduceTriMesh),
+            Self::Polygon => Some(Self::ReducePolygon),
             _ => None,
         }
     }
@@ -666,6 +686,8 @@ impl DataPickKernel {
             }
             Self::ReduceParallel => "pick_reduce_parallel",
             Self::ReduceTriMesh => "pick_reduce_tri_mesh",
+            Self::Polygon => "pick_polygon",
+            Self::ReducePolygon => "pick_reduce_polygon",
         }
     }
 
@@ -695,6 +717,8 @@ impl DataPickKernel {
             Self::ReduceValueLabels => "figgy value label data pick reduction pipeline",
             Self::ReduceParallel => "figgy parallel data pick reduction pipeline",
             Self::ReduceTriMesh => "figgy triangle mesh data pick reduction pipeline",
+            Self::Polygon => "figgy polygon data pick pipeline",
+            Self::ReducePolygon => "figgy polygon data pick reduction pipeline",
         }
     }
 
@@ -731,6 +755,11 @@ impl DataPickKernel {
                     .source()
             }
             Self::StreamReduceData | Self::StreamReducePoint => STREAM_REDUCE_SHADER.to_owned(),
+            Self::Polygon | Self::ReducePolygon => {
+                crate::data_render::polygon::POLYGON_SHADER_BY_SET
+                    .of(set)
+                    .source()
+            }
             #[cfg(feature = "genomic")]
             Self::RangeBarGenomic => crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET
                 .of(set)
@@ -789,6 +818,9 @@ fn oracle_{entry}(@builtin(local_invocation_index) local_index: u32) {{
                 .of(set)
                 .source(),
             DataPickKernel::TriMesh => crate::data_render::tri_mesh::TRI_MESH_SHADER_BY_SET
+                .of(set)
+                .source(),
+            DataPickKernel::Polygon => crate::data_render::polygon::POLYGON_SHADER_BY_SET
                 .of(set)
                 .source(),
             _ => crate::data_render::BAR_SHADER_BY_SET.of(set).source(),
@@ -874,6 +906,27 @@ fn oracle_pick_tri_mesh(@builtin(local_invocation_index) local_index: u32) {
 }
 "#
             .to_owned(),
+            DataPickKernel::Polygon => r#"
+@compute @workgroup_size(64)
+fn oracle_pick_polygon(@builtin(local_invocation_index) local_index: u32) {
+    figgy_zero_workgroup(local_index);
+    let cursor = polygon_pick_cursor(transform);
+    var best = polygon_pick_invalid();
+    var p = local_index;
+    while (p < polygon.bases.w) {
+        let candidate = polygon_pick_candidate(p, cursor);
+        if (polygon_pick_better(candidate, best)) {
+            best = candidate;
+        }
+        p = p + 64u;
+    }
+    let folded = polygon_pick_fold(local_index, best);
+    if (local_index == 0u) {
+        data_pick_partials[0] = folded;
+    }
+}
+"#
+            .to_owned(),
             _ => panic!("{kernel:?} has no single-workgroup oracle"),
         };
         (
@@ -927,6 +980,9 @@ pub(crate) struct DataPickKernels {
     /// The bundle's own triangle mesh module: the draw compiles its own
     /// only when a mesh is drawn.
     tri_mesh_module: Option<wgpu::ShaderModule>,
+    /// The bundle's own polygon module (#650), compiled by the first pick
+    /// of a polygon series.
+    polygon_module: Option<wgpu::ShaderModule>,
     /// The streamed typed pick's reduction module, shared by both reducers.
     stream_module: Option<wgpu::ShaderModule>,
     /// The bundle's own genomic range bar module (#645), compiled by the
@@ -970,6 +1026,7 @@ impl DataPickKernels {
         let Self {
             pipelines,
             tri_mesh_module,
+            polygon_module,
             stream_module,
             #[cfg(feature = "genomic")]
             range_bar_genomic_module,
@@ -1016,6 +1073,12 @@ impl DataPickKernels {
                 | DataPickKernel::ValueLabelsBoxes
                 | DataPickKernel::ValueLabelsRadar
                 | DataPickKernel::ValueLabelsRange => (&bundle.value_label_layout, &bundle.bar),
+                DataPickKernel::Polygon | DataPickKernel::ReducePolygon => (
+                    &bundle.polygon_layout,
+                    &*polygon_module.get_or_insert_with(|| {
+                        crate::data_render::polygon::shader_module(device, bundle.set)
+                    }),
+                ),
                 #[cfg(feature = "genomic")]
                 DataPickKernel::RangeBarGenomic => (
                     &bundle.genomic_category_layout,
@@ -1195,6 +1258,8 @@ pub(crate) struct DataPickPipelineBundle {
     parallel_layout: wgpu::PipelineLayout,
     /// The triangle mesh pick over the field's layout as group 2 (#210).
     tri_mesh_layout: wgpu::PipelineLayout,
+    /// The polygon pick over the polygon layout as group 2 (#650).
+    polygon_layout: wgpu::PipelineLayout,
     /// Group 1 of the value label pick: the query (1, 2), its workgroup
     /// partials (3), the series' label uniform (4), its label cells (7)
     /// and its answer (8).
@@ -1226,6 +1291,7 @@ impl DataPickPipelineBundle {
         vector_bgl: &wgpu::BindGroupLayout,
         category_bgl: &wgpu::BindGroupLayout,
         parallel_bgl: &wgpu::BindGroupLayout,
+        polygon_bgl: &wgpu::BindGroupLayout,
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<Arc<Self>, crate::gpu_pick::GpuPickError> {
         let DataPickShaders {
@@ -1352,6 +1418,18 @@ impl DataPickPipelineBundle {
                 immediate_size: 0,
             },
         );
+        let polygon_layout = crate::gpu_compile::pipeline_layout(
+            &device,
+            &wgpu::PipelineLayoutDescriptor {
+                label: Some("figgy polygon data pick layout"),
+                bind_group_layouts: &[
+                    Some(transform_bgl),
+                    Some(&partials_query_bgl),
+                    Some(polygon_bgl),
+                ],
+                immediate_size: 0,
+            },
+        );
         let value_label_query_bgl = crate::gpu_compile::bind_group_layout(
             &device,
             &wgpu::BindGroupLayoutDescriptor {
@@ -1423,6 +1501,7 @@ impl DataPickPipelineBundle {
             genomic_category_layout,
             parallel_layout,
             tri_mesh_layout,
+            polygon_layout,
             value_label_query_bgl,
             value_label_layout,
             empty_bar_style_map,
@@ -2041,6 +2120,27 @@ impl DataPickPipelineBundle {
                         PreparedKind::TriMesh(field_bg),
                     )
                 }
+                GpuDataPickGeometry::Polygon {
+                    polygon_bg,
+                    charge,
+                    polygons,
+                } => {
+                    rows = polygons;
+                    field_charges.push(FieldPickHold {
+                        _charge: charge,
+                        _label: None,
+                    });
+                    (
+                        DataPickQueryGpu {
+                            cursor_ndc_t: cursor,
+                            limits: [max_distance_px, 0.0, 0.0, 0.0],
+                            data: [0, item.paint_order, 0, 0],
+                            bases: [0; 4],
+                            baseline: [0.0; 4],
+                        },
+                        PreparedKind::Polygon(polygon_bg),
+                    )
+                }
                 GpuDataPickGeometry::ValueLabels {
                     data,
                     labels,
@@ -2089,6 +2189,7 @@ impl DataPickPipelineBundle {
                 PreparedKind::ValueLabels(_, kernel) => *kernel,
                 PreparedKind::Parallel(_) => DataPickKernel::Parallel,
                 PreparedKind::TriMesh(_) => DataPickKernel::TriMesh,
+                PreparedKind::Polygon(_) => DataPickKernel::Polygon,
             };
             let pipeline = kernels.ensure(self, kernel)?.clone();
             let (reduce, dispatch) = match kernel.reducer() {
@@ -2172,6 +2273,9 @@ impl DataPickPipelineBundle {
                     }
                     PreparedKind::TriMesh(field_bg) => {
                         pass.set_bind_group(2, field_bg, &[]);
+                    }
+                    PreparedKind::Polygon(polygon_bg) => {
+                        pass.set_bind_group(2, polygon_bg, &[]);
                     }
                 }
                 pass.set_pipeline(&item.pipeline);
@@ -2493,6 +2597,7 @@ enum PreparedKind {
     ValueLabels(crate::data_render::CategoryBarData, DataPickKernel),
     Parallel(crate::data_render::ParallelData),
     TriMesh(wgpu::BindGroup),
+    Polygon(wgpu::BindGroup),
 }
 struct PreparedSeries {
     query_bg: wgpu::BindGroup,
@@ -2701,6 +2806,12 @@ fn decode_candidate(
             series_id,
             triangle_index: candidate.index0 as usize,
             vertex_index: candidate.index1 as usize,
+            distance_px,
+        },
+        DATA_PICK_KIND_POLYGON => PickedData::Polygon {
+            source_id,
+            series_id,
+            polygon_index: candidate.index0 as usize,
             distance_px,
         },
         DATA_PICK_KIND_VALUE_LABEL => PickedData::ValueLabel {
@@ -3246,6 +3357,7 @@ mod stream_tests {
         let vector_bgl = data_render::vector::create_vector_data_bind_group_layout(&device);
         let category_bgl = data_render::create_category_bar_data_bind_group_layout(&device);
         let parallel_bgl = data_render::create_parallel_data_bind_group_layout(&device);
+        let polygon_bgl = data_render::polygon::create_polygon_bind_group_layout(&device);
         let line = crate::gpu_compile::shader_module(
             &device,
             wgpu::ShaderModuleDescriptor {
@@ -3272,6 +3384,7 @@ mod stream_tests {
             &vector_bgl,
             &category_bgl,
             &parallel_bgl,
+            &polygon_bgl,
             &mut |_| {},
         )
         .unwrap()

@@ -469,6 +469,9 @@ pub struct Renderer {
     /// A ternary region fill's group 1 (the pool as storage and its
     /// params), group 0 the transform (`data_render::ternary_region`).
     region_bgl: wgpu::BindGroupLayout,
+    /// A polygon series' group 2 (the pool, its params and its colour
+    /// map), group 0 the transform (`data_render::polygon`, #650).
+    polygon_bgl: wgpu::BindGroupLayout,
     /// Vector data layout (pool + grid table + colourmap stops +
     /// `VectorParams`), group 2 of the assembled vector pipelines.
     vector_bgl: wgpu::BindGroupLayout,

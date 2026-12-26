@@ -80,6 +80,14 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_TRI_MESH_REASON.into(),
             });
         }
+        // Nor to polygon series (rule 8, #650): a polygon reads its
+        // vertices anywhere in its resident ragged column.
+        if series.render_type.polygons().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: streaming_runtime::STREAMED_POLYGON_REASON.into(),
+            });
+        }
         // Nor to energy-level series (rule 8, #203): they are DataLess.
         if series.render_type.energy_levels().is_some() {
             return Err(FiggyError::InvalidSeriesConfig {

@@ -1048,6 +1048,9 @@ pub(super) struct EffectiveSeriesPrimitives {
     pub(super) mesh: bool,
     /// A triangle mesh series' contour strokes, precise like the fill.
     pub(super) mesh_contour: bool,
+    /// A polygon series' polygons (#650). Precise mode only, like fields:
+    /// a stylized mode has no polygon entry.
+    pub(super) polygon: bool,
 }
 
 pub(super) fn effective_series_primitives(
@@ -1071,6 +1074,7 @@ pub(super) fn effective_series_primitives(
             parallel: false,
             mesh: false,
             mesh_contour: false,
+            polygon: false,
         };
     }
     EffectiveSeriesPrimitives {
@@ -1124,6 +1128,8 @@ pub(super) fn effective_series_primitives(
             && matches!(render_type, DataRenderType::TriMesh(mesh) if mesh.fill.is_some()),
         mesh_contour: matches!(draw_style, DrawStyle::Precise)
             && matches!(render_type, DataRenderType::TriMesh(mesh) if mesh.contour.is_some()),
+        // Polygons are filled areas: precise for the field's reason (#650).
+        polygon: matches!(draw_style, DrawStyle::Precise) && render_type.polygons().is_some(),
     }
 }
 
@@ -1204,6 +1210,7 @@ pub(super) fn constellation_supports(rt: &DataRenderType) -> bool {
         | DataRenderType::Parallel(_)
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Polygons(_)
         | DataRenderType::Feynman(_)
         // Stylized modes need every sample of a line (#271).
         | DataRenderType::MonotonicLine(_) => false,

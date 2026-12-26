@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 126;
+pub const FRAGMENT_COUNT: usize = 128;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -114,6 +114,7 @@ fragment_table!(
     "data_render/cartoon/cartoon_input.wgsl",
     "data_render/common/arc_pair.wgsl",
     "data_render/common/arc_walk.wgsl",
+    "data_render/common/area_coverage.wgsl",
     "data_render/common/area_piece.wgsl",
     "data_render/common/arrow.wgsl",
     "data_render/common/axis_cuts.wgsl",
@@ -188,6 +189,7 @@ fragment_table!(
     "data_render/molecule/molecule_input.wgsl",
     "data_render/molecule/molecule_shared.wgsl",
     "data_render/parallel_columnar.wgsl",
+    "data_render/polygon.wgsl",
     "data_render/scatter_columnar.wgsl",
     "data_render/scatter_emit.wgsl",
     "data_render/scatter_entry.wgsl",
@@ -463,6 +465,7 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ("bar_emit", crate::data_render::BAR_EMIT_SHADER_BY_SET.full),
     ("field", crate::data_render::FIELD_SHADER),
     ("tri_mesh", crate::data_render::tri_mesh::TRI_MESH_SHADER),
+    ("polygon", crate::data_render::polygon::POLYGON_SHADER),
     ("surface", crate::data_render::surface_mesh::SURFACE_SHADER),
     (
         "tri_surface",
@@ -587,6 +590,10 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     (
         "ternary_region",
         crate::data_render::ternary_region::TERNARY_REGION_SHADER_BY_SET,
+    ),
+    (
+        "polygon",
+        crate::data_render::polygon::POLYGON_SHADER_BY_SET,
     ),
     (
         "molecule",

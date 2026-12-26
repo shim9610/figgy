@@ -15,12 +15,16 @@ pub(in crate::renderer) const VALUE_MAP_SCRATCH_CACHE_LIMIT: usize = 256;
 pub(in crate::renderer) struct ValueMapSignature {
     pub(in crate::renderer) params: data_render::PointValueMapParamsGpu,
     pub(in crate::renderer) colormap: Option<crate::colormap::ColorMap>,
+    /// A polygon series' category table (#650), the colours its group
+    /// holds in place of the ramp: the SSOT table, shared, not copied.
+    pub(in crate::renderer) categories: Option<std::sync::Arc<[crate::PolygonCategory]>>,
 }
 
 impl PartialEq for ValueMapSignature {
     fn eq(&self, other: &Self) -> bool {
         bytemuck::bytes_of(&self.params) == bytemuck::bytes_of(&other.params)
             && self.colormap == other.colormap
+            && self.categories == other.categories
     }
 }
 
@@ -102,6 +106,10 @@ impl PrepareContext<'_> {
         // pipeline as its group 3).
         // A parallel series' colour column is mapped the same way (#141).
         let scatter = extract_scatter(&cfg.render_type);
+        // A polygon series' value or category colouring (#650).
+        if let Some(polygons) = cfg.render_type.polygons() {
+            return self.ensure_polygon_color_map(chart_config, cfg, polygons);
+        }
         let (color_mapped, size_map) = match (
             &scatter,
             cfg.render_type.streamlines(),
@@ -158,7 +166,74 @@ impl PrepareContext<'_> {
                 params.flags |= data_render::VALUE_MAP_SIZE_AREA;
             }
         }
-        let signature = ValueMapSignature { params, colormap };
+        let signature = ValueMapSignature {
+            params,
+            colormap,
+            categories: None,
+        };
+        self.cache_value_map(cfg, signature)
+    }
+
+    /// A polygon series' colour map (#650): under a value colouring the
+    /// colourbar's ramp as a scatter's colour map has it, under a category
+    /// colouring the category colours in table order. A single colouring
+    /// keeps none.
+    fn ensure_polygon_color_map(
+        &mut self,
+        chart_config: &Config,
+        cfg: &SeriesConfig,
+        polygons: &crate::PolygonSeries,
+    ) -> Result<()> {
+        let mut params = data_render::PointValueMapParamsGpu::NEUTRAL;
+        let mut colormap = None;
+        let mut categories = None;
+        match &polygons.color_by {
+            crate::PolygonColor::Value { .. } => {
+                let bar = chart_config
+                    .series_chart(&cfg.series_id)
+                    .colorbar
+                    .as_ref()
+                    .ok_or_else(|| FiggyError::InvalidSeriesConfig {
+                        series_id: cfg.series_id.clone(),
+                        kind: crate::RuleKind::PolygonNeedsColorbar,
+                    })?;
+                let colorbar = colorbar_gpu(bar);
+                params.z_min = colorbar.z_min;
+                params.z_max = colorbar.z_max;
+                params.flags |= data_render::VALUE_MAP_COLOR;
+                if colorbar.log_z {
+                    params.flags |= data_render::VALUE_MAP_LOG_Z;
+                }
+                params.stop_count = u32::try_from(bar.colormap.stops().len()).unwrap_or(u32::MAX);
+                params.nan_color_premul = colorbar.nan_color_premul;
+                colormap = Some(bar.colormap.clone());
+            }
+            crate::PolygonColor::Category {
+                categories: table, ..
+            } => {
+                params.stop_count =
+                    u32::try_from(table.len()).map_err(|_| FiggyError::InvalidSeriesConfig {
+                        series_id: cfg.series_id.clone(),
+                        kind: crate::RuleKind::PolygonColorColumn,
+                    })?;
+                categories = Some(std::sync::Arc::clone(table));
+            }
+            // A single colour reads no colour map.
+            _ => return Ok(()),
+        }
+        self.cache_value_map(
+            cfg,
+            ValueMapSignature {
+                params,
+                colormap,
+                categories,
+            },
+        )
+    }
+
+    /// Keep the group `signature` describes for `cfg`'s series, built only
+    /// when it differs from the cached one.
+    fn cache_value_map(&mut self, cfg: &SeriesConfig, signature: ValueMapSignature) -> Result<()> {
         if let Some(scratch) = self.value_map_cache.get(cfg.series_id.as_str())
             && scratch.signature == signature
         {
@@ -189,16 +264,23 @@ impl PrepareContext<'_> {
     /// one would be a change the compare cannot see. Keeping the build to
     /// the signature makes the compare complete by construction.
     fn build_value_map_scratch(&self, signature: ValueMapSignature) -> Result<ValueMapScratch> {
-        let stops: &[Color] = signature
-            .colormap
-            .as_ref()
-            .map_or(&[], |colormap| colormap.stops());
-        let (buffers, charge) = data_render::create_point_value_map_buffers(
-            &self.device,
-            &self.gpu_ledger,
-            &signature.params,
-            stops,
-        )?;
+        let (buffers, charge) = match &signature.categories {
+            Some(categories) => data_render::create_value_map_buffers(
+                &self.device,
+                &self.gpu_ledger,
+                &signature.params,
+                categories.iter().map(|category| category.color),
+            )?,
+            None => data_render::create_point_value_map_buffers(
+                &self.device,
+                &self.gpu_ledger,
+                &signature.params,
+                signature
+                    .colormap
+                    .as_ref()
+                    .map_or(&[], |colormap| colormap.stops()),
+            )?,
+        };
         let bind_group =
             data_render::bind_point_value_map(&self.device, &self.point_value_map_bgl, &buffers);
         Ok(ValueMapScratch {

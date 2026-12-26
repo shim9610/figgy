@@ -184,6 +184,7 @@ impl RendererPicker {
         vector_bgl: &wgpu::BindGroupLayout,
         category_bgl: &wgpu::BindGroupLayout,
         parallel_bgl: &wgpu::BindGroupLayout,
+        polygon_bgl: &wgpu::BindGroupLayout,
         observer: &mut dyn FnMut(InitEvent),
     ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
         match &self.pipeline_state {
@@ -220,6 +221,7 @@ impl RendererPicker {
                 vector_bgl,
                 category_bgl,
                 parallel_bgl,
+                polygon_bgl,
                 observer,
             ) {
                 Ok(data) => {
@@ -253,6 +255,7 @@ impl RendererPicker {
         vector_bgl: &wgpu::BindGroupLayout,
         category_bgl: &wgpu::BindGroupLayout,
         parallel_bgl: &wgpu::BindGroupLayout,
+        polygon_bgl: &wgpu::BindGroupLayout,
         observer: &mut dyn FnMut(InitEvent),
     ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
         match &self.pipeline_state {
@@ -293,6 +296,7 @@ impl RendererPicker {
                     vector_bgl,
                     category_bgl,
                     parallel_bgl,
+                    polygon_bgl,
                     observer,
                 ) {
                     Ok(data) => {

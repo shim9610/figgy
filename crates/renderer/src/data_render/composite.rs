@@ -34,6 +34,9 @@ pub struct SeriesLayers<'a> {
     /// stencil attachment before every series' fill and body
     /// (`issue_series_regions`), never by `issue_series_data`.
     pub region: Option<super::ternary_region::ColumnTernaryRegionLayer<'a>>,
+    /// A polygon series' polygons (#650): filled areas, issued after the
+    /// field and mesh backdrops and before the bars.
+    pub polygon: Option<super::polygon::ColumnPolygonLayer<'a>>,
     /// Bars are area primitives, so they are issued before the stroked ones.
     pub bar: Option<ColumnBarLayer<'a>>,
     /// A box plot series' violins, under its boxes.
@@ -107,6 +110,7 @@ impl SeriesLayers<'_> {
             floor: None,
             selected_surface: None,
             region: None,
+            polygon: None,
             bar: None,
             violin: None,
             category_bars: None,
@@ -471,6 +475,11 @@ pub(crate) fn issue_series_data(pass: &mut wgpu::RenderPass<'_>, series: &Series
     // A triangle mesh's fill is a field over triangles: a backdrop too.
     if let Some(m) = series.mesh.as_ref() {
         super::tri_mesh::issue_tri_mesh_layer(pass, m);
+    }
+
+    // Polygons (#650): filled areas over the backdrops, in polygon order.
+    if let Some(p) = series.polygon.as_ref() {
+        super::polygon::issue_polygon_layer(pass, p);
     }
 
     // Bars next: they are filled areas, and the stroked primitives below must

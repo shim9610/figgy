@@ -405,6 +405,8 @@ pub use model::energy_levels::{
 // Triangle mesh fields (#210): the `DataRenderType::TriMesh` series, its
 // value location and look.
 pub use model::tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
+// Polygon series (#650): many filled polygons from a ragged vertex column.
+pub use model::polygon::{PolygonCategory, PolygonColor, PolygonOutline, PolygonSeries};
 // Molecules on a 3D chart (#560): the `DataRenderType::Molecule` series,
 // its bonds and look.
 // Cartoons on a 3D chart (#562): the `DataRenderType::Cartoon` series,

@@ -94,6 +94,12 @@ pub(in crate::renderer) struct TargetPipelines {
     /// same module.
     pub(in crate::renderer) ternary_region_scan:
         Option<data_render::ternary_region::RingScanPipelines>,
+    /// A polygon series' fill and picked highlight (#650): the module and
+    /// its pipelines, indexed by [`data_render::polygon::PolygonPass`].
+    /// Compiled only when a polygon series is drawn.
+    pub(in crate::renderer) polygon_shader: Option<wgpu::ShaderModule>,
+    pub(in crate::renderer) polygon:
+        [Option<wgpu::RenderPipeline>; data_render::polygon::PolygonPass::ALL.len()],
     /// The histogram envelope's fill and scan, created with the first
     /// precise or mapped histogram.
     pub(in crate::renderer) bar_envelope: Option<data_render::bar_envelope::Pipelines>,
@@ -159,6 +165,37 @@ pub(in crate::renderer) fn draws_molecule(item: &PanelDraw<'_>) -> bool {
             .series
             .iter()
             .any(|series| series.config.render_type.molecule().is_some())
+}
+
+/// Whether polygon pass `pass` is drawn for `item` (#650): the fill
+/// wherever the panel draws a polygon series (precise mode only), the
+/// highlight only when the panel's visible selection names one of its
+/// polygons.
+pub(in crate::renderer) fn draws_polygon_pass(
+    item: &PanelDraw<'_>,
+    pass: data_render::polygon::PolygonPass,
+) -> bool {
+    let polygons = |series_id: Option<&str>| {
+        item.series.iter().any(|series| {
+            effective_series_primitives(&item.chart_config.draw_style, &series.config.render_type)
+                .polygon
+                && series_id.is_none_or(|id| series.config.series_id == id)
+        })
+    };
+    match pass {
+        data_render::polygon::PolygonPass::Fill => polygons(None),
+        data_render::polygon::PolygonPass::Selection => item
+            .chart_config
+            .picked_data
+            .as_ref()
+            .filter(|selection| selection.visible)
+            .is_some_and(|selection| {
+                selection.refs.iter().any(|picked| {
+                    matches!(picked, crate::config::PickedDataRef::Polygon { .. })
+                        && polygons(Some(picked.series_id()))
+                })
+            }),
+    }
 }
 
 /// Whether molecule pass `pass` is drawn for `item` (#560): the atoms and
@@ -897,6 +934,64 @@ impl TargetPipelines {
             pass,
         ));
         self.ternary_region[pass as usize] = pipeline;
+    }
+
+    /// Compile the polygon pipelines a draw of `items` needs (#650): the
+    /// fill for every planar chart with a polygon series, the highlight
+    /// when one of them has a picked polygon.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::renderer) fn ensure_polygon_pipelines(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        transform_bgl: &wgpu::BindGroupLayout,
+        selection_bgl: &wgpu::BindGroupLayout,
+        polygon_bgl: &wgpu::BindGroupLayout,
+        surface_format: wgpu::TextureFormat,
+        items: &[PanelDraw<'_>],
+    ) {
+        for pass in data_render::polygon::PolygonPass::ALL {
+            if items.iter().any(|item| draws_polygon_pass(item, pass)) {
+                self.ensure_polygon_pass(
+                    device,
+                    cache,
+                    [transform_bgl, selection_bgl, polygon_bgl],
+                    surface_format,
+                    pass,
+                );
+            }
+        }
+    }
+
+    /// Compile the polygon module and the one pipeline `pass` when they are
+    /// missing.
+    pub(in crate::renderer) fn ensure_polygon_pass(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        [transform_bgl, selection_bgl, polygon_bgl]: [&wgpu::BindGroupLayout; 3],
+        surface_format: wgpu::TextureFormat,
+        pass: data_render::polygon::PolygonPass,
+    ) {
+        if self.polygon[pass as usize].is_some() {
+            return;
+        }
+        let variant = self.shaders.set;
+        let sample_count = self.sample_count;
+        let shader = self
+            .polygon_shader
+            .get_or_insert_with(|| data_render::polygon::shader_module(device, variant));
+        self.polygon[pass as usize] = Some(data_render::polygon::create_polygon_pipeline(
+            device,
+            cache,
+            shader,
+            transform_bgl,
+            selection_bgl,
+            polygon_bgl,
+            surface_format,
+            sample_count,
+            pass,
+        ));
     }
 
     /// Compile the one 3D point pipeline `kind` when it is missing (#132);

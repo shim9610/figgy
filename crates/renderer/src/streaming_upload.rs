@@ -1189,6 +1189,7 @@ mod tests {
                                 picked: vec![],
                                 selected_surface: None,
                                 region: None,
+                                polygon: None,
                                 surface: None,
                                 floor: None,
                                 stem: None,
