@@ -53,7 +53,7 @@ impl Renderer {
         target: data_render::PaintTarget,
         prepared: &PreparedFrame,
     ) -> Result<()> {
-        self.health.check()?;
+        self.check_device()?;
         self.validate_prepared(prepared)?;
         self.paint_prepared_items(pass, target, &prepared.items, true, &|_| {
             super::composite::DataSteps::ALL

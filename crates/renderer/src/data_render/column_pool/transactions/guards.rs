@@ -149,6 +149,8 @@ impl ColumnBatchCandidate<'_> {
             backup: _,
             defrag_policy: _,
             growth_policy: _,
+            #[cfg(target_arch = "wasm32")]
+                pending_growth: _,
         } = candidate;
         let old_primary = std::mem::replace(&mut pool.primary, primary);
         let old_capacity = pool.capacity;
@@ -276,6 +278,11 @@ impl Drop for ColumnUpsert<'_> {
 pub(crate) struct ColumnSourcesBatch<'a> {
     pub(in crate::data_render::column_pool) pool: &'a mut ColumnPool,
     pub(in crate::data_render::column_pool) candidate: ColumnPool,
+    /// In a browser, the checks of the candidate slab when it starts a
+    /// pending growth chain: the commit keeps the slab it replaces (#869).
+    #[cfg(target_arch = "wasm32")]
+    pub(in crate::data_render::column_pool) growth_checks:
+        Option<super::super::alloc::GrowthCheckSlot>,
 }
 
 impl ColumnSourcesBatch<'_> {
@@ -321,6 +328,13 @@ impl ColumnSourcesBatch<'_> {
 
     /// Publish the candidate: slab, layout, registries and counters.
     pub(crate) fn commit(self) {
+        #[cfg(target_arch = "wasm32")]
+        let Self {
+            pool,
+            candidate,
+            growth_checks,
+        } = self;
+        #[cfg(not(target_arch = "wasm32"))]
         let Self { pool, candidate } = self;
         let ColumnPool {
             identity: _,
@@ -343,20 +357,56 @@ impl ColumnSourcesBatch<'_> {
             backup: _,
             defrag_policy: _,
             growth_policy: _,
+            #[cfg(target_arch = "wasm32")]
+                pending_growth: _,
         } = candidate;
         let old_primary = std::mem::replace(&mut pool.primary, primary);
         let old_capacity = std::mem::replace(&mut pool.capacity, capacity);
-        pool.slots = slots;
-        pool.records = records;
-        pool.raggeds = raggeds;
-        pool.triangles = triangles;
-        pool.row_sets = row_sets;
-        pool.trees = trees;
-        pool.free = free;
+        let old_slots = std::mem::replace(&mut pool.slots, slots);
+        let old_records = std::mem::replace(&mut pool.records, records);
+        let old_raggeds = std::mem::replace(&mut pool.raggeds, raggeds);
+        let old_triangles = std::mem::replace(&mut pool.triangles, triangles);
+        let old_row_sets = std::mem::replace(&mut pool.row_sets, row_sets);
+        let old_trees = std::mem::replace(&mut pool.trees, trees);
+        let old_free = std::mem::replace(&mut pool.free, free);
         pool.generation = generation;
-        pool.allocation_epochs = allocation_epochs;
+        let old_allocation_epochs =
+            std::mem::replace(&mut pool.allocation_epochs, allocation_epochs);
         pool.allocation_epoch_counter = allocation_epoch_counter;
         pool.layout_generation = layout_generation;
+        // In a browser the first candidate of a pending chain keeps the slab
+        // it replaces, with its layout, until the candidate is known to be
+        // valid (#869).
+        #[cfg(target_arch = "wasm32")]
+        if let Some(checks) = growth_checks {
+            pool.backup = None;
+            pool.pending_growth = Some(super::super::alloc::PendingGrowth {
+                checks,
+                primary: old_primary,
+                capacity: old_capacity,
+                slots: old_slots,
+                free: old_free,
+                allocation_epochs: old_allocation_epochs,
+                records: old_records,
+                raggeds: old_raggeds,
+                triangles: old_triangles,
+                row_sets: old_row_sets,
+                trees: old_trees,
+                order_tables: pool.order_tables.clone(),
+            });
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        drop((
+            old_slots,
+            old_records,
+            old_raggeds,
+            old_triangles,
+            old_row_sets,
+            old_trees,
+            old_free,
+            old_allocation_epochs,
+        ));
         // The superseded slab is the backup when it has the capacity; the
         // former backup, or a slab of another size, retires in the ledger
         // when it drops.

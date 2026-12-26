@@ -437,6 +437,10 @@ pub struct ColumnDefragment<'a> {
     /// A resized candidate cannot reuse the old-capacity slab. On commit the
     /// old primary, parked in `backup` for rollback, is released.
     pub(super) resized: bool,
+    /// In a browser, the checks of a growth that starts a pending chain: the
+    /// commit keeps the old primary and layout with them (#869).
+    #[cfg(target_arch = "wasm32")]
+    pub(super) growth_checks: Option<GrowthCheckSlot>,
 }
 
 impl ColumnDefragment<'_> {
@@ -458,8 +462,17 @@ impl ColumnDefragment<'_> {
 
     /// Publish the provisional state and return the legacy defragment result.
     pub fn commit(mut self) -> bool {
-        self.rollback.take();
+        let rollback = self.rollback.take();
         if self.resized {
+            // In a browser the first growth of a chain keeps the old primary
+            // and layout until its checks resolve (#869); a later growth of
+            // the chain copied out of the old primary already.
+            #[cfg(target_arch = "wasm32")]
+            if let (Some(checks), Some(rollback)) = (self.growth_checks.take(), rollback) {
+                self.pool.hold_confirmed(checks, rollback);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            drop(rollback);
             // The old-capacity slab cannot serve a defrag at the new size;
             // dropping it retires its bytes in the ledger.
             self.pool.backup = None;
@@ -491,6 +504,361 @@ impl Drop for ColumnDefragment<'_> {
                 self.pool.backup = Some(candidate);
             } else {
             }
+        }
+    }
+}
+
+/// What the checks of a browser growth chain found so far (#869): how many
+/// growths were issued, how many have resolved, and whether any failed.
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Copy, Default)]
+pub(super) struct GrowthChecks {
+    issued: u32,
+    resolved: u32,
+    failed: bool,
+}
+
+/// The checks of one chain, shared with the futures that resolve them.
+/// Browser only: one thread, no lock.
+#[cfg(target_arch = "wasm32")]
+pub(super) type GrowthCheckSlot = std::rc::Rc<std::cell::Cell<GrowthChecks>>;
+
+/// The error scopes around one browser growth's buffer and copies.
+#[cfg(target_arch = "wasm32")]
+pub(super) struct GrowthScopes {
+    // Declared innermost first: fields drop in this order, so scopes that an
+    // early return leaves unpopped come off the stack in reverse push order.
+    internal: wgpu::ErrorScopeGuard,
+    validation: wgpu::ErrorScopeGuard,
+    out_of_memory: wgpu::ErrorScopeGuard,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl GrowthScopes {
+    pub(super) fn push(device: &wgpu::Device) -> Self {
+        let out_of_memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+        Self {
+            internal,
+            validation,
+            out_of_memory,
+        }
+    }
+
+    /// Pop the scopes now, in reverse push order, and count them in `chain`,
+    /// or in a new chain that is returned for the commit to hold.
+    pub(super) fn pop(self, chain: Option<&GrowthCheckSlot>) -> Option<GrowthCheckSlot> {
+        let internal = self.internal.pop();
+        let validation = self.validation.pop();
+        let out_of_memory = self.out_of_memory.pop();
+        let (checks, fresh) = match chain {
+            Some(chain) => (std::rc::Rc::clone(chain), None),
+            None => {
+                let fresh = GrowthCheckSlot::default();
+                (std::rc::Rc::clone(&fresh), Some(fresh))
+            }
+        };
+        let mut issued = checks.get();
+        issued.issued += 1;
+        checks.set(issued);
+        wasm_bindgen_futures::spawn_local(async move {
+            let failed = out_of_memory.await.is_some()
+                | validation.await.is_some()
+                | internal.await.is_some();
+            let mut now = checks.get();
+            now.resolved += 1;
+            now.failed |= failed;
+            checks.set(now);
+        });
+        fresh
+    }
+}
+
+/// The last confirmed buffer and layout of a pool whose browser growths are
+/// still being checked (#869): the old primary and the metadata that
+/// described it. Metadata only; the column values stay on the GPU.
+#[cfg(target_arch = "wasm32")]
+pub(super) struct PendingGrowth {
+    pub(super) checks: GrowthCheckSlot,
+    pub(super) primary: TrackedBuffer,
+    pub(super) capacity: u64,
+    pub(super) slots: HashMap<ColumnId, ColumnSlot>,
+    pub(super) free: Vec<FreeRegion>,
+    pub(super) allocation_epochs: HashMap<ColumnId, u64>,
+    pub(super) records: HashMap<RecordId, RecordSlot>,
+    pub(super) raggeds: HashMap<RaggedId, RaggedSlot>,
+    pub(super) triangles: HashMap<TriangleId, TriangleSlot>,
+    pub(super) row_sets: HashMap<ColumnId, RowSetSlot>,
+    pub(super) trees: HashMap<TreeId, TreeSlot>,
+    pub(super) order_tables: HashMap<usize, OrderTableSlot>,
+}
+
+/// A browser growth that could not be allocated (#869): the pool is back on
+/// its last confirmed buffer, without the columns written since.
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct GrowthFailure {
+    /// The capacity the failed chain had reached, in bytes.
+    pub(crate) requested: u64,
+    /// The capacity the pool is back to, in bytes.
+    pub(crate) restored: u64,
+    /// The host ids no longer resident, sorted: columns, records, ragged,
+    /// triangle and tree columns added, replaced or removed since.
+    pub(crate) removed: std::collections::BTreeSet<ColumnId>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl ColumnPool {
+    /// Keep the pool's last confirmed buffer and layout (the old primary,
+    /// parked in `backup`, and `rollback`'s layout) until `checks` resolve.
+    fn hold_confirmed(&mut self, checks: GrowthCheckSlot, rollback: DefragmentRollback) {
+        let (Some(primary), Some(slots)) = (self.backup.take(), rollback.slots) else {
+            return;
+        };
+        self.pending_growth = Some(PendingGrowth {
+            checks,
+            primary,
+            capacity: rollback.capacity,
+            slots,
+            free: rollback.free,
+            // A relayout changes neither the epochs nor the composites.
+            allocation_epochs: self.allocation_epochs.clone(),
+            records: self.records.clone(),
+            raggeds: self.raggeds.clone(),
+            triangles: self.triangles.clone(),
+            row_sets: self.row_sets.clone(),
+            trees: self.trees.clone(),
+            order_tables: self.order_tables.clone(),
+        });
+    }
+
+    /// Whether a browser growth waits for [`Self::settle_growth`] (#869).
+    pub(crate) fn growth_pending(&self) -> bool {
+        self.pending_growth.is_some()
+    }
+
+    /// Settle the browser growths whose checks have resolved (#869). All
+    /// valid: the confirmed buffer is released and nothing changes. One
+    /// failed: the pool returns to the confirmed buffer and layout, keeps
+    /// only what is unchanged since, and reports what it dropped. Still
+    /// pending: nothing changes.
+    pub(crate) fn settle_growth(&mut self) -> Result<Option<GrowthFailure>, AllocError> {
+        let Some(pending) = self.pending_growth.as_ref() else {
+            return Ok(None);
+        };
+        let checks = pending.checks.get();
+        if !checks.failed && checks.resolved < checks.issued {
+            return Ok(None);
+        }
+        let next_generation = self.checked_generation_successor()?;
+        let next_layout_generation = self.checked_layout_successor()?;
+        let Some(pending) = self.pending_growth.take() else {
+            return Ok(None);
+        };
+        if !checks.failed {
+            // Every growth is valid: the confirmed buffer goes.
+            return Ok(None);
+        }
+        Ok(Some(self.restore_confirmed(
+            pending,
+            next_generation,
+            next_layout_generation,
+        )))
+    }
+
+    fn restore_confirmed(
+        &mut self,
+        pending: PendingGrowth,
+        generation: u32,
+        layout_generation: u64,
+    ) -> GrowthFailure {
+        let PendingGrowth {
+            primary,
+            capacity,
+            mut slots,
+            mut free,
+            allocation_epochs,
+            mut records,
+            mut raggeds,
+            mut triangles,
+            mut row_sets,
+            mut trees,
+            mut order_tables,
+            ..
+        } = pending;
+        let requested = self.capacity;
+        // A column is kept when it is still resident with the allocation it
+        // had when the layout was confirmed: its values are in `primary`.
+        let unchanged = |id: &ColumnId| {
+            self.slots.contains_key(id)
+                && self.allocation_epochs.get(id).is_some()
+                && self.allocation_epochs.get(id) == allocation_epochs.get(id)
+        };
+        let mut dropped = std::collections::HashSet::new();
+        for id in slots.keys() {
+            if !unchanged(id) {
+                dropped.insert(id.clone());
+            }
+        }
+        // A composite is kept when it is unchanged and so is every member.
+        let member_kept = |id: &ColumnId, dropped: &std::collections::HashSet<ColumnId>| {
+            slots.contains_key(id) && !dropped.contains(id)
+        };
+        let mut members_of_dropped = Vec::new();
+        records.retain(|key, record| {
+            let keep = self
+                .records
+                .get(key)
+                .is_some_and(|now| now.epoch == record.epoch)
+                && record
+                    .fields
+                    .iter()
+                    .flatten()
+                    .all(|f| member_kept(f, &dropped));
+            if !keep {
+                members_of_dropped.extend(record.fields.iter().flatten().cloned());
+            }
+            keep
+        });
+        raggeds.retain(|key, ragged| {
+            let keep = self
+                .raggeds
+                .get(key)
+                .is_some_and(|now| now.epoch == ragged.epoch)
+                && member_kept(&ragged.values, &dropped)
+                && member_kept(&ragged.offsets, &dropped);
+            if !keep {
+                members_of_dropped.push(ragged.values.clone());
+                members_of_dropped.push(ragged.offsets.clone());
+            }
+            keep
+        });
+        triangles.retain(|key, triangle| {
+            let keep = self
+                .triangles
+                .get(key)
+                .is_some_and(|now| now.epoch == triangle.epoch)
+                && member_kept(&triangle.indices, &dropped);
+            if !keep {
+                members_of_dropped.push(triangle.indices.clone());
+            }
+            keep
+        });
+        // A row set has no epoch of its own: it is kept when it names the
+        // same rows column, unchanged.
+        row_sets.retain(|key, set| {
+            let keep = self
+                .row_sets
+                .get(key)
+                .is_some_and(|now| now.rows == set.rows)
+                && set
+                    .rows
+                    .as_ref()
+                    .is_none_or(|rows| member_kept(rows, &dropped));
+            if !keep {
+                members_of_dropped.extend(set.rows.iter().cloned());
+            }
+            keep
+        });
+        trees.retain(|key, tree| {
+            let keep = self
+                .trees
+                .get(key)
+                .is_some_and(|now| now.epoch == tree.epoch)
+                && member_kept(&tree.record, &dropped);
+            if !keep {
+                members_of_dropped.push(tree.record.clone());
+            }
+            keep
+        });
+        order_tables.retain(|key, table| {
+            let keep = self.order_tables.contains_key(key) && member_kept(&table.column, &dropped);
+            if !keep {
+                members_of_dropped.push(table.column.clone());
+            }
+            keep
+        });
+        dropped.extend(members_of_dropped);
+        for id in &dropped {
+            if let Some(slot) = slots.remove(id) {
+                free.push(FreeRegion {
+                    offset: slot.offset,
+                    size: slot.byte_size,
+                });
+            }
+        }
+        Self::coalesce_free(&mut free);
+        let mut allocation_epochs = allocation_epochs;
+        allocation_epochs.retain(|id, _| slots.contains_key(id));
+
+        // What the host no longer has: every resident id and composite that
+        // is not kept, named by the id the host registered.
+        let mut removed = std::collections::BTreeSet::new();
+        for id in self.slots.keys() {
+            if !slots.contains_key(id) {
+                match id.split_once(MEMBER_SEPARATOR) {
+                    // An order table is the renderer's own; it is made again.
+                    Some(("", _)) => {}
+                    Some((owner, _)) => {
+                        removed.insert(owner.to_owned());
+                    }
+                    None => {
+                        removed.insert(id.clone());
+                    }
+                }
+            }
+        }
+        for key in self
+            .records
+            .keys()
+            .filter(|key| !records.contains_key(*key))
+        {
+            removed.insert(key.clone());
+        }
+        for key in self
+            .raggeds
+            .keys()
+            .filter(|key| !raggeds.contains_key(*key))
+        {
+            removed.insert(key.clone());
+        }
+        for key in self
+            .triangles
+            .keys()
+            .filter(|key| !triangles.contains_key(*key))
+        {
+            removed.insert(key.clone());
+        }
+        for key in self.trees.keys().filter(|key| !trees.contains_key(*key)) {
+            removed.insert(key.clone());
+        }
+        for key in self
+            .row_sets
+            .keys()
+            .filter(|key| !row_sets.contains_key(*key))
+        {
+            removed.insert(key.clone());
+        }
+
+        // The failed buffers go with the old primary's replacement.
+        self.backup = None;
+        self.primary = primary;
+        self.capacity = capacity;
+        self.slots = slots;
+        self.free = free;
+        self.allocation_epochs = allocation_epochs;
+        self.records = records;
+        self.raggeds = raggeds;
+        self.triangles = triangles;
+        self.row_sets = row_sets;
+        self.trees = trees;
+        self.order_tables = order_tables;
+        self.generation = generation;
+        self.layout_generation = layout_generation;
+        GrowthFailure {
+            requested,
+            restored: capacity,
+            removed,
         }
     }
 }
@@ -551,6 +919,8 @@ impl ColumnPool {
                         relocated: false,
                         legacy_result: false,
                         resized: false,
+                        #[cfg(target_arch = "wasm32")]
+                        growth_checks: None,
                     });
                 }
                 let next_generation = self.checked_generation_successor()?;
@@ -578,6 +948,8 @@ impl ColumnPool {
                     relocated: false,
                     legacy_result: true,
                     resized: false,
+                    #[cfg(target_arch = "wasm32")]
+                    growth_checks: None,
                 });
             }
 
@@ -611,6 +983,8 @@ impl ColumnPool {
                         relocated: false,
                         legacy_result: false,
                         resized: false,
+                        #[cfg(target_arch = "wasm32")]
+                        growth_checks: None,
                     });
                 }
                 let mut normalized_free = Vec::with_capacity(usize::from(next < capacity));
@@ -638,6 +1012,8 @@ impl ColumnPool {
                     relocated: false,
                     legacy_result: false,
                     resized: false,
+                    #[cfg(target_arch = "wasm32")]
+                    growth_checks: None,
                 });
             }
             let next_generation = self.checked_generation_successor()?;
@@ -662,6 +1038,12 @@ impl ColumnPool {
             if resized {
                 self.backup = None;
             }
+            // In a browser a growth learns whether its buffer and copies are
+            // valid only when these scopes resolve: the commit keeps the last
+            // confirmed buffer until then (#869). Native resolves the checked
+            // creation below at once, as before.
+            #[cfg(target_arch = "wasm32")]
+            let growth_scopes = resized.then(|| GrowthScopes::push(device));
             // Lazily create backup with the same capacity/usage as primary.
             let candidate_was_backup = self.backup.is_some();
             if self.backup.is_none() {
@@ -705,6 +1087,11 @@ impl ColumnPool {
                 }
                 queue.submit(std::iter::once(enc.finish()));
             }
+            #[cfg(target_arch = "wasm32")]
+            let growth_checks = growth_scopes.and_then(|scopes| {
+                let chain = self.pending_growth.as_ref().map(|pending| &pending.checks);
+                scopes.pop(chain)
+            });
 
             // primary <-> backup ping-pong swap.
             let new_primary = self
@@ -739,6 +1126,8 @@ impl ColumnPool {
                 relocated: true,
                 legacy_result: true,
                 resized,
+                #[cfg(target_arch = "wasm32")]
+                growth_checks,
             })
         }
     }

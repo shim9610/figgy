@@ -625,7 +625,11 @@ impl ColumnPool {
             }
         }
 
-        // 10) The candidate slab, while the batch can still fail.
+        // 10) The candidate slab, while the batch can still fail. In a
+        // browser it is known to be valid only when these scopes resolve:
+        // the commit keeps the slab it replaces until then (#869).
+        #[cfg(target_arch = "wasm32")]
+        let growth_scopes = super::super::alloc::GrowthScopes::push(device);
         let primary = create_buffer_checked(
             device,
             ctx.ledger,
@@ -678,6 +682,9 @@ impl ColumnPool {
             );
         }
         queue.submit(std::iter::once(encoder.finish()));
+        #[cfg(target_arch = "wasm32")]
+        let growth_checks =
+            growth_scopes.pop(self.pending_growth.as_ref().map(|pending| &pending.checks));
 
         let candidate = ColumnPool {
             identity: self.identity.clone(),
@@ -699,6 +706,8 @@ impl ColumnPool {
             backup: None,
             defrag_policy: self.defrag_policy,
             growth_policy: self.growth_policy,
+            #[cfg(target_arch = "wasm32")]
+            pending_growth: None,
             // The live pool keeps its pipeline; commit moves the layout only.
         };
         // The candidate carries the new tracked slab and layout across to
@@ -708,6 +717,8 @@ impl ColumnPool {
         Ok(ColumnSourcesBatch {
             pool: self,
             candidate,
+            #[cfg(target_arch = "wasm32")]
+            growth_checks,
         })
     }
 }

@@ -120,7 +120,7 @@ impl Renderer {
     /// must serve the same tiles: the arena knows a tile by the archive
     /// and the tile id only.
     pub fn register_map_archive(&mut self) -> Result<MapArchiveId> {
-        let result = self.health.check().and_then(|()| self.issue_chart_id());
+        let result = self.check_device().and_then(|()| self.issue_chart_id());
         self.reported(result.map(MapArchiveId))
     }
 
@@ -162,7 +162,7 @@ impl Renderer {
         config: MapConfig,
         archive: Option<ChartId>,
     ) -> Result<MapChartId> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         validated(&config)?;
         self.ensure_map_pipelines()?;
         let id_value = self

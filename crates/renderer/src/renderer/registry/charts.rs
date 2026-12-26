@@ -27,7 +27,7 @@ impl Renderer {
         dx: i32,
         dy: i32,
     ) -> Result<bool> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let state = self
             .chart_states
             .get(&chart)

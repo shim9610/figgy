@@ -945,6 +945,10 @@ pub struct ColumnPool {
     /// Whether an upload that does not fit may enlarge the pool.
     /// Default `OnAllocFailure`: the pool grows to the device's limit.
     pub growth_policy: GrowthPolicy,
+    /// In a browser, the growths not yet known to be valid and the last
+    /// confirmed buffer and layout they return to on failure (#869).
+    #[cfg(target_arch = "wasm32")]
+    pending_growth: Option<alloc::PendingGrowth>,
 }
 
 impl ColumnPool {
@@ -1014,6 +1018,8 @@ impl ColumnPool {
             backup: None,
             defrag_policy: DefragPolicy::Manual,
             growth_policy: GrowthPolicy::OnAllocFailure,
+            #[cfg(target_arch = "wasm32")]
+            pending_growth: None,
         })
     }
 

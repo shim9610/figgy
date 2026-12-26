@@ -1455,7 +1455,7 @@ impl Renderer {
         cfg: &SeriesConfig,
         scale: f32,
     ) -> Result<ChartStyle> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         self.create_style_for_series_scaled_inner(cfg, scale)
     }
 

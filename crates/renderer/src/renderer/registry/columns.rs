@@ -529,7 +529,7 @@ impl Renderer {
     where
         F: FnOnce(&ColumnPool) -> Result<(Config, Vec<SeriesConfig>)>,
     {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         for (id, source) in uploads {
             match source {
                 BatchSource::Column(_) => self.reject_streamed_id(id)?,
@@ -672,7 +672,7 @@ impl Renderer {
         id: impl Into<ColumnId>,
         source: &dyn ColumnSource,
     ) -> Result<ColumnHandle> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let id = id.into();
         if self.pool.slot(&id).is_some() {
             return Err(data_render::AllocError::DuplicateId(id).into());
@@ -694,7 +694,7 @@ impl Renderer {
         id: impl Into<ColumnId>,
         source: &dyn HiLoColumnSource,
     ) -> Result<ColumnHandle> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let id = id.into();
         if self.pool.slot(&id).is_some() {
             return Err(data_render::AllocError::DuplicateId(id).into());
@@ -735,7 +735,7 @@ impl Renderer {
         &mut self,
         columns: &[(&str, &dyn ColumnSource)],
     ) -> Result<()> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         for (id, _) in columns {
             self.reject_streamed_id(id)?;
         }
@@ -793,7 +793,7 @@ impl Renderer {
         id: impl Into<ColumnId>,
         source: &dyn ColumnSource,
     ) -> Result<RendererColumnUpsert<'_>> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let id = id.into();
         self.reject_streamed_id(&id)?;
         let invalidation = self.prepare_column_invalidation(&id)?;
@@ -838,7 +838,7 @@ impl Renderer {
         id: impl Into<ColumnId>,
         source: &dyn HiLoColumnSource,
     ) -> Result<RendererColumnUpsert<'_>> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let id = id.into();
         self.reject_streamed_id(&id)?;
         let invalidation = self.prepare_column_invalidation(&id)?;
@@ -884,7 +884,7 @@ impl Renderer {
         encoding: crate::StreamEncoding,
         expected_revision: Option<u64>,
     ) -> Result<ColumnUpload> {
-        self.health.check()?;
+        self.check_device()?;
         let id = id.into();
         self.reject_streamed_id(&id)?;
         self.check_upload_revision(&id, expected_revision)?;
@@ -895,7 +895,7 @@ impl Renderer {
         )?;
         // The staging buffer was created on this device; an error scope that
         // caught a failure is reported here.
-        self.health.check()?;
+        self.check_device()?;
         Ok(ColumnUpload {
             id,
             staging,
@@ -922,7 +922,7 @@ impl Renderer {
         &mut self,
         upload: ColumnUpload,
     ) -> Result<ColumnHandle> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         self.check_column_upload(&upload)?;
         let ColumnUpload { id, staging, .. } = upload;
         let health = self.health.clone();
