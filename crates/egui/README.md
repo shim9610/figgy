@@ -12,7 +12,7 @@ as at a hundred million, and the plot keeps no copy of them (see
 
 | Dark | Light |
 |---|---|
-| ![Gallery, dark](https://raw.githubusercontent.com/shim9610/figgy/a6a2018c1f15e02b959141bac4417e9df9de5f7a/crates/egui/assets/egui-gallery-dark.png) | ![Gallery, light](https://raw.githubusercontent.com/shim9610/figgy/a6a2018c1f15e02b959141bac4417e9df9de5f7a/crates/egui/assets/egui-gallery-light.png) |
+| ![Gallery, dark](https://raw.githubusercontent.com/shim9610/figgy/eeb46e18c2c6f874780b8dcea91d663a6c3e21a4/crates/egui/assets/egui-gallery-dark.png) | ![Gallery, light](https://raw.githubusercontent.com/shim9610/figgy/eeb46e18c2c6f874780b8dcea91d663a6c3e21a4/crates/egui/assets/egui-gallery-light.png) |
 
 *The `gallery` example in an eframe window: lines with a filled area and
 annotations (a span, a reference line, an arrow and a boxed note), points
