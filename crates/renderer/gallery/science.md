@@ -189,3 +189,51 @@ Eight marker genes in six cell types (#654): each dot's area follows the fractio
 **Theme:** the documented look (`Theme::default()`)
 
 **Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`
+
+## Ridgeline plot
+
+<a href="../examples/ridgeline_biplot.rs"><img src="../assets/gallery-ridgeline.png" alt="Ridgeline plot of one gene's expression across eight cell types" width="760"></a>
+
+One gene's expression in eight cell types (#681). Each ridge is the host's density curve over a shared grid, a line series filled to its baseline; the chart's line offsets stack the ridges a fixed step apart, so the y axis carries no values. The names sit at each ridge's baseline as text annotations.
+
+**Code:** [ridgeline_biplot.rs](../examples/ridgeline_biplot.rs), `ridgeline`
+
+**Theme:** the documented look (`Theme::default()`), with the cell types' own colours
+
+**Run:** `cargo run --locked -p figgy-renderer --example ridgeline_biplot -- target/ridgeline-biplot`
+
+## PCA biplot
+
+<a href="../examples/ridgeline_biplot.rs"><img src="../assets/gallery-biplot.png" alt="PCA biplot of 150 samples with gene loadings" width="760"></a>
+
+The first two principal components of 150 samples in three conditions (#682), with the explained variance in the axis titles. The genes' loadings are one vector series: the host scales each loading into score units once, and that column is both the arrow's anchor (its tip sits there) and its components, so every arrow runs back to the origin and a click picks the gene whose tip is nearest. Gene names sit beyond the tips.
+
+**Code:** [ridgeline_biplot.rs](../examples/ridgeline_biplot.rs), `biplot`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked -p figgy-renderer --example ridgeline_biplot -- target/ridgeline-biplot`
+
+## Swimmer plot
+
+<a href="../examples/clinical_trials.rs"><img src="../assets/gallery-swimmer.png" alt="Swimmer plot of 28 patients' time on treatment" width="760"></a>
+
+28 synthetic patients' time on treatment, longest first (#675). The bars are one range bar series on a categorical patient axis, coloured by best response through a state column; first response, progression, death and ongoing treatment are marker series on the patients' rows.
+
+**Code:** [clinical_trials.rs](../examples/clinical_trials.rs), `swimmer`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked -p figgy-renderer --example clinical_trials -- target/clinical-trials`
+
+## Spider plot
+
+<a href="../examples/clinical_trials.rs"><img src="../assets/gallery-spider.png" alt="Spider plot of the same patients' change in target lesions" width="760"></a>
+
+The same patients' change in the sum of target lesions at each scan (#683). Each response class is one line series with markers, its patients separated by NaN rows; reference lines mark the baseline and the +20 % progression and −30 % response thresholds.
+
+**Code:** [clinical_trials.rs](../examples/clinical_trials.rs), `spider`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked -p figgy-renderer --example clinical_trials -- target/clinical-trials`
