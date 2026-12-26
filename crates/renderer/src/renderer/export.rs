@@ -349,6 +349,23 @@ pub(super) fn export_placed_config(config: &Config, scale: f32, scope: ExportSco
     }
 }
 
+/// Keeps, of `panels` (one per panel `document` draws as, in
+/// [`Config::panel_layers`] order), the ones a panel export draws: the base
+/// panel and the panels of the line offset members it scales, which are
+/// its own series drawn shifted. Overlay and subplot panels, and the
+/// members an overlay scales, are left out. Before, only the first panel
+/// was kept, so a panel export of a chart with line offsets drew none of
+/// its members (#681).
+fn retain_base_panels<T>(panels: &mut Vec<T>, document: &Config) {
+    let layers = document.panel_layers();
+    let mut index = 0;
+    panels.retain(|_| {
+        let keep = index == 0 || layers.get(index) == Some(&crate::LayerRef::Base);
+        index += 1;
+        keep
+    });
+}
+
 /// Owned storage for the internal panels of a prepare or export call: the
 /// expanded configs and each panel's slice of the series, so the per-panel
 /// `PanelDraw`s can borrow from one place. Expansion copies configuration
@@ -1468,11 +1485,12 @@ impl Renderer {
             bar_slots: BarSlotScope::Panel,
         }];
         // One expansion path with `prepare`: the layered document becomes one
-        // item per panel. A panel export keeps the base panel only.
+        // item per panel. A panel export keeps the base panel and the line
+        // offset members it scales.
         let storage = PanelDrawStorage::expand(&document)?;
         let mut items = storage.items(&document)?;
         if scope == ExportScope::Panel {
-            items.truncate(1);
+            retain_base_panels(&mut items, scaled_chart.config());
         }
         let items = items.as_slice();
         // A monotonic series is drawn only from an envelope built for the
@@ -1706,10 +1724,11 @@ impl Renderer {
             configs: mut panel_configs,
             ..
         } = storage;
-        // A panel export draws the base panel only: its panels are its one
-        // item's, so no pass indexes `items` past the end (#152).
+        // A panel export draws the base panel and its line offset members:
+        // its panels are the items kept above, so no pass indexes `items`
+        // past the end (#152).
         if scope == ExportScope::Panel {
-            panel_configs.truncate(1);
+            retain_base_panels(&mut panel_configs, scaled_chart.config());
         }
         Ok(ExportFrame {
             size: (w, h),
