@@ -417,7 +417,8 @@ impl RadialCache {
             pdf,
             physical,
             crate::vector_export::page_points(size),
-        );
+            options.text,
+        )?;
         let frame = self.vector_frame(chart, size, options.scale, options.vector_data)?;
         if frame.gpu.is_none() {
             self.write_vector_rest(

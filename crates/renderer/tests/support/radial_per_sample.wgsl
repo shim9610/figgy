@@ -11,7 +11,7 @@ fn scene_per_sample(pixel: vec2<f32>) -> vec4<f32> {
     let c=coverage(pixel);
     if c.winner!=0u {
         let s=sectors[c.winner-1u];
-        color=vec4(outlined(pixel,c.hit,s,sector_surface(c.hit,s)),1.0);
+        color=vec4(outlined(pixel,c.hit,s,sector_surface(c.hit,s,pixel)),1.0);
     }
     return color;
 }
@@ -103,7 +103,7 @@ fn scene_per_sample(pixel: vec2<f32>) -> vec4<f32> {
             let s=sectors[c.winner-1u];
             // Every slot is filled: the test is not transitive, so a later
             // sample may share with one that shared with an earlier one.
-            if first==k { surfaces[k]=sector_surface(c.hit,s); } else { surfaces[k]=surfaces[first]; }
+            if first==k { surfaces[k]=sector_surface(c.hit,s,at); } else { surfaces[k]=surfaces[first]; }
             color+=vec4(outlined(at,c.hit,s,surfaces[k]),1.0);
         }}
     }
