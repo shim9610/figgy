@@ -127,6 +127,11 @@ images are actual native renderer output. GIFs show exported animation frames.
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#upset-plot"><img src="crates/renderer/assets/thumbs/gallery-upset.png" alt="UpSet plot of four gene lists" width="160"></a><br><sub>UpSet plot</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#single-cell-dot-plot"><img src="crates/renderer/assets/thumbs/gallery-dotplot.png" alt="Dot plot of marker genes by cell type" width="160"></a><br><sub>Single-cell dot plot</sub></td>
 </tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#spatial-omics-cells-by-type"><img src="crates/renderer/assets/thumbs/gallery-spatial-cells.png" alt="A synthetic tissue section with segmented cells coloured by cell type" width="160"></a><br><sub>Spatial omics cells</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#spatial-omics-transcripts"><img src="crates/renderer/assets/thumbs/gallery-spatial-transcripts.png" alt="Transcripts coloured by gene over the cell outlines" width="160"></a><br><sub>Spatial omics transcripts</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#karyotype-ideogram"><img src="crates/renderer/assets/thumbs/gallery-karyotype.png" alt="The 24 human chromosomes with their cytogenetic bands" width="160"></a><br><sub>Karyotype ideogram</sub></td>
+</tr>
 </table>
 
 ### [Layouts and annotations](crates/renderer/gallery/layouts.md)

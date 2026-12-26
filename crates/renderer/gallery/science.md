@@ -189,3 +189,39 @@ Eight marker genes in six cell types (#654): each dot's area follows the fractio
 **Theme:** the documented look (`Theme::default()`)
 
 **Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`
+
+## Spatial omics: cells by type
+
+<a href="../examples/spatial_omics.rs"><img src="../assets/gallery-spatial-cells.png" alt="A synthetic tissue section with 6,884 segmented cells coloured by cell type over the stained image" width="760"></a>
+
+A synthetic tissue section as an imaging platform exports it (#661): the stained image as an `RgbImage` series and the segmented cells over it as one polygon series, each cell filled by its cluster code through a category table. The host computes the image, the cell boundaries (a Voronoi split of the nuclei) and the cluster codes; the outlines are one ragged column of `f32` vertex x with `u32` offsets, one group per cell, beside a `f32` y column.
+
+**Code:** [spatial_omics.rs](../examples/spatial_omics.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with the cell types' own colours
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example spatial_omics -- target/spatial-omics`
+
+## Spatial omics: transcripts
+
+<a href="../examples/spatial_omics.rs"><img src="../assets/gallery-spatial-transcripts.png" alt="A 160 by 120 micron window of the same section with every transcript coloured by gene" width="760"></a>
+
+A 160 × 120 µm window of the same registered columns: the cells as outlines and every decoded transcript as one scatter series coloured by its gene code through the point style table. A pick answers the transcript or the cell under the cursor.
+
+**Code:** [spatial_omics.rs](../examples/spatial_omics.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with the genes' own colours
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example spatial_omics -- target/spatial-omics`
+
+## Karyotype ideogram
+
+<a href="../examples/ideogram.rs"><img src="../assets/gallery-karyotype.png" alt="The 24 human chromosomes with their GRCh38 cytogenetic bands and copy-number calls" width="760"></a>
+
+The 24 human chromosomes with their 862 GRCh38 cytogenetic bands from the bundled UCSC band table (#679), on a categorical x axis with position down an inverted y axis. Three polygon series: the bands filled by stain class through a category table, the chromosome outlines, and synthetic copy-number calls beside the chromosomes (gains right, losses left). The host turns each band into a polygon, with the round ends and the narrowing at the centromere.
+
+**Code:** [ideogram.rs](../examples/ideogram.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with the conventional stain colours
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example ideogram -- target/ideogram`
