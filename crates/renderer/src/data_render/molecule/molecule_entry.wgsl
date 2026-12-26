@@ -270,17 +270,20 @@ fn fs_molecule(in: MoleculeVertex) -> MoleculeFragment {
 /// style's `cap_half_px` holds. The molecule reads no other style lane.
 @vertex
 fn vs_molecule_live(@builtin(vertex_index) vertex: u32, @builtin(instance_index) i: u32) -> MoleculeVertex {
-    if (style.shape_id != SELECTION_ROWS_SHAPE) {
-        return molecule_vertex(vertex, i, true);
+    // One call of the quad's vertex for both, so the compiler inlines the
+    // atom and bond geometry once.
+    var instance = i * MOLECULE_DRAW_QUADS + vertex / 6u;
+    var culled = false;
+    if (style.shape_id == SELECTION_ROWS_SHAPE) {
+        let atom = bitcast<u32>(molecule_pool[bitcast<u32>(style.cap_half_px) + instance]);
+        culled = atom >= molecule.atom_count;
+        instance = select(atom, 0u, culled);
     }
-    let q = i * MOLECULE_DRAW_QUADS + vertex / 6u;
-    let atom = bitcast<u32>(molecule_pool[bitcast<u32>(style.cap_half_px) + q]);
-    if (atom >= molecule.atom_count) {
-        var out: MoleculeVertex;
+    var out = molecule_quad_vertex(instance, vertex % 6u, true);
+    if (culled) {
         out.position = molecule_culled();
-        return out;
     }
-    return molecule_quad_vertex(atom, vertex % 6u, true);
+    return out;
 }
 
 @fragment

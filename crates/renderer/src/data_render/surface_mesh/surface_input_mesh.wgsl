@@ -144,19 +144,19 @@ fn surface_pick_ids(in: SurfaceOut) -> vec4<u32> {
 fn surface_selected_vertex(k: u32, vertex: u32) -> SurfaceVertex {
     var none: SurfaceVertex;
     none.valid = false;
+    var tri = surface.picked_c;
+    var drawn = k == 0u && tri != SURFACE_NO_PICK;
     // A highlight (#651, the style marked `SELECTION_ROWS_SHAPE`): instance
-    // `k` is triangle `rows[k]` of its row set.
+    // `k` is triangle `rows[k]` of its row set. One call of the vertex for
+    // both, so the compiler inlines it once.
     if (style.shape_id == SELECTION_ROWS_SHAPE) {
-        let tri = bitcast<u32>(field_pool[bitcast<u32>(style.cap_half_px) + k]);
-        if (tri >= mesh_triangle_count()) {
-            return none;
-        }
-        return surface_vertex(tri, vertex);
+        tri = bitcast<u32>(field_pool[bitcast<u32>(style.cap_half_px) + k]);
+        drawn = tri < mesh_triangle_count();
     }
-    if (k != 0u || surface.picked_c == SURFACE_NO_PICK) {
+    if (!drawn) {
         return none;
     }
-    return surface_vertex(surface.picked_c, vertex);
+    return surface_vertex(tri, vertex);
 }
 
 /// Every fragment of the picked triangle is in its patch; the outline's

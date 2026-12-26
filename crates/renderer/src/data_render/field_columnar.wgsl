@@ -908,13 +908,16 @@ fn vs_field_selection(
         let half = vec2<f32>(abs(l.z) / 1.5, abs(l.w) * 0.5);
         bounds = vec4<f32>(c.x - half.x, c.x + half.x, c.y - half.y, c.y + half.y);
     } else {
-        let x_lanes = field_pool_lanes(field.x_base);
-        let y_lanes = field_pool_lanes(field.y_base);
-        let x0 = boundary_t(field.x_base, x_lanes, field.x_len, out.cell.x, 0u, LATTICE_QUADS);
-        let x1 = boundary_t(field.x_base, x_lanes, field.x_len, out.cell.x + 1u, 0u, LATTICE_QUADS);
-        let y0 = boundary_t(field.y_base, y_lanes, field.y_len, out.cell.y, 1u, LATTICE_QUADS);
-        let y1 = boundary_t(field.y_base, y_lanes, field.y_len, out.cell.y + 1u, 1u, LATTICE_QUADS);
-        bounds = vec4<f32>(min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1));
+        // The cell's four boundaries in one loop body, so the compiler
+        // inlines the boundary read once rather than four times.
+        var edge = array<f32, 4>(0.0, 0.0, 0.0, 0.0);
+        for (var k = 0u; k < 4u; k = k + 1u) {
+            let axis = k / 2u;
+            let base = select(field.x_base, field.y_base, axis == 1u);
+            let len = select(field.x_len, field.y_len, axis == 1u);
+            edge[k] = boundary_t(base, field_pool_lanes(base), len, out.cell[axis] + k % 2u, axis, LATTICE_QUADS);
+        }
+        bounds = vec4<f32>(min(edge[0], edge[1]), max(edge[0], edge[1]), min(edge[2], edge[3]), max(edge[2], edge[3]));
     }
     let margin = abs(transform.pixel_to_ndc) * 0.5 * 2.0;
     if (!vec4_f32_is_finite(bounds) || !vec2_f32_is_finite(margin)) {

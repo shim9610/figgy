@@ -457,11 +457,12 @@ fn fs_cartoon(in: CartoonVertex) -> @location(0) vec4<f32> {
 /// holds. The cartoon reads no other style lane.
 @vertex
 fn vs_cartoon_live(@builtin(vertex_index) vertex: u32, @builtin(instance_index) i: u32) -> CartoonVertex {
-    if (style.shape_id != SELECTION_ROWS_SHAPE) {
-        return cartoon_vertex(vertex, i, true);
+    // One call of the residue's vertex for both, so the compiler inlines
+    // the ribbon once.
+    var residue = i * CARTOON_DRAW_RESIDUES + vertex / CARTOON_RESIDUE_VERTICES;
+    if (style.shape_id == SELECTION_ROWS_SHAPE) {
+        residue = bitcast<u32>(cartoon_pool[bitcast<u32>(style.cap_half_px) + residue]);
     }
-    let q = i * CARTOON_DRAW_RESIDUES + vertex / CARTOON_RESIDUE_VERTICES;
-    let residue = bitcast<u32>(cartoon_pool[bitcast<u32>(style.cap_half_px) + q]);
     return cartoon_residue_vertex(residue, vertex % CARTOON_RESIDUE_VERTICES, true);
 }
 

@@ -173,6 +173,16 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         "surface" | "surface-highlight" => {
             let (mut config, mut series) = scene("heatmap");
             config.set_view_3d(Some(renderer::View3d::default()));
+            if std::env::var_os("FIGGY_PICKED").is_some() {
+                config.picked_data = Some(renderer::DataSelectionsConfig::new().with_refs(vec![
+                    renderer::PickedDataRef::MatrixCell {
+                        source_id: None,
+                        series_id: "field".into(),
+                        x_index: 10,
+                        y_index: 3,
+                    },
+                ]));
+            }
             if name.ends_with("-highlight") {
                 series[0] = series[0].clone().with_highlight_rows(Some("hl".into()));
             }
@@ -497,7 +507,7 @@ fn first_frame_and_first_pick() {
         add_mesh(&mut r, lanes);
     }
     if name.ends_with("-highlight") {
-        let rows: Vec<u32> = (0..POINTS as u32).step_by(8).collect();
+        let rows: Vec<u32> = (0..POINTS as u32).step_by(std::env::var("FIGGY_HL_STEP").ok().and_then(|s| s.parse().ok()).unwrap_or(8)).collect();
         r.upsert_row_set("hl", &renderer::RowSetSource { rows: &rows })
             .unwrap();
     }
