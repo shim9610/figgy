@@ -539,6 +539,16 @@ impl Sink for CanvasSink<'_> {
             draw_colorbar_strip(canvas, bar, &r);
         }
     }
+
+    /// A picture (#830), resampled into the slot's canvas inside `clip`.
+    #[cfg(feature = "annotation-image")]
+    fn image(&mut self, slot: Slot, rect: RectF, clip: RectF, png: &std::sync::Arc<[u8]>) {
+        self.flush_strokes();
+        let (r, c) = (self.place_rect(rect), self.place_rect(clip));
+        if let Some(canvas) = self.canvas(slot) {
+            crate::annotation_image::paint(canvas, png, r, c);
+        }
+    }
 }
 
 /// The chart-frame point `p` in output pixels: offset by `origin`, then

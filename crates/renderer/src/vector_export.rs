@@ -633,6 +633,11 @@ impl Sink for SlotFilter<'_> {
             self.inner.ramp(slot, rect, bar);
         }
     }
+    fn image(&mut self, slot: Slot, rect: RectF, clip: RectF, png: &std::sync::Arc<[u8]>) {
+        if slot == self.slot {
+            self.inner.image(slot, rect, clip, png);
+        }
+    }
 }
 
 /// Counts the parts that paint something: the group probe.
@@ -668,6 +673,9 @@ impl Sink for PaintCount {
         );
     }
     fn ramp(&mut self, _: Slot, _: RectF, _: &ColorBarOptions) {
+        self.0 += 1;
+    }
+    fn image(&mut self, _: Slot, _: RectF, _: RectF, _: &std::sync::Arc<[u8]>) {
         self.0 += 1;
     }
 }
@@ -1187,6 +1195,27 @@ impl Sink for VectorSink<'_> {
         };
         canvas.translate(-(area.x as f32), -(area.y as f32));
         draw_colorbar_strip(&mut canvas, bar, &r);
+        let image = canvas_image(canvas);
+        if let Err(e) = self.out.image([area.x as i32, area.y as i32], &image) {
+            self.error.get_or_insert(e);
+        }
+    }
+
+    /// A picture (#830), resampled by the raster's own painter into a
+    /// canvas of the pixels it shows, cut to `clip` and the panel, and
+    /// written as an image at the export's resolution.
+    #[cfg(feature = "annotation-image")]
+    fn image(&mut self, _slot: Slot, rect: RectF, clip: RectF, png: &std::sync::Arc<[u8]>) {
+        let (r, c) = (self.place_rect(rect), self.place_rect(clip));
+        let covered = ramp_area(r, self.clip).zip(ramp_area(c, self.clip));
+        let Some(area) = covered.and_then(|(r, c)| intersect(r, c)) else {
+            return;
+        };
+        let Some(mut canvas) = Canvas::new(area.width, area.height) else {
+            return;
+        };
+        canvas.translate(-(area.x as f32), -(area.y as f32));
+        crate::annotation_image::paint(&mut canvas, png, r, c);
         let image = canvas_image(canvas);
         if let Err(e) = self.out.image([area.x as i32, area.y as i32], &image) {
             self.error.get_or_insert(e);

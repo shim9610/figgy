@@ -4926,3 +4926,53 @@ Every change is inside the run-to-run spread. The emits compile only when a
 document is exported with marks, so no frame, first pick or prewarm reads
 them. Chromium with SwiftShader is left for the single full run at the end
 of 0.20.
+
+## Picture annotations (#830)
+
+`annotation_marks.wgsl` gains piece kind 3, a picture sampled from its
+chain of box-filtered levels in the layer's atlas (`image_sample` and three
+small helpers). No module, pipeline, binding or bind group layout is
+added; the marks pipeline keeps its two variants (single-sample and the
+target's multisampled one). The module grows from 5,394 to 8,084 bytes,
+about a third of that comments.
+
+Compile times, before (the WGSL of 3f611a98) and after, median of three
+runs (min–max). Lavapipe (Mesa, shader cache off) from
+`all_shader_compilation_times_and_entry_coverage`, the module's four
+compiles and the pipeline's four variants per run; SwiftShader from
+`ci/shader_compile.cjs` over the module and its two pipelines alone
+(Chromium, `--use-angle=vulkan --enable-unsafe-swiftshader`):
+
+| Item | before | after |
+|---|---:|---:|
+| lavapipe, module | 1.16 ms (0.88–1.62) | 1.59 ms (1.29–1.97) |
+| lavapipe, pipeline | 4.07 ms (3.01–6.29) | 5.41 ms (4.55–7.10) |
+| SwiftShader, module | 2.1 ms (1.8–9.6) | 2.9 ms (2.6–3.0) |
+| SwiftShader, pipeline 1x | 20.3 ms (20.2–25.2) | 24.6 ms (18.7–28.3) |
+| SwiftShader, pipeline 4x | 12.7 ms (11.2–30.8) | 18.0 ms (14.1–19.4) |
+
+The pipeline compiles 1.3 ms (lavapipe) to 5 ms (SwiftShader) longer, once
+per target, for the new fragment branch.
+
+Frames, from `cargo run --release -p figgy-renderer --example
+annotation_pan_bench` on lavapipe (shader cache off) at 1920 × 1080 (60
+items, no picture, so this is what every annotated chart pays), the
+before and after binaries alternating, six runs a side, median (min–max):
+
+| Measure | before | after |
+|---|---:|---:|
+| Pan frame with the layer | 33.67 ms (31.75–42.53) | 33.78 ms (32.51–36.40) |
+| Pan frame without annotations | 26.78 ms (25.88–32.38) | 26.38 ms (24.97–27.09) |
+| First annotated frame (view, prepare, paint, compiles) | 353.3 ms (314.7–410.8) | 381.8 ms (361.1–440.9) |
+| Peak RSS of the run | 256.5 MiB (247–257) | 258 MiB (257–260) |
+
+The pan frames are unchanged. The first annotated frame's medians differ
+by 28 ms with ranges that overlap by most of their width; the compile
+itself accounts for about 1.3 ms of it on lavapipe. A pick is unchanged:
+the annotation hit map is the CPU map, and the GPU pick pass draws no
+annotation. The SwiftShader browser frames were not measured; the compile
+table above is the browser side.
+
+A picture's own cost is outside this table: decoding the file and
+building its levels when the atlas is built (once, not per pan or zoom),
+and its atlas block, at most 1.5 × width × height × 4 bytes of GPU memory.

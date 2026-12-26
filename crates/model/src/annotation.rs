@@ -527,6 +527,17 @@ pub enum AnnotationKind {
         #[cfg_attr(feature = "serde", serde(default = "crate::defaults::shape_style"))]
         style: ShapeStyle,
     },
+    /// A picture between two anchors (#830): the PNG file `image`, kept in
+    /// the document (serialized as base64) and stretched over the
+    /// rectangle between `from` and `to`, clipped to the plot area. Drawn
+    /// on the overlay; dragged, resized and picked as a [`Self::Rect`].
+    /// Needs the `annotation-image` feature to draw.
+    Image {
+        from: Anchor,
+        to: Anchor,
+        #[cfg_attr(feature = "serde", serde(with = "png_base64"))]
+        image: std::sync::Arc<[u8]>,
+    },
     /// A table of text cells beside the plot whose cells follow one axis
     /// (#655, #676): a Kaplan-Meier number-at-risk table under the time
     /// axis, or a forest plot's columns beside its study rows. One item
@@ -840,7 +851,8 @@ impl Annotation {
             AnnotationKind::Span { .. }
             | AnnotationKind::Rect { .. }
             | AnnotationKind::Ellipse { .. }
-            | AnnotationKind::Polygon { .. } => (None, None),
+            | AnnotationKind::Polygon { .. }
+            | AnnotationKind::Image { .. } => (None, None),
             AnnotationKind::Text { text, .. } => (Some(text), None),
             AnnotationKind::Arrow { text, .. } => (text.as_ref(), None),
             AnnotationKind::Table(table) => (table.title.as_ref(), None),
@@ -897,6 +909,7 @@ impl Annotation {
                 }
                 style.validate()
             }
+            AnnotationKind::Image { image, .. } => validate_image(image),
             AnnotationKind::Table(table) => table.validate(),
         }
     }
@@ -911,7 +924,7 @@ impl Annotation {
                     scale_rich_text(label, s);
                 }
             }
-            AnnotationKind::Span { .. } => {}
+            AnnotationKind::Span { .. } | AnnotationKind::Image { .. } => {}
             AnnotationKind::Text {
                 text, box_style, ..
             } => {
@@ -975,7 +988,8 @@ impl Annotation {
             AnnotationKind::Text { anchor, .. } => convert(anchor)?,
             AnnotationKind::Arrow { from, to, .. }
             | AnnotationKind::Rect { from, to, .. }
-            | AnnotationKind::Ellipse { from, to, .. } => {
+            | AnnotationKind::Ellipse { from, to, .. }
+            | AnnotationKind::Image { from, to, .. } => {
                 convert(from)?;
                 convert(to)?;
             }
@@ -1054,6 +1068,124 @@ fn scale_rich_text(text: &mut RichText, s: f32) {
 
 fn range(v: f32, lo: f32, hi: f32) -> bool {
     v.is_finite() && (lo..=hi).contains(&v)
+}
+
+/// [`AnnotationKind::Image`]'s rule: the bytes start as a PNG file does,
+/// and the build draws images. The picture's size is not limited here
+/// (rule 10); the renderer refuses one the device cannot hold.
+fn validate_image(png: &[u8]) -> Result<(), crate::RuleKind> {
+    if cfg!(not(feature = "annotation-image")) {
+        return Err(crate::RuleKind::FeatureDisabled {
+            feature: "annotation-image".into(),
+        });
+    }
+    if !png.starts_with(PNG_SIGNATURE) {
+        return Err(crate::RuleKind::AnnotationImage);
+    }
+    Ok(())
+}
+
+/// The eight bytes every PNG file starts with.
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// An image annotation's PNG bytes as a standard base64 string (RFC 4648,
+/// padded), the form a JSON document carries them in (#830).
+#[cfg(feature = "serde")]
+mod png_base64 {
+    use std::sync::Arc;
+
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    pub(super) fn serialize<S: serde::Serializer>(
+        bytes: &Arc<[u8]>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+        for chunk in bytes.chunks(3) {
+            let b = [
+                chunk[0],
+                chunk.get(1).copied().unwrap_or(0),
+                chunk.get(2).copied().unwrap_or(0),
+            ];
+            let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+            for k in 0..4 {
+                if k <= chunk.len() {
+                    out.push(ALPHABET[((n >> (18 - 6 * k)) & 63) as usize] as char);
+                } else {
+                    out.push('=');
+                }
+            }
+        }
+        serializer.serialize_str(&out)
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Arc<[u8]>, D::Error> {
+        let text = <std::borrow::Cow<'de, str> as serde::Deserialize>::deserialize(deserializer)?;
+        decode(&text)
+            .map(Arc::from)
+            .ok_or_else(|| serde::de::Error::custom("an image must be a base64 PNG file"))
+    }
+
+    /// The bytes of a padded base64 string, `None` for a malformed one.
+    pub(super) fn decode(text: &str) -> Option<Vec<u8>> {
+        let text = text.as_bytes();
+        if text.len() % 4 != 0 {
+            return None;
+        }
+        let value = |c: u8| -> Option<u32> {
+            Some(match c {
+                b'A'..=b'Z' => c - b'A',
+                b'a'..=b'z' => c - b'a' + 26,
+                b'0'..=b'9' => c - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                _ => return None,
+            } as u32)
+        };
+        let mut out = Vec::with_capacity(text.len() / 4 * 3);
+        let quads = text.len() / 4;
+        for (i, quad) in text.chunks(4).enumerate() {
+            let pad = quad.iter().rev().take_while(|&&c| c == b'=').count();
+            if pad > 2 || (pad > 0 && i + 1 != quads) {
+                return None;
+            }
+            let mut n = 0u32;
+            for &c in &quad[..4 - pad] {
+                n = (n << 6) | value(c)?;
+            }
+            n <<= 6 * pad as u32;
+            let bytes = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+            out.extend_from_slice(&bytes[..3 - pad]);
+        }
+        Some(out)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn base64_reads_and_writes_the_rfc_vectors() {
+        for (bytes, text) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            let json = serde_json::to_string(&Wrap(Arc::from(bytes.as_bytes()))).unwrap();
+            assert_eq!(json, format!("\"{text}\""));
+            assert_eq!(decode(text).as_deref(), Some(bytes.as_bytes()));
+        }
+        for bad in ["Zg=", "Z===", "Zg==Zg==", "Zm9*"] {
+            assert_eq!(decode(bad), None, "{bad}");
+        }
+    }
+
+    #[cfg(test)]
+    #[derive(serde::Serialize)]
+    struct Wrap(#[serde(serialize_with = "serialize")] Arc<[u8]>);
 }
 
 fn validate_color(c: Color) -> Result<(), crate::RuleKind> {
@@ -1596,6 +1728,9 @@ pub enum AnnotationGeometry {
     Polygon(Vec<[f32; 2]>),
     /// A table's block ([`table_geometry`]).
     Table(RectF),
+    /// An image's whole rectangle between its anchors and the rectangle it
+    /// is clipped to (the plot area); only their overlap is drawn.
+    Image { rect: RectF, clip: RectF },
 }
 
 impl AnnotationGeometry {
@@ -1631,6 +1766,20 @@ impl AnnotationGeometry {
             width: 0.0,
             height: 0.0,
         }),
+        Self::Image {
+            rect: crate::layout::RectF {
+                x: 0.0,
+                y: 0.0,
+                width: 0.0,
+                height: 0.0,
+            },
+            clip: crate::layout::RectF {
+                x: 0.0,
+                y: 0.0,
+                width: 0.0,
+                height: 0.0,
+            },
+        },
     ];
 }
 
@@ -1640,7 +1789,7 @@ impl AnnotationGeometry {
 #[cfg(test)]
 #[test]
 fn annotation_geometry_all_lists_every_variant() {
-    const ARMS: usize = 6;
+    const ARMS: usize = 7;
     let position = |value: &AnnotationGeometry| match value {
         AnnotationGeometry::Line { .. } => 0,
         AnnotationGeometry::Span(_) => 1,
@@ -1648,6 +1797,7 @@ fn annotation_geometry_all_lists_every_variant() {
         AnnotationGeometry::Arrow { .. } => 3,
         AnnotationGeometry::Polygon(_) => 4,
         AnnotationGeometry::Table(_) => 5,
+        AnnotationGeometry::Image { .. } => 6,
     };
     let positions: Vec<usize> = AnnotationGeometry::ALL.iter().map(position).collect();
     assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
@@ -1760,11 +1910,15 @@ impl AnnotationElement {
                 each(from_name, AnnotationHandle::From, from);
                 each(to_name, AnnotationHandle::To, to);
             }
-            AnnotationGeometry::Polygon(_) => {
+            AnnotationGeometry::Polygon(_) | AnnotationGeometry::Image { .. } => {
                 match cfg.items.get(self.index).map(|item| &item.kind) {
-                    // A box shape takes the eight compass handles of its
-                    // selection box.
-                    Some(AnnotationKind::Rect { .. } | AnnotationKind::Ellipse { .. }) => {
+                    // A box shape or an image takes the eight compass
+                    // handles of its selection box.
+                    Some(
+                        AnnotationKind::Rect { .. }
+                        | AnnotationKind::Ellipse { .. }
+                        | AnnotationKind::Image { .. },
+                    ) => {
                         use ResizeHandle::*;
                         for (name, centre) in [
                             (NW, [x0, y0]),
@@ -2060,9 +2214,38 @@ pub fn geometry(
                 .collect::<Option<Vec<_>>>()?;
             shape_geometry(points, shape_clip(space, style))
         }
+        AnnotationKind::Image { from, to, .. } => {
+            let (a, b) = (space.anchor_to_px(from)?, space.anchor_to_px(to)?);
+            let rect = RectF {
+                x: a[0].min(b[0]),
+                y: a[1].min(b[1]),
+                width: (a[0] - b[0]).abs(),
+                height: (a[1] - b[1]).abs(),
+            };
+            let clip = space.plot;
+            let shown = intersection(rect, clip)?;
+            (shown.width > 1e-3 && shown.height > 1e-3)
+                .then_some(AnnotationGeometry::Image { rect, clip })
+        }
         // A table is placed from its measured cells ([`table_geometry`]).
         AnnotationKind::Table(_) => None,
     }
+}
+
+/// The overlap of two rectangles, `None` when they do not overlap or a
+/// coordinate is not finite.
+pub(crate) fn intersection(a: RectF, b: RectF) -> Option<RectF> {
+    let x0 = a.x.max(b.x);
+    let y0 = a.y.max(b.y);
+    let x1 = (a.x + a.width).min(b.x + b.width);
+    let y1 = (a.y + a.height).min(b.y + b.height);
+    (x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite() && x1 > x0 && y1 > y0)
+        .then_some(RectF {
+            x: x0,
+            y: y0,
+            width: x1 - x0,
+            height: y1 - y0,
+        })
 }
 
 /// The rectangle a shape of `style` is clipped to in `space` (#799).
@@ -2568,6 +2751,12 @@ pub fn emit_annotation(
     text: Option<&MeasuredText>,
     sink: &mut dyn Sink,
 ) {
+    if let (AnnotationKind::Image { image, .. }, AnnotationGeometry::Image { rect, clip }) =
+        (kind, geometry)
+    {
+        sink.image(Slot::Above, *rect, *clip, image);
+        return;
+    }
     if let (Some(style), AnnotationGeometry::Polygon(points)) = (kind.shape_style(), geometry) {
         let slot = if style.below {
             Slot::Below
@@ -3146,9 +3335,11 @@ impl Resizable<AnnotationLayer> for AnnotationElement {
             AnnotationKind::Text { .. }
             | AnnotationKind::Polygon { .. }
             | AnnotationKind::Table(_) => reject,
-            // A box shape's handle takes both motion components through one
-            // nudge, as an arrow's endpoint does.
-            AnnotationKind::Rect { .. } | AnnotationKind::Ellipse { .. } => cfg.nudge(
+            // A box shape's or an image's handle takes both motion
+            // components through one nudge, as an arrow's endpoint does.
+            AnnotationKind::Rect { .. }
+            | AnnotationKind::Ellipse { .. }
+            | AnnotationKind::Image { .. } => cfg.nudge(
                 self.with_handle(AnnotationHandle::Box(handle)),
                 measure,
                 dx,
@@ -3356,8 +3547,9 @@ impl DragConfig for AnnotationLayer {
                 }
             }
             (
-                AnnotationKind::Rect { from, to, style }
-                | AnnotationKind::Ellipse { from, to, style },
+                AnnotationKind::Rect { from, to, .. }
+                | AnnotationKind::Ellipse { from, to, .. }
+                | AnnotationKind::Image { from, to, .. },
                 handle,
             ) => {
                 let (mut a, mut b) = (*from, *to);
@@ -3414,16 +3606,23 @@ impl DragConfig for AnnotationLayer {
                     Some(_) => return reject,
                 }
                 match &item.kind {
-                    AnnotationKind::Rect { .. } => AnnotationKind::Rect {
+                    AnnotationKind::Rect { style, .. } => AnnotationKind::Rect {
                         from: a,
                         to: b,
                         style: style.clone(),
                     },
-                    _ => AnnotationKind::Ellipse {
+                    AnnotationKind::Ellipse { style, .. } => AnnotationKind::Ellipse {
                         from: a,
                         to: b,
                         style: style.clone(),
                     },
+                    // The picture is shared, not copied.
+                    AnnotationKind::Image { image, .. } => AnnotationKind::Image {
+                        from: a,
+                        to: b,
+                        image: image.clone(),
+                    },
+                    _ => return reject,
                 }
             }
             (AnnotationKind::Polygon { vertices, style }, handle) => {

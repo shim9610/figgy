@@ -56,6 +56,7 @@ pub(crate) struct Piece {
 const KIND_SOLID: u32 = 0;
 const KIND_COVERAGE: u32 = 1;
 const KIND_TEXT: u32 = 2;
+const KIND_IMAGE: u32 = 3;
 
 /// One edge of an outline clipped to one tile, with the tile it lies in.
 /// `col` is -1 for an edge left of the layer, which only adds winding.
@@ -181,6 +182,29 @@ impl MarkScene {
                 0,
             ],
         });
+    }
+
+    /// A picture (#830) shown over `shown` (layer pixels), stretched over
+    /// `full`, from the chain in the atlas at `cell`. Cut to the layer.
+    fn image(&mut self, full: [f32; 4], shown: [f32; 4], cell: &ImageCell) -> Option<Piece> {
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        let x0 = shown[0].max(0.0);
+        let y0 = shown[1].max(0.0);
+        let x1 = shown[2].min(w);
+        let y1 = shown[3].min(h);
+        if x1 <= x0 || y1 <= y0 || cell.size[0] == 0 || cell.size[1] == 0 {
+            return None;
+        }
+        Some(Piece {
+            rect: [x0, y0, x1, y1],
+            color: full,
+            data: [
+                KIND_IMAGE,
+                cell.at[0],
+                cell.at[1],
+                (cell.size[0] << 16) | cell.size[1],
+            ],
+        })
     }
 
     /// Bin the edges in `self.outline` into the scene's tiles and pieces.
@@ -634,6 +658,60 @@ struct Cell {
     at: [u32; 2],
 }
 
+/// A picture's place in the atlas (#830): its chain of levels, the first
+/// level `size` texels at `at`, each later level to its right, stacked
+/// down from `at`'s row ([`image_level_origin`]). A file that did not
+/// decode keeps a cell of size zero and draws nothing. Keyed by the
+/// document's allocation of the file: a `Weak`, so the entry retires with
+/// the bytes and a freed address is never mistaken for them.
+#[derive(Clone, Debug)]
+struct ImageCell {
+    png: std::sync::Weak<[u8]>,
+    size: [u32; 2],
+    at: [u32; 2],
+}
+
+impl ImageCell {
+    fn holds(&self, png: &Arc<[u8]>) -> bool {
+        self.png
+            .upgrade()
+            .is_some_and(|held| Arc::ptr_eq(&held, png))
+    }
+}
+
+/// Where level `level` of a chain whose first level is `size` lies in its
+/// block, relative to the block's corner: level 0 at the corner, the later
+/// levels in a column to its right, each below the one before. GPU twin:
+/// `image_level_origin` in `annotation_marks.wgsl`.
+#[cfg(feature = "annotation-image")]
+fn image_level_origin(size: [u32; 2], level: u32) -> [u32; 2] {
+    if level == 0 {
+        return [0, 0];
+    }
+    let mut y = 0;
+    for k in 1..level {
+        y += crate::annotation_image::level_size(size, k)[1];
+    }
+    [size[0], y]
+}
+
+/// The texels a chain whose first level is `size` takes in the atlas:
+/// level 0 and the column of the later levels beside it.
+#[cfg(feature = "annotation-image")]
+fn image_block(size: [u32; 2]) -> [u32; 2] {
+    let levels = crate::annotation_image::level_count(size);
+    if levels == 1 {
+        return size;
+    }
+    let column = (1..levels)
+        .map(|k| crate::annotation_image::level_size(size, k)[1])
+        .sum::<u32>();
+    [
+        size[0] + crate::annotation_image::level_size(size, 1)[0],
+        size[1].max(column),
+    ]
+}
+
 /// Transparent texels around each cell's content.
 const PAD: f32 = 2.0;
 
@@ -645,6 +723,10 @@ pub(crate) struct TextCells {
     cells: Vec<(TextKey, Cell)>,
     /// The texts placed this frame, in order: a new atlas holds these.
     placed: Vec<TextKey>,
+    /// The pictures the atlas holds (#830).
+    images: Vec<ImageCell>,
+    /// The pictures placed this frame, in order: a new atlas holds these.
+    placed_images: Vec<std::sync::Weak<[u8]>>,
     atlas: Option<Arc<TextAtlas>>,
     /// Set when a placed text has no cell: the atlas is rebuilt.
     missing: bool,
@@ -661,6 +743,7 @@ pub(crate) struct TextAtlas {
 impl TextCells {
     fn begin(&mut self) {
         self.placed.clear();
+        self.placed_images.clear();
         self.missing = false;
         self.error = None;
     }
@@ -730,9 +813,21 @@ impl TextCells {
                 keys.push(key.clone());
             }
         }
-        // Shelf packing: one row after another, `width` texels wide.
+        // The distinct placed pictures, in order, each decoded once.
+        #[cfg(feature = "annotation-image")]
+        let pictures = placed_pictures(&self.placed_images, max_dimension);
+        // Shelf packing: one row after another, `width` texels wide; a
+        // picture wider than 2 048 texels widens the atlas up to the device
+        // limit.
         let mut measured: Vec<(TextKey, Cell)> = Vec::with_capacity(keys.len());
         let width = max_dimension.min(2048);
+        #[cfg(feature = "annotation-image")]
+        let width = pictures
+            .iter()
+            .filter_map(|(_, chain)| chain.as_ref())
+            .map(|chain| image_block([chain.width(), chain.height()])[0])
+            .fold(width, u32::max)
+            .min(max_dimension);
         let (mut x, mut y, mut shelf) = (0u32, 0u32, 0u32);
         for key in keys {
             let (size, baseline) = cell_frame(&key);
@@ -753,6 +848,27 @@ impl TextCells {
             x += size[0];
             shelf = shelf.max(size[1]);
         }
+        #[cfg(feature = "annotation-image")]
+        let mut images: Vec<ImageCell> = Vec::with_capacity(pictures.len());
+        #[cfg(feature = "annotation-image")]
+        for (png, chain) in &pictures {
+            let size = chain.as_ref().map_or([0, 0], |c| [c.width(), c.height()]);
+            let block = image_block(size);
+            if size[0] > 0 && x + block[0] > width {
+                x = 0;
+                y += shelf;
+                shelf = 0;
+            }
+            images.push(ImageCell {
+                png: png.clone(),
+                size,
+                at: [x, y],
+            });
+            if size[0] > 0 {
+                x += block[0];
+                shelf = shelf.max(block[1]);
+            }
+        }
         let height = (y + shelf).max(1);
         if height > max_dimension {
             return Err(crate::FiggyError::GpuResourceLimit {
@@ -770,6 +886,12 @@ impl TextCells {
                 let to = (((cell.at[1] + row) * width + cell.at[0]) * 4) as usize;
                 let n = (cell.size[0] * 4) as usize;
                 pixels[to..to + n].copy_from_slice(&cell_pixels[from..from + n]);
+            }
+        }
+        #[cfg(feature = "annotation-image")]
+        for ((_, chain), cell) in pictures.into_iter().zip(&images) {
+            if let Some(chain) = chain {
+                write_chain(&mut pixels, width, cell.at, chain);
             }
         }
         // gpu-alloc: PanelTexture
@@ -816,7 +938,63 @@ impl TextCells {
             view,
         }));
         self.cells = measured;
+        #[cfg(feature = "annotation-image")]
+        {
+            self.images = images;
+        }
         Ok(())
+    }
+}
+
+/// The distinct pictures of `placed` that are still alive, in order, each
+/// decoded at the first level of its chain that fits a device texture
+/// beside its later levels; `None` for a file that does not decode or a
+/// picture no level of which fits.
+#[cfg(feature = "annotation-image")]
+fn placed_pictures(
+    placed: &[std::sync::Weak<[u8]>],
+    max_dimension: u32,
+) -> Vec<(std::sync::Weak<[u8]>, Option<tiny_skia::Pixmap>)> {
+    let mut out: Vec<(std::sync::Weak<[u8]>, Option<tiny_skia::Pixmap>)> = Vec::new();
+    for weak in placed {
+        let Some(png) = weak.upgrade() else {
+            continue;
+        };
+        if out.iter().any(|(w, _)| std::sync::Weak::ptr_eq(w, weak)) {
+            continue;
+        }
+        let mut level = crate::annotation_image::decode(&png);
+        while let Some(chain) = &level {
+            let block = image_block([chain.width(), chain.height()]);
+            if block[0] <= max_dimension && block[1] <= max_dimension {
+                break;
+            }
+            level = crate::annotation_image::halve(chain);
+        }
+        out.push((weak.clone(), level));
+    }
+    out
+}
+
+/// Write `first` and every later level of its chain into the atlas
+/// `pixels`, `width` texels wide, the block's corner at `at`.
+#[cfg(feature = "annotation-image")]
+fn write_chain(pixels: &mut [u8], width: u32, at: [u32; 2], first: tiny_skia::Pixmap) {
+    let size = [first.width(), first.height()];
+    let mut level = Some(first);
+    for k in 0..crate::annotation_image::level_count(size) {
+        let Some(pixmap) = level.take() else {
+            return;
+        };
+        let origin = image_level_origin(size, k);
+        let (w, h) = (pixmap.width(), pixmap.height());
+        for row in 0..h {
+            let from = (row * w * 4) as usize;
+            let to = (((at[1] + origin[1] + row) * width + at[0] + origin[0]) * 4) as usize;
+            let n = (w * 4) as usize;
+            pixels[to..to + n].copy_from_slice(&pixmap.data()[from..from + n]);
+        }
+        level = crate::annotation_image::halve(&pixmap);
     }
 }
 
@@ -912,6 +1090,10 @@ pub(crate) struct MarkSink<'a> {
     /// Each placed text's quad, kept until the atlas is known: (slot,
     /// device baseline origin, key index in `cells.placed`).
     texts: Vec<(Slot, usize, [f32; 2], usize)>,
+    /// Each placed picture's piece, kept until the atlas is known: (slot,
+    /// piece index, its whole rectangle and the part shown, layer pixels,
+    /// index in `cells.placed_images`).
+    images: Vec<(Slot, usize, [f32; 4], [f32; 4], usize)>,
 }
 
 impl<'a> MarkSink<'a> {
@@ -941,6 +1123,7 @@ impl<'a> MarkSink<'a> {
                 fonts: crate::text_render::font_generation(),
             },
             texts: Vec::new(),
+            images: Vec::new(),
         }
     }
 
@@ -994,10 +1177,13 @@ impl<'a> MarkSink<'a> {
             return Err(error);
         }
         let scenes = self.below.bytes() + self.above.bytes();
-        if self.cells.missing || (self.texts.is_empty() && !self.cells.cells.is_empty()) {
-            if self.texts.is_empty() {
+        let placed_nothing = self.texts.is_empty() && self.images.is_empty();
+        let holds = !self.cells.cells.is_empty() || !self.cells.images.is_empty();
+        if self.cells.missing || (placed_nothing && holds) {
+            if placed_nothing {
                 // Nothing placed: drop the atlas.
                 self.cells.cells.clear();
+                self.cells.images.clear();
                 self.cells.atlas = None;
             } else {
                 self.cells
@@ -1031,7 +1217,28 @@ impl<'a> MarkSink<'a> {
                 *slot = piece;
             }
         }
-        // Placeholders of texts that drew nothing stay empty rects.
+        let images = std::mem::take(&mut self.images);
+        for (slot, at, full, shown, index) in images {
+            let Some(png) = self
+                .cells
+                .placed_images
+                .get(index)
+                .and_then(|w| w.upgrade())
+            else {
+                continue;
+            };
+            let Some(cell) = self.cells.images.iter().find(|c| c.holds(&png)).cloned() else {
+                continue;
+            };
+            let scene = self.scene(slot);
+            if let Some(piece) = scene.image(full, shown, &cell)
+                && let Some(slot) = scene.pieces.get_mut(at)
+            {
+                *slot = piece;
+            }
+        }
+        // Placeholders of texts and pictures that drew nothing stay empty
+        // rects.
         Ok(())
     }
 
@@ -1100,6 +1307,39 @@ impl Sink for MarkSink<'_> {
             data: [KIND_SOLID, 0, 0, 0],
         });
         self.texts.push((slot, at, [baseline.0, baseline.1], index));
+    }
+
+    /// A picture (#830): a piece the shader samples from the picture's
+    /// chain in the atlas; the atlas is built anew when it lacks the
+    /// picture, which is decoded then.
+    #[cfg(feature = "annotation-image")]
+    fn image(&mut self, slot: Slot, rect: RectF, clip: RectF, png: &Arc<[u8]>) {
+        let r = crate::decoration_render::output_rect(self.origin, self.scale, rect);
+        let c = crate::decoration_render::output_rect(self.origin, self.scale, clip);
+        let full = [r.x, r.y, r.x + r.width, r.y + r.height];
+        let shown = [
+            full[0].max(c.x),
+            full[1].max(c.y),
+            full[2].min(c.x + c.width),
+            full[3].min(c.y + c.height),
+        ];
+        if !(shown[2] > shown[0] && shown[3] > shown[1]) {
+            return;
+        }
+        if !self.cells.images.iter().any(|cell| cell.holds(png)) {
+            self.cells.missing = true;
+        }
+        let index = self.cells.placed_images.len();
+        self.cells.placed_images.push(Arc::downgrade(png));
+        // A placeholder piece holds the picture's place in drawing order.
+        let scene = self.scene(slot);
+        let at = scene.pieces.len();
+        scene.pieces.push(Piece {
+            rect: [0.0; 4],
+            color: [0.0; 4],
+            data: [KIND_SOLID, 0, 0, 0],
+        });
+        self.images.push((slot, at, full, shown, index));
     }
 
     fn stroke(&mut self, slot: Slot, a: [f32; 2], b: [f32; 2], style: &StrokeStyle<'_>) {

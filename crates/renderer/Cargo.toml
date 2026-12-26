@@ -78,7 +78,7 @@ serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 
 [features]
-default = ["helpers", "bundled-fonts", "feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "polygon", "ribbon", "network", "sequence", "vector-text"]
+default = ["helpers", "bundled-fonts", "feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "annotation-image", "polygon", "ribbon", "network", "sequence", "vector-text"]
 # Series kinds (#620), on by default. A build without one compiles none
 # of its drawing, picking or shaders and refuses its series by name
 # (`RuleKind::FeatureDisabled`); documents naming it still parse.
@@ -125,6 +125,9 @@ tile_matrix = ["bar", "model/tile_matrix"]
 sequence = ["font-sans", "model/sequence"]
 # Annotation tracks docked beside a plot (#647).
 tracks = ["model/tracks"]
+# Picture annotations (#830): PNG decoding and the image pieces of the
+# annotation layer.
+annotation-image = ["model/annotation-image"]
 # Polygon series (#650): the polygon module, its fill, outline and pick.
 polygon = ["model/polygon"]
 # Pathway and interaction networks (#669): the edge series, drawn by the
