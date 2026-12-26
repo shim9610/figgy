@@ -1615,7 +1615,7 @@ impl Renderer {
         // Export renders immediately rather than handing out a token, so the
         // receipts have nothing to be held for.
         let _ = self.ensure_field_scratches(items)?;
-        self.ensure_value_map_scratches(items, scale)?;
+        self.ensure_value_map_scratches(items, Some(scale))?;
         let _ = self.ensure_vector_scratches(items, Some(scale))?;
         let _ = self.ensure_molecule_scratches(items)?;
         let _ = self.ensure_cartoon_scratches(items)?;

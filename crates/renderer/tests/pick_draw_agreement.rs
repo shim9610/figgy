@@ -823,6 +823,69 @@ fn zero_size_markers_pick_their_drawn_dot() {
     }
 }
 
+/// #788: markers sized by a column follow the display scale on screen, as
+/// a fixed marker size does. The on-screen draw at 1x, 0.5x and 2x paints
+/// as many pixels as the export at that scale, but for a corner fringe a
+/// fixed size square shows too (576 against 572 pixels for a 24 px square);
+/// before the fix the screen drew the mapped size at 1x whatever the scale
+/// (148 pixels at 0.5x against the export's 64).
+#[test]
+fn size_mapped_markers_follow_the_display_scale() {
+    use renderer::data_config::{PointSizeMap, SizeScale};
+    let mut renderer = renderer();
+    upload_xy(&mut renderer, vec![5.0], vec![5.0]);
+    renderer
+        .add_columns(&[("size", &col(vec![1.0]) as &dyn renderer::ColumnSource)])
+        .expect("upload");
+    let chart = bare_chart();
+    let mut mapped = scatter("dot", ScatterShape::SquareFilled, 12.0, RED);
+    let DataRenderType::Xy(renderer::data_config::XySeries {
+        scatter: Some(map), ..
+    }) = &mut mapped.render_type
+    else {
+        unreachable!()
+    };
+    map.point_size_map =
+        Some(PointSizeMap::new("size", 0.0, 1.0, 0.0, 6.0).with_scale(SizeScale::Radius));
+    let red = |image: &RasterImage| {
+        image
+            .rgba
+            .chunks_exact(4)
+            .filter(|p| p[0] > 128 && p[1] < 64 && p[2] < 64)
+            .count()
+    };
+    for scale in [1.0f32, 0.5, 2.0] {
+        let exported = |renderer: &mut Renderer, series: &SeriesConfig| {
+            renderer
+                .export_rgba(
+                    renderer::ExportSource::chart(&chart, std::slice::from_ref(series)),
+                    renderer::ExportOptions::panel(scale),
+                )
+                .block_on()
+                .unwrap()
+        };
+        let export = exported(&mut renderer, &mapped);
+        let screen = |renderer: &mut Renderer, series: &SeriesConfig| {
+            let probe = Probe::register(renderer, &chart, std::slice::from_ref(series), scale);
+            let image = harness::screen_rgba(renderer, probe.id, &probe.request(0.0, 0.0, 0.0));
+            renderer.chart_mut(probe.id).unwrap().remove().unwrap();
+            image
+        };
+        let screen = screen(&mut renderer, &mapped);
+        assert!(red(&export) > 0, "{scale}x: the export paints the marker");
+        assert_eq!(
+            (screen.width, screen.height),
+            (export.width, export.height),
+            "{scale}x: one size"
+        );
+        let (on_screen, exported) = (red(&screen), red(&export));
+        assert!(
+            on_screen.abs_diff(exported) <= exported / 50,
+            "{scale}x: {on_screen} pixels on screen, {exported} exported"
+        );
+    }
+}
+
 /// G12 across colours: two overlapping markers of one series, the painted
 /// colour under the cursor names the index the picker answers.
 #[test]

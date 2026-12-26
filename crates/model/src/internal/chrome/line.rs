@@ -2195,12 +2195,61 @@ mod label_clearance_tests {
                 "{name}: neighbours {tightest} px apart"
             );
         }
-        // The issue's axis keeps the stride of two majors (-9.2, -8.8, ...
-        // -4.4) and loses -4.0, the label after the cut that met -4.4.
-        // The issue's axis keeps the stride of two majors (-9.2, -8.8, ...
-        // -4.4) and loses -4.0, the label after the cut that met -4.4.
+        // The issue's axis keeps the stride of two majors (-9.2, -8.8, ...)
+        // and, since #791, -4.0 after the cut, which met -4.4: the piece
+        // before the cut has more labels, so it gives up -4.4.
         assert_eq!(tightest(&cases[5].1, Side::Left).1, 13);
         assert_eq!(tightest(&cases[0].1, Side::Bottom).1, 13);
+    }
+
+    /// #791: every piece of a broken axis that has room keeps a label. A
+    /// piece whose majors are all off the stride keeps its middle one, and
+    /// a label after a cut that meets the one before it stays when the
+    /// piece before has more labels.
+    #[test]
+    fn every_piece_of_a_broken_axis_keeps_a_label() {
+        let labels_after_cut = |cut: AxisBreak| {
+            let mut config = crate::defaults::config();
+            config.chart_area.0.width = 1100;
+            config.chart_area.0.height = 240;
+            let axis = &mut config.bottom_x;
+            axis.min = -9.3;
+            axis.max = -3.7;
+            axis.major_spacing = 0.2;
+            let mut breaks = crate::defaults::axis_breaks();
+            breaks.ranges = vec![cut];
+            breaks.gap_px = 8.0;
+            breaks.mark = BreakMark::None;
+            axis.breaks = Some(breaks);
+            let plot = data_area_rect(&config.data_area().unwrap());
+            let axis = &config.bottom_x;
+            let map = crate::layout::BreakMap::of(axis, plot.width);
+            let gap_end = plot.x + (map.knots()[0].end as f32) * plot.width;
+            let (tightest, _) = tightest(&config, Side::Bottom);
+            assert!(
+                tightest >= axis.label_style.font_size * 0.5 - 1e-3,
+                "{cut:?}: neighbours {tightest} px apart"
+            );
+            let plan = timestamp_tick_plan(axis, Side::Bottom, &plot, &Wide);
+            let majors = major_tick_values_of(axis, plan.as_ref());
+            let mut after = 0;
+            each_kept_axis_tick_label(
+                axis,
+                Side::Bottom,
+                &plot,
+                None,
+                1.0,
+                &Wide,
+                &majors,
+                plan.as_ref(),
+                |_, (x, _), _| after += usize::from(x > gap_end),
+            );
+            after
+        };
+        // The issue's axis: -4.0 meets -4.4 over the gap and stays.
+        assert_eq!(labels_after_cut(AxisBreak::new(-4.4, -4.1)), 1);
+        // Only -3.8 is left after the cut, off the stride of two majors.
+        assert_eq!(labels_after_cut(AxisBreak::new(-4.4, -3.9)), 1);
     }
 }
 
