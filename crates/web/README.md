@@ -57,6 +57,12 @@ other charts keep drawing meanwhile. The streaming waits
 still hold the page; while one runs, the JS page refuses every other call
 with `page_busy`.
 
+The renderer keeps an export's pipelines for the next export.
+`prepareExport(scale)` (`page.prepareExport(id, scale)`) compiles them
+ahead without drawing, for example while an export dialog is open, so the
+export that follows starts at once; `releaseExportPipelines()` drops them
+(#795). A streamed chart rejects `prepareExport` with `streamed_source`.
+
 Earlier releases opened categorical bar, box plot and radar documents through
 `FiggyBoundedChart`. `FiggyChart` now opens them:
 
@@ -449,6 +455,10 @@ wasm 페이지에서는 차트 메서드가 차트 id를 첫 인자로 받고(`p
 JS 페이지가 이 단계를 돌리며 Promise를 돌려주는 기존 이름을 유지하므로, 기다리는 동안에도 다른 차트는
 계속 그린다. 스트리밍의 대기 호출(`cancelStreamingAndWait`, `finishStreamExport`, 스트리밍 차트의 픽)은
 여전히 페이지를 빌리며, 그동안 JS 페이지는 다른 호출을 `page_busy`로 거부한다.
+렌더러는 내보내기 파이프라인을 다음 내보내기를 위해 보관한다. `prepareExport(scale)`
+(`page.prepareExport(id, scale)`)은 그리지 않고 미리 컴파일하므로 내보내기 대화상자가 열린 동안
+부르면 뒤따르는 내보내기가 바로 시작한다. `releaseExportPipelines()`는 보관한 것을 놓는다(#795).
+스트리밍 차트의 `prepareExport`는 `streamed_source`로 거부된다.
 
 원형 차트와 직교 좌표 차트는 페이지의 장치, 렌더러, 장치 손실 기록, 메모리 예산을 함께 쓴다.
 한 차트를 빼도 다른 차트에는 영향이 없다. 원형 차트는 투명하거나 다른 색의

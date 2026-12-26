@@ -300,7 +300,7 @@ impl<'a> ExportSource<'a> {
 }
 
 /// `config` scaled by the (clamped) export `scale` and placed at the origin
-/// of the export target, as [`Renderer::prepare_export`] draws it: the
+/// of the export target, as [`Renderer::prepare_export_frame`] draws it: the
 /// whole document, or the parent's area alone for a panel export.
 /// The size in physical pixels of the target an export of `config` at
 /// `scale` (already clamped) renders into: the whole document, or the
@@ -469,7 +469,7 @@ impl PanelDrawStorage<'_> {
     }
 }
 
-/// What [`Renderer::prepare_export`] builds for one export: its panels'
+/// What [`Renderer::prepare_export_frame`] builds for one export: its panels'
 /// prepared draws and the target they render into, with every resource
 /// those draws read kept alive until the export ends.
 pub(crate) struct ExportFrame {
@@ -490,7 +490,6 @@ pub(crate) struct ExportFrame {
     msaa: Option<MsaaTarget>,
     _view: ChartView,
     _styles: Vec<ChartStyle>,
-    _pipelines: TargetPipelines,
     #[cfg(target_arch = "wasm32")]
     browser_scopes: Option<BrowserErrorScopes>,
 }
@@ -571,6 +570,95 @@ impl Renderer {
         }
     }
 
+    /// Compile and keep what an export of `source` with `options` draws
+    /// with, without drawing it (#795): the export target's pipelines (and
+    /// in a browser the background compiles the export waits for), so the
+    /// export that follows, for example after a host's export dialog,
+    /// compiles nothing. It builds the export's views, styles and target as
+    /// the export does and drops them; the pipelines stay with the renderer
+    /// until [`Self::release_export_pipelines`] or a change of shader set.
+    /// A streamed series is rejected as by the export.
+    pub async fn prepare_export(
+        &mut self,
+        source: ExportSource<'_>,
+        options: ExportOptions,
+    ) -> Result<()> {
+        loop {
+            match self.begin_prepare_export(source, options)? {
+                Some(readiness) => readiness.ready().await,
+                None => return Ok(()),
+            }
+        }
+    }
+
+    /// [`Self::prepare_export`] in steps (#722): `None` once the export's
+    /// pipelines are prepared, or, in a browser, the compiles it still
+    /// waits for: await [`ExportReadiness::ready`] and call again. Never
+    /// waits on native.
+    pub fn begin_prepare_export(
+        &mut self,
+        source: ExportSource<'_>,
+        options: ExportOptions,
+    ) -> Result<Option<ExportReadiness>> {
+        match source {
+            ExportSource::Chart { chart, series } => {
+                self.begin_prepare_export_of(chart, series, options)
+            }
+            ExportSource::Registered(id) => {
+                let (chart, series) = self.registered_export_state(id)?;
+                self.begin_prepare_export_of(&chart, &series, options)
+            }
+            #[cfg(feature = "monotonic")]
+            ExportSource::Monotonic { chart, monotonic } => {
+                #[cfg(target_arch = "wasm32")]
+                if let Some(readiness) = self.export_readiness(chart.0)? {
+                    return Ok(Some(readiness));
+                }
+                let (chart, series, transient) =
+                    self.registered_export_with(chart.0, monotonic, options.scale, options.scope)?;
+                let result = self.begin_prepare_export_of(&chart, &series, options);
+                self.end_monotonic_export(&transient);
+                result
+            }
+        }
+    }
+
+    /// Drop the export target's pipelines the renderer keeps between
+    /// exports (#795). The next export compiles them again; nothing else
+    /// changes.
+    pub fn release_export_pipelines(&mut self) {
+        self.export_pipelines = None;
+    }
+
+    fn begin_prepare_export_of(
+        &mut self,
+        chart: &Chart,
+        series: &[SeriesConfig],
+        options: ExportOptions,
+    ) -> Result<Option<ExportReadiness>> {
+        self.export_begin(series)?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.admit_full_shaders(config_needs_full_shaders(chart.config()));
+            if let Some(readiness) = self.schedule_export_compiles() {
+                return Ok(Some(readiness));
+            }
+        }
+        let prepare = |renderer: &mut Self| {
+            renderer
+                .prepare_export_frame(chart, series, options.scale, options.scope)
+                .map(drop)
+        };
+        #[cfg(target_arch = "wasm32")]
+        let prepared = prepare(self);
+        #[cfg(not(target_arch = "wasm32"))]
+        let prepared = {
+            let device = self.device.clone();
+            native_export_scoped_blocking(&device, || prepare(self), std::convert::identity)
+        };
+        self.export_end(prepared).map(|()| None)
+    }
+
     /// [`Self::export_rgba`] in two halves (#722): draw and submit the
     /// export now, and return a ticket that reads it back without
     /// borrowing the renderer, so a host that shares one renderer between
@@ -645,7 +733,7 @@ impl Renderer {
         let draw =
             |renderer: &mut Self| -> Result<(ExportReadback, std::sync::Arc<TrackedTexture>)> {
                 let mut frame =
-                    renderer.prepare_export(chart, series, options.scale, options.scope)?;
+                    renderer.prepare_export_frame(chart, series, options.scale, options.scope)?;
                 let panels = 0..frame.items.len();
                 let readback =
                     renderer.paint_export_draw(&mut frame, panels, true, options.clear, &|_| {
@@ -842,8 +930,12 @@ impl Renderer {
         };
         let prepare = |renderer: &mut Self| {
             renderer.export_begin(&series)?;
-            let frame =
-                renderer.prepare_export(&chart, &series, options.scale, ExportScope::Document)?;
+            let frame = renderer.prepare_export_frame(
+                &chart,
+                &series,
+                options.scale,
+                ExportScope::Document,
+            )?;
             let marks = check_vector_data(&frame, &series, options)?;
             let buffers = match marks {
                 true => {
@@ -1091,7 +1183,8 @@ impl Renderer {
         let result = native_export_scoped_blocking(
             &device,
             || {
-                let mut frame = self.prepare_export(chart, series, options.scale, options.scope)?;
+                let mut frame =
+                    self.prepare_export_frame(chart, series, options.scale, options.scope)?;
                 let panels = 0..frame.items.len();
                 self.paint_export_blocking(&mut frame, panels, true, options.clear, &|_| {
                     super::composite::DataSteps::ALL
@@ -1174,7 +1267,7 @@ impl Renderer {
             &device,
             || {
                 let mut frame =
-                    self.prepare_export(chart, series, options.scale, ExportScope::Document)?;
+                    self.prepare_export_frame(chart, series, options.scale, ExportScope::Document)?;
                 let marks = check_vector_data(&frame, series, options)?;
                 if marks {
                     self.ensure_vector_emit(super::vector_marks::EmitFamilies::of(&frame))?;
@@ -1312,7 +1405,8 @@ impl Renderer {
         series: &[SeriesConfig],
         options: ExportOptions,
     ) -> Result<F::Output> {
-        let mut frame = self.prepare_export(chart, series, options.scale, ExportScope::Document)?;
+        let mut frame =
+            self.prepare_export_frame(chart, series, options.scale, ExportScope::Document)?;
         let marks = check_vector_data(&frame, series, options)?;
         if marks {
             // After the prepare, which picks the shader set the emit uses.
@@ -1358,17 +1452,17 @@ impl Renderer {
         scope: ExportScope,
     ) -> Result<RasterImage> {
         // In a browser, compile what this export draws with in the
-        // background first and wait for it (#299): `prepare_export`, which
+        // background first and wait for it (#299): `prepare_export_frame`, which
         // must stay synchronous, then finds the browser's cache instead of
         // compiling on the main thread. A chart that needs the full shader
         // set moves the renderer first, so the background compiles are of
-        // the set `prepare_export` draws with.
+        // the set `prepare_export_frame` draws with.
         #[cfg(target_arch = "wasm32")]
         {
             self.admit_full_shaders(config_needs_full_shaders(chart.config()));
             self.compile_for_export().await;
         }
-        let mut frame = self.prepare_export(chart, series, scale, scope)?;
+        let mut frame = self.prepare_export_frame(chart, series, scale, scope)?;
         let panels = 0..frame.items.len();
         self.paint_export(&mut frame, panels, true, clear, &|_| {
             super::composite::DataSteps::ALL
@@ -1382,7 +1476,7 @@ impl Renderer {
     /// once per export; [`Self::paint_export`] renders from what it returns.
     /// Synchronous, so the browser error scopes it pushes are still open
     /// when the first paint pops them.
-    pub(crate) fn prepare_export(
+    pub(crate) fn prepare_export_frame(
         &mut self,
         chart: &Chart,
         series: &[SeriesConfig],
@@ -1558,20 +1652,27 @@ impl Renderer {
             }
             Err(e) => return Err(e),
         };
-        // Per-call set against the export format, over the renderer's own
-        // shader modules: a module the screen compiled is not compiled again
-        // (#795). The same prepare-phase ensure as `paint` fills the styled
-        // cache, so styled variants compile only when this export actually
-        // draws with them.
-        let mut export_target_pipelines = target_pipelines_with_shaders(
-            &self.device,
-            self.pipeline_cache.as_ref(),
-            &self.texture_bgl,
-            self.pipelines.shaders.clone(),
-            export_format,
-            export_sample_count,
-            &mut |_| {},
-        );
+        // The set against the export format that the last export kept, of
+        // the renderer's shader set and this sample count, or a new one over
+        // the renderer's own shader modules, so a module the screen compiled
+        // is not compiled again (#795). The same prepare-phase ensure as
+        // `paint` adds what this export draws with, so styled variants
+        // compile only when an export first draws with them.
+        let set = self.pipelines.shaders.set;
+        let mut export_target_pipelines = match self.export_pipelines.take() {
+            Some(kept) if kept.shaders.set == set && kept.sample_count == export_sample_count => {
+                kept
+            }
+            _ => target_pipelines_with_shaders(
+                &self.device,
+                self.pipeline_cache.as_ref(),
+                &self.texture_bgl,
+                self.pipelines.shaders.clone(),
+                export_format,
+                export_sample_count,
+                &mut |_| {},
+            ),
+        };
         self.ensure_contour_label_pipelines(items);
         export_target_pipelines.ensure_surface_pipelines(
             &self.device,
@@ -1720,6 +1821,9 @@ impl Renderer {
             export_sample_count,
             export_target_pipelines.lighting.as_ref(),
         );
+        // The prepared draws hold their own pipeline handles: the set is
+        // kept for the next export (#795).
+        self.export_pipelines = Some(export_target_pipelines);
         let PanelDrawStorage {
             configs: mut panel_configs,
             ..
@@ -1741,7 +1845,6 @@ impl Renderer {
             msaa: msaa_export_target,
             _view: view,
             _styles: scaled_styles,
-            _pipelines: export_target_pipelines,
             #[cfg(target_arch = "wasm32")]
             browser_scopes: Some(browser_scopes),
         })

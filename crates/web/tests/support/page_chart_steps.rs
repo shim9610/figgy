@@ -85,6 +85,10 @@ impl PageChart {
         Ok(document.into())
     }
 
+    pub async fn prepare_export(&mut self, scale: f32) -> Result<(), JsValue> {
+        prepare_export(&mut self.page, &self.id, scale).await
+    }
+
     pub async fn release_unused_gpu_memory(&mut self) -> Result<JsValue, JsValue> {
         release_unused_gpu_memory(&mut self.page).await
     }
@@ -138,6 +142,18 @@ pub async fn run_export(
         None => page.begin_export(chart, format, scale),
     };
     run_export_steps(page, begin).await
+}
+
+/// The steps of `page.prepareExport` in `figgy-chart.js` (#795): begin
+/// again while the browser compiles what the export waits for.
+pub async fn prepare_export(page: &mut FiggyPage, chart: &str, scale: f32) -> Result<(), JsValue> {
+    loop {
+        let mut step = page.begin_prepare_export(chart, scale)?;
+        if step.next() != "wait" {
+            return Ok(());
+        }
+        step.wait().await?;
+    }
 }
 
 /// The steps of `page.exportSvg` / `exportPdf(chart, scale, { vectorData:
