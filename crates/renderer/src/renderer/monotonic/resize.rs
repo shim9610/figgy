@@ -344,31 +344,54 @@ impl Renderer {
         groups.extend(new.iter().map(|data| data.group));
         // A following group slides whatever the options say (#587), and the
         // groups of one call slide together.
-        let options = options.with_sliding(
-            options.sliding
-                || groups
-                    .iter()
-                    .any(|group| self.monotonic_follows(chart, group)),
-        );
-        // The distance every group slides: the largest span among the
-        // entries, each on its own group's grid (the new samples' `start`
-        // and `interval` are not read). A group not built yet is refused by
-        // the append itself.
-        let by = new
+        let follows = groups
             .iter()
-            .filter_map(|data| {
-                let interval = self
-                    .monotonic
-                    .groups
-                    .get(&chart)?
-                    .get(data.group)?
-                    .panels
-                    .first()?
-                    .grid()?
-                    .interval();
-                Some(data.source.len() as f64 * interval)
-            })
-            .fold(0.0, f64::max);
+            .any(|group| self.monotonic_follows(chart, group));
+        let options = options.with_sliding(options.sliding || follows);
+        // Each entry's grid and logical length before the append, each on
+        // its own group's grid (the new samples' `start` and `interval`
+        // are not read). A group not built yet is refused by the append
+        // itself.
+        let grid = |data: &MonotonicGroupRef<'_>| {
+            let envelope = self
+                .monotonic
+                .groups
+                .get(&chart)?
+                .get(data.group)?
+                .panels
+                .first()?;
+            Some((*envelope.grid()?, envelope.len()))
+        };
+        let by = if follows {
+            // Following, the window ends at the newest sample of the groups
+            // (#587): it moves by how far that newest sample moves, which
+            // is less than the largest span when a lagging group appends
+            // more without passing the others.
+            let newest = |extra: bool| {
+                new.iter()
+                    .filter_map(|data| {
+                        let (grid, len) = grid(data)?;
+                        let added = if extra { data.source.len() } else { 0 };
+                        (len + added).checked_sub(1).map(|last| grid.x(last))
+                    })
+                    .fold(f64::NEG_INFINITY, f64::max)
+            };
+            let moved = newest(true) - newest(false);
+            if moved.is_finite() {
+                moved.max(0.0)
+            } else {
+                0.0
+            }
+        } else {
+            // The distance every group slides: the largest span among the
+            // entries.
+            new.iter()
+                .filter_map(|data| {
+                    let (grid, _) = grid(data)?;
+                    Some(data.source.len() as f64 * grid.interval())
+                })
+                .fold(0.0, f64::max)
+        };
         self.append_groups_unreported(chart, &groups, options.sliding, &mut |index, envelope| {
             let source = new[index].source;
             if options.sliding {

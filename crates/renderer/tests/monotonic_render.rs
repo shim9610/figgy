@@ -4951,6 +4951,26 @@ fn several_groups_follow_together() {
         )
         .expect("append groups");
     assert_eq!(shown_x(&r, id), (7_499.0, 10_499.0));
+    // A lagging group that appends more without passing the newest sample
+    // does not push the window past it: the window ends at the newest
+    // sample of the groups (gb reaches 10,199, ga 10,599).
+    let na = [&values[10_500..10_600]];
+    let nb = [&values[8_200..10_200]];
+    let (na, nb) = (
+        MonotonicSlices::new(0.0, 1.0, &na),
+        MonotonicSlices::new(0.0, 1.0, &nb),
+    );
+    r.monotonic_chart(id)
+        .expect("chart")
+        .append_monotonic_groups(
+            &[
+                MonotonicGroupRef::new("ga", &na),
+                MonotonicGroupRef::new("gb", &nb),
+            ],
+            MonotonicAppend::growing(),
+        )
+        .expect("append the lagging group");
+    assert_eq!(shown_x(&r, id), (7_599.0, 10_599.0));
     // An autoscale of one group stops that group's follow only.
     r.monotonic_chart(id)
         .expect("chart")
@@ -4958,8 +4978,8 @@ fn several_groups_follow_together() {
             "gb",
             &sb,
             MonotonicRange::X {
-                min: 7_499.0,
-                max: 10_499.0,
+                min: 7_599.0,
+                max: 10_599.0,
             },
         )
         .expect("pause gb");

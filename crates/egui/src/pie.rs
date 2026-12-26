@@ -556,12 +556,20 @@ fn window(
             return Some(last);
         }
     }
+    // Grown on both sides, at most `room` long, and placed so it still
+    // holds the shown span: shifted back from the chart's far edge and
+    // never starting after the span. A shown span longer than the limit
+    // keeps its start and the limit's length.
     let grow = |lo: f64, hi: f64, whole: f64| {
         let room = f64::from(limit).min(whole);
         let margin = ((hi - lo) / 2.0).floor();
-        let lo = (lo - margin).max(0.0);
-        let hi = (hi + margin).min(whole).min(lo + room);
-        (lo, hi)
+        let length = (hi - lo + 2.0 * margin).min(room);
+        let start = (lo - margin)
+            .max(hi - length)
+            .min(lo)
+            .min(whole - length)
+            .max(0.0);
+        (start, start + length)
     };
     let (x0, x1) = grow(x0, x1, width);
     let (y0, y1) = grow(y0, y1, height);
@@ -1356,5 +1364,35 @@ pub(crate) fn export_png(
     match result {
         Ok(found) => found,
         Err(error) => Some(Err(error)),
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::window;
+
+    /// The grown window holds the shown part wherever it lies, also when
+    /// the part is wider than two thirds of the limit (#615).
+    #[test]
+    fn the_window_holds_the_shown_part() {
+        let limit = 2048;
+        for (min_x, width) in [
+            (0.0, 600.0),
+            (700.0, 1500.0),
+            (300.0, 1300.0),
+            (2000.0, 1000.0),
+        ] {
+            let shown =
+                egui::Rect::from_min_size(egui::pos2(min_x, 100.0), egui::vec2(width, 400.0));
+            let w = window((3000, 3000), 1.0, shown, None, limit).expect("past the limit");
+            assert!(w.width <= limit && w.height <= limit, "{w:?}");
+            assert!(w.x + w.width <= 3000 && w.y + w.height <= 3000, "{w:?}");
+            let (x0, x1) = (min_x as u32, (min_x + width) as u32);
+            assert!(w.x <= x0 && x1 <= w.x + w.width, "{shown:?} in {w:?}");
+            assert!(w.y <= 100 && 500 <= w.y + w.height, "{shown:?} in {w:?}");
+        }
+        // The whole chart fits: no window.
+        let shown = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 100.0));
+        assert_eq!(window((1000, 1000), 2.0, shown, None, limit), None);
     }
 }

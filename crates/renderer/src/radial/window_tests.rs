@@ -81,12 +81,16 @@ fn windowed(r: &mut RadialCache, chart: &RadialChart, scale: f32, window: Rect) 
     let frame = r
         .prepare_visible(chart, SIZE, scale, window, crate::layout::SnapGuides::NONE)
         .unwrap();
-    assert_eq!(frame.window(), window);
+    assert!(
+        window.within(&frame.window()),
+        "{window:?} in {:?}",
+        frame.window()
+    );
     let annotations = r
         .prepare_frame_annotations(&frame, chart, crate::layout::SnapGuides::NONE)
         .unwrap();
     assert!(annotations.draws_overlay(), "the fixture draws an arrow");
-    assert_eq!(annotations.window(), window);
+    assert_eq!(annotations.window(), frame.window());
     let size = (window.width, window.height);
     let corner = [-(window.x as i32), -(window.y as i32)];
     let (area, target) = crate::PaintTarget::new(size).place(corner, frame.size());
@@ -320,7 +324,9 @@ fn a_window_is_part_of_the_frame_cache() {
     assert_eq!(full.window(), whole);
     let same = r.prepare_visible(&c, SIZE, 1.0, whole, none).unwrap();
     assert!(Arc::ptr_eq(&full, &same));
-    // Nothing of the window's size is left outside it: the clear colour.
+    // Nothing outside the frame's window is drawn: the clear colour.
+    let drawn = a.window();
+    assert!(window.within(&drawn));
     let target = (320, 240);
     let rgba = r
         .render_rgba_blocking(target, CLEAR, |pass| {
@@ -328,8 +334,75 @@ fn a_window_is_part_of_the_frame_cache() {
         })
         .unwrap()
         .rgba;
-    for (x, y) in [(10, 10), (230, 50), (100, 130), (300, 230)] {
-        assert_eq!(px(&rgba, 320, x, y), CLEAR_RGBA8, "outside ({x}, {y})");
+    for y in 0..240 {
+        for x in 0..320 {
+            let inside = (drawn.x..drawn.x + drawn.width).contains(&x)
+                && (drawn.y..drawn.y + drawn.height).contains(&y);
+            if !inside {
+                assert_eq!(px(&rgba, 320, x, y), CLEAR_RGBA8, "outside ({x}, {y})");
+            }
+        }
     }
     assert_ne!(px(&rgba, 320, 100, 60), CLEAR_RGBA8, "inside");
+}
+
+/// A hovered slice's inside label, lifted by the shader, reads its glyphs
+/// from the rows below: a window whose bottom edge cuts the label still
+/// draws it as the whole chart does, because the window takes the rows the
+/// lift reads (#615).
+#[test]
+fn a_lifted_inside_label_at_the_windows_edge_draws_whole() {
+    let mut r = cache(None);
+    let mut c = RadialChart::new()
+        .with_slices(vec![
+            RadialSlice::new("Alpha", 40.0, crate::Color::new(1.0, 0.0, 0.0, 1.0)),
+            RadialSlice::new("Beta", 60.0, crate::Color::new(0.0, 0.0, 1.0, 1.0)),
+        ])
+        .with_labels(RadialLabels::Inside)
+        .with_style(
+            RadialStyle::new()
+                .with_tilt_degrees(50.0)
+                .with_hover_lift(0.15),
+        );
+    c.format_labels();
+    c.interaction.hovered = Some(RadialTarget { group: 0, index: 0 });
+    c.interaction.hover_progress = 1.0;
+    for scale in [1.0, 2.0] {
+        let frame = r.prepare(&c, SIZE, scale).unwrap();
+        let (w, h) = frame.size();
+        let full = r
+            .render_rgba_blocking((w, h), CLEAR, |pass| frame.draw(pass))
+            .unwrap()
+            .rgba;
+        let label = frame
+            .decoration(&model::DecorationId::RadialLabel(RadialTarget {
+                group: 0,
+                index: 0,
+            }))
+            .and_then(|hit| frame.decoration_bounds(&c, hit))
+            .expect("the hovered slice's inside label");
+        // The window's bottom edge through the middle of the label.
+        let cut = ((label.y + label.height / 2.0) * scale) as u32 & !1;
+        let window = Rect {
+            x: 0,
+            y: 0,
+            width: w,
+            height: cut,
+        };
+        let f = r
+            .prepare_visible(&c, SIZE, scale, window, crate::layout::SnapGuides::NONE)
+            .unwrap();
+        assert!(f.window().height > cut, "the window takes the rows below");
+        let (area, target) = crate::PaintTarget::new((w, cut)).place([0, 0], f.size());
+        let got = r
+            .render_rgba_blocking((w, cut), CLEAR, |pass| {
+                f.draw_to(pass, target, area).unwrap()
+            })
+            .unwrap()
+            .rgba;
+        assert!(
+            got[..] == full[..(w * cut * 4) as usize],
+            "{scale}x: the window above the cut is the whole draw"
+        );
+    }
 }

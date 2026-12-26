@@ -69,6 +69,47 @@ impl RadialCache {
         Ok(window)
     }
 
+    /// `window` grown so the shader's lifted inside glyphs read only texels
+    /// of the label raster (#615): a hovered slice's inside glyphs are read
+    /// from the rows below by up to the largest lift, and bilinearly from
+    /// the next texel on each side, so the window takes those rows and one
+    /// pixel around it, inside the chart and the texture limit. A chart
+    /// whose slices cannot lift keeps `window`. Where the limit or the
+    /// chart's edge cuts the growth, a lifted glyph near that edge may draw
+    /// less of itself than the whole chart's frame does.
+    pub(super) fn lift_reach(
+        &self,
+        chart: &RadialChart,
+        physical: (u32, u32),
+        window: crate::layout::Rect,
+    ) -> crate::layout::Rect {
+        let style = &chart.style;
+        let lift = f64::from(style.hover_lift.max(0.0))
+            * f64::from(style.tilt_degrees.to_radians().sin().abs())
+            * f64::from(physical.0.max(physical.1))
+            / 2.0;
+        if !(lift > 0.0) {
+            return window;
+        }
+        let limit = self.gpu.device().limits().max_texture_dimension_2d;
+        let reach = (lift.ceil() as u32).saturating_add(1);
+        let grow = |lo: u32, length: u32, whole: u32, before: u32, after: u32| {
+            let start = lo.saturating_sub(before);
+            let end = lo.saturating_add(length).saturating_add(after).min(whole);
+            // Cut at the limit, keeping the window itself.
+            let end = end.min(start.saturating_add(limit)).max(lo + length);
+            (start.max(end.saturating_sub(limit)).min(lo), end)
+        };
+        let (x0, x1) = grow(window.x, window.width, physical.0, 1, 1);
+        let (y0, y1) = grow(window.y, window.height, physical.1, 1, reach);
+        crate::layout::Rect {
+            x: x0,
+            y: y0,
+            width: x1 - x0,
+            height: y1 - y0,
+        }
+    }
+
     /// Refuses a texture of `size` physical pixels past the device's limit,
     /// naming both (#615).
     fn fits_texture(&self, size: (u32, u32)) -> crate::Result<()> {

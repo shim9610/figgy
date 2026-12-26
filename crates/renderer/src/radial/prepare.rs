@@ -187,6 +187,10 @@ impl RadialCache {
             Some(_) => self.chart_size(chart, size, scale)?,
         };
         let window = self.window(physical, visible)?;
+        let window = match visible {
+            Some(_) => self.lift_reach(chart, physical, window),
+            None => window,
+        };
         let (width, height) = (window.width, window.height);
         let fonts = crate::text_render::font_generation();
         if let Some((_, _, _, _, frame)) =
