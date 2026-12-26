@@ -589,3 +589,53 @@ fn a_dendrogram_track_keeps_its_leaves_in_the_ordered_slots() {
         "{err}"
     );
 }
+
+/// A left track whose own margins reach past the document's left edge,
+/// exported from a chart that was never registered (#647): `Chart::new`
+/// places it, shifting the document by the overshoot, so the export draws
+/// what the placed document draws, and the track's bars stand left of the
+/// parent's plot instead of over it in the track's stored frame.
+#[test]
+fn an_unregistered_export_places_a_track_past_the_left_edge() {
+    let mut config = bar_chart(8.0);
+    config.chart_area = ChartArea(Rect {
+        x: 0,
+        y: 0,
+        width: WIDTH,
+        height: HEIGHT,
+    });
+    config.left_y.out_margin = 90.0;
+    // The track keeps its default margins: its frame starts left of x = 0.
+    let chart = bar_chart(4.0);
+    config.subplots.push(
+        Subplot::docked(chart, CellRef::Parent, DockSide::Left, 60.0)
+            .with_dock(Some(
+                TrackDock::new(CellRef::Parent, DockSide::Left, 60.0).with_gap(4.0),
+            ))
+            .with_series(vec!["left".into()]),
+    );
+    let series = vec![hbars("heat", "value", RED), hbars("left", "count", GREEN)];
+    let mut placed = config.clone();
+    placed.place_docked_tracks();
+    assert!(
+        placed.chart_area.0.x > 0,
+        "the track did not reach past the edge"
+    );
+    let mut r = renderer();
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &Chart::new(config.clone()), &series, scale);
+        harness::save_png(&format!("docked_tracks_past_left_{scale}x"), &img);
+        let expected = export(&mut r, &Chart::as_given(placed.clone()), &series, scale);
+        assert!(
+            img.rgba == expected.rgba,
+            "{scale}x: the unregistered export differs from the placed document"
+        );
+        let plot = placed.data_area().unwrap().0;
+        let green = bbox(&img, (0, 0, img.width, img.height), is_green).expect("track bars");
+        assert!(
+            (green.2 as f32) < plot.x as f32 * scale,
+            "{scale}x: track bars {green:?} reach into the parent plot at {}",
+            plot.x
+        );
+    }
+}
