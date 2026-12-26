@@ -72,7 +72,7 @@ fn plot(config: &Config) -> RectF {
 
 fn drawn(config: &Config) -> Drawn {
     let mut sink = Drawn::default();
-    emit_chart_chrome(config, &Fixed, &mut sink, 1.0);
+    emit_chart_chrome(config, &[], &Fixed, &mut sink, 1.0);
     sink
 }
 

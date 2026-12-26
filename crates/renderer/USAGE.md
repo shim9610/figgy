@@ -1438,6 +1438,11 @@ let img = renderer
 
 Native hosts can also call `export_png_blocking` and `export_rgba_blocking`
 with the same arguments.
+The renderer keeps the export's pipelines after an export, so the next
+export of the renderer's shader set and sample count compiles nothing.
+`prepare_export(source, options)` (or `begin_prepare_export` in steps)
+compiles and keeps them without drawing, for example while an export dialog
+is open; `release_export_pipelines()` drops them (#795).
 In the snippet, `series_configs` holds the `SeriesConfig` values to draw (for the
 setup example above, `std::slice::from_ref(&cfg)`) and `scale` is the export
 scale, such as `2.0`. The image is the chart area times `scale` on a fully
@@ -2609,6 +2614,10 @@ let img = renderer
 ```
 
 네이티브 호스트는 같은 인자로 `export_png_blocking`과 `export_rgba_blocking`도 호출할 수 있다.
+렌더러는 내보낸 뒤 내보내기 파이프라인을 보관하므로, 같은 셰이더 세트와 샘플 수의 다음 내보내기는
+아무것도 컴파일하지 않는다. `prepare_export(source, options)`(단계로는 `begin_prepare_export`)는
+그리지 않고 이 파이프라인을 미리 컴파일해 보관한다. 내보내기 대화상자가 열려 있는 동안 부르면 좋다.
+`release_export_pipelines()`는 보관한 파이프라인을 놓는다(#795).
 파일 저장은 호출자가 담당한다.
 예제의 `series_configs`는 그릴 `SeriesConfig` 슬라이스이고(앞의 초기화 예제라면
 `std::slice::from_ref(&cfg)`), `scale`은 `2.0` 같은 출력 배율이다. 결과 이미지는 차트 영역에

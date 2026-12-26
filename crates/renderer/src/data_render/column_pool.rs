@@ -166,6 +166,7 @@ pub(crate) use monitor::PoolIdentity;
 use monitor::{buffer_ceiling, create_buffer_checked};
 #[cfg(feature = "test-internals")]
 pub use transactions::ColumnBatchInsert;
+pub(crate) use transactions::OrderTableSlot;
 pub(crate) use transactions::StreamedColumnUpload;
 pub use transactions::{ColumnRemoval, ColumnUpsert};
 pub(crate) use transactions::{ColumnSourcesBatch, ResidentBatchCapacityError};
@@ -875,6 +876,9 @@ pub struct ColumnPool {
     trees: HashMap<TreeId, TreeSlot>,
     /// Resident flow columns (#678); their member columns are in `slots`.
     flows: HashMap<FlowId, FlowSlot>,
+    /// Inverse category order tables (#647), one per order allocation,
+    /// keyed by its address; their member columns are in `slots`.
+    order_tables: HashMap<usize, OrderTableSlot>,
     /// Kept sorted by offset (coalesce and first-fit both rely on this).
     free: Vec<FreeRegion>,
     generation: u32,
@@ -946,6 +950,7 @@ impl ColumnPool {
             triangles: HashMap::new(),
             trees: HashMap::new(),
             flows: HashMap::new(),
+            order_tables: HashMap::new(),
             free: vec![FreeRegion {
                 offset: 0,
                 size: capacity,
@@ -1039,6 +1044,7 @@ impl ColumnPool {
             self.triangles.clear();
             self.trees.clear();
             self.flows.clear();
+            self.order_tables.clear();
             self.allocation_epochs.clear();
             self.free.clear();
             self.free.push(FreeRegion {

@@ -132,6 +132,7 @@ impl ChartViewState {
             legend: _,
             picked_data: _,
             colorbar: _,
+            size_legend: _,
             draw_style: _,
             // The parallel axes' ranges place each column on its axis; the
             // panel's own axes are the categorical positions and the
@@ -210,6 +211,7 @@ impl ChartViewState {
             legend: _,
             picked_data: _,
             colorbar: _,
+            size_legend: _,
             draw_style: _,
             coordinates: _,
             overlays: config_overlays,

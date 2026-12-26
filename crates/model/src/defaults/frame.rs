@@ -261,6 +261,7 @@ pub(crate) fn config() -> Config {
         // No z dimension until a field series needs one — see
         // `default_colorbar_options`.
         colorbar: None,
+        size_legend: None,
         // Precise mode. Stylized modes are opt-in (`DrawStyle::Sketch(..)`).
         draw_style: DrawStyle::Precise,
         coordinates: crate::coordinates::Coordinates::Cartesian,
@@ -386,6 +387,66 @@ pub(crate) fn legend() -> Legend {
             b: 0.6,
             a: 1.0,
         },
+    }
+}
+
+/// The documented defaults of a [`crate::size_legend::SizeLegend`]
+/// (#798): what a document that omits a field takes.
+pub(crate) const fn size_legend_visible() -> bool {
+    true
+}
+
+pub(crate) fn size_legend_title() -> RichText {
+    RichText::plain("", Color::BLACK, 14.0, "")
+}
+
+pub(crate) const fn size_legend_count() -> u8 {
+    3
+}
+
+pub(crate) const fn size_legend_corner() -> LegendCorner {
+    LegendCorner::BottomRight
+}
+
+pub(crate) const fn size_legend_padding() -> f32 {
+    8.0
+}
+
+pub(crate) fn size_legend_bg() -> Color {
+    legend().bg_color
+}
+
+pub(crate) fn size_legend_border() -> Color {
+    legend().border_color
+}
+
+pub(crate) fn size_legend_label_style() -> LabelStyle {
+    // The automatic number format of a new chart's axes: round values read
+    // without trailing zeros.
+    let mut style = label_style_x();
+    style.font_size = 14.0;
+    style.format = host_label_format();
+    style
+}
+
+pub(crate) fn size_legend(series_id: String) -> crate::size_legend::SizeLegend {
+    crate::size_legend::SizeLegend {
+        visible: size_legend_visible(),
+        series_id,
+        title: size_legend_title(),
+        values: None,
+        count: size_legend_count(),
+        direction: crate::size_legend::SizeLegendDirection::Vertical,
+        corner: size_legend_corner(),
+        offset_x: 0.0,
+        offset_y: 0.0,
+        title_offset_x: 0.0,
+        title_offset_y: 0.0,
+        padding: size_legend_padding(),
+        bg_color: size_legend_bg(),
+        border_color: size_legend_border(),
+        color: None,
+        label_style: size_legend_label_style(),
     }
 }
 

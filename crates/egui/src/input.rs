@@ -248,6 +248,24 @@ fn press(
             return Ok(());
         }
     }
+    // The size legend lies above the chart's own elements (#798): it reads
+    // the series, so the view's route finds it, and it drags as a whole.
+    if events.edit
+        && let Some(view) = slot.view.as_ref()
+        && let Some(renderer::LayerHit::SizeLegend(part)) =
+            view.hit_test_active_layer(config, target.series(renderer)?, &pointer.hitmap, at)
+    {
+        pointer.selected_annotation = None;
+        pointer.gesture = Gesture::SizeLegend(part);
+        if target.size_legend_selection(renderer)? != Some(part) {
+            target.set_size_legend_selection(renderer, Some(part))?;
+        }
+        return Ok(());
+    }
+    if target.size_legend_selection(renderer)?.is_some() {
+        target.set_size_legend_selection(renderer, None)?;
+    }
+    let config = target.config(renderer)?;
     let measure = CpuTextMeasure::for_style(&config.draw_style);
     let selected = target.selection(renderer)?;
     // The selected element's resize handles win over hit testing. On a
@@ -448,6 +466,15 @@ fn drag(
         Gesture::ValueLabel => {
             pointer.gesture = Gesture::ValueLabel;
             move_value_label(renderer, target, dx, dy)?;
+        }
+        Gesture::SizeLegend(part) => {
+            pointer.gesture = Gesture::SizeLegend(part);
+            let mut config = target.config(renderer)?.clone();
+            let measure = CpuTextMeasure::for_style(&config.draw_style);
+            let moved = config.nudge_size_legend(part, target.series(renderer)?, &measure, dx, dy);
+            if moved == NudgeResult::Moved {
+                write_drag(renderer, target, config)?;
+            }
         }
         Gesture::Plot { data_area, at, .. } => {
             // The press turned into a drag: it pans the view, or moves the

@@ -766,7 +766,7 @@ area, while the panel export (`ExportScope::Panel`) keeps the parent's area.
 An inset subplot is drawn after every other panel, all its slots at once,
 in inset tree order.
 
-The pipeline is two functions: `prepare_export` (the checks, the scaled and
+The pipeline is two functions: `prepare_export_frame` (the checks, the scaled and
 placed document, its view, styles, pipelines and resolved panel draws, once
 per export) and `paint_export(frame, panels, chrome, clear, steps)` (one
 render of a range of panels into the target, then the row-chunked readback).
@@ -780,8 +780,8 @@ chart needs it, then compiles the render pipelines the last screen frame
 needed through the renderer's export queue (a second `CompileQueue` for
 `EXPORT_FORMAT` and the export's sample count), and waits for them and for
 the compute pipelines on the screen queue, so the synchronous
-`prepare_export` finds them in the browser's cache (#299). A pipeline not
-compiled there is created by `prepare_export` as before. The SVG and PDF
+`prepare_export_frame` finds them in the browser's cache (#299). A pipeline not
+compiled there is created by `prepare_export_frame` as before. The SVG and PDF
 export and the streamed export do not take this step.
 
 The SVG and PDF export ([#48](https://github.com/shim9610/figgy/issues/48),
@@ -795,7 +795,7 @@ PNG does:
 ```
 export_svg / export_pdf(ExportSource, ExportOptions):
     require_resident_series(each)              // streamed sources rejected
-    frame ← prepare_export(chart, series, scale, Document)
+    frame ← prepare_export_frame(chart, series, scale, Document)
         ↓
     for each pass, in the compositor's order (Passes):
       panel group (a panel + the following panels whose Below pass places nothing):
@@ -1284,16 +1284,16 @@ export_rgba(ExportSource, ExportOptions { scope, scale, clear }).await:
 
 레이어가 있는 문서도 `export_rgba`는 같은 과정을 따른다. 임시 `ChartView` 하나가 레이어마다 패널을 하나씩 갖고, `Config::expand()`가 확대한 문서를 패널마다 그리기 항목 하나로 펼친다. 패널은 화면과 같은 방식으로 같은 화면 밖 텍스처에 합성된다. 모든 패널의 격자와 데이터를 레이어 순서로 먼저 그리고, 그다음 모든 패널의 장식을 레이어 순서로 그리므로 어느 레이어의 데이터도 다른 레이어의 축과 라벨을 가리지 않는다. 패널 출력(`ExportScope::Panel`)은 펼친 결과 중 기본 패널만 남긴다. 오버레이도 서브플롯도 없는 문서라면 두 이미지는 바이트 단위로 같다. 서브플롯이 있는 문서는 모든 차트 영역의 합집합(`Config::document_area`)을 출력한다. 문서를 렌더 타깃의 원점에 놓고(`place_document`) 서브플롯마다 자기 영역에 패널을 그린다. 패널 출력(`ExportScope::Panel`)은 부모의 영역만 남긴다. 인셋 서브플롯은 다른 모든 패널 다음에, 인셋 트리 순서대로, 슬롯 전부를 한 번에 그린다.
 
-이 과정은 두 함수로 나뉜다. `prepare_export`는 출력 한 번에 한 번 실행되며 검사, 배율을 적용해 배치한 문서, 뷰·스타일·파이프라인, 패널별 그리기 준비를 만든다. `paint_export(frame, panels, chrome, clear, steps)`는 패널 구간 하나를 렌더 타깃에 그리고 행 청크 단위로 읽어 온다. `steps`(`DataSteps`)는 패널마다 데이터 슬롯의 어느 단계를 그릴지 고른다. 단계는 GPU 채움·본체·선택 강조, DataLess 시리즈의 CPU 래스터, GPU 값 라벨 순서다. PNG 출력은 모든 패널을 장식과 함께 모든 단계로 그린다.
+이 과정은 두 함수로 나뉜다. `prepare_export_frame`는 출력 한 번에 한 번 실행되며 검사, 배율을 적용해 배치한 문서, 뷰·스타일·파이프라인, 패널별 그리기 준비를 만든다. `paint_export(frame, panels, chrome, clear, steps)`는 패널 구간 하나를 렌더 타깃에 그리고 행 청크 단위로 읽어 온다. `steps`(`DataSteps`)는 패널마다 데이터 슬롯의 어느 단계를 그릴지 고른다. 단계는 GPU 채움·본체·선택 강조, DataLess 시리즈의 CPU 래스터, GPU 값 라벨 순서다. PNG 출력은 모든 패널을 장식과 함께 모든 단계로 그린다.
 
-브라우저에서 `export_rgba`는 차트에 전체 세트가 필요하면 먼저 렌더러를 전체 세트로 올린다. 그다음 마지막 화면 프레임에 필요했던 렌더링 파이프라인을 렌더러의 출력용 큐(`EXPORT_FORMAT`과 출력 샘플 수에 맞춘 두 번째 `CompileQueue`)로 컴파일하고, 이 컴파일과 화면 큐의 컴퓨트 파이프라인 컴파일이 끝나기를 기다린다. 그래서 동기 함수인 `prepare_export`가 브라우저 캐시에서 파이프라인을 찾는다(#299). 여기서 컴파일되지 않은 파이프라인은 전처럼 `prepare_export`가 만든다. SVG·PDF 출력과 스트리밍 출력은 이 단계를 거치지 않는다.
+브라우저에서 `export_rgba`는 차트에 전체 세트가 필요하면 먼저 렌더러를 전체 세트로 올린다. 그다음 마지막 화면 프레임에 필요했던 렌더링 파이프라인을 렌더러의 출력용 큐(`EXPORT_FORMAT`과 출력 샘플 수에 맞춘 두 번째 `CompileQueue`)로 컴파일하고, 이 컴파일과 화면 큐의 컴퓨트 파이프라인 컴파일이 끝나기를 기다린다. 그래서 동기 함수인 `prepare_export_frame`가 브라우저 캐시에서 파이프라인을 찾는다(#299). 여기서 컴파일되지 않은 파이프라인은 전처럼 `prepare_export_frame`가 만든다. SVG·PDF 출력과 스트리밍 출력은 이 단계를 거치지 않는다.
 
 SVG와 PDF 출력([#48](https://github.com/shim9610/figgy/issues/48), `vector_export.rs`)은 같은 프레임을 준비하고, 장식 요소는 같은 배치 함수에서 벡터로 기록하며, 데이터 층은 이미지로 넣는다. DataLess 시리즈(에너지 준위)도 벡터로 기록한다([#234](https://github.com/shim9610/figgy/issues/234)). 같은 배치 함수의 결과를 앞뒤 GPU 단계 이미지 사이에 넣으므로, 파일의 쌓임 순서가 PNG와 같다.
 
 ```
 export_svg / export_pdf(ExportSource, ExportOptions):
     시리즈마다 require_resident_series      // 스트리밍 원본은 거부
-    frame ← prepare_export(chart, series, scale, Document)
+    frame ← prepare_export_frame(chart, series, scale, Document)
         ↓
     합성 순서대로 각 단계 실행 (Passes):
       패널 묶음 (패널 하나 + Below 단계에 아무것도 놓지 않는 뒤따르는 패널):
