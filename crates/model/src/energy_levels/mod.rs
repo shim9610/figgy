@@ -2204,6 +2204,8 @@ impl crate::config::Config {
                     line: line.clone(),
                     head_length: 0.0,
                     head_width: 0.0,
+                    head: crate::annotation::ArrowHead::Filled,
+                    tail: crate::annotation::ArrowHead::None,
                 },
                 text: None,
             },
