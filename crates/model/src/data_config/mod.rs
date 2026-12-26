@@ -25,6 +25,7 @@ mod range_bars;
 mod selection;
 #[cfg(test)]
 mod tests;
+mod tile_matrix;
 mod vector;
 mod wire;
 mod xy;
@@ -37,6 +38,7 @@ pub use line_offsets::*;
 pub use monotonic_line::*;
 pub use radar::*;
 pub use range_bars::*;
+pub use tile_matrix::*;
 pub use vector::*;
 #[cfg(feature = "serde")]
 pub(crate) use wire::*;
@@ -519,6 +521,13 @@ pub enum DataRenderType {
     /// residue's secondary structure. See [`crate::cartoon`] and
     /// `Config::validate_cartoon_series`.
     Cartoon(crate::cartoon::CartoonSeries),
+    /// A tile matrix (#648): one glyph per entry in the cell of a row
+    /// (`y_column`) and a column (`x_column`), both `u32` index columns, or
+    /// laid out densely by entry index; the glyph of each entry from the
+    /// series' glyph table. Oncoprints, comutation plots, UpSet matrices,
+    /// alignment views and dot plots. See [`TileMatrixSeries`] and
+    /// `Config::validate_tile_matrix_series`.
+    TileMatrix(TileMatrixSeries),
     /// Filled polygons from columns (#650): cell boundaries, regions, any
     /// closed shapes. `x_column` is a ragged column whose values are every
     /// vertex's x and whose group `p` is polygon `p`; `y_column` holds every
@@ -599,6 +608,17 @@ impl SeriesConfig {
         if self.is_dataless() || self.render_type.range_links().is_some() {
             return;
         }
+        // A dense tile matrix names no index columns (#648).
+        if let Some(tiles) = self.render_type.tile_matrix() {
+            for id in [self.x_column.as_str(), self.y_column.as_str()]
+                .into_iter()
+                .filter(|id| !id.is_empty())
+                .chain(tiles.extra_columns())
+            {
+                visit(id);
+            }
+            return;
+        }
         // A polygon series' `x_column` is its ragged vertex column (#650),
         // visited by `visit_composite_columns`.
         if self.render_type.polygons().is_none() {
@@ -665,7 +685,9 @@ impl SeriesConfig {
             | DataRenderType::Histogram(_)
             | DataRenderType::CategoryBars(_)
             | DataRenderType::Radar(_)
-            | DataRenderType::RangeLinks(_) => {}
+            | DataRenderType::RangeLinks(_)
+            // Visited above (#648).
+            | DataRenderType::TileMatrix(_) => {}
             DataRenderType::Ternary(TernarySeries { c_column, .. }) => visit(c_column),
             // Its value or category column, one row per polygon (#650).
             DataRenderType::Polygons(polygons) => {

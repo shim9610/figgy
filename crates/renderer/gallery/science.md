@@ -69,3 +69,63 @@ A 120-run hyperparameter sweep across six axes (two of them logarithmic), each r
 **Theme:** the `midnight` family
 
 **Run:** `cargo run --locked -p figgy-renderer --example parallel -- target/parallel`
+
+## Manhattan plot
+
+<a href="../examples/manhattan_qq.rs"><img src="../assets/gallery-manhattan.png" alt="Manhattan plot of a genome-wide association study" width="760"></a>
+
+A synthetic genome-wide association study of 1,000,000 SNPs over GRCh38's chromosomes 1–22 and X on a genomic x axis (#645): each SNP is a chromosome index and a position, the host splits the rows by chromosome parity into two marker series for the alternating colours, and reference lines mark genome-wide (5 × 10⁻⁸) and suggestive (10⁻⁵) significance.
+
+**Code:** [manhattan_qq.rs](../examples/manhattan_qq.rs), `manhattan`
+
+**Theme:** the `gallery` family, with a two-blue palette
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example manhattan_qq -- target/manhattan-qq`
+
+## QQ plot
+
+<a href="../examples/manhattan_qq.rs"><img src="../assets/gallery-qq.png" alt="QQ plot of the association p-values" width="760"></a>
+
+The same study's observed −log10 p against the expected uniform quantiles, both computed and sorted by the host, with the y = x line as a two-row line series.
+
+**Code:** [manhattan_qq.rs](../examples/manhattan_qq.rs), `qq`
+
+**Theme:** the `gallery` family
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example manhattan_qq -- target/manhattan-qq`
+
+## Genome browser tracks
+
+<a href="../examples/genome_tracks.rs"><img src="../assets/gallery-genome-tracks.png" alt="Gene models over RNA-seq coverage in a 400 kb window of chromosome 7" width="760"></a>
+
+A 400 kb window of chromosome 7 on a genomic x axis (#665): gene models from existing series (exons as horizontal range bars, introns as a line, strand arrows as triangle markers), in lanes the host packs, over the read depth as a filled line in a subplot that follows the same x. Inside one chromosome the axis ticks base-pair positions (`chr7:55.00 Mb`, `55.05 Mb`, ...).
+
+**Code:** [genome_tracks.rs](../examples/genome_tracks.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with the series' own colours
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example genome_tracks -- target/genome-tracks`
+
+## Volcano plot
+
+<a href="../examples/volcano_ma.rs"><img src="../assets/gallery-volcano.png" alt="Volcano plot of a differential expression study" width="760"></a>
+
+A synthetic differential expression study of 20,000 genes (#652): log2 fold change against −log10 p, in three marker series the host splits by significance class, the fold change and p thresholds as dashed reference lines, and the ten most significant genes named by text annotations with leaders, placed by the host.
+
+**Code:** [volcano_ma.rs](../examples/volcano_ma.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with the classes' own colours
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example volcano_ma -- target/volcano-ma`
+
+## MA plot
+
+<a href="../examples/volcano_ma.rs"><img src="../assets/gallery-ma.png" alt="MA plot of the same study" width="760"></a>
+
+The same genes' mean log2 expression against log2 fold change, in the same classes, with the fold change thresholds.
+
+**Code:** [volcano_ma.rs](../examples/volcano_ma.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with the classes' own colours
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example volcano_ma -- target/volcano-ma`

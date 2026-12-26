@@ -660,6 +660,62 @@ pub(super) fn box_plot_style_map(
     data_render::create_bar_style_map_writing(device, layout, &slots, capacity, write)
 }
 
+/// A tile matrix series' glyph table as the bar style map its draw, pick
+/// and highlight read (#648, SHADER_COMMON.md §5.28): one slot per glyph
+/// (its premultiplied fill and outline, the outline width in render pixels
+/// at `scale`, its marker shape and kind, and its box fractions), then one
+/// slot per control point of `stops`, the colour bar's ramp, when the
+/// series is colour mapped. The slots are written straight into the mapped
+/// slot buffer, sized by the table, so any number of glyphs stages nothing
+/// on the CPU; there are no per-entry overrides.
+#[cfg(feature = "tile_matrix")]
+pub(super) fn tile_matrix_style_map(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    tiles: &crate::data_config::TileMatrixSeries,
+    stops: &[Color],
+    scale: f32,
+) -> Result<data_render::BarStyleMap> {
+    use crate::data_config::TileShape;
+    use data_render::BarStyleSlotGpu;
+    use data_render::tile_matrix::{TILE_KIND_MARKER, TILE_KIND_RECT};
+    let slot_count = tiles.glyphs.len().saturating_add(stops.len());
+    data_render::create_bar_style_map_written(
+        device,
+        layout,
+        slot_count,
+        |push| {
+            for glyph in tiles.glyphs.iter() {
+                let (kind, shape) = match &glyph.shape {
+                    TileShape::Rect => (TILE_KIND_RECT, 0),
+                    TileShape::Marker(shape) => (TILE_KIND_MARKER, data_render::shape_id(shape)),
+                    // #551: a shape this renderer does not know draws its
+                    // box; covered by `TileShape::ALL`.
+                    _ => (TILE_KIND_RECT, 0),
+                };
+                let (outline, width) = glyph.outline.as_ref().map_or(([0.0; 4], 0.0), |o| {
+                    (premul_rgba(o.color), o.width.max(0.0) * scale)
+                });
+                push(&BarStyleSlotGpu {
+                    fill_color_premul: premul_rgba(glyph.color),
+                    border_color_premul: outline,
+                    params: [width, shape as f32, 0.0, kind],
+                    material: glyph.bounds,
+                    finish: [0.0; 4],
+                });
+            }
+            for stop in stops {
+                push(&BarStyleSlotGpu {
+                    fill_color_premul: [stop.r, stop.g, stop.b, stop.a],
+                    ..bytemuck::Zeroable::zeroed()
+                });
+            }
+        },
+        0,
+        |_| {},
+    )
+}
+
 /// The part colours of a range bar series as the bar style map its draw,
 /// pick and highlight read (SHADER_COMMON.md §5.18): the whisker's colour
 /// and width, the connector's colour and width, the up, down and total
@@ -1051,6 +1107,9 @@ pub(super) struct EffectiveSeriesPrimitives {
     /// A polygon series' polygons (#650). Precise mode only, like fields:
     /// a stylized mode has no polygon entry.
     pub(super) polygon: bool,
+    /// A tile matrix series' cells and glyphs (#648). Precise mode only,
+    /// like category bars.
+    pub(super) tile_matrix: bool,
 }
 
 pub(super) fn effective_series_primitives(
@@ -1075,6 +1134,7 @@ pub(super) fn effective_series_primitives(
             mesh: false,
             mesh_contour: false,
             polygon: false,
+            tile_matrix: false,
         };
     }
     EffectiveSeriesPrimitives {
@@ -1130,6 +1190,10 @@ pub(super) fn effective_series_primitives(
             && matches!(render_type, DataRenderType::TriMesh(mesh) if mesh.contour.is_some()),
         // Polygons are filled areas: precise for the field's reason (#650).
         polygon: matches!(draw_style, DrawStyle::Precise) && render_type.polygons().is_some(),
+        // Tile matrices are precise like category bars, for the same reason.
+        tile_matrix: cfg!(feature = "tile_matrix")
+            && matches!(draw_style, DrawStyle::Precise)
+            && render_type.tile_matrix().is_some(),
     }
 }
 

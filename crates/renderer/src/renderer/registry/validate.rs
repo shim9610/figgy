@@ -55,6 +55,34 @@ pub(in crate::renderer) fn validate_renderer_series(
             validate_polygon_series(pool, config, item, polygons)?;
             continue;
         }
+        // A tile matrix (#648): its index columns (none in the dense
+        // layout), glyph and value columns, one value per entry each.
+        if let Some(tiles) = item.render_type.tile_matrix() {
+            let mut entries = None;
+            let named = [item.x_column.as_str(), item.y_column.as_str()]
+                .into_iter()
+                .filter(|id| !id.is_empty());
+            for id in named.chain(tiles.extra_columns()) {
+                let len = pool
+                    .column_len(id)
+                    .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_owned() })?;
+                match entries {
+                    None => entries = Some(len),
+                    Some(n) if n != len => {
+                        return Err(FiggyError::InvalidSeriesConfig {
+                            series_id: item.series_id.clone(),
+                            kind: crate::RuleKind::TileMatrixColumnLength {
+                                column: id.to_owned(),
+                                len,
+                                entries: n,
+                            },
+                        });
+                    }
+                    Some(_) => {}
+                }
+            }
+            continue;
+        }
         validate_registered_column(pool, &item.x_column)?;
         if let Some(boxes) = item.render_type.box_plot() {
             // A box plot reads a record and ragged columns, not columns,

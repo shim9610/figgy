@@ -137,6 +137,7 @@ impl From<WireRenderType> for DataRenderType {
             WireRenderType::Molecule(molecule) => DataRenderType::Molecule(molecule),
             WireRenderType::Cartoon(cartoon) => DataRenderType::Cartoon(cartoon),
             WireRenderType::Polygons(polygons) => DataRenderType::Polygons(polygons),
+            WireRenderType::TileMatrix(tiles) => DataRenderType::TileMatrix(tiles),
         }
     }
 }
@@ -258,6 +259,7 @@ impl TryFrom<DataRenderType> for WireRenderType {
             DataRenderType::Molecule(molecule) => WireRenderType::Molecule(molecule),
             DataRenderType::Cartoon(cartoon) => WireRenderType::Cartoon(cartoon),
             DataRenderType::Polygons(polygons) => WireRenderType::Polygons(polygons),
+            DataRenderType::TileMatrix(tiles) => WireRenderType::TileMatrix(tiles),
         })
     }
 }
@@ -415,4 +417,5 @@ pub(crate) enum WireRenderType {
     Molecule(crate::molecule::MoleculeSeries),
     Cartoon(crate::cartoon::CartoonSeries),
     Polygons(crate::polygon::PolygonSeries),
+    TileMatrix(TileMatrixSeries),
 }

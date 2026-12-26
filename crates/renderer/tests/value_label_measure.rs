@@ -40,6 +40,8 @@
 //! horizontal range bars with whiskers on four tracks, on the same two x
 //! axes. `cells` (#650) is 2,000 hexagonal polygons (every fifth with a
 //! hexagonal hole) coloured by eight categories, with an outline.
+//! axes. `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10
+//! genes: 200 entries of three glyphs over grey background cells.
 
 use test_gpu::BlockOn as _;
 #[path = "support/gpu.rs"]
@@ -521,6 +523,19 @@ fn vector_fit(mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, vec![series])
 }
 
+/// The `tiles` scene's columns (#648): 200 entries over 40 samples and 10
+/// genes, three glyphs.
+fn tile_columns() -> Vec<(&'static str, Vec<f64>)> {
+    vec![
+        ("tile.col", (0..200).map(|i| f64::from(i % 40)).collect()),
+        (
+            "tile.row",
+            (0..200).map(|i| f64::from((i * 7) % 10)).collect(),
+        ),
+        ("tile.glyph", (0..200).map(|i| f64::from(i % 3)).collect()),
+    ]
+}
+
 fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
     let radar = |id: &str, column: &str, values: &[f64], labelled: bool| {
         let mut series = RadarPolygonSeries::new(Color::from_rgb8(200, 40, 40));
@@ -552,6 +567,31 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
                 radar("b", "radar.b", &[0.3, 0.53, 0.7, 0.405], labelled),
             ];
             (config, series)
+        }
+        #[cfg(feature = "tile_matrix")]
+        "tiles" => {
+            use renderer::data_config::{TileGlyph, TileMatrixSeries};
+            let mut config = base_config();
+            config.bottom_x.categories = Some(categories(40));
+            config.left_y.categories = Some(categories(10));
+            let series =
+                SeriesConfig::new(
+                    "tiles",
+                    "tile.col",
+                    "tile.row",
+                    DataRenderType::TileMatrix(
+                        TileMatrixSeries::new(vec![
+                            TileGlyph::new("Amplification", Color::from_rgb8(200, 40, 40)),
+                            TileGlyph::new("Deletion", Color::from_rgb8(40, 40, 200)),
+                            TileGlyph::new("Missense", Color::from_rgb8(40, 160, 40))
+                                .with_bounds([0.0, 1.0 / 3.0, 1.0, 2.0 / 3.0]),
+                        ])
+                        .with_glyph_column(Some("tile.glyph".into()))
+                        .with_background(Some(Color::from_rgb8(220, 220, 220)))
+                        .with_cell_gap([2.0, 2.0]),
+                    ),
+                );
+            (config, vec![series])
         }
         "bars-labels" => {
             let mut config = base_config();
@@ -977,6 +1017,7 @@ fn first_frame_and_first_pick() {
     .chain(histogram_columns())
     .chain(vector_columns())
     .chain(genomic_columns())
+    .chain(tile_columns())
     {
         r.add_column(id, &values).unwrap();
     }

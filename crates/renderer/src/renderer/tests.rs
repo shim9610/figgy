@@ -7861,6 +7861,19 @@ fn streamed_series_are_rejected_per_family() {
             ),
             RuleKind::StreamedRangeLinks,
         ),
+        // A tile matrix entry reads its columns by their pool lanes (#648).
+        #[cfg(feature = "tile_matrix")]
+        (
+            "tile matrix",
+            base.clone(),
+            streamed_series(
+                DataRenderType::TileMatrix(crate::data_config::TileMatrixSeries::new(vec![
+                    crate::data_config::TileGlyph::new("tile", Color::BLACK),
+                ])),
+                "y",
+            ),
+            RuleKind::StreamedTileMatrix,
+        ),
         // A histogram's columns are the host's bins, one row per bin, so it
         // is resident only (#284), in either orientation and with or without
         // bar style overrides.

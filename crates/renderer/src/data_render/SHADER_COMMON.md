@@ -3066,7 +3066,72 @@ binds the pick's transform with the start table as group 0
 (`DataPickKernel::RangeBarGenomic`) and rebinds the plain transform before
 the shared reduction.
 
-### 5.32 Exact area coverage (`common/area_coverage.wgsl`)
+### 5.32 Tile matrices (`tile_matrix/`, #648)
+
+A tile matrix series draws one instance per entry, and first one per
+background cell when it has a background. Its module (`tile_matrix`, the
+fragments `tile_input.wgsl` and `tile_entry.wgsl` after the shared ones) is
+compiled lazily, the first time a tile matrix is drawn or picked, over the
+category bar pipeline layout: group 2 is the bar style map, group 3 the
+column pool, the `CategoryBarParams` (§5.13) and the lane table. No binding
+is added.
+
+**The lane table.** `TILE_HEADER` words of header, written by
+`renderer/series.rs::tile_matrix_data`, then the inverse order table of each
+axis that carries a `category_order`:
+
+| Word | Contents |
+|---|---|
+| `TILE_LANE_X`, `_Y` | the index columns' pool lanes (`TILE_ABSENT` in the dense layout) |
+| `TILE_LANE_GLYPH`, `_COLOR`, `_SIZE` | the glyph, colour and size columns' lanes, or `TILE_ABSENT` |
+| `TILE_LANE_GLYPHS`, `_STOPS` | the glyph count, then the colour bar's stop count |
+| `TILE_LANE_FLAGS` | `TILE_FLAG_COLOR`, `_LOG_Z`, `_SIZE`, `_SIZE_AREA`, `_DENSE` |
+| `TILE_LANE_DENSE` | the dense layout's column count |
+| `TILE_LANE_BACKGROUND` | the background cell count (instances before the entries) |
+| `TILE_LANE_X_CATEGORIES`, `_Y_CATEGORIES` | each axis' category count, or `TILE_ABSENT` on a numeric axis |
+| `TILE_LANE_X_ORDER`, `_Y_ORDER` | each order table's start in the lane table, or `TILE_ABSENT` |
+| `TILE_LANE_GAP` .. `TILE_LANE_BACKGROUND_COLOR` | the gap, the colour bar's range, the size map's domain and fractions, the NaN and background colours, as `f32` bits |
+| `TILE_LANE_X_CELLS`, `_Y_CELLS` | the background grid's columns and rows |
+
+Entry `c` of an order table is the slot category `c` is drawn in: the
+inverse of `AxisOptions::category_order`, built once per prepare from the
+order (a transient buffer, never per entry). An order edit rewrites the
+table; no column is uploaded (`ssot_category_order_edits_*`).
+
+**The glyph table.** Slots `0..glyphs` of the bar style map's slot buffer
+(80 B `BarStyleSlotGpu`, read as `TileGlyphSlot`): the premultiplied fill,
+the outline colour, `params` (outline width in logical px, marker shape id,
+unused, `TILE_KIND_RECT` or `TILE_KIND_MARKER`) and the bounds fractions.
+The next `stops` slots hold the colour bar's ramp stops, straight RGBA in
+`fill`, read by `ramp_t` as a heatmap's are.
+
+**An entry.** `tile_index` turns an index column's pair into its exact
+`u32`, or `TILE_ABSENT` for a NaN or a value that is not a non-negative
+integer (a `[u32]` column is exact for every index; an `f32` one up to
+2^24). The dense layout places entry `i` at row `i / n`, column `i % n`.
+`tile_slot` maps a category to its slot through the order table, and an
+index past the categories to `TILE_ABSENT`, which draws and picks nothing.
+`tile_box` takes the cell's corners through `data_to_ndc` at `slot ± 0.5`,
+insets them by half the gap on each side, and applies the glyph's bounds
+fractions (y measured towards the higher data value). A size map scales the
+box about its centre by `size_map_radius` (§5.4), so an area scale is the
+scatter's. A rectangle is the box, filled; a marker is `shape_distance`
+inscribed in the box's smaller half side. The colour map replaces the
+glyph's fill with the colour bar's colour for the entry's value, and its
+`nan_color` for a NaN.
+
+**Seams.** A plain rectangle's quad has no margin and no antialiasing, so
+neighbouring tiles share their edges without a gap or an overlap; an
+outline or a marker adds half the outline and one pixel of margin.
+
+**Selection.** The highlight is a ring just outside the picked entry's box
+in the selection colour and outline width (`vs/fs_tile_matrix_selection`).
+The pick kernel (`pick_tile_matrix`, `pick_reduce_tile_matrix`) measures
+the distance from the cursor to every entry's box, takes the nearest within
+reach and, at equal distance, the later entry, the one drawn on top. It
+reports `PickedData::Point` with the entry's index.
+
+### 5.33 Exact area coverage (`common/area_coverage.wgsl`)
 
 `edge_cover(e, px)` returns the signed area that the straight edge
 `e = (x0, y0, x1, y1)` covers of the pixel square `[px, px + 1]²`: its part
@@ -3076,14 +3141,14 @@ edge of a closed path, it is the path's winding number integrated over the
 pixel: an exact antialiased coverage, the same at every export scale and
 sample count. The y axis may point either way; that flips every edge's
 sign together, so a caller takes the absolute value (non-zero) or folds
-the sum (even-odd, §5.33).
+the sum (even-odd, §5.34).
 
 The annotation marks (#603) sum a coverage tile's clipped edges; the
 polygon series (#650) sums every edge of its polygon. The fragment moved
 here from `annotation_marks.wgsl` unchanged, so the annotation layer draws
 the same pixels.
 
-### 5.33 Polygon series (group 2, bindings 0 to 3, #650)
+### 5.34 Polygon series (group 2, bindings 0 to 3, #650)
 
 `polygon.wgsl` draws `DataRenderType::Polygons`. Polygon `p` is group `p`
 of a ragged column (§5.14): its values are the vertices' x, its offsets

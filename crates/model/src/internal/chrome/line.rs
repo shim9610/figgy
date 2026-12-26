@@ -364,9 +364,11 @@ pub(crate) fn label_decision_height(font: f32) -> f32 {
 /// only to a categorical y axis. So at a corner exactly one axis yields,
 /// or neither when both are categorical. Whether the yielding axis drops
 /// a label there is its own [`LabelClearanceMode`]'s call
-/// ([`emit_axis_tick_labels_clear_of`]).
+/// ([`emit_axis_tick_labels_clear_of`]). A genomic axis names its segments
+/// like categories, unless its range lies inside one segment, where it
+/// labels positions as a numeric axis does (#665).
 pub(crate) fn yields_corner(axis: &AxisOptions, side: &Side, across: &AxisOptions) -> bool {
-    let named = |axis: &AxisOptions| axis.categories.is_some() || axis.genomic.is_some();
+    let named = |axis: &AxisOptions| axis.categories.is_some() || names_segments(axis);
     !named(axis) && (matches!(side, Side::Left | Side::Right) || named(across))
 }
 
@@ -2199,5 +2201,18 @@ mod label_clearance_tests {
         // -4.4) and loses -4.0, the label after the cut that met -4.4.
         assert_eq!(tightest(&cases[5].1, Side::Left).1, 13);
         assert_eq!(tightest(&cases[0].1, Side::Bottom).1, 13);
+    }
+}
+
+/// Whether `axis` is a genomic axis that names its segments: one whose range
+/// does not lie inside a single segment (#645, #665).
+fn names_segments(axis: &AxisOptions) -> bool {
+    #[cfg(feature = "genomic")]
+    {
+        axis.genomic.is_some() && crate::tick::genomic_position_grid(axis).is_none()
+    }
+    #[cfg(not(feature = "genomic"))]
+    {
+        axis.genomic.is_some()
     }
 }

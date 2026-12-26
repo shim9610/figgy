@@ -749,6 +749,82 @@ pub fn range_bar_extents(
     Ok((value, position, groups.direction))
 }
 
+/// The extents a tile matrix series `item` of `config` covers (#648), from
+/// the pool's scalar statistics: on a numeric axis its cells, index `p`
+/// spanning `p - 0.5..p + 0.5`, from the index column's range (in the dense
+/// layout from its column and row counts); a categorical axis, which no
+/// fit moves, gives the empty extent. Nothing per entry is read back.
+#[cfg(feature = "tile_matrix")]
+pub(crate) fn tile_matrix_extents(
+    pool: &(impl AsRef<ColumnPool> + ?Sized),
+    config: &Config,
+    item: &SeriesConfig,
+) -> Result<(FitExtent, FitExtent)> {
+    let pool = pool.as_ref();
+    let Some(tiles) = item.render_type.tile_matrix() else {
+        return Ok((FitExtent::EMPTY, FitExtent::EMPTY));
+    };
+    let overlay = match config.layer_of_series(&item.series_id) {
+        LayerRef::Overlay(index) | LayerRef::SubplotOverlay(_, index) => Some(index),
+        _ => None,
+    };
+    let (x_axis, y_axis) = config.series_chart(&item.series_id).scaling_axes(overlay);
+    let cells = |min: f64, max: f64| {
+        if !(min.is_finite() && max.is_finite() && min <= max) {
+            return FitExtent::EMPTY;
+        }
+        let (min, max) = (min - 0.5, max + 0.5);
+        FitExtent {
+            min,
+            max,
+            min_positive: if min > 0.0 {
+                Some(min)
+            } else {
+                (max > 0.0).then_some(max)
+            },
+        }
+    };
+    let (x, y) = match tiles.dense_columns {
+        Some(columns) => {
+            let len = match tiles.extra_columns().next() {
+                Some(id) => {
+                    pool.slot(id)
+                        .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_string() })?
+                        .len_values
+                }
+                None => 0,
+            };
+            let columns = u64::from(columns.max(1));
+            let rows = (len as u64).div_ceil(columns);
+            if len == 0 {
+                (FitExtent::EMPTY, FitExtent::EMPTY)
+            } else {
+                (
+                    cells(0.0, (columns - 1) as f64),
+                    cells(0.0, (rows - 1) as f64),
+                )
+            }
+        }
+        None => {
+            let x = Chart::slot_extent(pool, &item.x_column)?;
+            let y = Chart::slot_extent(pool, &item.y_column)?;
+            (cells(x.min, x.max), cells(y.min, y.max))
+        }
+    };
+    Ok((
+        if x_axis.categories.is_some() {
+            FitExtent::EMPTY
+        } else {
+            x
+        },
+        if y_axis.categories.is_some() {
+            FitExtent::EMPTY
+        } else {
+            y
+        },
+    ))
+}
+
 /// The value-axis extent of the box plots `layer` of `config` draws, from
 /// the pool's scalar statistics, with their direction.
 ///
@@ -2020,6 +2096,18 @@ impl Chart {
                 }
                 if fit_y {
                     y.union(&along_y);
+                }
+                continue;
+            }
+            // A tile matrix fits a numeric axis to its cells (#648).
+            #[cfg(feature = "tile_matrix")]
+            if cfg.render_type.tile_matrix().is_some() {
+                let (own_x, own_y) = tile_matrix_extents(pool, &self.config, cfg)?;
+                if fit_x {
+                    x.union(&own_x);
+                }
+                if fit_y {
+                    y.union(&own_y);
                 }
                 continue;
             }

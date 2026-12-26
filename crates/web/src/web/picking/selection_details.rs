@@ -54,6 +54,15 @@ impl ChartCtx<'_> {
             {
                 self.box_point_details(known, &series, point_index, &mut result)?;
             }
+            // A tile matrix entry (#648) reports its cell, its glyph and the
+            // values its colour and size came from, read back from the GPU
+            // columns the draw used.
+            #[cfg(feature = "tile_matrix")]
+            PickedDataRef::Point { point_index, .. }
+                if series.render_type.tile_matrix().is_some() =>
+            {
+                self.tile_matrix_details(known, &series, point_index, &mut result)?;
+            }
             PickedDataRef::Point { point_index, .. } => {
                 self.point_details(known, series, point_index, &mut result)?;
             }
@@ -670,6 +679,93 @@ impl ChartCtx<'_> {
                 .and_then(|(axis, v)| axis.segments.get(v as usize))
                 .map(|segment| segment.name.as_str());
             result[name_key] = serde_json::json!(name);
+        }
+        Ok(())
+    }
+
+    /// A tile matrix entry: its index, its cell (`column` and `row`, the
+    /// index columns' values, or the dense layout's place), the category
+    /// each names on a categorical axis, its glyph's index and name, and
+    /// the values of its colour and size columns. Nothing is derived.
+    #[cfg(feature = "tile_matrix")]
+    fn tile_matrix_details(
+        &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let Some(tiles) = series.render_type.tile_matrix() else {
+            return Err(web_error(
+                "internal",
+                "internal: the guard matched a tile matrix series",
+            ));
+        };
+        let dense = tiles.dense_columns;
+        let roles = [
+            Some(("column", series.x_column.as_str())).filter(|_| dense.is_none()),
+            Some(("row", series.y_column.as_str())).filter(|_| dense.is_none()),
+            tiles.glyph_column.as_deref().map(|c| ("glyph", c)),
+            tiles
+                .color_map
+                .as_ref()
+                .map(|m| ("color_value", m.column.as_str())),
+            tiles
+                .size_map
+                .as_ref()
+                .map(|m| ("size_value", m.column.as_str())),
+        ];
+        let mut names = [""; 5];
+        let mut samples: [(String, usize); 5] = Default::default();
+        let mut count = 0;
+        for (name, column) in roles.into_iter().flatten() {
+            names[count] = name;
+            samples[count] = (column.to_owned(), *index);
+            count += 1;
+        }
+        let values = self
+            .renderer
+            .web_read_selection_samples(known, &samples[..count])?;
+        result["index"] = serde_json::json!(index);
+        let mut cell = [None::<f64>; 2];
+        let mut glyph = Some(0.0);
+        for (name, value) in names[..count].iter().zip(&values) {
+            let value = value.is_finite().then_some(*value);
+            match *name {
+                "column" => cell[0] = value,
+                "row" => cell[1] = value,
+                "glyph" => glyph = value,
+                _ => result[*name] = serde_json::json!(value),
+            }
+        }
+        if let Some(n) = dense.map(|n| n as usize) {
+            cell = [Some((index % n) as f64), Some((index / n) as f64)];
+        }
+        result["column"] = serde_json::json!(cell[0]);
+        result["row"] = serde_json::json!(cell[1]);
+        let glyph = glyph.filter(|g| *g >= 0.0 && g.fract() == 0.0);
+        result["glyph"] = serde_json::json!(glyph);
+        if let Some(entry) = glyph.and_then(|g| tiles.glyphs.get(g as usize)) {
+            result["glyph_name"] = serde_json::json!(entry.name);
+        }
+        let config = self.chart_config()?;
+        let (x_axis, y_axis) = config.series_chart(&series.series_id).scaling_axes(
+            match config.layer_of_series(&series.series_id) {
+                renderer::LayerRef::Overlay(index)
+                | renderer::LayerRef::SubplotOverlay(_, index) => Some(index),
+                _ => None,
+            },
+        );
+        for ((key, axis), at) in [("column", x_axis), ("row", y_axis)].into_iter().zip(cell) {
+            if let Some(category) = axis
+                .categories
+                .as_deref()
+                .zip(at.filter(|v| *v >= 0.0))
+                .and_then(|(categories, at)| categories.get(at as usize))
+            {
+                result[format!("{key}_category_id")] = serde_json::json!(category.id);
+                result[format!("{key}_category_label")] = serde_json::json!(category.label);
+            }
         }
         Ok(())
     }
