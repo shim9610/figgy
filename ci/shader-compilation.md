@@ -3743,6 +3743,7 @@ cheap; `prepareExport` moves most of the first export's cost ahead of it.
 
 Cost: the kept pipelines stay in driver memory until
 `release_export_pipelines`; the end RSS above does not move.
+
 ## Residue letters and sequence logos (#672, #671)
 
 Three modules change and one is added; no binding or bind group layout
