@@ -762,7 +762,7 @@ fn draw_marker(sink: &mut dyn Sink, source: &Source<'_>, center: (f32, f32), r: 
             let (s, c) = turn.sin_cos();
             let rot = |x: f32, y: f32| at(x * c - y * s, x * s + y * c);
             if filled {
-                let arm = (rv * 0.32).max(MARKER_STROKE_HALF_PX * scale);
+                let arm = (rv * 0.32).max(MARKER_STROKE_HALF_PX);
                 let outline = [
                     (rv, arm),
                     (arm, arm),
