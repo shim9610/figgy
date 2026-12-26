@@ -42,12 +42,30 @@ impl ColumnPool {
 
     /// The tree column `id`, when one is resident (#646).
     pub fn tree(&self, id: &str) -> Option<TreeRef<'_>> {
-        self.trees.get(id).map(|slot| TreeRef { pool: self, slot })
+        self.trees
+            .get(id)
+            .filter(|slot| slot.fish.is_none())
+            .map(|slot| TreeRef { pool: self, slot })
     }
 
     /// The scalar statistics of the tree column `id`.
     pub fn tree_stats(&self, id: &str) -> Option<TreeStats> {
-        self.trees.get(id).map(|slot| slot.stats)
+        self.tree(id).map(|tree| tree.stats())
+    }
+
+    /// The fish column `id`, when one is resident (#674).
+    pub fn fish(&self, id: &str) -> Option<FishRef<'_>> {
+        let slot = self.trees.get(id)?;
+        Some(FishRef {
+            pool: self,
+            slot,
+            stats: slot.fish?,
+        })
+    }
+
+    /// The scalar statistics of the fish column `id`.
+    pub fn fish_stats(&self, id: &str) -> Option<FishStats> {
+        self.trees.get(id).and_then(|slot| slot.fish)
     }
 
     /// The row set column `id`, when one is resident (#651).
@@ -82,10 +100,14 @@ impl ColumnPool {
             Some("a triangle index column")
         } else if self.row_sets.contains_key(id) {
             Some("a row set column")
-        } else if self.trees.contains_key(id) {
-            Some("a tree column")
+        } else if let Some(slot) = self.trees.get(id) {
+            Some(if slot.fish.is_some() {
+                "a fish column"
+            } else {
+                "a tree column"
+            })
         } else if self.is_member_column(id) {
-            Some("a member column of a record, ragged, triangle or tree column")
+            Some("a member column of a record, ragged, triangle, tree or fish column")
         } else {
             None
         }
@@ -129,8 +151,19 @@ impl ColumnPool {
             Some("a triangle index column")
         } else if kind != "row set column" && self.row_sets.contains_key(id) {
             Some("a row set column")
-        } else if kind != "tree column" && self.trees.contains_key(id) {
-            Some("a tree column")
+        } else if let Some(slot) = self.trees.get(id)
+            && kind
+                != if slot.fish.is_some() {
+                    "fish column"
+                } else {
+                    "tree column"
+                }
+        {
+            Some(if slot.fish.is_some() {
+                "a fish column"
+            } else {
+                "a tree column"
+            })
         } else {
             None
         };
@@ -724,6 +757,7 @@ impl ColumnPool {
                 record: record_id,
                 epoch,
                 stats,
+                fish: None,
             },
         );
         Ok(value)
@@ -744,7 +778,160 @@ impl ColumnPool {
         id: &str,
         prepare: impl FnOnce(&ColumnPool) -> crate::Result<T>,
     ) -> crate::Result<Option<T>> {
-        let Some(slot) = self.trees.get(id) else {
+        let Some(slot) = self.trees.get(id).filter(|slot| slot.fish.is_none()) else {
+            return Ok(None);
+        };
+        let record = slot.record.clone();
+        let removal = self.begin_remove_columns(&[record.as_str()])?;
+        let value = prepare(&*removal.pool)?;
+        removal.commit();
+        self.trees.remove(id);
+        Ok(Some(value))
+    }
+
+    test_internals_pub! {
+        /// Insert or replace the fish column `id` (failure-atomic, #674).
+        ///
+        /// The fish uploads as one member column, its layout record
+        /// (`fish_layout.rs`), which the record's own source writes while it
+        /// reads the host's rows once, in order. Rows that are not laid out
+        /// as [`FishSource`] describes are rejected before anything is
+        /// published. A replacement needs room for the new member while the
+        /// old one is live, as [`Self::upsert_record`] describes.
+        test fn upsert_fish(
+            &mut self,
+            id: impl Into<TreeId>,
+            source: &FishSource<'_>,
+            ctx: GpuAllocCtx<'_>,
+        ) -> crate::Result<TreeId> {
+            let id = id.into();
+            self.upsert_fish_with(id.clone(), source, ctx, |_, _| Ok(()))?;
+            Ok(id)
+        }
+    }
+
+    /// [`Self::upsert_fish`] with a `prepare` step, as
+    /// [`Self::upsert_record_with`].
+    pub(crate) fn upsert_fish_with<T>(
+        &mut self,
+        id: TreeId,
+        source: &FishSource<'_>,
+        ctx: GpuAllocCtx<'_>,
+        prepare: impl FnOnce(&ColumnPool, bool) -> crate::Result<T>,
+    ) -> crate::Result<T> {
+        self.check_composite_id(&id, "fish column")?;
+        self.check_composite_kind_free(&id, "fish column")?;
+        if source.times < 2 {
+            return Err(composite_error(&id, crate::RuleKind::FishTimes));
+        }
+        let values = source.rows.len();
+        let width = source.times.saturating_add(1);
+        if values == 0 {
+            return Err(composite_error(&id, crate::RuleKind::FishEmpty));
+        }
+        if !values.is_multiple_of(width) {
+            return Err(composite_error(&id, crate::RuleKind::FishRowsOrder));
+        }
+        // The shader reads clone `c`'s block at pair `c * block` and stores
+        // rows as `u32`, so the record's pair count is the index space.
+        let pairs = (values / width + 1) as u64 * fish_block_pairs(source.times) as u64;
+        let max = u64::from(u32::MAX);
+        if pairs > max {
+            return Err(composite_error(
+                &id,
+                crate::RuleKind::FishOverflow { max, count: pairs },
+            ));
+        }
+
+        let token = self.member_token()?;
+        let record_id = format!("{id}{MEMBER_SEPARATOR}{token}{MEMBER_SEPARATOR}record");
+        let layout = FishLayoutSource::new(source.rows, source.times);
+        let columns: [(&str, &dyn ColumnSource); 1] = [(record_id.as_str(), &layout)];
+        let old = self.trees.get(&id).map(|slot| slot.record.clone());
+        let old_members: [&str; 1] = [old.as_deref().unwrap_or("")];
+        let old_count = usize::from(old.is_some());
+
+        self.trees
+            .try_reserve(1)
+            .map_err(|error| crate::FiggyError::StateAllocationFailed {
+                resource: "tree column registry",
+                reason: error.to_string(),
+            })?;
+        let layout_before = self.layout_generation;
+        let batch = self.begin_add_columns_observed(&columns, ctx, None, None)?;
+        // Rejections below drop `batch`, which un-inserts the member; its
+        // bytes went to a region that was free, so nothing live changed.
+        let stats = match layout.outcome.take() {
+            Some(Ok(stats)) => stats,
+            Some(Err(error)) => {
+                let kind = match error {
+                    FishLayoutError::ParentNotIndex { row } => {
+                        crate::RuleKind::FishParentIndex { row: row as u64 }
+                    }
+                    FishLayoutError::Order => crate::RuleKind::FishRowsOrder,
+                    FishLayoutError::FirstNotRoot => crate::RuleKind::FishFirstNotRoot,
+                    FishLayoutError::NotPreOrder { row } => {
+                        crate::RuleKind::FishNotPreOrder { row: row as u64 }
+                    }
+                    FishLayoutError::Fraction { row, time } => crate::RuleKind::FishFraction {
+                        row: row as u64,
+                        time: time as u64,
+                    },
+                    FishLayoutError::ChildrenExceed { row, time } => {
+                        crate::RuleKind::FishChildrenExceed {
+                            row: row as u64,
+                            time: time as u64,
+                        }
+                    }
+                    FishLayoutError::Allocation => crate::RuleKind::FishLayoutAllocation,
+                };
+                return Err(composite_error(&id, kind));
+            }
+            None => return Err(composite_error(&id, crate::RuleKind::FishRowsOrder)),
+        };
+        let relocated = batch.pool.layout_generation != layout_before;
+        let epoch = batch
+            .pool
+            .allocation_epoch(&record_id)
+            .ok_or(crate::FiggyError::internal(
+                "a provisional member has an allocation epoch",
+            ))?;
+        let value = finish_member_batch(batch, &old_members[..old_count], |pool| {
+            prepare(pool, relocated)
+        })?;
+        self.trees.insert(
+            id,
+            TreeSlot {
+                record: record_id,
+                epoch,
+                stats: TreeStats {
+                    nodes: stats.clones,
+                    leaves: 0,
+                    roots: stats.roots,
+                    max_depth: stats.max_depth,
+                },
+                fish: Some(stats),
+            },
+        );
+        Ok(value)
+    }
+
+    test_internals_pub! {
+        /// Delete the fish column `id` and free its member column. `false`
+        /// when no such column is resident.
+        test fn remove_fish(&mut self, id: &str) -> crate::Result<bool> {
+            Ok(self.remove_fish_with(id, |_| Ok(()))?.is_some())
+        }
+    }
+
+    /// [`Self::remove_fish`] with a `prepare` step, as
+    /// [`Self::remove_record_with`].
+    pub(crate) fn remove_fish_with<T>(
+        &mut self,
+        id: &str,
+        prepare: impl FnOnce(&ColumnPool) -> crate::Result<T>,
+    ) -> crate::Result<Option<T>> {
+        let Some(slot) = self.trees.get(id).filter(|slot| slot.fish.is_some()) else {
             return Ok(None);
         };
         let record = slot.record.clone();
