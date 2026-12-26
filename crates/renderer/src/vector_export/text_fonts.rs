@@ -72,8 +72,9 @@ pub(crate) struct TextFonts {
 pub(crate) enum TextGlyph {
     /// As text: the face's index and the glyph's id in its subset.
     Text { face: usize, cid: u16 },
-    /// As its outline: its character already draws another glyph of the
-    /// face.
+    /// As its outline: it is the face's `.notdef` glyph (no face draws its
+    /// character, so the outlines export draws the missing-glyph box too),
+    /// or its character already draws another glyph of the face.
     Outline,
     /// Not at all: the face may not be embedded, and the export fails.
     Refused,
@@ -139,6 +140,12 @@ impl TextFonts {
         glyph: u16,
         ch: char,
     ) -> Option<Option<(usize, u16)>> {
+        // `.notdef` maps no character: as text it would be CID 0 in a PDF,
+        // which a CMap cannot map to `ch`, or a character an SVG viewer
+        // draws from another font. Its outline is what the image shows.
+        if glyph == 0 {
+            return Some(None);
+        }
         let at = match self.faces.iter().position(|f| {
             std::ptr::eq(f.data, font.data)
                 && f.index == face_index(font.data, font.offset).unwrap_or(0)
