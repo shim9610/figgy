@@ -9,12 +9,69 @@
 
 use crate::config::Config;
 
-/// Header pairs before the x axis' starts: `[x count, 1.0]` and
-/// `[y count, NaN]`. The NaN is what a row past the table reads (a browser
-/// refuses a NaN constant in WGSL); the 1.0 keeps the shader's two-sum
-/// from being folded away (`genomic_pair_add`). The y starts follow the x
-/// ones.
-const HEADER_PAIRS: u64 = 2;
+/// Header pairs before the x axis' starts: `[x count, 1.0]`,
+/// `[y count, NaN]` and `[x kept records, y kept records]`. The NaN is
+/// what a row past the table reads (a browser refuses a NaN constant in
+/// WGSL); the 1.0 keeps the shader's two-sum from being folded away
+/// (`genomic_pair_add`). The y starts follow the x ones, then the x axis'
+/// kept records of a compressed axis (#670), then the y axis'.
+const HEADER_PAIRS: u64 = 3;
+
+/// Pairs per kept record of a compressed axis (#670): `(segment as u32
+/// bits, scale of the squeezed span after it)`, its start, its end and
+/// where it is drawn from its segment's start, each a `(hi, lo)` pair.
+const RECORD_PAIRS: u64 = 4;
+
+/// The kept records of `axis` (#670), in table order: per compressed
+/// segment a zero-length record at 0 (the span before its first kept
+/// interval), then one per kept interval. Each is `(segment, scale,
+/// start, end, drawn)`: the scale is the squeezed span after it, drawn
+/// width over length.
+fn each_kept_record(
+    axis: &model::genomic::GenomicAxis,
+    mut emit: impl FnMut(u32, f32, f64, f64, f64),
+) {
+    let Some(compress) = &axis.compress else {
+        return;
+    };
+    let width = compress.squeezed_width();
+    let span = |length: f64| {
+        let drawn = length.min(width).max(0.0);
+        (
+            drawn,
+            if length > 0.0 {
+                (drawn / length) as f32
+            } else {
+                0.0
+            },
+        )
+    };
+    let mut rest: &[model::genomic::GenomicInterval] = &compress.keep;
+    while let Some(first) = rest.first() {
+        let segment = first.segment;
+        let run = rest.partition_point(|k| k.segment == segment);
+        let (kept, after) = rest.split_at(run);
+        rest = after;
+        let length = axis.segment_length(segment);
+        let (lead, scale) = span(first.start);
+        emit(segment, scale, 0.0, 0.0, 0.0);
+        let mut drawn = lead;
+        for (j, k) in kept.iter().enumerate() {
+            let next = kept.get(j + 1).map_or(length, |next| next.start);
+            let (width, scale) = span(next - k.end);
+            emit(segment, scale, k.start, k.end, drawn);
+            drawn += (k.end - k.start) + width;
+        }
+    }
+}
+
+/// The kept record count of `axis`: its intervals and one per compressed
+/// segment.
+fn kept_records(axis: &model::genomic::GenomicAxis) -> u64 {
+    let mut count = 0u64;
+    each_kept_record(axis, |_, _, _, _, _| count += 1);
+    count
+}
 
 /// Bytes per `(hi, lo)` pair of the table.
 const PAIR_BYTES: u64 = 8;
@@ -92,8 +149,13 @@ pub fn genomic_axes(config: &Config) -> Option<[Option<&model::genomic::GenomicA
 pub fn starts_table_bytes(axes: [Option<&model::genomic::GenomicAxis>; 2]) -> Option<u64> {
     let pairs = axes
         .iter()
-        .map(|axis| axis.map_or(0, |axis| axis.segments.len() as u64))
-        .try_fold(HEADER_PAIRS, u64::checked_add)?;
+        .map(|axis| {
+            axis.map_or(Some(0), |axis| {
+                (axis.segments.len() as u64)
+                    .checked_add(kept_records(axis).checked_mul(RECORD_PAIRS)?)
+            })
+        })
+        .try_fold(HEADER_PAIRS, |sum, pairs| sum.checked_add(pairs?))?;
     pairs.checked_mul(PAIR_BYTES)
 }
 
@@ -125,9 +187,31 @@ pub fn write_starts(
         dst.slice(at..at + PAIR_BYTES as usize)
             .copy_from_slice(&bytes);
     };
+    let records = |axis: Option<&model::genomic::GenomicAxis>| {
+        u32::try_from(axis.map_or(0, kept_records)).ok()
+    };
+    let (Some(x_records), Some(y_records)) = (records(axes[0]), records(axes[1])) else {
+        return false;
+    };
     let nan = f32::NAN.to_bits();
     put(0, [x_count, 1.0f32.to_bits()]);
     put(1, [y_count, nan]);
+    put(2, [x_records, y_records]);
+    // The kept records follow both axes' starts (#670).
+    let mut record = y_base as usize + y_count as usize;
+    for axis in axes.into_iter().flatten() {
+        each_kept_record(axis, |segment, scale, start, end, drawn| {
+            let pair = |v: f64| {
+                let (hi, lo) = crate::data::split_f64_to_f32_pair(v);
+                [hi.to_bits(), lo.to_bits()]
+            };
+            put(record, [segment, scale.to_bits()]);
+            put(record + 1, pair(start));
+            put(record + 2, pair(end));
+            put(record + 3, pair(drawn));
+            record += RECORD_PAIRS as usize;
+        });
+    }
     for (axis, base) in [(axes[0], HEADER_PAIRS as usize), (axes[1], y_base as usize)] {
         let Some(axis) = axis else {
             continue;
@@ -198,6 +282,16 @@ fn same_axis(
                 && match (&a.rows, &b.rows) {
                     (None, None) => true,
                     (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                    _ => false,
+                }
+                // A compressed display (#670): the kept intervals' shared
+                // storage and the squeezed fraction.
+                && match (&a.compress, &b.compress) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => {
+                        std::sync::Arc::ptr_eq(&a.keep, &b.keep)
+                            && a.squeezed_fraction.to_bits() == b.squeezed_fraction.to_bits()
+                    }
                     _ => false,
                 }
         }
@@ -326,7 +420,7 @@ mod tests {
         .with_order(Some(vec![2, 0].into()));
         let axes = [Some(&x), None];
         let bytes = starts_table_bytes(axes).unwrap();
-        assert_eq!(bytes, (2 + 3) * 8);
+        assert_eq!(bytes, (3 + 3) * 8);
         let mut table = vec![0u8; bytes as usize];
         assert!(write_starts(
             axes,
@@ -335,10 +429,11 @@ mod tests {
         let word = |i: usize| u32::from_le_bytes(table[i * 4..i * 4 + 4].try_into().unwrap());
         assert_eq!([word(0), word(1), word(2)], [3, 1.0f32.to_bits(), 0]);
         assert!(f32::from_bits(word(3)).is_nan());
+        assert_eq!([word(4), word(5)], [0, 0], "no kept records");
         // a starts after c (30 long, no gap); b is hidden; c starts at 0.
-        assert_eq!(f32::from_bits(word(4)), 30.0);
-        assert!(f32::from_bits(word(6)).is_nan());
-        assert_eq!(f32::from_bits(word(8)), 0.0);
+        assert_eq!(f32::from_bits(word(6)), 30.0);
+        assert!(f32::from_bits(word(8)).is_nan());
+        assert_eq!(f32::from_bits(word(10)), 0.0);
         assert!(!write_starts(
             axes,
             &mut wgpu::WriteOnly::from_mut(&mut table[..8])

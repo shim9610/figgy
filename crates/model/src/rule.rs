@@ -208,6 +208,7 @@ rule_kinds! {
         GenomicOrder => "a genomic axis order names each segment of the table at most once",
         GenomicGapFraction => "a genomic axis gap fraction must lie in 0..1",
         GenomicRows => "a genomic axis' rows each draw at least one segment, each segment in at most one row, and replace its order; only bottom_x of a rectangular chart has rows",
+        GenomicCompress => "a genomic axis' kept intervals are sorted by segment and start, each non-empty inside its segment and none overlapping, with at least one, and a squeezed fraction in 0..1",
         GenomicRowLine => "a line or fill is not drawn on a genomic axis with rows",
         GenomicAxisPlacement => "only bottom_x and left_y of a rectangular chart, or the angle axis of a polar chart, can be genomic",
         GenomicAxisScale => "a genomic axis is linear, with no categories, breaks or unit",

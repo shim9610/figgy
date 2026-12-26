@@ -14,13 +14,26 @@
 //
 //     [0] = (x segment count as u32 bits, 1.0)
 //     [1] = (y segment count as u32 bits, NaN)
+//     [2] = (x kept record count, y kept record count), as u32 bits
 //
-// then the x axis' starts from pair 2 and the y axis' from pair 2 plus the
+// then the x axis' starts from pair 3 and the y axis' from pair 3 plus the
 // x count, one
 // `(hi, lo)` pair per segment of the table, by table index. A hidden segment
 // holds NaN, so its rows are invalid samples and a line breaks there. An
 // axis with a count of 0 is not genomic: its values pass through unchanged.
-// CPU writer: `renderer::genomic::write_starts`.
+//
+// A compressed axis (#670) has kept records after both axes' starts, the
+// x axis' then the y axis', four pairs each, sorted by segment and start:
+//
+//     (segment as u32 bits, scale)  start  end  drawn
+//
+// A record keeps `start..end` of its segment at full scale, drawn from
+// `drawn` past the segment's start, and squeezes the span after it, up to
+// the next record of its segment or the segment's end, by `scale` (drawn
+// width over length, f32: a squeezed span's place is appearance). Each
+// compressed segment leads with a zero-length record at 0 for the span
+// before its first kept interval. A segment with no record is drawn at
+// full scale. CPU writer: `renderer::genomic::write_starts`.
 
 /// The segment index of a segment column's `(hi, lo)` pair, or
 /// `0xffffffff` for a value that names no segment (negative, not finite or
@@ -52,6 +65,52 @@ fn genomic_pair_add(a: vec2<f32>, b: vec2<f32>, one: f32) -> vec2<f32> {
     return vec2<f32>(s, fma(one, e, fma(one, a.y, b.y)));
 }
 
+/// Whether the `(hi, lo)` pair `a` is at most `b`; both are normalized
+/// (`|lo|` at most half an ulp of `hi`), as every writer leaves them.
+fn genomic_pair_le(a: vec2<f32>, b: vec2<f32>) -> bool {
+    return (a.x < b.x) | ((a.x == b.x) & (a.y <= b.y));
+}
+
+/// Where position `v` of segment `index` is drawn from the segment's
+/// start on a compressed axis (#670): through the last kept record of the
+/// segment at or before `v` (a binary search over the axis' `n` records
+/// from pair `first`, log2 of the record count per call, no bound), or
+/// `v` itself when the segment has none.
+fn genomic_compress(first: u32, n: u32, index: u32, v: vec2<f32>, one: f32) -> vec2<f32> {
+    var lo = 0u;
+    var hi = n;
+    loop {
+        if (lo >= hi) {
+            break;
+        }
+        let mid = lo + (hi - lo) / 2u;
+        let at = first + mid * 4u;
+        let segment = bitcast<u32>(genomic_starts[at].x);
+        if ((segment < index) | ((segment == index) & genomic_pair_le(genomic_starts[at + 1u], v))) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    if (lo == 0u) {
+        return v;
+    }
+    let at = first + (lo - 1u) * 4u;
+    let head = genomic_starts[at];
+    if (bitcast<u32>(head.x) != index) {
+        return v;
+    }
+    let start = genomic_starts[at + 1u];
+    let end = genomic_starts[at + 2u];
+    let drawn = genomic_starts[at + 3u];
+    if (genomic_pair_le(v, end)) {
+        return genomic_pair_add(drawn, genomic_pair_add(v, -start, one), one);
+    }
+    let kept = genomic_pair_add(drawn, genomic_pair_add(end, -start, one), one);
+    let past = genomic_pair_add(v, -end, one);
+    return genomic_pair_add(kept, vec2<f32>((past.x + past.y) * head.y, 0.0), one);
+}
+
 /// The drawn genome coordinate of value `v` on axis `axis` (0 = x, 1 = y)
 /// whose row names segment `seg`: `v` itself on an axis that is not
 /// genomic, NaN for a segment past the table.
@@ -61,11 +120,20 @@ fn genomic_axis_value(axis: u32, seg: vec2<f32>, v: vec2<f32>) -> vec2<f32> {
         return v;
     }
     let x_count = bitcast<u32>(genomic_starts[0].x);
-    let base = select(2u + x_count, 2u, axis == 0u);
+    let y_count = bitcast<u32>(genomic_starts[1].x);
+    let base = select(3u + x_count, 3u, axis == 0u);
     let index = genomic_segment(seg);
     if (index >= count) {
         // The header's NaN: a browser refuses a NaN constant in WGSL.
         return vec2<f32>(genomic_starts[1].y);
     }
-    return genomic_pair_add(genomic_starts[base + index], v, genomic_starts[0].y);
+    let one = genomic_starts[0].y;
+    let records = bitcast<vec2<u32>>(genomic_starts[2]);
+    let n = select(records.y, records.x, axis == 0u);
+    var position = v;
+    if (n > 0u) {
+        let first = 3u + x_count + y_count + select(records.x * 4u, 0u, axis == 0u);
+        position = genomic_compress(first, n, index, v, one);
+    }
+    return genomic_pair_add(genomic_starts[base + index], position, one);
 }

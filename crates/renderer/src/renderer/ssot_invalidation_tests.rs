@@ -4241,7 +4241,17 @@ fn ssot_genomic_axis_edits_rewrite_the_start_table_without_upload() {
     fn genomic(c: &mut Config) -> &mut crate::genomic::GenomicAxis {
         c.bottom_x.genomic.as_mut().unwrap()
     }
-    let cases: [(&str, fn(&mut Config), bool); 8] = [
+    let cases: [(&str, fn(&mut Config), bool); 9] = [
+        (
+            "genomic.compress (#670)",
+            |c| {
+                genomic(c).compress = Some(crate::genomic::GenomicCompression::new(vec![
+                    crate::genomic::GenomicInterval::new(0, 0.2, 0.5),
+                    crate::genomic::GenomicInterval::new(2, 0.1, 0.4),
+                ]))
+            },
+            true,
+        ),
         (
             "genomic.rows (stacked, #668)",
             |c| {

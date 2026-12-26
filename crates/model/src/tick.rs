@@ -1218,6 +1218,10 @@ enum MajorWalk {
     GenomicPositions {
         grid: LinearGridIter,
         start: f64,
+        /// On a compressed axis (#670): the axis and the segment, whose
+        /// squeezed spans the walk skips and whose kept positions it
+        /// places through the compression.
+        compressed: Option<(crate::genomic::GenomicAxis, u32)>,
     },
 }
 
@@ -1364,9 +1368,16 @@ impl MajorWalk {
                 .take_while(|value| *value <= *max)
                 .find(|value| *value >= *min),
             #[cfg(feature = "genomic")]
-            MajorWalk::GenomicPositions { grid, start } => {
-                grid.next().map(|(_, position)| *start + position)
-            }
+            MajorWalk::GenomicPositions {
+                grid,
+                start,
+                compressed,
+            } => match compressed {
+                None => grid.next().map(|(_, position)| *start + position),
+                Some((genomic, index)) => grid
+                    .find(|(_, position)| genomic.is_kept(*index, *position))
+                    .map(|(_, position)| *start + genomic.compress_position(*index, position)),
+            },
         }
     }
 }
@@ -1383,10 +1394,22 @@ pub(crate) fn genomic_position_grid(
     let genomic = axis.genomic.as_ref()?;
     let (min, max) = axis.data_range();
     let segment = genomic.segment_in_view(min, max)?;
-    let low = (min.min(max) - segment.start).max(0.0);
-    let high = (min.max(max) - segment.start).min(segment.length);
-    let step = axis_major_spacing(&AxisScale::Linear, low, high);
-    LinearGrid::new(low, high, step, MAX_MAJOR_INTERVALS).map(|grid| (grid, segment))
+    // The walk runs in base pairs: through the compression (#670) on a
+    // compressed segment.
+    // The step follows the drawn width, so a compressed view ticks its
+    // kept base pairs as densely as an uncompressed one; a walk past the
+    // tick budget falls back to the step of the base-pair extent.
+    let drawn_low = (min.min(max) - segment.start).max(0.0);
+    let drawn_high = (min.max(max) - segment.start).min(segment.length);
+    let low = genomic.expand_position(segment.index, drawn_low);
+    let high = genomic.expand_position(segment.index, drawn_high);
+    let step = axis_major_spacing(&AxisScale::Linear, drawn_low, drawn_high);
+    LinearGrid::new(low, high, step, MAX_MAJOR_INTERVALS)
+        .or_else(|| {
+            let step = axis_major_spacing(&AxisScale::Linear, low, high);
+            LinearGrid::new(low, high, step, MAX_MAJOR_INTERVALS)
+        })
+        .map(|grid| (grid, segment))
 }
 
 /// The label of the major tick at drawn coordinate `value` of a genomic
@@ -1398,7 +1421,12 @@ pub(crate) fn genomic_position_grid(
 pub(crate) fn genomic_position_label(axis: &AxisOptions, value: f64) -> Option<String> {
     let (grid, segment) = genomic_position_grid(axis)?;
     let step = grid.step();
-    let position = value - segment.start;
+    let position = axis
+        .genomic
+        .as_ref()
+        .map_or(value - segment.start, |genomic| {
+            genomic.expand_position(segment.index, value - segment.start)
+        });
     let text = crate::genomic::position_text(position, step);
     // Compared in grid indices: `value` went through the drawn coordinate,
     // whose rounding past 3 Gbp can exceed any fixed share of a fine step.
@@ -1445,6 +1473,10 @@ pub fn major_ticks(axis: &AxisOptions) -> MajorTicks {
                 MajorWalk::GenomicPositions {
                     grid: grid.iter(),
                     start: segment.start,
+                    compressed: genomic
+                        .compress
+                        .is_some()
+                        .then(|| (genomic.clone(), segment.index)),
                 },
                 None,
             );

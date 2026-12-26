@@ -121,6 +121,7 @@ fn validate_axis_range(field: &'static str, axis: &AxisOptions) -> Result<(), Co
                     crate::RuleKind::GenomicGapFraction
                 }
                 crate::genomic::GenomicAxisError::Rows => crate::RuleKind::GenomicRows,
+                crate::genomic::GenomicAxisError::Compress => crate::RuleKind::GenomicCompress,
             });
         }
         // A genomic axis is linear in the drawn genome coordinate (#645).

@@ -93,6 +93,173 @@ pub struct GenomicAxis {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub rows: Option<Arc<[GenomicRow]>>,
+    /// A compressed display (#670): the kept intervals are drawn at full
+    /// scale and every span of their segment between them (and before the
+    /// first, after the last) narrowed to one small width, as a sashimi
+    /// plot draws a gene with its introns squeezed. A segment with no kept
+    /// interval is drawn at full scale. Projection only (rule 1): data
+    /// keeps its base pairs, which picks, hover and tick labels report.
+    /// `None` (omitted from JSON) draws every base pair alike.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub compress: Option<GenomicCompression>,
+}
+
+/// One interval a compressed genomic axis keeps at full scale
+/// ([`GenomicCompression::keep`], #670), such as an exon.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct GenomicInterval {
+    /// The segment, an index into [`GenomicAxis::segments`].
+    pub segment: u32,
+    /// The interval's first base pair in its segment.
+    pub start: f64,
+    /// Its end, past `start` and at most the segment's length.
+    pub end: f64,
+}
+
+impl GenomicInterval {
+    /// `start..end` of segment `segment`.
+    pub fn new(segment: u32, start: f64, end: f64) -> Self {
+        Self {
+            segment,
+            start,
+            end,
+        }
+    }
+}
+
+/// The compression of a genomic axis ([`GenomicAxis::compress`], #670).
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct GenomicCompression {
+    /// The intervals drawn at full scale, sorted by segment and then by
+    /// start, none overlapping another. Shared storage, as the segment
+    /// table; any number of them (rule 10).
+    pub keep: Arc<[GenomicInterval]>,
+    /// The width every squeezed span is drawn at, as a fraction of the
+    /// kept intervals' total length, in `0..1`; a span shorter than that
+    /// keeps its own length.
+    pub squeezed_fraction: f64,
+}
+
+impl GenomicCompression {
+    /// Keeps `keep` at full scale, squeezing the rest to 2% of their
+    /// length each.
+    pub fn new(keep: impl Into<Arc<[GenomicInterval]>>) -> Self {
+        Self {
+            keep: keep.into(),
+            squeezed_fraction: 0.02,
+        }
+    }
+
+    /// Sets [`Self::squeezed_fraction`], for chained construction.
+    pub fn with_squeezed_fraction(mut self, squeezed_fraction: f64) -> Self {
+        self.squeezed_fraction = squeezed_fraction;
+        self
+    }
+
+    /// The drawn width of a squeezed span: the fraction of the kept
+    /// intervals' total length.
+    pub fn squeezed_width(&self) -> f64 {
+        self.squeezed_fraction * self.keep.iter().map(|k| k.end - k.start).sum::<f64>()
+    }
+
+    /// The kept intervals of segment `segment`, a run of [`Self::keep`]
+    /// found by binary search.
+    pub fn of_segment(&self, segment: u32) -> &[GenomicInterval] {
+        let from = self.keep.partition_point(|k| k.segment < segment);
+        let to = self.keep.partition_point(|k| k.segment <= segment);
+        &self.keep[from..to]
+    }
+}
+
+/// A squeezed span `length` long, drawn `width` wide at most.
+fn squeezed(length: f64, width: f64) -> f64 {
+    length.min(width).max(0.0)
+}
+
+/// The drawn length of a segment `length` long whose kept intervals are
+/// `kept` ([`GenomicCompression::of_segment`], not empty), each squeezed
+/// span at most `width`.
+fn compressed_length(kept: &[GenomicInterval], length: f64, width: f64) -> f64 {
+    let mut at = 0.0f64;
+    let mut drawn = 0.0f64;
+    for k in kept {
+        drawn += squeezed(k.start - at, width) + (k.end - k.start);
+        at = k.end;
+    }
+    drawn + squeezed(length - at, width)
+}
+
+/// Where `position` of a segment `length` long is drawn in it, given its
+/// kept intervals `kept` (not empty): kept base pairs one to one, each
+/// squeezed span linearly into its width.
+fn compress_in(kept: &[GenomicInterval], length: f64, width: f64, position: f64) -> f64 {
+    let mut at = 0.0f64;
+    let mut drawn = 0.0f64;
+    for k in kept {
+        let gap = k.start - at;
+        let w = squeezed(gap, width);
+        if position < k.start {
+            return drawn
+                + if gap > 0.0 {
+                    (position - at) * w / gap
+                } else {
+                    0.0
+                };
+        }
+        drawn += w;
+        if position <= k.end {
+            return drawn + (position - k.start);
+        }
+        drawn += k.end - k.start;
+        at = k.end;
+    }
+    let gap = length - at;
+    let w = squeezed(gap, width);
+    drawn
+        + if gap > 0.0 {
+            (position - at) * w / gap
+        } else {
+            position - at
+        }
+}
+
+/// The inverse of [`compress_in`]: the position drawn at `drawn` in the
+/// segment.
+fn expand_in(kept: &[GenomicInterval], length: f64, width: f64, drawn: f64) -> f64 {
+    let mut at = 0.0f64;
+    let mut placed = 0.0f64;
+    for k in kept {
+        let gap = k.start - at;
+        let w = squeezed(gap, width);
+        if drawn < placed + w {
+            return at
+                + if w > 0.0 {
+                    (drawn - placed) * gap / w
+                } else {
+                    0.0
+                };
+        }
+        placed += w;
+        if drawn <= placed + (k.end - k.start) {
+            return k.start + (drawn - placed);
+        }
+        placed += k.end - k.start;
+        at = k.end;
+    }
+    let gap = length - at;
+    let w = squeezed(gap, width);
+    at + if w > 0.0 {
+        (drawn - placed) * gap / w
+    } else {
+        drawn - placed
+    }
 }
 
 /// One row of a stacked genomic axis ([`GenomicAxis::rows`], #668): a
@@ -131,7 +298,8 @@ pub struct DrawnSegment {
     pub index: u32,
     /// Where the segment starts, as a value of the drawn genome coordinate.
     pub start: f64,
-    /// The segment's length in base pairs.
+    /// The segment's drawn length: its length in base pairs, or its
+    /// compressed length on a compressed axis (#670).
     pub length: f64,
 }
 
@@ -172,6 +340,10 @@ pub enum GenomicAxisError {
     Order,
     /// The gap fraction is not in `0..1`.
     GapFraction,
+    /// A kept interval out of order, overlapping another, past its
+    /// segment or empty, no kept interval, or a squeezed fraction not in
+    /// `0..1`.
+    Compress,
     /// Rows with an order too, an empty row, or a row that names an
     /// index past the table or a segment another row names.
     Rows,
@@ -186,6 +358,7 @@ impl GenomicAxis {
             order: None,
             gap_fraction: 0.0,
             rows: None,
+            compress: None,
         }
     }
 
@@ -199,6 +372,55 @@ impl GenomicAxis {
     pub fn with_gap_fraction(mut self, gap_fraction: f64) -> Self {
         self.gap_fraction = gap_fraction;
         self
+    }
+
+    /// Sets [`Self::compress`], for chained construction.
+    pub fn with_compress(mut self, compress: Option<GenomicCompression>) -> Self {
+        self.compress = compress;
+        self
+    }
+
+    /// Where `position` of segment `index` is drawn from the segment's
+    /// start: `position` itself unless the segment is compressed (#670).
+    pub fn compress_position(&self, index: u32, position: f64) -> f64 {
+        match self.compressed(index) {
+            Some((kept, width)) => compress_in(kept, self.raw_length(index), width, position),
+            None => position,
+        }
+    }
+
+    /// The position of segment `index` drawn at `drawn` from its start:
+    /// the inverse of [`Self::compress_position`].
+    pub fn expand_position(&self, index: u32, drawn: f64) -> f64 {
+        match self.compressed(index) {
+            Some((kept, width)) => expand_in(kept, self.raw_length(index), width, drawn),
+            None => drawn,
+        }
+    }
+
+    /// Whether `position` of segment `index` is drawn at full scale: in a
+    /// kept interval, or anywhere in a segment that is not compressed.
+    pub fn is_kept(&self, index: u32, position: f64) -> bool {
+        match self.compressed(index) {
+            Some((kept, _)) => {
+                let at = kept.partition_point(|k| k.end < position);
+                kept.get(at).is_some_and(|k| k.start <= position)
+            }
+            None => true,
+        }
+    }
+
+    /// Segment `index`'s length in base pairs, compressed or not.
+    pub fn segment_length(&self, index: u32) -> f64 {
+        self.raw_length(index)
+    }
+
+    /// Segment `index`'s kept intervals and the squeezed width, when it
+    /// is compressed.
+    fn compressed(&self, index: u32) -> Option<(&[GenomicInterval], f64)> {
+        let compress = self.compress.as_ref()?;
+        let kept = compress.of_segment(index);
+        (!kept.is_empty()).then(|| (kept, compress.squeezed_width()))
     }
 
     /// Sets [`Self::rows`], for chained construction.
@@ -231,6 +453,7 @@ impl GenomicAxis {
             order: Some(drawn.segments.clone()),
             gap_fraction,
             rows: None,
+            compress: self.compress.clone(),
         })
     }
 
@@ -267,6 +490,33 @@ impl GenomicAxis {
                     return Err(GenomicAxisError::Order);
                 }
                 seen[word] |= bit;
+            }
+        }
+        if let Some(compress) = &self.compress {
+            let fraction = compress.squeezed_fraction;
+            if compress.keep.is_empty()
+                || !(fraction.is_finite() && fraction > 0.0 && fraction < 1.0)
+            {
+                return Err(GenomicAxisError::Compress);
+            }
+            let mut previous: Option<&GenomicInterval> = None;
+            for k in compress.keep.iter() {
+                let Some(segment) = self.segments.get(k.segment as usize) else {
+                    return Err(GenomicAxisError::Compress);
+                };
+                let ordered = previous.is_none_or(|p| {
+                    p.segment < k.segment || (p.segment == k.segment && p.end <= k.start)
+                });
+                if !(k.start.is_finite()
+                    && k.end.is_finite()
+                    && k.start >= 0.0
+                    && k.start < k.end
+                    && k.end <= segment.length
+                    && ordered)
+                {
+                    return Err(GenomicAxisError::Compress);
+                }
+                previous = Some(k);
             }
         }
         if let Some(rows) = &self.rows {
@@ -346,7 +596,17 @@ impl GenomicAxis {
         GenomicLayout { count, total, gap }
     }
 
+    /// Segment `index`'s drawn length: its compressed length on a
+    /// compressed axis (#670), else its length.
     fn length_of(&self, index: u32) -> f64 {
+        let length = self.raw_length(index);
+        match self.compressed(index) {
+            Some((kept, width)) => compressed_length(kept, length, width),
+            None => length,
+        }
+    }
+
+    fn raw_length(&self, index: u32) -> f64 {
         self.segments
             .get(index as usize)
             .map_or(0.0, |segment| segment.length)
@@ -420,7 +680,7 @@ impl GenomicAxis {
         }
         self.starts()
             .find(|drawn| drawn.index == segment)
-            .map(|drawn| drawn.start + position)
+            .map(|drawn| drawn.start + self.compress_position(segment, position))
     }
 
     /// The segment and the position in it at drawn genome coordinate `g`:
@@ -438,7 +698,12 @@ impl GenomicAxis {
         self.starts()
             .take_while(|drawn| drawn.start <= g)
             .find(|drawn| g <= drawn.end())
-            .map(|drawn| (drawn.index, g - drawn.start))
+            .map(|drawn| {
+                (
+                    drawn.index,
+                    self.expand_position(drawn.index, g - drawn.start),
+                )
+            })
     }
 }
 
@@ -741,6 +1006,77 @@ mod tests {
         );
         assert!(axis.row_axis(2).is_none());
         assert_eq!(axis.row_count(), 2);
+    }
+
+    /// chr2 (50 bp) keeps 10..20 and 30..35; the squeezed width is 2% of
+    /// the 15 kept bp, 0.3.
+    fn compressed() -> GenomicAxis {
+        axis().with_compress(Some(GenomicCompression::new(vec![
+            GenomicInterval::new(1, 10.0, 20.0),
+            GenomicInterval::new(1, 30.0, 35.0),
+        ])))
+    }
+
+    #[test]
+    fn compression_keeps_intervals_and_squeezes_the_rest() {
+        let axis = compressed();
+        assert_eq!(axis.validate(), Ok(()));
+        let w = 0.3;
+        // chr2's drawn length: 3 squeezed spans and 15 kept bp.
+        let lengths: Vec<f64> = axis.starts().map(|d| d.length).collect();
+        assert!((lengths[1] - (15.0 + 3.0 * w)).abs() < 1e-12, "{lengths:?}");
+        // chr1 and chr3 are not compressed.
+        assert_eq!(lengths[0], 100.0);
+        assert_eq!(lengths[2], 50.0);
+        let start = axis.locate(1, 0.0).unwrap();
+        assert_eq!(start, 100.0);
+        let at = |p: f64| axis.locate(1, p).unwrap() - start;
+        assert!((at(10.0) - w).abs() < 1e-12);
+        assert!((at(15.0) - (w + 5.0)).abs() < 1e-12, "kept at full scale");
+        assert!((at(25.0) - (w + 10.0 + w / 2.0)).abs() < 1e-12, "squeezed");
+        assert!((at(50.0) - (15.0 + 3.0 * w)).abs() < 1e-12);
+        // 0 is also chr1's end, which meets it.
+        for p in [0.5, 5.0, 10.0, 12.5, 20.0, 27.0, 33.0, 42.0, 50.0] {
+            let g = axis.locate(1, p).unwrap();
+            let (segment, back) = axis.resolve(g).unwrap();
+            assert_eq!(segment, 1);
+            assert!((back - p).abs() < 1e-9, "{p} -> {g} -> {back}");
+        }
+        assert!(axis.is_kept(1, 12.0));
+        assert!(!axis.is_kept(1, 25.0));
+        assert!(axis.is_kept(0, 25.0), "chr1 is not compressed");
+    }
+
+    #[test]
+    fn validate_refuses_bad_compression() {
+        let with = |keep: Vec<GenomicInterval>, fraction: f64| {
+            axis()
+                .with_compress(Some(
+                    GenomicCompression::new(keep).with_squeezed_fraction(fraction),
+                ))
+                .validate()
+        };
+        let one = || vec![GenomicInterval::new(1, 10.0, 20.0)];
+        assert_eq!(with(one(), 0.02), Ok(()));
+        for fraction in [0.0, 1.0, f64::NAN] {
+            assert_eq!(with(one(), fraction), Err(GenomicAxisError::Compress));
+        }
+        assert_eq!(with(vec![], 0.02), Err(GenomicAxisError::Compress));
+        for bad in [
+            vec![GenomicInterval::new(1, 20.0, 10.0)],
+            vec![GenomicInterval::new(1, 10.0, 60.0)],
+            vec![GenomicInterval::new(9, 0.0, 1.0)],
+            vec![
+                GenomicInterval::new(1, 10.0, 20.0),
+                GenomicInterval::new(1, 15.0, 25.0),
+            ],
+            vec![
+                GenomicInterval::new(2, 10.0, 20.0),
+                GenomicInterval::new(1, 10.0, 20.0),
+            ],
+        ] {
+            assert_eq!(with(bad, 0.02), Err(GenomicAxisError::Compress));
+        }
     }
 
     #[test]

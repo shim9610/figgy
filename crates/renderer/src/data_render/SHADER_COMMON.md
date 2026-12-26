@@ -3006,11 +3006,31 @@ write_starts` from `GenomicAxis::starts` into mapped memory:
 |---|---|
 | 0 | x segment count (u32 bits), 1.0 |
 | 1 | y segment count (u32 bits), NaN |
-| 2 .. 2 + x count | the x axis' starts as `(hi, lo)`, by table index |
-| 2 + x count .. | the y axis' starts, by table index |
+| 2 | x and y kept record counts (u32 bits), #670 |
+| 3 .. 3 + x count | the x axis' starts as `(hi, lo)`, by table index |
+| 3 + x count .. | the y axis' starts, by table index |
+| after both | the x axis' kept records, then the y axis', 4 pairs each |
 
 A hidden segment's start is NaN, so its rows are invalid samples. An axis
-with a count of 0 is not genomic. The NaN and the 1.0 live in the table
+with a count of 0 is not genomic. On a stacked axis (`GenomicAxis::rows`,
+#668) a segment's start is its place in its own row; nothing else
+changes on the GPU.
+
+**Compression (#670).** A compressed axis (`GenomicAxis::compress`)
+writes kept records after the starts, sorted by segment and start:
+`(segment bits, scale)`, the kept interval's start and end, and where it
+is drawn from its segment's start, each a `(hi, lo)` pair (32 B a
+record). Each compressed segment leads with a zero-length record at 0
+for the span before its first kept interval; `scale` is the squeezed
+span after a record (drawn width over length, `f32`, appearance only).
+`genomic_compress` finds the last record of the row's segment at or
+before its position by binary search (log2 of the record count per call,
+no bound) and places the position at full scale inside the kept interval
+or by `scale` past it; a segment with no record, and every axis with no
+records (`n` 0, read from the header, uniform across a draw), skip it.
+The same placement serves every genomic module, so lines, fills, markers,
+range bars, ribbons, picks and the dash arc scan follow the compression.
+CPU twins: `GenomicAxis::compress_position` and `expand_position`. The NaN and the 1.0 live in the table
 because a browser refuses a NaN constant in WGSL and because the 1.0 must
 not be known to the compiler (below).
 

@@ -169,6 +169,8 @@ pub(in crate::renderer) fn genomic_geometry_equal(left: &AxisOptions, right: &Ax
                     }
                     _ => false,
                 }
+                // A compressed display (#670) moves the data too.
+                && a.compress == b.compress
                 && a.segments.len() == b.segments.len()
                 && a.segments
                     .iter()

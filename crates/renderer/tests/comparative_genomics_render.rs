@@ -20,7 +20,9 @@ use harness::{
 use harness::ShowForPick as _;
 use renderer::config::{DataSelectionsConfig, PickedDataRef, TickVisibility};
 use renderer::data_config::{DataLineStyleConfig, LineFill, PointSizeMap, XySeries};
-use renderer::genomic::{GenomicAxis, GenomicRow, GenomicSegment};
+use renderer::genomic::{
+    GenomicAxis, GenomicCompression, GenomicInterval, GenomicRow, GenomicSegment,
+};
 use renderer::layout::{ChartArea, Rect};
 use renderer::{
     ArcSide, Chart, Color, ColumnSource, Config, DataRenderType, PolarInterpolation, PolarOptions,
@@ -631,4 +633,123 @@ fn a_thousand_stacked_rows_draw() {
     let img = export(&mut r, &chart, &series, 1.0);
     let red = img.rgba.chunks_exact(4).filter(|p| is_red(p)).count();
     assert!(red > 0, "the links draw");
+}
+
+/// The sashimi window with its introns squeezed (#670): chr2's three
+/// exons kept, every other span drawn 10% of the 700 kept bp wide.
+fn compressed_window() -> GenomicAxis {
+    window().with_compress(Some(
+        GenomicCompression::new(vec![
+            GenomicInterval::new(1, 1_100.0, 1_300.0),
+            GenomicInterval::new(1, 1_700.0, 1_900.0),
+            GenomicInterval::new(1, 2_500.0, 2_800.0),
+        ])
+        .with_squeezed_fraction(0.1),
+    ))
+}
+
+/// #670: on a compressed axis the coverage fill, the junction arcs and the
+/// exons' range bars all land through the compression, at 1x and 2x: an
+/// exon keeps its base pairs at full scale, an intron is narrow, and
+/// nothing is drawn where the bare positions would be.
+#[test]
+fn compressed_introns_draw_every_series_through_the_compression() {
+    let mut r = renderer();
+    upload_sashimi(&mut r);
+    add(
+        &mut r,
+        &[
+            ("ex.lane", &vec![90.0; 3]),
+            ("ex.start", &vec![1_100.0, 1_700.0, 2_500.0]),
+            ("ex.end", &vec![1_300.0, 1_900.0, 2_800.0]),
+            ("ex.chr", &vec![1u32; 3]),
+        ],
+    );
+    let genomic = compressed_window();
+    let mut config = sashimi_config();
+    config.bottom_x.min = genomic.locate(1, 1_000.0).unwrap();
+    config.bottom_x.max = genomic.locate(1, 3_000.0).unwrap();
+    config.bottom_x.genomic = Some(genomic.clone());
+    config.set_bar_groups(Some(
+        renderer::data_config::BarGroups::new()
+            .with_direction(renderer::data_config::CategoryBarDirection::Horizontal)
+            .with_group_width(4.0)
+            .with_bar_gap(0.0),
+    ));
+    let chart = Chart::new(config);
+    let mut series = sashimi_series().to_vec();
+    series.push(
+        SeriesConfig::new(
+            "exons",
+            "ex.lane",
+            "ex.end",
+            DataRenderType::RangeBars(
+                renderer::data_config::RangeBarSeries::new(GREEN, "ex.start")
+                    .with_slot_width(Some(1.0)),
+            ),
+        )
+        .with_x_segment_column(Some("ex.chr".into())),
+    );
+    // An exon keeps its 200 bp; the 400 bp intron after it is 70 wide.
+    let exon = genomic.locate(1, 1_300.0).unwrap() - genomic.locate(1, 1_100.0).unwrap();
+    let intron = genomic.locate(1, 1_700.0).unwrap() - genomic.locate(1, 1_300.0).unwrap();
+    assert!((exon - 200.0).abs() < 1e-9 && (intron - 70.0).abs() < 1e-9);
+    for scale in [1.0f32, 2.0] {
+        let s = f64::from(scale);
+        let img = export(&mut r, &chart, &series, scale);
+        save(&format!("sashimi-compressed-{scale}x"), &img);
+        let px = |p: f64, y: f64| {
+            pixel_at(
+                &img,
+                data_to_px(&chart, genomic.locate(1, p).unwrap(), y, s),
+            )
+        };
+        // Each exon's coverage and bar, at its compressed place.
+        for p in [1_200.0, 1_800.0, 2_650.0] {
+            assert!(is_red(&px(p, 20.0)[..]), "coverage at {p}, {scale}x");
+            assert!(is_green(&px(p, 90.0)[..]), "exon bar at {p}, {scale}x");
+        }
+        // The squeezed intron between two exons carries no bar.
+        assert!(!is_green(&px(1_500.0, 90.0)[..]), "intron at {scale}x");
+        // The first junction's arc, from 1,300 to 1,700 on its baseline,
+        // peaks over its compressed middle.
+        let (donor, acceptor, base) = JUNCTIONS[0];
+        let p = data_to_px(&chart, genomic.locate(1, donor).unwrap(), base, s);
+        let q = data_to_px(&chart, genomic.locate(1, acceptor).unwrap(), base, s);
+        let lift = 0.75 * f64::from(CURVATURE) * (q.0 - p.0).abs();
+        assert!(
+            is_blue(&pixel_at(&img, ((p.0 + q.0) / 2.0, p.1 - lift))[..]),
+            "arc at {scale}x"
+        );
+        // Without the compression the third exon would be far right of
+        // where it is drawn; there is no bar there.
+        let bare = window().locate(1, 2_650.0).unwrap();
+        if bare < chart.config().bottom_x.max {
+            let at = data_to_px(&chart, bare, 90.0, s);
+            assert!(!is_green(&pixel_at(&img, at)[..]), "bare place at {scale}x");
+        }
+    }
+}
+
+/// #670: the ticks inside a compressed segment stand only in kept
+/// intervals and print base pairs, and a compressed axis survives a JSON
+/// round trip.
+#[test]
+fn compressed_ticks_print_base_pairs_and_round_trip() {
+    let genomic = compressed_window();
+    let mut config = sashimi_config();
+    config.bottom_x.min = genomic.locate(1, 1_000.0).unwrap();
+    config.bottom_x.max = genomic.locate(1, 3_000.0).unwrap();
+    config.bottom_x.genomic = Some(genomic.clone());
+    let ticks: Vec<f64> = renderer::tick::major_ticks(&config.bottom_x).collect();
+    assert!(!ticks.is_empty());
+    let start = genomic.locate(1, 0.0).unwrap();
+    for t in ticks {
+        let position = genomic.expand_position(1, t - start);
+        assert!(genomic.is_kept(1, position), "tick at {position} bp");
+    }
+    let json = serde_json::to_string(&config).unwrap();
+    assert!(json.contains("\"compress\""));
+    let back: Config = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, config);
 }

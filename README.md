@@ -136,6 +136,7 @@ images are actual native renderer output. GIFs show exported animation frames.
 </tr>
 <tr>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#linear-synteny-plot"><img src="crates/renderer/assets/thumbs/gallery-linear-synteny.png" alt="Three genomes stacked as rows with syntenic blocks between them" width="160"></a><br><sub>Linear synteny</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#sashimi-plot-with-compressed-introns"><img src="crates/renderer/assets/thumbs/gallery-sashimi-compressed.png" alt="Sashimi plot of a gene with its introns compressed" width="160"></a><br><sub>Compressed sashimi</sub></td>
 </tr>
 </table>
 

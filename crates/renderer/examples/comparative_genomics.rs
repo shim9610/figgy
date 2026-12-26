@@ -15,6 +15,9 @@
 //! - `gallery-sashimi.png`: RNA-seq coverage of one gene in two conditions,
 //!   splice junctions as arcs whose width follows the junction's read
 //!   count, over the gene's exons.
+//! - `gallery-sashimi-compressed.png`: the same plot with the introns
+//!   compressed (`GenomicAxis::compress`, #670): the exons at full scale,
+//!   each intron narrow.
 //!
 //! The host computes every value read as data (CLAUDE.md rule 1): the
 //! blocks and their anchors, the coverage per bin, the junctions and their
@@ -27,7 +30,9 @@ use renderer::data_config::{
     BarGroups, CategoryBarDirection, DataLineStyleConfig, DataRenderType, DataScatterStyleConfig,
     LineFill, PointSizeMap, RangeBarSeries, ScatterShape, XySeries,
 };
-use renderer::genomic::{GenomicAxis, GenomicRow, GenomicSegment};
+use renderer::genomic::{
+    GenomicAxis, GenomicCompression, GenomicInterval, GenomicRow, GenomicSegment,
+};
 use renderer::{
     ArcSide, CellRef, Chart, Color, ExportOptions, ExportSource, PolarInterpolation, PolarOptions,
     Renderer, RibbonEnd, RibbonLane, RibbonMode, RibbonOutline, RibbonSeries, SeriesConfig,
@@ -613,14 +618,14 @@ fn condition_series(k: usize, color: (u8, u8, u8)) -> [SeriesConfig; 2] {
 
 /// The sashimi plot: a coverage panel per condition with its junction
 /// arcs, over the gene's exons.
-fn sashimi(r: &mut Renderer, out: &Path) -> Result {
+/// Register both conditions and the gene model once; returns the y axis'
+/// top both sashimi views share.
+fn register_sashimi(r: &mut Renderer) -> Result<f64> {
     let mut rng = Rng(0x2545_F491_4F6C_DD1D);
-    let colors = [(178, 34, 34), (30, 100, 170)];
     let tops = [
         register_condition(r, 0, &mut rng)?,
         register_condition(r, 1, &mut rng)?,
     ];
-    let top = tops[0].max(tops[1]) * 2.0;
     r.add_column("gene.lane", &vec![0.0; EXONS.len()])?;
     r.add_column("gene.start", &EXONS.map(|e| e.0).to_vec())?;
     r.add_column("gene.end", &EXONS.map(|e| e.1).to_vec())?;
@@ -628,8 +633,25 @@ fn sashimi(r: &mut Renderer, out: &Path) -> Result {
     r.add_column("intron.x", &[EXONS[0].0, EXONS[6].1].to_vec())?;
     r.add_column("intron.y", &[0.0f64, 0.0].to_vec())?;
     r.add_column("intron.chr", &[GENE_CHR, GENE_CHR].to_vec())?;
+    Ok(tops[0].max(tops[1]) * 2.0)
+}
 
-    let axis = one_genome(&GENOME_A);
+/// The sashimi plot of the gene on A3; with `compress`, its introns
+/// squeezed (#670): every exon keeps its base pairs at full scale and
+/// every intron (and each flank) is drawn 3% of the exons' length wide.
+/// The same columns draw both: compression is the axis' display.
+fn sashimi(r: &mut Renderer, top: f64, compress: bool, out: &Path) -> Result {
+    let colors = [(178, 34, 34), (30, 100, 170)];
+    let mut axis = one_genome(&GENOME_A);
+    if compress {
+        let keep: Vec<GenomicInterval> = EXONS
+            .iter()
+            .map(|&(start, end)| GenomicInterval::new(GENE_CHR, start, end))
+            .collect();
+        axis = axis.with_compress(Some(
+            GenomicCompression::new(keep).with_squeezed_fraction(0.03),
+        ));
+    }
     let from = axis
         .locate(GENE_CHR, EXONS[0].0 - FLANK)
         .ok_or("A3 is drawn")?;
@@ -650,7 +672,12 @@ fn sashimi(r: &mut Renderer, out: &Path) -> Result {
         chart.set_y_range(0.0, top);
         chart
     };
-    let mut chart = panel(0, 300, "Control").with_title("Sashimi plot of a gene on A3");
+    let title = if compress {
+        "Sashimi plot of a gene on A3, introns compressed"
+    } else {
+        "Sashimi plot of a gene on A3"
+    };
+    let mut chart = panel(0, 300, "Control").with_title(title);
     let mut series = Vec::new();
     series.extend(condition_series(0, colors[0]));
     let knockdown = panel(300, 300, "Knockdown");
@@ -705,7 +732,12 @@ fn sashimi(r: &mut Renderer, out: &Path) -> Result {
     track.link_x = Some(CellRef::Parent);
     chart.config_mut().subplots.push(track);
     chart.fit_layout();
-    save(r, &chart, &series, &out.join("gallery-sashimi.png"))
+    let name = if compress {
+        "gallery-sashimi-compressed.png"
+    } else {
+        "gallery-sashimi.png"
+    };
+    save(r, &chart, &series, &out.join(name))
 }
 
 fn save(r: &mut Renderer, chart: &Chart, series: &[SeriesConfig], path: &Path) -> Result {
@@ -728,6 +760,8 @@ fn main() -> Result {
     synteny_circos(&mut r, &blocks, &out)?;
     linear_synteny(&mut r, &out)?;
     dot_plot(&mut r, &blocks, &out)?;
-    sashimi(&mut r, &out)?;
+    let top = register_sashimi(&mut r)?;
+    sashimi(&mut r, top, false, &out)?;
+    sashimi(&mut r, top, true, &out)?;
     Ok(())
 }

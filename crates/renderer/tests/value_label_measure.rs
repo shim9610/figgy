@@ -38,7 +38,8 @@
 //! dashed line of 4,096 samples filled to a baseline on a linear x and on a
 //! genomic x of four segments; `genes-linear` and `genes-genomic` 1,000
 //! horizontal range bars with whiskers on four tracks, on the same two x
-//! axes. `ribbon-bands`, `ribbon-genomic`, `ribbon-chords` and
+//! axes; `track-compressed` (#670) the genomic track with two kept
+//! intervals in each segment and the rest squeezed. `ribbon-bands`, `ribbon-genomic`, `ribbon-chords` and
 //! `ribbon-arcs` (#649) are 1,000 ribbons: bands between two lanes on a
 //! linear and on a genomic x, chords on a polar chart, and dashed arcs
 //! over one lane.
@@ -451,15 +452,29 @@ fn genomic_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) 
     use renderer::data_config::{DataLineStyleConfig, RangeBarSeries, XySeries};
     use renderer::genomic::{GenomicAxis, GenomicSegment};
     use renderer::line::LineStylePreset;
-    let genomic = name.ends_with("-genomic");
+    let compressed = name.ends_with("-compressed");
+    let genomic = name.ends_with("-genomic") || compressed;
     config.bottom_x.min = 0.0;
     config.bottom_x.max = 10.0;
     if genomic {
-        let axis = GenomicAxis::new(
+        let mut axis = GenomicAxis::new(
             (1..=4)
                 .map(|i| GenomicSegment::new(format!("chr{i}"), 2.5))
                 .collect::<Vec<_>>(),
         );
+        // #670: two kept intervals in each segment, the rest squeezed.
+        if compressed {
+            use renderer::genomic::{GenomicCompression, GenomicInterval};
+            let keep: Vec<GenomicInterval> = (0..4u32)
+                .flat_map(|s| {
+                    [
+                        GenomicInterval::new(s, 0.2, 0.8),
+                        GenomicInterval::new(s, 1.4, 2.0),
+                    ]
+                })
+                .collect();
+            axis = axis.with_compress(Some(GenomicCompression::new(keep)));
+        }
         (config.bottom_x.min, config.bottom_x.max) = axis.full_range();
         config.bottom_x.genomic = Some(axis);
     }
@@ -800,9 +815,8 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         }
         "xy-linear" | "xy-probability" => xy(name, base_config()),
         "cells" => cells(base_config()),
-        "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" => {
-            genomic_scene(name, base_config())
-        }
+        "track-linear" | "track-genomic" | "track-compressed" | "genes-linear"
+        | "genes-genomic" => genomic_scene(name, base_config()),
         #[cfg(feature = "ribbon")]
         "ribbon-bands" | "ribbon-genomic" | "ribbon-chords" | "ribbon-arcs" => {
             ribbon_scene(name, base_config())

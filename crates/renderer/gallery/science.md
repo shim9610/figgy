@@ -238,6 +238,18 @@ RNA-seq coverage of one gene in two conditions (#670): the splice junctions are 
 
 **Run:** `cargo run --locked --release -p figgy-renderer --example comparative_genomics -- target/comparative-genomics`
 
+## Sashimi plot with compressed introns
+
+<a href="../examples/comparative_genomics.rs"><img src="../assets/gallery-sashimi-compressed.png" alt="Sashimi plot of a gene with its introns compressed" width="760"></a>
+
+The same sashimi plot with the gene's introns compressed (#670): the axis keeps each exon at full scale and draws every intron and flank at 3% of the exons' length. The columns are the same; the ticks print base pairs in the exons.
+
+**Code:** [comparative_genomics.rs](../examples/comparative_genomics.rs), `sashimi`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example comparative_genomics -- target/comparative-genomics`
+
 ## Sankey diagram
 
 <a href="../examples/flow_charts.rs"><img src="../assets/gallery-sankey.png" alt="Sankey diagram of haematopoietic differentiation" width="760"></a>
