@@ -83,11 +83,20 @@ impl RadialCache {
         physical: (u32, u32),
         window: crate::layout::Rect,
     ) -> crate::layout::Rect {
-        let style = &chart.style;
-        let lift = f64::from(style.hover_lift.max(0.0))
-            * f64::from(style.tilt_degrees.to_radians().sin().abs())
-            * f64::from(physical.0.max(physical.1))
-            / 2.0;
+        // The largest lift over every node, each by its own style, as the
+        // layout reads it per slice.
+        let lift_of = |style: &model::RadialStyle| {
+            f64::from(style.hover_lift.max(0.0))
+                * f64::from(style.tilt_degrees.to_radians().sin().abs())
+        };
+        let most = (0..chart.group_count())
+            .flat_map(|group| {
+                (0..chart.group_len(group))
+                    .filter_map(move |index| chart.slice(model::RadialTarget { group, index }))
+            })
+            .map(|s| lift_of(s.style.as_ref().unwrap_or(&chart.style)))
+            .fold(lift_of(&chart.style), f64::max);
+        let lift = most * f64::from(physical.0.max(physical.1)) / 2.0;
         if !(lift > 0.0) {
             return window;
         }

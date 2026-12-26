@@ -365,6 +365,19 @@ fn a_lifted_inside_label_at_the_windows_edge_draws_whole() {
                 .with_hover_lift(0.15),
         );
     c.format_labels();
+    lifted_label_matches(&mut r, &c);
+    // A slice that lifts by its own style, on a chart that cannot.
+    c.style = c.style.clone().with_hover_lift(0.0);
+    c.slices[0].style = Some(
+        RadialStyle::new()
+            .with_tilt_degrees(50.0)
+            .with_hover_lift(0.15),
+    );
+    lifted_label_matches(&mut r, &c);
+}
+
+fn lifted_label_matches(r: &mut RadialCache, c: &RadialChart) {
+    let mut c = c.clone();
     c.interaction.hovered = Some(RadialTarget { group: 0, index: 0 });
     c.interaction.hover_progress = 1.0;
     for scale in [1.0, 2.0] {
