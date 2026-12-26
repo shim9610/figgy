@@ -1997,7 +1997,14 @@ export interface FiggyArrowStyle {
     line: FiggyAnnotationLineStyle;
     head_length: number;
     head_width: number;
+    /** The end at `to` (#830); `"Filled"` when omitted. */
+    head?: FiggyArrowHead;
+    /** The end at `from` (#830); `"None"` when omitted. */
+    tail?: FiggyArrowHead;
 }
+
+/** An arrow end (#830). */
+export type FiggyArrowHead = "Filled" | "Open" | "Barbed" | "Round" | "Flat" | "None";
 
 export interface FiggyBoxStyle {
     fill: FiggyColor;
