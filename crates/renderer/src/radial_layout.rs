@@ -1142,6 +1142,8 @@ fn emit_legend(chart: &RadialChart, f: &Frame, sink: &mut dyn Sink) {
         (offset[0], offset[1]),
         &FrameMeasure { scale: f.scale },
         sink,
+        // The radial frame places in logical pixels; its sink scales them.
+        1.0,
     );
 }
 

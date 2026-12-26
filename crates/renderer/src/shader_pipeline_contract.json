@@ -6077,7 +6077,7 @@
         "layout": 11
       },
       "kind": "compute",
-      "source": "d57e9d3148120657"
+      "source": "7ccdb70c458cee93"
     },
     {
       "descriptor": {
@@ -6089,7 +6089,7 @@
         "layout": 11
       },
       "kind": "compute",
-      "source": "d57e9d3148120657"
+      "source": "7ccdb70c458cee93"
     },
     {
       "descriptor": {
@@ -6101,7 +6101,7 @@
         "layout": 11
       },
       "kind": "compute",
-      "source": "d57e9d3148120657"
+      "source": "7ccdb70c458cee93"
     },
     {
       "descriptor": {
@@ -6113,7 +6113,7 @@
         "layout": 11
       },
       "kind": "compute",
-      "source": "d57e9d3148120657"
+      "source": "7ccdb70c458cee93"
     },
     {
       "descriptor": {
@@ -6197,7 +6197,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -6209,7 +6209,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -6221,7 +6221,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -6233,7 +6233,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -6245,7 +6245,7 @@
         "layout": "auto"
       },
       "kind": "compute",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -6341,7 +6341,19 @@
         "layout": 57
       },
       "kind": "compute",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
+          "entryPoint": "pick_field_cell_style"
+        },
+        "label": "figgy field cell style data pick pipeline",
+        "layout": 57
+      },
+      "kind": "compute",
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -6353,7 +6365,7 @@
         "layout": 57
       },
       "kind": "compute",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -6665,7 +6677,7 @@
         "layout": 50
       },
       "kind": "compute",
-      "source": "8e488d291e3259ba"
+      "source": "fa36ec290a10f65e"
     },
     {
       "descriptor": {
@@ -6737,7 +6749,7 @@
         "layout": 50
       },
       "kind": "compute",
-      "source": "8e488d291e3259ba"
+      "source": "fa36ec290a10f65e"
     },
     {
       "descriptor": {
@@ -7001,7 +7013,7 @@
         "layout": 42
       },
       "kind": "compute",
-      "source": "038feac7359abe22"
+      "source": "049040cee6516107"
     },
     {
       "descriptor": {
@@ -7013,7 +7025,7 @@
         "layout": 38
       },
       "kind": "compute",
-      "source": "504d4e22ee0cccd1"
+      "source": "6a6d87eb187f44a6"
     },
     {
       "descriptor": {
@@ -7025,7 +7037,7 @@
         "layout": 38
       },
       "kind": "compute",
-      "source": "504d4e22ee0cccd1"
+      "source": "6a6d87eb187f44a6"
     },
     {
       "descriptor": {
@@ -7037,7 +7049,7 @@
         "layout": 38
       },
       "kind": "compute",
-      "source": "504d4e22ee0cccd1"
+      "source": "6a6d87eb187f44a6"
     },
     {
       "descriptor": {
@@ -7049,7 +7061,7 @@
         "layout": 38
       },
       "kind": "compute",
-      "source": "504d4e22ee0cccd1"
+      "source": "6a6d87eb187f44a6"
     },
     {
       "descriptor": {
@@ -7061,7 +7073,7 @@
         "layout": 38
       },
       "kind": "compute",
-      "source": "504d4e22ee0cccd1"
+      "source": "6a6d87eb187f44a6"
     },
     {
       "descriptor": {
@@ -7073,7 +7085,7 @@
         "layout": 38
       },
       "kind": "compute",
-      "source": "504d4e22ee0cccd1"
+      "source": "6a6d87eb187f44a6"
     },
     {
       "descriptor": {
@@ -7085,7 +7097,7 @@
         "layout": 38
       },
       "kind": "compute",
-      "source": "504d4e22ee0cccd1"
+      "source": "6a6d87eb187f44a6"
     },
     {
       "descriptor": {
@@ -7097,7 +7109,7 @@
         "layout": 38
       },
       "kind": "compute",
-      "source": "504d4e22ee0cccd1"
+      "source": "6a6d87eb187f44a6"
     },
     {
       "descriptor": {
@@ -7109,7 +7121,7 @@
         "layout": 38
       },
       "kind": "compute",
-      "source": "504d4e22ee0cccd1"
+      "source": "6a6d87eb187f44a6"
     },
     {
       "descriptor": {
@@ -7121,7 +7133,7 @@
         "layout": 42
       },
       "kind": "compute",
-      "source": "ba848ad5dd82a1dd"
+      "source": "b9ecba09b7438ab6"
     },
     {
       "descriptor": {
@@ -7133,7 +7145,7 @@
         "layout": 28
       },
       "kind": "compute",
-      "source": "30a6c662c01eea06"
+      "source": "2f5d134668f27091"
     },
     {
       "descriptor": {
@@ -7145,7 +7157,7 @@
         "layout": 28
       },
       "kind": "compute",
-      "source": "30a6c662c01eea06"
+      "source": "2f5d134668f27091"
     },
     {
       "descriptor": {
@@ -7157,7 +7169,7 @@
         "layout": 42
       },
       "kind": "compute",
-      "source": "038feac7359abe22"
+      "source": "049040cee6516107"
     },
     {
       "descriptor": {
@@ -7169,7 +7181,7 @@
         "layout": 42
       },
       "kind": "compute",
-      "source": "8281533d78b0bdc4"
+      "source": "0a38f4047a2fe484"
     },
     {
       "descriptor": {
@@ -7181,7 +7193,7 @@
         "layout": 38
       },
       "kind": "compute",
-      "source": "504d4e22ee0cccd1"
+      "source": "6a6d87eb187f44a6"
     },
     {
       "descriptor": {
@@ -7193,7 +7205,7 @@
         "layout": 38
       },
       "kind": "compute",
-      "source": "504d4e22ee0cccd1"
+      "source": "6a6d87eb187f44a6"
     },
     {
       "descriptor": {
@@ -7205,7 +7217,7 @@
         "layout": 42
       },
       "kind": "compute",
-      "source": "ba848ad5dd82a1dd"
+      "source": "b9ecba09b7438ab6"
     },
     {
       "descriptor": {
@@ -7217,7 +7229,7 @@
         "layout": 38
       },
       "kind": "compute",
-      "source": "504d4e22ee0cccd1"
+      "source": "6a6d87eb187f44a6"
     },
     {
       "descriptor": {
@@ -7229,7 +7241,7 @@
         "layout": 38
       },
       "kind": "compute",
-      "source": "504d4e22ee0cccd1"
+      "source": "6a6d87eb187f44a6"
     },
     {
       "descriptor": {
@@ -7516,7 +7528,7 @@
         }
       },
       "kind": "render",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -7567,7 +7579,7 @@
         }
       },
       "kind": "render",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -7606,7 +7618,7 @@
         }
       },
       "kind": "render",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -7657,7 +7669,7 @@
         }
       },
       "kind": "render",
-      "source": "8e488d291e3259ba"
+      "source": "fa36ec290a10f65e"
     },
     {
       "descriptor": {
@@ -7708,7 +7720,7 @@
         }
       },
       "kind": "render",
-      "source": "8e488d291e3259ba"
+      "source": "fa36ec290a10f65e"
     },
     {
       "descriptor": {
@@ -7747,7 +7759,7 @@
         }
       },
       "kind": "render",
-      "source": "8e488d291e3259ba"
+      "source": "fa36ec290a10f65e"
     },
     {
       "descriptor": {
@@ -7798,7 +7810,7 @@
         }
       },
       "kind": "render",
-      "source": "850f13ceb675dac1"
+      "source": "a7962a89245aef45"
     },
     {
       "descriptor": {
@@ -7849,7 +7861,7 @@
         }
       },
       "kind": "render",
-      "source": "850f13ceb675dac1"
+      "source": "a7962a89245aef45"
     },
     {
       "descriptor": {
@@ -7900,7 +7912,7 @@
         }
       },
       "kind": "render",
-      "source": "02b856e782dd7ad7"
+      "source": "170212b101c69ed3"
     },
     {
       "descriptor": {
@@ -7951,7 +7963,7 @@
         }
       },
       "kind": "render",
-      "source": "02b856e782dd7ad7"
+      "source": "170212b101c69ed3"
     },
     {
       "descriptor": {
@@ -7990,7 +8002,7 @@
         }
       },
       "kind": "render",
-      "source": "850f13ceb675dac1"
+      "source": "a7962a89245aef45"
     },
     {
       "descriptor": {
@@ -8029,7 +8041,7 @@
         }
       },
       "kind": "render",
-      "source": "02b856e782dd7ad7"
+      "source": "170212b101c69ed3"
     },
     {
       "descriptor": {
@@ -11777,7 +11789,7 @@
         }
       },
       "kind": "render",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -11823,7 +11835,7 @@
         }
       },
       "kind": "render",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -11869,7 +11881,7 @@
         }
       },
       "kind": "render",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -11915,7 +11927,7 @@
         }
       },
       "kind": "render",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -11961,7 +11973,7 @@
         }
       },
       "kind": "render",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -12007,7 +12019,7 @@
         }
       },
       "kind": "render",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -12053,7 +12065,7 @@
         }
       },
       "kind": "render",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -12099,7 +12111,99 @@
         }
       },
       "kind": "render",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_field_cell_style",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy field cell style pipeline",
+        "layout": 30,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_main"
+        }
+      },
+      "kind": "render",
+      "source": "c4038b4489d00cc1"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_field_cell_style",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy field cell style pipeline",
+        "layout": 30,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_main"
+        }
+      },
+      "kind": "render",
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -16305,7 +16409,7 @@
         }
       },
       "kind": "render",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -16351,7 +16455,7 @@
         }
       },
       "kind": "render",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -25859,7 +25963,7 @@
         }
       },
       "kind": "render",
-      "source": "850f13ceb675dac1"
+      "source": "a7962a89245aef45"
     },
     {
       "descriptor": {
@@ -25905,7 +26009,7 @@
         }
       },
       "kind": "render",
-      "source": "850f13ceb675dac1"
+      "source": "a7962a89245aef45"
     },
     {
       "descriptor": {
@@ -25951,7 +26055,7 @@
         }
       },
       "kind": "render",
-      "source": "02b856e782dd7ad7"
+      "source": "170212b101c69ed3"
     },
     {
       "descriptor": {
@@ -25997,7 +26101,7 @@
         }
       },
       "kind": "render",
-      "source": "02b856e782dd7ad7"
+      "source": "170212b101c69ed3"
     },
     {
       "descriptor": {
@@ -26973,7 +27077,7 @@
         }
       },
       "kind": "render",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -27019,7 +27123,7 @@
         }
       },
       "kind": "render",
-      "source": "74afd071697d3df1"
+      "source": "c4038b4489d00cc1"
     },
     {
       "descriptor": {
@@ -27801,7 +27905,7 @@
         }
       },
       "kind": "render",
-      "source": "8e488d291e3259ba"
+      "source": "fa36ec290a10f65e"
     },
     {
       "descriptor": {
@@ -27847,7 +27951,7 @@
         }
       },
       "kind": "render",
-      "source": "8e488d291e3259ba"
+      "source": "fa36ec290a10f65e"
     },
     {
       "descriptor": {
@@ -27893,7 +27997,7 @@
         }
       },
       "kind": "render",
-      "source": "8e488d291e3259ba"
+      "source": "fa36ec290a10f65e"
     },
     {
       "descriptor": {
@@ -27939,7 +28043,7 @@
         }
       },
       "kind": "render",
-      "source": "8e488d291e3259ba"
+      "source": "fa36ec290a10f65e"
     },
     {
       "descriptor": {
@@ -27985,7 +28089,7 @@
         }
       },
       "kind": "render",
-      "source": "8e488d291e3259ba"
+      "source": "fa36ec290a10f65e"
     },
     {
       "descriptor": {
@@ -28031,7 +28135,7 @@
         }
       },
       "kind": "render",
-      "source": "8e488d291e3259ba"
+      "source": "fa36ec290a10f65e"
     },
     {
       "descriptor": {

@@ -396,6 +396,7 @@ fn pictures_draw_what_the_canvas_draws_and_a_pan_keeps_them() {
             &scaled,
             None,
             crate::layout::SnapGuides::NONE,
+            scale,
         );
         let raster = crate::annotation::rasterize(&request).unwrap();
         let mut marks = LayerMarks::default();
@@ -425,6 +426,7 @@ fn pictures_draw_what_the_canvas_draws_and_a_pan_keeps_them() {
             config,
             None,
             crate::layout::SnapGuides::NONE,
+            1.0,
         );
         crate::annotation::place_marks(&request, marks, gpu, true, &mut |_| Ok(())).unwrap();
     };

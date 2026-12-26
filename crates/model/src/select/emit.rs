@@ -290,7 +290,7 @@ pub(crate) fn emit_legend(
         width: da.width as f32,
         height: da.height as f32,
     };
-    emit_legend_in(lg, area, (lg.offset_x, lg.offset_y), measure, sink);
+    emit_legend_in(lg, area, (lg.offset_x, lg.offset_y), measure, sink, scale);
 }
 
 /// The one placement of a legend box: `legend` in its corner of `area`
@@ -298,14 +298,16 @@ pub(crate) fn emit_legend(
 /// fill and border, then the content, whose first baseline sits `ascent`
 /// below the padded top-left corner. A Cartesian chart passes its data area
 /// and the legend's own offsets; the radial chart its canvas and the
-/// legend's offset in its decorations (#825). Places nothing for a hidden or
-/// empty legend.
+/// legend's offset in its decorations (#825). The border is one logical
+/// pixel times `scale`, the scale `area`'s pixels carry (#860). Places
+/// nothing for a hidden or empty legend.
 pub fn emit_legend_in(
     legend: &crate::legend::Legend,
     area: RectF,
     offset: (f32, f32),
     measure: &dyn MeasureText,
     sink: &mut dyn Sink,
+    scale: f32,
 ) {
     let lg = legend;
     if !lg.visible || lg.content.segments.is_empty() {
