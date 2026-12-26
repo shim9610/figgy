@@ -728,6 +728,34 @@ impl FiggyPage {
         self.renderer.web_remove_tree(id)
     }
 
+    /// Register or replace the flow column `id` (#678, #677): one row per
+    /// link, its source node `from[i]`, its target node `to[i]` and its
+    /// `weight[i]` (finite, not negative). A Sankey or chord diagram's
+    /// node and link series name this column in their `flow`.
+    ///
+    /// Arrays of different lengths, an empty array or a bad weight are
+    /// errors and nothing is registered. wasm-bindgen copies the JS arrays
+    /// into wasm memory for the call; the renderer reads them once while
+    /// it lays the links out and drops them when the call returns.
+    /// Resident only, as `registerRecord`.
+    #[wasm_bindgen(js_name = registerFlow)]
+    pub fn register_flow(
+        &mut self,
+        id: &str,
+        from: js_sys::Uint32Array,
+        to: js_sys::Uint32Array,
+        weight: js_sys::Float64Array,
+    ) -> Result<(), JsValue> {
+        self.renderer.web_register_flow(id, from, to, weight)
+    }
+
+    /// Unregister the flow column `id` and free its GPU memory. Returns
+    /// `true` when it existed.
+    #[wasm_bindgen(js_name = removeFlow)]
+    pub fn remove_flow(&mut self, id: &str) -> Result<bool, JsValue> {
+        self.renderer.web_remove_flow(id)
+    }
+
     /// Register or replace the fish column `id` (#674): one row per clone,
     /// in pre-order (every clone before its descendants), each row
     /// `times + 1` values: the row of its parent or `0xFFFFFFFF`

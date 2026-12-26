@@ -323,6 +323,7 @@ impl Renderer {
         display_config: &Config,
         ink_view: Option<&ChartView>,
         request: GpuPickRequest,
+        series: &[SeriesConfig],
         cfg: &SeriesConfig,
         paint_order: u32,
         data_series: &mut Vec<crate::gpu_data_pick::GpuDataPickSeries>,
@@ -333,8 +334,10 @@ impl Renderer {
             &self.category_bar_data_bgl,
             &self.per_point_style_map_bgl,
             self.pool.buffer(),
+            &self.pool,
             display_config,
             cfg,
+            &|id| series.iter().find(|s| s.series_id == id),
             request.display_scale,
             |id| {
                 self.pool
@@ -358,6 +361,7 @@ impl Renderer {
                     data: ribbon.data,
                     rows: ribbon.count,
                     genomic,
+                    flow: crate::renderer::device::ribbon_is_flow(cfg),
                 },
             });
         }

@@ -22,6 +22,9 @@ pub(in crate::renderer) trait ColumnRegistration {
     /// `id` is not one. Tree columns are resident only.
     fn tree_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TreeStats>;
 
+    /// The nodes resident flow column `id` names (#678); `None` when `id`
+    /// is not one. Flow columns are resident only.
+    fn flow_nodes(&self, id: &str) -> Option<u32>;
     /// The statistics of resident fish column `id` (#674); `None` when `id`
     /// is not one. Fish columns are resident only.
     fn fish_stats(&self, id: &str) -> Option<crate::data_render::column_pool::FishStats>;
@@ -63,6 +66,10 @@ impl ColumnRegistration for ColumnPool {
         ColumnPool::tree_stats(self, id)
     }
 
+    fn flow_nodes(&self, id: &str) -> Option<u32> {
+        self.flow(id).map(|flow| flow.stats().nodes)
+    }
+
     fn fish_stats(&self, id: &str) -> Option<crate::data_render::column_pool::FishStats> {
         ColumnPool::fish_stats(self, id)
     }
@@ -96,6 +103,10 @@ impl ColumnRegistration for (&ColumnPool, &HashMap<ColumnId, RegisteredStreamCol
 
     fn tree_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TreeStats> {
         self.0.tree_stats(id)
+    }
+
+    fn flow_nodes(&self, id: &str) -> Option<u32> {
+        self.0.flow_nodes(id)
     }
 
     fn fish_stats(&self, id: &str) -> Option<crate::data_render::column_pool::FishStats> {

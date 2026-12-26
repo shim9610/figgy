@@ -22,6 +22,11 @@ pub use transform::*;
 mod genomic;
 #[cfg(feature = "genomic")]
 pub use genomic::*;
+/// Without `genomic` no axis compresses (#670).
+#[cfg(not(feature = "genomic"))]
+pub(crate) fn genomic_compressed(_config: &model::Config) -> bool {
+    false
+}
 mod style;
 pub use style::*;
 mod value_map;
@@ -75,8 +80,8 @@ mod stream_point_style_tests;
 pub mod vector;
 pub use column_pool::{
     AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnId, ColumnPool, DefragPolicy,
-    FishSource, GpuAllocCtx, GrowthPolicy, MAX_RECORD_FIELDS, RaggedSource, RecordSchema,
-    RecordSource, RowSetSource, TREE_ROOT, TreeSource, TriangleSource,
+    FishSource, FlowSource, FlowStats, GpuAllocCtx, GrowthPolicy, MAX_RECORD_FIELDS, RaggedSource,
+    RecordSchema, RecordSource, RowSetSource, TREE_ROOT, TreeSource, TriangleSource,
 };
 #[cfg(feature = "test-internals")]
 pub use column_pool::{
@@ -84,7 +89,7 @@ pub use column_pool::{
     RowSetRef, RowSetStats, TreeRef, TreeStats, TriangleRef, TriangleStats,
 };
 pub(crate) use column_pool::{
-    ColumnStaging, ColumnStagingError, RaggedId, RecordId, TreeId, TriangleId,
+    ColumnStaging, ColumnStagingError, FlowId, RaggedId, RecordId, TreeId, TriangleId,
 };
 
 // Instance, adapter, surface, and device setup.

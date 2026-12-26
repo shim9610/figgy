@@ -374,6 +374,106 @@ impl Renderer {
         Ok(true)
     }
 
+    /// Insert or replace the flow column `id` (#678 Sankey, #677 chord): one
+    /// link per row, a source node, a target node and a weight. The
+    /// renderer reads the three sources once, while it lays the links out
+    /// into the column's one member (its layout record): each link's place
+    /// inside its nodes, in row order. It keeps each node's inflow and
+    /// outflow on the CPU ([`crate::FlowStats`]) and nothing per link. A
+    /// ribbon series with [`model::ribbon::RibbonSeries::flow`] draws it.
+    /// Resident only: a streamed id is refused, and a build without the
+    /// `ribbon` feature refuses every flow column.
+    pub fn upsert_flow(
+        &mut self,
+        id: impl Into<crate::data_render::FlowId>,
+        source: &crate::FlowSource<'_>,
+    ) -> Result<crate::data_render::FlowId> {
+        let result = self.upsert_flow_unreported(id, source);
+        self.reported(result)
+    }
+
+    pub(super) fn upsert_flow_unreported(
+        &mut self,
+        id: impl Into<crate::data_render::FlowId>,
+        source: &crate::FlowSource<'_>,
+    ) -> Result<crate::data_render::FlowId> {
+        self.health.check()?;
+        let id = id.into();
+        if !cfg!(feature = "ribbon") {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: id,
+                kind: crate::RuleKind::FeatureDisabled {
+                    feature: "ribbon".into(),
+                },
+            });
+        }
+        if self.streaming_sources.contains_key(&id) {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: id.clone(),
+                kind: crate::RuleKind::StreamedFlow,
+            });
+        }
+        let old = self.pool.flow(&id).map(|flow| flow.slot().record.clone());
+        let changed_ids = match old.as_deref() {
+            Some(record) => [id.as_str(), record],
+            None => [id.as_str(), ""],
+        };
+        let replaced = old.is_some();
+        let changed = &changed_ids[..if replaced { 2 } else { 1 }];
+        let invalidation = self.prepare_columns_invalidation(changed.iter().copied())?;
+        let ctx = pool_alloc_ctx(&self.device, &self.queue, &self.gpu_ledger);
+        let (picker_state, chart_states) = (&mut self.picker, &self.chart_states);
+        let (relocated, picker) =
+            self.pool
+                .upsert_flow_with(id.clone(), source, ctx, move |pool, relocated| {
+                    let picker = prepare_picker_for_pool_mutation(
+                        picker_state,
+                        pool,
+                        chart_states,
+                        relocated,
+                        changed,
+                    )?;
+                    Ok((relocated, picker))
+                })?;
+        invalidation.publish(&mut self.chart_states, &mut self.visual_revision);
+        if let Some(picker) = picker {
+            picker.commit();
+        }
+        self.settle_composite_defrag(relocated, replaced);
+        Ok(id)
+    }
+
+    /// Delete the flow column `id` and free its member column. `false` when
+    /// no such column is resident.
+    pub fn remove_flow(&mut self, id: &str) -> Result<bool> {
+        let result = self.remove_flow_unreported(id);
+        self.reported(result)
+    }
+
+    pub(super) fn remove_flow_unreported(&mut self, id: &str) -> Result<bool> {
+        self.health.check()?;
+        let Some(flow) = self.pool.flow(id) else {
+            return Ok(false);
+        };
+        let record = flow.slot().record.clone();
+        let changed_ids = [id, record.as_str()];
+        let changed = &changed_ids[..];
+        let invalidation = self.prepare_columns_invalidation(changed.iter().copied())?;
+        let (picker_state, chart_states) = (&mut self.picker, &self.chart_states);
+        let picker = self.pool.remove_flow_with(id, move |pool| {
+            prepare_picker_for_pool_mutation(picker_state, pool, chart_states, false, changed)
+        })?;
+        let Some(picker) = picker else {
+            return Ok(false);
+        };
+        invalidation.publish(&mut self.chart_states, &mut self.visual_revision);
+        if let Some(picker) = picker {
+            picker.commit();
+        }
+        self.pending_defrag = true;
+        Ok(true)
+    }
+
     /// Insert or replace the fish column `id` (#674): one row per clone, in
     /// pre-order, each its parent's row or [`crate::TREE_ROOT`] and then its
     /// fraction at each of `source.times` times ([`crate::FishSource`]). The

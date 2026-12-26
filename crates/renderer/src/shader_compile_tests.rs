@@ -148,6 +148,14 @@ fn all_shader_compilation_times_and_entry_coverage() {
             for kind in RibbonPipeline::ALL {
                 renderer.pipelines.ensure_ribbon(kind, &layouts);
             }
+            // A compressed genomic axis' pipelines (#670), created only by
+            // a chart with a compressed axis and never prewarmed.
+            #[cfg(feature = "genomic")]
+            for kind in crate::renderer::device::GenomicPipeline::ALL {
+                if kind.compressed() {
+                    renderer.pipelines.ensure_genomic(kind, &layouts);
+                }
+            }
         }
         // The polygon pipelines (#650), created only when a panel draws a
         // polygon series (the highlight when one is selected), indexed
@@ -304,6 +312,7 @@ fn all_shader_compilation_times_and_entry_coverage() {
                     | "pick_value_labels_boxes"
                     | "pick_value_labels_radar"
                     | "pick_value_labels_range"
+                    | "pick_value_labels_flow"
                     | "pick_range_links"
                     | "pick_parallel"
                     | "pick_tri_mesh"

@@ -393,10 +393,15 @@ impl PrepareContext<'_> {
                 "prepare ensured the 3D pick ring pipeline",
             ))
         };
+        // A genomic point's ring: the genomic ring entries of a compressed
+        // axis or not (#670).
+        let compressed = crate::data_render::genomic_compressed(chart_config);
         let genomic_ring = |kind: GenomicPipeline| {
-            pipelines.genomic_lanes(kind).ok_or(FiggyError::internal(
-                "prepare ensured the genomic pick ring pipeline",
-            ))
+            pipelines
+                .genomic_lanes(kind.on(compressed))
+                .ok_or(FiggyError::internal(
+                    "prepare ensured the genomic pick ring pipeline",
+                ))
         };
         let pipeline = match (
             &view3d,

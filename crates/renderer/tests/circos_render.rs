@@ -238,3 +238,56 @@ fn a_million_intervals_and_points_draw() {
         assert!(p[..3] != [255, 255, 255], "points chr{c}");
     }
 }
+
+/// With the genome axis compressed (#670) around chromosome 1's
+/// centromere, the ideogram's polar range bars draw through the
+/// compressed pipelines: the centromere band stands at its compressed
+/// angle at 1x and 2x and picks as its row.
+#[test]
+fn compressed_polar_bands_draw_and_pick_at_their_compressed_angle() {
+    let mut r = renderer();
+    circos::register(&mut r).unwrap();
+    let (chart, series) = circos::document();
+    let mut config = chart.config().clone();
+    let keep =
+        renderer::genomic::GenomicInterval::new(0, centromere(0) - 20.0e6, centromere(0) + 20.0e6);
+    let genome = config.bottom_x.genomic.take().unwrap().with_compress(Some(
+        renderer::genomic::GenomicCompression::new(vec![keep]).with_squeezed_fraction(0.05),
+    ));
+    config.bottom_x.genomic = Some(genome);
+    let chart = Chart::new(config);
+    let compressed = chart.config().clone();
+    // The kept 40 Mb now span far more of the turn than uncompressed.
+    let genome = compressed.bottom_x.genomic.as_ref().unwrap();
+    let angle = |p: f64| genome.locate(0, p).unwrap();
+    assert!(
+        angle(centromere(0) + 20.0e6) - angle(centromere(0) - 20.0e6)
+            > 0.5 * (angle(circos::CHROMOSOMES[0].1) - angle(0.0)),
+        "the kept interval dominates chromosome 1"
+    );
+    for scale in [1.0f32, 2.0] {
+        let img = r
+            .export_rgba(
+                renderer::ExportSource::chart(&chart, &series),
+                renderer::ExportOptions::document(scale).with_clear(Color::WHITE),
+            )
+            .block_on()
+            .unwrap();
+        harness::save_png(&format!("circos_compressed_{scale}x"), &img);
+        let config = compressed.scaled(scale);
+        let p = probe(&img, at(&config, None, 0, centromere(0) - 0.7e6));
+        assert!(
+            i32::from(p[0]) - i32::from(p[1]) > 40 && p[1].abs_diff(p[2]) <= 12,
+            "compressed chr1 centromere {p:?} at {scale}x"
+        );
+    }
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let id = r.register_chart(compressed.clone(), series).unwrap();
+    let config = r.chart(id).unwrap().config().clone();
+    let p = at(&config, None, 0, centromere(0) - 0.7e6);
+    let Some((picked, _)) = pick(&mut r, id, LayerRef::Base, p) else {
+        panic!("no compressed band picked");
+    };
+    assert_eq!(picked, "ideogram");
+}

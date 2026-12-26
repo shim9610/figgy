@@ -68,6 +68,11 @@ impl ColumnPool {
         self.trees.get(id).and_then(|slot| slot.fish)
     }
 
+    /// The flow column `id`, when one is resident (#678).
+    pub fn flow(&self, id: &str) -> Option<FlowRef<'_>> {
+        self.flows.get(id).map(|slot| FlowRef { pool: self, slot })
+    }
+
     /// The row set column `id`, when one is resident (#651).
     pub fn row_set(&self, id: &str) -> Option<RowSetRef<'_>> {
         self.row_sets
@@ -87,6 +92,7 @@ impl ColumnPool {
             .or_else(|| self.raggeds.get(id).map(|slot| slot.epoch))
             .or_else(|| self.triangles.get(id).map(|slot| slot.epoch))
             .or_else(|| self.trees.get(id).map(|slot| slot.epoch))
+            .or_else(|| self.flows.get(id).map(|slot| slot.epoch))
     }
 
     /// What `id` names when it is a record, a ragged or triangle column or
@@ -106,8 +112,10 @@ impl ColumnPool {
             } else {
                 "a tree column"
             })
+        } else if self.flows.contains_key(id) {
+            Some("a flow column")
         } else if self.is_member_column(id) {
-            Some("a member column of a record, ragged, triangle, tree or fish column")
+            Some("a member column of a record, ragged, triangle, tree, fish or flow column")
         } else {
             None
         }
@@ -130,6 +138,9 @@ impl ColumnPool {
         }
         if let Some(tree) = self.trees.get(owner) {
             return tree.record == id;
+        }
+        if let Some(flow) = self.flows.get(owner) {
+            return flow.record == id;
         }
         if let Some(row_set) = self.row_sets.get(owner) {
             return row_set.rows.as_deref() == Some(id);
@@ -164,6 +175,8 @@ impl ColumnPool {
             } else {
                 "a tree column"
             })
+        } else if kind != "flow column" && self.flows.contains_key(id) {
+            Some("a flow column")
         } else {
             None
         };
@@ -761,6 +774,108 @@ impl ColumnPool {
             },
         );
         Ok(value)
+    }
+
+    /// Insert or replace the flow column `id` (#678): its one member, the
+    /// layout record, is laid out from `source` while it uploads
+    /// (`flow_layout.rs`). `prepare` runs as in [`Self::upsert_tree_with`].
+    pub(crate) fn upsert_flow_with<T>(
+        &mut self,
+        id: FlowId,
+        source: &FlowSource<'_>,
+        ctx: GpuAllocCtx<'_>,
+        prepare: impl FnOnce(&ColumnPool, bool) -> crate::Result<T>,
+    ) -> crate::Result<T> {
+        self.check_composite_id(&id, "flow column")?;
+        self.check_composite_kind_free(&id, "flow column")?;
+        let links = source.from.len();
+        if links == 0 {
+            return Err(composite_error(&id, crate::RuleKind::FlowEmpty));
+        }
+        if source.to.len() != links || source.weight.len() != links {
+            return Err(composite_error(&id, crate::RuleKind::FlowSourcesLength));
+        }
+        // The shader reads link `i`'s record at pair `4i + k`, a `u32`.
+        let max = u64::from(u32::MAX) / FLOW_RECORD_PAIRS as u64;
+        if links as u64 > max {
+            return Err(composite_error(
+                &id,
+                crate::RuleKind::FlowLinksOverflow {
+                    max,
+                    count: links as u64,
+                },
+            ));
+        }
+        let token = self.member_token()?;
+        let record_id = format!("{id}{MEMBER_SEPARATOR}{token}{MEMBER_SEPARATOR}record");
+        let layout = FlowLayoutSource::new(source);
+        let columns: [(&str, &dyn ColumnSource); 1] = [(record_id.as_str(), &layout)];
+        let old = self.flows.get(&id).map(|slot| slot.record.clone());
+        let old_members: [&str; 1] = [old.as_deref().unwrap_or("")];
+        let old_count = usize::from(old.is_some());
+        self.flows
+            .try_reserve(1)
+            .map_err(|error| crate::FiggyError::StateAllocationFailed {
+                resource: "flow column registry",
+                reason: error.to_string(),
+            })?;
+        let layout_before = self.layout_generation;
+        let batch = self.begin_add_columns_observed(&columns, ctx, None, None)?;
+        // Rejections below drop `batch`, which un-inserts the member.
+        let stats = match layout.outcome.take() {
+            Some(Ok(stats)) => stats,
+            Some(Err(error)) => {
+                let kind = match error {
+                    FlowLayoutError::NodeIndex { row } => {
+                        crate::RuleKind::FlowNodeIndex { row: row as u64 }
+                    }
+                    FlowLayoutError::Weight { row } => {
+                        crate::RuleKind::FlowWeight { row: row as u64 }
+                    }
+                    FlowLayoutError::Written => crate::RuleKind::FlowSourcesWritten,
+                    FlowLayoutError::Allocation => crate::RuleKind::FlowLayoutAllocation,
+                };
+                return Err(composite_error(&id, kind));
+            }
+            None => return Err(composite_error(&id, crate::RuleKind::FlowSourcesWritten)),
+        };
+        let relocated = batch.pool.layout_generation != layout_before;
+        let epoch = batch
+            .pool
+            .allocation_epoch(&record_id)
+            .ok_or(crate::FiggyError::internal(
+                "a provisional member has an allocation epoch",
+            ))?;
+        let value = finish_member_batch(batch, &old_members[..old_count], |pool| {
+            prepare(pool, relocated)
+        })?;
+        self.flows.insert(
+            id,
+            FlowSlot {
+                record: record_id,
+                epoch,
+                stats,
+            },
+        );
+        Ok(value)
+    }
+
+    /// Delete the flow column `id` and free its member column, with a
+    /// `prepare` step, as [`Self::remove_tree_with`].
+    pub(crate) fn remove_flow_with<T>(
+        &mut self,
+        id: &str,
+        prepare: impl FnOnce(&ColumnPool) -> crate::Result<T>,
+    ) -> crate::Result<Option<T>> {
+        let Some(slot) = self.flows.get(id) else {
+            return Ok(None);
+        };
+        let record = slot.record.clone();
+        let removal = self.begin_remove_columns(&[record.as_str()])?;
+        let value = prepare(&*removal.pool)?;
+        removal.commit();
+        self.flows.remove(id);
+        Ok(Some(value))
     }
 
     test_internals_pub! {

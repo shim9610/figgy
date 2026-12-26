@@ -370,6 +370,22 @@ impl RenderPipelineSpec<'_> {
         device: &wgpu::Device,
         cache: Option<&wgpu::PipelineCache>,
     ) -> wgpu::RenderPipeline {
+        self.create_with(device, cache, &[])
+    }
+
+    /// [`Self::create`] with the module's override `constants` set in both
+    /// stages: a compressed genomic axis' pipelines (#670,
+    /// `GENOMIC_COMPRESSED_CONSTANTS`).
+    pub(crate) fn create_with(
+        self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        constants: &[(&str, f64)],
+    ) -> wgpu::RenderPipeline {
+        let options = || wgpu::PipelineCompilationOptions {
+            constants,
+            ..Default::default()
+        };
         crate::gpu_compile::render_pipeline(
             device,
             cache,
@@ -379,7 +395,7 @@ impl RenderPipelineSpec<'_> {
                 vertex: wgpu::VertexState {
                     module: self.shader,
                     entry_point: Some(self.entries.0),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    compilation_options: options(),
                     buffers: self.buffers,
                 },
                 primitive: wgpu::PrimitiveState {
@@ -396,7 +412,7 @@ impl RenderPipelineSpec<'_> {
                 fragment: Some(wgpu::FragmentState {
                     module: self.shader,
                     entry_point: Some(self.entries.1),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    compilation_options: options(),
                     targets: &[Some(self.target)],
                 }),
                 multiview_mask: None,
@@ -470,6 +486,8 @@ pub(crate) struct ShaderModules {
     /// ribbon drawn along a genomic axis.
     #[cfg(all(feature = "ribbon", feature = "genomic"))]
     ribbon_genomic: Option<wgpu::ShaderModule>,
+    #[cfg(feature = "ribbon")]
+    ribbon_flow: Option<wgpu::ShaderModule>,
     /// The tree module (#646), compiled the first time a tree is drawn.
     #[cfg(feature = "hierarchy")]
     tree: Option<wgpu::ShaderModule>,
@@ -509,6 +527,8 @@ impl ShaderModules {
             ribbon: None,
             #[cfg(all(feature = "ribbon", feature = "genomic"))]
             ribbon_genomic: None,
+            #[cfg(feature = "ribbon")]
+            ribbon_flow: None,
             #[cfg(feature = "hierarchy")]
             tree: None,
         }
@@ -546,6 +566,7 @@ impl ShaderModules {
         #[cfg(all(feature = "ribbon", feature = "genomic"))]
         {
             fill(&mut self.ribbon_genomic, &other.ribbon_genomic);
+            fill(&mut self.ribbon_flow, &other.ribbon_flow);
         }
     }
 
@@ -748,6 +769,26 @@ impl ShaderModules {
                     label: Some("figgy ribbon shader"),
                     source: wgpu::ShaderSource::Wgsl(
                         super::ribbon::RIBBON_SHADER_BY_SET.of(set).source().into(),
+                    ),
+                },
+            )
+        })
+    }
+
+    /// The flow ribbon module (#678), compiled if missing.
+    #[cfg(feature = "ribbon")]
+    pub(crate) fn ribbon_flow(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.ribbon_flow.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy ribbon flow shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::ribbon::RIBBON_FLOW_SHADER_BY_SET
+                            .of(set)
+                            .source()
+                            .into(),
                     ),
                 },
             )

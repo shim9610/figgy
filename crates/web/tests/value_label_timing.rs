@@ -30,8 +30,10 @@
 //! adds the first and a later `autoFitAll` (the first compiles the GPU
 //! extent kernel). `track-linear`, `track-genomic`, `genes-linear` and
 //! `genes-genomic` (#645) are a dashed filled line and horizontal range
-//! bars on a linear and on a genomic x, and `genes-polar` (#666) the
-//! genomic bars as annular sectors, as in `value_label_measure.rs`, as
+//! bars on a linear and on a genomic x (`track-compressed`, #670, the
+//! genomic track with two kept intervals in each segment), and
+//! `genes-polar` (#666) the genomic bars as annular sectors, as in
+//! `value_label_measure.rs`, as
 //! are `ribbon-bands`, `ribbon-genomic`, `ribbon-chords` and `ribbon-arcs`
 //! (#649), 1,000 ribbons each. `points-highlight` (#651) is
 //! `points-linear` with every eighth row highlighted through a row set.
@@ -330,9 +332,8 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "xy" => xy(config),
         "points-linear" | "points-probability" | "points-mercator" | "points-genomic"
         | "points-highlight" => points(name, config),
-        "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" | "genes-polar" => {
-            genomic_scene(name, config)
-        }
+        "track-linear" | "track-genomic" | "track-compressed" | "genes-linear"
+        | "genes-genomic" | "genes-polar" => genomic_scene(name, config),
         #[cfg(feature = "ribbon")]
         "ribbon-bands" | "ribbon-genomic" | "ribbon-chords" | "ribbon-arcs" => {
             ribbon_scene(name, config)
@@ -1038,17 +1039,31 @@ fn genomic_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) 
     use renderer::data_config::{DataLineStyleConfig, RangeBarSeries, XySeries};
     use renderer::genomic::{GenomicAxis, GenomicSegment};
     use renderer::line::LineStylePreset;
+    let compressed = name.ends_with("-compressed");
     // `genes-polar` (#666): the genomic genes as annular sectors.
     let polar = name == "genes-polar";
-    let genomic = name.ends_with("-genomic") || polar;
+    let genomic = name.ends_with("-genomic") || compressed || polar;
     config.bottom_x.min = 0.0;
     config.bottom_x.max = 10.0;
     if genomic {
-        let axis = GenomicAxis::new(
+        let mut axis = GenomicAxis::new(
             (1..=4)
                 .map(|i| GenomicSegment::new(format!("chr{i}"), 2.5))
                 .collect::<Vec<_>>(),
         );
+        // #670: two kept intervals in each segment, the rest squeezed.
+        if compressed {
+            use renderer::genomic::{GenomicCompression, GenomicInterval};
+            let keep: Vec<GenomicInterval> = (0..4u32)
+                .flat_map(|s| {
+                    [
+                        GenomicInterval::new(s, 0.2, 0.8),
+                        GenomicInterval::new(s, 1.4, 2.0),
+                    ]
+                })
+                .collect();
+            axis = axis.with_compress(Some(GenomicCompression::new(keep)));
+        }
         (config.bottom_x.min, config.bottom_x.max) = axis.full_range();
         config.bottom_x.genomic = Some(axis);
     }
@@ -1412,9 +1427,8 @@ async fn first_frame_and_first_pick() {
         "points-linear" | "points-probability" | "points-mercator" | "points-genomic"
         | "points-highlight" => points_columns(),
         "vector-fit" => vector_columns(),
-        "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" | "genes-polar" => {
-            genomic_columns()
-        }
+        "track-linear" | "track-genomic" | "track-compressed" | "genes-linear"
+        | "genes-genomic" | "genes-polar" => genomic_columns(),
         "ribbon-bands" | "ribbon-genomic" | "ribbon-chords" | "ribbon-arcs" => ribbon_columns(),
         "tiles" => tile_columns(),
         _ => Vec::new(),

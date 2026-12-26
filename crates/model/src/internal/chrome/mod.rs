@@ -166,6 +166,23 @@ pub fn emit_chart_chrome(
             let across = across_axis(config, &side);
             let corners = corner_axes(config, &side, axis_of, plan_of);
             let plan = plan_of(&side);
+            if let Some(rows) = genomic_row_axes(config, &side, axis_of(&side)) {
+                for (row, cross) in rows {
+                    emit_axis(
+                        &row,
+                        side.clone(),
+                        &plot,
+                        cross,
+                        across,
+                        corners,
+                        None,
+                        measure,
+                        sink,
+                        scale,
+                    );
+                }
+                continue;
+            }
             emit_axis(
                 axis_of(&side),
                 side,
@@ -261,7 +278,66 @@ pub(crate) fn drawn_axis<'a>(config: &'a Config, side: &Side) -> std::borrow::Co
     if band != 0.0 {
         drawn.to_mut().line_offset += band;
     }
+    // A stacked genomic x axis (#668) names its rows on the left axis:
+    // row `r` is category `r`, in the axis' own range. Without
+    // categories of its own only; the names are the rows', not stored
+    // twice.
+    #[cfg(feature = "genomic")]
+    if *side == Side::Left
+        && config.polar().is_none()
+        && drawn.categories.is_none()
+        && let Some(rows) = config
+            .bottom_x
+            .genomic
+            .as_ref()
+            .and_then(|genomic| genomic.rows.as_ref())
+    {
+        let named: std::sync::Arc<[crate::config::Category]> = rows
+            .iter()
+            .enumerate()
+            .map(|(r, row)| crate::config::Category::new(r.to_string(), row.name.clone()))
+            .collect();
+        let window = [drawn.min, drawn.max];
+        let labelled = drawn.to_mut();
+        labelled.categories = Some(named);
+        labelled.category_window = Some(window);
+    }
     drawn
+}
+
+/// The axes of a stacked genomic x axis' rows (#668), each with where it
+/// crosses: row `r`'s axis draws the row's segments (its names, or its
+/// positions when the view is inside one segment) along the line `y = r`,
+/// its ticks and labels on that line.
+/// `None` for any other axis, which draws itself.
+pub(crate) fn genomic_row_axes<'a>(
+    config: &'a Config,
+    side: &Side,
+    axis: &'a AxisOptions,
+) -> Option<impl Iterator<Item = (AxisOptions, Option<f32>)> + 'a> {
+    #[cfg(not(feature = "genomic"))]
+    {
+        let _ = (config, side, axis);
+        None::<std::iter::Empty<(AxisOptions, Option<f32>)>>
+    }
+    #[cfg(feature = "genomic")]
+    {
+        let genomic = axis.genomic.as_ref()?;
+        let rows = genomic.rows.as_ref()?;
+        if *side != Side::Bottom || config.polar().is_some() {
+            return None;
+        }
+        Some((0..rows.len()).filter_map(move |r| {
+            let mut row = axis.clone();
+            row.genomic = Some(genomic.row_axis(r)?);
+            row.cross_at = Some(r as f64);
+            // Each row's ticks and names stand on its own line.
+            row.tick_place = crate::config::AxisPlace::Line;
+            row.label_place = crate::config::AxisPlace::Line;
+            let cross = crate::layout::axis_cross_at(config, &Side::Bottom, r as f64);
+            Some((row, cross))
+        }))
+    }
 }
 
 /// The translation tracks docked to `side` of a rectangular chart give its
@@ -405,6 +481,25 @@ pub fn emit_part_of(
                     .flatten()
             });
             let plan_of = |s: &Side| plans[side_index(s)].as_ref();
+            if let Some(rows) = genomic_row_axes(config, side, axis_of(side)) {
+                for (row, cross) in rows {
+                    let clearance = LabelClearance {
+                        cross,
+                        scale,
+                        corners: corner_axes(config, side, axis_of, plan_of),
+                    };
+                    emit_axis_tick_labels_clear_of(
+                        &row,
+                        side.clone(),
+                        &plot,
+                        &clearance,
+                        None,
+                        measure,
+                        sink,
+                    );
+                }
+                return true;
+            }
             let clearance = LabelClearance {
                 cross: crate::layout::axis_cross(config, side),
                 scale,
@@ -422,6 +517,21 @@ pub fn emit_part_of(
         }
         Element::Axis(side) => {
             let plot = data_area_rect(&da);
+            if let Some(rows) = genomic_row_axes(config, side, axis_of(side)) {
+                for (row, cross) in rows {
+                    emit_axis_strokes(
+                        &row,
+                        side.clone(),
+                        &plot,
+                        cross,
+                        across_axis(config, side),
+                        None,
+                        sink,
+                        scale,
+                    );
+                }
+                return true;
+            }
             let plan = timestamp_tick_plan(axis_of(side), side.clone(), &plot, measure);
             emit_axis_strokes(
                 axis_of(side),

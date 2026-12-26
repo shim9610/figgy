@@ -158,3 +158,115 @@ fn position_labels_yield_at_corners_and_segment_names_do_not() {
     ));
     assert!(!super::line::yields_corner(&whole, &Side::Bottom, &zoomed));
 }
+
+/// What the chrome emits: placed texts with their rectangles.
+#[derive(Default)]
+struct Texts(Vec<(String, RectF)>);
+
+impl crate::sink::Sink for Texts {
+    fn text(&mut self, _: Slot, text: &PlacedText<'_>) {
+        let shown = match text.text {
+            TextRef::Plain { text, .. } => text.to_string(),
+            TextRef::Rich(rt) | TextRef::ScaledRich { text: rt, .. } => {
+                rt.segments.iter().map(|s| s.text).collect()
+            }
+        };
+        self.0.push((shown, text.rect()));
+    }
+    fn stroke(&mut self, _: Slot, _: [f32; 2], _: [f32; 2], _: &StrokeStyle<'_>) {}
+    fn rect(
+        &mut self,
+        _: Slot,
+        _: RectF,
+        _: Option<crate::Color>,
+        _: Option<crate::sink::Border<'_>>,
+    ) {
+    }
+    fn triangle(&mut self, _: Slot, _: [[f32; 2]; 3], _: crate::Color) {}
+    fn path(&mut self, _: Slot, _: &[crate::sink::PathSegment], _: &StrokeStyle<'_>) {}
+    fn polygon(
+        &mut self,
+        _: Slot,
+        _: &[[f32; 2]],
+        _: Option<crate::Color>,
+        _: Option<&StrokeStyle<'_>>,
+    ) {
+    }
+    fn ramp(&mut self, _: Slot, _: RectF, _: &crate::config::ColorBarOptions) {}
+}
+
+/// #668: a stacked axis draws each row's segment names on the row's own
+/// line, and the left axis names the rows at their values.
+#[test]
+fn stacked_rows_name_their_segments_on_their_lines() {
+    use crate::genomic::GenomicRow;
+    let mut config = crate::defaults::config();
+    let rows = vec![
+        GenomicRow::new("genome B", vec![2, 3]),
+        GenomicRow::new("genome A", vec![0, 1]),
+    ];
+    config.bottom_x.genomic = Some(
+        GenomicAxis::new(vec![
+            GenomicSegment::new("A1", 200.0),
+            GenomicSegment::new("A2", 100.0),
+            GenomicSegment::new("B1", 250.0),
+            GenomicSegment::new("B2", 50.0),
+        ])
+        .with_rows(Some(rows.into())),
+    );
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 300.0;
+    config.left_y.min = -0.5;
+    config.left_y.max = 1.5;
+    for axis in [&mut config.bottom_x, &mut config.left_y] {
+        axis.label_style.visible = true;
+        axis.label_style.label_visible = true;
+    }
+    let plot = data_area_rect(&config.data_area().unwrap());
+    let row_y = |r: f64| plot.y + plot.height * (1.5 - r as f32) / 2.0;
+    let mut bottom = Texts::default();
+    assert!(emit_part_of(
+        &config,
+        &Element::AxisLabel(Side::Bottom),
+        &Fixed,
+        &mut bottom,
+        1.0
+    ));
+    let names: Vec<&str> = bottom.0.iter().map(|t| t.0.as_str()).collect();
+    assert_eq!(names, ["B1", "B2", "A1", "A2"]);
+    for (name, rect) in &bottom.0 {
+        // Below its own row's line, in the plot.
+        let line = if name.starts_with('B') {
+            row_y(0.0)
+        } else {
+            row_y(1.0)
+        };
+        assert!(rect.y >= line && rect.y < line + 20.0, "{name}: {rect:?}");
+    }
+    // B1 is placed in its own row from 0: its middle at 125.
+    let b1 = &bottom.0[0].1;
+    let mid = plot.x + plot.width * 125.0 / 300.0;
+    assert!((b1.x + b1.width / 2.0 - mid).abs() < 1.0, "{b1:?}");
+    let mut left = Texts::default();
+    emit_part_of(
+        &config,
+        &Element::AxisLabel(Side::Left),
+        &Fixed,
+        &mut left,
+        1.0,
+    );
+    let rows: Vec<(&str, f32)> = left
+        .0
+        .iter()
+        .map(|(t, r)| (t.as_str(), r.y + r.height / 2.0))
+        .collect();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for (name, y) in rows {
+        let at = if name == "genome B" {
+            row_y(0.0)
+        } else {
+            row_y(1.0)
+        };
+        assert!((y - at).abs() < 1.5, "{name} at {y}, row at {at}");
+    }
+}

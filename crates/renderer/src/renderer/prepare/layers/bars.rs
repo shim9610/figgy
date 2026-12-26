@@ -166,11 +166,14 @@ impl PrepareContext<'_> {
             let polar = chart_config.polar().is_some();
             let pipeline = if crate::renderer::device::series_on_genomic_axis(cfg) {
                 pipelines
-                    .genomic_lanes(if polar {
-                        GenomicPipeline::RangeBarPolar
-                    } else {
-                        GenomicPipeline::RangeBar
-                    })
+                    .genomic_lanes(
+                        if polar {
+                            GenomicPipeline::RangeBarPolar
+                        } else {
+                            GenomicPipeline::RangeBar
+                        }
+                        .on(crate::data_render::genomic_compressed(chart_config)),
+                    )
                     .ok_or(FiggyError::internal(
                         "prepare ensured the genomic range bar pipeline",
                     ))?
@@ -234,14 +237,22 @@ impl PrepareContext<'_> {
                     self.category_bar_data_bgl,
                     self.per_point_style_map_bgl,
                     column_buffer,
+                    self.pool,
                     chart_config,
                     cfg,
+                    &|id| {
+                        series_specs
+                            .iter()
+                            .map(|s| s.config)
+                            .find(|s| s.series_id == id)
+                    },
                     series.style.display_scale,
                     &mut lookup,
                 )?;
-                let kind = crate::renderer::device::RibbonPipeline::of(
+                let kind = crate::renderer::device::RibbonPipeline::for_series(
                     false,
-                    crate::renderer::device::ribbon_on_genomic_axis(cfg),
+                    cfg,
+                    crate::data_render::genomic_compressed(chart_config),
                 );
                 Some((
                     ribbon.data,
