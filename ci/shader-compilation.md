@@ -4863,7 +4863,7 @@ compressed axis costs its own pipelines once: on SwiftShader about
 uncompressed, +8 MiB peak. The chord scene's first pick on SwiftShader is
 232 ms (4%) slower after this branch alone, outside the before spread:
 the ribbon module carries the flow hooks (+1.3 KB of WGSL). That is the
-one regression left and needs the maintainer's approval.
+one regression left; the maintainer accepted it on 2026-12-26.
 
 ## Fish and Muller plots (#674)
 

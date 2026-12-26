@@ -279,7 +279,7 @@ def package_read_findings(crate):
             relative = None
         if relative is None or (not runtime and not packaged(relative, patterns)):
             findings.append(f"{source.relative_to(crate.parent.parent).as_posix()}:{line}: "
-                            f"reads {os.path.relpath(resolved, crate)}, which the package does not carry")
+                            f"reads {Path(os.path.relpath(resolved, crate)).as_posix()}, which the package does not carry")
 
     for source in sorted(crate.rglob("*.rs")):
         relative_source = source.relative_to(crate).as_posix()
