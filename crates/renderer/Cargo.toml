@@ -51,6 +51,9 @@ read-fonts = { version = "0.47", default-features = false, features = ["std"] }
 # Lock-free reads of the registered-font snapshot; registration publishes a
 # successor under its own mutex (#160).
 arc-swap = "1.7"
+# Font subsets for the PDF export's text (#793): TrueType and CFF faces
+# cut to the glyphs a document uses, behind `vector-text`.
+subsetter = { version = "0.2.6", optional = true, default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
@@ -75,7 +78,7 @@ serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 
 [features]
-default = ["helpers", "bundled-fonts", "feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "polygon", "ribbon", "network", "sequence"]
+default = ["helpers", "bundled-fonts", "feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "polygon", "ribbon", "network", "sequence", "vector-text"]
 # Series kinds (#620), on by default. A build without one compiles none
 # of its drawing, picking or shaders and refuses its series by name
 # (`RuleKind::FeatureDisabled`); documents naming it still parse.
@@ -164,6 +167,10 @@ serde = ["model/serde"]
 # (`renderer::pick::cpu_twin`), the vector export's written parts, the
 # canvas text draws and the GPU ledger's constructor and tracked buffers.
 test-internals = []
+# Text written as text in the PDF export (#793, `VectorText::Text`): each
+# face embedded as a subset with a ToUnicode map, so the text can be
+# selected, searched and copied. Without it the option is refused.
+vector-text = ["dep:subsetter"]
 
 [[example]]
 name = "winit_simple"

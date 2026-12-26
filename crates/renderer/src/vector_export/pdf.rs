@@ -39,14 +39,14 @@ use crate::sketch::PathSegment;
 /// `io::Write` never fails, and every argument written here is a
 /// number or a string, whose `Display` cannot fail. There is no error to
 /// report, so none is returned.
-fn put(out: &mut Vec<u8>, args: std::fmt::Arguments<'_>) {
+pub(super) fn put(out: &mut Vec<u8>, args: std::fmt::Arguments<'_>) {
     if std::io::Write::write_fmt(out, args).is_err() {
         // Unreachable, as above: nothing is lost.
     }
 }
 
 /// Write `v` with at most three decimals, trailing zeros dropped.
-fn push_num(out: &mut Vec<u8>, v: f32) {
+pub(super) fn push_num(out: &mut Vec<u8>, v: f32) {
     let start = out.len();
     put(out, format_args!("{v:.3}"));
     if out[start..].contains(&b'.') {
@@ -130,6 +130,10 @@ pub(crate) struct PdfOut {
     pass_saved: bool,
     /// The current emphasis pass.
     pass: usize,
+    /// The faces text is written with (#793, `VectorText::Text`); `None`
+    /// when glyphs are written as outlines.
+    #[cfg(feature = "vector-text")]
+    fonts: Option<super::text_fonts::TextFonts>,
 }
 
 impl PdfOut {
@@ -173,11 +177,90 @@ impl PdfOut {
             pass_saved: false,
             pass: 0,
             page,
+            #[cfg(feature = "vector-text")]
+            fonts: None,
         }
     }
 
+    /// Write glyphs that carry their character as text in embedded font
+    /// subsets (#793) from now on.
+    #[cfg(feature = "vector-text")]
+    pub(crate) fn with_text(mut self) -> Self {
+        self.fonts = Some(super::text_fonts::TextFonts::pdf());
+        self
+    }
+
+    /// Write glyph `glyph` of `font` as the text `ch` at `pen` (the text
+    /// block's space, y down), in the export's text mode. Returns whether
+    /// it was handled: `false` writes the outline instead (outlines mode,
+    /// or inside an emphasis form, whose resources carry no fonts).
+    #[cfg(feature = "vector-text")]
+    #[allow(clippy::too_many_arguments)]
+    fn text_glyph(
+        &mut self,
+        font: FontRef<'static>,
+        glyph: u16,
+        ch: char,
+        size: f32,
+        pen: [f32; 2],
+        color: Color,
+        outline: Option<(Color, f32)>,
+    ) -> bool {
+        if self.group.is_some() {
+            return false;
+        }
+        let Some(fonts) = self.fonts.as_mut() else {
+            return false;
+        };
+        let (k, cid) = match fonts.glyph(font, glyph, ch) {
+            super::text_fonts::TextGlyph::Text { face, cid } => (face, cid),
+            super::text_fonts::TextGlyph::Outline => return false,
+            // A face that may not be embedded fails the export at finish.
+            super::text_fonts::TextGlyph::Refused => return true,
+        };
+        self.save();
+        put(&mut self.content, format_args!("BT /F{k} "));
+        push_nums(&mut self.content, &[size]);
+        self.content.extend_from_slice(
+            b"Tf
+",
+        );
+        // Text space y up onto the block's y down, at the pen.
+        let matrix = [1.0, 0.0, 0.0, -1.0, pen[0], pen[1]];
+        if let Some((stroke, width)) = outline.filter(|(_, w)| w.is_finite() && *w > 0.0) {
+            // The outline (#357) stroked first, under the fill.
+            self.set_alpha(stroke.a);
+            self.color(stroke, b"RG");
+            push_nums(&mut self.content, &[width]);
+            self.content.extend_from_slice(
+                b"w 1 j 1 Tr
+",
+            );
+            push_nums(&mut self.content, &matrix);
+            put(
+                &mut self.content,
+                format_args!(
+                    "Tm <{cid:04X}> Tj 0 Tr
+"
+                ),
+            );
+        }
+        self.set_alpha(color.a);
+        self.color(color, b"rg");
+        push_nums(&mut self.content, &matrix);
+        put(
+            &mut self.content,
+            format_args!(
+                "Tm <{cid:04X}> Tj ET
+"
+            ),
+        );
+        self.restore();
+        true
+    }
+
     /// Start object `number` (the next one): record its offset.
-    fn begin_object(&mut self, number: u32) -> Result<()> {
+    pub(super) fn begin_object(&mut self, number: u32) -> Result<()> {
         if number as usize != self.offsets.len() + 1 {
             return Err(FiggyError::internal(
                 "pdf objects are written in number order",
@@ -193,7 +276,7 @@ impl PdfOut {
 
     /// Write stream object `number` with dictionary entries `dict`, its
     /// data deflated from `fill`, and its length as object `number + 1`.
-    fn stream_object(
+    pub(super) fn stream_object(
         &mut self,
         number: u32,
         dict: impl FnOnce(&mut Vec<u8>),
@@ -286,6 +369,18 @@ fn push_path_segment(content: &mut Vec<u8>, segment: PathSegment) {
 }
 
 impl PdfOut {
+    /// Write `bytes` into the file as they are: an object's body after
+    /// [`Self::begin_object`].
+    #[cfg(feature = "vector-text")]
+    pub(super) fn next_object(&self) -> u32 {
+        self.offsets.len() as u32 + 1
+    }
+
+    #[cfg(feature = "vector-text")]
+    pub(super) fn raw(&mut self, bytes: &[u8]) {
+        self.out.extend_from_slice(bytes);
+    }
+
     /// The finished file: the content stream, the page and its parents,
     /// the cross-reference table and the trailer.
     pub(crate) fn finish(mut self) -> Result<Vec<u8>> {
@@ -294,6 +389,18 @@ impl PdfOut {
                 reason: "pdf output exceeds 4 GiB".into(),
             });
         }
+        #[cfg(feature = "vector-text")]
+        let fonts = match self.fonts.take() {
+            Some(mut fonts) => {
+                if let Some(e) = fonts.take_error() {
+                    return Err(e);
+                }
+                fonts.write(&mut self)?
+            }
+            None => Vec::new(),
+        };
+        #[cfg(not(feature = "vector-text"))]
+        let fonts: Vec<u32> = Vec::new();
         let content = self.offsets.len() as u32 + 1;
         let (page, pages, catalog) = (content + 2, content + 3, content + 4);
         let stream = std::mem::take(&mut self.content);
@@ -317,6 +424,7 @@ impl PdfOut {
             &self.form_objects,
             &self.pattern_objects,
             1,
+            &fonts,
         );
         put(
             &mut self.out,
@@ -354,7 +462,8 @@ impl PdfOut {
 
 /// A resource dictionary: the images `images` (named from `/Im{first}`),
 /// the forms `forms` (from `/Fm1`), the fill patterns `patterns` (from
-/// `/P{first_pattern}`) and one ExtGState per alpha byte used.
+/// `/P{first_pattern}`), the text fonts `fonts` (from `/F0`, #793) and one
+/// ExtGState per alpha byte used.
 #[allow(clippy::too_many_arguments)]
 fn push_resources(
     out: &mut Vec<u8>,
@@ -364,6 +473,7 @@ fn push_resources(
     forms: &[u32],
     patterns: &[u32],
     first_pattern: u32,
+    fonts: &[u32],
 ) {
     out.extend_from_slice(b"/Resources << /XObject <<");
     for (k, number) in (first..).zip(images) {
@@ -372,7 +482,15 @@ fn push_resources(
     for (k, number) in (1u32..).zip(forms) {
         put(out, format_args!(" /Fm{k} {number} 0 R"));
     }
-    out.extend_from_slice(b" >> /ExtGState <<");
+    out.extend_from_slice(b" >>");
+    if !fonts.is_empty() {
+        out.extend_from_slice(b" /Font <<");
+        for (k, number) in fonts.iter().enumerate() {
+            put(out, format_args!(" /F{k} {number} 0 R"));
+        }
+        out.extend_from_slice(b" >>");
+    }
+    out.extend_from_slice(b" /ExtGState <<");
     for (byte, used) in alphas.iter().enumerate() {
         if *used {
             put(out, format_args!(" /A{byte} << /Type /ExtGState /ca "));
@@ -534,6 +652,7 @@ impl PdfOut {
                     &[],
                     patterns,
                     first_pattern,
+                    &[],
                 );
             },
             |encoder| encoder.write_all(&content[start..]),
@@ -767,6 +886,7 @@ impl VectorOut for PdfOut {
         &mut self,
         font: FontRef<'static>,
         glyph: u16,
+        text: Option<char>,
         size: f32,
         hint: bool,
         pen: [f32; 2],
@@ -776,6 +896,14 @@ impl VectorOut for PdfOut {
         if !(pen[0].is_finite() && pen[1].is_finite() && size.is_finite() && size > 0.0) {
             return;
         }
+        #[cfg(feature = "vector-text")]
+        if let Some(ch) = text
+            && self.text_glyph(font, glyph, ch, size, pen, color, outline)
+        {
+            return;
+        }
+        #[cfg(not(feature = "vector-text"))]
+        let _ = text;
         self.save();
         self.content.extend_from_slice(b"1 0 0 1 ");
         push_nums(&mut self.content, &pen);
@@ -962,7 +1090,9 @@ mod tests {
     /// shallowest state; the file then finishes.
     #[test]
     fn the_saved_state_depth_stays_within_the_alpha_table() {
-        let mut out = <PdfOut as VectorFile>::create((5, 3), [5.0, 3.0]);
+        let mut out =
+            <PdfOut as VectorFile>::create((5, 3), [5.0, 3.0], crate::VectorText::Outlines)
+                .unwrap();
         assert!(out.depth < MAX_DEPTH);
         let fill = |out: &mut PdfOut, a: f32| {
             out.begin_path(PathPaint::Fill(Color::new(0.2, 0.4, 0.6, a)));
@@ -1017,7 +1147,9 @@ mod tests {
     /// images, and the file finishes with both named on the page.
     #[test]
     fn an_image_after_an_emphasis_form_takes_the_next_object() {
-        let mut out = <PdfOut as VectorFile>::create((5, 3), [5.0, 3.0]);
+        let mut out =
+            <PdfOut as VectorFile>::create((5, 3), [5.0, 3.0], crate::VectorText::Outlines)
+                .unwrap();
         out.push_clip_path(false, &mut |segment| {
             for s in [
                 PathSegment::Move((0.0, 0.0)),

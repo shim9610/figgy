@@ -452,6 +452,13 @@ const svg = await chart.exportSvg(2.0, { vectorData: "marks" });
 const pdf = await chart.exportPdf(2.0, { vectorData: "marks" });
 ```
 
+`{ text: "text" }`을 주면 글자를 윤곽선 대신 글자로 써서, 뷰어에서 선택하고 검색하고 복사할 수 있다([#793](https://github.com/shim9610/figgy/issues/793), Rust의 `ExportOptions::with_text(VectorText::Text { embed_fonts })`). 글꼴은 그린 글리프만 남긴 부분 집합으로 넣는다. SVG에서 `embedFonts: false`를 주면 글꼴을 넣지 않고 패밀리 이름만 쓴다. PDF는 이 값과 상관없이 늘 넣는다. 라이선스가 넣기를 금지한 글꼴은 `font_embedding_restricted`로 거부하고, `text`가 `"outlines"`나 `"text"`가 아니면 `invalid_argument`로 거부한다. `vectorData`와 함께 줄 수 있다.
+
+```js
+const svg = await chart.exportSvg(2.0, { text: "text" });
+const pdf = await chart.exportPdf(2.0, { vectorData: "marks", text: "text" });
+```
+
 `<figgy-chart>` 래퍼의 `exportSvg(scale, options)` / `exportPdf(scale, options)`도 `exportPng`처럼 `"export"` 작업 게이트를 거친다. 스트리밍으로 표시 중인 차트에서는 커널을 호출하기 전에 거부한다.
 
 #### Layout fit when the chart is made and edited (#357)
