@@ -66,6 +66,37 @@ pub(in crate::renderer) fn validate_renderer_series(
             {
                 validate_registered_column(pool, column)?;
             }
+            // On an ordered leaf axis leaf `r` stands in slot `r` (#647).
+            // A track's leaf axis is its link root's, which may not be
+            // copied in yet: this runs before the links are synced.
+            let leaf_x = tree.depth_axis == model::hierarchy::TreeAxis::Y;
+            let cell = match config.layer_of_series(&item.series_id) {
+                model::layer::LayerRef::Subplot(index)
+                | model::layer::LayerRef::SubplotOverlay(index, _) => {
+                    config.subplot_link_root(index, leaf_x)
+                }
+                _ => model::layer::CellRef::Parent,
+            };
+            let chart = match cell {
+                model::layer::CellRef::Subplot(index) => config
+                    .subplots
+                    .get(index)
+                    .map_or(config, |subplot| &subplot.config),
+                _ => config,
+            };
+            let leaf_axis = if leaf_x {
+                &chart.bottom_x
+            } else {
+                &chart.left_y
+            };
+            if let Some(order) = leaf_axis.category_order.as_deref()
+                && order.len() != stats.leaves as usize
+            {
+                return Err(invalid(crate::RuleKind::TreeCategoryOrderLeaves {
+                    leaves: u64::from(stats.leaves),
+                    categories: order.len() as u64,
+                }));
+            }
             if let Some(&row) = tree.collapsed.as_deref().and_then(<[u32]>::last)
                 && row >= stats.nodes
             {

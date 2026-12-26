@@ -1578,7 +1578,7 @@ pipeline never reads group 3 bindings 8 to 10.
 struct CategoryBarParams { positions, count, member, members, mode,
     horizontal: u32, gap_px, group_width, corner_radius_px, emphasis,
     scale: f32, seed: u32, slot_half: vec2<f32>, wedge: u32,
-    slot: u32, slots: u32, _reserved0: u32, _reserved1: u32, _reserved2: u32 };   // 80 bytes
+    slot: u32, slots: u32, genomic_segment: u32, category_order: u32, _reserved2: u32 };   // 80 bytes
 @group(3) @binding(8) var<storage, read> category_pool: array<f32>;
 @group(3) @binding(9) var<uniform> category_params: CategoryBarParams;
 @group(3) @binding(10) var<storage, read> category_lanes: array<u32>;
@@ -1605,6 +1605,8 @@ number of series is one storage array of that many `u32`s.
 | `slot_half` | half a slot along the position axis in data units, a `(hi, lo)` pair: `(0.5, 0)` (half a category, `CATEGORY_SLOT_HALF`) for category bars and boxes, half a range bar series' `slot_width` on a numeric axis (§5.18); the slot's edges are `category_slot_edge(position, ±1)` |
 | `wedge` | 1 on a polar chart (`Config::polar`): the bars are wedges of the angle axis along the radius, a rose (#133), built by `category_wedge` below |
 | `slot`, `slots` | where the geometry places the series across a category, of how many slots (#770): `member` of `members` in a grouped layer, 0 of 1 in a stack, or `Config::bar_slot`'s answer when `BarGroups::across_layers` counts the chart's overlays in. Only the geometry (`category_bar`, `category_wedge`, `box_slot`) reads them; `member` / `members` keep indexing the lane table and the stack |
+| `genomic_segment` | the lane base of a genomic range bar series' segment column (#645); 0 elsewhere |
+| `category_order` | the pool lane base of the category axis' shared inverse order table (#647, §5.32), 0 (`CATEGORY_NO_ORDER`) without an order: `category_bar` draws the bar at category position `c` in slot `table[c]` (`category_order_slot`, exact for every `u32` category), and a position that is not a category of the axis draws nothing. A pool column's values never start at lane 0, its header's word, so 0 cannot name a table |
 
 Rust twin: `data_render::CategoryBarParamsGpu` (`bar.rs`), written by
 `renderer/series.rs::category_bar_params`; the lane table is written by
@@ -3083,9 +3085,8 @@ category bar pipeline layout: group 2 is the bar style map, group 3 the
 column pool, the `CategoryBarParams` (§5.13) and the lane table. No binding
 is added.
 
-**The lane table.** `TILE_HEADER` words of header, written by
-`renderer/series.rs::tile_matrix_data`, then the inverse order table of each
-axis that carries a `category_order`:
+**The lane table.** `TILE_HEADER` words, written by
+`renderer/series.rs::tile_matrix_data`:
 
 | Word | Contents |
 |---|---|
@@ -3096,14 +3097,21 @@ axis that carries a `category_order`:
 | `TILE_LANE_DENSE` | the dense layout's column count |
 | `TILE_LANE_BACKGROUND` | the background cell count (instances before the entries) |
 | `TILE_LANE_X_CATEGORIES`, `_Y_CATEGORIES` | each axis' category count, or `TILE_ABSENT` on a numeric axis |
-| `TILE_LANE_X_ORDER`, `_Y_ORDER` | each order table's start in the lane table, or `TILE_ABSENT` |
+| `TILE_LANE_X_ORDER`, `_Y_ORDER` | the pool lane base of each axis' shared inverse order table (#647), or `TILE_ABSENT` |
 | `TILE_LANE_GAP` .. `TILE_LANE_BACKGROUND_COLOR` | the gap, the colour bar's range, the size map's domain and fractions, the NaN and background colours, as `f32` bits |
 | `TILE_LANE_X_CELLS`, `_Y_CELLS` | the background grid's columns and rows |
 
 Entry `c` of an order table is the slot category `c` is drawn in: the
-inverse of `AxisOptions::category_order`, built once per prepare from the
-order (a transient buffer, never per entry). An order edit rewrites the
-table; no column is uploaded (`ssot_category_order_edits_*`).
+inverse of `AxisOptions::category_order`, a `u32` index column (one word
+per category, read as `bitcast<u32>(pool[base + c])`) that the column pool
+keeps once per order allocation (#647, `column_pool/transactions/
+order_tables.rs`), keyed by the `Arc`'s address and pinned by a `Weak`.
+Every tile matrix, category bar series and docked track drawn on that order
+reads the same table, so ten tracks beside a heatmap keep one. The renderer
+makes it resident before a prepare, pick or export reads it
+(`Renderer::ensure_category_orders`) and frees it once no configuration
+holds the order. An order edit is a new `Arc`: one table is uploaded and no
+column (`ssot_category_order_edits_*`).
 
 **The glyph table.** Slots `0..glyphs` of the bar style map's slot buffer
 (80 B `BarStyleSlotGpu`, read as `TileGlyphSlot`): the premultiplied fill,
