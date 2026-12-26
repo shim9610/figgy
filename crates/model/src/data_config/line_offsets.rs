@@ -131,6 +131,7 @@ impl DataRenderType {
             | DataRenderType::EnergyLevels(_)
             | DataRenderType::TriMesh(_)
             | DataRenderType::Polygons(_)
+            | DataRenderType::Fish(_)
             | DataRenderType::Edges(_)
             | DataRenderType::Molecule(_)
             | DataRenderType::Cartoon(_)

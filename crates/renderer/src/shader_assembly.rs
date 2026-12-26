@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 149;
+pub const FRAGMENT_COUNT: usize = 152;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -154,6 +154,8 @@ fragment_table!(
     "data_render/common/path_arrow.wgsl",
     "data_render/common/polar.wgsl",
     "data_render/common/polar_basic.wgsl",
+    "data_render/common/polygon_params.wgsl",
+    "data_render/common/polygon_pick.wgsl",
     "data_render/common/probability.wgsl",
     "data_render/common/probability_basic.wgsl",
     "data_render/common/project_3d.wgsl",
@@ -185,6 +187,7 @@ fragment_table!(
     "data_render/errorbar_emit.wgsl",
     "data_render/errorbar_entry.wgsl",
     "data_render/field_columnar.wgsl",
+    "data_render/fish.wgsl",
     "data_render/field_entry.wgsl",
     "data_render/field_emit.wgsl",
     "data_render/lighting/lighting_depth_multi.wgsl",
@@ -528,6 +531,8 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ),
     ("tri_mesh", crate::data_render::tri_mesh::TRI_MESH_SHADER),
     ("polygon", crate::data_render::polygon::POLYGON_SHADER),
+    #[cfg(feature = "hierarchy")]
+    ("fish", crate::data_render::polygon::FISH_SHADER_BY_SET.full),
     #[cfg(feature = "tile_matrix")]
     (
         "tile_matrix",
@@ -707,6 +712,8 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "polygon",
         crate::data_render::polygon::POLYGON_SHADER_BY_SET,
     ),
+    #[cfg(feature = "hierarchy")]
+    ("fish", crate::data_render::polygon::FISH_SHADER_BY_SET),
     (
         "molecule",
         crate::data_render::molecule::MOLECULE_SHADER_BY_SET,

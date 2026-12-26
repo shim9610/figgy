@@ -87,6 +87,8 @@ impl Renderer {
                             })
                             // A tree column (#646) holds one row per node.
                             .or_else(|| pool.tree(column).map(|tree| tree.stats().nodes as usize))
+                            // A fish column (#674): one row per clone.
+                            .or_else(|| pool.fish_stats(column).map(|stats| stats.clones as usize))
                     })
                     .map_err(|kind| FiggyError::InvalidConfig {
                         field: "picked_data",
@@ -1090,7 +1092,7 @@ pub(crate) enum SelectionRowSpace {
     Triangles,
     /// `PickedDataRef::FeynmanVertex`.
     FeynmanVertices,
-    /// `PickedDataRef::Polygon`.
+    /// `PickedDataRef::Polygon`: a polygon, a fish series' clone (#674).
     Polygons,
     /// `PickedDataRef::Edge`.
     Edges,
@@ -1111,7 +1113,7 @@ impl SelectionRowSpace {
             DataRenderType::Vector(vector) if vector.components.grid().is_some() => Self::Cells,
             DataRenderType::TriMesh(_) => Self::Triangles,
             DataRenderType::Feynman(_) => Self::FeynmanVertices,
-            DataRenderType::Polygons(_) => Self::Polygons,
+            DataRenderType::Polygons(_) | DataRenderType::Fish(_) => Self::Polygons,
             DataRenderType::Edges(_) => Self::Edges,
             _ => Self::Points,
         }

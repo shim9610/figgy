@@ -113,7 +113,11 @@ impl PrepareContext<'_> {
         let scatter = extract_scatter(&cfg.render_type);
         // A polygon series' value or category colouring (#650).
         if let Some(polygons) = cfg.render_type.polygons() {
-            return self.ensure_polygon_color_map(chart_config, cfg, polygons);
+            return self.ensure_polygon_color_map(chart_config, cfg, &polygons.color_by);
+        }
+        // A fish series' colouring, one row per clone (#674).
+        if let Some(fish) = cfg.render_type.fish() {
+            return self.ensure_polygon_color_map(chart_config, cfg, &fish.color_by);
         }
         let (color_mapped, size_map) = match (
             &scatter,
@@ -187,12 +191,12 @@ impl PrepareContext<'_> {
         &mut self,
         chart_config: &Config,
         cfg: &SeriesConfig,
-        polygons: &crate::PolygonSeries,
+        color_by: &crate::PolygonColor,
     ) -> Result<()> {
         let mut params = data_render::PointValueMapParamsGpu::NEUTRAL;
         let mut colormap = None;
         let mut categories = None;
-        match &polygons.color_by {
+        match color_by {
             crate::PolygonColor::Value { .. } => {
                 let bar = chart_config
                     .series_chart(&cfg.series_id)

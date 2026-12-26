@@ -547,6 +547,13 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
             }
             _ => scatter_symbol(&ScatterShape::SquareFilled, polygons.color),
         },
+        // A fish series reads as its polygons do (#674).
+        DataRenderType::Fish(fish) => match fish.color_by {
+            crate::polygon::PolygonColor::Value { .. } => {
+                colormap.map_or_else(blank_symbol, colormap_symbol)
+            }
+            _ => scatter_symbol(&ScatterShape::SquareFilled, fish.color),
+        },
         // An edge series reads as its stroke, or the colourbar's ramp when a
         // value colours it (#669).
         DataRenderType::Edges(edges) => match edges.color_map {

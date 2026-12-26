@@ -237,9 +237,9 @@ pub use data_config::{
 // defragmentation policies, the pool a renderer reads from and its handles
 // and errors. The rest of `data_render` is the renderer's machinery.
 pub use data_render::{
-    AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnPool, DefragPolicy, GrowthPolicy,
-    MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource, RowSetSource, TREE_ROOT,
-    TreeSource, TriangleSource,
+    AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnPool, DefragPolicy, FishSource,
+    GrowthPolicy, MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource, RowSetSource,
+    TREE_ROOT, TreeSource, TriangleSource,
 };
 // Where a paint call draws: the target's size and the host's clip (#581).
 pub use data_render::PaintTarget;
@@ -419,6 +419,8 @@ pub use model::ribbon::{
 };
 // Polygon series (#650): many filled polygons from a ragged vertex column.
 pub use model::polygon::{PolygonCategory, PolygonColor, PolygonOutline, PolygonSeries};
+// Fish and Muller plots (#674): clone frequencies over time as nested bands.
+pub use model::fish::{FishLayout, FishSeries};
 // Pathway and interaction networks (#669): the `DataRenderType::Edges`
 // series between the rows of a node scatter series, and its heads.
 pub use model::network::{EdgeHead, EdgeSeries, MAX_EDGE_GAP, MAX_EDGE_WIDTH};

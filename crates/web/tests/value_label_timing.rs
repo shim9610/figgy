@@ -41,6 +41,9 @@
 //! 1,000 nodes and 3,000 edges.
 //! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10 genes.
 //! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
+//! drawn as elbow edges.
+//! `fish` (#674) is 364 clones of a six-level ternary tree over 24 times
+//! as one centred fish series.
 //! drawn as elbow edges; `tree-colors` (#664) colours each node's edge by
 //! a code column and `tree-leaders` (#664) adds dotted tip leaders.
 //! `heatmap` (#663) is a 200 × 200 grid heatmap and
@@ -334,6 +337,7 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "ribbon-bands" | "ribbon-genomic" | "ribbon-chords" | "ribbon-arcs" => {
             ribbon_scene(name, config)
         }
+        "fish" => fish_scene(config),
         "tree" | "tree-colors" | "tree-leaders" => {
             tree_scene(config, name == "tree-colors", name == "tree-leaders")
         }
@@ -686,6 +690,83 @@ fn heatmap(name: &str, config: Config) -> (Config, Vec<SeriesConfig>) {
 }
 
 /// The `tree` scene's tree (#646): a balanced binary tree of 512 leaves
+/// The `fish` scene's clones (#674): a ternary tree six levels deep (364
+/// clones) in pre-order over 24 times, as the fish column's rows. Each
+/// clone's own share varies with time; the fractions are those shares
+/// scaled to a total of 1 and summed up the tree.
+const FISH_TIMES: usize = 24;
+
+fn fish_rows() -> Vec<f64> {
+    fn grow(parent: usize, depth: u32, parents: &mut Vec<usize>) {
+        let row = parents.len();
+        parents.push(parent);
+        if depth < 5 {
+            for _ in 0..3 {
+                grow(row, depth + 1, parents);
+            }
+        }
+    }
+    let mut parents = Vec::new();
+    grow(usize::MAX, 0, &mut parents);
+    let clones = parents.len();
+    let mut fractions = vec![0.0; clones * FISH_TIMES];
+    for t in 0..FISH_TIMES {
+        let own = |c: usize| 1.0 + 0.5 * (c as f64 * 0.7 + t as f64 * 0.3).sin();
+        let total: f64 = (0..clones).map(own).sum();
+        for c in 0..clones {
+            fractions[c * FISH_TIMES + t] = own(c) / total;
+        }
+    }
+    for c in (1..clones).rev() {
+        for t in 0..FISH_TIMES {
+            fractions[parents[c] * FISH_TIMES + t] += fractions[c * FISH_TIMES + t];
+        }
+    }
+    let mut rows = Vec::with_capacity(clones * (FISH_TIMES + 1));
+    for c in 0..clones {
+        rows.push(if c == 0 {
+            f64::from(renderer::TREE_ROOT)
+        } else {
+            parents[c] as f64
+        });
+        rows.extend_from_slice(&fractions[c * FISH_TIMES..(c + 1) * FISH_TIMES]);
+    }
+    rows
+}
+
+/// The `fish` scene (#674): the clones as one centred fish series over
+/// times 0..23, each coloured by its row through eight categories.
+fn fish_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = (FISH_TIMES - 1) as f64;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = 1.0;
+    }
+    let categories: std::sync::Arc<[renderer::PolygonCategory]> = (0..8)
+        .map(|k| {
+            renderer::PolygonCategory::new(
+                format!("clone {k}"),
+                Color::from_rgb8(40 + 25 * k as u8, 200 - 20 * k as u8, 120),
+            )
+        })
+        .collect();
+    let series = SeriesConfig::new(
+        "fish",
+        "fish.time",
+        "fish.rows",
+        DataRenderType::Fish(
+            renderer::FishSeries::new(Color::from_rgb8(90, 90, 90)).with_color_by(
+                renderer::PolygonColor::Category {
+                    column: "fish.cat".into(),
+                    categories,
+                },
+            ),
+        ),
+    );
+    (config, vec![series])
+}
+
 /// (1,023 nodes) in pre-order, each node's distance its edge count.
 fn tree_columns() -> (Vec<u32>, Vec<f64>) {
     fn grow(parent: u32, depth: u32, parents: &mut Vec<u32>, distances: &mut Vec<f64>) {
@@ -1424,6 +1505,17 @@ async fn first_frame_and_first_pick() {
         for (id, values) in contour_columns() {
             chart.register_column_f64(&id, &values).unwrap();
         }
+    }
+    if name == "fish" {
+        let rows = fish_rows();
+        chart
+            .register_fish("fish.rows", &rows, FISH_TIMES as u32)
+            .unwrap();
+        let times: Vec<f64> = (0..FISH_TIMES).map(|t| t as f64).collect();
+        chart.register_column_f64("fish.time", &times).unwrap();
+        let clones = rows.len() / (FISH_TIMES + 1);
+        let cat: Vec<f64> = (0..clones).map(|c| (c % 8) as f64).collect();
+        chart.register_column_f64("fish.cat", &cat).unwrap();
     }
     if name == "points-highlight" {
         let rows: Vec<u32> = (0..1000).step_by(8).collect();
