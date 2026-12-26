@@ -126,3 +126,5 @@ figgy = { path = ".", features = ["debug-api", "map"] }
 figgy-geo = { path = "../geo", default-features = false, features = ["geojson", "source"] }
 # The linked map test (#699) reads its exported PNGs back.
 png = "0.18"
+# The vector text test (#793) reads the PDF's deflated content streams.
+flate2 = "1"
