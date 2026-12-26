@@ -896,6 +896,19 @@ fn picked_data_json_string(picked: &renderer::PickedData) -> serde_json::Result<
             "index": index,
             "distance_px": distance_px,
         }),
+        // A polygon names its row of the ragged column (#650).
+        renderer::PickedData::Polygon {
+            source_id,
+            series_id,
+            polygon_index,
+            distance_px,
+        } => serde_json::json!({
+            "kind": "polygon",
+            "source_id": source_id.as_ref(),
+            "series_id": series_id,
+            "polygon_index": polygon_index,
+            "distance_px": distance_px,
+        }),
         // A pick kind this wrapper does not know yet reports its kind only.
         _ => serde_json::json!({ "kind": "unknown" }),
     };
@@ -1073,6 +1086,8 @@ fn prepare_demo_declarations(
                 DataRenderType::Streamlines(StreamlineSeries { line, .. })
                 | DataRenderType::Parallel(ParallelSeries { line, .. }) => line.line_color,
                 DataRenderType::MonotonicLine(series) => series.line.line_color,
+                // A polygon series shows its series colour (#650).
+                DataRenderType::Polygons(polygons) => polygons.color,
                 DataRenderType::Ternary(TernarySeries { scatter, line, .. }) => scatter
                     .as_ref()
                     .map(|s| s.point_color)

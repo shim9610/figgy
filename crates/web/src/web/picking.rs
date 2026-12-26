@@ -97,6 +97,8 @@ pub(super) fn scatter_style(rt: &DataRenderType) -> Option<&renderer::DataScatte
         | DataRenderType::EnergyLevels(_)
         // A mesh is a field over triangles (#210): no markers.
         | DataRenderType::TriMesh(_)
+        // A polygon is a filled area (#650): no markers.
+        | DataRenderType::Polygons(_)
         // A molecule's colours are computed per atom (#560): no markers.
         | DataRenderType::Molecule(_)
         // A cartoon's sections are computed per residue (#562): no markers.

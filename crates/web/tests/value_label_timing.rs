@@ -31,6 +31,8 @@
 //! extent kernel). `track-linear`, `track-genomic`, `genes-linear` and
 //! `genes-genomic` (#645) are a dashed filled line and horizontal range
 //! bars on a linear and on a genomic x, as in `value_label_measure.rs`.
+//! `cells` (#650) is 2,000 hexagonal polygons coloured by category with an
+//! outline, as in `value_label_measure.rs`.
 
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
@@ -264,6 +266,7 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "vector-fit" => vector_fit(config),
         "candles" | "candles-inked" => candles(name, config),
         "hexbin" => hexbin(config),
+        "cells" => cells(config),
         "xy" => xy(config),
         "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
             points(name, config)
@@ -623,6 +626,64 @@ fn genomic_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) 
     (config, vec![segment(series, "gene.seg")])
 }
 
+/// The `cells` scene's polygons (#650), as `value_label_measure.rs`
+/// uploads them: the ragged x values and offsets, the y column and a
+/// category per cell.
+fn cells_columns() -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) {
+    let (mut xs, mut ys, mut offsets, mut cat) = (Vec::new(), Vec::new(), vec![0.0], Vec::new());
+    for k in 0..2000usize {
+        let (cx, cy) = ((k % 50) as f64 + 0.5, (k / 50) as f64 + 0.5);
+        let ring = |xs: &mut Vec<f64>, ys: &mut Vec<f64>, radius: f64| {
+            for v in 0..6 {
+                let a = std::f64::consts::TAU * v as f64 / 6.0;
+                xs.push(cx + radius * a.cos());
+                ys.push(cy + radius * a.sin());
+            }
+        };
+        ring(&mut xs, &mut ys, 0.48);
+        if k % 5 == 0 {
+            xs.push(f64::NAN);
+            ys.push(f64::NAN);
+            ring(&mut xs, &mut ys, 0.2);
+        }
+        offsets.push(xs.len() as f64);
+        cat.push((k * 7 % 8) as f64);
+    }
+    (xs, offsets, ys, cat)
+}
+
+fn cells(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 50.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = 40.0;
+    }
+    let categories: std::sync::Arc<[renderer::PolygonCategory]> = (0..8)
+        .map(|k| {
+            renderer::PolygonCategory::new(
+                format!("type {k}"),
+                Color::from_rgb8(40 + 25 * k as u8, 200 - 20 * k as u8, 120),
+            )
+        })
+        .collect();
+    let series = SeriesConfig::new(
+        "cells",
+        "cells.x",
+        "cells.y",
+        DataRenderType::Polygons(
+            renderer::PolygonSeries::new(Color::from_rgb8(90, 90, 90))
+                .with_color_by(renderer::PolygonColor::Category {
+                    column: "cells.cat".into(),
+                    categories,
+                })
+                .with_fill_opacity(0.8)
+                .with_outline(Some(renderer::PolygonOutline::new(1.0))),
+        ),
+    );
+    (config, vec![series])
+}
+
 fn now() -> f64 {
     js_sys::eval("performance.now()").unwrap().as_f64().unwrap()
 }
@@ -668,6 +729,12 @@ async fn first_frame_and_first_pick() {
     .chain(candle_columns())
     {
         chart.register_column_f64(id, &values).unwrap();
+    }
+    if name == "cells" {
+        let (xs, offsets, ys, cat) = cells_columns();
+        chart.register_ragged("cells.x", &xs, &offsets).unwrap();
+        chart.register_column_f64("cells.y", &ys).unwrap();
+        chart.register_column_f64("cells.cat", &cat).unwrap();
     }
     if name == "hexbin" {
         for (k, (id, values)) in hex_columns().into_iter().enumerate() {
