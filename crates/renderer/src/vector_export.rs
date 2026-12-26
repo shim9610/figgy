@@ -1611,7 +1611,11 @@ impl DocumentWriter {
                             area,
                             after: DataRun::WHOLE.after,
                         });
-                    } else if let Some(area) = area {
+                    } else if let Some(area) = area
+                        && dataless.run_paints(&range, DataRun::WHOLE)
+                    {
+                        // A group with no series draws nothing: it writes
+                        // no image and waits for no readback (#792).
                         return Ok(Some(DataPart::Image(DataImage {
                             range,
                             area,
@@ -2178,7 +2182,9 @@ pub fn written_document_parts(
             Pass::Data(range) => {
                 let area = group_image_area(&panels, range.clone(), size);
                 if !dataless.cuts_any(range) {
-                    if let Some(area) = area {
+                    if let Some(area) = area
+                        && dataless.run_paints(range, DataRun::WHOLE)
+                    {
                         out(WrittenPart::Image(area));
                     }
                     continue;

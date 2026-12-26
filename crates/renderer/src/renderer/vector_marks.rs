@@ -155,6 +155,36 @@ impl EmitEntry {
         }
     }
 
+    /// The entry of a category group layer of `kind` and its records per
+    /// instance beyond a box's quads, or `None` for a kind the bar emit
+    /// does not write.
+    fn of_category(kind: data_render::BarLayerKind) -> Option<Self> {
+        use data_render::BarLayerKind;
+        Some(match kind {
+            BarLayerKind::CategoryBars => Self::CategoryBars,
+            BarLayerKind::RangeBars => Self::RangeBars,
+            BarLayerKind::BoxPlot => Self::BoxPlots,
+            BarLayerKind::Violins => Self::Violins,
+            BarLayerKind::BoxPoints => Self::BoxPoints,
+            BarLayerKind::Histogram | BarLayerKind::RangeLinks => return None,
+        })
+    }
+
+    /// The entry of a picked bar's highlight of `kind`, or `None` for a
+    /// highlight the bar emit does not write.
+    fn of_selection(kind: data_render::BarLayerKind) -> Option<Self> {
+        use data_render::BarLayerKind;
+        Some(match kind {
+            BarLayerKind::Histogram => Self::BarSelection,
+            BarLayerKind::BoxPoints => Self::BoxPointSelection,
+            BarLayerKind::CategoryBars => Self::CategoryBarSelection,
+            BarLayerKind::RangeBars => Self::RangeBarSelection,
+            BarLayerKind::BoxPlot => Self::BoxPlotSelection,
+            BarLayerKind::Violins => Self::ViolinSelection,
+            BarLayerKind::RangeLinks => return None,
+        })
+    }
+
     /// The bar emit's entries, in `VectorEmit::bars`' order, or `None` for
     /// the entries of the other modules.
     fn bar_index(self) -> Option<usize> {
@@ -195,13 +225,14 @@ const BAR_EMIT_ENTRIES: [&str; 13] = [
 ];
 
 /// The emit modules a vector export needs: one per draw module whose layers
-/// it writes.
+/// it writes, and of the bar emit only the entries its layers use (#795).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct EmitFamilies {
     markers: bool,
     lines: bool,
     errorbars: bool,
-    bars: bool,
+    /// The bar emit's entries, bit [`EmitEntry::bar_index`].
+    bars: u16,
 }
 
 impl EmitFamilies {
@@ -211,21 +242,38 @@ impl EmitFamilies {
         markers: true,
         lines: true,
         errorbars: true,
-        bars: true,
+        bars: (1 << BAR_EMIT_ENTRIES.len()) - 1,
     };
 
     /// The modules the panels of `frame` draw with.
     pub(crate) fn of(frame: &ExportFrame) -> Self {
         let mut families = Self::default();
+        let mut bar = |entry: Option<EmitEntry>| {
+            if let Some(index) = entry.and_then(EmitEntry::bar_index) {
+                families.bars |= 1 << index;
+            }
+        };
+        for s in frame.items.iter().flat_map(|item| &item.series) {
+            if let Some(layer) = &s.bar {
+                bar(Some(EmitEntry::Bars));
+                if layer.envelope.is_some() {
+                    bar(Some(EmitEntry::BarEnvelope));
+                }
+            }
+            for layer in [&s.violin, &s.category_bars, &s.box_points]
+                .into_iter()
+                .flatten()
+            {
+                bar(EmitEntry::of_category(layer.kind));
+            }
+            for layer in &s.selected_bars {
+                bar(EmitEntry::of_selection(layer.kind));
+            }
+        }
         for s in frame.items.iter().flat_map(|item| &item.series) {
             families.markers |= s.scatter.is_some() || !s.picked.is_empty();
             families.lines |= s.line.is_some() || s.area.is_some();
             families.errorbars |= s.errorbar.is_some() || s.stem.is_some();
-            families.bars |= s.bar.is_some()
-                || s.category_bars.is_some()
-                || s.violin.is_some()
-                || s.box_points.is_some()
-                || !s.selected_bars.is_empty();
         }
         families
     }
@@ -261,8 +309,11 @@ pub(in crate::renderer) struct VectorEmit {
     bar_group3: wgpu::BindGroupLayout,
     /// The bar style map of a histogram without one.
     neutral_bar_style_map: data_render::BarStyleMap,
-    /// [`BAR_EMIT_ENTRIES`].
-    bars: Option<[wgpu::ComputePipeline; 13]>,
+    /// The bar emit's module, made on the first export with a bar layer.
+    bar_module: Option<wgpu::ShaderModule>,
+    /// [`BAR_EMIT_ENTRIES`], each compiled on the first export that writes
+    /// its layers (#795).
+    bars: [Option<wgpu::ComputePipeline>; BAR_EMIT_ENTRIES.len()],
 }
 
 impl VectorEmit {
@@ -275,7 +326,7 @@ impl VectorEmit {
             EmitEntry::Stems => self.errorbars.as_ref().map(|p| &p[1]),
             bar => {
                 let index = bar.bar_index()?;
-                self.bars.as_ref().map(|p| &p[index])
+                self.bars[index].as_ref()
             }
         }
     }
@@ -325,14 +376,23 @@ impl Renderer {
                 ["vector_emit_errorbars", "vector_emit_stems"],
             ));
         }
-        if families.bars && emit.bars.is_none() {
-            emit.bars = Some(emit_pipelines(
+        for (index, entry) in BAR_EMIT_ENTRIES.into_iter().enumerate() {
+            if families.bars & (1 << index) == 0 || emit.bars[index].is_some() {
+                continue;
+            }
+            let module = emit.bar_module.get_or_insert_with(|| {
+                emit_module(
+                    device,
+                    "figgy vector marks bar emit shader",
+                    data_render::BAR_EMIT_SHADER_BY_SET.of(set).source(),
+                )
+            });
+            emit.bars[index] = Some(emit_pipeline(
                 device,
                 cache,
                 &emit.bar_layout,
-                "figgy vector marks bar emit shader",
-                data_render::BAR_EMIT_SHADER_BY_SET.of(set).source(),
-                BAR_EMIT_ENTRIES,
+                module,
+                entry,
             ));
         }
         Ok(())
@@ -430,7 +490,8 @@ impl Renderer {
             bar_layout,
             bar_group3,
             neutral_bar_style_map,
-            bars: None,
+            bar_module: None,
+            bars: Default::default(),
         })
     }
 }
@@ -444,27 +505,41 @@ fn emit_pipelines<const N: usize>(
     source: String,
     entries: [&'static str; N],
 ) -> [wgpu::ComputePipeline; N] {
-    let shader = crate::gpu_compile::shader_module(
+    let shader = emit_module(device, label, source);
+    entries.map(|entry| emit_pipeline(device, cache, layout, &shader, entry))
+}
+
+/// An emit module from `source`.
+fn emit_module(device: &wgpu::Device, label: &'static str, source: String) -> wgpu::ShaderModule {
+    crate::gpu_compile::shader_module(
         device,
         wgpu::ShaderModuleDescriptor {
             label: Some(label),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         },
-    );
-    entries.map(|entry| {
-        crate::gpu_compile::compute_pipeline(
-            device,
-            cache,
-            &wgpu::ComputePipelineDescriptor {
-                label: Some(entry),
-                layout: Some(layout),
-                module: &shader,
-                entry_point: Some(entry),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                cache: None,
-            },
-        )
-    })
+    )
+}
+
+/// The compute pipeline of `module`'s emit `entry`.
+fn emit_pipeline(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    entry: &'static str,
+) -> wgpu::ComputePipeline {
+    crate::gpu_compile::compute_pipeline(
+        device,
+        cache,
+        &wgpu::ComputePipelineDescriptor {
+            label: Some(entry),
+            layout: Some(layout),
+            module,
+            entry_point: Some(entry),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        },
+    )
 }
 
 /// The next dispatch of a layer from instance `next`: whole instances, as
@@ -834,18 +909,16 @@ impl<'a> EmitSource<'a> {
         layer: &'a PreparedCategoryBarLayer,
         transform: Option<&'a wgpu::BindGroup>,
     ) -> Option<Self> {
-        use data_render::BarLayerKind;
-        let (entry, per) = match layer.kind {
-            BarLayerKind::CategoryBars => (EmitEntry::CategoryBars, BODY_RECORDS),
-            BarLayerKind::RangeBars => (EmitEntry::RangeBars, RANGE_RECORDS),
+        let entry = EmitEntry::of_category(layer.kind)?;
+        let per = match entry {
+            EmitEntry::CategoryBars => BODY_RECORDS,
+            EmitEntry::RangeBars => RANGE_RECORDS,
             // The draw's quads of a box, its outliers' included.
-            BarLayerKind::BoxPlot => (
-                EmitEntry::BoxPlots,
-                layer.vertices / data_render::BOX_PLOT_QUAD_VERTICES + BOX_EXTRA_RECORDS,
-            ),
-            BarLayerKind::Violins => (EmitEntry::Violins, VIOLIN_RECORDS),
-            BarLayerKind::BoxPoints => (EmitEntry::BoxPoints, 1),
-            BarLayerKind::Histogram | BarLayerKind::RangeLinks => return None,
+            EmitEntry::BoxPlots => {
+                layer.vertices / data_render::BOX_PLOT_QUAD_VERTICES + BOX_EXTRA_RECORDS
+            }
+            EmitEntry::Violins => VIOLIN_RECORDS,
+            _ => 1,
         };
         Some(Self::category_data(
             entry,

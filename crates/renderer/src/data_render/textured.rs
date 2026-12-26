@@ -465,6 +465,35 @@ impl ShaderModules {
         }
     }
 
+    /// Take every module `other` compiled that this set has not, both of
+    /// the same shader set: an export's modules (#795), compiled for its
+    /// own target's pipelines, serve the screen and the next export. A
+    /// module does not depend on a target's format or sample count.
+    pub(crate) fn adopt(&mut self, other: &Self) {
+        if self.set != other.set {
+            return;
+        }
+        let fill = |mine: &mut Option<wgpu::ShaderModule>, theirs: &Option<wgpu::ShaderModule>| {
+            if mine.is_none() {
+                mine.clone_from(theirs);
+            }
+        };
+        fill(&mut self.line, &other.line);
+        fill(&mut self.scatter, &other.scatter);
+        fill(&mut self.errorbar, &other.errorbar);
+        fill(&mut self.bar, &other.bar);
+        fill(&mut self.field, &other.field);
+        for (mine, theirs) in self.vectors.iter_mut().zip(&other.vectors) {
+            fill(mine, theirs);
+        }
+        #[cfg(feature = "genomic")]
+        {
+            fill(&mut self.scatter_genomic, &other.scatter_genomic);
+            fill(&mut self.line_genomic, &other.line_genomic);
+            fill(&mut self.range_bar_genomic, &other.range_bar_genomic);
+        }
+    }
+
     pub(crate) fn line(&mut self) -> &wgpu::ShaderModule {
         let (device, set) = (&self.device, self.set);
         self.line
