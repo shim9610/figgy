@@ -185,6 +185,10 @@ export declare class FiggyChartElement extends HTMLElement {
   exportPngMonotonic(scale: number, sources: FiggyMonotonicSource[]): Promise<Uint8Array>;
   exportSvgMonotonic(scale: number, sources: FiggyMonotonicSource[]): Promise<string>;
   exportPdfMonotonic(scale: number, sources: FiggyMonotonicSource[]): Promise<Uint8Array>;
+  /** Compiles and keeps what an export at `scale` draws with, without drawing (#795). */
+  prepareExport(scale?: number): Promise<void>;
+  /** Drops the export pipelines kept between exports (#795). */
+  releaseExportPipelines(): void;
   firstFrameReady(): Promise<void>;
   seriesReady(): Promise<void>;
   pipelinesReady(): Promise<void>;
@@ -436,6 +440,13 @@ export declare class FiggyPage {
   exportPng(chart: string, scale: number): Promise<Uint8Array>;
   exportSvg(chart: string, scale: number, options?: FiggyExportVectorOptions): Promise<string>;
   exportPdf(chart: string, scale: number, options?: FiggyExportVectorOptions): Promise<Uint8Array>;
+  /**
+   * Compiles and keeps what chart `chart`'s export at `scale` draws with,
+   * without drawing it (#795), so the next export compiles nothing.
+   */
+  prepareExport(chart: string, scale: number): Promise<void>;
+  /** Drops the export pipelines the renderer keeps between exports (#795). */
+  releaseExportPipelines(): void;
   pickPoint(chart: string, x: number, y: number, maxDistancePx: number): Promise<FiggyPointPick | null>;
   pickData(chart: string, x: number, y: number, maxDistancePx: number): Promise<FiggyDataPick | null>;
   selectionDetails(chart: string): Promise<FiggySelectionDetails | null>;

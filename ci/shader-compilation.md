@@ -3350,3 +3350,42 @@ and the first pick trade places with the picker's warm-up on both sides).
 In the browser the PNG export does not get faster: the screen had already
 compiled the modules the export reuses, and the export's pipelines are
 still created per export; keeping them is #795's approved design.
+
+## Kept export pipelines (#795)
+
+No WGSL, pipeline descriptor, binding or layout changes: the export
+target's pipeline set is kept by the renderer after an export instead of
+being dropped, and `prepare_export` builds it ahead. Before = 0869f2dc
+(the export fixes above), after = this change, median of three.
+
+Lavapipe, `value_label_measure` scene `bars-flat` (release, with
+`FIGGY_MEASURE_MARKS`). The scene's "frames" are PNG exports at 1x.
+
+| | before | after |
+|---|---|---|
+| first PNG export | 0.427 s (0.424–0.434) | 0.426 s (0.426–0.429) |
+| later PNG export | 0.361 s (0.361–0.364) | 0.015 s (0.015–0.015) |
+| first pick | 0.279 s (0.278–0.282) | 0.273 s (0.271–0.281) |
+| first SVG marks export | 0.185 s | 0.144 s (0.143–0.146) |
+| later SVG marks export | 0.048 s (0.048–0.049) | 0.008 s |
+| PDF marks export | 0.049 s (0.048–0.051) | 0.010 s |
+| peak RSS after first export | 138 MiB | 138 MiB |
+| RSS at the end | 176 MiB (176–177) | 176 MiB (175–176) |
+
+Chromium with SwiftShader, `value_label_timing` scene `bars-labels`
+(`FIGGY_MEASURE_EXPORTS`). In the browser the export's pipelines come
+from the export compile queue's cache, so a later export was already
+cheap; `prepareExport` moves most of the first export's cost ahead of it.
+
+| | before | after | after, with `prepareExport` first |
+|---|---|---|---|
+| first frame | 1172.5 ms (1170.6–1180.8) | 1164.8 ms (1141.4–1179.4) | 1152.4 ms (1120.9–1218.7) |
+| later frame | 102.5 ms (94.7–103.1) | 99.6 ms (96.3–106.9) | 99.0 ms (97.9–101.4) |
+| first pick | 900.4 ms (847.6–970.6) | 910.3 ms (884.6–937.0) | 873.7 ms (830.8–1045.0) |
+| `prepareExport` | | | 475.8 ms (440.1–498.2) |
+| first PNG export | 1057.7 ms (1056.7–1133.8) | 1050.4 ms (1026.4–1066.0) | 643.3 ms (617.9–648.2) |
+| later PNG export | 174.3 ms (163.2–189.0) | 180.8 ms (178.4–185.8) | 201.8 ms (179.6–203.2) |
+| PDF export | 232.0 ms (224.6–242.8) | 229.9 ms (207.8–251.7) | 208.2 ms (207.0–210.5) |
+
+Cost: the kept pipelines stay in driver memory until
+`release_export_pipelines`; the end RSS above does not move.

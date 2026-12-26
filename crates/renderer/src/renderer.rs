@@ -451,6 +451,11 @@ pub struct Renderer {
     /// The vector export's marker emit (#752), compiled on the first export
     /// with data marks.
     vector_emit: Option<vector_marks::VectorEmit>,
+    /// The export target's pipelines (#795): the export format at its
+    /// sample count, of the renderer's shader set, kept after an export so
+    /// the next one compiles only what it adds.
+    /// [`Self::release_export_pipelines`] drops them.
+    export_pipelines: Option<TargetPipelines>,
     _neutral_point_value_map_charge: crate::gpu_memory::SharedCharge,
     /// Group 3 of a 3D chart's mapped scatter entries: the value map and the
     /// camera in one group (#132).

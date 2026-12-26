@@ -33,7 +33,8 @@
 //! bars on a linear and on a genomic x, as in `value_label_measure.rs`.
 //! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10 genes.
 //! With `FIGGY_MEASURE_EXPORTS` set at build time (#795), every scene's
-//! line adds two PNG exports and a PDF export after the first pick.
+//! line adds two PNG exports and a PDF export after the first pick, and
+//! with `FIGGY_MEASURE_PREPARE` too, a `prepareExport` before them.
 
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
@@ -799,6 +800,13 @@ async fn first_frame_and_first_pick() {
     // export's pipelines, the later one builds them again over the
     // modules the first kept.
     if option_env!("FIGGY_MEASURE_EXPORTS").is_some() {
+        // With `FIGGY_MEASURE_PREPARE` too, `prepareExport` runs first and
+        // the first export draws with what it kept.
+        if option_env!("FIGGY_MEASURE_PREPARE").is_some() {
+            let started = now();
+            chart.prepare_export(1.0).await.unwrap();
+            fit += &format!(" prepare_ms={:.1}", now() - started);
+        }
         let mut times = Vec::new();
         for _ in 0..2 {
             let started = now();

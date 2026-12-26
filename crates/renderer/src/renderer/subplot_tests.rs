@@ -1945,7 +1945,7 @@ fn a_tiny_inset_with_an_overlay_draws_every_panel() {
     let chart = Chart::new(config.clone());
     for scale in [1u32, 2] {
         let frame = r
-            .prepare_export(&chart, &series(), scale as f32, ExportScope::Document)
+            .prepare_export_frame(&chart, &series(), scale as f32, ExportScope::Document)
             .unwrap();
         assert_eq!(frame.panels().len(), layers.len(), "{scale}x panels");
         drop(frame);

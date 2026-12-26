@@ -6,7 +6,7 @@
 //! panel, [`emit_annotation_layer`] for the annotation layer, the radial
 //! chart's [`emit_decoration`](crate::radial) for its labels and title. The
 //! emits run on the same scaled, placed document as the PNG export
-//! ([`Renderer::prepare_export`]), and [`VectorSink`] hands each part to a
+//! ([`Renderer::prepare_export_frame`]), and [`VectorSink`] hands each part to a
 //! [`VectorOut`], the SVG or PDF writer, instead of painting it. So the
 //! decorations in the file are the drawn ones by construction.
 //!
@@ -2658,7 +2658,12 @@ mod tests {
             let chart = crate::chart::Chart::stored(document);
             for scale in [1.0f32, 2.0] {
                 let mut frame = renderer
-                    .prepare_export(&chart, &[], scale, crate::renderer::ExportScope::Document)
+                    .prepare_export_frame(
+                        &chart,
+                        &[],
+                        scale,
+                        crate::renderer::ExportScope::Document,
+                    )
                     .unwrap();
                 let n = frame.panels().len();
                 let size = frame.size;
@@ -2692,7 +2697,12 @@ mod tests {
                 drop(frame);
                 renderer.end_gpu_frame();
                 let mut frame = renderer
-                    .prepare_export(&chart, &[], scale, crate::renderer::ExportScope::Document)
+                    .prepare_export_frame(
+                        &chart,
+                        &[],
+                        scale,
+                        crate::renderer::ExportScope::Document,
+                    )
                     .unwrap();
                 let svg = crate::test_gpu::block_on(document_file::<SvgOut>(
                     &renderer,
