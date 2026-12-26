@@ -3265,8 +3265,8 @@ The bars' SVG export with marks, lavapipe: the first export 0.448 s
 (0.427–0.487) before, 0.198 s (0.193–0.199) after; a later one 0.074 s
 (0.073–0.082) before, 0.054 s (0.051–0.054) after; the PDF export with
 marks 0.087 s (0.077–0.104) before, 0.054 s (0.053–0.059) after. The
-first export compiles 3 of the bar emit's 13 entries (category bars, and
-the module once). The peak RSS at the end falls by 28 MiB for the same
+first export compiles one of the bar emit's 13 entries (the category
+bars'). The peak RSS at the end falls by 28 MiB for the same
 reason. The files are byte for byte the same (42,701 B SVG, 13,129 B PDF).
 
 Chromium + SwiftShader, bars 6 runs a side (three in each order), pie 3:
