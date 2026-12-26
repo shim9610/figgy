@@ -62,6 +62,11 @@ fn vs_tile_matrix(@builtin(vertex_index) vi: u32, @builtin(instance_index) insta
 
 @fragment
 fn fs_tile_matrix(in: TileVsOut) -> @location(0) vec4<f32> {
+    // The derivative first, in uniform control flow: a browser refuses
+    // `fwidth` after a branch on a fragment input.
+    let shape = tile_distance(in.local, in.rect, in.metrics);
+    let d = shape.x;
+    let aa = max(fwidth(d), MARKER_AA_MIN_PX);
     let width = max(in.metrics.x, 0.0);
     if (in.metrics.z == TILE_KIND_RECT && width <= 0.0) {
         // The quad is the box.
@@ -70,10 +75,7 @@ fn fs_tile_matrix(in: TileVsOut) -> @location(0) vec4<f32> {
         }
         return in.fill;
     }
-    let shape = tile_distance(in.local, in.rect, in.metrics);
-    let d = shape.x;
     let filled = shape.y > 0.5;
-    let aa = max(fwidth(d), MARKER_AA_MIN_PX);
     var fill_cover = 1.0 - smoothstep(-aa, aa, marker_edge(d, filled));
     if (in.metrics.z == TILE_KIND_RECT) {
         // A box's edge is axis aligned: its coverage is the pixel's.
