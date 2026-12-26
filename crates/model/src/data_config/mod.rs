@@ -25,6 +25,7 @@ mod range_bars;
 mod selection;
 #[cfg(test)]
 mod tests;
+mod tile_matrix;
 mod vector;
 mod wire;
 mod xy;
@@ -37,6 +38,7 @@ pub use line_offsets::*;
 pub use monotonic_line::*;
 pub use radar::*;
 pub use range_bars::*;
+pub use tile_matrix::*;
 pub use vector::*;
 #[cfg(feature = "serde")]
 pub(crate) use wire::*;
@@ -529,6 +531,13 @@ pub enum DataRenderType {
     /// columns must be GPU resident; a streamed source is rejected with an
     /// error. See [`crate::hierarchy`] and `Config::validate_tree_series`.
     Tree(crate::hierarchy::TreeSeries),
+    /// A tile matrix (#648): one glyph per entry in the cell of a row
+    /// (`y_column`) and a column (`x_column`), both `u32` index columns, or
+    /// laid out densely by entry index; the glyph of each entry from the
+    /// series' glyph table. Oncoprints, comutation plots, UpSet matrices,
+    /// alignment views and dot plots. See [`TileMatrixSeries`] and
+    /// `Config::validate_tile_matrix_series`.
+    TileMatrix(TileMatrixSeries),
 }
 
 /// The fields of a [`DataRenderType::Parallel`] series.
@@ -606,6 +615,17 @@ impl SeriesConfig {
             }
             return;
         }
+        // A dense tile matrix names no index columns (#648).
+        if let Some(tiles) = self.render_type.tile_matrix() {
+            for id in [self.x_column.as_str(), self.y_column.as_str()]
+                .into_iter()
+                .filter(|id| !id.is_empty())
+                .chain(tiles.extra_columns())
+            {
+                visit(id);
+            }
+            return;
+        }
         visit(&self.x_column);
         if self.render_type.box_plot().is_none() {
             visit(&self.y_column);
@@ -671,6 +691,8 @@ impl SeriesConfig {
             | DataRenderType::RangeLinks(_)
             // Returned above (#646).
             | DataRenderType::Tree(_) => {}
+            // Visited above (#648).
+            | DataRenderType::TileMatrix(_) => {}
             DataRenderType::Ternary(TernarySeries { c_column, .. }) => visit(c_column),
             // Its triangle index column and its value column (#210); the
             // height is the `z_column` visited above.

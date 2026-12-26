@@ -586,7 +586,7 @@ thread_local! {
 }
 
 /// The precise pipelines (`TargetPipelines::precise`, #341).
-pub(in crate::renderer) const PRECISE_PIPELINES: usize = 49;
+pub(in crate::renderer) const PRECISE_PIPELINES: usize = 51;
 
 /// One of a target's precise (unstyled) pipelines (`TargetPipelines::precise`,
 /// #341): the one table that frame preparation, the prewarm and the format
@@ -658,14 +658,18 @@ pub(in crate::renderer) enum PrecisePipeline {
     /// The value labels of range bar series (#626).
     ValueLabelRange = 43,
     ValueLabelRangeSelection = 44,
+    /// The cells and glyphs of a tile matrix series (#648).
+    TileMatrix = 45,
+    /// The picked entry's highlight.
+    TileMatrixSelection = 46,
     /// The edges of a tree series (#646), from the tree module.
-    Tree = 45,
+    Tree = 47,
     /// The picked node's subtree redraw.
-    TreeSelection = 46,
+    TreeSelection = 48,
     /// A tree series' node markers.
-    TreeDot = 47,
+    TreeDot = 49,
     /// A tree series' collapsed wedges.
-    TreeWedge = 48,
+    TreeWedge = 50,
 }
 
 // `TargetPipelines::precise` is indexed by `kind as usize`: the last
@@ -720,6 +724,8 @@ impl PrecisePipeline {
         Self::ContourLabel,
         Self::RangeLink,
         Self::RangeLinkSelection,
+        Self::TileMatrix,
+        Self::TileMatrixSelection,
         Self::Tree,
         Self::TreeSelection,
         Self::TreeDot,
@@ -778,6 +784,8 @@ impl PrecisePipeline {
             Self::TreeSelection => "selected tree clade",
             Self::TreeDot => "tree nodes",
             Self::TreeWedge => "collapsed tree wedges",
+            Self::TileMatrix => "tile matrix",
+            Self::TileMatrixSelection => "selected tile matrix entry",
         }
     }
 
@@ -835,6 +843,8 @@ impl PrecisePipeline {
             Self::TreeSelection => "figgy selected tree clade pipeline",
             Self::TreeDot => "figgy tree node pipeline",
             Self::TreeWedge => "figgy tree wedge pipeline",
+            Self::TileMatrix => "figgy tile matrix pipeline",
+            Self::TileMatrixSelection => "figgy selected tile matrix entry pipeline",
         }
     }
 
@@ -899,6 +909,8 @@ impl PrecisePipeline {
                     self,
                     Self::Tree | Self::TreeSelection | Self::TreeDot | Self::TreeWedge
                 ))
+            && (cfg!(feature = "tile_matrix")
+                || !matches!(self, Self::TileMatrix | Self::TileMatrixSelection))
     }
 
     /// The lane mask of this kind's draw when every column it binds is
@@ -973,6 +985,7 @@ impl PrecisePipeline {
             Self::ContourLabel => "contour_label",
             Self::RangeLink | Self::RangeLinkSelection => "bar_range_link",
             Self::Tree | Self::TreeSelection | Self::TreeDot | Self::TreeWedge => "tree",
+            Self::TileMatrix | Self::TileMatrixSelection => "tile_matrix",
         }
     }
 
@@ -1436,6 +1449,16 @@ pub(super) fn create_precise_pipeline(
             shaders.bar(),
             ("vs_box_point_selection", "fs_box_point_selection"),
         ),
+        #[cfg(feature = "tile_matrix")]
+        K::TileMatrix => category_axis(shaders.tile_matrix(), ("vs_tile_matrix", "fs_tile_matrix")),
+        #[cfg(feature = "tile_matrix")]
+        K::TileMatrixSelection => category_axis(
+            shaders.tile_matrix(),
+            ("vs_tile_matrix_selection", "fs_tile_matrix_selection"),
+        ),
+        // Without the `tile_matrix` feature no series draws these (#648).
+        #[cfg(not(feature = "tile_matrix"))]
+        K::TileMatrix | K::TileMatrixSelection => return None,
         // Without the `bar` feature no series draws these (#620).
         #[cfg(not(feature = "bar"))]
         K::Bar

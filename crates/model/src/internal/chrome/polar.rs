@@ -330,6 +330,12 @@ pub(crate) fn tick_text(
     measure: &dyn MeasureText,
 ) -> (NumericTickText, TextExtents) {
     let ls = &axis.label_style;
+    // A genomic axis inside one segment prints positions (#665).
+    #[cfg(feature = "genomic")]
+    if let Some(text) = crate::tick::genomic_position_label(axis, value) {
+        let metrics = measure.measure_plain(&text, &ls.label_font, ls.font_size);
+        return (NumericTickText::Plain(text), metrics);
+    }
     let shown = crate::tick::shown_tick_value(axis, value);
     if matches!(ls.format, LabelFormat::Power) {
         let text = format_tick_power(shown, ls.significant_digits, ls);
@@ -1152,8 +1158,11 @@ fn each_angle_label(
     let circumference = (geometry.radius as f64 * sweep.abs()) as f32;
     // A genomic angle axis (#645) names each drawn segment at its
     // midpoint, with the same stride rule.
+    // Inside one segment its positions are labelled as numbers are (#665).
     #[cfg(feature = "genomic")]
-    if let Some(genomic) = &axis.genomic {
+    if let Some(genomic) = &axis.genomic
+        && crate::tick::genomic_position_grid(axis).is_none()
+    {
         let names = || {
             genomic
                 .labels()

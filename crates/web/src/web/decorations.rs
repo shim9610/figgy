@@ -530,6 +530,13 @@ impl ChartCtx<'_> {
                         union(&map.column)?;
                     }
                 }
+                // A tile matrix's colour column maps through the
+                // colourbar (#648).
+                DataRenderType::TileMatrix(tiles) => {
+                    if let Some(map) = &tiles.color_map {
+                        union(&map.column)?;
+                    }
+                }
                 // A Feynman series maps no value (#234), nor does a
                 // monotonic one (#271).
                 DataRenderType::Feynman(_) | DataRenderType::MonotonicLine(_) => {}

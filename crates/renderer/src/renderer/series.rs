@@ -2040,3 +2040,272 @@ pub(super) fn range_link_data<'c>(
     )?;
     Ok((data, count))
 }
+
+/// The counts a tile matrix series draws: its entries and the background
+/// cells drawn before them.
+#[cfg(feature = "tile_matrix")]
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TileMatrixCounts {
+    pub(super) entries: u32,
+    pub(super) background: u32,
+}
+
+#[cfg(feature = "tile_matrix")]
+impl TileMatrixCounts {
+    /// The instances of its draw: the background cells, then the entries.
+    pub(super) fn instances(self) -> u32 {
+        self.background.saturating_add(self.entries)
+    }
+}
+
+/// The group 3 and glyph table a tile matrix series of the panel `config`
+/// is drawn, picked and highlighted with at `display_scale` (#648,
+/// SHADER_COMMON.md §5.32), and its counts. Every pass builds it here, so
+/// they all see the same cells.
+///
+/// The lane table's header holds the lane bases of the series' columns,
+/// each checked to hold one value per entry, the colour bar's bounds and
+/// the size map's domain, the gap and the categorical axes' category
+/// counts; after it come the inverse order tables of the axes with a
+/// `category_order` (slot of each category), so reordering an axis moves
+/// the cells without touching a column. The table is written straight into
+/// its mapped buffer. The inverse of an order is computed once per build
+/// into a transient table sized by the axis' categories (SSOT, not column
+/// data), as the order's validation does.
+#[allow(clippy::too_many_arguments)]
+#[cfg(feature = "tile_matrix")]
+pub(super) fn tile_matrix_data(
+    device: &wgpu::Device,
+    ledger: &std::sync::Arc<crate::gpu_memory::GpuLedger>,
+    data_bgl: &wgpu::BindGroupLayout,
+    style_map_bgl: &wgpu::BindGroupLayout,
+    pool_buffer: &wgpu::Buffer,
+    config: &Config,
+    series: &SeriesConfig,
+    display_scale: f32,
+    mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+) -> Result<(data_render::CategoryBarData, TileMatrixCounts)> {
+    use data_render::tile_matrix::*;
+    let invalid = |kind: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: series.series_id.clone(),
+        kind,
+    };
+    let tiles = series
+        .render_type
+        .tile_matrix()
+        .ok_or_else(|| invalid(crate::RuleKind::TileMatrixColumns))?;
+    let lane_of = |handle: &ColumnHandle| {
+        crate::renderer::prepare::lane_u32(handle.offset / 4, "tile matrix column lane")
+    };
+    let mut header = [0u32; TILE_HEADER];
+    for word in [
+        TILE_LANE_X,
+        TILE_LANE_Y,
+        TILE_LANE_GLYPH,
+        TILE_LANE_COLOR,
+        TILE_LANE_SIZE,
+        TILE_LANE_X_ORDER,
+        TILE_LANE_Y_ORDER,
+    ] {
+        header[word] = TILE_ABSENT;
+    }
+    // The entries: the index columns' length, or the first value column's
+    // in the dense layout; every other column must match it.
+    let mut entries: Option<usize> = None;
+    let mut column = |id: &str| -> Result<u32> {
+        let handle = lookup(id)?;
+        match entries {
+            None => entries = Some(handle.len_values),
+            Some(n) if n != handle.len_values => {
+                return Err(invalid(crate::RuleKind::TileMatrixColumnLength {
+                    column: id.to_string(),
+                    len: handle.len_values as u64,
+                    entries: n as u64,
+                }));
+            }
+            Some(_) => {}
+        }
+        lane_of(&handle)
+    };
+    let dense = tiles.dense_columns;
+    if dense.is_none() {
+        header[TILE_LANE_X] = column(&series.x_column)?;
+        header[TILE_LANE_Y] = column(&series.y_column)?;
+    }
+    if let Some(id) = &tiles.glyph_column {
+        header[TILE_LANE_GLYPH] = column(id)?;
+    }
+    let mut stops: &[Color] = &[];
+    if let Some(map) = &tiles.color_map {
+        header[TILE_LANE_COLOR] = column(&map.column)?;
+        let bar = config
+            .colorbar
+            .as_ref()
+            .ok_or_else(|| invalid(crate::RuleKind::TileMatrixColorMap))?;
+        let colorbar = crate::renderer::prepare::colorbar_gpu(bar);
+        header[TILE_LANE_FLAGS] |= TILE_FLAG_COLOR;
+        if colorbar.log_z {
+            header[TILE_LANE_FLAGS] |= TILE_FLAG_LOG_Z;
+        }
+        header[TILE_LANE_Z_MIN] = colorbar.z_min[0].to_bits();
+        header[TILE_LANE_Z_MIN + 1] = colorbar.z_min[1].to_bits();
+        header[TILE_LANE_Z_MAX] = colorbar.z_max[0].to_bits();
+        header[TILE_LANE_Z_MAX + 1] = colorbar.z_max[1].to_bits();
+        for (k, c) in colorbar.nan_color_premul.iter().enumerate() {
+            header[TILE_LANE_NAN + k] = c.to_bits();
+        }
+        stops = bar.colormap.stops();
+    }
+    if let Some(map) = &tiles.size_map {
+        header[TILE_LANE_SIZE] = column(&map.column)?;
+        let pair = |value: f64| {
+            let (hi, lo) = crate::data::split_f64_to_f32_pair(value);
+            [hi.to_bits(), lo.to_bits()]
+        };
+        header[TILE_LANE_FLAGS] |= TILE_FLAG_SIZE;
+        if matches!(map.scale, crate::data_config::SizeScale::Area) {
+            header[TILE_LANE_FLAGS] |= TILE_FLAG_SIZE_AREA;
+        }
+        header[TILE_LANE_SIZE_MIN..TILE_LANE_SIZE_MIN + 2].copy_from_slice(&pair(map.domain_min));
+        header[TILE_LANE_SIZE_MAX..TILE_LANE_SIZE_MAX + 2].copy_from_slice(&pair(map.domain_max));
+        header[TILE_LANE_SIZE_FRACTIONS] = map.min_fraction.to_bits();
+        header[TILE_LANE_SIZE_FRACTIONS + 1] = map.max_fraction.to_bits();
+    }
+    let n = entries.ok_or_else(|| invalid(crate::RuleKind::TileMatrixColumns))?;
+    let too_many = |resource: &'static str, requested: u64| FiggyError::GpuResourceLimit {
+        resource,
+        requested,
+        limit: u64::from(u32::MAX),
+    };
+    let count = u32::try_from(n).map_err(|_| too_many("tile matrix entries", n as u64))?;
+    header[TILE_LANE_GLYPHS] = u32::try_from(tiles.glyphs.len())
+        .map_err(|_| too_many("tile matrix glyphs", tiles.glyphs.len() as u64))?;
+    header[TILE_LANE_STOPS] =
+        u32::try_from(stops.len()).map_err(|_| too_many("colour bar stops", stops.len() as u64))?;
+    if let Some(columns) = dense {
+        header[TILE_LANE_FLAGS] |= TILE_FLAG_DENSE;
+        header[TILE_LANE_DENSE] = columns;
+    }
+    header[TILE_LANE_GAP] = (tiles.cell_gap[0].max(0.0) * display_scale).to_bits();
+    header[TILE_LANE_GAP + 1] = (tiles.cell_gap[1].max(0.0) * display_scale).to_bits();
+    // The categorical axes: their category counts, and the inverse order
+    // tables after the header.
+    // An overlay's series reads the axes it scales by: its own or, linked,
+    // its chart's; a subplot's series its subplot's.
+    let overlay = match config.layer_of_series(&series.series_id) {
+        crate::LayerRef::Overlay(index) | crate::LayerRef::SubplotOverlay(_, index) => Some(index),
+        _ => None,
+    };
+    let (x_axis, y_axis) = config.series_chart(&series.series_id).scaling_axes(overlay);
+    let axes = [x_axis, y_axis];
+    let mut tables = 0usize;
+    let mut categories = [0u32; 2];
+    for (k, axis) in axes.iter().enumerate() {
+        let Some(names) = axis.categories.as_deref() else {
+            continue;
+        };
+        categories[k] = u32::try_from(names.len())
+            .map_err(|_| too_many("tile matrix axis categories", names.len() as u64))?;
+        if axis.category_order.is_some() {
+            let offset = TILE_HEADER
+                .checked_add(tables)
+                .ok_or_else(|| too_many("tile matrix lane table", u64::MAX))?;
+            header[[TILE_LANE_X_ORDER, TILE_LANE_Y_ORDER][k]] = u32::try_from(offset)
+                .map_err(|_| too_many("tile matrix lane table", offset as u64))?;
+            tables = tables
+                .checked_add(names.len())
+                .ok_or_else(|| too_many("tile matrix lane table", u64::MAX))?;
+        }
+    }
+    header[TILE_LANE_X_CATEGORIES] = categories[0];
+    header[TILE_LANE_Y_CATEGORIES] = categories[1];
+    // The background grid: the categories of each axis, or the dense
+    // layout's columns and rows.
+    let mut background = 0u32;
+    if let Some(color) = tiles.background {
+        let columns = dense.unwrap_or(1).max(1);
+        let nx = if categories[0] > 0 {
+            categories[0]
+        } else {
+            columns
+        };
+        let ny = if categories[1] > 0 {
+            categories[1]
+        } else {
+            count.div_ceil(columns)
+        };
+        background = nx
+            .checked_mul(ny)
+            .filter(|cells| cells.checked_add(count).is_some())
+            .ok_or_else(|| {
+                too_many(
+                    "tile matrix background cells",
+                    u64::from(nx) * u64::from(ny),
+                )
+            })?;
+        header[TILE_LANE_X_CELLS] = nx;
+        header[TILE_LANE_Y_CELLS] = ny;
+        for (k, c) in premul_rgba(color).iter().enumerate() {
+            header[TILE_LANE_BACKGROUND_COLOR + k] = c.to_bits();
+        }
+    }
+    header[TILE_LANE_BACKGROUND] = background;
+    let lane_count = TILE_HEADER
+        .checked_add(tables)
+        .ok_or_else(|| too_many("tile matrix lane table", u64::MAX))?;
+    let mut params: data_render::CategoryBarParamsGpu = bytemuck::Zeroable::zeroed();
+    params.count = count;
+    params.scale = display_scale;
+    params.seed = crate::sketch::fnv1a(&series.series_id);
+    let style_map = crate::renderer::style::tile_matrix_style_map(
+        device,
+        style_map_bgl,
+        tiles,
+        stops,
+        display_scale,
+    )?;
+    let data = data_render::create_category_bar_data_bind_group(
+        device,
+        ledger,
+        data_bgl,
+        pool_buffer,
+        &params,
+        lane_count,
+        |push| {
+            header.iter().for_each(|&word| push(word));
+            for axis in axes {
+                let Some(order) = axis.category_order.as_deref() else {
+                    continue;
+                };
+                if axis.categories.is_none() {
+                    continue;
+                }
+                // The slot of each category: the inverse of the order,
+                // which validation checked is a permutation.
+                let mut slots = Vec::new();
+                slots.try_reserve_exact(order.len()).map_err(|error| {
+                    FiggyError::StateAllocationFailed {
+                        resource: "tile matrix category order",
+                        reason: error.to_string(),
+                    }
+                })?;
+                slots.resize(order.len(), 0u32);
+                for (slot, &category) in order.iter().enumerate() {
+                    if let Some(entry) = slots.get_mut(category as usize) {
+                        *entry = slot as u32;
+                    }
+                }
+                slots.iter().for_each(|&slot| push(slot));
+            }
+            Ok(())
+        },
+        style_map,
+    )?;
+    Ok((
+        data,
+        TileMatrixCounts {
+            entries: count,
+            background,
+        },
+    ))
+}

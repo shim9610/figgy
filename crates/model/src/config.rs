@@ -1603,6 +1603,7 @@ fn scale_axis_in_place(axis: &mut AxisOptions, s: f32) {
         categories: _,
         category_groups: _,
         category_window: _,
+        category_order: _,
         // A value of the perpendicular axis.
         cross_at: _,
         // A tick policy, not pixels.

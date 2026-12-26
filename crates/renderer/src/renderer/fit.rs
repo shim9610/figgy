@@ -76,6 +76,16 @@ pub(super) enum FitExtentParams {
     /// (`[x0, y0, x1, y1]`'s bits, `None` without vertices), so moving a
     /// vertex retires the token as a column edit does.
     Diagram { extent_bits: Option<[u64; 4]> },
+    /// A tile matrix (#648): it fits a numeric axis to its cells and leaves
+    /// a categorical one alone (`chart::tile_matrix_extents`). The stamp
+    /// holds what decides that beyond its columns: the dense column count
+    /// (`None` for sparse entries) and whether its x and y scaling axes are
+    /// categorical, so setting or clearing an axis' categories, or turning
+    /// a series into a tile matrix with the same columns, retires the token.
+    TileMatrix {
+        dense_columns: Option<u32>,
+        categorical: [bool; 2],
+    },
 }
 
 impl FitExtentParams {
@@ -290,6 +300,39 @@ pub(super) fn build_fit_token_from_state(
             if let Some(distance) = tree.distance_column(item) {
                 push_fit_column_stamp(pool, streaming_sources, &mut columns, FIT_ROLE_X, distance)?;
             }
+        } else if let Some(tiles) = item.render_type.tile_matrix() {
+            // A tile matrix reads its entries' column and row indices, or in
+            // dense form only the length of its first value column, which
+            // stamps under the y role (#648).
+            match tiles.dense_columns {
+                None => {
+                    push_fit_column_stamp(
+                        pool,
+                        streaming_sources,
+                        &mut columns,
+                        FIT_ROLE_X,
+                        &item.x_column,
+                    )?;
+                    push_fit_column_stamp(
+                        pool,
+                        streaming_sources,
+                        &mut columns,
+                        FIT_ROLE_Y,
+                        &item.y_column,
+                    )?;
+                }
+                Some(_) => {
+                    if let Some(id) = tiles.extra_columns().next() {
+                        push_fit_column_stamp(
+                            pool,
+                            streaming_sources,
+                            &mut columns,
+                            FIT_ROLE_Y,
+                            id,
+                        )?;
+                    }
+                }
+            }
         } else if !item.is_dataless() && item.render_type.range_links().is_none() {
             push_fit_column_stamp(
                 pool,
@@ -388,6 +431,22 @@ pub(super) fn build_fit_token_from_state(
                     .map_err(|error| crate::renderer::feynman_error(&item.series_id, error))?
                     .map(|[lo, hi]| [lo[0], lo[1], hi[0], hi[1]].map(f64::to_bits)),
             },
+            DataRenderType::TileMatrix(tiles) => {
+                let overlay = match state.config.layer_of_series(&item.series_id) {
+                    crate::LayerRef::Overlay(index) | crate::LayerRef::SubplotOverlay(_, index) => {
+                        Some(index)
+                    }
+                    _ => None,
+                };
+                let (x_axis, y_axis) = state
+                    .config
+                    .series_chart(&item.series_id)
+                    .scaling_axes(overlay);
+                FitExtentParams::TileMatrix {
+                    dense_columns: tiles.dense_columns,
+                    categorical: [x_axis.categories.is_some(), y_axis.categories.is_some()],
+                }
+            }
             _ => FitExtentParams::Columns,
         };
         series.push(FitSeriesStamp {
@@ -1602,6 +1661,23 @@ impl Renderer {
                             &self.pool,
                             &item.y_column,
                         )?);
+                    }
+                }
+                // A tile matrix fits a numeric axis to its cells (#648), as
+                // `Chart::auto_fit_layer_union` fits it.
+                #[cfg(feature = "tile_matrix")]
+                for item in &state.series {
+                    if item.render_type.tile_matrix().is_none() {
+                        continue;
+                    }
+                    let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
+                    let (own_x, own_y) =
+                        crate::chart::tile_matrix_extents(&self.pool, &state.config, item)?;
+                    if x {
+                        x_extent.union(&own_x);
+                    }
+                    if y {
+                        y_extent.union(&own_y);
                     }
                 }
                 chart.auto_fit_layer_extent(layer, &x_extent, &y_extent, padding);

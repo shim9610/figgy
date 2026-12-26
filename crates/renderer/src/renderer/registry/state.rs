@@ -110,6 +110,7 @@ pub(in crate::renderer) fn overlay_geometry_equal(left: &Config, right: &Config)
         AxisViewState::from_axis(a) == AxisViewState::from_axis(b)
             && break_geometry_equal(a, b)
             && genomic_geometry_equal(a, b)
+            && a.category_order == b.category_order
     };
     left.overlays.len() == right.overlays.len()
         && left.overlays.iter().zip(&right.overlays).all(|(a, b)| {

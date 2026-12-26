@@ -316,6 +316,56 @@ impl PrepareContext<'_> {
         Ok(())
     }
 
+    /// A tile matrix entry (#648): a ring around its glyph box, built from
+    /// the same group 3 and glyph table as the draw; the entry is the
+    /// instance.
+    #[cfg(feature = "tile_matrix")]
+    pub(super) fn tile_matrix_selection<'a>(
+        &'a self,
+        s: &SelectionInputs<'a, '_>,
+        selection_cfg: &crate::config::DataSelectionsConfig,
+        point_index: &usize,
+        selected_bars: &mut Vec<ColumnBarSelectionLayer<'a>>,
+    ) -> Result<()> {
+        let SelectionInputs {
+            view,
+            pipelines,
+            columns,
+            column_buffer,
+            ..
+        } = *s;
+        let Some(category) = columns.category.clone() else {
+            return Ok(());
+        };
+        let Ok(row) = u32::try_from(*point_index) else {
+            return Ok(());
+        };
+        let mut highlight = PrimitiveStyle::from_color(selection_cfg.highlight_color);
+        highlight.line_width_px = selection_cfg.outline_width_px;
+        let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
+        let style_bg = data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer);
+        selected_bars.push(ColumnBarSelectionLayer {
+            kind: data_render::BarLayerKind::TileMatrix,
+            pipeline: pipelines
+                .precise(PrecisePipeline::TileMatrixSelection)
+                .ok_or(FiggyError::internal(
+                    "prepare ensured tile matrix selection pipeline",
+                ))?,
+            transform_bg: &view.transform_bg,
+            style_bg,
+            style_map_bg: None,
+            pool_buffer: column_buffer,
+            edges: columns.x,
+            values: columns.y,
+            instance: row,
+            instances: 1,
+            category: Some(category),
+            emit_styles: None,
+            vertices: data_render::tile_matrix::TILE_MATRIX_VERTICES,
+        });
+        Ok(())
+    }
+
     /// A range link (#357): the picked link's route again, in the
     /// selection's colour, widened by its outline width, from the same
     /// group 3 as the draw.

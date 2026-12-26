@@ -324,7 +324,7 @@ pub struct TriangleSource<'a> {
 /// order, names a parent that is not on the current root path (the rows are
 /// not in pre-order), or does not start with a root. The pool keeps no
 /// parent on the CPU: the tree column's one member holds, per node, its
-/// parent and the renderer's layout record (`SHADER_COMMON.md` §5.32).
+/// parent and the renderer's layout record (`SHADER_COMMON.md` §5.33).
 #[derive(Clone, Copy)]
 pub struct TreeSource<'a> {
     pub parent: &'a dyn ColumnSource,

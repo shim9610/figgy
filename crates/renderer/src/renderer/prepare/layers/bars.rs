@@ -206,6 +206,34 @@ impl PrepareContext<'_> {
         } else {
             None
         };
+        // A tile matrix (#648): its cells and glyphs from its own group 3
+        // and glyph table, through its own module. No streamed form.
+        #[cfg(feature = "tile_matrix")]
+        let category_bars = match category_bars {
+            None if primitives.tile_matrix && phase.is_none() => {
+                let (data, counts) = tile_matrix_data(
+                    &self.device,
+                    self.gpu_ledger,
+                    self.category_bar_data_bgl,
+                    self.per_point_style_map_bgl,
+                    column_buffer,
+                    chart_config,
+                    cfg,
+                    series.style.display_scale,
+                    &mut lookup,
+                )?;
+                Some((
+                    data,
+                    counts.instances(),
+                    data_render::BarLayerKind::TileMatrix,
+                    data_render::tile_matrix::TILE_MATRIX_VERTICES,
+                    pipelines
+                        .precise(PrecisePipeline::TileMatrix)
+                        .ok_or(FiggyError::internal("prepare ensured tile matrix pipeline"))?,
+                ))
+            }
+            other => other,
+        };
         let genomic = crate::renderer::device::series_on_genomic_axis(cfg);
         let transform_bg = if genomic && category_bars.is_some() {
             genomic_group0(view, chart_config)?

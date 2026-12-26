@@ -143,6 +143,7 @@ impl DataRenderType {
             | DataRenderType::Parallel(_)
             // A tree's edges join its nodes, not samples in order (#646).
             | DataRenderType::Tree(_) => false,
+            | DataRenderType::TileMatrix(_) => false,
         }
     }
 

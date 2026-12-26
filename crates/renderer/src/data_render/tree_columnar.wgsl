@@ -4,7 +4,7 @@
 // and only with the `hierarchy` feature.
 //
 // A tree series reads its tree column's layout record (SHADER_COMMON.md
-// §5.32: four `(hi, lo)` pairs per node, written once at upload) and,
+// §5.33: four `(hi, lo)` pairs per node, written once at upload) and,
 // when it names one, its distance column (distance from the root or merge
 // height) from the column pool, group 3, the lane-table pattern of §5.13:
 // no vertex buffers. Every placement is computed here on every draw:

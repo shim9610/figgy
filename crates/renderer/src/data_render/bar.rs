@@ -284,6 +284,11 @@ pub enum BarLayerKind {
     RangeBars,
     /// A range link series' links (#357).
     RangeLinks,
+    /// A tile matrix series' background cells and glyphs (#648), drawn by
+    /// its own module over the same layout. Matched, never built, without
+    /// the `tile_matrix` feature.
+    #[cfg_attr(not(feature = "tile_matrix"), allow(dead_code))]
+    TileMatrix,
 }
 
 /// Bars drawable from an `(edges, values)` pair.

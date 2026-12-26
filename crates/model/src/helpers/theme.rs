@@ -2993,6 +2993,8 @@ impl Theme {
             | DataRenderType::Cartoon(_)
             // A tree's edges take the line theme through its line (#646).
             | DataRenderType::Tree(_)
+            // A tile matrix's colours are its glyph table's (#648).
+            | DataRenderType::TileMatrix(_)
             | DataRenderType::RangeLinks(_) => {}
         }
         if let DataRenderType::RangeBars(RangeBarSeries {

@@ -1034,6 +1034,7 @@ const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
             "data_render/parallel_columnar.wgsl",
             "data_render/ternary_region.wgsl",
             "data_render/tree_columnar.wgsl",
+            "data_render/tile_matrix/tile_entry.wgsl",
             "data_render/tri_mesh/mesh_entry.wgsl",
             "gpu_errorbar.wgsl",
             "gpu_pick/core.wgsl",

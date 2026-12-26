@@ -845,6 +845,7 @@ impl Config {
                 categories: _,
                 category_groups: _,
                 category_window: _,
+                category_order: _,
                 // The hidden left axis draws no line.
                 cross_at: _,
                 // The hidden left axis draws no ticks.
@@ -1135,6 +1136,7 @@ fn hidden_colorbar(bar: &ColorBarOptions) -> ColorBarOptions {
         categories: _,
         category_groups: _,
         category_window: _,
+        category_order: _,
         // The hidden colourbar draws no axis line.
         cross_at: _,
         // The hidden colourbar draws no ticks.
@@ -1207,6 +1209,7 @@ fn copy_axis_range(from: &AxisOptions, to: &mut AxisOptions) {
         categories,
         category_groups,
         category_window,
+        category_order,
         // Where the line crosses: each chart's own, like the line style.
         cross_at: _,
         // The log tick ladder is tick spacing too.
@@ -1254,6 +1257,7 @@ fn copy_axis_range(from: &AxisOptions, to: &mut AxisOptions) {
     });
     to.category_groups.clone_from(category_groups);
     to.category_window = *category_window;
+    to.category_order.clone_from(category_order);
     to.breaks.clone_from(breaks);
     to.unit = *unit;
     to.genomic.clone_from(genomic);
@@ -1272,6 +1276,7 @@ fn same_axis_range(a: &AxisOptions, b: &AxisOptions) -> bool {
         Option<[f64; 2]>,
         Option<&'a AxisBreaks>,
         Option<&'a crate::genomic::GenomicAxis>,
+        Option<&'a [u32]>,
     );
     fn range(axis: &AxisOptions) -> Range<'_> {
         let AxisOptions {
@@ -1298,6 +1303,7 @@ fn same_axis_range(a: &AxisOptions, b: &AxisOptions) -> bool {
             categories: _,
             category_groups: _,
             category_window,
+            category_order,
             // Not linked.
             cross_at: _,
             // Tick spacing travels with the edited range (see above).
@@ -1321,6 +1327,7 @@ fn same_axis_range(a: &AxisOptions, b: &AxisOptions) -> bool {
             *category_window,
             breaks.as_ref(),
             genomic.as_ref(),
+            category_order.as_deref(),
         )
     }
     // The categories are the range; each one's own label offset (#309) is
@@ -1369,6 +1376,7 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         categories,
         category_groups: _,
         category_window,
+        category_order,
         // A hidden axis draws no line.
         cross_at: _,
         // A hidden axis draws no ticks, so its tick policy is the template's.
@@ -1406,6 +1414,7 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         categories: _,
         category_groups: _,
         category_window: _,
+        category_order: _,
         cross_at: _,
         log_ticks,
         breaks: _,
@@ -1436,6 +1445,7 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         categories: categories.clone(),
         category_groups: None,
         category_window: *category_window,
+        category_order: category_order.clone(),
         cross_at: None,
         log_ticks,
         breaks: breaks.clone(),

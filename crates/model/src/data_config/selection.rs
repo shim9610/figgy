@@ -25,6 +25,8 @@ impl DataRenderType {
             | DataRenderType::Cartoon(_)
             // Its nodes, in pre-order: the row order (#646).
             | DataRenderType::Tree(_) => true,
+            // Its entries, in entry order (#648).
+            | DataRenderType::TileMatrix(_) => true,
             DataRenderType::Vector(VectorSeries { components, .. }) => {
                 matches!(components, VectorComponents::Points { .. })
             }
@@ -170,6 +172,13 @@ impl crate::config::Config {
                     }
                     (None, _) => len(&next.x_column).min(len(&next.y_column)),
                 };
+                // A dense tile matrix names no index column: its entries
+                // are the rows of its glyph, colour and size columns (#648).
+                if let Some(tiles) = next.render_type.tile_matrix()
+                    && tiles.dense_columns.is_some()
+                {
+                    count = tiles.extra_columns().map(len).min().unwrap_or(0);
+                }
                 // A point vector draws only where all four columns have a value.
                 if let DataRenderType::Vector(VectorSeries {
                     components: VectorComponents::Points { u, v, w },
