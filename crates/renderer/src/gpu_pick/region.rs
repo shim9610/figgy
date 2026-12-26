@@ -376,6 +376,12 @@ impl RegionSelectPipeline {
         self.set
     }
 
+    /// Creates the pipeline, for the compile capture's coverage.
+    #[cfg(test)]
+    pub(crate) fn ensure_for_capture(&mut self, bundle: &PickPipelineBundle) {
+        self.ensure(bundle);
+    }
+
     fn ensure(&mut self, bundle: &PickPipelineBundle) -> &wgpu::ComputePipeline {
         let set = self.set;
         self.pipeline.get_or_insert_with(|| {

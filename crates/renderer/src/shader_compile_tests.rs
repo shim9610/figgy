@@ -86,6 +86,10 @@ fn all_shader_compilation_times_and_entry_coverage() {
             nearest.ensure_bonds_3d(&bundle);
             #[cfg(feature = "genomic")]
             nearest.ensure_genomic(&bundle);
+            // The region selection kernel (#684), created on the first
+            // region selection.
+            #[cfg(feature = "region_select")]
+            crate::gpu_pick::RegionSelectPipeline::new(set).ensure_for_capture(&bundle);
         }
         // The vector export's marker emit (#752), created by the first
         // export with data marks, in the renderer's set.
