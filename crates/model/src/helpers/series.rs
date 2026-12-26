@@ -748,6 +748,8 @@ impl SeriesConfig {
             // The series colour: the fill under a single colouring, the
             // fallback of a category without an entry (#650).
             DataRenderType::Polygons(polygons) => polygons.color = color,
+            // The stroke and head colour without a colour map (#669).
+            DataRenderType::Edges(edges) => edges.color = color,
             // A tile matrix takes its colours from its glyph table (#648).
             DataRenderType::RgbImage(_)
             | DataRenderType::EnergyLevels(_)

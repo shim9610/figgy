@@ -560,6 +560,13 @@ pub enum DataRenderType {
     /// The renderer computes nothing the reader reads as data. See
     /// [`crate::polygon`] and `Config::validate_polygon_series`.
     Polygons(crate::polygon::PolygonSeries),
+    /// The edges of a node-link diagram (#669): `x_column` and `y_column`
+    /// are `u32` index columns naming each edge's source and target rows
+    /// of the node series [`EdgeSeries::nodes`](crate::network::EdgeSeries::nodes),
+    /// whose x and y columns place both ends on every draw. The renderer
+    /// computes nothing the reader reads as data. See [`crate::network`]
+    /// and `Config::validate_edge_series`.
+    Edges(crate::network::EdgeSeries),
 }
 
 /// The fields of a [`DataRenderType::Parallel`] series.
@@ -731,6 +738,12 @@ impl SeriesConfig {
             // Visited above (#648).
             | DataRenderType::TileMatrix(_) => {}
             DataRenderType::Ternary(TernarySeries { c_column, .. }) => visit(c_column),
+            // Its colour and width columns, one row per edge (#669).
+            DataRenderType::Edges(edges) => {
+                for column in edges.edge_columns() {
+                    visit(column);
+                }
+            }
             // Its value or category column, one row per polygon (#650).
             DataRenderType::Polygons(polygons) => {
                 if let Some(column) = polygons.polygon_column() {
@@ -980,6 +993,24 @@ impl DataRenderType {
     /// polygon series.
     pub(crate) fn is_polygon_kind(&self) -> bool {
         matches!(self, Self::Polygons(_))
+    }
+
+    /// Whether this kind is gated by the `network` feature (#669): an edge
+    /// series.
+    pub(crate) fn is_network_kind(&self) -> bool {
+        matches!(self, Self::Edges(_))
+    }
+
+    /// The edge series' fields, or `None`; always `None` without the
+    /// `network` feature (#669).
+    pub fn edges(&self) -> Option<&crate::network::EdgeSeries> {
+        if !cfg!(feature = "network") {
+            return None;
+        }
+        match self {
+            Self::Edges(edges) => Some(edges),
+            _ => None,
+        }
     }
 
     /// Whether this series draws error bars, which the `errorbar` feature

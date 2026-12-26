@@ -138,6 +138,7 @@ impl From<WireRenderType> for DataRenderType {
             WireRenderType::Cartoon(cartoon) => DataRenderType::Cartoon(cartoon),
             WireRenderType::Ribbon(ribbon) => DataRenderType::Ribbon(ribbon),
             WireRenderType::Polygons(polygons) => DataRenderType::Polygons(polygons),
+            WireRenderType::Edges(edges) => DataRenderType::Edges(edges),
             WireRenderType::Tree(tree) => DataRenderType::Tree(tree),
             WireRenderType::TileMatrix(tiles) => DataRenderType::TileMatrix(tiles),
         }
@@ -262,6 +263,7 @@ impl TryFrom<DataRenderType> for WireRenderType {
             DataRenderType::Cartoon(cartoon) => WireRenderType::Cartoon(cartoon),
             DataRenderType::Ribbon(ribbon) => WireRenderType::Ribbon(ribbon),
             DataRenderType::Polygons(polygons) => WireRenderType::Polygons(polygons),
+            DataRenderType::Edges(edges) => WireRenderType::Edges(edges),
             DataRenderType::Tree(tree) => WireRenderType::Tree(tree),
             DataRenderType::TileMatrix(tiles) => WireRenderType::TileMatrix(tiles),
         })
@@ -424,4 +426,5 @@ pub(crate) enum WireRenderType {
     Polygons(crate::polygon::PolygonSeries),
     Tree(crate::hierarchy::TreeSeries),
     TileMatrix(TileMatrixSeries),
+    Edges(crate::network::EdgeSeries),
 }
