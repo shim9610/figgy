@@ -250,14 +250,22 @@ async fn remove_columns_cascades_once_for_many() {
     for id in ["x", "y1", "y2", "y3"] {
         page.register_column_f64(id, f64_column(16)).unwrap();
     }
-    let two = serde_json::to_string(&[
-        renderer::SeriesConfig::line("s1", "x", "y1"),
-        renderer::SeriesConfig::line("s2", "x", "y2"),
-    ])
-    .unwrap();
+    let labelled = |id: &str, y: &str| {
+        let mut series = renderer::SeriesConfig::line(id, "x", y);
+        series.label = Some(renderer::text::RichText::plain(
+            id,
+            renderer::Color::BLACK,
+            12.0,
+            "",
+        ));
+        series
+    };
+    let two = serde_json::to_string(&[labelled("s1", "y1"), labelled("s2", "y2")]).unwrap();
     page.set_series_json("a", &two).unwrap();
     page.set_series_json("b", &line_series("s3", "x", "y3"))
         .unwrap();
+    // An auto-managed legend lists the labelled series.
+    page.reset_legend_from_series_labels("a").unwrap();
     assert_eq!(legend_series(&mut page, "a"), ["s1", "s2"]);
 
     let error = page
