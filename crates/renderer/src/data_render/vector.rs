@@ -211,7 +211,7 @@ pub const VECTOR_EDGES_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = c
     "data_render/vector/edge_entry.wgsl",
 );
 /// The full assembly of [`VECTOR_EDGES_SHADER_BY_SET`].
-#[cfg(feature = "network")]
+#[cfg(all(feature = "network", any(test, feature = "test-internals")))]
 pub const VECTOR_EDGES_SHADER: crate::shader_assembly::Assembled = VECTOR_EDGES_SHADER_BY_SET.full;
 
 /// The full assembled WGSL source of one input form, spliced at compile

@@ -536,6 +536,11 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "vector_path",
         crate::data_render::vector::VECTOR_PATH_SHADER,
     ),
+    #[cfg(feature = "network")]
+    (
+        "vector_edges",
+        crate::data_render::vector::VECTOR_EDGES_SHADER,
+    ),
     ("pick_gate", crate::gpu_pick::PickShader::Gate.assembled()),
     (
         "pick_marker",
@@ -670,6 +675,11 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     (
         "vector_points_3d",
         crate::data_render::vector::VECTOR_POINTS_3D_SHADER_BY_SET,
+    ),
+    #[cfg(feature = "network")]
+    (
+        "vector_edges",
+        crate::data_render::vector::VECTOR_EDGES_SHADER_BY_SET,
     ),
     ("pick_gate", crate::gpu_pick::PickShader::Gate.by_set()),
     ("pick_marker", crate::gpu_pick::PickShader::Marker.by_set()),

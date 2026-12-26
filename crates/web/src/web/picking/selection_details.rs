@@ -189,6 +189,12 @@ impl ChartCtx<'_> {
             PickedDataRef::Polygon { polygon_index, .. } => {
                 self.polygon_details(known, &series, polygon_index, &mut result)?;
             }
+            // An edge (#669) reports its row, its source and target node
+            // rows and, when it maps them, its colour and width values,
+            // read back from the GPU columns the draw used.
+            PickedDataRef::Edge { edge_index, .. } => {
+                self.edge_details(known, &series, edge_index, &mut result)?;
+            }
             // A molecule bond (#560) reports its two atom rows and its
             // order, read back from the bond columns the draw used.
             PickedDataRef::MoleculeBond { bond_index, .. } => {
@@ -1136,6 +1142,51 @@ impl ChartCtx<'_> {
                 result["category"] = serde_json::json!(category.map(|c| c.name.as_str()));
             }
             _ => result["value"] = serde_json::json!(finite),
+        }
+        Ok(())
+    }
+}
+
+impl ChartCtx<'_> {
+    fn edge_details(
+        &self,
+        known: &mut SelectionReads,
+        series: &SeriesConfig,
+        edge_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let edges = series
+            .render_type
+            .edges()
+            .ok_or_else(|| web_error("wrong_kind", "selected series is not an edge series"))?;
+        result["index"] = serde_json::json!(edge_index);
+        result["nodes"] = serde_json::json!(edges.nodes);
+        let rows = self.renderer.web_read_selection_samples(
+            known,
+            &[
+                (series.x_column.clone(), *edge_index),
+                (series.y_column.clone(), *edge_index),
+            ],
+        )?;
+        let row = |value: f64| {
+            (value.is_finite() && value >= 0.0 && value.fract() == 0.0).then_some(value as u64)
+        };
+        result["source"] = serde_json::json!(row(rows[0]));
+        result["target"] = serde_json::json!(row(rows[1]));
+        let maps = [
+            ("value", edges.color_map.as_ref().map(|map| &map.column)),
+            (
+                "width_value",
+                edges.width_map.as_ref().map(|map| &map.column),
+            ),
+        ];
+        for (key, column) in maps {
+            if let Some(column) = column {
+                let value = self
+                    .renderer
+                    .web_read_selection_samples(known, &[(column.clone(), *edge_index)])?[0];
+                result[key] = serde_json::json!(value.is_finite().then_some(value));
+            }
         }
         Ok(())
     }

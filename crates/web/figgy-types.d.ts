@@ -162,6 +162,7 @@ export type FiggyDataPick =
     | { kind: "mesh_triangle"; source_id: string | null; series_id: string; triangle_index: number; vertex_index: number; distance_px: number }
     | { kind: "molecule_bond"; source_id: string | null; series_id: string; bond_index: number; distance_px: number }
     | { kind: "polygon"; source_id: string | null; series_id: string; polygon_index: number; distance_px: number }
+    | { kind: "edge"; source_id: string | null; series_id: string; edge_index: number; distance_px: number }
     | { kind: "feynman_vertex" | "feynman_propagator"; source_id: string | null; series_id: string; index: number; distance_px: number }
     | { kind: "feynman_label"; source_id: string | null; series_id: string; part: unknown; index: number; distance_px: number };
 
@@ -987,7 +988,8 @@ export type FiggyDataRenderType =
     | { MonotonicLine: FiggyMonotonicLineSeries }
     | { Molecule: FiggyMoleculeSeries }
     | { Cartoon: FiggyCartoonSeries }
-    | { Polygons: FiggyPolygonSeries };
+    | { Polygons: FiggyPolygonSeries }
+    | { Edges: FiggyEdgeSeries };
 
 export type FiggyAnnotationKind =
     | { ReferenceLine: { axis: FiggyAnnotationAxis; value: number; style: FiggyAnnotationLineStyle; label?: FiggyRichText | null; below?: boolean; } }
@@ -1033,6 +1035,7 @@ export type FiggyPickedDataRef =
     | { kind: "mesh_triangle" } & { source_id?: string | null; series_id: string; triangle_index: number; }
     | { kind: "molecule_bond" } & { source_id?: string | null; series_id: string; bond_index: number; }
     | { kind: "polygon" } & { source_id?: string | null; series_id: string; polygon_index: number; }
+    | { kind: "edge" } & { source_id?: string | null; series_id: string; edge_index: number; }
     | { kind: "feynman_vertex" } & { source_id?: string | null; series_id: string; vertex_index: number; }
     | { kind: "feynman_propagator" } & { source_id?: string | null; series_id: string; propagator_index: number; }
     | { kind: "feynman_label" } & { source_id?: string | null; series_id: string; part: FiggyFeynmanLabelPart; index: number; };
@@ -1823,6 +1826,25 @@ export interface FiggyPolygonOutline {
     width_px: number;
     color?: FiggyColor | null;
     opacity?: number;
+}
+
+/**
+ * Network edges (#669): the series' `x_column` and `y_column` hold each
+ * edge's source and target node rows (whole numbers, `u32` or `f32`
+ * columns) of the scatter series `nodes` in the same layer. Each edge is
+ * cut at its nodes' markers.
+ */
+export interface FiggyEdgeSeries {
+    nodes: string;
+    color: FiggyColor;
+    width_px: number;
+    head?: "None" | "Arrow" | "Bar";
+    head_length_px?: number;
+    head_width_px?: number;
+    bend?: number;
+    gap_px?: number;
+    color_map?: FiggyPointColorMap | null;
+    width_map?: FiggyPointSizeMap | null;
 }
 
 /** A molecule on a 3D chart (#560): atoms from the series' x, y and z columns. */

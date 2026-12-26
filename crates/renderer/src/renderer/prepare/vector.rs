@@ -118,6 +118,8 @@ impl PrepareContext<'_> {
             .streamlines()
             .and_then(|streamlines| streamlines.arrows.map(|arrows| (streamlines, arrows)));
         let edges = cfg.render_type.edges();
+        #[cfg(not(feature = "network"))]
+        let _ = nodes;
         if vector.is_none() && streamline.is_none() && edges.is_none() {
             return Ok(None);
         }
