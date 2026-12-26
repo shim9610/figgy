@@ -1313,9 +1313,11 @@ fn first_frame_and_first_pick() {
     }
 }
 
-/// Several charts on one page (shader-compile audit): one renderer draws
-/// each scene of `FIGGY_MEASURE_PAGE` (comma-separated) in turn, as a page
-/// of charts does, then draws them all again, then picks each once.
+/// Several charts on one page (shader-compile audit): one renderer shows
+/// each scene of `FIGGY_MEASURE_PAGE` (comma-separated) in turn, as an
+/// on-screen host does (`prepare_registered`, paint into a 480 x 360
+/// target, copy, wait for the GPU, as `examples/registered_bench.rs`),
+/// then shows them all again, then picks each once.
 #[test]
 #[ignore = "a measurement, run one page per process"]
 fn page_of_charts() {
@@ -1367,33 +1369,89 @@ fn page_of_charts() {
             .unwrap();
         r.add_column("tree.distance", &distances).unwrap();
     }
-    let scenes: Vec<(Chart, Config, Vec<SeriesConfig>)> = names
-        .iter()
-        .map(|name| {
-            let (config, series) = scene(name);
-            (Chart::new(config.clone()), config, series)
-        })
-        .collect();
-    let export = |r: &mut Renderer, chart: &Chart, series: &[SeriesConfig]| {
-        r.export_rgba(
-            renderer::ExportSource::chart(chart, series),
-            renderer::ExportOptions::panel(1.0),
-        )
-        .block_on()
-        .unwrap()
+    let texture = r.device().create_texture(&wgpu::TextureDescriptor {
+        label: Some("page target"),
+        size: wgpu::Extent3d { width: WIDTH, height: HEIGHT, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let readback = r.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("page readback"),
+        size: (WIDTH * 4 * HEIGHT) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut charts = Vec::new();
+    for name in &names {
+        let (config, series) = scene(name);
+        let id = r.register_chart(config.clone(), series).unwrap();
+        charts.push((id, config));
+    }
+    let frame = |r: &mut Renderer, id: renderer::ChartId, config: &Config| {
+        let chart = Chart::new(config.clone());
+        let panel = config.chart_area.0;
+        let mut view = r
+            .create_chart_view(&chart, panel, renderer::ViewOptions::new())
+            .unwrap();
+        let prepared = r
+            .prepare_registered(&mut [renderer::RegisteredChartDrawItem {
+                chart_id: id,
+                view: &mut view,
+            }])
+            .expect("prepare");
+        let texture_view = texture.create_view(&Default::default());
+        let mut encoder = r.device().create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("page frame"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &texture_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            r.paint_prepared(&mut pass, (WIDTH, HEIGHT), &prepared).expect("paint");
+        }
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(WIDTH * 4),
+                    rows_per_image: Some(HEIGHT),
+                },
+            },
+            wgpu::Extent3d { width: WIDTH, height: HEIGHT, depth_or_array_layers: 1 },
+        );
+        r.queue().submit([encoder.finish()]);
+        r.wait_idle().expect("wait");
     };
     let started = std::time::Instant::now();
-    for (i, (chart, _, series)) in scenes.iter().enumerate() {
+    for (i, (id, config)) in charts.iter().enumerate() {
         let t = std::time::Instant::now();
-        let image = export(&mut r, chart, series);
-        assert!(image.rgba.iter().any(|&b| b != 0));
+        frame(&mut r, *id, config);
         eprintln!("PAGE {} first frame {:.3} s", names[i], t.elapsed().as_secs_f64());
     }
     let first_page = started.elapsed();
     let peak_after_page = peak_mib();
     let started = std::time::Instant::now();
-    for (chart, _, series) in &scenes {
-        let _ = export(&mut r, chart, series);
+    for (i, (id, config)) in charts.iter().enumerate() {
+        let t = std::time::Instant::now();
+        frame(&mut r, *id, config);
+        eprintln!("PAGE {} later frame {:.3} s", names[i], t.elapsed().as_secs_f64());
     }
     let later_page = started.elapsed();
     let started = std::time::Instant::now();
@@ -1401,33 +1459,19 @@ fn page_of_charts() {
         .unwrap();
     let picking = started.elapsed();
     let mut first_pick_total = std::time::Duration::ZERO;
-    for (i, (_, config, series)) in scenes.iter().enumerate() {
-        let id = r.register_chart(config.clone(), series.clone()).unwrap();
+    for (i, (id, config)) in charts.iter().enumerate() {
         let request = GpuPickRequest::new(
             [WIDTH as f32 * 0.5, HEIGHT as f32 * 0.4],
             config.chart_area.0,
             1.0,
             6.0,
         );
-        let name = names[i];
-        if name.starts_with("points-") || name.starts_with("xy-") || name.starts_with("track-") {
-            // As the single-chart scene: a marker's pick reads the ink an
-            // on-screen prepare drew; shown once, outside the timed pick.
-            let mut view = r
-                .create_chart_view(&scenes[i].0, config.chart_area.0, renderer::ViewOptions::new())
-                .unwrap();
-            r.prepare_registered(&mut [renderer::RegisteredChartDrawItem {
-                chart_id: id,
-                view: &mut view,
-            }])
-            .unwrap();
-        }
         let t = std::time::Instant::now();
-        match r.chart_mut(id).unwrap().pick_data(request) {
+        match r.chart_mut(*id).unwrap().pick_data(request) {
             Ok(ticket) => {
                 let _ = test_gpu::block_on(ticket.resolve());
             }
-            Err(error) => eprintln!("PAGE {name} pick refused: {error}"),
+            Err(error) => eprintln!("PAGE {} pick refused: {error}", names[i]),
         }
         let e = t.elapsed();
         first_pick_total += e;
