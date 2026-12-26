@@ -213,6 +213,22 @@ rule_kinds! {
         GenomicSegmentColumnUnused => "a segment column is only read on a genomic axis",
         GenomicSeriesKind => "this series kind is not drawn on a genomic axis",
         GenomicDrawStyle => "a chart with a genomic axis is drawn in the Precise style",
+        TileMatrixGlyphs => "a tile matrix series needs at least one glyph",
+        TileGlyphBounds => "a tile glyph's bounds are fractions of its cell in 0..=1, with x0 < x1 and y0 < y1",
+        TileGlyphName => "a tile glyph's name is one line of at most 160 characters",
+        TileGlyphStyle => "a tile glyph's colours have every channel in 0..=1 and its outline a width in 0..=24",
+        TileMatrixDenseColumns => "a dense tile matrix has at least one column",
+        TileMatrixCellGap => "a tile matrix cell gap is in 0..=64 logical pixels",
+        TileMatrixSizeMap => "a tile size map has a finite, non-empty domain and fractions in 0..=1",
+        TileMatrixChart => "a tile matrix series is drawn on a rectangular chart, not a polar, ternary, parallel or 3D one",
+        TileMatrixColumns => "a sparse tile matrix names its column (x_column) and row (y_column) index columns and a dense one names neither; it reads no z or segment column",
+        TileMatrixAxes => "a tile matrix is drawn on categorical or linear numeric axes, unbroken and not genomic",
+        TileMatrixBackground => "a tile matrix background needs categorical x and y axes, or the dense layout",
+        TileMatrixColorMap => "a colour-mapped tile matrix needs the chart's colorbar",
+        CategoryOrderLength => "a category order names every category of its axis exactly once",
+        CategoryOrderSeries => "only tile matrix series are drawn on an axis with a category order",
+        CategoryOrderGroups => "an axis with a category order has no category groups",
+        StreamedTileMatrix => "tile matrix series require GPU-resident columns; streamed sources are not supported",
         AxisUnitTimestamp => "an axis with timestamp labels cannot have a unit",
         AxisUnitCategorical => "a categorical axis cannot have a unit",
         SeriesIdEmpty => "series_id must not be empty",
@@ -1634,6 +1650,70 @@ mod tests {
             (
                 RuleKind::GenomicDrawStyle,
                 "a chart with a genomic axis is drawn in the Precise style",
+            ),
+            (
+                RuleKind::TileMatrixGlyphs,
+                "a tile matrix series needs at least one glyph",
+            ),
+            (
+                RuleKind::TileGlyphBounds,
+                "a tile glyph's bounds are fractions of its cell in 0..=1, with x0 < x1 and y0 < y1",
+            ),
+            (
+                RuleKind::TileGlyphName,
+                "a tile glyph's name is one line of at most 160 characters",
+            ),
+            (
+                RuleKind::TileGlyphStyle,
+                "a tile glyph's colours have every channel in 0..=1 and its outline a width in 0..=24",
+            ),
+            (
+                RuleKind::TileMatrixDenseColumns,
+                "a dense tile matrix has at least one column",
+            ),
+            (
+                RuleKind::TileMatrixCellGap,
+                "a tile matrix cell gap is in 0..=64 logical pixels",
+            ),
+            (
+                RuleKind::TileMatrixSizeMap,
+                "a tile size map has a finite, non-empty domain and fractions in 0..=1",
+            ),
+            (
+                RuleKind::TileMatrixChart,
+                "a tile matrix series is drawn on a rectangular chart, not a polar, ternary, parallel or 3D one",
+            ),
+            (
+                RuleKind::TileMatrixColumns,
+                "a sparse tile matrix names its column (x_column) and row (y_column) index columns and a dense one names neither; it reads no z or segment column",
+            ),
+            (
+                RuleKind::TileMatrixAxes,
+                "a tile matrix is drawn on categorical or linear numeric axes, unbroken and not genomic",
+            ),
+            (
+                RuleKind::TileMatrixBackground,
+                "a tile matrix background needs categorical x and y axes, or the dense layout",
+            ),
+            (
+                RuleKind::TileMatrixColorMap,
+                "a colour-mapped tile matrix needs the chart's colorbar",
+            ),
+            (
+                RuleKind::CategoryOrderLength,
+                "a category order names every category of its axis exactly once",
+            ),
+            (
+                RuleKind::CategoryOrderSeries,
+                "only tile matrix series are drawn on an axis with a category order",
+            ),
+            (
+                RuleKind::CategoryOrderGroups,
+                "an axis with a category order has no category groups",
+            ),
+            (
+                RuleKind::StreamedTileMatrix,
+                "tile matrix series require GPU-resident columns; streamed sources are not supported",
             ),
             (
                 RuleKind::AxisUnitTimestamp,

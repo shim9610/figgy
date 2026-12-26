@@ -22,7 +22,9 @@ impl DataRenderType {
             // Its atoms (#560); its bonds step by their own rule.
             | DataRenderType::Molecule(_)
             // Its residues (#562).
-            | DataRenderType::Cartoon(_) => true,
+            | DataRenderType::Cartoon(_)
+            // Its entries, in entry order (#648).
+            | DataRenderType::TileMatrix(_) => true,
             DataRenderType::Vector(VectorSeries { components, .. }) => {
                 matches!(components, VectorComponents::Points { .. })
             }
